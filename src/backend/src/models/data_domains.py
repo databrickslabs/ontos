@@ -4,6 +4,7 @@ from datetime import datetime
 from pydantic import BaseModel, Field, field_validator
 import json # For parsing stringified lists
 
+from .common import OptionalIdMixin
 from .tags import AssignedTag, AssignedTagCreate
 
 # --- Basic Info Model (New) --- #
@@ -28,7 +29,8 @@ class DataDomainBase(BaseModel):
         return v
 
 # --- Create Model --- #
-class DataDomainCreate(DataDomainBase):
+class DataDomainCreate(OptionalIdMixin, DataDomainBase):
+    # Inherits an optional caller-provided `id` (API only) from OptionalIdMixin.
     # created_by is normally stamped by the manager from the request principal.
     # It is an explicit (optional) field so non-manager callers — e.g. the import
     # domain-reconciliation path (#851) — can record real attribution instead of

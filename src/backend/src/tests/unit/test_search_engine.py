@@ -101,3 +101,48 @@ def test_refused_create_extension_leaves_fallback_off():
     assert not engine.has_trgm
     assert any(s.startswith("CREATE EXTENSION") for s in statements)
     assert not any("gin_trgm_ops" in s for s in statements)
+# --- BM25 (lakebase_text, #1059) ---------------------------------------------
+
+def test_bm25_only_on_the_lakebase_engine():
+    assert choose_engine("auto", LAKEBASE).has_bm25
+    assert not choose_engine("pg", LAKEBASE).has_bm25          # pinned pg ignores BM25
+    assert not choose_engine("auto", {"pg_trgm"}).has_bm25
+
+
+def test_bm25_objects_are_schema_qualified():
+    eng = choose_engine("auto", LAKEBASE, {"lakebase_text": "public"})
+    assert eng.bm25("to_bm25query") == '"public".to_bm25query'
+    assert eng.bm25_op() == 'OPERATOR("public".<@>)'
+    bare = choose_engine("auto", LAKEBASE)
+    assert bare.bm25("to_bm25query") == "to_bm25query" and bare.bm25_op() == "<@>"
+
+
+@pytest.mark.parametrize("requested, creates_lakebase", [("auto", True), ("lakebase", True), ("pg", False)])
+def test_prepare_creates_lakebase_extensions_only_when_they_may_be_used(monkeypatch, requested, creates_lakebase):
+    from src.repositories import search_engine as se
+
+    available = {"pg_trgm", "lakebase_text", "lakebase_vector"}
+    installed = {}
+    ddl = []
+
+    def fake_ddl(_factory, sql, _what):
+        ddl.append(sql)
+        installed[sql.split()[5]] = "public"
+
+    monkeypatch.setattr(se, "_available", lambda db: available)
+    monkeypatch.setattr(se, "_installed", lambda db: dict(installed))
+    monkeypatch.setattr(se, "_try_ddl", fake_ddl)
+    monkeypatch.setattr(se, "ensure_search_indexes", lambda f, e: None)
+
+    class _Ctx:
+        def __enter__(self):
+            return None
+
+        def __exit__(self, *a):
+            return False
+
+    se.prepare_engine(lambda: _Ctx(), requested)
+    assert all(s.endswith(" CASCADE") for s in ddl)
+    created = {s.split()[5] for s in ddl}
+    assert "pg_trgm" in created
+    assert ({"lakebase_text", "lakebase_vector"} <= created) == creates_lakebase

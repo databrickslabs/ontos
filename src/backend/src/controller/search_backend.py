@@ -318,11 +318,17 @@ class PostgresBackend(SearchBackend):
                   limit=100) -> List[Tuple[str, float]]:
         """BM25 ranked list (lakebase engine only, else ``[]``); input for hybrid fusion (#1061)."""
         from src.repositories import search_repository
-        with self._session_factory() as db:
-            return search_repository.bm25_rank(
-                db, query, config=self._config(), engine=self.engine, type_filter=type_filter,
-                filters=filters, allowed_features=allowed_features, limit=limit,
-            )
+        try:
+            with self._session_factory() as db:
+                return search_repository.bm25_rank(
+                    db, query, config=self._config(), engine=self.engine, type_filter=type_filter,
+                    filters=filters, allowed_features=allowed_features, limit=limit,
+                )
+        except Exception as e:
+            # e.g. a BM25 index whose startup build failed: degrade to "no BM25
+            # signal" so hybrid fusion still answers from the other lists.
+            logger.warning(f"BM25 ranking unavailable: {e}")
+            return []
 
     def refresh_bm25_statistics(self) -> Dict[str, Any]:
         from src.repositories.search_engine import refresh_bm25_statistics

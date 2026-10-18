@@ -573,9 +573,15 @@ def search_index_items(
 
 # Transaction-scoped advisory lock: replicas serialize full rebuilds of search_documents.
 SEARCH_REBUILD_LOCK_KEY = 866001
-# Field tsvector -> the Settings field whose boost weights it. aux_text carries
-# tags + domains + owner + concept labels, weighted like tags.
-_BM25_FIELDS = (("title_tsv", "title"), ("description_tsv", "description"), ("aux_tsv", "tags"))
+# Field tsvector -> the Settings field(s) whose boost weights it. aux_text carries
+# tags + domains + owner + concept labels, so it takes the highest of those
+# fields' boosts for the row's type (a domain/owner match counts even where tags
+# aren't indexed).
+_BM25_FIELDS = (
+    ("title_tsv", ("title",)),
+    ("description_tsv", ("description",)),
+    ("aux_tsv", ("tags", "domain", "domains", "owner", "owner_team")),
+)
 
 
 def bm25_rank(
@@ -615,13 +621,20 @@ def bm25_rank(
     to_query = engine.bm25("to_bm25query")
     op = engine.bm25_op()
 
+    # A stopword-only query ("the") has terms for the app tokenizer but an empty
+    # english tsvector; return nothing instead of handing BM25 an empty query.
+    nonempty = "to_tsvector('english', :bm25_q) <> ''::tsvector"
     ctes, terms = [], []
-    for i, (col, field_name) in enumerate(_BM25_FIELDS):
-        boost_sql, bparams = search_scoring_sql.field_boost_sql(config, field_name, ns=f"bmb{i}")
+    for i, (col, field_names) in enumerate(_BM25_FIELDS):
+        boost_sql, bparams = search_scoring_sql.field_boost_sql(config, field_names, ns=f"bmb{i}")
         params.update(bparams)
         dist = f"{col} {op} {to_query}(to_tsvector('english', :bm25_q), '{BM25_INDEXES[col]}'::regclass)"
+        # Rows whose type doesn't weight this field (boost 0) are excluded inside
+        # the top-K, so they can't take slots from rows that would score.
+        cond = f"({boost_sql}) > 0 AND {nonempty}"
+        field_where = f"{where} AND {cond}" if where else f" WHERE {cond}"
         ctes.append(
-            f"f{i} AS (SELECT id, ({boost_sql}) * -({dist}) AS s FROM search_documents{where} "
+            f"f{i} AS (SELECT id, ({boost_sql}) * -({dist}) AS s FROM search_documents{field_where} "
             f"ORDER BY {dist} LIMIT :bm25_k)"
         )
         terms.append(f"SELECT id, s FROM f{i}")
@@ -635,9 +648,15 @@ def bm25_rank(
         # lakebase_text's own SQL functions name their types unqualified, so the
         # extension schema must be on search_path, which the app pins to its own
         # schema. Append it for this transaction only (is_local=true).
+        # Idempotent, so repeated calls in one transaction don't keep growing it;
+        # appended last, so the app schema still wins any name lookup.
         db.execute(
-            text("SELECT set_config('search_path', current_setting('search_path') || ', ' || :s, true)"),
-            {"s": '"' + ext_schema.replace('"', '""') + '"'},
+            text(
+                "SELECT set_config('search_path', CASE WHEN :s = ANY(current_schemas(false)) "
+                "THEN current_setting('search_path') "
+                "ELSE current_setting('search_path') || ', ' || quote_ident(:s) END, true)"
+            ),
+            {"s": ext_schema},
         )
     return [(r._mapping["id"], float(r._mapping["score"])) for r in db.execute(text(sql), params)]
 

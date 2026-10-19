@@ -342,6 +342,18 @@ class PostgresBackend(SearchBackend):
             return "lexical"
         return requested if requested in ("lexical", "semantic", "hybrid") else "lexical"
 
+    def _query_vector(self, query: str) -> Optional[List[float]]:
+        from src.controller.search_scoring import is_list_query, tokenize
+        q = (query or "").strip()
+        # tag: queries are answered from tags alone; don't pay for an embedding.
+        if self._query_vectors is None or is_list_query(q) or q.lower().startswith("tag:") or not tokenize(q):
+            return None
+        try:
+            return self._query_vectors.get(query)
+        except Exception as e:  # endpoint down: answer from the keyword lists
+            logger.warning(f"Query embedding failed; searching without the semantic list: {e}")
+            return None
+
     def search(self, query, *, type_filter=None, filters=None, allowed_features=None,
                limit=25, offset=0, include_facets=True, fields=None,
                allowed_ids_by_type=None, mode=None) -> Dict[str, Any]:

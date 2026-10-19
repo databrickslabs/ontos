@@ -1,6 +1,7 @@
 from typing import List, Dict, Any, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.concurrency import run_in_threadpool
 from src.controller.search_manager import SearchManager
 # Import the search interfaces
 from src.common.search_interfaces import SearchableAsset, SearchIndexItem
@@ -74,8 +75,10 @@ async def search_items(
         effective_permissions = await resolve_effective_permissions(
             current_user.email, current_user.groups or [], request, auth_manager,
         )
-        results = manager.search(
-            search_term, auth_manager, current_user, effective_permissions=effective_permissions,
+        # In a worker thread: hybrid search may embed the query via a remote endpoint (#1061).
+        results = await run_in_threadpool(
+            manager.search, search_term, auth_manager, current_user,
+            effective_permissions=effective_permissions,
             types=wanted_types,
         )
         return results

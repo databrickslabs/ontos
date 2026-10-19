@@ -4,6 +4,7 @@ Search tools for LLM.
 Tools for global search across all indexed features.
 """
 
+import asyncio
 from typing import Any, Dict, List, Optional
 
 from src.common.logging import get_logger
@@ -107,7 +108,9 @@ class GlobalSearchTool(BaseTool):
             # visibility, and projects the project list hides (as /api/search),
             # are dropped before pagination and facets (the REST read rules,
             # src.tools.read_access).
-            data = ctx.search_manager.query_index(
+            # Off the event loop: the query may be embedded by a remote endpoint (#1061).
+            data = await asyncio.to_thread(
+                ctx.search_manager.query_index,
                 query,
                 type_filter=type,
                 limit=limit,

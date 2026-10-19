@@ -17,6 +17,7 @@ import pytest
 from sqlalchemy import create_engine, text
 from sqlalchemy.orm import sessionmaker
 
+from src.tests.integration.search_pg_support import preinstall_search_extensions
 from src.common.search_config_loader import SearchConfigLoader
 from src.common.search_interfaces import SearchIndexItem
 from src.db_models.search_documents import SearchDocumentDb
@@ -36,6 +37,7 @@ def _schema_env(url):
     admin = create_engine(url, future=True)
     try:
         with admin.begin() as conn:
+            preinstall_search_extensions(conn)
             conn.execute(text(f'CREATE SCHEMA "{schema}"'))
     except Exception as e:  # pragma: no cover - environment dependent
         pytest.skip(f"Postgres not reachable: {e}")

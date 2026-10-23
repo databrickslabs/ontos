@@ -705,13 +705,14 @@ class NotificationsManager:
                 can_delete=True,
             )
             
-            created = self._repo.create(db=db, obj_in=notification)
-            db.commit()
+            # Savepoint + flush: the caller (DeliveryService) owns the transaction, so a
+            # failure here must not commit or roll back the caller's pending work.
+            with db.begin_nested():
+                created = self._repo.create(db=db, obj_in=notification)
             return Notification.model_validate(created)
             
         except Exception as e:
             logger.error(f"Error creating delivery notification: {e}", exc_info=True)
-            db.rollback()
             return None
 
     def complete_delivery_notification(

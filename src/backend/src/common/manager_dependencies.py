@@ -215,7 +215,7 @@ def get_estate_manager(request: Request) -> EstateManager:
         raise HTTPException(status_code=503, detail="Estate service not configured.")
     return manager
 
-# Add getters for Compliance, MDM, Security, Entitlements, Catalog Commander managers when they are added
+# Add getters for Compliance, MDM, Security, Catalog Commander managers when they are added
 
 def get_assets_manager(request: Request) -> AssetsManager:
     manager = getattr(request.app.state, 'assets_manager', None)

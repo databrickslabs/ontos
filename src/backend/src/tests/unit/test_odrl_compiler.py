@@ -243,3 +243,25 @@ def test_live_diff_ignores_principal_case():
     desired = [uc.UCGrant("jane.doe@corp.com", "table", "m.s.t", "SELECT")]
     out = uc.live_diff(desired, desired, {("table", "m.s.t"): [{"principal": "Jane.Doe@corp.com", "privileges": ["SELECT"]}]})
     assert out["in_sync"] and out["missing"] == [] and out["unmanaged"] == []
+
+
+
+def test_offer_permissions_are_gated_but_offer_prohibitions_apply():
+    offer = PolicyInput(doc={"uid": "urn:ontos:policy:o", "type": "Offer", "conflict": "prohibit",
+                             "permission": [{"target": "uc:main.sales", "action": "read", "assigner": "user:o@x.com"}],
+                             "prohibition": [{"target": "uc:main.sales.pii", "action": "use", "assigner": "user:o@x.com"}]},
+                        id="o", name="Offer", version="1.0.0")
+    other = _policy({"permission": [{"target": "uc:main.sales.pii", "action": "read", "assignee": "group:g"}]})
+    plan = _compile(offer, other)
+    assert plan.entitlements == [] and [g.gate for g in plan.gated] == ["workflow"]
+
+
+def test_a_set_inheriting_an_active_offer_gets_no_grant_from_the_offer():
+    """#1085 review: an Offer's permissions reach no one through a child that inherits them."""
+    offer = PolicyInput(doc={"uid": "urn:ontos:policy:o", "type": "Offer", "conflict": "prohibit",
+                             "permission": [{"target": "uc:main.sales", "action": "read", "assigner": "user:o@x.com"}]},
+                        id="o", name="Offer", version="1.0.0")
+    child = _policy({"inheritFrom": ["urn:ontos:policy:o"]})
+    plan = _compile(offer, child)
+    assert plan.entitlements == []
+

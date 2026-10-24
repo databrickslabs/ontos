@@ -222,6 +222,95 @@ class AgreementService:
         return PolicyReleaseManager(self.policies).deliver(db, row.id, user, delivery_service) if row else None
 
 
+# ---------------------------------------------------------------- duties
+
+# Duties only the Agreement's assignee can fulfil (a consumer's own acceptance).
+ASSIGNEE_DUTIES = {"ontos:acknowledgeTerms"}
+
+
+def _assignee_emails(agreement: AccessPolicyDb) -> List[str]:
+    out = []
+    for r in (agreement.body or {}).get("permission") or []:
+        a = r.get("assignee")
+        if isinstance(a, str) and a.lower().startswith(("user:", "mailto:")):
+            email = a.split(":", 1)[1].lower()
+            if email not in out:
+                out.append(email)
+    return out
+
+
+def duty_status(agreement: AccessPolicyDb, viewer: Optional[str], is_admin: bool) -> List[Dict[str, Any]]:
+    """Every duty action on the Agreement's permissions, whether it's fulfilled, and if ``viewer`` may fulfil it."""
+    done = {d.get("action"): d for d in agreement.fulfilled_duties or []}
+    actions: List[str] = []
+    for r in (agreement.body or {}).get("permission") or []:
+        for d in r.get("duty") or []:
+            if d.get("action") and d["action"] not in actions:
+                actions.append(d["action"])
+    is_assignee = bool(viewer) and viewer.lower() in _assignee_emails(agreement)
+    out = []
+    for a in actions:
+        rec = done.get(a)
+        can = rec is None and agreement.status == STATUS_ACTIVE and (
+            is_assignee if a in ASSIGNEE_DUTIES else is_admin)
+        out.append({"action": a, "fulfilled": rec is not None, "fulfilled_by": (rec or {}).get("fulfilled_by"),
+                    "fulfilled_at": (rec or {}).get("fulfilled_at"), "note": (rec or {}).get("note"),
+                    "can_fulfill": can, "fulfilled_by_assignee_only": a in ASSIGNEE_DUTIES})
+    return out
+
+
+def fulfill_duty(db: Session, agreement: AccessPolicyDb, action: str, user: Optional[str], is_admin: bool,
+                 note: Optional[str] = None) -> AccessPolicyDb:
+    """Record a fulfilled duty: terms are accepted by the grantee themself; other duties by an admin."""
+    from datetime import datetime, timezone
+
+    from src.controller.access_policies_manager import AccessPolicyError
+
+    if agreement.policy_type != "Agreement":
+        raise AccessPolicyError("Duties are fulfilled on Agreements (a concrete party's deal)", 409)
+    status = {d["action"]: d for d in duty_status(agreement, user, is_admin)}
+    if action not in status:
+        raise AccessPolicyError(f"'{action}' is not a duty of this Agreement", 404)
+    if status[action]["fulfilled"]:
+        raise AccessPolicyError(f"'{action}' is already fulfilled", 409)
+    if not status[action]["can_fulfill"]:
+        who = "the Agreement's assignee" if action in ASSIGNEE_DUTIES else "an Access Policies admin"
+        raise AccessPolicyError(f"Only {who} can fulfil '{action}'", 403)
+    agreement.fulfilled_duties = list(agreement.fulfilled_duties or []) + [{
+        "action": action, "fulfilled_by": user, "note": note,
+        "fulfilled_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
+    }]
+    db.flush()
+    AgreementService().policies._log_timeline(db, KIND_POLICY, agreement.id,
+                                              f"Duty fulfilled: {action}" + (f" — {note}" if note else ""), user)
+    return agreement
+
+
+def _notify_open_duties(db: Session, agreement: AccessPolicyDb) -> None:
+    """Tell the grantee which terms to accept before the access becomes live. Best-effort."""
+    open_assignee = [d["action"] for d in duty_status(agreement, None, False)
+                     if not d["fulfilled"] and d["fulfilled_by_assignee_only"]]
+    if not open_assignee:
+        return
+    try:
+        import uuid
+        from datetime import datetime, timezone
+
+        from src.models.notifications import Notification, NotificationType
+        from src.repositories.notification_repository import notification_repo
+        for email in _assignee_emails(agreement):
+            with db.begin_nested():
+                notification_repo.create(db, obj_in=Notification(
+                    id=str(uuid.uuid4()), type=NotificationType.ACTION_REQUIRED,
+                    title="Accept the terms of use to activate your access",
+                    description=f"{agreement.name}: your access is granted once you accept the product's terms.",
+                    link=f"/access-terms/{agreement.id}", recipient=email,
+                    created_at=datetime.now(timezone.utc), read=False, can_delete=True,
+                ))
+    except Exception as e:  # pragma: no cover - notification is best-effort
+        logger.warning(f"Could not notify about open duties on {agreement.name}: {e}")
+
+
 # ---------------------------------------------------------------- Access Grants hooks
 
 def _delivery_service() -> Any:
@@ -236,7 +325,10 @@ def on_grant_approved(db: Session, grant: Any, requested_by: Optional[str], appr
     """Called inside the approval transaction. Never raises."""
     try:
         with db.begin_nested():
-            return AgreementService().create_for_grant(db, grant, requested_by=requested_by, approved_by=approved_by)
+            agreement = AgreementService().create_for_grant(db, grant, requested_by=requested_by,
+                                                            approved_by=approved_by)
+        _notify_open_duties(db, agreement)
+        return agreement
     except Exception as e:
         logger.error(f"Could not record Agreement for Access Grant {getattr(grant, 'id', '?')}: {e}", exc_info=True)
         return None

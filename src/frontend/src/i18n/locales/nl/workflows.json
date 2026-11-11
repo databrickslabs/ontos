@@ -93,6 +93,13 @@
       "generate_pdf": "PDF Genereren",
       "deliver": "Afleveren"
     },
+    "layout": {
+      "rearrange": "Herschikken",
+      "rearrangeHint": "Alle stappen automatisch schikken",
+      "confirmTitle": "Alle stappen herschikken?",
+      "confirmDescription": "De stappen worden automatisch geschikt. Je huidige indeling wordt bij het opslaan vervangen.",
+      "confirmAction": "Herschikken"
+    },
     "discard": {
       "description": "Je hebt niet-opgeslagen wijzigingen aan deze workflow. Als je nu weggaat, gaan je wijzigingen verloren.",
       "stay": "Blijven",
@@ -209,7 +216,18 @@
       "selectSource": "Selecteer bron",
       "sourceCurrentUser": "Huidige Gebruiker",
       "sourceProjectName": "Projectnaam",
-      "sourceTimestamp": "Tijdstempel"
+      "sourceTimestamp": "Tijdstempel",
+      "valueMode": "Waarde",
+      "modeFixed": "Vaste waarde",
+      "modeSource": "Waarde uit de uitvoering",
+      "modeNone": "Geen waarde",
+      "fixedValue": "Tagwaarde",
+      "fixedValuePlaceholder": "bijv. vertrouwelijk",
+      "selectValue": "Selecteer een waarde",
+      "noValueHelp": "De tag wordt zonder waarde toegewezen. Een waarde die de entiteit al voor deze tag heeft, blijft behouden.",
+      "sourceEntityName": "Entiteitsnaam",
+      "tagNotFound": "Geen tag heeft deze naam. De stap zet hem dan alleen voor de volgende stappen van de uitvoering.",
+      "fixedValueRequired": "Voer een waarde in, of kies \"Geen waarde\" om de tag zonder waarde toe te wijzen."
     },
     "approval": {
       "approversRole": "Goedkeurders (Rol)",
@@ -314,6 +332,7 @@
       "duplicateStepIds": "Twee stappen hebben dezelfde ID.",
       "stepUnknownReference": "Stap \"{{step}}\" laat zijn {{branch}}-tak wijzen naar \"{{target}}\", die niet in de workflow staat.",
       "stepConfigMissing": "Stap \"{{step}}\" mist verplichte instellingen: {{fields}}.",
+      "assignTagValueSourceUnknown": "Stap \"{{step}}\" gebruikt de onbekende waardebron \"{{source}}\".",
       "branch": {
         "on_pass": "succes",
         "on_fail": "fout"

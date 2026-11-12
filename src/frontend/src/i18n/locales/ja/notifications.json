@@ -230,5 +230,12 @@
       "title": "プロダクトが有効化されました",
       "description": "データプロダクト「{{productName}}」が有効化され、利用できるようになりました。"
     }
+  },
+  "complianceRun": {
+    "title": "コンプライアンス: {{policyName}}",
+    "summary": "ポリシー {{policyName}}: 失敗 {{failedCount}} 件、合格 {{passedCount}} 件。",
+    "failedEntities": "失敗: {{names}}",
+    "passedEntities": "合格: {{names}}",
+    "namesWithMore": "{{names}} ほか {{count}} 件"
   }
 }

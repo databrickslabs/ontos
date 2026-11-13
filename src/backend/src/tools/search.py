@@ -64,17 +64,25 @@ class GlobalSearchTool(BaseTool):
             return ToolResult(success=False, error="Search not available", data={"results": []})
 
         try:
-            # Products and contracts the caller can't read are dropped before
-            # pagination and facets (the REST read rules, src.tools.read_access).
+            # Products and contracts the caller can't read, and projects the
+            # project list hides (as /api/search), are dropped before pagination
+            # and facets (the REST read rules, src.tools.read_access).
             data = ctx.search_manager.query_index(
                 query,
                 type_filter=type,
                 limit=limit,
                 offset=offset,
-                allowed_ids_by_type=read_access.allowed_ids_by_type(ctx, type),
+                allowed_ids_by_type={
+                    **read_access.allowed_ids_by_type(ctx, type),
+                    **read_access.allowed_project_ids_by_type(ctx, type),
+                },
                 # Rows of features without the caller's Read-only level are
-                # dropped too, as /api/search does by feature_id.
-                allowed_features=read_access.allowed_features(ctx),
+                # dropped too, as /api/search does by feature_id; and a user
+                # with no groups gets nothing, as there.
+                allowed_features=(
+                    [] if read_access.is_user_without_groups(ctx)
+                    else read_access.allowed_features(ctx)
+                ),
             )
             logger.info(
                 f"[global_search] SUCCESS: returned {data['returned']} of {data['total_count']} matches"

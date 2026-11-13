@@ -26,6 +26,9 @@ import { useApi } from '@/hooks/use-api';
 import { useToast } from '@/hooks/use-toast';
 import { useFormatLabel } from '@/lib/format-label';
 import { editedProperties, newAssetProperties } from './asset-form-properties';
+import { useStatusOptions } from '@/hooks/use-lifecycle-stage-groups';
+import LifecycleGroupPicker from '@/components/lifecycle/lifecycle-group-picker';
+import { lifecycleErrorText, stageLabel } from '@/lib/lifecycle-stages';
 
 interface AssetFormDialogProps {
   isOpen: boolean;
@@ -128,6 +131,16 @@ export function AssetFormDialog({
     });
     return () => { cancelled = true; };
   }, [isOpen, asset, apiGet]);
+  // The lifecycle stage group of a new asset; the status picker offers its
+  // stages (new asset) or the asset's current stage and allowed next ones
+  const [groupId, setGroupId] = useState<string | null>(null);
+  const statusOptions = useStatusOptions('asset', {
+    entityId: isEdit ? asset?.id : null, groupId: isEdit ? null : groupId, enabled: isOpen,
+  });
+  const initialKey = statusOptions.initial?.key;
+  useEffect(() => {
+    if (isOpen && !isEdit && initialKey) form.setValue('status', initialKey);
+  }, [isOpen, isEdit, initialKey, groupId, form]);
 
   const fetchSchema = useCallback(async () => {
     if (!assetTypeIri) return;
@@ -174,9 +187,10 @@ export function AssetFormDialog({
         }
       }
     } else {
+      setGroupId(null);
       defaults.name = '';
       defaults.description = '';
-      defaults.status = 'draft';
+      defaults.status = initialKey || 'draft';
       defaults.platform = '';
       defaults.location = '';
       defaults.domain_ids = [];
@@ -219,7 +233,7 @@ export function AssetFormDialog({
           ...(properties === undefined ? {} : { properties, properties_mode: 'merge' as const }),
         };
         const response = await apiPut<AssetUpdateResult>(`/api/assets/${asset.id}`, payload);
-        if (response.error) throw new Error(response.error);
+        if (response.error) throw new Error(lifecycleErrorText(response, t));
         // Saved, but e.g. the description could not be written to Unity Catalog
         const warnings = response.data?.warnings ?? [];
         if (warnings.length > 0) {
@@ -238,6 +252,7 @@ export function AssetFormDialog({
           description: values.description || null,
           asset_type_id: assetTypeId,
           status: values.status || 'draft',
+          ...(groupId ? { lifecycle_stage_group_id: groupId } : {}),
           platform: values.platform || null,
           location: values.location || null,
           domain_ids: values.domain_ids || [],
@@ -245,7 +260,7 @@ export function AssetFormDialog({
           properties: Object.keys(properties).length > 0 ? properties : null,
         };
         const response = await apiPost<AssetUpdateResult>('/api/assets', payload);
-        if (response.error) throw new Error(response.error);
+        if (response.error) throw new Error(lifecycleErrorText(response, t));
         // Created, but e.g. the description could not be written to Unity Catalog
         const warnings = response.data?.warnings ?? [];
         if (warnings.length > 0) {
@@ -324,6 +339,14 @@ export function AssetFormDialog({
                     </FormItem>
                   )}
                 />
+                {!isEdit && (
+                  <LifecycleGroupPicker
+                    groups={statusOptions.groups}
+                    value={groupId}
+                    onChange={setGroupId}
+                    id="asset-lifecycle-group"
+                  />
+                )}
                 <div className="grid grid-cols-2 gap-4">
                   <FormField
                     control={form.control}
@@ -339,10 +362,11 @@ export function AssetFormDialog({
                             </SelectTrigger>
                           </FormControl>
                           <SelectContent>
-                            <SelectItem value="draft">{t('common:assetForm.status.draft')}</SelectItem>
-                            <SelectItem value="active">{t('common:assetForm.status.active')}</SelectItem>
-                            <SelectItem value="deprecated">{t('common:assetForm.status.deprecated')}</SelectItem>
-                            <SelectItem value="retired">{t('common:assetForm.status.retired')}</SelectItem>
+                            {statusOptions.options.map((stage) => (
+                              <SelectItem key={stage.key} value={stage.key}>
+                                {stageLabel(stage, t)}
+                              </SelectItem>
+                            ))}
                           </SelectContent>
                         </Select>
                         <FormMessage />

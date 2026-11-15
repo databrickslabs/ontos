@@ -352,7 +352,7 @@ export default function DataContractDetails() {
     canApprove: canApproveContractLifecycle,
     canEditInPlace,
     isPersonalDraft,
-    awaitingReview: contract ? awaitsReviewDecision(contract) : false,
+    awaitingReview: contract ? awaitsReviewDecision(contract, contractGroups) : false,
   })
 
   // View mode state for filtering sections - initialize from localStorage
@@ -1800,7 +1800,7 @@ export default function DataContractDetails() {
             </Button>
           )}
           {contract &&
-            isContractPublishable(contract) &&
+            isContractPublishable(contract, contractGroups) &&
             canWriteContracts && (
               <Button
                 variant="outline"
@@ -2724,7 +2724,7 @@ export default function DataContractDetails() {
                     size="sm"
                     variant="outline"
                     onClick={() => setIsLinkProductDialogOpen(true)}
-                    disabled={!contract || !isContractPublishable(contract)}
+                    disabled={!contract || !isContractPublishable(contract, contractGroups)}
                   >
                     <Plus className="h-4 w-4 mr-1.5" />
                     {t('data-contracts:detailsView.linkedProducts.linkExisting', 'Link to Existing Product')}
@@ -2732,7 +2732,7 @@ export default function DataContractDetails() {
                   <Button
                     size="sm"
                     onClick={() => setIsCreateProductDialogOpen(true)}
-                    disabled={!contract || !isContractPublishable(contract)}
+                    disabled={!contract || !isContractPublishable(contract, contractGroups)}
                   >
                     <Plus className="h-4 w-4 mr-1.5" />
                     {t('data-contracts:detailsView.linkedProducts.createProduct', 'Create Data Product')}
@@ -2752,7 +2752,7 @@ export default function DataContractDetails() {
                   <div className="text-sm text-muted-foreground mb-4">
                     {t('data-contracts:detailsView.linkedProducts.emptyHint', 'Create a data product that uses this contract to govern a deliverable')}
                   </div>
-                  {contract && isContractPublishable(contract) ? (
+                  {contract && isContractPublishable(contract, contractGroups) ? (
                     <Button onClick={() => setIsCreateProductDialogOpen(true)}>
                       <Plus className="h-4 w-4 mr-2" />
                       {t('data-contracts:detailsView.linkedProducts.createProduct', 'Create Data Product')}

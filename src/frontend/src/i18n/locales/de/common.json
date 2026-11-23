@@ -10,6 +10,7 @@
     "delete": "Löschen",
     "deleteSelected": "Ausgewählte löschen ({{count}})",
     "edit": "Bearbeiten",
+    "rename": "Umbenennen",
     "add": "Hinzufügen",
     "create": "Erstellen",
     "update": "Aktualisieren",
@@ -42,6 +43,7 @@
     "discard": "Verwerfen",
     "apply": "Anwenden",
     "select": "Auswählen",
+    "done": "Fertig",
     "remove": "Entfernen",
     "link": "Verknüpfen",
     "unlink": "Verknüpfung lösen",
@@ -356,7 +358,10 @@
       "data_asset_review": "Asset-Prüfung",
       "job": "Job",
       "subscription": "Abonnement",
-      "user": "Benutzer"
+      "user": "Benutzer",
+      "ontology_concept": "Konzept",
+      "ontology_collection": "Sammlung",
+      "concept_changeset": "Konzept-Änderungssatz"
     },
     "stepTypes": {
       "validation": "Validierung",
@@ -636,6 +641,8 @@
   "edit": "Bearbeiten",
   "error": "Fehler",
   "home": "Startseite",
+  "loading": "Wird geladen…",
+  "optional": "(optional)",
   "refresh": "Aktualisieren",
   "retry": "Erneut versuchen",
   "save": "Speichern",

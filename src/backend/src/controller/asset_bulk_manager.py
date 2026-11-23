@@ -138,6 +138,19 @@ def _parse_properties(raw: Optional[str]) -> Optional[Dict[str, Any]]:
         raise ValueError(f"Invalid JSON in properties: {raw[:100]}")
 
 
+def _row_properties_update(
+    properties: Optional[Dict[str, Any]], stored: Optional[Dict[str, Any]],
+) -> Dict[str, Any]:
+    """The ``properties`` field of an update row, as ``AssetUpdate`` keyword arguments.
+
+    A row's properties replace the stored ones, as on ``PUT /api/assets/{id}``. An
+    empty properties cell sets nothing: the stored properties are kept.
+    """
+    if properties is None:
+        return {}
+    return {"properties": properties}
+
+
 def _format_properties(props: Optional[dict]) -> str:
     if not props:
         return ""
@@ -164,6 +177,15 @@ class AssetBulkManager:
         if self._assets_manager is None or not properties:
             return
         self._assets_manager._validate_properties(db, type_id, properties)
+
+    def _validate_kept_properties(
+        self, db: Session, type_id: UUID, properties: Optional[Dict[str, Any]], existing: Any,
+    ) -> None:
+        """An empty properties cell keeps the stored properties: when the row changes the
+        asset's type, they must fit the new type's schema. Raises ValidationError (422)."""
+        if properties is not None or str(existing.asset_type_id) == str(type_id):
+            return
+        self._validate_row_properties(db, type_id, dict(existing.properties or {}))
 
     def index_committed_import(self, db: Session, result: "ImportResult") -> None:
         """Index the assets an import wrote, in one batch. Call only after the DB commit.
@@ -555,6 +577,13 @@ class AssetBulkManager:
                 except (ValueError, Exception):
                     existing = None
                 if existing:
+                    try:
+                        self._validate_kept_properties(db, type_id, preview_props, existing)
+                    except ValidationError as e:
+                        item.message = str(e.detail)
+                        result.errors += 1
+                        result.items.append(item)
+                        continue
                     item.action = ImportAction.UPDATE
                     item.existing_asset_id = str(existing.id)
                     result.will_update += 1
@@ -691,6 +720,13 @@ class AssetBulkManager:
                         result.errors += 1
                         result.items.append(item)
                         continue
+                    try:
+                        self._validate_kept_properties(db, type_id, properties, existing)
+                    except ValidationError as e:
+                        item.message = str(e.detail)
+                        result.errors += 1
+                        result.items.append(item)
+                        continue
 
                     update_data = AssetUpdate(
                         name=name,
@@ -698,7 +734,7 @@ class AssetBulkManager:
                         asset_type_id=type_id,
                         platform=platform_val,
                         location=location_val,
-                        properties=properties,
+                        **_row_properties_update(properties, existing.properties),
                         tags=tags,
                         status=status_val,
                     )
@@ -719,7 +755,7 @@ class AssetBulkManager:
                     if existing:
                         update_data = AssetUpdate(
                             description=description,
-                            properties=properties,
+                            **_row_properties_update(properties, existing.properties),
                             tags=tags,
                             status=status_val,
                         )

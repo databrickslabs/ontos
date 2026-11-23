@@ -84,6 +84,8 @@ VALUES
 -- Observed decisions: 120 budget approvals over the last 60 days, on three promotions.
 -- About one in seven actors is an unidentified contractor (the link is not VERIFIED), and one
 -- in four approvals is escalated (the VP sign-off rule reads it). Fully generated from range().
+-- The context also carries the operands the AR's checks read (expected_margin_pct, has_vp_sign_off):
+-- a row missing one is skipped, so without them no row can be measured.
 INSERT INTO `demo`.`arf_adm`.`observed_decision_provenance`
 SELECT
   concat('obs-', lpad(cast(id AS STRING), 4, '0')),
@@ -99,7 +101,9 @@ SELECT
   NULL,
   concat('{"value": "', cast(12 + id % 6 AS STRING), '%", "budget_usd": ', cast(150000 + id * 1000 AS STRING),
          ', "market": "DE", "channel": "modern-trade", "escalated": ',
-         CASE WHEN id % 4 = 0 THEN 'true' ELSE 'false' END, '}'),
+         CASE WHEN id % 4 = 0 THEN 'true' ELSE 'false' END,
+         ', "has_vp_sign_off": ', CASE WHEN id % 4 = 0 THEN 'true' ELSE 'false' END,
+         ', "expected_margin_pct": ', cast(14 + id % 8 AS STRING), '}'),
   'REPORTED',
   true
 FROM range(1, 121);

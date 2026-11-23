@@ -268,6 +268,14 @@ def test_the_demo_seed_creates_exactly_the_pinned_tables():
     assert created == set(adm.TABLES)
 
 
+def test_the_demo_seed_carries_the_operands_the_trade_promotion_checks_read():
+    # A row without an operand a check reads is skipped; with none carried, the DNA-Coefficient
+    # cannot be measured (the Trade Promotion AR's margin check and VP sign-off duty read these).
+    seed = (BACKEND_SRC / "data" / "adm" / "adm_demo_seed.sql").read_text()
+    assert '"expected_margin_pct": ' in seed
+    assert '"has_vp_sign_off": ' in seed
+
+
 def test_the_ddl_endpoint_text_is_idempotent_ddl():
     text = AuthorityAdmManager().ddl("lab.adm_test")
     assert "CREATE SCHEMA IF NOT EXISTS `lab`.`adm_test`" in text

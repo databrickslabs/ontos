@@ -266,7 +266,7 @@ INSERT INTO authority_relations (
  0.1500, 'actual-exceeds-documented',
  '{"people": 0.08,"policy": 0.07,"structural": 0.0}',
  NOW() - INTERVAL '6 hours', 0.3000, NULL,
- '0 6 * * 1',
+ '0 0 6 ? * MON',
  4, NOW() - INTERVAL '6 hours',
  142, 128, 14,
  NOW() - INTERVAL '210 days', NOW(), 'system@demo'),
@@ -290,7 +290,7 @@ INSERT INTO authority_relations (
  0.0800, 'documented-exceeds-actual',
  '{"people": 0.04,"policy": 0.04,"structural": 0.0}',
  NOW() - INTERVAL '12 hours', 0.3000, NULL,
- '0 2 * * *',
+ '0 0 2 * * ?',
  4, NOW() - INTERVAL '12 hours',
  8, 7, 1,
  NOW() - INTERVAL '400 days', NOW(), 'system@demo'),
@@ -338,7 +338,7 @@ INSERT INTO authority_relations (
  0.4200, 'actual-exceeds-documented',
  '{"people": 0.15,"policy": 0.22,"structural": 0.05}',
  NOW() - INTERVAL '3 days', 0.3000, NULL,
- '0 5 * * 1',
+ '0 0 5 ? * MON',
  3, NOW() - INTERVAL '3 days',
  47, 31, 16,
  NOW() - INTERVAL '120 days', NOW(), 'system@demo'),
@@ -405,7 +405,7 @@ INSERT INTO authority_criteria (id, relation_id, name, rule, failure_message, di
 ('0a200005-0005-4000-8000-000000000005', '0a000003-0005-4000-8000-000000000003', 'Ontos Role Request Sponsor', 'MATCH (r:RoleRequest) ASSERT r.sponsor_role IN [''Data Steward'', ''Domain Owner'']', 'Role request has no sponsor, or the sponsor is not a Data Steward or Domain Owner.', 'documented-exceeds-actual', 0.8, 'people', 1, true, '{"kind": "migrated", "id": "01100005-0005-4000-8000-000000000005"}', NOW()),
 ('0a200006-0005-4000-8000-000000000006', '0a000003-0005-4000-8000-000000000003', 'Ontos Role Request Expiry', 'MATCH (r:RoleRequest) ASSERT r.has_expiry_date = true', 'Role request does not carry an expiry date — indefinite grants are not permitted.', 'neutral', 0.6, 'policy', 2, true, '{"kind": "migrated", "id": "01100006-0005-4000-8000-000000000006"}', NOW()),
 ('0a200007-0005-4000-8000-000000000007', '0a000004-0005-4000-8000-000000000004', 'Data Product No Active Consumers', 'MATCH (d:DataProduct) ASSERT d.active_consumer_count = 0', 'Data product still has active downstream consumers and cannot be decommissioned.', 'actual-exceeds-documented', 1.0, 'policy', 1, true, '{"kind": "migrated", "id": "01100007-0005-4000-8000-000000000007"}', NOW()),
-('0a200008-0005-4000-8000-000000000008', '0a000004-0005-4000-8000-000000000004', 'Data Product Retention Plan Approved', 'MATCH (d:DataProduct) ASSERT d.retention_plan_approved = true', 'Decommission request has no approved retention/archival plan.', 'documented-exceeds-actual', 0.9, 'structural', 2, true, '{"kind": "migrated", "id": "01100008-0005-4000-8000-000000000008"}', NOW()),
+('0a200008-0005-4000-8000-000000000008', '0a000004-0005-4000-8000-000000000004', 'Data Product Retention Plan Approved', 'MATCH (d:DataProduct) ASSERT d.retention_plan_approved = true', 'Decommission request has no approved retention/archival plan.', 'documented-exceeds-actual', 0.9, 'structural', 2, true, '{"kind": "migrated", "id": "01100008-0005-4000-8000-000000000008"}', NOW())
 ON CONFLICT (id) DO NOTHING;
 
 

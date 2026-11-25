@@ -3,7 +3,7 @@ import { screen } from '@testing-library/react';
 import { renderWithProviders } from '@/test/utils';
 import { useNotificationsStore } from '@/stores/notifications-store';
 import type { Notification } from '@/types/notification';
-import RequiredActionsSection from './required-actions-section';
+import RequiredActionsSection, { approvalEntityName } from './required-actions-section';
 
 function approval(
   id: string, entityName: string, extra: Record<string, unknown> = {},
@@ -28,7 +28,9 @@ function approval(
 
 describe('RequiredActionsSection workflow approvals', () => {
   beforeEach(() => {
-    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+    // A new response per call: the approve dialog's admin check loads the permissions
+    // store too, and a response body can be read only once
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async () =>
       new Response(JSON.stringify({ contracts: [], products: [] }), {
         status: 200,
         headers: { 'Content-Type': 'application/json' },
@@ -75,5 +77,20 @@ describe('RequiredActionsSection workflow approvals', () => {
     renderWithProviders(<RequiredActionsSection />);
 
     expect(await screen.findByText('Read But Pending')).toBeInTheDocument();
+  });
+});
+
+describe('approvalEntityName (#1615)', () => {
+  it("names an access request's entity by the backend's name, never the requester's", () => {
+    expect(approvalEntityName({
+      entity_type: 'access_grant', entity_name: 'Spoofed', underlying_entity_name: 'Orders',
+      underlying_entity_id: 'p-1',
+    })).toBe('Orders');
+    expect(approvalEntityName({
+      entity_type: 'access_grant', entity_name: 'Spoofed', underlying_entity_id: 'p-1',
+    })).toBe('p-1');
+    expect(approvalEntityName({ entity_type: 'data_product', entity_name: 'Orders' }))
+      .toBe('Orders');
+    expect(approvalEntityName(null)).toBe('');
   });
 });

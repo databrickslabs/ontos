@@ -280,6 +280,12 @@ class Settings(BaseSettings):
     # Access Policies: separation of duties holds for admins too. Only for a single-admin setup
     # (a demo, a sandbox): let an Access Policies admin approve what they authored or submitted.
     ACCESS_POLICIES_ALLOW_SELF_APPROVAL: bool = Field(False, env='ACCESS_POLICIES_ALLOW_SELF_APPROVAL')
+    # Approved Access Grants become ODRL Agreements; when on, each Agreement is shipped right
+    # away as an agreement-scoped release through the active Delivery Modes.
+    ACCESS_AGREEMENTS_AUTO_DELIVER: bool = Field(False, env='ACCESS_AGREEMENTS_AUTO_DELIVER')
+    # Revoking / expiring an Access Grant ships its Agreement's revocation right away (only grants
+    # Ontos applied, per the Grant Ledger, can be revoked — safe even if Agreements were never delivered).
+    ACCESS_AGREEMENTS_AUTO_REVOKE: bool = Field(True, env='ACCESS_AGREEMENTS_AUTO_REVOKE')
 
     # Manifest Signing settings
     # Ed25519 private keys for signing data product manifests (ADR Decision 7).

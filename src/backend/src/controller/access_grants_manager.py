@@ -17,6 +17,7 @@ from typing import Any, Dict, Iterable, List, Optional, Tuple
 from sqlalchemy.orm import Session
 
 from src.common.api_errors import CodedValueError
+from src.controller import access_agreements
 from src.common.timestamps import utc_now
 from src.common.logging import get_logger
 from src.db_models.access_grants import (
@@ -596,6 +597,9 @@ class AccessGrantsManager:
             expires_at=expires_at,
             granted_by=decided_by,
         )
+        # Record the deal as an ODRL Agreement (Access Policies); best-effort, never blocks approval.
+        agreement = access_agreements.on_grant_approved(db, grant_db, request.requester_email, decided_by)
+        access_agreements.queue_delivery(db, [agreement], decided_by, revoke=False)
         self._request_repo.update_status(
             db, request.id, status=AccessGrantRequestStatus.APPROVED.value,
             handled_by=decided_by, admin_message=message,
@@ -953,6 +957,8 @@ class AccessGrantsManager:
         grant = self._grant_repo.revoke(db, grant_id, revoked_by, reason)
         if not grant:
             raise ValueError(f"Grant {grant_id} not found")
+        ended = access_agreements.on_grant_ended(db, grant.id, revoked_by, reason or "Access Grant revoked")
+        access_agreements.queue_delivery(db, ended, revoked_by, revoke=True)
         
         db.commit()
         
@@ -1103,6 +1109,8 @@ class AccessGrantsManager:
         expired = self._grant_repo.get_expired(db)
         for grant in expired:
             self._grant_repo.mark_expired(db, grant.id)
+            ended = access_agreements.on_grant_ended(db, grant.id, "system", "Access Grant expired")
+            access_agreements.queue_delivery(db, ended, "system", revoke=True)
             self._trigger_expiry_workflow(db, grant)
             results["expired_marked"] += 1
             results["workflows_triggered"] += 1

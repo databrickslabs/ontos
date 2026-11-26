@@ -124,7 +124,10 @@
     "created": "__TODO__ Created",
     "updated": "__TODO__ Saved",
     "saveFailed": "__TODO__ Could not save",
-    "incompleteRules": "__TODO__ Some rules are incomplete"
+    "incompleteRules": "__TODO__ Some rules are incomplete",
+    "offerFor": "__TODO__ Terms for data product",
+    "offerForNone": "__TODO__ Not linked to a product",
+    "offerForHint": "__TODO__ Every Agreement concluded for this product (approved access request) inherits this Offer's prohibitions and obligations. An Offer itself grants nobody access."
   },
   "rules": {
     "empty": "__TODO__ No rules yet.",
@@ -240,7 +243,10 @@
     "updated": "__TODO__ Updated",
     "noTags": "__TODO__ No tags",
     "linkedConcepts": "__TODO__ Linked concepts",
-    "linkFailed": "__TODO__ Could not update concept link"
+    "linkFailed": "__TODO__ Could not update concept link",
+    "fromAccessGrant": "__TODO__ Recorded from an approved Access Grant",
+    "offerFor": "__TODO__ Terms of use (Offer) for data product",
+    "subjectMissing": "__TODO__ (product no longer exists)"
   },
   "releases": {
     "hint": "__TODO__ A release compiles all active policies for a target into concrete grants, diffs them against the Grant Ledger and ships the change through the Delivery Modes after review.",
@@ -252,7 +258,8 @@
     "errorCount": "__TODO__ {{count}} errors",
     "kind": {
       "policy": "__TODO__ Policy release",
-      "revocation": "__TODO__ Revocation"
+      "revocation": "__TODO__ Revocation",
+      "agreement": "__TODO__ Agreement"
     },
     "status": {
       "draft": "__TODO__ Draft",
@@ -363,5 +370,27 @@
     "statusReleased": "__TODO__ No longer tracked",
     "preexisting": "__TODO__ pre-existing",
     "preexistingTitle": "__TODO__ Already on the platform when Ontos applied it — Ontos never revokes it"
+  },
+  "duties": {
+    "title": "__TODO__ Duties",
+    "openHint": "__TODO__ {{count}} open — the access is granted once every duty is fulfilled.",
+    "allDone": "__TODO__ All duties are fulfilled.",
+    "fulfilledBy": "__TODO__ Fulfilled by {{who}} on {{at}}",
+    "byGrantee": "__TODO__ To be accepted by the grantee",
+    "byAdmin": "__TODO__ To be fulfilled by an Access Policies admin",
+    "accept": "__TODO__ Accept the terms",
+    "markFulfilled": "__TODO__ Mark as fulfilled",
+    "open": "__TODO__ Open",
+    "note": "__TODO__ Note (optional)",
+    "failed": "__TODO__ Could not fulfil the duty",
+    "done": "__TODO__ {{duty}} fulfilled"
+  },
+  "terms": {
+    "title": "__TODO__ Terms of use",
+    "myRequests": "__TODO__ My requests",
+    "notFound": "__TODO__ Agreement not found, or you are not its party.",
+    "grants": "__TODO__ Your access",
+    "prohibitions": "__TODO__ Not permitted",
+    "obligations": "__TODO__ Obligations"
   }
 }

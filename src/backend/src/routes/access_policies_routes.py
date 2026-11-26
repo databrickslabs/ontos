@@ -4,10 +4,15 @@ from typing import Any, List, Optional
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request
 
 from src.common import odrl
-from src.common.authorization import PermissionChecker, is_user_feature_admin
+from src.common.authorization import (
+    PermissionChecker,
+    enforce_feature_permission,
+    is_user_feature_admin,
+)
 from src.common.dependencies import AuditCurrentUserDep, DBSessionDep
 from src.common.features import FeatureAccessLevel
 from src.common.logging import get_logger
+from src.common.manager_dependencies import get_delivery_service
 from src.controller.access_policies_manager import (
     KIND_ASSET_COLLECTION,
     KIND_AUDIENCE,
@@ -15,14 +20,18 @@ from src.controller.access_policies_manager import (
     AccessPoliciesManager,
     AccessPolicyError,
 )
-from src.common.manager_dependencies import get_delivery_service
-from src.controller.access_policy_releases_manager import TARGETS, PolicyReleaseManager, uc_object_kind_resolver
+from src.controller.access_policy_releases_manager import (
+    TARGETS,
+    PolicyReleaseManager,
+    uc_object_kind_resolver,
+)
 from src.models.access_policies import (
     AccessPolicyCreate,
     AccessPolicyUpdate,
     CheckAccessRequest,
     CollectionCreate,
     CollectionUpdate,
+    DutyFulfillRequest,
     NewVersionRequest,
     PolicyImportRequest,
     PolicyValidateRequest,
@@ -75,6 +84,36 @@ async def _is_admin(request: Request, user: Any) -> bool:
         return await is_user_feature_admin(email, groups, FEATURE_ID, request)
     except Exception:  # pragma: no cover - auth backends vary per env
         return False
+
+
+async def _subject_guard(request: Request, db: Any, user: Any) -> Any:
+    """Who may make an Offer the terms of a Data Product: an Access Policies admin, or the
+    product's owners — a member of its owner team or of its project (membership-based, no
+    substring-admin shortcut)."""
+    email = _email(user)
+    is_admin = await _is_admin(request, user)
+    groups = list(getattr(user, "groups", None) or []) if email else []
+
+    def can_manage(product: Any) -> bool:
+        if is_admin:
+            return True
+        if not email:
+            return False
+        try:
+            from src.controller.teams_manager import teams_manager
+            if product.owner_team_id and any(str(getattr(t, "id", "")) == str(product.owner_team_id)
+                                             for t in teams_manager.get_teams_for_user(db, email, groups)):
+                return True
+            if product.project_id:
+                from src.common.config import get_settings
+                from src.controller.projects_manager import projects_manager
+                return bool(projects_manager.is_user_project_member(
+                    db=db, user_identifier=email, user_groups=groups or [],
+                    project_id=str(product.project_id), settings=get_settings()))
+        except Exception:  # pragma: no cover - fail closed
+            logger.exception("Ownership check for Offer subject failed")
+        return False
+    return can_manage
 
 
 # ------------------------------------------------------------------ profile
@@ -131,6 +170,87 @@ async def policy_validation(entity_id: str, request: Request, db: DBSessionDep, 
         "issues": issues,
         "activation_problems": manager.activation_problems(db, KIND_POLICY, row),
     }
+
+
+@router.get("/agreements/{entity_id}")
+async def agreement_for_party(entity_id: str, request: Request, db: DBSessionDep, current_user: AuditCurrentUserDep):
+    """An Agreement as its party sees it: what it grants, the terms it binds, and the open duties."""
+    from src.controller import access_agreements
+    is_admin = await _is_admin(request, current_user)
+    row = await _agreement_for_party(request, db, current_user, entity_id, is_admin)
+    body = row.body or {}
+
+    def brief(rules: List[Any]) -> List[Any]:
+        return [{"action": r.get("action"), "target": r.get("target"),
+                 "constraint": r.get("constraint") or []} for r in rules or []]
+    return {
+        "id": row.id, "name": row.name, "description": row.description, "status": row.status,
+        "policy_type": row.policy_type, "access_grant_id": row.access_grant_id,
+        "permissions": brief(body.get("permission")), "prohibitions": brief(body.get("prohibition")),
+        "obligations": brief(body.get("obligation")),
+        "duties": access_agreements.duty_status(row, _email(current_user), is_admin),
+    }
+
+
+@router.get("/policies/{entity_id}/duties")
+async def agreement_duties(entity_id: str, request: Request, db: DBSessionDep, current_user: AuditCurrentUserDep):
+    """Duties on an Agreement: which are fulfilled, and which the caller may fulfil.
+
+    Readable by the Agreement's own assignee (consumers usually lack the Access Policies feature)
+    or with Access Policies read access."""
+    from src.controller import access_agreements
+    is_admin = await _is_admin(request, current_user)
+    row = await _agreement_for_party(request, db, current_user, entity_id, is_admin)
+    return access_agreements.duty_status(row, _email(current_user), is_admin)
+
+
+async def _agreement_for_party(request: Request, db: Any, user: Any, entity_id: str, is_admin: bool) -> Any:
+    """The Agreement if the caller is its assignee or may read Access Policies; 404 otherwise."""
+    from src.controller import access_agreements
+    from src.db_models.access_policies import AccessPolicyDb
+    row = db.get(AccessPolicyDb, entity_id)
+    email = (_email(user) or "").lower()
+    if row is not None and row.policy_type == "Agreement" and email in access_agreements._assignee_emails(row):
+        return row
+    try:
+        await enforce_feature_permission(FEATURE_ID, FeatureAccessLevel.READ_ONLY, user, request)
+    except HTTPException:
+        raise HTTPException(status_code=404, detail="Access Policy not found") from None
+    try:
+        return manager.require_visible(db, KIND_POLICY, entity_id, _email(user), is_admin)
+    except AccessPolicyError as e:
+        raise _http(e) from None
+
+
+@router.post("/policies/{entity_id}/duties/fulfill")
+async def fulfill_agreement_duty(entity_id: str, request: Request, db: DBSessionDep, current_user: AuditCurrentUserDep,
+                                 payload: DutyFulfillRequest = Body(...)):
+    """Fulfil a duty: the grantee accepts the terms (read access is enough — it's their own deal);
+    other duties need an Access Policies admin. With auto-delivery on, now-unconditional grants ship."""
+    from src.controller import access_agreements
+    is_admin = await _is_admin(request, current_user)
+    try:
+        row = await _agreement_for_party(request, db, current_user, entity_id, is_admin)
+        row = access_agreements.fulfill_duty(db, row, payload.action, _email(current_user), is_admin, payload.note)
+        db.commit()
+    except AccessPolicyError as e:
+        raise _http(e)
+    if not access_agreements.open_duties(row):
+        access_agreements.auto_deliver(db, [row], _email(current_user), revoke=False)
+    return access_agreements.duty_status(row, _email(current_user), is_admin)
+
+
+@router.get("/offers")
+async def offers_for_entity(request: Request, db: DBSessionDep, current_user: AuditCurrentUserDep,
+                            entity_type: str = Query(..., description="data_product"),
+                            entity_id: str = Query(...),
+                            include_inactive: bool = Query(False), _: bool = _READ):
+    """Offers (terms of use) stated for an entity, e.g. a Data Product's access terms."""
+    is_admin = await _is_admin(request, current_user)
+    rows = [r for r in manager.offers_for(db, entity_type, entity_id, active_only=not include_inactive)
+            if manager._visible(r, _email(current_user), is_admin)]
+    manager.prefetch_subject_names(db, rows)
+    return [manager.to_read_dict(db, KIND_POLICY, r) for r in rows]
 
 
 # ------------------------------------------------- releases & ledger (Phase 2)
@@ -295,6 +415,8 @@ def _register_kind(segment: str, kind: str, create_model: Any, update_model: Any
         is_admin = await _is_admin(request, current_user)
         rows = manager.list(db, kind, include_history=include_history, status=status,
                             viewer=_email(current_user), is_admin=is_admin)
+        if kind == KIND_POLICY:
+            manager.prefetch_subject_names(db, rows)
         return [manager.to_read_dict(db, kind, r) for r in rows]
 
     async def get_entity(entity_id: str, request: Request, db: DBSessionDep, current_user: AuditCurrentUserDep,
@@ -305,10 +427,11 @@ def _register_kind(segment: str, kind: str, create_model: Any, update_model: Any
             raise _http(e)
         return manager.to_read_dict(db, kind, row)
 
-    async def create_entity(db: DBSessionDep, current_user: AuditCurrentUserDep,
+    async def create_entity(request: Request, db: DBSessionDep, current_user: AuditCurrentUserDep,
                             payload: create_model = Body(...), _: bool = _WRITE):  # type: ignore[valid-type]
         try:
-            row = manager.create(db, kind, payload, _email(current_user))
+            guard = await _subject_guard(request, db, current_user) if kind == KIND_POLICY else None
+            row = manager.create(db, kind, payload, _email(current_user), can_manage_subject=guard)
         except AccessPolicyError as e:
             raise _http(e)
         return manager.to_read_dict(db, kind, row)
@@ -317,7 +440,8 @@ def _register_kind(segment: str, kind: str, create_model: Any, update_model: Any
                             payload: update_model = Body(...), _: bool = _WRITE):  # type: ignore[valid-type]
         try:
             await _visible_row(request, db, current_user, entity_id)
-            row = manager.update(db, kind, entity_id, payload, _email(current_user))
+            guard = await _subject_guard(request, db, current_user) if kind == KIND_POLICY else None
+            row = manager.update(db, kind, entity_id, payload, _email(current_user), can_manage_subject=guard)
         except AccessPolicyError as e:
             raise _http(e)
         return manager.to_read_dict(db, kind, row)

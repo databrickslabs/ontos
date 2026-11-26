@@ -28,6 +28,7 @@ from sqlalchemy import event
 from sqlalchemy.orm import Session, sessionmaker
 
 from src.common import odrl
+from src.common import policy_targets as pt
 from src.common import uc_policy_adapter as uc
 from src.common.config import get_settings
 from src.common.logging import get_logger
@@ -193,24 +194,60 @@ class AgreementService:
 
     # ------------------------------------------------------------ delivery
 
-    def prepare_release(self, db: Session, agreements: List[AccessPolicyDb], user: Optional[str], *,
-                        revoke: bool = False, resolve_object_kind: Any = None) -> Optional[AccessPolicyReleaseDb]:
-        """An auto-approved release with only these Agreements' changes (None if there is nothing to ship).
+    def prepare_releases(self, db: Session, agreements: List[AccessPolicyDb], user: Optional[str], *,
+                         revoke: bool = False, resolve_object_kind: Any = None) -> List[AccessPolicyReleaseDb]:
+        """Auto-approved releases with only these Agreements' changes — one per target their assets fall in.
 
         Uses the regular compile-vs-ledger diff and keeps the entries whose provenance includes one
         of the Agreements: grants to add (or expiry updates, e.g. a renewal) when provisioning; grants
-        to revoke / stop tracking when revoking.
+        to revoke / stop tracking when revoking. Revocations also go through deprecated targets:
+        they still track (and must revoke) what they granted.
         """
-        from src.controller.access_policy_releases_manager import R_APPROVED, PolicyReleaseManager
+        from src.controller.access_policy_releases_manager import PolicyReleaseManager
 
         uids = {a.uid for a in agreements}
         if not uids:
-            return None
+            return []
         rm = PolicyReleaseManager(self.policies)
-        compiled = rm.compile(db, uc.TARGET_UC, resolve_object_kind=resolve_object_kind)
+        refs = list(dict.fromkeys(
+            t for a in agreements for r in (a.body or {}).get("permission") or []
+            for t in [r.get("target")] if isinstance(t, str) and odrl.securable_prefix(t)))
+        targets: Dict[str, Any] = {}
+        uncovered = []
+        for ref in refs:
+            adapter = pt.adapter_for_ref(ref)
+            target = rm.target_for(db, adapter.system, adapter.native_name(ref).lower(),
+                                   include_deprecated=revoke) if adapter else None
+            if target is None:
+                uncovered.append(ref)
+            else:
+                targets.setdefault(target.key, target)
+        if uncovered:
+            logger.warning("No target covers %s — not delivered", ", ".join(uncovered))
+        rows = []
+        for target in targets.values():
+            row = self._prepare_for(db, rm, target, agreements, uids, user, revoke, resolve_object_kind)
+            if row is not None:
+                rows.append(row)
+        return rows
+
+    def prepare_release(self, db: Session, agreements: List[AccessPolicyDb], user: Optional[str], *,
+                        revoke: bool = False, resolve_object_kind: Any = None) -> Optional[AccessPolicyReleaseDb]:
+        """The first of :meth:`prepare_releases` (single-target callers / tests)."""
+        rows = self.prepare_releases(db, agreements, user, revoke=revoke, resolve_object_kind=resolve_object_kind)
+        return rows[0] if rows else None
+
+    def _prepare_for(self, db: Session, rm: Any, target: Any, agreements: List[AccessPolicyDb], uids: set,
+                     user: Optional[str], revoke: bool,
+                     resolve_object_kind: Any = None) -> Optional[AccessPolicyReleaseDb]:
+        from src.controller.access_policy_releases_manager import R_APPROVED
+
+        # The object-kind resolver reads Unity Catalog: only for UC names.
+        compiled = rm.compile(db, target.key, include_deprecated=revoke,
+                              resolve_object_kind=resolve_object_kind if target.adapter.system == uc.TARGET_UC else None)
         changes = compiled["changes"]
         # What the ledger says each tracked grant came from (the compile only knows the new sources).
-        tracked = {tuple(g.key): g.sources or [] for g in (uc.UCGrant.from_dict(r) for r in rm.ledger(db, uc.TARGET_UC))}
+        tracked = {tuple(g.key): g.sources or [] for g in (uc.UCGrant.from_dict(r) for r in rm.ledger(db, target.key))}
 
         def mine(cat: str, *, ledger_side: bool = False) -> List[uc.UCGrant]:
             def ours(g: uc.UCGrant) -> bool:
@@ -229,10 +266,10 @@ class AgreementService:
         if scoped.empty:
             return None
         out = scoped.to_dict()
-        out["sql"] = uc.render_sql(scoped)
+        out["sql"] = target.adapter.render_sql(scoped, target)
         names = ", ".join(a.name for a in agreements)
         row = rm._insert(db, AccessPolicyReleaseDb(
-            target=uc.TARGET_UC, release_kind=KIND_AGREEMENT_RELEASE, status=R_APPROVED,
+            target=target.key, release_kind=KIND_AGREEMENT_RELEASE, status=R_APPROVED,
             notes=f"{'Revocation of' if revoke else 'Provisioning'} {names}",
             plan={"compiled_at": compiled["plan"]["compiled_at"]},
             changes=out, issues=[], ledger_fingerprint=compiled["ledger_fingerprint"],
@@ -244,14 +281,16 @@ class AgreementService:
 
     def deliver(self, db: Session, agreements: List[AccessPolicyDb], user: Optional[str], delivery_service: Any, *,
                 revoke: bool = False) -> Optional[AccessPolicyReleaseDb]:
-        """Prepare and deliver in one transaction (tests / callers that own the commit)."""
+        """Prepare and deliver in one transaction (tests / callers that own the commit); returns the first release."""
         from src.controller.access_policy_releases_manager import PolicyReleaseManager
 
         from src.controller.access_policy_releases_manager import kind_resolver_for
 
-        row = self.prepare_release(db, agreements, user, revoke=revoke,
-                                   resolve_object_kind=kind_resolver_for(delivery_service))
-        return PolicyReleaseManager(self.policies).deliver(db, row.id, user, delivery_service) if row else None
+        rm = PolicyReleaseManager(self.policies)
+        delivered = [rm.deliver(db, row.id, user, delivery_service)
+                     for row in self.prepare_releases(db, agreements, user, revoke=revoke,
+                                                      resolve_object_kind=kind_resolver_for(delivery_service))]
+        return delivered[0] if delivered else None
 
 
 # ---------------------------------------------------------------- duties
@@ -334,7 +373,7 @@ def fulfill_duty(db: Session, agreement: AccessPolicyDb, action: str, user: Opti
     from src.controller.access_policies_manager import AccessPolicyError
 
     if agreement.policy_type != "Agreement":
-        raise AccessPolicyError("Duties are fulfilled on Agreements (a concrete party's deal)", 409)
+        raise AccessPolicyError("Duties are fulfilled on Agreements (a concrete party's deal)", 409, code="duty_not_agreement")
     action = odrl.term_key(action) or action
     if action not in odrl.ACTIONS and f"ontos:{action}" in odrl.ACTIONS:
         action = f"ontos:{action}"
@@ -343,13 +382,15 @@ def fulfill_duty(db: Session, agreement: AccessPolicyDb, action: str, user: Opti
                  .with_for_update().populate_existing().one())
     status = {d["action"]: d for d in duty_status(agreement, user, is_admin, db)}
     if action not in status:
-        raise AccessPolicyError(f"'{action}' is not a duty of this Agreement", 404)
+        raise AccessPolicyError(f"'{action}' is not a duty of this Agreement", 404, code="not_a_duty", params={"action": action})
     if status[action]["fulfilled"]:
-        raise AccessPolicyError(f"'{action}' is already fulfilled", 409)
+        raise AccessPolicyError(f"'{action}' is already fulfilled", 409, code="duty_fulfilled", params={"action": action})
     if not status[action]["can_fulfill"]:
         who = ("the Agreement's assignee" if action in ASSIGNEE_DUTIES
                else "an Access Policies admin other than the Agreement's assignee")
-        raise AccessPolicyError(f"Only {who} can fulfil '{action}'", 403)
+        raise AccessPolicyError(f"Only {who} can fulfil '{action}'", 403,
+                                code="duty_assignee_only" if action in ASSIGNEE_DUTIES else "duty_admin_only",
+                                params={"action": action})
     agreement.fulfilled_duties = list(agreement.fulfilled_duties or []) + [{
         "action": action, "fulfilled_by": user, "note": note,
         # Accepting the terms is personal: recorded for this party only.
@@ -483,7 +524,7 @@ def auto_deliver(db: Session, agreements: List[AccessPolicyDb], user: Optional[s
     enabled = settings.ACCESS_AGREEMENTS_AUTO_REVOKE if revoke else settings.ACCESS_AGREEMENTS_AUTO_DELIVER
     if not agreements or not enabled:
         return
-    from src.controller.access_policy_releases_manager import R_FAILED, PolicyReleaseManager, kind_resolver_for
+    from src.controller.access_policy_releases_manager import kind_resolver_for
 
     service = _delivery_service()
     if service is None or not service.get_active_modes():
@@ -495,16 +536,20 @@ def auto_deliver(db: Session, agreements: List[AccessPolicyDb], user: Optional[s
         logger.warning("Agreement %s not delivered: no Delivery Mode available — a policy release is needed", what)
         return
     try:
-        row = AgreementService().prepare_release(db, agreements, user, revoke=revoke,
-                                                 resolve_object_kind=kind_resolver_for(service))
+        release_ids = [r.id for r in AgreementService().prepare_releases(
+            db, agreements, user, revoke=revoke, resolve_object_kind=kind_resolver_for(service))]
         db.commit()
     except Exception as e:
         db.rollback()
         logger.error("Could not prepare the agreement release: %s", e, exc_info=True)
         return
-    if row is None:
-        return
-    release_id = row.id
+    for release_id in release_ids:
+        _deliver_one(db, release_id, user, service)
+
+
+def _deliver_one(db: Session, release_id: str, user: Optional[str], service: Any) -> None:
+    from src.controller.access_policy_releases_manager import R_FAILED, PolicyReleaseManager
+
     try:
         PolicyReleaseManager().deliver(db, release_id, user, service)
         db.commit()

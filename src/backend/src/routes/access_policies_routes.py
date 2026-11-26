@@ -1,9 +1,13 @@
-"""API routes for Access Policies (W3C ODRL 2.2): policies, audiences, asset collections."""
-from typing import Any, List, Optional
+"""API routes for Access Policies (W3C ODRL 2.2): policies, audiences, asset collections, targets."""
+from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request
+from fastapi.responses import Response
+from starlette.concurrency import run_in_threadpool
 
 from src.common import odrl
+from src.common.odrl_shacl import shapes_turtle, validate_jsonld
+from src.common import policy_targets as pt
 from src.common.authorization import (
     PermissionChecker,
     enforce_feature_permission,
@@ -17,11 +21,11 @@ from src.controller.access_policies_manager import (
     KIND_ASSET_COLLECTION,
     KIND_AUDIENCE,
     KIND_POLICY,
+    KIND_TARGET,
     AccessPoliciesManager,
     AccessPolicyError,
 )
 from src.controller.access_policy_releases_manager import (
-    TARGETS,
     PolicyReleaseManager,
     uc_object_kind_resolver,
 )
@@ -41,6 +45,8 @@ from src.models.access_policies import (
     ReleasePreviewRequest,
     RevokeExpiredRequest,
     StatusChangeRequest,
+    TargetCreate,
+    TargetUpdate,
 )
 
 logger = get_logger(__name__)
@@ -60,9 +66,13 @@ def _email(user: Any) -> Optional[str]:
 
 
 def _http(e: AccessPolicyError) -> HTTPException:
-    detail: Any = str(e)
+    """``detail: {code, message, params[, problems, problem_details]}`` — clients translate the code."""
+    detail: Dict[str, Any] = {"code": getattr(e, "code", "access_policy_error"), "message": str(e),
+                              "params": getattr(e, "params", {}) or {}}
     if e.details:
-        detail = {"message": str(e), "problems": e.details}
+        detail["problems"] = [str(p) for p in e.details] if isinstance(e.details, list) else e.details
+        if isinstance(e.details, list):
+            detail["problem_details"] = odrl.problem_dicts(e.details)
     return HTTPException(status_code=e.status_code, detail=detail)
 
 
@@ -72,7 +82,8 @@ _ADMIN_STATUSES = {"approved", "active"}
 
 def _require_admin_to_approve(status: str, is_admin: bool) -> None:
     if status in _ADMIN_STATUSES and not is_admin:
-        raise AccessPolicyError("Approving or activating needs Access Policies admin rights", 403)
+        raise AccessPolicyError("Approving or activating needs Access Policies admin rights", 403,
+                                code="approve_needs_admin")
 
 
 async def _is_admin(request: Request, user: Any) -> bool:
@@ -124,6 +135,13 @@ async def get_profile(_: bool = _READ):
     return odrl.profile_vocabulary()
 
 
+@router.get("/profile/shacl")
+async def get_profile_shacl(_: bool = _READ):
+    """SHACL shapes (Turtle) that validate ODRL policies against the Ontos profile in any SHACL engine."""
+    return Response(shapes_turtle(), media_type="text/turtle",
+                    headers={"Content-Disposition": 'attachment; filename="ontos-odrl-shapes.ttl"'})
+
+
 @router.post("/validate")
 async def validate_policy(db: DBSessionDep, payload: PolicyValidateRequest = Body(...), _: bool = _READ):
     issues = manager.validate_body(db, payload.policy_type, payload.conflict, payload.inherit_from, payload.rules)
@@ -157,6 +175,22 @@ async def export_policy(entity_id: str, request: Request, db: DBSessionDep, curr
     return manager.to_jsonld(db, row)
 
 
+@router.get("/policies/{entity_id}/shacl")
+async def validate_policy_shacl(entity_id: str, request: Request, db: DBSessionDep, current_user: AuditCurrentUserDep,
+                                _: bool = _READ):
+    """The policy's JSON-LD export validated against the Ontos ODRL SHACL shapes (pySHACL, offline)."""
+    try:
+        row = manager.require_visible(db, KIND_POLICY, entity_id, _email(current_user), await _is_admin(request, current_user))
+    except AccessPolicyError as e:
+        raise _http(e)
+    doc = manager.to_jsonld(db, row)
+    try:
+        return await run_in_threadpool(validate_jsonld, doc)
+    except Exception as e:  # pragma: no cover - malformed stored body
+        logger.warning("SHACL validation failed for policy %s: %s", row.id, type(e).__name__)
+        raise HTTPException(status_code=422, detail="The policy could not be validated against the SHACL shapes")
+
+
 @router.get("/policies/{entity_id}/validation")
 async def policy_validation(entity_id: str, request: Request, db: DBSessionDep, current_user: AuditCurrentUserDep,
                             _: bool = _READ):
@@ -165,10 +199,12 @@ async def policy_validation(entity_id: str, request: Request, db: DBSessionDep, 
     except AccessPolicyError as e:
         raise _http(e)
     issues = manager.validate_body(db, row.policy_type, row.conflict, row.inherit_from or [], row.body or {})
+    problems = manager.activation_problems(db, KIND_POLICY, row)
     return {
         "valid": not any(i["severity"] == "error" for i in issues),
         "issues": issues,
-        "activation_problems": manager.activation_problems(db, KIND_POLICY, row),
+        "activation_problems": problems,
+        "activation_problem_details": odrl.problem_dicts(problems),
     }
 
 
@@ -273,11 +309,13 @@ def _kind_resolver(delivery_service: Any) -> Any:
     return uc_object_kind_resolver(ws) if ws else None
 
 
-@router.get("/targets")
-async def list_targets(delivery_service: Any = Depends(get_delivery_service), _: bool = _READ):
-    """Compile targets and the Delivery Modes currently enabled in Settings."""
+@router.get("/compile-targets")
+async def list_compile_targets(db: DBSessionDep, delivery_service: Any = Depends(get_delivery_service),
+                               _: bool = _READ):
+    """Targets releases can compile for, the available adapters, and the Delivery Modes enabled in Settings."""
     modes = [m.value for m in delivery_service.get_active_modes()] if delivery_service else []
-    return {"targets": [{"key": t, "label": "Unity Catalog"} for t in TARGETS], "delivery_modes": modes}
+    return {"targets": [t.to_dict() for t in releases.targets(db)],
+            "systems": [a.describe() for a in pt.adapters()], "delivery_modes": modes}
 
 
 # Endpoints below that call the Databricks SDK (grants, object-kind lookups) are plain ``def``
@@ -350,7 +388,8 @@ def deliver_release(release_id: str, db: DBSessionDep, current_user: AuditCurren
     try:
         row = releases.deliver(db, release_id, _email(current_user), delivery_service, payload.modes)
     except (AccessPolicyError, ValueError) as e:
-        raise _http(e if isinstance(e, AccessPolicyError) else AccessPolicyError(str(e)))
+        raise _http(e if isinstance(e, AccessPolicyError) else AccessPolicyError(
+            str(e), code="delivery_failed", params={"reason": str(e)}))
     return releases.to_read_dict(row)
 
 
@@ -400,10 +439,39 @@ def revoke_expired(db: DBSessionDep, current_user: AuditCurrentUserDep,
             "revoked": (row.changes or {}).get("remove", []) if row else []}
 
 
+# ------------------------------------------------- drift (report only, Phase 4)
+
+@router.get("/drift-reports")
+async def list_drift_reports(db: DBSessionDep, target: Optional[str] = Query(None),
+                             limit: int = Query(50, ge=1, le=500), _: bool = _READ):
+    return [releases.drift_to_dict(r) for r in releases.drift_reports(db, target, limit)]
+
+
+@router.get("/drift-reports/{report_id}")
+async def get_drift_report(report_id: str, db: DBSessionDep, _: bool = _READ):
+    try:
+        return releases.drift_to_dict(releases.drift_report(db, report_id), full=True)
+    except AccessPolicyError as e:
+        raise _http(e)
+
+
+@router.post("/drift-reports", status_code=201)
+def reconcile_target(db: DBSessionDep, current_user: AuditCurrentUserDep,
+                     payload: RevokeExpiredRequest = Body(default_factory=RevokeExpiredRequest),
+                     delivery_service: Any = Depends(get_delivery_service), _: bool = _ADMIN):
+    """Read live grants for a target's ledger and store a drift report (changes nothing)."""
+    try:
+        # The target's adapter picks the reader (UC: the GrantManager) — never UC for another platform.
+        row = releases.reconcile(db, payload.target, _grant_manager(delivery_service), _email(current_user))
+    except AccessPolicyError as e:
+        raise _http(e)
+    return releases.drift_to_dict(row, full=True)
+
+
 # ------------------------------------------------- generic per-kind CRUD
 
-def _register_kind(segment: str, kind: str, create_model: Any, update_model: Any) -> None:
-    """Register list/get/create/update/delete/versions/status for one entity kind."""
+def _register_kind(segment: str, kind: str, create_model: Any, update_model: Any, write: Any = _WRITE) -> None:
+    """Register list/get/create/update/delete/versions/status for one entity kind (``write`` guards changes)."""
 
     async def _visible_row(request: Request, db: Any, current_user: Any, entity_id: str) -> Any:
         return manager.require_visible(db, kind, entity_id, _email(current_user), await _is_admin(request, current_user))
@@ -419,6 +487,10 @@ def _register_kind(segment: str, kind: str, create_model: Any, update_model: Any
                             viewer=_email(current_user), is_admin=is_admin)
         if kind == KIND_POLICY:
             manager.prefetch_subject_names(db, rows)
+        elif kind == KIND_TARGET:
+            counts = manager.tracked_counts(db)
+            for r in rows:
+                r._tracked_grants = counts.get(r.key, 0)
         return [manager.to_read_dict(db, kind, r) for r in rows]
 
     async def get_entity(entity_id: str, request: Request, db: DBSessionDep, current_user: AuditCurrentUserDep,
@@ -430,7 +502,7 @@ def _register_kind(segment: str, kind: str, create_model: Any, update_model: Any
         return manager.to_read_dict(db, kind, row)
 
     async def create_entity(request: Request, db: DBSessionDep, current_user: AuditCurrentUserDep,
-                            payload: create_model = Body(...), _: bool = _WRITE):  # type: ignore[valid-type]
+                            payload: create_model = Body(...), _: bool = write):  # type: ignore[valid-type]
         try:
             guard = await _subject_guard(request, db, current_user) if kind == KIND_POLICY else None
             row = manager.create(db, kind, payload, _email(current_user), can_manage_subject=guard)
@@ -439,7 +511,7 @@ def _register_kind(segment: str, kind: str, create_model: Any, update_model: Any
         return manager.to_read_dict(db, kind, row)
 
     async def update_entity(entity_id: str, request: Request, db: DBSessionDep, current_user: AuditCurrentUserDep,
-                            payload: update_model = Body(...), _: bool = _WRITE):  # type: ignore[valid-type]
+                            payload: update_model = Body(...), _: bool = write):  # type: ignore[valid-type]
         try:
             await _visible_row(request, db, current_user, entity_id)
             guard = await _subject_guard(request, db, current_user) if kind == KIND_POLICY else None
@@ -449,7 +521,7 @@ def _register_kind(segment: str, kind: str, create_model: Any, update_model: Any
         return manager.to_read_dict(db, kind, row)
 
     async def delete_entity(entity_id: str, request: Request, db: DBSessionDep, current_user: AuditCurrentUserDep,
-                            _: bool = _WRITE):
+                            _: bool = write):
         try:
             await _visible_row(request, db, current_user, entity_id)
             manager.delete(db, kind, entity_id, _email(current_user))
@@ -477,7 +549,7 @@ def _register_kind(segment: str, kind: str, create_model: Any, update_model: Any
         ]
 
     async def new_version(entity_id: str, request: Request, db: DBSessionDep, current_user: AuditCurrentUserDep,
-                          payload: NewVersionRequest = Body(...), _: bool = _WRITE):
+                          payload: NewVersionRequest = Body(...), _: bool = write):
         try:
             await _visible_row(request, db, current_user, entity_id)
             row = manager.create_new_version(db, kind, entity_id, payload.new_version,
@@ -487,7 +559,7 @@ def _register_kind(segment: str, kind: str, create_model: Any, update_model: Any
         return manager.to_read_dict(db, kind, row)
 
     async def change_status(entity_id: str, request: Request, db: DBSessionDep, current_user: AuditCurrentUserDep,
-                            payload: StatusChangeRequest = Body(...), _: bool = _WRITE):
+                            payload: StatusChangeRequest = Body(...), _: bool = write):
         try:
             await _visible_row(request, db, current_user, entity_id)
             is_admin = await _is_admin(request, current_user)
@@ -521,6 +593,8 @@ def _register_kind(segment: str, kind: str, create_model: Any, update_model: Any
 _register_kind("policies", KIND_POLICY, AccessPolicyCreate, AccessPolicyUpdate)
 _register_kind("audiences", KIND_AUDIENCE, CollectionCreate, CollectionUpdate)
 _register_kind("asset-collections", KIND_ASSET_COLLECTION, CollectionCreate, CollectionUpdate)
+# Where grants get pushed is an administrative decision.
+_register_kind("targets", KIND_TARGET, TargetCreate, TargetUpdate, write=_ADMIN)
 
 
 def register_routes(app):

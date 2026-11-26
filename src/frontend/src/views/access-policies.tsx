@@ -1,11 +1,12 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { ColumnDef } from '@tanstack/react-table';
-import { FileUp, Plus, ShieldCheck } from 'lucide-react';
+import { FileDown, FileUp, Plus, ShieldCheck } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { DataTable } from '@/components/ui/data-table';
+import { ListViewSkeleton } from '@/components/common/list-view-skeleton';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Textarea } from '@/components/ui/textarea';
@@ -20,11 +21,12 @@ import AccessStatusBadge from '@/components/access-policies/access-status-badge'
 import CheckAccessPanel from '@/components/access-policies/check-access-panel';
 import GrantLedgerPanel from '@/components/access-policies/grant-ledger-panel';
 import ReleasesPanel from '@/components/access-policies/releases-panel';
-import type { AccessCollection, AccessEntity, AccessKind, AccessPolicy } from '@/types/access-policy';
+import { errorText } from '@/lib/access-policy-text';
+import type { AccessCollection, AccessEntity, AccessKind, AccessPolicy, AccessTarget } from '@/types/access-policy';
 import { KIND_SEGMENT } from '@/types/access-policy';
 
 const FEATURE_ID = 'access-policies';
-const TABS = ['policies', 'audiences', 'asset-collections', 'check', 'releases', 'ledger'] as const;
+const TABS = ['policies', 'audiences', 'asset-collections', 'check', 'releases', 'ledger', 'targets'] as const;
 type Tab = (typeof TABS)[number];
 
 export default function AccessPolicies() {
@@ -43,7 +45,8 @@ export default function AccessPolicies() {
   const [policies, setPolicies] = useState<AccessPolicy[]>([]);
   const [audiences, setAudiences] = useState<AccessCollection[]>([]);
   const [collections, setCollections] = useState<AccessCollection[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [targets, setTargets] = useState<AccessTarget[]>([]);
+  const [loaded, setLoaded] = useState(false);
   const [createKind, setCreateKind] = useState<AccessKind | null>(null);
   const [importOpen, setImportOpen] = useState(false);
   const [importText, setImportText] = useState('');
@@ -55,16 +58,17 @@ export default function AccessPolicies() {
   }, [setStaticSegments, setDynamicTitle, t]);
 
   const load = useCallback(async () => {
-    setLoading(true);
-    const [p, a, c] = await Promise.all([
+    const [p, a, c, tg] = await Promise.all([
       get<AccessPolicy[]>('/api/access-policies/policies'),
       get<AccessCollection[]>('/api/access-policies/audiences'),
       get<AccessCollection[]>('/api/access-policies/asset-collections'),
+      get<AccessTarget[]>('/api/access-policies/targets'),
     ]);
     setPolicies(Array.isArray(p.data) ? p.data : []);
     setAudiences(Array.isArray(a.data) ? a.data : []);
     setCollections(Array.isArray(c.data) ? c.data : []);
-    setLoading(false);
+    setTargets(Array.isArray(tg.data) ? tg.data : []);
+    setLoaded(true);
   }, [get]);
 
   useEffect(() => {
@@ -170,6 +174,37 @@ export default function AccessPolicies() {
     [commonColumns, t],
   );
 
+  const targetColumns = useMemo<ColumnDef<AccessTarget>[]>(
+    () => [
+      ...commonColumns<AccessTarget>().slice(0, 3),
+      {
+        accessorKey: 'key',
+        header: t('access-policies:targets.key'),
+        cell: ({ row }) => <code className="text-xs">{row.original.key}</code>,
+      },
+      {
+        accessorKey: 'system',
+        header: t('access-policies:targets.system'),
+        cell: ({ row }) => <Badge variant="outline">{row.original.system_label}</Badge>,
+      },
+      {
+        id: 'scope',
+        header: t('access-policies:targets.scope'),
+        cell: ({ row }) => (
+          <span className="text-xs text-muted-foreground">
+            {row.original.scope.length ? row.original.scope.join(', ') : t('access-policies:targets.scopeAll')}
+          </span>
+        ),
+      },
+      {
+        accessorKey: 'tracked_grants',
+        header: t('access-policies:targets.tracked'),
+        cell: ({ row }) => <span className="text-xs">{row.original.tracked_grants}</span>,
+      },
+    ],
+    [commonColumns, t],
+  );
+
   const openDetail = (kind: AccessKind, id: string) => navigate(`/access-policies/${KIND_SEGMENT[kind]}/${id}`);
 
   const doImport = async () => {
@@ -182,7 +217,7 @@ export default function AccessPolicies() {
     }
     const res = await post<AccessPolicy>('/api/access-policies/policies/import', { document: doc });
     if (res.error || !res.data) {
-      toast({ title: t('access-policies:import.failed'), description: res.error || '', variant: 'destructive' });
+      toast({ title: t('access-policies:import.failed'), description: errorText(t, res), variant: 'destructive' });
       return;
     }
     toast({ title: t('access-policies:import.done') });
@@ -191,8 +226,13 @@ export default function AccessPolicies() {
     openDetail('policy', res.data.id);
   };
 
+  // Targets decide where grants get pushed: admin only (mirrors the API).
+  // Skeleton until the first load returns; later reloads keep the rows.
+  const listOrSkeleton = (table: ReactNode) =>
+    loaded ? table : <ListViewSkeleton columns={6} rows={5} toolbarButtons={2} />;
+
   const newButton = (kind: AccessKind) =>
-    canWrite ? (
+    (kind === 'target' ? canAdmin : canWrite) ? (
       <Button size="sm" onClick={() => setCreateKind(kind)}>
         <Plus className="mr-1 h-4 w-4" /> {t(`access-policies:list.new.${kind}`)}
       </Button>
@@ -223,51 +263,62 @@ export default function AccessPolicies() {
           <TabsTrigger value="check">{t('access-policies:tabs.check')}</TabsTrigger>
           <TabsTrigger value="releases">{t('access-policies:tabs.releases')}</TabsTrigger>
           <TabsTrigger value="ledger">{t('access-policies:tabs.ledger')}</TabsTrigger>
+          <TabsTrigger value="targets">
+            {t('access-policies:tabs.targets')} ({targets.length})
+          </TabsTrigger>
         </TabsList>
 
         <TabsContent value="policies" className="pt-4">
-          <DataTable
-            columns={policyColumns}
-            data={policies}
-            searchColumn="name"
-            isLoading={loading}
-            storageKey="access-policies-list"
-            onRowClick={(row) => openDetail('policy', row.original.id)}
-            toolbarActions={
-              <div className="flex gap-2">
-                {canWrite && (
-                  <Button size="sm" variant="outline" onClick={() => setImportOpen(true)}>
-                    <FileUp className="mr-1 h-4 w-4" /> {t('access-policies:list.import')}
+          {listOrSkeleton(
+            <DataTable
+              columns={policyColumns}
+              data={policies}
+              searchColumn="name"
+              storageKey="access-policies-list"
+              onRowClick={(row) => openDetail('policy', row.original.id)}
+              toolbarActions={
+                <div className="flex gap-2">
+                  <Button size="sm" variant="outline" asChild>
+                    <a href="/api/access-policies/profile/shacl" download="ontos-odrl-shapes.ttl" title={t('access-policies:list.shaclHint')}>
+                      <FileDown className="mr-1 h-4 w-4" /> {t('access-policies:list.shacl')}
+                    </a>
                   </Button>
-                )}
-                {newButton('policy')}
-              </div>
-            }
-          />
+                  {canWrite && (
+                    <Button size="sm" variant="outline" onClick={() => setImportOpen(true)}>
+                      <FileUp className="mr-1 h-4 w-4" /> {t('access-policies:list.import')}
+                    </Button>
+                  )}
+                  {newButton('policy')}
+                </div>
+              }
+            />,
+          )}
         </TabsContent>
         <TabsContent value="audiences" className="pt-4">
           <p className="mb-3 text-sm text-muted-foreground">{t('access-policies:list.audiencesHint')}</p>
-          <DataTable
-            columns={collectionColumns}
-            data={audiences}
-            searchColumn="name"
-            isLoading={loading}
-            storageKey="access-audiences-list"
-            onRowClick={(row) => openDetail('audience', row.original.id)}
-            toolbarActions={newButton('audience')}
-          />
+          {listOrSkeleton(
+            <DataTable
+              columns={collectionColumns}
+              data={audiences}
+              searchColumn="name"
+              storageKey="access-audiences-list"
+              onRowClick={(row) => openDetail('audience', row.original.id)}
+              toolbarActions={newButton('audience')}
+            />,
+          )}
         </TabsContent>
         <TabsContent value="asset-collections" className="pt-4">
           <p className="mb-3 text-sm text-muted-foreground">{t('access-policies:list.collectionsHint')}</p>
-          <DataTable
-            columns={collectionColumns}
-            data={collections}
-            searchColumn="name"
-            isLoading={loading}
-            storageKey="access-asset-collections-list"
-            onRowClick={(row) => openDetail('asset_collection', row.original.id)}
-            toolbarActions={newButton('asset_collection')}
-          />
+          {listOrSkeleton(
+            <DataTable
+              columns={collectionColumns}
+              data={collections}
+              searchColumn="name"
+              storageKey="access-asset-collections-list"
+              onRowClick={(row) => openDetail('asset_collection', row.original.id)}
+              toolbarActions={newButton('asset_collection')}
+            />,
+          )}
         </TabsContent>
         <TabsContent value="check" className="pt-4">
           <CheckAccessPanel />
@@ -277,6 +328,19 @@ export default function AccessPolicies() {
         </TabsContent>
         <TabsContent value="ledger" className="pt-4">
           <GrantLedgerPanel canAdmin={canAdmin} />
+        </TabsContent>
+        <TabsContent value="targets" className="pt-4">
+          <p className="mb-3 text-sm text-muted-foreground">{t('access-policies:targets.hint')}</p>
+          {listOrSkeleton(
+            <DataTable
+              columns={targetColumns}
+              data={targets}
+              searchColumn="name"
+              storageKey="access-targets-list"
+              onRowClick={(row) => openDetail('target', row.original.id)}
+              toolbarActions={newButton('target')}
+            />,
+          )}
         </TabsContent>
       </Tabs>
 

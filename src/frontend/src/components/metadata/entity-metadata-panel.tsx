@@ -22,7 +22,7 @@ import { Badge } from '@/components/ui/badge';
 import { useSharedAssets, useMergedMetadata, attachSharedAsset, RichTextItem, LinkItem, DocumentItem, MetadataAttachment } from '@/hooks/use-entity-metadata';
 import { previewDocuments, rewriteImageLinks } from '@/lib/metadata-image-links';
 
-export type EntityKind = 'data_domain' | 'data_product' | 'data_contract' | 'concept' | 'collection' | 'compliance_policy' | 'access_policy' | 'access_audience' | 'access_asset_collection' | 'access_policy_release' | 'asset';
+export type EntityKind = 'data_domain' | 'data_product' | 'data_contract' | 'concept' | 'collection' | 'compliance_policy' | 'access_policy' | 'access_audience' | 'access_asset_collection' | 'access_target' | 'access_policy_release' | 'asset';
 
 interface Props {
   entityId: string;

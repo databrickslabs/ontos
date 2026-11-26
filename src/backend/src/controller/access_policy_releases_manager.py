@@ -17,6 +17,7 @@ them are separate: the ledger is what drives time-bound (GDPR) revocation —
 release through the same Delivery Modes.
 """
 import hashlib
+import json
 from datetime import datetime, timezone
 from types import SimpleNamespace
 from typing import Any, Callable, Dict, List, Optional, Tuple
@@ -25,6 +26,8 @@ from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from src.common import odrl
+from src.common import policy_targets as pt
 from src.common import uc_policy_adapter as uc
 from src.common.logging import get_logger
 from src.common.odrl_compiler import PolicyInput, compile_policies
@@ -32,7 +35,10 @@ from src.controller.access_policies_manager import (
     KIND_ASSET_COLLECTION,
     KIND_AUDIENCE,
     KIND_POLICY,
+    KIND_TARGET,
     STATUS_ACTIVE,
+    STATUS_DEPRECATED,
+    STATUS_NEEDS_REVIEW,
     AccessPoliciesManager,
     AccessPolicyError,
     _self_approval_allowed,
@@ -40,6 +46,7 @@ from src.controller.access_policies_manager import (
 )
 from src.db_models.access_policies import (
     ENTITY_TYPE_RELEASE,
+    AccessDriftReportDb,
     AccessGrantLedgerDb,
     AccessPolicyReleaseDb,
 )
@@ -47,7 +54,8 @@ from src.repositories.access_policies_repository import repo_for
 
 logger = get_logger(__name__)
 
-TARGETS = (uc.TARGET_UC,)
+# Default target while no Unity Catalog Access Target is configured.
+TARGETS = (pt.BUILTIN_UC.key,)
 
 KIND_POLICY_RELEASE = "policy"
 KIND_REVOCATION = "revocation"
@@ -87,6 +95,8 @@ LEDGER_REVOKED = "revoked"
 LEDGER_RELEASED = "released"
 
 LIVE_DIFF_MAX_SECURABLES = 200
+# The scheduled reconcile isn't interactive: it may read many more securables.
+RECONCILE_MAX_SECURABLES = 2000
 
 
 def _now() -> datetime:
@@ -116,11 +126,60 @@ def _is_revocation(row: Any) -> bool:
 
 def _ledger_grant(row: AccessGrantLedgerDb) -> uc.UCGrant:
     return uc.UCGrant(row.principal, row.securable_type, row.securable_name, row.privilege,
-                      row.expires_at, bool(row.implied), list(row.sources or []), bool(row.preexisting))
+                      row.expires_at, bool(row.implied), list(row.sources or []), bool(row.preexisting),
+                      row.spec)
 
 
 def _key(row: Any) -> uc.GrantKey:
     return (row.principal, row.securable_type, row.securable_name, row.privilege)
+
+
+def abac_config() -> Any:
+    """UC ABAC strategies enabled by configuration (off unless the UDFs are configured)."""
+    from src.common.config import get_settings
+    from src.common.odrl_compiler import AbacConfig
+
+    st = get_settings()
+    row_filter = getattr(st, "ACCESS_POLICIES_ABAC_ROW_FILTER_FUNCTION", None) or None
+    return AbacConfig(mask_function=getattr(st, "ACCESS_POLICIES_ABAC_MASK_FUNCTION", None) or None,
+                      row_filter_function=row_filter,
+                      spatial_tag=getattr(st, "ACCESS_POLICIES_SPATIAL_COLUMN_TAG", None) or "region",
+                      has_tagged_column=column_tag_checker(st) if row_filter else None)
+
+
+def column_tag_checker(settings: Any) -> Any:
+    """table -> has a column with the tag? via information_schema on the configured warehouse.
+
+    None (can't tell) when no workspace client / warehouse is available; callers fail closed.
+    """
+    cache: Dict[Tuple[str, str], Optional[bool]] = {}
+
+    def check(table: str, tag: str) -> Optional[bool]:
+        if (table, tag) in cache:
+            return cache[(table, tag)]
+        verdict: Optional[bool] = None
+        try:
+            from databricks.sdk.service.sql import StatementParameterListItem
+
+            from src.controller.grant_manager import get_grant_manager
+            ws = get_grant_manager().workspace_client
+            warehouse = getattr(settings, "DATABRICKS_WAREHOUSE_ID", None)
+            if ws and warehouse:
+                catalog, schema, name = table.split(".")
+                res = ws.statement_execution.execute_statement(
+                    statement=(f"SELECT count(*) FROM `{catalog.replace('`', '``')}`.information_schema.column_tags "
+                               "WHERE schema_name = :s AND table_name = :t AND tag_name = :g"),
+                    warehouse_id=warehouse, wait_timeout="30s",
+                    parameters=[StatementParameterListItem(name="s", value=schema),
+                                StatementParameterListItem(name="t", value=name),
+                                StatementParameterListItem(name="g", value=tag)])
+                rows = (res.result.data_array if res and res.result else None) or []
+                verdict = bool(rows) and int(rows[0][0]) > 0
+        except Exception as e:  # can't tell → fail closed upstream
+            logger.warning("Column tag check for %s failed: %s", table, e)
+        cache[(table, tag)] = verdict
+        return verdict
+    return check
 
 
 class PolicyReleaseManager:
@@ -130,15 +189,57 @@ class PolicyReleaseManager:
     # ------------------------------------------------------------ helpers
 
     @staticmethod
-    def _target(target: str) -> str:
-        if target not in TARGETS:
-            raise AccessPolicyError(f"Unknown target '{target}'. Supported: {', '.join(TARGETS)}", 400)
-        return target
+    def targets(db: Session, *, include_deprecated: bool = False) -> List[pt.ResolvedTarget]:
+        """Configured targets (active Access Targets) plus the built-in UC one while no UC target is active.
+
+        ``include_deprecated`` adds targets whose families are only deprecated: they take no new
+        compiles but must still deliver pending releases and revoke what they track.
+        """
+        live = (STATUS_ACTIVE, STATUS_NEEDS_REVIEW)
+        rows = [t for t in repo_for(KIND_TARGET).list_all(db) if t.status in live + (STATUS_DEPRECATED,)]
+        by_key: Dict[str, Any] = {}
+        for t in rows:
+            if t.status in live or include_deprecated:
+                cur = by_key.get(t.key)
+                if cur is None or (cur.status not in live and t.status in live):
+                    by_key[t.key] = t
+        out: List[pt.ResolvedTarget] = []
+        for key in sorted(by_key):
+            t = by_key[key]
+            adapter = pt.get_adapter(t.system)
+            if adapter is None:
+                logger.warning("Access target %s uses unknown system %s — skipped", key, t.system)
+                continue
+            out.append(pt.ResolvedTarget(
+                key=key, label=t.name, adapter=adapter, scope=list(t.scope or []),
+                delivery_modes=list(t.delivery_modes or []), reconcile_schedule=t.reconcile_schedule,
+                drift_policy=t.drift_policy or pt.DRIFT_REPORT, entity_id=t.id, connection=dict(t.connection or {})))
+        # The unscoped built-in only stands in while no UC target exists at all: a deprecated one
+        # still owns its securables, and bringing back "everything, any mode" would bypass it.
+        if not any(t.system == pt.BUILTIN_UC.adapter.system for t in rows):
+            out.insert(0, pt.BUILTIN_UC)
+        return out
+
+    def resolve(self, db: Session, key: str, *, include_deprecated: bool = False) -> pt.ResolvedTarget:
+        options = self.targets(db, include_deprecated=include_deprecated)
+        found = next((t for t in options if t.key == key), None)
+        if found is None:
+            raise AccessPolicyError(f"Unknown target '{key}'. Available: {', '.join(t.key for t in options)}", 400,
+                                    code="unknown_target", params={"key": key, "available": ", ".join(t.key for t in options)})
+        return found
+
+    def target_for(self, db: Session, system: str, name: str, *,
+                   include_deprecated: bool = False) -> Optional[pt.ResolvedTarget]:
+        """The target of ``system`` whose scope covers ``name`` (a native securable name)."""
+        for t in self.targets(db, include_deprecated=include_deprecated):
+            if t.adapter.system == system and (not t.scope or any(pt.inside(name, s) for s in t.scope)):
+                return t
+        return None
 
     def require(self, db: Session, release_id: str) -> AccessPolicyReleaseDb:
         row = db.get(AccessPolicyReleaseDb, release_id)
         if not row:
-            raise AccessPolicyError("Release not found", 404)
+            raise AccessPolicyError("Release not found", 404, code="release_not_found")
         return row
 
     def _log_timeline(self, db: Session, row: AccessPolicyReleaseDb, message: str, user: Optional[str]) -> None:
@@ -175,9 +276,17 @@ class PolicyReleaseManager:
 
     def compile(self, db: Session, target: str, *,
                 resolve_object_kind: Optional[uc.ObjectKindResolver] = None,
-                now: Optional[datetime] = None) -> Dict[str, Any]:
-        """Compile active policies for ``target`` and diff against the ledger (no writes)."""
-        self._target(target)
+                now: Optional[datetime] = None, include_deprecated: bool = False) -> Dict[str, Any]:
+        """Compile active policies for ``target`` and diff against the ledger (no writes).
+
+        Only the target's scope is compiled; tracked grants that fell out of scope (the scope
+        was narrowed) are released from tracking, never revoked — another target or nobody owns
+        them now. Time-bound ones stay tracked until they expire, so the expiry sweep still revokes them.
+        ``include_deprecated``: re-base / revoke on a deprecated target (no new policy releases).
+        """
+        resolved = self.resolve(db, target, include_deprecated=include_deprecated)
+        adapter = resolved.adapter
+        abac = abac_config()
         inputs, sources, warnings = self._active_policy_inputs(db)
         plan = compile_policies(
             inputs,
@@ -185,17 +294,44 @@ class PolicyReleaseManager:
             asset_collections=self.policies._collection_defs(db, KIND_ASSET_COLLECTION),
             directory=lambda: self.policies.known_principals(db),
             now=now,
+            abac=abac,
+            owns=adapter.owns,
         )
         for w in warnings:
-            plan.issue("error", "inheritance", w)
-        grants = uc.build_grants(plan, resolve_object_kind)
-        diff = uc.diff_grants(grants, [_ledger_grant(r) for r in self.active_ledger(db, target)])
+            plan.issue("error", "inheritance", w, params={"detail": w})
+        self._note_untargeted(db, plan)
+        pt.restrict(plan, resolved)
+        # The object-kind resolver reads Unity Catalog: only meaningful for UC names.
+        grants = adapter.build(plan, abac, resolve_object_kind if adapter.system == pt.BUILTIN_UC.adapter.system
+                               else None, target=resolved)
+        tracked = [_ledger_grant(r) for r in self.active_ledger(db, target)]
+        desired = {g.key for g in grants}
+        outside = [g for g in tracked if not adapter.grant_in_scope(g, resolved.scope)]
+        # A parent USE grant that an out-of-scope grant of the same principal still needs isn't
+        # revoked either — unless the in-scope compile wants it anyway (then it stays tracked).
+        below = {(g.principal, g.securable_name) for g in outside}
+        outside += [g for g in tracked if g.privilege in adapter.implied_privileges and g.key not in desired
+                    and adapter.grant_in_scope(g, resolved.scope)
+                    and any(p == g.principal and pt.inside(n, g.securable_name) for p, n in below)]
+        expiring = [g for g in outside if g.expires_at]
+        untrack = [g for g in outside if not g.expires_at]
+        skip = {g.key for g in outside}
+        diff = uc.diff_grants(grants, [g for g in tracked if g.key not in skip])
+        if untrack:
+            diff.untrack = sorted(diff.untrack + untrack, key=lambda g: g.key)
+            plan.issue("warning", "untracked_outside_scope",
+                       f"{len(untrack)} tracked grant(s) are outside the target's scope and will no longer be "
+                       "tracked (they stay on the platform)", params={"count": len(untrack)})
+        if expiring:
+            plan.issue("warning", "expiring_outside_scope",
+                       f"{len(expiring)} time-bound grant(s) are outside the target's scope; they stay tracked "
+                       "here until they expire and are revoked", params={"count": len(expiring)})
         changes = diff.to_dict()
-        changes["sql"] = uc.render_sql(diff)
+        changes["sql"] = adapter.render_sql(diff, resolved)
         ir = plan.to_dict()
         return {
             "target": target,
-            "plan": {"grants": [g.to_dict() for g in grants], "entitlements": ir["entitlements"],
+            "plan": {"grants": [g.to_dict() for g in grants], "entitlements": ir["entitlements"], "abac": ir["abac"],
                      "gated": ir["gated"], "obligations": ir["obligations"], "compiled_at": ir["compiled_at"]},
             "changes": changes,
             "issues": ir["issues"],
@@ -203,6 +339,16 @@ class PolicyReleaseManager:
             "source_policies": sources,
             "ledger_fingerprint": self._fingerprint(db, target),
         }
+
+    def _note_untargeted(self, db: Session, plan: Any) -> None:
+        """Warn when policies target a platform no active target compiles for (nothing would ship them)."""
+        covered = {t.adapter.system for t in self.targets(db)}
+        lost = sorted(ref for ref in plan.elsewhere
+                      if (a := pt.adapter_for_ref(ref)) is None or a.system not in covered)
+        if lost:
+            plan.issue("warning", "no_target_more" if len(lost) > 5 else "no_target",
+                       f"No active target compiles {', '.join(lost[:5])}{' …' if len(lost) > 5 else ''} — "
+                       "configure an Access Target for that platform", params={"refs": ", ".join(lost[:5]), "more": max(0, len(lost) - 5)})
 
     @staticmethod
     def _insert(db: Session, row: AccessPolicyReleaseDb, attempts: int = 5) -> AccessPolicyReleaseDb:
@@ -217,7 +363,7 @@ class PolicyReleaseManager:
                 return row
             except IntegrityError:
                 continue
-        raise AccessPolicyError("Could not allocate a release number — please retry", 409)
+        raise AccessPolicyError("Could not allocate a release number — please retry", 409, code="release_number")
 
     def create_release(self, db: Session, target: str, user: Optional[str], notes: Optional[str] = None, *,
                        resolve_object_kind: Optional[uc.ObjectKindResolver] = None) -> AccessPolicyReleaseDb:
@@ -236,7 +382,7 @@ class PolicyReleaseManager:
                   resolve_object_kind: Optional[uc.ObjectKindResolver] = None) -> AccessPolicyReleaseDb:
         row = self.require(db, release_id)
         if row.status != R_DRAFT or row.release_kind != KIND_POLICY_RELEASE:
-            raise AccessPolicyError("Only draft policy releases can be recompiled", 409)
+            raise AccessPolicyError("Only draft policy releases can be recompiled", 409, code="recompile_draft_only")
         compiled = self.compile(db, row.target, resolve_object_kind=resolve_object_kind)
         row.plan, row.changes, row.issues = compiled["plan"], compiled["changes"], compiled["issues"]
         row.source_policies, row.ledger_fingerprint = compiled["source_policies"], compiled["ledger_fingerprint"]
@@ -251,20 +397,24 @@ class PolicyReleaseManager:
                       resolve_object_kind: Optional[uc.ObjectKindResolver] = None) -> AccessPolicyReleaseDb:
         row = self.require(db, release_id)
         if new_status not in RELEASE_TRANSITIONS.get(row.status, ()):
-            raise AccessPolicyError(f"Cannot move a release from '{row.status}' to '{new_status}'", 409)
+            raise AccessPolicyError(f"Cannot move a release from '{row.status}' to '{new_status}'", 409,
+                                    code="release_transition", params={"from": row.status, "to": new_status})
         if new_status == R_UNDER_REVIEW:
             if any(i.get("severity") == "error" for i in row.issues or []):
                 raise AccessPolicyError("Release has compile errors — fix the policies and recompile", 409,
-                                        [i["message"] for i in row.issues if i.get("severity") == "error"])
+                                        [odrl.Problem(i["message"], i.get("code") or "message", i.get("params"))
+                                         for i in row.issues if i.get("severity") == "error"],
+                                        code="release_has_errors")
             if self._is_empty(row):
-                raise AccessPolicyError("Release has no changes to deliver", 409)
+                raise AccessPolicyError("Release has no changes to deliver", 409, code="release_empty")
             row.submitted_by = user
         if new_status == R_APPROVED:
             # Separation of duties holds for admins too (single-admin setups: ACCESS_POLICIES_ALLOW_SELF_APPROVAL).
             me = (user or "").lower()
             if not me or me in {(row.created_by or "").lower(), (row.submitted_by or "").lower()}:
                 if not (is_admin and me and _self_approval_allowed()):
-                    raise AccessPolicyError("Separation of duties: the author or submitter can't approve this release", 403)
+                    raise AccessPolicyError("Separation of duties: the author or submitter can't approve this release", 403,
+                                            code="release_separation_of_duties")
                 self._log_timeline(db, row, "Approved by its own author or submitter "
                                    "(ACCESS_POLICIES_ALLOW_SELF_APPROVAL).", user)
             self._rebase_if_stale(db, row, user, resolve_object_kind)
@@ -284,8 +434,14 @@ class PolicyReleaseManager:
     @staticmethod
     def _summary(row: AccessPolicyReleaseDb) -> str:
         ch = row.changes or {}
-        return (f"{len(ch.get('add') or [])} to grant, {len(ch.get('remove') or [])} to revoke, "
-                f"{len(ch.get('update') or [])} expiry updates")
+
+        def n(cat: str, abac: bool) -> int:
+            return sum(1 for g in ch.get(cat) or [] if (g.get("securable_type") == uc.ABAC_POLICY) == abac)
+        out = (f"{n('add', False)} to grant, {n('remove', False)} to revoke, "
+               f"{len(ch.get('update') or [])} expiry updates")
+        if n("add", True) or n("remove", True):
+            out += f", {n('add', True)} ABAC policies to create, {n('remove', True)} to drop"
+        return out
 
     # ------------------------------------------------------------ delivery
 
@@ -305,7 +461,8 @@ class PolicyReleaseManager:
         return row is not None and row.status == STATUS_ACTIVE
 
     @staticmethod
-    def _preexisting(adds: List[uc.UCGrant], get_grants: Optional[Callable[[str, str], Dict[str, Any]]]) -> Tuple[List[str], bool]:
+    def _preexisting(adds: List[uc.UCGrant], get_grants: Optional[Callable[[str, str], Dict[str, Any]]],
+                     adapter: Optional[pt.TargetAdapter] = None) -> Tuple[List[str], bool]:
         """Which grants to add already exist on the platform (→ never revoked by Ontos later).
 
         Securables whose live grants can't be read fall back to the conservative rule: implied
@@ -315,7 +472,7 @@ class PolicyReleaseManager:
         revoked by a later release.
         """
         live: Dict[Tuple[str, str], Optional[set]] = {}
-        securables = sorted({(g.securable_type, g.securable_name) for g in adds})
+        securables = sorted({(g.securable_type, g.securable_name) for g in adds if g.securable_type != uc.ABAC_POLICY})
         results = uc.read_live_grants(securables, get_grants) if get_grants else {}
         for (stype, sname), res in results.items():
             if res.get("success"):
@@ -325,29 +482,44 @@ class PolicyReleaseManager:
         for g in adds:
             granted = live.get((g.securable_type, g.securable_name))
             known = granted is not None
-            if (known and f"{g.principal.lower()}|{g.privilege}" in granted) or (not known and g.implied):
+            assumed = adapter.assume_preexisting(g) if adapter is not None else g.implied
+            if (known and f"{g.principal.lower()}|{g.privilege}" in granted) or (not known and assumed):
                 out.append("|".join(g.key))
         return out, bool(live) and len(live) == len(securables)
 
     @staticmethod
-    def _delivery_modes(delivery_service: Any, modes: Optional[List[str]]) -> List[Any]:
+    def _delivery_modes(delivery_service: Any, modes: Optional[List[str]],
+                        allowed: Optional[List[str]] = None, adapter: Optional[pt.TargetAdapter] = None) -> List[Any]:
         from src.controller.delivery_service import DeliveryMode
 
         if delivery_service is None:
-            raise AccessPolicyError("Delivery service is not configured", 503)
+            raise AccessPolicyError("Delivery service is not configured", 503, code="delivery_not_configured")
         active = delivery_service.get_active_modes()
+        if adapter is not None and pt.CAP_APPLY_GRANTS not in adapter.capabilities:
+            # Direct applies through the Databricks SDK: never for a platform it can't reach.
+            if modes and DeliveryMode.DIRECT.value in modes:
+                raise AccessPolicyError(f"{adapter.label} targets can't be delivered directly — use Indirect or Manual", 400,
+                                        code="direct_unsupported", params={"system": adapter.label})
+            active = [m for m in active if m != DeliveryMode.DIRECT]
+        if allowed:
+            # The target restricts how its releases may ship (e.g. Indirect only: Git + CI apply).
+            if modes and (bad := [m for m in modes if m not in allowed]):
+                raise AccessPolicyError(f"Delivery mode(s) not allowed for this target: {', '.join(bad)}", 400,
+                                        code="modes_not_allowed", params={"modes": ", ".join(bad)})
+            active = [m for m in active if m.value in allowed]
         if modes:
             try:
                 chosen = [DeliveryMode(m) for m in modes]
             except ValueError as e:
-                raise AccessPolicyError(str(e), 400) from e
+                raise AccessPolicyError(str(e), 400, code="unknown_delivery_modes", params={"modes": ", ".join(modes)}) from e
             not_enabled = [m.value for m in chosen if m not in active]
             if not_enabled:
-                raise AccessPolicyError(f"Delivery mode(s) not enabled in Settings: {', '.join(not_enabled)}", 400)
+                raise AccessPolicyError(f"Delivery mode(s) not enabled in Settings: {', '.join(not_enabled)}", 400,
+                                    code="modes_not_enabled", params={"modes": ", ".join(not_enabled)})
         else:
             chosen = active
         if not chosen:
-            raise AccessPolicyError("No delivery mode is enabled in Settings → Delivery", 409)
+            raise AccessPolicyError("No delivery mode is enabled in Settings → Delivery", 409, code="no_delivery_mode")
         return chosen
 
     def deliver(self, db: Session, release_id: str, user: Optional[str], delivery_service: Any,
@@ -361,11 +533,14 @@ class PolicyReleaseManager:
 
         row = self.require(db, release_id)
         if row.status not in DELIVERABLE_STATUSES:
-            raise AccessPolicyError(f"Only approved, delivered or failed releases can be delivered; this one is '{row.status}'", 409)
+            raise AccessPolicyError(f"Only approved, delivered or failed releases can be delivered; this one is '{row.status}'", 409,
+                                    code="deliver_status", params={"status": row.status})
         # Revocation / agreement releases are computed against the ledger at delivery time
         # (``_remaining``), so a moved ledger never makes them stale; policy releases are re-based.
+        resolved = self.resolve(db, row.target, include_deprecated=True)
         if row.status == R_APPROVED:
-            self._rebase_if_stale(db, row, user, kind_resolver_for(delivery_service))
+            self._rebase_if_stale(db, row, user, kind_resolver_for(delivery_service)
+                                  if resolved.adapter.system == uc.TARGET_UC else None)
         self._refuse_ended_agreements(db, row)
         if row.status in (R_DELIVERED, R_FAILED) and row.release_kind == KIND_POLICY_RELEASE:
             # Re-delivery ships the reviewed plan again: refuse it once a source policy is out of force.
@@ -373,16 +548,19 @@ class PolicyReleaseManager:
                      if not self._is_active_policy(db, s.get("id"))]
             if stale:
                 raise AccessPolicyError("Source policies are no longer active (" + ", ".join(map(str, stale[:5]))
-                                        + ") — create a new release instead of re-delivering this one", 409)
-        chosen = self._delivery_modes(delivery_service, modes)
-        if get_grants is None:
+                                        + ") — create a new release instead of re-delivering this one", 409,
+                                        code="redeliver_inactive_source", params={"names": ", ".join(map(str, stale[:5]))})
+        chosen = self._delivery_modes(delivery_service, modes, resolved.delivery_modes, resolved.adapter)
+        if pt.CAP_READ_GRANTS not in resolved.adapter.capabilities:
+            get_grants = None  # live grants are only readable from Unity Catalog
+        elif get_grants is None:
             get_grants = getattr(getattr(delivery_service, "grant_manager", None), "get_grants", None)
 
         adds, removes, untracks = self._remaining(db, row)
-        preexisting, live_checked = self._preexisting(adds, get_grants)
+        preexisting, live_checked = self._preexisting(adds, get_grants, resolved.adapter)
         diff = uc.GrantDiff(add=adds, remove=removes, untrack=untracks)
         changes = diff.to_dict()
-        changes["sql"] = uc.render_sql(diff)
+        changes["sql"] = resolved.adapter.render_sql(diff, resolved)
         # Indirect mode serializes this snapshot, so the Git artifact matches what Direct/Manual ship.
         entity = SimpleNamespace(
             id=row.id, name=f"{row.target}-release-{row.sequence}", target=row.target, sequence=row.sequence,
@@ -402,6 +580,10 @@ class PolicyReleaseManager:
                            f"{len(adds)} to grant, {len(removes)} to revoke.",
                 "grant": uc.group_for_apply(adds),
                 "revoke": uc.group_for_apply(removes),
+                "abac_create": [{**g.spec, "ledger_key": list(g.key)} for g in adds
+                                if g.securable_type == uc.ABAC_POLICY and g.spec],
+                "abac_drop": [{**uc.abac_ref(g), "ledger_key": list(g.key)} for g in removes
+                              if g.securable_type == uc.ABAC_POLICY],
                 "sql": changes["sql"],
                 "link": f"/access-policies/releases/{row.id}",
             },
@@ -442,9 +624,13 @@ class PolicyReleaseManager:
                          removes: List[uc.UCGrant]) -> Tuple[List[uc.UCGrant], List[uc.UCGrant]]:
         ok: Dict[str, set] = {"grant": set(), "revoke": set()}
         for it in items:
-            if it.get("success"):
-                for priv in it.get("privileges") or []:
-                    ok[it["op"]].add((it["principal"], it["securable_type"], it["securable_name"], priv))
+            if not it.get("success"):
+                continue
+            if it["op"] in ("abac_create", "abac_drop"):
+                ok["grant" if it["op"] == "abac_create" else "revoke"].add(tuple(it.get("ledger_key") or ()))
+                continue
+            for priv in it.get("privileges") or []:
+                ok[it["op"]].add((it["principal"], it["securable_type"], it["securable_name"], priv))
         return [g for g in adds if g.key in ok["grant"]], [g for g in removes if g.key in ok["revoke"]]
 
     def confirm_applied(self, db: Session, release_id: str, user: Optional[str],
@@ -452,7 +638,7 @@ class PolicyReleaseManager:
         """An admin confirms an Indirect / Manual release was applied on the target → update the ledger."""
         row = self.require(db, release_id)
         if row.status != R_DELIVERED:
-            raise AccessPolicyError("Only delivered releases can be confirmed as applied", 409)
+            raise AccessPolicyError("Only delivered releases can be confirmed as applied", 409, code="confirm_status")
         self._refuse_ended_agreements(db, row)
         adds, removes, untracks = self._remaining(db, row)
         last = (row.delivery_results or [{}])[-1]
@@ -468,7 +654,8 @@ class PolicyReleaseManager:
         ended = [s.get("name") or s.get("id") for s in row.source_policies or [] if not self._is_active_policy(db, s.get("id"))]
         if ended:
             raise AccessPolicyError("The Agreement ended (" + ", ".join(map(str, ended[:5])) + ") — this "
-                                    "provisioning release can no longer be delivered or confirmed", 409)
+                                    "provisioning release can no longer be delivered or confirmed", 409,
+                                    code="agreement_ended", params={"names": ", ".join(map(str, ended[:5]))})
 
     def _rebase_if_stale(self, db: Session, row: AccessPolicyReleaseDb, user: Optional[str],
                          resolve_object_kind: Optional[uc.ObjectKindResolver] = None) -> None:
@@ -480,7 +667,7 @@ class PolicyReleaseManager:
         """
         if row.release_kind != KIND_POLICY_RELEASE or row.ledger_fingerprint == self._fingerprint(db, row.target):
             return
-        compiled = self.compile(db, row.target, resolve_object_kind=resolve_object_kind)
+        compiled = self.compile(db, row.target, include_deprecated=True, resolve_object_kind=resolve_object_kind)
         old, new = row.changes or {}, compiled["changes"]
 
         def keys(ch: Dict[str, Any], cat: str) -> set:
@@ -489,9 +676,11 @@ class PolicyReleaseManager:
 
         stale = "The Grant Ledger changed since this release was compiled and the release "
         if compiled.get("has_errors"):
-            raise AccessPolicyError(stale + "no longer compiles cleanly — send it back to draft and recompile", 409)
+            raise AccessPolicyError(stale + "no longer compiles cleanly — send it back to draft and recompile", 409,
+                                    code="ledger_changed_errors")
         if any(not keys(new, cat) <= keys(old, cat) for cat in ("add", "remove", "update", "untrack")):
-            raise AccessPolicyError(stale + "would now ship unreviewed changes — send it back to draft and recompile", 409)
+            raise AccessPolicyError(stale + "would now ship unreviewed changes — send it back to draft and recompile", 409,
+                                    code="ledger_changed")
         row.plan, row.changes = compiled["plan"], new
         row.issues, row.source_policies = compiled["issues"], compiled["source_policies"]
         row.ledger_fingerprint = compiled["ledger_fingerprint"]
@@ -526,7 +715,8 @@ class PolicyReleaseManager:
             entry = AccessGrantLedgerDb(target=row.target, principal=g.principal, securable_type=g.securable_type,
                                         securable_name=g.securable_name, privilege=g.privilege, implied=g.implied,
                                         expires_at=g.expires_at, sources=g.sources, status=LEDGER_ACTIVE,
-                                        preexisting="|".join(g.key) in preexisting, granted_release_id=row.id)
+                                        preexisting="|".join(g.key) in preexisting, spec=g.spec,
+                                        granted_release_id=row.id)
             db.add(entry)
             active[g.key] = entry
         if row.release_kind == KIND_POLICY_RELEASE:
@@ -552,7 +742,7 @@ class PolicyReleaseManager:
     def revoke_expired(self, db: Session, target: str, user: Optional[str], delivery_service: Any,
                        now: Optional[datetime] = None) -> Optional[AccessPolicyReleaseDb]:
         """Ship a revocation release for every expired ledger grant (auto-approved: revocation is mandatory)."""
-        self._target(target)
+        resolved = self.resolve(db, target, include_deprecated=True)
         expired = self.expired_grants(db, target, now)
         open_revocations = (db.query(AccessPolicyReleaseDb)
                             .filter(AccessPolicyReleaseDb.target == target,
@@ -565,7 +755,7 @@ class PolicyReleaseManager:
         if not expired and not to_retry:
             return None
         # Validate delivery before writing anything, so a misconfiguration leaves no orphaned release.
-        self._delivery_modes(delivery_service, None)
+        self._delivery_modes(delivery_service, None, resolved.delivery_modes, resolved.adapter)
         # Retry every undelivered / failed revocation (agreement revocations included), oldest first —
         # even with nothing newly expired. One that keeps failing (say, a REVOKE the platform refuses)
         # must never hold back the revocation of other expired grants.
@@ -589,7 +779,7 @@ class PolicyReleaseManager:
         gone = sorted((_ledger_grant(r) for r in expired), key=lambda g: g.key)
         diff = uc.GrantDiff(remove=[g for g in gone if not g.preexisting], untrack=[g for g in gone if g.preexisting])
         changes = diff.to_dict()
-        changes["sql"] = uc.render_sql(diff)
+        changes["sql"] = resolved.adapter.render_sql(diff, resolved)
         row = AccessPolicyReleaseDb(
             target=target, release_kind=KIND_REVOCATION, status=R_APPROVED,
             notes=f"Automatic revocation of {len(expired)} expired grant(s)",
@@ -606,9 +796,14 @@ class PolicyReleaseManager:
     def live_diff(self, db: Session, release_id: str, get_grants: Callable[[str, str], Dict[str, Any]]) -> Dict[str, Any]:
         """Report-only comparison of the release's desired grants with live UC grants."""
         row = self.require(db, release_id)
+        adapter = self.resolve(db, row.target, include_deprecated=True).adapter
+        if pt.CAP_READ_GRANTS not in adapter.capabilities:
+            raise AccessPolicyError(f"Live grants can't be read from {adapter.label} yet", 409,
+                                    code="live_grants_unreadable", params={"system": adapter.label})
         desired = [uc.UCGrant.from_dict(d) for d in (row.plan or {}).get("grants") or []]
         managed = [_ledger_grant(r) for r in self.active_ledger(db, row.target)]
-        securables = sorted({(g.securable_type, g.securable_name) for g in desired + managed})
+        securables = sorted({(g.securable_type, g.securable_name) for g in desired + managed
+                             if g.securable_type != uc.ABAC_POLICY})
         truncated = len(securables) > LIVE_DIFF_MAX_SECURABLES
         live: Dict[Tuple[str, str], List[Dict[str, Any]]] = {}
         errors: List[str] = []
@@ -625,6 +820,148 @@ class PolicyReleaseManager:
         row.live_diff = report
         db.flush()
         return report
+
+    # ------------------------------------------------------------ drift (report only)
+
+    def reconcile(self, db: Session, target: str, grant_manager: Any, user: Optional[str], *,
+                  max_securables: int = RECONCILE_MAX_SECURABLES) -> AccessDriftReportDb:
+        """Compare the target's Grant Ledger with live grants and store a drift report. Changes nothing.
+
+        Drift is reported, never fixed (Lars, 2026-10-17): a missing grant may have been revoked on
+        purpose, an unmanaged one granted by another process. Admins are notified when it changes.
+
+        * ``missing`` — tracked by Ontos, not on the platform.
+        * ``unmanaged`` — on a securable Ontos grants on explicitly, for a principal Ontos doesn't
+          track there. Parents that only carry implied USE / USAGE grants are skipped: shared
+          catalogs and schemas always have grants of their own.
+        * ``partial`` — some securables couldn't be read (or the check was truncated): never "in sync".
+        """
+        resolved = self.resolve(db, target, include_deprecated=True)
+        reader = resolved.adapter.grant_reader(grant_manager)
+        if pt.CAP_READ_GRANTS not in resolved.adapter.capabilities or reader is None:
+            raise AccessPolicyError(f"Live grants can't be read from {resolved.adapter.label} yet", 409,
+                                    code="live_grants_unreadable", params={"system": resolved.adapter.label})
+        managed = [_ledger_grant(r) for r in self.active_ledger(db, target) if r.securable_type != uc.ABAC_POLICY]
+        securables = sorted({(g.securable_type, g.securable_name) for g in managed})
+        live: Dict[Tuple[str, str], List[Dict[str, Any]]] = {}
+        errors: List[str] = []
+        for (stype, sname), res in uc.read_live_grants(securables[:max_securables], reader).items():
+            if res.get("success"):
+                live[(stype, sname)] = res.get("grants") or []
+            else:
+                errors.append(f"{stype} {sname}: {res.get('error') or 'unreadable'}")
+        checked = [g for g in managed if (g.securable_type, g.securable_name) in live]
+        diff = uc.live_diff(checked, checked, live)
+        leaves = {(g.securable_type, g.securable_name) for g in checked if not g.implied}
+        unmanaged = [u for u in diff["unmanaged"] if (u["securable_type"], u["securable_name"]) in leaves]
+        truncated = len(securables) > max_securables
+        report = {"missing": diff["missing"], "unmanaged": unmanaged, "securables_checked": len(live),
+                  "securables_tracked": len(securables), "truncated": truncated, "errors": errors[:50]}
+        report["fingerprint"] = hashlib.sha256(json.dumps(
+            [diff["missing"], unmanaged], sort_keys=True).encode()).hexdigest()
+        counts = {"missing": len(diff["missing"]), "unmanaged": len(unmanaged), "tracked": len(managed),
+                  "errors": len(errors)}
+        if errors and not live:
+            status = "error"
+        elif counts["missing"] or counts["unmanaged"]:
+            status = "drift"
+        elif errors or truncated:
+            status = "partial"
+        else:
+            status = "in_sync"
+        previous = (db.query(AccessDriftReportDb).filter(AccessDriftReportDb.target == target)
+                    .order_by(AccessDriftReportDb.checked_at.desc()).first())
+        row = AccessDriftReportDb(target=target, status=status, checked_by=user, counts=counts, report=report,
+                                  checked_at=_now())
+        db.add(row)
+        db.flush()
+        # Notify on what changed — the drift itself (fingerprint) or the status — not on ledger growth.
+        changed = previous is None or previous.status != status or \
+            (previous.report or {}).get("fingerprint") != report["fingerprint"]
+        if status != "in_sync" and changed:
+            self._notify_drift(db, resolved, row)
+        return row
+
+    @staticmethod
+    def _notify_drift(db: Session, target: pt.ResolvedTarget, row: AccessDriftReportDb) -> None:
+        """Best-effort admin notification (savepoint: never touches the caller's transaction)."""
+        try:
+            import uuid
+
+            from src.models.notifications import Notification, NotificationType
+            from src.repositories.notification_repository import notification_repo
+            c = row.counts or {}
+            what = {
+                "drift": f"{c.get('missing', 0)} tracked grant(s) missing, {c.get('unmanaged', 0)} unmanaged",
+                "partial": f"only partly checked ({c.get('errors', 0)} securables unreadable)",
+            }.get(row.status, f"live grants could not be read ({c.get('errors', 0)} errors)")
+            with db.begin_nested():
+                notification_repo.create(db, obj_in=Notification(
+                    id=str(uuid.uuid4()), type=NotificationType.WARNING,
+                    title=f"Access drift on {target.label}",
+                    description=f"Target '{target.key}': {what}. Report only — nothing was changed.",
+                    link="/access-policies?tab=targets", recipient="Admin",
+                    created_at=_now().replace(tzinfo=None), read=False, can_delete=True,
+                ))
+        except Exception as e:  # pragma: no cover - notification is best-effort
+            logger.warning("Could not notify about drift on %s: %s", target.key, e)
+
+    def drift_reports(self, db: Session, target: Optional[str] = None, limit: int = 50) -> List[AccessDriftReportDb]:
+        q = db.query(AccessDriftReportDb)
+        if target:
+            q = q.filter(AccessDriftReportDb.target == target)
+        return q.order_by(AccessDriftReportDb.checked_at.desc()).limit(limit).all()
+
+    @staticmethod
+    def drift_report(db: Session, report_id: str) -> AccessDriftReportDb:
+        row = db.get(AccessDriftReportDb, report_id)
+        if row is None:
+            raise AccessPolicyError("Drift report not found", 404, code="drift_not_found")
+        return row
+
+    @staticmethod
+    def drift_to_dict(row: AccessDriftReportDb, *, full: bool = False) -> Dict[str, Any]:
+        out = {"id": row.id, "target": row.target, "status": row.status, "checked_at": row.checked_at,
+               "checked_by": row.checked_by, "counts": row.counts or {}}
+        if full:
+            out["report"] = row.report or {}
+        return out
+
+    def due_targets(self, db: Session, keys: Optional[List[str]] = None,
+                    now: Optional[datetime] = None) -> List[pt.ResolvedTarget]:
+        """Readable targets to reconcile now: the named ones, or those whose cron fired since their last report."""
+        now = now or _now()
+        out = []
+        for t in self.targets(db, include_deprecated=True):
+            if pt.CAP_READ_GRANTS not in t.adapter.capabilities:
+                continue
+            if keys:
+                if t.key in keys:
+                    out.append(t)
+                continue
+            if not t.reconcile_schedule or pt.cron_problem(t.reconcile_schedule):
+                continue
+            last = self.drift_reports(db, t.key, 1)
+            if pt.cron_due(t.reconcile_schedule, last[0].checked_at if last else None, now):
+                out.append(t)
+        return out
+
+    def reconcile_scheduled(self, db: Session, grant_manager: Any, user: Optional[str],
+                            keys: Optional[List[str]] = None, now: Optional[datetime] = None) -> List[AccessDriftReportDb]:
+        """The job's entry point. Each target is isolated: one failing never loses the others' reports."""
+        out = []
+        for t in self.due_targets(db, keys, now):
+            try:
+                with db.begin_nested():
+                    out.append(self.reconcile(db, t.key, grant_manager, user))
+            except Exception as e:
+                logger.error("Drift reconcile of %s failed: %s", t.key, e, exc_info=True)
+                row = AccessDriftReportDb(target=t.key, status="error", checked_by=user, checked_at=_now(),
+                                          counts={"errors": 1}, report={"errors": [type(e).__name__]})
+                db.add(row)
+                db.flush()
+                out.append(row)
+        return out
 
     # ------------------------------------------------------------ read model
 

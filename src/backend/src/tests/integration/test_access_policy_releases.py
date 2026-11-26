@@ -438,3 +438,21 @@ def test_older_delivered_release_cannot_be_confirmed_after_a_newer_one_was_appli
     with pytest.raises(AccessPolicyError) as e:
         rm.confirm_applied(db_session, delivered.id, ADMIN)
     assert e.value.status_code == 409
+
+
+def test_rebase_refuses_a_changed_expiry_or_a_compile_with_errors(policies, rm, db_session: Session, monkeypatch):
+    from src.controller.access_policies_manager import AccessPolicyError
+    _active_policy(policies, db_session, SALES)
+    r = rm.create_release(db_session, "uc", AUTHOR)
+    rm.change_status(db_session, r.id, "under_review", AUTHOR)
+    reviewed = dict(r.changes)
+    reviewed["add"] = [{**g, "expires_at": "2030-01-01T00:00:00Z"} for g in reviewed["add"]]
+    r.changes, r.ledger_fingerprint = reviewed, "moved"
+    with pytest.raises(AccessPolicyError) as e:  # the fresh compile has no expiry: an unreviewed change
+        rm.change_status(db_session, r.id, "approved", APPROVER)
+    assert "unreviewed" in str(e.value)
+    real = rm.compile
+    monkeypatch.setattr(rm, "compile", lambda *a, **k: {**real(*a, **k), "has_errors": True})
+    with pytest.raises(AccessPolicyError) as e:
+        rm.change_status(db_session, r.id, "approved", APPROVER)
+    assert "compiles cleanly" in str(e.value)

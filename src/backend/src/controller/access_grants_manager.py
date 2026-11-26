@@ -599,7 +599,8 @@ class AccessGrantsManager:
         )
         # Record the deal as an ODRL Agreement (Access Policies); best-effort, never blocks approval.
         agreement = access_agreements.on_grant_approved(db, grant_db, request.requester_email, decided_by)
-        access_agreements.queue_delivery(db, [agreement], decided_by, revoke=False)
+        if not access_agreements.hold_self_approved(db, agreement, request.requester_email, decided_by):
+            access_agreements.queue_delivery(db, [agreement], decided_by, revoke=False)
         self._request_repo.update_status(
             db, request.id, status=AccessGrantRequestStatus.APPROVED.value,
             handled_by=decided_by, admin_message=message,

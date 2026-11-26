@@ -117,3 +117,47 @@ def test_notification_uses_the_stored_email_case(policies, db_session: Session):
 def test_a_failing_notification_does_not_hide_the_agreement(policies, db_session: Session, monkeypatch):
     monkeypatch.setattr(access_agreements, "duty_status", lambda *a, **k: (_ for _ in ()).throw(TypeError("bad body")))
     access_agreements._notify_open_duties(db_session, AccessPolicyDb(name="A", body={}))  # must not raise
+
+
+# ---- review fixes (#1195)
+
+def _hand_agreement(policies, db, assignees, extra=None):
+    rules = {"permission": [{"target": "uc:main.sales.orders", "action": "read", "assignee": a,
+                             "assigner": f"user:{OWNER}", "duty": [{"action": "ontos:acknowledgeTerms"}]}
+                            for a in assignees], **(extra or {})}
+    a = policies.create(db, KIND_POLICY, AccessPolicyCreate(name="Deal", policy_type="Agreement", rules=rules), OWNER)
+    for st, who in (("under_review", OWNER), ("approved", APPROVER), ("active", OWNER)):
+        a = policies.change_status(db, KIND_POLICY, a.id, st, who)
+    return a
+
+
+def test_one_assignees_acceptance_does_not_count_for_the_others(policies, db_session: Session):
+    deal = _hand_agreement(policies, db_session, ["user:ana@example.com", "user:bob@example.com"])
+    access_agreements.fulfill_duty(db_session, deal, "ontos:acknowledgeTerms", "ana@example.com", False)
+    assert {g["principal"] for g in _select(policies, db_session)} == {"ana@example.com"}
+    bob = {d["action"]: d for d in access_agreements.duty_status(deal, "bob@example.com", False, db_session)}
+    assert not bob["ontos:acknowledgeTerms"]["fulfilled"] and bob["ontos:acknowledgeTerms"]["can_fulfill"]
+
+
+def test_changing_an_agreements_content_resets_its_fulfilled_duties(policies, db_session: Session):
+    from src.models.access_policies import AccessPolicyUpdate
+    deal = _hand_agreement(policies, db_session, ["user:ana@example.com"])
+    access_agreements.fulfill_duty(db_session, deal, "ontos:acknowledgeTerms", "ana@example.com", False)
+    for st in ("needs_review", "under_review", "draft"):  # the reviewer's path back to editing
+        deal = policies.change_status(db_session, KIND_POLICY, deal.id, st, OWNER)
+    policies.update(db_session, KIND_POLICY, deal.id, AccessPolicyUpdate(rules={"permission": [
+        {"target": "uc:main.hr.people", "action": "read", "assignee": "user:ana@example.com",
+         "assigner": f"user:{OWNER}", "duty": [{"action": "ontos:acknowledgeTerms"}]}]}), OWNER)
+    assert deal.fulfilled_duties == []
+
+
+def test_duty_status_includes_duties_inherited_from_an_offer(policies, agreement, db_session: Session):
+    # The grant-derived Agreement snapshots its Offer's duties; a hand-authored one inheriting the
+    # Offer gets them through inheritance — duty_status must see them either way.
+    offer = db_session.query(AccessPolicyDb).filter(AccessPolicyDb.policy_type == "Offer").one()
+    deal = policies.create(db_session, KIND_POLICY, AccessPolicyCreate(
+        name="Deal", policy_type="Agreement", inherit_from=[offer.uid], rules={"permission": [
+            {"target": "uc:main.sales.orders", "action": "read", "assignee": "user:ana@example.com",
+             "assigner": f"user:{OWNER}"}]}), OWNER)
+    actions = {d["action"] for d in access_agreements.duty_status(deal, None, False, db_session)}
+    assert "ontos:acknowledgeTerms" in actions

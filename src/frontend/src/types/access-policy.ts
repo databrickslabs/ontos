@@ -92,6 +92,12 @@ export interface AccessPolicy extends AccessEntityBase {
   inherit_from: string[];
   rules: OdrlRules;
   rule_counts: Record<RuleKind, number>;
+  /** Agreements: the approved Access Grant this odrl:Agreement records. */
+  access_grant_id?: string | null;
+  /** The entity the policy is about, e.g. the Data Product an Offer states the terms for. */
+  subject_entity_type?: 'data_product' | null;
+  subject_entity_id?: string | null;
+  subject_name?: string | null;
 }
 
 export interface UsedByRef {
@@ -291,7 +297,7 @@ export interface AccessRelease {
   target: string;
   sequence: number;
   name: string;
-  release_kind: 'policy' | 'revocation';
+  release_kind: 'policy' | 'revocation' | 'agreement';
   status: ReleaseStatus;
   notes?: string | null;
   allowed_transitions: ReleaseStatus[];
@@ -341,4 +347,31 @@ export interface LedgerEntry extends UcGrant {
 export interface ReleaseTargets {
   targets: { key: string; label: string }[];
   delivery_modes: DeliveryModeKey[];
+}
+
+// ------------------------------------------------------------ duties (Phase 3)
+
+export interface DutyStatus {
+  action: string;
+  /** Profile label, resolved server-side (consumers may not read the profile endpoint). */
+  label: string;
+  fulfilled: boolean;
+  fulfilled_by?: string | null;
+  fulfilled_at?: string | null;
+  note?: string | null;
+  can_fulfill: boolean;
+  fulfilled_by_assignee_only: boolean;
+}
+
+export interface AgreementForParty {
+  id: string;
+  name: string;
+  description?: string | null;
+  status: AccessStatus;
+  policy_type: OdrlPolicyType;
+  access_grant_id?: string | null;
+  permissions: { action: string; target: OdrlRef; constraint: OdrlConstraint[] }[];
+  prohibitions: { action: string; target: OdrlRef; constraint: OdrlConstraint[] }[];
+  obligations: { action: string; target: OdrlRef; constraint: OdrlConstraint[] }[];
+  duties: DutyStatus[];
 }

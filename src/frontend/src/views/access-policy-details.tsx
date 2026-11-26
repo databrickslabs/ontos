@@ -44,6 +44,7 @@ import { FeatureAccessLevel } from '@/types/settings';
 import AccessEntityFormDialog from '@/components/access-policies/access-entity-form-dialog';
 import AccessStatusBadge from '@/components/access-policies/access-status-badge';
 import CheckAccessPanel from '@/components/access-policies/check-access-panel';
+import DutiesPanel from '@/components/access-policies/duties-panel';
 import { ENFORCEMENT_VARIANT } from '@/components/access-policies/constraint-editor';
 import { RULE_KINDS, describeConstraint, describeRef, isEveryone } from '@/components/access-policies/odrl-helpers';
 import type {
@@ -385,6 +386,29 @@ export default function AccessPolicyDetails() {
         </div>
       </div>
 
+      {entity.kind === 'policy' && (entity as AccessPolicy).subject_entity_type === 'data_product' && (
+        <Alert className="border-indigo-300 bg-indigo-50 dark:border-indigo-800 dark:bg-indigo-950">
+          <AlertCircle className="h-4 w-4 text-indigo-600 dark:text-indigo-400" />
+          <AlertDescription className="text-indigo-800 dark:text-indigo-200">
+            {t('access-policies:details.offerFor')}{' '}
+            {(entity as AccessPolicy).subject_name ? (
+              <Link className="font-medium underline" to={`/data-products/${(entity as AccessPolicy).subject_entity_id}`}>
+                {(entity as AccessPolicy).subject_name}
+              </Link>
+            ) : (
+              <span className="font-medium">{t('access-policies:details.subjectMissing')}</span>
+            )}
+          </AlertDescription>
+        </Alert>
+      )}
+      {entity.kind === 'policy' && (entity as AccessPolicy).access_grant_id && (
+        <Alert className="border-indigo-300 bg-indigo-50 dark:border-indigo-800 dark:bg-indigo-950">
+          <AlertCircle className="h-4 w-4 text-indigo-600 dark:text-indigo-400" />
+          <AlertDescription className="text-indigo-800 dark:text-indigo-200">
+            {t('access-policies:details.fromAccessGrant')} ({(entity as AccessPolicy).access_grant_id})
+          </AlertDescription>
+        </Alert>
+      )}
       {entity.draft_owner_id && (
         <Alert className="border-blue-300 bg-blue-50 dark:border-blue-800 dark:bg-blue-950">
           <AlertCircle className="h-4 w-4 text-blue-600 dark:text-blue-400" />
@@ -686,6 +710,8 @@ export default function AccessPolicyDetails() {
           </CardContent>
         </Card>
       )}
+
+      {kind === 'policy' && (entity as AccessPolicy).policy_type === 'Agreement' && <DutiesPanel agreementId={entity.id} />}
 
       <EntityMetadataPanel entityId={entity.id} entityType={KIND_ENTITY_TYPE[kind]} />
 

@@ -51,6 +51,7 @@ TARGETS = (uc.TARGET_UC,)
 
 KIND_POLICY_RELEASE = "policy"
 KIND_REVOCATION = "revocation"
+KIND_AGREEMENT = "agreement"
 
 R_DRAFT = "draft"
 R_UNDER_REVIEW = "under_review"
@@ -90,6 +91,14 @@ LIVE_DIFF_MAX_SECURABLES = 200
 
 def _now() -> datetime:
     return datetime.now(timezone.utc)
+
+
+def _is_revocation(row: Any) -> bool:
+    """A revocation release, or an agreement release that only revokes / untracks (never a provisioning one)."""
+    if row.release_kind == KIND_REVOCATION:
+        return True
+    changes = row.changes or {}
+    return row.release_kind == KIND_AGREEMENT and not changes.get("add") and bool(changes.get("remove") or changes.get("untrack"))
 
 
 def _ledger_grant(row: AccessGrantLedgerDb) -> uc.UCGrant:
@@ -145,7 +154,9 @@ class PolicyReleaseManager:
                 continue
             doc, errs = self.policies._policy_doc(db, p)
             warnings.extend(f"{p.name}: {e}" for e in errs)
-            inputs.append(PolicyInput(doc=doc, id=p.id, name=p.name, version=p.version))
+            # One source for fulfilled duties: the policy doc the evaluator reads too.
+            inputs.append(PolicyInput(doc=doc, id=p.id, name=p.name, version=p.version,
+                                      fulfilled_duties=set(doc.get("fulfilledDuties") or [])))
             sources.append({"id": p.id, "uid": p.uid, "name": p.name, "version": p.version})
         return inputs, sources, warnings
 
@@ -242,9 +253,7 @@ class PolicyReleaseManager:
                     raise AccessPolicyError("Separation of duties: the author or submitter can't approve this release", 403)
                 self._log_timeline(db, row, "Approved by its own author or submitter "
                                    "(ACCESS_POLICIES_ALLOW_SELF_APPROVAL).", user)
-            if row.ledger_fingerprint != self._fingerprint(db, row.target):
-                raise AccessPolicyError("The Grant Ledger changed since this release was compiled — send it back to "
-                                        "draft and recompile", 409)
+            self._rebase_if_stale(db, row, user)
             row.approved_by = user
         if new_status == R_DRAFT:
             row.approved_by = None
@@ -339,11 +348,10 @@ class PolicyReleaseManager:
         row = self.require(db, release_id)
         if row.status not in DELIVERABLE_STATUSES:
             raise AccessPolicyError(f"Only approved, delivered or failed releases can be delivered; this one is '{row.status}'", 409)
-        # Revocation releases are computed against the ledger at delivery time (``_remaining``), so a
-        # moved ledger never makes them stale; policy releases need a recompile.
-        if (row.status == R_APPROVED and row.release_kind == KIND_POLICY_RELEASE
-                and row.ledger_fingerprint != self._fingerprint(db, row.target)):
-            raise AccessPolicyError("The Grant Ledger changed since this release was compiled — recompile it", 409)
+        # Revocation / agreement releases are computed against the ledger at delivery time
+        # (``_remaining``), so a moved ledger never makes them stale; policy releases are re-based.
+        if row.status == R_APPROVED:
+            self._rebase_if_stale(db, row, user)
         if row.status in (R_DELIVERED, R_FAILED) and row.release_kind == KIND_POLICY_RELEASE:
             # Re-delivery ships the reviewed plan again: refuse it once a source policy is out of force.
             stale = [s.get("name") or s.get("id") for s in row.source_policies or []
@@ -437,9 +445,35 @@ class PolicyReleaseManager:
         db.flush()
         return row
 
+    def _rebase_if_stale(self, db: Session, row: AccessPolicyReleaseDb, user: Optional[str]) -> None:
+        """A policy release diffed against an older ledger (e.g. an Agreement was applied since).
+
+        Recompute the diff against the current ledger; keep the review only if nothing new would
+        ship (every change is one that was already reviewed). Otherwise a recompile + review is needed.
+        """
+        if row.release_kind != KIND_POLICY_RELEASE or row.ledger_fingerprint == self._fingerprint(db, row.target):
+            return
+        compiled = self.compile(db, row.target)
+        old, new = row.changes or {}, compiled["changes"]
+
+        def keys(ch: Dict[str, Any], cat: str) -> set:
+            return {(g["principal"], g["securable_type"], g["securable_name"], g["privilege"],
+                     g.get("expires_at") if cat == "update" else None) for g in ch.get(cat) or []}
+
+        if any(not keys(new, cat) <= keys(old, cat) for cat in ("add", "remove", "update", "untrack")):
+            raise AccessPolicyError("The Grant Ledger changed since this release was compiled and the release "
+                                    "would now ship unreviewed changes — send it back to draft and recompile", 409)
+        row.plan, row.changes = compiled["plan"], new
+        row.ledger_fingerprint = compiled["ledger_fingerprint"]
+        self._log_timeline(db, row, f"Re-based onto the current Grant Ledger (subset of the reviewed changes): "
+                                    f"{self._summary(row)}", user)
+
     def _mark_applied(self, db: Session, row: AccessPolicyReleaseDb, user: Optional[str], how: str) -> None:
         row.status, row.applied_by, row.applied_at = R_APPLIED, user, _now()
-        for other in (db.query(AccessPolicyReleaseDb)
+        # Only a full policy release replaces other open ones; agreement / revocation releases
+        # ship their own changes and leave reviewed policy releases alone.
+        supersedes = row.release_kind == KIND_POLICY_RELEASE
+        for other in [] if not supersedes else (db.query(AccessPolicyReleaseDb)
                       .filter(AccessPolicyReleaseDb.target == row.target, AccessPolicyReleaseDb.id != row.id,
                               AccessPolicyReleaseDb.release_kind == KIND_POLICY_RELEASE,
                               AccessPolicyReleaseDb.status.in_(SUPERSEDABLE_STATUSES)).all()):
@@ -465,8 +499,13 @@ class PolicyReleaseManager:
                                         preexisting="|".join(g.key) in preexisting, granted_release_id=row.id)
             db.add(entry)
             active[g.key] = entry
-        # Ledger-only refresh (expiry, provenance) for every desired grant that is applied.
-        for d in (row.plan or {}).get("grants") or []:
+        if row.release_kind == KIND_POLICY_RELEASE:
+            # Ledger-only refresh (expiry, provenance) for every desired grant of the reviewed state.
+            refresh = (row.plan or {}).get("grants") or []
+        else:
+            # Scoped releases only touch their own expiry updates — never unreleased policy edits.
+            refresh = (row.changes or {}).get("update") or []
+        for d in refresh:
             g = uc.UCGrant.from_dict(d)
             r = active.get(g.key)
             if r is not None:
@@ -491,13 +530,15 @@ class PolicyReleaseManager:
         self._delivery_modes(delivery_service, None)
         open_revocations = (db.query(AccessPolicyReleaseDb)
                             .filter(AccessPolicyReleaseDb.target == target,
-                                    AccessPolicyReleaseDb.release_kind == KIND_REVOCATION,
+                                    # Agreement revocations awaiting confirmation cover grants too.
+                                    AccessPolicyReleaseDb.release_kind.in_((KIND_REVOCATION, KIND_AGREEMENT)),
                                     AccessPolicyReleaseDb.status.in_((R_APPROVED, R_DELIVERED, R_FAILED)))
                             .order_by(AccessPolicyReleaseDb.sequence.desc()).all())
         # Retry every undelivered / failed revocation, oldest first. One that keeps failing (say, a
         # REVOKE the platform refuses) must never hold back the revocation of other expired grants.
         retried = None
-        for r in sorted((r for r in open_revocations if r.status in (R_APPROVED, R_FAILED)), key=lambda r: r.sequence):
+        for r in sorted((r for r in open_revocations if r.status in (R_APPROVED, R_FAILED) and _is_revocation(r)),
+                        key=lambda r: r.sequence):
             try:
                 with db.begin_nested():
                     retried = self.deliver(db, r.id, user, delivery_service)

@@ -188,7 +188,7 @@ async def agreement_for_party(entity_id: str, request: Request, db: DBSessionDep
         "policy_type": row.policy_type, "access_grant_id": row.access_grant_id,
         "permissions": brief(body.get("permission")), "prohibitions": brief(body.get("prohibition")),
         "obligations": brief(body.get("obligation")),
-        "duties": access_agreements.duty_status(row, _email(current_user), is_admin),
+        "duties": access_agreements.duty_status(row, _email(current_user), is_admin, db),
     }
 
 
@@ -201,7 +201,7 @@ async def agreement_duties(entity_id: str, request: Request, db: DBSessionDep, c
     from src.controller import access_agreements
     is_admin = await _is_admin(request, current_user)
     row = await _agreement_for_party(request, db, current_user, entity_id, is_admin)
-    return access_agreements.duty_status(row, _email(current_user), is_admin)
+    return access_agreements.duty_status(row, _email(current_user), is_admin, db)
 
 
 async def _agreement_for_party(request: Request, db: Any, user: Any, entity_id: str, is_admin: bool) -> Any:
@@ -210,7 +210,8 @@ async def _agreement_for_party(request: Request, db: Any, user: Any, entity_id: 
     from src.db_models.access_policies import AccessPolicyDb
     row = db.get(AccessPolicyDb, entity_id)
     email = (_email(user) or "").lower()
-    if row is not None and row.policy_type == "Agreement" and email in access_agreements._assignee_emails(row):
+    if (row is not None and row.policy_type == "Agreement" and row.status != "draft"
+            and email in access_agreements._assignee_emails(row)):
         return row
     try:
         await enforce_feature_permission(FEATURE_ID, FeatureAccessLevel.READ_ONLY, user, request)
@@ -235,9 +236,9 @@ async def fulfill_agreement_duty(entity_id: str, request: Request, db: DBSession
         db.commit()
     except AccessPolicyError as e:
         raise _http(e)
-    if not access_agreements.open_duties(row):
+    if not access_agreements.open_duties(row, db):
         access_agreements.auto_deliver(db, [row], _email(current_user), revoke=False)
-    return access_agreements.duty_status(row, _email(current_user), is_admin)
+    return access_agreements.duty_status(row, _email(current_user), is_admin, db)
 
 
 @router.get("/offers")
@@ -329,12 +330,13 @@ def recompile_release(release_id: str, db: DBSessionDep, current_user: AuditCurr
 
 @router.post("/releases/{release_id}/status")
 async def change_release_status(release_id: str, request: Request, db: DBSessionDep, current_user: AuditCurrentUserDep,
-                                payload: StatusChangeRequest = Body(...), _: bool = _WRITE):
+                                payload: StatusChangeRequest = Body(...),
+                                delivery_service: Any = Depends(get_delivery_service), _: bool = _WRITE):
     try:
         is_admin = await _is_admin(request, current_user)
         _require_admin_to_approve(payload.status, is_admin)
         row = releases.change_status(db, release_id, payload.status, _email(current_user), payload.comment,
-                                     is_admin=is_admin)
+                                     is_admin=is_admin, resolve_object_kind=_kind_resolver(delivery_service))
     except AccessPolicyError as e:
         raise _http(e)
     return releases.to_read_dict(row)

@@ -393,16 +393,23 @@ def _inherited_rules(parent: Dict[str, Any], child: Dict[str, Any], kind: str,
 
 def _attach_offer_duties(offer: Dict[str, Any], merged: Dict[str, Any]) -> None:
     """An Offer's permission duties (attribution, acknowledging terms…) are the conditions of use:
-    they bind every permission of the child that the offered permission covers (target + action)."""
+    they bind every permission of the child on what the offered permission covers.
+
+    Fail-safe: whatever the child's action (a WRITE grant still uses the data the Offer's ``read``
+    terms are about), and whenever the coverage can't be decided by name (an asset collection on
+    either side) — an extra duty only delays access, a missing one would skip the terms.
+    """
     for op in offer.get("permission") or []:
         duties = [dict(d) for d in op.get("duty") or []]
-        target, action = op.get("target"), op.get("action")
-        if not duties or not action:
+        target = op.get("target")
+        if not duties:
             continue
         for cp in merged.get("permission") or []:
             ct = cp.get("target")
-            covers = target is None or (isinstance(target, str) and isinstance(ct, str) and _asset_ref_matches(target, ct))
-            if covers and cp.get("action") and action_covers(action, cp["action"]):
+            by_name = isinstance(target, str) and isinstance(ct, str) and not (
+                target.startswith(ASSET_COLLECTION_IRI_PREFIX) or ct.startswith(ASSET_COLLECTION_IRI_PREFIX))
+            covers = target is None or not by_name or _asset_ref_matches(target, ct)
+            if covers and cp.get("action"):
                 existing = cp.setdefault("duty", [])
                 for d in duties:
                     if all(d.get("action") != e.get("action") for e in existing):
@@ -972,7 +979,10 @@ def evaluate(
                     m.effect = "prohibit"
                     prohibits.append(m)
                 else:
-                    done = set(request.fulfilled_duties) | set(pol.get("fulfilledDuties") or [])
+                    # Deal-wide fulfilments (``action``) and the caller's own (``action|user:<email>``).
+                    mine = f"|user:{(request.principal or '').lower()}"
+                    done = set(request.fulfilled_duties) | {
+                        f.split("|", 1)[0] for f in pol.get("fulfilledDuties") or [] if "|" not in f or f.endswith(mine)}
                     unmet = [d.get("action") for d in rule.get("duty") or [] if d.get("action") not in done]
                     if is_offer:
                         unmet.append(OFFER_DUTY)

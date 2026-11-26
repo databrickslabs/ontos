@@ -88,6 +88,21 @@ _KIND_COPY = {
 }
 
 
+def _fulfilled_keys(records: List[Dict[str, Any]]) -> List[str]:
+    """Fulfilled duties as the compiler / evaluator read them: ``action`` for the deal as a whole, or
+    ``action|user:<email>`` for a party's own (an assignee accepting the terms)."""
+    from src.controller.access_agreements import fulfilled_party
+
+    out = set()
+    for d in records:
+        action = odrl.term_key(d.get("action")) or d.get("action")
+        if not action:
+            continue
+        party = fulfilled_party({**d, "action": action})
+        out.add(f"{action}|user:{party}" if party else action)
+    return sorted(out)
+
+
 def _self_approval_allowed() -> bool:
     from src.common.config import get_settings
     return bool(getattr(get_settings(), "ACCESS_POLICIES_ALLOW_SELF_APPROVAL", False))
@@ -400,16 +415,24 @@ class AccessPoliciesManager:
                 row.conflict = data["conflict"]
             if "inherit_from" in data and data["inherit_from"] is not None:
                 row.inherit_from = data["inherit_from"]
-            if {"subject_entity_type", "subject_entity_id", "policy_type"} & set(data):
+            if {"subject_entity_type", "subject_entity_id", "policy_type"} & set(data) or (
+                    row.subject_entity_id and content_keys & set(data)):
                 new_type, new_id = (data.get("subject_entity_type", row.subject_entity_type),
                                     data.get("subject_entity_id", row.subject_entity_id))
                 if row.policy_type != "Offer":
                     new_type = new_id = None  # Only Offers state terms for an entity.
                 changed = (new_type, new_id) != (row.subject_entity_type, row.subject_entity_id)
-                subj = self._subject(db, row.policy_type, new_type, new_id, can_manage_subject if changed else None)
+                # The product's owners guard its terms, not only the link: any edit of an Offer that
+                # states a product's terms needs them (or an admin).
+                guarded = changed or bool(row.subject_entity_id)
+                subj = self._subject(db, row.policy_type, new_type, new_id, can_manage_subject if guarded else None)
                 row.subject_entity_type, row.subject_entity_id = subj["subject_entity_type"], subj["subject_entity_id"]
             if "rules" in data and data["rules"] is not None:
                 row.body = self._normalize_rules(row.policy_type, row.conflict, row.inherit_from or [], data["rules"])
+            if row.policy_type == "Agreement" and row.fulfilled_duties and content_keys & set(data):
+                # Terms accepted (and duties fulfilled) for the old content don't carry over to new content.
+                row.fulfilled_duties = []
+                self._log_timeline(db, kind, row.id, "Content changed — fulfilled duties were reset", current_user)
             self._rebuild_index(db, row)
         else:
             if "members" in data and data["members"] is not None:
@@ -644,8 +667,7 @@ class AccessPoliciesManager:
         doc = {"uid": policy.uid, "name": f"{policy.name} v{policy.version}", "type": policy.policy_type,
                "conflict": policy.conflict, "profile": [odrl.ONTOS_PROFILE],
                "inheritFrom": policy.inherit_from or [], **(policy.body or {}),
-               "fulfilledDuties": sorted({odrl.term_key(d.get("action")) or d.get("action")
-                                          for d in policy.fulfilled_duties or [] if d.get("action")})}
+               "fulfilledDuties": _fulfilled_keys(policy.fulfilled_duties or [])}
         if not doc["inheritFrom"]:
             return doc, []
 

@@ -389,3 +389,21 @@ def test_preexisting_grants_are_read_for_every_securable_not_just_the_first_200(
 
     preexisting, live_checked = PolicyReleaseManager._preexisting(adds, get_grants)
     assert len(read) == 205 and len(preexisting) == 205 and live_checked
+
+
+def test_rebase_refuses_a_changed_expiry_or_a_compile_with_errors(policies, rm, db_session: Session, monkeypatch):
+    from src.controller.access_policies_manager import AccessPolicyError
+    _active_policy(policies, db_session, SALES)
+    r = rm.create_release(db_session, "uc", AUTHOR)
+    rm.change_status(db_session, r.id, "under_review", AUTHOR)
+    reviewed = dict(r.changes)
+    reviewed["add"] = [{**g, "expires_at": "2030-01-01T00:00:00Z"} for g in reviewed["add"]]
+    r.changes, r.ledger_fingerprint = reviewed, "moved"
+    with pytest.raises(AccessPolicyError) as e:  # the fresh compile has no expiry: an unreviewed change
+        rm.change_status(db_session, r.id, "approved", APPROVER)
+    assert "unreviewed" in str(e.value)
+    real = rm.compile
+    monkeypatch.setattr(rm, "compile", lambda *a, **k: {**real(*a, **k), "has_errors": True})
+    with pytest.raises(AccessPolicyError) as e:
+        rm.change_status(db_session, r.id, "approved", APPROVER)
+    assert "compiles cleanly" in str(e.value)

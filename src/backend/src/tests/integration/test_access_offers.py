@@ -180,3 +180,28 @@ def test_assignee_binding_is_independent_of_parent_order():
         merged, _ = odrl.resolve_inheritance({**child, "inheritFrom": order}, look)
         bound.append(sorted(r["assignee"] for r in merged["prohibition"]))
     assert bound[0] == bound[1] == ["user:a@x"]
+
+
+# ---- review fixes (#1194)
+
+def test_non_owners_cannot_edit_an_offers_terms(policies, product, db_session: Session):
+    from src.models.access_policies import AccessPolicyUpdate
+    offer = _offer(policies, db_session, product, status="draft")
+    with pytest.raises(AccessPolicyError) as e:
+        policies.update(db_session, KIND_POLICY, offer.id, AccessPolicyUpdate(rules={"permission": []}), OWNER,
+                        can_manage_subject=lambda p: False)
+    assert e.value.status_code == 403
+
+
+def test_offer_duties_bind_write_grants_and_collection_targets():
+    from src.common import odrl
+    offer = odrl.normalize_policy({"@type": "Offer", "uid": "urn:ontos:policy:o", "conflict": "prohibit", "permission": [
+        {"target": "uc:main.sales", "action": "read", "assigner": "user:o@x.com",
+         "duty": [{"action": "ontos:acknowledgeTerms"}]}]})
+    child = odrl.normalize_policy({"@type": "Agreement", "uid": "urn:ontos:policy:a", "conflict": "prohibit",
+                                   "inheritFrom": ["urn:ontos:policy:o"], "permission": [
+        {"target": "uc:main.sales.orders", "action": "modify", "assignee": "user:ana@x.com", "assigner": "user:o@x.com"},
+        {"target": "urn:ontos:asset-collection:c", "action": "read", "assignee": "user:ana@x.com",
+         "assigner": "user:o@x.com"}]})
+    merged, _ = odrl.resolve_inheritance(child, lambda uid: offer if uid == offer["uid"] else None)
+    assert all(any(d["action"] == "ontos:acknowledgeTerms" for d in p.get("duty") or []) for p in merged["permission"])

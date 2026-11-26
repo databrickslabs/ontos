@@ -515,10 +515,17 @@ def _compile_permission(rule: Dict[str, Any], src: RuleRef, parties: _Parties, a
         plan.issue(SEVERITY_ERROR, "no_assignee",
                    f"{src.label()}: the permission names no assignee — choose the parties, or '{odrl.EVERYONE_REF}'", src)
         return []
-    open_duties = [d.get("action") or "?" for d in rule.get("duty") or [] if d.get("action") not in (fulfilled or set())]
-    if open_duties:
+    fulfilled = fulfilled or set()
+    duties = [d.get("action") or "?" for d in rule.get("duty") or []]
+
+    def open_for(principal: Optional[str]) -> List[str]:
+        # A duty is fulfilled for the whole deal (``action``) or by this party (``action|<principal>``).
+        return [a for a in duties if a not in fulfilled
+                and (principal is None or f"{a}|{principal_key(principal)}" not in fulfilled)]
+
+    if duties and not any("|" in f for f in fulfilled) and open_for(None):
         plan.gated.append(GatedRule(src, GATE_WORKFLOW,
-                                    f"conditional on duties ({', '.join(open_duties)}) — granted once fulfilled"))
+                                    f"conditional on duties ({', '.join(open_for(None))}) — granted once fulfilled"))
         return []
     if rule.get("action_refinement"):
         plan.gated.append(GatedRule(src, GATE_ABAC, "action refinement can't be expressed as a static grant"))
@@ -549,6 +556,12 @@ def _compile_permission(rule: Dict[str, Any], src: RuleRef, parties: _Parties, a
     principals = [EVERYONE] if party.everyone else sorted(party.principals)
     if not principals and not party.inexact:
         plan.issue(SEVERITY_INFO, "no_principals", f"{src.label()}: the assignee resolves to nobody", src)
+    if duties:
+        pending = [p for p in principals if open_for(p)]
+        if pending:
+            plan.gated.append(GatedRule(src, GATE_WORKFLOW, f"conditional on duties ({', '.join(open_for(pending[0]))}) "
+                                                            f"— {len(pending)} of {len(principals)} parties pending"))
+            principals = [p for p in principals if p not in pending]
     out: List[Entitlement] = []
     for principal in principals:
         for securable in sorted(asset.securables):

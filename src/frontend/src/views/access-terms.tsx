@@ -9,6 +9,7 @@ import AccessStatusBadge from '@/components/access-policies/access-status-badge'
 import DutiesPanel from '@/components/access-policies/duties-panel';
 import { describeConstraint, describeRef } from '@/components/access-policies/odrl-helpers';
 import { useApi } from '@/hooks/use-api';
+import { actionLabel } from '@/lib/access-policy-text';
 import useBreadcrumbStore from '@/stores/breadcrumb-store';
 import type { AgreementForParty } from '@/types/access-policy';
 
@@ -48,7 +49,7 @@ export default function AccessTerms() {
   const rules = (items: AgreementForParty['permissions']) =>
     items.map((r, i) => (
       <li key={i} className="text-sm">
-        <span className="font-medium">{r.action}</span> · <span className="font-mono text-xs">{describeRef(r.target, () => null)}</span>
+        <span className="font-medium">{r.action ? actionLabel(t, r.action) : ''}</span> · <span className="font-mono text-xs">{describeRef(r.target, () => null)}</span>
         {r.constraint.length > 0 && (
           <span className="text-muted-foreground"> — {r.constraint.map((c) => describeConstraint(c)).join(' AND ')}</span>
         )}

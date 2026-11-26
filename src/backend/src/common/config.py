@@ -280,6 +280,9 @@ class Settings(BaseSettings):
     # Access Policies: separation of duties holds for admins too. Only for a single-admin setup
     # (a demo, a sandbox): let an Access Policies admin approve what they authored or submitted.
     ACCESS_POLICIES_ALLOW_SELF_APPROVAL: bool = Field(False, env='ACCESS_POLICIES_ALLOW_SELF_APPROVAL')
+    # Snowflake as an Access Policies target (experimental in the beta: not yet verified against a
+    # Snowflake account). Off: snowflake: refs are skipped and Snowflake targets can't be activated.
+    ACCESS_POLICIES_SNOWFLAKE_ENABLED: bool = Field(False, env='ACCESS_POLICIES_SNOWFLAKE_ENABLED')
     # Approved Access Grants become ODRL Agreements; when on, each Agreement is shipped right
     # away as an agreement-scoped release through the active Delivery Modes.
     ACCESS_AGREEMENTS_AUTO_DELIVER: bool = Field(False, env='ACCESS_AGREEMENTS_AUTO_DELIVER')

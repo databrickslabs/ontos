@@ -154,3 +154,66 @@ def test_failed_restriction_withholds_grants():
     res = svc.deliver(DeliveryPayload(change_type=DeliveryChangeType.POLICY_RELEASE, entity_type="AccessPolicyRelease",
                                       entity_id="r", data=data), [DeliveryMode.DIRECT]).results[0]
     assert g.calls == ["revoke"] and res.success is False
+
+
+# ---- review fixes (#1196): no restriction is ever dropped or bypassed silently
+
+def _region(action, extra=None):
+    return {"permission": [{"target": "uc:main.sales.orders", "action": action, "assignee": "group:eu",
+                            "constraint": [{"leftOperand": "spatial", "operator": "eq", "rightOperand": "EU"}]}] + (extra or [])}
+
+
+def test_only_reads_become_row_filtered_grants():
+    plan = _plan(_region("modify"))
+    assert plan.entitlements == [] and plan.abac == [] and [g.gate for g in plan.gated] == ["abac"]
+
+
+def test_unconditional_read_does_not_unfilter_a_filtered_modify_or_outlive_its_own_expiry():
+    plan = _plan(_region("read", [{"target": "uc:main.sales.orders", "action": "read", "assignee": "group:eu",
+                                   "constraint": [{"leftOperand": "dateTime", "operator": "lt",
+                                                   "rightOperand": "2026-10-25T00:00:00Z"}]}]))
+    # The unconditional read expires tomorrow; the region read doesn't: the filter must stay.
+    assert [r.kind for r in plan.abac] == ["row_filter"]
+
+
+def test_under_perm_a_mask_stays_unless_the_policys_own_permissions_cover_it():
+    plan = compile_policies([PolicyInput(doc={"uid": "urn:ontos:policy:p", "type": "Set", "conflict": "perm",
+                                              "prohibition": MASK["prohibition"],
+                                              "permission": [{"target": "uc:main.sales.orders", "action": "read",
+                                                              "assignee": "group:contractors"}]},
+                                         id="p", name="P", version="1.0.0")], now=NOW, abac=ABAC)
+    assert [r.kind for r in plan.abac] == ["column_mask"]  # orders ⊂ main.sales: the rest stays masked
+
+
+def test_a_column_tag_without_key_is_an_error():
+    plan = _plan({"prohibition": [{"target": "uc:main.sales", "action": "read", "assignee": "group:c",
+                                   "constraint": [{"leftOperand": "ontos:columnTag", "operator": "eq", "rightOperand": "=ssn"}]}]})
+    assert plan.has_errors and any(i.code == "column_tag_invalid" for i in plan.issues) and plan.abac == []
+
+
+def test_sql_literals_use_backslash_escapes():
+    assert uc.sql_string("O'Connell\\x") == "O\\'Connell\\\\x"
+    assert uc._column_condition("pii", "it's") == "has_tag_value('pii', 'it\\'s')"
+
+
+def test_drops_are_withheld_when_a_create_or_revoke_failed():
+    from types import SimpleNamespace
+
+    from src.controller.delivery_service import DeliveryService
+
+    class Grants:
+        def apply_abac_policy(self, spec, dry_run=False):
+            return {"success": False, "error": "UDF not accessible"}
+
+        def drop_abac_policy(self, ref, dry_run=False):
+            raise AssertionError("must not drop")
+
+        def apply_revoke(self, data, dry_run=False):
+            return {"success": True}
+
+        def apply_grant(self, data, dry_run=False):
+            return {"success": True}
+
+    svc = DeliveryService(settings=SimpleNamespace(DELIVERY_DIRECT_DRY_RUN=False), grant_manager=Grants())
+    out = svc._apply_release({"abac_create": [{"name": "new"}], "abac_drop": [{"name": "old"}]}, dry_run=False)
+    assert [(i["op"], i["success"]) for i in out["items"]] == [("abac_create", False), ("abac_drop", False)]

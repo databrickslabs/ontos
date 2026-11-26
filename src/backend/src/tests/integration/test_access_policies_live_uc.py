@@ -63,14 +63,25 @@ def _privileges(ws, securable_type, name):
     return out
 
 
-def _clean(ws):
-    """Revoke whatever the group holds on the test securables (a clean slate before and after)."""
+def _snapshot(ws):
+    """What the group holds on the test securables before the test (restored afterwards)."""
+    return {s: set(_privileges(ws, *s)) for s in _securables()}
+
+
+def _restore(ws, before):
+    """Back to exactly ``before``: revoke what the test added, re-grant what it took away."""
     from databricks.sdk.service.catalog import PermissionsChange, Privilege
-    for securable_type, name in _securables():
-        held = _privileges(ws, securable_type, name)
-        if held:
-            ws.grants.update(securable_type, name, changes=[
-                PermissionsChange(principal=GROUP, remove=[Privilege(p) for p in sorted(held)])])
+    for (securable_type, name), had in before.items():
+        held = set(_privileges(ws, securable_type, name))
+        add, remove = sorted(had - held), sorted(held - had)
+        if add or remove:
+            ws.grants.update(securable_type, name, changes=[PermissionsChange(
+                principal=GROUP, add=[Privilege(p) for p in add] or None, remove=[Privilege(p) for p in remove] or None)])
+
+
+def _clean(ws):
+    """Revoke whatever the group holds on the test securables (the test's starting point)."""
+    _restore(ws, {s: set() for s in _securables()})
 
 
 def _activate(policies, db, kind, row):
@@ -87,6 +98,7 @@ def test_live_direct_delivery_reconcile_and_drift(db_session: Session, ws):
     policies = AccessPoliciesManager(attribute_sources=[])
     rm = PolicyReleaseManager(policies)
     grants = GrantManager(ws_client=ws)
+    before = _snapshot(ws)
     _clean(ws)
     try:
         rules = {"permission": [
@@ -123,4 +135,4 @@ def test_live_direct_delivery_reconcile_and_drift(db_session: Session, ws):
         # Report only: nothing was changed back.
         assert "SELECT" not in _privileges(ws, SCHEMA_T, f"{CATALOG}.sales")
     finally:
-        _clean(ws)
+        _restore(ws, before)  # grants that existed before the test come back

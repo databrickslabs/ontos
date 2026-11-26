@@ -38,12 +38,22 @@
     "at",
     "rule"
   ],
+  "column_tag_invalid": [
+    "rule",
+    "tag"
+  ],
   "confirm_status": [],
   "conflict_invalid_voids": [],
   "connection_user_name_case": [
     "allowed"
   ],
   "connection_user_names": [],
+  "connection_user_names_duplicate": [
+    "principals"
+  ],
+  "connection_user_names_shared": [
+    "names"
+  ],
   "connection_views": [],
   "constraint_no_left_operand": [],
   "constraint_no_operator": [],

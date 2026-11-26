@@ -31,6 +31,12 @@ documents:
     description: Complete reference for Compliance DSL syntax
     category: reference
 
+  access-policies-guide:
+    file: access-policies-guide.md
+    title: Access Policies Guide (beta)
+    description: W3C ODRL access policies, audiences and asset collections compiled into reviewed Unity Catalog releases
+    category: reference
+
   process-workflows-guide:
     file: process-workflows-guide.md
     title: Process Workflows Guide

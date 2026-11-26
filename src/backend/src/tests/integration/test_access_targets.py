@@ -313,6 +313,13 @@ def test_snowflake_target_rejects_direct_and_untargeted_platforms_are_reported(p
 from datetime import datetime as _dt, timezone as _tz  # noqa: E402
 
 
+@pytest.fixture(autouse=True)
+def _snowflake_enabled(monkeypatch):
+    """Snowflake is experimental in the beta (off by default): these tests exercise it."""
+    from src.common.config import get_settings
+    monkeypatch.setattr(get_settings(), "ACCESS_POLICIES_SNOWFLAKE_ENABLED", True, raising=False)
+
+
 class _Live:
     """GrantManager fake over {(type, name): [(principal, privilege)]}; ``fail`` = unreadable securables."""
 

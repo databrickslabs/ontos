@@ -185,14 +185,31 @@ def register_adapter(adapter: TargetAdapter) -> TargetAdapter:
     return adapter
 
 
+# Adapters that are experimental in this release: usable only when their setting is on.
+EXPERIMENTAL_ADAPTERS = {"snowflake": "ACCESS_POLICIES_SNOWFLAKE_ENABLED"}
+
+
+def adapter_enabled(system: str) -> bool:
+    flag = EXPERIMENTAL_ADAPTERS.get(system)
+    if flag is None:
+        return True
+    try:
+        from src.common.config import get_settings
+        return bool(getattr(get_settings(), flag, False))
+    except RuntimeError:  # settings not initialised (a pure use of this module): the environment
+        import os
+        return os.environ.get(flag, "").strip().lower() in ("1", "true", "yes", "on")
+
+
 def get_adapter(system: str) -> Optional[TargetAdapter]:
     _ensure_builtin_adapters()
-    return _ADAPTERS.get(system)
+    adapter = _ADAPTERS.get(system)
+    return adapter if adapter is not None and adapter_enabled(system) else None
 
 
 def adapters() -> List[TargetAdapter]:
     _ensure_builtin_adapters()
-    return [_ADAPTERS[k] for k in sorted(_ADAPTERS)]
+    return [_ADAPTERS[k] for k in sorted(_ADAPTERS) if adapter_enabled(k)]
 
 
 def adapter_for_ref(ref: str) -> Optional[TargetAdapter]:

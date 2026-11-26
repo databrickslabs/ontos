@@ -583,11 +583,14 @@ def _apply_abac_semantics(plan: EntitlementPlan, kept: List[Entitlement], candid
     for rule in plan.abac:
         if rule.kind != "column_mask" or (rule.source and rule.source.policy_uid in invalid):
             continue
-        if rule.conflict == "perm" and rule.source and any(
-                e.source and e.source.policy_uid == rule.source.policy_uid
-                and principal_key(e.principal) in {principal_key(p) for p in rule.principals}
-                and any(securable_covers(s, e.securable) or securable_covers(e.securable, s) for s in rule.securables)
-                for e in candidates):
+        own = [e for e in candidates if rule.source and e.source and e.source.policy_uid == rule.source.policy_uid]
+        # Under ``perm`` the policy's own permission wins over its own mask — only where it reaches:
+        # the mask goes only if those permissions cover every principal on every masked securable.
+        # (A partial override can't be one UC mask; keeping it fails closed, and other policies'
+        # grants stay masked: any deny wins across policies.)
+        if rule.conflict == "perm" and own and all(
+                any(principal_key(e.principal) == principal_key(p) and securable_covers(e.securable, s) for e in own)
+                for p in rule.principals for s in rule.securables):
             plan.issue(SEVERITY_INFO, "mask_overridden",
                        f"{rule.source.label()}: the policy's own permission overrides the mask (conflict=perm)", rule.source, params={"rule": rule.source.label()})
             continue
@@ -601,8 +604,14 @@ def _apply_abac_semantics(plan: EntitlementPlan, kept: List[Entitlement], candid
     out = list(unconditional)
     filters: List[AbacRule] = []
     for (pkey, securable), items in sorted(by_cell.items()):
-        if any(principal_key(u.principal) == pkey and securable_covers(u.securable, securable) and
-               odrl.action_covers(u.action, items[0].action) for u in unconditional):
+        def covered(it: Entitlement, pkey: str = pkey, securable: str = securable) -> bool:
+            return any(principal_key(u.principal) == pkey and securable_covers(u.securable, securable)
+                       and odrl.action_covers(u.action, it.action)
+                       # Never past the covering grant's own expiry: unfiltered access would outlive it.
+                       and (u.expires_at is None or (it.expires_at is not None and it.expires_at <= u.expires_at))
+                       for u in unconditional)
+
+        if all(covered(it) for it in items):
             for e in items:
                 out.append(Entitlement(e.principal, e.action, e.securable, e.expires_at, e.advisories, e.source))
             continue  # Unfiltered access already granted: no filter (permissions add up).
@@ -654,7 +663,8 @@ def _compile_permission(rule: Dict[str, Any], src: RuleRef, parties: _Parties, a
         plan.gated.append(GatedRule(src, GATE_ABAC, "action refinement can't be expressed as a static grant"))
         return []
     start, end, rest = _time_window(rule.get("constraint") or [])
-    region = _single_eq(rest, "spatial") if abac and abac.row_filter_function else None
+    # A row filter only narrows what a query reads (an INSERT / UPDATE isn't checked): read only.
+    region = _single_eq(rest, "spatial") if abac and abac.row_filter_function and action == "read" else None
     if region is not None:
         problem = _row_filter_problem(assets.resolve(rule.get("target")), abac)
         if problem:
@@ -754,6 +764,11 @@ def _compile_prohibition(rule: Dict[str, Any], src: RuleRef, conflict: str, part
                        f"{src.label()}: {reason}; a column mask must name its principals and securables", src, params={"rule": src.label(), "reason": reason})
             return None
         key, _, value = str(column_tag).partition("=")
+        if not key.strip():
+            plan.issue(SEVERITY_ERROR, "column_tag_invalid",
+                       f"{src.label()}: column tag '{column_tag}' names no tag key (namespace/key[=value])", src,
+                       params={"rule": src.label(), "tag": str(column_tag)})
+            return None
         plan.abac.append(AbacRule("column_mask", sorted(party.principals), sorted(asset.securables),
                                   key.strip(), value.strip() or None, None, src, conflict))
         scheduled = start if start is not None and start > now else None

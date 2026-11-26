@@ -352,8 +352,13 @@ ABAC_PRINCIPAL = "(abac)"
 _ABAC_ON = {KIND_CATALOG: "CATALOG", KIND_SCHEMA: "SCHEMA", KIND_TABLE: "TABLE"}
 
 
+def sql_string(value: Any) -> str:
+    """The body of a Databricks SQL string literal: backslash escapes (``'O\\'Connell'``), not doubled quotes."""
+    return str(value).replace("\\", "\\\\").replace("'", "\\'")
+
+
 def _column_condition(tag_key: str, tag_value: Optional[str]) -> str:
-    esc = lambda v: v.replace("'", "''")  # noqa: E731
+    esc = sql_string
     return f"has_tag_value('{esc(tag_key)}', '{esc(tag_value)}')" if tag_value else f"has_tag('{esc(tag_key)}')"
 
 
@@ -418,12 +423,12 @@ def abac_ref(g: UCGrant) -> Dict[str, str]:
 def abac_create_sql(spec: Dict[str, Any]) -> str:
     to = ", ".join(f"`{p.replace('`', '``')}`" for p in spec["to_principals"])
     on = f"{spec['on_securable_type']} {_quote_name(spec['on_securable_fullname'])}"
-    comment = spec.get("comment", "").replace("'", "''")
+    comment = sql_string(spec.get("comment", ""))
     if spec["kind"] == "column_mask":
         body = (f"COLUMN MASK {_quote_name(spec['function_name'])} TO {to} FOR TABLES "
                 f"MATCH COLUMNS {spec['match_condition']} AS c ON COLUMN c")
     else:
-        value = str(spec["using"][1]["constant"]).replace("'", "''")
+        value = sql_string(spec["using"][1]["constant"])
         body = (f"ROW FILTER {_quote_name(spec['function_name'])} TO {to} FOR TABLES "
                 f"MATCH COLUMNS {spec['match_condition']} AS c USING COLUMNS (c, '{value}')")
     return f"CREATE POLICY `{spec['name']}` ON {on} COMMENT '{comment}' {body};"

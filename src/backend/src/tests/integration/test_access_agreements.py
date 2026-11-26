@@ -367,3 +367,20 @@ def test_a_failed_agreement_revocation_is_retried_by_the_expiry_sweep(product, d
     retried = rm.revoke_expired(db_session, "uc", "system", _delivery(FakeGrants()))  # nothing newly expired
     assert retried is not None and retried.id == failed.id and retried.status == "applied"
     assert not [x for x in rm.ledger(db_session, "uc") if x["privilege"] == "SELECT"]
+
+
+def test_an_agreement_release_ships_the_pending_masks_on_its_securables(product, db_session: Session, monkeypatch):
+    from src.common.config import get_settings
+    from src.controller.access_policies_manager import KIND_POLICY
+    from src.models.access_policies import AccessPolicyCreate
+    monkeypatch.setattr(get_settings(), "ACCESS_POLICIES_ABAC_MASK_FUNCTION", "gov.abac.mask", raising=False)
+    policies = AccessPoliciesManager(attribute_sources=[])
+    mask = policies.create(db_session, KIND_POLICY, AccessPolicyCreate(name="PII mask", rules={"prohibition": [
+        {"target": "uc:main.sales", "action": "read", "assignee": f"user:{REQUESTER.lower()}",
+         "constraint": [{"leftOperand": "ontos:columnTag", "operator": "eq", "rightOperand": "pii=ssn"}]}]}), ADMIN)
+    for st, who in (("under_review", ADMIN), ("approved", "steward@example.com"), ("active", ADMIN)):
+        policies.change_status(db_session, KIND_POLICY, mask.id, st, who)
+    _, grant = _approve(db_session, product)
+    release = AgreementService(policies).prepare_release(db_session, [_agreement(db_session, grant)], ADMIN)
+    kinds = [g["securable_type"] for g in release.changes["add"]]
+    assert "abac_policy" in kinds and kinds.index("abac_policy") < kinds.index("table")

@@ -32,6 +32,7 @@ from src.common import policy_targets as pt
 from src.common import uc_policy_adapter as uc
 from src.common.config import get_settings
 from src.common.logging import get_logger
+from src.common.policy_targets import inside
 from src.controller.access_policies_manager import (
     KIND_POLICY,
     STATUS_ACTIVE,
@@ -175,7 +176,12 @@ class AgreementService:
     def _discard_open_provisioning(self, db: Session, ended: List[AccessPolicyDb], user: Optional[str]) -> None:
         """Provisioning releases of ended Agreements must never ship (or be confirmed) afterwards."""
         from src.controller.access_policy_releases_manager import (
-            R_APPROVED, R_DELIVERED, R_DISCARDED, R_FAILED, PolicyReleaseManager)
+            R_APPROVED,
+            R_DELIVERED,
+            R_DISCARDED,
+            R_FAILED,
+            PolicyReleaseManager,
+        )
 
         ids = {a.id for a in ended}
         if not ids:
@@ -262,7 +268,14 @@ class AgreementService:
             scoped = uc.GrantDiff(remove=mine("remove", ledger_side=True), untrack=mine("untrack", ledger_side=True),
                                   update=mine("update", ledger_side=True))
         else:
-            scoped = uc.GrantDiff(add=mine("add"), update=mine("update"))
+            adds = mine("add")
+            # A grant may rely on a restriction (a mask / row filter) another policy's release would
+            # create: ship the pending ABAC policies on its securables with it, never the grant alone.
+            names = {g.securable_name.lower() for g in adds}
+            restrictions = [g for g in (uc.UCGrant.from_dict(d) for d in changes.get("add") or [])
+                            if g.securable_type == uc.ABAC_POLICY and g not in adds and any(
+                                inside(n, on := uc.abac_ref(g)["on_securable_fullname"].lower()) or inside(on, n) for n in names)]
+            scoped = uc.GrantDiff(add=restrictions + adds, update=mine("update"))
         if scoped.empty:
             return None
         out = scoped.to_dict()
@@ -282,9 +295,10 @@ class AgreementService:
     def deliver(self, db: Session, agreements: List[AccessPolicyDb], user: Optional[str], delivery_service: Any, *,
                 revoke: bool = False) -> Optional[AccessPolicyReleaseDb]:
         """Prepare and deliver in one transaction (tests / callers that own the commit); returns the first release."""
-        from src.controller.access_policy_releases_manager import PolicyReleaseManager
-
-        from src.controller.access_policy_releases_manager import kind_resolver_for
+        from src.controller.access_policy_releases_manager import (
+            PolicyReleaseManager,
+            kind_resolver_for,
+        )
 
         rm = PolicyReleaseManager(self.policies)
         delivered = [rm.deliver(db, row.id, user, delivery_service)

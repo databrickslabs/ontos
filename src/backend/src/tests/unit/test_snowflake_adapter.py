@@ -1,10 +1,19 @@
 """Snowflake target adapter (P4b): roles for principals, ALL + FUTURE grants for containers."""
+import pytest
+
 from src.common import policy_targets as pt
 from src.common import snowflake_policy_adapter as sf
 from src.common import uc_policy_adapter as uc
 from src.common.odrl_compiler import PolicyInput, compile_policies
 
-SF = pt.get_adapter("snowflake")
+
+@pytest.fixture(autouse=True)
+def _snowflake_enabled(monkeypatch):
+    """Snowflake is experimental in the beta (off by default): these tests exercise it."""
+    from src.common.config import get_settings
+    monkeypatch.setattr(get_settings(), "ACCESS_POLICIES_SNOWFLAKE_ENABLED", True, raising=False)
+
+SF = sf.SnowflakeAdapter()
 
 
 def _plan(rules, policy_type="Set"):
@@ -54,9 +63,9 @@ def test_user_names_follow_the_target_connection():
     plan = _plan({"permission": [{"target": "snowflake:db.s.t", "action": "read", "assignee": "user:jane@x.com"},
                                  {"target": "snowflake:db.s.t", "action": "read", "assignee": "user:bob@x.com"}]})
     SF.own_plan(plan)
-    diff = uc.diff_grants(SF.build(plan, None), [])
     target = pt.ResolvedTarget(key="sf", label="SF", adapter=SF, connection={
         "user_names": {"Jane@X.com": "Jane.Doe@X.com"}, "user_name_case": "upper"})
+    diff = uc.diff_grants(SF.build(plan, None, target=target), [])
     sql = SF.render_sql(diff, target)
     assert any(s.endswith('TO USER "Jane.Doe@X.com";') for s in sql)  # explicit map wins, case-insensitive key
     assert any(s.endswith('TO USER "BOB@X.COM";') for s in sql)
@@ -120,7 +129,8 @@ def test_adapter_module_imports_first_in_a_fresh_interpreter():
     root = Path(__file__).resolve().parents[3]
     out = subprocess.run([sys.executable, "-c", "import src.common.snowflake_policy_adapter as m; "
                           "from src.common import policy_targets as pt; assert pt.get_adapter('snowflake')"],
-                         cwd=root, capture_output=True, text=True)
+                         cwd=root, capture_output=True, text=True,
+                         env={**__import__("os").environ, "ACCESS_POLICIES_SNOWFLAKE_ENABLED": "true"})
     assert out.returncode == 0, out.stderr
 
 
@@ -163,3 +173,26 @@ def test_platform_scoped_compile_skips_other_platforms_issues():
                             asset_collections={}, directory=lambda: [], owns=SF.owns)
     assert not plan.has_errors and [e.securable for e in plan.entitlements] == ["snowflake:db.s.t"]
     assert plan.elsewhere == {"uc:main.s.t", "uc:main.s"}
+
+
+def test_a_changed_user_mapping_revokes_the_name_the_grant_was_made_to():
+    plan = _plan({"permission": [{"target": "snowflake:db.s.t", "action": "read", "assignee": "user:alice@x.com"}]})
+    SF.own_plan(plan)
+    before = pt.ResolvedTarget(key="sf", label="SF", adapter=SF, connection={})
+    after = pt.ResolvedTarget(key="sf", label="SF", adapter=SF, connection={"user_names": {"alice@x.com": "Alice@X.com"}})
+    ledger = SF.build(plan, None, target=before)
+    sql = SF.render_sql(uc.diff_grants(SF.build(plan, None, target=after), ledger), after)
+    assert any(s.endswith('FROM USER "alice@x.com";') for s in sql)
+    assert any(s.endswith('TO USER "Alice@X.com";') for s in sql)
+
+
+def test_user_names_must_not_collide():
+    problems = SF.validate_connection({"user_names": {"Ana@x.com": "ANA", "ana@X.com": "ANA2", "bob@x.com": "ANA"}})
+    assert {p.code for p in problems} == {"connection_user_names_duplicate", "connection_user_names_shared"}
+
+
+def test_snowflake_is_off_unless_enabled(monkeypatch):
+    from src.common.config import get_settings
+    monkeypatch.setattr(get_settings(), "ACCESS_POLICIES_SNOWFLAKE_ENABLED", False, raising=False)
+    assert pt.get_adapter("snowflake") is None and pt.adapter_for_ref("snowflake:db.s.t") is None
+    assert [a.system for a in pt.adapters()] == ["uc"]

@@ -57,6 +57,15 @@ def _http(e: AccessPolicyError) -> HTTPException:
     return HTTPException(status_code=e.status_code, detail=detail)
 
 
+# Approving and activating put policies and releases in force: Access Policies admins only.
+_ADMIN_STATUSES = {"approved", "active"}
+
+
+def _require_admin_to_approve(status: str, is_admin: bool) -> None:
+    if status in _ADMIN_STATUSES and not is_admin:
+        raise AccessPolicyError("Approving or activating needs Access Policies admin rights", 403)
+
+
 async def _is_admin(request: Request, user: Any) -> bool:
     email = _email(user)
     if not email:
@@ -202,8 +211,10 @@ def recompile_release(release_id: str, db: DBSessionDep, current_user: AuditCurr
 async def change_release_status(release_id: str, request: Request, db: DBSessionDep, current_user: AuditCurrentUserDep,
                                 payload: StatusChangeRequest = Body(...), _: bool = _WRITE):
     try:
+        is_admin = await _is_admin(request, current_user)
+        _require_admin_to_approve(payload.status, is_admin)
         row = releases.change_status(db, release_id, payload.status, _email(current_user), payload.comment,
-                                     is_admin=await _is_admin(request, current_user))
+                                     is_admin=is_admin)
     except AccessPolicyError as e:
         raise _http(e)
     return releases.to_read_dict(row)
@@ -353,8 +364,10 @@ def _register_kind(segment: str, kind: str, create_model: Any, update_model: Any
                             payload: StatusChangeRequest = Body(...), _: bool = _WRITE):
         try:
             await _visible_row(request, db, current_user, entity_id)
+            is_admin = await _is_admin(request, current_user)
+            _require_admin_to_approve(payload.status, is_admin)
             row = manager.change_status(db, kind, entity_id, payload.status, _email(current_user), payload.comment,
-                                        is_admin=await _is_admin(request, current_user))
+                                        is_admin=is_admin)
         except AccessPolicyError as e:
             raise _http(e)
         return manager.to_read_dict(db, kind, row)

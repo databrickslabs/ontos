@@ -173,6 +173,11 @@ def build_grants(plan: EntitlementPlan, resolve_object_kind: Optional[ObjectKind
             broad_warned.add(e.source.policy_uid)
             plan.issue(SEVERITY_WARNING, "broad_grant",
                        f"{e.source.label()}: 'use' compiles to ALL PRIVILEGES", e.source)
+        if e.action == "ontos:manage" and e.source and ("manage", e.source.label()) not in broad_warned:
+            broad_warned.add(("manage", e.source.label()))
+            plan.issue(SEVERITY_WARNING, "manage_grant",
+                       f"{e.source.label()}: 'manage' compiles to MANAGE — the grantee can change grants and "
+                       "drop the object", e.source)
         principal = uc_principal(e.principal)
         src = e.source.to_dict() if e.source else None
         for priv in privileges:

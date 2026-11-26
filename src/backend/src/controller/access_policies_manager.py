@@ -87,6 +87,11 @@ _KIND_COPY = {
 }
 
 
+def _self_approval_allowed() -> bool:
+    from src.common.config import get_settings
+    return bool(getattr(get_settings(), "ACCESS_POLICIES_ALLOW_SELF_APPROVAL", False))
+
+
 class AccessPolicyError(ValueError):
     """Author-visible validation / lifecycle error (routes map it to 400/409)."""
 
@@ -450,13 +455,17 @@ class AccessPoliciesManager:
         if new_status not in allowed:
             raise AccessPolicyError(
                 f"Can't move from {row.status} to {new_status} (allowed: {', '.join(allowed) or 'none'}).", 409)
-        if new_status == STATUS_APPROVED and not is_admin:
-            # Separation of duties: whoever submitted (or authored) a version can't approve it.
+        if new_status == STATUS_APPROVED:
+            # Separation of duties, admins included: whoever submitted (or authored) a version can't
+            # approve it — unless a single-admin setup turned on ACCESS_POLICIES_ALLOW_SELF_APPROVAL.
             me = (current_user or "").lower()
             authors = {(row.submitted_by or "").lower(), (row.created_by or "").lower()} - {""}
             if not me or me in authors:
-                raise AccessPolicyError(
-                    "A version can't be approved by its author or submitter — ask another steward.", 403)
+                if not (is_admin and me and _self_approval_allowed()):
+                    raise AccessPolicyError(
+                        "A version can't be approved by its author or submitter — ask another steward.", 403)
+                self._log_timeline(db, kind, row.id, "Approved by its own author or submitter "
+                                   "(ACCESS_POLICIES_ALLOW_SELF_APPROVAL).", current_user)
         if new_status == STATUS_ACTIVE:
             problems = self.activation_problems(db, kind, row)
             if problems:
@@ -511,6 +520,11 @@ class AccessPoliciesManager:
             for value in {v for _, _, v in odrl.index_terms(row.body or {}) if v.startswith(prefix)}:
                 if not repo_for(ref_kind).get_active_by_uid(db, value):
                     problems.append(f"{KINDS[ref_kind].label} {value} has no active version")
+        # A policy is only compiled with its parents' rules if they are in force: a draft or retired
+        # parent would otherwise be silently dropped (or a deprecated one silently kept).
+        for parent in row.inherit_from or []:
+            if repo_for(KIND_POLICY).get_family_by_uid(db, parent) and not repo_for(KIND_POLICY).get_active_by_uid(db, parent):
+                problems.append(f"Parent policy {parent} has no active version")
         return problems
 
     def _fire_review_requested(self, db: Session, kind: str, row: Any, user: Optional[str], comment: Optional[str]) -> None:

@@ -35,6 +35,7 @@ from src.controller.access_policies_manager import (
     STATUS_ACTIVE,
     AccessPoliciesManager,
     AccessPolicyError,
+    _self_approval_allowed,
     log_timeline,
 )
 from src.db_models.access_policies import (
@@ -234,8 +235,13 @@ class PolicyReleaseManager:
                 raise AccessPolicyError("Release has no changes to deliver", 409)
             row.submitted_by = user
         if new_status == R_APPROVED:
-            if not is_admin and user and user.lower() in {(row.created_by or "").lower(), (row.submitted_by or "").lower()}:
-                raise AccessPolicyError("Separation of duties: the author or submitter can't approve this release", 403)
+            # Separation of duties holds for admins too (single-admin setups: ACCESS_POLICIES_ALLOW_SELF_APPROVAL).
+            me = (user or "").lower()
+            if not me or me in {(row.created_by or "").lower(), (row.submitted_by or "").lower()}:
+                if not (is_admin and me and _self_approval_allowed()):
+                    raise AccessPolicyError("Separation of duties: the author or submitter can't approve this release", 403)
+                self._log_timeline(db, row, "Approved by its own author or submitter "
+                                   "(ACCESS_POLICIES_ALLOW_SELF_APPROVAL).", user)
             if row.ledger_fingerprint != self._fingerprint(db, row.target):
                 raise AccessPolicyError("The Grant Ledger changed since this release was compiled — send it back to "
                                         "draft and recompile", 409)
@@ -270,16 +276,24 @@ class PolicyReleaseManager:
         return adds, removes, untracks
 
     @staticmethod
+    def _is_active_policy(db: Session, policy_id: Any) -> bool:
+        from src.db_models.access_policies import AccessPolicyDb
+        row = db.get(AccessPolicyDb, policy_id) if policy_id else None
+        return row is not None and row.status == STATUS_ACTIVE
+
+    @staticmethod
     def _preexisting(adds: List[uc.UCGrant], get_grants: Optional[Callable[[str, str], Dict[str, Any]]]) -> Tuple[List[str], bool]:
         """Which grants to add already exist on the platform (→ never revoked by Ontos later).
 
         Securables whose live grants can't be read fall back to the conservative rule: implied
         ``USE CATALOG`` / ``USE SCHEMA`` count as pre-existing (they are commonly granted outside
-        Ontos, e.g. to ``account users``), explicit privileges as Ontos-made.
+        Ontos, e.g. to ``account users``), explicit privileges as Ontos-made. Every securable is
+        read (no ``LIVE_DIFF_MAX_SECURABLES`` cap): a grant wrongly recorded as Ontos-made would be
+        revoked by a later release.
         """
         live: Dict[Tuple[str, str], Optional[set]] = {}
         securables = sorted({(g.securable_type, g.securable_name) for g in adds})
-        results = uc.read_live_grants(securables[:LIVE_DIFF_MAX_SECURABLES], get_grants) if get_grants else {}
+        results = uc.read_live_grants(securables, get_grants) if get_grants else {}
         for (stype, sname), res in results.items():
             if res.get("success"):
                 live[(stype, sname)] = {(row.get("principal") or "").lower() + "|" + str(p).upper().replace(" ", "_")
@@ -330,6 +344,13 @@ class PolicyReleaseManager:
         if (row.status == R_APPROVED and row.release_kind == KIND_POLICY_RELEASE
                 and row.ledger_fingerprint != self._fingerprint(db, row.target)):
             raise AccessPolicyError("The Grant Ledger changed since this release was compiled — recompile it", 409)
+        if row.status in (R_DELIVERED, R_FAILED) and row.release_kind == KIND_POLICY_RELEASE:
+            # Re-delivery ships the reviewed plan again: refuse it once a source policy is out of force.
+            stale = [s.get("name") or s.get("id") for s in row.source_policies or []
+                     if not self._is_active_policy(db, s.get("id"))]
+            if stale:
+                raise AccessPolicyError("Source policies are no longer active (" + ", ".join(map(str, stale[:5]))
+                                        + ") — create a new release instead of re-delivering this one", 409)
         chosen = self._delivery_modes(delivery_service, modes)
         if get_grants is None:
             get_grants = getattr(getattr(delivery_service, "grant_manager", None), "get_grants", None)
@@ -473,18 +494,23 @@ class PolicyReleaseManager:
                                     AccessPolicyReleaseDb.release_kind == KIND_REVOCATION,
                                     AccessPolicyReleaseDb.status.in_((R_APPROVED, R_DELIVERED, R_FAILED)))
                             .order_by(AccessPolicyReleaseDb.sequence.desc()).all())
-        retry = next((r for r in open_revocations if r.status in (R_APPROVED, R_FAILED)), None)
-        if retry is not None:
-            # Finish the undelivered / failed one first; the next sweep covers anything newer.
-            return self.deliver(db, retry.id, user, delivery_service)
-        # Grants already in a delivered revocation awaiting confirmation aren't shipped twice,
-        # but grants that expired since get a release of their own.
+        # Retry every undelivered / failed revocation, oldest first. One that keeps failing (say, a
+        # REVOKE the platform refuses) must never hold back the revocation of other expired grants.
+        retried = None
+        for r in sorted((r for r in open_revocations if r.status in (R_APPROVED, R_FAILED)), key=lambda r: r.sequence):
+            try:
+                with db.begin_nested():
+                    retried = self.deliver(db, r.id, user, delivery_service)
+            except Exception as e:
+                logger.error("Revocation release #%s could not be re-delivered: %s", r.sequence, e)
+        # Grants already in an open revocation aren't shipped twice; grants that expired since get
+        # a release of their own.
         pending = {(g["principal"], g["securable_type"], g["securable_name"], g["privilege"])
                    for r in open_revocations
                    for g in (r.changes or {}).get("remove", []) + (r.changes or {}).get("untrack", [])}
         expired = [r for r in expired if _key(r) not in pending]
         if not expired:
-            return open_revocations[0] if open_revocations else None
+            return retried or (open_revocations[0] if open_revocations else None)
         expired_keys = {_key(r) for r in expired}
         remaining = [_ledger_grant(r) for r in self.active_ledger(db, target) if _key(r) not in expired_keys]
         gone = sorted((_ledger_grant(r) for r in expired), key=lambda g: g.key)

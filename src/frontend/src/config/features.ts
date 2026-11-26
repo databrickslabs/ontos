@@ -178,7 +178,7 @@ import {
       description: 'Define who may do what on which data as W3C ODRL policies, audiences and asset collections.',
       icon: ShieldCheck,
       group: 'Govern',
-      maturity: 'alpha',
+      maturity: 'beta',
       showInLanding: true,
     },
     {

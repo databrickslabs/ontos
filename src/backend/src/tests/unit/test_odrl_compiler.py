@@ -54,7 +54,7 @@ def test_group_refinement_compiles_to_groups_without_directory():
 def test_everyone_maps_to_account_users_and_empty_audience_grants_nothing():
     audiences = {AUD: odrl.CollectionDef(AUD, "Empty")}
     plan = _compile(_policy({"permission": [
-        {"target": "uc:main", "action": "ontos:browse"},
+        {"assignee": "everyone", "target": "uc:main", "action": "ontos:browse"},
         {"target": "uc:hr", "action": "read", "assignee": AUD}]}), audiences=audiences)
     grants = uc.build_grants(plan)
     assert _keys(grants) == {("account users", "catalog", "main", "BROWSE")}
@@ -248,9 +248,34 @@ def test_live_diff_ignores_principal_case():
 
 def test_offer_permissions_are_gated_but_offer_prohibitions_apply():
     offer = PolicyInput(doc={"uid": "urn:ontos:policy:o", "type": "Offer", "conflict": "prohibit",
-                             "permission": [{"target": "uc:main.sales", "action": "read", "assigner": "user:o@x.com"}],
+                             "permission": [{"assignee": "everyone", "target": "uc:main.sales", "action": "read", "assigner": "user:o@x.com"}],
                              "prohibition": [{"target": "uc:main.sales.pii", "action": "use", "assigner": "user:o@x.com"}]},
                         id="o", name="Offer", version="1.0.0")
     other = _policy({"permission": [{"target": "uc:main.sales.pii", "action": "read", "assignee": "group:g"}]})
     plan = _compile(offer, other)
     assert plan.entitlements == [] and [g.gate for g in plan.gated] == ["workflow"]
+
+
+# ---- review fixes: what gets granted
+
+def test_permission_without_assignee_compiles_to_an_error_not_to_account_users():
+    plan = _compile(_policy({"permission": [{"target": "uc:main.sales", "action": "read"}]}))
+    assert not plan.entitlements and uc.build_grants(plan) == []
+    assert any(i.code == "no_assignee" and i.severity == "error" for i in plan.issues)
+
+
+def test_explicit_everyone_maps_to_account_users():
+    plan = _compile(_policy({"permission": [{"target": "uc:main", "action": "ontos:browse", "assignee": "everyone"}]}))
+    assert ("account users", "catalog", "main", "BROWSE") in _keys(uc.build_grants(plan))
+
+
+def test_prohibition_that_matches_nothing_blocks_the_release():
+    plan = _compile(_policy({"permission": [{"target": "uc:main.sales", "action": "read", "assignee": "group:a"}],
+                             "prohibition": [{"target": "s3://bucket/raw", "action": "read"}]}))
+    assert plan.has_errors and any(i.code == "prohibition_matches_nothing" for i in plan.issues)
+
+
+def test_manage_grants_are_flagged():
+    plan = _compile(_policy({"permission": [{"target": "uc:main.sales", "action": "ontos:manage", "assignee": "group:a"}]}))
+    uc.build_grants(plan)
+    assert any(i.code == "manage_grant" and i.severity == "warning" for i in plan.issues)

@@ -118,7 +118,7 @@ export default function AccessEntityFormDialog({ kind, open, onOpenChange, entit
   }, [open, entity, kind, fetchUserProjects]);
 
   const currentRules = (): OdrlRules | null => {
-    if (rulesTab === 'builder') return formToRules(rules);
+    if (rulesTab === 'builder') return formToRules(rules, { offer: policyType === 'Offer' });
     try {
       const parsed = JSON.parse(rulesJson || '{}');
       setJsonError(null);
@@ -131,7 +131,7 @@ export default function AccessEntityFormDialog({ kind, open, onOpenChange, entit
 
   const switchTab = (tab: string) => {
     if (tab === 'json') {
-      setRulesJson(JSON.stringify(formToRules(rules), null, 2));
+      setRulesJson(JSON.stringify(formToRules(rules, { offer: policyType === 'Offer' }), null, 2));
       setRulesTab('json');
       return;
     }

@@ -97,8 +97,8 @@ export function rulesToForm(rules: OdrlRules | undefined): FormRule[] | null {
         action: r.action || '',
         targetMode: target.startsWith(ASSET_COLLECTION_IRI_PREFIX) ? 'collection' : 'asset',
         target,
-        assigneeMode: !assignee ? 'everyone' : assignee.startsWith(AUDIENCE_IRI_PREFIX) ? 'audience' : 'principal',
-        assignee,
+        assigneeMode: isEveryone(assignee) ? 'everyone' : assignee.startsWith(AUDIENCE_IRI_PREFIX) ? 'audience' : 'principal',
+        assignee: isEveryone(assignee) ? '' : assignee,
         constraints,
         duties: (subs || []).map((d) => d.action || '').filter(Boolean),
         uid: r.uid,
@@ -108,13 +108,28 @@ export function rulesToForm(rules: OdrlRules | undefined): FormRule[] | null {
   return out;
 }
 
-export function formToRules(rules: FormRule[]): OdrlRules {
+/** The explicit assignee for every party (the backend never reads an omitted one as "everyone"). */
+export const EVERYONE = 'everyone';
+
+/** No assignee or the explicit `everyone`: shown as "Everyone". */
+export const isEveryone = (assignee: unknown): boolean =>
+  !assignee || (typeof assignee === 'string' && assignee.trim().toLowerCase() === EVERYONE);
+
+/**
+ * `offer`: an Offer's terms name nobody (they bind whoever concludes an Agreement), so "Everyone"
+ * omits the assignee there; everywhere else it is the explicit `everyone`.
+ */
+export function formToRules(rules: FormRule[], { offer = false }: { offer?: boolean } = {}): OdrlRules {
   const out: OdrlRules = { permission: [], prohibition: [], obligation: [] };
   for (const r of rules) {
     const rule: OdrlRule = { action: r.action };
     if (r.uid) rule.uid = r.uid;
     if (r.target.trim()) rule.target = r.target.trim();
-    if (r.assigneeMode !== 'everyone' && r.assignee.trim()) rule.assignee = r.assignee.trim();
+    if (r.assigneeMode === 'everyone') {
+      if (!offer) rule.assignee = EVERYONE;
+    } else if (r.assignee.trim()) {
+      rule.assignee = r.assignee.trim();
+    }
     const cons = r.constraints.filter((c) => c.leftOperand && c.value.trim()).map(formToConstraint);
     if (cons.length) rule.constraint = cons;
     if (r.duties.length) {

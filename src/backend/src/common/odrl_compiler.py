@@ -208,6 +208,8 @@ class _Parties:
 
     def resolve(self, ref: Any, depth: int = 0) -> PartySet:
         if ref is None:
+            return PartySet(everyone=True)  # A prohibition without assignee denies everyone (fail-safe).
+        if isinstance(ref, str) and ref.strip().lower() == odrl.EVERYONE_REF:
             return PartySet(everyone=True)
         if depth > 8:
             return PartySet(inexact="collection nesting too deep")
@@ -501,6 +503,11 @@ def _compile_permission(rule: Dict[str, Any], src: RuleRef, parties: _Parties, a
     if not action:
         plan.gated.append(GatedRule(src, GATE_UNSUPPORTED, "rule has no action"))
         return []
+    if rule.get("assignee") is None:
+        # Never an implicit grant to everyone: the author must say "everyone".
+        plan.issue(SEVERITY_ERROR, "no_assignee",
+                   f"{src.label()}: the permission names no assignee — choose the parties, or '{odrl.EVERYONE_REF}'", src)
+        return []
     if rule.get("duty"):
         duties = ", ".join(d.get("action") or "?" for d in rule["duty"])
         plan.gated.append(GatedRule(src, GATE_WORKFLOW, f"conditional on duties ({duties}) — granted through an Agreement"))
@@ -565,6 +572,12 @@ def _compile_prohibition(rule: Dict[str, Any], src: RuleRef, conflict: str, part
             plan.issue(SEVERITY_ERROR, "prohibition_inexact",
                        f"{src.label()}: {what} — {reason}; a prohibition must be exact to be enforced", src)
     if party.inexact or asset.inexact:
+        return None
+    if not asset.securables:
+        # Fail closed: a deny that matches no securable (non-platform or wildcard target) protects nothing.
+        what = ", ".join(sorted(asset.foreign)) or "its target"
+        plan.issue(SEVERITY_ERROR, "prohibition_matches_nothing",
+                   f"{src.label()}: {what} names no Unity Catalog securable — the prohibition would deny nothing", src)
         return None
     return _Prohibition(party, action, set(asset.securables), src, conflict, scheduled)
 

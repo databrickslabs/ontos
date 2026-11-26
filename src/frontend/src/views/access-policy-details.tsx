@@ -45,7 +45,7 @@ import AccessEntityFormDialog from '@/components/access-policies/access-entity-f
 import AccessStatusBadge from '@/components/access-policies/access-status-badge';
 import CheckAccessPanel from '@/components/access-policies/check-access-panel';
 import { ENFORCEMENT_VARIANT } from '@/components/access-policies/constraint-editor';
-import { RULE_KINDS, describeConstraint, describeRef } from '@/components/access-policies/odrl-helpers';
+import { RULE_KINDS, describeConstraint, describeRef, isEveryone } from '@/components/access-policies/odrl-helpers';
 import type {
   AccessCollection,
   AccessEntity,
@@ -288,7 +288,7 @@ export default function AccessPolicyDetails() {
             {t(`access-policies:ruleKinds.${kindName}`)}
           </Badge>
           <span>
-            <strong>{r.assignee ? describeRef(r.assignee, nameForIri) : t('access-policies:details.everyone')}</strong>{' '}
+            <strong>{isEveryone(r.assignee) ? t('access-policies:details.everyone') : describeRef(r.assignee, nameForIri)}</strong>{' '}
             {t(`access-policies:details.verb.${kindName}`)} <strong>{actionLabel(r.action)}</strong>
             {r.target ? (
               <>

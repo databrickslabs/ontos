@@ -209,7 +209,7 @@ class LiveGrants(FakeGrants):
 
 
 def test_grants_that_existed_before_ontos_are_never_revoked(policies, rm, db_session: Session):
-    p = _active_policy(policies, db_session, {"permission": [{"target": "uc:main.sales.orders", "action": "read"}]})
+    p = _active_policy(policies, db_session, {"permission": [{"assignee": "everyone", "target": "uc:main.sales.orders", "action": "read"}]})
     grants = LiveGrants({("catalog", "main"): [{"principal": "account users", "privileges": ["USE_CATALOG"]}],
                          ("schema", "main.sales"): [], ("table", "main.sales.orders"): []})
     rm.deliver(db_session, _approved_release(rm, db_session).id, ADMIN, Delivery([DeliveryMode.DIRECT], grants))
@@ -319,3 +319,73 @@ def test_manual_delivery_does_not_commit_the_request(policies, rm, db_session: S
     r = rm.deliver(db_session, release.id, ADMIN, svc)
     assert r.status == "delivered" and commits == []
     assert r.delivery_results[-1]["results"][0]["success"] is True
+
+
+# ---- review fixes: what gets granted and revoked
+
+def test_admins_cannot_approve_their_own_release_unless_self_approval_is_enabled(policies, rm, db_session: Session, monkeypatch):
+    from src.common.config import get_settings
+    from src.controller.access_policies_manager import AccessPolicyError
+    _active_policy(policies, db_session, SALES)
+    r = rm.create_release(db_session, "uc", ADMIN)
+    rm.change_status(db_session, r.id, "under_review", ADMIN)
+    with pytest.raises(AccessPolicyError) as e:
+        rm.change_status(db_session, r.id, "approved", ADMIN, is_admin=True)
+    assert e.value.status_code == 403
+    monkeypatch.setattr(get_settings(), "ACCESS_POLICIES_ALLOW_SELF_APPROVAL", True, raising=False)
+    assert rm.change_status(db_session, r.id, "approved", ADMIN, is_admin=True).status == "approved"
+
+
+def test_a_failed_release_is_not_redelivered_once_its_policy_is_out_of_force(policies, rm, db_session: Session):
+    from src.controller.access_policies_manager import AccessPolicyError
+    p = _active_policy(policies, db_session, SALES)
+    release = _approved_release(rm, db_session)
+    failed = rm.deliver(db_session, release.id, ADMIN,
+                        Delivery([DeliveryMode.DIRECT], FakeGrants(fail_on={"main.sales.orders"})))
+    assert failed.status == "failed"
+    policies.change_status(db_session, KIND_POLICY, p.id, "deprecated", ADMIN)
+    grants = FakeGrants()
+    with pytest.raises(AccessPolicyError) as e:
+        rm.deliver(db_session, failed.id, ADMIN, Delivery([DeliveryMode.DIRECT], grants))
+    assert e.value.status_code == 409 and grants.calls == []
+
+
+class _RevokeFails(FakeGrants):
+    def __init__(self, failing):
+        super().__init__()
+        self.failing = failing
+
+    def apply_revoke(self, data, dry_run=False):
+        self.calls.append(("revoke", data["principal"], data["securable_name"], tuple(data["privileges"])))
+        return {"success": data["securable_name"] not in self.failing, "error": "PERMISSION_DENIED"}
+
+
+def test_a_revocation_that_keeps_failing_never_blocks_later_expiries(policies, rm, db_session: Session):
+    _active_policy(policies, db_session, {"permission": [
+        {"target": "uc:main.a", "action": "read", "assignee": "group:t",
+         "constraint": [{"leftOperand": "dateTime", "operator": "lteq", "rightOperand": "2098-01-01T00:00:00Z"}]},
+        {"target": "uc:other.b", "action": "read", "assignee": "group:t",
+         "constraint": [{"leftOperand": "dateTime", "operator": "lteq", "rightOperand": "2099-01-01T00:00:00Z"}]}]})
+    rm.deliver(db_session, _approved_release(rm, db_session).id, ADMIN, Delivery([DeliveryMode.DIRECT], FakeGrants()))
+    stuck = _RevokeFails({"main.a"})
+    first = rm.revoke_expired(db_session, "uc", "system", Delivery([DeliveryMode.DIRECT], stuck),
+                              now=datetime(2098, 1, 2, tzinfo=timezone.utc))
+    assert first.status == "failed"
+    for _ in range(2):  # later sweeps: main.a still fails, other.b must be revoked anyway
+        rm.revoke_expired(db_session, "uc", "system", Delivery([DeliveryMode.DIRECT], stuck),
+                          now=datetime(2099, 1, 2, tzinfo=timezone.utc))
+    active = {x["securable_name"] for x in rm.ledger(db_session, "uc")}
+    assert "other.b" not in active and "main.a" in active
+
+
+def test_preexisting_grants_are_read_for_every_securable_not_just_the_first_200():
+    from src.common import uc_policy_adapter as uc
+    adds = [uc.UCGrant("analysts", "table", f"main.s.t{i:03d}", "SELECT") for i in range(205)]
+    read = []
+
+    def get_grants(stype, sname):
+        read.append(sname)
+        return {"success": True, "grants": [{"principal": "analysts", "privileges": ["SELECT"]}]}
+
+    preexisting, live_checked = PolicyReleaseManager._preexisting(adds, get_grants)
+    assert len(read) == 205 and len(preexisting) == 205 and live_checked

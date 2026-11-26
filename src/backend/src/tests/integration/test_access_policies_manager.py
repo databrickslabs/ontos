@@ -60,7 +60,7 @@ def _policy(mgr, db, rules, **kw):
 
 
 def test_create_assigns_family_uid_and_defaults(mgr, db_session: Session):
-    p = _policy(mgr, db_session, {"permission": [{"target": "uc:main.sales", "action": "read"}]})
+    p = _policy(mgr, db_session, {"permission": [{"assignee": "everyone", "target": "uc:main.sales", "action": "read"}]})
     assert p.status == "draft" and p.version == "1.0.0"
     assert p.uid == f"urn:ontos:policy:{p.version_family_id}"
     assert p.conflict == "prohibit"  # Ontos-authored default (spec default would be invalid)
@@ -69,7 +69,7 @@ def test_create_assigns_family_uid_and_defaults(mgr, db_session: Session):
 
 
 def test_status_transitions_and_edit_lock(mgr, db_session: Session):
-    p = _policy(mgr, db_session, {"permission": [{"target": "uc:main.sales", "action": "read"}]})
+    p = _policy(mgr, db_session, {"permission": [{"assignee": "everyone", "target": "uc:main.sales", "action": "read"}]})
     with pytest.raises(AccessPolicyError) as e:
         mgr.change_status(db_session, KIND_POLICY, p.id, "active", USER)
     assert e.value.status_code == 409
@@ -94,7 +94,7 @@ def test_activation_requires_valid_body_and_active_references(mgr, db_session: S
     _activate(mgr, db_session, KIND_AUDIENCE, aud)
     assert mgr.change_status(db_session, KIND_POLICY, p.id, "active", USER).status == "active"
 
-    bad = _policy(mgr, db_session, {"permission": [{"target": "uc:x", "action": "teleport"}]}, name="Bad")
+    bad = _policy(mgr, db_session, {"permission": [{"assignee": "everyone", "target": "uc:x", "action": "teleport"}]}, name="Bad")
     _approve(mgr, db_session, KIND_POLICY, bad)
     with pytest.raises(AccessPolicyError) as e:
         mgr.change_status(db_session, KIND_POLICY, bad.id, "active", USER)
@@ -103,13 +103,13 @@ def test_activation_requires_valid_body_and_active_references(mgr, db_session: S
 
 def test_new_version_and_single_active_per_family(mgr, db_session: Session):
     p1 = _activate(mgr, db_session, KIND_POLICY,
-                   _policy(mgr, db_session, {"permission": [{"target": "uc:main.sales", "action": "read"}]}))
+                   _policy(mgr, db_session, {"permission": [{"assignee": "everyone", "target": "uc:main.sales", "action": "read"}]}))
     p2 = mgr.create_new_version(db_session, KIND_POLICY, p1.id, "1.1.0", "add modify", USER)
     assert p2.uid == p1.uid and p2.parent_id == p1.id and p2.status == "draft"
     with pytest.raises(AccessPolicyError):
         mgr.create_new_version(db_session, KIND_POLICY, p1.id, "1.1.0", None, USER)
     mgr.update(db_session, KIND_POLICY, p2.id, AccessPolicyUpdate(
-        rules={"permission": [{"target": "uc:main.sales", "action": ["read", "modify"]}]}), USER)
+        rules={"permission": [{"assignee": "everyone", "target": "uc:main.sales", "action": ["read", "modify"]}]}), USER)
     _activate(mgr, db_session, KIND_POLICY, p2)
     db_session.refresh(p1)
     assert p1.status == "deprecated"
@@ -137,7 +137,7 @@ def test_check_access_with_dynamic_audience_and_business_roles(mgr, db_session: 
 
 
 def test_what_if_evaluates_drafts(mgr, db_session: Session):
-    p = _policy(mgr, db_session, {"permission": [{"target": "uc:main", "action": "use"}]})
+    p = _policy(mgr, db_session, {"permission": [{"assignee": "everyone", "target": "uc:main", "action": "use"}]})
     req = dict(principal="x@example.com", action="modify", asset="uc:main.a.b")
     assert mgr.check_access(db_session, CheckAccessRequest(**req))["verdict"] == "not_applicable"
     assert mgr.check_access(db_session, CheckAccessRequest(**req, policy_ids=[p.id]))["verdict"] == "allow"
@@ -154,7 +154,7 @@ def test_referenced_audience_cannot_be_deleted_or_retired(mgr, db_session: Sessi
 
 
 def test_jsonld_export_import_round_trip(mgr, db_session: Session):
-    p = _policy(mgr, db_session, {"permission": [{
+    p = _policy(mgr, db_session, {"permission": [{"assignee": "everyone", 
         "target": "uc:main.sales", "action": "read",
         "constraint": [{"leftOperand": "purpose", "operator": "eq", "rightOperand": "analytics"}]}]})
     doc = mgr.to_jsonld(db_session, p)
@@ -167,18 +167,24 @@ def test_jsonld_export_import_round_trip(mgr, db_session: Session):
 
 # ------------------------------------------------------------ review findings
 
-def test_author_cannot_approve_own_version_but_admin_can(mgr, db_session: Session):
-    p = _policy(mgr, db_session, {"permission": [{"target": "uc:main", "action": "read"}]})
+def test_author_cannot_approve_own_version_admins_included(mgr, db_session: Session, monkeypatch):
+    from src.common.config import get_settings
+    p = _policy(mgr, db_session, {"permission": [{"assignee": "everyone", "target": "uc:main", "action": "read"}]})
     mgr.change_status(db_session, KIND_POLICY, p.id, "under_review", USER)
-    with pytest.raises(AccessPolicyError) as e:
-        mgr.change_status(db_session, KIND_POLICY, p.id, "approved", USER)
-    assert e.value.status_code == 403
+    for admin in (False, True):
+        with pytest.raises(AccessPolicyError) as e:
+            mgr.change_status(db_session, KIND_POLICY, p.id, "approved", USER, is_admin=admin)
+        assert e.value.status_code == 403
+    # Single-admin setups only: an explicit setting lets an admin approve their own version.
+    monkeypatch.setattr(get_settings(), "ACCESS_POLICIES_ALLOW_SELF_APPROVAL", True, raising=False)
+    with pytest.raises(AccessPolicyError):
+        mgr.change_status(db_session, KIND_POLICY, p.id, "approved", USER)  # still not for non-admins
     row = mgr.change_status(db_session, KIND_POLICY, p.id, "approved", USER, is_admin=True)
     assert row.status == "approved"
 
 
 def test_content_only_editable_in_draft(mgr, db_session: Session):
-    p = _policy(mgr, db_session, {"permission": [{"target": "uc:main", "action": "read"}]})
+    p = _policy(mgr, db_session, {"permission": [{"assignee": "everyone", "target": "uc:main", "action": "read"}]})
     mgr.change_status(db_session, KIND_POLICY, p.id, "under_review", USER)
     with pytest.raises(AccessPolicyError):
         mgr.update(db_session, KIND_POLICY, p.id, AccessPolicyUpdate(rules={}), USER)
@@ -199,7 +205,7 @@ def test_referenced_audience_cannot_be_deprecated(mgr, db_session: Session):
 
 def test_personal_drafts_hidden_from_other_users(mgr, db_session: Session):
     p = mgr.create(db_session, KIND_POLICY, AccessPolicyCreate(
-        name="Mine", personal_draft=True, rules={"permission": [{"target": "uc:main", "action": "use"}]}), USER)
+        name="Mine", personal_draft=True, rules={"permission": [{"assignee": "everyone", "target": "uc:main", "action": "use"}]}), USER)
     assert mgr.require_visible(db_session, KIND_POLICY, p.id, USER, False).id == p.id
     with pytest.raises(AccessPolicyError) as e:
         mgr.require_visible(db_session, KIND_POLICY, p.id, "other@example.com", False)
@@ -222,3 +228,21 @@ def test_stored_logical_constraints_and_refinements_survive_resave(mgr, db_sessi
     assert rule["action_refinement"][0]["leftOperand"] == "purpose"
     p = mgr.update(db_session, KIND_POLICY, p.id, AccessPolicyUpdate(rules=p.body), USER)  # JSON-tab round trip
     assert p.body["permission"][0] == rule
+
+
+def test_activation_needs_active_parent_policies(mgr, db_session: Session):
+    parent = _policy(mgr, db_session, {"permission": [{"assignee": "everyone", "target": "uc:main", "action": "read"}]})
+    child = mgr.create(db_session, KIND_POLICY, AccessPolicyCreate(
+        name="Child", inherit_from=[parent.uid],
+        rules={"permission": [{"assignee": "group:x", "target": "uc:main.sales", "action": "read"}]}), USER)
+    assert any("Parent policy" in p and "no active version" in p for p in mgr.activation_problems(db_session, KIND_POLICY, child))
+
+
+def test_approving_and_activating_need_access_policies_admin():
+    from src.routes.access_policies_routes import _require_admin_to_approve
+    for status in ("approved", "active"):
+        with pytest.raises(AccessPolicyError) as e:
+            _require_admin_to_approve(status, is_admin=False)
+        assert e.value.status_code == 403
+        _require_admin_to_approve(status, is_admin=True)
+    _require_admin_to_approve("under_review", is_admin=False)  # stewards still submit

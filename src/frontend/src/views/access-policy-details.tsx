@@ -88,6 +88,7 @@ export default function AccessPolicyDetails() {
   const { toast } = useToast();
   const { hasPermission } = usePermissions();
   const canWrite = hasPermission(FEATURE_ID, FeatureAccessLevel.READ_WRITE);
+  const canAdmin = hasPermission(FEATURE_ID, FeatureAccessLevel.ADMIN);
   const { teams } = useTeams();
   const { availableProjects, fetchUserProjects } = useProjectContext();
   const profile = useOdrlProfile();
@@ -341,7 +342,9 @@ export default function AccessPolicyDetails() {
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {canWrite &&
-            entity.allowed_transitions.map((s) => (
+            entity.allowed_transitions
+              .filter((s) => canAdmin || (s !== 'active' && s !== 'approved'))
+              .map((s) => (
               <Button
                 key={s}
                 size="sm"

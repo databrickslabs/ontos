@@ -37,6 +37,7 @@ from src.controller.access_policies_manager import (
     AccessPolicyError,
     _self_approval_allowed,
     log_timeline,
+    timeline_actors,
 )
 from src.db_models.access_policies import (
     ENTITY_TYPE_RELEASE,
@@ -86,6 +87,8 @@ LEDGER_REVOKED = "revoked"
 LEDGER_RELEASED = "released"
 
 LIVE_DIFF_MAX_SECURABLES = 200
+# Timeline marker written by recompile(); approval refuses the users who wrote one.
+RECOMPILED_PREFIX = "Recompiled:"
 
 
 def _now() -> datetime:
@@ -217,7 +220,7 @@ class PolicyReleaseManager:
         row.plan, row.changes, row.issues = compiled["plan"], compiled["changes"], compiled["issues"]
         row.source_policies, row.ledger_fingerprint = compiled["source_policies"], compiled["ledger_fingerprint"]
         db.flush()
-        self._log_timeline(db, row, f"Recompiled: {self._summary(row)}", user)
+        self._log_timeline(db, row, f"{RECOMPILED_PREFIX} {self._summary(row)}", user)
         return row
 
     # ------------------------------------------------------------ lifecycle
@@ -235,9 +238,16 @@ class PolicyReleaseManager:
                 raise AccessPolicyError("Release has no changes to deliver", 409)
             row.submitted_by = user
         if new_status == R_APPROVED:
+            stale = self._stale_sources(db, row)
+            if stale:
+                raise AccessPolicyError("Source policies are no longer active (" + ", ".join(stale[:5])
+                                        + ") — recompile before approving", 409)
             # Separation of duties holds for admins too (single-admin setups: ACCESS_POLICIES_ALLOW_SELF_APPROVAL).
+            # Whoever recompiled the draft produced its content, so they can't approve it either.
             me = (user or "").lower()
-            if not me or me in {(row.created_by or "").lower(), (row.submitted_by or "").lower()}:
+            authors = {(row.created_by or "").lower(), (row.submitted_by or "").lower()}
+            authors |= timeline_actors(db, ENTITY_TYPE_RELEASE, row.id, RECOMPILED_PREFIX)
+            if not me or me in authors - {""}:
                 if not (is_admin and me and _self_approval_allowed()):
                     raise AccessPolicyError("Separation of duties: the author or submitter can't approve this release", 403)
                 self._log_timeline(db, row, "Approved by its own author or submitter "
@@ -280,6 +290,13 @@ class PolicyReleaseManager:
         from src.db_models.access_policies import AccessPolicyDb
         row = db.get(AccessPolicyDb, policy_id) if policy_id else None
         return row is not None and row.status == STATUS_ACTIVE
+
+    def _stale_sources(self, db: Session, row: AccessPolicyReleaseDb) -> List[str]:
+        """Source policies of a policy release that are no longer in force (names or ids)."""
+        if row.release_kind != KIND_POLICY_RELEASE:
+            return []
+        return [s.get("name") or s.get("id") for s in row.source_policies or []
+                if not self._is_active_policy(db, s.get("id"))]
 
     @staticmethod
     def _preexisting(adds: List[uc.UCGrant], get_grants: Optional[Callable[[str, str], Dict[str, Any]]]) -> Tuple[List[str], bool]:
@@ -344,13 +361,11 @@ class PolicyReleaseManager:
         if (row.status == R_APPROVED and row.release_kind == KIND_POLICY_RELEASE
                 and row.ledger_fingerprint != self._fingerprint(db, row.target)):
             raise AccessPolicyError("The Grant Ledger changed since this release was compiled — recompile it", 409)
-        if row.status in (R_DELIVERED, R_FAILED) and row.release_kind == KIND_POLICY_RELEASE:
-            # Re-delivery ships the reviewed plan again: refuse it once a source policy is out of force.
-            stale = [s.get("name") or s.get("id") for s in row.source_policies or []
-                     if not self._is_active_policy(db, s.get("id"))]
-            if stale:
-                raise AccessPolicyError("Source policies are no longer active (" + ", ".join(map(str, stale[:5]))
-                                        + ") — create a new release instead of re-delivering this one", 409)
+        # Shipping the reviewed plan (first delivery or re-delivery) needs every source policy still in force.
+        stale = self._stale_sources(db, row)
+        if stale:
+            raise AccessPolicyError("Source policies are no longer active (" + ", ".join(map(str, stale[:5]))
+                                    + ") — create a new release instead of delivering this one", 409)
         chosen = self._delivery_modes(delivery_service, modes)
         if get_grants is None:
             get_grants = getattr(getattr(delivery_service, "grant_manager", None), "get_grants", None)
@@ -430,6 +445,14 @@ class PolicyReleaseManager:
         row = self.require(db, release_id)
         if row.status != R_DELIVERED:
             raise AccessPolicyError("Only delivered releases can be confirmed as applied", 409)
+        # A newer release already moved the ledger; this one's plan snapshot would roll that state back.
+        newer = (db.query(AccessPolicyReleaseDb)
+                 .filter(AccessPolicyReleaseDb.target == row.target, AccessPolicyReleaseDb.sequence > row.sequence,
+                         AccessPolicyReleaseDb.status == R_APPLIED)
+                 .first())
+        if newer:
+            raise AccessPolicyError(f"Release #{newer.sequence} was applied after this one was delivered — "
+                                    "discard this release and create a new one", 409)
         adds, removes, untracks = self._remaining(db, row)
         last = (row.delivery_results or [{}])[-1]
         self._apply_to_ledger(db, row, adds, removes, untracks, set(last.get("preexisting") or []))

@@ -146,6 +146,12 @@ class GrantManager:
         }
         return type_map.get(type_str.lower(), SecurableType.TABLE)
     
+    @staticmethod
+    def _unmapped_privileges(privilege_strs: List[str]) -> List[str]:
+        """Privileges the SDK ``Privilege`` enum doesn't know (``_get_privileges`` would drop them)."""
+        known = {p.value for p in Privilege}
+        return [p for p in privilege_strs if str(p).upper() not in known]
+
     def _get_privileges(self, privilege_strs: List[str]) -> List[Privilege]:
         """Convert string privileges to SDK Privilege enum."""
         privileges = []
@@ -192,7 +198,17 @@ class GrantManager:
                 "success": False,
                 "error": "Missing required fields: principal, privileges, securable_name",
             }
-        
+
+        unmapped = self._unmapped_privileges(privileges)
+        if unmapped:
+            return {
+                "success": False,
+                "error": f"Unmapped privileges, nothing granted: {', '.join(unmapped)}",
+                "principal": principal,
+                "privileges": privileges,
+                "securable_name": securable_name,
+            }
+
         logger.info(
             f"{'[DRY-RUN] ' if dry_run else ''}Granting {privileges} to {principal} "
             f"on {securable_type}:{securable_name}"
@@ -322,7 +338,17 @@ class GrantManager:
                     "principal": principal,
                     "securable_name": securable_name,
                 }
-            
+
+            unmapped = self._unmapped_privileges(privileges)
+            if unmapped:
+                return {
+                    "success": False,
+                    "error": f"Unmapped privileges, nothing revoked: {', '.join(unmapped)}",
+                    "principal": principal,
+                    "privileges": privileges,
+                    "securable_name": securable_name,
+                }
+
             # Build the permissions change
             changes = [
                 PermissionsChange(

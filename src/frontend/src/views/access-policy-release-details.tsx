@@ -203,7 +203,9 @@ export default function AccessPolicyReleaseDetails() {
           </Button>
         )}
         {canWrite &&
-          release.allowed_transitions.map((s) => (
+          release.allowed_transitions
+            .filter((s) => canAdmin || s !== 'approved')
+            .map((s) => (
             <Button key={s} size="sm" variant={s === 'discarded' ? 'outline' : 'default'} disabled={busy} onClick={() => setStatusTarget(s)}>
               {s === 'under_review' && <Send className="mr-1 h-4 w-4" />}
               {s === 'approved' && <CheckCircle2 className="mr-1 h-4 w-4" />}

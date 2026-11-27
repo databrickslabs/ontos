@@ -246,3 +246,61 @@ def test_approving_and_activating_need_access_policies_admin():
         assert e.value.status_code == 403
         _require_admin_to_approve(status, is_admin=True)
     _require_admin_to_approve("under_review", is_admin=False)  # stewards still submit
+
+
+def test_editor_of_draft_content_cannot_approve_after_resubmit(mgr, db_session: Session):
+    rules = {"permission": [{"assignee": "everyone", "target": "uc:main", "action": "read"}]}
+    p = _policy(mgr, db_session, rules)
+    mgr.change_status(db_session, KIND_POLICY, p.id, "under_review", USER)
+    mgr.change_status(db_session, KIND_POLICY, p.id, "draft", APPROVER)
+    mgr.update(db_session, KIND_POLICY, p.id, {"rules": {"permission": [
+        {"assignee": "everyone", "target": "uc:main.sales", "action": "read"}]}}, "editor@example.com")
+    mgr.change_status(db_session, KIND_POLICY, p.id, "under_review", USER)
+    with pytest.raises(AccessPolicyError) as e:
+        mgr.change_status(db_session, KIND_POLICY, p.id, "approved", "editor@example.com")
+    assert e.value.status_code == 403
+    assert mgr.change_status(db_session, KIND_POLICY, p.id, "approved", "third@example.com").status == "approved"
+
+
+def test_metadata_only_edit_skips_index_rebuild(mgr, db_session: Session, monkeypatch):
+    rules = {"permission": [{"assignee": "everyone", "target": "uc:main", "action": "read"}]}
+    p = _policy(mgr, db_session, rules)
+    rebuilt = []
+    monkeypatch.setattr(mgr, "_rebuild_index", lambda db, row: rebuilt.append(row.id))
+    mgr.update(db_session, KIND_POLICY, p.id, {"name": "Renamed"}, USER)
+    assert rebuilt == []
+    mgr.update(db_session, KIND_POLICY, p.id, {"rules": rules}, USER)
+    assert rebuilt == [p.id]
+
+
+def test_what_if_never_resolves_another_users_personal_draft(mgr, db_session: Session):
+    row = mgr.create(db_session, KIND_AUDIENCE, CollectionCreate(
+        name="Secret cohort", members=["x@example.com"], personal_draft=True), "other@example.com")
+    defs = mgr._collection_defs(db_session, KIND_AUDIENCE, prefer_active=False)
+    assert row.uid not in defs
+
+
+@pytest.mark.asyncio
+async def test_get_access_policy_tool_hides_other_users_personal_drafts(db_session: Session):
+    from unittest.mock import MagicMock
+
+    from src.common.features import FeatureAccessLevel
+    from src.tools.access_policies import GetAccessPolicyTool
+    from src.tools.base import ToolCaller, ToolContext
+
+    manager = AccessPoliciesManager(attribute_sources=[])
+    row = manager.create(db_session, KIND_POLICY, AccessPolicyCreate(
+        name="Private", rules={"permission": [{"assignee": "everyone", "target": "uc:main", "action": "read"}]},
+        personal_draft=True), "owner@example.com")
+    tool = GetAccessPolicyTool()
+
+    def ctx(email, perms=None):
+        caller = ToolCaller(email=email, auth_path="test", permissions=perms or {})
+        return ToolContext(db=db_session, settings=MagicMock(), caller=caller)
+
+    other = await tool.execute(ctx("other@example.com"), policy_id=row.id)
+    assert other.success is False and "not found" in other.error
+    owner = await tool.execute(ctx("owner@example.com"), policy_id=row.id)
+    assert owner.success is True
+    admin = await tool.execute(ctx("admin@example.com", {"access-policies": FeatureAccessLevel.ADMIN}), policy_id=row.id)
+    assert admin.success is True

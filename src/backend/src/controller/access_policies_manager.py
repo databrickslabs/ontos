@@ -63,6 +63,8 @@ TRANSITIONS: Dict[str, Tuple[str, ...]] = {
 # activated. Under review → send back to draft to change it; approved and later → new version.
 EDITABLE_STATUSES = (STATUS_DRAFT,)
 DELETABLE_STATUSES = (STATUS_DRAFT, STATUS_RETIRED)
+# Timeline marker for content edits; approval refuses anyone who wrote one (separation of duties).
+CONTENT_EDITED_PREFIX = "Content edited"
 
 
 @dataclass(frozen=True)
@@ -192,6 +194,19 @@ def log_timeline(db: Session, entity_type: str, entity_id: str, message: str, us
             )
     except Exception as e:  # pragma: no cover - timeline logging is best-effort
         logger.warning(f"Could not write timeline comment for {entity_type} {entity_id}: {e}")
+
+
+def timeline_actors(db: Session, entity_type: str, entity_id: str, prefix: str) -> set:
+    """Lower-cased users who wrote a timeline entry starting with ``prefix`` (e.g. content edits).
+
+    Lets separation-of-duties rules see who touched a version without a schema column.
+    """
+    from src.db_models.comments import CommentDb
+    rows = (db.query(CommentDb.created_by)
+            .filter(CommentDb.entity_type == entity_type, CommentDb.entity_id == entity_id,
+                    CommentDb.comment.startswith(prefix))
+            .all())
+    return {(r[0] or "").lower() for r in rows} - {""}
 
 
 # ------------------------------------------------------------------- the manager
@@ -357,20 +372,28 @@ class AccessPoliciesManager:
         for f in ("name", "description", "owner_team_id", "project_id", "change_summary"):
             if f in data:
                 setattr(row, f, data[f])
+        if content_keys & set(data):
+            self._log_timeline(db, kind, row.id, f"{CONTENT_EDITED_PREFIX} by {current_user or 'system'}.", current_user)
         if kind == KIND_POLICY:
+            body_changed = False
             if "policy_type" in data and data["policy_type"]:
                 if data["policy_type"] not in odrl.POLICY_TYPES:
                     raise AccessPolicyError(f"Unsupported policy type '{data['policy_type']}'")
                 row.policy_type = data["policy_type"]
+                body_changed = True
             if "conflict" in data and data["conflict"]:
                 if data["conflict"] not in odrl.CONFLICT_TERMS:
                     raise AccessPolicyError(f"Unknown conflict strategy '{data['conflict']}'")
                 row.conflict = data["conflict"]
             if "inherit_from" in data and data["inherit_from"] is not None:
                 row.inherit_from = data["inherit_from"]
+                body_changed = True
             if "rules" in data and data["rules"] is not None:
                 row.body = self._normalize_rules(row.policy_type, row.conflict, row.inherit_from or [], data["rules"])
-            self._rebuild_index(db, row)
+                body_changed = True
+            # Metadata-only edits (name, owner, tags, domains) leave the index as it is.
+            if body_changed:
+                self._rebuild_index(db, row)
         else:
             if "members" in data and data["members"] is not None:
                 row.members = _clean_members(data["members"])
@@ -460,6 +483,8 @@ class AccessPoliciesManager:
             # approve it — unless a single-admin setup turned on ACCESS_POLICIES_ALLOW_SELF_APPROVAL.
             me = (current_user or "").lower()
             authors = {(row.submitted_by or "").lower(), (row.created_by or "").lower()} - {""}
+            # Whoever edited the content (even after a send-back and resubmit) wrote its rules too.
+            authors |= timeline_actors(db, self.spec(kind).entity_type, row.id, CONTENT_EDITED_PREFIX)
             if not me or me in authors:
                 if not (is_admin and me and _self_approval_allowed()):
                     raise AccessPolicyError(
@@ -587,13 +612,14 @@ class AccessPoliciesManager:
 
     def _collection_defs(self, db: Session, kind: str, *, prefer_active: bool = True) -> Dict[str, odrl.CollectionDef]:
         out: Dict[str, odrl.CollectionDef] = {}
-        rows = repo_for(kind).list_all(db)
-        by_uid: Dict[str, Any] = {}
-        for r in rows:
-            cur = by_uid.get(r.uid)
-            if cur is None or (r.status == STATUS_ACTIVE and cur.status != STATUS_ACTIVE):
-                by_uid[r.uid] = r
-        for uid, r in by_uid.items():
+        # Personal drafts never feed evaluation: they belong to one user and would leak into others' what-ifs.
+        by_uid: Dict[str, List[Any]] = {}
+        for r in repo_for(kind).list_all(db):
+            if not r.draft_owner_id:
+                by_uid.setdefault(r.uid, []).append(r)
+        for uid, versions in by_uid.items():
+            # Deterministic pick: the active version, else the most recently created one.
+            r = max(versions, key=lambda v: (v.status == STATUS_ACTIVE, v.created_at.timestamp() if v.created_at else 0.0, v.id))
             if prefer_active and r.status != STATUS_ACTIVE:
                 continue
             out[uid] = odrl.CollectionDef(uid=uid, name=r.name, members=list(r.members or []),

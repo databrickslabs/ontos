@@ -103,10 +103,14 @@ class GetAccessPolicyTool(BaseTool):
     required_scope = "access-policies:read"
 
     async def execute(self, ctx: ToolContext, policy_id: str = "", **_: Any) -> ToolResult:
-        from src.controller.access_policies_manager import KIND_POLICY
+        from src.common.features import FeatureAccessLevel
+        from src.controller.access_policies_manager import KIND_POLICY, AccessPolicyError
         mgr = _manager()
-        row = mgr.get(ctx.db, KIND_POLICY, policy_id)
-        if not row:
+        viewer = ctx.caller.email if ctx.caller else None
+        is_admin = bool(ctx.caller and ctx.caller.has_level("access-policies", FeatureAccessLevel.ADMIN))
+        try:
+            row = mgr.require_visible(ctx.db, KIND_POLICY, policy_id, viewer, is_admin)
+        except AccessPolicyError:
             return ToolResult(success=False, error=f"Access Policy {policy_id} not found")
         issues = mgr.validate_body(ctx.db, row.policy_type, row.conflict, row.inherit_from or [], row.body or {})
         return ToolResult(success=True, data={

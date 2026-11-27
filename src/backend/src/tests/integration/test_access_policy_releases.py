@@ -276,7 +276,7 @@ def test_timeline_logging_does_not_commit(policies, rm, db_session: Session, mon
 
 # ------------------------------------------------------------ /review findings (2nd pass)
 
-def test_applying_a_release_keeps_delivered_releases_confirmable(policies, rm, db_session: Session):
+def test_applying_a_release_blocks_confirming_older_delivered_releases(policies, rm, db_session: Session):
     _active_policy(policies, db_session, SALES)
     git = FakeGit()
     delivered = rm.deliver(db_session, _approved_release(rm, db_session).id, ADMIN, Delivery([DeliveryMode.INDIRECT], git=git))
@@ -287,7 +287,9 @@ def test_applying_a_release_keeps_delivered_releases_confirmable(policies, rm, d
     rm.deliver(db_session, draft.id, ADMIN, Delivery([DeliveryMode.DIRECT], FakeGrants()))
     db_session.refresh(delivered)
     assert delivered.status == "delivered"
-    assert rm.confirm_applied(db_session, delivered.id, ADMIN).status == "applied"
+    with pytest.raises(AccessPolicyError) as e:
+        rm.confirm_applied(db_session, delivered.id, ADMIN)
+    assert e.value.status_code == 409
 
 
 def test_revoke_expired_ships_newly_expired_grants_despite_pending_delivered_revocation(policies, rm, db_session: Session):
@@ -389,3 +391,50 @@ def test_preexisting_grants_are_read_for_every_securable_not_just_the_first_200(
 
     preexisting, live_checked = PolicyReleaseManager._preexisting(adds, get_grants)
     assert len(read) == 205 and len(preexisting) == 205 and live_checked
+
+
+def test_first_delivery_refuses_a_source_policy_that_left_force(policies, rm, db_session: Session):
+    p = _active_policy(policies, db_session, SALES)
+    release = _approved_release(rm, db_session)
+    policies.change_status(db_session, KIND_POLICY, p.id, "deprecated", ADMIN)
+    grants = FakeGrants()
+    with pytest.raises(AccessPolicyError) as e:
+        rm.deliver(db_session, release.id, ADMIN, Delivery([DeliveryMode.DIRECT], grants))
+    assert e.value.status_code == 409 and grants.calls == []
+
+
+def test_approval_refuses_a_release_whose_source_policy_left_force(policies, rm, db_session: Session):
+    p = _active_policy(policies, db_session, SALES)
+    r = rm.create_release(db_session, "uc", AUTHOR)
+    rm.change_status(db_session, r.id, "under_review", AUTHOR)
+    policies.change_status(db_session, KIND_POLICY, p.id, "deprecated", ADMIN)
+    with pytest.raises(AccessPolicyError) as e:
+        rm.change_status(db_session, r.id, "approved", APPROVER)
+    assert e.value.status_code == 409
+
+
+def test_whoever_recompiled_a_release_cannot_approve_it(policies, rm, db_session: Session):
+    _active_policy(policies, db_session, SALES)
+    r = rm.create_release(db_session, "uc", AUTHOR)
+    rm.recompile(db_session, r.id, "recompiler@example.com")
+    rm.change_status(db_session, r.id, "under_review", AUTHOR)
+    with pytest.raises(AccessPolicyError) as e:
+        rm.change_status(db_session, r.id, "approved", "recompiler@example.com")
+    assert e.value.status_code == 403
+    assert rm.change_status(db_session, r.id, "approved", APPROVER).status == "approved"
+
+
+def test_older_delivered_release_cannot_be_confirmed_after_a_newer_one_was_applied(policies, rm, db_session: Session):
+    _active_policy(policies, db_session, SALES)
+    delivered = rm.deliver(db_session, _approved_release(rm, db_session).id, ADMIN,
+                           Delivery([DeliveryMode.INDIRECT], git=FakeGit()))
+    assert delivered.status == "delivered"
+    _active_policy(policies, db_session, {"permission": [{"target": "uc:other", "action": "read", "assignee": "group:x"}]}, name="Other")
+    newer = rm.create_release(db_session, "uc", AUTHOR)
+    rm.change_status(db_session, newer.id, "under_review", AUTHOR)
+    rm.change_status(db_session, newer.id, "approved", APPROVER)
+    rm.deliver(db_session, newer.id, ADMIN, Delivery([DeliveryMode.DIRECT], FakeGrants()))
+    db_session.refresh(delivered)
+    with pytest.raises(AccessPolicyError) as e:
+        rm.confirm_applied(db_session, delivered.id, ADMIN)
+    assert e.value.status_code == 409

@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { markPersonaSwitched } from '@/lib/persona-display';
 
 /**
  * Test-persona override store.
@@ -8,6 +9,10 @@ import { create } from 'zustand';
  * the user pick one. A global `fetch` interceptor (installed in `app.tsx`)
  * consults `getActiveOverride()` on every request to inject the
  * `X-Test-Token`, `X-Test-User-Email`, and `X-Test-User-Groups` headers.
+ *
+ * A link can pick the persona: `?persona=<id>` selects one, `?persona=` (empty)
+ * returns to the real identity. The probe applies it and removes the parameter
+ * from the address bar (see `takePersonaParam`).
  *
  * The token itself never travels server -> client. It's read from
  * `import.meta.env.VITE_TEST_USER_TOKEN` (or, when not running through Vite,
@@ -84,6 +89,25 @@ const readToken = (): string | null => {
 };
 
 const PERSONAS_PATH = '/api/test/personas';
+const PERSONA_PARAM = 'persona';
+
+/**
+ * The `?persona=` value of the current URL (null when absent, '' to clear),
+ * removed from the address bar so a reload or a copied link doesn't repeat it.
+ */
+function takePersonaParam(): string | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const url = new URL(window.location.href);
+    if (!url.searchParams.has(PERSONA_PARAM)) return null;
+    const value = (url.searchParams.get(PERSONA_PARAM) || '').trim();
+    url.searchParams.delete(PERSONA_PARAM);
+    window.history.replaceState(window.history.state, '', url.pathname + url.search + url.hash);
+    return value;
+  } catch {
+    return null;
+  }
+}
 
 /**
  * The persona probe, in flight or done. Shared by every `initialize` call and
@@ -143,6 +167,24 @@ const useTestPersonaStore = create<TestPersonaState>((set, get) => ({
         stored = localStorage.getItem(STORAGE_KEY_PERSONA);
       } catch {
         /* ignore */
+      }
+      // A ?persona= link wins over the stored choice and replaces it.
+      const requested = takePersonaParam();
+      if (requested !== null) {
+        const known = requested === '' || data.personas.some((p) => p.id === requested);
+        if (!known) {
+          console.warn(`[test-persona-store] Unknown persona id "${requested}" in the URL; ignoring.`);
+        } else {
+          const next = requested || null;
+          try {
+            if (next) localStorage.setItem(STORAGE_KEY_PERSONA, next);
+            else localStorage.removeItem(STORAGE_KEY_PERSONA);
+          } catch {
+            /* ignore */
+          }
+          if (next !== stored) markPersonaSwitched(next); // the "Now viewing Ontos as" toast
+          stored = next;
+        }
       }
       // Validate stored selection still exists.
       const validSelection =

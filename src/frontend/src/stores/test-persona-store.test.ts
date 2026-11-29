@@ -146,3 +146,69 @@ describe('test persona fetch interceptor', () => {
     ]);
   });
 });
+
+describe('?persona= link', () => {
+  const realFetch = window.fetch;
+  const TWO = {
+    personas: [
+      ...PERSONAS.personas,
+      { id: 'steward', label: 'Data Steward', email: 'steward@test.local', groups: ['stewards'] },
+    ],
+    headers: HEADERS,
+  };
+
+  beforeEach(() => {
+    vi.resetModules();
+    localStorage.setItem('ucapp.testToken', 'secret');
+    localStorage.setItem('ucapp.testPersonaId', 'consumer');
+    sessionStorage.clear();
+    window.fetch = vi.fn(() =>
+      Promise.resolve(new Response(JSON.stringify(TWO), { status: 200 })),
+    ) as unknown as typeof window.fetch;
+  });
+
+  afterEach(() => {
+    window.fetch = realFetch;
+    localStorage.clear();
+    sessionStorage.clear();
+    window.history.replaceState(null, '', '/');
+  });
+
+  async function probeAt(url: string) {
+    window.history.replaceState(null, '', url);
+    const mod = await import('./test-persona-store');
+    await mod.default.getState().initialize();
+    return mod.default.getState();
+  }
+
+  it('selects the persona, stores it and removes the parameter', async () => {
+    const state = await probeAt('/data-products?tab=all&persona=steward#top');
+    expect(state.selectedPersonaId).toBe('steward');
+    expect(localStorage.getItem('ucapp.testPersonaId')).toBe('steward');
+    expect(window.location.pathname + window.location.search + window.location.hash).toBe(
+      '/data-products?tab=all#top',
+    );
+    // The header chip toasts the switch after load
+    expect(sessionStorage.length).toBe(1);
+  });
+
+  it('returns to the real identity with an empty value', async () => {
+    const state = await probeAt('/?persona=');
+    expect(state.selectedPersonaId).toBeNull();
+    expect(localStorage.getItem('ucapp.testPersonaId')).toBeNull();
+    expect(window.location.search).toBe('');
+  });
+
+  it('keeps the stored persona when the id is unknown', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const state = await probeAt('/?persona=nobody');
+    expect(state.selectedPersonaId).toBe('consumer');
+    expect(window.location.search).toBe('');
+    warn.mockRestore();
+  });
+
+  it('does not toast when the link names the persona already active', async () => {
+    await probeAt('/?persona=consumer');
+    expect(sessionStorage.length).toBe(0);
+  });
+});

@@ -12,36 +12,19 @@ as its original, and the skip.
 import ast
 import importlib.util
 import io
-from pathlib import Path
 
 import pytest
 from alembic import context
-from alembic.config import Config
 from alembic.operations import Operations
 from alembic.runtime.environment import EnvironmentContext
 from alembic.script import ScriptDirectory
 from sqlalchemy import create_engine, text
 
-BACKEND_ROOT = Path(__file__).resolve().parents[3]
-VERSIONS = BACKEND_ROOT / "alembic" / "versions"
-RELEASE_BASE = "c5_merge_cv2_b8"
-MERGE = "v111_merge_t2_outbox"
-PAIRS = [  # (original, copy), in release-line order
-    ("s1_workflow_is_customized", "v111_s1_workflow_customized"),
-    ("r2_canonical_relationship_types", "v111_r2_relationship_types"),
-    ("o2_step_execution_message", "v111_o2_step_exec_message"),
-    ("s3_notif_read_requests_handled", "v111_s3_notif_requests_handled"),
-    ("o3_unshare_entity_metadata_rows", "v111_o3_unshare_metadata_rows"),
-    ("o3_canonical_cost_centers", "v111_o3_cost_centers"),
-    ("o4_shared_library_documents", "v111_o4_shared_library_docs"),
-    ("t1_contract_tag_backfill", "v111_t1_contract_tag_backfill"),
-]
+from src.tests.alembic_twins import MERGE, PAIRS, RELEASE_BASE, VERSIONS, alembic_config
 
 
-def _config() -> Config:
-    config = Config(str(BACKEND_ROOT / "alembic.ini"))
-    config.set_main_option("script_location", str(BACKEND_ROOT / "alembic"))
-    return config
+def _config():
+    return alembic_config()
 
 
 def _script_directory() -> ScriptDirectory:
@@ -101,8 +84,8 @@ def script_down(revision: str) -> tuple:
 
 @pytest.mark.parametrize("original, copy", PAIRS)
 def test_each_twin_names_the_other(original, copy):
-    assert (_module(original)._TWIN, _module(original)._IS_COPY) == (copy, False)
-    assert (_module(copy)._TWIN, _module(copy)._IS_COPY) == (original, True)
+    assert (copy, False) == (_module(original)._TWIN, _module(original)._IS_COPY)
+    assert (original, True) == (_module(copy)._TWIN, _module(copy)._IS_COPY)
 
 
 @pytest.mark.parametrize("original, copy", PAIRS)

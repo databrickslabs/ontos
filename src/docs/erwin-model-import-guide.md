@@ -9,15 +9,19 @@ Every import is staged first. You review a preview and choose the options, and n
 
 ## Exporting the model from erwin
 
-In erwin Data Modeler, open the model (from a file or from erwin Mart) and choose **File → Save As**. Pick **XML Files (\*.xml)** and the **XML Standard** format.
+In erwin Data Modeler, open the model (from a file or from erwin Mart) and choose **File → Save As**. Pick **XML Files (\*.xml)** and the **XML Standard** format, or export the model as JSON.
 
 | Export format | Supported |
 |---|---|
 | XML Standard | Yes (recommended) |
-| XML Repository Format | Yes; the extra derived properties are ignored |
+| XML Repository Format | Yes |
 | XML Standard with Min Info | Yes, with a warning: columns without a stated null option are imported as nullable unless they are part of the primary key |
-| JSON | Not yet |
-| Native `.erwin` file | No. Export to XML first |
+| JSON | Yes (see below) |
+| Native `.erwin` file | No. Export to XML or JSON first |
+
+**JSON exports** hold only the values set in the model, not the ones erwin derives. Ontos derives them the way erwin does: types and definitions come from the domain and the attribute a foreign key migrates from, physical names follow erwin's default naming (spaces become `_`), and columns are nullable unless they are in the primary key or migrate through a relationship that allows no nulls. Two differences remain against an XML export of the same model: physical data types that erwin derives through a datatype standard are not filled in, and names erwin shortens to the target's maximum length keep their full length. An XML and a JSON export of the same model map to the same concepts and contracts, so you can switch between them on re-import.
+
+Ontos reads entities, attributes, keys, relationships, domains, subject areas and UDPs from JSON. Views, subtypes, validation rules and schemas are not read from JSON yet; when the file contains objects Ontos cannot read, the **Warnings** tab says how many were skipped. Use the XML export for such models.
 
 The file can be up to 100 MiB (administrators can change this; see [Limits](#limits)).
 
@@ -76,6 +80,9 @@ New concepts start as **Draft** and go through the normal review and publishing 
 
 ### Contracts (physical layer)
 
+Entities and attributes marked *logical only* in erwin are left out of the contracts. When the whole model is logical only (a pure logical design), Ontos uses the logical design as the table design instead and says so in the warnings: column names are derived from the logical names, and `physicalType` stays empty because erwin fills a logical model's physical types with domain names. Turn on migration mode to get Databricks types derived from the logical types.
+The drift report of such a model compares columns and nullability, not types.
+
 | erwin | ODCS v3.1 contract |
 |---|---|
 | Table / view | Schema object: name = table name, physical name = UC table (when resolved), business name = entity name |
@@ -131,6 +138,5 @@ Re-imports change the label, definition and synonyms of a concept in the concept
 
 ### Not supported yet
 
-- erwin JSON exports.
 - A live **erwin Mart** connection, and a Unity Catalog volume drop zone that erwin's own automation exports into.
 - Writing descriptions or constraints back to Unity Catalog, or exporting Ontos content back to erwin.

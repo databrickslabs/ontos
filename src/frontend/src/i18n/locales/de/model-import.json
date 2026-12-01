@@ -2,12 +2,12 @@
   "upload": {
     "button": "erwin-Modell importieren",
     "title": "Ein erwin-Datenmodell importieren",
-    "description": "Laden Sie einen XML-Export aus erwin Data Modeler hoch. Vor dem Import sehen Sie eine Vorschau und wählen die Optionen.",
+    "description": "Laden Sie einen XML- oder JSON-Export aus erwin Data Modeler hoch. Vor dem Import sehen Sie eine Vorschau und wählen die Optionen.",
     "parsing": "Modell wird gelesen…",
     "dropActive": "Datei hier ablegen",
-    "dropInactive": "erwin-XML-Export hierher ziehen oder klicken, um eine Datei auszuwählen",
-    "formats": "erwin-XML (.xml), bis 100 MiB",
-    "howToExport": "In erwin Data Modeler: File → Save As → XML Files (*.xml), Format \"XML Standard\". Native .erwin-Dateien und JSON-Exporte werden noch nicht unterstützt.",
+    "dropInactive": "erwin-XML- oder -JSON-Export hierher ziehen oder klicken, um eine Datei auszuwählen",
+    "formats": "erwin-XML (.xml) oder -JSON (.json), bis 100 MiB",
+    "howToExport": "In erwin Data Modeler: File → Save As → XML Files (*.xml), Format \"XML Standard\", oder ein JSON-Export. Native .erwin-Dateien werden nicht unterstützt.",
     "failed": "Der Upload ist fehlgeschlagen."
   },
   "history": {

@@ -154,6 +154,23 @@ class ErwinModel(BaseModel):
     _entities_by_id: Optional[Dict[str, ErwinEntity]] = PrivateAttr(default=None)
     _attributes_by_id: Optional[Dict[str, ErwinAttribute]] = PrivateAttr(default=None)
     _entity_by_attribute: Optional[Dict[str, ErwinEntity]] = PrivateAttr(default=None)
+    _logical_only: Optional[bool] = PrivateAttr(default=None)
+
+    def is_logical_only(self) -> bool:
+        """No entity or attribute is part of the physical model.
+
+        Such a model is a pure logical design; contracts then use it as the
+        table design instead of dropping every column.
+        """
+        if self._logical_only is None:
+            self._logical_only = bool(self.entities) and all(
+                e.logical_only or all(a.logical_only for a in e.attributes) for e in self.entities
+            )
+        return self._logical_only
+
+    def in_physical(self, obj: "ErwinEntity | ErwinAttribute") -> bool:
+        """Whether ``obj`` is part of the table design (see ``is_logical_only``)."""
+        return not obj.logical_only or self.is_logical_only()
 
     def entity(self, entity_id: str) -> Optional[ErwinEntity]:
         self._build_indexes()

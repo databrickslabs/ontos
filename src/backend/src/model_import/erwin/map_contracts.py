@@ -68,13 +68,20 @@ def _slug(text: str) -> str:
     return re.sub(r"[^A-Za-z0-9]+", "-", text).strip("-").lower() or "x"
 
 
+# Migration mode for columns with only a logical type (logical-only models)
+_DATABRICKS_BY_LOGICAL = {
+    "string": "STRING", "integer": "BIGINT", "number": "DECIMAL(38,9)", "boolean": "BOOLEAN",
+    "date": "DATE", "timestamp": "TIMESTAMP", "time": "STRING",
+}
+
+
 def _cp(name: str, value: Any) -> Dict[str, Any]:
     return {"property": name, "value": value}
 
 
 def group_entities(model: ErwinModel, options: ModelImportOptions) -> List[Tuple[str, str, List[ErwinEntity]]]:
     """(group key, label, entities) in a stable order."""
-    entities = [e for e in entities_in(model, options.subject_area_ids) if not e.logical_only]
+    entities = [e for e in entities_in(model, options.subject_area_ids) if model.in_physical(e)]
     grouping = options.contract_grouping
     groups: Dict[str, Tuple[str, List[ErwinEntity]]] = {}
 
@@ -141,6 +148,10 @@ def _property(model: ErwinModel, e: ErwinEntity, a: ErwinAttribute, pk_pos: Dict
     domain = model.domain(a.domain_id) if a.domain_id else None
     physical = a.physical_type or (domain.physical_type if domain else None)
     logical = a.logical_type or (domain.logical_type if domain else None)
+    if model.is_logical_only():
+        # erwin fills a logical model's physical types with domain names
+        # ("identifier", "code"); they are not database types.
+        physical = None
     custom: List[Dict[str, Any]] = [_cp(CP_OBJECT_ID, a.id)]
     prop: Dict[str, Any] = {
         "name": _column_name(a),
@@ -148,7 +159,9 @@ def _property(model: ErwinModel, e: ErwinEntity, a: ErwinAttribute, pk_pos: Dict
         "logicalType": odcs_logical_type(logical, physical),
     }
     if options.migration_mode and dbms != "databricks":
-        mapped = databricks_type_for(physical, dbms, logical)
+        mapped = databricks_type_for(physical, dbms, logical) or (
+            _DATABRICKS_BY_LOGICAL.get(prop["logicalType"]) if physical is None else None
+        )
         if mapped:
             prop["physicalType"] = mapped
             if physical:
@@ -229,7 +242,7 @@ def _schema_object(model: ErwinModel, e: ErwinEntity, options: ModelImportOption
         obj["tags"] = tags
     obj["properties"] = [
         _property(model, e, a, pk_pos, unique_ids, options, dbms, iri_by_id, udp_targets, warnings)
-        for a in e.attributes if not a.logical_only
+        for a in e.attributes if model.in_physical(a)
     ]
     iri = iri_by_id.get(e.id)
     if iri:
@@ -249,7 +262,7 @@ def _foreign_keys(model: ErwinModel, child: ErwinEntity, in_contract: set) -> Tu
         if parent is None:
             continue
         pairs = [(model.attribute(c), model.attribute(p)) for c, p in r.fk_pairs]
-        pairs = [(c, p) for c, p in pairs if c is not None and p is not None and not c.logical_only]
+        pairs = [(c, p) for c, p in pairs if c is not None and p is not None and model.in_physical(c)]
         if not pairs:
             continue
         src = [f"{table_name(child)}.{_column_name(c)}" for c, _ in pairs]

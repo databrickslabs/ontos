@@ -1,4 +1,6 @@
-from typing import Any, List, Optional, Union, TYPE_CHECKING, Dict
+import threading
+from contextlib import contextmanager
+from typing import Any, Iterator, List, Optional, Union, TYPE_CHECKING, Dict
 from uuid import UUID
 from sqlalchemy.orm import Session
 from sqlalchemy import text
@@ -16,6 +18,39 @@ if TYPE_CHECKING:
     from src.controller.semantic_models_manager import SemanticModelsManager
 
 logger = get_logger(__name__)
+
+_deferred = threading.local()
+
+
+class DeferredGraphSync:
+    """State of a ``deferred_graph_sync`` block: how many link triples it wrote."""
+
+    def __init__(self) -> None:
+        self.changes = 0
+
+
+@contextmanager
+def deferred_graph_sync() -> Iterator[DeferredGraphSync]:
+    """Write links without touching the shared semantic models manager.
+
+    For work on a background thread: the shared manager's Session and RDF graph
+    belong to the request handlers. Inside this block a link's rdf_triples row
+    is written and committed through the link manager's own Session (as the
+    normal path commits it through the shared one), and the in-memory graph is
+    left alone; the caller rebuilds it on the event loop when ``changes`` > 0.
+    """
+    previous = getattr(_deferred, "state", None)
+    state = DeferredGraphSync()
+    _deferred.state = state
+    try:
+        yield state
+    finally:
+        _deferred.state = previous
+
+
+def graph_sync_deferred() -> bool:
+    return getattr(_deferred, "state", None) is not None
+
 
 class SemanticLinksManager:
     def __init__(self, db: Session, semantic_models_manager: Optional['SemanticModelsManager'] = None):
@@ -446,8 +481,22 @@ class SemanticLinksManager:
             self._db.add(db_obj)
         return db_obj
 
+    def _write_deferred(self, write) -> None:
+        """A link triple write in deferred mode; failures are logged like the normal path."""
+        try:
+            with self._db.begin_nested():
+                write()
+            self._db.commit()
+            _deferred.state.changes += 1
+        except Exception as e:
+            logger.warning(f"Failed to persist semantic link triple: {e}")
+
     def _add_to_graph(self, entity_type: str, entity_id: str, iri: str, created_by) -> None:
         """Incrementally update the in-memory RDF graph via the shared manager on app.state."""
+        if graph_sync_deferred():
+            from src.controller.semantic_models_manager import persist_semantic_link_triple
+            self._write_deferred(lambda: persist_semantic_link_triple(self._db, entity_type, entity_id, iri, created_by))
+            return
         try:
             manager = self._models_manager()
             if manager is not None:
@@ -465,6 +514,10 @@ class SemanticLinksManager:
             logger.warning(f"Failed to update KG after link add: {e}")
 
     def _remove_from_graph(self, entity_type: str, entity_id: str, iri: str) -> None:
+        if graph_sync_deferred():
+            from src.controller.semantic_models_manager import delete_semantic_link_triple
+            self._write_deferred(lambda: delete_semantic_link_triple(self._db, entity_type, entity_id, iri))
+            return
         try:
             manager = self._models_manager()
             if manager is not None:

@@ -249,9 +249,13 @@ class TestRejections:
         with pytest.raises(ErwinParseError, match="Invalid XML"):
             _parse("<erwin><Model id='x'>")
 
-    def test_json_not_supported_yet(self):
-        with pytest.raises(ErwinParseError, match="JSON"):
+    def test_json_that_is_not_an_erwin_export(self):
+        with pytest.raises(ErwinParseError, match="erwin JSON"):
             _parse('{"model": {}}')
+
+    def test_malformed_json(self):
+        with pytest.raises(ErwinParseError, match="Invalid JSON"):
+            _parse('[{"O_Id": ')
 
     def test_native_binary_gets_export_hint(self):
         with pytest.raises(ErwinParseError, match="Save As"):

@@ -69,7 +69,7 @@ def table_drift(entity: ErwinEntity, uc_columns: List[UcColumn], dbms: str,
     """
     drift = TableDrift()
     by_name = {c.name.lower(): c for c in uc_columns}
-    modeled = [a for a in entity.attributes if not a.logical_only]
+    modeled = [a for a in entity.attributes if (model.in_physical(a) if model else not a.logical_only)]
     modeled_names = set()
     pk_ids = pk_ids if pk_ids is not None else (
         set(entity.primary_key().attribute_ids) if entity.primary_key() else set()
@@ -82,7 +82,10 @@ def table_drift(entity: ErwinEntity, uc_columns: List[UcColumn], dbms: str,
             drift.missing_in_uc.append(name)
             continue
         modeled_type = a.physical_type
-        if not modeled_type and model is not None and a.domain_id:
+        if model is not None and model.is_logical_only():
+            # Domain names ("identifier", "code"), not database types; nothing to compare.
+            modeled_type = None
+        elif not modeled_type and model is not None and a.domain_id:
             domain = model.domain(a.domain_id)
             modeled_type = domain.physical_type if domain else None
         if modeled_type and uc.data_type and not same_type(modeled_type, uc.data_type, dbms):

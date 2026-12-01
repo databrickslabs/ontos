@@ -53,6 +53,16 @@ def test_upload_returns_preview_and_token(api):
     assert "model_ir" not in body
 
 
+def test_upload_json_export(api):
+    content = (FIXTURE.parent / "staffing_mini.json").read_bytes()
+    resp = _upload(api, content, {"import_physical": False}, name="staffing_mini.json")
+    assert resp.status_code == 201, resp.text
+    body = resp.json()
+    assert body["source_kind"] == "file_json"
+    assert body["source_model_name"] == "Staffing Mini"
+    assert body["preview"]["logical"]["counts"]["classes"] == 3
+
+
 def test_not_an_erwin_file_is_422(api):
     resp = _upload(api, b"<html/>", name="x.xml")
     assert resp.status_code == 422

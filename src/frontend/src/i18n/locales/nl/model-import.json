@@ -2,12 +2,12 @@
   "upload": {
     "button": "erwin-model importeren",
     "title": "Een erwin-datamodel importeren",
-    "description": "Upload een XML-export van erwin Data Modeler. Je bekijkt een voorbeeld en kiest de opties voordat er iets wordt geïmporteerd.",
+    "description": "Upload een XML- of JSON-export van erwin Data Modeler. Je bekijkt een voorbeeld en kiest de opties voordat er iets wordt geïmporteerd.",
     "parsing": "Model wordt gelezen…",
     "dropActive": "Zet het bestand hier neer",
-    "dropInactive": "Sleep een erwin-XML-export hierheen of klik om een bestand te kiezen",
-    "formats": "erwin XML (.xml), tot 100 MiB",
-    "howToExport": "In erwin Data Modeler: File → Save As → XML Files (*.xml), indeling \"XML Standard\". Native .erwin-bestanden en JSON-exports worden nog niet ondersteund.",
+    "dropInactive": "Sleep een erwin-XML- of -JSON-export hierheen of klik om een bestand te kiezen",
+    "formats": "erwin XML (.xml) of JSON (.json), tot 100 MiB",
+    "howToExport": "In erwin Data Modeler: File → Save As → XML Files (*.xml), indeling \"XML Standard\", of een JSON-export. Native .erwin-bestanden worden niet ondersteund.",
     "failed": "Uploaden is mislukt."
   },
   "history": {

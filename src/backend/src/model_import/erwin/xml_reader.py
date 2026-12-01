@@ -21,6 +21,18 @@ children of its ``<Type>Props`` element. Repeated properties (``index="n"``)
 become lists. Matching is on XML local names, so the ``EMX:`` prefix and a
 default namespace both work.
 
+Repository-format exports (erwin 10+) wrap repeated properties in an array
+element and store UDP values as instances::
+
+    <Subject_AreaProps>
+      <User_Attached_Objects_Ref_Array>
+        <User_Attached_Objects_Ref index="0">{GUID}</User_Attached_Objects_Ref> …
+      <UDP_Instance_Groups>
+        <UDP_Instance name="Entity.Logical.Notes" id="…">text</UDP_Instance> …
+
+Array items are stored under the item's name, UDP instances as
+``UDP:<instance name>``, the same keys the XML Standard layout produces.
+
 Security: parsing goes through ``defusedxml`` with DTDs forbidden, so entity
 expansion (billion laughs), external entities (XXE) and network fetches are
 rejected before any content is processed. The file is read as a stream and
@@ -70,6 +82,8 @@ class RawObject:
 class RawModel:
     root_attributes: Dict[str, str]
     objects: List[RawObject]
+    # Reader-level notes (e.g. skipped content), passed on as model warnings
+    warnings: List[str] = field(default_factory=list)
 
 
 def _split(tag: str) -> tuple:
@@ -98,6 +112,7 @@ def read_erwin_xml(source: Union[str, IO[bytes]]) -> RawModel:
     object_stack: List[RawObject] = []
     root_attributes: Dict[str, str] = {}
     root_seen = False
+    props_depth = 0
 
     try:
         for event, elem in SafeET.iterparse(
@@ -116,7 +131,9 @@ def read_erwin_xml(source: Union[str, IO[bytes]]) -> RawModel:
                 parent_local = stack[-1][0] if stack else ""
                 obj = None
                 obj_id = elem.attrib.get("id")
-                if obj_id and (parent_local.endswith("_Groups") or local == "Model"):
+                # Nothing inside a Props element is an object (UDP_Instance_Groups
+                # ends in _Groups but holds property values).
+                if obj_id and not props_depth and (parent_local.endswith("_Groups") or local == "Model"):
                     obj = RawObject(
                         id=obj_id,
                         type=local,
@@ -124,17 +141,33 @@ def read_erwin_xml(source: Union[str, IO[bytes]]) -> RawModel:
                         parent_id=object_stack[-1].id if object_stack else None,
                     )
                     object_stack.append(obj)
+                if local.endswith("Props") and object_stack and parent_local == object_stack[-1].type:
+                    props_depth += 1
                 stack.append((local, obj))
                 continue
 
             # end event
             local_name, obj = stack.pop()
             parent_local = stack[-1][0] if stack else ""
-            if parent_local.endswith("Props") and object_stack:
+            grand_local = stack[-2][0] if len(stack) > 1 else ""
+            if props_depth and local_name.endswith("Props") and object_stack \
+                    and parent_local == object_stack[-1].type:
+                props_depth -= 1
+            elif parent_local.endswith("Props") and object_stack:
+                if len(elem):
+                    # Array wrapper or UDP instance group; its items were stored already.
+                    elem.clear()
+                    continue
                 key = f"UDP:{local}" if _is_udp_namespace(ns) else local
                 text = (elem.text or "").strip()
                 object_stack[-1].props.setdefault(key, []).append(text)
                 elem.clear()
+            elif grand_local.endswith("Props") and object_stack and props_depth:
+                if local == "UDP_Instance" and elem.attrib.get("name"):
+                    key = f"UDP:{elem.attrib['name']}"
+                else:
+                    key = local
+                object_stack[-1].props.setdefault(key, []).append((elem.text or "").strip())
             elif obj is not None:
                 object_stack.pop()
                 objects.append(obj)

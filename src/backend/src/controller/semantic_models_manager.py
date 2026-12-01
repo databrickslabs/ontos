@@ -61,6 +61,36 @@ from src.owl.owl_parser import clean_truncated_turtle
 
 logger = get_logger(__name__)
 
+# Named graph holding entity → concept assignments (mirrors entity_semantic_links)
+SEMANTIC_LINKS_CONTEXT = "urn:semantic-links"
+
+
+def persist_semantic_link_triple(db, entity_type: str, entity_id: str, iri: str,
+                                 created_by: Optional[str] = None) -> None:
+    """Write the rdf_triples row of a semantic link (no commit)."""
+    rdf_triples_repo.add_triple(
+        db=db,
+        subject_uri=f"urn:ontos:{entity_type}:{entity_id}",
+        predicate_uri=str(ONTOS.semanticAssignment),
+        object_value=iri,
+        object_is_uri=True,
+        context_name=SEMANTIC_LINKS_CONTEXT,
+        source_type='link',
+        source_identifier=f"{entity_type}:{entity_id}",
+        created_by=created_by,
+    )
+
+
+def delete_semantic_link_triple(db, entity_type: str, entity_id: str, iri: str) -> None:
+    """Delete the rdf_triples row of a semantic link (no commit)."""
+    rdf_triples_repo.remove_triple(
+        db=db,
+        subject_uri=f"urn:ontos:{entity_type}:{entity_id}",
+        predicate_uri=str(ONTOS.semanticAssignment),
+        object_value=iri,
+        context_name=SEMANTIC_LINKS_CONTEXT,
+    )
+
 
 # ---------------------------------------------------------------------------
 # Concept-type resolution helpers
@@ -2908,14 +2938,10 @@ class SemanticModelsManager(SearchableAsset):
         The entity_semantic_links table is the primary record (written by SemanticLinksManager),
         this ensures the triple is also in rdf_triples for graph queries.
         """
-        context_name = "urn:semantic-links"
-        subject_uri = f"urn:ontos:{entity_type}:{entity_id}"
-        predicate_uri = str(ONTOS.semanticAssignment)
-        
         # Add to in-memory graph
         try:
-            context = self._graph.get_context(context_name)
-            subj = URIRef(subject_uri)
+            context = self._graph.get_context(SEMANTIC_LINKS_CONTEXT)
+            subj = URIRef(f"urn:ontos:{entity_type}:{entity_id}")
             obj = URIRef(iri)
             context.add((subj, ONTOS.semanticAssignment, obj))
         except Exception as e:
@@ -2923,17 +2949,7 @@ class SemanticModelsManager(SearchableAsset):
         
         # Persist to database (dual-write)
         try:
-            rdf_triples_repo.add_triple(
-                db=self._db,
-                subject_uri=subject_uri,
-                predicate_uri=predicate_uri,
-                object_value=iri,
-                object_is_uri=True,
-                context_name=context_name,
-                source_type='link',
-                source_identifier=f"{entity_type}:{entity_id}",
-                created_by=created_by,
-            )
+            persist_semantic_link_triple(self._db, entity_type, entity_id, iri, created_by)
             self._db.commit()
         except Exception as e:
             logger.warning(f"Failed to persist semantic link to database: {e}")
@@ -2943,14 +2959,10 @@ class SemanticModelsManager(SearchableAsset):
         
         Dual-write: Removes from both the in-memory graph AND rdf_triples table.
         """
-        context_name = "urn:semantic-links"
-        subject_uri = f"urn:ontos:{entity_type}:{entity_id}"
-        predicate_uri = str(ONTOS.semanticAssignment)
-        
         # Remove from in-memory graph
         try:
-            context = self._graph.get_context(context_name)
-            subj = URIRef(subject_uri)
+            context = self._graph.get_context(SEMANTIC_LINKS_CONTEXT)
+            subj = URIRef(f"urn:ontos:{entity_type}:{entity_id}")
             obj = URIRef(iri)
             context.remove((subj, ONTOS.semanticAssignment, obj))
         except Exception as e:
@@ -2958,13 +2970,7 @@ class SemanticModelsManager(SearchableAsset):
         
         # Remove from database (dual-write)
         try:
-            rdf_triples_repo.remove_triple(
-                db=self._db,
-                subject_uri=subject_uri,
-                predicate_uri=predicate_uri,
-                object_value=iri,
-                context_name=context_name,
-            )
+            delete_semantic_link_triple(self._db, entity_type, entity_id, iri)
             self._db.commit()
         except Exception as e:
             logger.warning(f"Failed to remove semantic link from database: {e}")

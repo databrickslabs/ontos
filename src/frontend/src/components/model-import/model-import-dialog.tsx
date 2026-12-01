@@ -61,7 +61,7 @@ export default function ModelImportDialog({ open, onOpenChange, layers }: ModelI
     onDrop: upload,
     multiple: false,
     disabled: uploading,
-    accept: { 'application/xml': ['.xml'], 'text/xml': ['.xml'] },
+    accept: { 'application/xml': ['.xml'], 'text/xml': ['.xml'], 'application/json': ['.json'] },
   });
 
   return (

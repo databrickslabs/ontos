@@ -32,10 +32,20 @@ _DBMS_ALIASES = (
 )
 
 
+# Target_Server as numeric erwin codes (Repository XML and JSON exports).
+# 1075859235: a model reverse-engineered from a PostgreSQL DDL script, target
+# version 16 (PostgreSQL 16). Inferred from one export, not documented by erwin.
+_DBMS_BY_CODE = {
+    "1075859235": "postgresql",
+}
+
+
 def normalize_dbms(name: Optional[str]) -> str:
     if not name:
         return "other"
     n = name.strip().lower()
+    if n in _DBMS_BY_CODE:
+        return _DBMS_BY_CODE[n]
     for alias, key in _DBMS_ALIASES:
         if alias in n:
             return key

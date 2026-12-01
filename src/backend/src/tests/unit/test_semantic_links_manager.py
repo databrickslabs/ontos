@@ -456,3 +456,61 @@ class TestSemanticLinksManager:
 
         mock_change_log.log_change_with_details.assert_called_once()
 
+
+
+class TestDeferredGraphSync:
+    """Background work writes links without the shared semantic models manager."""
+
+    def test_add_commits_triple_through_own_session_only(self):
+        from src.controller.semantic_links_manager import deferred_graph_sync
+        db, shared = MagicMock(), Mock()
+        manager = SemanticLinksManager(db=db, semantic_models_manager=shared)
+        with patch("src.controller.semantic_models_manager.rdf_triples_repo") as repo:
+            with deferred_graph_sync() as sync:
+                manager._add_to_graph("data_contract_property", "c#t#col", "urn:x:Customer", "u")
+            repo.add_triple.assert_called_once()
+            assert repo.add_triple.call_args.kwargs["db"] is db
+            assert repo.add_triple.call_args.kwargs["context_name"] == "urn:semantic-links"
+        db.commit.assert_called_once()
+        assert sync.changes == 1
+        shared.add_entity_semantic_link_to_graph.assert_not_called()
+        shared._invalidate_cache.assert_not_called()
+
+    def test_remove_deletes_triple_through_own_session_only(self):
+        from src.controller.semantic_links_manager import deferred_graph_sync
+        db, shared = MagicMock(), Mock()
+        manager = SemanticLinksManager(db=db, semantic_models_manager=shared)
+        with patch("src.controller.semantic_models_manager.rdf_triples_repo") as repo:
+            with deferred_graph_sync() as sync:
+                manager._remove_from_graph("data_contract_property", "c#t#col", "urn:x:Customer")
+            assert repo.remove_triple.call_args.kwargs["db"] is db
+        assert sync.changes == 1
+        shared.remove_entity_semantic_link_from_graph.assert_not_called()
+
+    def test_failed_triple_write_is_logged_not_raised(self):
+        from src.controller.semantic_links_manager import deferred_graph_sync
+        db = MagicMock()
+        manager = SemanticLinksManager(db=db, semantic_models_manager=Mock())
+        with patch("src.controller.semantic_models_manager.rdf_triples_repo") as repo:
+            repo.add_triple.side_effect = RuntimeError("boom")
+            with deferred_graph_sync() as sync:
+                manager._add_to_graph("data_contract", "c1", "urn:x:A", None)
+        db.commit.assert_not_called()
+        assert sync.changes == 0
+
+    def test_only_active_inside_the_block_and_thread(self):
+        import threading
+        from src.controller.semantic_links_manager import deferred_graph_sync, graph_sync_deferred
+        seen = []
+        with deferred_graph_sync():
+            t = threading.Thread(target=lambda: seen.append(graph_sync_deferred()))
+            t.start()
+            t.join()
+            assert graph_sync_deferred()
+        assert seen == [False]
+        assert not graph_sync_deferred()
+
+    def test_outside_the_block_uses_the_shared_manager(self):
+        db, shared = Mock(), Mock()
+        SemanticLinksManager(db=db, semantic_models_manager=shared)._add_to_graph("data_contract", "c1", "urn:x:A", None)
+        shared.add_entity_semantic_link_to_graph.assert_called_once()

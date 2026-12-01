@@ -289,3 +289,13 @@ Not built: **#1723 (JSON)** waits for real export samples. **#1724 (Mart + drop 
 - erwin Mart 15.0 — Generating REST reports: https://bookshelf.quest.com/bookshelf/public_html/15.0/Content/User%20Guides/Creating%20Custom%20Mart%20Reports/Generating_REST_Reports.html
 - Quest KB 4369817 — Ways to extract data from erwin Mart: https://support.quest.com/erwin-data-modeler/kb/4369817
 - Bundled ODCS schema: `src/backend/src/schemas/odcs-json-schema-v3.1.0.json`
+
+### JSON exports and real-model findings (2026-12-01, #1723)
+
+Built against a real erwin DM 15 model (file version 10.10, Repository-format XML plus JSON of the same model, 121 entities, 1,634 attributes; not committed). The synthetic fixtures `staffing_mini_repository.xml` / `staffing_mini.json` reproduce its layout.
+
+- **JSON layout:** a flat array of objects with metamodel class and property IDs (no names) and short-ID references. `json_reader.py` maps the known IDs to the XML property names and short IDs to GUIDs, so both formats yield the same raw objects and the same object IDs. UDP values are keyed by the `O_Id` of their `Property_Type`; UDP defaults are applied where the value is not stated.
+- **Derived values:** JSON omits them. Derived from domains, the FK chain, PK membership and relationship null codes; checked against the XML of the same model (null options 1,236/1,236, physical names 1,632/1,634 — erwin truncates two at 63 characters). Physical types derived through erwin's datatype standard are not reproduced.
+- **Repository XML fixes found on the real model:** subject-area members in `User_Attached_Objects_Ref_Array` (were 0), UDP values in `UDP_Instance` (were 0), `Is_Logical_Only` flag, relationship null codes 100/101, `*_Order_Ref` arrays for attribute and key-member order, folder domains not mapped, model type code 3.
+- **Logical-only models** use the logical design as the table design (warning; no `physicalType`; migration mode maps logical types to Databricks types).
+- **Contracts worker:** binds its own thread Session and defers semantic-link graph writes (`deferred_graph_sync`); the graph is rebuilt once on the event loop afterwards. Before, link writes went through the semantic models manager's shared Session from the worker thread.

@@ -66,6 +66,29 @@ def _bool(value: Optional[str]) -> Optional[bool]:
     return value.strip().lower() in _TRUE
 
 
+def _flag(raw: RawObject, *names: str) -> bool:
+    return bool(_bool(raw.first(*names)))
+
+
+def _logical_only(raw: RawObject) -> bool:
+    """Is_Logical_Only (derived, in XML) or Hide_In_Physical (stored, in JSON)."""
+    return _flag(raw, "Is_Logical_Only", "Logical_Only", "Hide_In_Physical")
+
+
+def _physical_only(raw: RawObject) -> bool:
+    # Not Hide_In_Logical: that is a display setting (migrated keys hidden in the
+    # logical view) and contradicts Is_Physical_Only on real models.
+    return _flag(raw, "Is_Physical_Only", "Physical_Only")
+
+
+def _in_order(objs: List[RawObject], order: List[str]) -> List[RawObject]:
+    """Objects sorted by an erwin *_Order_Ref list; unlisted ones keep their place at the end."""
+    if not order:
+        return objs
+    rank = {ref: i for i, ref in enumerate(order)}
+    return sorted(objs, key=lambda o: rank.get(o.id, len(rank)))
+
+
 def _nullable(raw: RawObject) -> Optional[bool]:
     """erwin Null_Option: 0 / "Null" = nullable, 1 / "Not Null" = required."""
     value = raw.first("Null_Option_Type", "Null_Option")
@@ -81,6 +104,9 @@ def _nullable(raw: RawObject) -> Optional[bool]:
 
 def _model_type(raw: RawObject, has_logical: bool, has_physical: bool) -> ModelType:
     value = (raw.first("Model_Type", "Type") or "").strip().lower()
+    # Model.Type codes: 3 = Logical/Physical (seen on real exports); 1 / 2 assumed
+    # to be Logical / Physical following erwin's order of model types.
+    value = {"1": "logical", "2": "physical", "3": "logical/physical"}.get(value, value)
     if "logical" in value and "physical" in value:
         return ModelType.LOGICAL_PHYSICAL
     if value == "logical":
@@ -184,10 +210,20 @@ def build_model(raw: RawModel, source_format: str = "erwin_xml") -> ErwinModel:
             out += valid_values_by_rule.get(ref, [])
         return out
 
-    # Domains
+    # Domains. Built-in roots and folder domains (parents of other domains that
+    # no attribute uses directly) only structure erwin's domain tree.
+    raw_domains = by_type.get("Domain", [])
+    used_domain_ids = {a.first("Parent_Domain_Ref") for a in by_type.get("Attribute", [])}
+    parent_domain_ids = {d.first("Parent_Domain_Ref") for d in raw_domains}
     domains: List[ErwinDomain] = []
-    for d in by_type.get("Domain", []):
+    for d in raw_domains:
         name = _name(d)
+        structural = (
+            name.strip().lower() in BUILTIN_DOMAINS
+            or d.first("Built_In_Id") is not None
+            or name.strip().lower() == "<root>"
+            or (d.id in parent_domain_ids and d.id not in used_domain_ids)
+        )
         domains.append(ErwinDomain(
             id=d.id,
             name=name,
@@ -196,8 +232,24 @@ def build_model(raw: RawModel, source_format: str = "erwin_xml") -> ErwinModel:
             definition=d.first("Definition", "Comment"),
             parent_id=d.first("Parent_Domain_Ref"),
             valid_values=_valid_values(d),
-            is_builtin=name.strip().lower() in BUILTIN_DOMAINS,
+            is_builtin=structural,
         ))
+    domain_by_id = {d.id: d for d in domains}
+
+    def _from_domain(domain_id: Optional[str], field: str) -> Optional[str]:
+        """A value inherited down erwin's domain tree (JSON exports omit derived values)."""
+        seen = set()
+        while domain_id and domain_id not in seen and domain_id in domain_by_id:
+            seen.add(domain_id)
+            d = domain_by_id[domain_id]
+            value = getattr(d, field)
+            if value and value.strip().upper() != "DO NOT USE":
+                return value
+            domain_id = d.parent_id
+        return None
+
+    raw_domain_null = {d.id: _nullable(d) for d in raw_domains}
+    stated_null_options = 0
 
     schema_names = {s.id: _name(s) for s in by_type.get("Schema", [])}
 
@@ -207,11 +259,15 @@ def build_model(raw: RawModel, source_format: str = "erwin_xml") -> ErwinModel:
     for e in by_type.get("Entity", []) + by_type.get("View", []):
         is_view = e.type == "View"
         attrs: List[ErwinAttribute] = []
-        for a in children.get(e.id, ()):
-            if a.type not in ("Attribute", "View_Column"):
-                continue
+        raw_attrs = [a for a in children.get(e.id, ()) if a.type in ("Attribute", "View_Column")]
+        for a in _in_order(raw_attrs, e.all("Attributes_Order_Ref")):
+            domain_id = a.first("Parent_Domain_Ref")
             logical_type = a.first("Logical_Data_Type")
             physical_type = a.first("Physical_Data_Type", "Datatype")
+            if source_format == "erwin_json":
+                # Derived values; XML exports state them.
+                logical_type = logical_type or _from_domain(domain_id, "logical_type")
+                physical_type = physical_type or _from_domain(domain_id, "physical_type")
             physical_name = a.first("Physical_Name", "Column_Name")
             has_logical = has_logical or bool(logical_type)
             has_physical = has_physical or bool(physical_type)
@@ -223,13 +279,13 @@ def build_model(raw: RawModel, source_format: str = "erwin_xml") -> ErwinModel:
                 physical_type=physical_type,
                 nullable=_nullable(a),
                 default_value=a.first("Default_Value", "Default"),
-                domain_id=a.first("Parent_Domain_Ref"),
+                domain_id=domain_id,
                 definition=a.first("Definition", "Comment"),
                 parent_attribute_id=a.first("Parent_Attribute_Ref"),
                 parent_relationship_id=a.first("Parent_Relationship_Ref"),
                 valid_values=_valid_values(a),
-                logical_only=bool(_bool(a.first("Logical_Only"))),
-                physical_only=bool(_bool(a.first("Physical_Only"))),
+                logical_only=_logical_only(a),
+                physical_only=_physical_only(a),
                 udps=_udps(a),
             ))
 
@@ -243,7 +299,8 @@ def build_model(raw: RawModel, source_format: str = "erwin_xml") -> ErwinModel:
                 warnings.append(f"Key group '{_name(k)}' on '{_name(e)}' has an unknown type; skipped.")
                 continue
             members: List[tuple] = []
-            for i, m in enumerate(children.get(k.id, ())):
+            raw_members = _in_order(list(children.get(k.id, ())), k.all("Key_Group_Members_Order_Ref"))
+            for i, m in enumerate(raw_members):
                 if m.type != "Key_Group_Member":
                     continue
                 ref = m.first("Attribute_Ref")
@@ -259,6 +316,17 @@ def build_model(raw: RawModel, source_format: str = "erwin_xml") -> ErwinModel:
                 id=k.id, name=_name(k), kind=kind, attribute_ids=[r for _, r in members],
             ))
 
+        # Null option: the attribute's own, else never null in the primary key
+        # (erwin derives this; JSON exports omit it), else the domain's.
+        pk_ids = {i for k in keys if k.kind == KeyKind.PRIMARY for i in k.attribute_ids}
+        for a in attrs:
+            if a.nullable is not None:
+                stated_null_options += 1
+            elif a.id in pk_ids:
+                a.nullable = False
+            else:
+                a.nullable = raw_domain_null.get(a.domain_id)
+
         schema = e.first("Owner", "Name_Qualifier", "Schema_Name")
         schema_ref = e.first("Schema_Ref")
         if not schema and schema_ref:
@@ -273,8 +341,8 @@ def build_model(raw: RawModel, source_format: str = "erwin_xml") -> ErwinModel:
             note=e.first("Note", "Notes"),
             is_view=is_view,
             view_sql=e.first("View_SQL", "SQL", "Sql", "View_Sql") if is_view else None,
-            logical_only=bool(_bool(e.first("Logical_Only"))),
-            physical_only=bool(_bool(e.first("Physical_Only"))),
+            logical_only=_logical_only(e),
+            physical_only=_physical_only(e),
             attributes=attrs,
             key_groups=keys,
             udps=_udps(e),
@@ -322,9 +390,10 @@ def build_model(raw: RawModel, source_format: str = "erwin_xml") -> ErwinModel:
         nulls = r.first("Relationship_No_Nulls", "Null_Option_Type")
         if nulls is not None:
             v = nulls.strip().lower()
-            if v in ("0", "nulls allowed", "null"):
+            # erwin codes: 100 = nulls allowed, 101 = no nulls (0 / 1 on older exports)
+            if v in ("0", "100", "nulls allowed", "null"):
                 optional = True
-            elif v in ("1", "no nulls", "not null"):
+            elif v in ("1", "101", "no nulls", "not null"):
                 optional = False
         if optional is None and kind == RelationshipKind.NON_IDENTIFYING and migrated:
             known = [a.nullable for a in migrated if a.nullable is not None]
@@ -380,14 +449,22 @@ def build_model(raw: RawModel, source_format: str = "erwin_xml") -> ErwinModel:
     for sa in by_type.get("Subject_Area", []):
         refs = sa.all("Referenced_Entities_Ref") + sa.all("Referenced_Entities")
         known = [ref for ref in refs if ref in entity_ids]
-        if len(known) < len(refs):
+        unknown = len(refs) - len(known)
+        # erwin 10+ lists members as attached objects: entities, relationships
+        # and other objects mixed, so only entity references are members.
+        attached = sa.all("User_Attached_Objects_Ref") + sa.all("Auto_Attached_Objects_Ref")
+        known += [ref for ref in attached if ref in entity_ids]
+        if unknown:
             warnings.append(
-                f"Subject area '{_name(sa)}' references {len(refs) - len(known)} unknown entities; ignored."
+                f"Subject area '{_name(sa)}' references {unknown} unknown entities; ignored."
             )
         subject_areas.append(ErwinSubjectArea(
             id=sa.id, name=_name(sa), definition=sa.first("Definition", "Comment"),
             entity_ids=list(dict.fromkeys(known)),
         ))
+
+    if source_format == "erwin_json":
+        _derive_json_defaults(entities, relationships)
 
     # Dangling references on attributes are dropped with a warning
     known_attr_ids = {a.id for e in entities for a in e.attributes}
@@ -407,7 +484,7 @@ def build_model(raw: RawModel, source_format: str = "erwin_xml") -> ErwinModel:
     if not entities:
         warnings.append("The model contains no entities or tables.")
     all_attrs = [a for e in entities if not e.is_view for a in e.attributes]
-    if all_attrs and all(a.nullable is None for a in all_attrs):
+    if all_attrs and not stated_null_options and source_format != "erwin_json":
         warnings.append(
             "No attribute states its null option (an \"XML Standard with Min Info\" export?). "
             "Columns are imported as nullable unless they are part of a primary key."
@@ -415,7 +492,8 @@ def build_model(raw: RawModel, source_format: str = "erwin_xml") -> ErwinModel:
 
     udp_names = sorted({k for e in entities for k in list(e.udps) + [n for a in e.attributes for n in a.udps]})
 
-    return ErwinModel(
+    warnings = list(raw.warnings) + warnings
+    model = ErwinModel(
         id=model_raw.id,
         name=_name(model_raw),
         model_type=_model_type(model_raw, has_logical, has_physical),
@@ -431,6 +509,59 @@ def build_model(raw: RawModel, source_format: str = "erwin_xml") -> ErwinModel:
         udp_names=udp_names,
         warnings=warnings,
     )
+    if model.is_logical_only():
+        model.warnings.append(
+            "The model is logical only: no entity or attribute is part of the physical model. "
+            "Contracts use the logical design: column names derived from the logical names "
+            "and logical data types."
+        )
+    return model
+
+
+def _default_physical_name(name: str) -> str:
+    """erwin's default naming: special characters (incl. spaces) become '_'."""
+    return re.sub(r"[^0-9A-Za-z_]", "_", name)
+
+
+def _derive_json_defaults(entities: List[ErwinEntity], relationships: List[ErwinRelationship]) -> None:
+    """Fill values erwin derives and so leaves out of JSON exports.
+
+    Checked against the XML export of the same model: migrated attributes
+    inherit domain, definition and UDPs from the attribute they come from, names
+    follow the default naming standard (erwin truncates very long names, which
+    is not reproduced), and columns are nullable unless they are in the primary
+    key or migrate through a relationship that allows no nulls.
+    """
+    attr_by_id = {a.id: a for e in entities for a in e.attributes}
+    rel_by_id = {r.id: r for r in relationships}
+
+    def source(a: ErwinAttribute) -> List[ErwinAttribute]:
+        chain, seen = [], {a.id}
+        while a.parent_attribute_id and a.parent_attribute_id in attr_by_id and a.parent_attribute_id not in seen:
+            a = attr_by_id[a.parent_attribute_id]
+            seen.add(a.id)
+            chain.append(a)
+        return chain
+
+    for e in entities:
+        if not e.physical_name:
+            e.physical_name = _default_physical_name(e.name)
+        for a in e.attributes:
+            chain = source(a)
+            if not a.domain_id:
+                a.domain_id = next((p.domain_id for p in chain if p.domain_id), None)
+            if not a.definition:
+                a.definition = next((p.definition for p in chain if p.definition), None)
+            for field in ("logical_type", "physical_type"):
+                if not getattr(a, field):
+                    setattr(a, field, next((getattr(p, field) for p in chain if getattr(p, field)), None))
+            if not a.udps:
+                a.udps = dict(next((p.udps for p in chain if p.udps), {}))
+            if not a.physical_name:
+                a.physical_name = _default_physical_name(a.name)
+            if a.nullable is None:
+                rel = rel_by_id.get(a.parent_relationship_id) if a.parent_relationship_id else None
+                a.nullable = not (rel is not None and rel.optional is False)
 
 
 def entities_in(model: ErwinModel, subject_area_ids: Optional[Iterable[str]]) -> List[ErwinEntity]:

@@ -1,6 +1,7 @@
 """erwin physical model → draft contracts bound to UC (PRD #1718, slices 3 #1721 and 4 #1722)."""
 import hashlib
 import io
+import threading
 from pathlib import Path
 from uuid import uuid4
 
@@ -234,3 +235,35 @@ def test_grouping_change_creates_new_groups(manager, db_session, uc):
     run = _stage(manager, db_session, contract_grouping="schema")
     counts = run.preview["physical"]["counts"]
     assert counts["create"] == 2 and counts["removed"] == 2
+
+
+@pytest.mark.parametrize("writes_links,rebuilds", [(True, [True]), (False, [])])
+def test_worker_thread_isolates_shared_sessions(manager, monkeypatch, writes_links, rebuilds):
+    """The contracts worker binds its own Session, defers graph sync, and rebuilds
+    the graph on the loop only when it wrote links."""
+    import asyncio
+    from src.common.thread_session import bound_session
+    from src.controller import semantic_links_manager as slm
+
+    seen = {}
+
+    def fake_execute(run_id, actor, iri_by_id, cancel_event, session_factory=None, close_session=True):
+        seen["bound"] = bound_session() is not None and session_factory() is bound_session()
+        seen["deferred"] = slm.graph_sync_deferred()
+        if writes_links:
+            slm._deferred.state.changes += 1
+
+    rebuilt = []
+    monkeypatch.setattr(manager, "_execute_contracts", fake_execute)
+    monkeypatch.setattr(manager, "_rebuild_semantic_graph", lambda: rebuilt.append(True))
+
+    loop = asyncio.new_event_loop()
+    try:
+        manager._execute_contracts_in_thread("run-1", "u", {}, threading.Event(), loop)
+        loop.call_soon(loop.stop)
+        loop.run_forever()
+    finally:
+        loop.close()
+    assert seen == {"bound": True, "deferred": True}
+    assert rebuilt == rebuilds
+    assert bound_session() is None and not slm.graph_sync_deferred()

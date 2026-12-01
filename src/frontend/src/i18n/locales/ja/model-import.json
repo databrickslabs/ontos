@@ -2,12 +2,12 @@
   "upload": {
     "button": "erwinモデルをインポート",
     "title": "erwinデータモデルをインポート",
-    "description": "erwin Data ModelerのXMLエクスポートをアップロードします。インポートする前にプレビューを確認し、オプションを選択できます。",
+    "description": "erwin Data ModelerのXMLまたはJSONエクスポートをアップロードします。インポートする前にプレビューを確認し、オプションを選択できます。",
     "parsing": "モデルを読み込んでいます…",
     "dropActive": "ここにファイルをドロップ",
-    "dropInactive": "erwinのXMLエクスポートをここにドラッグするか、クリックしてファイルを選択",
-    "formats": "erwin XML（.xml）、最大100 MiB",
-    "howToExport": "erwin Data Modelerで: File → Save As → XML Files (*.xml)、形式は \"XML Standard\"。ネイティブの.erwinファイルとJSONエクスポートはまだサポートされていません。",
+    "dropInactive": "erwinのXMLまたはJSONエクスポートをここにドラッグするか、クリックしてファイルを選択",
+    "formats": "erwin XML（.xml）またはJSON（.json）、最大100 MiB",
+    "howToExport": "erwin Data Modelerで: File → Save As → XML Files (*.xml)、形式は \"XML Standard\"、またはJSONエクスポート。ネイティブの.erwinファイルはサポートされていません。",
     "failed": "アップロードに失敗しました。"
   },
   "history": {

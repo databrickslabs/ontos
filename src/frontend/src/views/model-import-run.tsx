@@ -85,8 +85,9 @@ export default function ModelImportRunView() {
   useEffect(() => {
     setStaticSegments([{ label: t('history.title'), path: '/model-imports' }]);
     const first = window.setTimeout(load, 0);
-    get<Collection[]>('/api/knowledge/collections').then((r) => {
-      if (Array.isArray(r.data)) setCollections(r.data.filter((c) => c.is_editable !== false));
+    get<{ collections: Collection[] }>('/api/knowledge/collections').then((r) => {
+      const list = r.data?.collections;
+      if (Array.isArray(list)) setCollections(list.filter((c) => c.is_editable !== false));
     });
     get<Domain[]>('/api/data-domains').then((r) => { if (Array.isArray(r.data)) setDomains(r.data); });
     return () => window.clearTimeout(first);
@@ -178,7 +179,10 @@ export default function ModelImportRunView() {
             <span>{run.source_filename}</span>
             {run.source_model_version && <span>· {t('run.version', { version: run.source_model_version })}</span>}
             {preview && <span>· {t(`modelType.${preview.model.model_type}`)}</span>}
-            {preview?.model.target_dbms && <span>· {preview.model.target_dbms}</span>}
+            {/* erwin writes some targets as numeric codes; only show a readable name */}
+            {preview?.model.target_dbms && !/^\d+$/.test(preview.model.target_dbms) && (
+              <span>· {preview.model.target_dbms}</span>
+            )}
           </div>
         </div>
         <div className="flex gap-2">

@@ -19,6 +19,7 @@ properties on contracts), so renames update in place.
 
 from __future__ import annotations
 
+import asyncio
 import gzip
 import hashlib
 import json
@@ -163,7 +164,7 @@ class ModelImportManager:
         run = ModelImportRunDb(
             user_id=user_id,
             status="previewed",
-            source_kind="file_xml",
+            source_kind="file_json" if model.source_format == "erwin_json" else "file_xml",
             source_filename=filename,
             source_sha256=sha256,
             source_size_bytes=size_bytes,
@@ -273,8 +274,13 @@ class ModelImportManager:
                                     session_factory=lambda: db, close_session=False)
             db.refresh(run)
             return run
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            loop = None
         threading.Thread(
-            target=self._execute_contracts, args=(run.id, actor, iri_by_id, cancel_event), daemon=True,
+            target=self._execute_contracts_in_thread, args=(run.id, actor, iri_by_id, cancel_event, loop),
+            daemon=True,
         ).start()
         return run
 
@@ -611,6 +617,43 @@ class ModelImportManager:
                        iri_by_id: Dict[str, str], run_id: Optional[str]) -> "ContractPlan":
         from src.controller.model_import_contracts import plan_contracts
         return plan_contracts(db, self._contracts, model, options, iri_by_id, run_id)
+
+    def _execute_contracts_in_thread(self, run_id: str, actor: str, iri_by_id: Dict[str, str],
+                                     cancel_event: threading.Event,
+                                     loop: Optional[asyncio.AbstractEventLoop] = None) -> None:
+        """Worker thread entry point.
+
+        The managers the import calls (contracts, change log, settings) are
+        singletons whose ``_db`` is the Session shared with request handlers.
+        Binding a Session to this thread gives them their own, and deferring
+        the graph sync keeps semantic links off the shared semantic models
+        manager. Its graph is rebuilt once on the event loop afterwards, if
+        the import wrote any links.
+        """
+        from src.common.database import get_session_factory
+        from src.common.thread_session import thread_session
+        from src.controller.semantic_links_manager import deferred_graph_sync
+        factory = get_session_factory()
+        sync = None
+        try:
+            with thread_session(factory) as bound, deferred_graph_sync() as sync:
+                self._execute_contracts(run_id, actor, iri_by_id, cancel_event,
+                                        session_factory=lambda: bound, close_session=False)
+        finally:
+            if sync is not None and sync.changes:
+                if loop is not None and not loop.is_closed():
+                    loop.call_soon_threadsafe(self._rebuild_semantic_graph)
+                else:
+                    logger.warning("Model import run %s: no event loop to rebuild the knowledge graph on", run_id)
+
+    def _rebuild_semantic_graph(self) -> None:
+        """Pick up the semantic links a contract import wrote (runs on the event loop)."""
+        if self._semantic is None:
+            return
+        try:
+            self._semantic.rebuild_graph_from_enabled()
+        except Exception:
+            logger.error("Knowledge graph rebuild after the erwin contract import failed", exc_info=True)
 
     def _execute_contracts(self, run_id: str, actor: str, iri_by_id: Dict[str, str],
                            cancel_event: threading.Event,

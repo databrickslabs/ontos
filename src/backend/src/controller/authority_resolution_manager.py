@@ -274,6 +274,13 @@ def _row_direction(signed: int) -> Optional[str]:
 
 
 @dataclass
+class FactsRead:
+    """The resolve-time facts a verdict read, and why any were missing (kept in provenance)."""
+    values: Dict[str, Any]
+    gaps: List[str]
+
+
+@dataclass
 class _AdmSample:
     """The rows read from the ADM schema for one DNA run, and how they were read."""
     rows: List[Dict[str, Any]]
@@ -2898,23 +2905,24 @@ class AuthorityResolutionManager(SearchableAsset):
                 count(code)
         return gaps
 
-    def _facts_for(self, db: Session, relation: AuthorityRelationDb, req: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    def _facts_for(self, db: Session, relation: AuthorityRelationDb, req: Dict[str, Any]) -> Optional[FactsRead]:
         """The resolve-time ``fact.*`` namespace, read only when the AR's rules name one.
 
-        ``None`` = no rule reads a fact (nothing to read). A read that fails, or no schema,
-        gives an empty namespace: every fact is unknown and a rule that reads one fails closed.
-        Facts are current at the resolve (ADM section 4.2): a revoked, unverified or expired
-        entitlement is not current.
+        ``None`` = no rule reads a fact (nothing to read). Otherwise a :class:`FactsRead`: the
+        values (empty when they can't be read, so every fact is unknown and a rule that reads
+        one fails closed) and the gap codes saying why (no schema, no identity, an unverified
+        identity, no entitlement, no role, or a failed read). Facts are current at the resolve
+        (ADM section 4.2): a revoked, unverified or expired entitlement is not current.
         """
         if not adm.fact_references(self._fact_rule_texts(relation)):
             return None
         schema = self.effective_schema(db, relation)
         if not schema:
-            return {}
+            return FactsRead({}, ["no_schema"])
         now = self._now()
         now = now if now.tzinfo else now.replace(tzinfo=timezone.utc)
+        caller = req.get("actor_identity")
         try:
-            caller = req.get("actor_identity")
             entity: Optional[str] = None
             if caller:
                 _, entity_by_alias = adm.identity_index(self._adm_query(
@@ -2931,12 +2939,15 @@ class AuthorityResolutionManager(SearchableAsset):
                 delegations = self._adm_query(adm.delegations_sql(schema, entity_id=entity, as_of=now))
         except CodedValueError as exc:
             logger.warning("ADM facts unavailable for AR %s (%s); facts are unknown", relation.id, exc.code)
-            return {}
-        return adm.derive_facts(
+            return FactsRead({}, ["read_failed"])
+        values = adm.derive_facts(
             identity={"entity_id": entity} if entity else None,
             entitlements=entitlements, roles=roles, delegations=delegations, at=now,
             role_id=relation.actor_role,
         )
+        gaps = adm.fact_gaps(schema_configured=True, caller_given=bool(caller),
+                             identity_verified=bool(entity), facts=values)
+        return FactsRead(values, gaps)
 
     def _check_schema_override(self, value: Optional[str], current: Optional[str], caller_is_admin: bool) -> Optional[str]:
         """An AR's ADM schema override. Admin only; the schema must pass the conformance check."""
@@ -3454,7 +3465,8 @@ class AuthorityResolutionManager(SearchableAsset):
             )
             out["resolver_failure"] = True
             return out
-        facts = self._facts_for(db, relation, req)
+        facts_read = self._facts_for(db, relation, req)
+        facts = facts_read.values if facts_read is not None else None
         verdict, reason, own_pending, decision_code = self._decide(
             relation, req, resolved_refs, policy_label, policy_ref, facts=facts)
         # A conditional prerequisite's duties are this decision's duties too.
@@ -3466,7 +3478,7 @@ class AuthorityResolutionManager(SearchableAsset):
         out = self._finalize_resolve(
             db, relation, req, verdict, reason, chain, resolved_refs, record,
             scope_check=scope_results, pending_duties=pending, own_pending_duties=own_pending,
-            policy=citation, facts=facts,
+            policy=citation, facts=facts_read,
         )
         if decision_code:
             out["reason_code"] = decision_code
@@ -3573,7 +3585,7 @@ class AuthorityResolutionManager(SearchableAsset):
         pending_duties: Optional[List[Dict[str, Any]]] = None,
         own_pending_duties: Optional[List[Dict[str, Any]]] = None,
         policy: Any = _UNSET,
-        facts: Optional[Dict[str, Any]] = None,
+        facts: Optional[FactsRead] = None,
     ) -> Dict[str, Any]:
         pending_duties = pending_duties or []
         # The cited reference and its clause labels: what the decision was grounded in,
@@ -3581,7 +3593,7 @@ class AuthorityResolutionManager(SearchableAsset):
         if policy is _UNSET:
             policy = self._policy_citation(db, relation)
         provenance: Optional[Dict[str, Any]] = None
-        if chain or resolved_refs or scope_check or pending_duties or policy or facts:
+        if chain or resolved_refs or scope_check or pending_duties or policy or facts is not None:
             provenance = {}
             if policy:
                 provenance["policy"] = policy
@@ -3593,9 +3605,9 @@ class AuthorityResolutionManager(SearchableAsset):
                 provenance["scope_check"] = scope_check
             if pending_duties:
                 provenance["pending_duties"] = pending_duties
-            if facts:
+            if facts is not None:
                 # The facts the verdict read, as they stood at the resolve (ADM section 4.2).
-                provenance["facts"] = {"at": self._now().isoformat(), "values": facts}
+                provenance["facts"] = {"at": self._now().isoformat(), "values": facts.values, "gaps": facts.gaps}
         if record:
             authority_decision_repo.create(db, obj_in={
                 "id": str(uuid.uuid4()),

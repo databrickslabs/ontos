@@ -2656,7 +2656,8 @@ class AuthorityResolutionManager(SearchableAsset):
             ):
                 skipped += 1
                 continue
-            kept.append(arule.evaluation_object(norm, ctx, policy_ref=policy_ref))
+            # The row's own facts (as of its event) are its fact namespace; no row carries another's.
+            kept.append(arule.evaluation_object(norm, ctx, policy_ref=policy_ref, facts=norm.get("fact")))
         return kept, skipped
 
     def recompute_scheduled(self, db: Session) -> Dict[str, Any]:
@@ -2806,9 +2807,13 @@ class AuthorityResolutionManager(SearchableAsset):
             rows.append(adm.observation_row(
                 obs, actor_identity=alias, identity_status="VERIFIED" if alias else "UNKNOWN",
             ))
+        reads_facts = bool(adm.fact_references(self._fact_rule_texts(relation)))
+        fact_gaps: Dict[str, int] = self._attach_event_facts(schema, relation, observed, rows, snapshot) if reads_facts else {}
         basis = {
             "schema": schema,
             "schema_source": "override" if relation.adm_schema_override else "shared",
+            "facts_as_of_event": reads_facts,
+            "fact_gaps": fact_gaps,
             "as_of": snapshot.isoformat(),
             "window": {"start": window_start.isoformat(), "end": window_end.isoformat(), "days": window_days},
             "seed": seed,
@@ -2822,6 +2827,77 @@ class AuthorityResolutionManager(SearchableAsset):
         }
         return _AdmSample(rows=rows, basis=basis)
 
+    def _fact_rule_texts(self, relation: AuthorityRelationDb) -> List[str]:
+        """The rule texts an AR evaluates (its ODRL rule and its checks), for finding fact reads."""
+        try:
+            rule_texts = [c.rule for c in self._rule_criteria(relation)]
+        except ValueError:
+            rule_texts = []  # a malformed rule is reported by _decide as a conflict
+        return rule_texts + [c.rule for c in self._load_criteria(relation)]
+
+    def _attach_event_facts(
+        self, schema: str, relation: AuthorityRelationDb, observed: List[Dict[str, Any]],
+        rows: List[Dict[str, Any]], snapshot: datetime,
+    ) -> Dict[str, int]:
+        """Each row's ``fact`` namespace, as of that row's own event (user decision A).
+
+        One batched read for the sample's VERIFIED actors: their entitlements for the AR role,
+        their delegations and the role itself, recorded as of the run snapshot (ADM 4.2). Each
+        event is then judged at its own ``event_at``: half-open validity, revocations respected,
+        VERIFIED claims only, delegations for the AR's role only. A row without a readable fact
+        set (the read failed, or it has no event time) gets an empty namespace, so its checks are
+        UNKNOWN and the row is skipped and counted. Returns the gap codes counted over the sample.
+        """
+        role = relation.actor_role
+        verified_flags = [row["actor_identity_status"] == "VERIFIED" for row in rows]
+        verified = sorted({obs.get("actor_entity_id") for obs, ok in zip(observed, verified_flags) if ok})
+        entitlements: List[Dict[str, Any]] = []
+        delegations: List[Dict[str, Any]] = []
+        roles: List[Dict[str, Any]] = []
+        read_error: Optional[str] = None
+        try:
+            for batch in adm.chunked(verified):
+                if role:
+                    entitlements += self._adm_query(adm.entitlements_batch_sql(
+                        schema, entity_ids=batch, role_id=role, as_of=snapshot))
+                delegations += self._adm_query(adm.delegations_batch_sql(schema, entity_ids=batch, as_of=snapshot))
+            if role:
+                roles = self._adm_query(adm.roles_sql(schema, role_id=role, as_of=snapshot))
+        except CodedValueError as exc:
+            read_error = exc.code
+            logger.warning("ADM event facts unavailable for AR %s (%s); the rows' facts are unknown", relation.id, exc.code)
+        ents_by: Dict[str, List[Dict[str, Any]]] = {}
+        for e in entitlements:
+            ents_by.setdefault(e.get("entity_id"), []).append(e)
+        dels_by: Dict[str, List[Dict[str, Any]]] = {}
+        for d in delegations:
+            dels_by.setdefault(d.get("grantee_entity_id"), []).append(d)
+
+        gaps: Dict[str, int] = {}
+
+        def count(code: str) -> None:
+            gaps[code] = gaps.get(code, 0) + 1
+
+        for obs, row, ok in zip(observed, rows, verified_flags):
+            event_at = obs.get("event_at")
+            if read_error or event_at is None:
+                row["fact"] = {}
+                count(read_error or "no_event_time")
+                continue
+            entity = obs.get("actor_entity_id") if ok else None
+            facts = adm.derive_facts(
+                identity={"entity_id": entity} if entity else None,
+                entitlements=ents_by.get(entity, []) if entity else [],
+                roles=roles,
+                delegations=dels_by.get(entity, []) if entity else [],
+                at=event_at, role_id=role,
+            )
+            row["fact"] = facts
+            for code in adm.fact_gaps(schema_configured=True, caller_given=True,
+                                      identity_verified=ok, facts=facts):
+                count(code)
+        return gaps
+
     def _facts_for(self, db: Session, relation: AuthorityRelationDb, req: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         """The resolve-time ``fact.*`` namespace, read only when the AR's rules name one.
 
@@ -2830,12 +2906,7 @@ class AuthorityResolutionManager(SearchableAsset):
         Facts are current at the resolve (ADM section 4.2): a revoked, unverified or expired
         entitlement is not current.
         """
-        try:
-            rule_texts = [c.rule for c in self._rule_criteria(relation)]
-        except ValueError:
-            rule_texts = []  # a malformed rule is reported by _decide as a conflict
-        texts = rule_texts + [c.rule for c in self._load_criteria(relation)]
-        if not adm.fact_references(texts):
+        if not adm.fact_references(self._fact_rule_texts(relation)):
             return None
         schema = self.effective_schema(db, relation)
         if not schema:

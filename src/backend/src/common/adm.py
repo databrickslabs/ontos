@@ -107,7 +107,7 @@ _FACT_REF_RE = re.compile(r"\bfact\.([A-Za-z_][A-Za-z0-9_]*)")
 CANONICAL_ROW_KEYS = (
     "observation_id", "business_decision_id", "action", "object_id", "actor_identity",
     "actor_entity_id", "actor_role", "actor_identity_status", "event_at", "approval_evidence_id",
-    "value", "escalated", "cosign_present",
+    "value", "escalated", "cosign_present", "fact",
 )
 
 
@@ -416,6 +416,29 @@ def entitlements_sql(schema_fqn: str, *, entity_id: str, role_id: str, as_of: da
     )
 
 
+def entitlements_batch_sql(schema_fqn: str, *, entity_ids: Sequence[str], role_id: str, as_of: datetime) -> str:
+    """Entitlements of several entities for one AR role, as of the snapshot (no row cap: the
+    caller batches, and a capped read fails closed)."""
+    table = table_fqn(schema_fqn, "entitlements")
+    return (
+        "SELECT entitlement_id, entity_id, role_id, valid_from, valid_to, revoked_at, claim_status "
+        f"FROM {table} WHERE entity_id IN {_in_list(list(entity_ids))} AND role_id = {lit(role_id)} "
+        f"AND {as_of_clause('entitlements', at=as_of)} "
+        "ORDER BY entity_id, valid_from DESC, entitlement_id"
+    )
+
+
+def delegations_batch_sql(schema_fqn: str, *, entity_ids: Sequence[str], as_of: datetime) -> str:
+    """Delegations to several grantees, as of the snapshot (batched by the caller, no row cap)."""
+    table = table_fqn(schema_fqn, "delegation_chains")
+    return (
+        "SELECT delegation_id, grantee_entity_id, role_id, valid_from, valid_to "
+        f"FROM {table} WHERE grantee_entity_id IN {_in_list(list(entity_ids))} "
+        f"AND {as_of_clause('delegation_chains', at=as_of)} "
+        "ORDER BY grantee_entity_id, valid_from DESC, delegation_id"
+    )
+
+
 def roles_sql(schema_fqn: str, *, role_id: str, as_of: datetime) -> str:
     table = table_fqn(schema_fqn, "roles")
     return (
@@ -632,6 +655,31 @@ def _delegation_active(delegations: Sequence[Dict[str, Any]], role_id: str, at: 
 
 def _iso(value: Optional[datetime]) -> Optional[str]:
     return value.isoformat() if value else None
+
+
+def fact_gaps(
+    *, schema_configured: bool, caller_given: bool, identity_verified: bool,
+    facts: Dict[str, Any], read_error: Optional[str] = None,
+) -> List[str]:
+    """Why the facts of a resolve (or of an event) are missing, as codes for the provenance.
+
+    Empty when every fact could be read. The first applicable reason is the one that matters
+    most to an author, but each read failure is listed on its own.
+    """
+    gaps: List[str] = []
+    if read_error:
+        gaps.append("read_failed")
+    if not schema_configured:
+        gaps.append("no_schema")
+    if not caller_given:
+        gaps.append("no_identity")
+    elif not identity_verified:
+        gaps.append("identity_unverified")
+    elif facts.get("entitlement_current") is False:
+        gaps.append("no_entitlement")
+    elif facts.get("role_codes") is None:
+        gaps.append("no_role")
+    return gaps
 
 
 def fact_references(texts: Iterable[str]) -> set:

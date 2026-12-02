@@ -54,7 +54,27 @@ export function approvalFieldValue(
   if (STATUS_FIELDS.has(key) && typeof val === 'string') {
     return lifecycleStatusLabel(val, entityType, t);
   }
-  if (Array.isArray(val)) return val.join(', ');
+  if (Array.isArray(val)) return val.map(approvalListItem).join(', ');
   if (typeof val === 'object' && val !== null) return JSON.stringify(val);
   return String(val);
+}
+
+/**
+ * One entry of a list value: an object by its name, e.g. an output port by
+ * its table name (`fqn`), a principal as "value (type)"; else as JSON.
+ */
+function approvalListItem(item: unknown): string {
+  if (typeof item !== 'object' || item === null) return String(item);
+  const o = item as Record<string, unknown>;
+  const name = [o.fqn, o.name, o.value, o.label, o.title, o.id].find((v) => typeof v === 'string' && v !== '');
+  if (typeof name !== 'string') return JSON.stringify(item);
+  return name === o.value && typeof o.type === 'string' && o.type ? `${name} (${o.type})` : name;
+}
+
+/** A payload value with nothing to show: empty string, list or object. */
+export function isEmptyApprovalValue(val: unknown): boolean {
+  if (val === null || val === undefined || val === '') return true;
+  if (Array.isArray(val)) return val.length === 0;
+  if (typeof val === 'object') return Object.keys(val as object).length === 0;
+  return false;
 }

@@ -40,11 +40,13 @@ Example:
   "object_id": "promo-2026-117",
   "value": 0.12,
   "cosign_present": true,
-  "context": { "market": "DE", "legal_entity": "LE-01", "threshold": 0.15 }
+  "context": { "market": "DE", "legal_entity": "LE-01" }
 }
 ```
 
 `context` adds keys to the request. It never overrides a typed field you set (here `value` and `action` win over any `context` entry of the same name).
+
+The checks read request fields as `obj.<field>`: `obj.value`, `obj.market`, `obj.mfa_verified`, and so on. A **threshold is not a request field.** It is a parameter of the AR (`ctx.threshold`), set by its author on the AR's domain context. A caller cannot supply it: a `threshold` key in the request is dropped, and an AR without that parameter returns `conflict`.
 
 Response (abridged; the fields below are the ones a caller acts on):
 
@@ -75,7 +77,7 @@ The `verdict` is one of:
 | `conditional` | Proceed only after every item in `pending_duties` is done. |
 | `denied` | Stop. `reason` says which check failed. |
 | `no_authority` | No active AR matches, or the context is outside its scope. Defer to a human. |
-| `conflict` | The AR needs a context parameter that is missing (for example `threshold`). Fix the call or the AR. |
+| `conflict` | The AR is misconfigured. Causes: a parameter the AR needs is missing, a rule is malformed, the prerequisite chain has a cycle, or a prerequisite resolves to a conflict. Do not retry with more context; escalate to the AR owner. |
 
 `reason` is set for `denied`, `no_authority` and `conflict`. Clauses that were applied are cited in the reason as `[ref version §x]`.
 
@@ -112,20 +114,24 @@ Re-evaluates the AR's criteria against the observed decisions in its evidence sl
 
 ## Scopes and levels
 
-An MCP token carries scopes. For Authority Resolution:
+An MCP token carries scopes. Matching is exact: a token's scope list must contain the tool's scope, or `*`, or the wildcard `<prefix>:*`. `authority:write` does **not** imply `authority:read`.
 
 - `authority:read` lets a token call the three read tools.
-- `authority:write` lets a token call `compute_dna_coefficient`, and lets a resolve **record** a decision.
-- `authority:*` and `*` include both.
+- `authority:write` lets a token call `compute_dna_coefficient`.
+- `authority:*` includes both.
+- `*` includes everything.
 
 Scopes only narrow what a token may do. The user behind the token also needs the feature level (Read-only for the read tools, Read-write for the write tool). See the [Permissions section](/user-docs/authority-resolution-guide#permissions) of the guide.
 
 ## Recording a decision
 
-`resolve_authority` returns a verdict for every caller. It **records** the decision (a row in the decision log) only when **both** hold:
+`resolve_authority` returns a verdict for every caller. It **records** the decision (a row in the decision log) only when all three hold:
 
-1. The token allows writes: no token restriction (Ask Ontos), or the token has `authority:write`, `authority:*` or `*`.
-2. The user has **Read-write** on `authority-resolution`.
+1. The token can call the tool: it has `authority:read`, `authority:*` or `*`.
+2. The token allows writes: no token restriction (Ask Ontos), or the token has `authority:write`, `authority:*` or `*`.
+3. The user has **Read-write** on `authority-resolution`.
+
+So a recorded resolve needs `authority:read` **and** `authority:write` (or `authority:*`, or `*`), plus the Read-write level. A read-scoped token never records, even for a Read-write user.
 
 A read-scoped token never records, even for a user with Read-write. A read-only caller gets the verdict without a record. A caller can also pass `record=false` on the REST route to get a verdict without a row.
 

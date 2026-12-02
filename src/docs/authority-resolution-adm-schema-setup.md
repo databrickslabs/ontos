@@ -49,7 +49,19 @@ Nothing else. Ontos does not need write access to the schema, and should not hav
 
 ## Check the schema
 
-**Check now** runs the conformance check against the pinned ADM v0.4 subset and stores the result with its time. It is Admin only and is the one call that uses the warehouse on demand. A schema that cannot be checked (no warehouse, no access, a failed statement) is stored as failed, with the reason.
+**Check now** runs the conformance check against the pinned ADM v0.4 subset and stores the result with its time. It is Admin only. A schema that cannot be checked (no warehouse, no access, a failed statement) is stored as failed, with the reason.
+
+## Warehouse use
+
+Ontos uses the SQL warehouse in four places:
+
+- **Check now** (on demand, Admin only).
+- **DNA runs**, both manual (`compute_dna_coefficient`) and the scheduled recompute. A run reads the observed decisions, polls the statement and looks up identities.
+- **Resolve-time fact reads**, only when a rule of the AR names a `fact.*` name. A resolve whose rules name no fact does not touch the warehouse.
+
+**Availability.** If the warehouse is stopped or unreachable, a resolve that reads facts fails closed: every fact is UNKNOWN, so a rule that reads one does not pass. Resolves without fact checks are unaffected. A DNA run is recorded as failed with an error id (`adm_query_failed`).
+
+**Sizing.** Each DNA run issues several statements per AR, and each resolve with fact checks issues one or more reads. Use a warehouse sized for the scheduled recompute window, and expect the first resolve after a cold start to be slow.
 
 A schema that is missing a table or a column is **nonconformant**. ARs that read a nonconformant schema show `adm_nonconformant` or `adm_schema_not_configured` and do not produce a DNA measurement.
 
@@ -79,7 +91,18 @@ Resolve-time facts are readable in checks as `fact.<name>`. They are read at res
 | `fact.role_codes` | string | JSON list of the AR role's permission codes (current role row). |
 | `fact.delegation_active` | boolean | A current delegation to the entity for the AR role. |
 
-Requests cannot supply `fact.*` values. A fact that is absent or that fails to read is UNKNOWN and fails the check closed. The DNA-Coefficient does not evaluate `fact.*` per historical event, so checks that read facts skip DNA rows (see the guide's beta limits).
+Requests cannot supply `fact.*` values. A fact that is absent or that fails to read is UNKNOWN and fails the check closed. DNA reads facts as of each event's time.
+
+When a fact is a gap, it carries one of these codes:
+
+| Code | Meaning |
+|------|---------|
+| `no_schema` | No ADM schema is configured for the AR. |
+| `no_identity` | The request carries no `actor_identity`. |
+| `identity_unverified` | The actor has no VERIFIED link in `source_identity_map`. |
+| `no_entitlement` | No current, verified, unrevoked entitlement for the entity and the AR's role. |
+| `no_role` | The AR's role is not in the `roles` table. |
+| `read_failed` | The warehouse read failed. |
 
 ## Troubleshooting
 

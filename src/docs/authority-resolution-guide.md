@@ -59,7 +59,7 @@ Rules that apply across the lifecycle:
 - **Any change to a draft's definition resets the DNA measurement and all affirmations.** Each DNA run and each affirmation stores a hash of the definition. Activation compares the hash with the current definition, so a measurement or affirmation made against an older definition never counts.
 - **Activating a version retires the previous active version** of the same family.
 - **New Version copies the version's checks, domains, tags, owners and metadata.** Each version is a self-contained snapshot. Changing a check on version 2 never changes version 1.
-- **Delete with decisions retires the relation instead.** The decision history stays intact.
+- **Delete is refused once a version has history.** A version with recorded MCP decisions, or one that was ever activated, cannot be deleted: the API answers 409 and the message says to retire it instead. Delete does not retire automatically. Retire the version with a status change, which keeps its history. A draft that was never activated can be deleted, and its DNA runs and evidence rows go with it.
 - **Activation needs at least one enabled check.** With no enabled check, a resolve returns `no_authority`.
 
 ## Review and affirmations
@@ -78,7 +78,7 @@ The review workflow notifies the named reviewer directly. It adds no further Dat
 These rules apply on top of the permission levels:
 
 - **The AR's creator or last definition editor cannot affirm it.**
-- **Activation is Admin only.** Admins can activate and retire, approve or withdraw policy references, set the DNA ceiling, set `app_sp` references, set the shared ADM schema and per-AR overrides, and recompute all.
+- **Activation is Admin only.** Admins can activate and retire, set the DNA ceiling, set `app_sp` references, set the shared ADM schema and per-AR overrides, and recompute all.
 - **Business roles** on affirmations are validated against the configured roles.
 
 ## Decision checks
@@ -125,11 +125,14 @@ Checks with weight 0 are informational: they are reported but do not affect the 
 
 Sampling is deterministic. The same evidence snapshot, AR id, version and window produce the same sample. A DNA run records how many decisions were sampled and whether the read was truncated.
 
-A DNA run does not evaluate `fact.*` names for each historical event (see [Beta limits](#beta-limits)).
+DNA reads `fact.*` names as of each event's time, so a historical decision is measured against the entitlements and roles that held then.
 
 ## Maturity levels
 
-Maturity is a level the AR reaches by meeting criteria. Level 4 requires **three affirmations**: a business, a technical and a governance affirmer. Without all three, an AR is capped at level 3. This affirmation rule is being implemented in the current beta build, so check the level shown on the AR against this rule when you rely on it.
+Maturity is a level the AR reaches by meeting criteria. Two affirmation rules apply:
+
+- **L2, fully affirmed:** every required approver has affirmed the current version.
+- **L4:** an affirmation from each of three role categories: business, technical and governance. Each affirmation is counted under its own role category. Without all three, an AR is capped at L3.
 
 Maturity gates are Compliance-style checks. They report whether an AR meets a level; they do not block decisions unless a gate is also added as a decision check.
 
@@ -138,7 +141,8 @@ Maturity gates are Compliance-style checks. They report whether an AR meets a le
 A policy reference points at the source document an authority rests on: the name, an external id, a description, a version, valid-from and valid-to dates, an optional URL and an owner team.
 
 - **References are shared.** One reference, one record per source-document version, can be cited by many ARs. The **cited-by** list shows which ARs cite it.
-- **References are not enforced.** Nothing is approved, nothing is blocked. An expired or withdrawn reference does not stop a resolve on its own.
+- **References are not enforced.** Nothing is approved, nothing is blocked, and there is no approve or withdraw step. An expired reference does not stop a resolve on its own.
+- **Editing and deleting.** Create, edit and delete need Read-write. A reference cited by any AR version cannot be deleted (409, `authority_policy_in_use`); remove the citations first.
 - **Clause labels are free text.** Decision reasons cite the clause as `[ref version §x]`. Ontos does not validate the label against the source document.
 - **Expiry is exposed to checks.** `policy_ref.cited`, `policy_ref.valid_from`, `policy_ref.valid_to` and `policy_ref.expired` are readable by checks. Enforcing expiry is the author's choice per AR: add the window template as a decision check (enforced at resolve) or as a Maturity gate (reported).
 - **The approvers verify the reference themselves** by reading the document and checking it against the AR's values.
@@ -153,11 +157,11 @@ A resolve takes the AR (id or slug), the decision parameters and a **context**, 
 | `conditional` | Permitted once the listed `pending_duties` are fulfilled (for example, a co-approval). |
 | `denied` | A check failed. The response gives the reason. |
 | `no_authority` | No active AR matches, or the context is outside the AR's scope. A missing context key counts as outside scope. Defer to a human. |
-| `conflict` | A check needs a context parameter the AR does not have, for example `ctx.threshold` is missing. Fix the AR or the context. |
+| `conflict` | The AR is misconfigured: a parameter the AR needs is missing (for example `ctx.threshold`), a rule is malformed, the prerequisite chain has a cycle, or a prerequisite itself resolves to a conflict. The caller cannot fix it by sending more context. Escalate to the AR owner: fix the AR, do not retry with more context. |
 
 The response lists the scope checks (`scope_check`), the prerequisite relations walked (`prerequisite_chain`) and where each value came from (`resolved_refs`). A resolve is recorded only for a caller with write access (see [Permissions](#permissions)).
 
-Context adds keys to the request but never overrides a typed field the caller set (for example `value` or `action`).
+Context adds keys to the request but never overrides a typed field the caller set (for example `value` or `action`). `ctx.*` values come only from the AR's domain-context parameters: request keys in the `ctx`, `req`, `ref_` and `policy_ref` namespaces are dropped.
 
 ## Permissions
 
@@ -168,7 +172,7 @@ The feature is `authority-resolution` in Settings › Roles. Four levels:
 | **None** | No access. |
 | **Read-only** | View ARs, policy references, decisions and DNA runs. Resolve. A resolve is not recorded. |
 | **Read-write** | Everything in Read-only, plus: author drafts, run DNA, start and submit reviews and affirmations, record resolves, use the MCP write tools. |
-| **Admin** | Everything in Read-write, plus: activate and retire, approve or withdraw policy references, set the DNA ceiling, set `app_sp` references, set the shared ADM schema and per-AR overrides, delete ARs, recompute all. |
+| **Admin** | Everything in Read-write, plus: activate and retire, set the DNA ceiling, set `app_sp` references, set the shared ADM schema and per-AR overrides, delete ARs, recompute all. |
 
 Separation of duties applies on top of these levels (see above).
 
@@ -196,7 +200,7 @@ The `actor_identity` an agent passes is a **claim**. Ontos checks it against `so
 - **Single DNA instrument.** The DNA-Coefficient is measured from the decision log only. Verifiable (signed) decisions are 1.3.0.
 - **No AR chains yet.** Chains of relations, document extraction and signed decision tokens are 1.3.0.
 - **Policy references are not enforced.** They are metadata. Enforcing them (approval, lifecycle gates) is 1.3.0.
-- **Facts are not evaluated per historical event.** Checks that read `fact.*` (entitlements, roles, delegations) skip DNA rows. At resolve time, facts that are absent or fail to read are UNKNOWN and fail closed.
+- **Fact gaps fail closed.** Facts that are absent or fail to read are UNKNOWN at resolve time, and a rule that reads one does not pass. The gap is recorded with the decision (see the [ADM schema setup](/user-docs/authority-resolution-adm-setup#facts-available-to-checks)).
 - **Three or more dimensions are bars, not a radar chart.**
 - **Translations are pending** for non-English locales. Strings without a translation show the English text.
 

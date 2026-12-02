@@ -14,6 +14,8 @@ interface MaturityInlineProps {
   entityId: string;
   /** Render as a compact column (for header badges area) vs inline row */
   compact?: boolean;
+  /** Show the re-evaluate action. Evaluating persists a snapshot, so callers pass false for Read-only users. */
+  canEvaluate?: boolean;
 }
 
 const API_PREFIX: Record<string, string> = {
@@ -28,7 +30,7 @@ const GATE_ICON: Record<string, { icon: typeof CheckCircle2; cls: string }> = {
   warn: { icon: AlertTriangle, cls: 'text-amber-600 dark:text-amber-400' },
 };
 
-export function MaturityInline({ entityType, entityId, compact = false }: MaturityInlineProps) {
+export function MaturityInline({ entityType, entityId, compact = false, canEvaluate = true }: MaturityInlineProps) {
   const { t } = useTranslation('common');
   const [report, setReport] = useState<MaturityReport | null>(null);
   const [isLoading, setIsLoading] = useState(true);
@@ -93,15 +95,17 @@ export function MaturityInline({ entityType, entityId, compact = false }: Maturi
               <span className="text-sm font-semibold leading-none text-muted-foreground group-hover:text-foreground transition-colors">
                 {levelName}
               </span>
-              <button
-                className="inline-flex items-center justify-center h-4 w-4 rounded-sm hover:bg-muted transition-colors"
-                onClick={(e) => { e.preventDefault(); e.stopPropagation(); evaluate(); }}
-                title={t('common:maturity.reEvaluate')}
-              >
-                {isEvaluating
-                  ? <Loader2 className="h-3 w-3 animate-spin text-muted-foreground" />
-                  : <RefreshCw className="h-3 w-3 text-muted-foreground hover:text-foreground" />}
-              </button>
+              {canEvaluate && (
+                <button
+                  className="inline-flex items-center justify-center h-4 w-4 rounded-sm hover:bg-muted transition-colors"
+                  onClick={(e) => { e.preventDefault(); e.stopPropagation(); evaluate(); }}
+                  title={t('common:maturity.reEvaluate')}
+                >
+                  {isEvaluating
+                    ? <Loader2 className="h-3 w-3 animate-spin text-muted-foreground" />
+                    : <RefreshCw className="h-3 w-3 text-muted-foreground hover:text-foreground" />}
+                </button>
+              )}
             </div>
             <span className="text-[10px] uppercase tracking-wide text-muted-foreground">{t('common:maturity.label')}</span>
           </div>
@@ -134,17 +138,19 @@ export function MaturityInline({ entityType, entityId, compact = false }: Maturi
       <span className="text-[10px] text-muted-foreground">
         {passed}/{total}
       </span>
-      <Button
-        variant="ghost" size="icon"
-        className="h-5 w-5"
-        onClick={evaluate}
-        disabled={isEvaluating}
-        title={t('common:maturity.reEvaluate')}
-      >
-        {isEvaluating
-          ? <Loader2 className="h-3 w-3 animate-spin" />
-          : <RefreshCw className="h-3 w-3" />}
-      </Button>
+      {canEvaluate && (
+        <Button
+          variant="ghost" size="icon"
+          className="h-5 w-5"
+          onClick={evaluate}
+          disabled={isEvaluating}
+          title={t('common:maturity.reEvaluate')}
+        >
+          {isEvaluating
+            ? <Loader2 className="h-3 w-3 animate-spin" />
+            : <RefreshCw className="h-3 w-3" />}
+        </Button>
+      )}
     </div>
   );
 }

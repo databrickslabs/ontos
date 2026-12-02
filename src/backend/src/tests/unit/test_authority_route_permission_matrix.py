@@ -65,10 +65,9 @@ MATRIX = {
     ("GET", "/api/authority/relations/{relation_id}/review-tracking"): RO,
     ("GET", "/api/authority/relations/{relation_id}/review-context"): RO,
     ("POST", "/api/authority/participants/{participant_id}/submit-review"): RW,
-    # Maturity (routes/maturity_routes.py). The evaluate route persists a snapshot yet is
-    # gated Read-only; pinned as found, flagged for a decision (see the beta report).
+    # Maturity (routes/maturity_routes.py). Evaluate persists a snapshot, so it needs Read-write.
     ("GET", "/api/authority/relations/{relation_id}/maturity"): RO,
-    ("POST", "/api/authority/relations/{relation_id}/maturity/evaluate"): RO,
+    ("POST", "/api/authority/relations/{relation_id}/maturity/evaluate"): RW,
     ("GET", "/api/authority/relations/{relation_id}/maturity/history"): RO,
     ("GET", "/api/authority/policies"): RO,
     ("POST", "/api/authority/policies"): RW,

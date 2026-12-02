@@ -122,7 +122,13 @@
     "evidenceAllObjects": "__TODO__ All objects of these actions",
     "evidenceWindowSample": "__TODO__ Window {{days}} days, sample {{sample}}",
     "evidenceDomainScoped": "__TODO__ Domain-scoped rows",
-    "evidenceUnscoped": "__TODO__ Rows not domain-scoped"
+    "evidenceUnscoped": "__TODO__ Rows not domain-scoped",
+    "missingFunctions": "__TODO__ Level 4 needs an approver for each function. Missing: {{functions}}.",
+    "functionNames": {
+      "business": "__TODO__ business",
+      "technical": "__TODO__ technical",
+      "governance": "__TODO__ governance"
+    }
   },
   "conceptLinks": {
     "failedLink": "Impossibile collegare il concetto",

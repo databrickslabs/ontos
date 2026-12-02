@@ -122,7 +122,13 @@
     "evidenceAllObjects": "All objects of these actions",
     "evidenceWindowSample": "Window {{days}} days, sample {{sample}}",
     "evidenceDomainScoped": "Domain-scoped rows",
-    "evidenceUnscoped": "Rows not domain-scoped"
+    "evidenceUnscoped": "Rows not domain-scoped",
+    "missingFunctions": "Level 4 needs an approver for each function. Missing: {{functions}}.",
+    "functionNames": {
+      "business": "business",
+      "technical": "technical",
+      "governance": "governance"
+    }
   },
   "conceptLinks": {
     "failedLink": "Failed to link concept",

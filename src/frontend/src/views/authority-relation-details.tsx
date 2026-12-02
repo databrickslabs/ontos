@@ -396,6 +396,14 @@ export default function AuthorityRelationDetails() {
         <CardHeader><CardTitle className="text-base">{t('details.cardApprovers')}</CardTitle></CardHeader>
         <CardContent className="space-y-2">
           {approvers.length === 0 && <div className="text-sm text-muted-foreground">{t('details.noApprovers')}</div>}
+          {(relation.missing_affirmation_functions?.length ?? 0) > 0 && (
+            <div className="text-xs text-muted-foreground">
+              {t('details.missingFunctions', {
+                functions: (relation.missing_affirmation_functions ?? [])
+                  .map((f) => t(`details.functionNames.${f}`)).join(', '),
+              })}
+            </div>
+          )}
           {approvers.map((a) => (
             <div key={a.id} className="flex items-center justify-between border-b py-2 last:border-0">
               <div className="text-sm">

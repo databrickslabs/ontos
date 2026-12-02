@@ -2071,6 +2071,17 @@ class AuthorityResolutionManager(SearchableAsset):
         expected = current_hash if current_hash is not None else self.definition_hash(db, relation)
         return run is not None and run.definition_hash == expected
 
+    def affirmed_functions(self, db: Session, relation_id: str, current_hash: Optional[str] = None) -> List[str]:
+        """The affirmation functions (business, technical, governance) with an affirmer of the
+        current definition. An affirmer's function is their affirmation's ``role_category``."""
+        relation = authority_relation_repo.get(db, relation_id)
+        if relation is None:
+            return []
+        current = current_hash if current_hash is not None else self.definition_hash(db, relation)
+        covered = {a.role_category for a in self._approvers(db, relation_id)
+                   if a.affirmed and a.definition_hash == current}
+        return [f for f in authority_dna.AFFIRMATION_FUNCTIONS if f in covered]
+
     def is_fully_affirmed(self, db: Session, relation_id: str, current_hash: Optional[str] = None) -> bool:
         """Every required approver has affirmed the AR's *current* definition (B6).
 
@@ -3880,6 +3891,7 @@ class AuthorityResolutionManager(SearchableAsset):
         domains = entity_domain_repo.get_domains_for_entity(db, entity_type=ENTITY_TYPE, entity_id=relation.id)
         current_hash = self.definition_hash(db, relation)
         fully_affirmed = self.is_fully_affirmed(db, relation.id, current_hash=current_hash)
+        functions = self.affirmed_functions(db, relation.id, current_hash=current_hash)
         dna_current = self._dna_is_current(db, relation, current_hash) if include_state else None
         # The slug is the family-level agent @id but physically lives on one
         # version row (new versions have none). Surface the family's slug on
@@ -3951,6 +3963,9 @@ class AuthorityResolutionManager(SearchableAsset):
             "schedule_cron": relation.schedule_cron,
             "resolver_auth": getattr(relation, "resolver_auth", None) or RESOLVER_AUTH_OBO,
             "fully_affirmed": fully_affirmed,
+            # Level 4 also needs an affirmer of each function (see maturity_level).
+            "affirmation_functions": functions,
+            "missing_affirmation_functions": [f for f in authority_dna.AFFIRMATION_FUNCTIONS if f not in functions],
             "definition_hash": current_hash,
             "definition_edited_by": getattr(relation, "definition_edited_by", None),
             "activated_at": getattr(relation, "activated_at", None),

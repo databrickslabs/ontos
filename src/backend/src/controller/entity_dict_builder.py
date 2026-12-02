@@ -153,7 +153,13 @@ def build_authority_relation_dict(db: Session, relation_id: str) -> Optional[Dic
     base["reviewer_count"] = sum(1 for a in affs if getattr(a, "is_reviewer", False))
     # The manager's check: an affirmation of an earlier definition does not count (review #5).
     from src.controller.authority_resolution_manager import AuthorityResolutionManager
-    base["fully_affirmed"] = AuthorityResolutionManager().is_fully_affirmed(db, relation_id)
+    manager = AuthorityResolutionManager()
+    base["fully_affirmed"] = manager.is_fully_affirmed(db, relation_id)
+    # The L4 input: every required approver has affirmed AND each function has an affirmer.
+    functions = manager.affirmed_functions(db, relation_id)
+    base["affirmation_functions"] = functions
+    base["functions_covered"] = all(f in functions for f in ("business", "technical", "governance"))
+    base["fully_affirmed"] = base["fully_affirmed"] and base["functions_covered"]
     base["is_active"] = relation.status == "active"
 
     # ARF 1.2.0: the cited policy reference's validity, for Compliance and Maturity

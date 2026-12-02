@@ -282,6 +282,9 @@ export interface AuthorityRelation {
   schedule_cron?: string | null;
   resolver_auth?: ResolverAuth;
   fully_affirmed?: boolean;
+  // Level 4 also needs an affirmer of each function (role_category: business | technical | governance).
+  affirmation_functions?: string[];
+  missing_affirmation_functions?: string[];
   usage_count?: number;
   approved_count?: number;
   denied_count?: number;

@@ -147,6 +147,19 @@ describe('AuthorityRelationDetails', () => {
     expect(screen.getByText(tr('details.evidenceAllObjects'))).toBeInTheDocument();
   });
 
+  it('says which functions an approver is missing for level four', async () => {
+    serveRelation({
+      ...relation,
+      editable: true,
+      missing_affirmation_functions: ['technical', 'governance'],
+    });
+    renderDetails();
+
+    expect(await screen.findByText(i18n.t('authority-resolution:details.missingFunctions', {
+      functions: `${tr('details.functionNames.technical')}, ${tr('details.functionNames.governance')}`,
+    }))).toBeInTheDocument();
+  });
+
   it('marks a run measured before ADM evidence as a legacy magnitude-only result', async () => {
     serveRelation({ ...relation, editable: true, dna_dimensions: { people: 0.15, policy: 0.2 } });
     renderDetails();

@@ -61,6 +61,7 @@ MATRIX = {
     ("POST", "/api/authority/adm-schema/check"): AD,
     ("PUT", "/api/authority/adm-schema"): AD,
     ("GET", "/api/authority/adm-schema/ddl"): RO,
+    ("GET", "/api/authority/adm-schema/demo-seed"): RO,
     ("POST", "/api/authority/recompute-scheduled"): AD,
     ("GET", "/api/authority/relations/{relation_id}/review-tracking"): RO,
     ("GET", "/api/authority/relations/{relation_id}/review-context"): RO,

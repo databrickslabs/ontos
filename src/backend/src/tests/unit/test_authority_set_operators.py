@@ -4,10 +4,16 @@
 Under strict evaluation (ARF) a missing operand or parameter is UNKNOWN, so the test fails closed.
 An operator with no Compliance form is a coded RuleInvalidError, never a KeyError.
 """
+import inspect
+
 import pytest
 
 from src.common import authority_rule as arule
 from src.common.compliance_dsl import evaluate_rule_strict
+
+# The evaluation object's signature differs across the ARF stack (the policy reference came later);
+# the helper passes what the branch's builder takes.
+_EVAL_KWARGS = {"policy_ref": {}} if "policy_ref" in inspect.signature(arule.evaluation_object).parameters else {}
 
 
 def _rule(constraint):
@@ -18,7 +24,7 @@ def _passed(constraint, row, params):
     """The verdict of one compiled constraint against a request row and the AR's parameters."""
     criteria = arule.compile_rule(_rule(constraint))
     assert len(criteria) == 1
-    obj = arule.evaluation_object(row, params)
+    obj = arule.evaluation_object(row, params, **_EVAL_KWARGS)
     return evaluate_rule_strict(criteria[0].rule, obj).passed
 
 

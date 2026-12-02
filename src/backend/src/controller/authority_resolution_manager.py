@@ -2782,26 +2782,42 @@ class AuthorityResolutionManager(SearchableAsset):
             raise AdmQueryError("The ADM read was truncated.", code=ADM_RESULT_TRUNCATED)
         return rows
 
-    def _identity_maps(self, schema: str, as_of: datetime, entity_ids: List[str]) -> Tuple[Dict[str, str], Dict[str, str]]:
-        """``(alias_by_entity, entity_by_alias)`` for the sample's actors, from VERIFIED links only.
+    def _identity_links(
+        self, schema: str, as_of: datetime, entity_ids: List[str],
+    ) -> Tuple[Dict[str, List[Dict[str, Any]]], Dict[str, str]]:
+        """``(links_by_entity, entity_by_alias)`` for the sample's actors, from VERIFIED links only.
 
-        Two batched phases, no silent truncation: the links of the actors' entities give their
-        aliases; then every VERIFIED link of those aliases is read, so an alias that also maps to
-        another entity is seen as ambiguous (and dropped) even when that link is not for an actor
-        of this sample.
+        ``links_by_entity`` keeps every link the actors' entities hold (any validity, recorded by
+        the snapshot), so each event can be judged against the link that held at its own time.
+        Two batched phases, no silent truncation: the actors' links give their aliases; then every
+        VERIFIED link of those aliases is read, so an alias that also maps to another entity (at any
+        time) is ambiguous and drops out, even when that other link is not for an actor of this sample.
         """
         wanted = sorted({e for e in entity_ids if e})
         if not wanted:
             return {}, {}
         links: List[Dict[str, Any]] = []
         for batch in adm.chunked(wanted):
-            links += self._adm_query(adm.identity_links_sql(schema, as_of=as_of, entities=batch))
+            links += self._adm_query(adm.identity_links_sql(schema, as_of=as_of, entities=batch, any_validity=True))
         aliases = sorted({str(link["source_id"]) for link in links if link.get("source_id")})
         all_links: List[Dict[str, Any]] = []
         for batch in adm.chunked(aliases):
-            all_links += self._adm_query(adm.identity_links_sql(schema, as_of=as_of, aliases=batch))
-        alias_by_entity, entity_by_alias = adm.identity_index(all_links)
-        return {e: a for e, a in alias_by_entity.items() if e in set(wanted)}, entity_by_alias
+            all_links += self._adm_query(adm.identity_links_sql(schema, as_of=as_of, aliases=batch, any_validity=True))
+        _, entity_by_alias = adm.identity_index(all_links)
+        by_entity: Dict[str, List[Dict[str, Any]]] = {}
+        for link in links:
+            alias = str(link.get("source_id") or "")
+            if entity_by_alias.get(alias) == link.get("entity_id"):
+                by_entity.setdefault(link["entity_id"], []).append(link)
+        return by_entity, entity_by_alias
+
+    @staticmethod
+    def _alias_at(links: List[Dict[str, Any]], at: Any) -> Optional[str]:
+        """The VERIFIED alias an actor held at ``at`` (half-open validity), or None (unknown)."""
+        if at is None:
+            return None
+        held = [link for link in links if adm.in_validity(link.get("valid_from"), link.get("valid_to"), at)]
+        return str(held[0]["source_id"]) if held else None
 
     def _collect_evidence(
         self, db: Session, relation: AuthorityRelationDb, run: Optional[AuthorityDnaRunDb] = None,
@@ -2843,14 +2859,15 @@ class AuthorityResolutionManager(SearchableAsset):
             sample_size=sample_size,
         )
         observed = self._adm_query(sql, allow_truncated=True)
-        alias_by_entity, _ = self._identity_maps(
+        links_by_entity, _ = self._identity_links(
             schema, snapshot, [obs.get("actor_entity_id") for obs in observed])
 
         rows: List[Dict[str, Any]] = []
         unknown = 0
         for obs in observed:
+            # The actor's VERIFIED identity at this event's own time, not at the snapshot.
             entity = obs.get("actor_entity_id")
-            alias = alias_by_entity.get(entity) if entity else None
+            alias = self._alias_at(links_by_entity.get(entity, []), obs.get("event_at")) if entity else None
             if alias is None:
                 unknown += 1
             rows.append(adm.observation_row(
@@ -2903,18 +2920,15 @@ class AuthorityResolutionManager(SearchableAsset):
         entitlements: List[Dict[str, Any]] = []
         delegations: List[Dict[str, Any]] = []
         roles: List[Dict[str, Any]] = []
-        read_error: Optional[str] = None
-        try:
-            for batch in adm.chunked(verified):
-                if role:
-                    entitlements += self._adm_query(adm.entitlements_batch_sql(
-                        schema, entity_ids=batch, role_id=role, as_of=snapshot))
-                delegations += self._adm_query(adm.delegations_batch_sql(schema, entity_ids=batch, as_of=snapshot))
+        # A failed or truncated read raises (the DNA run fails with its coded error): a silent
+        # unknown would make a measurement look cleaner than the data allows.
+        for batch in adm.chunked(verified):
             if role:
-                roles = self._adm_query(adm.roles_sql(schema, role_id=role, as_of=snapshot))
-        except CodedValueError as exc:
-            read_error = exc.code
-            logger.warning("ADM event facts unavailable for AR %s (%s); the rows' facts are unknown", relation.id, exc.code)
+                entitlements += self._adm_query(adm.entitlements_batch_sql(
+                    schema, entity_ids=batch, role_id=role, as_of=snapshot))
+            delegations += self._adm_query(adm.delegations_batch_sql(schema, entity_ids=batch, as_of=snapshot))
+        if role:
+            roles = self._adm_query(adm.roles_sql(schema, role_id=role, as_of=snapshot))
         ents_by: Dict[str, List[Dict[str, Any]]] = {}
         for e in entitlements:
             ents_by.setdefault(e.get("entity_id"), []).append(e)
@@ -2929,9 +2943,9 @@ class AuthorityResolutionManager(SearchableAsset):
 
         for obs, row, ok in zip(observed, rows, verified_flags):
             event_at = obs.get("event_at")
-            if read_error or event_at is None:
+            if event_at is None:
                 row["fact"] = {}
-                count(read_error or "no_event_time")
+                count("no_event_time")
                 continue
             entity = obs.get("actor_entity_id") if ok else None
             facts = adm.derive_facts(

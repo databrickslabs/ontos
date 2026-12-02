@@ -347,30 +347,33 @@ def test_the_identity_read_batches_the_samples_entities(db_session, monkeypatch)
     entities = [f"E{i}" for i in range(450)]
     calls = []
 
+    link = {"source_id": "a@x", "entity_id": "E1", "valid_from": NOW - timedelta(days=9), "valid_to": None}
+
     def fake(self, sql, **kw):
         calls.append(sql)
         if "entity_id IN" in sql:
-            return [{"source_id": "a@x", "entity_id": "E1"}] if "'E1'" in sql else []
-        return [{"source_id": "a@x", "entity_id": "E1"}]
+            return [link] if "'E1'" in sql else []
+        return [link]
 
     monkeypatch.setattr(AuthorityResolutionManager, "_adm_query", fake)
-    alias_by_entity, _ = mgr._identity_maps(SCHEMA, NOW, entities)
+    links_by_entity, _ = mgr._identity_links(SCHEMA, NOW, entities)
     entity_calls = [c for c in calls if "entity_id IN" in c]
     assert len(entity_calls) == 3                 # 200 + 200 + 50 entities
-    assert alias_by_entity == {"E1": "a@x"}
+    assert list(links_by_entity) == ["E1"]
 
 
 def test_an_alias_mapped_to_an_entity_outside_the_sample_is_ambiguous(db_session, monkeypatch):
     mgr = AuthorityResolutionManager()
 
     def fake(self, sql, **kw):
+        base = {"source_id": "a@x", "valid_from": NOW - timedelta(days=9), "valid_to": None}
         if "entity_id IN" in sql:
-            return [{"source_id": "a@x", "entity_id": "E1"}]
-        return [{"source_id": "a@x", "entity_id": "E1"}, {"source_id": "a@x", "entity_id": "E9"}]
+            return [{**base, "entity_id": "E1"}]
+        return [{**base, "entity_id": "E1"}, {**base, "entity_id": "E9"}]
 
     monkeypatch.setattr(AuthorityResolutionManager, "_adm_query", fake)
-    alias_by_entity, entity_by_alias = mgr._identity_maps(SCHEMA, NOW, ["E1"])
-    assert alias_by_entity == {}                  # the alias is ambiguous: fail closed
+    links_by_entity, entity_by_alias = mgr._identity_links(SCHEMA, NOW, ["E1"])
+    assert links_by_entity == {}                  # the alias is ambiguous: fail closed
     assert "a@x" not in entity_by_alias
 
 

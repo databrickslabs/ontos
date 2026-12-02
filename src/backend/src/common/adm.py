@@ -385,17 +385,19 @@ def observed_sample_sql(
 
 def identity_links_sql(
     schema_fqn: str, *, as_of: datetime, aliases: Optional[Sequence[str]] = None,
-    entities: Optional[Sequence[str]] = None,
+    entities: Optional[Sequence[str]] = None, any_validity: bool = False,
 ) -> str:
-    """VERIFIED identity links valid at ``as_of``, filtered to the given aliases and/or entity ids.
+    """VERIFIED identity links recorded by ``as_of``, filtered to the given aliases and/or entities.
 
-    Unverified and rejected links are never read. There is no row cap: the caller batches
-    its ids (see :func:`chunked`), so a silent truncation can't drop a link.
+    By default only the links valid at ``as_of`` are read. ``any_validity`` reads every VERIFIED link
+    recorded by then, so an event can be judged against the links that held at its own time (ADM 4.2).
+    Unverified and rejected links are never read. There is no row cap: the caller batches its ids
+    (see :func:`chunked`), so a silent truncation can't drop a link.
     """
     table = table_fqn(schema_fqn, "source_identity_map")
     where = [
         "verification_status = 'VERIFIED'",
-        as_of_clause("source_identity_map", at=as_of, valid_at=as_of),
+        as_of_clause("source_identity_map", at=as_of, valid_at=None if any_validity else as_of),
     ]
     for column, values in (("source_id", aliases), ("entity_id", entities)):
         if values is None:

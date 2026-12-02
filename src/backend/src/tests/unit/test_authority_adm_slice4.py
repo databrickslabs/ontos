@@ -459,7 +459,8 @@ def test_an_actor_without_a_verified_link_is_unknown_and_its_row_is_skipped(db_s
 
 def test_a_verified_actor_is_read_by_its_alias(db_session, monkeypatch):
     mgr = _manager(monkeypatch, observed=[_obs(1, actor="ent-director")],
-                   rows_by_table={"source_identity_map": [{"source_id": "director@x", "entity_id": "ent-director"}]})
+                   rows_by_table={"source_identity_map": [{"source_id": "director@x", "entity_id": "ent-director",
+                                                           "valid_from": NOW - timedelta(days=30), "valid_to": None}]})
     _set_shared_schema(db_session)
     rel = _ar(mgr, db_session, "verified")
     sample = mgr._collect_evidence(db_session, rel, SimpleNamespace(started_at=NOW))

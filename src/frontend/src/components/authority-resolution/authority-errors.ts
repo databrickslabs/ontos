@@ -51,6 +51,17 @@ export function authorityErrorMessage(
       return t('adm.errors.notFound');
     case 'adm_warehouse_unavailable':
       return t('adm.errors.warehouseUnavailable');
+    case 'cron_invalid':
+    case 'cron_invalid_field':
+    case 'cron_field_count':
+    case 'cron_seconds_not_zero':
+    case 'cron_unsupported_character':
+    case 'cron_day_fields_conflict':
+      return t('schedule.errors.invalid');
+    case 'cron_interval_too_short':
+      return t('schedule.errors.tooShort');
+    case 'cron_no_upcoming_runs':
+      return t('schedule.errors.noUpcoming');
     case 'evidence_slice_empty':
       return t('adm.errors.evidenceSliceEmpty');
     case 'evidence_slice_invalid':

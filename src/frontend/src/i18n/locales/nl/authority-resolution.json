@@ -463,6 +463,11 @@
       "off": "Geen automatische herberekening. De DNA-Coefficient wordt alleen bijgewerkt als je op Berekenen klikt of de AR bewerkt.",
       "custom": "Aangepast schema: <code>{{cron}}</code>",
       "scheduled": "De geplande herberekeningstaak voert dit uit volgens dit ritme (opgeslagen als <code>{{cron}}</code>)."
+    },
+    "errors": {
+      "invalid": "__TODO__ The recompute schedule is not a Quartz expression the scheduler runs. Use six or seven fields, with seconds set to 0.",
+      "tooShort": "__TODO__ The recompute schedule runs too often. Use an interval of at least five minutes.",
+      "noUpcoming": "__TODO__ The recompute schedule has no upcoming run. Check the days and months it names."
     }
   },
   "infoHint": {

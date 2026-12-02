@@ -64,3 +64,27 @@ def test_an_invalid_stored_schedule_is_logged_with_its_code_during_recompute(db_
     assert result["reason"] == "invalid_schedule" and result["code"] == "cron_field_count"
     warned = [c.args for c in recorder.warning.call_args_list]
     assert any("invalid schedule" in args[0] and args[2] == "cron_field_count" for args in warned)
+
+
+def test_an_unchanged_stored_schedule_is_not_revalidated_or_rewritten(db_session):
+    from src.db_models.authority_resolution import AuthorityRelationDb
+    mgr, rel = _create(db_session, schedule_cron=DAILY)
+    rel_id = rel.id
+    rel.schedule_cron = "stored before validation"          # not valid now, but stored
+    db_session.commit()
+    before = mgr.definition_hash(db_session, rel)
+    mgr.update_relation(db_session, rel_id, AuthorityRelationUpdate(schedule_cron="stored before validation"),
+                        caller_is_admin=True)
+    db_session.commit()
+    stored = db_session.get(AuthorityRelationDb, rel_id)
+    assert stored.schedule_cron == "stored before validation"
+    assert mgr.definition_hash(db_session, stored) == before
+
+
+def test_a_changed_schedule_is_validated_and_stored_normalised(db_session):
+    from src.db_models.authority_resolution import AuthorityRelationDb
+    mgr, rel = _create(db_session, schedule_cron=DAILY)
+    rel_id = rel.id
+    mgr.update_relation(db_session, rel_id, AuthorityRelationUpdate(schedule_cron="0 0 7 * * ?"), caller_is_admin=True)
+    db_session.commit()
+    assert db_session.get(AuthorityRelationDb, rel_id).schedule_cron == validate_in_app_cron("0 0 7 * * ?")

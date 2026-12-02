@@ -1020,7 +1020,12 @@ class AuthorityResolutionManager(SearchableAsset):
         if "resolver_auth" in data:
             data["resolver_auth"] = self._validate_resolver_auth(data["resolver_auth"])
         if "schedule_cron" in data:
-            data["schedule_cron"] = self._validate_schedule(data["schedule_cron"])
+            # Validate only a schedule that changes: a stored value re-sent as it is is left alone
+            # (no rewrite, no definition-hash change, and no refusal of a value stored before validation).
+            if (data["schedule_cron"] or "").strip() == (relation.schedule_cron or "").strip():
+                data.pop("schedule_cron")
+            else:
+                data["schedule_cron"] = self._validate_schedule(data["schedule_cron"])
         if "domain_context" in data:
             # Each part sent (scope / params) replaces that part; the other stays.
             data["domain_context"] = arule.merge_domain_context(relation.domain_context, data["domain_context"])

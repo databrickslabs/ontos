@@ -463,6 +463,11 @@
       "off": "No automatic recompute. The DNA-Coefficient updates only when you click Compute or edit the AR.",
       "custom": "Custom schedule: <code>{{cron}}</code>",
       "scheduled": "The scheduled recompute job runs it on this cadence (stored as <code>{{cron}}</code>)."
+    },
+    "errors": {
+      "invalid": "The recompute schedule is not a Quartz expression the scheduler runs. Use six or seven fields, with seconds set to 0.",
+      "tooShort": "The recompute schedule runs too often. Use an interval of at least five minutes.",
+      "noUpcoming": "The recompute schedule has no upcoming run. Check the days and months it names."
     }
   },
   "infoHint": {

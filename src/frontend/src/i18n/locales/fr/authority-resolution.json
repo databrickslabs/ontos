@@ -463,6 +463,11 @@
       "off": "Aucun recalcul automatique. Le DNA-Coefficient n'est mis à jour que si vous cliquez sur Calculer ou modifiez l'AR.",
       "custom": "Planification personnalisée : <code>{{cron}}</code>",
       "scheduled": "Le job de recalcul planifié l'exécute à cette cadence (stockée sous la forme <code>{{cron}}</code>)."
+    },
+    "errors": {
+      "invalid": "__TODO__ The recompute schedule is not a Quartz expression the scheduler runs. Use six or seven fields, with seconds set to 0.",
+      "tooShort": "__TODO__ The recompute schedule runs too often. Use an interval of at least five minutes.",
+      "noUpcoming": "__TODO__ The recompute schedule has no upcoming run. Check the days and months it names."
     }
   },
   "infoHint": {

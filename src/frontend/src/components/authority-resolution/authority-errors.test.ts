@@ -26,6 +26,15 @@ describe('authorityErrorMessage', () => {
     }
   });
 
+  it('maps the cron codes of the recompute schedule to translated text', () => {
+    const invalid = authorityErrorMessage(t, 'server text', 'cron_field_count');
+    expect(invalid).toBe(i18n.t('authority-resolution:schedule.errors.invalid'));
+    expect(authorityErrorMessage(t, 'server text', 'cron_interval_too_short'))
+      .toBe(i18n.t('authority-resolution:schedule.errors.tooShort'));
+    expect(authorityErrorMessage(t, 'server text', 'cron_no_upcoming_runs'))
+      .toBe(i18n.t('authority-resolution:schedule.errors.noUpcoming'));
+  });
+
   it('maps the ADM schema and evidence slice codes to their translated text', () => {
     for (const code of [
       'adm_schema_not_configured', 'adm_nonconformant', 'adm_query_failed', 'adm_query_timeout',

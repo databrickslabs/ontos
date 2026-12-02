@@ -160,6 +160,20 @@ INSERT INTO maturity_gates (id, maturity_level_id, compliance_policy_id, require
 ON CONFLICT (id) DO NOTHING;
 
 
+-- Level 4 (Converged) also needs an approver for each function (business, technical, governance).
+INSERT INTO compliance_policies (id, name, description, failure_message, rule, category, severity, is_active, created_at, updated_at) VALUES
+('0110000e-0005-4000-8000-000000000014', 'ARF Maturity — Functions Covered',
+ 'Each function (business, technical, governance) has an approver who affirmed the AR (L4).',
+ 'An approver for each function is missing.',
+ 'MATCH (ar:AuthorityRelation) ASSERT ar.functions_covered = true',
+ 'Governance', 'high', true, NOW(), NOW())
+ON CONFLICT (id) DO NOTHING;
+
+INSERT INTO maturity_gates (id, maturity_level_id, compliance_policy_id, required, display_order, created_at) VALUES
+('0fe00006-0005-4000-8000-000000000006', '0ff00004-0005-4000-8000-000000000004', '0110000e-0005-4000-8000-000000000014', true, 1, NOW())
+ON CONFLICT (id) DO NOTHING;
+
+
 -- ============================================================================
 -- 4c. POLICY REFERENCES (the source documents the ARs cite for justification)
 -- ============================================================================
@@ -240,7 +254,7 @@ INSERT INTO authority_relations (
   actor_role, actor_identity, actor_since, action,
   object_type, object_id, object_resolves_to,
   domain_context, rule, justification_chain, decision_logic,
-  evidence_binding, evidence_sources,
+  evidence_slice, adm_schema_override,
   dna_magnitude, dna_direction, dna_dimensions, dna_measured_at, dna_max_threshold, dna_scoring_config,
   schedule_cron,
   maturity_level_order, maturity_evaluated_at,
@@ -261,12 +275,12 @@ INSERT INTO authority_relations (
  '{"permission": {"constraint": [],"duty": [{"action":"arf:obtainCoApproval","name":"VP sign-off above the delegation threshold","message":"VP sign-off is pending for a budget above the delegation threshold.","constraint": [{"or": [{"leftOperand":"arf:budget_usd","operator":"lteq","rightOperandReference":"ctx.threshold_usd"},{"leftOperand":"arf:has_vp_sign_off","operator":"eq","rightOperand": true}]}],"direction":"documented-exceeds-actual","weight": 1.0,"dimension":"policy","clause":"§4.3"}]}}',
  '{"policy_id":"TP-POL-2024","doc_url":"https://wiki.demo.local/commercial/trade-promo-policy","effective_date":"2024-01-01","derived_from":"Commercial Policy Handbook 2024 §4.2"}',
  '{"allowed_principals": ["role:Trade Marketing Director"],"threshold_usd": 500000,"required_affirmations": 3}',
+ '{"action_codes": ["approve"], "object_refs": ["dp:trade-promotion-0","dp:trade-promotion-1","dp:trade-promotion-2"], "domain_scope": true, "window_days": 90, "sample_size": 500}',
  NULL,
- '[{"type":"delta_table","ref":"demo.commercial.promotion_approvals","column_map": {"amount":"budget_usd","margin":"expected_margin_pct"}}]',
  0.1500, 'actual-exceeds-documented',
  '{"people": 0.08,"policy": 0.07,"structural": 0.0}',
  NOW() - INTERVAL '6 hours', 0.3000, NULL,
- '0 6 * * 1',
+ '0 0 6 ? * MON',
  4, NOW() - INTERVAL '6 hours',
  142, 128, 14,
  NOW() - INTERVAL '210 days', NOW(), 'system@demo'),
@@ -285,12 +299,12 @@ INSERT INTO authority_relations (
  '{"permission": {"constraint": [],"duty": []},"prohibition": [{"name":"No self-grant","message":"A principal may not grant production access to themselves.","constraint": [{"leftOperand":"arf:grantee","operator":"eq","rightOperandReference":"req.actor_identity"}],"direction":"actual-exceeds-documented","weight": 1.0,"dimension":"people","clause":"§3.4"}]}',
  '{"policy_id":"SEC-ACCESS-2025","doc_url":"https://wiki.demo.local/security/access-policy","effective_date":"2025-01-15","derived_from":"InfoSec Standard SEC-STD-07"}',
  '{"allowed_principals": ["role:Chief Information Security Officer","role:Platform Operations Lead"],"required_affirmations": 2}',
+ '{"action_codes": ["approve"], "object_refs": ["grant:platform-0","grant:platform-1","grant:platform-2"], "domain_scope": true, "window_days": 90, "sample_size": 500}',
  NULL,
- '[{"type":"delta_table","ref":"demo.security.access_grants","column_map": {"principal":"grantee_email","approved":"approved_flag"}}]',
  0.0800, 'documented-exceeds-actual',
  '{"people": 0.04,"policy": 0.04,"structural": 0.0}',
  NOW() - INTERVAL '12 hours', 0.3000, NULL,
- '0 2 * * *',
+ '0 0 2 * * ?',
  4, NOW() - INTERVAL '12 hours',
  8, 7, 1,
  NOW() - INTERVAL '400 days', NOW(), 'system@demo'),
@@ -309,8 +323,8 @@ INSERT INTO authority_relations (
  NULL,
  '{"policy_id":"ONTOS-RBAC-2025","doc_url":"https://docs.demo.local/ontos/rbac","effective_date":"2025-03-01"}',
  NULL,
+ '{"action_codes": ["approve"], "object_refs": ["request:role-0","request:role-1"], "domain_scope": true, "window_days": 90, "sample_size": 500}',
  NULL,
- '[{"type":"delta_table","ref":"demo.ontos.role_requests","column_map": {"principal":"requester_email","sponsor_role":"sponsor_role"}}]',
  NULL, NULL,
  NULL,
  NULL, 0.3000, NULL,
@@ -333,12 +347,12 @@ INSERT INTO authority_relations (
  NULL,
  '{"policy_id":"DP-LIFECYCLE-2025","doc_url":"https://docs.demo.local/governance/dp-lifecycle","effective_date":"2025-02-01","derived_from":"Data Lifecycle Standard §6"}',
  '{"allowed_principals": ["role:Chief Data Officer","role:Data Product Owner"],"required_affirmations": 3,"grace_period_days": 90}',
+ '{"action_codes": ["approve"], "object_refs": ["dp:decommission-0","dp:decommission-1","dp:decommission-2"], "domain_scope": true, "window_days": 90, "sample_size": 500}',
  NULL,
- '[{"type":"delta_table","ref":"demo.catalog.data_product_usage","column_map": {"product_id":"product_id","consumers":"active_consumer_count"}}]',
  0.4200, 'actual-exceeds-documented',
  '{"people": 0.15,"policy": 0.22,"structural": 0.05}',
  NOW() - INTERVAL '3 days', 0.3000, NULL,
- '0 5 * * 1',
+ '0 0 5 ? * MON',
  3, NOW() - INTERVAL '3 days',
  47, 31, 16,
  NOW() - INTERVAL '120 days', NOW(), 'system@demo'),
@@ -356,7 +370,7 @@ INSERT INTO authority_relations (
  '{"permission": {"constraint": [{"leftOperand":"arf:market","operator":"isAnyOf","rightOperandReference":"ctx.cleared_markets","name":"Promotion Market Clearance","message":"Promotion market is not cleared by commercial compliance.","direction":"neutral","weight": 1.0,"dimension":"policy","clause":"§1.1"}],"duty": []}}',
  '{"policy_id":"COM-COMPLIANCE-2024","doc_url":"https://wiki.demo.local/commercial/market-clearance","effective_date":"2024-01-01"}',
  NULL,
- NULL,
+ '{"action_codes": ["approve"], "object_refs": ["market:clearance-0","market:clearance-1","market:clearance-2"], "domain_scope": true, "window_days": 90, "sample_size": 500}',
  NULL,
  0.0500, 'neutral',
  '{"people": 0.0,"policy": 0.05,"structural": 0.0}',
@@ -379,7 +393,7 @@ INSERT INTO authority_relations (
  '{"permission": {"constraint": [{"leftOperand":"arf:budget_usd","operator":"lteq","rightOperandReference":"ctx.ceiling_usd","name":"Promotion Budget Delegation Ceiling","message":"Promotion budget exceeds the regional delegation ceiling.","direction":"neutral","weight": 1.0,"dimension":"policy","clause":"§2.1"}],"duty": []}}',
  '{"policy_id":"FIN-DELEGATION-2024","doc_url":"https://wiki.demo.local/finance/delegation-of-authority","effective_date":"2024-01-01"}',
  NULL,
- NULL,
+ '{"action_codes": ["approve"], "object_refs": ["budget:delegation-0","budget:delegation-1","budget:delegation-2"], "domain_scope": true, "window_days": 90, "sample_size": 500}',
  NULL,
  0.0700, 'neutral',
  '{"people": 0.0,"policy": 0.07,"structural": 0.0}',
@@ -405,7 +419,7 @@ INSERT INTO authority_criteria (id, relation_id, name, rule, failure_message, di
 ('0a200005-0005-4000-8000-000000000005', '0a000003-0005-4000-8000-000000000003', 'Ontos Role Request Sponsor', 'MATCH (r:RoleRequest) ASSERT r.sponsor_role IN [''Data Steward'', ''Domain Owner'']', 'Role request has no sponsor, or the sponsor is not a Data Steward or Domain Owner.', 'documented-exceeds-actual', 0.8, 'people', 1, true, '{"kind": "migrated", "id": "01100005-0005-4000-8000-000000000005"}', NOW()),
 ('0a200006-0005-4000-8000-000000000006', '0a000003-0005-4000-8000-000000000003', 'Ontos Role Request Expiry', 'MATCH (r:RoleRequest) ASSERT r.has_expiry_date = true', 'Role request does not carry an expiry date — indefinite grants are not permitted.', 'neutral', 0.6, 'policy', 2, true, '{"kind": "migrated", "id": "01100006-0005-4000-8000-000000000006"}', NOW()),
 ('0a200007-0005-4000-8000-000000000007', '0a000004-0005-4000-8000-000000000004', 'Data Product No Active Consumers', 'MATCH (d:DataProduct) ASSERT d.active_consumer_count = 0', 'Data product still has active downstream consumers and cannot be decommissioned.', 'actual-exceeds-documented', 1.0, 'policy', 1, true, '{"kind": "migrated", "id": "01100007-0005-4000-8000-000000000007"}', NOW()),
-('0a200008-0005-4000-8000-000000000008', '0a000004-0005-4000-8000-000000000004', 'Data Product Retention Plan Approved', 'MATCH (d:DataProduct) ASSERT d.retention_plan_approved = true', 'Decommission request has no approved retention/archival plan.', 'documented-exceeds-actual', 0.9, 'structural', 2, true, '{"kind": "migrated", "id": "01100008-0005-4000-8000-000000000008"}', NOW()),
+('0a200008-0005-4000-8000-000000000008', '0a000004-0005-4000-8000-000000000004', 'Data Product Retention Plan Approved', 'MATCH (d:DataProduct) ASSERT d.retention_plan_approved = true', 'Decommission request has no approved retention/archival plan.', 'documented-exceeds-actual', 0.9, 'structural', 2, true, '{"kind": "migrated", "id": "01100008-0005-4000-8000-000000000008"}', NOW())
 ON CONFLICT (id) DO NOTHING;
 
 

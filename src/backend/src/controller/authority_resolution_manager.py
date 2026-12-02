@@ -3693,6 +3693,8 @@ class AuthorityResolutionManager(SearchableAsset):
             "scope_check": scope_check or [],
             "pending_duties": pending_duties,
             "policy": policy or None,
+            # Why a fact-based check couldn't read its facts (codes only, no personal data).
+            "fact_gaps": list(facts.gaps) if facts is not None else [],
             # Internal (popped by ``resolve``): this AR's own duties, without the
             # ones inherited from prerequisites (the walker records those per hop).
             "own_pending_duties": own_pending_duties or [],

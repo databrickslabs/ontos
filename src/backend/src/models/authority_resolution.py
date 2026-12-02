@@ -269,3 +269,6 @@ class ResolveResponse(BaseModel):
     # The cited Authority Policy: ``{authority_policy_id, policy_key, version, status,
     # clause_refs, problem}`` (``problem`` set when it is no valid root).
     policy: Optional[Dict[str, Any]] = None
+    # Why the facts a rule read were missing (codes): no_schema, no_identity, identity_unverified,
+    # no_entitlement, no_role, read_failed. Empty when every fact was read. No personal data.
+    fact_gaps: List[str] = Field(default_factory=list)

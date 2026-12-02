@@ -107,3 +107,27 @@ def test_a_failed_read_is_recorded_as_read_failed(db_session, monkeypatch):
     db_session.commit()
     assert result["verdict"] == "denied"
     assert _gaps_of_last_decision(db_session, rel.id) == ["read_failed"]
+
+
+def test_the_resolve_result_names_the_fact_gaps_to_the_caller(db_session):
+    mgr = AuthorityResolutionManager()
+    rel = _active_ar(mgr, db_session)
+    result = mgr.resolve(db_session, rel.id, {"actor_identity": "a@x"}, record=False)
+    assert result["verdict"] == "denied"
+    assert result["fact_gaps"] == ["no_schema"]
+
+
+def test_a_resolve_without_fact_rules_reports_no_gaps(db_session):
+    mgr = AuthorityResolutionManager()
+    rel = mgr.create_relation(db_session, AuthorityRelationCreate(
+        name="No facts", slug="no-facts", criteria=[CriterionInput(name="Ok", rule="ASSERT TRUE")],
+    ), caller_is_admin=True)
+    rel.status = STATUS_ACTIVE
+    db_session.commit()
+    result = mgr.resolve(db_session, rel.id, {"actor_identity": "a@x"}, record=False)
+    assert result["fact_gaps"] == []
+
+
+def test_the_mcp_resolve_tool_describes_the_fact_gap_codes():
+    from src.tools.authority_resolution import ResolveAuthorityTool
+    assert "fact_gaps" in ResolveAuthorityTool.description

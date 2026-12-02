@@ -125,14 +125,22 @@ Checks with weight 0 are informational: they are reported but do not affect the 
 
 Sampling is deterministic. The same evidence snapshot, AR id, version and window produce the same sample. A DNA run records how many decisions were sampled and whether the read was truncated.
 
-DNA reads `fact.*` names as of each event's time, so a historical decision is measured against the entitlements and roles that held then.
+DNA reads `fact.*` names and identity links as of each event's time, so a historical decision is measured against the entitlements, roles and identity links that held then.
+
+A schedule (cron) is validated when it is set or changed; an unchanged schedule is not re-validated on save. The scheduled recompute skips an AR whose schedule is invalid (reported as `invalid_schedule`) and skips retired ARs.
 
 ## Maturity levels
 
-Maturity is a level the AR reaches by meeting criteria. Two affirmation rules apply:
+Maturity is a level the AR reaches by meeting the gates of each level. The seeded levels are:
 
-- **L2, fully affirmed:** every required approver has affirmed the current version.
-- **L4:** an affirmation from each of three role categories: business, technical and governance. Each affirmation is counted under its own role category. Without all three, an AR is capped at L3.
+| Level | Name | Gates |
+|-------|------|-------|
+| L1 | Documented | The AR has a name. |
+| L2 | Object-Resolved | The relation names the object it governs. |
+| L3 | DNA-Measured | Evidence is bound and the DNA-Coefficient is measured. |
+| L4 | N-Functionally-Affirmed | The DNA-Coefficient is within its ceiling, **every required approver** has affirmed the current definition (fully affirmed), and **each function** (business, technical, governance) has an affirmer (affirmed by each function). |
+
+Affirmations count only against the current definition hash, so an affirmation of an older definition does not count. An affirmation's function is its role category. Without the L4 gates, the AR stays at L3.
 
 Maturity gates are Compliance-style checks. They report whether an AR meets a level; they do not block decisions unless a gate is also added as a decision check.
 
@@ -161,6 +169,8 @@ A resolve takes the AR (id or slug), the decision parameters and a **context**, 
 
 The response lists the scope checks (`scope_check`), the prerequisite relations walked (`prerequisite_chain`) and where each value came from (`resolved_refs`). A resolve is recorded only for a caller with write access (see [Permissions](#permissions)).
 
+`fact_gaps` lists why a fact a rule read could not be read, as codes (`no_schema`, `no_identity`, `identity_unverified`, `no_entitlement`, `no_role`, `read_failed`). The [ADM schema setup](/user-docs/authority-resolution-adm-setup#facts-available-to-checks) explains each code.
+
 Context adds keys to the request but never overrides a typed field the caller set (for example `value` or `action`). `ctx.*` values come only from the AR's domain-context parameters: request keys in the `ctx`, `req`, `ref_` and `policy_ref` namespaces are dropped.
 
 ## Permissions
@@ -171,7 +181,7 @@ The feature is `authority-resolution` in Settings › Roles. Four levels:
 |-------|----------------|
 | **None** | No access. |
 | **Read-only** | View ARs, policy references, decisions and DNA runs. Resolve. A resolve is not recorded. |
-| **Read-write** | Everything in Read-only, plus: author drafts, run DNA, start and submit reviews and affirmations, record resolves, use the MCP write tools. |
+| **Read-write** | Everything in Read-only, plus: author drafts, run DNA, re-evaluate maturity, start and submit reviews and affirmations, record resolves, use the MCP write tools. |
 | **Admin** | Everything in Read-write, plus: activate and retire, set the DNA ceiling, set `app_sp` references, set the shared ADM schema and per-AR overrides, delete ARs, recompute all. |
 
 Separation of duties applies on top of these levels (see above).
@@ -200,7 +210,7 @@ The `actor_identity` an agent passes is a **claim**. Ontos checks it against `so
 - **Single DNA instrument.** The DNA-Coefficient is measured from the decision log only. Verifiable (signed) decisions are 1.3.0.
 - **No AR chains yet.** Chains of relations, document extraction and signed decision tokens are 1.3.0.
 - **Policy references are not enforced.** They are metadata. Enforcing them (approval, lifecycle gates) is 1.3.0.
-- **Fact gaps fail closed.** Facts that are absent or fail to read are UNKNOWN at resolve time, and a rule that reads one does not pass. The gap is recorded with the decision (see the [ADM schema setup](/user-docs/authority-resolution-adm-setup#facts-available-to-checks)).
+- **Fact gaps fail closed.** Facts that are absent or fail to read are UNKNOWN at resolve time, and a rule that reads one does not pass. Gap codes are returned as `fact_gaps` in the resolve result and in MCP output (see the [ADM schema setup](/user-docs/authority-resolution-adm-setup#facts-available-to-checks)).
 - **Three or more dimensions are bars, not a radar chart.**
 - **Translations are pending** for non-English locales. Strings without a translation show the English text.
 

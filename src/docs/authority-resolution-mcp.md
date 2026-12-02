@@ -63,9 +63,12 @@ Response (abridged; the fields below are the ones a caller acts on):
   "scope_check": [{ "...": "one entry per scope operand" }],
   "prerequisite_chain": [],
   "resolved_refs": [{ "...": "where each AR field value came from" }],
-  "policy": { "...": "the cited policy reference as it stood at decision time" }
+  "policy": { "...": "the cited policy reference as it stood at decision time" },
+  "fact_gaps": []
 }
 ```
+
+`fact_gaps` lists why a fact a rule read could not be read (`no_schema`, `no_identity`, `identity_unverified`, `no_entitlement`, `no_role`, `read_failed`). A denial caused by such a gap is explained by these codes.
 
 Whether a decision was recorded is not in the body. A recorded resolve appears in the AR's decision list (`GET /api/authority/relations/{relation_id}/decisions`).
 

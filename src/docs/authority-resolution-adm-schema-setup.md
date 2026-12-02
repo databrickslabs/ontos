@@ -34,7 +34,7 @@ To set up your own schema:
 3. Grant the app service principal the access listed below.
 4. In **Settings**, set the shared ADM schema to `catalog.schema` and run **Check now**.
 
-For a demo, run `adm_demo_seed.sql` instead of steps 1 and 2, and use `demo.arf_adm`.
+For a demo, render the demo seed for your schema with `GET /api/authority/adm-schema/demo-seed?schema=<catalog.schema>`. It returns plain-text SQL: the pinned DDL, then the seed. Run it on the warehouse. The static file `adm_demo_seed.sql` targets `demo.arf_adm`. The seed fills all six demo ARs, so each one has measurable rows.
 
 ## Grants for the app service principal
 
@@ -63,7 +63,17 @@ Ontos uses the SQL warehouse in four places:
 
 **Sizing.** Each DNA run issues several statements per AR, and each resolve with fact checks issues one or more reads. Use a warehouse sized for the scheduled recompute window, and expect the first resolve after a cold start to be slow.
 
-A schema that is missing a table or a column is **nonconformant**. ARs that read a nonconformant schema show `adm_nonconformant` or `adm_schema_not_configured` and do not produce a DNA measurement.
+The check reports one of these codes when it fails:
+
+| Code | Meaning |
+|------|---------|
+| `adm_schema_not_configured` | No shared schema is set (or no override), or no SQL warehouse is configured for the app. |
+| `adm_schema_not_found` | The catalog or schema does not exist, or holds none of the ADM tables. |
+| `adm_nonconformant` | The schema exists, but a table or column is missing or has the wrong type. The report lists each finding. |
+| `adm_warehouse_unavailable` | The SQL warehouse is stopped, deleted or unreachable. The schema is not at fault. |
+| `adm_no_warehouse` | A statement ran without a configured SQL warehouse. |
+
+A DNA run on a schema that fails the check is recorded as failed.
 
 ## Per-AR override
 

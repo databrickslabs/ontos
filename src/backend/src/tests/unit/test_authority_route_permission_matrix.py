@@ -1,9 +1,10 @@
 """Route-level permission matrix for Authority Resolution (#1294 beta).
 
-Every ``/api/authority/...`` route declares its minimum level on the feature
-``authority-resolution`` through ``PermissionChecker``. This file pins that table, so a new
-route or a changed level is a deliberate test edit, and checks the refusal behaviour of
-each level (Read-only, Read-write, Admin) without starting the HTTP stack.
+Every ``/api/authority/...`` route on the real app declares its minimum level on the feature
+``authority-resolution`` through ``PermissionChecker``. This file pins that table and fails on
+any new route under the prefix that has no checker (an explicit allowlist is the only way to
+leave one open). It then checks the refusal behaviour of each level (None, Read-only,
+Read-write, Admin) without starting the HTTP stack.
 """
 import asyncio
 from unittest.mock import AsyncMock, patch
@@ -16,12 +17,15 @@ from src.common.authorization import PermissionChecker
 from src.common.features import FeatureAccessLevel
 from src.controller.authorization_manager import AuthorizationManager
 from src.models.users import UserInfo
-from src.routes import authority_policy_routes, authority_resolution_routes
 
 FEATURE = "authority-resolution"
+PREFIX = "/api/authority"
 RO = FeatureAccessLevel.READ_ONLY
 RW = FeatureAccessLevel.READ_WRITE
 AD = FeatureAccessLevel.ADMIN
+
+# Routes under the prefix that are intentionally open (no PermissionChecker). Empty: none exist.
+OPEN_ALLOWLIST: set = set()
 
 # (method, path) -> minimum level. Conditional rules inside a handler (resolve with
 # record=true, the dry-run test route, app_sp references) are covered by their own tests.
@@ -61,6 +65,11 @@ MATRIX = {
     ("GET", "/api/authority/relations/{relation_id}/review-tracking"): RO,
     ("GET", "/api/authority/relations/{relation_id}/review-context"): RO,
     ("POST", "/api/authority/participants/{participant_id}/submit-review"): RW,
+    # Maturity (routes/maturity_routes.py). The evaluate route persists a snapshot yet is
+    # gated Read-only; pinned as found, flagged for a decision (see the beta report).
+    ("GET", "/api/authority/relations/{relation_id}/maturity"): RO,
+    ("POST", "/api/authority/relations/{relation_id}/maturity/evaluate"): RO,
+    ("GET", "/api/authority/relations/{relation_id}/maturity/history"): RO,
     ("GET", "/api/authority/policies"): RO,
     ("POST", "/api/authority/policies"): RW,
     ("GET", "/api/authority/policies/{policy_id}"): RO,
@@ -72,27 +81,55 @@ MATRIX = {
 }
 
 
-def _protected_routes():
-    out = {}
-    for module in (authority_resolution_routes, authority_policy_routes):
-        for route in module.router.routes:
-            if not isinstance(route, APIRoute):
-                continue
-            for dep in route.dependant.dependencies:
-                if isinstance(dep.call, PermissionChecker):
-                    for method in route.methods:
-                        out[(method, route.path)] = dep.call
+def _app_routes():
+    """Every APIRoute under the prefix, from every APIRouter defined in src/routes."""
+    import importlib
+    import pkgutil
+
+    from fastapi import APIRouter
+
+    import src.routes as routes_pkg
+
+    for info in pkgutil.iter_modules(routes_pkg.__path__):
+        importlib.import_module(f"src.routes.{info.name}")
+    routers = {id(v): v for mod in list(__import__("sys").modules.values())
+               if getattr(mod, "__name__", "").startswith("src.routes.")
+               for v in vars(mod).values() if isinstance(v, APIRouter)}
+    seen, out = set(), []
+    for router in routers.values():
+        for r in router.routes:
+            if isinstance(r, APIRoute) and r.path.startswith(PREFIX):
+                key = (tuple(sorted(r.methods)), r.path)
+                if key not in seen:
+                    seen.add(key)
+                    out.append(r)
     return out
 
 
-PROTECTED = _protected_routes()
+def _protected_and_open():
+    protected, open_routes = {}, set()
+    for route in _app_routes():
+        checkers = [d.call for d in route.dependant.dependencies if isinstance(d.call, PermissionChecker)]
+        for method in route.methods:
+            if checkers:
+                protected[(method, route.path)] = checkers[0]
+            else:
+                open_routes.add((method, route.path))
+    return protected, open_routes
 
 
-def test_every_authority_route_has_its_pinned_level():
+PROTECTED, OPEN = _protected_and_open()
+
+
+def test_every_authority_route_on_the_app_is_pinned_or_allowlisted():
+    assert OPEN - OPEN_ALLOWLIST == set(), "unprotected /api/authority routes: %s" % sorted(OPEN - OPEN_ALLOWLIST)
     assert set(PROTECTED) == set(MATRIX), (
         "route inventory changed: missing=%s extra=%s"
         % (sorted(set(MATRIX) - set(PROTECTED)), sorted(set(PROTECTED) - set(MATRIX)))
     )
+
+
+def test_each_route_checks_the_feature_at_its_pinned_level():
     for key, level in MATRIX.items():
         assert PROTECTED[key].feature_id == FEATURE, key
         assert PROTECTED[key].required_level == level, key

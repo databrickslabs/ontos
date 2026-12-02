@@ -5,9 +5,10 @@
 -- ?schema=catalog.schema returns the pinned DDL followed by this file, rendered for that schema.
 -- By hand, run the DDL (adm_v0_4_ddl.sql, same placeholders) first, then this file.
 --
--- It creates the pinned ADM subset (same DDL as adm_v0_4_ddl.sql) and fills it for the four demo
+-- It fills the pinned ADM subset (created first by the DDL) for the six demo
 -- Authority Relations: Trade Promotion (dp:trade-promotion-*), Platform Access (grant:platform-*),
--- Ontos Role Request (request:role-*) and Data Product Decommissioning (dp:decommission-*). Every
+-- Ontos Role Request (request:role-*), Data Product Decommissioning (dp:decommission-*), Market
+-- Compliance Clearance (market:clearance-*) and Promotion Budget Delegation (budget:delegation-*). Every
 -- identity, role and figure is invented, and some rows diverge on purpose.
 --
 -- Grant the app service principal SELECT on the schema, then set it as the shared ADM schema
@@ -128,6 +129,46 @@ SELECT
   'REPORTED',
   true
 FROM range(1, 41);
+
+-- Market Compliance Clearance (market:clearance-*): 60 decisions. The market rule reads market
+-- against the cleared markets (DE, AT, CH). One decision in five is for the US, which is not cleared.
+INSERT INTO `__CATALOG__`.`__SCHEMA__`.`observed_decision_provenance`
+SELECT
+  concat('obs-market-', lpad(cast(id AS STRING), 4, '0')),
+  concat('bd-market-', cast(id AS STRING)),
+  'approve',
+  concat('market:clearance-', cast(id % 3 AS STRING)),
+  CASE WHEN id % 7 = 0 THEN 'ent-unidentified-contractor' ELSE 'ent-trade-marketing-director' END,
+  'APPROVER',
+  current_timestamp() - make_dt_interval(cast(id % 60 AS INT), 6, 0, 0),
+  current_timestamp() - make_dt_interval(cast(id % 60 AS INT), 5, 0, 0),
+  NULL,
+  concat('ev-market-', cast(id AS STRING)),
+  NULL,
+  concat('{"market": "', CASE WHEN id % 5 = 0 THEN 'US' WHEN id % 2 = 0 THEN 'AT' ELSE 'DE' END, '"}'),
+  'REPORTED',
+  true
+FROM range(1, 61);
+
+-- Promotion Budget Delegation (budget:delegation-*): 60 decisions. The ceiling rule reads budget_usd
+-- against the regional delegation ceiling (2,000,000 USD). One decision in four is above it.
+INSERT INTO `__CATALOG__`.`__SCHEMA__`.`observed_decision_provenance`
+SELECT
+  concat('obs-budget-', lpad(cast(id AS STRING), 4, '0')),
+  concat('bd-budget-', cast(id AS STRING)),
+  'approve',
+  concat('budget:delegation-', cast(id % 3 AS STRING)),
+  CASE WHEN id % 7 = 0 THEN 'ent-unidentified-contractor' ELSE 'ent-trade-marketing-director' END,
+  'APPROVER',
+  current_timestamp() - make_dt_interval(cast(id % 60 AS INT), 6, 0, 0),
+  current_timestamp() - make_dt_interval(cast(id % 60 AS INT), 5, 0, 0),
+  NULL,
+  concat('ev-budget-', cast(id AS STRING)),
+  NULL,
+  concat('{"budget_usd": ', cast(CASE WHEN id % 4 = 0 THEN 2500000 ELSE 900000 + id * 1000 END AS STRING), '}'),
+  'REPORTED',
+  true
+FROM range(1, 61);
 
 -- Data Product Decommissioning (dp:decommission-*): 60 decisions. The consumer check reads
 -- active_consumer_count and the retention check reads retention_plan_approved. One decision in

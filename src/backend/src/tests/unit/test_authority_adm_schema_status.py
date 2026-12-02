@@ -171,8 +171,9 @@ def _demo_slice_refs():
 
 def test_each_demo_ar_reads_its_own_observations_from_the_seed():
     refs = _demo_slice_refs()
-    assert len(refs) == 4
-    prefixes = ["dp:trade-promotion-", "grant:platform-", "request:role-", "dp:decommission-"]
+    assert len(refs) == 6
+    prefixes = ["dp:trade-promotion-", "grant:platform-", "request:role-", "dp:decommission-",
+                "market:clearance-", "budget:delegation-"]
     for ar_refs, prefix in zip(refs, prefixes):
         assert prefix in ar_refs
         assert f"concat('{prefix}'" in SEED or f"'{prefix}'" in SEED
@@ -183,12 +184,16 @@ def test_each_demo_ar_reads_its_own_observations_from_the_seed():
     "mfa_enabled", "has_sod_conflict", "grantee", "env", "tier",   # Platform Access
     "system", "sponsor_role", "has_expiry_date",         # Ontos Role Request
     "active_consumer_count", "retention_plan_approved",  # Decommissioning
+    "market",                                            # Market Compliance Clearance
+    "budget_usd",                                        # Promotion Budget Delegation
 ])
 def test_the_seed_carries_every_operand_the_demo_checks_read(key):
     assert f'"{key}": ' in SEED or f'"{key}", ' in SEED or f'"{key}"' in SEED
 
 
 @pytest.mark.parametrize("expression", [
+    "CASE WHEN id % 5 = 0 THEN 'US'",                     # a market not cleared: the market rule diverges
+    "CASE WHEN id % 4 = 0 THEN 2500000",                  # above the delegation ceiling
     "CASE WHEN id % 9 = 0 THEN 'false' ELSE 'true' END",        # no MFA: the MFA check diverges
     "CASE WHEN id % 6 = 0 THEN 'true' ELSE 'false' END",        # duty conflict: the SoD check diverges
     "CASE WHEN id % 11 = 0 THEN 'trade.marketing.director@demo.local'",  # self-grant: the prohibition

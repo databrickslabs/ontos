@@ -8363,6 +8363,12 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
             sunset_date=_isoformat(getattr(db_contract, "sunset_date", None)),
             replacement_contract_id=getattr(db_contract, "replacement_contract_id", None),
             deprecated_at=_isoformat(getattr(db_contract, "deprecated_at", None)),
+            # Version lineage and personal-draft owner (the detail view's commit and parent links)
+            parent_contract_id=getattr(db_contract, "parent_contract_id", None),
+            version_family_id=getattr(db_contract, "version_family_id", None),
+            base_name=getattr(db_contract, "base_name", None),
+            change_summary=getattr(db_contract, "change_summary", None),
+            draft_owner_id=getattr(db_contract, "draft_owner_id", None),
         )
 
     def compare_contracts(self, old_contract: Dict, new_contract: Dict) -> Dict:

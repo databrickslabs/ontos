@@ -439,22 +439,41 @@ def _set_members(values: List[Any]) -> List[Any]:
     return members
 
 
+# The set operators compile to the Compliance DSL's membership test (``IN``), never to a comparison.
+SET_OPERATORS = ("isAnyOf", "isNoneOf")
+
+
 def constraint_expression(c: Dict[str, Any]) -> str:
-    """The Compliance-DSL condition of a validated constraint (no ``ASSERT``)."""
+    """The Compliance-DSL condition of a validated constraint (no ``ASSERT``).
+
+    ``isAnyOf`` / ``isNoneOf`` are membership tests: against a literal list they compile to ``IN
+    [...]``, and against a parameter reference (``ctx.cleared_markets``) to ``IN ctx.cleared_markets``.
+    Under strict evaluation a missing operand or parameter is UNKNOWN, so the test fails closed.
+    An operator with no Compliance form is a coded refusal, not a KeyError.
+    """
     for logical in ("or", "and"):
         if logical in c:
             return "(" + f" {logical.upper()} ".join(constraint_expression(p) for p in c[logical]) + ")"
-    field = _field(c["leftOperand"])
     op = c["operator"]
+    if op not in _DSL_OPS and op not in SET_OPERATORS:
+        raise RuleInvalidError(f"operator '{op}' has no Compliance form; use one of {', '.join(OPERATORS)}.")
+    field = _field(c["leftOperand"])
     right = c.get("rightOperandReference")
+    if op in SET_OPERATORS:
+        if right is not None:
+            test = f"{field} IN {right}"
+        else:
+            values = c["rightOperand"] if isinstance(c["rightOperand"], list) else [c["rightOperand"]]
+            test = f"{field} IN [" + ", ".join(_literal(x) for x in _set_members(values)) + "]"
+        return test if op == "isAnyOf" else f"NOT ({test})"
     if right is None:
         v = c["rightOperand"]
         values = v if isinstance(v, list) else [v]
-        if op in ("isAnyOf", "isNoneOf") or (op in ("eq", "neq") and any(_is_number_like(x) for x in values)):
+        if op in ("eq", "neq") and any(_is_number_like(x) for x in values):
             # A membership test (#1491-4): ``eq '1234'`` is ``IN ['1234', 1234]``,
             # ``eq 1234`` is ``IN [1234, '1234']`` (a text field holds the number as text).
             test = f"{field} IN [" + ", ".join(_literal(x) for x in _set_members(values)) + "]"
-            return test if op in ("isAnyOf", "eq") else f"NOT ({test})"
+            return test if op == "eq" else f"NOT ({test})"
         if op in ("lt", "lteq", "gt", "gteq") and _numeric_form(v) is not None:
             v = _numeric_form(v)
         right = "[" + ", ".join(_literal(x) for x in v) + "]" if isinstance(v, list) else _literal(v)

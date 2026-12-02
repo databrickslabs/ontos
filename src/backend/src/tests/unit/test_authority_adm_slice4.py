@@ -264,7 +264,7 @@ def test_the_shipped_ddl_is_the_pinned_spec():
 def test_the_demo_seed_creates_exactly_the_pinned_tables():
     import re
     seed = (BACKEND_SRC / "data" / "adm" / "adm_demo_seed.sql").read_text()
-    created = set(re.findall(r"CREATE TABLE IF NOT EXISTS `demo`\.`arf_adm`\.`(\w+)`", seed))
+    created = set(re.findall(r"CREATE TABLE IF NOT EXISTS `__CATALOG__`\.`__SCHEMA__`\.`(\w+)`", seed))
     assert created == set(adm.TABLES)
 
 

@@ -222,9 +222,13 @@ def test_the_maturity_dict_treats_an_earlier_draft_affirmation_as_not_affirmed(d
     aff = mgr.to_read_dict(db_session, rel)["affirmations"][0]
     mgr.affirm(db_session, aff["id"], affirmed_by="approver@x.com", user=_user("approver@x.com"))
     db_session.commit()
-    assert build_authority_relation_dict(db_session, rel.id)["fully_affirmed"] is True
+    # Approval state: the required approver has affirmed the current definition. The entity's
+    # L4 input also needs an affirmer of each function (role_category), which this AR doesn't name.
+    assert mgr.is_fully_affirmed(db_session, rel.id) is True
+    assert build_authority_relation_dict(db_session, rel.id)["functions_covered"] is False
     mgr.update_relation(db_session, rel.id, AuthorityRelationUpdate(object_id="dp-2"))
     db_session.commit()
+    assert mgr.is_fully_affirmed(db_session, rel.id) is False
     assert build_authority_relation_dict(db_session, rel.id)["fully_affirmed"] is False
 
 

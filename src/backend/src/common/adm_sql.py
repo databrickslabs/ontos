@@ -51,10 +51,17 @@ def _state_name(state: Any) -> str:
     return str(value or "").upper()
 
 
+def _remote_code(error: Any) -> str:
+    """The workspace's error code (an enum such as NOT_FOUND), uppercased. Never its message."""
+    code = getattr(error, "error_code", None)
+    return str(getattr(code, "value", code) or "").upper()
+
+
 def _sdk_failure(stage: str, exc: BaseException) -> AdmQueryError:
     """The coded error for an SDK exception. The detail is logged with an error id, never returned."""
     error_id = log_failure(f"ADM statement {stage}", exc)
-    return AdmQueryError("The ADM statement failed.", code=ADM_QUERY_FAILED, error_id=error_id)
+    remote = "NOT_FOUND" if type(exc).__name__ == "NotFound" else ""
+    return AdmQueryError("The ADM statement failed.", code=ADM_QUERY_FAILED, error_id=error_id, remote_code=remote)
 
 
 def run_query(
@@ -89,7 +96,7 @@ def run_query(
         if state in _TERMINAL_FAILURES:
             error = getattr(getattr(resp, "status", None), "error", None)
             logger.warning("ADM statement %s ended %s: %s", statement_id, state, getattr(error, "message", None))
-            raise AdmQueryError("The ADM statement failed.", state=state.lower())
+            raise AdmQueryError("The ADM statement failed.", state=state.lower(), remote_code=_remote_code(error))
         if clock() >= deadline:
             logger.warning("ADM statement %s still %s after %.0fs", statement_id, state, timeout_s)
             _cancel(stmt, statement_id)

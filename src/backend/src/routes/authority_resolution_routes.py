@@ -883,6 +883,18 @@ async def get_adm_schema_ddl(
         raise _failure("adm_schema_ddl", e, coded_status=400)
 
 
+@router.get("/authority/adm-schema/demo-seed")
+def get_adm_schema_demo_seed(
+    schema: str = Query(..., max_length=255),
+    _: bool = Depends(PermissionChecker(FEATURE_ID, READ_ONLY)),
+):
+    """The demo ADM dataset (fictitious, for demo and test schemas) rendered for ``schema``."""
+    try:
+        return PlainTextResponse(adm_manager.demo_seed(schema), media_type="text/plain")
+    except adm.AdmError as e:
+        raise _failure("adm_schema_demo_seed", e, coded_status=400)
+
+
 @router.post("/authority/recompute-scheduled")
 async def recompute_scheduled(
     db: DBSessionDep,

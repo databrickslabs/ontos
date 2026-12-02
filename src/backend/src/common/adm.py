@@ -315,6 +315,20 @@ def as_of_clause(table: str, *, at: datetime, valid_at: Optional[datetime] = Non
     return " AND ".join(clauses)
 
 
+# The placeholders of the shipped SQL files (adm_v0_4_ddl.sql, adm_demo_seed.sql). The DDL
+# endpoint and the demo-seed endpoint substitute the validated catalog and schema.
+CATALOG_PLACEHOLDER = "__CATALOG__"
+SCHEMA_PLACEHOLDER = "__SCHEMA__"
+
+
+def render_placeholders(template: str, schema_fqn: str) -> str:
+    """A shipped SQL file with its placeholders filled for ``catalog.schema`` (identifiers validated)."""
+    parsed = parse_schema_fqn(schema_fqn)
+    if parsed is None:
+        raise AdmError("adm_schema_missing", "No ADM schema is configured.")
+    return template.replace(CATALOG_PLACEHOLDER, parsed[0]).replace(SCHEMA_PLACEHOLDER, parsed[1])
+
+
 def sample_seed(relation_id: str, version: str, window_start: datetime, window_end: datetime) -> str:
     """A stable seed for the sample of one AR version over one window (same inputs, same seed)."""
     basis = "|".join([str(relation_id), str(version), _as_utc(window_start).isoformat(), _as_utc(window_end).isoformat()])

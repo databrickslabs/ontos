@@ -104,6 +104,9 @@ _ACTION_RE = re.compile(ACTION_CODE_PATTERN)
 _FACT_REF_RE = re.compile(r"\bfact\.([A-Za-z_][A-Za-z0-9_]*)")
 
 # Keys the observed row sets itself. A context key of the same name never overrides them.
+# The one code for "no schema configured or given" (the setting, the override, the DDL and the demo).
+SCHEMA_NOT_CONFIGURED = "adm_schema_not_configured"
+
 CANONICAL_ROW_KEYS = (
     "observation_id", "business_decision_id", "action", "object_id", "actor_identity",
     "actor_entity_id", "actor_role", "actor_identity_status", "event_at", "approval_evidence_id",
@@ -144,7 +147,7 @@ def table_fqn(schema_fqn: str, table: str) -> str:
         raise AdmError("adm_table_unknown", "Unknown ADM table.", table=table)
     parsed = parse_schema_fqn(schema_fqn)
     if parsed is None:
-        raise AdmError("adm_schema_missing", "No ADM schema is configured.")
+        raise AdmError(SCHEMA_NOT_CONFIGURED, "No ADM schema is configured.")
     return f"{_q(parsed[0])}.{_q(parsed[1])}.{_q(table)}"
 
 
@@ -245,11 +248,23 @@ def conformance_report(
     }
 
 
+def schemata_sql(schema_fqn: str) -> str:
+    """The existence check: a row for the schema in its catalog (empty when the schema is missing)."""
+    parsed = parse_schema_fqn(schema_fqn)
+    if parsed is None:
+        raise AdmError(SCHEMA_NOT_CONFIGURED, "No ADM schema is configured.")
+    catalog, schema = parsed
+    return (
+        f"SELECT schema_name FROM {_q(catalog)}.information_schema.schemata "
+        f"WHERE schema_name = {lit(schema)}"
+    )
+
+
 def information_schema_sql(schema_fqn: str) -> str:
     """The query behind :func:`conformance_report`: the pinned tables' columns and types."""
     parsed = parse_schema_fqn(schema_fqn)
     if parsed is None:
-        raise AdmError("adm_schema_missing", "No ADM schema is configured.")
+        raise AdmError(SCHEMA_NOT_CONFIGURED, "No ADM schema is configured.")
     catalog, schema = parsed
     names = _in_list(sorted(TABLES))
     return (
@@ -325,7 +340,7 @@ def render_placeholders(template: str, schema_fqn: str) -> str:
     """A shipped SQL file with its placeholders filled for ``catalog.schema`` (identifiers validated)."""
     parsed = parse_schema_fqn(schema_fqn)
     if parsed is None:
-        raise AdmError("adm_schema_missing", "No ADM schema is configured.")
+        raise AdmError(SCHEMA_NOT_CONFIGURED, "No ADM schema is configured.")
     return template.replace(CATALOG_PLACEHOLDER, parsed[0]).replace(SCHEMA_PLACEHOLDER, parsed[1])
 
 

@@ -30,7 +30,7 @@ logger = get_logger(__name__)
 SHARED_SCHEMA_SETTING = "authority_adm_schema"
 # The last conformance result for the shared schema, stored with its time: {checked_at, report}.
 CONFORMANCE_SETTING = "authority_adm_conformance"
-ADM_NOT_CONFIGURED = "adm_schema_not_configured"
+ADM_NOT_CONFIGURED = adm.SCHEMA_NOT_CONFIGURED
 ADM_NONCONFORMANT = "adm_nonconformant"
 # The schema (or its catalog) doesn't exist, or it holds none of the ADM tables. Distinct from
 # nonconformant: that one is an existing schema with the wrong tables or columns.
@@ -125,24 +125,25 @@ class AuthorityAdmManager:
 
     def conformance(self, schema_fqn: str) -> Dict[str, Any]:
         """Check ``schema_fqn`` against the pinned ADM v0.4 subset (reads ``information_schema``)."""
-        sql = adm.information_schema_sql(schema_fqn)
         ws, warehouse_id = workspace_and_warehouse()
+        # Existence first: a schema (or catalog) that isn't there is not_found, not a conformance result.
         try:
-            rows = run_query(sql, ws=ws, warehouse_id=warehouse_id)
+            present = run_query(adm.schemata_sql(schema_fqn), ws=ws, warehouse_id=warehouse_id)
         except AdmQueryError as exc:
             if "NOT_FOUND" in str(exc.params.get("remote_code") or ""):
                 raise adm.AdmError(ADM_SCHEMA_NOT_FOUND, f"{schema_fqn} was not found.", schema=schema_fqn) from exc
             raise
-        if not rows:
-            # No ADM table in the schema: it is missing, or it is not an ADM schema at all.
-            raise adm.AdmError(ADM_SCHEMA_NOT_FOUND, f"{schema_fqn} holds none of the ADM tables.", schema=schema_fqn)
+        if not present:
+            raise adm.AdmError(ADM_SCHEMA_NOT_FOUND, f"{schema_fqn} was not found.", schema=schema_fqn)
+        # An existing schema with the wrong (or no) ADM tables is nonconformant, with per-table findings.
+        rows = run_query(adm.information_schema_sql(schema_fqn), ws=ws, warehouse_id=warehouse_id)
         columns = [(r.get("table_name"), r.get("column_name"), r.get("data_type")) for r in rows]
         return adm.conformance_report(columns, schema_fqn=schema_fqn)
 
     def demo_seed(self, schema_fqn: str) -> str:
-        """The demo ADM dataset (fictitious data) for ``schema_fqn``: the DDL plus the seed rows."""
-        adm.parse_schema_fqn(schema_fqn)
-        return adm.render_placeholders(DEMO_SEED_FILE.read_text(encoding="utf-8"), schema_fqn)
+        """The demo dataset for ``schema_fqn``: the pinned DDL, then the DML-only seed rendered for it."""
+        return self.ddl(schema_fqn) + "\n" + adm.render_placeholders(
+            DEMO_SEED_FILE.read_text(encoding="utf-8"), schema_fqn)
 
     def ddl(self, schema_fqn: str) -> str:
         """The DDL that creates the pinned subset in ``schema_fqn`` (idempotent)."""

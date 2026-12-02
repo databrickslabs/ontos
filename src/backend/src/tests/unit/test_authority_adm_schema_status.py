@@ -32,12 +32,70 @@ def test_a_missing_schema_is_unavailable_with_its_own_code(db_session, monkeypat
     assert exc.value.code == adm_mod.ADM_SCHEMA_NOT_FOUND
 
 
-def test_a_schema_with_no_adm_tables_is_not_found_not_nonconformant(monkeypatch):
-    monkeypatch.setattr(adm_mod, "run_query", lambda sql, **kw: [])
+def test_an_existing_schema_with_no_adm_tables_is_nonconformant_with_per_table_findings(monkeypatch):
+    def fake(sql, **kw):
+        return [{"schema_name": "empty"}] if "schemata" in sql else []
+
+    monkeypatch.setattr(adm_mod, "run_query", fake)
+    monkeypatch.setattr(adm_mod, "workspace_and_warehouse", lambda: (object(), "wh"))
+    report = AuthorityAdmManager().conformance("empty.schema")
+    assert report["status"] == "nonconformant"
+    missing = {f["table"] for f in report["findings"] if f["code"] == "missing_table"}
+    assert missing == set(adm.TABLES)
+
+
+def test_a_schema_that_does_not_exist_is_not_found_by_the_existence_check(monkeypatch):
+    monkeypatch.setattr(adm_mod, "run_query", lambda sql, **kw: [] if "schemata" in sql else [])
     monkeypatch.setattr(adm_mod, "workspace_and_warehouse", lambda: (object(), "wh"))
     with pytest.raises(adm.AdmError) as exc:
-        AuthorityAdmManager().conformance("empty.schema")
+        AuthorityAdmManager().conformance("ghost.schema")
     assert exc.value.code == adm_mod.ADM_SCHEMA_NOT_FOUND
+
+
+def test_an_sdk_not_found_is_the_warehouse_not_the_schema():
+    class NotFound(Exception):
+        pass
+
+    class Stmt:
+        def execute_statement(self, **kw):
+            raise NotFound("warehouse abc gone")
+
+    with pytest.raises(AdmQueryError) as exc:
+        run_query("SELECT 1", ws=type("W", (), {"statement_execution": Stmt()})(), warehouse_id="wh")
+    assert exc.value.code == "adm_warehouse_unavailable"
+
+
+def test_a_missing_schema_never_comes_from_the_warehouse_not_found(monkeypatch):
+    class NotFound(Exception):
+        pass
+
+    def warehouse_gone(sql, **kw):
+        raise AdmQueryError("The SQL warehouse or statement is not available.", code="adm_warehouse_unavailable")
+
+    monkeypatch.setattr(adm_mod, "run_query", warehouse_gone)
+    monkeypatch.setattr(adm_mod, "workspace_and_warehouse", lambda: (object(), "wh"))
+    with pytest.raises(AdmQueryError) as exc:
+        AuthorityAdmManager().conformance("some.schema")
+    assert exc.value.code == "adm_warehouse_unavailable"
+
+
+@pytest.mark.parametrize("schema", ["", "   "])
+def test_an_empty_schema_is_not_configured_for_the_ddl_and_the_demo(schema):
+    with pytest.raises(adm.AdmError) as exc:
+        AuthorityAdmManager().ddl(schema)
+    assert exc.value.code == "adm_schema_not_configured"
+    with pytest.raises(adm.AdmError) as exc:
+        AuthorityAdmManager().demo_seed(schema)
+    assert exc.value.code == "adm_schema_not_configured"
+
+
+def test_the_demo_dataset_creates_each_pinned_table_once_and_its_seed_has_no_ddl():
+    import re
+    text = AuthorityAdmManager().demo_seed("lab.adm_test")
+    created = re.findall(r"CREATE TABLE IF NOT EXISTS `lab`\.`adm_test`\.`(\w+)`", text)
+    assert sorted(created) == sorted(adm.TABLES)
+    seed = (DATA / "adm" / "adm_demo_seed.sql").read_text()
+    assert "CREATE " not in seed
 
 
 def test_an_existing_schema_with_the_wrong_tables_is_nonconformant(monkeypatch):
@@ -86,10 +144,12 @@ def test_the_seed_uses_placeholders_only_and_renders_for_any_valid_schema():
     assert "`lab`.`adm_test`" in rendered
 
 
-def test_the_seed_still_creates_exactly_the_pinned_tables_after_rendering():
-    created = set(re.findall(r"CREATE TABLE IF NOT EXISTS `lab`\.`adm_test`\.`(\w+)`",
-                             adm.render_placeholders(SEED, "lab.adm_test")))
-    assert created == set(adm.TABLES)
+def test_the_seed_writes_into_the_pinned_tables_only():
+    rendered = adm.render_placeholders(SEED, "lab.adm_test")
+    written = set(re.findall(r"INTO `lab`\.`adm_test`\.`(\w+)`", rendered))
+    # Only the pinned tables, and the observations the demo ARs read. The demo has no delegations.
+    assert written <= set(adm.TABLES)
+    assert {"observed_decision_provenance", "source_identity_map", "entitlements", "roles"} <= written
 
 
 def test_the_placeholder_rendering_refuses_an_unsafe_schema():

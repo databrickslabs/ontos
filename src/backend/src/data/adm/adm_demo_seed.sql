@@ -2,8 +2,8 @@
 --
 -- The target schema is a placeholder: __CATALOG__ and __SCHEMA__ (in backticks) are replaced by
 -- the catalog and schema you choose. Ontos does it for you: GET /api/authority/adm-schema/demo-seed
--- ?schema=catalog.schema returns this file rendered for that schema. By hand, replace the two
--- placeholders (for example with sed) and run the file on a SQL warehouse.
+-- ?schema=catalog.schema returns the pinned DDL followed by this file, rendered for that schema.
+-- By hand, run the DDL (adm_v0_4_ddl.sql, same placeholders) first, then this file.
 --
 -- It creates the pinned ADM subset (same DDL as adm_v0_4_ddl.sql) and fills it for the four demo
 -- Authority Relations: Trade Promotion (dp:trade-promotion-*), Platform Access (grant:platform-*),
@@ -13,40 +13,7 @@
 -- Grant the app service principal SELECT on the schema, then set it as the shared ADM schema
 -- (or as one AR's override). Re-running the file replaces the demo data.
 
-CREATE SCHEMA IF NOT EXISTS `__CATALOG__`.`__SCHEMA__`;
-
-CREATE TABLE IF NOT EXISTS `__CATALOG__`.`__SCHEMA__`.`roles` (
-  role_id STRING, role_name STRING, domain STRING, authority_scope STRING, permissions STRING,
-  max_value DECIMAL(20,4), currency STRING, requires_approval_above DECIMAL(20,4), policy_basis_id STRING,
-  valid_from TIMESTAMP, valid_to TIMESTAMP, recorded_at TIMESTAMP, superseded_at TIMESTAMP
-) USING DELTA TBLPROPERTIES ('ontos.adm_version' = 'ADM v0.4');
-
-CREATE TABLE IF NOT EXISTS `__CATALOG__`.`__SCHEMA__`.`entitlements` (
-  entitlement_id STRING, entity_id STRING, role_id STRING, domain_context STRING, granted_by STRING,
-  granted_at TIMESTAMP, valid_from TIMESTAMP, valid_to TIMESTAMP, conditions STRING, revoked_at TIMESTAMP,
-  revocation_reason STRING, evidence_id STRING, policy_basis_id STRING, claim_status STRING,
-  recorded_at TIMESTAMP, superseded_at TIMESTAMP
-) USING DELTA TBLPROPERTIES ('ontos.adm_version' = 'ADM v0.4');
-
-CREATE TABLE IF NOT EXISTS `__CATALOG__`.`__SCHEMA__`.`delegation_chains` (
-  delegation_id STRING, grantor_entity_id STRING, grantee_entity_id STRING, role_id STRING,
-  scope_restriction STRING, valid_from TIMESTAMP, valid_to TIMESTAMP, justification STRING,
-  parent_delegation_id STRING, max_sub_delegation_depth INT, requires_notification BOOLEAN,
-  policy_basis_id STRING, evidence_id STRING, recorded_at TIMESTAMP, superseded_at TIMESTAMP
-) USING DELTA TBLPROPERTIES ('ontos.adm_version' = 'ADM v0.4');
-
-CREATE TABLE IF NOT EXISTS `__CATALOG__`.`__SCHEMA__`.`source_identity_map` (
-  identity_link_id STRING, entity_id STRING, source_system STRING, source_tenant STRING, source_id STRING,
-  match_method STRING, verification_status STRING, evidence_id STRING, valid_from TIMESTAMP,
-  valid_to TIMESTAMP, recorded_at TIMESTAMP, superseded_at TIMESTAMP
-) USING DELTA TBLPROPERTIES ('ontos.adm_version' = 'ADM v0.4');
-
-CREATE TABLE IF NOT EXISTS `__CATALOG__`.`__SCHEMA__`.`observed_decision_provenance` (
-  observation_id STRING, business_decision_id STRING, action_code STRING, object_ref STRING,
-  actor_entity_id STRING, actor_role STRING, event_at TIMESTAMP, recorded_at TIMESTAMP,
-  decision_basis_ref STRING, approval_evidence_id STRING, source_evidence_id STRING, context STRING,
-  observation_status STRING, dna_contribution_flag BOOLEAN
-) USING DELTA TBLPROPERTIES ('ontos.adm_version' = 'ADM v0.4');
+-- The DDL (schema and tables) is not repeated here: the demo endpoint prepends it.
 
 DELETE FROM `__CATALOG__`.`__SCHEMA__`.`observed_decision_provenance` WHERE true;
 DELETE FROM `__CATALOG__`.`__SCHEMA__`.`source_identity_map` WHERE true;

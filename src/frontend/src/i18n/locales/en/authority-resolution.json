@@ -785,7 +785,8 @@
       "schemaInvalid": "The ADM schema must be catalog.schema.",
       "evidenceSliceEmpty": "The evidence slice needs at least one action code.",
       "evidenceSliceInvalid": "The evidence slice is not valid. Check the action codes, object refs, window and sample size.",
-      "notFound": "The schema was not found, or it holds none of the ADM tables. Check the name, and that the app can read it."
+      "notFound": "The schema was not found, or it holds none of the ADM tables. Check the name, and that the app can read it.",
+      "warehouseUnavailable": "The SQL warehouse is not available. Check that it exists and is running, then try again."
     },
     "findings": {
       "title": "ADM conformance findings",

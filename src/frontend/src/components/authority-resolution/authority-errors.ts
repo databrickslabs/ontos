@@ -49,6 +49,8 @@ export function authorityErrorMessage(
       return t('adm.errors.schemaInvalid');
     case 'adm_schema_not_found':
       return t('adm.errors.notFound');
+    case 'adm_warehouse_unavailable':
+      return t('adm.errors.warehouseUnavailable');
     case 'evidence_slice_empty':
       return t('adm.errors.evidenceSliceEmpty');
     case 'evidence_slice_invalid':

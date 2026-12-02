@@ -25,6 +25,8 @@ ADM_QUERY_FAILED = "adm_query_failed"
 ADM_QUERY_TIMEOUT = "adm_query_timeout"
 ADM_NO_WAREHOUSE = "adm_no_warehouse"
 ADM_RESULT_TRUNCATED = "adm_result_truncated"
+# The SDK said the warehouse (or the statement) isn't there: not the schema, which is checked separately.
+ADM_WAREHOUSE_UNAVAILABLE = "adm_warehouse_unavailable"
 
 DEFAULT_MAX_ROWS = 5000
 _TERMINAL_FAILURES = ("FAILED", "CANCELED", "CLOSED")
@@ -60,8 +62,10 @@ def _remote_code(error: Any) -> str:
 def _sdk_failure(stage: str, exc: BaseException) -> AdmQueryError:
     """The coded error for an SDK exception. The detail is logged with an error id, never returned."""
     error_id = log_failure(f"ADM statement {stage}", exc)
-    remote = "NOT_FOUND" if type(exc).__name__ == "NotFound" else ""
-    return AdmQueryError("The ADM statement failed.", code=ADM_QUERY_FAILED, error_id=error_id, remote_code=remote)
+    if type(exc).__name__ == "NotFound":
+        return AdmQueryError("The SQL warehouse or statement is not available.",
+                             code=ADM_WAREHOUSE_UNAVAILABLE, error_id=error_id)
+    return AdmQueryError("The ADM statement failed.", code=ADM_QUERY_FAILED, error_id=error_id)
 
 
 def run_query(

@@ -1,0 +1,142 @@
+# Authority Resolution: MCP how-to
+
+This page is for an agent or workflow outside Ontos that asks Ontos whether a decision is authorized. It covers the four Authority Resolution tools, the scopes they need, what a recorded decision requires, and example calls.
+
+For what the verdicts mean and how ARs are authored, read the [Authority Resolution Guide](/user-docs/authority-resolution-guide). For the evidence schema behind the DNA-Coefficient, read the [ADM schema setup](/user-docs/authority-resolution-adm-setup).
+
+> **Beta.** The tool names and arguments are stable for 1.2.0. Verdicts and their meanings are described in the guide.
+
+## Tools
+
+| Tool | Scope | Feature level | Purpose |
+|------|-------|---------------|---------|
+| `resolve_authority` | `authority:read` | Read-only | Resolve a decision against one AR. |
+| `find_authority_for_concept` | `authority:read` | Read-only | Find which AR governs a decision about a business concept. |
+| `get_authority_relation` | `authority:read` | Read-only | Fetch one AR: status, maturity, DNA-Coefficient, affirmations. |
+| `compute_dna_coefficient` | `authority:write` | Read-write | Recompute the DNA-Coefficient of an AR from its evidence. |
+
+### `resolve_authority`
+
+Arguments:
+
+| Argument | Required | Type | Meaning |
+|----------|----------|------|---------|
+| `ar_id` | yes | string | AR id or slug. A slug resolves to the family's active version. |
+| `actor_identity` | no | string | The principal making the decision. A claim unless verified (see below). |
+| `action` | no | string | The governed action, for example `approve`. |
+| `object_id` | no | string | Identifier of the object the decision acts on. |
+| `value` | no | number | Numeric value for threshold checks. |
+| `cosign_present` | no | boolean | Whether a required co-sign is present. |
+| `escalated` | no | boolean | Whether an over-threshold value was escalated. |
+| `context` | no | object | Decision context checked against the AR's scope and read by checks. |
+
+Example:
+
+```json
+{
+  "ar_id": "trade-promotion-budget-approval",
+  "actor_identity": "a.rivera@example.com",
+  "action": "approve",
+  "object_id": "promo-2026-117",
+  "value": 0.12,
+  "cosign_present": true,
+  "context": { "market": "DE", "legal_entity": "LE-01", "threshold": 0.15 }
+}
+```
+
+`context` adds keys to the request. It never overrides a typed field you set (here `value` and `action` win over any `context` entry of the same name).
+
+Response (abridged; the fields below are the ones a caller acts on):
+
+```json
+{
+  "verdict": "conditional",
+  "reason": null,
+  "relation_id": "3f1c0a52-...",
+  "relation_slug": "trade-promotion-budget-approval",
+  "relation_version": "1.2.0",
+  "dna_magnitude": 0.04,
+  "dna_direction": "positive",
+  "pending_duties": [{ "...": "the duty the decision is waiting on" }],
+  "scope_check": [{ "...": "one entry per scope operand" }],
+  "prerequisite_chain": [],
+  "resolved_refs": [{ "...": "where each AR field value came from" }],
+  "policy": { "...": "the cited policy reference as it stood at decision time" }
+}
+```
+
+Whether a decision was recorded is not in the body. A recorded resolve appears in the AR's decision list (`GET /api/authority/relations/{relation_id}/decisions`).
+
+The `verdict` is one of:
+
+| Verdict | Act on it |
+|---------|-----------|
+| `approved` | Proceed. |
+| `conditional` | Proceed only after every item in `pending_duties` is done. |
+| `denied` | Stop. `reason` says which check failed. |
+| `no_authority` | No active AR matches, or the context is outside its scope. Defer to a human. |
+| `conflict` | The AR needs a context parameter that is missing (for example `threshold`). Fix the call or the AR. |
+
+`reason` is set for `denied`, `no_authority` and `conflict`. Clauses that were applied are cited in the reason as `[ref version §x]`.
+
+### `find_authority_for_concept`
+
+Use it when you do not know the AR id.
+
+```json
+{
+  "concept_iri": "https://example.com/concepts/promotion",
+  "context": { "brand": "Brand A", "market": "DE" },
+  "domains": ["Trade Promotions"],
+  "request": { "action": "approve", "value": 0.12 }
+}
+```
+
+The response ranks candidates with match scores, domain overlap and unmet prerequisites. `resolved` is the AR slug to pass to `resolve_authority`, and it is set only when exactly one AR applies. Otherwise `reason` is `ambiguous`, `prerequisites_unmet` or `no_authority`. Pick from the candidates or defer to a human.
+
+### `get_authority_relation`
+
+```json
+{ "ar_id": "trade-promotion-budget-approval" }
+```
+
+Returns the AR with its status, maturity level, DNA-Coefficient fields and affirmations.
+
+### `compute_dna_coefficient`
+
+```json
+{ "ar_id": "trade-promotion-budget-approval" }
+```
+
+Re-evaluates the AR's criteria against the observed decisions in its evidence slice and returns the run: `status`, `sampled_count`, `divergent_count`, `magnitude`, `direction`, `per_dimension_scores`, and `error_message` when the run failed. It also updates the AR's cached DNA values and stores a run record. Use it when evidence has landed or the criteria changed and the cached value may be stale.
+
+## Scopes and levels
+
+An MCP token carries scopes. For Authority Resolution:
+
+- `authority:read` lets a token call the three read tools.
+- `authority:write` lets a token call `compute_dna_coefficient`, and lets a resolve **record** a decision.
+- `authority:*` and `*` include both.
+
+Scopes only narrow what a token may do. The user behind the token also needs the feature level (Read-only for the read tools, Read-write for the write tool). See the [Permissions section](/user-docs/authority-resolution-guide#permissions) of the guide.
+
+## Recording a decision
+
+`resolve_authority` returns a verdict for every caller. It **records** the decision (a row in the decision log) only when **both** hold:
+
+1. The token allows writes: no token restriction (Ask Ontos), or the token has `authority:write`, `authority:*` or `*`.
+2. The user has **Read-write** on `authority-resolution`.
+
+A read-scoped token never records, even for a user with Read-write. A read-only caller gets the verdict without a record. A caller can also pass `record=false` on the REST route to get a verdict without a row.
+
+## Identity
+
+`actor_identity` is what the calling agent says the principal is. Ontos maps it to an entity through `source_identity_map`, and uses the mapping only when the link is **VERIFIED**. An unknown or ambiguous actor fails closed: checks that depend on identity do not pass. Treat `actor_identity` as a claim unless your own system has verified it.
+
+## Errors
+
+Failures return a coded error with a message and, for server errors, an error id to quote to an administrator. Check the `error` field and the HTTP status before reading the verdict.
+
+## Not a security boundary
+
+A verdict is an input to the calling agent or workflow. It does not stop a downstream system from acting, and Ontos does not enforce it in Unity Catalog. See [Not a security boundary](/user-docs/authority-resolution-guide#not-a-security-boundary).

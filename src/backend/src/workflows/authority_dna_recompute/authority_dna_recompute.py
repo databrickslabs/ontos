@@ -94,6 +94,10 @@ def main() -> None:
         print("\nRecomputing DNA-Coefficient for scheduled Authority Relations...")
         summary = manager.recompute_scheduled(db)
         db.commit()
+        # An invalid schedule is named in the job log, not left as a silent skip.
+        for r in summary.get("results", []):
+            if r.get("reason") == "invalid_schedule":
+                print(f"  ! {r.get('relation_id')}: invalid schedule ({r.get('code')}); not recomputed")
 
         succeeded = sum(1 for r in summary.get("results", []) if r.get("status") == "succeeded")
         failed = sum(1 for r in summary.get("results", []) if r.get("status") == "failed")

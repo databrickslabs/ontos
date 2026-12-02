@@ -694,7 +694,7 @@ class AuthorityResolutionManager(SearchableAsset):
             "adm_schema_override": schema_override,
             "dna_max_threshold": data.get("dna_max_threshold", 0.3),
             "dna_scoring_config": data.get("dna_scoring_config"),
-            "schedule_cron": data.get("schedule_cron"),
+            "schedule_cron": self._validate_schedule(data.get("schedule_cron")),
             "decision_logic": data.get("decision_logic"),
             "resolver_auth": self._validate_resolver_auth(data.get("resolver_auth")),
             "owner_team_id": data.get("owner_team_id") or None,
@@ -1019,6 +1019,8 @@ class AuthorityResolutionManager(SearchableAsset):
         self._validate_scoping(db, data)
         if "resolver_auth" in data:
             data["resolver_auth"] = self._validate_resolver_auth(data["resolver_auth"])
+        if "schedule_cron" in data:
+            data["schedule_cron"] = self._validate_schedule(data["schedule_cron"])
         if "domain_context" in data:
             # Each part sent (scope / params) replaces that part; the other stays.
             data["domain_context"] = arule.merge_domain_context(relation.domain_context, data["domain_context"])
@@ -2697,8 +2699,10 @@ class AuthorityResolutionManager(SearchableAsset):
                 continue
             try:
                 due = self._is_due(r, now)
-            except CodedValueError:
-                results.append({"relation_id": r.id, "status": "skipped", "reason": "invalid_schedule"})
+            except CodedValueError as exc:
+                # Visible, not silent: the log and the job's summary both name the AR and the code.
+                logger.warning("Authority Relation %s has an invalid schedule (%s); it was not recomputed", r.id, exc.code)
+                results.append({"relation_id": r.id, "status": "skipped", "reason": "invalid_schedule", "code": exc.code})
                 continue
             if not due:
                 results.append({"relation_id": r.id, "status": "skipped", "reason": "not_due"})
@@ -2717,6 +2721,18 @@ class AuthorityResolutionManager(SearchableAsset):
                     "error": client_failure_text("scheduled DNA-Coefficient recompute", e),
                 })
         return {"scheduled": len(scheduled), "results": results}
+
+    @staticmethod
+    def _validate_schedule(value: Any) -> Optional[str]:
+        """A recompute schedule as the scheduler reads it: the Quartz in-app subset (the same parser
+        the recompute uses). An empty value clears the schedule; anything else is refused with the
+        parser's coded error, so the author sees it on save rather than a silent skip later."""
+        from src.common.quartz_cron import validate_in_app_cron
+
+        text = (value or "").strip() if isinstance(value, str) else value
+        if not text:
+            return None
+        return validate_in_app_cron(text)
 
     @staticmethod
     def _is_due(relation: AuthorityRelationDb, now: datetime) -> bool:

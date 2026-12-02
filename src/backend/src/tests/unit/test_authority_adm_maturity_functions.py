@@ -3,16 +3,13 @@
 Activation is unchanged: it needs the required approvers only. Without a business, a technical
 and a governance affirmer the AR caps at L3. The function is the affirmation's role_category.
 """
-from src.common.authority_resolution_dna import AFFIRMATION_FUNCTIONS, maturity_level
+from src.common.authority_resolution_dna import AFFIRMATION_FUNCTIONS
 from src.controller.authority_resolution_manager import AuthorityResolutionManager
 from src.models.authority_resolution import AffirmationInput, AuthorityRelationCreate, CriterionInput
 
 
-def test_level_four_needs_the_functions_and_caps_at_three_without_them():
+def test_the_function_set_is_the_three_affirmation_functions():
     assert AFFIRMATION_FUNCTIONS == ("business", "technical", "governance")
-    assert maturity_level(has_object=True, dna_measured=True, fully_affirmed=True, functions_covered=True) == "L4"
-    assert maturity_level(has_object=True, dna_measured=True, fully_affirmed=True, functions_covered=False) == "L3"
-    assert maturity_level(has_object=True, dna_measured=False, fully_affirmed=True, functions_covered=True) == "L2"
 
 
 def _ar_with_approvers(db, functions):

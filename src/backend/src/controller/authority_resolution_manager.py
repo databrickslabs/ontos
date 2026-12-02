@@ -2073,16 +2073,26 @@ class AuthorityResolutionManager(SearchableAsset):
         expected = current_hash if current_hash is not None else self.definition_hash(db, relation)
         return run is not None and run.definition_hash == expected
 
-    def affirmed_functions(self, db: Session, relation_id: str, current_hash: Optional[str] = None) -> List[str]:
-        """The affirmation functions (business, technical, governance) with an affirmer of the
-        current definition. An affirmer's function is their affirmation's ``role_category``."""
+    def approval_state(self, db: Session, relation_id: str, current_hash: Optional[str] = None) -> Tuple[bool, List[str]]:
+        """``(fully_affirmed, affirmation_functions)`` from one read of the affirmations.
+
+        ``fully_affirmed``: every required approver has affirmed the current definition (the
+        approval gate, used for activation too). ``affirmation_functions``: the functions
+        (business, technical, governance) with an affirmer of the current definition, each
+        affirmer's function being their affirmation's ``role_category``.
+        """
         relation = authority_relation_repo.get(db, relation_id)
         if relation is None:
-            return []
+            return False, []
+        approvers = self._approvers(db, relation_id)
         current = current_hash if current_hash is not None else self.definition_hash(db, relation)
-        covered = {a.role_category for a in self._approvers(db, relation_id)
-                   if a.affirmed and a.definition_hash == current}
-        return [f for f in authority_dna.AFFIRMATION_FUNCTIONS if f in covered]
+        affirmed = [a for a in approvers if a.affirmed and a.definition_hash == current]
+        fully = bool(approvers) and len(affirmed) == len(approvers)
+        covered = {a.role_category for a in affirmed}
+        return fully, [f for f in authority_dna.AFFIRMATION_FUNCTIONS if f in covered]
+
+    def affirmed_functions(self, db: Session, relation_id: str, current_hash: Optional[str] = None) -> List[str]:
+        return self.approval_state(db, relation_id, current_hash=current_hash)[1]
 
     def is_fully_affirmed(self, db: Session, relation_id: str, current_hash: Optional[str] = None) -> bool:
         """Every required approver has affirmed the AR's *current* definition (B6).
@@ -3906,8 +3916,7 @@ class AuthorityResolutionManager(SearchableAsset):
         criteria = authority_criterion_repo.list_for_relation(db, relation_id=relation.id)
         domains = entity_domain_repo.get_domains_for_entity(db, entity_type=ENTITY_TYPE, entity_id=relation.id)
         current_hash = self.definition_hash(db, relation)
-        fully_affirmed = self.is_fully_affirmed(db, relation.id, current_hash=current_hash)
-        functions = self.affirmed_functions(db, relation.id, current_hash=current_hash)
+        fully_affirmed, functions = self.approval_state(db, relation.id, current_hash=current_hash)
         dna_current = self._dna_is_current(db, relation, current_hash) if include_state else None
         # The slug is the family-level agent @id but physically lives on one
         # version row (new versions have none). Surface the family's slug on

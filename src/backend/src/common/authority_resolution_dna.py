@@ -337,22 +337,3 @@ def compute_dnaco(criteria: List[Criterion], rows: List[Dict[str, Any]]) -> DnaR
 # The affirmation functions an L4 needs: at least one affirmer of each (role_category on the
 # affirmation: the Business Role's category, set when the approver is named).
 AFFIRMATION_FUNCTIONS = ("business", "technical", "governance")
-
-
-def maturity_level(
-    *, has_object: bool, dna_measured: bool, fully_affirmed: bool, functions_covered: bool = True,
-) -> str:
-    """Derive the ARF Authority Maturity Level (L0-L5) from AR state.
-
-    L4 needs every required approver to have affirmed, a measured DNA-Coefficient, and at least
-    one affirmer of each :data:`AFFIRMATION_FUNCTIONS`. With fewer functions covered the AR caps
-    at L3. Activation doesn't need the functions; it needs the approvers only.
-    L5 (agent-design audited) is out of scope for this feature and never returned.
-    """
-    if fully_affirmed and dna_measured and functions_covered:
-        return "L4"          # Tri/N-Functionally-Affirmed
-    if dna_measured:
-        return "L3"          # DNA-Measured
-    if has_object:
-        return "L2"          # Object-Resolved
-    return "L1"              # Documented

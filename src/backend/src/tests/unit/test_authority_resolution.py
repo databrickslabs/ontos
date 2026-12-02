@@ -19,7 +19,6 @@ from src.common.authority_resolution_dna import (
     Criterion,
     compute_dnaco,
     evaluate_row,
-    maturity_level,
     DIR_ACTUAL_EXCEEDS,
     DIR_DOCUMENTED_EXCEEDS,
     DIR_NEUTRAL,
@@ -239,13 +238,6 @@ def test_gate_with_no_enabled_check_is_no_authority_not_approval():
 
 
 # ------------------------------------------------------------- maturity
-
-def test_maturity_levels():
-    assert maturity_level(has_object=False, dna_measured=False, fully_affirmed=False) == "L1"
-    assert maturity_level(has_object=True, dna_measured=False, fully_affirmed=False) == "L2"
-    assert maturity_level(has_object=True, dna_measured=True, fully_affirmed=False) == "L3"
-    assert maturity_level(has_object=True, dna_measured=True, fully_affirmed=True) == "L4"
-
 
 # ---------------------------------- configurable criteria (DB-backed, end to end)
 

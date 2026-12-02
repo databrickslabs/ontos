@@ -160,6 +160,20 @@ INSERT INTO maturity_gates (id, maturity_level_id, compliance_policy_id, require
 ON CONFLICT (id) DO NOTHING;
 
 
+-- Level 4 (Converged) also needs an approver for each function (business, technical, governance).
+INSERT INTO compliance_policies (id, name, description, failure_message, rule, category, severity, is_active, created_at, updated_at) VALUES
+('0110000e-0005-4000-8000-000000000014', 'ARF Maturity — Functions Covered',
+ 'Each function (business, technical, governance) has an approver who affirmed the AR (L4).',
+ 'An approver for each function is missing.',
+ 'MATCH (ar:AuthorityRelation) ASSERT ar.functions_covered = true',
+ 'Governance', 'high', true, NOW(), NOW())
+ON CONFLICT (id) DO NOTHING;
+
+INSERT INTO maturity_gates (id, maturity_level_id, compliance_policy_id, required, display_order, created_at) VALUES
+('0fe00006-0005-4000-8000-000000000006', '0ff00004-0005-4000-8000-000000000004', '0110000e-0005-4000-8000-000000000014', true, 1, NOW())
+ON CONFLICT (id) DO NOTHING;
+
+
 -- ============================================================================
 -- 4c. POLICY REFERENCES (the source documents the ARs cite for justification)
 -- ============================================================================

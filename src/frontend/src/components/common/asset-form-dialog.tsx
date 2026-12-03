@@ -25,6 +25,7 @@ import { useTranslation } from 'react-i18next';
 import { useApi } from '@/hooks/use-api';
 import { useToast } from '@/hooks/use-toast';
 import { useFormatLabel } from '@/lib/format-label';
+import { SkeletonLine } from '@/components/common/list-view-skeleton';
 import { mergeEditedProperties, newAssetProperties } from './asset-form-properties';
 
 interface AssetFormDialogProps {
@@ -278,17 +279,20 @@ export function AssetFormDialog({
           </DialogDescription>
         </DialogHeader>
 
-        <div role="status" aria-live="polite">
-          {(schemaLoading || propertiesRead === 'loading') && (
-            <div className="flex items-center justify-center py-12">
-              <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" aria-hidden="true" />
-              <span className="ml-2 text-sm text-muted-foreground">
-                {t('common:assetForm.loadingSchema')}
-              </span>
-            </div>
-          )}
+        {/* Always mounted, so screen readers announce the loading text */}
+        <div role="status" aria-live="polite" className="sr-only">
+          {(schemaLoading || propertiesRead === 'loading') && t('common:assetForm.loadingSchema')}
         </div>
-        {schemaLoading || propertiesRead === 'loading' ? null : (
+        {schemaLoading || propertiesRead === 'loading' ? (
+          <div className="space-y-4" aria-hidden="true">
+            {[0, 1, 2].map((i) => (
+              <div key={i} className="space-y-2">
+                <SkeletonLine height="h-4" width="w-24" />
+                <SkeletonLine height="h-9" width="w-full" />
+              </div>
+            ))}
+          </div>
+        ) : (
           <Form {...form}>
             <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-6">
               {/* Core fields always shown */}

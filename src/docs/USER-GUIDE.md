@@ -1271,6 +1271,18 @@ Link individual columns to business properties.
 - Supports data lineage and impact analysis
 - Facilitates cross-domain data discovery
 
+#### Linked Business Concepts vs. the "Has Concepts" relationship
+
+There are two ways to connect an item to a concept, stored in different places:
+
+| | Linked Business Concepts | "Has Concepts" relationship |
+|---|---|---|
+| Where you add it | The *Linked Business Concepts* field in an item's details (assets, products, contracts, domains) and on schema objects and properties | **Add Relationship** on the item's *Relationships* tab |
+| What it stores | A semantic link (item → concept IRI) | A relationship record `hasSemanticConcept` (item → concept) |
+| Where it shows | The item's details, the concept's *Linked Entities* panel, concept mapping status, search and business lineage | The item's *Relationships* tab and its lineage |
+
+Use **Linked Business Concepts** to say what an item *means*. That's the link the concept's page, search and the glossary coverage read. The "Has Concepts" relationship shows only on the item's side: the concept's page doesn't list it.
+
 ### Contract Lifecycle
 
 #### 1. Draft
@@ -2402,7 +2414,7 @@ Ontos includes pre-configured default workflows that cover common governance pat
 
 #### After an Upgrade
 
-The default workflows are created at startup when they are missing. An existing installation keeps the default workflows it already has, so fixes to them in a new version don't apply on their own: in **Compliance → Workflows**, open **Default Workflows** and choose **Reload All Defaults** (`POST /api/workflows/load-defaults?update_existing=true`) to update them to the shipped definitions. **Load New Only** adds the missing defaults and leaves the existing ones as they are.
+The default workflows are created at startup when they are missing. An existing installation keeps the default workflows it already has, so fixes to them in a new version don't apply on their own: in **Compliance → Workflows**, open **Default Workflows** and choose **Reload All Defaults** (`POST /api/workflows/load-defaults?update_existing=true`) to update them to the shipped definitions. Defaults that someone edited are kept unless you tick **Also reset default workflows that were edited** in the confirmation, and the active state of a workflow is never changed. **Load New Only** adds the missing defaults and leaves the existing ones as they are.
 
 Reloading replaces changes made to the default workflows themselves; duplicate a default before editing it to keep your version.
 
@@ -3021,7 +3033,14 @@ POST /mcp
 > that `current_user.me()` returns for that token; the `X-Forwarded-Email`
 > header never names the caller. The tools then apply the caller's Ontos roles
 > like the REST API: a tool that changes data needs the feature level of the
-> matching route, and data products and contracts are returned only when the
+> matching route (and `update_data_product` changes a product's fields only for
+> its owners or a data-products admin, as `PUT /api/data-products/{id}`; each
+> product change is audited under `data-products` and fires the workflow
+> triggers of its route; each contract change is audited under
+> `data-contracts` and fires the workflow triggers of its route, and a failing
+> `before_update` workflow refuses `update_data_contract` as it refuses
+> `PUT /api/data-contracts/{id}`), and data products and
+> contracts are returned only when the
 > caller has the feature's Read-only level (data-products, data-contracts) and
 > may read them (published ones, or drafts the caller owns or administers;
 > anything else is answered as not found). `global_search` also keeps only rows

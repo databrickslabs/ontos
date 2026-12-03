@@ -230,5 +230,12 @@
       "title": "Produit activé",
       "description": "Le produit de données « {{productName}} » a été activé et est maintenant disponible."
     }
+  },
+  "complianceRun": {
+    "title": "Conformité : {{policyName}}",
+    "summary": "Politique {{policyName}} : {{failedCount}} en échec, {{passedCount}} réussies.",
+    "failedEntities": "En échec : {{names}}",
+    "passedEntities": "Réussies : {{names}}",
+    "namesWithMore": "{{names}} et {{count}} de plus"
   }
 }

@@ -1,9 +1,9 @@
+import { SkeletonLine } from '@/components/common/list-view-skeleton';
 import { useCallback, useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Skeleton } from '@/components/ui/skeleton'
 import {
   Collapsible,
   CollapsibleContent,
@@ -607,8 +607,8 @@ export default function LinkedObjectsPanel({
                 aria-live="polite"
               >
                 <span className="sr-only">{t('semantic-models:linkedObjects.loading')}</span>
-                <Skeleton className="h-8 w-full rounded-md" />
-                <Skeleton className="h-8 w-4/5 rounded-md" />
+                <SkeletonLine height="h-8" width="w-full" className="rounded-md" />
+                <SkeletonLine height="h-8" width="w-4/5" className="rounded-md" />
               </div>
             ) : links.length === 0 ? (
               <p className="text-sm text-muted-foreground py-2 px-2">

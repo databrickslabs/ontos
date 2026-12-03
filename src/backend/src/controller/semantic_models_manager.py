@@ -620,8 +620,11 @@ class SemanticModelsManager(SearchableAsset):
         v1 = self._mint_new_concept_version(
             concept_iri, context_name, actor=actor, status=status
         )
+        # Only the unowned rows: when the concept is already versioned, the
+        # earlier versions' frozen copies must stay with their versions (moving
+        # them would also collide with the current version's identical rows).
         rdf_triples_repo.reassign_subject_to_concept_version(
-            self._db, concept_iri, v1.id, context_name=context_name
+            self._db, concept_iri, v1.id, context_name=context_name, only_null_owned=True
         )
 
     def _import_new_concept_from_graph(

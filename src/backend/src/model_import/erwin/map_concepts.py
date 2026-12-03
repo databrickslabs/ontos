@@ -69,6 +69,14 @@ class ConceptMapping:
     counts: Dict[str, int] = field(default_factory=dict)
 
 
+def udp_predicate(name: str) -> str:
+    """Local name of the annotation for a UDP: ``Typical Sources`` → ``udp.typicalSources``."""
+    words = re.findall(r"[0-9A-Za-z]+", name)
+    if not words:
+        return "udp.value"
+    return "udp." + words[0][:1].lower() + words[0][1:] + "".join(w[:1].upper() + w[1:] for w in words[1:])
+
+
 def map_concepts(
     model: ErwinModel,
     collection_iri: str,
@@ -116,6 +124,13 @@ def map_concepts(
             g.add((s, SKOS.definition, Literal(definition)))
         g.add((s, ONTOS.sourceId, Literal(source_id(model, object_id))))
 
+    def add_udps(s: URIRef, udps: Dict[str, str]) -> None:
+        # erwin user-defined properties as annotations, e.g. "Typical Sources"
+        # → erwin:udp.typicalSources (the erwin namespace is re-imported in place).
+        for name, value in sorted(udps.items()):
+            if value:
+                g.add((s, ERWIN[udp_predicate(name)], Literal(value)))
+
     # Domains used by selected attributes
     used_domain_ids = {
         a.domain_id for e in model.entities if e.id in selected for a in e.attributes if a.domain_id
@@ -126,6 +141,7 @@ def map_concepts(
         s = mint(d.id, "domain-" + slugify(d.name))
         g.add((s, RDF.type, SKOS.Concept))
         describe(s, d.id, d.name, d.definition)
+        add_udps(s, d.udps)
         if d.logical_type or d.physical_type:
             g.add((s, ERWIN.baseType, Literal(d.logical_type or d.physical_type)))
         for v in d.valid_values:
@@ -139,6 +155,7 @@ def map_concepts(
         cls = mint(e.id, slugify(e.name))
         g.add((cls, RDF.type, OWL.Class))
         describe(cls, e.id, e.name, e.definition)
+        add_udps(cls, e.udps)
         if e.note:
             g.add((cls, SKOS.note, Literal(e.note)))
         if e.physical_name and e.physical_name.lower() != e.name.lower():
@@ -155,6 +172,7 @@ def map_concepts(
             p = mint(a.id, f"{slugify(e.name)}.{slugify(a.name)}")
             g.add((p, RDF.type, OWL.DatatypeProperty))
             describe(p, a.id, a.name, a.definition)
+            add_udps(p, a.udps)
             g.add((p, RDFS.domain, cls))
             domain = model.domain(a.domain_id) if a.domain_id else None
             g.add((p, RDFS.range, xsd_range(
@@ -184,6 +202,7 @@ def map_concepts(
         p = mint(r.id, f"{slugify(entity_name[r.parent_id])}.{slugify(label)}.{slugify(entity_name[r.child_id])}")
         g.add((p, RDF.type, OWL.ObjectProperty))
         describe(p, r.id, label, r.definition)
+        add_udps(p, r.udps)
         g.add((p, RDFS.domain, parent))
         g.add((p, RDFS.range, child))
         if r.child_to_parent_phrase:

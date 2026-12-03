@@ -45,6 +45,7 @@ psycopg2-binary>=2.9.13
 openai>=3.39.0
 mlflow>=3.17.1
 rdflib>=7.1.0
+defusedxml>=0.7.1
 jsonschema>=4.22.0
 bleach>=6.4.0
 pip-licenses>=5.1.0

@@ -90,6 +90,7 @@ export interface OntologyConcept {
   concept_type: 'class' | 'concept' | 'individual' | 'property' | 'term';
   source_context?: string;
   source_file?: string;  // Origin filename this concept was imported from
+  source_id?: string;  // Object in an external model it came from, e.g. "erwin:<model>/<object>"
   parent_concepts: string[];
   child_concepts: string[];
   related_concepts?: string[];

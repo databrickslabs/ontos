@@ -61,6 +61,36 @@ from src.owl.owl_parser import clean_truncated_turtle
 
 logger = get_logger(__name__)
 
+# Named graph holding entity → concept assignments (mirrors entity_semantic_links)
+SEMANTIC_LINKS_CONTEXT = "urn:semantic-links"
+
+
+def persist_semantic_link_triple(db, entity_type: str, entity_id: str, iri: str,
+                                 created_by: Optional[str] = None) -> None:
+    """Write the rdf_triples row of a semantic link (no commit)."""
+    rdf_triples_repo.add_triple(
+        db=db,
+        subject_uri=f"urn:ontos:{entity_type}:{entity_id}",
+        predicate_uri=str(ONTOS.semanticAssignment),
+        object_value=iri,
+        object_is_uri=True,
+        context_name=SEMANTIC_LINKS_CONTEXT,
+        source_type='link',
+        source_identifier=f"{entity_type}:{entity_id}",
+        created_by=created_by,
+    )
+
+
+def delete_semantic_link_triple(db, entity_type: str, entity_id: str, iri: str) -> None:
+    """Delete the rdf_triples row of a semantic link (no commit)."""
+    rdf_triples_repo.remove_triple(
+        db=db,
+        subject_uri=f"urn:ontos:{entity_type}:{entity_id}",
+        predicate_uri=str(ONTOS.semanticAssignment),
+        object_value=iri,
+        context_name=SEMANTIC_LINKS_CONTEXT,
+    )
+
 
 # ---------------------------------------------------------------------------
 # Concept-type resolution helpers
@@ -590,8 +620,11 @@ class SemanticModelsManager(SearchableAsset):
         v1 = self._mint_new_concept_version(
             concept_iri, context_name, actor=actor, status=status
         )
+        # Only the unowned rows: when the concept is already versioned, the
+        # earlier versions' frozen copies must stay with their versions (moving
+        # them would also collide with the current version's identical rows).
         rdf_triples_repo.reassign_subject_to_concept_version(
-            self._db, concept_iri, v1.id, context_name=context_name
+            self._db, concept_iri, v1.id, context_name=context_name, only_null_owned=True
         )
 
     def _import_new_concept_from_graph(
@@ -722,7 +755,9 @@ class SemanticModelsManager(SearchableAsset):
                 target_graph.add(t)
             self._strip_subjects_from_graph(target_graph, conflict_iris)
 
-        current_triples = rdf_triples_repo.list_by_context(self._db, context_name)
+        # Current rows only: superseded versions keep frozen copies of their
+        # triples, which would make every versioned concept look modified.
+        current_triples = rdf_triples_repo.list_current_by_context(self._db, context_name)
         diff = compute_concept_diff(target_graph, current_triples)
 
         original_commit = self._db.commit
@@ -860,7 +895,8 @@ class SemanticModelsManager(SearchableAsset):
                 diff_graph.add(t)
             self._strip_subjects_from_graph(diff_graph, conflict_iris)
 
-        current_triples = rdf_triples_repo.list_by_context(self._db, context_name)
+        # Current rows only (see apply_upload_as_versioning_event).
+        current_triples = rdf_triples_repo.list_current_by_context(self._db, context_name)
         diff = compute_concept_diff(diff_graph, current_triples)
 
         # Stamp the origin filename into the incoming graph (per typed subject)
@@ -1039,7 +1075,7 @@ class SemanticModelsManager(SearchableAsset):
 
         # Aggregate diff for the WHOLE upload (never per-concept).
         incoming_graph = self._load_stash_graph(stash)
-        current_triples = rdf_triples_repo.list_by_context(self._db, context_name)
+        current_triples = rdf_triples_repo.list_current_by_context(self._db, context_name)
         diff = compute_concept_diff(incoming_graph, current_triples)
         summary = diff.summary()
 
@@ -2905,14 +2941,10 @@ class SemanticModelsManager(SearchableAsset):
         The entity_semantic_links table is the primary record (written by SemanticLinksManager),
         this ensures the triple is also in rdf_triples for graph queries.
         """
-        context_name = "urn:semantic-links"
-        subject_uri = f"urn:ontos:{entity_type}:{entity_id}"
-        predicate_uri = str(ONTOS.semanticAssignment)
-        
         # Add to in-memory graph
         try:
-            context = self._graph.get_context(context_name)
-            subj = URIRef(subject_uri)
+            context = self._graph.get_context(SEMANTIC_LINKS_CONTEXT)
+            subj = URIRef(f"urn:ontos:{entity_type}:{entity_id}")
             obj = URIRef(iri)
             context.add((subj, ONTOS.semanticAssignment, obj))
         except Exception as e:
@@ -2920,34 +2952,35 @@ class SemanticModelsManager(SearchableAsset):
         
         # Persist to database (dual-write)
         try:
-            rdf_triples_repo.add_triple(
-                db=self._db,
-                subject_uri=subject_uri,
-                predicate_uri=predicate_uri,
-                object_value=iri,
-                object_is_uri=True,
-                context_name=context_name,
-                source_type='link',
-                source_identifier=f"{entity_type}:{entity_id}",
-                created_by=created_by,
-            )
+            persist_semantic_link_triple(self._db, entity_type, entity_id, iri, created_by)
             self._db.commit()
         except Exception as e:
             logger.warning(f"Failed to persist semantic link to database: {e}")
+
+    def apply_semantic_link_changes(self, changes: List[tuple]) -> None:
+        """Apply link changes already persisted elsewhere (a background import)
+        to the in-memory graph only. ``changes``: ``(kind, entity_type,
+        entity_id, iri)`` with kind ``add`` / ``remove``. Runs on the event loop."""
+        if not changes:
+            return
+        context = self._graph.get_context(SEMANTIC_LINKS_CONTEXT)
+        for kind, entity_type, entity_id, iri in changes:
+            triple = (URIRef(f"urn:ontos:{entity_type}:{entity_id}"), ONTOS.semanticAssignment, URIRef(iri))
+            if kind == "add":
+                context.add(triple)
+            else:
+                context.remove(triple)
+        self._invalidate_cache()
 
     def remove_entity_semantic_link_from_graph(self, entity_type: str, entity_id: str, iri: str) -> None:
         """Incrementally remove a single semantic link triple from the graph and database.
         
         Dual-write: Removes from both the in-memory graph AND rdf_triples table.
         """
-        context_name = "urn:semantic-links"
-        subject_uri = f"urn:ontos:{entity_type}:{entity_id}"
-        predicate_uri = str(ONTOS.semanticAssignment)
-        
         # Remove from in-memory graph
         try:
-            context = self._graph.get_context(context_name)
-            subj = URIRef(subject_uri)
+            context = self._graph.get_context(SEMANTIC_LINKS_CONTEXT)
+            subj = URIRef(f"urn:ontos:{entity_type}:{entity_id}")
             obj = URIRef(iri)
             context.remove((subj, ONTOS.semanticAssignment, obj))
         except Exception as e:
@@ -2955,13 +2988,7 @@ class SemanticModelsManager(SearchableAsset):
         
         # Remove from database (dual-write)
         try:
-            rdf_triples_repo.remove_triple(
-                db=self._db,
-                subject_uri=subject_uri,
-                predicate_uri=predicate_uri,
-                object_value=iri,
-                context_name=context_name,
-            )
+            delete_semantic_link_triple(self._db, entity_type, entity_id, iri)
             self._db.commit()
         except Exception as e:
             logger.warning(f"Failed to remove semantic link from database: {e}")
@@ -3400,6 +3427,7 @@ class SemanticModelsManager(SearchableAsset):
                 review_comment=meta.get("review_comment"),
                 review_decision=meta.get("review_decision"),
                 source_file=meta.get("source_file"),
+                source_id=meta.get("source_id"),
             )
             break  # Found in first matching context
         
@@ -3941,11 +3969,14 @@ class SemanticModelsManager(SearchableAsset):
         parent_collection_iri: Optional[str] = None,
         is_editable: bool = True,
         created_by: Optional[str] = None,
+        collection_iri: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Create a new knowledge collection.
         
         Creates triples in the urn:meta:sources context and an empty context
-        for the collection's concepts.
+        for the collection's concepts. ``collection_iri`` sets the IRI instead
+        of deriving it from the label (an importer re-creating the collection
+        it used before).
         """
         from datetime import datetime
         
@@ -3955,7 +3986,7 @@ class SemanticModelsManager(SearchableAsset):
         sanitized = _sanitize_context_name(label.lower().replace(" ", "-"))
         prefix = "urn:glossary:" if collection_type == "glossary" else \
                  "urn:taxonomy:" if collection_type == "taxonomy" else "urn:ontology:"
-        collection_iri = f"{prefix}{sanitized}"
+        collection_iri = collection_iri or f"{prefix}{sanitized}"
         
         # Check if already exists
         existing = self.get_collection(collection_iri)
@@ -4621,6 +4652,8 @@ class SemanticModelsManager(SearchableAsset):
         source_coll = self._get_uri(context, concept_uri, ONTOS.sourceCollectionIri)
         promotion_type = self._get_literal(context, concept_uri, ONTOS.promotionType)
         source_file = self._get_literal(context, concept_uri, ONTOS.sourceFile)
+        # Object in an external model it was imported from (e.g. "erwin:<model>/<object>")
+        source_id = self._get_literal(context, concept_uri, ONTOS.sourceId)
 
         # Owners
         owners = []
@@ -4662,6 +4695,7 @@ class SemanticModelsManager(SearchableAsset):
             "review_comment": review_comment,
             "review_decision": review_decision,
             "source_file": source_file,
+            "source_id": source_id,
             "owners": owners,
         }
 
@@ -4784,6 +4818,7 @@ class SemanticModelsManager(SearchableAsset):
                     "review_comment": meta.get("review_comment"),
                     "review_decision": meta.get("review_decision"),
                     "source_file": meta.get("source_file"),
+                    "source_id": meta.get("source_id"),
                     "tagged_assets": [],
                     "properties": [],
                 }

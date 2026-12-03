@@ -126,6 +126,7 @@ Re-imports change the label, definition and synonyms of a concept in the concept
 | Setting | Default | Meaning |
 |---|---|---|
 | `MODEL_IMPORT_MAX_BYTES` (environment) | 104857600 (100 MiB) | Largest accepted upload |
+| `MODEL_IMPORT_MAX_JSON_BYTES` (environment) | 52428800 (50 MiB) | Largest accepted JSON export. JSON is read into memory whole; erwin's JSON is about four times denser than its XML, so this covers models several times larger than 100 entities. Larger models: use the XML export |
 | Run expiry | 7 days | A previewed run that is not confirmed expires and its stored model is dropped |
 | Concurrent runs | 2 per user, 1 per model | A second import of a model waits until the first finishes |
 | Stuck runs | 30 minutes | A run that makes no progress for 30 minutes (e.g. after a server restart) is marked failed, which frees the model for a new import |

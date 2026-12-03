@@ -202,11 +202,13 @@ async def list_runs(
     db: DBSessionDep,
     current_user: CurrentUserDep,
     limit: int = 50,
+    source_model_id: Optional[str] = None,
     manager: ModelImportManager = Depends(_get_manager),
 ):
     await _require_read(current_user, request)
     user_id = None if await _is_admin(current_user, request) else current_user.email
-    return [_summary(r) for r in manager.list_runs(db, user_id, limit=max(1, min(limit, 200)))]
+    runs = manager.list_runs(db, user_id, limit=max(1, min(limit, 200)), source_model_id=source_model_id)
+    return [_summary(r) for r in runs]
 
 
 @router.get("/runs/{run_id}", response_model=ModelImportRunDetail, summary="A model import run")

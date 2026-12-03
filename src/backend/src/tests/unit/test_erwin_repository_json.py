@@ -362,3 +362,120 @@ class TestJsonPhysicalNames:
         names = {a.physical_name for e in m.entities for a in e.attributes}
         assert names and all(len(n) <= 10 for n in names)
         assert not any("object(s) of" in w for w in m.warnings)
+
+
+class TestReviewRules:
+    """Builder and mapping rules tightened in review."""
+
+    def _build(self, objects, source_format="erwin_xml", model_props=None):
+        from src.model_import.erwin.builder import build_model
+        from src.model_import.erwin.xml_reader import RawModel, RawObject
+        raw = [RawObject(id="M", type="Model", name="m", parent_id=None, props={"Name": ["m"], **(model_props or {})})]
+        raw += [RawObject(id=i, type=t, name=n, parent_id=p, props=props) for i, t, n, p, props in objects]
+        return build_model(RawModel(root_attributes={}, objects=raw), source_format=source_format)
+
+    def _parent_child(self, rel_null=None, domain_null="1"):
+        rel = {"Parent_Entity_Ref": ["P"], "Child_Entity_Ref": ["C"], "Type": ["7"]}
+        if rel_null:
+            rel["Null_Option_Type"] = [rel_null]
+        return [
+            ("D", "Domain", "d", "M", {"Name": ["d"], "Logical_Data_Type": ["text"], "Null_Option_Type": [domain_null]}),
+            ("P", "Entity", "P", "M", {}),
+            ("PK1", "Attribute", "Key", "P", {"Parent_Domain_Ref": ["D"]}),
+            ("PKG", "Key_Group", "XPKP", "P", {"Key_Group_Type": ["PK"]}),
+            ("PKM", "Key_Group_Member", "m", "PKG", {"Attribute_Ref": ["PK1"]}),
+            ("C", "Entity", "C", "M", {}),
+            ("FK1", "Attribute", "Key", "C", {"Parent_Domain_Ref": ["D"], "Parent_Attribute_Ref": ["PK1"],
+                                              "Parent_Relationship_Ref": ["R"]}),
+            ("R", "Relationship", "R/1", "M", rel),
+        ]
+
+    def test_relationship_optionality_uses_stated_null_options_only(self):
+        # The FK column's only null option is its domain's ("Not Null"); that
+        # default must not decide whether the relationship is optional.
+        m = self._build(self._parent_child(domain_null="1"))
+        assert m.relationships[0].optional is None
+        fk = m.entities[1].attributes[0]
+        assert fk.nullable is False  # domain fallback, applied afterwards
+
+    def test_json_relationship_rule_beats_the_domain(self):
+        m = self._build(self._parent_child(rel_null="101", domain_null="0"), source_format="erwin_json")
+        assert m.entities[1].attributes[0].nullable is False
+
+    def test_json_columns_default_to_nullable(self):
+        m = self._build(self._parent_child(rel_null="100", domain_null=""), source_format="erwin_json")
+        assert m.entities[1].attributes[0].nullable is True
+
+    def test_truncated_names_stay_unique(self):
+        m = self._build([
+            ("N", "Naming_Options", "PhysicalAttributeNamingOption", "M",
+             {"Name": ["PhysicalAttributeNamingOption"], "Max_Length": ["14"]}),
+            ("E", "Entity", "E", "M", {}),
+            ("A1", "Attribute", "Assignment Start Local", "E", {}),
+            ("A2", "Attribute", "Assignment Start UTC", "E", {}),
+        ], source_format="erwin_json")
+        names = [a.physical_name for a in m.entities[0].attributes]
+        assert names == ["Assignment_Sta", "Assignment_S_2"]
+        assert all(len(n) <= 14 for n in names)
+
+    def test_logical_model_type_is_logical_only(self):
+        m = self._build([("E", "Entity", "E", "M", {}), ("A", "Attribute", "A", "E", {})],
+                        model_props={"Type": ["1"]})
+        assert m.is_logical_only()
+
+    def test_attribute_less_entities_do_not_make_a_model_logical_only(self):
+        m = self._build([
+            ("E1", "Entity", "E1", "M", {}),
+            ("E2", "Entity", "E2", "M", {}),
+            ("A", "Attribute", "A", "E2", {"Physical_Data_Type": ["INTEGER"]}),
+        ], model_props={"Type": ["3"]})
+        assert not m.is_logical_only()
+
+    def test_contract_names_match_json_naming(self):
+        from src.model_import.erwin.map_contracts import _column_name, table_name
+        m = self._build([("E", "Entity", "Staff's Record", "M", {}),
+                         ("A", "Attribute", "Employee's-Id", "E", {"Physical_Data_Type": ["INTEGER"]})],
+                        model_props={"Type": ["3"]})
+        e = m.entities[0]
+        assert table_name(e) == "Staff_s_Record"
+        assert _column_name(e.attributes[0]) == "Employee_s_Id"
+
+
+def test_json_size_limit(monkeypatch, tmp_path):
+    import io
+    from src.model_import.erwin import parse
+    monkeypatch.setattr(parse, "MODEL_IMPORT_MAX_JSON_BYTES", 100)
+    with pytest.raises(ErwinParseError, match="XML"):
+        parse_erwin(io.BytesIO(b"[" + b" " * 200 + b"]"))
+
+
+class TestUnifiedColumns:
+    """erwin unifies migrated attributes of the same name into one column."""
+
+    def _model(self, source_format="erwin_xml"):
+        b = TestReviewRules()
+        return b._build([
+            ("E", "Entity", "E", "M", {}),
+            ("A1", "Attribute", "Org Id", "E", {"Physical_Name": ["Org_Id"], "Physical_Data_Type": ["INTEGER"]}),
+            ("A2", "Attribute", "Name", "E", {"Physical_Name": ["Name"], "Physical_Data_Type": ["TEXT"]}),
+            ("A3", "Attribute", "Org Id", "E", {"Physical_Name": ["Org_Id"], "Physical_Data_Type": ["INTEGER"]}),
+            ("K", "Key_Group", "XPKE", "E", {"Key_Group_Type": ["PK"]}),
+            ("KM", "Key_Group_Member", "m", "K", {"Attribute_Ref": ["A3"]}),
+        ], source_format=source_format, model_props={"Type": ["3"]})
+
+    def test_one_contract_column_per_name(self):
+        from src.model_import.erwin.map_contracts import table_columns
+        m = self._model()
+        cols = table_columns(m, m.entities[0])
+        assert [a.id for a in cols] == ["A3", "A2"]  # the key member stands for Org_Id
+
+    def test_equal_full_names_stay_equal_when_cut(self):
+        b = TestReviewRules()
+        m = b._build([
+            ("N", "Naming_Options", "PhysicalAttributeNamingOption", "M",
+             {"Name": ["PhysicalAttributeNamingOption"], "Max_Length": ["8"]}),
+            ("E", "Entity", "E", "M", {}),
+            ("A1", "Attribute", "Organisation Identifier", "E", {}),
+            ("A2", "Attribute", "Organisation Identifier", "E", {}),
+        ], source_format="erwin_json")
+        assert [a.physical_name for a in m.entities[0].attributes] == ["Organisa", "Organisa"]

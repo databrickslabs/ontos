@@ -22,11 +22,14 @@ class ModelImportRunsRepository:
         return db.query(ModelImportRunDb).filter(ModelImportRunDb.id == run_id).first()
 
     def list(
-        self, db: Session, *, user_id: Optional[str] = None, limit: int = 50, skip: int = 0,
+        self, db: Session, *, user_id: Optional[str] = None, source_model_id: Optional[str] = None,
+        limit: int = 50, skip: int = 0,
     ) -> List[ModelImportRunDb]:
         q = db.query(ModelImportRunDb)
         if user_id is not None:
             q = q.filter(ModelImportRunDb.user_id == user_id)
+        if source_model_id is not None:
+            q = q.filter(ModelImportRunDb.source_model_id == source_model_id)
         return q.order_by(desc(ModelImportRunDb.created_at)).offset(skip).limit(limit).all()
 
     def latest_completed_for_model(

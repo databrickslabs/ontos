@@ -241,8 +241,8 @@ def test_grouping_change_creates_new_groups(manager, db_session, uc):
 
 @pytest.mark.parametrize("writes_links,rebuilds", [(True, [True]), (False, [])])
 def test_worker_thread_isolates_shared_sessions(manager, monkeypatch, writes_links, rebuilds):
-    """The contracts worker binds its own Session, defers graph sync, and rebuilds
-    the graph on the loop only when it wrote links."""
+    """The contracts worker binds its own Session, defers graph sync, and applies
+    the links it wrote to the knowledge graph on the loop."""
     import asyncio
     from src.common.thread_session import bound_session
     from src.controller import semantic_links_manager as slm
@@ -253,11 +253,11 @@ def test_worker_thread_isolates_shared_sessions(manager, monkeypatch, writes_lin
         seen["bound"] = bound_session() is not None and session_factory() is bound_session()
         seen["deferred"] = slm.graph_sync_deferred()
         if writes_links:
-            slm._deferred.state.changes += 1
+            slm._deferred.state.changes.append(("add", "data_contract", "c1", "urn:x:A"))
 
     rebuilt = []
     monkeypatch.setattr(manager, "_execute_contracts", fake_execute)
-    monkeypatch.setattr(manager, "_rebuild_semantic_graph", lambda: rebuilt.append(True))
+    monkeypatch.setattr(manager, "_apply_link_changes", lambda changes: rebuilt.append(len(changes) == 1))
 
     loop = asyncio.new_event_loop()
     try:

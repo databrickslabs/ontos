@@ -27,7 +27,6 @@ describe('ErwinSourceBadge', () => {
 
   it('names the model and opens its latest completed run', async () => {
     get.mockResolvedValue({ data: [
-      { id: 'r-other', status: 'completed', source_model_id: '{M-2}+00000001', source_model_name: 'Other' },
       { id: 'r-failed', status: 'failed', source_model_id: '{M-1}+00000001', source_model_name: 'Workforce' },
       { id: 'r-ok', status: 'completed', source_model_id: '{M-1}+00000001', source_model_name: 'Workforce' },
     ] });
@@ -35,6 +34,15 @@ describe('ErwinSourceBadge', () => {
     const badge = await screen.findByText(/Workforce/);
     fireEvent.click(badge);
     expect(navigate).toHaveBeenCalledWith('/model-imports/r-ok');
+    expect(get.mock.calls[0][0]).toContain('source_model_id=%7BM-1%7D%2B00000001')
+  });
+
+  it('falls back to the import history when the lookup fails', async () => {
+    get.mockRejectedValue(new Error('403'));
+    render(<MemoryRouter><ErwinSourceBadge sourceId={SOURCE} /></MemoryRouter>);
+    await waitFor(() => expect(get).toHaveBeenCalled());
+    fireEvent.click(screen.getByText(/erwin model/));
+    expect(navigate).toHaveBeenCalledWith('/model-imports');
   });
 
   it('falls back to the import history when no run is visible', async () => {

@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 from typing import Dict, List, Optional
 
 from src.model_import.erwin.ir import ErwinEntity, ErwinModel
-from src.model_import.erwin.map_contracts import _column_name, table_name
+from src.model_import.erwin.map_contracts import _column_name, table_columns, table_name
 from src.model_import.erwin.types import databricks_type_for, same_type
 from src.models.model_import import ModelImportOptions
 
@@ -69,7 +69,9 @@ def table_drift(entity: ErwinEntity, uc_columns: List[UcColumn], dbms: str,
     """
     drift = TableDrift()
     by_name = {c.name.lower(): c for c in uc_columns}
-    modeled = [a for a in entity.attributes if (model.in_physical(a) if model else not a.logical_only)]
+    modeled = table_columns(model, entity) if model is not None else [
+        a for a in entity.attributes if not a.logical_only
+    ]
     modeled_names = set()
     pk_ids = pk_ids if pk_ids is not None else (
         set(entity.primary_key().attribute_ids) if entity.primary_key() else set()

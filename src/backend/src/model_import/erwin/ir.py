@@ -159,14 +159,18 @@ class ErwinModel(BaseModel):
     _logical_only: Optional[bool] = PrivateAttr(default=None)
 
     def is_logical_only(self) -> bool:
-        """No entity or attribute is part of the physical model.
+        """A pure logical design: a Logical model, or no entity or attribute is
+        part of the physical model.
 
-        Such a model is a pure logical design; contracts then use it as the
-        table design instead of dropping every column.
+        Contracts then use the logical design as the table design instead of
+        dropping every column.
         """
         if self._logical_only is None:
-            self._logical_only = bool(self.entities) and all(
-                e.logical_only or all(a.logical_only for a in e.attributes) for e in self.entities
+            with_attributes = [e for e in self.entities if e.attributes]
+            self._logical_only = self.model_type == ModelType.LOGICAL or (
+                bool(with_attributes)
+                and all(e.logical_only or all(a.logical_only for a in e.attributes) for e in with_attributes)
+                and all(e.logical_only for e in self.entities if not e.attributes)
             )
         return self._logical_only
 

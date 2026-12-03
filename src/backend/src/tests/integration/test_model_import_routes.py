@@ -130,3 +130,12 @@ def test_cancel(api):
     assert resp.status_code == 200
     assert resp.json()["status"] == "cancelled"
     assert api.post(f"/api/model-import/runs/{run['id']}/cancel").status_code == 409
+
+
+def test_list_runs_filters_by_model(api):
+    run = _upload(api, FIXTURE.read_bytes(), {"import_physical": False}).json()
+    model_id = run["source_model_id"]
+    assert model_id
+    mine = api.get("/api/model-import/runs", params={"source_model_id": model_id}).json()
+    assert mine and all(r["source_model_id"] == model_id for r in mine)
+    assert api.get("/api/model-import/runs", params={"source_model_id": "{NOPE}+0"}).json() == []

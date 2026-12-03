@@ -23,10 +23,11 @@ _deferred = threading.local()
 
 
 class DeferredGraphSync:
-    """State of a ``deferred_graph_sync`` block: how many link triples it wrote."""
+    """State of a ``deferred_graph_sync`` block: the link changes it persisted,
+    as ``(kind, entity_type, entity_id, iri)`` with kind ``add`` / ``remove``."""
 
     def __init__(self) -> None:
-        self.changes = 0
+        self.changes: List[tuple] = []
 
 
 @contextmanager
@@ -37,7 +38,8 @@ def deferred_graph_sync() -> Iterator[DeferredGraphSync]:
     belong to the request handlers. Inside this block a link's rdf_triples row
     is written and committed through the link manager's own Session (as the
     normal path commits it through the shared one), and the in-memory graph is
-    left alone; the caller rebuilds it on the event loop when ``changes`` > 0.
+    left alone; the caller applies ``changes`` to it on the event loop
+    (``SemanticModelsManager.apply_semantic_link_changes``).
     """
     previous = getattr(_deferred, "state", None)
     state = DeferredGraphSync()
@@ -481,21 +483,27 @@ class SemanticLinksManager:
             self._db.add(db_obj)
         return db_obj
 
-    def _write_deferred(self, write) -> None:
-        """A link triple write in deferred mode; failures are logged like the normal path."""
+    def _write_deferred(self, change: tuple, write) -> None:
+        """A link triple write in deferred mode; failures are logged like the normal path.
+
+        Callers have committed the link itself, so a rollback here only drops
+        this triple and leaves the Session usable for the rest of the work.
+        """
         try:
             with self._db.begin_nested():
                 write()
             self._db.commit()
-            _deferred.state.changes += 1
+            _deferred.state.changes.append(change)
         except Exception as e:
-            logger.warning(f"Failed to persist semantic link triple: {e}")
+            self._db.rollback()
+            logger.warning("Failed to persist semantic link triple: %s", e)
 
     def _add_to_graph(self, entity_type: str, entity_id: str, iri: str, created_by) -> None:
         """Incrementally update the in-memory RDF graph via the shared manager on app.state."""
         if graph_sync_deferred():
             from src.controller.semantic_models_manager import persist_semantic_link_triple
-            self._write_deferred(lambda: persist_semantic_link_triple(self._db, entity_type, entity_id, iri, created_by))
+            self._write_deferred(("add", entity_type, entity_id, iri),
+                                 lambda: persist_semantic_link_triple(self._db, entity_type, entity_id, iri, created_by))
             return
         try:
             manager = self._models_manager()
@@ -516,7 +524,8 @@ class SemanticLinksManager:
     def _remove_from_graph(self, entity_type: str, entity_id: str, iri: str) -> None:
         if graph_sync_deferred():
             from src.controller.semantic_models_manager import delete_semantic_link_triple
-            self._write_deferred(lambda: delete_semantic_link_triple(self._db, entity_type, entity_id, iri))
+            self._write_deferred(("remove", entity_type, entity_id, iri),
+                                 lambda: delete_semantic_link_triple(self._db, entity_type, entity_id, iri))
             return
         try:
             manager = self._models_manager()

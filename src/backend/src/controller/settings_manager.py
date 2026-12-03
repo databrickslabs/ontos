@@ -2744,6 +2744,12 @@ class SettingsManager(ThreadBoundDb):
             #    logger.warning("Attempted to delete the default Admin role.")
             #    raise ValueError("Cannot delete the default Admin role.")
 
+            # Remove request/approval rules involving this role first. Rows where the
+            # role is the requester have no FK, and SQLite does not enforce the
+            # CASCADE; expire so the role's rule collections reload empty (#1787).
+            role_hierarchy_repo.delete_role_hierarchy_for_role(self._db, role_id)
+            self._db.expire(role_db)
+
             self.app_role_repo.remove(db=self._db, id=role_id)
             self._db.commit()
             logger.info(f"Successfully deleted role with ID: {role_id}")

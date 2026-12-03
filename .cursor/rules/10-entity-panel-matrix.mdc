@@ -64,6 +64,7 @@ These tables use an `entity_type` + `entity_id` pattern to link to any entity.
 | `ImpactAnalysisPanel` | `components/common/impact-analysis-panel.tsx` | `entityType`, `entityId` |
 | `VersionHistoryPanel` | `components/data-contracts/version-history-panel.tsx` | `contractId` (DataContract only) |
 | `NodeLinksPanel` | `components/knowledge/node-links-panel.tsx` | concept props (Concept only) |
+| `ErwinSourceBadge` | `components/model-import/erwin-source-badge.tsx` | `sourceId` (concept `source_id`, `erwin:<model>/<object>`) |
 
 ---
 
@@ -91,6 +92,7 @@ Legend: **Y** = yes, show/support | **—** = no, hide/skip | **Σ** = show summ
 | **Lineage** | — | Y | Y | — | — | — |
 | **Impact Analysis** | — | — | — | Y | — | — |
 | **Version History** | — | — | Y | — | — | — |
+| **Provenance badge (erwin)** | — | — | Y | — | Y | — |
 
 ### Notes – Tier 1
 
@@ -100,6 +102,10 @@ Legend: **Y** = yes, show/support | **—** = no, hide/skip | **Σ** = show summ
 - **DataDomain quality:** same as costs – aggregate-only from child products.
 - **DataProduct quality:** uses `productAggregation` prop to auto-roll-up scores
   from child contracts. Also accepts direct product-level measurements.
+- **Provenance badge (erwin):** objects created by an erwin model import show
+  "Source: erwin · <model>". Contracts read it from their `erwin.*` custom
+  properties (plus a "Removed from the model" badge); concepts from `source_id`
+  (`ontos:sourceId`) via `ErwinSourceBadge` in the Details panel.
 - **Team, Project, BusinessRole, ProcessWorkflow, GenieSpace, SemanticModel, MdmConfig,
   AssetReview** currently have **no** polymorphic panel integration. If panels are
   added later, update this matrix.

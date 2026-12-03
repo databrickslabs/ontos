@@ -184,6 +184,7 @@
     "label": "Bron",
     "title": "Geïmporteerd uit een erwin-datamodel",
     "badge": "erwin · {{model}}",
-    "removed": "Verwijderd uit het model"
+    "removed": "Verwijderd uit het model",
+    "erwinModel": "erwin-model"
   }
 }

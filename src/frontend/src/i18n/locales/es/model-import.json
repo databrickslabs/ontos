@@ -184,6 +184,7 @@
     "label": "Origen",
     "title": "Importado desde un modelo de datos de erwin",
     "badge": "erwin · {{model}}",
-    "removed": "Eliminado del modelo"
+    "removed": "Eliminado del modelo",
+    "erwinModel": "modelo de erwin"
   }
 }

@@ -123,6 +123,8 @@ class TestFirstImport:
         assert (customer, RDF.type, OWL.Class) in g
         assert semantic.get_concept(str(customer))["comment"] == "A party that has placed at least one order."
         assert semantic.get_concept(str(customer))["status"] == "draft"
+        # Provenance for the "Source: erwin" badge
+        assert semantic.get_concept(str(customer))["source_id"] == "erwin:{M-SALES}+00000000/{E-CUST}+00000000"
 
         email = _iri("customer.email-address")
         assert (email, RDF.type, OWL.DatatypeProperty) in g

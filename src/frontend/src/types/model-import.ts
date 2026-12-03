@@ -143,6 +143,7 @@ export interface ModelImportRunSummary {
   status: ModelImportStatus;
   source_kind: string;
   source_filename: string | null;
+  source_model_id: string | null;
   source_model_name: string | null;
   source_model_version: string | null;
   progress_message: string | null;

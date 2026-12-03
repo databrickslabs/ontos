@@ -50,6 +50,7 @@ class ModelImportRunSummary(BaseModel):
     status: str
     source_kind: str
     source_filename: Optional[str] = None
+    source_model_id: Optional[str] = None
     source_model_name: Optional[str] = None
     source_model_version: Optional[str] = None
     progress_message: Optional[str] = None

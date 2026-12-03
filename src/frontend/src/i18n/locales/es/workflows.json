@@ -93,6 +93,13 @@
       "generate_pdf": "Generar PDF",
       "deliver": "Entregar"
     },
+    "layout": {
+      "rearrange": "Reorganizar",
+      "rearrangeHint": "Organizar todos los pasos automáticamente",
+      "confirmTitle": "¿Reorganizar todos los pasos?",
+      "confirmDescription": "Los pasos se organizan automáticamente. Su diseño actual se reemplaza al guardar.",
+      "confirmAction": "Reorganizar"
+    },
     "discard": {
       "description": "Tienes cambios sin guardar en este flujo de trabajo. Si sales ahora, se perderán tus cambios.",
       "stay": "Permanecer",
@@ -209,13 +216,28 @@
       "selectSource": "Selecciona el origen",
       "sourceCurrentUser": "Usuario actual",
       "sourceProjectName": "Nombre del proyecto",
-      "sourceTimestamp": "Marca de tiempo"
+      "sourceTimestamp": "Marca de tiempo",
+      "valueMode": "Valor",
+      "modeFixed": "Valor fijo",
+      "modeSource": "Valor de la ejecución",
+      "modeNone": "Sin valor",
+      "fixedValue": "Valor de la etiqueta",
+      "fixedValuePlaceholder": "p. ej., confidencial",
+      "selectValue": "Seleccione un valor",
+      "noValueHelp": "La etiqueta se asigna sin valor. Se conserva el valor que la entidad ya tenga para esta etiqueta.",
+      "sourceEntityName": "Nombre de la entidad",
+      "tagNotFound": "Ninguna etiqueta tiene este nombre. El paso solo la establece para los pasos siguientes de la ejecución.",
+      "fixedValueRequired": "Introduzca un valor o elija «Sin valor» para asignar la etiqueta sin valor."
     },
     "approval": {
       "approversRole": "Aprobadores (rol)",
       "selectRole": "Selecciona el rol",
       "additionalApproversAria": "Aprobadores adicionales",
-      "timeoutDays": "Tiempo de espera (días)"
+      "timeoutDays": "Tiempo de espera (días)",
+      "timeoutDaysHelp": "0 significa sin tiempo de espera; déjalo vacío para el valor predeterminado (7 días).",
+      "requireAll": "Requerir a todos los aprobadores",
+      "requireAllHelp": "Cada aprobador decide: un usuario por sí mismo, cualquier miembro por un grupo o rol. Cualquier rechazo hace fallar el paso.",
+      "timeoutNotEnforced": "Aún no se aplica: una aprobación pendiente no caduca."
     },
     "assetReview": {
       "reviewerRole": "Rol de revisor",
@@ -310,10 +332,17 @@
       "duplicateStepIds": "Dos pasos tienen el mismo ID.",
       "stepUnknownReference": "El paso \"{{step}}\" dirige su rama de {{branch}} a \"{{target}}\", que no está en el workflow.",
       "stepConfigMissing": "Al paso \"{{step}}\" le faltan ajustes obligatorios: {{fields}}.",
+      "assignTagValueSourceUnknown": "El paso «{{step}}» usa la fuente de valor desconocida «{{source}}».",
       "branch": {
         "on_pass": "éxito",
         "on_fail": "fallo"
       }
+    },
+    "edgeLabels": {
+      "pass": "Aprobado",
+      "fail": "Fallido",
+      "true": "Verdadero",
+      "false": "Falso"
     }
   },
   "approvalResponse": {
@@ -343,10 +372,16 @@
       "processFailed": "No se pudo procesar la aprobación.",
       "processFailedRetry": "No se pudo procesar la aprobación. Inténtalo de nuevo.",
       "entityApproved": "{{name}} se ha aprobado.",
-      "entityRejected": "{{name}} se ha rechazado."
+      "entityRejected": "{{name}} se ha rechazado.",
+      "decisionRecorded": "Decisión registrada",
+      "waitingForApprovers_one": "Falta {{count}} aprobador más.",
+      "waitingForApprovers_other": "Faltan {{count}} aprobadores más."
     },
     "errors": {
-      "own_owner_approval": "Esta aprobación corresponde a los propietarios; no puedes aprobar tu propia solicitud."
+      "own_owner_approval": "Esta aprobación corresponde a los propietarios; no puedes aprobar tu propia solicitud.",
+      "approval_already_decided": "Ya has decidido esta aprobación.",
+      "approval_not_an_approver": "Solo los aprobadores de este paso pueden decidirlo.",
+      "approval_no_longer_pending": "Esta aprobación ya se ha decidido."
     },
     "entityTypes": {
       "entity": "Entidad",
@@ -487,7 +522,8 @@
     "stepErrors": {
       "approval_rejected": "Solicitud denegada",
       "rule_entity_load_failed": "No se pudo cargar {{entityType}} {{entityId}} para evaluar la regla",
-      "rule_entity_not_found": "No se encontró {{entityType}} {{entityId}}, por lo que no se puede evaluar la regla"
+      "rule_entity_not_found": "No se encontró {{entityType}} {{entityId}}, por lo que no se puede evaluar la regla",
+      "cancelled_by_admin": "Cancelado por un administrador ({{by}})"
     },
     "states": {
       "pending": "Pendiente",
@@ -496,6 +532,10 @@
       "failed": "Fallido",
       "skipped": "Omitido",
       "waiting": "En espera"
+    },
+    "conditionalBranch": {
+      "true": "La condición fue verdadera: se siguió la rama verdadera",
+      "false": "La condición fue falsa: se siguió la rama falsa"
     },
     "executionStates": {
       "pending": "Pendiente",
@@ -757,6 +797,7 @@
       "loadDefaultsFailed": "No se pudieron cargar los flujos de trabajo predeterminados",
       "cancelSuccess": "Ejecución cancelada correctamente",
       "cancelFailed": "No se pudo cancelar la ejecución",
+      "approvalCancelled": "Aprobación cancelada. El flujo de trabajo siguió su camino de rechazo; estado: {{status}}.",
       "retryStarted": "Reintento de ejecución iniciado",
       "retryFailed": "No se pudo reintentar la ejecución",
       "executionDeleteSuccess": "Ejecución eliminada correctamente",
@@ -767,6 +808,7 @@
       "approveFailed": "No se pudo aprobar el flujo de trabajo",
       "rejectResumeSuccess": "Flujo de trabajo rechazado y reanudado",
       "rejectFailed": "No se pudo rechazar el flujo de trabajo",
+      "forceDecisionRequireAll": "Solo los aprobadores pueden decidir este paso (todos deben decidir). En su lugar, puedes cancelar la ejecución.",
       "noChanges": "Sin cambios",
       "allAlreadyEnabled": "Todos los flujos de trabajo seleccionados ya están habilitados.",
       "allAlreadyDisabled": "Todos los flujos de trabajo seleccionados ya están deshabilitados.",

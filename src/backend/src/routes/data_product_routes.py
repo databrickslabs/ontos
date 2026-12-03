@@ -81,20 +81,17 @@ def _caller_can_read_product(request, db, current_user, manager, product) -> boo
     by whoever can decide an open review or approval of it
     (``caller_is_pending_reviewer``, #1117).
     This stops a consumer from reading an unpublished product by its id
-    (ONT-NEG-011). Fails closed on error; the database lookups run in
-    savepoints, so a failed one doesn't abort the caller's transaction (the
-    approvals queue checks row after row).
+    (ONT-NEG-011). The published and ownership rules live in
+    ``src.common.product_read_rule`` (shared with the assistant tools). Fails
+    closed on error; the database lookups run in savepoints, so a failed one
+    doesn't abort the caller's transaction (the approvals queue checks row
+    after row).
     """
+    from src.common import product_read_rule as rule
+
     product_id = str(getattr(product, "id", "") or "")
     try:
-        from types import SimpleNamespace
-        from src.common.version_visibility import is_visible_consumer
-
-        # Normalize status (may be an enum on the API model) for the
-        # consumer-visibility check (active/deprecated are readable by all).
-        raw_status = getattr(product, "status", None)
-        status_str = raw_status.value if hasattr(raw_status, "value") else str(raw_status or "")
-        if is_visible_consumer(SimpleNamespace(status=status_str)):
+        if rule.is_published_product(product):
             return True
         if _caller_owns_product_or_denies(request, db, current_user, product):
             return True
@@ -132,90 +129,38 @@ def _caller_owns_product(request, db, current_user, product) -> bool:
 
     Admin: data-products ADMIN, incl. via an in-app role override. Owner: the
     draft owner, a member of the owning team, or a member of the product's
-    project. The read gate's ownership facts, also required to request a review
-    (whose named reviewer then reads the product, #1117). May raise: callers
-    fail closed.
+    project (``src.common.product_read_rule``, membership resolved against this
+    product only, ONT-NEG-011). The read gate's ownership facts, also required
+    to request a review (whose named reviewer then reads the product, #1117).
+    May raise: callers fail closed.
     """
-    auth_manager = getattr(request.app.state, "authorization_manager", None)
-    settings_manager = getattr(request.app.state, "settings_manager", None)
-    caller_email = current_user.email if current_user else None
-    user_groups = current_user.groups if current_user else []
+    from src.common import product_read_rule as rule
 
-    if auth_manager and current_user:
-        applied_role_id = (
-            settings_manager.get_applied_role_override_for_user(caller_email)
-            if settings_manager else None
-        )
-        if applied_role_id and settings_manager:
-            eff = settings_manager.get_feature_permissions_for_role_id(applied_role_id)
-        else:
-            eff = auth_manager.get_user_effective_permissions(user_groups or [], None)
-        if auth_manager.has_permission(eff, DATA_PRODUCTS_FEATURE_ID, FeatureAccessLevel.ADMIN):
-            return True
-
-    # Non-admin: grant only if the caller genuinely OWNS *this* product.
-    #
-    # ONT-NEG-011 follow-up (PR #535 was ineffective): the prior fix
-    # resolved the caller's scope via ``projects_manager.get_user_projects``
-    # and then checked membership of ``manager.list_products(...)``. But
-    # ``get_user_projects`` treats *any* group whose name merely contains
-    # the substring "admin" (e.g. the ubiquitous workspace ``admins``
-    # group) as a global admin and returns EVERY project. A Data Consumer
-    # in such a group therefore got ``caller_project_ids`` = all projects,
-    # which matched the draft's ``project_id`` in ``list_products`` and
-    # leaked the draft. We must NOT trust that broad, substring-admin
-    # scope. Instead resolve the three ownership facts against THIS product
-    # only, using membership-based checks (no substring-admin shortcut):
-    #   * draft_owner_id == caller (creator ownership)
-    #   * owner_team_id in caller's real team memberships
-    #   * project_id where the caller is a genuine project member
-    from src.controller.teams_manager import teams_manager
-    from src.controller.projects_manager import projects_manager
-
-    if not caller_email:
-        return False
-
-    owner_email = getattr(product, "draft_owner_id", None)
-    if owner_email and str(owner_email).lower() == str(caller_email).lower():
+    if rule.is_product_read_admin(request, current_user):
         return True
+    return rule.caller_owns_product(
+        db,
+        product,
+        caller_email=current_user.email if current_user else None,
+        caller_groups=(current_user.groups if current_user else None) or [],
+    )
 
-    product_team_id = getattr(product, "owner_team_id", None)
-    if product_team_id:
-        try:
-            with db.begin_nested():
-                user_teams = teams_manager.get_teams_for_user(db, caller_email, user_groups)
-            if any(str(getattr(t, "id", None)) == str(product_team_id) for t in user_teams):
-                return True
-        except Exception:
-            logger.exception(
-                "Team-membership resolution failed for %s in product read gate",
-                caller_email,
-            )
 
-    product_project_id = getattr(product, "project_id", None)
-    if product_project_id:
-        try:
-            from src.common.config import get_settings
-            # ``is_user_project_member`` uses configured admin groups
-            # (is_user_admin), not a substring match, and verifies real
-            # team membership of the project — so it does not over-grant.
-            with db.begin_nested():
-                is_member = projects_manager.is_user_project_member(
-                    db=db,
-                    user_identifier=caller_email,
-                    user_groups=user_groups or [],
-                    project_id=str(product_project_id),
-                    settings=get_settings(),
-                )
-            if is_member:
-                return True
-        except Exception:
-            logger.exception(
-                "Project-membership resolution failed for %s in product read gate",
-                caller_email,
-            )
+def readable_product(
+    product_id: str,
+    request: Request,
+    db: DBSessionDep,
+    current_user: CurrentUserDep,
+    manager: DataProductsManager = Depends(get_data_products_manager),
+):
+    """The path's product, when the caller may read it (the rule of the product page).
 
-    return False
+    A product the caller can't read answers the same 404 as a missing one.
+    """
+    product = manager.get_product(product_id)
+    if product is None or not _caller_can_read_product(request, db, current_user, manager, product):
+        raise HTTPException(status_code=404, detail="Data product not found")
+    return product
 
 
 # --- Lifecycle transitions (minimal) ---
@@ -1344,8 +1289,6 @@ async def get_product_linked_assets(
 
         try:
             accessible = dpm.list_products(
-                skip=0,
-                limit=10_000,
                 is_admin=False,
                 caller_email=caller_email,
                 caller_team_ids=caller_team_ids,
@@ -1594,7 +1537,7 @@ async def get_published_products(
     Optional ``scope`` narrows results to a single publication scope (case-insensitive).
     """
     try:
-        published_products = manager.get_published_products(limit=10000, scope=scope)
+        published_products = manager.get_published_products(scope=scope)
         logger.info(
             f"Retrieved {len(published_products)} published data products (scope={scope or 'all'})"
         )
@@ -1612,7 +1555,7 @@ async def get_my_subscriptions(
     current_user: CurrentUserDep,
     manager: DataProductsManager = Depends(get_data_products_manager),
     skip: int = 0,
-    limit: int = 100
+    limit: Optional[int] = None
 ):
     """Get all data products the current user is subscribed to."""
     if not current_user or not current_user.username:
@@ -1804,9 +1747,8 @@ async def get_data_products(
             wanted_domains.add(domain_id)
 
         # The domain filter is applied in-process (domain_ids are attached per product
-        # by the manager), so a domain-filtered request must load the full candidate set
-        # rather than the default page — otherwise products assigned to the domain past
-        # the first page would be silently dropped.
+        # by the manager), so the manager must return the full candidate set — it
+        # does by default (no limit, #1295).
         list_kwargs = dict(
             project_id=project_id,
             is_admin=is_admin,
@@ -1815,8 +1757,6 @@ async def get_data_products(
             caller_project_ids=caller_project_ids,
             include_history=include_history,
         )
-        if wanted_domains:
-            list_kwargs["limit"] = 10000
         products = manager.list_products(**list_kwargs)
 
         if wanted_domains:
@@ -2181,6 +2121,10 @@ async def update_data_product(
 
     Validates that users can only update products belonging to projects
     they are members of (if the product has a project_id).
+
+    publication_scope, published_at and published_by are read-only: they are
+    accepted in the body (so a GET body can be sent back as is) but ignored.
+    Use POST /data-products/{id}/publish, /set-publication-scope or /unpublish.
     """
     # Parse and validate JSON body
     try:
@@ -2695,7 +2639,7 @@ async def get_product_subscribers(
     current_user: CurrentUserDep,
     manager: DataProductsManager = Depends(get_data_products_manager),
     skip: int = 0,
-    limit: int = 100,
+    limit: Optional[int] = None,
     _: bool = Depends(PermissionChecker(DATA_PRODUCTS_FEATURE_ID, FeatureAccessLevel.READ_WRITE))
 ):
     """Get all subscribers for a data product.

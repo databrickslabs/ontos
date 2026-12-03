@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
-import { AlertTriangle, Loader2 } from 'lucide-react';
+import { AlertTriangle } from 'lucide-react';
 import {
   Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
 } from '@/components/ui/dialog';
@@ -12,6 +12,7 @@ import { useToast } from '@/hooks/use-toast';
 import type {
   AssetCodedWarning, AssetDescriptionResetResult, AssetUcCommentPreview,
 } from '@/types/asset';
+import { ActionSpinner } from '@/components/ui/action-spinner';
 
 const PREFIX = 'assets:descriptionReset';
 
@@ -165,7 +166,7 @@ export function DescriptionResetDialog({ assetId, open, onOpenChange, onReset }:
 
         {loading && (
           <div className="flex items-center gap-2 text-sm text-muted-foreground" role="status">
-            <Loader2 className="h-4 w-4 animate-spin" /> {t(`${PREFIX}.loading`)}
+            <ActionSpinner /> {t(`${PREFIX}.loading`)}
           </div>
         )}
 
@@ -210,7 +211,7 @@ export function DescriptionResetDialog({ assetId, open, onOpenChange, onReset }:
             {t('common:actions.cancel')}
           </Button>
           <Button onClick={confirm} disabled={!canConfirm}>
-            {saving && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+            {saving && <ActionSpinner className="mr-2" />}
             {t(preview?.in_sync ? `${PREFIX}.confirmInSync` : `${PREFIX}.confirm`)}
           </Button>
         </DialogFooter>

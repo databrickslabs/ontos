@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router-dom';
-import { Loader2, RefreshCw, Send } from 'lucide-react';
+import { RefreshCw, Send } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
@@ -12,6 +12,7 @@ import {
   DELIVERY_OUTBOX_REASON_CODES, outboxEntityPath,
   type DeliveryOutboxList as OutboxList, type DeliveryOutboxRow, type RedeliverResult,
 } from '@/types/delivery-outbox';
+import { ActionSpinner } from '@/components/ui/action-spinner';
 
 const OUTBOX_URL = '/api/delivery/outbox';
 
@@ -106,7 +107,7 @@ export default function DeliveryOutboxList({ canWrite }: { canWrite: boolean }) 
           </p>
         </div>
         <Button variant="outline" size="sm" onClick={load} disabled={loading}>
-          <RefreshCw className={`mr-2 h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
+          <ActionSpinner icon={RefreshCw} spinning={loading} className="mr-2" />
           {t('settings:deliveryOutbox.refresh')}
         </Button>
       </div>
@@ -173,7 +174,7 @@ export default function DeliveryOutboxList({ canWrite }: { canWrite: boolean }) 
                         onClick={() => deliverAgain(row)}
                       >
                         {delivering === key ? (
-                          <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                          <ActionSpinner className="mr-2" />
                         ) : (
                           <Send className="mr-2 h-4 w-4" />
                         )}

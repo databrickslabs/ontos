@@ -9,10 +9,11 @@ import { useToast } from '@/hooks/use-toast';
 import DomainMultiSelector, {
   resolveEffectivePrimary,
 } from '@/components/ui/domain-multi-selector';
-import { Loader2 } from 'lucide-react';
+
 import { internalErrorText } from '@/lib/server-error-text';
 import { contractDomainErrorText } from '@/lib/contract-domain-error';
 import { odcsApiVersionErrorText } from '@/lib/odcs-api-version-error';
+import { ActionSpinner } from '@/components/ui/action-spinner';
 
 type PrefillData = {
   domain?: string;
@@ -233,7 +234,7 @@ export default function CreateContractInlineDialog({
           <Button onClick={handleSubmit} disabled={isSubmitting}>
             {isSubmitting ? (
               <>
-                <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                <ActionSpinner className="mr-2" />
                 {t('data-contracts:createInline.creating', 'Creating...')}
               </>
             ) : (

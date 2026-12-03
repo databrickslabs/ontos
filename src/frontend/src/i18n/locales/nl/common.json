@@ -6,6 +6,7 @@
     "loading": "Laden...",
     "cancel": "Annuleren",
     "close": "Sluiten",
+    "openMenu": "Menu openen",
     "delete": "Verwijderen",
     "deleteSelected": "Geselecteerde Verwijderen ({{count}})",
     "edit": "Bewerken",
@@ -44,7 +45,8 @@
     "remove": "Verwijderen",
     "link": "Koppelen",
     "unlink": "Ontkoppelen",
-    "assign": "Toewijzen"
+    "assign": "Toewijzen",
+    "rename": "Hernoemen"
   },
   "labels": {
     "name": "Naam",
@@ -355,7 +357,10 @@
       "data_asset_review": "Asset Beoordeling",
       "job": "Job",
       "subscription": "Abonnement",
-      "user": "Gebruiker"
+      "user": "Gebruiker",
+      "ontology_concept": "Concept",
+      "ontology_collection": "Collectie",
+      "concept_changeset": "Concept-wijzigingsset"
     },
     "stepTypes": {
       "validation": "Validatie",

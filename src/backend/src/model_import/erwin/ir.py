@@ -46,8 +46,9 @@ class ErwinDomain(BaseModel):
     valid_values: List[str] = Field(default_factory=list)
     # erwin ships built-in root domains (<default>, String, Number, ...) that
     # every model carries. They are kept for reference resolution but never
-    # mapped to Ontos.
+    # mapped to Ontos. Folder domains (only parents of other domains) too.
     is_builtin: bool = False
+    udps: Dict[str, str] = Field(default_factory=dict)
 
 
 class ErwinAttribute(BaseModel):
@@ -114,6 +115,7 @@ class ErwinRelationship(BaseModel):
     definition: Optional[str] = None
     # Set when the kind was inferred rather than read from the file.
     kind_inferred: bool = False
+    udps: Dict[str, str] = Field(default_factory=dict)
 
 
 class ErwinSubtypeGroup(BaseModel):

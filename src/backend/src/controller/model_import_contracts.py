@@ -22,7 +22,7 @@ from __future__ import annotations
 import json
 import threading
 from dataclasses import dataclass, field
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Set
 
 from sqlalchemy import func
 from sqlalchemy.orm import Session
@@ -33,6 +33,7 @@ from src.model_import.erwin.map_contracts import (
     CP_FINGERPRINT,
     CP_GROUP_KEY,
     CP_MODEL_ID,
+    CP_OBJECT_ID,
     CP_REMOVED,
     ContractDraft,
     group_entities,
@@ -56,6 +57,8 @@ class ExistingContract:
     status: str
     group_key: str
     fingerprint: Optional[str]
+    # erwin entity IDs of its tables
+    entity_ids: Set[str] = field(default_factory=set)
 
 
 @dataclass
@@ -179,7 +182,12 @@ def resolve_tables(db: Session, model: ErwinModel, options: ModelImportOptions) 
 
 def _existing_contracts(db: Session, model_id: str) -> Dict[str, ExistingContract]:
     """group key → the latest contract an earlier import created for it."""
-    from src.db_models.data_contracts import DataContractCustomPropertyDb, DataContractDb
+    from src.db_models.data_contracts import (
+        DataContractCustomPropertyDb,
+        DataContractDb,
+        SchemaObjectCustomPropertyDb,
+        SchemaObjectDb,
+    )
     ids = [r.contract_id for r in db.query(DataContractCustomPropertyDb.contract_id).filter(
         DataContractCustomPropertyDb.property == CP_MODEL_ID,
         DataContractCustomPropertyDb.value == model_id,
@@ -198,6 +206,11 @@ def _existing_contracts(db: Session, model_id: str) -> Dict[str, ExistingContrac
         if key:
             by_key.setdefault(key, []).append(c)
     latest: Dict[str, Any] = {}
+    entities: Dict[str, Set[str]] = {}
+    for contract_id, value in db.query(SchemaObjectDb.contract_id, SchemaObjectCustomPropertyDb.value).join(
+        SchemaObjectCustomPropertyDb, SchemaObjectCustomPropertyDb.schema_object_id == SchemaObjectDb.id,
+    ).filter(SchemaObjectDb.contract_id.in_(ids), SchemaObjectCustomPropertyDb.property == CP_OBJECT_ID).all():
+        entities.setdefault(contract_id, set()).add(_plain(value))
     for key, cands in by_key.items():
         # The newest version: one no other candidate was cloned from.
         parents = {c.parent_contract_id for c in cands if c.parent_contract_id}
@@ -207,9 +220,23 @@ def _existing_contracts(db: Session, model_id: str) -> Dict[str, ExistingContrac
         key: ExistingContract(
             id=c.id, name=c.name, version=c.version, status=(c.status or "draft").lower(),
             group_key=key, fingerprint=props.get(c.id, {}).get(CP_FINGERPRINT),
+            entity_ids=entities.get(c.id, set()),
         )
         for key, c in latest.items()
     }
+
+
+# contract_grouping option → prefix of its group keys (see group_entities)
+_GROUP_KIND = {"subject_area": "sa", "schema": "schema", "table": "table", "model": "model"}
+
+
+def _plain(value: Optional[str]) -> str:
+    """A custom property value as written (stored JSON-encoded or raw)."""
+    try:
+        decoded = json.loads(value) if value else value
+    except (TypeError, ValueError):
+        return value or ""
+    return decoded if isinstance(decoded, str) else (value or "")
 
 
 def _norm(value: Any) -> Any:
@@ -277,15 +304,31 @@ def plan_contracts(db: Session, contracts_manager, model: ErwinModel, options: M
 
     produced = {d.group_key for d in drafts}
     removed: List[ExistingContract] = []
+    other_grouping = 0
     if not options.subject_area_ids:
-        # Only a full-model run can tell that a group left the model.
-        removed = [c for k, c in existing.items() if k not in produced]
+        # Only a full-model run can tell that a group left the model. With the
+        # same grouping, a group this run does not produce is gone. A contract
+        # of another grouping is gone only when none of its tables is modeled.
+        model_entities = {e.id for e in model.entities}
+        kind = _GROUP_KIND[options.contract_grouping]
+        for k, c in existing.items():
+            if k in produced:
+                continue
+            if k.split(":", 1)[0] != kind and c.entity_ids & model_entities:
+                other_grouping += 1
+            else:
+                removed.append(c)
 
     unresolved = sum(1 for r in resolution if not r["asset_id"])
     warnings = []
     if unresolved:
         warnings.append(
             f"{unresolved} table(s) did not resolve to a Unity Catalog table; their contracts get no physical name."
+        )
+    if other_grouping:
+        warnings.append(
+            f"{other_grouping} contract(s) from an earlier import group the tables differently; "
+            "they are left unchanged."
         )
     drifted = sum(1 for r in resolution if r["drift"])
     if drifted:

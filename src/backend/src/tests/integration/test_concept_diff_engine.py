@@ -263,6 +263,28 @@ class TestSingleConceptModified:
         assert v1 is not None
         assert "net of returns" not in (v1.get("definition") or "")
 
+    def test_second_change_to_a_versioned_concept(self, semantic_models_manager, db_session):
+        """A concept that already has a v2 changes again: v3, with v1/v2 frozen copies intact.
+
+        Regression: the v1 bootstrap re-pointed every triple of the subject,
+        including the previous version's frozen copies, at the current version
+        and collided with its identical rows (uq_rdf_triple).
+        """
+        mgr = semantic_models_manager
+        name = _unique_name()
+        _seed(mgr, name, GLOSSARY_V1)
+        ctx = _context(name)
+        mgr.apply_upload_as_versioning_event(ctx, _parse(GLOSSARY_REVENUE_EDITED), actor="tester")
+
+        edited_again = GLOSSARY_REVENUE_EDITED.replace("net of returns", "net of returns and discounts")
+        assert edited_again != GLOSSARY_REVENUE_EDITED
+        summary = mgr.apply_upload_as_versioning_event(ctx, _parse(edited_again), actor="tester")
+        assert summary["modified"] == 1, summary
+        assert concept_versions_repo.max_version(db_session, REVENUE) == 3
+        assert "and discounts" in (mgr.get_concept(REVENUE).get("comment") or "")
+        v2 = mgr.get_concept_version_detail(REVENUE, 2)
+        assert v2 is not None and "and discounts" not in (v2.get("definition") or "")
+
 
 # ---------------------------------------------------------------------------
 # (c) New concept -> v1.

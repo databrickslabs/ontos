@@ -231,10 +231,12 @@ class TestReimport:
 
 
 def test_grouping_change_creates_new_groups(manager, db_session, uc):
+    """Contracts of another grouping still hold modeled tables: not 'removed'."""
     _import(manager, db_session)
     run = _stage(manager, db_session, contract_grouping="schema")
     counts = run.preview["physical"]["counts"]
-    assert counts["create"] == 2 and counts["removed"] == 2
+    assert counts["create"] == 2 and counts["removed"] == 0
+    assert any("group the tables differently" in w for w in run.preview["warnings"])
 
 
 @pytest.mark.parametrize("writes_links,rebuilds", [(True, [True]), (False, [])])

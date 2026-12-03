@@ -233,6 +233,7 @@ def build_model(raw: RawModel, source_format: str = "erwin_xml") -> ErwinModel:
             parent_id=d.first("Parent_Domain_Ref"),
             valid_values=_valid_values(d),
             is_builtin=structural,
+            udps=_udps(d),
         ))
     domain_by_id = {d.id: d for d in domains}
 
@@ -413,6 +414,7 @@ def build_model(raw: RawModel, source_format: str = "erwin_xml") -> ErwinModel:
             fk_pairs=fk_pairs,
             definition=r.first("Definition", "Comment"),
             kind_inferred=inferred,
+            udps=_udps(r),
         ))
     inferred_count = sum(1 for r in relationships if r.kind_inferred)
     if inferred_count:
@@ -490,7 +492,11 @@ def build_model(raw: RawModel, source_format: str = "erwin_xml") -> ErwinModel:
             "Columns are imported as nullable unless they are part of a primary key."
         )
 
-    udp_names = sorted({k for e in entities for k in list(e.udps) + [n for a in e.attributes for n in a.udps]})
+    udp_names = sorted(
+        {k for e in entities for k in list(e.udps) + [n for a in e.attributes for n in a.udps]}
+        | {k for r in relationships for k in r.udps}
+        | {k for d in domains if not d.is_builtin for k in d.udps}
+    )
 
     warnings = list(raw.warnings) + warnings
     model = ErwinModel(

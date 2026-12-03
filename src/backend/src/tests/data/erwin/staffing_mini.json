@@ -5,6 +5,30 @@
   "Description": "JSON Object : This is Erwin Generated JSON File.This file is having all the object related information."
  },
  {
+  "O_Id": "1092616254",
+  "O_Type": "1073741828",
+  "Parent_Id": "1073741927",
+  "Name": "Domain.Logical.Use For",
+  "Properties": {
+   "1073742126": [
+    "Domain.Logical.Use For",
+    "kString"
+   ],
+   "1073742128": [
+    "{0F0F0F0F-0000-4000-8000-001092616254}+00000000",
+    "kLongId"
+   ],
+   "1073742225": [
+    "2",
+    "kInteger"
+   ],
+   "1075859045": [
+    "1075838983",
+    "kShortId"
+   ]
+  }
+ },
+ {
   "O_Id": "1092616233",
   "O_Type": "1073741828",
   "Parent_Id": "1073741927",
@@ -52,6 +76,30 @@
    ],
    "1075859045": [
     "1075838981",
+    "kShortId"
+   ]
+  }
+ },
+ {
+  "O_Id": "1092616206",
+  "O_Type": "1073741828",
+  "Parent_Id": "1073741927",
+  "Name": "Relationship.Logical.Notes",
+  "Properties": {
+   "1073742126": [
+    "Relationship.Logical.Notes",
+    "kString"
+   ],
+   "1073742128": [
+    "{0F0F0F0F-0000-4000-8000-001092616206}+00000000",
+    "kLongId"
+   ],
+   "1073742225": [
+    "2",
+    "kInteger"
+   ],
+   "1075859045": [
+    "1075839016",
     "kShortId"
    ]
   }
@@ -229,6 +277,10 @@
    "1075849764": [
     "300",
     "kShortId"
+   ],
+   "1092616206": [
+    "A person can hold several employments over time.",
+    "kString"
    ]
   }
  },
@@ -921,6 +973,10 @@
    "1075849452": [
     "11",
     "kShortId"
+   ],
+   "1092616254": [
+    "calendar dates such as start and end dates",
+    "kString"
    ]
   }
  },

@@ -292,3 +292,38 @@ class TestLogicalOnlyDrift:
         drift = table_drift(org, cols, "postgresql", model=m)
         assert drift.type_mismatches == []
         assert drift.missing_in_uc == [] and drift.extra_in_uc == []
+
+
+class TestUdpsOnConcepts:
+    """UDP values (business notes, sources, guidance) reach the concepts too."""
+
+    def test_relationship_and_domain_udps_are_read(self, model):
+        r1 = next(r for r in model.relationships if r.name == "R/1")
+        assert r1.udps == {"Notes": "A person can hold several employments over time."}
+        date = next(d for d in model.domains if d.name == ".date")
+        assert date.udps == {"Use For": "calendar dates such as start and end dates"}
+        assert {"Notes", "Use For", "Attribute Source"} <= set(model.udp_names)
+
+    def test_udps_become_erwin_annotations(self, model):
+        from rdflib import Literal, URIRef
+        from src.model_import.erwin.map_concepts import ERWIN, udp_predicate
+        cm = map_concepts(model, "urn:test:staffing")
+        g = cm.graph
+
+        def values(object_id, name):
+            return {str(o) for o in g.objects(URIRef(cm.iri_by_id[object_id]), ERWIN[udp_predicate(name)])}
+
+        assert values(PERSON, "Notes") == {"Covers employees and applicants."}
+        assert values(PERSON, "Is Ref Data Entity") == {"0"}
+        assert values(_id(201), "Attribute Source") == {"HR system"}
+        assert values(_id(400), "Notes") == {"A person can hold several employments over time."}
+        assert values(_id(14), "Use For") == {"calendar dates such as start and end dates"}
+        assert (URIRef(cm.iri_by_id[PERSON]), ERWIN["udp.notes"], Literal("Covers employees and applicants.")) in g
+
+    @pytest.mark.parametrize("name,local", [
+        ("Typical Sources", "udp.typicalSources"), ("Notes", "udp.notes"),
+        ("DDA Use For", "udp.dDAUseFor"), ("Is Ref Data Entity", "udp.isRefDataEntity"), ("—", "udp.value"),
+    ])
+    def test_udp_predicate_names(self, name, local):
+        from src.model_import.erwin.map_concepts import udp_predicate
+        assert udp_predicate(name) == local

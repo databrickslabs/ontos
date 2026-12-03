@@ -25,6 +25,7 @@ import {
   dimensionColors,
   scoreColor,
 } from '@/types/quality';
+import { errorText } from '@/lib/error-text';
 
 type Props = {
   entityId: string;
@@ -67,7 +68,7 @@ const EntityQualityPanel: React.FC<Props> = ({ entityId, entityType, productAggr
       setItems(Array.isArray(list) ? list : []);
       setSummary(sum || null);
     } catch (e: any) {
-      toast({ title: t('metadata:quality.messages.loadFailed'), description: e?.message || String(e), variant: 'destructive' });
+      toast({ title: t('metadata:quality.messages.loadFailed'), description: errorText(e), variant: 'destructive' });
     } finally { setLoading(false); }
   }, [entityId, entityType, productAggregation, toast]);
 
@@ -147,7 +148,7 @@ const EntityQualityPanel: React.FC<Props> = ({ entityId, entityType, productAggr
       toast({ title: editing ? t('metadata:quality.messages.updated') : t('metadata:quality.messages.added') });
       setShowForm(false); resetForm(); fetchData();
     } catch (e: any) {
-      toast({ title: t('metadata:quality.messages.saveFailed'), description: e?.message || String(e), variant: 'destructive' });
+      toast({ title: t('metadata:quality.messages.saveFailed'), description: errorText(e), variant: 'destructive' });
     }
   };
 

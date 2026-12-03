@@ -13,7 +13,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import TermMappingSuggestionReview from '@/components/term-mapping/suggestion-review';
-import { DialogSkeleton } from '@/components/common/list-view-skeleton';
+import { SkeletonLine } from '@/components/common/list-view-skeleton';
 
 // ---------------------------------------------------------------------------
 // Inline "Review suggested matches" surface for the Map lane.
@@ -182,9 +182,22 @@ export default function ReviewSuggestionsDialog({
               onNext={() => setActiveIndex((i) => Math.min(i + 1, suggestionRefs!.length - 1))}
             />
           ) : loading && !hasScheme && placeholders.length === 0 ? (
-            <div className="py-4" aria-busy="true">
-              <span className="sr-only" role="status">{t('enrich.review.loading', 'Loading suggested matches…')}</span>
-              <DialogSkeleton rows={3} />
+            <div
+              className="space-y-3 py-2"
+              data-testid="review-suggestions-loading"
+              role="status"
+              aria-live="polite"
+            >
+              <span className="sr-only">{t('concepts:enrich.review.loading')}</span>
+              {[0, 1, 2].map((row) => (
+                <div key={row} className="rounded-md border p-3 space-y-2">
+                  <div className="flex items-center justify-between gap-3">
+                    <SkeletonLine height="h-4" width="w-2/5" />
+                    <SkeletonLine height="h-5" width="w-16" className="rounded-full" />
+                  </div>
+                  <SkeletonLine height="h-3" width="w-4/5" />
+                </div>
+              ))}
             </div>
           ) : hasScheme ? (
             // Live scheme-review path: list the scheme's pending suggestions and

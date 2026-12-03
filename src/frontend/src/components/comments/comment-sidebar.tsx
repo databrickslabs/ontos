@@ -136,8 +136,9 @@ const CommentSidebar: React.FC<CommentSidebarProps> = ({
   const [composerProjectId, setComposerProjectId] = useState<string | null>(defaultComposerProjectId);
   
   const [timeline, setTimeline] = useState<TimelineEntry[]>([]);
+  // Until the first response, show a placeholder rather than the empty state
+  const [timelineLoaded, setTimelineLoaded] = useState(false);
   const [totalCount, setTotalCount] = useState(0);
-  const [timelineLoading, setTimelineLoading] = useState(true);
   const [filterType, setFilterType] = useState<'all' | 'comments' | 'changes'>('all');
   const [isFormOpen, setIsFormOpen] = useState(false);
   const [editingComment, setEditingComment] = useState<Comment | null>(null);
@@ -246,19 +247,18 @@ const CommentSidebar: React.FC<CommentSidebarProps> = ({
       })
     );
     
+    setTimelineLoaded(true);
     if (response.error) {
       toast({
         title: t('common:toast.error'),
         description: t('comments:timeline.loadError', { error: response.error }),
         variant: 'destructive',
       });
-      setTimelineLoading(false);
       return;
     }
 
     setTimeline(response.data.timeline || []);
     setTotalCount(response.data.total_count || 0);
-    setTimelineLoading(false);
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -430,6 +430,8 @@ const CommentSidebar: React.FC<CommentSidebarProps> = ({
     if (isOpen) {
       fetchTeams();
       fetchRoles();
+      // Another entity or filter: don't show the previous one's entries meanwhile
+      setTimelineLoaded(false);
       fetchTimeline();
     }
   }, [isOpen, entityType, entityId, filterType, currentProject?.id]);
@@ -917,7 +919,7 @@ const CommentSidebar: React.FC<CommentSidebarProps> = ({
             {isFormOpen && CommentForm}
             
             <ContentSkeleton
-              loading={timelineLoading}
+              loading={!timelineLoaded}
               empty={timeline.length === 0}
               emptyMessage={
                 <div className="p-4 text-center text-muted-foreground">
@@ -944,7 +946,7 @@ const CommentSidebar: React.FC<CommentSidebarProps> = ({
               }
             >
               <div className="p-4 space-y-3">
-                {(timelineLoading ? COMMENTS_SAMPLE : timeline).map(entry => (
+                {(!timelineLoaded ? COMMENTS_SAMPLE : timeline).map(entry => (
                   <TimelineItem
                     key={entry.id}
                     entry={entry}

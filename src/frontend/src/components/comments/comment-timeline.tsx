@@ -81,14 +81,15 @@ export const CommentTimeline: React.FC<CommentTimelineProps> = ({
   showHeader = true,
   showFilters = true,
 }) => {
-  const { t } = useTranslation(['comments', 'common']);
+  const { t } = useTranslation(['comments', 'common', 'assets']);
   const { get, post, put, delete: deleteApi, loading } = useApi();
   const { toast } = useToast();
   const { currentProject } = useProjectContext();
 
   const [timeline, setTimeline] = useState<TimelineEntry[]>([]);
+  // Until the first response, show a placeholder rather than the empty state
+  const [timelineLoaded, setTimelineLoaded] = useState(false);
   const [totalCount, setTotalCount] = useState(0);
-  const [timelineLoading, setTimelineLoading] = useState(true);
   const [filterType, setFilterType] = useState<'all' | 'comments' | 'changes'>('all');
   const [isFormOpen, setIsFormOpen] = useState(false);
   const [editingComment, setEditingComment] = useState<Comment | null>(null);
@@ -136,7 +137,7 @@ export const CommentTimeline: React.FC<CommentTimelineProps> = ({
 
   const fetchTimeline = useCallback(async () => {
     if (!entityType || !entityId) {
-      setTimelineLoading(false);
+      setTimelineLoaded(true);
       return;
     }
 
@@ -145,13 +146,13 @@ export const CommentTimeline: React.FC<CommentTimelineProps> = ({
       `/api/entities/${entityType}/${entityId}/timeline?filter_type=${filterType}${projectParam}`
     );
 
+    setTimelineLoaded(true);
     if (response.error) {
       toast({
         title: t('common:toast.error'),
         description: t('comments:timeline.loadError', { error: response.error }),
         variant: 'destructive',
       });
-      setTimelineLoading(false);
       return;
     }
 
@@ -160,7 +161,6 @@ export const CommentTimeline: React.FC<CommentTimelineProps> = ({
 
     setTimeline(newTimeline);
     setTotalCount(newCount);
-    setTimelineLoading(false);
 
     // Notify parent of count change
     if (onCountChange) {
@@ -304,6 +304,8 @@ export const CommentTimeline: React.FC<CommentTimelineProps> = ({
   useEffect(() => {
     fetchTeams();
     fetchRoles();
+    // Another entity or filter: don't show the previous one's entries meanwhile
+    setTimelineLoaded(false);
     fetchTimeline();
   }, [fetchTeams, fetchRoles, fetchTimeline]);
 
@@ -486,6 +488,42 @@ export const CommentTimeline: React.FC<CommentTimelineProps> = ({
         );
       }
 
+      if (action === 'description_changed') {
+        const empty = (
+          <span className="italic text-muted-foreground">
+            {t('comments:descriptionChange.empty')}
+          </span>
+        );
+        const source = typeof obj?.source === 'string' ? obj.source : undefined;
+        const label = (key: string) => (
+          <span className="text-muted-foreground">{t(`comments:descriptionChange.${key}`)}</span>
+        );
+        return (
+          <div className="text-sm space-y-1">
+            {obj.name && (
+              <div>{label('name')} {String(obj.name)}</div>
+            )}
+            {obj.location && (
+              <div>{label('location')} {String(obj.location)}</div>
+            )}
+            <div className="whitespace-pre-wrap break-words">
+              {label('before')}{' '}
+              {obj.before ? String(obj.before) : empty}
+            </div>
+            <div className="whitespace-pre-wrap break-words">
+              {label('after')}{' '}
+              {obj.after ? String(obj.after) : empty}
+            </div>
+            {source && (
+              <div>
+                {label('source')}{' '}
+                {t(`assets:descriptionHistory.sources.${source}`, { defaultValue: source })}
+              </div>
+            )}
+          </div>
+        );
+      }
+
       if (action.startsWith('SEMANTIC_LINK_')) {
         const operation = action === 'SEMANTIC_LINK_ADD'
           ? t('comments:change.operationLinked')
@@ -531,7 +569,10 @@ export const CommentTimeline: React.FC<CommentTimelineProps> = ({
             <Clock className="w-4 h-4 text-blue-600" />
           )}
           {entry.title && (
-            <h4 className="font-medium text-sm">{entry.title}</h4>
+            <h4 className="font-medium text-sm">
+              {entry.metadata?.action === 'description_changed'
+                ? t('comments:descriptionChange.title') : entry.title}
+            </h4>
           )}
           <Badge variant={entry.type === 'change' ? 'secondary' : 'outline'} className="text-xs">
             {entry.type}
@@ -695,7 +736,7 @@ export const CommentTimeline: React.FC<CommentTimelineProps> = ({
           {isFormOpen && CommentForm}
 
           <ContentSkeleton
-            loading={timelineLoading}
+            loading={!timelineLoaded}
             empty={timeline.length === 0}
             emptyMessage={
               <div className="p-4 text-center text-muted-foreground">
@@ -722,7 +763,7 @@ export const CommentTimeline: React.FC<CommentTimelineProps> = ({
             }
           >
             <div className="p-4 space-y-3">
-              {(timelineLoading ? COMMENTS_SAMPLE : timeline).map(entry => (
+              {(!timelineLoaded ? COMMENTS_SAMPLE : timeline).map(entry => (
                 <TimelineItem
                   key={entry.id}
                   entry={entry}

@@ -163,9 +163,17 @@ export function GuidedGenerateDialog({ open, onOpenChange }: GuidedGenerateDialo
               {t('semantic-models:define.guided.domainLabel', 'What domain are you working in?')}
             </Label>
             {domainsLoading ? (
-              <div data-testid="guided-domains-loading" aria-busy="true">
-                <span className="sr-only" role="status">{t('semantic-models:define.guided.domainsLoading', 'Loading data domains...')}</span>
-                <SkeletonLine height="h-9" width="w-full" />
+              <div
+                className="space-y-2"
+                data-testid="guided-domains-loading"
+                role="status"
+                aria-live="polite"
+              >
+                <span className="sr-only">
+                  {t('semantic-models:define.guided.domainsLoading')}
+                </span>
+                <SkeletonLine height="h-9" width="w-full" className="rounded-md" />
+                <SkeletonLine height="h-3" width="w-2/3" />
               </div>
             ) : domains.length > 0 ? (
               <Select value={selectedDomainId} onValueChange={handleDomainSelect}>

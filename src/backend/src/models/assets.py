@@ -557,7 +557,11 @@ METRIC_VIEW_PROPERTY = "metric_view"
 # Why the asset's description is not in Unity Catalog: set when writing it there
 # failed, removed when a later write succeeds (see uc_description_sync_manager).
 DESCRIPTION_SYNC_PROPERTY = "uc_description_sync"
-INTERNAL_PROPERTY_KEYS = frozenset({METRIC_VIEW_PROPERTY, DESCRIPTION_SYNC_PROPERTY})
+# The Unity Catalog comment last seen for the asset, to tell a later change there
+# (see uc_description_baseline)
+DESCRIPTION_BASELINE_PROPERTY = "uc_description_baseline"
+INTERNAL_PROPERTY_KEYS = frozenset(
+    {METRIC_VIEW_PROPERTY, DESCRIPTION_SYNC_PROPERTY, DESCRIPTION_BASELINE_PROPERTY})
 
 
 def public_properties(properties: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
@@ -678,7 +682,18 @@ class AssetBase(BaseModel):
     primary_domain_id: Optional[str] = Field(None, description="Primary data domain ID")
     properties: Optional[Dict[str, Any]] = Field(None, description="Type-specific metadata")
     tags: Optional[List[str]] = Field(None, description="Quick tags/classifications")
-    status: AssetStatus = Field(AssetStatus.ACTIVE, description="Lifecycle status")
+    # A stage key of the asset's lifecycle stage group (#1213); a new asset
+    # without one starts in the group's first active stage
+    # No enum: a custom asset group has its own stage keys
+    status: Optional[str] = Field(
+        None,
+        description="A stage key of the asset's lifecycle stage group; the default asset "
+                    "group's stages are draft, active, deprecated and retired",
+        examples=["draft", "active", "deprecated", "retired"],
+    )
+    lifecycle_stage_group_id: Optional[str] = Field(
+        None, description="Lifecycle Stage Group; None = the default asset group",
+    )
 
 
 class AssetCreate(AssetBase):
@@ -693,9 +708,18 @@ class AssetUpdate(BaseModel):
     location: Optional[str] = None
     domain_ids: Optional[List[str]] = None
     primary_domain_id: Optional[str] = None
-    properties: Optional[Dict[str, Any]] = None
+    properties: Optional[Dict[str, Any]] = Field(
+        None,
+        description=(
+            "Replaces the stored properties as a whole: send every property to keep "
+            "(the Edit dialog sends the stored ones with its changes). Omitted: kept. "
+            "null or {}: the public properties are cleared. The internal keys, which "
+            "clients never see, are always kept."
+        ),
+    )
     tags: Optional[List[str]] = None
-    status: Optional[AssetStatus] = None
+    # A stage change is checked against the asset's lifecycle stage group
+    status: Optional[str] = None
 
 
 class CodedWarning(BaseModel):
@@ -756,7 +780,8 @@ class AssetSummary(BaseModel):
     platform: Optional[str] = None
     location: Optional[str] = None
     tags: Optional[List[str]] = None
-    status: AssetStatus
+    status: str
+    lifecycle_stage_group_id: Optional[str] = None
     # Multi-domain assignment (#520): carried on summaries so list rows can show domain
     # badges and edit dialogs (fed an AssetSummary) preserve domains on save.
     domain_ids: List[str] = Field(default_factory=list)

@@ -126,10 +126,11 @@ class ModelImportManager:
     def get_run(self, db: Session, run_id: str) -> Optional[ModelImportRunDb]:
         return model_import_runs_repo.get(db, run_id)
 
-    def list_runs(self, db: Session, user_id: Optional[str], limit: int = 50) -> List[ModelImportRunDb]:
+    def list_runs(self, db: Session, user_id: Optional[str], limit: int = 50,
+                  source_model_id: Optional[str] = None) -> List[ModelImportRunDb]:
         if model_import_runs_repo.expire_stale(db):
             db.commit()
-        return model_import_runs_repo.list(db, user_id=user_id, limit=limit)
+        return model_import_runs_repo.list(db, user_id=user_id, source_model_id=source_model_id, limit=limit)
 
     def load_model(self, run: ModelImportRunDb) -> ErwinModel:
         if not run.model_ir:
@@ -627,8 +628,8 @@ class ModelImportManager:
         singletons whose ``_db`` is the Session shared with request handlers.
         Binding a Session to this thread gives them their own, and deferring
         the graph sync keeps semantic links off the shared semantic models
-        manager. Its graph is rebuilt once on the event loop afterwards, if
-        the import wrote any links.
+        manager. The links it wrote are added to that manager's graph on the
+        event loop afterwards.
         """
         from src.common.database import get_session_factory
         from src.common.thread_session import thread_session
@@ -642,18 +643,22 @@ class ModelImportManager:
         finally:
             if sync is not None and sync.changes:
                 if loop is not None and not loop.is_closed():
-                    loop.call_soon_threadsafe(self._rebuild_semantic_graph)
+                    loop.call_soon_threadsafe(self._apply_link_changes, list(sync.changes))
                 else:
-                    logger.warning("Model import run %s: no event loop to rebuild the knowledge graph on", run_id)
+                    logger.warning(
+                        "Model import run %s: no event loop to apply %d semantic link change(s) to the "
+                        "knowledge graph on; they show after the next graph rebuild",
+                        run_id, len(sync.changes),
+                    )
 
-    def _rebuild_semantic_graph(self) -> None:
-        """Pick up the semantic links a contract import wrote (runs on the event loop)."""
+    def _apply_link_changes(self, changes: List[tuple]) -> None:
+        """Add the semantic links a contract import wrote to the knowledge graph (runs on the event loop)."""
         if self._semantic is None:
             return
         try:
-            self._semantic.rebuild_graph_from_enabled()
+            self._semantic.apply_semantic_link_changes(changes)
         except Exception:
-            logger.error("Knowledge graph rebuild after the erwin contract import failed", exc_info=True)
+            logger.error("Applying the erwin import's semantic links to the knowledge graph failed", exc_info=True)
 
     def _execute_contracts(self, run_id: str, actor: str, iri_by_id: Dict[str, str],
                            cancel_event: threading.Event,

@@ -8,8 +8,8 @@ import { erwinModelId } from '@/lib/erwin-source';
 
 /**
  * "erwin · model" provenance badge for an object imported from an erwin model.
- * Links to the latest import run of that model the user can see, else to the
- * import history (runs are visible to their owner and to admins).
+ * Links to the latest completed import run of that model the user can see,
+ * else to the import history (runs are visible to their owner and to admins).
  */
 export default function ErwinSourceBadge({ sourceId }: { sourceId: string }) {
   const { t } = useTranslation('model-import');
@@ -21,11 +21,13 @@ export default function ErwinSourceBadge({ sourceId }: { sourceId: string }) {
   useEffect(() => {
     if (!modelId) return;
     let active = true;
-    get<ModelImportRunSummary[]>('/api/model-import/runs?limit=200').then((r) => {
-      if (!active || !Array.isArray(r.data)) return;
-      const runs = r.data.filter((x) => x.source_model_id === modelId);
-      setRun(runs.find((x) => x.status === 'completed') ?? runs[0] ?? null);
-    });
+    const params = new URLSearchParams({ source_model_id: modelId, limit: '20' });
+    get<ModelImportRunSummary[]>(`/api/model-import/runs?${params}`)
+      .then((r) => {
+        if (!active || !Array.isArray(r.data)) return;
+        setRun(r.data.find((x) => x.status === 'completed') ?? r.data[0] ?? null);
+      })
+      .catch(() => { /* no run to link: the badge falls back to the import history */ });
     return () => { active = false; };
   }, [get, modelId]);
 

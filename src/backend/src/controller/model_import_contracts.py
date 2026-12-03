@@ -309,7 +309,7 @@ def plan_contracts(db: Session, contracts_manager, model: ErwinModel, options: M
         # Only a full-model run can tell that a group left the model. With the
         # same grouping, a group this run does not produce is gone. A contract
         # of another grouping is gone only when none of its tables is modeled.
-        model_entities = {e.id for e in model.entities}
+        model_entities = {e.id for e in model.entities if model.in_physical(e)}
         kind = _GROUP_KIND[options.contract_grouping]
         for k, c in existing.items():
             if k in produced:

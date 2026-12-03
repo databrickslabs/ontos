@@ -330,3 +330,15 @@ class TestFinalReviewFixes:
         run = _stage(manager, db_session)
         with pytest.raises(ModelImportConflict):
             manager.confirm_run(db_session, run, run.confirm_token, "steward@example.com", run_inline=True)
+
+
+def test_link_changes_reach_the_in_memory_graph(semantic):
+    """Links a background import persisted are applied to the graph on the loop."""
+    from rdflib import URIRef
+    from src.controller.semantic_models_manager import ONTOS, SEMANTIC_LINKS_CONTEXT
+    triple = (URIRef("urn:ontos:data_contract_schema:c1#T"), ONTOS.semanticAssignment, URIRef("urn:x:Customer"))
+    context = semantic._graph.get_context(SEMANTIC_LINKS_CONTEXT)
+    semantic.apply_semantic_link_changes([("add", "data_contract_schema", "c1#T", "urn:x:Customer")])
+    assert triple in context
+    semantic.apply_semantic_link_changes([("remove", "data_contract_schema", "c1#T", "urn:x:Customer")])
+    assert triple not in context

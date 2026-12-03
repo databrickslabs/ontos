@@ -317,16 +317,7 @@ def build_model(raw: RawModel, source_format: str = "erwin_xml") -> ErwinModel:
                 id=k.id, name=_name(k), kind=kind, attribute_ids=[r for _, r in members],
             ))
 
-        # Null option: the attribute's own, else never null in the primary key
-        # (erwin derives this; JSON exports omit it), else the domain's.
-        pk_ids = {i for k in keys if k.kind == KeyKind.PRIMARY for i in k.attribute_ids}
-        for a in attrs:
-            if a.nullable is not None:
-                stated_null_options += 1
-            elif a.id in pk_ids:
-                a.nullable = False
-            else:
-                a.nullable = raw_domain_null.get(a.domain_id)
+        stated_null_options += sum(1 for a in attrs if a.nullable is not None)
 
         schema = e.first("Owner", "Name_Qualifier", "Schema_Name")
         schema_ref = e.first("Schema_Ref")
@@ -466,7 +457,26 @@ def build_model(raw: RawModel, source_format: str = "erwin_xml") -> ErwinModel:
         ))
 
     if source_format == "erwin_json":
-        _derive_json_defaults(entities, relationships, _physical_name_lengths(by_type.get("Naming_Options", [])))
+        _derive_json_defaults(entities, _physical_name_lengths(by_type.get("Naming_Options", [])))
+
+    # Null options not stated in the file, after relationships were built from
+    # the stated ones: never null in the primary key, nor (JSON, where erwin's
+    # derived values are missing) when migrated through a relationship that
+    # allows no nulls; else the domain's; JSON columns default to nullable.
+    rel_by_id = {r.id: r for r in relationships}
+    for e in entities:
+        for a in e.attributes:
+            if a.nullable is not None:
+                continue
+            rel = rel_by_id.get(a.parent_relationship_id) if a.parent_relationship_id else None
+            if a.id in pk_attr_ids.get(e.id, ()):
+                a.nullable = False
+            elif source_format == "erwin_json" and rel is not None and rel.optional is False:
+                a.nullable = False
+            else:
+                a.nullable = raw_domain_null.get(a.domain_id)
+            if a.nullable is None and source_format == "erwin_json":
+                a.nullable = True
 
     # Dangling references on attributes are dropped with a warning
     known_attr_ids = {a.id for e in entities for a in e.attributes}
@@ -524,11 +534,28 @@ def build_model(raw: RawModel, source_format: str = "erwin_xml") -> ErwinModel:
     return model
 
 
-def _default_physical_name(name: str, max_length: Optional[int] = None) -> str:
+def default_physical_name(name: str, max_length: Optional[int] = None) -> str:
     """erwin's default naming: special characters (incl. spaces) become '_',
     cut to the model's maximum physical name length."""
     physical = re.sub(r"[^0-9A-Za-z_]", "_", name)
     return physical[:max_length] if max_length else physical
+
+
+def _cut_name(full: str, taken: Dict[str, str], max_length: Optional[int] = None) -> str:
+    """``full`` cut to ``max_length``, with ``_2``, ``_3``, … when the cut makes it
+    equal to the name of a different full name. ``taken``: cut (lower) → full.
+
+    Equal full names stay equal: erwin unifies migrated attributes of the same
+    name into one column.
+    """
+    candidate = full[:max_length] if max_length else full
+    n = 1
+    while taken.get(candidate.lower(), full) != full:
+        n += 1
+        suffix = f"_{n}"
+        candidate = (full[: max_length - len(suffix)] if max_length else full) + suffix
+    taken[candidate.lower()] = full
+    return candidate
 
 
 def _physical_name_lengths(naming_options: List[RawObject]) -> Dict[str, int]:
@@ -543,19 +570,18 @@ def _physical_name_lengths(naming_options: List[RawObject]) -> Dict[str, int]:
     return out
 
 
-def _derive_json_defaults(entities: List[ErwinEntity], relationships: List[ErwinRelationship],
-                          max_lengths: Optional[Dict[str, int]] = None) -> None:
+def _derive_json_defaults(entities: List[ErwinEntity], max_lengths: Optional[Dict[str, int]] = None) -> None:
     """Fill values erwin derives and so leaves out of JSON exports.
 
     Checked against the XML export of the same model: migrated attributes
-    inherit domain, definition and UDPs from the attribute they come from, names
-    follow the default naming standard and the model's maximum physical name
-    length, and columns are nullable unless they are in the primary key or
-    migrate through a relationship that allows no nulls.
+    inherit domain, definition and UDPs from the attribute they come from, and
+    names follow the default naming standard and the model's maximum physical
+    name length (kept unique where the cut makes two names equal). Null
+    options are derived by the caller.
     """
     max_lengths = max_lengths or {}
     attr_by_id = {a.id: a for e in entities for a in e.attributes}
-    rel_by_id = {r.id: r for r in relationships}
+    table_names = {e.physical_name.lower(): e.physical_name for e in entities if e.physical_name}
 
     def source(a: ErwinAttribute) -> List[ErwinAttribute]:
         chain, seen = [], {a.id}
@@ -567,7 +593,8 @@ def _derive_json_defaults(entities: List[ErwinEntity], relationships: List[Erwin
 
     for e in entities:
         if not e.physical_name:
-            e.physical_name = _default_physical_name(e.name, max_lengths.get("Entity"))
+            e.physical_name = _cut_name(default_physical_name(e.name), table_names, max_lengths.get("Entity"))
+        column_names = {a.physical_name.lower(): a.physical_name for a in e.attributes if a.physical_name}
         for a in e.attributes:
             chain = source(a)
             if not a.domain_id:
@@ -580,10 +607,7 @@ def _derive_json_defaults(entities: List[ErwinEntity], relationships: List[Erwin
             if not a.udps:
                 a.udps = dict(next((p.udps for p in chain if p.udps), {}))
             if not a.physical_name:
-                a.physical_name = _default_physical_name(a.name, max_lengths.get("Attribute"))
-            if a.nullable is None:
-                rel = rel_by_id.get(a.parent_relationship_id) if a.parent_relationship_id else None
-                a.nullable = not (rel is not None and rel.optional is False)
+                a.physical_name = _cut_name(default_physical_name(a.name), column_names, max_lengths.get("Attribute"))
 
 
 def entities_in(model: ErwinModel, subject_area_ids: Optional[Iterable[str]]) -> List[ErwinEntity]:

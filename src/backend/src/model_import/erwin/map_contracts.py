@@ -27,7 +27,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Tuple
 
-from src.model_import.erwin.builder import entities_in
+from src.model_import.erwin.builder import default_physical_name, entities_in
 from src.model_import.erwin.ir import ErwinAttribute, ErwinEntity, ErwinModel, KeyKind, RelationshipKind
 from src.model_import.erwin.map_concepts import semantic_iri_for_attribute
 from src.model_import.erwin.types import (
@@ -135,11 +135,30 @@ def _apply_udps(udps: Dict[str, str], targets: Dict[str, str], target: Dict[str,
 
 
 def _column_name(a: ErwinAttribute) -> str:
-    return a.physical_name or a.name.replace(" ", "_")
+    return a.physical_name or default_physical_name(a.name)
 
 
 def table_name(e: ErwinEntity) -> str:
-    return e.physical_name or e.name.replace(" ", "_")
+    return e.physical_name or default_physical_name(e.name)
+
+
+def table_columns(model: ErwinModel, e: ErwinEntity) -> List[ErwinAttribute]:
+    """The columns of ``e``'s table, in order, one per column name.
+
+    erwin unifies migrated attributes of the same name into one column, so an
+    entity can hold several attributes with one physical name; the primary
+    key member (else the first) stands for the column.
+    """
+    pk = e.primary_key()
+    pk_ids = set(pk.attribute_ids) if pk else set()
+    by_name: Dict[str, ErwinAttribute] = {}
+    for a in e.attributes:
+        if not model.in_physical(a):
+            continue
+        key = _column_name(a).lower()
+        if key not in by_name or (a.id in pk_ids and by_name[key].id not in pk_ids):
+            by_name[key] = a
+    return list(by_name.values())
 
 
 def _property(model: ErwinModel, e: ErwinEntity, a: ErwinAttribute, pk_pos: Dict[str, int],
@@ -242,7 +261,7 @@ def _schema_object(model: ErwinModel, e: ErwinEntity, options: ModelImportOption
         obj["tags"] = tags
     obj["properties"] = [
         _property(model, e, a, pk_pos, unique_ids, options, dbms, iri_by_id, udp_targets, warnings)
-        for a in e.attributes if model.in_physical(a)
+        for a in table_columns(model, e)
     ]
     iri = iri_by_id.get(e.id)
     if iri:

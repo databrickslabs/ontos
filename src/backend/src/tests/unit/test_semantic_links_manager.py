@@ -472,7 +472,7 @@ class TestDeferredGraphSync:
             assert repo.add_triple.call_args.kwargs["db"] is db
             assert repo.add_triple.call_args.kwargs["context_name"] == "urn:semantic-links"
         db.commit.assert_called_once()
-        assert sync.changes == 1
+        assert sync.changes == [("add", "data_contract_property", "c#t#col", "urn:x:Customer")]
         shared.add_entity_semantic_link_to_graph.assert_not_called()
         shared._invalidate_cache.assert_not_called()
 
@@ -484,7 +484,7 @@ class TestDeferredGraphSync:
             with deferred_graph_sync() as sync:
                 manager._remove_from_graph("data_contract_property", "c#t#col", "urn:x:Customer")
             assert repo.remove_triple.call_args.kwargs["db"] is db
-        assert sync.changes == 1
+        assert sync.changes == [("remove", "data_contract_property", "c#t#col", "urn:x:Customer")]
         shared.remove_entity_semantic_link_from_graph.assert_not_called()
 
     def test_failed_triple_write_is_logged_not_raised(self):
@@ -496,7 +496,8 @@ class TestDeferredGraphSync:
             with deferred_graph_sync() as sync:
                 manager._add_to_graph("data_contract", "c1", "urn:x:A", None)
         db.commit.assert_not_called()
-        assert sync.changes == 0
+        db.rollback.assert_called_once()  # the Session stays usable for the rest of the import
+        assert sync.changes == []
 
     def test_only_active_inside_the_block_and_thread(self):
         import threading

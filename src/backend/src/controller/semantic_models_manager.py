@@ -2957,6 +2957,21 @@ class SemanticModelsManager(SearchableAsset):
         except Exception as e:
             logger.warning(f"Failed to persist semantic link to database: {e}")
 
+    def apply_semantic_link_changes(self, changes: List[tuple]) -> None:
+        """Apply link changes already persisted elsewhere (a background import)
+        to the in-memory graph only. ``changes``: ``(kind, entity_type,
+        entity_id, iri)`` with kind ``add`` / ``remove``. Runs on the event loop."""
+        if not changes:
+            return
+        context = self._graph.get_context(SEMANTIC_LINKS_CONTEXT)
+        for kind, entity_type, entity_id, iri in changes:
+            triple = (URIRef(f"urn:ontos:{entity_type}:{entity_id}"), ONTOS.semanticAssignment, URIRef(iri))
+            if kind == "add":
+                context.add(triple)
+            else:
+                context.remove(triple)
+        self._invalidate_cache()
+
     def remove_entity_semantic_link_from_graph(self, entity_type: str, entity_id: str, iri: str) -> None:
         """Incrementally remove a single semantic link triple from the graph and database.
         

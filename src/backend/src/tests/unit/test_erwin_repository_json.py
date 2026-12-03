@@ -327,3 +327,38 @@ class TestUdpsOnConcepts:
     def test_udp_predicate_names(self, name, local):
         from src.model_import.erwin.map_concepts import udp_predicate
         assert udp_predicate(name) == local
+
+
+class TestJsonPhysicalNames:
+    def test_derived_names_follow_the_max_physical_name_length(self):
+        from src.model_import.erwin.builder import build_model
+        from src.model_import.erwin.xml_reader import RawModel, RawObject
+        objects = [
+            RawObject(id="M", type="Model", name="m", parent_id=None, props={"Name": ["m"]}),
+            RawObject(id="N1", type="Naming_Options", name="PhysicalAttributeNamingOption", parent_id="M",
+                      props={"Name": ["PhysicalAttributeNamingOption"], "Max_Length": ["12"]}),
+            RawObject(id="N2", type="Naming_Options", name="LogicalAttributeNamingOption", parent_id="M",
+                      props={"Name": ["LogicalAttributeNamingOption"], "Max_Length": ["5"]}),
+            RawObject(id="E", type="Entity", name="Staff Member Record", parent_id="M", props={}),
+            RawObject(id="A", type="Attribute", name="Contract Start Date", parent_id="E", props={}),
+        ]
+        m = build_model(RawModel(root_attributes={}, objects=objects), source_format="erwin_json")
+        e = m.entities[0]
+        assert e.physical_name == "Staff_Member_Record"   # no entity limit stated
+        assert e.attributes[0].physical_name == "Contract_Sta"
+
+    def test_reader_maps_naming_options(self, tmp_path):
+        import json
+        data = json.loads(JSON.read_text()) + [{
+            "O_Id": "700", "O_Type": "1075839056", "Parent_Id": "1", "Name": "PhysicalAttributeNamingOption",
+            "Properties": {"1073742126": ["PhysicalAttributeNamingOption", "kString"],
+                           "1073742128": ["{0F0F0F0F-0000-4000-8000-000000000700}+00000000", "kLongId"],
+                           "1075849198": ["10", "kInteger"]},
+        }]
+        p = tmp_path / "m.json"
+        p.write_text(json.dumps(data))
+        with p.open("rb") as f:
+            m = parse_erwin(f)
+        names = {a.physical_name for e in m.entities for a in e.attributes}
+        assert names and all(len(n) <= 10 for n in names)
+        assert not any("object(s) of" in w for w in m.warnings)

@@ -466,7 +466,7 @@ def build_model(raw: RawModel, source_format: str = "erwin_xml") -> ErwinModel:
         ))
 
     if source_format == "erwin_json":
-        _derive_json_defaults(entities, relationships)
+        _derive_json_defaults(entities, relationships, _physical_name_lengths(by_type.get("Naming_Options", [])))
 
     # Dangling references on attributes are dropped with a warning
     known_attr_ids = {a.id for e in entities for a in e.attributes}
@@ -524,20 +524,36 @@ def build_model(raw: RawModel, source_format: str = "erwin_xml") -> ErwinModel:
     return model
 
 
-def _default_physical_name(name: str) -> str:
-    """erwin's default naming: special characters (incl. spaces) become '_'."""
-    return re.sub(r"[^0-9A-Za-z_]", "_", name)
+def _default_physical_name(name: str, max_length: Optional[int] = None) -> str:
+    """erwin's default naming: special characters (incl. spaces) become '_',
+    cut to the model's maximum physical name length."""
+    physical = re.sub(r"[^0-9A-Za-z_]", "_", name)
+    return physical[:max_length] if max_length else physical
 
 
-def _derive_json_defaults(entities: List[ErwinEntity], relationships: List[ErwinRelationship]) -> None:
+def _physical_name_lengths(naming_options: List[RawObject]) -> Dict[str, int]:
+    """Max physical name length per object kind ("Entity", "Attribute"), from
+    the model's PhysicalEntityNamingOption / PhysicalAttributeNamingOption."""
+    out: Dict[str, int] = {}
+    for o in naming_options:
+        m = re.fullmatch(r"Physical(\w+?)NamingOption", _name(o))
+        value = o.first("Max_Length")
+        if m and value and value.isdigit() and int(value) > 0:
+            out[m.group(1)] = int(value)
+    return out
+
+
+def _derive_json_defaults(entities: List[ErwinEntity], relationships: List[ErwinRelationship],
+                          max_lengths: Optional[Dict[str, int]] = None) -> None:
     """Fill values erwin derives and so leaves out of JSON exports.
 
     Checked against the XML export of the same model: migrated attributes
     inherit domain, definition and UDPs from the attribute they come from, names
-    follow the default naming standard (erwin truncates very long names, which
-    is not reproduced), and columns are nullable unless they are in the primary
-    key or migrate through a relationship that allows no nulls.
+    follow the default naming standard and the model's maximum physical name
+    length, and columns are nullable unless they are in the primary key or
+    migrate through a relationship that allows no nulls.
     """
+    max_lengths = max_lengths or {}
     attr_by_id = {a.id: a for e in entities for a in e.attributes}
     rel_by_id = {r.id: r for r in relationships}
 
@@ -551,7 +567,7 @@ def _derive_json_defaults(entities: List[ErwinEntity], relationships: List[Erwin
 
     for e in entities:
         if not e.physical_name:
-            e.physical_name = _default_physical_name(e.name)
+            e.physical_name = _default_physical_name(e.name, max_lengths.get("Entity"))
         for a in e.attributes:
             chain = source(a)
             if not a.domain_id:
@@ -564,7 +580,7 @@ def _derive_json_defaults(entities: List[ErwinEntity], relationships: List[Erwin
             if not a.udps:
                 a.udps = dict(next((p.udps for p in chain if p.udps), {}))
             if not a.physical_name:
-                a.physical_name = _default_physical_name(a.name)
+                a.physical_name = _default_physical_name(a.name, max_lengths.get("Attribute"))
             if a.nullable is None:
                 rel = rel_by_id.get(a.parent_relationship_id) if a.parent_relationship_id else None
                 a.nullable = not (rel is not None and rel.optional is False)

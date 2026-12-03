@@ -1,4 +1,4 @@
-import { ListItemSkeleton } from '@/components/common/list-view-skeleton';
+import { SkeletonLine } from '@/components/common/list-view-skeleton';
 import { useCallback, useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
@@ -131,7 +131,7 @@ export default function LinkedObjectsPanel({
   const bumpKnowledgeGraphRefresh = useKnowledgeGraphStore((s) => s.bumpRefreshNonce)
 
   const [links, setLinks] = useState<EnrichedSemanticLink[]>([])
-  const [isLoading, setIsLoading] = useState(false)
+  const [isLoading, setIsLoading] = useState(Boolean(conceptIri))
   const [open, setOpen] = useState(true)
 
   // Assign dialog state
@@ -600,7 +600,16 @@ export default function LinkedObjectsPanel({
             data-testid="linked-objects-list"
           >
             {isLoading && links.length === 0 ? (
-              <ListItemSkeleton count={3} height="h-6" className="space-y-2 py-2 px-2" />
+              <div
+                className="space-y-2 py-2 px-2"
+                data-testid="linked-objects-loading"
+                role="status"
+                aria-live="polite"
+              >
+                <span className="sr-only">{t('semantic-models:linkedObjects.loading')}</span>
+                <SkeletonLine height="h-8" width="w-full" className="rounded-md" />
+                <SkeletonLine height="h-8" width="w-4/5" className="rounded-md" />
+              </div>
             ) : links.length === 0 ? (
               <p className="text-sm text-muted-foreground py-2 px-2">
                 {t('semantic-models:linkedObjects.empty', {

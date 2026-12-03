@@ -55,6 +55,7 @@ export default function SelfServiceDialog({ isOpen, onOpenChange, initialType }:
   const [columns, setColumns] = useState<ColumnProperty[]>([]);
   const [createContract, setCreateContract] = useState(true);
   const [loading, setLoading] = useState(false);
+  // Defaults load separately from submit, so the Create button doesn't show "Working…" meanwhile
   const [bootstrapping, setBootstrapping] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [workflowErrors, setWorkflowErrors] = useState<PreCreationError | null>(null);
@@ -265,7 +266,7 @@ export default function SelfServiceDialog({ isOpen, onOpenChange, initialType }:
 
           <div className="flex justify-end gap-2">
             <Button variant="outline" onClick={() => onOpenChange(false)}>{t('common:actions.close', 'Close')}</Button>
-            <Button onClick={handleSubmit} disabled={!canSubmit || loading}>
+            <Button onClick={handleSubmit} disabled={!canSubmit || loading || bootstrapping}>
               {loading ? (<span className="flex items-center gap-2"><ActionSpinner /> {t('data-contracts:selfService.working', 'Working…')}</span>) : t('common:actions.create', 'Create')}
             </Button>
           </div>

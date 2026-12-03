@@ -89,7 +89,7 @@ export function TurtleSerializationPanel({ conceptIri }: TurtleSerializationPane
       await navigator.clipboard.writeText(turtleText);
       toast({
         title: t('common:toast.success'),
-        description: t('common:messages.copiedToClipboard', { defaultValue: 'Copied to clipboard' }),
+        description: t('common:toast.copied'),
       });
     } catch (err: any) {
       toast({
@@ -114,10 +114,10 @@ export function TurtleSerializationPanel({ conceptIri }: TurtleSerializationPane
       </div>
 
       {loading && (
-        <div className="space-y-1.5 py-2" aria-hidden="true">
-          {[0, 1, 2, 3].map((i) => (
-            <SkeletonLine key={i} height="h-3" width={i === 3 ? "w-1/3" : "w-full"} />
-          ))}
+        <div className="space-y-2 py-2" data-testid="turtle-serialization-loading">
+          <SkeletonLine height="h-3" width="w-full" />
+          <SkeletonLine height="h-3" width="w-11/12" />
+          <SkeletonLine height="h-3" width="w-4/5" />
         </div>
       )}
 

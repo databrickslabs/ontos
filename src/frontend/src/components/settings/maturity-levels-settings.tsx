@@ -12,6 +12,7 @@ import {
   ShieldCheck,
   ExternalLink,
   Info,
+  Download,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -73,6 +74,7 @@ const COLOR_OPTIONS = ['blue', 'cyan', 'green', 'amber', 'purple', 'red', 'emera
 
 const ENTITY_TYPE_OPTIONS: Array<{ value: string }> = [
   { value: 'all' },
+  { value: 'Asset' },
   { value: 'DataProduct' },
   { value: 'DataContract' },
 ];
@@ -108,7 +110,9 @@ export default function MaturityLevelsSettings() {
     name: '', description: '', icon: 'shield-check', color: 'blue', entity_type: 'all',
   });
   const [saving, setSaving] = useState(false);
+  const [loadingAssetDefaults, setLoadingAssetDefaults] = useState(false);
   const hasFetched = useRef(false);
+  const hasAssetLevels = levels.some(l => l.entity_type === 'Asset');
 
   const fetchLevels = useCallback(async () => {
     try {
@@ -194,6 +198,34 @@ export default function MaturityLevelsSettings() {
     }
   };
 
+  // Optional default ladder for table and view assets (offered while there is none)
+  const handleLoadAssetDefaults = async () => {
+    setLoadingAssetDefaults(true);
+    try {
+      const { data, error } = await post<{ created: number }>(
+        '/api/maturity-levels/asset-defaults', {},
+      );
+      if (error) throw new Error(error);
+      const created = data?.created ?? 0;
+      toast({
+        title: t('maturityLevels.assetDefaults.loadedTitle'),
+        description: created > 0
+          ? t('maturityLevels.assetDefaults.loaded', { count: created })
+          : t('maturityLevels.assetDefaults.alreadyLoaded'),
+      });
+      fetchLevels();
+      fetchPolicies();
+    } catch {
+      toast({
+        title: t('common:status.error'),
+        description: t('maturityLevels.assetDefaults.loadFailed'),
+        variant: 'destructive',
+      });
+    } finally {
+      setLoadingAssetDefaults(false);
+    }
+  };
+
   const handleDelete = async () => {
     if (!deletingLevel) return;
     const { error } = await apiDelete(`/api/maturity-levels/${deletingLevel.id}`);
@@ -237,13 +269,17 @@ export default function MaturityLevelsSettings() {
     if (!selectedPolicyId) return;
     const level = levels.find(l => l.id === levelId);
     const maxOrder = level?.gates?.length ? Math.max(...level.gates.map(g => g.display_order)) + 1 : 0;
-    const { error } = await post(`/api/maturity-levels/${levelId}/gates`, {
+    const { error, errorCode } = await post(`/api/maturity-levels/${levelId}/gates`, {
       compliance_policy_id: selectedPolicyId,
       required: gateRequired,
       display_order: maxOrder,
     });
     if (error) {
-      toast({ title: t('common:status.error'), description: error, variant: 'destructive' });
+      // A coded refusal (a policy with LLM_CHECK) in the user's language
+      const description = errorCode
+        ? t(`settings:maturityLevels.gateErrors.${errorCode}`, { defaultValue: error })
+        : error;
+      toast({ title: t('common:status.error'), description, variant: 'destructive' });
     } else {
       setAddingGateToLevel(null);
       setSelectedPolicyId('');
@@ -269,9 +305,25 @@ export default function MaturityLevelsSettings() {
             {t('maturityLevels.description')}
           </p>
         </div>
-        <Button onClick={handleOpenCreate} size="sm">
-          <Plus className="h-4 w-4 mr-1" /> {t('maturityLevels.addLevel')}
-        </Button>
+        <div className="flex items-center gap-2">
+          {!hasAssetLevels && (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={handleLoadAssetDefaults}
+              disabled={loadingAssetDefaults}
+              title={t('maturityLevels.assetDefaults.hint')}
+            >
+              {loadingAssetDefaults
+                ? <ActionSpinner className="mr-1" />
+                : <Download className="h-4 w-4 mr-1" />}
+              {t('maturityLevels.assetDefaults.load')}
+            </Button>
+          )}
+          <Button onClick={handleOpenCreate} size="sm">
+            <Plus className="h-4 w-4 mr-1" /> {t('maturityLevels.addLevel')}
+          </Button>
+        </div>
       </div>
 
       <ContentSkeleton data={levels} sample={SAMPLE_LEVELS} loading={loading} contentClassName="space-y-2">
@@ -299,7 +351,9 @@ export default function MaturityLevelsSettings() {
                       </Badge>
                       <span className="text-sm text-muted-foreground flex-1">{level.description || ''}</span>
                       <Badge variant="secondary" className="text-xs">
-                        {level.entity_type === 'all' ? t('maturityLevels.allTypes') : level.entity_type}
+                        {level.entity_type === 'all'
+                          ? t('maturityLevels.allTypes')
+                          : t(`maturityLevels.entityTypes.${level.entity_type}`)}
                       </Badge>
                       <span className="text-xs text-muted-foreground">{t('maturityLevels.gateCount', { count: level.gates?.length || 0 })}</span>
                     </button>

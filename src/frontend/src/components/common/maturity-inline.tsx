@@ -15,7 +15,8 @@ import type { MaturityReport, LevelResult } from '@/types/maturity';
 import { ActionSpinner } from '@/components/ui/action-spinner';
 
 interface MaturityInlineProps {
-  entityType: 'DataProduct' | 'DataContract';
+  /** 'Asset' only for table and view assets (other asset types have no maturity) */
+  entityType: 'DataProduct' | 'DataContract' | 'Asset';
   entityId: string;
   /** Render as a compact column (for header badges area) vs inline row */
   compact?: boolean;
@@ -24,6 +25,7 @@ interface MaturityInlineProps {
 const API_PREFIX: Record<string, string> = {
   DataProduct: '/api/data-products',
   DataContract: '/api/data-contracts',
+  Asset: '/api/assets',
 };
 
 const GATE_ICON: Record<string, { icon: typeof CheckCircle2; cls: string }> = {

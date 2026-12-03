@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useForm } from 'react-hook-form';
 
 
@@ -26,6 +26,7 @@ import { useApi } from '@/hooks/use-api';
 import { useToast } from '@/hooks/use-toast';
 import { useFormatLabel } from '@/lib/format-label';
 import { SkeletonLine } from '@/components/common/list-view-skeleton';
+import { mergeEditedProperties, newAssetProperties } from './asset-form-properties';
 import { ActionSpinner } from '@/components/ui/action-spinner';
 
 interface AssetFormDialogProps {
@@ -93,6 +94,41 @@ export function AssetFormDialog({
   const form = useForm<Record<string, any>>({
     defaultValues: {},
   });
+  // The values the form opened with, to send only the properties the user edited
+  const openedWith = useRef<Record<string, any>>({});
+  // The asset's stored properties. A list row (Asset Explorer) carries none, so they
+  // are read from the asset; undefined until known (then the update leaves them out).
+  const [storedProperties, setStoredProperties] = useState<
+    Record<string, any> | null | undefined
+  >(undefined);
+  // 'loading' keeps the form closed (a late read would reset it); 'failed' blocks Save
+  const [propertiesRead, setPropertiesRead] = useState<'ready' | 'loading' | 'failed'>('ready');
+
+  useEffect(() => {
+    if (!isOpen || !asset) {
+      setStoredProperties(undefined);
+      setPropertiesRead('ready');
+      return;
+    }
+    if (asset.properties !== undefined) {
+      setStoredProperties(asset.properties);
+      setPropertiesRead('ready');
+      return;
+    }
+    let cancelled = false;
+    setStoredProperties(undefined);
+    setPropertiesRead('loading');
+    apiGet<AssetRead>(`/api/assets/${asset.id}`).then((response) => {
+      if (cancelled) return;
+      if (!response.error && response.data) {
+        setStoredProperties(response.data.properties ?? null);
+        setPropertiesRead('ready');
+      } else {
+        setPropertiesRead('failed');
+      }
+    });
+    return () => { cancelled = true; };
+  }, [isOpen, asset, apiGet]);
 
   const fetchSchema = useCallback(async () => {
     if (!assetTypeIri) return;
@@ -131,7 +167,7 @@ export function AssetFormDialog({
       defaults.primary_domain_id = asset.primary_domain_id
         ?? asset.domains?.find(d => d.is_primary)?.domain_id
         ?? asset.domain_id ?? null;
-      const props = asset.properties || {};
+      const props = storedProperties || {};
       if (schema?.fields) {
         for (const f of schema.fields) {
           if (TOP_LEVEL_FIELDS.has(f.name) || SYSTEM_FIELDS.has(f.name)) continue;
@@ -153,8 +189,9 @@ export function AssetFormDialog({
         }
       }
     }
+    openedWith.current = defaults;
     form.reset(defaults);
-  }, [isOpen, schema, isEdit, asset]);
+  }, [isOpen, schema, isEdit, asset, storedProperties]);
 
   const groupedFields = useMemo(() => {
     if (!schema?.fields) return [];
@@ -167,17 +204,11 @@ export function AssetFormDialog({
   const onSubmit = async (values: Record<string, any>) => {
     setIsSubmitting(true);
     try {
-      const properties: Record<string, any> = {};
-      for (const [key, val] of Object.entries(values)) {
-        if (key.startsWith('prop_')) {
-          const propName = key.slice(5);
-          if (val !== '' && val !== null && val !== undefined) {
-            properties[propName] = val;
-          }
-        }
-      }
-
+      // On edit, keep the stored properties: the form shows only the ontology fields
       if (isEdit && asset) {
+        const properties = storedProperties === undefined
+          ? undefined
+          : mergeEditedProperties(storedProperties, values, openedWith.current);
         const payload: AssetUpdate = {
           name: values.name || null,
           description: values.description || null,
@@ -186,7 +217,8 @@ export function AssetFormDialog({
           location: values.location || null,
           domain_ids: values.domain_ids || [],
           primary_domain_id: values.primary_domain_id ?? null,
-          properties: Object.keys(properties).length > 0 ? properties : null,
+          // {} clears the properties; left out (stored ones unknown), they are kept
+          ...(properties === undefined ? {} : { properties }),
         };
         const response = await apiPut<AssetUpdateResult>(`/api/assets/${asset.id}`, payload);
         if (response.error) throw new Error(response.error);
@@ -202,6 +234,7 @@ export function AssetFormDialog({
         }
         onSuccess(response.data!);
       } else {
+        const properties = newAssetProperties(values);
         const payload: AssetCreate = {
           name: values.name,
           description: values.description || null,
@@ -247,11 +280,14 @@ export function AssetFormDialog({
           </DialogDescription>
         </DialogHeader>
 
-        {schemaLoading ? (
-          <div className="space-y-4" role="status" aria-busy="true">
-            <span className="sr-only">{t('common:assetForm.loadingSchema')}</span>
+        {/* Always mounted, so screen readers announce the loading text */}
+        <div role="status" aria-live="polite" className="sr-only">
+          {(schemaLoading || propertiesRead === 'loading') && t('common:assetForm.loadingSchema')}
+        </div>
+        {schemaLoading || propertiesRead === 'loading' ? (
+          <div className="space-y-4" aria-hidden="true">
             {[0, 1, 2].map((i) => (
-              <div key={i} className="space-y-2" aria-hidden="true">
+              <div key={i} className="space-y-2">
                 <SkeletonLine height="h-4" width="w-24" />
                 <SkeletonLine height="h-9" width="w-full" />
               </div>
@@ -383,11 +419,16 @@ export function AssetFormDialog({
                 </div>
               ))}
 
+              {propertiesRead === 'failed' && (
+                <p role="alert" className="text-sm text-destructive">
+                  {t('common:assetFormStoredProperties.loadError')}
+                </p>
+              )}
               <DialogFooter>
                 <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
                   {t('common:actions.cancel')}
                 </Button>
-                <Button type="submit" disabled={isSubmitting}>
+                <Button type="submit" disabled={isSubmitting || propertiesRead !== 'ready'}>
                   {isSubmitting && <ActionSpinner className="mr-2" />}
                   {isEdit ? t('common:actions.saveChanges') : t('common:assetForm.createTitle', { name: assetTypeName })}
                 </Button>

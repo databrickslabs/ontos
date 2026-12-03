@@ -42,7 +42,11 @@ from src.models.process_workflows import (
 )
 from src.repositories.process_workflows_repository import process_workflow_repo
 from src.common.logging import get_logger
-from src.common.workflow_step_config import check_condition, check_script_config
+from src.common.workflow_step_config import (
+    SCRIPT_LANGUAGES,
+    check_condition,
+    check_script_config,
+)
 from src.common.quartz_cron import QuartzCronError, validate_schedule
 
 logger = get_logger(__name__)
@@ -114,8 +118,44 @@ def _stored_trigger(trigger: WorkflowTrigger | Dict[str, Any] | None) -> Optiona
     return trigger
 
 
+# Trigger types an evaluate_asset_maturity step may run on (#1414 follow-up)
+_MATURITY_STEP_TRIGGER_TYPES = frozenset({TriggerType.SCHEDULED.value, TriggerType.MANUAL.value})
+
+
+def is_maturity_step(step: Any) -> bool:
+    """A step (create model, model or DB row) of type ``evaluate_asset_maturity``."""
+    step_type = getattr(step, 'step_type', None)
+    return getattr(step_type, 'value', step_type) == StepType.EVALUATE_ASSET_MATURITY.value
+
+
 # Value sources the assign_tag step resolves (AssignTagStepHandler._resolve_value_source).
 ASSIGN_TAG_VALUE_SOURCES = ('current_user', 'project_name', 'entity_name', 'timestamp')
+
+
+def _update_gate_step_errors(workflow: ProcessWorkflowCreate) -> List[str]:
+    """Steps a ``before_update`` gate can't have are refused.
+
+    Entity actions, asset reviews, deliveries and UC grants commit or act outside
+    the database as the gate runs, so a later step, or another gate, that refuses
+    the update would leave them done (``UPDATE_GATE_REFUSED_STEP_TYPES``). Tag
+    steps are fine: the update writes their change (#1403).
+    """
+    from src.common.workflow_executor import (
+        UPDATE_GATE_REFUSED_STEP_TYPES, UPDATE_GATE_STEP_NOT_ALLOWED,
+    )
+
+    if workflow.trigger is None or workflow.trigger.type != TriggerType.BEFORE_UPDATE:
+        return []
+    errors = []
+    for step in workflow.steps:
+        step_type = getattr(step.step_type, 'value', step.step_type)
+        if step_type in UPDATE_GATE_REFUSED_STEP_TYPES:
+            errors.append(CodedMessage(
+                f"Step '{step.step_id}': a {step_type} step can't run in a before_update "
+                "gate, since what it does would stay done when the update is refused",
+                UPDATE_GATE_STEP_NOT_ALLOWED, step=step.step_id, stepType=step_type,
+            ))
+    return errors
 
 
 def _missing(step: WorkflowStepCreate, text: str, fields: List[str]) -> CodedMessage:
@@ -445,11 +485,13 @@ class WorkflowsManager:
         return deleted
 
     def policy_reference_errors(self, steps: Iterable[Any]) -> List[CodedMessage]:
-        """Errors for ``policy_check`` steps whose policy doesn't exist.
+        """Errors for ``policy_check`` steps whose policy doesn't exist or uses LLM_CHECK.
 
         An active workflow with such a step fails at run time ("Policy not
         found") on every event it handles, so it can't be activated. A step
         with no ``policy_id`` (a template still to be configured) counts too.
+        So does a policy with ``LLM_CHECK``: a policy check evaluates it without
+        a model (``llm_check_not_available``), so the step fails every entity.
         """
         from src.common.workflow_step_config import policy_id_of
 
@@ -462,23 +504,71 @@ class WorkflowsManager:
             return []
         from src.db_models.compliance import CompliancePolicyDb
 
+        from src.controller.compliance_manager import rule_uses_llm_check
+
         wanted = {policy_id for _, policy_id in checks if policy_id}
-        found = set()
+        rules: Dict[str, str] = {}
         if wanted:
-            found = {
-                row[0] for row in
-                self._db.query(CompliancePolicyDb.id)
+            rules = {
+                row[0]: row[1] for row in
+                self._db.query(CompliancePolicyDb.id, CompliancePolicyDb.rule)
                 .filter(CompliancePolicyDb.id.in_(wanted)).all()
             }
-        return [
-            CodedMessage(
-                f"Step '{step_id}': the policy to check "
-                + (f"'{policy_id}' does not exist" if policy_id else "is not selected"),
-                'policy_check_policy_missing', step=step_id, policyId=policy_id,
-            )
-            for step_id, policy_id in checks
-            if policy_id not in found
-        ]
+        errors = []
+        for step_id, policy_id in checks:
+            if policy_id not in rules:
+                errors.append(CodedMessage(
+                    f"Step '{step_id}': the policy to check "
+                    + (f"'{policy_id}' does not exist" if policy_id else "is not selected"),
+                    'policy_check_policy_missing', step=step_id, policyId=policy_id,
+                ))
+            elif rule_uses_llm_check(rules[policy_id]):
+                # LLM_CHECK isn't evaluated in a policy check (llm_check_not_available):
+                # the step would fail, and block, every entity it checks
+                errors.append(CodedMessage(
+                    f"Step '{step_id}': the policy '{policy_id}' uses LLM_CHECK, which is only "
+                    "evaluated in compliance runs, so the step would fail every entity",
+                    'policy_check_policy_uses_llm_check', step=step_id, policyId=policy_id,
+                ))
+        return errors
+
+    @staticmethod
+    def validation_rule_errors(steps: Iterable[Any]) -> List[CodedMessage]:
+        """Errors for validation steps whose rule uses LLM_CHECK.
+
+        A validation step evaluates its rule without a model
+        (``llm_check_not_available``): it would fail, and block, every entity it
+        checks. Checked on save and again when a stored workflow is activated, so
+        one stored another way (the YAML load, an import) can't be switched on.
+        """
+        from src.controller.compliance_manager import rule_uses_llm_check
+
+        errors = []
+        for step in steps:
+            if step.step_type != StepType.VALIDATION:
+                continue
+            rule = (step.config or {}).get('rule')
+            if isinstance(rule, str) and rule_uses_llm_check(rule):
+                errors.append(CodedMessage(
+                    f"Step '{step.step_id}': the rule uses LLM_CHECK, which is only "
+                    "evaluated in compliance runs, so the step would fail every entity",
+                    'validation_rule_uses_llm_check', step=step.step_id,
+                ))
+        return errors
+
+    @staticmethod
+    def script_step_errors(steps: Iterable[Any]) -> List[CodedMessage]:
+        """Errors of Script steps that can't run: Python, or SQL placeholders that can't be bound.
+
+        Checked on save (``_validate_step_config``) and again when a stored workflow
+        is activated, so one saved before these rules can't be switched on.
+        """
+        errors = []
+        for step in steps:
+            if step.step_type == StepType.SCRIPT:
+                errors.extend(_step_issue(step, issue)
+                              for issue in check_script_config(step.config or {}))
+        return errors
 
     def toggle_active(
         self,
@@ -724,6 +814,7 @@ class WorkflowsManager:
         step_ids = [s.step_id for s in workflow.steps]
         if len(step_ids) != len(set(step_ids)):
             errors.append(CodedMessage("Duplicate step IDs found", 'duplicate_step_ids'))
+        errors.extend(_update_gate_step_errors(workflow))
 
         # Check step references
         step_id_set = set(step_ids)
@@ -789,15 +880,39 @@ class WorkflowsManager:
         for step in workflow.steps:
             step_errors = self._validate_step_config(step)
             errors.extend(step_errors)
+        errors.extend(self.maturity_step_trigger_errors(workflow.trigger, workflow.steps))
 
         errors.extend(self._validate_gate_exemptions(workflow.trigger))
         errors.extend(self.changed_schedule_errors(workflow.trigger, stored_trigger))
+        warnings.extend(self._unknown_assign_tag_keys(workflow))
         
         return WorkflowValidationResult(
             valid=len(errors) == 0,
             errors=errors,
             warnings=warnings,
         )
+
+    @staticmethod
+    def maturity_step_trigger_errors(
+        trigger: Optional[WorkflowTrigger], steps: Iterable[Any],
+    ) -> List[str]:
+        """``evaluate_asset_maturity`` steps on a trigger other than scheduled or manual.
+
+        The step starts a bulk run over every asset of its scope; on an event trigger it
+        would start one per event (and fail while the previous one runs).
+        """
+        if trigger is None or trigger.type.value in _MATURITY_STEP_TRIGGER_TYPES:
+            return []
+        return [
+            CodedMessage(
+                f"Step '{step.step_id}': the asset maturity evaluation runs on scheduled "
+                "and manual workflows only",
+                'evaluate_asset_maturity_trigger_unsupported',
+                step=step.step_id, triggerType=trigger.type.value,
+            )
+            for step in steps or []
+            if is_maturity_step(step)
+        ]
 
     def trigger_widening_errors(
         self, stored: WorkflowTrigger, new: Optional[WorkflowTrigger],
@@ -1049,6 +1164,39 @@ class WorkflowsManager:
             kept['timezone'] = stored.timezone
         return new.model_copy(update=kept) if kept else new
 
+    def _unknown_assign_tag_keys(self, workflow: ProcessWorkflowCreate) -> List[CodedMessage]:
+        """Warnings for Assign Tag steps whose key is not in the tag catalog.
+
+        Such a step fails at run time with ``tag_not_found``. A warning, not an
+        error: the tag may be created before the workflow runs.
+        """
+        keys = {
+            step.step_id: (step.config or {}).get('key')
+            for step in workflow.steps
+            if step.step_type == StepType.ASSIGN_TAG and (step.config or {}).get('key')
+        }
+        if not keys:
+            return []
+        from src.controller.tags_manager import TagsManager
+        tags_mgr = TagsManager()
+        warnings = []
+        for step_id, key in keys.items():
+            try:
+                # Savepoint: a failed lookup must not abort the transaction the
+                # create or update route saves the workflow in (PostgreSQL)
+                with self._db.begin_nested():
+                    found = tags_mgr.get_tag_by_fqn(db=self._db, fqn=str(key))
+            except Exception:
+                logger.warning("Could not look up tag %s while validating", key, exc_info=True)
+                continue
+            if not found:
+                warnings.append(CodedMessage(
+                    f"Step '{step_id}': tag '{key}' is not in the tag catalog; "
+                    "the step fails until it is created",
+                    'assign_tag_key_unknown', step=step_id, key=str(key),
+                ))
+        return warnings
+
     def _validate_gate_exemptions(self, trigger: WorkflowTrigger) -> List[str]:
         """``disabled_for`` is for status gates only, and must name existing entities."""
         exemptions = trigger.disabled_for
@@ -1080,6 +1228,8 @@ class WorkflowsManager:
         if step.step_type == StepType.VALIDATION:
             if not config.get('rule'):
                 errors.append(_missing(step, "Validation step requires 'rule' in config", ['rule']))
+            else:
+                errors.extend(self.validation_rule_errors([step]))
 
         elif step.step_type == StepType.APPROVAL:
             if not config.get('approvers'):
@@ -1122,6 +1272,17 @@ class WorkflowsManager:
         elif step.step_type == StepType.ENTITY_ACTION:
             if not config.get('action'):
                 errors.append(_missing(step, "Entity action step requires 'action' in config", ['action']))
+
+        elif step.step_type == StepType.EVALUATE_ASSET_MATURITY:
+            from src.controller.maturity_bulk_evaluator import (
+                MaturityBulkScopeError,
+                normalize_scope,
+            )
+            try:
+                normalize_scope(config.get('catalog'), config.get('schema_name'))
+            except MaturityBulkScopeError as e:
+                errors.append(CodedMessage(f"Step '{step.step_id}': {e}", e.code,
+                                           step=step.step_id))
 
         return errors
 
@@ -1227,14 +1388,16 @@ class WorkflowsManager:
             StepTypeSchema(
                 type=StepType.SCRIPT,
                 name="Script",
-                description="Execute custom Python or SQL script",
+                description="Run a SQL statement on the configured SQL warehouse",
                 icon="code",
                 config_schema={
                     "type": "object",
                     "properties": {
-                        "language": {"type": "string", "enum": ["python", "sql"], "default": "python"},
-                        "code": {"type": "string", "description": "Script code"},
-                        "timeout_seconds": {"type": "integer", "default": 60}
+                        # Python steps are disabled (workflow_step_config)
+                        "language": {
+                            "type": "string", "enum": list(SCRIPT_LANGUAGES), "default": "sql",
+                        },
+                        "code": {"type": "string", "description": "SQL statement"},
                     },
                     "required": ["code"]
                 },
@@ -1503,6 +1666,24 @@ class WorkflowsManager:
                             "description": "The dot-separated path to the principal email in step results (e.g. 'step_results.access_request.on_behalf_of').",
                             "x-visible-when": {"field": "principal_source", "value": "from_variable"},
                         },
+                    },
+                },
+                has_pass_branch=True,
+                has_fail_branch=True,
+            ),
+            StepTypeSchema(
+                type=StepType.EVALUATE_ASSET_MATURITY,
+                name="Evaluate Asset Maturity",
+                description="Run the bulk maturity evaluation of table and view assets, "
+                            "for scheduled and manual workflows.",
+                icon="gauge",
+                config_schema={
+                    "type": "object",
+                    "properties": {
+                        "catalog": {"type": "string", "title": "Catalog",
+                                    "description": "Empty: every catalog"},
+                        "schema_name": {"type": "string", "title": "Schema",
+                                        "description": "Needs a catalog; empty: every schema"},
                     },
                 },
                 has_pass_branch=True,

@@ -101,7 +101,8 @@ async def _get_visible_run(db, run_id: str, manager: ModelImportManager, user, r
 def _detail(run: ModelImportRunDb) -> ModelImportRunDetail:
     return ModelImportRunDetail(
         id=run.id, status=run.status, source_kind=run.source_kind,
-        source_filename=run.source_filename, source_model_name=run.source_model_name,
+        source_filename=run.source_filename, source_model_id=run.source_model_id,
+        source_model_name=run.source_model_name,
         source_model_version=run.source_model_version, progress_message=run.progress_message,
         error=run.error, user_id=run.user_id, created_at=run.created_at,
         completed_at=run.completed_at, expires_at=run.expires_at,
@@ -116,7 +117,8 @@ def _detail(run: ModelImportRunDb) -> ModelImportRunDetail:
 def _summary(run: ModelImportRunDb) -> ModelImportRunSummary:
     return ModelImportRunSummary(
         id=run.id, status=run.status, source_kind=run.source_kind,
-        source_filename=run.source_filename, source_model_name=run.source_model_name,
+        source_filename=run.source_filename, source_model_id=run.source_model_id,
+        source_model_name=run.source_model_name,
         source_model_version=run.source_model_version, progress_message=run.progress_message,
         error=run.error, user_id=run.user_id, created_at=run.created_at,
         completed_at=run.completed_at, expires_at=run.expires_at,

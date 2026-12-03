@@ -184,6 +184,7 @@
     "label": "ソース",
     "title": "erwinデータモデルからインポート",
     "badge": "erwin · {{model}}",
-    "removed": "モデルから削除済み"
+    "removed": "モデルから削除済み",
+    "erwinModel": "erwinモデル"
   }
 }

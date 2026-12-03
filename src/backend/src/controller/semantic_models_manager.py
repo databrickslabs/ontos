@@ -3412,6 +3412,7 @@ class SemanticModelsManager(SearchableAsset):
                 review_comment=meta.get("review_comment"),
                 review_decision=meta.get("review_decision"),
                 source_file=meta.get("source_file"),
+                source_id=meta.get("source_id"),
             )
             break  # Found in first matching context
         
@@ -4636,6 +4637,8 @@ class SemanticModelsManager(SearchableAsset):
         source_coll = self._get_uri(context, concept_uri, ONTOS.sourceCollectionIri)
         promotion_type = self._get_literal(context, concept_uri, ONTOS.promotionType)
         source_file = self._get_literal(context, concept_uri, ONTOS.sourceFile)
+        # Object in an external model it was imported from (e.g. "erwin:<model>/<object>")
+        source_id = self._get_literal(context, concept_uri, ONTOS.sourceId)
 
         # Owners
         owners = []
@@ -4677,6 +4680,7 @@ class SemanticModelsManager(SearchableAsset):
             "review_comment": review_comment,
             "review_decision": review_decision,
             "source_file": source_file,
+            "source_id": source_id,
             "owners": owners,
         }
 
@@ -4799,6 +4803,7 @@ class SemanticModelsManager(SearchableAsset):
                     "review_comment": meta.get("review_comment"),
                     "review_decision": meta.get("review_decision"),
                     "source_file": meta.get("source_file"),
+                    "source_id": meta.get("source_id"),
                     "tagged_assets": [],
                     "properties": [],
                 }

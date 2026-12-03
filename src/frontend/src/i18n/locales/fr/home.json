@@ -42,6 +42,13 @@
       "pageSize": "Par page",
       "requestReview": "Demander une revue"
     },
+    "maturity": {
+      "title": "Tables sous le premier niveau",
+      "description": "Vos tables et vues dont la dernière évaluation de maturité n'a atteint aucun niveau.",
+      "empty": "Aucune de vos tables évaluées n'est sous le premier niveau.",
+      "more": "{{shown}} sur {{total}} affichées.",
+      "error": "Impossible de charger vos tables sous le premier niveau."
+    },
     "maintain": {
       "title": "Maintenir",
       "description": "Vos demandes et revues en cours.",
@@ -122,6 +129,10 @@
   "myActions": {
     "title": "Mes actions",
     "approvals": "Approbations"
+  },
+  "approvalOverdue": {
+    "badge": "En retard",
+    "hint": "En attente au-delà du délai ; les approbateurs et le demandeur ont été relancés."
   },
   "quickActions": {
     "title": "Actions rapides",
@@ -262,9 +273,9 @@
     },
     "products": {
       "available": "{{count}} produit disponible",
-      "available_plural": "{{count}} produits disponibles",
+      "available_other": "{{count}} produits disponibles",
       "subscribed": "{{count}} produit abonné",
-      "subscribed_plural": "{{count}} produits abonnés",
+      "subscribed_other": "{{count}} produits abonnés",
       "noProducts": "Aucun produit de données trouvé.",
       "adjustFilters": "Essayez d'ajuster votre recherche ou filtre.",
       "noSubscriptions": "Vous n'êtes encore abonné à aucun produit de données.",
@@ -277,9 +288,9 @@
     },
     "datasets": {
       "available": "{{count}} dataset disponible",
-      "available_plural": "{{count}} datasets disponibles",
+      "available_other": "{{count}} datasets disponibles",
       "subscribed": "{{count}} dataset abonné",
-      "subscribed_plural": "{{count}} datasets abonnés",
+      "subscribed_other": "{{count}} datasets abonnés",
       "noDatasets": "Aucun dataset trouvé.",
       "adjustFilters": "Essayez d'ajuster votre recherche.",
       "noSubscriptions": "Vous n'êtes encore abonné à aucun dataset.",
@@ -295,12 +306,52 @@
       "pills": "Liste",
       "graph": "Graphe"
     },
+    "details": {
+      "status": "Statut",
+      "publishedTo": "Publié pour",
+      "statusLabels": {
+        "sandbox": "Bac à sable",
+        "draft": "Brouillon",
+        "proposed": "Proposé",
+        "active": "Actif",
+        "deprecated": "En retrait",
+        "retired": "Retiré",
+        "under_review": "En revue",
+        "approved": "Approuvé"
+      },
+      "scopes": {
+        "domain": "Domaine",
+        "organization": "Organisation",
+        "external": "Externe"
+      }
+    },
+    "filters": {
+      "activeDomains": "Filtré par :",
+      "removeDomain": "Retirer {{name}} du filtre",
+      "focusNotFiltering": "{{name}} est affiché dans le graphe mais ne filtre pas. Cliquez sur un nœud pour filtrer par celui-ci.",
+      "noDomainFilter": "Produits de tous les domaines affichés. Cliquez sur un domaine du graphe pour filtrer.",
+      "advanced": "Filtres avancés"
+    },
+    "graph": {
+      "rootDomain": "Domaine de premier niveau"
+    },
+    "trust": {
+      "retiring": "En retrait",
+      "preview": "Aperçu",
+      "retiringUseInstead": "En retrait, utilisez {{name}}",
+      "retiringNoReplacement": "En retrait, aucun remplaçant indiqué"
+    },
+    "search": {
+      "error": "La recherche est indisponible pour le moment.",
+      "clear": "Effacer la recherche",
+      "searchAllDomains": "Rechercher dans tous les domaines"
+    },
     "exactMatchOnly": "Correspondance exacte uniquement",
     "selectDomainForGraph": "Sélectionnez un domaine pour voir sa hiérarchie.",
     "domainInfo": {
       "parentDomain": "Parent",
       "childDomains": "{{count}} domaine enfant",
-      "childDomains_plural": "{{count}} domaines enfants"
+      "childDomains_other": "{{count}} domaines enfants"
     },
     "tilesPerRow": {
       "placeholder": "Tuiles",

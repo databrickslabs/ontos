@@ -12,7 +12,7 @@ from src.models.assets import (
 )
 from src.common import manager_dependencies
 from src.controller.assets_manager import AssetsManager, assets_manager
-from src.common.authorization import PermissionChecker, effective_permissions_for_request
+from src.common.authorization import PermissionChecker
 from src.common.features import FeatureAccessLevel
 from src.common.dependencies import (
     DBSessionDep,
@@ -21,6 +21,9 @@ from src.common.dependencies import (
     AuditCurrentUserDep,
 )
 from src.common.errors import NotFoundError, ConflictError, ValidationError
+from src.common.asset_access import (
+    ensure_asset_readable, get_data_products_manager, user_has_assets_feature,
+)
 from src.common.logging import get_logger
 
 logger = get_logger(__name__)
@@ -43,33 +46,11 @@ def get_assets_manager(request: Request = None) -> AssetsManager:
     return manager_dependencies.get_assets_manager(request)
 
 
-def _get_data_products_manager(request: Request):
-    """Pull the DataProductsManager singleton from app.state.
-
-    Returns None when not configured (e.g. early in tests); callers must
-    handle that defensively rather than raising — scoping should fail closed
-    (i.e. return empty for non-admins) rather than 500.
-    """
-    return getattr(request.app.state, "data_products_manager", None)
-
-
-def _user_has_assets_feature(request: Request, current_user, level: FeatureAccessLevel) -> bool:
-    """Check whether the current user has the ``assets`` feature at ``level``.
-
-    Used for branching: when a Data Consumer lacks the feature, we still
-    allow DP-scoped reads of linked assets (issue #347), but block writes.
-    """
-    try:
-        auth_manager = getattr(request.app.state, "authorization_manager", None)
-        if not auth_manager or not current_user:
-            return False
-        effective = effective_permissions_for_request(
-            request, current_user.email, current_user.groups or [], auth_manager,
-        )
-        return auth_manager.has_permission(effective, FEATURE_ID, level)
-    except Exception:
-        logger.exception("Failed to check assets feature for user")
-        return False
+# The read rule (issue #347) lives in a shared module, so the metadata and
+# costs routes apply it too; the old names stay for the callers of this module.
+_get_data_products_manager = get_data_products_manager
+_user_has_assets_feature = user_has_assets_feature
+_ensure_asset_readable = ensure_asset_readable
 
 
 # ===================== Asset Types =====================

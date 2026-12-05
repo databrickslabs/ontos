@@ -123,6 +123,10 @@ from src.utils.property_custom_properties import (
     stable_ids_by_property,
 )
 from src.repositories.teams_repository import team_repo
+from src.utils.odcs_type_options import (
+    EDITOR_UNSENT_OPTIONS, nests_type_options, read_type_options, split_type_options,
+    valid_type_options, without_option_properties,
+)
 from src.repositories.entity_domain_association_repository import entity_domain_repo
 from src.controller.domain_export_adapter import (
     domain_export_adapter,
@@ -133,8 +137,18 @@ from src.controller.domain_export_adapter import (
 from src.common.logging import get_logger
 from src.common.delivery_mixin import DeliveryMixin
 from src.common.api_errors import CodedValueError
+from src.common.odcs_api_version import normalized_api_version
 
 logger = get_logger(__name__)
+
+
+class InvalidTagEntryError(CodedValueError):
+    """A contract update whose ``tags`` has an entry that is neither a string nor an object."""
+
+    code = 'invalid_tag_entry'
+
+    def __init__(self, index: int):
+        super().__init__(f"tags[{index}] must be a string or an object", index=index)
 
 
 class InvalidVersionFormatError(CodedValueError):
@@ -655,7 +669,8 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
         status = odcs.get('status') or 'draft'
         owner = odcs.get('owner') or (current_username or 'unknown')
         kind = odcs.get('kind') or 'DataContract'
-        api_version = odcs.get('apiVersion') or 'v3.0.1'
+        # The ODCS spelling ('3.0.2' -> 'v3.0.2'), as the REST models store it
+        api_version = normalized_api_version(odcs.get('apiVersion')) or 'v3.0.1'
         description = odcs.get('description') or {}
 
         # Try to resolve owner as team name
@@ -985,11 +1000,14 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
         odcs: Dict[str, Any] = {
             'id': db_obj.id,
             'kind': db_obj.kind or 'DataContract',
-            'apiVersion': db_obj.api_version or 'v3.1.0',
+            # The ODCS spelling: a row stored before the spelling fix may hold '3.0.2'
+            'apiVersion': normalized_api_version(db_obj.api_version) or 'v3.1.0',
             'name': db_obj.name,
             'version': db_obj.version,
             'status': db_obj.status,
         }
+        # The version checks below read the exported value, not the stored one
+        api_version = odcs['apiVersion']
         
         # Apply multi-domain fields via the export adapter: primary name in `domain`,
         # additional domains under customProperties.additionalDomains, plus app round-trip
@@ -1142,6 +1160,8 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
                                 prop_dict['examples'] = prop.examples
                         if prop.critical_data_element is not None:
                             prop_dict['criticalDataElement'] = prop.critical_data_element
+                        option_props: List[Dict[str, Any]] = []
+                        logical_type_options = None
                         if prop.logical_type_options_json:
                             try:
                                 logical_type_options = json.loads(prop.logical_type_options_json)
@@ -1151,11 +1171,25 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
                                         logical_type_options.pop('timezone', None)
                                     # customFormat is not an ODCS key
                                     logical_type_options.pop('customFormat', None)
-                                prop_dict.update(logical_type_options)  # Merge constraints into property
                             except (json.JSONDecodeError, TypeError):
-                                pass
-                        if prop.items_logical_type:
-                            prop_dict['itemType'] = prop.items_logical_type
+                                logical_type_options = None
+                        if not isinstance(logical_type_options, dict):
+                            logical_type_options = {}
+                        if nests_type_options(db_obj.api_version):
+                            # ODCS v3.x: logicalTypeOptions, items.logicalType and
+                            # ontos.* custom properties (utils/odcs_type_options)
+                            if prop.items_logical_type:
+                                logical_type_options['itemType'] = prop.items_logical_type
+                            nested, item_type, option_props = split_type_options(
+                                prop.logical_type, logical_type_options, db_obj.api_version)
+                            if nested:
+                                prop_dict['logicalTypeOptions'] = nested
+                            if item_type:
+                                prop_dict['items'] = {'logicalType': item_type}
+                        else:  # older contracts: the options on the property, as before
+                            prop_dict.update(logical_type_options)
+                            if prop.items_logical_type:
+                                prop_dict['itemType'] = prop.items_logical_type
 
                         # Add missing ODCS property-level fields
 
@@ -1199,6 +1233,9 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
                         # Property-level custom properties
                         if prop.custom_properties:
                             prop_dict['customProperties'] = odcs_custom_properties(prop.custom_properties)
+                        if option_props:
+                            prop_dict['customProperties'] = [
+                                *(prop_dict.get('customProperties') or []), *option_props]
 
                         # Property-level quality rules - filter from schema object's quality checks
                         # Quality checks are stored at schema level with property_id linking to specific columns
@@ -1210,7 +1247,7 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
                             if property_quality_checks:
                                 quality = []
                                 for check in property_quality_checks:
-                                    quality_dict = odcs_quality_check(check, db_obj.api_version)
+                                    quality_dict = odcs_quality_check(check, api_version)
                                     quality.append(quality_dict)
                                 prop_dict['quality'] = quality
 
@@ -1241,7 +1278,7 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
                         # Property-level checks have property_id set and are exported with their properties
                         if check.property_id is not None:
                             continue
-                        quality_dict = odcs_quality_check(check, db_obj.api_version)
+                        quality_dict = odcs_quality_check(check, api_version)
                         quality.append(quality_dict)
                     schema_dict['quality'] = quality
 
@@ -1329,7 +1366,6 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
             )
 
         if members_list:
-            api_version = db_obj.api_version or 'v3.1.0'
             tm = getattr(db_obj, 'team_metadata', None)
             if api_version >= 'v3.1.0' and tm:
                 team_obj: Dict[str, Any] = {}
@@ -1684,34 +1720,78 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
             logger.warning(f"Domain resolution failed: {e}")
             return None
 
+    def _primary_within_stored_domains(
+        self, db, contract_id: str, data_dict: dict,
+    ) -> tuple[List[str], Optional[str]]:
+        """(stored domain ids, new primary) for an update that sends only primaryDomainId.
+
+        Raises ValueError when that domain is not one of the contract's domains.
+        """
+        from src.common import contract_domain_fields as dom
+
+        field, requested = dom.sent_domain_field(data_dict, dom.PRIMARY_DOMAIN_KEYS)
+        primary = self._resolve_domain(db, domain_id=dom.domain_identifier(field, requested))
+        stored = [
+            d.domain_id for d in entity_domain_repo.get_domains_for_entity(
+                db, entity_type="data_contract", entity_id=contract_id,
+            )
+        ]
+        if primary not in stored:
+            raise dom.PrimaryDomainNotAssignedError(primary)
+        return stored, primary
+
     def _resolve_domain_assignment(self, db, data_dict: dict) -> tuple[List[str], Optional[str]]:
         """Resolve a contract payload's domain assignment to (domain_ids, primary_domain_id).
 
-        Preference order:
-        1. ``domain_ids`` (list of IDs) + optional ``primary_domain_id``.
-        2. Legacy single ``domainId`` (ID) or ``domain`` (name) → single primary.
-        Each ID is validated (and names resolved) via ``_resolve_domain``.
+        A field counts as sent when its key is present with a non-null value, so ``[]``
+        and ``""`` are values, not absence. Precedence:
+
+        1. ``domainIds`` / ``domain_ids`` (a list) with an optional ``primaryDomainId``.
+           When ``domainIds`` is sent, the legacy ``domainId`` / ``domain`` are ignored:
+           ``domainIds: []`` clears the assignment.
+        2. ``primaryDomainId`` alone (without ``domainIds``) wins over the legacy
+           ``domainId`` / ``domain`` as the single domain.
+        3. Legacy single ``domainId`` (ID) or ``domain`` (name) → single primary.
+
+        A blank identifier (``""``, in any of those fields, the ``domain`` name included)
+        is refused with ``invalid_domain_identifier``. A ``primaryDomainId`` that is not one
+        of the ``domainIds`` (``[]`` included) is refused with ``primary_domain_not_in_domains``,
+        as when it is sent alone. Each ID is validated via ``_resolve_domain``: an unknown
+        id is refused. A legacy ``domain`` name that matches no domain is not: the contract
+        is left without that domain, silently (by design since #851).
         """
-        raw_ids = data_dict.get('domain_ids') or data_dict.get('domainIds')
-        if isinstance(raw_ids, list) and raw_ids:
+        from src.common import contract_domain_fields as dom
+
+        sent_ids = dom.sent_domain_field(data_dict, dom.DOMAIN_IDS_KEYS)
+        sent_primary = dom.sent_domain_field(data_dict, dom.PRIMARY_DOMAIN_KEYS)
+        sent_legacy = dom.sent_domain_field(data_dict, dom.LEGACY_DOMAIN_ID_KEYS)
+        # Validate every sent identifier first, so a blank one never clears silently.
+        primary_id = dom.domain_identifier(*sent_primary) if sent_primary else None
+        legacy_id = dom.domain_identifier(*sent_legacy) if sent_legacy else None
+        sent_name = dom.sent_domain_field(data_dict, dom.LEGACY_DOMAIN_NAME_KEYS)
+        legacy_name = dom.domain_identifier(*sent_name) if sent_name else None
+
+        if sent_ids:
+            field, raw_ids = sent_ids
+            if not isinstance(raw_ids, list):
+                raise dom.InvalidDomainIdentifierError(field)
             resolved = []
             for did in raw_ids:
-                rid = self._resolve_domain(db, domain_id=str(did))
-                if rid:
+                rid = self._resolve_domain(db, domain_id=dom.domain_identifier(field, did))
+                if rid and rid not in resolved:
                     resolved.append(rid)
-            primary = data_dict.get('primary_domain_id') or data_dict.get('primaryDomainId')
-            if primary:
-                primary = self._resolve_domain(db, domain_id=str(primary))
-            if primary not in resolved:
-                primary = resolved[0] if resolved else None
-            return resolved, primary
+            primary = self._resolve_domain(db, domain_id=primary_id) if primary_id else None
+            if primary and primary not in resolved:
+                raise dom.PrimaryDomainNotAssignedError(primary)
+            return resolved, primary or (resolved[0] if resolved else None)
 
-        # Legacy single-domain fallback.
         single = None
-        if data_dict.get('domainId'):
-            single = self._resolve_domain(db, domain_id=data_dict.get('domainId'))
-        elif data_dict.get('domain'):
-            single = self._resolve_domain(db, domain_name=data_dict.get('domain'))
+        if primary_id:
+            single = self._resolve_domain(db, domain_id=primary_id)
+        elif legacy_id:
+            single = self._resolve_domain(db, domain_id=legacy_id)
+        elif legacy_name:
+            single = self._resolve_domain(db, domain_name=legacy_name)
         return ([single], single) if single else ([], None)
 
     def _create_schema_objects(
@@ -1791,7 +1871,14 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
                 else:
                     prop_dict = prop_data
 
-                logical_type_options = {}
+                logical_type_options = read_type_options(prop_dict)
+                # ontos.* custom properties are type options, not custom properties;
+                # an array's items.logicalType is its item type
+                prop_dict = {**prop_dict, **{
+                    key: without_option_properties(prop_dict[key])
+                    for key in ('customProperties', 'custom_properties') if key in prop_dict}}
+                if prop_dict.get('itemType') is None and logical_type_options.get('itemType'):
+                    prop_dict['itemType'] = logical_type_options['itemType']
                 for field in ['minLength', 'maxLength', 'pattern']:
                     if prop_dict.get(field) is not None:
                         logical_type_options[field] = prop_dict[field]
@@ -1804,6 +1891,10 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
                 for field in ['itemType', 'minItems', 'maxItems']:
                     if prop_dict.get(field) is not None:
                         logical_type_options[field] = prop_dict[field]
+                for field in EDITOR_UNSENT_OPTIONS:  # flat as the contract API shows them
+                    if prop_dict.get(field) is not None:
+                        logical_type_options[field] = prop_dict[field]
+                logical_type_options = valid_type_options(logical_type_options)
 
                 examples_json = None
                 if prop_dict.get('examples'):
@@ -2581,15 +2672,38 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
             
             # Extract tags (handled separately)
             tags_data = data_dict.get('tags')
+            if isinstance(tags_data, list):
+                # Refuse a list with an unreadable entry; applying the readable
+                # subset would silently drop the others from the stored tags.
+                for i, tag in enumerate(tags_data):
+                    if not isinstance(tag, (str, dict)):
+                        raise InvalidTagEntryError(i)
             
             # Determine whether the caller supplied a domain assignment (multi-domain).
+            from src.common import contract_domain_fields as dom
+
             domains_provided = any(
-                k in data_dict and data_dict.get(k) is not None
-                for k in ('domain_ids', 'domainIds', 'primary_domain_id', 'primaryDomainId', 'domainId', 'domain')
+                data_dict.get(k) is not None
+                for k in (*dom.DOMAIN_IDS_KEYS, *dom.PRIMARY_DOMAIN_KEYS,
+                          *dom.LEGACY_DOMAIN_ID_KEYS, *dom.LEGACY_DOMAIN_NAME_KEYS)
             )
-            resolved_domain_ids, resolved_primary_domain_id = (
-                self._resolve_domain_assignment(db, data_dict) if domains_provided else ([], None)
+            lone_primary = (
+                dom.sent_domain_field(data_dict, dom.PRIMARY_DOMAIN_KEYS) is not None
+            ) and all(
+                data_dict.get(k) is None
+                for k in (*dom.DOMAIN_IDS_KEYS, *dom.LEGACY_DOMAIN_ID_KEYS,
+                          *dom.LEGACY_DOMAIN_NAME_KEYS)
             )
+            if lone_primary:
+                # primaryDomainId alone moves the primary within the stored domains
+                resolved_domain_ids, resolved_primary_domain_id = (
+                    self._primary_within_stored_domains(db, contract_id, data_dict)
+                )
+            else:
+                resolved_domain_ids, resolved_primary_domain_id = (
+                    self._resolve_domain_assignment(db, data_dict)
+                    if domains_provided else ([], None)
+                )
 
             # Extract description fields from nested dict or flat keys
             description = data_dict.get('description')
@@ -2766,14 +2880,17 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
                     if tags_data and not tag_creates:
                         logger.warning("No readable tag in the update of contract %s; its tags are kept", contract_id)
                     else:
-                        # Set tags for the contract entity
-                        self._tags_manager.set_tags_for_entity(
-                            db,
-                            entity_id=contract_id,
-                            entity_type="data_contract",
-                            tags=tag_creates,
-                            user_email=current_user
-                        )
+                        # Set tags for the contract entity inside a savepoint: a failed
+                        # write is rolled back on its own and the update's transaction stays usable.
+                        with db.begin_nested():
+                            self._tags_manager.set_tags_for_entity(
+                                db,
+                                entity_id=contract_id,
+                                entity_type="data_contract",
+                                tags=tag_creates,
+                                user_email=current_user,
+                                commit=False,
+                            )
                         logger.info(f"Successfully updated {len(tag_creates)} tags for contract {contract_id}")
                 except Exception as e:
                     logger.error(f"Failed to update tags for contract {contract_id}: {e}")
@@ -3061,7 +3178,11 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
             status_val = normalize_new_status(parsed_odcs.get('status'), CONTRACT_STATUSES)
             owner_val = parsed_odcs.get('owner') or current_user or 'system'
             kind_val = parsed_odcs.get('kind', 'DataContract')
-            api_version_val = parsed_odcs.get('apiVersion') or parsed_odcs.get('api_version', 'v3.1.0')
+            # The ODCS spelling ('3.0.2' -> 'v3.0.2'), as the REST models store it. A value
+            # outside ODCS is kept: the import only warns (ODCS validation above)
+            api_version_val = normalized_api_version(
+                parsed_odcs.get('apiVersion') or parsed_odcs.get('api_version')
+            ) or 'v3.1.0'
             
             # Extract description fields
             description = parsed_odcs.get('description', {})

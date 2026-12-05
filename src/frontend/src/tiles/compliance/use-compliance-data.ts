@@ -31,20 +31,22 @@ export function useComplianceData(): TileData {
       return;
     }
 
-    fetch('/api/compliance/trend')
-      .then(response => {
-        if (!response.ok) throw new Error(`HTTP ${response.status}`);
-        return response.json();
-      })
-      .then(apiData => {
-        const complianceArray = Array.isArray(apiData) ? apiData : [];
-        const latestCompliance = complianceArray.length > 0
-          ? complianceArray[complianceArray.length - 1].compliance
-          : null;
+    const getJson = (url: string) => fetch(url).then(response => {
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      return response.json();
+    });
+    // The value is the Compliance page's overall score (#1617): the latest
+    // trend day is often a day without runs yet. The trend feeds the sparkline.
+    Promise.all([getJson('/api/compliance/policies'), getJson('/api/compliance/trend')])
+      .then(([policiesData, trendData]) => {
+        const complianceArray = Array.isArray(trendData) ? trendData : [];
+        const overall = policiesData?.stats?.overall_compliance;
+        // null: no policy has a score yet. "No score", never 0 %
+        const score: number | null = typeof overall === 'number' ? overall : null;
 
         setData({
-          value: latestCompliance !== null
-            ? `${latestCompliance}%`
+          value: score !== null
+            ? `${Math.round(score)}%`
             : t('home:overview.tiles.compliance.notAvailable'),
           loading: false,
           error: null,

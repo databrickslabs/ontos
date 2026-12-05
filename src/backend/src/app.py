@@ -238,6 +238,9 @@ async def startup_event():
 
     initialize_managers(app)  # Soft-fails internally for ws_client; sets health["ws_ok"]
     _warn_team_role_overrides_to_review()  # after the Admin Team is seeded
+    # Access workflow decisions that couldn't be recorded on their request (#1687)
+    from src.controller.access_grants_manager import reconcile_workflow_decisions_now
+    reconcile_workflow_decisions_now()
     
     # Initialize Git service for indirect delivery mode
     try:

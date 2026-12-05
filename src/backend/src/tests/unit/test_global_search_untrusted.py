@@ -24,7 +24,6 @@ def test_document_rows_are_untrusted_with_their_provenance(monkeypatch):
     monkeypatch.setattr(vis, 'allowed_ids_by_type', lambda *a, **k: {})
     monkeypatch.setattr(vis, 'annotate', lambda ctx, rows: None)
     monkeypatch.setattr(read_access, 'allowed_project_ids_by_type', lambda *a, **k: {})
-    monkeypatch.setattr(read_access, 'is_user_without_groups', lambda ctx: False)
     monkeypatch.setattr(read_access, 'allowed_features', lambda ctx: None)
     ctx = MagicMock()
     ctx.search_manager = _Index()

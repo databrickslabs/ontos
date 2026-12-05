@@ -10,8 +10,9 @@ from src.models.assets import (
     PaginatedAssetSummary,
     DeletePreviewItem, CascadeDeleteRequest, CascadeDeleteResult,
 )
-from src.controller.assets_manager import assets_manager
-from src.common.authorization import PermissionChecker
+from src.common import manager_dependencies
+from src.controller.assets_manager import AssetsManager, assets_manager
+from src.common.authorization import PermissionChecker, effective_permissions_for_request
 from src.common.features import FeatureAccessLevel
 from src.common.dependencies import (
     DBSessionDep,
@@ -29,8 +30,17 @@ assets_router = APIRouter(prefix="/api/assets", tags=["Assets"])
 FEATURE_ID = "assets"
 
 
-def get_assets_manager():
-    return assets_manager
+def get_assets_manager(request: Request = None) -> AssetsManager:
+    """The AssetsManager wired at startup (``app.state.assets_manager``).
+
+    That instance has the search manager and the ontology; the module-level
+    singleton has neither, so using it would silently skip the search index
+    update. With a request and no wired manager this raises 503 (same as every
+    other manager dependency). The singleton is returned only without a request.
+    """
+    if request is None:
+        return assets_manager
+    return manager_dependencies.get_assets_manager(request)
 
 
 def _get_data_products_manager(request: Request):
@@ -51,23 +61,11 @@ def _user_has_assets_feature(request: Request, current_user, level: FeatureAcces
     """
     try:
         auth_manager = getattr(request.app.state, "authorization_manager", None)
-        settings_manager = getattr(request.app.state, "settings_manager", None)
         if not auth_manager or not current_user:
             return False
-        applied_role_id = None
-        if settings_manager:
-            try:
-                applied_role_id = settings_manager.get_applied_role_override_for_user(
-                    current_user.email
-                )
-            except Exception:
-                applied_role_id = None
-        if applied_role_id and settings_manager:
-            effective = settings_manager.get_feature_permissions_for_role_id(applied_role_id)
-        else:
-            effective = auth_manager.get_user_effective_permissions(
-                current_user.groups or [], None
-            )
+        effective = effective_permissions_for_request(
+            request, current_user.email, current_user.groups or [], auth_manager,
+        )
         return auth_manager.has_permission(effective, FEATURE_ID, level)
     except Exception:
         logger.exception("Failed to check assets feature for user")
@@ -452,10 +450,15 @@ def infer_schema_from_asset(
     asset_id: UUID,
     db: DBSessionDep,
     manager=Depends(get_assets_manager),
+    api_version: Optional[str] = Query(
+        None,
+        description="ODCS apiVersion of the target contract; below v3.1.0, timestamp "
+        "columns are inferred as date and time columns as string. Default: v3.1.0.",
+    ),
 ):
     """Extract ODCS-compatible schema objects from an asset and its children."""
     try:
-        return manager.infer_schema_from_asset(db=db, asset_id=asset_id)
+        return manager.infer_schema_from_asset(db=db, asset_id=asset_id, api_version=api_version)
     except NotFoundError as e:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
     except Exception as e:

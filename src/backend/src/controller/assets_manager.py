@@ -5,6 +5,7 @@ from databricks.sdk import WorkspaceClient
 from sqlalchemy.orm import Session, object_session
 from sqlalchemy.exc import IntegrityError
 
+from src.controller.entity_data_cleanup import remove_entity_rows
 from src.repositories.assets_repository import asset_type_repo, asset_repo, asset_relationship_repo
 from src.common.version_visibility import is_visible_consumer
 from src.repositories.entity_domain_association_repository import entity_domain_repo
@@ -18,6 +19,7 @@ from src.models.assets import (
 from src.db_models.assets import AssetTypeDb, AssetDb, AssetRelationshipDb
 from src.common.errors import ConflictError, NotFoundError, ValidationError
 from src.common.logging import get_logger
+from src.common.odcs_logical_types import column_logical_type, schemas_for_version
 from src.common.search_interfaces import SearchableAsset, SearchIndexItem
 from src.common.database import get_session_factory
 from src.controller.change_log_manager import change_log_manager
@@ -442,13 +444,8 @@ class AssetsManager(SearchableAsset):
                     db, entity_type="asset", entity_id=entity_id,
                 ),
             }
-            metadata_counts, paths = self._metadata_manager.remove_all_for_entity(
-                db, entity_type="asset", entity_id=entity_id,
-            )
-            removed.update(metadata_counts)
-            removed["cost_items"] = self._costs_manager.remove_all_for_entity(
-                db, entity_type="asset", entity_id=entity_id,
-            )
+            entity_rows, paths = remove_entity_rows(db, entity_type="asset", entity_id=entity_id)
+            removed.update(entity_rows)
             self._asset_repo.remove(db=db, id=asset_id)
         self._metadata_manager.delete_document_files_after_commit(db, paths, ws)
         return removed
@@ -672,6 +669,35 @@ class AssetsManager(SearchableAsset):
         item = self._build_search_index_item(asset_db_obj)
         if item is not None:
             self._notify_index_upsert(item)
+        else:
+            # Retired assets have no item: drop any entry an earlier version indexed.
+            self._notify_index_remove(f"asset::{asset_db_obj.id}")
+
+    def upsert_search_index_for(self, db: Session, asset_ids: List[UUID]) -> None:
+        """Upsert the given assets in the search index with one batch call.
+
+        For writers that commit later (bulk import): call after the DB commit, so a
+        rolled-back write never leaves index entries behind.
+        """
+        if not asset_ids:
+            return
+        assets = db.query(AssetDb).filter(AssetDb.id.in_(list(asset_ids))).all()
+        if not assets:
+            return
+        domains_map = entity_domain_repo.get_domains_for_entities(
+            db, entity_type="asset", entity_ids=[str(a.id) for a in assets]
+        )
+        items = []
+        for a in assets:
+            item = self._build_search_index_item(
+                a, preloaded_domains=domains_map.get(str(a.id), []),
+            )
+            if item is not None:
+                items.append(item)
+            else:
+                # Retired: drop an entry indexed while the asset was active.
+                self._notify_index_remove(f"asset::{a.id}")
+        self._notify_index_upsert_many(items)
 
     def get_search_index_items(self) -> List[SearchIndexItem]:
         """Index all active assets for unified search."""
@@ -708,7 +734,7 @@ class AssetsManager(SearchableAsset):
     _CONTAINER_TYPES = {"Schema", "Catalog"}
 
     def infer_schema_from_asset(
-        self, db: Session, asset_id: UUID
+        self, db: Session, asset_id: UUID, api_version: Optional[str] = None,
     ) -> List[Dict[str, Any]]:
         """
         Extract ODCS-compatible schema objects from an asset and its children.
@@ -718,7 +744,12 @@ class AssetsManager(SearchableAsset):
         - Catalog: returns schema objects for all Table/View descendants.
 
         Each returned dict has: name, physicalName, description, physicalType, properties.
+        ``api_version`` is the target contract's ODCS version: below v3.1.0 the logical
+        types are those that version lists (``timestamp`` -> ``date``, ``time`` -> ``string``).
         """
+        return schemas_for_version(self._infer_schemas(db, asset_id), api_version)
+
+    def _infer_schemas(self, db: Session, asset_id: UUID) -> List[Dict[str, Any]]:
         db_asset = self._asset_repo.get_with_relationships(db, asset_id)
         if not db_asset:
             raise NotFoundError(f"Asset '{asset_id}' not found")
@@ -746,7 +777,9 @@ class AssetsManager(SearchableAsset):
                     {
                         "name": c.get("name", ""),
                         "physicalType": c.get("data_type", ""),
-                        "logicalType": c.get("logical_type", "string"),
+                        "logicalType": column_logical_type(
+                            c.get("logical_type"), c.get("data_type")
+                        ),
                         "required": not c.get("nullable", True),
                         "description": c.get("description", ""),
                         "partitioned": c.get("is_partition_key", False),
@@ -778,7 +811,9 @@ class AssetsManager(SearchableAsset):
             columns.append({
                 "name": child.name,
                 "physicalType": props.get("data_type", ""),
-                "logicalType": props.get("logical_type", "string"),
+                "logicalType": column_logical_type(
+                    props.get("logical_type"), props.get("data_type")
+                ),
                 "required": not props.get("nullable", True),
                 "description": child.description or "",
                 "partitioned": props.get("is_partition_key", False),

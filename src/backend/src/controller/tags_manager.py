@@ -176,6 +176,10 @@ class TagsManager(DeliveryMixin, SearchableAsset):
 
     def set_tags_for_entity(self, db: Session, *, entity_id: str, entity_type: str, tags: List[AssignedTagCreate], user_email: Optional[str]) -> List[AssignedTag]:
         ns_repo = self._namespace_repo
+        # Clearing is logged only when there was something to clear (#1435).
+        had_tags = not tags and db.query(EntityTagAssociationDb.id).filter_by(
+            entity_id=entity_id, entity_type=entity_type,
+        ).first() is not None
         assigned = self._entity_assoc_repo.set_tags_for_entity(
             db,
             entity_id=entity_id,
@@ -187,7 +191,7 @@ class TagsManager(DeliveryMixin, SearchableAsset):
         )
         
         # Log to change log for timeline
-        if tags:
+        if tags or had_tags:
             try:
                 from src.controller.change_log_manager import change_log_manager
                 tag_names = [t.tag_fqn if hasattr(t, 'tag_fqn') else str(t) for t in tags[:5]]
@@ -203,7 +207,8 @@ class TagsManager(DeliveryMixin, SearchableAsset):
                     details={
                         "tag_count": len(tags),
                         "tags": tag_summary,
-                        "summary": f"Tags updated: {tag_summary}" + (f" by {user_email}" if user_email else ""),
+                        "summary": (f"Tags updated: {tag_summary}" if tags else "Tags cleared")
+                                   + (f" by {user_email}" if user_email else ""),
                     },
                 )
             except Exception as log_err:

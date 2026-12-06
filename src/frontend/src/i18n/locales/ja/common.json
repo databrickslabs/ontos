@@ -10,6 +10,7 @@
     "delete": "削除",
     "deleteSelected": "選択を削除 ({{count}})",
     "edit": "編集",
+    "rename": "名前を変更",
     "add": "追加",
     "create": "作成",
     "update": "更新",
@@ -42,6 +43,7 @@
     "discard": "破棄",
     "apply": "適用",
     "select": "選択",
+    "done": "完了",
     "remove": "削除",
     "link": "リンク",
     "unlink": "リンク解除",
@@ -358,7 +360,10 @@
       "job": "ジョブ",
       "subscription": "購読",
       "user": "ユーザー",
-      "metric_view": "メトリックビュー"
+      "metric_view": "メトリックビュー",
+      "ontology_concept": "コンセプト",
+      "ontology_collection": "コレクション",
+      "concept_changeset": "コンセプト変更セット"
     },
     "stepTypes": {
       "validation": "検証",
@@ -383,6 +388,7 @@
       "generate_pdf": "PDF を生成",
       "deliver": "配信",
       "grant_permissions": "権限を付与",
+      "evaluate_asset_maturity": "アセットの成熟度を評価",
       "on_behalf_of": "代理として"
     }
   },
@@ -398,6 +404,11 @@
     "assignedSuccess": "オーナーを正常に割り当てました。",
     "errorAssigning": "オーナーの割り当てエラー",
     "ownerUserAria": "オーナーユーザー"
+  },
+  "assignOwnerRole": {
+    "noRoles": "ビジネスロールが設定されていません。管理者に追加を依頼してください。",
+    "ownerBadge": "オーナー",
+    "notOwnerHint": "このロールのオーナーは、オーナー向けの承認や通知を受け取りません。受け取るには Data Owner または Owner を選択してください。"
   },
   "versionFamily": {
     "countBadge_one": "{{count}} バージョン",
@@ -475,7 +486,13 @@
     "selectRelTypePrompt": "関係の種類を選択してターゲットエンティティを検索してください",
     "createRelationship": "関係を作成",
     "relationshipCreated": "関係を作成しました",
-    "assetFallback": "アセット"
+    "assetFallback": "アセット",
+    "conceptRelationshipHint": "「{{relationship}}」は、この項目をリレーションとしてコンセプトに関連付けます。リレーションとリネージに表示されます。この項目の詳細とコンセプトページの「{{conceptSection}}」にコンセプトを表示するには、代わりに {{section}} を使用してください。",
+    "targetNotPickable": "{{type}} はここでは選択できません。専用のページで管理されます。",
+    "noAccessToTarget": "{{type}} へのアクセス権がありません。リンクするには管理者に読み取りアクセスを依頼してください。"
+  },
+  "assetFormStoredProperties": {
+    "loadError": "アセットの保存済みプロパティを読み込めなかったため、ここでは保存できません。ダイアログを閉じて、もう一度お試しください。"
   },
   "assetForm": {
     "groups": {
@@ -562,16 +579,25 @@
     "removeConfirm": "この関係を削除してもよろしいですか？この操作は元に戻せません。"
   },
   "entityVersionPicker": {
-    "selectPlaceholder": "{{kind}} を選択…",
     "latestSuffix": "{{name}}（最新）",
     "pinVersionTitle": "特定のバージョンに固定",
     "pinVersion": "バージョンを固定",
     "followLatestTitle": "常にファミリーの最新の表示可能なバージョンに従う",
     "followLatest": "最新に従う",
-    "searchPlaceholder": "{{kind}} を検索…",
     "loading": "読み込み中…",
-    "noMatching": "一致する {{kind}} がありません。",
     "unnamed": "（名前なし）"
+  },
+  "entityVersionPickerKinds": {
+    "contract": {
+      "select": "契約を選択…",
+      "search": "契約を検索…",
+      "noMatching": "一致する契約がありません。"
+    },
+    "product": {
+      "select": "データ製品を選択…",
+      "search": "データ製品を検索…",
+      "noMatching": "一致するデータ製品がありません。"
+    }
   },
   "entityTree": {
     "title": "関連エンティティ",
@@ -635,6 +661,8 @@
   "edit": "編集",
   "error": "エラー",
   "home": "ホーム",
+  "loading": "読み込み中…",
+  "optional": "（任意）",
   "refresh": "更新",
   "retry": "再試行",
   "save": "保存",
@@ -734,6 +762,11 @@
     "testPersona": "テストペルソナ",
     "noToken": "トークンなし",
     "noneRealIdentity": "なし（実際の ID）",
+    "testBadge": "テスト",
+    "nowViewingAs": "現在の表示ユーザー",
+    "stopActing": "なりすましを終了（自分の ID に戻る）",
+    "presenterSize": "プレゼンテーション サイズ",
+    "cycleShortcut": "Alt + ] 次のペルソナ、Alt + [ 前のペルソナ",
     "actual": " （実際）",
     "unknownRole": "不明なロール",
     "accessLevel": {
@@ -770,6 +803,20 @@
     "createdSkipped": "作成: {{created}} 件、スキップ: {{skipped}} 件。",
     "createdFailed": "作成: {{created}} 件、失敗: {{failed}} 件。",
     "createdSkippedFailed": "作成: {{created}} 件、スキップ: {{skipped}} 件、失敗: {{failed}} 件。"
+  },
+  "importDelivery": {
+    "notDelivered": "配信: {{delivered}} 件、未配信: {{failed}} 件。",
+    "reason": {
+      "delivery_git_unavailable": "インポートしましたが配信されていません: Git リポジトリを利用できません。設定 > Git を確認してください。",
+      "delivery_git_write_failed": "インポートしましたが配信されていません: Git リポジトリにファイルを書き込めませんでした。",
+      "delivery_entity_not_found": "インポートしましたが配信されていません: インポート後にプロダクトが見つかりませんでした。",
+      "delivery_failed": "インポートしましたが配信されていません。詳細はサーバーログを確認してください。"
+    }
+  },
+  "importDeliveryOutbox": {
+    "pending": "インポートしました。配信はキューに入っており、まもなく実行されます。",
+    "notDelivered": "未配信: {{count}} 件。Ontos が自動で再試行します。",
+    "openSettings": "設定 > 配信モードを開く"
   },
   "deprecation": {
     "reason": "非推奨の理由",

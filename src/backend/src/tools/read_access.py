@@ -14,8 +14,12 @@ the request.
 
 An item the caller can't read is answered like a missing one; the result's
 ``denied_reason`` (audit only) says it was the read rule.
+
+Teams and projects follow their REST list routes: Read-only on the feature,
+and for projects the list's visibility (``visible_project_ids``).
 """
 
+from contextlib import nullcontext
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 from src.common.features import FeatureAccessLevel
@@ -79,6 +83,18 @@ def allowed_features(ctx: ToolContext) -> Optional[List[str]]:
     return sorted(features)
 
 
+def is_user_without_groups(ctx: ToolContext) -> bool:
+    """A resolved user or service principal with no groups: ``/api/search``
+    returns nothing to them (``SearchManager.search``). The API-key policy and a
+    context without a caller have no user, so this is not them."""
+    from src.tools.caller import MCP_API_KEY_AUTH_PATH
+
+    caller = _caller(ctx)
+    if caller is _ANONYMOUS or caller.auth_path == MCP_API_KEY_AUTH_PATH:
+        return False
+    return not caller.groups and not caller.full_access
+
+
 def can_read_product(ctx: ToolContext, product: Any) -> bool:
     caller = _caller(ctx)
     if caller.full_access:
@@ -126,7 +142,10 @@ def readable_contract_rows(ctx: ToolContext, rows: Iterable[Any]) -> List[Any]:
 
 def can_read_contract(ctx: ToolContext, row: Any) -> bool:
     try:
-        return bool(readable_contract_rows(ctx, [row]))
+        # The rule's lookups run in a savepoint: a failed one only denies the read,
+        # without aborting the transaction (Postgres) the tool and its audit entry use.
+        with ctx.db.begin_nested() if ctx.db is not None else nullcontext():
+            return bool(readable_contract_rows(ctx, [row]))
     except Exception:
         logger.exception("Contract read rule failed for %s; denying", getattr(row, "id", None))
         return False
@@ -184,6 +203,155 @@ def allowed_ids_by_type(ctx: ToolContext, type_filter: Optional[str] = None) -> 
         ids = readable_ids(ctx, kind)
         if ids is not None:
             allowed[kind] = {f"{prefix}{i}" for i in ids}
+    return allowed
+
+
+# --- Teams and projects: the rules of the REST list routes -----------------------
+
+TEAMS_FEATURE = "teams"
+PROJECTS_FEATURE = "projects"
+DOMAINS_FEATURE = "data-domains"
+TAGS_FEATURE = "tags"
+PROJECT_TYPE = "project"
+PROJECT_ITEM_PREFIX = "project::"
+
+
+def has_feature_read_level(ctx: ToolContext, feature_id: str) -> bool:
+    """Whether the caller has Read-only on ``feature_id``, as the REST GETs require."""
+    return _caller(ctx).has_level(feature_id, FeatureAccessLevel.READ_ONLY)
+
+
+def without_read_level(
+    ctx: ToolContext, tool_name: str, feature_id: str, result: ToolResult, item_id: Any
+) -> Optional[ToolResult]:
+    """For a get tool: ``result`` (its own "not found" answer) when the caller lacks
+    Read-only on ``feature_id`` (the REST GET answers 403), else None."""
+    if has_feature_read_level(ctx, feature_id):
+        return None
+    return denied(ctx, tool_name, result, [str(item_id)])
+
+
+def _sees_every_project(ctx: ToolContext) -> bool:
+    caller = _caller(ctx)
+    # ``project_ids`` is None for the configured admin groups (resolve_tool_caller).
+    return caller.full_access or (
+        caller.project_ids is None and has_feature_read_level(ctx, PROJECTS_FEATURE)
+    )
+
+
+def visible_project_ids(ctx: ToolContext, project_ids: Iterable[Any]) -> set:
+    """The subset of ``project_ids`` the caller sees on ``GET /api/projects``.
+
+    Read-only on ``projects``, then the list's rule, also applied by
+    ``/api/search`` (``ProjectsManager.visible_project_ids``): the admin groups
+    see every project, others the projects related to their teams' domains,
+    and a caller without a user sees none. Fails closed.
+    """
+    ids = {str(i) for i in project_ids}
+    if not ids or not has_feature_read_level(ctx, PROJECTS_FEATURE):
+        return set()
+    if _sees_every_project(ctx):
+        return ids
+    from src.controller.projects_manager import projects_manager
+
+    caller = _caller(ctx)
+    return projects_manager.visible_project_ids(
+        ctx.db, sorted(ids),
+        user_identifier=caller.email,
+        user_groups=list(caller.groups or []),
+        is_admin=False,
+    )
+
+
+def allowed_project_ids_by_type(
+    ctx: ToolContext, type_filter: Optional[str] = None
+) -> Dict[str, set]:
+    """For ``global_search``: ``{"project": <the project index ids the caller sees>}``.
+
+    Empty (not filtered) when the type is filtered out or the caller sees
+    every project. Merged into ``allowed_ids_by_type``.
+    """
+    if type_filter not in (None, "", PROJECT_TYPE) or _sees_every_project(ctx):
+        return {}
+    if not has_feature_read_level(ctx, PROJECTS_FEATURE):
+        return {PROJECT_TYPE: set()}
+    from src.db_models.projects import ProjectDb
+
+    all_ids = [r[0] for r in ctx.db.query(ProjectDb.id).all()]
+    visible = visible_project_ids(ctx, all_ids)
+    return {PROJECT_TYPE: {f"{PROJECT_ITEM_PREFIX}{i}" for i in visible}}
+
+
+# --- Assets: the rule of GET /api/assets/{id} ---------------------------------------
+
+ASSETS_FEATURE = "assets"
+# Every asset index type (``asset-table``, ...; ``search_interfaces.TYPE_PREFIX_WILDCARD``).
+ASSET_TYPES = "asset-*"
+ASSET_ITEM_PREFIX = "asset::"
+DOCUMENT_TYPE = "document"
+DOCUMENT_ITEM_PREFIX = "document::"
+
+
+def reads_every_asset(ctx: ToolContext) -> bool:
+    """``assets`` READ_WRITE reads every asset, as on the REST routes."""
+    caller = _caller(ctx)
+    return caller.full_access or caller.has_level(ASSETS_FEATURE, FeatureAccessLevel.READ_WRITE)
+
+
+def readable_asset_ids(ctx: ToolContext) -> Optional[set]:
+    """Ids of the assets the caller may read; ``None`` when they read every asset.
+
+    Others read the assets linked to a published Data Product
+    (``SearchManager.readable_asset_ids``). Computed once per request; empty
+    without a search manager or when the lookup fails (fail closed).
+    """
+    if reads_every_asset(ctx):
+        return None
+    key = "readable_ids:asset"
+    if key not in ctx.cache:
+        manager = ctx.search_manager
+        ctx.cache[key] = set() if manager is None or ctx.db is None else set(
+            manager.readable_asset_ids(ctx.db, data_products_manager=ctx.data_products_manager)
+        )
+    return ctx.cache[key]
+
+
+def _readable_document_item_ids(ctx: ToolContext, asset_ids: set) -> set:
+    """Index ids of the imported documents the caller may see: every document of
+    another entity, and those of the assets in ``asset_ids``. Empty on failure."""
+    from src.db_models.metadata import DocumentMetadataDb as D
+
+    try:
+        rows = ctx.db.query(D.id, D.entity_type, D.entity_id).filter(
+            D.source_path.isnot(None)).all()
+    except Exception:
+        logger.exception("Document lookup for the asset read rule failed; leaving them out")
+        return set()
+    return {
+        f"{DOCUMENT_ITEM_PREFIX}{doc_id}" for doc_id, entity_type, entity_id in rows
+        if str(entity_type or "").strip().lower() != "asset" or str(entity_id) in asset_ids
+    }
+
+
+def allowed_asset_ids_by_type(
+    ctx: ToolContext, type_filter: Optional[str] = None
+) -> Dict[str, set]:
+    """For ``global_search``: the asset and document index ids the caller may see.
+
+    An asset, and a document imported for an asset (its full text), follow the
+    asset read rule, as ``/api/search`` (``SearchManager._apply_asset_visibility``).
+    Empty (not filtered) for a caller who reads every asset, or who lacks
+    Read-only on ``assets`` (``allowed_features`` drops those rows, of the
+    ``assets`` feature, already). Merged into ``allowed_ids_by_type``.
+    """
+    if not has_feature_read_level(ctx, ASSETS_FEATURE):
+        return {}
+    asset_ids = readable_asset_ids(ctx)
+    if asset_ids is None:
+        return {}
+    allowed: Dict[str, set] = {ASSET_TYPES: {f"{ASSET_ITEM_PREFIX}{i}" for i in asset_ids}}
+    if type_filter in (None, "", DOCUMENT_TYPE):
+        allowed[DOCUMENT_TYPE] = _readable_document_item_ids(ctx, asset_ids)
     return allowed
 
 

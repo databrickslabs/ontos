@@ -16,11 +16,12 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Textarea } from '@/components/ui/textarea'
-import DomainMultiSelector from '@/components/ui/domain-multi-selector'
+import DomainMultiSelector, { resolveEffectivePrimary } from '@/components/ui/domain-multi-selector'
 import { useToast } from '@/hooks/use-toast'
 import type { DataContractCreate } from '@/types/data-contract'
 import type { TeamSummary } from '@/types/team'
-import TagSelector, { TagSelection, toTagPayload, toTagSelections } from '@/components/ui/tag-selector'
+import TagSelector, { TagSelection, toTagSelections } from '@/components/ui/tag-selector'
+import { tagsForCreate, tagsForUpdate } from '@/lib/tag-payload'
 import type { AssignedTag } from '@/components/ui/tag-chip'
 import { useProjectContext } from '@/stores/project-store'
 
@@ -150,11 +151,6 @@ export default function DataContractBasicFormDialog({ isOpen, onOpenChange, onSu
   const isFormDirty = useMemo(() => {
     if (!initialFormValues) return false
     
-    // Normalize tags for comparison: FQN and value, so a changed value counts as a change
-    const normalizeTag = (tag: TagSelection) => `${tag.fqn}=${tag.value ?? tag.storedValue ?? ''}`
-    const currentTagsNormalized = tags.map(normalizeTag).sort().join(',')
-    const initialTagsNormalized = initialFormValues.tags.map(normalizeTag).sort().join(',')
-    
     return (
       name !== initialFormValues.name ||
       version !== initialFormValues.version ||
@@ -167,7 +163,8 @@ export default function DataContractBasicFormDialog({ isOpen, onOpenChange, onSu
       descriptionUsage !== initialFormValues.descriptionUsage ||
       descriptionPurpose !== initialFormValues.descriptionPurpose ||
       descriptionLimitations !== initialFormValues.descriptionLimitations ||
-      currentTagsNormalized !== initialTagsNormalized
+      // The same comparison decides whether Save sends the tags
+      tagsForUpdate(tags, initialFormValues.tags) !== undefined
     )
   }, [initialFormValues, name, version, status, ownerTeamId, projectId, domainIds, primaryDomainId, tenant, descriptionUsage, descriptionPurpose, descriptionLimitations, tags])
 
@@ -196,11 +193,11 @@ export default function DataContractBasicFormDialog({ isOpen, onOpenChange, onSu
     console.log('  - domainIds:', domainIds)
     console.log('  - ownerTeamId:', ownerTeamId)
     
+    const domainsChanged = !initialFormValues
+      || [...domainIds].sort().join(',') !== [...(initialFormValues.domainIds || [])].sort().join(',')
+      || (primaryDomainId || '') !== (initialFormValues.primaryDomainId || '')
     setIsSubmitting(true)
     try {
-      // Only edited tag values are sent; the backend keeps the stored value of the rest
-      const normalizedTags = toTagPayload(tags);
-
       const payload: DataContractCreate = {
         name: name.trim(),
         version: version.trim() || '0.0.1',
@@ -208,11 +205,16 @@ export default function DataContractBasicFormDialog({ isOpen, onOpenChange, onSu
         owner_team_id: ownerTeamId && ownerTeamId !== '__none__' ? ownerTeamId : undefined,
         project_id: projectId && projectId !== '__none__' ? projectId : undefined,
         kind: 'DataContract',
-        apiVersion: 'v3.1.0',
-        domainIds: domainIds,
-        primaryDomainId: primaryDomainId,
+        // A new contract only: editing keeps the stored ODCS version (v3.0.x stays v3.0.x)
+        ...(isEdit ? {} : { apiVersion: 'v3.1.0' }),
+        // On edit, the domain assignment is sent only when it was changed, so a
+        // dialog opened with a partial assignment can't overwrite the stored one.
+        ...(!isEdit || domainsChanged
+          ? { domainIds, primaryDomainId: resolveEffectivePrimary(domainIds, primaryDomainId) }
+          : {}),
         tenant: tenant.trim() || undefined,
-        tags: normalizedTags.length > 0 ? normalizedTags as any : undefined,
+        // On edit, only a changed selection is sent ([] removes every tag, #1435).
+        tags: isEdit ? tagsForUpdate(tags, initialFormValues?.tags) : tagsForCreate(tags),
         description: {
           usage: descriptionUsage.trim() || undefined,
           purpose: descriptionPurpose.trim() || undefined,

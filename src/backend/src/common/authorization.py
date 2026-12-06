@@ -4,12 +4,14 @@ from typing import Optional, Dict, List
 from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import APIKeyHeader
 
-from src.controller.authorization_manager import AuthorizationManager
+from src.controller.authorization_manager import (
+    AuthorizationManager, normalize_email, role_matches,
+)
 from src.models.users import UserInfo
 from src.common.features import FeatureAccessLevel
 from src.common.logging import get_logger
 from src.common.database import get_db
-from src.common.team_role_override import pick_team_role_override
+from src.common.team_role_override import team_role_overrides
 # Import dependencies for user info and managers (adjust paths if needed)
 # Import dependencies needed for the moved function
 from databricks.sdk.errors import NotFound
@@ -63,40 +65,18 @@ async def resolve_effective_permissions(
 ) -> Dict[str, FeatureAccessLevel]:
     """The caller's effective feature levels, as every feature check resolves them.
 
-    Precedence: an applied role override, else the merge of the team role
-    override and the roles matching the groups or the email. Shared by
-    :class:`PermissionChecker`, :func:`is_user_feature_admin`,
-    :func:`enforce_feature_permission` and the assistant tools
-    (``src.tools.caller``), which check levels outside ``Depends``.
+    Precedence: an applied role override, else the user's group and email roles and
+    every team role override that applies to them, combined by the highest level
+    per feature. Shared by :class:`PermissionChecker`, :func:`is_user_feature_admin`,
+    :func:`enforce_feature_permission`, ``/api/user/permissions`` and the assistant
+    tools (``src.tools.caller``), which check levels outside ``Depends``. Synchronous
+    callers use :func:`effective_permissions_for_request`, which this wraps.
 
     ``auth_manager`` defaults to the one in ``request.app.state``
     (``PermissionChecker`` passes its injected one).
     Raises ``RuntimeError`` when no ``AuthorizationManager`` is configured.
     """
-    if auth_manager is None:
-        auth_manager = getattr(request.app.state, "authorization_manager", None)
-    if auth_manager is None:
-        raise RuntimeError("AuthorizationManager not found in app state")
-    settings_manager: Optional[SettingsManager] = getattr(
-        request.app.state, "settings_manager", None
-    )
-
-    team_role_override = await get_user_team_role_overrides(
-        user_email, user_groups or [], request
-    )
-
-    applied_role_id: Optional[str] = None
-    if settings_manager is not None:
-        try:
-            applied_role_id = settings_manager.get_applied_role_override_for_user(user_email)
-        except Exception:
-            applied_role_id = None
-
-    if applied_role_id and settings_manager is not None:
-        return settings_manager.get_feature_permissions_for_role_id(applied_role_id)
-    return auth_manager.get_user_effective_permissions(
-        user_groups or [], team_role_override, user_email=user_email
-    )
+    return effective_permissions_for_request(request, user_email, user_groups, auth_manager)
 
 
 async def is_user_feature_admin(
@@ -218,7 +198,9 @@ def _try_resolve_test_override(
     if not settings.TEST_USER_TOKEN:
         return None
     presented = request.headers.get(TEST_TOKEN_HEADER)
-    if not presented or presented != settings.TEST_USER_TOKEN:
+    if not presented or not hmac.compare_digest(
+        presented.encode("utf-8"), settings.TEST_USER_TOKEN.encode("utf-8"),
+    ):
         return None
 
     email = request.headers.get(TEST_USER_EMAIL_HEADER)
@@ -405,8 +387,9 @@ async def require_ontos_admin(
 ) -> UserInfo:
     """FastAPI dependency that gates an endpoint on Ontos admin membership.
 
-    "Ontos admin" means the caller's workspace groups intersect the
-    ``assigned_groups`` of at least one ``AppRole`` flagged ``is_admin=True``.
+    "Ontos admin" means the caller holds at least one ``AppRole`` flagged
+    ``is_admin=True``, by workspace group (``assigned_groups``) or by email
+    (``assigned_users``).
     This is distinct from ``settings:ADMIN`` (which only governs administration
     of the Settings feature) and from workspace admin via
     ``APP_ADMIN_DEFAULT_GROUPS`` (which gates moderation-style operations).
@@ -414,7 +397,9 @@ async def require_ontos_admin(
     Use this for routes that grant capabilities beyond a single feature —
     impersonation, MCP token management, full role catalog access, etc.
     """
-    if not auth_manager.is_user_ontos_admin(user_details.groups):
+    if not auth_manager.is_user_ontos_admin(
+        user_details.groups, user_details.email
+    ):
         logger.warning(
             "Ontos admin required but caller '%s' is not in any is_admin role",
             user_details.user or user_details.email,
@@ -426,30 +411,169 @@ async def require_ontos_admin(
     return user_details
 
 
-async def get_user_team_role_overrides(user_identifier: str, user_groups: List[str], request: Request) -> Optional[str]:
-    """Get the highest team role override for a user."""
+def is_ontos_admin(request: Request, user: Optional[UserInfo]) -> bool:
+    """Whether ``user`` is an Ontos admin, as ``require_ontos_admin`` decides, for a check
+    inside a route. False when it can't be told (no authorization manager, an error)."""
+    if user is None:
+        return False
     try:
-        # Get teams manager from app state
+        auth_manager = getattr(request.app.state, "authorization_manager", None)
+        return bool(
+            auth_manager is not None
+            and auth_manager.is_user_ontos_admin(user.groups, user.email)
+        )
+    except Exception:
+        logger.warning("Could not check whether the caller is an Ontos admin.", exc_info=True)
+        return False
+
+
+_TEAM_ROLES_CACHE_ATTR = "_ontos_team_roles"
+
+
+def _request_cache(request: Request, attr: str) -> dict:
+    """A dict on ``request.state`` that lives for the request (a throwaway one without state)."""
+    state = getattr(request, "state", None)
+    cache = getattr(state, attr, None) if state is not None else None
+    if not isinstance(cache, dict):
+        cache = {}
+        if state is not None:
+            try:
+                setattr(state, attr, cache)
+            except Exception:
+                pass
+    return cache
+
+
+def lookup_user_team_roles(request: Request, user_identifier: Optional[str], user_groups: List[str]) -> List[str]:
+    """Every team role override that applies to the user, through their own entry or a group's.
+
+    Teams are found by the user's identifier and by each of their groups, so a team
+    the user belongs to only through a group counts too (#1245). The user's own
+    entries come first. A failed lookup grants nothing: it returns no roles. Cached
+    on ``request.state`` for the rest of the request.
+    """
+    if not user_identifier and not user_groups:
+        return []
+    key = ((user_identifier or "").strip().lower(), tuple(sorted({(g or "").lower() for g in user_groups or []})))
+    cache = _request_cache(request, _TEAM_ROLES_CACHE_ATTR)
+    if key in cache:
+        return cache[key]
+    roles = _load_user_team_roles(request, user_identifier, user_groups)
+    cache[key] = roles
+    return roles
+
+
+def _load_user_team_roles(request: Request, user_identifier: Optional[str], user_groups: List[str]) -> List[str]:
+    try:
         teams_manager = getattr(request.app.state, 'teams_manager', None)
         if not teams_manager:
             logger.debug("Teams manager not available in app state")
-            return None
-
-        # Get database session
-        db = next(get_db())
+            return []
+        db_gen = get_db()
+        db = next(db_gen)
         try:
-            # Get teams where user is a member
-            user_teams = teams_manager.get_teams_for_user(db, user_identifier)
-            override = pick_team_role_override(user_teams, user_identifier, user_groups)
-            if override:
-                logger.debug("Found team role override for user %s: %s", user_identifier, override)
-            return override
-
+            # Team rows with their members only; no read-model conversion per team.
+            user_teams = teams_manager.get_team_rows_for_user(db, user_identifier or "", list(user_groups or []))
+            roles = team_role_overrides(user_teams, user_identifier or "", user_groups or [])
+            if roles:
+                logger.debug("Team role overrides for user %s: %s", user_identifier, roles)
+            return roles
         finally:
-            db.close()
+            db_gen.close()
     except Exception as e:
         logger.warning("Error checking team role overrides for user %s: %s", user_identifier, e)
-        return None
+        return []
+
+
+async def get_user_team_role_overrides(user_identifier: str, user_groups: List[str], request: Request) -> Optional[str]:
+    """The first team role override that applies to the user, or None.
+
+    For role-name matching only (e.g. comment audiences). Permission checks combine
+    every override; use ``resolve_effective_permissions``.
+    """
+    roles = lookup_user_team_roles(request, user_identifier, user_groups)
+    return roles[0] if roles else None
+
+
+def effective_permissions_for(
+    auth_manager: AuthorizationManager,
+    settings_manager: Optional[SettingsManager],
+    user_email: Optional[str],
+    user_groups: Optional[List[str]],
+    team_roles: List[str],
+    *,
+    apply_role_override: bool = True,
+) -> Dict[str, FeatureAccessLevel]:
+    """Effective permissions from the given team roles plus the user's groups and email.
+
+    An applied role override ("act as role", from the role switcher) replaces
+    everything when ``apply_role_override`` is set. Otherwise the user's group and
+    email roles and every team role combine, per feature by the highest level.
+    """
+    if apply_role_override and settings_manager is not None and user_email:
+        applied_role_id = None
+        try:
+            applied_role_id = settings_manager.get_applied_role_override_for_user(user_email)
+        except Exception:
+            applied_role_id = None
+        if applied_role_id:
+            try:
+                return settings_manager.get_feature_permissions_for_role_id(applied_role_id)
+            except ValueError:
+                # The role was deleted after it was applied: use the user's own roles
+                # instead of failing every request.
+                logger.warning(
+                    "Applied role override %s for %s no longer exists; using the user's roles",
+                    applied_role_id, user_email,
+                )
+    return auth_manager.get_user_effective_permissions(
+        user_groups or [], team_roles, user_email=user_email,
+    )
+
+
+_PERMISSIONS_CACHE_ATTR = "_ontos_effective_permissions"
+
+
+def effective_permissions_for_request(
+    request: Request,
+    user_email: Optional[str],
+    user_groups: Optional[List[str]],
+    auth_manager: Optional[AuthorizationManager] = None,
+    *,
+    apply_role_override: bool = True,
+) -> Dict[str, FeatureAccessLevel]:
+    """The user's effective feature permissions (synchronous form of ``resolve_effective_permissions``).
+
+    Precedence: an applied role override replaces everything; otherwise group and
+    email roles and every applying team role override combine by highest level per
+    feature. The result is cached on ``request.state`` for the rest of the request,
+    so several checks in one request resolve once.
+    """
+    if auth_manager is None:
+        auth_manager = getattr(request.app.state, "authorization_manager", None)
+    if auth_manager is None:
+        raise RuntimeError("AuthorizationManager not found in app state")
+
+    # The email stays as given: the applied-override lookup is exact, so two casings
+    # can resolve differently and must not share an entry.
+    key = (
+        user_email or "",
+        tuple(sorted({(g or "").lower() for g in user_groups or []})),
+        apply_role_override,
+        id(auth_manager),
+    )
+    cache = _request_cache(request, _PERMISSIONS_CACHE_ATTR)
+    if key in cache:
+        return cache[key]
+
+    settings_manager = getattr(request.app.state, "settings_manager", None)
+    team_roles = lookup_user_team_roles(request, user_email, list(user_groups or []))
+    permissions = effective_permissions_for(
+        auth_manager, settings_manager, user_email, user_groups, team_roles,
+        apply_role_override=apply_role_override,
+    )
+    cache[key] = permissions
+    return permissions
 
 
 async def check_user_project_access(user_identifier: str, user_groups: List[str], project_id: str, request: Request) -> bool:
@@ -611,34 +735,51 @@ def user_can_adopt_entity_ids_for(auth_manager, user, feature_id: str) -> bool:
     Allowed when the caller holds any role flagged ``can_adopt_entity_ids=True``
     OR when they hold ADMIN on the target feature (#853 review). The toggle itself
     defaults to off; this check only matters when the client explicitly opts in.
+
+    Both parts use the roles the user holds by group or by direct assignment
+    (``assigned_users``, matched on the caller's email, #1713), not team role
+    overrides or an applied role override.
     """
     groups = getattr(user, "groups", None) or []
+    email = getattr(user, "email", None)
     try:
-        if auth_manager.user_can_adopt_entity_ids(groups):
+        if auth_manager.user_can_adopt_entity_ids(groups, email):
             return True
     except Exception:
         logger.warning("user_can_adopt_entity_ids check failed; falling back to feature-admin.", exc_info=True)
-    return user_has_feature_level(auth_manager, user, feature_id, FeatureAccessLevel.ADMIN)
-
-
-def user_has_feature_level(auth_manager, user, feature_id: str, required_level: FeatureAccessLevel) -> bool:
-    """Imperative, group-based permission check for conditional in-handler gates.
-
-    Mirrors the group-based path of :class:`PermissionChecker` (without the team/applied
-    role overrides) for secondary checks such as the import "create missing domains"
-    toggle, which must require ``data-domains`` write on top of the entity's own
-    write permission.
-
-    Caveats (callers rely on both):
-    - **Group-based only.** It does NOT consult team role overrides or an explicit
-      applied-role override. Use it for cross-feature secondary gates where the
-      user's group memberships are the source of truth.
-    - **Fails closed.** Any exception during resolution is caught and ``False``
-      is returned (with a warning log), so a transient error denies the extra
-      capability rather than silently granting it.
-    """
     try:
-        effective = auth_manager.get_user_effective_permissions(getattr(user, "groups", None) or [], None)
+        effective = auth_manager.get_user_effective_permissions(groups, None, user_email=email)
+        return auth_manager.has_permission(effective, feature_id, FeatureAccessLevel.ADMIN)
+    except Exception:
+        logger.warning("Feature-admin check for adopting ids failed for '%s'; denying.", feature_id, exc_info=True)
+        return False
+
+
+def user_has_feature_level(
+    auth_manager, user, feature_id: str, required_level: FeatureAccessLevel,
+    request: Optional[Request] = None,
+) -> bool:
+    """Imperative permission check for conditional in-handler gates.
+
+    For secondary checks such as the import "create missing domains" toggle, which
+    must require ``data-domains`` write on top of the entity's own write permission.
+    The level is resolved as :class:`PermissionChecker` resolves it
+    (``effective_permissions_for_request``: an applied role override, else group,
+    email and team roles combined), so a gate and the route it guards agree.
+
+    **Fails closed.** Any exception during resolution is caught and ``False`` is
+    returned (with a warning log), so a transient error denies the extra capability
+    rather than silently granting it. A call without ``request`` denies too.
+    """
+    if request is None:
+        logger.warning(
+            "user_has_feature_level called without a request for '%s'; denying.", feature_id,
+        )
+        return False
+    try:
+        effective = effective_permissions_for_request(
+            request, getattr(user, "email", None), getattr(user, "groups", None) or [], auth_manager,
+        )
         return auth_manager.has_permission(effective, feature_id, required_level)
     except Exception:
         logger.warning("user_has_feature_level check failed for feature '%s'; denying.", feature_id, exc_info=True)
@@ -750,16 +891,16 @@ class ApprovalChecker:
                 ap = (role.approval_privileges or {}) if role else {}
                 approval = bool(ap.get(self.entity, False))
             else:
-                # Union across roles assigned to user's groups
+                # Union across roles the user holds (by group or by user)
                 # Normalize to lowercase for case-insensitive matching
                 user_groups = set(g.lower() for g in (user_details.groups or []))
+                user_email_norm = normalize_email(user_details.email)
                 roles = settings_manager.list_app_roles()
                 ap_union: dict[ApprovalEntity, bool] = {}
                 for role in roles:
                     try:
-                        # Normalize role groups to lowercase for case-insensitive matching
-                        role_groups = set(g.lower() for g in (role.assigned_groups or []))
-                        if not role_groups.intersection(user_groups):
+                        # By group or by user assignment (case-insensitive)
+                        if not role_matches(role, user_groups, user_email_norm):
                             continue
                         for k, v in (role.approval_privileges or {}).items():
                             ap_union[ApprovalEntity(k)] = ap_union.get(ApprovalEntity(k), False) or bool(v)

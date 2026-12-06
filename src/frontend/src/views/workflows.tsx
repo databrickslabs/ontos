@@ -28,6 +28,7 @@ import {
   Play,
   Pause,
   AlertCircle,
+  AlertTriangle,
   ChevronDown,
   XCircle,
   RotateCcw,
@@ -271,6 +272,14 @@ export default function Workflows() {
         : null;
       if (issues && issues.length > 0) {
         const refusal = issues.map(issue => workflowValidationIssueText(issue, t)).join(' ');
+        return { updated: null, conflicts: [], refusal };
+      }
+    }
+    if (response.status === 403) {
+      // Activating a workflow that runs the asset maturity evaluation needs Settings write
+      const body = await response.json().catch(() => null);
+      if (body?.detail?.code === 'workflow_step_requires_settings_write') {
+        const refusal = t('workflows:assetMaturityStep.permissionRequired');
         return { updated: null, conflicts: [], refusal };
       }
     }
@@ -528,10 +537,15 @@ export default function Workflows() {
   };
 
   // A refused force approve / reject: with require_all only the approvers decide
-  const forceDecisionErrorText = (errorCode: string | null | undefined, fallbackKey: string) =>
-    errorCode === 'approval_not_an_approver'
-      ? t('workflows:view.messages.forceDecisionRequireAll')
-      : t(fallbackKey);
+  const forceDecisionErrorText = (errorCode: string | null | undefined, fallbackKey: string) => {
+    if (errorCode === 'approval_not_an_approver') {
+      return t('workflows:view.messages.forceDecisionRequireAll');
+    }
+    if (errorCode === 'access_request_resume_refused') {
+      return t('workflows:view.messages.forceDecisionAccessRequest');
+    }
+    return t(fallbackKey);
+  };
 
   const handleRetryExecution = async (execution: WorkflowExecution) => {
     if (!canEdit) {
@@ -981,6 +995,16 @@ export default function Workflows() {
           </button>
           {row.original.is_default && (
             <Badge variant="secondary" className="text-xs">{t('workflows:view.badges.default')}</Badge>
+          )}
+          {(row.original.trigger_warnings?.length ?? 0) > 0 && (
+            <Badge
+              variant="outline"
+              className="text-xs gap-1 bg-amber-500/10 text-amber-600 border-amber-500/30 dark:text-amber-400"
+              title={t('workflows:view.badges.triggerWarningsHint')}
+            >
+              <AlertTriangle className="h-3 w-3" />
+              {t('workflows:view.badges.triggerWarnings')}
+            </Badge>
           )}
           {row.original.workflow_type === 'approval' ? (
             <Badge variant="outline" className="text-xs bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950 dark:text-amber-300 dark:border-amber-800">{t('workflows:view.badges.approval')}</Badge>

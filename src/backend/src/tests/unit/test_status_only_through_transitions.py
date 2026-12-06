@@ -37,7 +37,29 @@ from src.controller.data_contracts_manager import DataContractsManager
 from src.controller.data_products_manager import DataProductsManager
 from src.db_models.data_contracts import DataContractDb
 from src.db_models.data_products import DataProductDb
-from src.models.lifecycle import DATA_CONTRACT_TRANSITIONS, DATA_PRODUCT_TRANSITIONS
+
+# Frozen: development's DATA_PRODUCT_TRANSITIONS / DATA_CONTRACT_TRANSITIONS before
+# Lifecycle Stage Groups (#1213), targets in stage order (the order the lifecycle
+# service lists them). Not read from lifecycle_defaults, so drift there fails here.
+DATA_PRODUCT_TRANSITIONS = {
+    'draft': ['sandbox', 'proposed', 'deprecated'],
+    'sandbox': ['draft', 'proposed', 'deprecated'],
+    'proposed': ['draft', 'under_review', 'deprecated'],
+    'under_review': ['draft', 'approved', 'deprecated'],
+    'approved': ['draft', 'active', 'deprecated'],
+    'active': ['deprecated'],
+    'deprecated': ['active', 'retired'],
+    'retired': [],
+}
+DATA_CONTRACT_TRANSITIONS = {
+    'draft': ['proposed', 'deprecated'],
+    'proposed': ['draft', 'under_review', 'approved', 'deprecated'],
+    'under_review': ['draft', 'approved', 'deprecated'],
+    'approved': ['draft', 'active', 'deprecated'],
+    'active': ['deprecated'],
+    'deprecated': ['active', 'retired'],
+    'retired': [],
+}
 
 
 @pytest.fixture
@@ -325,7 +347,12 @@ class TestMcpUpdateTools:
     def test_a_blocking_gate_stops_a_contract_status_change(self, contract_manager, db_session, monkeypatch):
         import asyncio
         from src.common import workflow_triggers
+        from src.controller import audit_manager
         from src.tools.data_contracts import UpdateDataContractTool
+
+        # The tool's audit entry is written in its own session, whose commit
+        # would commit this test's rows on the shared in-memory connection.
+        monkeypatch.setattr(audit_manager, 'log_system_action', lambda **kw: None)
 
         cid = _contract(db_session, status='draft')
         registry = MagicMock()

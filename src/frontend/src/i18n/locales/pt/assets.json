@@ -35,6 +35,122 @@
     "deletedSuccess": "O ativo foi excluído com sucesso.",
     "errorLoadingData": "Erro ao Carregar Dados"
   },
+  "descriptionSync": {
+    "notInSync": "Não sincronizado com o Unity Catalog.",
+    "warningTitle": "Salvo no Ontos, não no Unity Catalog",
+    "warnings": {
+      "uc_description_permission_denied": "O Unity Catalog recusou alterar a descrição de {{object}} (são precisas as permissões SELECT e MODIFY ou ser o proprietário).",
+      "uc_description_object_not_found": "{{object}} não foi encontrado no Unity Catalog, ou você não tem acesso a ele; por isso a descrição não foi gravada lá.",
+      "uc_description_user_token_required": "A requisição não tinha um token de usuário do Databricks, então a descrição de {{object}} não foi gravada no Unity Catalog.",
+      "uc_description_no_warehouse": "Nenhum SQL warehouse está configurado, então a descrição de {{object}} não foi gravada no Unity Catalog.",
+      "uc_description_write_failed": "Falha ao gravar a descrição de {{object}} no Unity Catalog.",
+      "uc_description_import_write_limit": "Esta importação atingiu o limite de {{limit}} linhas tentadas no Unity Catalog, então a descrição de {{object}} não foi gravada lá.",
+      "uc_description_import_writes_failed": "Os ativos foram importados, mas as descrições não puderam ser gravadas no Unity Catalog.",
+      "uc_description_existing_comment": "O Unity Catalog já tem outro comentário em {{object}}, então a descrição não foi escrita lá. Defina a descrição com esse comentário, ou altere o comentário no Unity Catalog, e salve de novo.",
+      "uc_description_write_unverified": "A descrição de {{object}} foi gravada no Unity Catalog, mas não foi possível reler o comentário para conferir. Salve de novo para conferir.",
+      "uc_description_unsupported_text": "A descrição de {{object}} tem um caractere que o Unity Catalog não consegue armazenar, então não foi escrita lá.",
+      "uc_description_import_time_budget": "Esta importação esgotou o tempo para gravações no Unity Catalog, então a descrição de {{object}} não foi escrita lá.",
+      "uc_description_import_writes_uc": "A descrição de {{object}} será gravada no Unity Catalog. Se já houver outro comentário lá, ele é mantido e a linha recebe um aviso.",
+      "uc_description_import_replaces_uc": "A descrição de {{object}} vai substituir o comentário no Unity Catalog, que é a descrição que o Ontos tinha antes.",
+      "uc_description_import_keeps_uc": "O Unity Catalog tem outro comentário em {{object}}, então a importação o mantém e não grava a descrição lá."
+    }
+  },
+  "descriptionReset": {
+    "action": "Usar o comentário do Unity Catalog",
+    "title": "Usar o comentário do Unity Catalog como descrição",
+    "description": "Substitui a descrição no Ontos pelo comentário que o Unity Catalog tem em {{object}}.",
+    "descriptionLoading": "Lê o comentário no Unity Catalog com as suas permissões.",
+    "loading": "Lendo o Unity Catalog...",
+    "inOntos": "No Ontos (será substituída)",
+    "inUnityCatalog": "No Unity Catalog",
+    "empty": "(vazio)",
+    "alreadyInSync": "A descrição já é igual ao comentário do Unity Catalog.",
+    "ucEmpty": "O Unity Catalog não tem comentário neste objeto, então não há o que trazer. A descrição do Ontos é mantida.",
+    "replaceNote": "A descrição anterior fica guardada no histórico de alterações.",
+    "confirm": "Substituir descrição",
+    "confirmInSync": "Marcar como sincronizada",
+    "toast": {
+      "done": "Descrição substituída",
+      "unchanged": "Descrição inalterada"
+    },
+    "errors": {
+      "generic": "Não foi possível ler o comentário no Unity Catalog.",
+      "user_token_required": "Ler o Unity Catalog exige o seu login do Databricks, e esta requisição não trouxe nenhum.",
+      "user_client_unavailable": "Não foi possível usar a sua sessão do Databricks para ler o Unity Catalog.",
+      "uc_reset_permission_denied": "Você não pode ler {{object}} no Unity Catalog. É preciso ter a permissão SELECT na tabela.",
+      "uc_reset_object_not_found": "{{object}} não foi encontrado no Unity Catalog, ou você não tem acesso a ele.",
+      "uc_reset_unavailable": "Não foi possível ler o Unity Catalog para {{object}}. Tente de novo em instantes.",
+      "uc_reset_metric_view": "{{object}} é uma metric view: a descrição vem da definição dela, não de um comentário.",
+      "uc_reset_not_applicable": "{{object}} não é uma tabela, view ou coluna do Unity Catalog.",
+      "uc_reset_uc_changed": "O comentário do Unity Catalog em {{object}} mudou desde que você o viu. Abra de novo para ver o novo."
+    },
+    "warnings": {
+      "uc_description_empty": "O Unity Catalog não tem comentário em {{object}}, então a descrição dele no Ontos foi mantida."
+    }
+  },
+  "descriptionHistory": {
+    "title": "Histórico da descrição",
+    "none": "A descrição ainda não teve alterações.",
+    "loading": "Carregando histórico...",
+    "loadError": "Não foi possível carregar o histórico da descrição.",
+    "unknownUser": "Usuário desconhecido",
+    "empty": "(vazio)",
+    "before": "Antes",
+    "after": "Depois",
+    "restoreAfter": "Restaurar o texto novo",
+    "restoreBefore": "Restaurar o texto anterior",
+    "restoreBeforeUnavailable": "Esta foi a primeira descrição, então não há texto anterior para restaurar.",
+    "restored": "Descrição restaurada",
+    "restoreFailed": "A descrição não foi restaurada",
+    "showMore": "Mostrar mais {{count}}",
+    "sources": {
+      "manual": "Edição",
+      "uc_import": "Importação do Unity Catalog",
+      "bulk_import": "Importação de arquivo (CSV/XLSX)",
+      "uc_reset": "Comentário do Unity Catalog",
+      "restore": "Restauração"
+    },
+    "errors": {
+      "description_history_entry_not_found": "Essa alteração não está no histórico deste ativo."
+    }
+  },
+  "descriptionDrift": {
+    "changedInUc": "Alterado no Unity Catalog",
+    "columnsChangedInUc": "Colunas alteradas no Unity Catalog: {{count}}",
+    "compare": "Comparar com o Unity Catalog",
+    "title": "Comparar com o Unity Catalog",
+    "description": "Compara as descrições de {{object}} e das suas colunas com os comentários do Unity Catalog, lidos com as suas permissões.",
+    "descriptionLoading": "Lê os comentários no Unity Catalog com as suas permissões.",
+    "loading": "Lendo o Unity Catalog...",
+    "empty": "(vazio)",
+    "noDifferences": "As descrições são iguais aos comentários do Unity Catalog.",
+    "differences": "Descrições diferentes: {{count}}",
+    "selectAll": "Selecionar tudo",
+    "selectNone": "Limpar seleção",
+    "select": "Selecionar {{name}}",
+    "colName": "Nome",
+    "colOntos": "No Ontos",
+    "colUc": "No Unity Catalog",
+    "changedBadge": "Alterado no Unity Catalog",
+    "ucEmptyRow": "O Unity Catalog não tem comentário aqui, então não há o que trazer.",
+    "truncated": "Apenas as primeiras 1000 colunas são listadas.",
+    "replaceNote": "As descrições selecionadas no Ontos são substituídas; as anteriores ficam no histórico de alterações.",
+    "objectTypes": {
+      "table": "Tabela",
+      "view": "View",
+      "column": "Coluna"
+    },
+    "errors": {
+      "uc_reset_field_not_in_table": "{{object}} não faz parte desta tabela.",
+      "asset_not_found": "Este ativo não existe mais.",
+      "uc_reset_failed": "Não foi possível redefinir as descrições e nenhuma foi alterada. Tente novamente."
+    },
+    "resetSelected": "Redefinir selecionadas ({{count}})",
+    "toast": {
+      "done": "Descrições substituídas: {{count}}",
+      "failed": "Não substituídas: {{count}}. Veja os motivos na janela."
+    }
+  },
   "deleteDialog": {
     "title": "Excluir Ativo?",
     "description": "Esta ação não pode ser desfeita. Isso excluirá permanentemente o ativo e todos os seus relacionamentos.",
@@ -83,6 +199,9 @@
     "downloadTemplate": "Baixar Modelo",
     "exportHelp1": "O arquivo de exportação inclui todos os campos de cada ativo. Você pode editá-lo offline e reimportá-lo.",
     "exportHelp2": "O modelo fornece um arquivo vazio com os cabeçalhos corretos e uma linha de exemplo.",
+    "importHelp": {
+      "properties": "Na coluna properties, uma célula vazia mantém as propriedades armazenadas do ativo; use {} para limpá-las. Um valor substitui as propriedades públicas, e as que o Ontos mantém por conta própria são preservadas."
+    },
     "selectFile": "Selecionar Arquivo",
     "preview": "Pré-visualização",
     "rows_one": "{{count}} linha",

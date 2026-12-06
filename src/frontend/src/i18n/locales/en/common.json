@@ -43,6 +43,7 @@
     "discard": "Discard",
     "apply": "Apply",
     "select": "Select",
+    "done": "Done",
     "remove": "Remove",
     "link": "Link",
     "unlink": "Unlink",
@@ -387,6 +388,7 @@
       "generate_pdf": "Generate PDF",
       "deliver": "Deliver",
       "grant_permissions": "Grant Permissions",
+      "evaluate_asset_maturity": "Evaluate Asset Maturity",
       "on_behalf_of": "On Behalf Of"
     }
   },
@@ -402,6 +404,11 @@
     "assignedSuccess": "Owner assigned successfully.",
     "errorAssigning": "Error assigning owner",
     "ownerUserAria": "Owner user"
+  },
+  "assignOwnerRole": {
+    "noRoles": "No business roles are configured. Ask an admin to add one.",
+    "ownerBadge": "Owner",
+    "notOwnerHint": "Owners with this role don't receive owner approvals or owner notifications. Pick Data Owner or Owner for that."
   },
   "versionFamily": {
     "countBadge_one": "{{count}} version",
@@ -479,7 +486,13 @@
     "selectRelTypePrompt": "Select a relationship type to find target entities",
     "createRelationship": "Create Relationship",
     "relationshipCreated": "Relationship created",
-    "assetFallback": "Asset"
+    "assetFallback": "Asset",
+    "conceptRelationshipHint": "\"{{relationship}}\" links this item to a concept as a relationship: it shows under Relationships and in lineage. To show the concept in this item's details and under {{conceptSection}} on the concept's page, use {{section}} instead.",
+    "targetNotPickable": "{{type}} can't be picked here. It is managed on its own page.",
+    "noAccessToTarget": "You don't have access to {{type}}. Ask an administrator for read access to link to it."
+  },
+  "assetFormStoredProperties": {
+    "loadError": "The asset's stored properties could not be loaded, so it can't be saved here. Close the dialog and try again."
   },
   "assetForm": {
     "groups": {
@@ -566,16 +579,25 @@
     "removeConfirm": "Are you sure you want to remove this relationship? This action cannot be undone."
   },
   "entityVersionPicker": {
-    "selectPlaceholder": "Select {{kind}}…",
     "latestSuffix": "{{name}} (latest)",
     "pinVersionTitle": "Pin a specific version",
     "pinVersion": "Pin version",
     "followLatestTitle": "Always follow the family's latest visible version",
     "followLatest": "Follow latest",
-    "searchPlaceholder": "Search {{kind}}s…",
     "loading": "Loading…",
-    "noMatching": "No matching {{kind}}s.",
     "unnamed": "(unnamed)"
+  },
+  "entityVersionPickerKinds": {
+    "contract": {
+      "select": "Select a contract…",
+      "search": "Search contracts…",
+      "noMatching": "No matching contracts."
+    },
+    "product": {
+      "select": "Select a product…",
+      "search": "Search products…",
+      "noMatching": "No matching products."
+    }
   },
   "entityTree": {
     "title": "Related Entities",
@@ -639,6 +661,8 @@
   "edit": "Edit",
   "error": "Error",
   "home": "Home",
+  "loading": "Loading…",
+  "optional": "(optional)",
   "refresh": "Refresh",
   "retry": "Retry",
   "save": "Save",
@@ -738,6 +762,11 @@
     "testPersona": "Test persona",
     "noToken": "No token",
     "noneRealIdentity": "None (real identity)",
+    "testBadge": "Test",
+    "nowViewingAs": "Now viewing Ontos as",
+    "stopActing": "Stop acting: back to your own identity",
+    "presenterSize": "Presenter size",
+    "cycleShortcut": "Alt + ] next persona, Alt + [ previous",
     "actual": " (Actual)",
     "unknownRole": "Unknown Role",
     "accessLevel": {
@@ -774,6 +803,20 @@
     "createdSkipped": "Created: {{created}}, skipped: {{skipped}}.",
     "createdFailed": "Created: {{created}}, failed: {{failed}}.",
     "createdSkippedFailed": "Created: {{created}}, skipped: {{skipped}}, failed: {{failed}}."
+  },
+  "importDelivery": {
+    "notDelivered": "Delivered: {{delivered}}, not delivered: {{failed}}.",
+    "reason": {
+      "delivery_git_unavailable": "Imported, but not delivered: the Git repository isn't available. Check Settings > Git.",
+      "delivery_git_write_failed": "Imported, but not delivered: the file couldn't be written to the Git repository.",
+      "delivery_entity_not_found": "Imported, but not delivered: the product was no longer there after the import.",
+      "delivery_failed": "Imported, but not delivered. The server logs have the details."
+    }
+  },
+  "importDeliveryOutbox": {
+    "pending": "Imported; its delivery is queued and runs shortly.",
+    "notDelivered": "Not delivered yet: {{count}}. Ontos retries them automatically.",
+    "openSettings": "Open Settings > Delivery Modes"
   },
   "deprecation": {
     "reason": "Deprecation reason",

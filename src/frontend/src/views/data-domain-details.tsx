@@ -60,7 +60,10 @@ interface InfoItemProps {
 const InfoItem: React.FC<InfoItemProps> = ({ label, value, icon, children, className }) => (
   <div className={`mb-3 ${className}`}>
     <p className="text-sm font-medium text-muted-foreground flex items-center">
-      {icon && React.cloneElement(icon as React.ReactElement, { className: 'mr-2 h-4 w-4' })}
+      {icon &&
+        React.cloneElement(icon as React.ReactElement<{ className?: string }>, {
+          className: 'mr-2 h-4 w-4',
+        })}
       {label}
     </p>
     {value && <p className="text-md text-foreground mt-0.5">{value}</p>}
@@ -797,7 +800,7 @@ export default function DataDomainDetailsView() {
           {([
             { labelKey: 'details.assignedEntities.dataProducts', items: domainProducts, path: (i: any) => `/data-products/${i.id}`, primaryKey: 'primary_domain_id' },
             { labelKey: 'details.assignedEntities.dataContracts', items: domainContracts, path: (i: any) => `/data-contracts/${i.id}`, primaryKey: 'primaryDomainId' },
-            { labelKey: 'details.assignedEntities.assets', items: domainAssets, path: (i: any) => `/governance/assets/${i.id}`, primaryKey: 'primary_domain_id' },
+            { labelKey: 'details.assignedEntities.assets', items: domainAssets, path: (i: any) => `/assets/${i.id}`, primaryKey: 'primary_domain_id' },
           ] as const).map(({ labelKey, items, path, primaryKey }) => (
             <div key={labelKey}>
               <h4 className="text-sm font-semibold text-muted-foreground mb-2">{t(labelKey)} ({items.length})</h4>

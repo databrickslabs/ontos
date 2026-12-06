@@ -14,8 +14,11 @@ import {
   ColumnDef,
 } from "@tanstack/react-table"
 import { useApi } from '@/hooks/use-api';
+import { usePersistentState } from '@/hooks/use-persistent-state';
+
+const isStoredBoolean = (v: unknown): v is boolean => typeof v === 'boolean';
 import { DataProduct, DataProductStatus, DataProductOwner } from '@/types/data-product';
-import { BatchImportResult, summarizeImport } from '@/types/import-results';
+import { BatchImportResult, summarizeDelivery, summarizeImport } from '@/types/import-results';
 import { productUploadSuccessText } from '@/lib/upload-text';
 import { importItemLine, reportedImportItems } from '@/lib/import-item-text';
 import { useToast } from "@/hooks/use-toast"
@@ -26,6 +29,7 @@ import { DataTable } from "@/components/ui/data-table";
 import DataProductCreateDialog from '@/components/data-products/data-product-create-dialog';
 import EntityInfoDialog from '@/components/metadata/entity-info-dialog';
 import ImportEntityDialog from '@/components/common/import-entity-dialog';
+import ImportDeliveryAlert from '@/components/common/import-delivery-alert';
 import { usePermissions } from '@/stores/permissions-store';
 import { FeatureAccessLevel } from '@/types/settings';
 import { useNotificationsStore } from '@/stores/notifications-store';
@@ -72,7 +76,7 @@ export default function DataProducts() {
   // "Show all versions" toggle — flips include_history on the products list
   // endpoint. Off (default) collapses each family to its newest visible
   // version and surfaces a "N versions" badge per row. See PRD #442.
-  const [includeHistory, setIncludeHistory] = useState(false);
+  const [includeHistory, setIncludeHistory] = usePersistentState('data-products-include-history', false, isStoredBoolean);
   const [isCreateDialogOpen, setIsCreateDialogOpen] = useState(false);
   const [productToEdit, setProductToEdit] = useState<DataProduct | null>(null);
   const [isUploading, setIsUploading] = useState(false);
@@ -90,6 +94,8 @@ export default function DataProducts() {
   const [importingProductPaste, setImportingProductPaste] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  // The last import with issues, for the dialog's "not delivered" line (#1688)
+  const [importResult, setImportResult] = useState<BatchImportResult | null>(null);
 
   // Use the imported types for state (values loaded but not directly consumed by UI)
   const [_statuses, setStatuses] = useState<DataProductStatus[]>([]);
@@ -103,9 +109,11 @@ export default function DataProducts() {
   const [previewProductTitle, setPreviewProductTitle] = useState('');
 
   // Subscription filter state
-  const [showMySubscriptions, setShowMySubscriptions] = useState(false);
+  const [showMySubscriptions, setShowMySubscriptions] = usePersistentState('data-products-my-subscriptions', false, isStoredBoolean);
   const [mySubscribedProductIds, setMySubscribedProductIds] = useState<Set<string>>(new Set());
   const [_subscriptionsLoading, _setSubscriptionsLoading] = useState(false);
+  // Until the subscriptions have loaded, a restored "My Subscriptions" filter has no ids to match.
+  const [subscriptionsLoaded, setSubscriptionsLoaded] = useState(false);
   const [certificationLevels, setCertificationLevels] = useState<CertificationLevel[]>([]);
 
   const api = useApi();
@@ -215,6 +223,8 @@ export default function DataProducts() {
         }
       } catch (err) {
         console.warn('Failed to fetch subscriptions:', err);
+      } finally {
+        setSubscriptionsLoaded(true);
       }
     };
     
@@ -240,6 +250,7 @@ export default function DataProducts() {
       setDuplicatesAsNew(false);
       setOdpsPaste('');
       setError(null);
+      setImportResult(null);
     }
   }, [uploadDialogOpen]);
 
@@ -263,12 +274,12 @@ export default function DataProducts() {
     }
 
     // Apply subscription filter
-    if (showMySubscriptions) {
+    if (showMySubscriptions && subscriptionsLoaded) {
       filtered = filtered.filter(p => mySubscribedProductIds.has(p.id));
     }
 
     return filtered;
-  }, [products, showMySubscriptions, mySubscribedProductIds, searchParams]);
+  }, [products, showMySubscriptions, subscriptionsLoaded, mySubscribedProductIds, searchParams]);
 
   // Function to refetch products list
   const fetchProducts = async () => {
@@ -480,15 +491,20 @@ export default function DataProducts() {
       const reportedItems = result ? reportedImportItems(result) : [];
       const detail = reportedItems.slice(0, 5).map((i) => importItemLine(i, t)).join('\n');
       const allCreated = !!result && result.failed === 0 && result.skipped === 0;
-      if (result && (result.failed > 0 || result.skipped > 0)) {
+      // Created products that weren't delivered (Git, Unity Catalog) are an issue too
+      const deliveryFailed = (result?.delivery_failed ?? 0) > 0;
+      if (result && (result.failed > 0 || result.skipped > 0 || deliveryFailed)) {
         // Partial success: surface the truthful summary plus the first issues.
+        const summary = [summarizeImport(result, t), summarizeDelivery(result, t)]
+          .filter(Boolean).join(' ');
         toast({
           title: result.created > 0 ? t('upload.partialSuccess', 'Imported with issues') : t('upload.failed'),
-          description: `${summarizeImport(result, t)}${detail ? `\n${detail}` : ''}`,
+          description: `${summary}${detail ? `\n${detail}` : ''}`,
           variant: result.failed > 0 && result.created === 0 ? 'destructive' : 'default',
           duration: 10000,
         });
-        if (reportedItems.length > 0) setError(`${summarizeImport(result, t)}\n${detail}`);
+        if (reportedItems.length > 0) setError(`${summary}\n${detail}`);
+        setImportResult(result);
       } else {
         setUploadDialogOpen(false);
         const success = productUploadSuccessText(files, result?.created ?? 0, t);
@@ -913,6 +929,7 @@ export default function DataProducts() {
                       'text/yaml': ['.yaml', '.yml'],
                     }}
                     onFiles={uploadProductFiles}
+                    alert={<ImportDeliveryAlert result={importResult} />}
                     toggles={{
                       createMissingDomains, setCreateMissingDomains,
                       adoptIds, setAdoptIds,

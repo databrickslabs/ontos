@@ -35,6 +35,122 @@
     "deletedSuccess": "Das Asset wurde erfolgreich gelöscht.",
     "errorLoadingData": "Fehler beim Laden der Daten"
   },
+  "descriptionSync": {
+    "notInSync": "Nicht synchron mit Unity Catalog.",
+    "warningTitle": "In Ontos gespeichert, nicht in Unity Catalog",
+    "warnings": {
+      "uc_description_permission_denied": "Unity Catalog hat die Änderung der Beschreibung von {{object}} abgelehnt (Berechtigungen SELECT und MODIFY oder Eigentümerschaft erforderlich).",
+      "uc_description_object_not_found": "{{object}} wurde in Unity Catalog nicht gefunden, oder Sie haben keinen Zugriff darauf; daher wurde die Beschreibung dort nicht geschrieben.",
+      "uc_description_user_token_required": "Die Anfrage hatte kein Databricks-Benutzertoken, daher wurde die Beschreibung von {{object}} nicht in Unity Catalog geschrieben.",
+      "uc_description_no_warehouse": "Es ist kein SQL Warehouse konfiguriert, daher wurde die Beschreibung von {{object}} nicht in Unity Catalog geschrieben.",
+      "uc_description_write_failed": "Das Schreiben der Beschreibung von {{object}} in Unity Catalog ist fehlgeschlagen.",
+      "uc_description_import_write_limit": "Dieser Import hat sein Limit von {{limit}} in Unity Catalog versuchten Zeilen erreicht, daher wurde die Beschreibung von {{object}} dort nicht geschrieben.",
+      "uc_description_import_writes_failed": "Die Assets wurden importiert, aber ihre Beschreibungen konnten nicht in Unity Catalog geschrieben werden.",
+      "uc_description_existing_comment": "Unity Catalog hat bereits einen anderen Kommentar zu {{object}}, daher wurde die Beschreibung dort nicht geschrieben. Setzen Sie die Beschreibung auf diesen Kommentar oder ändern Sie den Kommentar in Unity Catalog und speichern Sie erneut.",
+      "uc_description_write_unverified": "Die Beschreibung von {{object}} wurde in Unity Catalog geschrieben, aber der Kommentar konnte zur Prüfung nicht erneut gelesen werden. Speichern Sie erneut, um sie zu prüfen.",
+      "uc_description_unsupported_text": "Die Beschreibung von {{object}} enthält ein Zeichen, das Unity Catalog nicht speichern kann, daher wurde sie dort nicht geschrieben.",
+      "uc_description_import_time_budget": "Dieser Import hat seine Zeit für Schreibvorgänge in Unity Catalog aufgebraucht, daher wurde die Beschreibung von {{object}} dort nicht geschrieben.",
+      "uc_description_import_writes_uc": "Die Beschreibung von {{object}} wird in Unity Catalog geschrieben. Gibt es dort bereits einen anderen Kommentar, bleibt er erhalten und die Zeile erhält eine Warnung.",
+      "uc_description_import_replaces_uc": "Die Beschreibung von {{object}} ersetzt ihren Kommentar in Unity Catalog, der die vorherige Ontos-Beschreibung ist.",
+      "uc_description_import_keeps_uc": "Unity Catalog hat einen anderen Kommentar zu {{object}}, daher behält der Import ihn und schreibt die Beschreibung dort nicht."
+    }
+  },
+  "descriptionReset": {
+    "action": "Unity-Catalog-Kommentar verwenden",
+    "title": "Unity-Catalog-Kommentar als Beschreibung verwenden",
+    "description": "Ersetzt die Beschreibung in Ontos durch den Kommentar, den Unity Catalog zu {{object}} hat.",
+    "descriptionLoading": "Liest den Kommentar mit Ihren Berechtigungen aus Unity Catalog.",
+    "loading": "Unity Catalog wird gelesen...",
+    "inOntos": "In Ontos (wird ersetzt)",
+    "inUnityCatalog": "In Unity Catalog",
+    "empty": "(leer)",
+    "alreadyInSync": "Die Beschreibung entspricht bereits dem Unity-Catalog-Kommentar.",
+    "ucEmpty": "Unity Catalog hat zu diesem Objekt keinen Kommentar, es gibt also nichts zu übernehmen. Die Ontos-Beschreibung bleibt erhalten.",
+    "replaceNote": "Die bisherige Beschreibung bleibt im Änderungsprotokoll erhalten.",
+    "confirm": "Beschreibung ersetzen",
+    "confirmInSync": "Als synchron markieren",
+    "toast": {
+      "done": "Beschreibung ersetzt",
+      "unchanged": "Beschreibung unverändert"
+    },
+    "errors": {
+      "generic": "Der Kommentar konnte nicht aus Unity Catalog gelesen werden.",
+      "user_token_required": "Zum Lesen von Unity Catalog ist Ihre Databricks-Anmeldung nötig, und diese Anfrage enthielt keine.",
+      "user_client_unavailable": "Ihre Databricks-Sitzung konnte nicht zum Lesen von Unity Catalog verwendet werden.",
+      "uc_reset_permission_denied": "Sie dürfen {{object}} in Unity Catalog nicht lesen. Die Berechtigung SELECT auf der Tabelle ist erforderlich.",
+      "uc_reset_object_not_found": "{{object}} wurde in Unity Catalog nicht gefunden, oder Sie haben keinen Zugriff darauf.",
+      "uc_reset_unavailable": "Unity Catalog konnte für {{object}} nicht gelesen werden. Versuchen Sie es gleich noch einmal.",
+      "uc_reset_metric_view": "{{object}} ist eine Metric View: Ihre Beschreibung stammt aus der Definition, nicht aus einem Kommentar.",
+      "uc_reset_not_applicable": "{{object}} ist keine Tabelle, View oder Spalte in Unity Catalog.",
+      "uc_reset_uc_changed": "Der Unity-Catalog-Kommentar zu {{object}} hat sich geändert, seit Sie ihn gesehen haben. Öffnen Sie den Dialog erneut, um den neuen zu sehen."
+    },
+    "warnings": {
+      "uc_description_empty": "Unity Catalog hat keinen Kommentar zu {{object}}, daher wurde die Beschreibung in Ontos beibehalten."
+    }
+  },
+  "descriptionHistory": {
+    "title": "Beschreibungsverlauf",
+    "none": "Die Beschreibung wurde noch nicht geändert.",
+    "loading": "Verlauf wird geladen...",
+    "loadError": "Der Beschreibungsverlauf konnte nicht geladen werden.",
+    "unknownUser": "Unbekannter Benutzer",
+    "empty": "(leer)",
+    "before": "Vorher",
+    "after": "Nachher",
+    "restoreAfter": "Neuen Text wiederherstellen",
+    "restoreBefore": "Vorherigen Text wiederherstellen",
+    "restoreBeforeUnavailable": "Dies war die erste Beschreibung, daher gibt es keinen vorherigen Text zum Wiederherstellen.",
+    "restored": "Beschreibung wiederhergestellt",
+    "restoreFailed": "Die Beschreibung wurde nicht wiederhergestellt",
+    "showMore": "{{count}} weitere anzeigen",
+    "sources": {
+      "manual": "Bearbeitung",
+      "uc_import": "Unity-Catalog-Import",
+      "bulk_import": "Dateiimport (CSV/XLSX)",
+      "uc_reset": "Unity-Catalog-Kommentar",
+      "restore": "Wiederherstellung"
+    },
+    "errors": {
+      "description_history_entry_not_found": "Diese Änderung ist nicht im Verlauf dieses Assets."
+    }
+  },
+  "descriptionDrift": {
+    "changedInUc": "In Unity Catalog geändert",
+    "columnsChangedInUc": "In Unity Catalog geänderte Spalten: {{count}}",
+    "compare": "Mit Unity Catalog vergleichen",
+    "title": "Mit Unity Catalog vergleichen",
+    "description": "Vergleicht die Beschreibungen von {{object}} und seinen Spalten mit den Unity-Catalog-Kommentaren, gelesen mit Ihren Berechtigungen.",
+    "descriptionLoading": "Liest die Kommentare mit Ihren Berechtigungen aus Unity Catalog.",
+    "loading": "Unity Catalog wird gelesen...",
+    "empty": "(leer)",
+    "noDifferences": "Die Beschreibungen entsprechen den Unity-Catalog-Kommentaren.",
+    "differences": "Abweichende Beschreibungen: {{count}}",
+    "selectAll": "Alle auswählen",
+    "selectNone": "Auswahl aufheben",
+    "select": "{{name}} auswählen",
+    "colName": "Name",
+    "colOntos": "In Ontos",
+    "colUc": "In Unity Catalog",
+    "changedBadge": "In Unity Catalog geändert",
+    "ucEmptyRow": "Unity Catalog hat hier keinen Kommentar, es gibt also nichts zu übernehmen.",
+    "truncated": "Es werden nur die ersten 1000 Spalten aufgelistet.",
+    "replaceNote": "Die ausgewählten Beschreibungen in Ontos werden ersetzt; die bisherigen bleiben im Änderungsprotokoll.",
+    "objectTypes": {
+      "table": "Tabelle",
+      "view": "View",
+      "column": "Spalte"
+    },
+    "errors": {
+      "uc_reset_field_not_in_table": "{{object}} gehört nicht zu dieser Tabelle.",
+      "asset_not_found": "Dieses Asset existiert nicht mehr.",
+      "uc_reset_failed": "Die Beschreibungen konnten nicht zurückgesetzt werden, und keine wurde geändert. Versuchen Sie es erneut."
+    },
+    "resetSelected": "Ausgewählte zurücksetzen ({{count}})",
+    "toast": {
+      "done": "Ersetzte Beschreibungen: {{count}}",
+      "failed": "Nicht ersetzt: {{count}}. Die Gründe stehen im Dialog."
+    }
+  },
   "deleteDialog": {
     "title": "Asset löschen?",
     "description": "Diese Aktion kann nicht rückgängig gemacht werden. Dies löscht das Asset und alle seine Beziehungen dauerhaft.",
@@ -83,6 +199,9 @@
     "downloadTemplate": "Vorlage herunterladen",
     "exportHelp1": "Die Exportdatei enthält alle Felder für jedes Asset. Sie können sie offline bearbeiten und erneut importieren.",
     "exportHelp2": "Die Vorlage stellt eine leere Datei mit korrekten Spaltenüberschriften und einer Beispielzeile bereit.",
+    "importHelp": {
+      "properties": "In der Spalte properties belässt eine leere Zelle die gespeicherten Eigenschaften des Assets; mit {} werden sie gelöscht. Ein Wert ersetzt die öffentlichen Eigenschaften, die von Ontos selbst verwalteten bleiben erhalten."
+    },
     "selectFile": "Datei auswählen",
     "preview": "Vorschau",
     "rows_one": "{{count}} Zeile",

@@ -35,6 +35,122 @@
     "deletedSuccess": "The asset was successfully deleted.",
     "errorLoadingData": "Error Loading Data"
   },
+  "descriptionSync": {
+    "notInSync": "Not in sync with Unity Catalog.",
+    "warningTitle": "Saved in Ontos, not in Unity Catalog",
+    "warnings": {
+      "uc_description_permission_denied": "Unity Catalog refused to change the description of {{object}} (SELECT and MODIFY permissions, or ownership, needed).",
+      "uc_description_object_not_found": "{{object}} was not found in Unity Catalog, or you don't have access to it, so its description was not written there.",
+      "uc_description_user_token_required": "The request had no Databricks user token, so the description of {{object}} was not written to Unity Catalog.",
+      "uc_description_no_warehouse": "No SQL warehouse is configured, so the description of {{object}} was not written to Unity Catalog.",
+      "uc_description_write_failed": "Writing the description of {{object}} to Unity Catalog failed.",
+      "uc_description_import_write_limit": "This import reached its limit of {{limit}} rows tried in Unity Catalog, so the description of {{object}} was not written there.",
+      "uc_description_import_writes_failed": "The assets were imported, but their descriptions could not be written to Unity Catalog.",
+      "uc_description_existing_comment": "Unity Catalog already has another comment on {{object}}, so the description was not written there. Set the description to that comment, or change the comment in Unity Catalog, and save again.",
+      "uc_description_write_unverified": "The description of {{object}} was written to Unity Catalog, but the comment could not be read back to check it. Save again to check it.",
+      "uc_description_unsupported_text": "The description of {{object}} has a character Unity Catalog can't store, so it was not written there.",
+      "uc_description_import_time_budget": "This import ran out of time for Unity Catalog writes, so the description of {{object}} was not written there.",
+      "uc_description_import_writes_uc": "The description of {{object}} will be written to Unity Catalog. If it already has a different comment there, that comment is kept and the row gets a warning.",
+      "uc_description_import_replaces_uc": "The description of {{object}} will replace its Unity Catalog comment, which is the description Ontos had before.",
+      "uc_description_import_keeps_uc": "Unity Catalog has another comment on {{object}}, so the import keeps it and does not write the description there."
+    }
+  },
+  "descriptionReset": {
+    "action": "Use the Unity Catalog comment",
+    "title": "Use the Unity Catalog comment as the description",
+    "description": "Replaces the description in Ontos with the comment Unity Catalog has on {{object}}.",
+    "descriptionLoading": "Reads the comment from Unity Catalog with your permissions.",
+    "loading": "Reading Unity Catalog...",
+    "inOntos": "In Ontos (will be replaced)",
+    "inUnityCatalog": "In Unity Catalog",
+    "empty": "(empty)",
+    "alreadyInSync": "The description already matches the Unity Catalog comment.",
+    "ucEmpty": "Unity Catalog has no comment on this object, so there is nothing to bring. The Ontos description is kept.",
+    "replaceNote": "The previous description is kept in the change log.",
+    "confirm": "Replace description",
+    "confirmInSync": "Mark as in sync",
+    "toast": {
+      "done": "Description replaced",
+      "unchanged": "Description unchanged"
+    },
+    "errors": {
+      "generic": "The comment could not be read from Unity Catalog.",
+      "user_token_required": "Reading Unity Catalog needs your Databricks sign-in, and this request had none.",
+      "user_client_unavailable": "Your Databricks session could not be used to read Unity Catalog.",
+      "uc_reset_permission_denied": "You can't read {{object}} in Unity Catalog. SELECT permission on the table is needed.",
+      "uc_reset_object_not_found": "{{object}} was not found in Unity Catalog, or you don't have access to it.",
+      "uc_reset_unavailable": "Unity Catalog could not be read for {{object}}. Try again in a moment.",
+      "uc_reset_metric_view": "{{object}} is a metric view: its description comes from its definition, not from a comment.",
+      "uc_reset_not_applicable": "{{object}} is not a Unity Catalog table, view or column.",
+      "uc_reset_uc_changed": "The Unity Catalog comment of {{object}} changed since you looked at it. Open this again to see the new one."
+    },
+    "warnings": {
+      "uc_description_empty": "Unity Catalog has no comment on {{object}}, so its description in Ontos was kept."
+    }
+  },
+  "descriptionHistory": {
+    "title": "Description history",
+    "none": "No changes to the description yet.",
+    "loading": "Loading history...",
+    "loadError": "The description history could not be loaded.",
+    "unknownUser": "Unknown user",
+    "empty": "(empty)",
+    "before": "Before",
+    "after": "After",
+    "restoreAfter": "Restore the new text",
+    "restoreBefore": "Restore the previous text",
+    "restoreBeforeUnavailable": "This was the first description, so there is no previous text to restore.",
+    "restored": "Description restored",
+    "restoreFailed": "The description was not restored",
+    "showMore": "Show {{count}} more",
+    "sources": {
+      "manual": "Edit",
+      "uc_import": "Unity Catalog import",
+      "bulk_import": "File import (CSV/XLSX)",
+      "uc_reset": "Unity Catalog comment",
+      "restore": "Restore"
+    },
+    "errors": {
+      "description_history_entry_not_found": "That change is not in the history of this asset."
+    }
+  },
+  "descriptionDrift": {
+    "changedInUc": "Changed in Unity Catalog",
+    "columnsChangedInUc": "Columns changed in Unity Catalog: {{count}}",
+    "compare": "Compare with Unity Catalog",
+    "title": "Compare with Unity Catalog",
+    "description": "Compares the descriptions of {{object}} and its columns with the Unity Catalog comments, as read with your permissions.",
+    "descriptionLoading": "Reads the comments from Unity Catalog with your permissions.",
+    "loading": "Reading Unity Catalog...",
+    "empty": "(empty)",
+    "noDifferences": "The descriptions match the Unity Catalog comments.",
+    "differences": "Descriptions that differ: {{count}}",
+    "selectAll": "Select all",
+    "selectNone": "Select none",
+    "select": "Select {{name}}",
+    "colName": "Name",
+    "colOntos": "In Ontos",
+    "colUc": "In Unity Catalog",
+    "changedBadge": "Changed in Unity Catalog",
+    "ucEmptyRow": "Unity Catalog has no comment here, so there is nothing to bring.",
+    "truncated": "Only the first 1000 columns are listed.",
+    "replaceNote": "The selected descriptions in Ontos are replaced; the previous ones stay in the change log.",
+    "objectTypes": {
+      "table": "Table",
+      "view": "View",
+      "column": "Column"
+    },
+    "errors": {
+      "uc_reset_field_not_in_table": "{{object}} is not part of this table.",
+      "asset_not_found": "This asset no longer exists.",
+      "uc_reset_failed": "The descriptions could not be reset and none was changed. Try again."
+    },
+    "resetSelected": "Reset selected ({{count}})",
+    "toast": {
+      "done": "Descriptions replaced: {{count}}",
+      "failed": "Not replaced: {{count}}. See the reasons in the dialog."
+    }
+  },
   "deleteDialog": {
     "title": "Delete Asset?",
     "description": "This action cannot be undone. This will permanently delete the asset and all its relationships.",
@@ -83,6 +199,9 @@
     "downloadTemplate": "Download Template",
     "exportHelp1": "The export file includes all fields for each asset. You can edit it offline and re-import.",
     "exportHelp2": "The template provides an empty file with correct headers and an example row.",
+    "importHelp": {
+      "properties": "In the properties column, an empty cell keeps the asset's stored properties; use {} to clear them. A value replaces the public properties, and the ones Ontos keeps itself are retained."
+    },
     "selectFile": "Select File",
     "preview": "Preview",
     "rows_one": "{{count}} row",

@@ -18,7 +18,7 @@ import pytest
 from rdflib import ConjunctiveGraph, Namespace, URIRef
 from rdflib.namespace import RDFS
 
-from src.controller.entity_dict_builder import _add_relationship_counts
+from src.controller.entity_dict_builder import _add_relationship_fields, _common_fields
 from src.controller.model_lineage import SYNTHETIC_LAYERS
 from src.controller.ontology_schema_manager import OntologySchemaManager
 from src.db_models.entity_relationships import EntityRelationshipDb
@@ -68,6 +68,13 @@ def product_id():
     return str(uuid4())
 
 
+def _counts(db, product_id):
+    """The product's relationship and concept fields, built the way the run dict builds them."""
+    result = {product_id: dict(_common_fields(db, "DataProduct", [(product_id, None)])[product_id])}
+    _add_relationship_fields(db, result, "DataProduct")
+    return result[product_id]
+
+
 def _rel(db, source_id, target_id, rel_type, *, source_type="DataProduct", target_type="OntologyConcept"):
     db.add(EntityRelationshipDb(source_type=source_type, source_id=source_id,
                                 target_type=target_type, target_id=target_id,
@@ -81,8 +88,7 @@ def test_business_term_count_counts_concept_links(db_session, product_id):
     _rel(db_session, product_id, str(uuid4()), "hasSemanticConcept")
     db_session.flush()
 
-    counts = {}
-    _add_relationship_counts(db_session, counts, "DataProduct", product_id)
+    counts = _counts(db_session, product_id)
 
     assert counts["business_term_count"] == 2
     assert counts["has_business_terms"] is True
@@ -91,15 +97,13 @@ def test_business_term_count_counts_concept_links(db_session, product_id):
 def test_business_term_count_still_counts_legacy_term_links(db_session, product_id):
     _rel(db_session, product_id, str(uuid4()), "hasTerm", target_type="LegacyBusinessTerm")
 
-    counts = {}
-    _add_relationship_counts(db_session, counts, "DataProduct", product_id)
+    counts = _counts(db_session, product_id)
 
     assert counts["business_term_count"] == 1
 
 
 def test_business_term_count_is_zero_without_links(db_session, product_id):
-    counts = {}
-    _add_relationship_counts(db_session, counts, "DataProduct", product_id)
+    counts = _counts(db_session, product_id)
 
     assert counts["business_term_count"] == 0
     assert counts["has_business_terms"] is False
@@ -111,7 +115,6 @@ def test_concept_linked_in_both_stores_counts_once(db_session, product_id):
     _rel(db_session, product_id, iri, "hasSemanticConcept")
     db_session.flush()
 
-    counts = {}
-    _add_relationship_counts(db_session, counts, "DataProduct", product_id)
+    counts = _counts(db_session, product_id)
 
     assert counts["business_term_count"] == 1

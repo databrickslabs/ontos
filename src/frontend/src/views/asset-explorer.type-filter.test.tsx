@@ -26,7 +26,8 @@ const asset = (id: string, name: string, typeId: string) => ({ id, name, asset_t
 describe('AssetExplorer type filter from the URL', () => {
   it('lists only the type in the URL and never loads all assets first', async () => {
     api.get.mockImplementation(async (url: string) => {
-      if (url === '/api/asset-types') return { data: [SYSTEM, TABLE] };
+      // The explorer also asks for retired types (`?include_retired=true`, #970)
+      if (url.split('?')[0] === '/api/asset-types') return { data: [SYSTEM, TABLE] };
       if (url.startsWith('/api/assets?')) {
         const typeId = new URLSearchParams(url.split('?')[1]).get('asset_type_id');
         if (typeId === 't-sys') return { data: { items: [asset('a-1', 'AVEVA PI Historian', 't-sys')], total: 1, skip: 0, limit: 10 } };

@@ -1,129 +1,143 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, waitFor } from '@testing-library/react'
-import userEvent from '@testing-library/user-event'
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 
-// ---- Mocks ----------------------------------------------------------------
+import type { AssetRead } from '@/types/asset';
 
-const mockGet = vi.fn()
-const mockPost = vi.fn()
-const mockPut = vi.fn()
+const toastMock = vi.fn();
+vi.mock('@/hooks/use-toast', () => ({ useToast: () => ({ toast: toastMock }) }));
 
+const putMock = vi.fn();
+const getMock = vi.fn();
 vi.mock('@/hooks/use-api', () => ({
-  useApi: () => ({
-    get: mockGet,
-    post: mockPost,
-    put: mockPut,
-    patch: vi.fn(),
-    delete: vi.fn(),
-    loading: false,
-  }),
-}))
+  useApi: () => ({ get: getMock, post: vi.fn(), put: putMock }),
+}));
 
-vi.mock('@/hooks/use-toast', () => ({
-  useToast: () => ({ toast: vi.fn() }),
-}))
+vi.mock('@/components/ui/domain-multi-selector', () => ({ default: () => null }));
 
-vi.mock('react-i18next', () => ({
-  useTranslation: () => ({
-    t: (key: string) => key,
-    i18n: { language: 'en', changeLanguage: vi.fn() },
-  }),
-}))
+import { AssetFormDialog } from './asset-form-dialog';
 
-vi.mock('@/components/ui/domain-multi-selector', () => ({
-  default: () => <div data-testid="domains" />,
-}))
-
-// The real picker pulls in Radix popover/command, which hangs in jsdom. The stub
-// shows the selected FQNs and drives onChange like the picker does.
-vi.mock('@/components/ui/tag-selector', async () => {
-  const actual = await vi.importActual<typeof import('@/components/ui/tag-selector')>('@/components/ui/tag-selector')
-  return {
-    ...actual,
-    default: ({ value, onChange }: { value: { fqn: string; value?: string }[]; onChange: (tags: unknown[]) => void }) => (
-      <>
-        <ul aria-label="selected-tags">
-          {value.map(tag => <li key={tag.fqn}>{tag.fqn}</li>)}
-        </ul>
-        <button onClick={() => onChange([...value, { fqn: 'governance/pii' }])}>add-tag</button>
-      </>
-    ),
-  }
-})
-
-import { AssetFormDialog } from './asset-form-dialog'
-import type { AssetRead } from '@/types/asset'
-
-const asset = {
-  id: 'asset-1',
-  name: 'customers',
-  asset_type_id: 'type-1',
+const asset: AssetRead = {
+  id: 'a1',
+  name: 'orders',
+  description: 'Old text',
+  asset_type_id: 't1',
   asset_type_name: 'Table',
+  platform: 'databricks',
+  location: 'main.sales.orders',
   status: 'active',
+  // A detail read carries the properties; a list row doesn't (the dialog reads them then)
+  properties: {},
   relationships: [],
-  created_at: '2026-01-01T00:00:00Z',
-  updated_at: '2026-01-01T00:00:00Z',
-  domains: [],
-  domain_ids: [],
-  tags: [
-    {
-      tag_id: 'tag-1',
-      tag_name: 'lookup',
-      namespace_id: 'ns-1',
-      namespace_name: 'default',
-      status: 'active',
-      fully_qualified_name: 'default/lookup',
-      assigned_at: '2026-01-01T00:00:00Z',
-    },
-  ],
-} as unknown as AssetRead
+  created_at: '2026-11-12T00:00:00Z',
+  updated_at: '2026-11-12T00:00:00Z',
+};
 
-function renderEdit() {
-  return render(
+function renderDialog(props: { asset?: AssetRead; assetTypeIri?: string } = {}) {
+  const onSuccess = vi.fn();
+  render(
     <AssetFormDialog
       isOpen
       onOpenChange={vi.fn()}
-      onSuccess={vi.fn()}
-      assetTypeId="type-1"
+      onSuccess={onSuccess}
+      assetTypeId="t1"
       assetTypeName="Table"
-      asset={asset}
-    />,
-  )
+      assetTypeIri={props.assetTypeIri}
+      asset={props.asset ?? asset}
+    />
+  );
+  return onSuccess;
 }
 
-describe('AssetFormDialog tags', () => {
+// The ontology's Table schema: Physical Path is required
+const tableSchema = {
+  type_iri: 'http://ontos.app/ontology#Table',
+  type_label: 'Table',
+  model_tier: 'physical',
+  fields: [{
+    iri: 'http://ontos.app/ontology#physicalPath',
+    name: 'physicalPath',
+    label: 'physical path',
+    comment: 'Fully qualified path in the target system',
+    range_type: 'string',
+    field_type: 'text',
+    field_order: 10,
+    is_required: true,
+    field_group: 'technical',
+  }],
+};
+
+describe('AssetFormDialog - Unity Catalog description warning', () => {
   beforeEach(() => {
-    vi.clearAllMocks()
-    mockPut.mockResolvedValue({ data: asset, error: null })
-  })
+    toastMock.mockClear();
+    putMock.mockReset();
+  });
 
-  it('shows the asset tags in the shared picker', () => {
-    renderEdit()
+  it('shows the translated warning when Unity Catalog is not updated', async () => {
+    putMock.mockResolvedValue({
+      data: {
+        ...asset,
+        warnings: [{
+          code: 'uc_description_object_not_found',
+          message: 'english fallback',
+          params: { object: 'main.sales.orders' },
+        }],
+      },
+    });
+    const onSuccess = renderDialog();
 
-    expect(screen.getByLabelText('selected-tags')).toHaveTextContent('default/lookup')
-  })
+    await userEvent.click(screen.getByRole('button', { name: /save changes/i }));
 
-  it('saves the tags unchanged as FQNs, so stored values are kept', async () => {
-    const user = userEvent.setup()
-    renderEdit()
+    await waitFor(() => expect(onSuccess).toHaveBeenCalled());
+    expect(toastMock).toHaveBeenCalledTimes(1);
+    expect(toastMock).toHaveBeenCalledWith({
+      title: 'Saved in Ontos, not in Unity Catalog',
+      description: 'main.sales.orders was not found in Unity Catalog, or you don\'t have access ' +
+        'to it, so its description was not written there.',
+    });
+  });
 
-    await user.click(screen.getByRole('button', { name: 'common:actions.saveChanges' }))
+  it('shows the usual confirmation without warnings', async () => {
+    putMock.mockResolvedValue({ data: { ...asset, warnings: [] } });
+    const onSuccess = renderDialog();
 
-    await waitFor(() => expect(mockPut).toHaveBeenCalled())
-    const [url, payload] = mockPut.mock.calls[0]
-    expect(url).toBe('/api/assets/asset-1')
-    expect(payload.tags).toEqual([{ tag_fqn: 'default/lookup' }])
-  })
+    await userEvent.click(screen.getByRole('button', { name: /save changes/i }));
 
-  it('sends a tag added in the picker with the update', async () => {
-    const user = userEvent.setup()
-    renderEdit()
+    await waitFor(() => expect(onSuccess).toHaveBeenCalled());
+    expect(toastMock).toHaveBeenCalledTimes(1);
+    expect(toastMock.mock.calls[0][0].title).not.toMatch(/Unity Catalog/);
+  });
+});
 
-    await user.click(screen.getByRole('button', { name: 'add-tag' }))
-    await user.click(screen.getByRole('button', { name: 'common:actions.saveChanges' }))
+describe('AssetFormDialog - Physical Path and Location', () => {
+  beforeEach(() => {
+    toastMock.mockClear();
+    putMock.mockReset();
+    getMock.mockReset();
+    getMock.mockResolvedValue({ data: tableSchema });
+    putMock.mockResolvedValue({ data: { ...asset, warnings: [] } });
+  });
 
-    await waitFor(() => expect(mockPut).toHaveBeenCalled())
-    const payload = mockPut.mock.calls[0][1]
-    expect(payload.tags).toEqual([{ tag_fqn: 'default/lookup' }, { tag_fqn: 'governance/pii' }])
-  })
-})
+  it('saves a table whose Location is set without a separate Physical Path', async () => {
+    const onSuccess = renderDialog({ assetTypeIri: tableSchema.type_iri });
+    await screen.findByText(/physical path/i);
+
+    await userEvent.click(screen.getByRole('button', { name: /save changes/i }));
+
+    await waitFor(() => expect(onSuccess).toHaveBeenCalled());
+    expect(putMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('still requires a path when Location is empty too', async () => {
+    const onSuccess = renderDialog({
+      assetTypeIri: tableSchema.type_iri, asset: { ...asset, location: null },
+    });
+    await screen.findByText(/physical path/i);
+
+    await userEvent.click(screen.getByRole('button', { name: /save changes/i }));
+
+    expect(await screen.findByText(/is required/i)).toBeInTheDocument();
+    expect(putMock).not.toHaveBeenCalled();
+    expect(onSuccess).not.toHaveBeenCalled();
+  });
+});

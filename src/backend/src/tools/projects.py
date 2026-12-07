@@ -12,7 +12,7 @@ from src.common.search_interfaces import SearchIndexItem
 from src.controller import search_scoring
 from src.models.search_config import SearchConfig
 from src.tools import read_access
-from src.tools.base import BaseTool, ToolContext, ToolResult, tool_failure
+from src.tools.base import ANY_CALLER, BaseTool, ToolContext, ToolResult, tool_failure
 
 logger = get_logger(__name__)
 
@@ -44,6 +44,7 @@ class SearchProjectsTool(BaseTool):
     }
     required_params = ["query"]
     required_scope = "projects:read"
+    required_permission = ANY_CALLER
 
     async def execute(
         self,
@@ -113,6 +114,7 @@ class GetProjectTool(BaseTool):
     }
     required_params = ["project_id"]
     required_scope = "projects:read"
+    required_permission = ANY_CALLER
     
     async def execute(
         self,
@@ -298,7 +300,12 @@ class UpdateProjectTool(BaseTool):
     ) -> ToolResult:
         """Update a project."""
         logger.info(f"[update_project] Starting - project_id={project_id}")
-        
+
+        # The REST PUT answers 404 for a project the list hides; so does this tool.
+        if not read_access.visible_project_ids(ctx, [project_id]):
+            not_found = ToolResult(success=False, error=f"Project '{project_id}' not found")
+            return read_access.denied(ctx, self.name, not_found, [str(project_id)])
+
         try:
             from src.controller.projects_manager import projects_manager
             from src.models.projects import ProjectUpdate
@@ -376,7 +383,12 @@ class DeleteProjectTool(BaseTool):
     ) -> ToolResult:
         """Delete a project."""
         logger.info(f"[delete_project] Starting - project_id={project_id}")
-        
+
+        # The REST DELETE answers 404 for a project the list hides; so does this tool.
+        if not read_access.visible_project_ids(ctx, [project_id]):
+            not_found = ToolResult(success=False, error=f"Project '{project_id}' not found")
+            return read_access.denied(ctx, self.name, not_found, [str(project_id)])
+
         try:
             from src.controller.projects_manager import projects_manager
             

@@ -1,13 +1,37 @@
 import json
-from typing import Dict, List, Optional, Set
+from typing import Dict, List, Optional, Sequence, Set, Union
 from collections import defaultdict
 
 from src.controller.settings_manager import SettingsManager
 from src.models.settings import AppRole
-from src.common.features import FeatureAccessLevel, ACCESS_LEVEL_ORDER, get_feature_config
+from src.common.features import (
+    FeatureAccessLevel, ACCESS_LEVEL_ORDER, NAV_ENTRY_FEATURES, get_feature_config,
+)
 from src.common.logging import get_logger
 
 logger = get_logger(__name__)
+
+def normalize_email(user_email: Optional[str]) -> Optional[str]:
+    """Lowercased, stripped email for direct-assignment matching (None when empty)."""
+    return (user_email or "").strip().lower() or None
+
+
+def role_matches(role, user_group_set: Set[str], user_email_norm: Optional[str]) -> bool:
+    """Whether the user holds ``role`` by group OR by direct user assignment (#196/#760).
+
+    ``user_group_set`` is the user's groups lowercased and ``user_email_norm`` the email
+    from ``normalize_email``. Both sides are stripped and compared case-insensitively;
+    ``(x or '')`` guards against None entries in dirty data (a None element would raise
+    on .lower()).
+    """
+    role_groups = {(g or '').lower() for g in (role.assigned_groups or [])}
+    role_users = {
+        (u or '').strip().lower() for u in (getattr(role, 'assigned_users', None) or [])
+    }
+    return bool(user_group_set.intersection(role_groups)) or bool(
+        user_email_norm and user_email_norm in role_users
+    )
+
 
 class AuthorizationManager:
     def __init__(self, settings_manager: SettingsManager):
@@ -17,14 +41,17 @@ class AuthorizationManager:
     def get_user_effective_permissions(
         self,
         user_groups: Optional[List[str]],
-        team_role_override: Optional[str] = None,
+        team_role_override: Optional[Union[str, Sequence[str]]] = None,
         user_email: Optional[str] = None,
     ) -> Dict[str, FeatureAccessLevel]:
         """
         Calculates the effective permission level for each feature based on the user's groups,
         their direct user-by-email assignment, and team role overrides.
         Permissions are merged by taking the highest level granted by any matching role.
-        Team role overrides take precedence over group-based roles.
+        Team role overrides are roles like any other: they add to the group and email
+        roles, per feature by the highest level, and never lower a level (#1245). An
+        applied role override ("act as role") is resolved by the caller and replaces
+        everything; see ``common.authorization.resolve_effective_permissions``.
 
         Role matching (#196/#760): a role matches the user if EITHER
           - the user's groups intersect with `role.assigned_groups` (case-insensitive), OR
@@ -32,7 +59,8 @@ class AuthorizationManager:
 
         Args:
             user_groups: A list of group names the user belongs to.
-            team_role_override: Optional team role that overrides group-based permissions.
+            team_role_override: Optional team role name, or names, granted to the user by
+                        team membership. Unknown names are ignored.
             user_email: Optional user email for direct-assignment matching against
                         `role.assigned_users`. When provided, OR-combined with group matching.
 
@@ -45,7 +73,7 @@ class AuthorizationManager:
         # Normalize user groups to lowercase for case-insensitive matching
         user_group_set = set(g.lower() for g in user_groups)
         # Normalize the email for case-insensitive direct-assignment matching
-        user_email_norm = (user_email or "").strip().lower() or None
+        user_email_norm = normalize_email(user_email)
 
         if not user_group_set and not user_email_norm:
             logger.warning("Received empty user_groups and no user_email for permission calculation.")
@@ -61,46 +89,30 @@ class AuthorizationManager:
 
         feature_config = get_feature_config()
 
-        # If team role override is provided, prioritize it
-        if team_role_override:
-            logger.debug(f"Processing team role override: {team_role_override}")
-            team_role = next((role for role in all_roles if role.name == team_role_override), None)
-            if team_role:
-                logger.debug(f"Found team role '{team_role_override}' in roles, applying as override")
-                for feature_id, assigned_level in team_role.feature_permissions.items():
-                    if feature_id in feature_config:
-                        effective_permissions[feature_id] = assigned_level
-                        logger.debug(f"Applied team role override for '{feature_id}': {assigned_level.value}")
-                    else:
-                        logger.warning(f"Team role '{team_role_override}' contains permission for unknown feature ID '{feature_id}'. Skipping.")
-
-                # Return team role permissions (team override takes full precedence)
-                for feature_id in feature_config:
-                    if feature_id not in effective_permissions:
-                        effective_permissions[feature_id] = FeatureAccessLevel.NONE
-
-                final_perms_str = {k: v.value for k, v in effective_permissions.items()}
-                logger.debug(f"Final permissions using team role override '{team_role_override}': {final_perms_str}")
-                return dict(effective_permissions)
-            else:
-                logger.warning(f"Team role override '{team_role_override}' not found in available roles. Falling back to group-based permissions.")
+        if isinstance(team_role_override, str):
+            team_role_names = [team_role_override] if team_role_override.strip() else []
+        else:
+            team_role_names = [n for n in (team_role_override or []) if n]
 
         matching_roles = []
         logger.debug("Identifying matching roles based on group intersection OR email assignment...")
         for role in all_roles:
-            # Normalize role groups + assigned_users to lowercase for case-insensitive
-            # matching. `(x or '')` guards against None entries in dirty data (a None
-            # element would raise on .lower()).
-            role_assigned_groups_set = set((g or '').lower() for g in (role.assigned_groups or []))
-            role_assigned_users_set = set((u or '').lower() for u in (getattr(role, 'assigned_users', None) or []))
-
-            group_match = bool(user_group_set.intersection(role_assigned_groups_set))
-            email_match = bool(user_email_norm and user_email_norm in role_assigned_users_set)
+            group_match = role_matches(role, user_group_set, None)
+            email_match = role_matches(role, set(), user_email_norm)
 
             if group_match or email_match:
                 matching_roles.append(role)
                 reason = "groups+email" if (group_match and email_match) else ("groups" if group_match else "email")
                 logger.debug(f"  MATCH FOUND ({reason}): role '{role.name}'")
+
+        roles_by_name = {role.name: role for role in all_roles}
+        for name in team_role_names:
+            team_role = roles_by_name.get(name)
+            if team_role is None:
+                logger.warning("Team role override '%s' not found in available roles. Ignoring it.", name)
+            elif team_role not in matching_roles:
+                matching_roles.append(team_role)
+                logger.debug("  MATCH FOUND (team): role '%s'", name)
 
         if not matching_roles:
             logger.warning(f"No matching roles for groups={user_groups}, email={user_email_norm}. Returning NONE access for all features.")
@@ -150,31 +162,33 @@ class AuthorizationManager:
         logger.debug(f"Permission check for feature '{feature_id}': Required='{required_level.value}', User has='{user_level.value}'. Granted: {has_perm}")
         return has_perm
 
-    def is_user_ontos_admin(self, user_groups: Optional[List[str]]) -> bool:
-        """Return True iff the user belongs to any AppRole flagged ``is_admin=True``.
+    def is_user_ontos_admin(
+        self, user_groups: Optional[List[str]], user_email: Optional[str] = None
+    ) -> bool:
+        """Return True iff the user holds any AppRole flagged ``is_admin=True``.
 
-        Membership is determined by case-insensitive intersection between the
-        user's workspace groups and the role's ``assigned_groups``. This is the
-        canonical "Ontos admin" check used to gate admin-only capabilities such
-        as the role switcher (impersonation), the alpha-features toggle, MCP
-        token management, and the unrestricted view of ``/api/settings/roles``.
+        Membership is resolved like every other role (#196/#760): the user's workspace
+        groups intersect the role's ``assigned_groups``, OR the user's email is in the
+        role's ``assigned_users`` (case-insensitive). This is the canonical "Ontos
+        admin" check used to gate admin-only capabilities such as the role switcher
+        (impersonation), the alpha-features toggle, MCP token management, the
+        unrestricted view of ``/api/settings/roles`` and the admin overrides.
 
         It is intentionally decoupled from ``settings:ADMIN``: a user may
         administer Settings without being an Ontos admin, and vice versa.
 
         Args:
             user_groups: Caller's workspace groups (from SDK or identity headers).
+            user_email: Caller's email, matched against ``assigned_users``. Pass it at
+                every call site: without it, a role assigned by user is not seen.
 
         Returns:
-            True if any role with ``is_admin=True`` has an assigned group that
-            matches one of the user's groups; False otherwise (including the
-            empty-groups case).
+            True if any role with ``is_admin=True`` matches by group or by email;
+            False otherwise (including no groups and no email, and role-load errors).
         """
-        if not user_groups:
-            return False
-
-        user_group_set = {(g or '').lower() for g in user_groups}
-        if not user_group_set:
+        user_group_set = {(g or '').lower() for g in (user_groups or [])}
+        user_email_norm = normalize_email(user_email)
+        if not user_group_set and not user_email_norm:
             return False
 
         try:
@@ -183,45 +197,55 @@ class AuthorizationManager:
             logger.exception("is_user_ontos_admin: failed to load app roles; denying admin")
             return False
 
-        for role in all_roles:
-            if not getattr(role, 'is_admin', False):
-                continue
-            role_groups = {(g or '').lower() for g in (role.assigned_groups or [])}
-            if role_groups and role_groups.intersection(user_group_set):
-                return True
-        return False
+        return any(
+            getattr(role, 'is_admin', False)
+            and role_matches(role, user_group_set, user_email_norm)
+            for role in all_roles
+        )
 
-    def user_can_adopt_entity_ids(self, user_groups: Optional[List[str]]) -> bool:
+    def user_can_adopt_entity_ids(
+        self, user_groups: Optional[List[str]], user_email: Optional[str] = None
+    ) -> bool:
         """Return True iff the user holds any role flagged ``can_adopt_entity_ids=True``.
 
-        Mirrors :meth:`is_user_ontos_admin`: resolves roles by case-insensitive group
-        intersection and returns True if any resolved role has the import adoption
-        privilege. Gates the "Adopt IDs from file" import toggle so a contract/
-        product writer cannot silently claim an arbitrary UUID (#853 review).
+        Mirrors :meth:`is_user_ontos_admin`: a role matches by group or by the user's
+        email in ``assigned_users`` (case-insensitive, #1713). Gates the "Adopt IDs
+        from file" import toggle so a contract/product writer cannot silently claim
+        an arbitrary UUID (#853 review).
         """
-        if not user_groups:
-            return False
-        user_group_set = {(g or '').lower() for g in user_groups}
-        if not user_group_set:
+        user_group_set = {(g or '').lower() for g in (user_groups or [])}
+        user_email_norm = normalize_email(user_email)
+        if not user_group_set and not user_email_norm:
             return False
         try:
             all_roles = self._settings_manager.list_app_roles()
         except Exception:
             logger.exception("user_can_adopt_entity_ids: failed to load app roles; denying")
             return False
-        for role in all_roles:
-            if not getattr(role, 'can_adopt_entity_ids', False):
-                continue
-            role_groups = {(g or '').lower() for g in (role.assigned_groups or [])}
-            if role_groups and role_groups.intersection(user_group_set):
-                return True
-        return False
+        return any(
+            getattr(role, 'can_adopt_entity_ids', False)
+            and role_matches(role, user_group_set, user_email_norm)
+            for role in all_roles
+        )
+
+    def get_role_permissions_by_name(self, role_names: Sequence[str]) -> Dict[str, Optional[Dict[str, FeatureAccessLevel]]]:
+        """Feature levels each named role grants (None for a name no role has), in one role read."""
+        roles = {r.name: r for r in self._settings_manager.list_app_roles()}
+        feature_config = get_feature_config()
+        result: Dict[str, Optional[Dict[str, FeatureAccessLevel]]] = {}
+        for name in role_names:
+            role = roles.get(name)
+            result[name] = None if role is None else {
+                f: lvl for f, lvl in (role.feature_permissions or {}).items() if f in feature_config
+            }
+        return result
 
     def get_user_effective_role_ids(
         self,
         user_groups: Optional[List[str]],
         applied_role_override_id: Optional[str] = None,
         user_email: Optional[str] = None,
+        team_role_names: Optional[Sequence[str]] = None,
     ) -> Set[str]:
         """Return the set of AppRole UUIDs the viewer currently holds.
 
@@ -230,7 +254,8 @@ class AuthorizationManager:
            that one role (same as the impersonation override path).
         2. Otherwise, every AppRole whose ``assigned_groups`` intersects the
            viewer's *user_groups* OR whose ``assigned_users`` contains the
-           viewer's *user_email* is included (case-insensitive) (#196/#760).
+           viewer's *user_email* is included (case-insensitive) (#196/#760),
+           plus the roles named in *team_role_names* (team overrides, #1245).
 
         Args:
             user_groups: Workspace/IdP groups for the viewing user.
@@ -254,16 +279,14 @@ class AuthorizationManager:
             return set()
 
         user_group_set = set(g.lower() for g in (user_groups or []))
-        user_email_norm = (user_email or "").strip().lower() or None
-        if not user_group_set and not user_email_norm:
+        user_email_norm = normalize_email(user_email)
+        team_names = {n for n in (team_role_names or []) if n}
+        if not user_group_set and not user_email_norm and not team_names:
             return set()
 
-        role_ids: Set[str] = set()
+        role_ids: Set[str] = {str(r.id) for r in all_roles if r.name in team_names}
         for role in all_roles:
-            # `(x or '')` guards against None entries in dirty data.
-            role_groups = set((g or '').lower() for g in (role.assigned_groups or []))
-            role_users = set((u or '').lower() for u in (getattr(role, 'assigned_users', None) or []))
-            if user_group_set.intersection(role_groups) or (user_email_norm and user_email_norm in role_users):
+            if role_matches(role, user_group_set, user_email_norm):
                 role_ids.add(str(role.id))
         return role_ids
 
@@ -272,19 +295,22 @@ class AuthorizationManager:
         user_groups: Optional[List[str]],
         applied_role_override_id: Optional[str] = None,
         user_email: Optional[str] = None,
+        team_role_names: Optional[Sequence[str]] = None,
     ) -> List[str]:
-        """Feature ids the viewer's menus hide (sidebar, home quick actions, About) (#1325).
+        """Feature and menu entry ids the viewer's menus hide (#1325).
 
         Roles are resolved like the permissions (``get_user_effective_role_ids``: the
         applied role override pins one role, otherwise group or email matches). A
         feature is hidden only when every resolved role that grants it at least
         Read-only hides it, so one role that shows it is enough. A resolved
-        ``is_admin`` role hides nothing. Visibility only: access is unchanged.
+        ``is_admin`` role hides nothing. Visibility only: access is unchanged. Marketplace
+        and My Products have their own ids and follow the roles that grant Products.
         """
         role_ids = self.get_user_effective_role_ids(
             user_groups,
             applied_role_override_id=applied_role_override_id,
             user_email=user_email,
+            team_role_names=team_role_names,
         )
         if not role_ids:
             return []
@@ -294,7 +320,11 @@ class AuthorizationManager:
 
         read_only = ACCESS_LEVEL_ORDER[FeatureAccessLevel.READ_ONLY]
         hidden: List[str] = []
-        for feature_id in get_feature_config():
+        # Features, then menu entries with their own flag (Marketplace, My Products): those
+        # are shown or hidden by the roles that grant the feature they depend on.
+        entries = [(fid, fid) for fid in get_feature_config()]
+        entries += list(NAV_ENTRY_FEATURES.items())
+        for entry_id, feature_id in entries:
             granting = [
                 r for r in roles
                 if ACCESS_LEVEL_ORDER.get(
@@ -302,7 +332,7 @@ class AuthorizationManager:
                 ) >= read_only
             ]
             if granting and all(
-                feature_id in (r.hidden_nav_features or []) for r in granting
+                entry_id in (r.hidden_nav_features or []) for r in granting
             ):
-                hidden.append(feature_id)
+                hidden.append(entry_id)
         return hidden

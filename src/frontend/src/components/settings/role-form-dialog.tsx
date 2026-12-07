@@ -11,20 +11,25 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Loader2, AlertCircle } from 'lucide-react';
+import { homeSectionBlocked, normalizeHomeSections } from '@/lib/home-sections';
 import { AppRole, FeatureConfig, FeatureAccessLevel, HomeSection, ApprovalEntity, NO_ROLE_SENTINEL, PermissionGroup, PERMISSION_GROUP_ORDER } from '@/types/settings';
 import { useApi } from '@/hooks/use-api';
 import { useToast } from '@/hooks/use-toast';
 import { ACCESS_LEVEL_ORDER } from '../../lib/permissions';
 // The ordered features (menu order)
-import { features as orderedFeatures, getNavFeatureId } from '@/config/features';
+import {
+    features as orderedFeatures, getNavFeatureId, NAV_ENTRY_FEATURES,
+} from '@/config/features';
 import { usePermissions } from '@/stores/permissions-store';
 import { Checkbox } from '@/components/ui/checkbox';
 import { PrincipalPicker } from '@/components/common/principal-picker';
 import { normaliseAssignedGroups } from '@/lib/assigned-groups';
 import {
-    NAV_COLUMN_CLASS, RoleNavColumnHeader, RoleNavVisibilityCell, cleanHiddenNavFeatures,
-    roleSaveErrorText,
+    NAV_COLUMN_CLASS, RoleNavColumnHeader, RoleNavEntryRow, RoleNavVisibilityCell,
+    cleanHiddenNavFeatures, navEntriesOf, roleSaveErrorText,
 } from '@/components/settings/role-nav-visibility';
+
+const FEATURE_ROW_CLASS = 'flex items-center justify-between space-x-4 py-2';
 
 // Sub-groups within the Settings permission group mirror the Settings
 // sidebar layout (Reference Data → Configuration → Integrations →
@@ -52,8 +57,10 @@ const SETTINGS_SUB_GROUPS: SettingsSubGroup[] = [
             'settings-asset-types',
             'teams',
             'projects',
+            'settings-data-product-types',
             'settings-certification-levels',
             'settings-maturity-levels',
+            'settings-lifecycle-stage-groups',
         ],
     },
     {
@@ -204,12 +211,65 @@ const RoleFormDialog: React.FC<RoleFormDialogProps> = ({
 
     // "Show in navigation" (#1325): only role features with a menu entry get the checkbox
     // (Search and My Requests have no role feature id, settings pages no sidebar entry).
+    // Marketplace and My Products have their own flag, under the feature they depend on.
     const navFeatureIds = useMemo(
-        () => new Set(orderedFeatures.map(getNavFeatureId).filter(id => id in featuresConfig)),
+        () => new Set(
+            orderedFeatures
+                .filter(f => (f.permissionId || f.id) in featuresConfig)
+                .map(getNavFeatureId),
+        ),
         [featuresConfig],
     );
     const watchedPermissions = watch('feature_permissions');
     const watchedIsAdmin = Boolean(watch('is_admin'));
+    const watchedHomeSections = normalizeHomeSections(watch('home_sections'));
+    // The journey home can't be combined with other sections (see lib/home-sections).
+    const renderHomeSection = (section: HomeSection) => {
+        const blocked = homeSectionBlocked(watchedHomeSections, section);
+        const base = 'roles.privileges.homeSections';
+        const derived = section.replace('_', ' ').toLowerCase()
+            .replace(/\b\w/g, c => c.toUpperCase());
+        const description = t(`${base}.descriptions.${section}`, { defaultValue: '' });
+        return (
+            <label
+                key={section}
+                className={`flex items-start gap-2 text-sm ${blocked ? 'opacity-50' : ''}`}
+            >
+                <input
+                    type="checkbox"
+                    className="mt-1"
+                    {...register('home_sections')}
+                    value={section}
+                    disabled={blocked}
+                    defaultChecked={defaultValues.home_sections?.includes(section)}
+                />
+                <span>
+                    {t(`${base}.labels.${section}`, { defaultValue: derived })}
+                    {description && (
+                        <span className="block text-xs text-muted-foreground">{description}</span>
+                    )}
+                </span>
+            </label>
+        );
+    };
+    const hiddenOf = (value: unknown): string[] => (Array.isArray(value) ? value : []);
+    // Menu entries with their own flag (Marketplace, My Products) follow their feature's level.
+    const renderNavEntryRows = (featureId: string) => navEntriesOf(featureId).map(entry => (
+        <Controller
+            key={entry.navId}
+            name="hidden_nav_features"
+            control={control}
+            render={({ field }) => (
+                <RoleNavEntryRow
+                    entry={entry}
+                    level={watchedPermissions?.[featureId]}
+                    isAdminRole={watchedIsAdmin}
+                    hidden={hiddenOf(field.value)}
+                    onChange={field.onChange}
+                />
+            )}
+        />
+    ));
     const renderNavCell = (featureId: string, label: string) => {
         if (!navFeatureIds.has(featureId)) {
             return <div className={NAV_COLUMN_CLASS} aria-hidden="true" />;
@@ -362,6 +422,7 @@ const RoleFormDialog: React.FC<RoleFormDialogProps> = ({
         // A feature at None has no menu entry anyway: never store it as hidden.
         const hiddenNavFeatures = cleanHiddenNavFeatures(
             data.hidden_nav_features, data.feature_permissions, Object.keys(featuresConfig),
+            NAV_ENTRY_FEATURES,
         );
 
         const basePayload: AppRole = {
@@ -515,17 +576,7 @@ const RoleFormDialog: React.FC<RoleFormDialogProps> = ({
                                         <h4 className="font-medium">{t('roles.privileges.homeSections.title')}</h4>
                                         <p className="text-xs text-muted-foreground">{t('roles.privileges.homeSections.description')}</p>
                                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                                            {Object.values(HomeSection).map(section => (
-                                                <label key={section} className="flex items-center gap-2 text-sm">
-                                                    <input
-                                                        type="checkbox"
-                                                        {...register('home_sections')}
-                                                        value={section}
-                                                        defaultChecked={defaultValues.home_sections?.includes(section)}
-                                                    />
-                                                    <span>{section.replace('_', ' ').toLowerCase().replace(/\b\w/g, c => c.toUpperCase())}</span>
-                                                </label>
-                                            ))}
+                                            {Object.values(HomeSection).map(renderHomeSection)}
                                         </div>
                                     </div>
 
@@ -680,7 +731,8 @@ const RoleFormDialog: React.FC<RoleFormDialogProps> = ({
                                                 const description = navFeature?.description ?? '';
                                                 const allowedLevels = Array.isArray(featureConf.allowed_levels) ? featureConf.allowed_levels : [];
                                                 return (
-                                                    <div key={featureId} className="flex items-center justify-between space-x-4 py-2">
+                                                    <React.Fragment key={featureId}>
+                                                    <div className={FEATURE_ROW_CLASS}>
                                                         <Label htmlFor={`permissions-${featureId}`} className="text-sm font-normal flex-1">
                                                             {label}
                                                             {description && <p className="text-xs text-muted-foreground">{description}</p>}
@@ -717,6 +769,8 @@ const RoleFormDialog: React.FC<RoleFormDialogProps> = ({
                                                         </div>
                                                         {renderNavCell(featureId, label)}
                                                     </div>
+                                                    {renderNavEntryRows(featureId)}
+                                                    </React.Fragment>
                                                 );
                                             };
 

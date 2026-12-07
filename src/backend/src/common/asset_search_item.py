@@ -27,7 +27,9 @@ def build_asset_search_item(
     junction lookup once instead of querying per asset (avoids N+1); when omitted the
     single-item path queries via the object's session.
     """
-    if asset_db_obj.status == 'retired':
+    # A retired-category stage leaves the search index
+    from src.controller.lifecycle_service import lifecycle_service
+    if lifecycle_service.category_of_row(asset_db_obj) == 'retired':
         return None
     type_name = asset_db_obj.asset_type.name if asset_db_obj.asset_type else 'Asset'
     assigned_tags = preloaded_tags

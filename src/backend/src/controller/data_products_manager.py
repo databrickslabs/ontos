@@ -12,6 +12,8 @@ from typing import Dict, Iterable, List, Optional, Any, Set
 from uuid import UUID
 from pathlib import Path
 
+from src.controller.entity_data_cleanup import remove_entity_data
+from src.common.timestamps import utc_now
 from src.common.api_errors import CodedValueError
 from src.common.notification_i18n import notification_i18n_data
 
@@ -982,15 +984,16 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
         try:
             # Get product info and subscribers before deletion
             product_db = self._repo.get(db=self._db, id=product_id)
-            product_name = product_db.name if product_db else None
-            deletion_notice = (
-                self._collect_deletion_notice(
-                    product_id=product_id, product_name=product_name, deleted_by=user
-                )
-                if product_db else None
+            if not product_db:
+                # Nothing to delete: touch nothing on the shared session.
+                return False
+            product_name = product_db.name
+            deletion_notice = self._collect_deletion_notice(
+                product_id=product_id, product_name=product_name, deleted_by=user
             )
 
             entity_domain_repo.remove_all_for_entity(self._db, entity_type="data_product", entity_id=product_id)
+            remove_entity_data(self._db, entity_type="data_product", entity_id=product_id, ws=self._ws_client)
             deleted_obj = self._repo.remove(db=self._db, id=product_id)
 
             if deleted_obj:
@@ -1758,7 +1761,6 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
         Raises:
             ValueError: If product not found or invalid transition
         """
-        from datetime import datetime
         from uuid import uuid4
         from src.common.workflow_triggers import (
             get_trigger_registry, request_submitted_message, request_workflow_outcome,
@@ -1778,7 +1780,7 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
         if target_status_lower not in [t['target'] for t in allowed_transitions]:
             raise ValueError(f"Invalid status transition from '{from_status}' to '{target_status}'.")
         
-        now = datetime.utcnow()
+        now = utc_now()
         request_id = str(uuid4())
         
         # Fire the ON_REQUEST_STATUS_CHANGE trigger
@@ -1857,7 +1859,6 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
         Raises:
             ValueError: If product not found or invalid decision
         """
-        from datetime import datetime
         from uuid import uuid4
         from src.models.notifications import NotificationType, Notification
         from src.controller.change_log_manager import change_log_manager
@@ -1870,7 +1871,7 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
         if decision not in ('approve', 'deny', 'clarify'):
             raise ValueError("Decision must be 'approve', 'deny', or 'clarify'")
         
-        now = datetime.utcnow()
+        now = utc_now()
         notification_title = ""
         notification_desc = ""
         
@@ -2877,6 +2878,8 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
             raise PermissionError("Not owner of this draft")
         
         try:
+            entity_domain_repo.remove_all_for_entity(db, entity_type="data_product", entity_id=draft_id)
+            remove_entity_data(db, entity_type="data_product", entity_id=draft_id, ws=self._ws_client)
             data_product_repo.remove(db, id=draft_id)
             db.commit()
             logger.info(f"Discarded personal draft {draft_id}")
@@ -3398,7 +3401,9 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
                     except Exception as e:
                         logger.warning(f"Failed to create AssignedTagCreate from string {tag_data}: {e}")
 
-            if not assigned_tags:
+            # An explicit empty list removes every tag (#1435). A list whose entries
+            # couldn't be read is not taken as "no tags", so it keeps the current ones.
+            if not assigned_tags and tags_data:
                 logger.debug(f"No valid tags to assign to ODPS product {product_id}")
                 return
 
@@ -4878,7 +4883,7 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
             try:
                 notification = Notification(
                     id=str(uuid.uuid4()),
-                    created_at=datetime.utcnow(),
+                    created_at=utc_now(),
                     type=notif_type,
                     title=title,
                     description=description,

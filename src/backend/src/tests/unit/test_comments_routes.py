@@ -7,12 +7,23 @@ os.environ['SKIP_STARTUP_TASKS'] = 'true'
 import asyncio
 import json
 import uuid
+
+import pytest
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from src.models.comments import CommentCreate
 from src.models.users import UserInfo
 from src.routes import comments_routes
+
+@pytest.fixture(autouse=True)
+def no_team_roles():
+    """Team role overrides come from lookup_user_team_roles (#1452), which reads the
+    teams from a real session; these tests have none."""
+    from src.common import authorization
+    with patch.object(authorization, 'lookup_user_team_roles', return_value=[]):
+        yield
+
 
 USER = UserInfo(email='alice@example.com', username='alice', user='Alice',
                 ip='127.0.0.1', groups=['data-producers'])

@@ -1648,7 +1648,7 @@ async def upload_contract(
         # requires data-domains write on top of the contract-write permission —
         # otherwise a contract-writer could create domains they cannot manage (#851 review).
         if create_missing_domains and not user_has_feature_level(
-            auth_manager, current_user, 'data-domains', FeatureAccessLevel.READ_WRITE
+            auth_manager, current_user, 'data-domains', FeatureAccessLevel.READ_WRITE, request
         ):
             raise HTTPException(
                 status_code=403,
@@ -1672,7 +1672,7 @@ async def upload_contract(
         # Feature-admins may see the existing row's id/name on a skipped duplicate;
         # others get a generic skip so the response isn't an existence oracle.
         reveal_dup_detail = user_has_feature_level(
-            auth_manager, current_user, 'data-contracts', FeatureAccessLevel.ADMIN
+            auth_manager, current_user, 'data-contracts', FeatureAccessLevel.ADMIN, request
         )
 
         capped = await read_uploads_capped(
@@ -1771,7 +1771,7 @@ async def import_odcs_json(
 
     try:
         if create_missing_domains and not user_has_feature_level(
-            auth_manager, current_user, 'data-domains', FeatureAccessLevel.READ_WRITE
+            auth_manager, current_user, 'data-domains', FeatureAccessLevel.READ_WRITE, request
         ):
             raise HTTPException(
                 status_code=403,
@@ -1788,7 +1788,7 @@ async def import_odcs_json(
         )
         details_for_audit["adopt_ids"] = {"requested": adopt_ids, "effective": effective_adopt_ids}
         reveal_dup_detail = user_has_feature_level(
-            auth_manager, current_user, 'data-contracts', FeatureAccessLevel.ADMIN
+            auth_manager, current_user, 'data-contracts', FeatureAccessLevel.ADMIN, request
         )
         contract_text = json.dumps(body)
         result = manager.create_contracts_from_files(
@@ -2036,7 +2036,7 @@ async def export_odcs(
         db_obj = data_contract_repo.get_with_all(db, id=contract_id)
         if not db_obj:
             raise HTTPException(status_code=404, detail="Contract not found")
-        odcs = manager.build_odcs_from_db(db_obj, db)
+        odcs = manager.build_odcs_from_db(db_obj, db, for_export=True)
 
         # Convert to YAML format for ODCS compliance
         yaml_content = yaml.dump(odcs, default_flow_style=False, allow_unicode=True, sort_keys=False)

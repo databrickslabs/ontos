@@ -42,6 +42,7 @@ import {
 } from '@/lib/workflow-labels';
 import { useApi } from '@/hooks/use-api';
 import { useDefaultWorkflowText } from '@/lib/workflow-default-texts';
+import { stepErrorKeys } from '@/lib/workflow-execution-error';
 
 interface WorkflowExecutionDialogProps {
   execution: WorkflowExecution | null;
@@ -114,7 +115,7 @@ export function getStepErrorText(
   const params = (data.error_params && typeof data.error_params === 'object')
     ? data.error_params as Record<string, unknown>
     : {};
-  return t(`workflows:execution.stepErrors.${code}`, {
+  return t(stepErrorKeys(code), {
     ...params,
     defaultValue: run.error_message || code,
   });
@@ -123,6 +124,27 @@ export function getStepErrorText(
 // A failed step the run went on past (a best-effort step with fail_flow_on_failure off)
 function isNonFatalRun(run: Pick<WorkflowStepExecutionResult, 'result_data'> | undefined): boolean {
   return run?.result_data?.non_fatal === true;
+}
+
+// The counts of an evaluate_asset_maturity step's bulk run, from its result data
+export function getAssetMaturitySummary(
+  run: Pick<WorkflowStepExecutionResult, 'result_data'> | undefined,
+  t: TFunction
+): string | undefined {
+  const data = run?.result_data;
+  if (!data || typeof data.total !== 'number') return undefined;
+  const count = (value: unknown) => (typeof value === 'number' ? value : 0);
+  const skipped = data.skipped && typeof data.skipped === 'object'
+    ? Object.values(data.skipped as Record<string, unknown>).reduce<number>(
+      (sum, value) => sum + count(value), 0)
+    : 0;
+  return t('workflows:assetMaturityStep.summary', {
+    evaluated: count(data.evaluated),
+    total: data.total,
+    changed: count(data.changed),
+    skipped,
+    errors: count(data.error_count),
+  });
 }
 
 // The branch a Conditional step took ('true' / 'false'), from its last run
@@ -220,6 +242,8 @@ function SimpleWorkflowFlow({
         const errorText = state === 'failed' && lastRun ? getStepErrorText(lastRun, t) : undefined;
         const branch = state === 'succeeded' ? getConditionalBranch(lastRun) : undefined;
         const nonFatal = state === 'failed' && isNonFatalRun(lastRun);
+        const isMaturityRun = state === 'succeeded' && step.step_type === 'evaluate_asset_maturity';
+        const maturitySummary = isMaturityRun ? getAssetMaturitySummary(lastRun, t) : undefined;
         const Icon = getStepIcon(step.step_type);
         const color = getStepColor(step.step_type);
         
@@ -263,6 +287,14 @@ function SimpleWorkflowFlow({
                 {nonFatal && (
                   <div className="text-xs text-muted-foreground mt-1">
                     {t('workflows:execution.nonFatal')}
+                  </div>
+                )}
+                {maturitySummary && (
+                  <div
+                    className="text-xs text-muted-foreground mt-1"
+                    data-testid="asset-maturity-summary"
+                  >
+                    {maturitySummary}
                   </div>
                 )}
               </div>

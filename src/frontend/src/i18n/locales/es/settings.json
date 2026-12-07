@@ -111,6 +111,7 @@
     "uiCustomization": "Personalización UI",
     "connectors": "Conectores",
     "schemaImporter": "Importador de esquemas",
+    "dataProductTypes": "Tipos de producto de datos",
     "certificationLevels": "Niveles de certificación",
     "maturityLevels": "Niveles de madurez"
   },
@@ -137,7 +138,8 @@
       },
       "volume": {
         "label": "Volumen",
-        "placeholder": "app_files"
+        "placeholder": "app_files",
+        "invalid": "«{{value}}» no indica un volumen de Unity Catalog. Usa /Volumes/<catalog>/<schema>/<volume>, <catalog>.<schema>.<volume> o el nombre de un volumen; un nombre simple necesita un catálogo y un esquema sin puntos, barras ni espacios."
       }
     },
     "ucDescriptionWriteback": {
@@ -200,6 +202,10 @@
     "messages": {
       "saveSuccess": "Configuración guardada con éxito",
       "saveError": "Error al guardar la configuración"
+    },
+    "warnings": {
+      "compliance_job_not_updated": "No se pudo actualizar el job Compliance Checks con la configuración de LLM (puede que la app no tenga permiso sobre el job). Las reglas LLM_CHECK programadas usan la configuración anterior hasta que se reinstale el job.",
+      "compliance_job_shape_unexpected": "El job Compliance Checks se modificó en Databricks, así que solo se actualizaron sus parámetros. Si las reglas LLM_CHECK programadas fallan con \"funciones de LLM desactivadas\", reinstala el job."
     }
   },
   "databricks": {
@@ -418,10 +424,12 @@
         "title": "Secciones de inicio",
         "description": "Seleccionar qué secciones aparecen en la página de inicio para usuarios con este rol.",
         "labels": {
-          "JOURNEY": "Inicio por recorrido"
+          "JOURNEY": "Inicio por recorrido",
+          "MARKETPLACE": "Inicio en el Marketplace"
         },
         "descriptions": {
-          "JOURNEY": "Sustituye la página de inicio completa por Buscar, Entender, Confiar, Publicar y Mantener. No se puede combinar con otras secciones."
+          "JOURNEY": "Sustituye la página de inicio completa por Buscar, Entender, Confiar, Publicar y Mantener. No se puede combinar con otras secciones.",
+          "MARKETPLACE": "Sustituye la página de inicio completa por el marketplace. No se puede combinar con otras secciones."
         }
       },
       "approvalPrivileges": {
@@ -575,6 +583,62 @@
       "send": "Enviar solicitud"
     }
   },
+  "navigationPresets": {
+    "title": "Preajustes de navegación",
+    "help": "Configura los menús y la página de inicio de los roles predeterminados en un solo paso. Un preajuste solo cambia lo que muestran los menús y la página de inicio, nunca los niveles de acceso. Los roles se identifican por su nombre y cada rol sigue siendo editable después.",
+    "loadFailed": "No se pudieron cargar los preajustes de navegación.",
+    "presets": {
+      "essentials": {
+        "name": "Esenciales",
+        "description": "Inicio por recorrido y un menú breve: catálogo, activos y conceptos, más revisiones y cumplimiento para stewards y gobernanza."
+      },
+      "data-consumer": {
+        "name": "Consumidor de datos",
+        "description": "Inicio en el Marketplace para consumidores de datos, con Marketplace y Mis productos en el menú."
+      }
+    },
+    "preview": {
+      "role": "Rol",
+      "menu": "Menú tras aplicar",
+      "home": "Página de inicio",
+      "status": "Estado",
+      "menuEmpty": "Sin entradas de menú",
+      "homeUnchanged": "Sin cambios",
+      "noAccess": "No se muestra: el rol no tiene acceso a {{features}}."
+    },
+    "status": {
+      "changes": "Cambia",
+      "noChange": "Sin cambios",
+      "notFound": "Rol no encontrado"
+    },
+    "actions": {
+      "apply": "Aplicar preajuste",
+      "undo": "Deshacer último preajuste"
+    },
+    "nothingToApply": "Todos los roles ya coinciden con este preajuste.",
+    "lastApplied": "Última aplicación: {{preset}} por {{user}}, {{date}}",
+    "unknownUser": "usuario desconocido",
+    "confirm": {
+      "applyTitle": "¿Aplicar el preajuste {{preset}}?",
+      "applyDescription_one": "Esto cambia el menú y la página de inicio de {{count}} rol. Los niveles de acceso no cambian y puedes deshacerlo después.",
+      "applyDescription_other": "Esto cambia los menús y las páginas de inicio de {{count}} roles. Los niveles de acceso no cambian y puedes deshacerlo después.",
+      "undoTitle": "¿Deshacer el último preajuste?",
+      "undoDescription_one": "Esto restaura el menú y la página de inicio que {{preset}} cambió en {{count}} rol.",
+      "undoDescription_other": "Esto restaura los menús y las páginas de inicio que {{preset}} cambió en {{count}} roles."
+    },
+    "applied": "Preajuste {{preset}} aplicado",
+    "nothingChanged": "Nada que cambiar",
+    "appliedSummary": "Cambiados: {{changed}}, sin cambios: {{unchanged}}, no encontrados: {{missing}}.",
+    "applyFailed": "No se pudo aplicar el preajuste",
+    "undone": "Preajuste {{preset}} deshecho",
+    "undoneSummary": "Restaurados: {{restored}}, no encontrados: {{missing}}.",
+    "undoFailed": "No se pudo deshacer el preajuste",
+    "errors": {
+      "navigation_preset_nothing_to_undo": "No hay ninguna aplicación de preajuste que deshacer.",
+      "navigation_preset_unknown": "Este preajuste no existe.",
+      "generic": "La solicitud falló. Inténtalo de nuevo."
+    }
+  },
   "mcpTokens": {
     "title": "Tokens de API MCP",
     "description": "Gestionar tokens de API para integraciones de asistentes de IA a través del Model Context Protocol",
@@ -667,11 +731,14 @@
       "urlLabel": "URL del logo",
       "urlPlaceholder": "https://ejemplo.com/logo.svg",
       "help": "Ingrese la URL de su logo personalizado. Formatos soportados: SVG, PNG, JPG.",
-      "invalidUrl": "Por favor ingrese una URL HTTP o HTTPS válida",
       "preview": "Vista previa:",
       "loadError": "Error al cargar la imagen",
       "openInNewTab": "Abrir en nueva pestaña",
-      "previewAlt": "Vista previa del logotipo"
+      "previewAlt": "Vista previa del logotipo",
+      "darkUrlLabel": "URL del logotipo para el modo oscuro (opcional)",
+      "darkUrlPlaceholder": "https://example.com/logo-dark.svg",
+      "darkUrlHelp": "Se usa en el modo oscuro. Déjelo vacío para usar el logotipo anterior en ambos modos.",
+      "invalidUrlOrPath": "Introduzca una URL HTTP o HTTPS, o una ruta de la aplicación que empiece por /"
     },
     "about": {
       "title": "Contenido personalizado de la página Acerca de",
@@ -690,6 +757,13 @@
       "help": "Ingrese CSS personalizado para sobrescribir el tema predeterminado."
     },
     "saveButton": "Guardar configuración UI",
+    "errorCodes": {
+      "brandingPathTraversal": "La ruta no puede contener segmentos \"..\""
+    },
+    "loadFailed": {
+      "title": "No se pudo cargar la configuración actual",
+      "description": "No se cargó la marca guardada, por lo que se desactivó el guardado para no sobrescribirla con valores predeterminados. Recargue la página para intentarlo de nuevo."
+    },
     "messages": {
       "saveSuccess": "Configuración de personalización guardada",
       "saveError": "Error al guardar la configuración",
@@ -702,18 +776,38 @@
       "shortNameHelp": "Se usa en espacios reducidos (p. ej., \"Pregunta a {{shortName}}\"). Se recurre al nombre para mostrar cuando está vacío. Máximo {{max}} caracteres.",
       "displayNameLabel": "Nombre para mostrar",
       "shortNameLabel": "Nombre corto (opcional)",
-      "title": "Marca"
+      "title": "Marca",
+      "taglineLabel": "Eslogan (opcional)",
+      "taglineHelp": "Subtítulo breve que se muestra bajo el nombre en la barra lateral y en la página de inicio. Máximo {{max}} caracteres.",
+      "poweredByLabel": "Mostrar \"Powered by {{name}}\" en la barra lateral",
+      "poweredByHelp": "Se muestra en el pie de la barra lateral solo mientras haya un nombre visible o un logotipo personalizado."
     },
     "favicon": {
       "previewAlt": "Vista previa del favicon",
       "urlPlaceholder": "https://example.com/favicon.svg",
       "help": "Se aplica en tiempo de ejecución a la pestaña del navegador. El <link rel=\"icon\"> estático del index.html incluido y el manifiesto de la PWA no se actualizan con esta configuración.",
-      "invalidUrl": "Introduce una URL HTTP o HTTPS válida",
       "loadError": "No se pudo cargar la imagen",
       "openInNewTab": "Abrir en una pestaña nueva",
       "preview": "Vista previa:",
       "title": "Favicon del navegador",
       "urlLabel": "URL del favicon"
+    },
+    "theme": {
+      "title": "Colores del tema",
+      "help": "Elija el color principal (botones, enlaces, anillo de foco) y el color de acento (fondos al pasar el cursor y de elementos seleccionados). Los colores del texto se eligen automáticamente para garantizar el contraste, y un color del modo oscuro vacío se deriva del claro.",
+      "primaryLight": "Color principal",
+      "primaryDark": "Color principal (modo oscuro)",
+      "accentLight": "Color de acento",
+      "accentDark": "Color de acento (modo oscuro)",
+      "pickerLabel": "{{field}}: selector de color",
+      "hexPlaceholder": "#rrggbb",
+      "invalidColor": "Introduzca un color hexadecimal como #2563eb",
+      "auto": "Automático: {{color}} (derivado del color claro)",
+      "contrast": "Texto {{text}}, contraste {{ratio}}:1",
+      "textLight": "claro",
+      "textDark": "oscuro",
+      "meetsAA": "AA",
+      "belowAA": "Por debajo de AA"
     }
   },
   "connectors": {
@@ -1000,6 +1094,24 @@
         "descriptionContract": "Etiqueta cada tabla con el estado del ciclo de vida del contrato de datos que la usa. En una tabla usada por varios contratos, gana el mejor estado (active primero, retired al final).",
         "valueLabel": "Valor de la etiqueta:",
         "sharedKeyHint": "Cuando las etiquetas de estado del producto y del contrato están activadas con la misma clave, se escribe el estado del producto."
+      },
+      "maturityThreshold": {
+        "variable": "true o false: el número del nivel es al menos <order>",
+        "invalid": "Use {ASSET.MATURITY_AT_LEAST:<orden>} con un número de nivel, por ejemplo {ASSET.MATURITY_AT_LEAST:1}."
+      },
+      "assetVariables": {
+        "assetId": "UUID del activo",
+        "assetType": "Nombre del tipo de activo (Table, View, ...)",
+        "assetFqn": "Nombre de la tabla en Unity Catalog (catalog.schema.table)",
+        "assetMaturity": "Nombre del nivel de madurez de un activo tabla o vista (última evaluación)",
+        "assetMaturityOrder": "Número del nivel de madurez de un activo tabla o vista (1 = primer nivel)"
+      },
+      "maturity": {
+        "title": "Etiqueta de nivel de madurez",
+        "description": "Etiqueta cada activo tabla o vista con su nivel de madurez (última evaluación). Las tablas sin nivel no reciben etiqueta.",
+        "valueNeedsVariable": "Use {ASSET.MATURITY} o {ASSET.MATURITY_ORDER} en la clave o en el valor.",
+        "tablesOnlyHint": "Solo se etiquetan tablas y vistas con nombre en Unity Catalog; los esquemas y catálogos no. La salida de la ejecución cuenta los activos omitidos y el motivo.",
+        "prefixHint": "Empiece la clave con el mismo prefijo que las otras claves activas (ontos_ por defecto), para que el job pueda quitar la etiqueta cuando una tabla pierde su nivel."
       }
     },
     "entityPatterns": {
@@ -1164,6 +1276,55 @@
       "importErrorDescription": "No se pudo importar la ontología"
     }
   },
+  "deliveryOutbox": {
+    "title": "Cambios aún no entregados",
+    "description": "Cambios guardados en Ontos que un modo de entrega aún no ha entregado. Una entrega fallida se reintenta automáticamente, hasta {{max}} intentos.",
+    "empty": "Todos los cambios se entregaron.",
+    "loadError": "No se pudieron cargar los cambios aún no entregados.",
+    "refresh": "Actualizar",
+    "deletedEntity": "(ya no existe)",
+    "deliverAgain": "Entregar de nuevo",
+    "noRetry": "Sin más intentos automáticos",
+    "attempts": "{{attempts}} de {{max}}",
+    "columns": {
+      "entity": "Entidad",
+      "change": "Cambio",
+      "mode": "Modo",
+      "status": "Estado",
+      "reason": "Motivo",
+      "attempts": "Intentos",
+      "nextAttempt": "Próximo intento"
+    },
+    "status": {
+      "pending": "Pendiente",
+      "failed": "Fallido",
+      "delivered": "Entregado"
+    },
+    "mode": {
+      "direct": "Directo",
+      "indirect": "Indirecto",
+      "manual": "Manual"
+    },
+    "change": {
+      "product_create": "Producto de datos creado",
+      "product_update": "Producto de datos actualizado"
+    },
+    "result": {
+      "delivered": "Entregado.",
+      "skipped": "Nada que entregar: ningún modo activo se aplica.",
+      "pending": "En cola: se entregará en breve.",
+      "failed": "Aún no entregado: {{reason}}",
+      "refused": "No se pudo entregar de nuevo."
+    },
+    "reason": {
+      "delivery_git_unavailable": "El repositorio Git no está disponible. Revise Configuración > Git.",
+      "delivery_git_write_failed": "No se pudo escribir el archivo en el repositorio Git.",
+      "delivery_entity_not_found": "La entidad ya no existe.",
+      "delivery_entity_type_unsupported": "Este tipo de entidad no se puede entregar de nuevo.",
+      "delivery_no_active_mode": "Ningún modo de entrega está activo.",
+      "delivery_failed": "La entrega falló. Los registros del servidor tienen los detalles."
+    }
+  },
   "delivery": {
     "description": "Configura cómo se propagan los cambios de gobernanza a los sistemas externos. Varios modos pueden estar activos simultáneamente.",
     "direct": {
@@ -1182,6 +1343,71 @@
     },
     "saveButton": "Configuración de entrega guardada correctamente",
     "title": "Modos de entrega"
+  },
+  "dataProductTypes": {
+    "title": "Tipos de producto de datos",
+    "description": "Defina los tipos que puede tener un producto de datos. Los tipos integrados se pueden renombrar o desactivar, pero no eliminar.",
+    "addType": "Añadir tipo",
+    "table": {
+      "label": "Etiqueta",
+      "key": "Clave",
+      "products": "Productos",
+      "active": "Activo"
+    },
+    "badges": {
+      "default": "Predeterminado",
+      "builtIn": "Integrado",
+      "imported": "Importado"
+    },
+    "actions": {
+      "moveUp": "Subir {{name}}",
+      "moveDown": "Bajar {{name}}",
+      "toggleActive": "Activo: {{name}}",
+      "makeDefault": "Establecer como predeterminado",
+      "makeDefaultFor": "Establecer {{name}} como predeterminado",
+      "edit": "Editar {{name}}",
+      "delete": "Eliminar {{name}}"
+    },
+    "emptyState": "Aún no hay tipos de producto de datos. Haga clic en \"Añadir tipo\" para crear uno.",
+    "defaultCannotBeInactive": "El tipo predeterminado no se puede desactivar. Establezca primero otro tipo como predeterminado.",
+    "dialog": {
+      "editTitle": "Editar tipo de producto de datos",
+      "createTitle": "Añadir tipo de producto de datos",
+      "editDescription": "Cambie cómo se muestra este tipo. La clave no cambia.",
+      "createDescription": "Cree un tipo que los productores puedan elegir para sus productos de datos."
+    },
+    "form": {
+      "label": "Etiqueta",
+      "labelPlaceholder": "p. ej., Golden Record",
+      "seededLabelHint": "Los tipos integrados se muestran traducidos hasta que cambie la etiqueta.",
+      "key": "Clave",
+      "keyHint": "Palabras en minúsculas unidas por guiones, p. ej. golden-record. No se puede cambiar después y es el valor usado en los archivos ODPS.",
+      "keyImmutable": "La clave no se puede cambiar.",
+      "color": "Color"
+    },
+    "delete": {
+      "title": "¿Eliminar el tipo de producto de datos?",
+      "description": "¿Seguro que desea eliminar \"{{name}}\"? Esta acción no se puede deshacer."
+    },
+    "deleteBlocked": {
+      "seeded": "Los tipos integrados no se pueden eliminar. Desactívelo en su lugar.",
+      "inUse_one": "Lo usa {{count}} producto de datos. Desactívelo en su lugar.",
+      "inUse_other": "Lo usan {{count}} productos de datos. Desactívelo en su lugar."
+    },
+    "messages": {
+      "updated": "Tipo de producto de datos \"{{name}}\" actualizado.",
+      "created": "Tipo de producto de datos \"{{name}}\" creado.",
+      "deleted": "Tipo de producto de datos \"{{name}}\" eliminado.",
+      "reorderFailed": "No se pudo reordenar"
+    },
+    "errors": {
+      "data_product_type_not_found": "Este tipo de producto de datos ya no existe.",
+      "data_product_type_key_exists": "Ya existe un tipo de producto de datos con la clave \"{{key}}\".",
+      "data_product_type_in_use_one": "\"{{key}}\" lo usa {{count}} producto de datos. Desactívelo en lugar de eliminarlo.",
+      "data_product_type_in_use_other": "\"{{key}}\" lo usan {{count}} productos de datos. Desactívelo en lugar de eliminarlo.",
+      "data_product_type_seeded": "\"{{key}}\" es un tipo integrado y no se puede eliminar. Desactívelo en su lugar.",
+      "data_product_type_default_inactive": "\"{{key}}\" no puede ser predeterminado e inactivo a la vez. Establezca primero otro tipo como predeterminado."
+    }
   },
   "certificationLevels": {
     "title": "Niveles de certificación",
@@ -1217,11 +1443,45 @@
       "reorderFailed": "No se pudo reordenar"
     }
   },
+  "maturityBulkEvaluation": {
+    "title": "Evaluar todos los assets de tabla, vista y vista de métricas",
+    "description": "Evalúa cada asset de tabla, vista y vista de métricas del alcance con los niveles de Asset actuales. Se omite un asset evaluado desde el inicio de la ejecución y solo hay una ejecución a la vez.",
+    "catalog": "Catálogo (opcional)",
+    "schema": "Esquema (opcional)",
+    "start": "Evaluar assets",
+    "running": "Evaluando: {{processed}} de {{total}} assets",
+    "noAssetLevels": "Cree primero los niveles de Asset: sin ellos no se evalúa nada.",
+    "lastRun": "Última ejecución",
+    "none": "Aún no ha terminado ninguna ejecución.",
+    "scope": "Alcance: {{scope}}",
+    "allCatalogs": "Todos los catálogos",
+    "startedBy": "Iniciada por {{user}}",
+    "summary": "{{total}} assets: {{evaluated}} evaluados, {{changed}} con nivel cambiado, {{errors}} errores.",
+    "skipped": "Omitidos",
+    "errors": "Errores",
+    "state": {
+      "running": "En ejecución",
+      "completed": "Completada",
+      "failed": "Fallida"
+    },
+    "codes": {
+      "maturity_bulk_skipped_evaluated_in_run": "Evaluado desde el inicio de la ejecución",
+      "maturity_bulk_skipped_not_found": "Asset no encontrado",
+      "maturity_bulk_skipped_no_levels": "Sin niveles de Asset",
+      "maturity_bulk_skipped_asset_type": "No es tabla, vista ni vista de métricas",
+      "maturity_bulk_skipped_not_stored": "No guardado: no se pudo leer la tabla",
+      "maturity_bulk_evaluation_failed": "Fallo en la evaluación (vea el log del servidor)",
+      "maturity_bulk_run_failed": "La ejecución se detuvo (vea el log del servidor)",
+      "maturity_bulk_authentication_failed": "Detenida: Unity Catalog rechazó el token (puede haber caducado); vuelva a ejecutarla",
+      "maturity_bulk_run_in_progress": "Ya hay una evaluación masiva en curso.",
+      "maturity_bulk_scope_invalid": "El alcance no es válido."
+    }
+  },
   "maturityLevels": {
     "title": "Niveles de madurez",
     "description": "Define la escala de madurez para los productos de datos y los contratos. Cada nivel está condicionado por políticas de cumplimiento.",
     "addLevel": "Añadir nivel",
-    "allTypes": "Todos los tipos",
+    "allTypes": "Productos y contratos",
     "gateCount_one": "{{count}} puerta",
     "gateCount_other": "{{count}} puertas",
     "complianceGates": "Puertas de política de cumplimiento",
@@ -1249,7 +1509,8 @@
       "entityTypeHelp": "Predeterminado se aplica a cualquier tipo sin escala propia (productos de datos y contratos). Los tipos que definen sus propios niveles (p. ej. Relaciones de autoridad) ignoran Predeterminado."
     },
     "entityTypes": {
-      "all": "Todos los tipos de entidad",
+      "all": "Productos y contratos de datos",
+      "Asset": "Activos (tablas, vistas y vistas de métricas)",
       "DataProduct": "Productos de datos",
       "DataContract": "Contratos de datos",
       "AuthorityRelation": "Relaciones de autoridad",
@@ -1264,6 +1525,18 @@
       "created": "Nivel de madurez \"{{name}}\" creado.",
       "deleted": "Nivel de madurez \"{{name}}\" eliminado.",
       "cannotDeleteTitle": "No se puede eliminar"
+    },
+    "gateErrors": {
+      "maturity_gate_policy_uses_llm_check": "Esta política usa LLM_CHECK, que solo se evalúa en ejecuciones de cumplimiento, así que una puerta de madurez haría fallar todas las entidades. Selecciona una política sin LLM_CHECK."
+    },
+    "assetDefaults": {
+      "load": "Cargar niveles predeterminados de activos",
+      "hint": "Añade una escala predeterminada para activos tabla y vista (Prerequisite, 1 star, 2 stars, 3 stars) con políticas de gate de ejemplo",
+      "loadedTitle": "Niveles de activos cargados",
+      "loaded_one": "{{count}} nivel de activo creado",
+      "loaded_other": "{{count}} niveles de activo creados",
+      "alreadyLoaded": "Ya existen niveles de activos: no se cambió nada",
+      "loadFailed": "No se pudieron cargar los niveles predeterminados de activos"
     },
     "noLevelsForKind": "No hay niveles de madurez para este tipo. Cambie el filtro o agregue uno.",
     "filter": {

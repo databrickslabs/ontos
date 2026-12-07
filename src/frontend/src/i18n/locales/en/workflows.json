@@ -1,4 +1,15 @@
 {
+  "clarification": {
+    "button": "Request clarification",
+    "messageRequiredTitle": "Message required",
+    "messageRequiredDesc": "Write what the requester needs to clarify.",
+    "requestedTitle": "Clarification requested",
+    "requestedDesc": "The requester was asked for more information about '{{name}}'.",
+    "errors": {
+      "clarify_not_supported": "This approval step does not take a clarification.",
+      "clarification_message_required": "A clarification needs a message for the requester."
+    }
+  },
   "designer": {
     "newWorkflow": "New Workflow",
     "newStepName": "New {{type}} Step",
@@ -85,6 +96,7 @@
       "create_asset_review": "Asset Review",
       "webhook": "Webhook",
       "grant_permissions": "Grant Permissions",
+      "evaluate_asset_maturity": "Evaluate Asset Maturity",
       "on_behalf_of": "On Behalf Of",
       "legal_document": "Legal Document",
       "acknowledgement_checklist": "Acknowledgement Checklist",
@@ -115,6 +127,10 @@
       "descriptionPlaceholder": "Workflow description",
       "failClosed": "Refuse the transition if this gate can't be evaluated",
       "failClosedHint": "Fail closed: when evaluating this gate raises an error (not a normal failure), the status change is refused. Off (fail open), the change proceeds and the error is logged and audited.",
+      "updateGate": {
+        "failClosed": "Refuse the update if this gate can't be evaluated",
+        "failClosedHint": "Fail closed: when evaluating this gate raises an error (not a normal failure), the update is refused. Off (fail open), the update proceeds and the error is logged and audited."
+      },
       "disabledFor": {
         "title": "Switched off for",
         "hint": "This gate doesn't run for the domains, data products and data contracts listed here (a domain covers its products and contracts). Each skip is logged and audited.",
@@ -309,25 +325,22 @@
         "sql": "SQL"
       },
       "code": "Code",
-      "pythonPlaceholder": "if not entity.get('description'):\n    result = {'passed': False, 'message': 'Missing description'}",
-      "sqlPlaceholder": "SELECT COUNT(*) FROM ${entity_id}",
-      "timeout": "Timeout (seconds)",
-      "timeoutHelp": "The step fails when the script runs longer than this.",
-      "variablesTitle": "Available variables",
-      "pythonVariables": {
-        "entity": "The entity's data (a dictionary)",
-        "entity_type": "The entity's type",
-        "entity_id": "The entity's ID",
-        "entity_name": "The entity's name",
-        "user_email": "Email of the user who triggered the workflow",
-        "step_results": "Results of the steps that already ran, by step ID"
-      },
-      "pythonResultHelp": "Set result to choose the branch: result = {'passed': False, 'message': '...'} follows the Fail branch; without result the step passes. Only basic built-ins are available: no imports, files or network.",
-      "sqlHelp": "Runs on the SQL warehouse set in Settings. ${variable} placeholders are replaced before the statement runs; the step passes when the statement succeeds. The statement waits up to 50 seconds.",
+      "sqlPlaceholder": "SELECT COUNT(*) FROM ${entity_id} WHERE owner = ${user_email}",
+      "sqlHelp": "Runs on the SQL warehouse set in Settings. Each ${variable} is sent to the warehouse as a parameter, never pasted into the SQL: write it where a value goes (owner = ${user_email}), or after FROM or JOIN for a table name. The step passes when the statement succeeds. The statement waits up to 50 seconds.",
       "errors": {
         "script_code_required": "Enter the script's code.",
-        "script_timeout_invalid": "Enter a whole number of seconds, at least {{minimum}}.",
         "script_language_unsupported": "The language \"{{language}}\" is not supported. Supported: {{supported}}."
+      }
+    },
+    "scriptStepSafety": {
+      "placeholderRules": "A placeholder can't be inside quotes or backticks ('%${entity_name}%'), part of a longer name (main.${entity_id}) or the whole list of an IN (...). Write concat('%', ${entity_name}, '%'), IDENTIFIER(concat('main.', ${entity_id})) or array_contains(from_json(${variable}, 'array<string>'), column) instead. A typed literal such as DATE '${entity_name}' can't take one either: write CAST('${entity_name}' AS DATE). For a table name in any other position, write IDENTIFIER(${entity_id}): the value is bound inside it.",
+      "errors": {
+        "script_python_disabled": "Python script steps are disabled: rewrite the step in SQL or remove it.",
+        "script_sql_placeholder_in_quotes": "The placeholder {{placeholder}} is inside quotes or backticks, where its value can't be sent as a parameter. Write it on its own: name = {{placeholder}}, concat('%', {{placeholder}}, '%') or IDENTIFIER({{placeholder}}).",
+        "script_sql_placeholder_in_identifier": "The placeholder {{placeholder}} is part of a longer name. Build the name with IDENTIFIER(...), for example IDENTIFIER(concat('main.', {{placeholder}})).",
+        "script_sql_placeholder_as_list": "The placeholder {{placeholder}} is the whole list of an IN (...), but its value is a single text. Use = {{placeholder}} for one value, or array_contains(from_json({{placeholder}}, 'array<string>'), column) for a JSON list.",
+        "script_sql_placeholder_typed_literal": "The placeholder {{placeholder}} is the text of a typed or prefixed literal ({{keyword}} '...'), which can't take a parameter. Use CAST('{{placeholder}}' AS DATE) (or the type you need).",
+        "script_sql_placeholder_name_position": "The placeholder {{placeholder}} is where a catalog or schema name goes (after IN, CATALOG, SCHEMA, DATABASE or USE), which can't take a parameter. Write IDENTIFIER({{placeholder}})."
       }
     },
     "validationIssues": {
@@ -337,6 +350,9 @@
       "stepConfigMissing": "Step \"{{step}}\" is missing required settings: {{fields}}.",
       "assignTagValueSourceUnknown": "Step \"{{step}}\" uses the unknown value source \"{{source}}\".",
       "policyCheckPolicyMissing": "Step \"{{step}}\" needs an existing compliance policy. Select one in the step's settings.",
+      "updateGate": {
+        "stepNotAllowed": "Step \"{{step}}\" ({{type}}) can't run in a before update gate: what it does would stay done when the update is refused. Remove the step, or move it to an on update workflow."
+      },
       "branch": {
         "on_pass": "pass",
         "on_fail": "fail"
@@ -361,8 +377,13 @@
       "terminalStepHasNext": "Step \"{{step}}\" ends the workflow, so its link to \"{{target}}\" is ignored and removed on save.",
       "conditionalBranchMissing": "Conditional \"{{step}}\" has no step on its {{branch}} branch. When the condition is {{branch}}, the workflow ends as succeeded.",
       "unreachableSteps": "These steps can't be reached from the first step: {{steps}}.",
+      "assignTagKeyUnknown": "Step \"{{step}}\" assigns the tag \"{{key}}\", which is not in the tag catalog. The step fails until the tag is created.",
       "storedEntityTypeUnknown": "The trigger lists \"{{entityType}}\", an entity type that no longer exists. It never fires for it.",
       "storedEntityTypeUnsupported": "The {{trigger}} trigger never fires for {{entity}}."
+    },
+    "llmCheckIssues": {
+      "policyCheckUsesLlmCheck": "Step \"{{step}}\" checks a policy that uses LLM_CHECK. LLM_CHECK is only evaluated in compliance runs, so the step would fail every entity. Select a policy without LLM_CHECK.",
+      "validationRuleUsesLlmCheck": "Step \"{{step}}\" has a rule that uses LLM_CHECK. LLM_CHECK is only evaluated in compliance runs, so the step would fail every entity. Remove LLM_CHECK from the rule."
     }
   },
   "approvalResponse": {
@@ -372,6 +393,13 @@
     "adjustTerms": "Adjust approval terms",
     "durationDays": "Duration (days)",
     "permissionLevel": "Permission level",
+    "accessDecision": {
+      "adminHint": "As an admin you can decide your own request and grant more than was requested. The audit log records it as an override.",
+      "failedTitle": "Decision recorded, access not updated yet",
+      "failed": "The workflow has your decision, but the access request could not be updated. It is retried automatically.",
+      "narrowedTitle": "Terms reduced by an earlier step",
+      "narrowed": "An earlier approval step granted less than you chose: {{granted_level}} for {{granted_days}} days (you sent {{sent_level}}, {{sent_days}} days)."
+    },
     "reasonLabel": "Reason for approval or rejection",
     "reasonPlaceholder": "Enter your reason...",
     "approved": "Approved",
@@ -398,6 +426,13 @@
       "waitingForApprovers_other": "Waiting for {{count}} more approvers."
     },
     "errors": {
+      "access_request_already_decided": "This access request has already been decided.",
+      "access_terms_duration_not_allowed": "{{days}} days is not an allowed duration (allowed: {{allowed}}).",
+      "access_terms_exceed_requested_duration": "You can grant at most the requested {{requested}} days.",
+      "access_terms_exceed_requested_permission": "You can grant at most the requested level ({{requested}}).",
+      "access_terms_invalid_duration": "The duration must be between {{min}} and {{max}} days.",
+      "access_terms_invalid_permission": "This permission level can't be granted.",
+      "own_access_request_approval": "You can't decide your own access request.",
       "own_owner_approval": "This approval is for the owners; you can't approve your own request.",
       "own_change_request_approval": "You can't approve your own change request.",
       "approval_already_decided": "You have already decided this approval.",
@@ -522,6 +557,22 @@
       "previewCancelled": "Preview cancelled"
     }
   },
+  "assetMaturityStep": {
+    "catalog": "Catalog",
+    "catalogPlaceholder": "All catalogs",
+    "schema": "Schema",
+    "schemaPlaceholder": "All schemas (needs a catalog)",
+    "help": "Evaluates the maturity of the table, view and metric view assets in this scope, as Settings > Maturity Levels does, and records the counts in the step result. Use a scheduled trigger to run it regularly.",
+    "identityNote": "The run reads Unity Catalog tables with the app's identity. Saving, activating or running this workflow needs write access to Settings.",
+    "triggerHint": "This step runs on scheduled and manual workflows only.",
+    "allCatalogs": "All catalogs",
+    "triggerUnsupported": "Step '{{step}}' evaluates asset maturity, which runs on scheduled and manual workflows only, not on {{trigger}}.",
+    "permissionRequired": "This workflow runs the asset maturity evaluation. Saving, activating or running it needs write access to Settings.",
+    "summary": "Evaluated {{evaluated}} of {{total}} assets: {{changed}} changed level, {{skipped}} skipped, {{errors}} errors",
+    "errors": {
+      "maturity_bulk_scope_invalid": "Enter a catalog for the schema, without dots or backticks."
+    }
+  },
   "entityTypeSelect": {
     "label": "Applies to",
     "helper": "Which kinds of objects this fires on",
@@ -542,7 +593,12 @@
     "removedStepsHint": "These steps ran in this execution and were removed from the workflow later.",
     "stepErrors": {
       "rule_where_evaluation_failed": "The WHERE clause of policy '{{policyName}}' could not be evaluated on {{entityType}} {{entityId}}",
+      "tag_not_found": "Tag '{{tag}}' was not found in the tag catalog, so it was not assigned",
+      "update_gate_step_not_allowed": "A {{stepType}} step can't run in a before update gate: what it does would stay done when the update is refused. Remove the step, or move it to an on update workflow.",
       "approval_rejected": "Request denied",
+      "maturity_bulk_run_in_progress": "A bulk asset maturity evaluation is already running, so this run did not start",
+      "maturity_bulk_scope_invalid": "The catalog or schema of the step is not valid",
+      "maturity_bulk_run_failed": "The bulk asset maturity evaluation failed; the server log has the details",
       "output_port_contracts_missing": "Cannot publish: output ports {{ports}} must have data contracts assigned",
       "output_port_contracts_unapproved": "Cannot publish: these output ports have unapproved contracts: {{ports}}. Contracts must be approved first.",
       "rule_entity_load_failed": "Could not load {{entityType}} {{entityId}} to evaluate the rule",
@@ -881,6 +937,7 @@
       "rejectResumeSuccess": "Workflow rejected and resumed",
       "rejectFailed": "Failed to reject workflow",
       "forceDecisionRequireAll": "Only the approvers can decide this step (every approver must decide). You can cancel the execution instead.",
+      "forceDecisionAccessRequest": "Access requests are decided by their approvers, not forced from here.",
       "noChanges": "No Changes",
       "allAlreadyEnabled": "All selected workflows are already enabled.",
       "allAlreadyDisabled": "All selected workflows are already disabled.",

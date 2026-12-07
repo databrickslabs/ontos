@@ -23,6 +23,7 @@ from src.controller.authority_resolution_manager import (
     STATUS_ACTIVE,
     VERDICT_APPROVED,
     VERDICT_DENIED,
+    VERDICT_INDETERMINATE,
 )
 from src.db_models.authority_resolution import AuthorityCriterionDb
 from src.db_models.compliance import CompliancePolicyDb
@@ -126,7 +127,7 @@ def test_no_self_grant_template_refuses_a_self_grant_and_a_missing_grantee(db_se
     assert mgr.resolve(db_session, "tpl-self", {"grantee": "a", "actor_identity": "a"},
                        record=False)["verdict"] == VERDICT_DENIED
     assert mgr.resolve(db_session, "tpl-self", {"actor_identity": "a"},
-                       record=False)["verdict"] == VERDICT_DENIED
+                       record=False)["verdict"] == VERDICT_INDETERMINATE
 
 
 def test_unknown_template_is_refused(db_session):

@@ -107,6 +107,7 @@
     "testContextValuePlaceholder": "valore",
     "testContextAdd": "Aggiungi chiave di contesto",
     "testPendingDuties": "Obblighi in sospeso",
+    "testMissingFields": "__TODO__ Missing request fields:",
     "testScopeCheck": "Verifica dell'ambito",
     "testScopeMissing": "mancante",
     "affirmedEarlierDraft": "Confermato su una bozza precedente",
@@ -145,6 +146,7 @@
   "verdict": {
     "approved": "Approvata",
     "denied": "Negata",
+    "indeterminate": "__TODO__ Indeterminate",
     "conflict": "Conflitto",
     "no_authority": "Nessuna autorità",
     "error": "Errore",

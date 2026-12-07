@@ -2,7 +2,7 @@
 
 ``ResolveAuthorityTool`` is the differentiated agentic gate: an agent passes an
 explicit Authority Relation id (or slug) plus the decision parameters and gets a
-deterministic ``approved`` / ``denied`` / ``no_authority`` verdict with a
+deterministic ``approved`` / ``denied`` / ``indeterminate`` / ``no_authority`` verdict with a
 machine-readable reason — evaluated against the AR's compiled decision logic. It
 never (re)computes the DNA-Coefficient; the DNAco gates *activation*, not the
 per-decision verdict.
@@ -63,7 +63,9 @@ class ResolveAuthorityTool(BaseTool):
         "(e.g. {\"market\": \"DE\"}) the AR's scope is checked against. Returns a "
         "deterministic verdict: 'approved', 'conditional' (permitted once the "
         "listed pending_duties, e.g. a co-approval, are fulfilled), 'denied' (with "
-        "a reason), or 'no_authority' when no active Authority Relation matches or "
+        "a reason), 'indeterminate' (not approved, not refused: a request field the "
+        "rule reads is missing; the response's missing_fields names them, so supply "
+        "them and ask again, or escalate), or 'no_authority' when no active Authority Relation matches or "
         "the context is outside its scope (a missing context key included) — in "
         "which case defer to a human. A denial that comes from a fact the AR's rule "
         "reads (e.g. the entitlement) names the reason in fact_gaps: no_schema, "

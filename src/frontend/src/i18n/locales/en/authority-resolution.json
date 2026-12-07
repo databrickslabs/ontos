@@ -107,6 +107,7 @@
     "testContextValuePlaceholder": "value",
     "testContextAdd": "Add context key",
     "testPendingDuties": "Pending duties",
+    "testMissingFields": "Missing request fields:",
     "testScopeCheck": "Scope check",
     "testScopeMissing": "missing",
     "affirmedEarlierDraft": "Affirmed an earlier draft",
@@ -145,6 +146,7 @@
   "verdict": {
     "approved": "Approved",
     "denied": "Denied",
+    "indeterminate": "Indeterminate",
     "conflict": "Conflict",
     "no_authority": "No Authority",
     "error": "Error",

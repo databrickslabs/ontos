@@ -107,6 +107,7 @@
     "testContextValuePlaceholder": "valeur",
     "testContextAdd": "Ajouter une clé de contexte",
     "testPendingDuties": "Obligations en attente",
+    "testMissingFields": "__TODO__ Missing request fields:",
     "testScopeCheck": "Contrôle du périmètre",
     "testScopeMissing": "absent",
     "affirmedEarlierDraft": "Confirmé sur un brouillon antérieur",
@@ -145,6 +146,7 @@
   "verdict": {
     "approved": "Approuvé",
     "denied": "Refusé",
+    "indeterminate": "__TODO__ Indeterminate",
     "conflict": "Conflit",
     "no_authority": "Aucune autorité",
     "error": "Erreur",

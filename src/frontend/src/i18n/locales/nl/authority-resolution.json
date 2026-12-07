@@ -107,6 +107,7 @@
     "testContextValuePlaceholder": "waarde",
     "testContextAdd": "Contextsleutel toevoegen",
     "testPendingDuties": "Openstaande verplichtingen",
+    "testMissingFields": "__TODO__ Missing request fields:",
     "testScopeCheck": "Bereikcontrole",
     "testScopeMissing": "ontbreekt",
     "affirmedEarlierDraft": "Bevestigd op een eerder concept",
@@ -145,6 +146,7 @@
   "verdict": {
     "approved": "Goedgekeurd",
     "denied": "Geweigerd",
+    "indeterminate": "__TODO__ Indeterminate",
     "conflict": "Conflict",
     "no_authority": "Geen autoriteit",
     "error": "Fout",

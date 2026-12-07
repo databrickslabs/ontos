@@ -291,7 +291,7 @@ def test_a_failed_read_makes_the_facts_empty_so_the_resolve_fails_closed(db_sess
     monkeypatch.setattr(AuthorityResolutionManager, "_adm_query", down)
     assert mgr._facts_for(db_session, rel, {"actor_identity": "a@x"}).values == {}
     result = mgr.resolve(db_session, rel.id, {"actor_identity": "a@x"}, record=False, require_active=False)
-    assert result["verdict"] == "denied"
+    assert result["verdict"] == "indeterminate"
 
 
 def test_a_workspace_client_failure_is_a_coded_error(monkeypatch):

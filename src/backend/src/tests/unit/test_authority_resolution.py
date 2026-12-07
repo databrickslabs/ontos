@@ -29,6 +29,7 @@ from src.controller.authority_resolution_manager import (
     AuthorityResolutionManager,
     VERDICT_APPROVED,
     VERDICT_DENIED,
+    VERDICT_INDETERMINATE,
 )
 from src.db_models.authority_resolution import AuthorityRelationDb, AuthorityCriterionDb
 from src.db_models.compliance import CompliancePolicyDb
@@ -1322,7 +1323,7 @@ def test_request_cannot_spoof_ref_namespace(db_session):
     out = mgr.resolve(db_session, "spoof-gate",
                       {"actor_identity": "me", "ref_actor_identity": "me"},
                       record=False, require_active=False)
-    assert out["verdict"] == VERDICT_DENIED
+    assert out["verdict"] == VERDICT_INDETERMINATE
 
 
 def test_app_sp_auth_bypasses_caller_identity(db_session):

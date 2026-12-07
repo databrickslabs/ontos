@@ -107,6 +107,7 @@
     "testContextValuePlaceholder": "Wert",
     "testContextAdd": "Kontextschlüssel hinzufügen",
     "testPendingDuties": "Offene Pflichten",
+    "testMissingFields": "__TODO__ Missing request fields:",
     "testScopeCheck": "Prüfung des Geltungsbereichs",
     "testScopeMissing": "fehlt",
     "affirmedEarlierDraft": "Für einen älteren Entwurf bestätigt",
@@ -145,6 +146,7 @@
   "verdict": {
     "approved": "Genehmigt",
     "denied": "Abgelehnt",
+    "indeterminate": "__TODO__ Indeterminate",
     "conflict": "Konflikt",
     "no_authority": "Keine Befugnis",
     "error": "Fehler",

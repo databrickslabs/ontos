@@ -107,6 +107,7 @@
     "testContextValuePlaceholder": "値",
     "testContextAdd": "コンテキストキーを追加",
     "testPendingDuties": "未履行の義務",
+    "testMissingFields": "__TODO__ Missing request fields:",
     "testScopeCheck": "スコープチェック",
     "testScopeMissing": "なし",
     "affirmedEarlierDraft": "以前のドラフトで承認済み",
@@ -145,6 +146,7 @@
   "verdict": {
     "approved": "承認",
     "denied": "拒否",
+    "indeterminate": "__TODO__ Indeterminate",
     "conflict": "競合",
     "no_authority": "権限なし",
     "error": "エラー",

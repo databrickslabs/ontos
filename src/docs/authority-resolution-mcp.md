@@ -79,10 +79,11 @@ The `verdict` is one of:
 | `approved` | Proceed. |
 | `conditional` | Proceed only after every item in `pending_duties` is done. |
 | `denied` | Stop. `reason` says which check failed. |
+| `indeterminate` | Not approved, and not refused: a request field the rule reads was missing. `missing_fields` names them. Supply them and resolve again, or escalate. |
 | `no_authority` | No active AR matches, or the context is outside its scope. Defer to a human. |
 | `conflict` | The AR is misconfigured. Causes: a parameter the AR needs is missing, a rule is malformed, the prerequisite chain has a cycle, or a prerequisite resolves to a conflict. Do not retry with more context; escalate to the AR owner. |
 
-`reason` is set for `denied`, `no_authority` and `conflict`. Clauses that were applied are cited in the reason as `[ref version §x]`.
+`reason` is set for `denied`, `indeterminate`, `no_authority` and `conflict`. Clauses that were applied are cited in the reason as `[ref version §x]`.
 
 ### `find_authority_for_concept`
 

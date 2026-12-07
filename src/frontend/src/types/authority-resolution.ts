@@ -498,8 +498,10 @@ export interface AuthorityRelationCreate {
 }
 
 export interface ResolveResponse {
-  verdict: string;                // approved | conditional | denied | no_authority | conflict
+  verdict: string;                // approved | conditional | denied | indeterminate | no_authority | conflict
   reason: string;
+  // The request fields the verdict was indeterminate for (supply them and resolve again).
+  missing_fields?: string[];
   relation_id?: string | null;
   relation_slug?: string | null;
   relation_version?: string | null;

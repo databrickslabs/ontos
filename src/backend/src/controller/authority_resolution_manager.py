@@ -180,6 +180,9 @@ VERDICT_NO_AUTHORITY = "no_authority"
 VERDICT_CONFLICT = "conflict"
 # Permitted, with duties still to fulfil (e.g. a pending co-approval).
 VERDICT_CONDITIONAL = "conditional"
+# Not approved, and not refused either: a request field the rule reads is absent, so the
+# rule can't be decided yet. The caller supplies the fields (or escalates) and asks again.
+VERDICT_INDETERMINATE = "indeterminate"
 
 # AR lifecycle statuses.
 STATUS_DRAFT = "draft"
@@ -3219,17 +3222,21 @@ class AuthorityResolutionManager(SearchableAsset):
         policy_ref: Dict[str, Any],
     ) -> Tuple[str, str, List[Dict[str, Any]]]:
         """``(verdict, reason, pending_duties)`` of :meth:`_decide`, without its reason code."""
-        verdict, reason, pending, _ = self._decide(relation, req, resolved_refs, policy_label, policy_ref)
+        verdict, reason, pending, *_ = self._decide(relation, req, resolved_refs, policy_label, policy_ref)
         return verdict, reason, pending
 
     @staticmethod
-    def _unknown_outcome(c: Criterion, missing: Tuple[Tuple[str, str], ...]) -> Tuple[str, str, List[Dict[str, Any]], str]:
+    def _unknown_outcome(
+        c: Criterion, missing: Tuple[Tuple[str, str], ...],
+    ) -> Tuple[str, str, List[Dict[str, Any]], str, List[str]]:
         """A criterion that can't be decided, because an operand it reads is absent (#1491-1).
 
         A missing ``ctx.<param>`` is the AR's own configuration, so it is a conflict (the
         answer to a malformed rule). Otherwise the request lacks a value the rule needs:
-        a denial naming the fields to send. Kleene evaluation already made the unknown
-        decide the rule (see ``compliance_dsl.evaluate_rule_strict``).
+        ``indeterminate`` (not approved, not refused), naming the fields to supply. Kleene
+        evaluation already made the unknown decide the rule (see
+        ``compliance_dsl.evaluate_rule_strict``). Returns ``(verdict, reason, pending,
+        reason_code, missing_fields)``.
         """
         params = list(dict.fromkeys(k for ns, k in missing if ns == arule.NS_CTX))
         fields = list(dict.fromkeys(k for ns, k in missing if ns != arule.NS_CTX))
@@ -3237,11 +3244,12 @@ class AuthorityResolutionManager(SearchableAsset):
             names = ", ".join(f"'{k}'" for k in params)
             return (VERDICT_CONFLICT,
                     f"The Authority Relation's parameter {names} is missing, so '{c.code}' cannot be decided.",
-                    [], REASON_MISSING_PARAMETER)
+                    [], REASON_MISSING_PARAMETER, [])
         names = ", ".join(f"'{k}'" for k in fields)
-        return (VERDICT_DENIED,
-                f"The request has no value for {names}, so '{c.code}' cannot be decided.",
-                [], REASON_MISSING_OPERAND)
+        return (VERDICT_INDETERMINATE,
+                f"The request has no value for {names}, so '{c.code}' cannot be decided. "
+                "Supply the missing fields and ask again, or escalate.",
+                [], REASON_MISSING_OPERAND, fields)
 
     def _decide(
         self,
@@ -3251,7 +3259,7 @@ class AuthorityResolutionManager(SearchableAsset):
         policy_label: Optional[str],
         policy_ref: Dict[str, Any],
         facts: Optional[Dict[str, Any]] = None,
-    ) -> Tuple[str, str, List[Dict[str, Any]], Optional[str]]:
+    ) -> Tuple[str, str, List[Dict[str, Any]], Optional[str], List[str]]:
         """Deterministic evaluation of the request against the AR's rule and checks.
 
         Order: prohibitions and permission constraints (ODRL rule), then the
@@ -3265,36 +3273,36 @@ class AuthorityResolutionManager(SearchableAsset):
         ``compliance_dsl.evaluate_rule_strict``). An UNKNOWN criterion fails closed:
         a constraint, check or prohibition denies with a reason naming the absent
         fields, a missing parameter is a conflict. An UNKNOWN duty stays unfulfilled.
-        Returns ``(verdict, reason, pending_duties, reason_code)``.
+        Returns ``(verdict, reason, pending_duties, reason_code, missing_fields)``.
         """
         obj = self._evaluation_object(relation, req, resolved_refs, policy_ref, facts=facts)
         try:
             rule_criteria = self._rule_criteria(relation)
         except ValueError as e:
-            return VERDICT_CONFLICT, f"The Authority Relation's rule is malformed: {e}", [], None
+            return VERDICT_CONFLICT, f"The Authority Relation's rule is malformed: {e}", [], None, []
         if not rule_criteria and not self._load_criteria(relation):
             # B5: a version with no rule and no enabled check approves nothing.
-            return VERDICT_NO_AUTHORITY, NO_ENABLED_CHECKS_MESSAGE, [], None
+            return VERDICT_NO_AUTHORITY, NO_ENABLED_CHECKS_MESSAGE, [], None, []
         duties = [c for c in rule_criteria if c.kind == arule.KIND_DUTY]
         gating = [c for c in rule_criteria if c.kind != arule.KIND_DUTY] + self._load_criteria(relation)
         for c in gating:
             parse_error = authority_dna.rule_parse_error(c.rule)
             if parse_error:
                 # Fail closed, and say it's the AR's configuration, not the request.
-                return VERDICT_CONFLICT, f"Criterion '{c.code}' has a malformed rule: {parse_error}", [], None
+                return VERDICT_CONFLICT, f"Criterion '{c.code}' has a malformed rule: {parse_error}", [], None, []
             outcome = evaluate_rule_strict(c.rule, obj)
             if outcome.passed is None:
-                verdict, reason, pending, code = self._unknown_outcome(c, outcome.missing)
-                return verdict, _cite(reason, c.clause, policy_label), pending, code
+                verdict, reason, pending, code, missing = self._unknown_outcome(c, outcome.missing)
+                return verdict, _cite(reason, c.clause, policy_label), pending, code, missing
             if not outcome.passed:
                 return VERDICT_DENIED, _cite(c.message or outcome.message or f"Criterion '{c.code}' failed",
-                                             c.clause, policy_label), [], None
+                                             c.clause, policy_label), [], None, []
         pending: List[Dict[str, Any]] = []
         for c in duties:
             outcome = evaluate_rule_strict(c.rule, obj)
             if outcome.passed is None and any(ns == arule.NS_CTX for ns, _ in outcome.missing):
-                verdict, reason, pending_, code = self._unknown_outcome(c, outcome.missing)
-                return verdict, _cite(reason, c.clause, policy_label), pending_, code
+                verdict, reason, pending_, code, missing = self._unknown_outcome(c, outcome.missing)
+                return verdict, _cite(reason, c.clause, policy_label), pending_, code, missing
             if outcome.passed is not True:
                 duty = {"duty": c.code, "message": c.message}
                 if c.clause:
@@ -3302,8 +3310,8 @@ class AuthorityResolutionManager(SearchableAsset):
                 pending.append(duty)
         if pending:
             return VERDICT_CONDITIONAL, "permitted once duties are fulfilled: " + ", ".join(
-                d["message"] or d["duty"] for d in pending), pending, None
-        return VERDICT_APPROVED, "all checks passed", [], None
+                d["message"] or d["duty"] for d in pending), pending, None, []
+        return VERDICT_APPROVED, "all checks passed", [], None, []
 
     def _check_scope(
         self, relation: AuthorityRelationDb, req: Dict[str, Any], rctx: "_ResolveCtx",
@@ -3523,7 +3531,7 @@ class AuthorityResolutionManager(SearchableAsset):
             return out
         facts_read = self._facts_for(db, relation, req)
         facts = facts_read.values if facts_read is not None else None
-        verdict, reason, own_pending, decision_code = self._decide(
+        verdict, reason, own_pending, decision_code, missing_fields = self._decide(
             relation, req, resolved_refs, policy_label, policy_ref, facts=facts)
         # A conditional prerequisite's duties are this decision's duties too.
         pending = [d for e in chain for d in (e.get("pending_duties") or [])] + own_pending
@@ -3534,8 +3542,10 @@ class AuthorityResolutionManager(SearchableAsset):
         out = self._finalize_resolve(
             db, relation, req, verdict, reason, chain, resolved_refs, record,
             scope_check=scope_results, pending_duties=pending, own_pending_duties=own_pending,
-            policy=citation, facts=facts_read,
+            policy=citation, facts=facts_read, missing_fields=missing_fields,
         )
+        if missing_fields:
+            out["missing_fields"] = missing_fields
         if decision_code:
             out["reason_code"] = decision_code
         if verdict == VERDICT_NO_AUTHORITY and reason == NO_ENABLED_CHECKS_MESSAGE:
@@ -3599,9 +3609,12 @@ class AuthorityResolutionManager(SearchableAsset):
                     f"blocked by prerequisite ar:{pre_slug} — "
                     f"{inner.get('reason') or inner['verdict']}"
                 )
-                # A resolver (MCP) failure upstream is "can't decide", not a denial.
+                # A resolver (MCP) failure upstream is "can't decide", not a denial; neither is
+                # an indeterminate prerequisite (a missing input): the parent is not approved either.
                 if inner["verdict"] == VERDICT_CONFLICT:
                     blocked = VERDICT_CONFLICT
+                elif inner["verdict"] == VERDICT_INDETERMINATE:
+                    blocked = VERDICT_INDETERMINATE
                 elif inner.get("resolver_failure"):
                     blocked = VERDICT_NO_AUTHORITY
                 else:
@@ -3642,6 +3655,7 @@ class AuthorityResolutionManager(SearchableAsset):
         own_pending_duties: Optional[List[Dict[str, Any]]] = None,
         policy: Any = _UNSET,
         facts: Optional[FactsRead] = None,
+        missing_fields: Optional[List[str]] = None,
     ) -> Dict[str, Any]:
         pending_duties = pending_duties or []
         # The cited reference and its clause labels: what the decision was grounded in,
@@ -3649,7 +3663,7 @@ class AuthorityResolutionManager(SearchableAsset):
         if policy is _UNSET:
             policy = self._policy_citation(db, relation)
         provenance: Optional[Dict[str, Any]] = None
-        if chain or resolved_refs or scope_check or pending_duties or policy or facts is not None:
+        if chain or resolved_refs or scope_check or pending_duties or policy or facts is not None or missing_fields:
             provenance = {}
             if policy:
                 provenance["policy"] = policy
@@ -3661,6 +3675,9 @@ class AuthorityResolutionManager(SearchableAsset):
                 provenance["scope_check"] = scope_check
             if pending_duties:
                 provenance["pending_duties"] = pending_duties
+            if missing_fields:
+                # The request fields the verdict was indeterminate for (the caller supplies them).
+                provenance["missing_fields"] = list(missing_fields)
             if facts is not None:
                 # The facts the verdict read, as they stood at the resolve (ADM section 4.2).
                 provenance["facts"] = {"at": self._now().isoformat(), "values": facts.values, "gaps": facts.gaps}

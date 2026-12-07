@@ -164,6 +164,7 @@ A resolve takes the AR (id or slug), the decision parameters and a **context**, 
 | `approved` | Every check and the scope passed; no duty is pending. |
 | `conditional` | Permitted once the listed `pending_duties` are fulfilled (for example, a co-approval). |
 | `denied` | A check failed. The response gives the reason. |
+| `indeterminate` | Not approved and not refused. A request field a rule reads was absent, so the rule could not be decided. `missing_fields` names the fields. Supply them and resolve again, or escalate. An unanswered prohibition or constraint lands here, not in `denied`. |
 | `no_authority` | No active AR matches, or the context is outside the AR's scope. A missing context key counts as outside scope. Defer to a human. |
 | `conflict` | The AR is misconfigured: a parameter the AR needs is missing (for example `ctx.threshold`), a rule is malformed, the prerequisite chain has a cycle, or a prerequisite itself resolves to a conflict. The caller cannot fix it by sending more context. Escalate to the AR owner: fix the AR, do not retry with more context. |
 

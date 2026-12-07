@@ -859,6 +859,12 @@ function TestResolveDialog({ open, onOpenChange, relationId, scopeKeys }: {
               <AlertDescription>
                 <Badge variant={verdictColor as any} className="mr-2">{t(`verdict.${result.verdict}`, { defaultValue: result.verdict })}</Badge>
                 {result.reason}
+                {(result.missing_fields || []).length > 0 && (
+                  <div className="pt-2 text-xs">
+                    <span className="text-muted-foreground">{t('details.testMissingFields')} </span>
+                    <span className="font-mono">{(result.missing_fields || []).join(', ')}</span>
+                  </div>
+                )}
                 {(result.pending_duties || []).length > 0 && (
                   <div className="pt-2 space-y-1">
                     <div className="text-xs text-muted-foreground">{t('details.testPendingDuties')}</div>

@@ -245,7 +245,7 @@ class FindAuthorityForConceptRequest(BaseModel):
 
 
 class ResolveResponse(BaseModel):
-    verdict: str                                # approved|conditional|denied|no_authority|conflict
+    verdict: str                                # approved|conditional|denied|indeterminate|no_authority|conflict
     reason: str
     relation_id: Optional[str] = None
     relation_slug: Optional[str] = None
@@ -269,6 +269,9 @@ class ResolveResponse(BaseModel):
     # The cited Authority Policy: ``{authority_policy_id, policy_key, version, status,
     # clause_refs, problem}`` (``problem`` set when it is no valid root).
     policy: Optional[Dict[str, Any]] = None
+    # The request fields a rule read that were absent, when the verdict is ``indeterminate``
+    # (not approved, not refused): supply them and resolve again. Empty otherwise.
+    missing_fields: List[str] = Field(default_factory=list)
     # Why the facts a rule read were missing (codes): no_schema, no_identity, identity_unverified,
     # no_entitlement, no_role, read_failed. Empty when every fact was read. No personal data.
     fact_gaps: List[str] = Field(default_factory=list)

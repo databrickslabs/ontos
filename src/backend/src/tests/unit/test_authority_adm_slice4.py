@@ -619,7 +619,7 @@ def test_a_fact_with_no_schema_is_unknown_so_the_rule_fails_closed(db_session, m
                        failure_message="No current entitlement."),
     ])
     result = mgr.resolve(db_session, rel.id, {"actor_identity": "director@x"}, record=False, require_active=False)
-    assert result["verdict"] == "denied"
+    assert result["verdict"] == "indeterminate"
     assert "fact.entitlement_current" in result["reason"] or "entitlement_current" in result["reason"]
 
 
@@ -660,7 +660,7 @@ def test_a_request_cannot_spoof_a_fact(db_session, monkeypatch):
     result = mgr.resolve(db_session, rel.id,
                          {"actor_identity": "director@x", "fact": {"entitlement_current": True}},
                          record=False, require_active=False)
-    assert result["verdict"] == "denied"
+    assert result["verdict"] == "indeterminate"
 
 
 def test_the_evaluation_object_drops_a_request_fact_namespace():

@@ -62,7 +62,7 @@ def test_no_schema_is_recorded(db_session):
     rel = _active_ar(mgr, db_session)
     result = mgr.resolve(db_session, rel.id, {"actor_identity": "a@x"})
     db_session.commit()
-    assert result["verdict"] == "denied"
+    assert result["verdict"] == "indeterminate"
     assert _gaps_of_last_decision(db_session, rel.id) == ["no_schema"]
 
 
@@ -105,7 +105,7 @@ def test_a_failed_read_is_recorded_as_read_failed(db_session, monkeypatch):
     rel = _active_ar(mgr, db_session)
     result = mgr.resolve(db_session, rel.id, {"actor_identity": "a@x"})
     db_session.commit()
-    assert result["verdict"] == "denied"
+    assert result["verdict"] == "indeterminate"
     assert _gaps_of_last_decision(db_session, rel.id) == ["read_failed"]
 
 
@@ -113,7 +113,7 @@ def test_the_resolve_result_names_the_fact_gaps_to_the_caller(db_session):
     mgr = AuthorityResolutionManager()
     rel = _active_ar(mgr, db_session)
     result = mgr.resolve(db_session, rel.id, {"actor_identity": "a@x"}, record=False)
-    assert result["verdict"] == "denied"
+    assert result["verdict"] == "indeterminate"
     assert result["fact_gaps"] == ["no_schema"]
 
 

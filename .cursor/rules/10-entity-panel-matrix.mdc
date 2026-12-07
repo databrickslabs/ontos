@@ -245,9 +245,11 @@ Metadata and costs accept exactly the kinds listed in `METADATA_ENTITY_FEATURES`
 (`models/metadata.py`) and `COST_ENTITY_FEATURES` (`models/costs.py`). Each kind is
 mapped to the feature that authorizes it, and the routes check that feature, so a
 new kind needs its feature, not just an allow-list entry. Costs accept
-`data_domain|data_product|data_contract|asset`. Shared library records are
-authorized with the domain feature whatever kind they were created from, and only
-shared records can be attached to an entity. Entity ids that aren't a safe path
+`data_domain|data_product|data_contract` (not assets, #1577). Shared library records are
+authorized with the domain feature whatever kind they were created from, and no
+entity-scoped route accepts the library id `__shared__`. Assets follow the asset
+rules in `common/entity_metadata_access.py` (#1342); attaching a row needs read
+access to the row's own feature. Entity ids that aren't a safe path
 segment (concept and collection IRIs) are hashed for the document upload path.
 
 ### Adding a New Entity or Asset Type

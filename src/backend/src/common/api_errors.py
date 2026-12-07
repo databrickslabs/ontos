@@ -53,16 +53,21 @@ class InvalidStatusTransitionError(CodedValueError):
     code = 'invalid_status_transition'
 
 
+class VersioningRequiredError(CodedValueError):
+    """An edit of a non-draft product that breaks consumers: it needs a new version."""
+
+    code = 'versioning_required'
+
+    def __init__(self, message: str, change_analysis: Any, user_can_override: bool):
+        super().__init__(message)
+        self.change_analysis = change_analysis
+        self.user_can_override = user_can_override
+
+
 class UserTokenRequiredError(CodedValueError):
     """The request has no user (on-behalf-of) token to call Databricks with."""
 
     code = 'user_token_required'
-
-
-class UnsupportedEntityTypeError(CodedValueError):
-    """An entity type that a route's feature map does not cover."""
-
-    code = 'unsupported_entity_type'
 
 
 def _coded_cause(exc: BaseException) -> Optional[CodedValueError]:

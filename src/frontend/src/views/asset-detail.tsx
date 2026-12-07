@@ -13,6 +13,14 @@ import { Label } from '@/components/ui/label';
 import { TabsDetailSkeleton } from '@/components/common/list-view-skeleton';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { AssetDeleteDialog } from '@/components/assets/asset-delete-dialog';
+import { DescriptionSyncNotice } from '@/components/assets/description-sync-notice';
+import {
+  DescriptionResetDialog, canResetDescription,
+} from '@/components/assets/description-reset-dialog';
+import {
+  DescriptionHistoryPanel, hasDescriptionHistory,
+} from '@/components/assets/description-history-panel';
+import { DescriptionDriftNotice } from '@/components/assets/description-drift-notice';
 import DomainBadgeList from '@/components/ui/domain-badge-list';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { AssetRead } from '@/types/asset';
@@ -25,12 +33,12 @@ import { LineageEditor } from '@/components/common/lineage-editor';
 import { useTranslation } from 'react-i18next';
 import { useApi } from '@/hooks/use-api';
 import { RelativeDate } from '@/components/common/relative-date';
+import { MaturityPanel } from '@/components/data-products/maturity-panel';
 import { EntityTreePanel } from '@/components/common/entity-tree-panel';
 import { OwnershipPanel } from '@/components/common/ownership-panel';
 import { CommentSidebar } from '@/components/comments';
 import { RatingPanel } from '@/components/ratings';
 import EntityMetadataPanel from '@/components/metadata/entity-metadata-panel';
-import EntityCostsPanel from '@/components/costs/entity-costs-panel';
 import EntityQualityPanel from '@/components/quality/entity-quality-panel';
 import ConceptSelectDialog from '@/components/semantic/concept-select-dialog';
 import LinkedConceptChips from '@/components/semantic/linked-concept-chips';
@@ -113,6 +121,7 @@ export default function AssetDetailView() {
   const [relViewMode, setRelViewMode] = useState<'table' | 'graph'>('table');
   const [semanticLinks, setSemanticLinks] = useState<EntitySemanticLink[]>([]);
   const [iriDialogOpen, setIriDialogOpen] = useState(false);
+  const [isDescriptionResetOpen, setIsDescriptionResetOpen] = useState(false);
 
   const { get: apiGet, post: apiPost, delete: apiDelete } = useApi();
   const { t, i18n } = useTranslation(['assets', 'common']);
@@ -147,12 +156,21 @@ export default function AssetDetailView() {
 
   const isBusinessTerm = ontologyTypeName === 'BusinessTerm';
   const isPolicy = ontologyTypeName === 'Policy';
+  // Maturity levels apply to table and view assets (MATURITY_ASSET_TYPES in the backend)
+  const hasMaturity = entityType === 'Table' || entityType === 'View';
   const isLogicalEntity = ontologyTypeName === 'LogicalEntity';
 
-  const fetchAsset = useCallback(async () => {
+  // The description of a table, view or column on Databricks can be taken from Unity Catalog
+  const showDescriptionReset = canWrite && canResetDescription(entityType, asset?.platform);
+
+  // ``background``: refresh the asset in place, without the page-level spinner that would
+  // unmount an open dialog (a dialog showing what a partly failed action could not do)
+  const fetchAsset = useCallback(async (background: boolean = false) => {
     if (!assetId) return;
-    setLoading(true);
-    setError(null);
+    if (!background) {
+      setLoading(true);
+      setError(null);
+    }
     try {
       const [assetRes, linksRes] = await Promise.all([
         apiGet<AssetRead>(`/api/assets/${assetId}`),
@@ -162,9 +180,13 @@ export default function AssetDetailView() {
       setAsset(assetRes.data ?? null);
       setSemanticLinks(Array.isArray(linksRes.data) ? linksRes.data : []);
     } catch (err: any) {
-      setError(err.message || t('assets:detail.loadError'));
+      if (background) {
+        console.error('Could not refresh the asset', assetId, err);
+      } else {
+        setError(err.message || t('assets:detail.loadError'));
+      }
     } finally {
-      setLoading(false);
+      if (!background) setLoading(false);
     }
   }, [assetId, apiGet]);
 
@@ -312,6 +334,25 @@ export default function AssetDetailView() {
         {asset.description && (
           <p className="text-sm text-muted-foreground mt-2 max-w-2xl">{asset.description}</p>
         )}
+        <DescriptionSyncNotice
+          sync={asset.description_sync}
+          onUseUcComment={showDescriptionReset ? () => setIsDescriptionResetOpen(true) : undefined}
+        />
+        <DescriptionDriftNotice
+          assetId={asset.id}
+          assetTypeName={asset.asset_type_name}
+          enabled={showDescriptionReset}
+          refreshKey={asset.updated_at}
+          onReset={() => fetchAsset(true)}
+        />
+        {showDescriptionReset && !asset.description_sync && (
+          <Button
+            variant="link" size="sm" className="mt-1 h-auto p-0 text-xs"
+            onClick={() => setIsDescriptionResetOpen(true)}
+          >
+            {t('assets:descriptionReset.action')}
+          </Button>
+        )}
       </div>
 
       {/* Tabs */}
@@ -430,6 +471,24 @@ export default function AssetDetailView() {
               )}
             </CardContent>
           </Card>
+
+          {/* Maturity of a table or view: current and next level, each gate and why it failed */}
+          {hasMaturity && (
+            <div data-testid="asset-maturity">
+              <MaturityPanel entityType="Asset" entityId={asset.id} />
+            </div>
+          )}
+
+          {/* Who changed the description of a table, view or column, and restore a version */}
+          {hasDescriptionHistory(entityType) && (
+            <DescriptionHistoryPanel
+              assetId={asset.id}
+              currentDescription={asset.description}
+              canRestore={canWrite}
+              refreshKey={asset.updated_at}
+              onRestored={() => fetchAsset(true)}
+            />
+          )}
 
           {/* Type-specific: BusinessTerm - Definition & Synonyms */}
           {isBusinessTerm && asset.properties && (
@@ -606,9 +665,6 @@ export default function AssetDetailView() {
         allowSubmit
       />
 
-      {/* Costs Panel */}
-      <EntityCostsPanel entityId={assetId!} entityType="asset" />
-
       {/* Quality Panel */}
       <EntityQualityPanel entityId={assetId!} entityType="asset" />
 
@@ -622,6 +678,16 @@ export default function AssetDetailView() {
           assetTypeName={asset.asset_type_name || 'Asset'}
           assetTypeIri={ontologyIri}
           asset={asset}
+        />
+      )}
+
+      {/* Replace the description with the Unity Catalog comment */}
+      {asset && showDescriptionReset && (
+        <DescriptionResetDialog
+          assetId={asset.id}
+          open={isDescriptionResetOpen}
+          onOpenChange={setIsDescriptionResetOpen}
+          onReset={() => fetchAsset(true)}
         />
       )}
 

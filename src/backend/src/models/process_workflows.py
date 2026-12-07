@@ -8,7 +8,7 @@ import json
 from datetime import datetime
 from enum import Enum
 from typing import Any, Dict, List, Optional, Union
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, Field, PrivateAttr, field_validator, model_validator
 import uuid
 
 from src.common.logging import get_logger
@@ -138,6 +138,9 @@ class StepType(str, Enum):
     DELIVER = "deliver"
     GRANT_PERMISSIONS = "grant_permissions"  # Process workflow: grant UC permissions via SP workspace client
     ON_BEHALF_OF = "on_behalf_of"  # Approval workflow: capture self/group/SP principal at wizard start ()
+    # Process workflow: bulk maturity evaluation of table and view assets (#1414), for
+    # scheduled and manual workflows
+    EVALUATE_ASSET_MATURITY = "evaluate_asset_maturity"
 
 
 # Steps that end a process workflow run with their own outcome. They have no next
@@ -186,7 +189,7 @@ class StepExecutionStatus(str, Enum):
 # --- Trigger Configuration ---
 
 class GateErrorMode(str, Enum):
-    """What a ``before_status_change`` gate does when evaluating it raises."""
+    """What a ``before_status_change`` or ``before_update`` gate does when evaluating it raises."""
     FAIL_OPEN = "fail_open"  # The transition proceeds (the error is logged and audited)
     FAIL_CLOSED = "fail_closed"  # The transition is refused
 
@@ -224,15 +227,24 @@ class WorkflowTrigger(BaseModel):
     to_status: Optional[str] = Field(None, description="Status to transition to (for status change triggers)")
 
     # For scheduled
-    schedule: Optional[str] = Field(None, description="Cron expression for scheduled triggers")
+    schedule: Optional[str] = Field(
+        None,
+        description=(
+            "scheduled only: Quartz cron expression (sec min hour day-of-month month "
+            "day-of-week [year]), e.g. '0 30 2 * * ?'; see common/quartz_cron.py"
+        ),
+    )
+    timezone: Optional[str] = Field(
+        None, description="scheduled only: IANA timezone of the schedule; empty means UTC",
+    )
 
-    # For before_status_change
+    # For before_status_change and before_update
     on_error: GateErrorMode = Field(
         GateErrorMode.FAIL_OPEN,
         description=(
-            "before_status_change only: what happens when evaluating this gate raises. "
-            "fail_open lets the transition proceed, fail_closed refuses it. "
-            "A gate that fails normally blocks in both modes."
+            "before_status_change and before_update: what happens when evaluating this "
+            "gate raises. fail_open lets the transition or update proceed, fail_closed "
+            "refuses it. A gate that fails normally blocks in both modes."
         ),
     )
     disabled_for: GateExemptions = Field(
@@ -519,17 +531,15 @@ class ConditionalStepConfig(BaseModel):
 
 
 class ScriptStepConfig(BaseModel):
-    """Configuration for script execution steps."""
-    language: str = Field(default="python", description="Script language: 'python' or 'sql'")
-    code: str = Field(..., description="Script code to execute")
-    timeout_seconds: int = Field(default=60, description="Execution timeout")
-    
+    """Configuration for script execution steps (SQL; Python steps are disabled)."""
+    language: str = Field(default="sql", description="Script language: 'sql'")
+    code: str = Field(..., description="SQL statement; ${...} values are bound as parameters")
+
     class Config:
         json_schema_extra = {
             "example": {
-                "language": "python",
-                "code": "result = {'passed': True, 'data': {'status': 'ok'}}",
-                "timeout_seconds": 30
+                "language": "sql",
+                "code": "SELECT COUNT(*) FROM ${entity_id} WHERE owner = ${user_email}",
             }
         }
 
@@ -728,6 +738,10 @@ class TriggerContext(BaseModel):
     from_status: Optional[str] = None
     to_status: Optional[str] = None
 
+    # before_update: the entity's tags and the pending tag removals after the
+    # gates that already ran, so the next gate starts from them (not stored)
+    _update_gate_tags: Optional[Dict[str, Any]] = PrivateAttr(default=None)
+
 
 class WorkflowStepExecutionResult(BaseModel):
     """Result of a step execution."""
@@ -741,6 +755,8 @@ class WorkflowStepExecutionResult(BaseModel):
     passed: Optional[bool] = None
     result_data: Optional[Dict[str, Any]] = None
     error_message: Optional[str] = None
+    # The step's message (results recorded before it was stored have none)
+    message: Optional[str] = None
     duration_ms: Optional[float] = None
     started_at: Optional[datetime] = None
     finished_at: Optional[datetime] = None

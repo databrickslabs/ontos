@@ -1,4 +1,15 @@
 {
+  "clarification": {
+    "button": "確認を依頼",
+    "messageRequiredTitle": "メッセージが必要です",
+    "messageRequiredDesc": "申請者に確認してほしい内容を入力してください。",
+    "requestedTitle": "確認を依頼しました",
+    "requestedDesc": "'{{name}}' について、申請者に追加情報を依頼しました。",
+    "errors": {
+      "clarify_not_supported": "この承認ステップでは確認依頼は使用できません。",
+      "clarification_message_required": "確認依頼には申請者宛てのメッセージが必要です。"
+    }
+  },
   "designer": {
     "newWorkflow": "新規ワークフロー",
     "newStepName": "新規 {{type}} ステップ",
@@ -85,6 +96,7 @@
       "create_asset_review": "アセットレビュー",
       "webhook": "Webhook",
       "grant_permissions": "権限を付与",
+      "evaluate_asset_maturity": "アセットの成熟度を評価",
       "on_behalf_of": "代理",
       "legal_document": "法的文書",
       "acknowledgement_checklist": "確認チェックリスト",
@@ -115,6 +127,10 @@
       "descriptionPlaceholder": "ワークフローの説明",
       "failClosed": "このゲートを評価できない場合は遷移を拒否する",
       "failClosedHint": "Fail closed: このゲートの評価でエラーが発生した場合（通常の失敗ではない場合）、ステータス変更は拒否されます。オフ（fail open）の場合、変更は実行され、エラーはログと監査に記録されます。",
+      "updateGate": {
+        "failClosed": "このゲートを評価できない場合は更新を拒否する",
+        "failClosedHint": "Fail closed: このゲートの評価でエラーが発生した場合（通常の失敗ではない場合）、更新は拒否されます。オフ（fail open）の場合、更新は実行され、エラーはログと監査に記録されます。"
+      },
       "disabledFor": {
         "title": "無効にする対象",
         "hint": "このゲートは、ここに挙げたドメイン、データプロダクト、データコントラクトでは実行されません（ドメインはその配下のプロダクトとコントラクトを含みます）。スキップはすべてログと監査に記録されます。",
@@ -309,25 +325,22 @@
         "sql": "SQL"
       },
       "code": "コード",
-      "pythonPlaceholder": "if not entity.get('description'):\n    result = {'passed': False, 'message': 'Missing description'}",
-      "sqlPlaceholder": "SELECT COUNT(*) FROM ${entity_id}",
-      "timeout": "タイムアウト（秒）",
-      "timeoutHelp": "スクリプトの実行がこれより長くなるとステップは失敗します。",
-      "variablesTitle": "使用できる変数",
-      "pythonVariables": {
-        "entity": "エンティティのデータ（辞書）",
-        "entity_type": "エンティティの種類",
-        "entity_id": "エンティティの ID",
-        "entity_name": "エンティティの名前",
-        "user_email": "ワークフローを起動したユーザーのメール",
-        "step_results": "実行済みのステップの結果（ステップ ID ごと）"
-      },
-      "pythonResultHelp": "result を設定して分岐を選びます。result = {'passed': False, 'message': '...'} は Fail の分岐に進み、result がなければステップは成功します。使えるのは基本的な組み込み関数だけで、import、ファイル、ネットワークは使えません。",
-      "sqlHelp": "設定で指定した SQL ウェアハウスで実行されます。${variable} のプレースホルダーは実行前に置き換えられ、ステートメントが成功するとステップは成功します。ステートメントの待機は最大 50 秒です。",
+      "sqlPlaceholder": "SELECT COUNT(*) FROM ${entity_id} WHERE owner = ${user_email}",
+      "sqlHelp": "設定で指定した SQL ウェアハウスで実行されます。各 ${variable} は SQL に貼り付けられず、パラメーターとしてウェアハウスに送られます。値を置く位置 (owner = ${user_email})、またはテーブル名として FROM や JOIN の後に書いてください。ステートメントが成功するとステップは成功します。ステートメントは最大 50 秒待機します。",
       "errors": {
         "script_code_required": "スクリプトのコードを入力してください。",
-        "script_timeout_invalid": "{{minimum}} 以上の整数（秒）を入力してください。",
         "script_language_unsupported": "言語 \"{{language}}\" はサポートされていません。サポート対象: {{supported}}。"
+      }
+    },
+    "scriptStepSafety": {
+      "placeholderRules": "プレースホルダーは引用符やバッククォートの中 ('%${entity_name}%')、長い名前の一部 (main.${entity_id})、IN (...) のリスト全体には使えません。代わりに concat('%', ${entity_name}, '%')、IDENTIFIER(concat('main.', ${entity_id}))、array_contains(from_json(${variable}, 'array<string>'), column) と書いてください。 DATE '${entity_name}' のような型付きリテラルにも使えません。CAST('${entity_name}' AS DATE) と書いてください。 それ以外の位置のテーブル名には IDENTIFIER(${entity_id}) と書いてください。値はその中にバインドされます。",
+      "errors": {
+        "script_python_disabled": "Python スクリプトステップは無効です。ステップを SQL で書き直すか、削除してください。",
+        "script_sql_placeholder_in_quotes": "プレースホルダー {{placeholder}} が引用符またはバッククォートの中にあり、値をパラメーターとして送れません。単独で書いてください: name = {{placeholder}}、concat('%', {{placeholder}}, '%')、または IDENTIFIER({{placeholder}})。",
+        "script_sql_placeholder_in_identifier": "プレースホルダー {{placeholder}} が長い名前の一部になっています。IDENTIFIER(...) で名前を組み立ててください。例: IDENTIFIER(concat('main.', {{placeholder}}))。",
+        "script_sql_placeholder_as_list": "プレースホルダー {{placeholder}} が IN (...) のリスト全体ですが、値は 1 つのテキストです。1 つの値には = {{placeholder}}、JSON リストには array_contains(from_json({{placeholder}}, 'array<string>'), column) を使ってください。",
+        "script_sql_placeholder_typed_literal": "プレースホルダー {{placeholder}} は型付きまたは接頭辞付きリテラル ({{keyword}} '...') のテキストで、パラメーターを受け付けません。CAST('{{placeholder}}' AS DATE) (または必要な型) を使ってください。",
+        "script_sql_placeholder_name_position": "プレースホルダー {{placeholder}} はカタログまたはスキーマ名の位置 (IN、CATALOG、SCHEMA、DATABASE、USE の後) にあり、パラメーターを受け付けません。IDENTIFIER({{placeholder}}) と書いてください。"
       }
     },
     "validationIssues": {
@@ -337,6 +350,9 @@
       "stepConfigMissing": "ステップ「{{step}}」に必須の設定がありません: {{fields}}。",
       "assignTagValueSourceUnknown": "ステップ「{{step}}」は不明な値ソース「{{source}}」を使用しています。",
       "policyCheckPolicyMissing": "ステップ「{{step}}」には既存のコンプライアンスポリシーが必要です。ステップの設定で選択してください。",
+      "updateGate": {
+        "stepNotAllowed": "ステップ「{{step}}」({{type}}) は before update ゲートでは実行できません。更新が拒否されても、その処理は実行済みのまま残ります。ステップを削除するか、on update ワークフローに移してください。"
+      },
       "branch": {
         "on_pass": "成功時",
         "on_fail": "失敗時"
@@ -361,8 +377,13 @@
       "terminalStepHasNext": "ステップ「{{step}}」はワークフローを終了するため、「{{target}}」へのリンクは無視され、保存時に削除されます。",
       "conditionalBranchMissing": "条件「{{step}}」の{{branch}}の分岐にステップがありません。条件が{{branch}}のとき、ワークフローは成功として終了します。",
       "unreachableSteps": "最初のステップからたどれないステップがあります: {{steps}}。",
+      "assignTagKeyUnknown": "ステップ \"{{step}}\" はタグ \"{{key}}\" を割り当てますが、このタグはタグカタログにありません。タグを作成するまでこのステップは失敗します。",
       "storedEntityTypeUnknown": "トリガーには、もう存在しないエンティティタイプ「{{entityType}}」が含まれています。このタイプでは一度も起動しません。",
       "storedEntityTypeUnsupported": "{{trigger}} トリガーは {{entity}} では一度も起動しません。"
+    },
+    "llmCheckIssues": {
+      "policyCheckUsesLlmCheck": "ステップ「{{step}}」は LLM_CHECK を使用するポリシーをチェックします。LLM_CHECK はコンプライアンス実行でのみ評価されるため、このステップはすべてのエンティティを不合格にします。LLM_CHECK を使用しないポリシーを選択してください。",
+      "validationRuleUsesLlmCheck": "ステップ「{{step}}」のルールは LLM_CHECK を使用しています。LLM_CHECK はコンプライアンスの実行でのみ評価されるため、このステップはすべてのエンティティで不合格になります。ルールから LLM_CHECK を外してください。"
     }
   },
   "approvalResponse": {
@@ -372,6 +393,13 @@
     "adjustTerms": "承認条件を調整",
     "durationDays": "期間（日）",
     "permissionLevel": "権限レベル",
+    "accessDecision": {
+      "adminHint": "管理者は自分のリクエストを判断し、リクエストより多くを付与できます。監査ログにはオーバーライドとして記録されます。",
+      "failedTitle": "判断は記録されましたが、アクセスはまだ更新されていません",
+      "failed": "ワークフローには判断が記録されましたが、アクセスリクエストを更新できませんでした。自動的に再試行されます。",
+      "narrowedTitle": "前のステップで条件が縮小されました",
+      "narrowed": "前の承認ステップが、選択した内容より少ない付与を行いました: {{granted_level}}、{{granted_days}} 日間(送信: {{sent_level}}、{{sent_days}} 日間)。"
+    },
     "reasonLabel": "承認または却下の理由",
     "reasonPlaceholder": "理由を入力...",
     "approved": "承認済み",
@@ -398,6 +426,13 @@
       "waitingForApprovers_other": "あと {{count}} 人の承認者を待っています。"
     },
     "errors": {
+      "access_request_already_decided": "このアクセスリクエストはすでに判断済みです。",
+      "access_terms_duration_not_allowed": "{{days}} 日は許可された期間ではありません (許可: {{allowed}})。",
+      "access_terms_exceed_requested_duration": "付与できるのはリクエストされた {{requested}} 日までです。",
+      "access_terms_exceed_requested_permission": "付与できるのはリクエストされたレベル ({{requested}}) までです。",
+      "access_terms_invalid_duration": "期間は {{min}} 日から {{max}} 日の間で指定してください。",
+      "access_terms_invalid_permission": "この権限レベルは付与できません。",
+      "own_access_request_approval": "自分のアクセスリクエストは判断できません。",
       "own_owner_approval": "この承認は所有者が行います。ご自身のリクエストは承認できません。",
       "own_change_request_approval": "自分の変更リクエストは承認できません。",
       "approval_already_decided": "この承認はすでにあなたが判断済みです。",
@@ -522,6 +557,22 @@
       "previewCancelled": "プレビューをキャンセルしました"
     }
   },
+  "assetMaturityStep": {
+    "catalog": "カタログ",
+    "catalogPlaceholder": "すべてのカタログ",
+    "schema": "スキーマ",
+    "schemaPlaceholder": "すべてのスキーマ（カタログが必要）",
+    "help": "この範囲のテーブル、ビュー、メトリックビューのアセットの成熟度を「設定 > 成熟度レベル」と同様に評価し、件数をステップの結果に記録します。定期的に実行するにはスケジュールトリガーを使用します。",
+    "identityNote": "この実行はアプリの ID で Unity Catalog のテーブルを読み取ります。このワークフローの保存、有効化、実行には設定への書き込み権限が必要です。",
+    "triggerHint": "このステップはスケジュールおよび手動のワークフローでのみ実行されます。",
+    "allCatalogs": "すべてのカタログ",
+    "triggerUnsupported": "ステップ '{{step}}' はアセットの成熟度を評価します。これはスケジュールおよび手動のワークフローでのみ実行され、{{trigger}} では実行されません。",
+    "permissionRequired": "このワークフローはアセットの成熟度評価を実行します。保存、有効化、実行には設定への書き込み権限が必要です。",
+    "summary": "{{total}} 件中 {{evaluated}} 件のアセットを評価：レベル変更 {{changed}} 件、スキップ {{skipped}} 件、エラー {{errors}} 件",
+    "errors": {
+      "maturity_bulk_scope_invalid": "スキーマにはカタログを入力してください（ドットやバッククォートは使用できません）。"
+    }
+  },
   "entityTypeSelect": {
     "label": "適用対象",
     "helper": "これがどの種類のオブジェクトで発動するか",
@@ -542,7 +593,12 @@
     "removedStepsHint": "これらのステップはこの実行で実行され、その後ワークフローから削除されました。",
     "stepErrors": {
       "rule_where_evaluation_failed": "ポリシー '{{policyName}}' の WHERE 句を {{entityType}} {{entityId}} で評価できませんでした",
+      "tag_not_found": "タグ '{{tag}}' がタグカタログに見つからなかったため、割り当てませんでした",
+      "update_gate_step_not_allowed": "{{stepType}} ステップは before update ゲートでは実行できません。更新が拒否されても、その処理は実行済みのまま残ります。ステップを削除するか、on update ワークフローに移してください。",
       "approval_rejected": "リクエストが却下されました",
+      "maturity_bulk_run_in_progress": "アセット成熟度の一括評価がすでに実行中のため、この実行は開始されませんでした",
+      "maturity_bulk_scope_invalid": "ステップのカタログまたはスキーマが無効です",
+      "maturity_bulk_run_failed": "アセット成熟度の一括評価に失敗しました。詳細はサーバーログを参照してください",
       "output_port_contracts_missing": "公開できません: 出力ポート {{ports}} にはデータコントラクトを割り当てる必要があります",
       "output_port_contracts_unapproved": "公開できません: 次の出力ポートには未承認のコントラクトがあります: {{ports}}。先にコントラクトを承認してください。",
       "rule_entity_load_failed": "ルールを評価するために {{entityType}} {{entityId}} を読み込めませんでした",
@@ -700,6 +756,33 @@
       "suffix": "以上が、このワークフローを表示・実行するために必要です。「設定」→「ロール」で設定してください。"
     }
   },
+  "triggerSchedule": {
+    "cronLabel": "スケジュール (Quartz cron)",
+    "cronHint": "6 または 7 個のフィールド: 秒 分 時 日 月 曜日 [年]。例: {{example}} は毎日 06:00 に実行されます。秒は 0 にする必要があり、実行間隔は 5 分以上必要です。",
+    "timezoneLabel": "タイムゾーン",
+    "timezoneHint": "Europe/Berlin や America/Sao_Paulo などの IANA 名。空欄の場合は UTC です。",
+    "fields": {
+      "second": "秒",
+      "minute": "分",
+      "hour": "時",
+      "day_of_month": "日",
+      "month": "月",
+      "day_of_week": "曜日",
+      "year": "年"
+    },
+    "errors": {
+      "schedule_required": "スケジュールトリガーには cron 式が必要です。",
+      "cron_field_count": "Quartz cron 式のフィールドは 6 または 7 個です。この式は {{fields}} 個です。",
+      "cron_invalid_field": "「{{value}}」は {{field}} フィールドでは無効です。",
+      "cron_day_fields_conflict": "「?」は日フィールドと曜日フィールドのどちらか一方だけに指定してください。",
+      "cron_seconds_not_zero": "秒フィールドは 0 にする必要があります。実行は分の始まりに開始されます。",
+      "cron_unsupported_character": "{{field}} フィールドの「{{character}}」はワークフローのスケジュールではサポートされていません。",
+      "cron_invalid": "有効な Quartz cron 式ではありません。",
+      "cron_no_upcoming_runs": "この cron 式には今後の実行がありません。",
+      "cron_interval_too_short": "スケジュール実行の間隔は {{minutes}} 分以上必要です。",
+      "timezone_invalid": "不明なタイムゾーン「{{timezone}}」です。Europe/Berlin などの IANA 名を使用してください。"
+    }
+  },
   "view": {
     "subtitle": "検証、承認、通知のための自動化ワークフローを設定します。",
     "readOnlyAccess": "（読み取り専用アクセス）",
@@ -853,6 +936,7 @@
       "rejectResumeSuccess": "ワークフローを却下して再開しました",
       "rejectFailed": "ワークフローの却下に失敗しました",
       "forceDecisionRequireAll": "このステップは承認者だけが判断できます（全員の判断が必要です）。代わりに実行をキャンセルできます。",
+      "forceDecisionAccessRequest": "アクセスリクエストは承認者が判断します。ここから強制できません。",
       "noChanges": "変更なし",
       "allAlreadyEnabled": "選択したワークフローはすべてすでに有効です。",
       "allAlreadyDisabled": "選択したワークフローはすべてすでに無効です。",

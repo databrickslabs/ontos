@@ -48,7 +48,8 @@ def test_frontend_metadata_kinds_are_accepted():
         assert kind in METADATA_ENTITY_TYPES
 
 
-def test_costs_accept_assets():
-    item = CostItemCreate(entity_id="x", entity_type="asset", cost_center="STORAGE",
-                          amount_cents=100, currency="USD", start_month="2026-10-01")
-    assert item.entity_type == "asset"
+def test_costs_do_not_accept_assets():
+    # Cost items are canonical for domains, products and contracts only (#1577).
+    with pytest.raises(ValidationError):
+        CostItemCreate(entity_id="x", entity_type="asset", cost_center="STORAGE",
+                       amount_cents=100, currency="USD", start_month="2026-10-01")

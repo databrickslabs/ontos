@@ -156,6 +156,26 @@ def test_a_v302_export_nests_the_options_and_validates(db_session):
     assert _errors(exported, "odcs-json-schema-v3.0.2-strict.json") == []
 
 
+@pytest.mark.parametrize("stored", ["v3.0.2", "3.0.2"])
+def test_a_v302_row_stored_without_its_v_nests_the_options_in_the_export(db_session, stored):
+    """A row stored before the apiVersion spelling fix (#1550) holds '3.0.2'. The export
+    writes it as v3.0.2, so its type options must be nested as for 'v3.0.2' (the control)."""
+    manager, cid = _upload(db_session, _v302(_document(api_version="v3.0.2", nested=False)))
+    db_session.get(DataContractDb, cid).api_version = stored  # as an older build stored it
+    db_session.commit()
+    db_session.expire_all()
+
+    exported = manager.build_odcs_from_db(
+        db_session.get(DataContractDb, cid), db_session, for_export=True)
+
+    assert exported["apiVersion"] == "v3.0.2"
+    code = _columns(exported)["code"]
+    assert code["logicalTypeOptions"]["maxLength"] == 8
+    assert "maxLength" not in code
+    assert _errors(exported, "odcs-json-schema-v3.0.2.json") == []
+    assert _errors(exported, "odcs-json-schema-v3.0.2-strict.json") == []
+
+
 @pytest.mark.parametrize("schema_file", [
     "odcs-json-schema-v3.0.2.json", "odcs-json-schema-v3.0.2-strict.json",
 ])

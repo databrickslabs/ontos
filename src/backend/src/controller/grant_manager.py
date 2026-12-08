@@ -250,7 +250,7 @@ class GrantManager:
                 "Missing required fields: principal, privileges, securable_name",
                 fields=['principal', 'privileges', 'securable_name'],
             )
-        
+
         sdk_securable_type, sdk_privileges, invalid = self._validate_request(
             securable_type, privileges, securable_name
         )
@@ -346,7 +346,7 @@ class GrantManager:
                 "Missing required fields: principal, securable_name",
                 fields=['principal', 'securable_name'],
             )
-        
+
         sdk_securable_type, sdk_privileges, invalid = self._validate_request(
             securable_type, privileges, securable_name
         )
@@ -458,7 +458,7 @@ class GrantManager:
             return self._failure(
                 "workspace_client_unavailable", "Workspace client not available"
             )
-        
+
         if (securable_type or "").strip().lower() not in _PERMISSIONS_SECURABLE_TYPES:
             logger.warning(f"Unsupported securable type: {securable_type}")
             return self._failure(

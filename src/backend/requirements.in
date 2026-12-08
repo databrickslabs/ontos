@@ -12,7 +12,7 @@ databricks-sql-connector>=4.5.0
 # Gradio 4.44.0 in the Databricks Apps image requires pandas below 3.
 # Ontos does not import pandas directly; keep the transitive dependency on the
 # managed-image-compatible line.
-pandas>=2.3.3,<3
+pandas>=3.1.2,<4
 numpy>=2.2.2
 python-dateutil>=2.8.2
 croniter>=6.0.0

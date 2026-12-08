@@ -167,6 +167,15 @@ def test_a_model_service_with_a_serving_endpoints_base_url_is_flagged(mock_opena
     assert any(UNITY_GATEWAY_PATH in r.getMessage() for r in caplog.records)
 
 
+@patch("src.common.llm_client.OpenAI")
+def test_an_endpoint_name_with_a_gateway_base_url_is_flagged(mock_openai, caplog):
+    settings = _settings("databricks-x", base_url=f"{HOST}{UNITY_GATEWAY_PATH}")
+    with caplog.at_level(logging.WARNING):
+        create_openai_client(settings)
+
+    assert any("three-part name" in r.getMessage() for r in caplog.records)
+
+
 # --- LLM_CHECK -----------------------------------------------------------------
 
 
@@ -268,3 +277,17 @@ def test_a_saved_legacy_endpoint_over_a_model_service_is_logged_at_load(
 
     assert settings.LLM_ENDPOINT == "databricks-claude-sonnet-4-5"
     assert any("overrides the app's model service" in r.getMessage() for r in caplog.records)
+
+
+def test_a_saved_model_service_is_not_reported_at_load(db_session, test_settings, caplog):
+    from src.repositories.app_settings_repository import app_settings_repo
+
+    app_settings_repo.set(db_session, "LLM_ENDPOINT", "main.genai.ask-ontos")
+    db_session.commit()
+    manager, settings = _settings_manager(db_session, test_settings, "system.ai.x")
+
+    with caplog.at_level(logging.WARNING):
+        manager._load_persisted_settings()
+
+    assert settings.LLM_ENDPOINT == "main.genai.ask-ontos"
+    assert not any("legacy" in r.getMessage() for r in caplog.records)

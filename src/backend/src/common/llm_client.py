@@ -21,7 +21,7 @@ See https://docs.databricks.com/aws/en/ai-gateway/migrate-to-unity-gateway
 import os
 import re
 from dataclasses import dataclass
-from typing import Any, Optional
+from typing import Any
 from urllib.parse import urlparse
 
 from openai import OpenAI
@@ -50,7 +50,7 @@ SYSTEM_MODEL_SERVICE_SCHEMA = "system.ai"
 _warned_legacy: set = set()
 
 
-def llm_model_name(settings: Any) -> Optional[str]:
+def llm_model_name(settings: Any) -> str | None:
     """``LLM_ENDPOINT``, trimmed (None when unset or not a string)."""
     value = getattr(settings, "LLM_ENDPOINT", None)
     if not isinstance(value, str):
@@ -58,12 +58,12 @@ def llm_model_name(settings: Any) -> Optional[str]:
     return value.strip() or None
 
 
-def is_model_service_name(name: Optional[str]) -> bool:
+def is_model_service_name(name: str | None) -> bool:
     """Whether ``name`` is a three-part Unity Gateway model-service name."""
     return isinstance(name, str) and bool(_MODEL_SERVICE_NAME.match(name.strip()))
 
 
-def suggested_model_service(endpoint: Optional[str]) -> Optional[str]:
+def suggested_model_service(endpoint: str | None) -> str | None:
     """The ``system.ai`` model service that replaces a legacy ``databricks-*`` endpoint.
 
     Only Databricks-hosted pay-per-token endpoints have a known replacement
@@ -76,11 +76,11 @@ def suggested_model_service(endpoint: Optional[str]) -> Optional[str]:
     endpoint = endpoint.strip()
     if is_model_service_name(endpoint) or not endpoint.startswith(_LEGACY_PPT_PREFIX):
         return None
-    model = endpoint[len(_LEGACY_PPT_PREFIX):]
+    model = endpoint[len(_LEGACY_PPT_PREFIX) :]
     return f"{SYSTEM_MODEL_SERVICE_SCHEMA}.{model}" if model else None
 
 
-def _workspace_url(settings: Any) -> Optional[str]:
+def _workspace_url(settings: Any) -> str | None:
     host = getattr(settings, "DATABRICKS_HOST", None)
     if not isinstance(host, str) or not host.strip():
         return None
@@ -94,11 +94,11 @@ def _workspace_url(settings: Any) -> Optional[str]:
 class LlmTarget:
     """Where the LLM calls go: the ``model`` argument and the client base URL."""
 
-    model: Optional[str]
+    model: str | None
     kind: str
-    base_url: Optional[str]
+    base_url: str | None
     base_url_overridden: bool = False
-    suggested_model_service: Optional[str] = None
+    suggested_model_service: str | None = None
 
     @property
     def deprecated(self) -> bool:
@@ -162,7 +162,8 @@ def log_legacy_target(target: LlmTarget) -> None:
         "LLM_ENDPOINT %r is a legacy Model Serving endpoint; legacy pay-per-token "
         "endpoints reach end of life.%s, granted EXECUTE to the app's identity. "
         "See https://docs.databricks.com/aws/en/ai-gateway/migrate-to-unity-gateway",
-        target.model, hint,
+        target.model,
+        hint,
     )
 
 
@@ -175,7 +176,9 @@ def _check_route_matches(target: LlmTarget) -> None:
         logger.warning(
             "LLM_ENDPOINT %r is a model service but LLM_BASE_URL points at %s; "
             "model services are called through %s. Unset LLM_BASE_URL to derive it.",
-            target.model, SERVING_ENDPOINTS_PATH, UNITY_GATEWAY_PATH,
+            target.model,
+            SERVING_ENDPOINTS_PATH,
+            UNITY_GATEWAY_PATH,
         )
     elif target.kind == TARGET_SERVING_ENDPOINT and "/ai-gateway/" in f"{path}/":
         logger.warning(
@@ -188,7 +191,7 @@ def _check_route_matches(target: LlmTarget) -> None:
 def create_openai_client(
     settings: Settings,
     *,
-    user_token: Optional[str] = None,
+    user_token: str | None = None,
 ):
     """Create an OpenAI client authenticated against the configured LLM target.
 
@@ -263,7 +266,9 @@ def create_openai_client(
     token_source = "user_token" if user_token else "settings/env"
     logger.info(
         "Creating OpenAI client — base_url=%s, target=%s, auth=%s",
-        base_url, target.kind, token_source,
+        base_url,
+        target.kind,
+        token_source,
     )
 
     return OpenAI(api_key=token, base_url=base_url)

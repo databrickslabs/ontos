@@ -5,6 +5,7 @@ calls to ``<host>/ai-gateway/mlflow/v1``; a legacy endpoint name still goes to
 ``<host>/serving-endpoints`` and is reported as deprecated, with the
 ``system.ai`` replacement for a ``databricks-*`` pay-per-token endpoint.
 """
+
 import logging
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
@@ -30,8 +31,11 @@ HOST = "https://adb-1.azuredatabricks.net"
 
 def _settings(endpoint=None, base_url=None, host=HOST, token="dapi-test"):
     return SimpleNamespace(
-        LLM_ENDPOINT=endpoint, LLM_BASE_URL=base_url, DATABRICKS_HOST=host,
-        DATABRICKS_TOKEN=token, DATABRICKS_CONFIG_PROFILE=None,
+        LLM_ENDPOINT=endpoint,
+        LLM_BASE_URL=base_url,
+        DATABRICKS_HOST=host,
+        DATABRICKS_TOKEN=token,
+        DATABRICKS_CONFIG_PROFILE=None,
     )
 
 
@@ -45,34 +49,40 @@ def _fresh_legacy_warnings():
 # --- Model-service naming ------------------------------------------------------
 
 
-@pytest.mark.parametrize("name, expected", [
-    ("system.ai.claude-sonnet-4-5", True),
-    ("main.genai.ask-ontos", True),
-    ("  system.ai.gpt-oss-20b  ", True),
-    ("databricks-claude-sonnet-4-5", False),
-    ("my-endpoint", False),
-    ("system.ai", False),
-    ("a.b.c.d", False),
-    ("a..c", False),
-    ("system.ai.my model", False),
-    ("`system`.`ai`.`x`", False),
-    ("", False),
-    (None, False),
-    (42, False),
-])
+@pytest.mark.parametrize(
+    "name, expected",
+    [
+        ("system.ai.claude-sonnet-4-5", True),
+        ("main.genai.ask-ontos", True),
+        ("  system.ai.gpt-oss-20b  ", True),
+        ("databricks-claude-sonnet-4-5", False),
+        ("my-endpoint", False),
+        ("system.ai", False),
+        ("a.b.c.d", False),
+        ("a..c", False),
+        ("system.ai.my model", False),
+        ("`system`.`ai`.`x`", False),
+        ("", False),
+        (None, False),
+        (42, False),
+    ],
+)
 def test_model_service_names_have_three_parts(name, expected):
     assert is_model_service_name(name) is expected
 
 
-@pytest.mark.parametrize("endpoint, expected", [
-    ("databricks-claude-sonnet-4-5", "system.ai.claude-sonnet-4-5"),
-    ("databricks-gpt-oss-20b", "system.ai.gpt-oss-20b"),
-    (" databricks-gpt-oss-20b ", "system.ai.gpt-oss-20b"),
-    ("databricks-", None),
-    ("my-custom-endpoint", None),
-    ("system.ai.claude-sonnet-4-5", None),
-    (None, None),
-])
+@pytest.mark.parametrize(
+    "endpoint, expected",
+    [
+        ("databricks-claude-sonnet-4-5", "system.ai.claude-sonnet-4-5"),
+        ("databricks-gpt-oss-20b", "system.ai.gpt-oss-20b"),
+        (" databricks-gpt-oss-20b ", "system.ai.gpt-oss-20b"),
+        ("databricks-", None),
+        ("my-custom-endpoint", None),
+        ("system.ai.claude-sonnet-4-5", None),
+        (None, None),
+    ],
+)
 def test_only_databricks_hosted_endpoints_get_a_suggested_model_service(endpoint, expected):
     assert suggested_model_service(endpoint) == expected
 
@@ -128,8 +138,12 @@ def test_the_public_view_has_the_route_not_the_host():
     view = resolve_llm_target(_settings("system.ai.x")).as_public_dict()
 
     assert view == {
-        "kind": TARGET_MODEL_SERVICE, "model": "system.ai.x", "route": UNITY_GATEWAY_PATH,
-        "base_url_overridden": False, "deprecated": False, "suggested_model_service": None,
+        "kind": TARGET_MODEL_SERVICE,
+        "model": "system.ai.x",
+        "route": UNITY_GATEWAY_PATH,
+        "base_url_overridden": False,
+        "deprecated": False,
+        "suggested_model_service": None,
     }
 
 
@@ -264,7 +278,9 @@ def test_clearing_the_saved_endpoint_returns_to_the_app_model_service(db_session
 
 
 def test_a_saved_legacy_endpoint_over_a_model_service_is_logged_at_load(
-    db_session, test_settings, caplog,
+    db_session,
+    test_settings,
+    caplog,
 ):
     from src.repositories.app_settings_repository import app_settings_repo
 

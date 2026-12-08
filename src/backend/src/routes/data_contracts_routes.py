@@ -4139,6 +4139,43 @@ async def clone_contract_for_new_version(
         raise HTTPException(status_code=500, detail="Failed to clone contract")
 
 
+@router.post('/data-contracts/validate', response_model=dict)
+async def validate_contract_files(
+    db: DBSessionDep,
+    files: List[UploadFile] = File(...),
+    manager: DataContractsManager = Depends(get_data_contracts_manager),
+    _: bool = Depends(PermissionChecker('data-contracts', FeatureAccessLevel.READ_ONLY)),
+):
+    """Check ODCS contract files before they are committed; nothing is imported.
+
+    For a pre-commit hook or pull-request pipeline of a contracts repository:
+    each contract is checked against what an upload accepts (kind, apiVersion,
+    the ODCS schema, a semantic version) and against the active compliance
+    policies that apply to data contracts. ``valid`` is true when every contract
+    passes; a failed policy of severity info or low is reported without failing.
+    """
+    from src.common.upload_limits import read_uploads_capped
+    from src.controller.contract_validation import validate_contract_document
+
+    capped = await read_uploads_capped(
+        files, sanitize=lambda n: sanitize_filename(n or "contract", default="contract"),
+    )
+    results = []
+    for safe_filename, raw, content_type in capped:
+        try:
+            text = raw.decode('utf-8')
+            entities = manager.parse_uploaded_entities(text, safe_filename, content_type or 'application/x-yaml')
+        except Exception:
+            entities = None
+        if not entities:
+            results.append({"file": safe_filename, "valid": False, "errors": ["Not a YAML or JSON contract file"],
+                            "warnings": [], "policies": [], "contract": None})
+            continue
+        for entity in entities:
+            results.append({"file": safe_filename, **validate_contract_document(db, entity)})
+    return {"valid": bool(results) and all(r["valid"] for r in results), "results": results}
+
+
 @router.post('/data-contracts/compare', response_model=dict)
 async def compare_contract_versions(
     body: dict = Body(...),

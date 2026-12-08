@@ -55,6 +55,9 @@ class ImportItemResult(BaseModel):
     delivery: Optional[ImportDeliveryResult] = Field(
         None, description="Delivery of a created entity (None when no delivery mode is active)",
     )
+    version_of: Optional[str] = Field(
+        None, description="Id of the contract a created entity is a new version of (on_duplicate=version)",
+    )
 
 
 class BatchImportResult(BaseModel):

@@ -1797,10 +1797,10 @@ async def upload_contract(
             )
         # Validate on_duplicate at the route (#853 review item 3): a typo in a bare
         # form string must not silently fall through to the "new" branch.
-        if on_duplicate not in ("skip", "new"):
+        if on_duplicate not in ("skip", "new", "version"):
             raise HTTPException(
                 status_code=400,
-                detail=f"on_duplicate must be 'skip' or 'new' (got {on_duplicate!r}).",
+                detail=f"on_duplicate must be 'skip', 'new' or 'version' (got {on_duplicate!r}).",
             )
         # ID adoption is gated on the new 'Adopt entity IDs on import' app-role
         # privilege (OR feature-Admin). Non-privileged callers silently fall back to
@@ -1919,10 +1919,10 @@ async def import_odcs_json(
                 detail="Creating missing domains on import requires 'data-domains' write permission. "
                        "Re-run with the toggle off, or ask an administrator.",
             )
-        if on_duplicate not in ("skip", "new"):
+        if on_duplicate not in ("skip", "new", "version"):
             raise HTTPException(
                 status_code=400,
-                detail=f"on_duplicate must be 'skip' or 'new' (got {on_duplicate!r}).",
+                detail=f"on_duplicate must be 'skip', 'new' or 'version' (got {on_duplicate!r}).",
             )
         effective_adopt_ids = adopt_ids and user_can_adopt_entity_ids_for(
             auth_manager, current_user, 'data-contracts'

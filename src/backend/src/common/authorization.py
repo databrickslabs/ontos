@@ -2,6 +2,7 @@ import hmac
 from typing import Optional, Dict, List
 
 from fastapi import Depends, HTTPException, Request, status
+from fastapi.security import APIKeyHeader
 
 from src.controller.authorization_manager import AuthorizationManager
 from src.models.users import UserInfo
@@ -13,7 +14,7 @@ from src.common.team_role_override import team_role_overrides
 # Import dependencies needed for the moved function
 from databricks.sdk.errors import NotFound
 from src.controller.users_manager import UsersManager
-from src.common.config import get_settings, Settings
+from src.common.config import MIN_DEMO_SETUP_TOKEN_LENGTH, get_settings, Settings
 # Import from the new dependencies file
 from src.common.manager_dependencies import get_auth_manager, get_users_manager, get_settings_manager
 from src.controller.settings_manager import SettingsManager
@@ -445,6 +446,19 @@ async def get_user_groups(user_email: str, request: Optional[Request] = None) ->
     # In production, you would get groups from the user details
     # For now, returning empty list as fallback
     return []
+
+
+def is_ontos_admin(request: Request, user: Optional[UserInfo]) -> bool:
+    """Whether ``user`` is an Ontos admin, as ``require_ontos_admin`` decides, for a check
+    inside a route. False when it can't be told (no authorization manager, an error)."""
+    if user is None:
+        return False
+    try:
+        auth_manager = getattr(request.app.state, "authorization_manager", None)
+        return bool(auth_manager is not None and auth_manager.is_user_ontos_admin(user.groups))
+    except Exception:
+        logger.warning("Could not check whether the caller is an Ontos admin.", exc_info=True)
+        return False
 
 
 _TEAM_ROLES_CACHE_ATTR = "_ontos_team_roles"
@@ -941,3 +955,63 @@ class ApprovalChecker:
         except Exception as e:
             logger.error("Unexpected error during approval check for '%s'", self.entity.value, exc_info=True)
             raise HTTPException(status_code=500, detail="Error checking approval privileges")
+
+
+# --- Demo-data routes: settings admin OR optional setup token ---
+
+DEMO_SETUP_TOKEN_HEADER = "X-Demo-Setup-Token"
+
+# Declared as a security scheme so Swagger "Authorize" can send the token.
+demo_setup_token_scheme = APIKeyHeader(
+    name=DEMO_SETUP_TOKEN_HEADER,
+    auto_error=False,
+    description=(
+        "Optional setup token (the DEMO_SETUP_TOKEN app setting). Accepted instead of the "
+        "settings-general ADMIN permission on the demo-data load/clear routes."
+    ),
+)
+
+
+DEMO_ACCESS_VIA_ADMIN = "admin"
+DEMO_ACCESS_VIA_SETUP_TOKEN = "setup_token"
+
+
+def is_valid_demo_setup_token(provided: Optional[str], configured: Optional[str]) -> bool:
+    """Constant-time check of a presented token.
+
+    Always False when no token is configured, or when the configured one is shorter than
+    ``MIN_DEMO_SETUP_TOKEN_LENGTH`` (settings drop it at startup; this guards later changes).
+    """
+    if not configured or not provided or len(configured) < MIN_DEMO_SETUP_TOKEN_LENGTH:
+        return False
+    return hmac.compare_digest(provided.encode("utf-8"), configured.encode("utf-8"))
+
+
+async def require_demo_admin_or_setup_token(
+    request: Request,
+    setup_token: Optional[str] = Depends(demo_setup_token_scheme),
+    settings: Settings = Depends(get_settings),
+    user_details: UserInfo = Depends(get_user_details_from_sdk),
+    auth_manager: AuthorizationManager = Depends(get_auth_manager),
+) -> str:
+    """Allow the call for a ``settings-general`` ADMIN, or for a valid ``DEMO_SETUP_TOKEN``.
+
+    Returns how access was granted (``"setup_token"`` or ``"admin"``) for the routes' audit
+    entries.
+
+    A presented token that is wrong, or presented while ``DEMO_SETUP_TOKEN`` is unset, does
+    not grant access; the request then falls through to the admin check (403 for non-admins).
+    The token value is never logged.
+    """
+    if is_valid_demo_setup_token(setup_token, settings.DEMO_SETUP_TOKEN):
+        logger.info(
+            "Demo-data access granted by setup token for '%s'",
+            user_details.user or user_details.email,
+        )
+        return DEMO_ACCESS_VIA_SETUP_TOKEN
+    if setup_token:
+        logger.warning("Demo-data setup token rejected or not configured")
+    await PermissionChecker("settings-general", FeatureAccessLevel.ADMIN)(
+        request, user_details, auth_manager
+    )
+    return DEMO_ACCESS_VIA_ADMIN

@@ -11,8 +11,12 @@ import type { InferredSchemaObject } from './infer-from-asset-dialog'
 import BusinessConceptsDisplay from '@/components/business-concepts/business-concepts-display'
 import { PrincipalPicker } from '@/components/common/principal-picker'
 import { useDomains } from '@/hooks/use-domains'
-import DomainMultiSelector from '@/components/ui/domain-multi-selector'
+import DomainMultiSelector, { resolveEffectivePrimary } from '@/components/ui/domain-multi-selector'
 import { useToast } from '@/hooks/use-toast'
+import {
+  hasDateConstraints, takesTimezoneFlag, takesTimezoneName, timezoneForType,
+} from './odcs-logical-types'
+import { Checkbox } from '@/components/ui/checkbox'
 
 type WizardProps = {
   isOpen: boolean
@@ -179,6 +183,21 @@ export default function DataContractWizardDialog({ isOpen, onOpenChange, onSubmi
     dataGranularityDescription?: string;
   }
   const [schemaObjects, setSchemaObjects] = useState<SchemaObject[]>(initial?.schemaObjects || [])
+  // a type change drops a timezone the new type doesn't take (a zone name on a timestamp)
+  const setColumnLogicalType = (objIndex: number, colIndex: number, logicalType: string) => {
+    setSchemaObjects((prev) => prev.map((x, i) => (i !== objIndex ? x : {
+      ...x,
+      properties: x.properties.map((y, j) => (j === colIndex ? {
+        ...y, logicalType, timezone: timezoneForType(logicalType, (y as any).timezone),
+      } : y)),
+    })))
+  }
+  const setColumnTimezone = (objIndex: number, colIndex: number, timezone: boolean | undefined) => {
+    setSchemaObjects((prev) => prev.map((x, i) => (i !== objIndex ? x : {
+      ...x,
+      properties: x.properties.map((y, j) => (j === colIndex ? { ...y, timezone } : y)),
+    })))
+  }
   const [contractSemanticConcepts, setContractSemanticConcepts] = useState<SemanticConcept[]>(initial?.contractSemanticConcepts || [])
 
   type QualityRule = {
@@ -402,7 +421,7 @@ export default function DataContractWizardDialog({ isOpen, onOpenChange, onSubmi
         status: status, // Use user-selected status
         owner,
         domainIds: domainIds, // Multi-domain assignment (primary included)
-        primaryDomainId: primaryDomainId,
+        primaryDomainId: resolveEffectivePrimary(domainIds, primaryDomainId),
         tenant,
         dataProduct,
         description: { usage: descriptionUsage, purpose: descriptionPurpose, limitations: descriptionLimitations },
@@ -426,6 +445,7 @@ export default function DataContractWizardDialog({ isOpen, onOpenChange, onSubmi
           authoritativeDefinitions: convertSemanticConcepts(o.semanticConcepts),
           properties: o.properties.map(p => ({
             ...p,
+            timezone: timezoneForType(p.logicalType, (p as any).timezone),
             // Include property-level semantic assignments
             authoritativeDefinitions: convertSemanticConcepts(p.semanticConcepts)
           }))
@@ -490,7 +510,7 @@ export default function DataContractWizardDialog({ isOpen, onOpenChange, onSubmi
         status: 'draft', // Draft status for partial saves
         owner,
         domainIds: domainIds, // Multi-domain assignment (primary included)
-        primaryDomainId: primaryDomainId,
+        primaryDomainId: resolveEffectivePrimary(domainIds, primaryDomainId),
         tenant,
         dataProduct,
         description: { usage: descriptionUsage, purpose: descriptionPurpose, limitations: descriptionLimitations },
@@ -514,6 +534,7 @@ export default function DataContractWizardDialog({ isOpen, onOpenChange, onSubmi
           authoritativeDefinitions: convertSemanticConcepts(o.semanticConcepts),
           properties: o.properties.map(p => ({
             ...p,
+            timezone: timezoneForType(p.logicalType, (p as any).timezone),
             // Include property-level semantic assignments
             authoritativeDefinitions: convertSemanticConcepts(p.semanticConcepts)
           }))
@@ -916,7 +937,12 @@ export default function DataContractWizardDialog({ isOpen, onOpenChange, onSubmi
                                 </div>
                                 <div className="lg:col-span-3">
                                   <Label className="text-[11px]">{t('data-contracts:wizard.fields.logicalType', 'Logical Type *')}</Label>
-                                  <Select value={(col as any).logicalType} onValueChange={(v) => setSchemaObjects((prev) => prev.map((x, i) => i === objIndex ? { ...x, properties: x.properties.map((y, j) => j === colIndex ? { ...y, logicalType: v } : y) } : x))}>
+                                  <Select
+                                    value={(col as any).logicalType}
+                                    onValueChange={(v) => (
+                                      setColumnLogicalType(objIndex, colIndex, v)
+                                    )}
+                                  >
                                     <SelectTrigger className="mt-0.5 h-8 text-xs">
                                       <SelectValue placeholder={t('common:placeholders.selectType', 'Select type')} />
                                     </SelectTrigger>
@@ -1056,7 +1082,7 @@ export default function DataContractWizardDialog({ isOpen, onOpenChange, onSubmi
                                   </div>
                                 )}
 
-                                {(col as any).logicalType === 'date' && (
+                                {hasDateConstraints((col as any).logicalType) && (
                                   <div className="lg:col-span-12 mt-2 p-3 bg-muted/20 rounded border">
                                     <div className="text-[11px] font-medium mb-2">{t('data-contracts:wizard.constraints.date', 'Date Constraints')}</div>
                                     <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
@@ -1077,15 +1103,36 @@ export default function DataContractWizardDialog({ isOpen, onOpenChange, onSubmi
                                           </SelectContent>
                                         </Select>
                                       </div>
+                                      {takesTimezoneName((col as any).logicalType) && (
                                       <div>
                                         <Label className="text-[10px]">{t('data-contracts:wizard.constraints.timezone', 'Timezone')}</Label>
                                         <Input
                                           placeholder={t('data-contracts:wizard.constraints.timezonePlaceholder', 'UTC, America/New_York')}
-                                          value={(col as any).timezone || ''}
+                                          value={typeof (col as any).timezone === 'string'
+                                            ? (col as any).timezone : ''}
                                           onChange={(e) => setSchemaObjects((prev) => prev.map((x, i) => i === objIndex ? { ...x, properties: x.properties.map((y, j) => j === colIndex ? { ...y, timezone: e.target.value || undefined } : y) } : x))}
                                           className="mt-0.5 h-7 text-xs"
                                         />
                                       </div>
+                                      )}
+                                      {takesTimezoneFlag((col as any).logicalType) && (
+                                      <div className="flex items-end space-x-2 pb-1">
+                                        <Checkbox
+                                          id={`wizard-timezone-flag-${objIndex}-${colIndex}`}
+                                          checked={(col as any).timezone === true}
+                                          onCheckedChange={(checked) => setColumnTimezone(
+                                            objIndex, colIndex, checked === true ? true : undefined,
+                                          )}
+                                        />
+                                        <Label
+                                          htmlFor={`wizard-timezone-flag-${objIndex}-${colIndex}`}
+                                          className="text-[10px]"
+                                        >
+                                          {t('data-contracts:wizard.constraints.timezone',
+                                            'Timezone')}
+                                        </Label>
+                                      </div>
+                                      )}
                                       <div>
                                         <Label className="text-[10px]">{t('data-contracts:wizard.constraints.customFormat', 'Custom Format')}</Label>
                                         <Input

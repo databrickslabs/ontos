@@ -28,6 +28,8 @@ from src.controller.metadata_manager import MetadataManager
 
 logger = get_logger(__name__)
 
+_UNSET = object()
+
 ONTOS_NS = "http://ontos.app/ontology#"
 
 
@@ -266,6 +268,10 @@ class AssetsManager(SearchableAsset):
             return None
         return self._asset_to_read(db_asset)
 
+    def asset_exists(self, db: Session, asset_id: UUID) -> bool:
+        """Whether an asset has this id (without loading its relationships)."""
+        return self._asset_repo.get(db, asset_id) is not None
+
     # --- Data-Product asset scoping (issue #347) ---
     #
     # Data Consumers (and other non-admin users) should only see assets linked
@@ -385,9 +391,25 @@ class AssetsManager(SearchableAsset):
 
         effective_type_id = asset_in.asset_type_id or db_asset.asset_type_id
         if asset_in.properties is not None:
-            self._validate_properties(db, effective_type_id, asset_in.properties)
+            # Only what the update changes: a stored legacy value that doesn't fit the
+            # schema doesn't block an edit of another field (the dialog sends them back).
+            # A type change checks them all: none was checked against the new type.
+            checked = asset_in.properties
+            if str(effective_type_id) == str(db_asset.asset_type_id):
+                stored = db_asset.properties or {}
+                checked = {k: v for k, v in checked.items() if stored.get(k, _UNSET) != v}
+            self._validate_properties(db, effective_type_id, checked)
+        elif ('properties' not in asset_in.model_fields_set
+              and str(effective_type_id) != str(db_asset.asset_type_id)):
+            # Omitted, the stored properties are kept: on a type change they must fit
+            # the new type (null clears them, so there is nothing to check)
+            self._validate_properties(
+                db, effective_type_id, dict(db_asset.properties or {}))
 
         update_data = asset_in.model_dump(exclude_unset=True)
+        if 'properties' in update_data and update_data['properties'] is None:
+            # null clears the properties, like {}
+            update_data['properties'] = {}
         domains_provided = 'domain_ids' in update_data
         domain_ids = update_data.pop('domain_ids', None) or []
         primary_domain_id = update_data.pop('primary_domain_id', None)

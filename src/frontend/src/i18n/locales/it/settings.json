@@ -183,9 +183,11 @@
         "label": "Abilita funzionalità AI"
       },
       "endpoint": {
-        "label": "Endpoint LLM",
-        "placeholder": "databricks-claude-sonnet-4-5",
-        "help": "Nome dell'endpoint di serving Databricks per l'LLM."
+        "label": "Model service dell'LLM",
+        "placeholder": "system.ai.claude-sonnet-4-5",
+        "help": "Model service di Unity Gateway, con il nome in tre parti (es. system.ai.claude-sonnet-4-5). L'app ha bisogno di EXECUTE su di esso.",
+        "legacy": "Questo è un serving endpoint legacy; gli endpoint pay-per-token legacy raggiungono la fine del ciclo di vita. Usa invece un model service di Unity Gateway (catalog.schema.service).",
+        "legacyWithSuggestion": "Questo è un serving endpoint legacy; gli endpoint pay-per-token legacy raggiungono la fine del ciclo di vita. Usa invece il model service {{suggestion}}."
       },
       "systemPrompt": {
         "label": "Prompt di sistema",

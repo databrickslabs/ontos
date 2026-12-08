@@ -5,7 +5,7 @@ import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
 import {
   Loader2, Database, Search, Bell, X, LayoutList, Network, Package, Grid2X2, ExternalLink,
-  ChevronDown, ChevronRight, AlertTriangle,
+  ChevronDown, ChevronRight,
 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { useDomains } from '@/hooks/use-domains';
@@ -29,12 +29,10 @@ import { QualityBadge } from '@/components/quality/quality-badge';
 import { PUBLICATION_SCOPE_LABELS, type CertificationLevel } from '@/types/lifecycle';
 import {
   graphFocusForSelection,
-  productIdsFromSearch,
   productOwnerLabel,
   productTrustSignal,
 } from '@/lib/marketplace-utils';
 
-const SEARCH_DEBOUNCE_MS = 300;
 
 interface MarketplaceViewProps {
   className?: string;
@@ -60,10 +58,6 @@ export default function MarketplaceView({ className }: MarketplaceViewProps) {
   
   // Search and filter state
   const [searchQuery, setSearchQuery] = useState('');
-  // Server-side search (#1599): product ids in rank order for the debounced query,
-  // null while no query is active (or the first response is pending).
-  const [searchHits, setSearchHits] = useState<string[] | null>(null);
-  const [searchError, setSearchError] = useState(false);
   // Multi-domain filter (#520 story 10): the marketplace filters by one or MORE
   // domains and shows entities matching ANY of them (union). Empty = all domains.
   const [selectedDomainIds, setSelectedDomainIds] = useState<string[]>([]);
@@ -143,44 +137,6 @@ export default function MarketplaceView({ className }: MarketplaceViewProps) {
     };
     loadProducts();
   }, [scopeFilter]);
-
-  // Server-side search (#1599): the shared search index ranks and matches (tokens, tags,
-  // domains, owners, concept labels) and applies the caller's permissions and the product
-  // read rule, so /api/search never returns an unpublished product to this user. The hits are
-  // intersected with the published list below, which supplies the card data and the scope
-  // filter that a search hit does not carry.
-  useEffect(() => {
-    const query = searchQuery.trim();
-    setSearchError(false);
-    if (!query) {
-      setSearchHits(null);
-      return;
-    }
-    // A new query: drop the previous query's hits so the grid shows the loading state until
-    // the server answers (the abort below cancels the previous request).
-    setSearchHits(null);
-    const controller = new AbortController();
-    const timer = setTimeout(async () => {
-      try {
-        const resp = await fetch(
-          `/api/search?search_term=${encodeURIComponent(query)}&types=data-product`,
-          { signal: controller.signal },
-        );
-        if (!resp.ok) throw new Error(`HTTP error! status: ${resp.status}`);
-        const data = await resp.json();
-        setSearchHits(productIdsFromSearch(Array.isArray(data) ? data : []));
-        setSearchError(false);
-      } catch {
-        if (controller.signal.aborted) return;
-        setSearchHits([]);
-        setSearchError(true);
-      }
-    }, SEARCH_DEBOUNCE_MS);
-    return () => {
-      clearTimeout(timer);
-      controller.abort();
-    };
-  }, [searchQuery]);
 
   // Fetch subscribed products
   const loadSubscribedProducts = useCallback(async () => {
@@ -380,18 +336,20 @@ export default function MarketplaceView({ className }: MarketplaceViewProps) {
       });
     }
     
-    // Search: the server ranks; the browser only keeps the hits that are also in the
-    // marketplace listing (domain/scope filters above stay post-filters), in rank order.
+    // Search in the browser over the whole published list (as v1.1.0). v1.1.x keeps it:
+    // the server-side search of #1599 applied these filters after /api/search's candidate
+    // limit, so a match outside the first hits went missing (#1801 review).
     if (searchQuery.trim()) {
-      if (searchHits === null) return [];
-      const rank = new Map(searchHits.map((id, i) => [id, i]));
-      filtered = filtered
-        .filter(p => p.id != null && rank.has(String(p.id)))
-        .sort((a, b) => rank.get(String(a.id))! - rank.get(String(b.id))!);
+      const query = searchQuery.toLowerCase();
+      filtered = filtered.filter(p =>
+        p.name?.toLowerCase().includes(query) ||
+        p.description?.purpose?.toLowerCase().includes(query) ||
+        p.description?.usage?.toLowerCase().includes(query)
+      );
     }
 
     return filtered;
-  }, [allProducts, selectedDomainIds, searchQuery, searchHits, matchSets]);
+  }, [allProducts, selectedDomainIds, searchQuery, matchSets]);
 
   // Toggle a domain in the multi-select filter (add if absent, remove if present).
   const toggleDomain = useCallback((domainId: string) => {
@@ -410,7 +368,6 @@ export default function MarketplaceView({ className }: MarketplaceViewProps) {
     setSelectedDomainIds([domainId]);
   }, []);
 
-  const searchPending = searchQuery.trim() !== '' && searchHits === null;
   const clearDomainFilter = useCallback(() => setSelectedDomainIds([]), []);
 
   // Plain status label: translated for the known statuses, else the raw value humanised
@@ -891,7 +848,7 @@ export default function MarketplaceView({ className }: MarketplaceViewProps) {
 
         {/* Products */}
         <div className="mt-4">
-          {productsLoading || matchesLoading || searchPending ? (
+          {productsLoading || matchesLoading ? (
             <div className="flex items-center justify-center h-48">
               <Loader2 className="h-8 w-8 animate-spin text-primary" />
             </div>
@@ -903,12 +860,6 @@ export default function MarketplaceView({ className }: MarketplaceViewProps) {
             <div className="text-center py-12 text-muted-foreground">
               <Package className="h-12 w-12 mx-auto mb-4 opacity-30" />
               <p>{t('marketplace.products.noProducts')}</p>
-              {searchError && (
-                <p className="text-sm mt-1 flex items-center justify-center gap-1">
-                  <AlertTriangle className="h-3.5 w-3.5" />
-                  {t('marketplace.search.error')}
-                </p>
-              )}
               {(searchQuery || selectedDomainIds.length > 0 || scopeFilter !== 'all') && (
                 <p className="text-sm mt-1">{t('marketplace.products.adjustFilters')}</p>
               )}

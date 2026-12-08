@@ -119,72 +119,23 @@ describe('MarketplaceView', () => {
     vi.restoreAllMocks();
   });
 
-  describe('search (#1599)', () => {
-    it('asks the server; keeps only hits in the marketplace listing, in rank order', async () => {
-      searchResponse = [
-        { id: 'product::p2', type: 'data-product' },
-        { id: 'glossary::x', type: 'glossary-term' },
-        { id: 'product::hidden', type: 'data-product' }, // not in the listing: never shown
-        { id: 'product::p1', type: 'data-product' },
-      ];
+  describe('search (v1.1.x: in the browser, as v1.1.0)', () => {
+    // The server-side search of #1599 applied the domain/scope filters after /api/search's
+    // candidate limit (#1801 review); v1.1.x searches the whole published list.
+    it('matches name and description over the listing, without asking /api/search', async () => {
       await renderMarketplace();
-      await userEvent.type(screen.getByPlaceholderText(/help you find/i), 'customer');
+      await userEvent.type(screen.getByPlaceholderText(/help you find/i), 'shoppers');
 
-      await waitFor(() => {
-        expect(fetchMock).toHaveBeenCalledWith(
-          '/api/search?search_term=customer&types=data-product', expect.anything(),
-        );
-      });
-      // "Orders" matches no text of the query: the server decided (e.g. a linked concept)
-      await waitFor(() => expect(screen.queryByText('Legacy Sales')).not.toBeInTheDocument());
-      const titles = cardTitleEls().map(h => h.textContent);
-      expect(titles).toEqual(['Orders', 'Customer 360']);
-    });
-
-    it('drops the previous query hits while the next query is loading', async () => {
-      searchResponse = [{ id: 'product::p1', type: 'data-product' }];
-      await renderMarketplace();
-      const box = screen.getByPlaceholderText(/help you find/i);
-      await userEvent.type(box, 'customer');
       await waitFor(() => expect(cardTitleEls().map(e => e.textContent)).toEqual(['Customer 360']));
-
-      // The next request never answers: the old hits must not stay up as its results
-      fetchMock.mockImplementation(async (input) => {
-        if (String(input).startsWith('/api/search')) return new Promise<Response>(() => {});
-        return jsonResponse([]);
-      });
-      await userEvent.type(box, 's');
-      await waitFor(() => expect(screen.queryByText('Customer 360')).not.toBeInTheDocument());
+      expect(fetchMock.mock.calls.some(([u]) => String(u).startsWith('/api/search'))).toBe(false);
     });
 
-    it('clears the search error as soon as the query changes', async () => {
+    it('keeps a match of the selected domain, whatever ranks above it elsewhere', async () => {
       await renderMarketplace();
-      fetchMock.mockImplementation(async (input) => {
-        if (String(input).startsWith('/api/search')) return new Response('x', { status: 500 });
-        return jsonResponse([]);
-      });
-      const box = screen.getByPlaceholderText(/help you find/i);
-      await userEvent.type(box, 'abc');
-      expect(await screen.findByText('Search is unavailable right now.')).toBeInTheDocument();
-      fetchMock.mockImplementation(async (input) => {
-        if (String(input).startsWith('/api/search')) return new Promise<Response>(() => {});
-        return jsonResponse([]);
-      });
-      await userEvent.type(box, 'd');
-      await waitFor(() => {
-        expect(screen.queryByText('Search is unavailable right now.')).not.toBeInTheDocument();
-      });
-    });
+      await userEvent.click(screen.getByRole('button', { name: 'Finance' }));
+      await userEvent.type(screen.getByPlaceholderText(/help you find/i), 'order');
 
-    it('does not filter in the browser while the server has not answered', async () => {
-      await renderMarketplace();
-      fetchMock.mockImplementation(async (input) => {
-        if (String(input).startsWith('/api/search')) return new Promise<Response>(() => {});
-        return jsonResponse([]);
-      });
-      await userEvent.type(screen.getByPlaceholderText(/help you find/i), 'Orders');
-      // A browser-side substring match would already show it
-      expect(screen.queryByText('Orders')).not.toBeInTheDocument();
+      await waitFor(() => expect(cardTitleEls().map(e => e.textContent)).toEqual(['Orders']));
     });
   });
 

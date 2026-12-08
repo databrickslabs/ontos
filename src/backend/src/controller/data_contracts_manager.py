@@ -942,6 +942,66 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
             logger.warning(f"Failed to get entity relationships for contract {contract_id}: {e}")
             return {"outgoing": [], "incoming": [], "total": 0}
 
+    def create_table_assets(
+        self,
+        db_session: Session,
+        contract_id: str,
+        assets_manager,
+        current_user: str,
+    ) -> Dict[str, Any]:
+        """Catalog the Unity Catalog tables a contract's schema names, then link them.
+
+        A schema object names its table by a three-part ``physicalName``
+        (catalog.schema.table), or by its table name with the catalog and schema
+        of the contract's first server that has both. A table that is already an
+        asset (same location) is only linked. New assets are Table assets in the
+        contract's domains; the links are ``auto_link_schema_to_assets``'s.
+        """
+        from src.db_models.assets import AssetDb, AssetTypeDb
+        from src.models.assets import AssetCreate
+
+        contract = data_contract_repo.get_with_all(db_session, id=contract_id)
+        if not contract:
+            raise ValueError(f"Contract {contract_id} not found")
+        table_type = db_session.query(AssetTypeDb).filter(AssetTypeDb.name == "Table").first()
+        if table_type is None:
+            return {"created": [], "skipped": ["No Table asset type"], "linked": {}}
+        catalog = schema = None
+        for server in contract.servers or []:
+            props = {p.key: p.value for p in (server.properties or [])}
+            if props.get("catalog") and props.get("schema"):
+                catalog, schema = props["catalog"], props["schema"]
+                break
+        domains = entity_domain_repo.get_domains_for_entity(
+            db_session, entity_type="data_contract", entity_id=contract_id
+        )
+        created, skipped = [], []
+        for schema_obj in contract.schema_objects or []:
+            physical = (schema_obj.physical_name or schema_obj.name or "").strip()
+            parts = physical.split(".")
+            if len(parts) == 3:
+                fqn = physical
+            elif len(parts) == 1 and physical and catalog and schema:
+                fqn = f"{catalog}.{schema}.{physical}"
+            else:
+                skipped.append(f"'{physical or schema_obj.id}' names no catalog and schema")
+                continue
+            if db_session.query(AssetDb).filter(AssetDb.location == fqn).first() is not None:
+                continue
+            asset = assets_manager.create_asset(
+                db_session,
+                asset_in=AssetCreate(
+                    name=fqn.split(".")[-1], asset_type_id=table_type.id, platform="Databricks",
+                    location=fqn, description=schema_obj.description or None,
+                    domain_ids=[str(d.domain_id) for d in domains],
+                    primary_domain_id=next((d.domain_id for d in domains if d.is_primary), None),
+                ),
+                current_user_id=current_user,
+            )
+            created.append({"id": str(asset.id), "location": fqn})
+        linked = self.auto_link_schema_to_assets(db_session, contract_id, current_user)
+        return {"created": created, "skipped": skipped, "linked": linked}
+
     def auto_link_schema_to_assets(
         self,
         db_session: Session,

@@ -118,6 +118,8 @@ The DNA-Coefficient measures whether the documented authority matches lived prac
 - **Position** (signed, −1 to +1). A weighted signed mean per dimension, and a combined position. The sign says which way decisions diverge: positive or negative.
 - **Magnitude** (0 to 1). The share of sampled decisions that diverge on **any** weighted check, counted per decision row. Divergences do not cancel out.
 - **Ceiling.** The activation ceiling is an Admin-set limit on the **magnitude**. An AR above its ceiling cannot be activated. The default ceiling is 0.3.
+- **Maximum age.** A measurement older than the AR's maximum age (the AR's own `dna_max_age_days`, else the app setting `authority_dna_max_age_days`, 90 days by default) no longer supports an approval. The resolve becomes `conditional` with the pending duty `remeasure_dna`; measuring again fulfils it. The resolve records the measurement's age and the maximum in its provenance (`dna_freshness`). Only an Admin can set the AR's maximum.
+- **Policy references re-measure.** Changing a cited reference's validity window, or superseding it with a new version, marks every **active** AR that cites it as needing a re-measurement. The AR stays active; its approvals become conditional on `remeasure_dna` until the next measurement. A timeline entry records the change.
 - **Structural score.** Shown for information. It does not gate anything.
 - **Display.** Two dimensions are one −1..+1 line with a marker per dimension and the combined marker. Three or more dimensions are shown as bars.
 
@@ -216,6 +218,7 @@ The `actor_identity` an agent passes is a **claim**. Ontos checks it against `so
 - **Single DNA instrument.** The DNA-Coefficient is measured from the decision log only. Verifiable (signed) decisions are 1.3.0.
 - **No AR chains yet.** Chains of relations, document extraction and signed decision tokens are 1.3.0.
 - **Policy references are metadata.** Only the policy-basis gate reads their validity (see [Policy references](#policy-references)). Enforcing them through approval and lifecycle gates is 1.3.0.
+- **Maximum age is not triggered by roles or entitlements.** A change to an ADM role or entitlement does not re-measure an AR; only the maximum age and a policy-reference change do. Role and entitlement events are 1.3.0.
 - **Fact gaps fail closed.** Facts that are absent or fail to read are UNKNOWN at resolve time, and a rule that reads one does not pass. Gap codes are returned as `fact_gaps` in the resolve result and in MCP output (see the [ADM schema setup](/user-docs/authority-resolution-adm-setup#facts-available-to-checks)).
 - **Three or more dimensions are bars, not a radar chart.**
 - **Translations are pending** for non-English locales. Strings without a translation show the English text.

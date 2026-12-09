@@ -21,7 +21,7 @@ export type BasisMode = 'off' | 'conditional' | 'strict';
 export interface AuthoritySettingsState {
   authority_basis_enforcement: BasisMode;
   authority_require_three_functions?: boolean;
-  authority_dna_max_age_days?: number;
+  authority_dna_max_age_days: number;
   basis_modes: BasisMode[];
 }
 
@@ -62,6 +62,13 @@ export default function AuthoritySettings() {
   };
   const saveBasis = (mode: BasisMode) => saveSettings({ authority_basis_enforcement: mode });
   const saveThreeFunctions = (required: boolean) => saveSettings({ authority_require_three_functions: required });
+  const saveDnaMaxAge = (days: number) => {
+    if (!Number.isInteger(days) || days < 1 || days > 3650) {
+      toast({ title: t('appSettings.dnaMaxAge.invalid'), variant: 'destructive' });
+      return;
+    }
+    if (days !== state?.authority_dna_max_age_days) saveSettings({ authority_dna_max_age_days: days });
+  };
 
   if (loading) {
     return (
@@ -112,6 +119,20 @@ export default function AuthoritySettings() {
           <Label htmlFor="authority-three-functions">{t('appSettings.threeFunctions.label')}</Label>
           <p className="text-xs text-muted-foreground">{t('appSettings.threeFunctions.hint')}</p>
         </div>
+      </div>
+      <div className="space-y-1">
+        <Label htmlFor="authority-dna-max-age">{t('appSettings.dnaMaxAge.label')}</Label>
+        <input
+          id="authority-dna-max-age"
+          type="number"
+          min={1}
+          max={3650}
+          className="flex h-9 w-full max-w-[320px] rounded-md border border-input bg-background px-3 py-1 text-sm disabled:opacity-50"
+          defaultValue={state.authority_dna_max_age_days}
+          disabled={!isAdmin || saving}
+          onBlur={(e) => saveDnaMaxAge(Number(e.target.value))}
+        />
+        <p className="text-xs text-muted-foreground">{t('appSettings.dnaMaxAge.hint')}</p>
       </div>
     </section>
   );

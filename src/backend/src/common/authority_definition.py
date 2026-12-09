@@ -51,13 +51,13 @@ DEFINITION_FIELDS = (
     "authority_policy_id", "policy_clause_refs",
     "justification_chain", "decision_logic", "evidence_slice", "adm_schema_override",
     "dna_max_threshold", "dna_scoring_config", "schedule_cron", "resolver_auth",
-    "authority_basis_enforcement",
+    "authority_basis_enforcement", "dna_max_age_days",
 )
 
 # Fields added after the first definition was hashed. Unset (None) they are left out of the
 # view, so an AR that never set them keeps its hash: adding the field doesn't reset every
 # existing measurement and affirmation. Set, they are part of the definition.
-OPTIONAL_DEFINITION_FIELDS = ("authority_basis_enforcement",)
+OPTIONAL_DEFINITION_FIELDS = ("authority_basis_enforcement", "dna_max_age_days")
 
 CRITERION_KEYS = ("name", "rule", "failure_message", "direction", "weight", "dimension",
                   "display_order", "enabled", "policy_clause_ref")

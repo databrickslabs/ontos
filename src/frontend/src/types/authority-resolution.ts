@@ -273,6 +273,10 @@ export interface AuthorityRelation {
   adm_schema?: string | null;
   // Per-AR policy-basis gate override (Admin-only); null = the app setting.
   authority_basis_enforcement?: 'off' | 'conditional' | 'strict' | null;
+  // Per-AR maximum age of the DNA-Coefficient measurement in days (Admin-only); null = the app setting.
+  dna_max_age_days?: number | null;
+  // A cited policy reference changed since the last measurement: re-measure before approval.
+  dna_stale?: boolean;
   // The recorded exception to the basis gate, when an Admin accepted the policy-basis problems.
   basis_exception?: { policy_id: string; problems: string[]; recorded_by?: string | null; recorded_at?: string; notes?: string | null } | null;
   dna_magnitude?: number | null;     // 0..1, share of sampled decisions that diverge; the ceiling gates on it
@@ -519,6 +523,8 @@ export interface ResolveResponse {
   policy?: PolicyCitation | null;
   // An affirmer of each function (business, technical, governance) has affirmed the current definition.
   tri_functional?: boolean;
+  // The measurement's age against its maximum at decision time (remeasure_dna when stale).
+  dna_freshness?: { max_age_days: number; measured_at: string | null; age_days: number | null; stale: boolean; message: string | null } | null;
 }
 
 // ------------------------------------------------------- Policy reference (ARF 1.2.0)

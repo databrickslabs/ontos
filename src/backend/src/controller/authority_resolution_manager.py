@@ -202,6 +202,8 @@ BASIS_PROBLEM_TEXT = {
 REASON_BASIS_PREFIX = "basis_"
 # The duty an approval on a bad basis becomes under ``conditional``; a recorded exception fulfils it.
 DUTY_CONFIRM_BASIS_EXCEPTION = "confirm_basis_exception"
+# The duty an approval on a stale DNA-Coefficient becomes: a re-measurement fulfils it (A5).
+DUTY_REMEASURE_DNA = "remeasure_dna"
 
 # AR lifecycle statuses.
 STATUS_DRAFT = "draft"
@@ -716,6 +718,7 @@ class AuthorityResolutionManager(SearchableAsset):
             "adm_schema_override": schema_override,
             "dna_max_threshold": data.get("dna_max_threshold", 0.3),
             "authority_basis_enforcement": data.get("authority_basis_enforcement") or None,
+            "dna_max_age_days": data.get("dna_max_age_days") or None,
             "dna_scoring_config": data.get("dna_scoring_config"),
             "schedule_cron": self._validate_schedule(data.get("schedule_cron")),
             "decision_logic": data.get("decision_logic"),
@@ -829,7 +832,7 @@ class AuthorityResolutionManager(SearchableAsset):
     # Settings only an Admin may set or change (permission matrix, ARF 1.2.0):
     # the MCP identity, the DNA ceiling and the recompute schedule.
     _ADMIN_ONLY_FIELDS = ("resolver_auth", "dna_max_threshold", "schedule_cron", "adm_schema_override",
-                          "authority_basis_enforcement")
+                          "authority_basis_enforcement", "dna_max_age_days")
 
     @staticmethod
     def _refuse_admin_only_changes(
@@ -1230,7 +1233,7 @@ class AuthorityResolutionManager(SearchableAsset):
         "decision_logic",
         "evidence_slice", "adm_schema_override",
         "dna_max_threshold", "dna_scoring_config", "schedule_cron",
-        "authority_basis_enforcement",
+        "authority_basis_enforcement", "dna_max_age_days",
         "resolver_auth", "owner_team_id", "project_id",
     )
 
@@ -2655,6 +2658,7 @@ class AuthorityResolutionManager(SearchableAsset):
                 "dna_direction": result.direction,
                 "dna_dimensions": dimensions,
                 "dna_measured_at": self._now(),
+                "dna_stale": False,
             }
             # An active AR whose magnitude exceeded its ceiling is auto-flagged.
             auto_flagged = False
@@ -3406,6 +3410,40 @@ class AuthorityResolutionManager(SearchableAsset):
             return None
         return exc if set(gating) <= set(exc.get("problems") or []) else None
 
+    def dna_freshness(self, db: Session, relation: AuthorityRelationDb) -> Dict[str, Any]:
+        """Whether the AR's DNA-Coefficient measurement is too old to approve on (A5).
+
+        Stale when the measurement is older than the AR's maximum age (its own
+        ``dna_max_age_days``, else the app setting), or when a cited policy reference changed
+        after it was taken (``dna_stale``). A never-measured AR is not stale: it has no
+        measurement to age, and activation already refuses it.
+        """
+        limit = getattr(relation, "dna_max_age_days", None) or asettings.dna_max_age_days(db)
+        measured = self._aware(relation.dna_measured_at)
+        age_days = None
+        by_age = False
+        if measured is not None:
+            age = self._aware(self._now()) - measured
+            age_days = age.days
+            by_age = age > timedelta(days=limit)
+        by_policy = bool(getattr(relation, "dna_stale", False))
+        if by_policy and measured is not None:
+            message = "Re-measure the DNA-Coefficient: a cited policy reference changed after the last measurement."
+        elif by_age:
+            message = (f"Re-measure the DNA-Coefficient: the last measurement is {age_days} days old "
+                       f"(the maximum is {limit}).")
+        else:
+            message = None
+        return {
+            "max_age_days": limit,
+            "measured_at": measured.isoformat() if measured is not None else None,
+            "age_days": age_days,
+            "stale_by_age": by_age,
+            "stale_by_policy_change": by_policy and measured is not None,
+            "stale": message is not None,
+            "message": message,
+        }
+
     def _basis_gate(
         self, db: Session, relation: AuthorityRelationDb,
         verdict: str, reason: str, own_pending: List[Dict[str, Any]],
@@ -3725,6 +3763,13 @@ class AuthorityResolutionManager(SearchableAsset):
             relation, req, resolved_refs, policy_label, policy_ref, facts=facts)
         # The policy-basis gate (A1) may make an approval conditional, or refuse it.
         verdict, reason, own_pending, basis, basis_code = self._basis_gate(db, relation, verdict, reason, own_pending)
+        # A stale DNA-Coefficient asks for a re-measurement before an approval (A5).
+        freshness = self.dna_freshness(db, relation)
+        if freshness["stale"] and verdict in (VERDICT_APPROVED, VERDICT_CONDITIONAL):
+            own_pending = own_pending + [{
+                "duty": DUTY_REMEASURE_DNA, "message": freshness["message"],
+                "max_age_days": freshness["max_age_days"], "measured_at": freshness["measured_at"],
+            }]
         # A conditional prerequisite's duties are this decision's duties too.
         pending = [d for e in chain for d in (e.get("pending_duties") or [])] + own_pending
         if verdict == VERDICT_APPROVED and pending:
@@ -3740,8 +3785,10 @@ class AuthorityResolutionManager(SearchableAsset):
             db, relation, req, verdict, reason, chain, resolved_refs, record,
             scope_check=scope_results, pending_duties=pending, own_pending_duties=own_pending,
             policy=citation, facts=facts_read, missing_fields=missing_fields, basis=basis,
+            dna_freshness=freshness,
         )
         out["basis"] = basis
+        out["dna_freshness"] = freshness
         if missing_fields:
             out["missing_fields"] = missing_fields
         if basis_code:
@@ -3857,6 +3904,7 @@ class AuthorityResolutionManager(SearchableAsset):
         facts: Optional[FactsRead] = None,
         missing_fields: Optional[List[str]] = None,
         basis: Optional[Dict[str, Any]] = None,
+        dna_freshness: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         pending_duties = pending_duties or []
         # The cited reference and its clause labels: what the decision was grounded in,
@@ -3864,7 +3912,7 @@ class AuthorityResolutionManager(SearchableAsset):
         if policy is _UNSET:
             policy = self._policy_citation(db, relation)
         provenance: Optional[Dict[str, Any]] = None
-        if chain or resolved_refs or scope_check or pending_duties or policy or facts is not None or missing_fields or basis is not None:
+        if chain or resolved_refs or scope_check or pending_duties or policy or facts is not None or missing_fields or basis is not None or dna_freshness is not None:
             provenance = {}
             if policy:
                 provenance["policy"] = policy
@@ -3882,6 +3930,9 @@ class AuthorityResolutionManager(SearchableAsset):
             if basis is not None:
                 # The policy-basis check at decision time: the mode, the problems, what the gate did.
                 provenance["basis"] = basis
+            if dna_freshness is not None:
+                # The measurement's age against its maximum, at decision time (A5).
+                provenance["dna_freshness"] = dna_freshness
             if facts is not None:
                 # The facts the verdict read, as they stood at the resolve (ADM section 4.2).
                 provenance["facts"] = {"at": self._now().isoformat(), "values": facts.values, "gaps": facts.gaps}
@@ -4225,6 +4276,8 @@ class AuthorityResolutionManager(SearchableAsset):
             "adm_schema": self.effective_schema(db, relation),
             "authority_basis_enforcement": getattr(relation, "authority_basis_enforcement", None),
             "basis_exception": getattr(relation, "basis_exception", None),
+            "dna_max_age_days": getattr(relation, "dna_max_age_days", None),
+            "dna_stale": bool(getattr(relation, "dna_stale", False)),
             "dna_magnitude": relation.dna_magnitude,
             "dna_position": relation.dna_position,
             "dna_direction": relation.dna_direction,

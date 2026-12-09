@@ -866,6 +866,11 @@
     "threeFunctions": {
       "label": "__TODO__ Require all three functions before activation",
       "hint": "__TODO__ On: activation needs an affirmation from each of the business, technical and governance functions, on top of every required approver. Off: the approvals alone are enough."
+    },
+    "dnaMaxAge": {
+      "label": "__TODO__ Maximum age of a DNA-Coefficient measurement (days)",
+      "hint": "__TODO__ An approval on a measurement older than this becomes conditional on a re-measurement. An Authority Relation can set its own maximum. Changing a cited policy reference always asks for a re-measurement.",
+      "invalid": "__TODO__ Enter a whole number of days between 1 and 3650."
     }
   }
 }

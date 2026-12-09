@@ -140,6 +140,8 @@ class AuthorityRelationCreate(BaseModel):
     adm_schema_override: Optional[str] = Field(None, max_length=255)
     # Admin-only: this AR's policy-basis gate. None = the app setting (authority_basis_enforcement).
     authority_basis_enforcement: Optional[Literal["off", "conditional", "strict"]] = None
+    # Admin-only: the longest a DNA-Coefficient measurement may stand before approvals need a re-measure (A5).
+    dna_max_age_days: Optional[int] = Field(None, ge=1, le=3650)
     dna_max_threshold: float = Field(0.3, ge=0, le=1, allow_inf_nan=False)
     dna_scoring_config: Optional[Dict[str, Any]] = None
     schedule_cron: Optional[str] = None
@@ -187,6 +189,7 @@ class AuthorityRelationUpdate(BaseModel):
     evidence_slice: Optional[EvidenceSlice] = None
     adm_schema_override: Optional[str] = Field(None, max_length=255)
     authority_basis_enforcement: Optional[Literal["off", "conditional", "strict"]] = None
+    dna_max_age_days: Optional[int] = Field(None, ge=1, le=3650)
     dna_max_threshold: Optional[float] = Field(None, ge=0, le=1, allow_inf_nan=False)
     dna_scoring_config: Optional[Dict[str, Any]] = None
     schedule_cron: Optional[str] = None

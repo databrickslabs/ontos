@@ -346,10 +346,31 @@ class AuthorityPolicyManager(SearchableAsset):
         update = {k: v for k, v in data.items() if k in _EDITABLE}
         if "title" in update and update["title"]:
             update["title"] = update["title"].strip()
+        window_before = (_aware(policy.valid_from), _aware(policy.valid_to))
         policy = authority_policy_repo.update(db, db_obj=policy, obj_in=update)
         self._set_tags(db, policy.id, tags, current_user)
         self._reindex(db, policy)
+        # A changed validity window is a definition change for every AR citing it (A5).
+        if window_before != (_aware(policy.valid_from), _aware(policy.valid_to)):
+            self._flag_active_citers(db, policy.id,
+                                     f"Cited policy reference {policy.policy_key} v{policy.version} changed its validity window; re-measure the DNA-Coefficient.")
         return policy
+
+    def _flag_active_citers(self, db: Session, policy_id: str, message: str) -> None:
+        """Every ACTIVE AR citing this reference must re-measure before its approvals count again (A5).
+
+        Sets ``dna_stale`` (the decision then asks for ``remeasure_dna``; a new measurement clears
+        it) and leaves the status alone, so the AR keeps resolving. Each AR gets a timeline entry.
+        """
+        # Local import: the resolution manager imports this module.
+        from src.controller.authority_resolution_manager import AuthorityResolutionManager, STATUS_ACTIVE
+        from src.repositories.authority_resolution_repository import authority_relation_repo
+        timeline = AuthorityResolutionManager()
+        for relation in authority_policy_repo.list_citing_relations(db, policy_ids=[policy_id]):
+            if relation.status != STATUS_ACTIVE or getattr(relation, "dna_stale", False):
+                continue
+            authority_relation_repo.update(db, db_obj=relation, obj_in={"dna_stale": True})
+            timeline._log_timeline(db, relation.id, message)
 
     def delete_policy(self, db: Session, policy_id: str) -> bool:
         """Delete a reference that no AR version cites. Raises :class:`AuthorityPolicyError`."""
@@ -412,6 +433,9 @@ class AuthorityPolicyManager(SearchableAsset):
         if tags:
             self._set_tags(db, policy.id, [{"fully_qualified_name": t} for t in tags], current_user)
         self._reindex(db, policy)
+        # The new version supersedes the one the ARs cite: they re-measure (A5).
+        self._flag_active_citers(db, source.id,
+                                 f"Cited policy reference {source.policy_key} v{source.version} was superseded by v{new_version}; re-measure the DNA-Coefficient.")
         return policy
 
     # ------------------------------------------------------------- reads

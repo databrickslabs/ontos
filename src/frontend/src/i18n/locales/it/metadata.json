@@ -106,7 +106,9 @@
     },
     "messages": {
       "deleteFailed": "Eliminazione fallita",
-      "uploadFailed": "Caricamento fallito"
+      "uploadFailed": "Caricamento fallito",
+      "volume_invalid": "«{{value}}» non indica un volume Unity Catalog. Usa /Volumes/<catalog>/<schema>/<volume>, <catalog>.<schema>.<volume> o il nome di un volume; un nome semplice richiede un catalogo e uno schema senza punti, barre o spazi. Chiedi a un amministratore di correggerlo in Impostazioni > Generale.",
+      "volume_not_configured": "Nessun volume è impostato per i documenti. Chiedi a un amministratore di impostarne uno in Impostazioni > Generale."
     },
     "importedFrom": "Importato da {{path}}"
   },
@@ -177,7 +179,10 @@
       "updated": "Costo aggiornato",
       "deleted": "Costo eliminato",
       "deleteFailed": "Eliminazione non riuscita",
-      "saveFailed": "Salvataggio non riuscito"
+      "saveFailed": "Salvataggio non riuscito",
+      "requestFailed": "Impossibile completare la richiesta.",
+      "validationFailed": "Controlla i valori inseriti e riprova.",
+      "invalidResponse": "Il server ha restituito una risposta non valida."
     }
   },
   "quality": {
@@ -319,5 +324,16 @@
     "preview": "Anteprima",
     "previewing": "Anteprima in corso…",
     "previewNote": "Solo anteprima: ecco cosa farebbe Importa. Non è stato salvato nulla."
+  },
+  "inherited": {
+    "title": "Ereditato",
+    "description": "Metadati di sola lettura ereditati dai contratti e dagli asset di questa entità. Modificali all'origine.",
+    "refresh": "Aggiorna i metadati ereditati",
+    "fromContract": "dal contratto {{name}}",
+    "fromAsset": "dall'asset {{name}}",
+    "shared": "condiviso",
+    "table": {
+      "source": "Origine"
+    }
   }
 }

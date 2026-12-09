@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   Plus, Pencil, Trash2, Loader2, ChevronDown, ChevronRight,
-  LockKeyhole, FileText, BookOpen, Activity, ShieldCheck, ExternalLink, Info,
+  LockKeyhole, FileText, BookOpen, Activity, ShieldCheck, ExternalLink, Info, Download,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -49,16 +49,17 @@ const COLOR_OPTIONS = ['blue', 'cyan', 'green', 'amber', 'purple', 'red', 'emera
 
 // entity_type 'all' is the *default* ladder: it applies to any entity kind that
 // doesn't define its own (data products & contracts today). Kinds with their own
-// ladder (Authority Relations) ignore it, so it is labelled "Default", not "All".
+// ladder (Authority Relations, Assets) ignore it, so it is labelled "Default", not "All".
 const ENTITY_TYPE_OPTIONS = [
   { value: 'all' },
+  { value: 'Asset' },
   { value: 'DataProduct' },
   { value: 'DataContract' },
   { value: 'AuthorityRelation' },
 ];
 
 // Stable display order for the type groups on the list.
-const ENTITY_TYPE_ORDER = ['all', 'DataProduct', 'DataContract', 'AuthorityRelation'];
+const ENTITY_TYPE_ORDER = ['all', 'Asset', 'DataProduct', 'DataContract', 'AuthorityRelation'];
 
 /** Friendly label for an entity_type value (falls back to the raw value). */
 function getEntityTypeLabel(t: any, value: string | null | undefined): string {
@@ -108,7 +109,9 @@ export default function MaturityLevelsSettings() {
     try { return localStorage.getItem(KIND_FILTER_STORAGE_KEY) || 'all_kinds'; }
     catch { return 'all_kinds'; }
   });
+  const [loadingAssetDefaults, setLoadingAssetDefaults] = useState(false);
   const hasFetched = useRef(false);
+  const hasAssetLevels = levels.some(l => l.entity_type === 'Asset');
 
   useEffect(() => {
     try { localStorage.setItem(KIND_FILTER_STORAGE_KEY, kindFilter); } catch { /* ignore */ }
@@ -198,6 +201,34 @@ export default function MaturityLevelsSettings() {
     }
   };
 
+  // Optional default ladder for table and view assets (offered while there is none)
+  const handleLoadAssetDefaults = async () => {
+    setLoadingAssetDefaults(true);
+    try {
+      const { data, error } = await post<{ created: number }>(
+        '/api/maturity-levels/asset-defaults', {},
+      );
+      if (error) throw new Error(error);
+      const created = data?.created ?? 0;
+      toast({
+        title: t('maturityLevels.assetDefaults.loadedTitle'),
+        description: created > 0
+          ? t('maturityLevels.assetDefaults.loaded', { count: created })
+          : t('maturityLevels.assetDefaults.alreadyLoaded'),
+      });
+      fetchLevels();
+      fetchPolicies();
+    } catch {
+      toast({
+        title: t('common:status.error'),
+        description: t('maturityLevels.assetDefaults.loadFailed'),
+        variant: 'destructive',
+      });
+    } finally {
+      setLoadingAssetDefaults(false);
+    }
+  };
+
   const handleDelete = async () => {
     if (!deletingLevel) return;
     const { error } = await apiDelete(`/api/maturity-levels/${deletingLevel.id}`);
@@ -234,13 +265,17 @@ export default function MaturityLevelsSettings() {
     if (!selectedPolicyId) return;
     const level = levels.find(l => l.id === levelId);
     const maxOrder = level?.gates?.length ? Math.max(...level.gates.map(g => g.display_order)) + 1 : 0;
-    const { error } = await post(`/api/maturity-levels/${levelId}/gates`, {
+    const { error, errorCode } = await post(`/api/maturity-levels/${levelId}/gates`, {
       compliance_policy_id: selectedPolicyId,
       required: gateRequired,
       display_order: maxOrder,
     });
     if (error) {
-      toast({ title: t('common:status.error'), description: error, variant: 'destructive' });
+      // A coded refusal (a policy with LLM_CHECK) in the user's language
+      const description = errorCode
+        ? t(`settings:maturityLevels.gateErrors.${errorCode}`, { defaultValue: error })
+        : error;
+      toast({ title: t('common:status.error'), description, variant: 'destructive' });
     } else {
       setAddingGateToLevel(null);
       setSelectedPolicyId('');
@@ -449,6 +484,20 @@ export default function MaturityLevelsSettings() {
               ))}
             </SelectContent>
           </Select>
+          {!hasAssetLevels && (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={handleLoadAssetDefaults}
+              disabled={loadingAssetDefaults}
+              title={t('maturityLevels.assetDefaults.hint')}
+            >
+              {loadingAssetDefaults
+                ? <Loader2 className="h-4 w-4 mr-1 animate-spin" />
+                : <Download className="h-4 w-4 mr-1" />}
+              {t('maturityLevels.assetDefaults.load')}
+            </Button>
+          )}
           <Button onClick={handleOpenCreate} size="sm">
             <Plus className="h-4 w-4 mr-1" /> {t('maturityLevels.addLevel')}
           </Button>

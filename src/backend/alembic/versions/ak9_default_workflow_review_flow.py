@@ -1,7 +1,7 @@
 """Update the shipped review-flow default workflows on existing installs (#859 review S7, B10, S8)
 
 Revision ID: ak9_default_workflow_review_flow
-Revises: ak8_authority_prerequisites_by_version
+Revises: ak8_authority_prereqs
 Create Date: 2026-11-22
 
 ``_seed_default_workflows`` creates a default only when it is missing, so an upgraded
@@ -30,7 +30,7 @@ import sqlalchemy as sa
 logger = logging.getLogger('alembic.runtime.migration')
 
 revision: str = 'ak9_default_workflow_review_flow'
-down_revision: Union[str, None] = 'ak8_authority_prerequisites_by_version'
+down_revision: Union[str, None] = 'ak8_authority_prereqs'
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 

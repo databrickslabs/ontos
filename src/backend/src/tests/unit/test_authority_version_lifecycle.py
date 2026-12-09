@@ -342,8 +342,8 @@ def _load(name):
 
 
 def test_ak8_chains_on_ak7_and_ah1_is_unchanged_in_its_chain():
-    migration = _load("ak8_authority_prerequisites_by_version")
-    assert migration.revision == "ak8_authority_prerequisites_by_version"
+    migration = _load("ak8_authority_prereqs")
+    assert migration.revision == "ak8_authority_prereqs"
     assert migration.down_revision == "ak7_authority_activation_history"
 
 
@@ -374,7 +374,7 @@ def _run(engine, module, step):
 
 def test_ak8_upgrade_copies_each_edge_to_every_version_and_drops_orphans():
     engine = _old_prereq_db()
-    _run(engine, _load("ak8_authority_prerequisites_by_version"), "upgrade")
+    _run(engine, _load("ak8_authority_prereqs"), "upgrade")
     with engine.connect() as conn:
         rows = conn.execute(text("""SELECT relation_id, prerequisite_family_slug, prerequisite_version_id, notes
             FROM authority_prerequisites ORDER BY relation_id""")).fetchall()
@@ -388,7 +388,7 @@ def test_ak8_upgrade_copies_each_edge_to_every_version_and_drops_orphans():
 
 def test_ak8_downgrade_restores_one_family_edge_per_upstream():
     engine = _old_prereq_db()
-    module = _load("ak8_authority_prerequisites_by_version")
+    module = _load("ak8_authority_prereqs")
     _run(engine, module, "upgrade")
     _run(engine, module, "downgrade")
     with engine.connect() as conn:

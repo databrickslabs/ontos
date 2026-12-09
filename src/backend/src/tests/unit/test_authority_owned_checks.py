@@ -252,7 +252,7 @@ def _load_migration(name):
 def test_ak6_chains_on_ak5():
     migration = _load_migration("ak6_authority_check_ownership")
     assert migration.revision == "ak6_authority_check_ownership"
-    assert migration.down_revision == "ak5_authority_definition_tracking"
+    assert migration.down_revision == "ak5_authority_def_tracking"
 
 
 def _old_schema(conn):

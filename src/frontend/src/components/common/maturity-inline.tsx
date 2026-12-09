@@ -10,7 +10,8 @@ import { MaturityBadge } from '@/components/common/maturity-badge';
 import type { MaturityReport, LevelResult } from '@/types/maturity';
 
 interface MaturityInlineProps {
-  entityType: 'DataProduct' | 'DataContract' | 'AuthorityRelation';
+  /** 'Asset' only for table and view assets (other asset types have no maturity) */
+  entityType: 'DataProduct' | 'DataContract' | 'AuthorityRelation' | 'Asset';
   entityId: string;
   /** Render as a compact column (for header badges area) vs inline row */
   compact?: boolean;
@@ -22,6 +23,7 @@ const API_PREFIX: Record<string, string> = {
   DataProduct: '/api/data-products',
   DataContract: '/api/data-contracts',
   AuthorityRelation: '/api/authority/relations',
+  Asset: '/api/assets',
 };
 
 const GATE_ICON: Record<string, { icon: typeof CheckCircle2; cls: string }> = {

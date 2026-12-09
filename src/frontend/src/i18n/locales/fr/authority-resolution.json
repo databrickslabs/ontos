@@ -258,7 +258,7 @@
       "admSchema": "Schéma ADM"
     },
     "sectionDescriptions": {
-      "decisionCriteria": "Contrôles appliqués par le gate après la règle (et par rapport auxquels le DNA-Coefficient (journal des décisions uniquement) mesure la divergence). Chacun est un <strong>Compliance Check</strong> réutilisable.",
+      "decisionCriteria": "Contrôles appliqués par la condition après la règle (et par rapport auxquels le DNA-Coefficient (journal des décisions uniquement) mesure la divergence). Chacun est un <strong>Compliance Check</strong> réutilisable.",
       "participants": "La porte N-fonctionnelle et la révision. Les <strong>approbateurs</strong> comptent dans la porte de confirmation. Les <strong>réviseurs</strong> sont interrogés pendant le processus de révision pour confirmer que la relation reflète la réalité. Un principal peut être les deux.",
       "requires": "AR prérequises : chacune doit être résolue comme <strong>approuvée</strong> avant que celle-ci ne décide. Référencées par le slug de la famille (et non la version), afin que cette AR continue de fonctionner lorsqu'un prérequis change de version. L'enregistrement exige que cette AR possède son propre slug.",
       "resourceRefs": "D'où viennent les valeurs des champs. Au lieu d'un littéral simple, adossez un champ canonique (<code>actor_identity</code>, <code>object_id</code>, <code>domain_context.{{keyPlaceholder}}</code>) à un pointeur typé. Une référence à une <strong>entité Ontos</strong> est résolue à nouveau dans le graphe de connaissances lors de l'évaluation, de sorte que la valeur reste à jour lorsque le concept, le produit ou le domaine sous-jacent change. Les références à un <strong>outil MCP</strong> appellent un service MCP Unity Catalog au moment de la décision ; les critères peuvent comparer la valeur résolue sous la forme <code>obj.ref_{{fieldPlaceholder}}</code> (les points deviennent des tirets bas, p. ex. <code>obj.ref_actor_identity</code>).",
@@ -392,7 +392,7 @@
     }
   },
   "criteria": {
-    "description": "Prédicats dérivés et agrégés que la règle n'exprime pas. Le gate n'approuve que si chaque vérification réussit ; une vérification échouée pour une décision passée compte comme une divergence dans le DNA-Coefficient (journal des décisions uniquement), pondérée et signée selon son sens. Les règles lisent la demande comme obj.<field> / req.<key> et les paramètres comme ctx.<param>.",
+    "description": "Prédicats dérivés et agrégés que la règle n'exprime pas. La condition n'approuve que si chaque vérification réussit ; une vérification échouée pour une décision passée compte comme une divergence dans le DNA-Coefficient (journal des décisions uniquement), pondérée et signée selon son sens. Les règles lisent la demande comme obj.<field> / req.<key> et les paramètres comme ctx.<param>.",
     "mode": {
       "raw": "ASSERT brut"
     },

@@ -10,8 +10,8 @@
     "columnMaturity": "Maturità",
     "columnAction": "Azione",
     "columnUsage": "Utilizzo",
-    "confirmDelete": "Eliminare l'Authority Relation \"{{name}}\"?",
-    "confirmBulkDelete": "Eliminare {{count}} Authority Relation selezionate?",
+    "confirmDelete": "Elimina l'Authority Relation \"{{name}}\"?",
+    "confirmBulkDelete": "Elimina {{count}} Authority Relation selezionate?",
     "bulkDeleteSuccess": "{{count}} Authority Relation eliminate."
   },
   "details": {
@@ -31,7 +31,7 @@
     "activateFailed": "Impossibile attivare",
     "activated": "Authority Relation attivata",
     "affirmFailed": "Conferma non riuscita",
-    "confirmDelete": "Eliminare questa Authority Relation?",
+    "confirmDelete": "Elimina questa Authority Relation?",
     "versionCreated": "Nuova versione creata",
     "versionCreatedMsg": "v{{version}} (bozza)",
     "familySlugHint": "@id per gli agenti (famiglia di versioni)",
@@ -111,7 +111,7 @@
     "testScopeCheck": "Verifica dell'ambito",
     "testScopeMissing": "mancante",
     "affirmedEarlierDraft": "Confermato su una bozza precedente",
-    "dnaStale": "Misurato su una bozza precedente; ricalcolare",
+    "dnaStale": "Misurato su una bozza precedente; ricalcola",
     "cardDnaco": "DNA-Coefficient (solo registro delle decisioni)",
     "dnaMeasuredAt": "Misurato",
     "labelEvidenceSlice": "Porzione di evidenze",
@@ -363,28 +363,28 @@
       "shared": "Schema condiviso: {{schema}}",
       "sharedNotConfigured": "Nessuno schema condiviso configurato.",
       "adminOnly": "Solo gli amministratori possono modificare l'override. Viene mostrato lo schema effettivo.",
-      "invalidFormat": "Usare catalog.schema, ad esempio demo.arf_adm.",
-      "nonconformant": "La sovrascrittura non è conforme al sottoinsieme ADM. Correggerla o rimuoverla."
+      "invalidFormat": "Usa catalog.schema, ad esempio demo.arf_adm.",
+      "nonconformant": "La sovrascrittura non è conforme al sottoinsieme ADM. Correggila o rimuovila."
     },
     "evidenceSlice": {
       "actionCodes": "Codici azione",
-      "actionCodesHint": "Codici azione ADM in minuscolo, ad esempio approve. Premere Invio o la virgola per aggiungere. Massimo {{max}}.",
+      "actionCodesHint": "Codici azione ADM in minuscolo, ad esempio approve. Premi Invio o la virgola per aggiungere. Massimo {{max}}.",
       "actionCodePlaceholder": "Aggiungi un codice azione",
       "objectRefs": "Riferimenti agli oggetti (facoltativo)",
-      "objectRefsHint": "Limitare ai valori object_ref esatti. Lasciare vuoto per leggere tutti gli oggetti di queste azioni. Massimo {{max}}.",
+      "objectRefsHint": "Limita ai valori object_ref esatti. Lascia vuoto per leggere tutti gli oggetti di queste azioni. Massimo {{max}}.",
       "objectRefPlaceholder": "Aggiungi un riferimento a oggetto",
       "domainScope": "Applica l'ambito del contesto di dominio alle righe osservate",
       "windowDays": "Finestra (giorni)",
       "sampleSize": "Dimensione del campione",
       "removeChip": "Rimuovi {{value}}",
-      "invalidToast": "Controllare la porzione di evidenze.",
+      "invalidToast": "Controlla la porzione di evidenze.",
       "errors": {
-        "actionCodesRequired": "Aggiungere almeno un codice azione.",
-        "actionCodesTooMany": "Usare al massimo 20 codici azione.",
+        "actionCodesRequired": "Aggiungi almeno un codice azione.",
+        "actionCodesTooMany": "Usa al massimo 20 codici azione.",
         "actionCodeInvalid": "I codici azione sono in minuscolo, iniziano con una lettera e usano lettere, cifre, _ o -.",
-        "objectRefsTooMany": "Usare al massimo 200 riferimenti a oggetti.",
-        "windowDaysRange": "Inserire un numero intero di giorni da {{min}} a {{max}}.",
-        "sampleSizeRange": "Inserire un numero intero da {{min}} a {{max}}."
+        "objectRefsTooMany": "Usa al massimo 200 riferimenti a oggetti.",
+        "windowDaysRange": "Inserisci un numero intero di giorni da {{min}} a {{max}}.",
+        "sampleSizeRange": "Inserisci un numero intero da {{min}} a {{max}}."
       }
     },
     "basisEnforcement": {
@@ -493,9 +493,9 @@
       "scheduled": "Il job di ricalcolo pianificato lo esegue con questa cadenza (memorizzata come <code>{{cron}}</code>)."
     },
     "errors": {
-      "invalid": "La pianificazione del ricalcolo non è un'espressione Quartz eseguibile dallo scheduler. Usare sei o sette campi, con i secondi impostati a 0.",
-      "tooShort": "La pianificazione del ricalcolo viene eseguita troppo spesso. Usare un intervallo di almeno cinque minuti.",
-      "noUpcoming": "La pianificazione del ricalcolo non ha esecuzioni future. Controllare i giorni e i mesi indicati."
+      "invalid": "La pianificazione del ricalcolo non è un'espressione Quartz eseguibile dallo scheduler. Usa sei o sette campi, con i secondi impostati a 0.",
+      "tooShort": "La pianificazione del ricalcolo viene eseguita troppo spesso. Usa un intervallo di almeno cinque minuti.",
+      "noUpcoming": "La pianificazione del ricalcolo non ha esecuzioni future. Controlla i giorni e i mesi indicati."
     }
   },
   "infoHint": {
@@ -709,7 +709,7 @@
       "title": "Riferimenti di policy",
       "description": "I documenti sorgente che le tue Authority Relation citano a giustificazione. Un riferimento è solo un metadato: Ontos conserva nome, ID esterno, versione e validità e rimanda al documento. Qui non si applica nulla; gli approvatori verificano il documento stesso.",
       "buttonNew": "Nuovo riferimento",
-      "confirmDelete": "Eliminare {{key}} v{{version}}?",
+      "confirmDelete": "Elimina {{key}} v{{version}}?",
       "columnCitedBy": "Citata da"
     },
     "fields": {
@@ -800,29 +800,29 @@
     "dnaMaxRange": "Inserisci un valore compreso tra 0 e 1.",
     "statusConflict": {
       "no_enabled_checks": "Aggiungi almeno un criterio attivo prima di cambiare lo stato.",
-      "not_measured": "Misurare il DNA-Coefficient (solo registro delle decisioni) prima di cambiare lo stato.",
-      "dna_stale": "Il DNA-Coefficient (solo registro delle decisioni) è stato misurato su una bozza precedente. Ricalcolarlo prima.",
-      "ceiling_exceeded": "Il DNA-Coefficient (solo registro delle decisioni) supera il limite. Aumentare il limite o ridurre la divergenza.",
+      "not_measured": "Misura il DNA-Coefficient (solo registro delle decisioni) prima di cambiare lo stato.",
+      "dna_stale": "Il DNA-Coefficient (solo registro delle decisioni) è stato misurato su una bozza precedente. Ricalcolalo prima.",
+      "ceiling_exceeded": "Il DNA-Coefficient (solo registro delle decisioni) supera il limite. Aumenta il limite o riduci la divergenza.",
       "affirmations_missing": "Ogni partecipante richiesto deve confermare prima del cambio di stato.",
       "affirmations_stale": "Le conferme riguardano una bozza precedente. Conferma di nuovo la definizione attuale.",
       "transition_not_allowed": "Questo cambio di stato non è consentito dallo stato attuale.",
       "functions_missing": "L'attivazione richiede una conferma da ogni funzione. Mancanti: {{functions}}.",
-      "policy_changed": "Un riferimento di policy citato è cambiato dopo la misurazione. Misurare di nuovo questa definizione."
+      "policy_changed": "Un riferimento di policy citato è cambiato dopo la misurazione. Misura di nuovo questa definizione."
     },
-    "dnaMaxAgeRange": "Inserire un numero intero di giorni tra 1 e 3650."
+    "dnaMaxAgeRange": "Inserisci un numero intero di giorni tra 1 e 3650."
   },
   "adm": {
     "errors": {
-      "notConfigured": "Nessuno schema ADM configurato. Impostarlo in Impostazioni > Maturity Levels.",
-      "nonconformant": "Lo schema ADM non corrisponde al sottoinsieme ADM letto da questa versione. Correggere le tabelle e le colonne elencate di seguito.",
+      "notConfigured": "Nessuno schema ADM configurato. Impostalo in Impostazioni > Livelli di maturità.",
+      "nonconformant": "Lo schema ADM non corrisponde al sottoinsieme ADM letto da questa versione. Correggi le tabelle e le colonne elencate di seguito.",
       "queryFailed": "Impossibile interrogare lo schema ADM.",
-      "queryTimeout": "La query delle evidenze ADM è scaduta. Provare con una finestra o un campione più piccolo.",
+      "queryTimeout": "La query delle evidenze ADM è scaduta. Prova con una finestra o un campione più piccolo.",
       "noWarehouse": "Nessun SQL warehouse disponibile per leggere le evidenze ADM.",
       "schemaInvalid": "Lo schema ADM deve essere catalog.schema.",
       "evidenceSliceEmpty": "La porzione di evidenze richiede almeno un codice azione.",
-      "evidenceSliceInvalid": "La porzione di evidenze non è valida. Controllare i codici azione, i riferimenti agli oggetti, la finestra e la dimensione del campione.",
-      "notFound": "Lo schema non è stato trovato oppure non contiene nessuna delle tabelle ADM. Controllare il nome e che l'app possa leggerlo.",
-      "warehouseUnavailable": "Il SQL warehouse non è disponibile. Verificare che esista e sia in esecuzione, quindi riprovare."
+      "evidenceSliceInvalid": "La porzione di evidenze non è valida. Controlla i codici azione, i riferimenti agli oggetti, la finestra e la dimensione del campione.",
+      "notFound": "Lo schema non è stato trovato oppure non contiene nessuna delle tabelle ADM. Controlla il nome e che l'app possa leggerlo.",
+      "warehouseUnavailable": "Il SQL warehouse non è disponibile. Verifica che esista e sia in esecuzione, quindi riprova."
     },
     "findings": {
       "title": "Riscontri di conformità ADM",
@@ -837,10 +837,10 @@
       "description": "Lo schema condiviso da cui ogni Authority Relation legge le evidenze delle decisioni. Un'Authority Relation può sovrascriverlo. Lo schema deve essere conforme al sottoinsieme ADM fissato.",
       "schemaLabel": "Schema (catalog.schema)",
       "schemaPlaceholder": "catalog.schema",
-      "invalidFormat": "Usare catalog.schema, ad esempio demo.arf_adm.",
-      "clearHint": "Lasciare vuoto e salvare per rimuovere lo schema condiviso.",
+      "invalidFormat": "Usa catalog.schema, ad esempio demo.arf_adm.",
+      "clearHint": "Lascia vuoto e salva per rimuovere lo schema condiviso.",
       "readOnly": "Solo gli amministratori possono modificare lo schema ADM.",
-      "refusedHint": "Lo schema non è stato salvato. Creare o correggere le tabelle e le colonne indicate di seguito, quindi salvare di nuovo.",
+      "refusedHint": "Lo schema non è stato salvato. Crea o correggi le tabelle e le colonne indicate di seguito, quindi salva di nuovo.",
       "conformanceLabel": "Conformità",
       "notConfigured": "Nessuno schema configurato. Le Authority Relation non hanno evidenze finché non ne viene impostato uno.",
       "notChecked": "Non ancora verificato.",
@@ -858,7 +858,7 @@
     }
   },
   "dna": {
-    "empty": "Non ancora misurato. Calcolare il DNA-Coefficient (solo registro delle decisioni) per vedere la posizione e la magnitudine.",
+    "empty": "Non ancora misurato. Calcola il DNA-Coefficient (solo registro delle decisioni) per vedere la posizione e la magnitudine.",
     "loading": "Calcolo del DNA-Coefficient (solo registro delle decisioni) in corso",
     "magnitudeOfCeiling": "Magnitudine {{magnitude}} su un limite di {{ceiling}}",
     "overCeiling": "Sopra il limite",
@@ -887,20 +887,20 @@
       }
     },
     "threeFunctions": {
-      "label": "Richiedere tutte e tre le funzioni prima dell'attivazione",
+      "label": "Richiedi tutte e tre le funzioni prima dell'attivazione",
       "hint": "Attivo: l'attivazione richiede una conferma da ciascuna delle funzioni business, tecnica e governance, oltre a ogni approvatore richiesto. Disattivo: bastano le approvazioni."
     },
     "dnaMaxAge": {
       "label": "Età massima di una misurazione del DNA-Coefficient (solo registro delle decisioni) (giorni)",
       "hint": "Un'approvazione basata su una misurazione più vecchia di questo valore diventa condizionata a una nuova misurazione. Un'Authority Relation può impostare il proprio massimo. La modifica di un riferimento di policy citato richiede sempre una nuova misurazione.",
-      "invalid": "Inserire un numero intero di giorni tra 1 e 3650."
+      "invalid": "Inserisci un numero intero di giorni tra 1 e 3650."
     }
   },
   "basisException": {
     "title": "Base della policy",
     "holds": "Il riferimento di policy citato è valido ora.",
     "problems": {
-      "uncited": "Nessun riferimento di policy citato. Citarne uno, oppure registrare un'eccezione con una motivazione.",
+      "uncited": "Nessun riferimento di policy citato. Citane uno, oppure registra un'eccezione con una motivazione.",
       "expired": "Il riferimento di policy citato è scaduto.",
       "not_yet_valid": "Il riferimento di policy citato non è ancora valido.",
       "superseded": "È in vigore una versione più recente del riferimento di policy citato."

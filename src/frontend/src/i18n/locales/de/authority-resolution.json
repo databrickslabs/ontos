@@ -357,7 +357,7 @@
     "validation": {
       "nameRequired": "Name ist erforderlich"
     },
-    "immutableNotice": "Aktive und ältere Versionen sind unveränderlich. Erstelle eine neue Version, um die Definition zu ändern.",
+    "immutableNotice": "Aktive und ältere Versionen sind unveränderlich. Erstellen Sie eine neue Version, um die Definition zu ändern.",
     "admSchema": {
       "placeholder": "Leer verwendet das gemeinsame Schema",
       "shared": "Gemeinsames Schema: {{schema}}",
@@ -790,21 +790,21 @@
     }
   },
   "errors": {
-    "generic": "Etwas ist schiefgelaufen. Versuche es erneut.",
-    "immutable": "Nur Entwürfe können geändert werden. Erstelle eine neue Version, um diese Definition zu ändern.",
-    "hasHistory": "Diese Version hat Entscheidungen oder DNA-Läufe und kann nicht gelöscht werden. Zieh sie stattdessen zurück.",
-    "duplicateVersion": "Version {{version}} existiert in dieser Familie bereits. Wähle eine andere Version.",
+    "generic": "Etwas ist schiefgelaufen. Versuchen Sie es erneut.",
+    "immutable": "Nur Entwürfe können geändert werden. Erstellen Sie eine neue Version, um diese Definition zu ändern.",
+    "hasHistory": "Diese Version hat Entscheidungen oder DNA-Läufe und kann nicht gelöscht werden. Ziehen Sie sie stattdessen zurück.",
+    "duplicateVersion": "Version {{version}} existiert in dieser Familie bereits. Wählen Sie eine andere Version.",
     "invalidVersion": "Die Version muss im Format X.Y.Z vorliegen, z. B. 2.0.0.",
-    "selfAffirmation": "Du hast diese Definition zuletzt erstellt oder bearbeitet und kannst sie daher nicht bestätigen.",
-    "permissionDenied": "Du hast keine Berechtigung für diese Aktion.",
-    "dnaMaxRange": "Gib einen Wert zwischen 0 und 1 ein.",
+    "selfAffirmation": "Sie haben diese Definition zuletzt erstellt oder bearbeitet und können sie daher nicht bestätigen.",
+    "permissionDenied": "Sie haben keine Berechtigung für diese Aktion.",
+    "dnaMaxRange": "Geben Sie einen Wert zwischen 0 und 1 ein.",
     "statusConflict": {
       "no_enabled_checks": "Füge vor einer Statusänderung mindestens ein aktives Kriterium hinzu.",
       "not_measured": "Messen Sie den DNA-Coefficient (nur Entscheidungsprotokoll), bevor Sie den Status ändern.",
       "dna_stale": "Der DNA-Coefficient (nur Entscheidungsprotokoll) wurde für einen älteren Entwurf gemessen. Berechnen Sie ihn zuerst neu.",
       "ceiling_exceeded": "Der DNA-Coefficient (nur Entscheidungsprotokoll) liegt über der Obergrenze. Erhöhen Sie die Obergrenze oder verringern Sie die Abweichung.",
       "affirmations_missing": "Jeder erforderliche Teilnehmer muss bestätigen, bevor sich der Status ändert.",
-      "affirmations_stale": "Die Bestätigungen beziehen sich auf einen älteren Entwurf. Bestätige die aktuelle Definition erneut.",
+      "affirmations_stale": "Die Bestätigungen beziehen sich auf einen älteren Entwurf. Bestätigen Sie die aktuelle Definition erneut.",
       "transition_not_allowed": "Diese Statusänderung ist vom aktuellen Status aus nicht erlaubt.",
       "functions_missing": "Die Aktivierung braucht eine Bestätigung aus jeder Funktion. Fehlend: {{functions}}.",
       "policy_changed": "Eine zitierte Richtlinien-Referenz wurde nach der Messung geändert. Messen Sie diese Definition erneut."
@@ -813,7 +813,7 @@
   },
   "adm": {
     "errors": {
-      "notConfigured": "Kein ADM-Schema konfiguriert. Legen Sie es unter Einstellungen > Maturity Levels fest.",
+      "notConfigured": "Kein ADM-Schema konfiguriert. Legen Sie es unter Einstellungen > Reifegradstufen fest.",
       "nonconformant": "Das ADM-Schema entspricht nicht der ADM-Teilmenge, die diese Version liest. Korrigieren Sie die unten aufgeführten Tabellen und Spalten.",
       "queryFailed": "Das ADM-Schema konnte nicht abgefragt werden.",
       "queryTimeout": "Die ADM-Evidenzabfrage hat das Zeitlimit überschritten. Versuchen Sie ein kleineres Zeitfenster oder eine kleinere Stichprobe.",

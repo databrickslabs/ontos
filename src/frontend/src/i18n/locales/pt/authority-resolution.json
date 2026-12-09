@@ -3,20 +3,20 @@
     "main": "Resolução de Autoridade"
   },
   "list": {
-    "description": "Crie Relações de Autoridade (ARF) que tornam explícita e invocável por agentes a autoridade de decisão flexível. Cada relação possui um DNA-Coefficient — uma medida de divergência em que 0,0 é o melhor valor — calculado a partir das evidências vinculadas, e só se torna ativa quando está dentro do seu limite e totalmente afirmada.",
+    "description": "Crie relações de autoridade (ARF) que tornam explícita e invocável por agentes a autoridade de decisão flexível. Cada relação possui um DNA-Coefficient — uma medida de divergência em que 0,0 é o melhor valor — calculado a partir das evidências vinculadas, e só se torna ativa quando está dentro do seu limite e totalmente afirmada.",
     "buttonNew": "Nova Relação de Autoridade",
     "buttonDeleteSelected": "Excluir selecionadas ({{count}})",
     "columnDnaco": "DNAco",
     "columnMaturity": "Maturidade",
     "columnAction": "Ação",
     "columnUsage": "Uso",
-    "confirmDelete": "Excluir a Relação de Autoridade \"{{name}}\"?",
-    "confirmBulkDelete": "Excluir {{count}} Relação(ões) de Autoridade selecionada(s)?",
-    "bulkDeleteSuccess": "{{count}} Relação(ões) de Autoridade excluída(s)."
+    "confirmDelete": "Excluir a relação de autoridade \"{{name}}\"?",
+    "confirmBulkDelete": "Excluir {{count}} relação(ões) de autoridade selecionada(s)?",
+    "bulkDeleteSuccess": "{{count}} relação(ões) de autoridade excluída(s)."
   },
   "details": {
     "defaultTitle": "Relação de Autoridade",
-    "notFound": "Relação de Autoridade não encontrada.",
+    "notFound": "Relação de autoridade não encontrada.",
     "backButton": "Voltar à lista",
     "buttonNewVersion": "Nova versão",
     "buttonRequest": "Solicitar...",
@@ -29,9 +29,9 @@
     "dnaComputed": "DNAco calculado",
     "dnaComputedMsg": "magnitude {{magnitude}} · {{divergent}}/{{total}} divergentes",
     "activateFailed": "Não foi possível ativar",
-    "activated": "Relação de Autoridade ativada",
+    "activated": "Relação de autoridade ativada",
     "affirmFailed": "Falha ao afirmar",
-    "confirmDelete": "Excluir esta Relação de Autoridade?",
+    "confirmDelete": "Excluir esta relação de autoridade?",
     "versionCreated": "Nova versão criada",
     "versionCreatedMsg": "v{{version}} (rascunho)",
     "familySlugHint": "@id voltado ao agente (família de versões)",
@@ -86,15 +86,15 @@
     "cronDaily": "Diariamente às {{time}}",
     "cronWeekly": "Semanalmente, {{day}} às {{time}}",
     "cronMonthly": "Mensalmente (dia 1) às {{time}}",
-    "dialogTitleReview": "Revisão da Relação de Autoridade",
+    "dialogTitleReview": "Revisão da relação de autoridade",
     "dialogTitleVersion": "Criar nova versão",
-    "versionDialogDescription": "Cria um instantâneo desta Relação de Autoridade como uma nova versão em rascunho. A regra, os critérios, os participantes, as evidências e os domínios são copiados; o DNAco medido e os contadores de uso são redefinidos.",
+    "versionDialogDescription": "Cria um instantâneo desta relação de autoridade como uma nova versão em rascunho. A regra, os critérios, os participantes, as evidências e os domínios são copiados; o DNAco medido e os contadores de uso são redefinidos.",
     "labelNewVersion": "Nova versão",
     "labelChangeSummary": "Resumo da alteração (opcional)",
     "placeholderChangeSummary": "O que mudou nesta versão?",
     "buttonCreateVersion": "Criar versão",
     "dialogTitleTest": "Testar resolução de autoridade",
-    "testDialogDescription": "Simulação da lógica de decisão desta Relação de Autoridade — funciona em qualquer status e não registra a decisão nem altera os contadores de uso. As decisões reais vêm da ferramenta MCP resolve_authority em uma AR ativa.",
+    "testDialogDescription": "Simulação da lógica de decisão desta relação de autoridade — funciona em qualquer status e não registra a decisão nem altera os contadores de uso. As decisões reais vêm da ferramenta MCP resolve_authority em uma AR ativa.",
     "labelSigner": "Signatário (identidade do ator)",
     "labelValue": "Valor",
     "testCosignLabel": "cossignatura presente",
@@ -236,7 +236,7 @@
       "admSchema": "Esquema ADM"
     },
     "sectionDescriptions": {
-      "decisionCriteria": "Verificações que a porta aplica após a regra (e face às quais o coeficiente DNA mede a divergência). Cada uma é uma <strong>Compliance Check</strong> reutilizável.",
+      "decisionCriteria": "Verificações que o gate aplica após a regra (e face às quais o coeficiente DNA mede a divergência). Cada uma é uma <strong>Compliance Check</strong> reutilizável.",
       "participants": "O gate N-funcional e a revisão. Os <strong>Aprovadores</strong> contam para o gate de afirmação. Os <strong>Revisores</strong> são entrevistados durante o processo de revisão para confirmar que a relação reflete a realidade. Um principal pode ter ambos os papéis.",
       "requires": "ARs pré-requisito: cada uma deve ser resolvida como <strong>aprovada</strong> antes que esta decida. Identificadas pelo slug da família (não pela versão), para que esta AR continue funcionando quando um pré-requisito mudar de versão. Para salvar, esta AR precisa ter um slug próprio.",
       "resourceRefs": "De onde vêm os valores dos campos. Em vez de um literal simples, associe um campo canônico (<code>actor_identity</code>, <code>object_id</code>, <code>domain_context.{{keyPlaceholder}}</code>) a um ponteiro tipado. Uma referência a <strong>entidade Ontos</strong> é resolvida novamente no grafo de conhecimento no momento da avaliação, para que o valor permaneça atualizado quando o conceito, produto ou domínio subjacente mudar. As referências a <strong>ferramenta MCP</strong> chamam um serviço MCP do Unity Catalog no momento da decisão; os critérios podem comparar com o valor resolvido como <code>obj.ref_{{fieldPlaceholder}}</code> (pontos viram sublinhados, p. ex. <code>obj.ref_actor_identity</code>).",
@@ -245,7 +245,7 @@
       "rule": "O que a autoridade permite, em ODRL: <strong>restrições</strong> que devem valer, <strong>obrigações</strong> ainda por cumprir (até lá a decisão é <strong>condicional</strong>, p. ex. uma coaprovação) e <strong>proibições</strong>. Compare com valores ou variáveis (<code>ctx.threshold</code>, <code>req.market</code>).",
       "justification": "A referência de política em que esta Authority Relation assenta. A validade é mostrada, não aplicada. As etiquetas de cláusula são texto livre; a regra e as verificações podem citá-las.",
       "evidenceSlice": "As decisões passadas contra as quais o DNA-Coefficient é medido: as observações ADM para estes <strong>códigos de ação</strong> dentro da janela. Cada observação é lida do esquema ADM compartilhado (ou da substituição desta AR).",
-      "admSchema": "O esquema ADM compartilhado é o padrão para toda Relação de Autoridade. Um administrador pode substituí-lo para esta AR. A substituição é verificada quanto à conformidade ao salvar."
+      "admSchema": "O esquema ADM compartilhado é o padrão para toda relação de autoridade. Um administrador pode substituí-lo para esta AR. A substituição é verificada quanto à conformidade ao salvar."
     },
     "fields": {
       "name": {
@@ -476,7 +476,7 @@
   "review": {
     "errors": {
       "noReviewerIdentity": "Nenhuma identidade de revisor disponível.",
-      "noReviewFound": "Nenhuma revisão encontrada para você nesta Relação de Autoridade."
+      "noReviewFound": "Nenhuma revisão encontrada para você nesta relação de autoridade."
     },
     "toasts": {
       "submitFailed": "Falha ao enviar a revisão",
@@ -520,12 +520,12 @@
       },
       "statusChange": {
         "title": "Alterar status",
-        "description": "Move esta Relação de Autoridade pelo seu ciclo de vida. A ativação exige que o DNA-Coefficient tenha sido medido dentro do seu limite e que todas as afirmações obrigatórias estejam concluídas."
+        "description": "Move esta relação de autoridade pelo seu ciclo de vida. A ativação exige que o DNA-Coefficient tenha sido medido dentro do seu limite e que todas as afirmações obrigatórias estejam concluídas."
       }
     },
     "dialog": {
       "title": "Solicitar ação",
-      "description": "Selecione o tipo de solicitação que deseja enviar para esta Relação de Autoridade."
+      "description": "Selecione o tipo de solicitação que deseja enviar para esta relação de autoridade."
     },
     "relationInfo": {
       "label": "Relação de Autoridade",
@@ -782,7 +782,7 @@
   },
   "adm": {
     "errors": {
-      "notConfigured": "Nenhum esquema ADM está configurado. Defina-o em Configurações > Maturity Levels.",
+      "notConfigured": "Nenhum esquema ADM está configurado. Defina-o em Configurações > Níveis de maturidade.",
       "nonconformant": "O esquema ADM não corresponde ao subconjunto ADM que esta versão lê. Corrija as tabelas e colunas listadas abaixo.",
       "queryFailed": "Não foi possível consultar o esquema ADM.",
       "queryTimeout": "A consulta de evidências ADM excedeu o tempo limite. Tente uma janela ou amostra menor.",
@@ -803,7 +803,7 @@
     },
     "settings": {
       "title": "Esquema ADM",
-      "description": "O esquema compartilhado do qual cada Relação de Autoridade lê suas evidências de decisão. Uma Relação de Autoridade pode substituí-lo. O esquema deve estar em conformidade com o subconjunto ADM fixado.",
+      "description": "O esquema compartilhado do qual cada relação de autoridade lê suas evidências de decisão. Uma relação de autoridade pode substituí-lo. O esquema deve estar em conformidade com o subconjunto ADM fixado.",
       "schemaLabel": "Esquema (catalog.schema)",
       "schemaPlaceholder": "catalog.schema",
       "invalidFormat": "Use catalog.schema, por exemplo demo.arf_adm.",
@@ -811,7 +811,7 @@
       "readOnly": "Somente administradores podem alterar o esquema ADM.",
       "refusedHint": "O esquema não foi salvo. Crie ou corrija as tabelas e colunas abaixo e salve novamente.",
       "conformanceLabel": "Conformidade",
-      "notConfigured": "Nenhum esquema está configurado. Relações de Autoridade não têm evidências até que um seja definido.",
+      "notConfigured": "Nenhum esquema está configurado. relações de autoridade não têm evidências até que um seja definido.",
       "notChecked": "Ainda não verificado.",
       "conformant": "Em conformidade com {{version}}",
       "nonconformant": "Não está em conformidade com {{version}}",

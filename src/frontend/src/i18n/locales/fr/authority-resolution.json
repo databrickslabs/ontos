@@ -3,7 +3,7 @@
     "main": "Résolution d'autorité"
   },
   "list": {
-    "description": "__TODO__ Author Authority Relations (ARF) that make soft decision authority explicit and agent-callable. Each relation carries a DNA-Coefficient (decision-log only) — a divergence measure where 0.0 is best — computed from bound evidence, and becomes active only once it is within its threshold and fully affirmed.",
+    "description": "Rédigez des relations d'autorité (ARF) qui rendent explicite et appelable par les agents l'autorité de décision souple. Chaque relation porte un DNA-Coefficient (journal des décisions uniquement), une mesure de divergence où 0,0 est le meilleur, calculée à partir des preuves liées, et ne devient active qu'une fois dans son seuil et entièrement confirmée.",
     "buttonNew": "Nouvelle relation d'autorité",
     "buttonDeleteSelected": "Supprimer la sélection ({{count}})",
     "columnDnaco": "DNAco",
@@ -38,9 +38,9 @@
     "tileUsage": "Utilisation",
     "tileApproved": "Approuvées",
     "tileDenied": "Refusées",
-    "tileDnaco": "__TODO__ DNA-Coefficient (decision-log only)",
+    "tileDnaco": "DNA-Coefficient (journal des décisions uniquement)",
     "tileDnacoHint": "0,0 est le meilleur",
-    "activationRequires": "__TODO__ Activation requires the DNA-Coefficient (decision-log only) to be measured and within its ceiling ({{threshold}}), and every required affirmation completed{{affirmed}}.",
+    "activationRequires": "L'activation exige que le DNA-Coefficient (journal des décisions uniquement) soit mesuré et inférieur à son plafond ({{threshold}}), et que toutes les confirmations requises soient effectuées{{affirmed}}.",
     "notYetFullyAffirmed": "(pas encore entièrement confirmée)",
     "cardApprovers": "Approbateurs (porte N-fonctionnelle)",
     "noApprovers": "Aucun approbateur défini.",
@@ -57,7 +57,7 @@
     "linkOpenReview": "Ouvrir la révision",
     "notStarted": "non démarré",
     "cardHistory": "Historique",
-    "dnaRunsSection": "__TODO__ DNA-Coefficient (decision-log only) runs",
+    "dnaRunsSection": "Exécutions du DNA-Coefficient (journal des décisions uniquement)",
     "dnaRunResult": "{{divergent}}/{{total}} divergent(s)",
     "decisionsSection": "Décisions récentes",
     "cardRelation": "Relation d'autorité",
@@ -107,44 +107,44 @@
     "testContextValuePlaceholder": "valeur",
     "testContextAdd": "Ajouter une clé de contexte",
     "testPendingDuties": "Obligations en attente",
-    "testMissingFields": "__TODO__ Missing request fields:",
+    "testMissingFields": "Champs de demande manquants :",
     "testScopeCheck": "Contrôle du périmètre",
     "testScopeMissing": "absent",
     "affirmedEarlierDraft": "Confirmé sur un brouillon antérieur",
     "dnaStale": "Mesuré sur un brouillon antérieur ; recalculer",
-    "cardDnaco": "__TODO__ DNA-Coefficient (decision-log only)",
-    "dnaMeasuredAt": "__TODO__ Measured",
-    "labelEvidenceSlice": "__TODO__ Evidence slice",
-    "noEvidenceSlice": "__TODO__ No evidence slice set.",
-    "labelAdmSchema": "__TODO__ ADM schema",
-    "admSchemaNone": "__TODO__ None configured",
-    "admSchemaOverridden": "__TODO__ overridden for this AR",
-    "evidenceObjects": "__TODO__ {{count}} specific objects",
-    "evidenceAllObjects": "__TODO__ All objects of these actions",
-    "evidenceWindowSample": "__TODO__ Window {{days}} days, sample {{sample}}",
-    "evidenceDomainScoped": "__TODO__ Domain-scoped rows",
-    "evidenceUnscoped": "__TODO__ Rows not domain-scoped",
-    "missingFunctions": "__TODO__ Level 4 needs an approver for each function. Missing: {{functions}}.",
+    "cardDnaco": "DNA-Coefficient (journal des décisions uniquement)",
+    "dnaMeasuredAt": "Mesuré",
+    "labelEvidenceSlice": "Sous-ensemble de preuves",
+    "noEvidenceSlice": "Aucun sous-ensemble de preuves défini.",
+    "labelAdmSchema": "Schéma ADM",
+    "admSchemaNone": "Non configuré",
+    "admSchemaOverridden": "remplacé pour cette AR",
+    "evidenceObjects": "{{count}} objets spécifiques",
+    "evidenceAllObjects": "Tous les objets de ces actions",
+    "evidenceWindowSample": "Fenêtre de {{days}} jours, échantillon {{sample}}",
+    "evidenceDomainScoped": "Lignes limitées au domaine",
+    "evidenceUnscoped": "Lignes non limitées au domaine",
+    "missingFunctions": "Le niveau 4 exige un approbateur pour chaque fonction. Manquantes : {{functions}}.",
     "functionNames": {
-      "business": "__TODO__ business",
-      "technical": "__TODO__ technical",
-      "governance": "__TODO__ governance"
+      "business": "métier",
+      "technical": "technique",
+      "governance": "gouvernance"
     },
     "dnaDisclosure": {
-      "sample": "__TODO__ Sample by observation status: {{statuses}}.",
-      "excluded": "__TODO__ Left out of the measurement: {{notContributing}} not DNA-contributing, {{outOfScope}} out of scope.",
-      "unknown": "__TODO__ unknown",
-      "skipped": "__TODO__ Skipped by checks: {{missingOperand}} rows missing an operand ({{unknownActor}} with an unknown actor, {{factGaps}} with fact gaps; these may overlap).",
-      "none": "__TODO__ none"
+      "sample": "Échantillon par statut d'observation : {{statuses}}.",
+      "excluded": "Exclus de la mesure : {{notContributing}} sans contribution au DNA, {{outOfScope}} hors périmètre.",
+      "unknown": "inconnu",
+      "skipped": "Ignorés par les vérifications : {{missingOperand}} lignes sans opérande ({{unknownActor}} avec un acteur inconnu, {{factGaps}} avec des lacunes de faits ; ces cas peuvent se chevaucher).",
+      "none": "aucun"
     },
-    "dnaStructural": "__TODO__ Structural completeness (display only): score {{score}}; missing: {{missing}}.",
-    "structuralNone": "__TODO__ nothing",
+    "dnaStructural": "Exhaustivité structurelle (affichage seulement) : score {{score}} ; manquants : {{missing}}.",
+    "structuralNone": "rien",
     "structuralItems": {
-      "justification": "__TODO__ a documented basis",
-      "object": "__TODO__ a governed object",
-      "evidence_slice": "__TODO__ an evidence slice",
-      "decision_check": "__TODO__ an enabled check or rule",
-      "approver": "__TODO__ an approver"
+      "justification": "un fondement documenté",
+      "object": "un objet gouverné",
+      "evidence_slice": "un sous-ensemble de preuves",
+      "decision_check": "un contrôle ou une règle activé",
+      "approver": "un approbateur"
     }
   },
   "conceptLinks": {
@@ -162,7 +162,7 @@
   "verdict": {
     "approved": "Approuvé",
     "denied": "Refusé",
-    "indeterminate": "__TODO__ Indeterminate",
+    "indeterminate": "Indéterminé",
     "conflict": "Conflit",
     "no_authority": "Aucune autorité",
     "error": "Erreur",
@@ -226,19 +226,19 @@
       "dayOfWeek": "Jour de la semaine",
       "minuteOfHour": "Minute de l'heure",
       "recomputeFrequency": "Fréquence de recalcul",
-      "dnaMaxThreshold": "__TODO__ Max DNA-Coefficient (decision-log only) to activate",
-      "admSchemaOverride": "__TODO__ Schema override (catalog.schema)",
-      "basisEnforcement": "__TODO__ Policy-basis enforcement",
-      "dnaMaxAge": "__TODO__ Maximum age of the DNA-Coefficient (decision-log only) measurement (days)"
+      "dnaMaxThreshold": "DNA-Coefficient maximal (journal des décisions uniquement) pour activer",
+      "admSchemaOverride": "Remplacement du schéma (catalog.schema)",
+      "basisEnforcement": "Application du fondement de politique",
+      "dnaMaxAge": "Ancienneté maximale de la mesure du DNA-Coefficient (journal des décisions uniquement) (jours)"
     },
     "hints": {
       "slug": "Clé stable utilisée par les agents pour appeler cette AR. Partagée par toutes les versions de la famille.",
       "authorityRelation": "Le tuple ARF : <strong>qui</strong> (rôle de l'acteur + identité de signature) peut effectuer quelle <strong>action</strong> sur quel <strong>objet</strong>.",
-      "dnaMaxThreshold": "__TODO__ The divergence ceiling. The DNA-Coefficient (decision-log only) measures how far past decisions <strong>diverge</strong> from this rule (0.0 = perfect match, higher = worse). The AR can be activated only while its measured value stays at or below this ceiling; an active AR that later drifts above it is auto-flagged <strong>Needs Review</strong>.",
+      "dnaMaxThreshold": "Le plafond de divergence. Le DNA-Coefficient (journal des décisions uniquement) mesure dans quelle mesure les décisions passées <strong>divergent</strong> de cette règle (0,0 = correspondance parfaite, plus élevé = pire). L'AR ne peut être activée que tant que sa valeur mesurée reste au niveau de ce plafond ou en dessous ; une AR active qui le dépasse ensuite est automatiquement signalée <strong>À réviser</strong>.",
       "mcpResolverCredentials": "<strong>OBO :</strong> les outils MCP s'exécutent avec les permissions propres de l'appelant ; un appelant sans jeton transmis obtient no_authority. <strong>Principal de service de l'application :</strong> les outils s'exécutent en tant qu'application Ontos pour chaque appelant, si bien que le résultat ne dépend plus de qui pose la question. À n'utiliser que lorsque l'outil doit voir des données auxquelles les appelants n'ont pas accès.",
       "mcpNoCallerToken": "Aucun jeton d'appelant n'a été transmis ; cette liste a donc été récupérée en tant que principal de service de l'application Ontos. Les appelants d'une AR authentifiée par OBO peuvent ne pas avoir accès à ces services.",
-      "basisEnforcement": "__TODO__ Admin only. Overrides the app setting for this Authority Relation: what an expired, not-yet-valid or superseded policy reference does to a decision.",
-      "dnaMaxAge": "__TODO__ Admin only. Blank uses the app setting. An approval on an older measurement becomes conditional on a re-measurement."
+      "basisEnforcement": "Administrateurs uniquement. Remplace le paramètre de l'application pour cette relation d'autorité : effet d'une référence de politique expirée, pas encore valide ou remplacée sur une décision.",
+      "dnaMaxAge": "Administrateurs uniquement. Vide : utilise le paramètre de l'application. Une approbation fondée sur une mesure plus ancienne devient conditionnelle à une nouvelle mesure."
     },
     "sections": {
       "authorityRelation": "Relation d'autorité",
@@ -249,25 +249,25 @@
       "requires": "Prérequis",
       "resourceRefs": "Références de ressources",
       "mcpResolverCredentials": "Identifiants du résolveur MCP",
-      "dnaSchedule": "__TODO__ DNA-Coefficient (decision-log only) schedule",
+      "dnaSchedule": "Planification du DNA-Coefficient (journal des décisions uniquement)",
       "tags": "Tags",
       "ownership": "Propriété et projet",
       "rule": "Règle (ODRL)",
       "justification": "Justification (référence de politique)",
-      "evidenceSlice": "__TODO__ Evidence slice",
-      "admSchema": "__TODO__ ADM schema"
+      "evidenceSlice": "Sous-ensemble de preuves",
+      "admSchema": "Schéma ADM"
     },
     "sectionDescriptions": {
-      "decisionCriteria": "__TODO__ Checks the gate enforces after the rule (and the DNA-Coefficient (decision-log only) measures divergence against). Each is a reusable <strong>Compliance Check</strong>.",
+      "decisionCriteria": "Contrôles appliqués par le gate après la règle (et par rapport auxquels le DNA-Coefficient (journal des décisions uniquement) mesure la divergence). Chacun est un <strong>Compliance Check</strong> réutilisable.",
       "participants": "La porte N-fonctionnelle et la révision. Les <strong>approbateurs</strong> comptent dans la porte de confirmation. Les <strong>réviseurs</strong> sont interrogés pendant le processus de révision pour confirmer que la relation reflète la réalité. Un principal peut être les deux.",
       "requires": "AR prérequises : chacune doit être résolue comme <strong>approuvée</strong> avant que celle-ci ne décide. Référencées par le slug de la famille (et non la version), afin que cette AR continue de fonctionner lorsqu'un prérequis change de version. L'enregistrement exige que cette AR possède son propre slug.",
       "resourceRefs": "D'où viennent les valeurs des champs. Au lieu d'un littéral simple, adossez un champ canonique (<code>actor_identity</code>, <code>object_id</code>, <code>domain_context.{{keyPlaceholder}}</code>) à un pointeur typé. Une référence à une <strong>entité Ontos</strong> est résolue à nouveau dans le graphe de connaissances lors de l'évaluation, de sorte que la valeur reste à jour lorsque le concept, le produit ou le domaine sous-jacent change. Les références à un <strong>outil MCP</strong> appellent un service MCP Unity Catalog au moment de la décision ; les critères peuvent comparer la valeur résolue sous la forme <code>obj.ref_{{fieldPlaceholder}}</code> (les points deviennent des tirets bas, p. ex. <code>obj.ref_actor_identity</code>).",
-      "dnaSchedule": "__TODO__ How often the DNA-Coefficient (decision-log only) is recomputed against the evidence sources.",
+      "dnaSchedule": "Fréquence de recalcul du DNA-Coefficient (journal des décisions uniquement) par rapport aux sources de preuves.",
       "domainContext": "Le périmètre borné dans lequel cette autorité s'applique, et ses paramètres. Une requête hors périmètre reçoit no_authority ; la règle et les contrôles lisent les paramètres comme ctx.<key>.",
       "rule": "Ce que l'autorité permet, en ODRL : des <strong>contraintes</strong> qui doivent être vraies, des <strong>obligations</strong> à remplir (la décision reste <strong>conditionnelle</strong> d'ici là, p. ex. une co-approbation) et des <strong>interdictions</strong>. Comparez à des valeurs ou à des variables (<code>ctx.threshold</code>, <code>req.market</code>).",
       "justification": "La référence de politique sur laquelle repose cette Authority Relation. Sa validité est affichée, non appliquée. Les libellés de clause sont en texte libre ; la règle et les contrôles peuvent les citer.",
-      "evidenceSlice": "__TODO__ The past decisions the DNA-Coefficient (decision-log only) is measured against: the ADM observations for these <strong>action codes</strong> over the window. Each observation is read from the shared ADM schema (or this AR's override).",
-      "admSchema": "__TODO__ The shared ADM schema is the default for every Authority Relation. An admin can override it for this AR. The override is checked for conformance when saved."
+      "evidenceSlice": "Les décisions passées par rapport auxquelles le DNA-Coefficient (journal des décisions uniquement) est mesuré : les observations ADM de ces <strong>codes d'action</strong> sur la fenêtre. Chaque observation est lue dans le schéma ADM partagé (ou dans le remplacement propre à cette AR).",
+      "admSchema": "Le schéma ADM partagé est la valeur par défaut de toutes les relations d'autorité. Un administrateur peut le remplacer pour cette AR. Le remplacement est vérifié au regard de la conformité lors de l'enregistrement."
     },
     "fields": {
       "name": {
@@ -296,7 +296,7 @@
       "noTeam": "Aucune équipe",
       "noProject": "Aucun projet",
       "dnaMaxAge": {
-        "placeholder": "__TODO__ App setting"
+        "placeholder": "Paramètre de l'application"
       }
     },
     "affirmations": {
@@ -359,40 +359,40 @@
     },
     "immutableNotice": "Les versions actives et antérieures sont immuables. Créez une nouvelle version pour modifier la définition.",
     "admSchema": {
-      "placeholder": "__TODO__ Empty uses the shared schema",
-      "shared": "__TODO__ Shared schema: {{schema}}",
-      "sharedNotConfigured": "__TODO__ No shared schema is configured.",
-      "adminOnly": "__TODO__ Only admins can change the override. The effective schema is shown.",
-      "invalidFormat": "__TODO__ Use catalog.schema, for example demo.arf_adm.",
-      "nonconformant": "__TODO__ The override does not conform to the ADM subset. Fix it or clear it."
+      "placeholder": "Vide : utilise le schéma partagé",
+      "shared": "Schéma partagé : {{schema}}",
+      "sharedNotConfigured": "Aucun schéma partagé n'est configuré.",
+      "adminOnly": "Seuls les administrateurs peuvent modifier le remplacement. Le schéma effectif est affiché.",
+      "invalidFormat": "Utilisez catalog.schema, par exemple demo.arf_adm.",
+      "nonconformant": "Le remplacement n'est pas conforme au sous-ensemble ADM. Corrigez-le ou supprimez-le."
     },
     "evidenceSlice": {
-      "actionCodes": "__TODO__ Action codes",
-      "actionCodesHint": "__TODO__ Lowercase ADM action codes, for example approve. Press Enter or comma to add. Up to {{max}}.",
-      "actionCodePlaceholder": "__TODO__ Add an action code",
-      "objectRefs": "__TODO__ Object refs (optional)",
-      "objectRefsHint": "__TODO__ Narrow to exact object_ref values. Leave empty to read every object of these actions. Up to {{max}}.",
-      "objectRefPlaceholder": "__TODO__ Add an object ref",
-      "domainScope": "__TODO__ Apply the domain-context scope to the observed rows",
-      "windowDays": "__TODO__ Window (days)",
-      "sampleSize": "__TODO__ Sample size",
-      "removeChip": "__TODO__ Remove {{value}}",
-      "invalidToast": "__TODO__ Check the evidence slice.",
+      "actionCodes": "Codes d'action",
+      "actionCodesHint": "Codes d'action ADM en minuscules, par exemple approve. Appuyez sur Entrée ou sur la virgule pour ajouter. Maximum {{max}}.",
+      "actionCodePlaceholder": "Ajouter un code d'action",
+      "objectRefs": "Références d'objet (facultatif)",
+      "objectRefsHint": "Restreignez aux valeurs object_ref exactes. Laissez vide pour lire tous les objets de ces actions. Maximum {{max}}.",
+      "objectRefPlaceholder": "Ajouter une référence d'objet",
+      "domainScope": "Appliquer le périmètre du contexte de domaine aux lignes observées",
+      "windowDays": "Fenêtre (jours)",
+      "sampleSize": "Taille de l'échantillon",
+      "removeChip": "Supprimer {{value}}",
+      "invalidToast": "Vérifiez le sous-ensemble de preuves.",
       "errors": {
-        "actionCodesRequired": "__TODO__ Add at least one action code.",
-        "actionCodesTooMany": "__TODO__ Use at most 20 action codes.",
-        "actionCodeInvalid": "__TODO__ Action codes are lowercase, start with a letter, and use letters, digits, _ or -.",
-        "objectRefsTooMany": "__TODO__ Use at most 200 object refs.",
-        "windowDaysRange": "__TODO__ Enter a whole number of days from {{min}} to {{max}}.",
-        "sampleSizeRange": "__TODO__ Enter a whole number from {{min}} to {{max}}."
+        "actionCodesRequired": "Ajoutez au moins un code d'action.",
+        "actionCodesTooMany": "Utilisez au maximum 20 codes d'action.",
+        "actionCodeInvalid": "Les codes d'action sont en minuscules, commencent par une lettre et utilisent des lettres, des chiffres, _ ou -.",
+        "objectRefsTooMany": "Utilisez au maximum 200 références d'objet.",
+        "windowDaysRange": "Saisissez un nombre entier de jours compris entre {{min}} et {{max}}.",
+        "sampleSizeRange": "Saisissez un nombre entier compris entre {{min}} et {{max}}."
       }
     },
     "basisEnforcement": {
-      "appSetting": "__TODO__ Use the app setting"
+      "appSetting": "Utiliser le paramètre de l'application"
     }
   },
   "criteria": {
-    "description": "__TODO__ Derived and aggregate predicates the rule doesn't express. The gate approves only when every check passes; a check that fails for a past decision counts as a divergence in the DNA-Coefficient (decision-log only), weighted and signed by its direction. Rules read the request as obj.<field> / req.<key> and the parameters as ctx.<param>.",
+    "description": "Prédicats dérivés et agrégés que la règle n'exprime pas. Le gate n'approuve que si chaque vérification réussit ; une vérification échouée pour une décision passée compte comme une divergence dans le DNA-Coefficient (journal des décisions uniquement), pondérée et signée selon son sens. Les règles lisent la demande comme obj.<field> / req.<key> et les paramètres comme ctx.<param>.",
     "mode": {
       "raw": "ASSERT brut"
     },
@@ -488,14 +488,14 @@
       "saturday": "Samedi"
     },
     "descriptions": {
-      "off": "__TODO__ No automatic recompute. The DNA-Coefficient (decision-log only) updates only when you click Compute or edit the AR.",
+      "off": "Aucun recalcul automatique. Le DNA-Coefficient (journal des décisions uniquement) n'est mis à jour que lorsque vous cliquez sur Calculer ou modifiez l'AR.",
       "custom": "Planification personnalisée : <code>{{cron}}</code>",
       "scheduled": "Le job de recalcul planifié l'exécute à cette cadence (stockée sous la forme <code>{{cron}}</code>)."
     },
     "errors": {
-      "invalid": "__TODO__ The recompute schedule is not a Quartz expression the scheduler runs. Use six or seven fields, with seconds set to 0.",
-      "tooShort": "__TODO__ The recompute schedule runs too often. Use an interval of at least five minutes.",
-      "noUpcoming": "__TODO__ The recompute schedule has no upcoming run. Check the days and months it names."
+      "invalid": "Le planning de recalcul n'est pas une expression Quartz exécutable par le planificateur. Utilisez six ou sept champs, avec les secondes à 0.",
+      "tooShort": "Le planning de recalcul s'exécute trop fréquemment. Utilisez un intervalle d'au moins cinq minutes.",
+      "noUpcoming": "Le planning de recalcul n'a aucune exécution à venir. Vérifiez les jours et les mois indiqués."
     }
   },
   "infoHint": {
@@ -523,8 +523,8 @@
       "empty": "—",
       "justificationChain": "Chaîne de justification",
       "rule": "Règle",
-      "evidenceSlice": "__TODO__ Evidence slice",
-      "admSchema": "__TODO__ ADM schema"
+      "evidenceSlice": "Sous-ensemble de preuves",
+      "admSchema": "Schéma ADM"
     },
     "questionnaire": {
       "confirmation": "Confirmation",
@@ -548,7 +548,7 @@
       },
       "statusChange": {
         "title": "Changer le statut",
-        "description": "__TODO__ Move this Authority Relation through its lifecycle. Activation requires the DNA-Coefficient (decision-log only) to be measured within its ceiling and every required affirmation completed."
+        "description": "Fait avancer cette relation d'autorité dans son cycle de vie. L'activation exige que le DNA-Coefficient (journal des décisions uniquement) soit mesuré dans son plafond et que toutes les confirmations requises soient effectuées."
       }
     },
     "dialog": {
@@ -800,119 +800,119 @@
     "dnaMaxRange": "Saisissez une valeur entre 0 et 1.",
     "statusConflict": {
       "no_enabled_checks": "Ajoutez au moins un critère activé avant de changer le statut.",
-      "not_measured": "__TODO__ Measure the DNA-Coefficient (decision-log only) before changing the status.",
-      "dna_stale": "__TODO__ The DNA-Coefficient (decision-log only) was measured on an earlier draft. Recompute it first.",
-      "ceiling_exceeded": "__TODO__ The DNA-Coefficient (decision-log only) is above the ceiling. Raise the ceiling or reduce the divergence.",
+      "not_measured": "Mesurez le DNA-Coefficient (journal des décisions uniquement) avant de changer le statut.",
+      "dna_stale": "Le DNA-Coefficient (journal des décisions uniquement) a été mesuré sur un brouillon antérieur. Recalculez-le d'abord.",
+      "ceiling_exceeded": "Le DNA-Coefficient (journal des décisions uniquement) dépasse le plafond. Relevez le plafond ou réduisez la divergence.",
       "affirmations_missing": "Chaque participant requis doit confirmer avant le changement de statut.",
       "affirmations_stale": "Les confirmations portent sur un brouillon antérieur. Confirmez à nouveau la définition actuelle.",
       "transition_not_allowed": "Ce changement de statut n'est pas autorisé depuis le statut actuel.",
-      "functions_missing": "__TODO__ Activation needs an affirmation from each function. Missing: {{functions}}.",
-      "policy_changed": "__TODO__ A cited policy reference changed after the measurement. Measure this definition again."
+      "functions_missing": "L'activation exige une confirmation de chaque fonction. Manquantes : {{functions}}.",
+      "policy_changed": "Une référence de politique citée a changé après la mesure. Mesurez de nouveau cette définition."
     },
-    "dnaMaxAgeRange": "__TODO__ Enter a whole number of days between 1 and 3650."
+    "dnaMaxAgeRange": "Saisissez un nombre entier de jours compris entre 1 et 3650."
   },
   "adm": {
     "errors": {
-      "notConfigured": "__TODO__ No ADM schema is configured. Set it in Settings > Maturity Levels.",
-      "nonconformant": "__TODO__ The ADM schema does not match the ADM subset this version reads. Fix the tables and columns listed below.",
-      "queryFailed": "__TODO__ The ADM schema could not be queried.",
-      "queryTimeout": "__TODO__ The ADM evidence query timed out. Try a smaller window or sample.",
-      "noWarehouse": "__TODO__ No SQL warehouse is available to read the ADM evidence.",
-      "schemaInvalid": "__TODO__ The ADM schema must be catalog.schema.",
-      "evidenceSliceEmpty": "__TODO__ The evidence slice needs at least one action code.",
-      "evidenceSliceInvalid": "__TODO__ The evidence slice is not valid. Check the action codes, object refs, window and sample size.",
-      "notFound": "__TODO__ The schema was not found, or it holds none of the ADM tables. Check the name, and that the app can read it.",
-      "warehouseUnavailable": "__TODO__ The SQL warehouse is not available. Check that it exists and is running, then try again."
+      "notConfigured": "Aucun schéma ADM n'est configuré. Définissez-le dans Paramètres > Maturity Levels.",
+      "nonconformant": "Le schéma ADM ne correspond pas au sous-ensemble ADM lu par cette version. Corrigez les tables et colonnes listées ci-dessous.",
+      "queryFailed": "Le schéma ADM n'a pas pu être interrogé.",
+      "queryTimeout": "La requête de preuves ADM a dépassé le délai imparti. Essayez une fenêtre ou un échantillon plus petit.",
+      "noWarehouse": "Aucun SQL warehouse n'est disponible pour lire les preuves ADM.",
+      "schemaInvalid": "Le schéma ADM doit être au format catalog.schema.",
+      "evidenceSliceEmpty": "Le sous-ensemble de preuves nécessite au moins un code d'action.",
+      "evidenceSliceInvalid": "Le sous-ensemble de preuves n'est pas valide. Vérifiez les codes d'action, les références d'objet, la fenêtre et la taille de l'échantillon.",
+      "notFound": "Le schéma est introuvable ou ne contient aucune des tables ADM. Vérifiez le nom et que l'application peut le lire.",
+      "warehouseUnavailable": "Le SQL warehouse n'est pas disponible. Vérifiez qu'il existe et qu'il est en cours d'exécution, puis réessayez."
     },
     "findings": {
-      "title": "__TODO__ ADM conformance findings",
-      "missing_table": "__TODO__ Missing table",
-      "missing_column": "__TODO__ Missing column",
-      "type_mismatch": "__TODO__ Type mismatch",
-      "expected": "__TODO__ expected {{value}}",
-      "actual": "__TODO__ found {{value}}"
+      "title": "Constats de conformité ADM",
+      "missing_table": "Table manquante",
+      "missing_column": "Colonne manquante",
+      "type_mismatch": "Type incompatible",
+      "expected": "attendu {{value}}",
+      "actual": "trouvé {{value}}"
     },
     "settings": {
-      "title": "__TODO__ ADM schema",
-      "description": "__TODO__ The shared schema every Authority Relation reads its decision evidence from. An Authority Relation can override it. The schema must conform to the pinned ADM subset.",
-      "schemaLabel": "__TODO__ Schema (catalog.schema)",
-      "schemaPlaceholder": "__TODO__ catalog.schema",
-      "invalidFormat": "__TODO__ Use catalog.schema, for example demo.arf_adm.",
-      "clearHint": "__TODO__ Leave empty and save to clear the shared schema.",
-      "readOnly": "__TODO__ Only admins can change the ADM schema.",
-      "refusedHint": "__TODO__ The schema was not saved. Create or fix the tables and columns below, then save again.",
-      "conformanceLabel": "__TODO__ Conformance",
-      "notConfigured": "__TODO__ No schema is configured. Authority Relations have no evidence until one is set.",
-      "notChecked": "__TODO__ Not checked yet.",
-      "conformant": "__TODO__ Conformant with {{version}}",
-      "nonconformant": "__TODO__ Not conformant with {{version}}",
-      "unavailable": "__TODO__ Conformance could not be checked",
-      "saved": "__TODO__ ADM schema saved",
-      "copyDdl": "__TODO__ Copy DDL",
-      "downloadDdl": "__TODO__ Download DDL",
-      "ddlCopied": "__TODO__ DDL copied to the clipboard",
-      "checkNow": "__TODO__ Check now",
-      "checking": "__TODO__ Checking...",
-      "checkedAt": "__TODO__ Checked {{time}}",
-      "checkDone": "__TODO__ Conformance check complete"
+      "title": "Schéma ADM",
+      "description": "Le schéma partagé dont chaque relation d'autorité lit les preuves de décision. Une relation d'autorité peut le remplacer. Le schéma doit être conforme au sous-ensemble ADM épinglé.",
+      "schemaLabel": "Schéma (catalog.schema)",
+      "schemaPlaceholder": "catalog.schema",
+      "invalidFormat": "Utilisez catalog.schema, par exemple demo.arf_adm.",
+      "clearHint": "Laissez vide et enregistrez pour effacer le schéma partagé.",
+      "readOnly": "Seuls les administrateurs peuvent modifier le schéma ADM.",
+      "refusedHint": "Le schéma n'a pas été enregistré. Créez ou corrigez les tables et colonnes ci-dessous, puis enregistrez à nouveau.",
+      "conformanceLabel": "Conformité",
+      "notConfigured": "Aucun schéma n'est configuré. Les relations d'autorité n'ont aucune preuve tant qu'aucun schéma n'est défini.",
+      "notChecked": "Pas encore vérifié.",
+      "conformant": "Conforme à {{version}}",
+      "nonconformant": "Non conforme à {{version}}",
+      "unavailable": "La conformité n'a pas pu être vérifiée",
+      "saved": "Schéma ADM enregistré",
+      "copyDdl": "Copier le DDL",
+      "downloadDdl": "Télécharger le DDL",
+      "ddlCopied": "DDL copié dans le presse-papiers",
+      "checkNow": "Vérifier maintenant",
+      "checking": "Vérification...",
+      "checkedAt": "Vérifié {{time}}",
+      "checkDone": "Vérification de conformité terminée"
     }
   },
   "dna": {
-    "empty": "__TODO__ Not measured yet. Compute the DNA-Coefficient (decision-log only) to see the position and the magnitude.",
-    "loading": "__TODO__ Computing the DNA-Coefficient (decision-log only)",
-    "magnitudeOfCeiling": "__TODO__ Magnitude {{magnitude}} of ceiling {{ceiling}}",
-    "overCeiling": "__TODO__ Above ceiling",
-    "withinCeiling": "__TODO__ Within ceiling",
-    "combinedPosition": "__TODO__ Combined position {{position}}",
-    "dimensionMagnitude": "__TODO__ magnitude {{value}}",
-    "definitionNote": "__TODO__ Definition completeness. Shown for information; it does not gate activation.",
-    "legacyNote": "__TODO__ Measured before ADM evidence (legacy run). Only the magnitude per dimension is known; no signed position."
+    "empty": "Pas encore mesuré. Calculez le DNA-Coefficient (journal des décisions uniquement) pour voir la position et l'ampleur.",
+    "loading": "Calcul du DNA-Coefficient (journal des décisions uniquement) en cours",
+    "magnitudeOfCeiling": "Ampleur {{magnitude}} sur un plafond de {{ceiling}}",
+    "overCeiling": "Au-dessus du plafond",
+    "withinCeiling": "Dans le plafond",
+    "combinedPosition": "Position combinée {{position}}",
+    "dimensionMagnitude": "ampleur {{value}}",
+    "definitionNote": "Exhaustivité de la définition. Affiché à titre informatif ; ne conditionne pas l'activation.",
+    "legacyNote": "Mesuré avant les preuves ADM (exécution héritée). Seule l'ampleur par dimension est connue ; pas de position signée."
   },
   "appSettings": {
-    "title": "__TODO__ Authority Resolution settings",
-    "description": "__TODO__ App-wide settings for the Authority Resolution framework. Only an Admin can change them.",
-    "saved": "__TODO__ Authority Resolution settings saved.",
-    "adminOnly": "__TODO__ Only an Admin can change these settings.",
+    "title": "Paramètres de résolution d'autorité",
+    "description": "Paramètres globaux de l'application pour le cadre de résolution d'autorité. Seul un administrateur peut les modifier.",
+    "saved": "Paramètres de résolution d'autorité enregistrés.",
+    "adminOnly": "Seul un administrateur peut modifier ces paramètres.",
     "basis": {
-      "label": "__TODO__ Policy-basis enforcement",
+      "label": "Application du fondement de politique",
       "options": {
-        "off": "__TODO__ Off",
-        "conditional": "__TODO__ Conditional (recommended)",
-        "strict": "__TODO__ Strict"
+        "off": "Désactivé",
+        "conditional": "Conditionnel (recommandé)",
+        "strict": "Strict"
       },
       "hint": {
-        "off": "__TODO__ The policy reference's validity is ignored when deciding.",
-        "conditional": "__TODO__ An approval on an expired, not-yet-valid or superseded policy reference becomes conditional on a recorded basis exception. An AR that cites no reference is still approved.",
-        "strict": "__TODO__ An expired, not-yet-valid or superseded policy reference, or no reference at all, refuses the decision. A recorded exception does not lift the refusal."
+        "off": "La validité de la référence de politique est ignorée lors de la décision.",
+        "conditional": "Une approbation fondée sur une référence de politique expirée, pas encore valide ou remplacée devient conditionnelle à une exception de fondement enregistrée. Une AR qui ne cite aucune référence reste approuvée.",
+        "strict": "Une référence de politique expirée, pas encore valide ou remplacée, ou l'absence totale de référence, refuse la décision. Une exception enregistrée ne lève pas ce refus."
       }
     },
     "threeFunctions": {
-      "label": "__TODO__ Require all three functions before activation",
-      "hint": "__TODO__ On: activation needs an affirmation from each of the business, technical and governance functions, on top of every required approver. Off: the approvals alone are enough."
+      "label": "Exiger les trois fonctions avant l'activation",
+      "hint": "Activé : l'activation exige une confirmation de chacune des fonctions métier, technique et gouvernance, en plus de chaque approbateur requis. Désactivé : les approbations suffisent."
     },
     "dnaMaxAge": {
-      "label": "__TODO__ Maximum age of a DNA-Coefficient (decision-log only) measurement (days)",
-      "hint": "__TODO__ An approval on a measurement older than this becomes conditional on a re-measurement. An Authority Relation can set its own maximum. Changing a cited policy reference always asks for a re-measurement.",
-      "invalid": "__TODO__ Enter a whole number of days between 1 and 3650."
+      "label": "Ancienneté maximale d'une mesure du DNA-Coefficient (journal des décisions uniquement) (jours)",
+      "hint": "Une approbation fondée sur une mesure plus ancienne que ce délai devient conditionnelle à une nouvelle mesure. Une relation d'autorité peut définir son propre maximum. La modification d'une référence de politique citée exige toujours une nouvelle mesure.",
+      "invalid": "Saisissez un nombre entier de jours compris entre 1 et 3650."
     }
   },
   "basisException": {
-    "title": "__TODO__ Policy basis",
-    "holds": "__TODO__ The cited policy reference holds now.",
+    "title": "Fondement de politique",
+    "holds": "La référence de politique citée est valide à présent.",
     "problems": {
-      "uncited": "__TODO__ No policy reference is cited. Cite one, or record an exception with a reason.",
-      "expired": "__TODO__ The cited policy reference has expired.",
-      "not_yet_valid": "__TODO__ The cited policy reference is not valid yet.",
-      "superseded": "__TODO__ A newer version of the cited policy reference is in effect."
+      "uncited": "Aucune référence de politique n'est citée. Citez-en une, ou enregistrez une exception avec un motif.",
+      "expired": "La référence de politique citée a expiré.",
+      "not_yet_valid": "La référence de politique citée n'est pas encore valide.",
+      "superseded": "Une version plus récente de la référence de politique citée est en vigueur."
     },
-    "recordedBy": "__TODO__ Exception recorded by {{who}}",
-    "unknownUser": "__TODO__ an Admin",
-    "withdraw": "__TODO__ Withdraw exception",
-    "record": "__TODO__ Record exception",
-    "reasonLabel": "__TODO__ Reason (required)",
-    "reasonPlaceholder": "__TODO__ Why is this basis accepted? The reason is kept on the timeline.",
-    "adminOnly": "__TODO__ An Admin can record an exception to the policy basis.",
-    "recorded": "__TODO__ Basis exception recorded.",
-    "withdrawn": "__TODO__ Basis exception withdrawn."
+    "recordedBy": "Exception enregistrée par {{who}}",
+    "unknownUser": "un administrateur",
+    "withdraw": "Retirer l'exception",
+    "record": "Enregistrer l'exception",
+    "reasonLabel": "Motif (obligatoire)",
+    "reasonPlaceholder": "Pourquoi ce fondement est-il accepté ? Le motif est conservé dans la chronologie.",
+    "adminOnly": "Un administrateur peut enregistrer une exception au fondement de politique.",
+    "recorded": "Exception au fondement enregistrée.",
+    "withdrawn": "Exception au fondement retirée."
   }
 }

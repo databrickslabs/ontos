@@ -3,7 +3,7 @@
     "main": "Autoriteitsresolutie"
   },
   "list": {
-    "description": "__TODO__ Author Authority Relations (ARF) that make soft decision authority explicit and agent-callable. Each relation carries a DNA-Coefficient (decision-log only) — a divergence measure where 0.0 is best — computed from bound evidence, and becomes active only once it is within its threshold and fully affirmed.",
+    "description": "Maak Authority Relations (ARF) die zachte beslissingsbevoegdheid expliciet en door agents aanroepbaar maken. Elke relatie heeft een DNA-Coefficient (alleen beslissingslogboek) — een afwijkingsmaat waarbij 0.0 het beste is — die wordt berekend uit de gekoppelde bewijzen, en wordt pas actief wanneer deze binnen de drempel ligt en volledig is bevestigd.",
     "buttonNew": "Nieuwe Authority Relation",
     "buttonDeleteSelected": "Geselecteerde verwijderen ({{count}})",
     "columnDnaco": "DNAco",
@@ -38,9 +38,9 @@
     "tileUsage": "Gebruik",
     "tileApproved": "Goedgekeurd",
     "tileDenied": "Geweigerd",
-    "tileDnaco": "__TODO__ DNA-Coefficient (decision-log only)",
+    "tileDnaco": "DNA-Coefficient (alleen beslissingslogboek)",
     "tileDnacoHint": "0.0 is het beste",
-    "activationRequires": "__TODO__ Activation requires the DNA-Coefficient (decision-log only) to be measured and within its ceiling ({{threshold}}), and every required affirmation completed{{affirmed}}.",
+    "activationRequires": "Activering vereist dat de DNA-Coefficient (alleen beslissingslogboek) is gemeten en binnen het plafond ({{threshold}}) valt, en dat elke vereiste bevestiging is voltooid{{affirmed}}.",
     "notYetFullyAffirmed": "(nog niet volledig bevestigd)",
     "cardApprovers": "Goedkeurders (N-functionele poort)",
     "noApprovers": "Geen goedkeurders gedefinieerd.",
@@ -57,7 +57,7 @@
     "linkOpenReview": "Beoordeling openen",
     "notStarted": "niet gestart",
     "cardHistory": "Geschiedenis",
-    "dnaRunsSection": "__TODO__ DNA-Coefficient (decision-log only) runs",
+    "dnaRunsSection": "DNA-Coefficient-runs (alleen beslissingslogboek)",
     "dnaRunResult": "{{divergent}}/{{total}} afwijkend",
     "decisionsSection": "Recente beslissingen",
     "cardRelation": "Authority Relation",
@@ -107,44 +107,44 @@
     "testContextValuePlaceholder": "waarde",
     "testContextAdd": "Contextsleutel toevoegen",
     "testPendingDuties": "Openstaande verplichtingen",
-    "testMissingFields": "__TODO__ Missing request fields:",
+    "testMissingFields": "Ontbrekende verzoekvelden:",
     "testScopeCheck": "Bereikcontrole",
     "testScopeMissing": "ontbreekt",
     "affirmedEarlierDraft": "Bevestigd op een eerder concept",
     "dnaStale": "Gemeten op een eerder concept; opnieuw berekenen",
-    "cardDnaco": "__TODO__ DNA-Coefficient (decision-log only)",
-    "dnaMeasuredAt": "__TODO__ Measured",
-    "labelEvidenceSlice": "__TODO__ Evidence slice",
-    "noEvidenceSlice": "__TODO__ No evidence slice set.",
-    "labelAdmSchema": "__TODO__ ADM schema",
-    "admSchemaNone": "__TODO__ None configured",
-    "admSchemaOverridden": "__TODO__ overridden for this AR",
-    "evidenceObjects": "__TODO__ {{count}} specific objects",
-    "evidenceAllObjects": "__TODO__ All objects of these actions",
-    "evidenceWindowSample": "__TODO__ Window {{days}} days, sample {{sample}}",
-    "evidenceDomainScoped": "__TODO__ Domain-scoped rows",
-    "evidenceUnscoped": "__TODO__ Rows not domain-scoped",
-    "missingFunctions": "__TODO__ Level 4 needs an approver for each function. Missing: {{functions}}.",
+    "cardDnaco": "DNA-Coefficient (alleen beslissingslogboek)",
+    "dnaMeasuredAt": "Gemeten",
+    "labelEvidenceSlice": "Bewijsselectie",
+    "noEvidenceSlice": "Geen bewijsselectie ingesteld.",
+    "labelAdmSchema": "ADM-schema",
+    "admSchemaNone": "Niet geconfigureerd",
+    "admSchemaOverridden": "overschreven voor deze AR",
+    "evidenceObjects": "{{count}} specifieke objecten",
+    "evidenceAllObjects": "Alle objecten van deze acties",
+    "evidenceWindowSample": "Venster {{days}} dagen, steekproef {{sample}}",
+    "evidenceDomainScoped": "Rijen binnen het domein",
+    "evidenceUnscoped": "Rijen niet binnen het domein beperkt",
+    "missingFunctions": "Niveau 4 heeft voor elke functie een goedkeurder nodig. Ontbrekend: {{functions}}.",
     "functionNames": {
-      "business": "__TODO__ business",
-      "technical": "__TODO__ technical",
-      "governance": "__TODO__ governance"
+      "business": "business",
+      "technical": "technisch",
+      "governance": "governance"
     },
     "dnaDisclosure": {
-      "sample": "__TODO__ Sample by observation status: {{statuses}}.",
-      "excluded": "__TODO__ Left out of the measurement: {{notContributing}} not DNA-contributing, {{outOfScope}} out of scope.",
-      "unknown": "__TODO__ unknown",
-      "skipped": "__TODO__ Skipped by checks: {{missingOperand}} rows missing an operand ({{unknownActor}} with an unknown actor, {{factGaps}} with fact gaps; these may overlap).",
-      "none": "__TODO__ none"
+      "sample": "Steekproef per observatiestatus: {{statuses}}.",
+      "excluded": "Uit de meting gelaten: {{notContributing}} zonder DNA-bijdrage, {{outOfScope}} buiten scope.",
+      "unknown": "onbekend",
+      "skipped": "Overgeslagen door controles: {{missingOperand}} rijen zonder operand ({{unknownActor}} met een onbekende actor, {{factGaps}} met feitelijke hiaten; deze kunnen overlappen).",
+      "none": "geen"
     },
-    "dnaStructural": "__TODO__ Structural completeness (display only): score {{score}}; missing: {{missing}}.",
-    "structuralNone": "__TODO__ nothing",
+    "dnaStructural": "Structurele volledigheid (alleen weergave): score {{score}}; ontbrekend: {{missing}}.",
+    "structuralNone": "niets",
     "structuralItems": {
-      "justification": "__TODO__ a documented basis",
-      "object": "__TODO__ a governed object",
-      "evidence_slice": "__TODO__ an evidence slice",
-      "decision_check": "__TODO__ an enabled check or rule",
-      "approver": "__TODO__ an approver"
+      "justification": "een gedocumenteerde grondslag",
+      "object": "een beheerd object",
+      "evidence_slice": "een bewijsselectie",
+      "decision_check": "een ingeschakelde controle of regel",
+      "approver": "een goedkeurder"
     }
   },
   "conceptLinks": {
@@ -162,7 +162,7 @@
   "verdict": {
     "approved": "Goedgekeurd",
     "denied": "Geweigerd",
-    "indeterminate": "__TODO__ Indeterminate",
+    "indeterminate": "Onbepaald",
     "conflict": "Conflict",
     "no_authority": "Geen autoriteit",
     "error": "Fout",
@@ -226,19 +226,19 @@
       "dayOfWeek": "Dag van de week",
       "minuteOfHour": "Minuut van het uur",
       "recomputeFrequency": "Herberekeningsfrequentie",
-      "dnaMaxThreshold": "__TODO__ Max DNA-Coefficient (decision-log only) to activate",
-      "admSchemaOverride": "__TODO__ Schema override (catalog.schema)",
-      "basisEnforcement": "__TODO__ Policy-basis enforcement",
-      "dnaMaxAge": "__TODO__ Maximum age of the DNA-Coefficient (decision-log only) measurement (days)"
+      "dnaMaxThreshold": "Max. DNA-Coefficient (alleen beslissingslogboek) om te activeren",
+      "admSchemaOverride": "Schema-overschrijving (catalog.schema)",
+      "basisEnforcement": "Handhaving van de beleidsgrondslag",
+      "dnaMaxAge": "Maximale leeftijd van de meting van de DNA-Coefficient (alleen beslissingslogboek) (dagen)"
     },
     "hints": {
       "slug": "Stabiele sleutel waarmee agents deze AR aanroepen. Gedeeld door elke versie van de familie.",
       "authorityRelation": "De ARF-tuple: <strong>wie</strong> (actorrol + ondertekenende identiteit) welke <strong>actie</strong> mag uitvoeren op welk <strong>object</strong>.",
-      "dnaMaxThreshold": "__TODO__ The divergence ceiling. The DNA-Coefficient (decision-log only) measures how far past decisions <strong>diverge</strong> from this rule (0.0 = perfect match, higher = worse). The AR can be activated only while its measured value stays at or below this ceiling; an active AR that later drifts above it is auto-flagged <strong>Needs Review</strong>.",
+      "dnaMaxThreshold": "De divergentiebovengrens. De DNA-Coefficient (alleen beslissingslogboek) meet hoe ver eerdere beslissingen van deze regel <strong>afwijken</strong> (0.0 = perfecte match, hoger = slechter). De AR kan alleen worden geactiveerd zolang de gemeten waarde op of onder deze bovengrens blijft; een actieve AR die er later boven uitkomt, wordt automatisch gemarkeerd als <strong>Beoordeling nodig</strong>.",
       "mcpResolverCredentials": "<strong>OBO:</strong> MCP-tools draaien met de eigen rechten van de aanroeper; een aanroeper zonder doorgegeven token krijgt no_authority. <strong>Service principal van de app:</strong> tools draaien als de Ontos-app voor elke aanroeper, zodat het resultaat niet meer afhangt van wie het vraagt. Gebruik dit alleen als de tool data moet zien die aanroepers niet kunnen zien.",
       "mcpNoCallerToken": "Er is geen aanroepertoken doorgegeven, dus deze lijst is opgehaald als de service principal van de Ontos-app. Aanroepers van een OBO-geauthenticeerde AR hebben mogelijk geen toegang tot deze services.",
-      "basisEnforcement": "__TODO__ Admin only. Overrides the app setting for this Authority Relation: what an expired, not-yet-valid or superseded policy reference does to a decision.",
-      "dnaMaxAge": "__TODO__ Admin only. Blank uses the app setting. An approval on an older measurement becomes conditional on a re-measurement."
+      "basisEnforcement": "Alleen beheerders. Overschrijft de app-instelling voor deze Authority Relation: wat een verlopen, nog niet geldige of vervangen beleidsverwijzing voor een beslissing betekent.",
+      "dnaMaxAge": "Alleen beheerders. Leeg gebruikt de app-instelling. Een goedkeuring op basis van een oudere meting wordt voorwaardelijk tot een hermeting."
     },
     "sections": {
       "authorityRelation": "Authority Relation",
@@ -249,25 +249,25 @@
       "requires": "Vereist",
       "resourceRefs": "Resourceverwijzingen",
       "mcpResolverCredentials": "Referenties van MCP-resolver",
-      "dnaSchedule": "__TODO__ DNA-Coefficient (decision-log only) schedule",
+      "dnaSchedule": "Schema van de DNA-Coefficient (alleen beslissingslogboek)",
       "tags": "Tags",
       "ownership": "Eigenaarschap & project",
       "rule": "Regel (ODRL)",
       "justification": "Onderbouwing (beleidsverwijzing)",
-      "evidenceSlice": "__TODO__ Evidence slice",
-      "admSchema": "__TODO__ ADM schema"
+      "evidenceSlice": "Bewijsselectie",
+      "admSchema": "ADM-schema"
     },
     "sectionDescriptions": {
-      "decisionCriteria": "__TODO__ Checks the gate enforces after the rule (and the DNA-Coefficient (decision-log only) measures divergence against). Each is a reusable <strong>Compliance Check</strong>.",
+      "decisionCriteria": "Controles die de gate na de regel afdwingt (en waartegen de DNA-Coefficient (alleen beslissingslogboek) afwijkingen meet). Elk is een herbruikbare <strong>Compliance Check</strong>.",
       "participants": "De N-functionele poort en beoordeling. <strong>Goedkeurders</strong> tellen mee voor de bevestigingspoort. <strong> Beoordelaars</strong> worden tijdens het beoordelingsproces geïnterviewd om te bevestigen dat de relatie de werkelijkheid weergeeft. Een principal kan beide zijn.",
       "requires": "Voorafgaande ARs: elk moet <strong>goedgekeurd</strong> oplossen voordat deze beslist. Gekeyd op de familie-slug (niet de versie), zodat deze AR blijft werken wanneer een voorafgaande AR een nieuwe versie krijgt. Opslaan vereist dat deze AR een eigen slug heeft.",
       "resourceRefs": "Waar veldwaarden vandaan komen. In plaats van een gewone letterlijke waarde ondersteun je een canoniek veld (<code>actor_identity</code>, <code>object_id</code>, <code>domain_context.{{keyPlaceholder}}</code>) met een getypeerde verwijzing. Een <strong> Ontos-entiteit</strong>-verwijzing wordt bij evaluatie opnieuw opgelost tegen de kennisgraaf, zodat de waarde actueel blijft wanneer het onderliggende concept, product of domein verandert. <strong> MCP-tool</strong>-verwijzingen roepen op beslissingstijd een Unity Catalog MCP-service aan; criteria kunnen vergelijken met de opgeloste waarde als <code>obj.ref_{{fieldPlaceholder}}</code> (punten worden underscores, bijv. <code>obj.ref_actor_identity</code>).",
-      "dnaSchedule": "__TODO__ How often the DNA-Coefficient (decision-log only) is recomputed against the evidence sources.",
+      "dnaSchedule": "Hoe vaak de DNA-Coefficient (alleen beslissingslogboek) opnieuw wordt berekend op basis van de bewijsbronnen.",
       "domainContext": "Het afgebakende bereik waarin deze bevoegdheid geldt, en haar parameters. Een verzoek buiten het bereik krijgt no_authority; de regel en de controles lezen de parameters als ctx.<key>.",
       "rule": "Wat de bevoegdheid toestaat, als ODRL: <strong>voorwaarden</strong> die moeten gelden, nog te vervullen <strong>verplichtingen</strong> (tot dan is de beslissing <strong>voorwaardelijk</strong>, bijv. een mede-goedkeuring) en <strong>verboden</strong>. Vergelijk met waarden of variabelen (<code>ctx.threshold</code>, <code>req.market</code>).",
       "justification": "De beleidsverwijzing waarop deze Authority Relation rust. De geldigheid wordt getoond, niet afgedwongen. Clausulelabels zijn vrije tekst; de regel en de controles kunnen ze citeren.",
-      "evidenceSlice": "__TODO__ The past decisions the DNA-Coefficient (decision-log only) is measured against: the ADM observations for these <strong>action codes</strong> over the window. Each observation is read from the shared ADM schema (or this AR's override).",
-      "admSchema": "__TODO__ The shared ADM schema is the default for every Authority Relation. An admin can override it for this AR. The override is checked for conformance when saved."
+      "evidenceSlice": "De eerdere beslissingen waartegen de DNA-Coefficient (alleen beslissingslogboek) wordt gemeten: de ADM-observaties voor deze <strong>actiecodes</strong> over het venster. Elke observatie wordt gelezen uit het gedeelde ADM-schema (of de overschrijving van deze AR).",
+      "admSchema": "Het gedeelde ADM-schema is de standaard voor elke Authority Relation. Een beheerder kan het voor deze AR overschrijven. De overschrijving wordt bij opslaan op conformiteit gecontroleerd."
     },
     "fields": {
       "name": {
@@ -296,7 +296,7 @@
       "noTeam": "Geen team",
       "noProject": "Geen project",
       "dnaMaxAge": {
-        "placeholder": "__TODO__ App setting"
+        "placeholder": "App-instelling"
       }
     },
     "affirmations": {
@@ -359,40 +359,40 @@
     },
     "immutableNotice": "Actieve en eerdere versies zijn onveranderlijk. Maak een nieuwe versie aan om de definitie te wijzigen.",
     "admSchema": {
-      "placeholder": "__TODO__ Empty uses the shared schema",
-      "shared": "__TODO__ Shared schema: {{schema}}",
-      "sharedNotConfigured": "__TODO__ No shared schema is configured.",
-      "adminOnly": "__TODO__ Only admins can change the override. The effective schema is shown.",
-      "invalidFormat": "__TODO__ Use catalog.schema, for example demo.arf_adm.",
-      "nonconformant": "__TODO__ The override does not conform to the ADM subset. Fix it or clear it."
+      "placeholder": "Leeg gebruikt het gedeelde schema",
+      "shared": "Gedeeld schema: {{schema}}",
+      "sharedNotConfigured": "Er is geen gedeeld schema geconfigureerd.",
+      "adminOnly": "Alleen beheerders kunnen de overschrijving wijzigen. Het effectieve schema wordt getoond.",
+      "invalidFormat": "Gebruik catalog.schema, bijvoorbeeld demo.arf_adm.",
+      "nonconformant": "De overschrijving voldoet niet aan de ADM-subset. Corrigeer of wis hem."
     },
     "evidenceSlice": {
-      "actionCodes": "__TODO__ Action codes",
-      "actionCodesHint": "__TODO__ Lowercase ADM action codes, for example approve. Press Enter or comma to add. Up to {{max}}.",
-      "actionCodePlaceholder": "__TODO__ Add an action code",
-      "objectRefs": "__TODO__ Object refs (optional)",
-      "objectRefsHint": "__TODO__ Narrow to exact object_ref values. Leave empty to read every object of these actions. Up to {{max}}.",
-      "objectRefPlaceholder": "__TODO__ Add an object ref",
-      "domainScope": "__TODO__ Apply the domain-context scope to the observed rows",
-      "windowDays": "__TODO__ Window (days)",
-      "sampleSize": "__TODO__ Sample size",
-      "removeChip": "__TODO__ Remove {{value}}",
-      "invalidToast": "__TODO__ Check the evidence slice.",
+      "actionCodes": "Actiecodes",
+      "actionCodesHint": "ADM-actiecodes in kleine letters, bijvoorbeeld approve. Druk op Enter of komma om toe te voegen. Maximaal {{max}}.",
+      "actionCodePlaceholder": "Actiecode toevoegen",
+      "objectRefs": "Objectverwijzingen (optioneel)",
+      "objectRefsHint": "Beperk tot exacte object_ref-waarden. Leeg laten om alle objecten van deze acties te lezen. Maximaal {{max}}.",
+      "objectRefPlaceholder": "Objectverwijzing toevoegen",
+      "domainScope": "Pas de domeincontext-scope toe op de waargenomen rijen",
+      "windowDays": "Venster (dagen)",
+      "sampleSize": "Steekproefgrootte",
+      "removeChip": "{{value}} verwijderen",
+      "invalidToast": "Controleer de bewijsselectie.",
       "errors": {
-        "actionCodesRequired": "__TODO__ Add at least one action code.",
-        "actionCodesTooMany": "__TODO__ Use at most 20 action codes.",
-        "actionCodeInvalid": "__TODO__ Action codes are lowercase, start with a letter, and use letters, digits, _ or -.",
-        "objectRefsTooMany": "__TODO__ Use at most 200 object refs.",
-        "windowDaysRange": "__TODO__ Enter a whole number of days from {{min}} to {{max}}.",
-        "sampleSizeRange": "__TODO__ Enter a whole number from {{min}} to {{max}}."
+        "actionCodesRequired": "Voeg minstens één actiecode toe.",
+        "actionCodesTooMany": "Gebruik maximaal 20 actiecodes.",
+        "actionCodeInvalid": "Actiecodes zijn in kleine letters, beginnen met een letter en gebruiken letters, cijfers, _ of -.",
+        "objectRefsTooMany": "Gebruik maximaal 200 objectverwijzingen.",
+        "windowDaysRange": "Voer een geheel aantal dagen in van {{min}} tot {{max}}.",
+        "sampleSizeRange": "Voer een geheel getal in van {{min}} tot {{max}}."
       }
     },
     "basisEnforcement": {
-      "appSetting": "__TODO__ Use the app setting"
+      "appSetting": "Gebruik de app-instelling"
     }
   },
   "criteria": {
-    "description": "__TODO__ Derived and aggregate predicates the rule doesn't express. The gate approves only when every check passes; a check that fails for a past decision counts as a divergence in the DNA-Coefficient (decision-log only), weighted and signed by its direction. Rules read the request as obj.<field> / req.<key> and the parameters as ctx.<param>.",
+    "description": "Afgeleide en geaggregeerde predicaten die de regel niet uitdrukt. De gate keurt alleen goed als elke controle slaagt; een controle die bij een eerdere beslissing faalt, telt als afwijking in de DNA-Coefficient (alleen beslissingslogboek), gewogen en met teken volgens de richting. Regels lezen het verzoek als obj.<field> / req.<key> en de parameters als ctx.<param>.",
     "mode": {
       "raw": "Ruwe ASSERT"
     },
@@ -488,14 +488,14 @@
       "saturday": "Zaterdag"
     },
     "descriptions": {
-      "off": "__TODO__ No automatic recompute. The DNA-Coefficient (decision-log only) updates only when you click Compute or edit the AR.",
+      "off": "Geen automatische herberekening. De DNA-Coefficient (alleen beslissingslogboek) wordt alleen bijgewerkt wanneer je op Berekenen klikt of de AR bewerkt.",
       "custom": "Aangepast schema: <code>{{cron}}</code>",
       "scheduled": "De geplande herberekeningstaak voert dit uit volgens dit ritme (opgeslagen als <code>{{cron}}</code>)."
     },
     "errors": {
-      "invalid": "__TODO__ The recompute schedule is not a Quartz expression the scheduler runs. Use six or seven fields, with seconds set to 0.",
-      "tooShort": "__TODO__ The recompute schedule runs too often. Use an interval of at least five minutes.",
-      "noUpcoming": "__TODO__ The recompute schedule has no upcoming run. Check the days and months it names."
+      "invalid": "Het herberekeningsschema is geen Quartz-expressie die de scheduler kan uitvoeren. Gebruik zes of zeven velden, met seconden op 0.",
+      "tooShort": "Het herberekeningsschema draait te vaak. Gebruik een interval van minstens vijf minuten.",
+      "noUpcoming": "Het herberekeningsschema heeft geen komende run. Controleer de dagen en maanden die het noemt."
     }
   },
   "infoHint": {
@@ -523,8 +523,8 @@
       "empty": "—",
       "justificationChain": "Rechtvaardigingsketen",
       "rule": "Regel",
-      "evidenceSlice": "__TODO__ Evidence slice",
-      "admSchema": "__TODO__ ADM schema"
+      "evidenceSlice": "Bewijsselectie",
+      "admSchema": "ADM-schema"
     },
     "questionnaire": {
       "confirmation": "Bevestiging",
@@ -548,7 +548,7 @@
       },
       "statusChange": {
         "title": "Status wijzigen",
-        "description": "__TODO__ Move this Authority Relation through its lifecycle. Activation requires the DNA-Coefficient (decision-log only) to be measured within its ceiling and every required affirmation completed."
+        "description": "Doorloop deze Authority Relation langs zijn levenscyclus. Activering vereist dat de DNA-Coefficient (alleen beslissingslogboek) binnen het plafond is gemeten en dat elke vereiste bevestiging is voltooid."
       }
     },
     "dialog": {
@@ -800,119 +800,119 @@
     "dnaMaxRange": "Voer een waarde tussen 0 en 1 in.",
     "statusConflict": {
       "no_enabled_checks": "Voeg minstens één ingeschakelde controle toe voordat je de status wijzigt.",
-      "not_measured": "__TODO__ Measure the DNA-Coefficient (decision-log only) before changing the status.",
-      "dna_stale": "__TODO__ The DNA-Coefficient (decision-log only) was measured on an earlier draft. Recompute it first.",
-      "ceiling_exceeded": "__TODO__ The DNA-Coefficient (decision-log only) is above the ceiling. Raise the ceiling or reduce the divergence.",
+      "not_measured": "Meet de DNA-Coefficient (alleen beslissingslogboek) voordat je de status wijzigt.",
+      "dna_stale": "De DNA-Coefficient (alleen beslissingslogboek) is gemeten op een eerder concept. Bereken hem eerst opnieuw.",
+      "ceiling_exceeded": "De DNA-Coefficient (alleen beslissingslogboek) ligt boven het plafond. Verhoog het plafond of verklein de afwijking.",
       "affirmations_missing": "Elke verplichte deelnemer moet bevestigen voordat de status verandert.",
       "affirmations_stale": "De bevestigingen gelden voor een eerder concept. Bevestig de huidige definitie opnieuw.",
       "transition_not_allowed": "Deze statuswijziging is vanuit de huidige status niet toegestaan.",
-      "functions_missing": "__TODO__ Activation needs an affirmation from each function. Missing: {{functions}}.",
-      "policy_changed": "__TODO__ A cited policy reference changed after the measurement. Measure this definition again."
+      "functions_missing": "Activering vereist een bevestiging van elke functie. Ontbrekend: {{functions}}.",
+      "policy_changed": "Een geciteerde beleidsverwijzing is gewijzigd na de meting. Meet deze definitie opnieuw."
     },
-    "dnaMaxAgeRange": "__TODO__ Enter a whole number of days between 1 and 3650."
+    "dnaMaxAgeRange": "Voer een geheel aantal dagen in tussen 1 en 3650."
   },
   "adm": {
     "errors": {
-      "notConfigured": "__TODO__ No ADM schema is configured. Set it in Settings > Maturity Levels.",
-      "nonconformant": "__TODO__ The ADM schema does not match the ADM subset this version reads. Fix the tables and columns listed below.",
-      "queryFailed": "__TODO__ The ADM schema could not be queried.",
-      "queryTimeout": "__TODO__ The ADM evidence query timed out. Try a smaller window or sample.",
-      "noWarehouse": "__TODO__ No SQL warehouse is available to read the ADM evidence.",
-      "schemaInvalid": "__TODO__ The ADM schema must be catalog.schema.",
-      "evidenceSliceEmpty": "__TODO__ The evidence slice needs at least one action code.",
-      "evidenceSliceInvalid": "__TODO__ The evidence slice is not valid. Check the action codes, object refs, window and sample size.",
-      "notFound": "__TODO__ The schema was not found, or it holds none of the ADM tables. Check the name, and that the app can read it.",
-      "warehouseUnavailable": "__TODO__ The SQL warehouse is not available. Check that it exists and is running, then try again."
+      "notConfigured": "Er is geen ADM-schema geconfigureerd. Stel dit in via Instellingen > Maturity Levels.",
+      "nonconformant": "Het ADM-schema komt niet overeen met de ADM-subset die deze versie leest. Corrigeer de hieronder vermelde tabellen en kolommen.",
+      "queryFailed": "Het ADM-schema kon niet worden bevraagd.",
+      "queryTimeout": "De ADM-bewijsquery is verlopen. Probeer een kleiner venster of een kleinere steekproef.",
+      "noWarehouse": "Er is geen SQL-warehouse beschikbaar om de ADM-bewijzen te lezen.",
+      "schemaInvalid": "Het ADM-schema moet catalog.schema zijn.",
+      "evidenceSliceEmpty": "De bewijsselectie heeft minstens één actiecode nodig.",
+      "evidenceSliceInvalid": "De bewijsselectie is ongeldig. Controleer de actiecodes, objectverwijzingen, het venster en de steekproefgrootte.",
+      "notFound": "Het schema is niet gevonden of bevat geen van de ADM-tabellen. Controleer de naam en of de app het kan lezen.",
+      "warehouseUnavailable": "Het SQL-warehouse is niet beschikbaar. Controleer of het bestaat en actief is, en probeer het daarna opnieuw."
     },
     "findings": {
-      "title": "__TODO__ ADM conformance findings",
-      "missing_table": "__TODO__ Missing table",
-      "missing_column": "__TODO__ Missing column",
-      "type_mismatch": "__TODO__ Type mismatch",
-      "expected": "__TODO__ expected {{value}}",
-      "actual": "__TODO__ found {{value}}"
+      "title": "ADM-conformiteitsbevindingen",
+      "missing_table": "Ontbrekende tabel",
+      "missing_column": "Ontbrekende kolom",
+      "type_mismatch": "Typeverschil",
+      "expected": "verwacht {{value}}",
+      "actual": "gevonden {{value}}"
     },
     "settings": {
-      "title": "__TODO__ ADM schema",
-      "description": "__TODO__ The shared schema every Authority Relation reads its decision evidence from. An Authority Relation can override it. The schema must conform to the pinned ADM subset.",
-      "schemaLabel": "__TODO__ Schema (catalog.schema)",
-      "schemaPlaceholder": "__TODO__ catalog.schema",
-      "invalidFormat": "__TODO__ Use catalog.schema, for example demo.arf_adm.",
-      "clearHint": "__TODO__ Leave empty and save to clear the shared schema.",
-      "readOnly": "__TODO__ Only admins can change the ADM schema.",
-      "refusedHint": "__TODO__ The schema was not saved. Create or fix the tables and columns below, then save again.",
-      "conformanceLabel": "__TODO__ Conformance",
-      "notConfigured": "__TODO__ No schema is configured. Authority Relations have no evidence until one is set.",
-      "notChecked": "__TODO__ Not checked yet.",
-      "conformant": "__TODO__ Conformant with {{version}}",
-      "nonconformant": "__TODO__ Not conformant with {{version}}",
-      "unavailable": "__TODO__ Conformance could not be checked",
-      "saved": "__TODO__ ADM schema saved",
-      "copyDdl": "__TODO__ Copy DDL",
-      "downloadDdl": "__TODO__ Download DDL",
-      "ddlCopied": "__TODO__ DDL copied to the clipboard",
-      "checkNow": "__TODO__ Check now",
-      "checking": "__TODO__ Checking...",
-      "checkedAt": "__TODO__ Checked {{time}}",
-      "checkDone": "__TODO__ Conformance check complete"
+      "title": "ADM-schema",
+      "description": "Het gedeelde schema waaruit elke Authority Relation zijn beslissingsbewijs leest. Een Authority Relation kan het overschrijven. Het schema moet voldoen aan de vastgezette ADM-subset.",
+      "schemaLabel": "Schema (catalog.schema)",
+      "schemaPlaceholder": "catalog.schema",
+      "invalidFormat": "Gebruik catalog.schema, bijvoorbeeld demo.arf_adm.",
+      "clearHint": "Laat leeg en sla op om het gedeelde schema te wissen.",
+      "readOnly": "Alleen beheerders kunnen het ADM-schema wijzigen.",
+      "refusedHint": "Het schema is niet opgeslagen. Maak of corrigeer de hieronder vermelde tabellen en kolommen en sla daarna opnieuw op.",
+      "conformanceLabel": "Conformiteit",
+      "notConfigured": "Er is geen schema geconfigureerd. Authority Relations hebben geen bewijs totdat er een is ingesteld.",
+      "notChecked": "Nog niet gecontroleerd.",
+      "conformant": "Conform {{version}}",
+      "nonconformant": "Niet conform {{version}}",
+      "unavailable": "Conformiteit kon niet worden gecontroleerd",
+      "saved": "ADM-schema opgeslagen",
+      "copyDdl": "DDL kopiëren",
+      "downloadDdl": "DDL downloaden",
+      "ddlCopied": "DDL gekopieerd naar het klembord",
+      "checkNow": "Nu controleren",
+      "checking": "Controleren...",
+      "checkedAt": "Gecontroleerd {{time}}",
+      "checkDone": "Conformiteitscontrole voltooid"
     }
   },
   "dna": {
-    "empty": "__TODO__ Not measured yet. Compute the DNA-Coefficient (decision-log only) to see the position and the magnitude.",
-    "loading": "__TODO__ Computing the DNA-Coefficient (decision-log only)",
-    "magnitudeOfCeiling": "__TODO__ Magnitude {{magnitude}} of ceiling {{ceiling}}",
-    "overCeiling": "__TODO__ Above ceiling",
-    "withinCeiling": "__TODO__ Within ceiling",
-    "combinedPosition": "__TODO__ Combined position {{position}}",
-    "dimensionMagnitude": "__TODO__ magnitude {{value}}",
-    "definitionNote": "__TODO__ Definition completeness. Shown for information; it does not gate activation.",
-    "legacyNote": "__TODO__ Measured before ADM evidence (legacy run). Only the magnitude per dimension is known; no signed position."
+    "empty": "Nog niet gemeten. Bereken de DNA-Coefficient (alleen beslissingslogboek) om de positie en de omvang te zien.",
+    "loading": "DNA-Coefficient (alleen beslissingslogboek) wordt berekend",
+    "magnitudeOfCeiling": "Omvang {{magnitude}} van plafond {{ceiling}}",
+    "overCeiling": "Boven het plafond",
+    "withinCeiling": "Binnen het plafond",
+    "combinedPosition": "Gecombineerde positie {{position}}",
+    "dimensionMagnitude": "omvang {{value}}",
+    "definitionNote": "Volledigheid van de definitie. Ter informatie getoond; bepaalt niet of activering mogelijk is.",
+    "legacyNote": "Gemeten vóór ADM-bewijs (legacy-run). Alleen de omvang per dimensie is bekend; geen positie met teken."
   },
   "appSettings": {
-    "title": "__TODO__ Authority Resolution settings",
-    "description": "__TODO__ App-wide settings for the Authority Resolution framework. Only an Admin can change them.",
-    "saved": "__TODO__ Authority Resolution settings saved.",
-    "adminOnly": "__TODO__ Only an Admin can change these settings.",
+    "title": "Instellingen Autoriteitsresolutie",
+    "description": "App-brede instellingen voor het Autoriteitsresolutie-framework. Alleen een beheerder kan ze wijzigen.",
+    "saved": "Instellingen Autoriteitsresolutie opgeslagen.",
+    "adminOnly": "Alleen een beheerder kan deze instellingen wijzigen.",
     "basis": {
-      "label": "__TODO__ Policy-basis enforcement",
+      "label": "Handhaving van de beleidsgrondslag",
       "options": {
-        "off": "__TODO__ Off",
-        "conditional": "__TODO__ Conditional (recommended)",
-        "strict": "__TODO__ Strict"
+        "off": "Uit",
+        "conditional": "Voorwaardelijk (aanbevolen)",
+        "strict": "Streng"
       },
       "hint": {
-        "off": "__TODO__ The policy reference's validity is ignored when deciding.",
-        "conditional": "__TODO__ An approval on an expired, not-yet-valid or superseded policy reference becomes conditional on a recorded basis exception. An AR that cites no reference is still approved.",
-        "strict": "__TODO__ An expired, not-yet-valid or superseded policy reference, or no reference at all, refuses the decision. A recorded exception does not lift the refusal."
+        "off": "De geldigheid van de beleidsverwijzing wordt bij het beslissen genegeerd.",
+        "conditional": "Een goedkeuring op basis van een verlopen, nog niet geldige of vervangen beleidsverwijzing wordt voorwaardelijk tot er een vastgelegde grondslaguitzondering is. Een AR zonder verwijzing blijft goedgekeurd.",
+        "strict": "Een verlopen, nog niet geldige of vervangen beleidsverwijzing, of helemaal geen verwijzing, weigert de beslissing. Een vastgelegde uitzondering heft de weigering niet op."
       }
     },
     "threeFunctions": {
-      "label": "__TODO__ Require all three functions before activation",
-      "hint": "__TODO__ On: activation needs an affirmation from each of the business, technical and governance functions, on top of every required approver. Off: the approvals alone are enough."
+      "label": "Vereis alle drie de functies vóór activering",
+      "hint": "Aan: activering vereist een bevestiging van elke functie (business, technisch en governance), naast elke vereiste goedkeurder. Uit: de goedkeuringen alleen volstaan."
     },
     "dnaMaxAge": {
-      "label": "__TODO__ Maximum age of a DNA-Coefficient (decision-log only) measurement (days)",
-      "hint": "__TODO__ An approval on a measurement older than this becomes conditional on a re-measurement. An Authority Relation can set its own maximum. Changing a cited policy reference always asks for a re-measurement.",
-      "invalid": "__TODO__ Enter a whole number of days between 1 and 3650."
+      "label": "Maximale leeftijd van een meting van de DNA-Coefficient (alleen beslissingslogboek) (dagen)",
+      "hint": "Een goedkeuring op basis van een meting die ouder is dan dit, wordt voorwaardelijk tot een hermeting. Een Authority Relation kan een eigen maximum instellen. Het wijzigen van een geciteerde beleidsverwijzing vraagt altijd om een hermeting.",
+      "invalid": "Voer een geheel aantal dagen in tussen 1 en 3650."
     }
   },
   "basisException": {
-    "title": "__TODO__ Policy basis",
-    "holds": "__TODO__ The cited policy reference holds now.",
+    "title": "Beleidsgrondslag",
+    "holds": "De geciteerde beleidsverwijzing geldt nu.",
     "problems": {
-      "uncited": "__TODO__ No policy reference is cited. Cite one, or record an exception with a reason.",
-      "expired": "__TODO__ The cited policy reference has expired.",
-      "not_yet_valid": "__TODO__ The cited policy reference is not valid yet.",
-      "superseded": "__TODO__ A newer version of the cited policy reference is in effect."
+      "uncited": "Er is geen beleidsverwijzing geciteerd. Citeer er een, of leg een uitzondering vast met een reden.",
+      "expired": "De geciteerde beleidsverwijzing is verlopen.",
+      "not_yet_valid": "De geciteerde beleidsverwijzing is nog niet geldig.",
+      "superseded": "Een nieuwere versie van de geciteerde beleidsverwijzing is van kracht."
     },
-    "recordedBy": "__TODO__ Exception recorded by {{who}}",
-    "unknownUser": "__TODO__ an Admin",
-    "withdraw": "__TODO__ Withdraw exception",
-    "record": "__TODO__ Record exception",
-    "reasonLabel": "__TODO__ Reason (required)",
-    "reasonPlaceholder": "__TODO__ Why is this basis accepted? The reason is kept on the timeline.",
-    "adminOnly": "__TODO__ An Admin can record an exception to the policy basis.",
-    "recorded": "__TODO__ Basis exception recorded.",
-    "withdrawn": "__TODO__ Basis exception withdrawn."
+    "recordedBy": "Uitzondering vastgelegd door {{who}}",
+    "unknownUser": "een beheerder",
+    "withdraw": "Uitzondering intrekken",
+    "record": "Uitzondering vastleggen",
+    "reasonLabel": "Reden (verplicht)",
+    "reasonPlaceholder": "Waarom wordt deze grondslag geaccepteerd? De reden wordt in de tijdlijn bewaard.",
+    "adminOnly": "Een beheerder kan een uitzondering op de beleidsgrondslag vastleggen.",
+    "recorded": "Uitzondering op de grondslag vastgelegd.",
+    "withdrawn": "Uitzondering op de grondslag ingetrokken."
   }
 }

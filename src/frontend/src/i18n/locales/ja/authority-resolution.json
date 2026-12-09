@@ -3,7 +3,7 @@
     "main": "権限解決"
   },
   "list": {
-    "description": "__TODO__ Author Authority Relations (ARF) that make soft decision authority explicit and agent-callable. Each relation carries a DNA-Coefficient (decision-log only) — a divergence measure where 0.0 is best — computed from bound evidence, and becomes active only once it is within its threshold and fully affirmed.",
+    "description": "意思決定の権限を明示し、エージェントから呼び出せるようにする Authority Relation（ARF）を作成します。各リレーションは、紐付けられたエビデンスから算出される DNA-Coefficient（決定ログのみ。0.0 が最良の乖離度）を持ち、しきい値以内かつすべての承認が完了した場合にのみ有効になります。",
     "buttonNew": "新規 Authority Relation",
     "buttonDeleteSelected": "選択したものを削除（{{count}}）",
     "columnDnaco": "DNAco",
@@ -38,9 +38,9 @@
     "tileUsage": "使用状況",
     "tileApproved": "承認",
     "tileDenied": "拒否",
-    "tileDnaco": "__TODO__ DNA-Coefficient (decision-log only)",
+    "tileDnaco": "DNA-Coefficient（決定ログのみ）",
     "tileDnacoHint": "0.0 が最良",
-    "activationRequires": "__TODO__ Activation requires the DNA-Coefficient (decision-log only) to be measured and within its ceiling ({{threshold}}), and every required affirmation completed{{affirmed}}.",
+    "activationRequires": "有効化するには、DNA-Coefficient（決定ログのみ）が測定済みで上限（{{threshold}}）以内であり、必要なすべての承認が完了している必要があります{{affirmed}}。",
     "notYetFullyAffirmed": "（まだ完全には承認されていません）",
     "cardApprovers": "承認者（N 機能ゲート）",
     "noApprovers": "承認者が定義されていません。",
@@ -57,7 +57,7 @@
     "linkOpenReview": "レビューを開く",
     "notStarted": "未開始",
     "cardHistory": "履歴",
-    "dnaRunsSection": "__TODO__ DNA-Coefficient (decision-log only) runs",
+    "dnaRunsSection": "DNA-Coefficient（決定ログのみ）の実行",
     "dnaRunResult": "{{divergent}}/{{total}} 件が乖離",
     "decisionsSection": "最近の決定",
     "cardRelation": "Authority Relation",
@@ -107,44 +107,44 @@
     "testContextValuePlaceholder": "値",
     "testContextAdd": "コンテキストキーを追加",
     "testPendingDuties": "未履行の義務",
-    "testMissingFields": "__TODO__ Missing request fields:",
+    "testMissingFields": "不足しているリクエストフィールド:",
     "testScopeCheck": "スコープチェック",
     "testScopeMissing": "なし",
     "affirmedEarlierDraft": "以前のドラフトで承認済み",
     "dnaStale": "以前のドラフトで測定済み。再計算してください",
-    "cardDnaco": "__TODO__ DNA-Coefficient (decision-log only)",
-    "dnaMeasuredAt": "__TODO__ Measured",
-    "labelEvidenceSlice": "__TODO__ Evidence slice",
-    "noEvidenceSlice": "__TODO__ No evidence slice set.",
-    "labelAdmSchema": "__TODO__ ADM schema",
-    "admSchemaNone": "__TODO__ None configured",
-    "admSchemaOverridden": "__TODO__ overridden for this AR",
-    "evidenceObjects": "__TODO__ {{count}} specific objects",
-    "evidenceAllObjects": "__TODO__ All objects of these actions",
-    "evidenceWindowSample": "__TODO__ Window {{days}} days, sample {{sample}}",
-    "evidenceDomainScoped": "__TODO__ Domain-scoped rows",
-    "evidenceUnscoped": "__TODO__ Rows not domain-scoped",
-    "missingFunctions": "__TODO__ Level 4 needs an approver for each function. Missing: {{functions}}.",
+    "cardDnaco": "DNA-Coefficient（決定ログのみ）",
+    "dnaMeasuredAt": "測定",
+    "labelEvidenceSlice": "エビデンスの対象範囲",
+    "noEvidenceSlice": "エビデンスの対象範囲が設定されていません。",
+    "labelAdmSchema": "ADM スキーマ",
+    "admSchemaNone": "未設定",
+    "admSchemaOverridden": "この AR では上書き済み",
+    "evidenceObjects": "特定のオブジェクト {{count}} 件",
+    "evidenceAllObjects": "これらのアクションのすべてのオブジェクト",
+    "evidenceWindowSample": "期間 {{days}} 日、サンプル {{sample}}",
+    "evidenceDomainScoped": "ドメインに限定された行",
+    "evidenceUnscoped": "ドメインに限定されていない行",
+    "missingFunctions": "レベル 4 では機能ごとに承認者が必要です。不足している機能: {{functions}}。",
     "functionNames": {
-      "business": "__TODO__ business",
-      "technical": "__TODO__ technical",
-      "governance": "__TODO__ governance"
+      "business": "ビジネス",
+      "technical": "テクニカル",
+      "governance": "ガバナンス"
     },
     "dnaDisclosure": {
-      "sample": "__TODO__ Sample by observation status: {{statuses}}.",
-      "excluded": "__TODO__ Left out of the measurement: {{notContributing}} not DNA-contributing, {{outOfScope}} out of scope.",
-      "unknown": "__TODO__ unknown",
-      "skipped": "__TODO__ Skipped by checks: {{missingOperand}} rows missing an operand ({{unknownActor}} with an unknown actor, {{factGaps}} with fact gaps; these may overlap).",
-      "none": "__TODO__ none"
+      "sample": "観測ステータス別のサンプル: {{statuses}}。",
+      "excluded": "測定から除外: DNA への寄与なし {{notContributing}} 件、適用範囲外 {{outOfScope}} 件。",
+      "unknown": "不明",
+      "skipped": "チェックによりスキップ: オペランドが欠けている行 {{missingOperand}} 件（不明なアクター {{unknownActor}} 件、ファクトの欠落 {{factGaps}} 件。重複する場合があります）。",
+      "none": "なし"
     },
-    "dnaStructural": "__TODO__ Structural completeness (display only): score {{score}}; missing: {{missing}}.",
-    "structuralNone": "__TODO__ nothing",
+    "dnaStructural": "構造上の完全性（表示のみ）: スコア {{score}}、不足: {{missing}}。",
+    "structuralNone": "なし",
     "structuralItems": {
-      "justification": "__TODO__ a documented basis",
-      "object": "__TODO__ a governed object",
-      "evidence_slice": "__TODO__ an evidence slice",
-      "decision_check": "__TODO__ an enabled check or rule",
-      "approver": "__TODO__ an approver"
+      "justification": "文書化された根拠",
+      "object": "管理対象のオブジェクト",
+      "evidence_slice": "エビデンスの対象範囲",
+      "decision_check": "有効なチェックまたはルール",
+      "approver": "承認者"
     }
   },
   "conceptLinks": {
@@ -162,7 +162,7 @@
   "verdict": {
     "approved": "承認",
     "denied": "拒否",
-    "indeterminate": "__TODO__ Indeterminate",
+    "indeterminate": "判定不能",
     "conflict": "競合",
     "no_authority": "権限なし",
     "error": "エラー",
@@ -226,19 +226,19 @@
       "dayOfWeek": "曜日",
       "minuteOfHour": "分",
       "recomputeFrequency": "再計算の頻度",
-      "dnaMaxThreshold": "__TODO__ Max DNA-Coefficient (decision-log only) to activate",
-      "admSchemaOverride": "__TODO__ Schema override (catalog.schema)",
-      "basisEnforcement": "__TODO__ Policy-basis enforcement",
-      "dnaMaxAge": "__TODO__ Maximum age of the DNA-Coefficient (decision-log only) measurement (days)"
+      "dnaMaxThreshold": "有効化に必要な DNA-Coefficient（決定ログのみ）の上限",
+      "admSchemaOverride": "スキーマの上書き（catalog.schema）",
+      "basisEnforcement": "ポリシー根拠の適用",
+      "dnaMaxAge": "DNA-Coefficient（決定ログのみ）測定値の最大経過日数"
     },
     "hints": {
       "slug": "エージェントがこの AR を呼び出すための固定キー。ファミリー内のすべてのバージョンで共通です。",
       "authorityRelation": "ARF タプル: <strong>誰が</strong>（アクターのロール + 署名 ID）、どの<strong>オブジェクト</strong>に対して、どの<strong>アクション</strong>を実行できるか。",
-      "dnaMaxThreshold": "__TODO__ The divergence ceiling. The DNA-Coefficient (decision-log only) measures how far past decisions <strong>diverge</strong> from this rule (0.0 = perfect match, higher = worse). The AR can be activated only while its measured value stays at or below this ceiling; an active AR that later drifts above it is auto-flagged <strong>Needs Review</strong>.",
+      "dnaMaxThreshold": "乖離の上限。DNA-Coefficient（決定ログのみ）は、過去の決定がこのルールからどれだけ<strong>乖離</strong>しているかを測定します（0.0 = 完全一致、値が大きいほど悪い）。AR は、測定値がこの上限以下の場合にのみ有効化できます。有効な AR が後にこの上限を超えると、自動的に<strong>要レビュー</strong>とマークされます。",
       "mcpResolverCredentials": "<strong>OBO:</strong> MCP ツールは呼び出し元自身の権限で実行されます。トークンが転送されない呼び出し元には no_authority が返されます。<strong>アプリのサービスプリンシパル:</strong> ツールはすべての呼び出し元に対して Ontos アプリとして実行されるため、結果は問い合わせ元に依存しなくなります。呼び出し元が参照できないデータをツールが参照する必要がある場合にのみ使用してください。",
       "mcpNoCallerToken": "呼び出し元のトークンが転送されなかったため、この一覧は Ontos アプリのサービスプリンシパルとして取得されました。OBO 認証の AR の呼び出し元は、これらのサービスにアクセスできない可能性があります。",
-      "basisEnforcement": "__TODO__ Admin only. Overrides the app setting for this Authority Relation: what an expired, not-yet-valid or superseded policy reference does to a decision.",
-      "dnaMaxAge": "__TODO__ Admin only. Blank uses the app setting. An approval on an older measurement becomes conditional on a re-measurement."
+      "basisEnforcement": "管理者のみ。この Authority Relation のアプリ設定を上書きします。期限切れ、まだ有効ではない、または置き換えられたポリシー参照が判定に与える影響を指定します。",
+      "dnaMaxAge": "管理者のみ。空欄の場合はアプリの設定を使用します。古い測定値に基づく承認は、再測定が完了するまで条件付きになります。"
     },
     "sections": {
       "authorityRelation": "Authority Relation",
@@ -249,25 +249,25 @@
       "requires": "前提条件",
       "resourceRefs": "リソース参照",
       "mcpResolverCredentials": "MCP リゾルバーの認証情報",
-      "dnaSchedule": "__TODO__ DNA-Coefficient (decision-log only) schedule",
+      "dnaSchedule": "DNA-Coefficient（決定ログのみ）のスケジュール",
       "tags": "タグ",
       "ownership": "所有者とプロジェクト",
       "rule": "ルール (ODRL)",
       "justification": "根拠（ポリシー参照）",
-      "evidenceSlice": "__TODO__ Evidence slice",
-      "admSchema": "__TODO__ ADM schema"
+      "evidenceSlice": "エビデンスの対象範囲",
+      "admSchema": "ADM スキーマ"
     },
     "sectionDescriptions": {
-      "decisionCriteria": "__TODO__ Checks the gate enforces after the rule (and the DNA-Coefficient (decision-log only) measures divergence against). Each is a reusable <strong>Compliance Check</strong>.",
+      "decisionCriteria": "ルールの後にゲートが適用するチェックです（DNA-Coefficient（決定ログのみ）はこれに対する乖離を測定します）。それぞれ再利用可能な <strong>Compliance Check</strong> です。",
       "participants": "N 機能ゲートとレビュー。<strong>承認者</strong>は承認ゲートの集計対象になります。<strong> レビュアー</strong>は、リレーションが実態を反映していることを確認するため、レビュープロセス中にヒアリングされます。1 人のプリンシパルが両方を兼ねることもできます。",
       "requires": "前提となる AR: この AR が判定する前に、それぞれが<strong>承認</strong>に解決される必要があります。バージョンではなくファミリーのスラッグで指定するため、前提条件のバージョンが更新されてもこの AR は引き続き機能します。保存するには、この AR 自身のスラッグが必要です。",
       "resourceRefs": "フィールド値の取得元。単純なリテラルの代わりに、標準フィールド（<code>actor_identity</code>、<code>object_id</code>、<code>domain_context.{{keyPlaceholder}}</code>）を型付きポインタで裏付けます。<strong> Ontos エンティティ</strong>参照は評価時にナレッジグラフに対して再解決されるため、基になるコンセプト、プロダクト、ドメインが変更されても値は最新に保たれます。<strong> MCP ツール</strong>参照は決定時に Unity Catalog の MCP サービスを呼び出します。基準では解決された値を <code>obj.ref_{{fieldPlaceholder}}</code>（ドットはアンダースコアになります。例: <code>obj.ref_actor_identity</code>）として比較できます。",
-      "dnaSchedule": "__TODO__ How often the DNA-Coefficient (decision-log only) is recomputed against the evidence sources.",
+      "dnaSchedule": "DNA-Coefficient（決定ログのみ）をエビデンスソースに対して再計算する頻度。",
       "domainContext": "この権限が有効な限定されたスコープとそのパラメーターです。スコープ外のリクエストには no_authority が返り、ルールとチェックはパラメーターを ctx.<key> として読みます。",
       "rule": "権限が許可する内容を ODRL で表します: 満たすべき<strong>制約</strong>、まだ履行が必要な<strong>義務</strong>(それまで決定は<strong>条件付き</strong>、例: 共同承認)、そして<strong>禁止</strong>です。値または変数 (<code>ctx.threshold</code>, <code>req.market</code>) と比較します。",
       "justification": "この Authority Relation が根拠とするポリシー参照です。有効期間は表示されるだけで、強制はされません。条項ラベルはフリーテキストで、ルールとチェックから引用できます。",
-      "evidenceSlice": "__TODO__ The past decisions the DNA-Coefficient (decision-log only) is measured against: the ADM observations for these <strong>action codes</strong> over the window. Each observation is read from the shared ADM schema (or this AR's override).",
-      "admSchema": "__TODO__ The shared ADM schema is the default for every Authority Relation. An admin can override it for this AR. The override is checked for conformance when saved."
+      "evidenceSlice": "DNA-Coefficient（決定ログのみ）の測定基準となる過去の決定です。対象期間内にこの<strong>アクションコード</strong>に該当する ADM の観測値を使用します。各観測値は共有の ADM スキーマ（またはこの AR の上書き設定）から読み取られます。",
+      "admSchema": "共有の ADM スキーマは、すべての Authority Relation の既定値です。管理者はこの AR に限って上書きできます。上書きは保存時に適合性を確認されます。"
     },
     "fields": {
       "name": {
@@ -296,7 +296,7 @@
       "noTeam": "チームなし",
       "noProject": "プロジェクトなし",
       "dnaMaxAge": {
-        "placeholder": "__TODO__ App setting"
+        "placeholder": "アプリの設定"
       }
     },
     "affirmations": {
@@ -359,40 +359,40 @@
     },
     "immutableNotice": "有効な版と以前の版は変更できません。定義を変更するには新しいバージョンを作成してください。",
     "admSchema": {
-      "placeholder": "__TODO__ Empty uses the shared schema",
-      "shared": "__TODO__ Shared schema: {{schema}}",
-      "sharedNotConfigured": "__TODO__ No shared schema is configured.",
-      "adminOnly": "__TODO__ Only admins can change the override. The effective schema is shown.",
-      "invalidFormat": "__TODO__ Use catalog.schema, for example demo.arf_adm.",
-      "nonconformant": "__TODO__ The override does not conform to the ADM subset. Fix it or clear it."
+      "placeholder": "空欄の場合は共有スキーマを使用",
+      "shared": "共有スキーマ: {{schema}}",
+      "sharedNotConfigured": "共有スキーマが設定されていません。",
+      "adminOnly": "上書きを変更できるのは管理者のみです。有効なスキーマが表示されます。",
+      "invalidFormat": "catalog.schema の形式で入力してください（例: demo.arf_adm）。",
+      "nonconformant": "上書きは ADM サブセットに適合していません。修正するか、クリアしてください。"
     },
     "evidenceSlice": {
-      "actionCodes": "__TODO__ Action codes",
-      "actionCodesHint": "__TODO__ Lowercase ADM action codes, for example approve. Press Enter or comma to add. Up to {{max}}.",
-      "actionCodePlaceholder": "__TODO__ Add an action code",
-      "objectRefs": "__TODO__ Object refs (optional)",
-      "objectRefsHint": "__TODO__ Narrow to exact object_ref values. Leave empty to read every object of these actions. Up to {{max}}.",
-      "objectRefPlaceholder": "__TODO__ Add an object ref",
-      "domainScope": "__TODO__ Apply the domain-context scope to the observed rows",
-      "windowDays": "__TODO__ Window (days)",
-      "sampleSize": "__TODO__ Sample size",
-      "removeChip": "__TODO__ Remove {{value}}",
-      "invalidToast": "__TODO__ Check the evidence slice.",
+      "actionCodes": "アクションコード",
+      "actionCodesHint": "小文字の ADM アクションコード（例: approve）。Enter またはカンマで追加します。最大 {{max}} 件。",
+      "actionCodePlaceholder": "アクションコードを追加",
+      "objectRefs": "オブジェクト参照（任意）",
+      "objectRefsHint": "正確な object_ref の値で絞り込みます。空欄の場合は、これらのアクションのすべてのオブジェクトを読み取ります。最大 {{max}} 件。",
+      "objectRefPlaceholder": "オブジェクト参照を追加",
+      "domainScope": "観測された行にドメインコンテキストのスコープを適用",
+      "windowDays": "期間（日数）",
+      "sampleSize": "サンプルサイズ",
+      "removeChip": "{{value}} を削除",
+      "invalidToast": "エビデンスの対象範囲を確認してください。",
       "errors": {
-        "actionCodesRequired": "__TODO__ Add at least one action code.",
-        "actionCodesTooMany": "__TODO__ Use at most 20 action codes.",
-        "actionCodeInvalid": "__TODO__ Action codes are lowercase, start with a letter, and use letters, digits, _ or -.",
-        "objectRefsTooMany": "__TODO__ Use at most 200 object refs.",
-        "windowDaysRange": "__TODO__ Enter a whole number of days from {{min}} to {{max}}.",
-        "sampleSizeRange": "__TODO__ Enter a whole number from {{min}} to {{max}}."
+        "actionCodesRequired": "アクションコードを 1 つ以上追加してください。",
+        "actionCodesTooMany": "アクションコードは最大 20 件までです。",
+        "actionCodeInvalid": "アクションコードは小文字で、英字で始まり、英字・数字・_・- のみ使用できます。",
+        "objectRefsTooMany": "オブジェクト参照は最大 200 件までです。",
+        "windowDaysRange": "{{min}} から {{max}} までの整数（日数）を入力してください。",
+        "sampleSizeRange": "{{min}} から {{max}} までの整数を入力してください。"
       }
     },
     "basisEnforcement": {
-      "appSetting": "__TODO__ Use the app setting"
+      "appSetting": "アプリの設定を使用"
     }
   },
   "criteria": {
-    "description": "__TODO__ Derived and aggregate predicates the rule doesn't express. The gate approves only when every check passes; a check that fails for a past decision counts as a divergence in the DNA-Coefficient (decision-log only), weighted and signed by its direction. Rules read the request as obj.<field> / req.<key> and the parameters as ctx.<param>.",
+    "description": "ルールでは表現できない派生・集計の述語です。ゲートは、すべてのチェックに合格した場合にのみ承認します。過去の決定で失敗したチェックは、DNA-Coefficient（決定ログのみ）の乖離として、方向に応じた符号と重みで計上されます。ルールはリクエストを obj.<field> / req.<key>、パラメーターを ctx.<param> として読みます。",
     "mode": {
       "raw": "Raw ASSERT"
     },
@@ -488,14 +488,14 @@
       "saturday": "土曜日"
     },
     "descriptions": {
-      "off": "__TODO__ No automatic recompute. The DNA-Coefficient (decision-log only) updates only when you click Compute or edit the AR.",
+      "off": "自動再計算は行われません。DNA-Coefficient（決定ログのみ）は、計算をクリックするか AR を編集した場合にのみ更新されます。",
       "custom": "カスタムスケジュール: <code>{{cron}}</code>",
       "scheduled": "スケジュールされた再計算ジョブがこの間隔で実行されます（<code>{{cron}}</code> として保存）。"
     },
     "errors": {
-      "invalid": "__TODO__ The recompute schedule is not a Quartz expression the scheduler runs. Use six or seven fields, with seconds set to 0.",
-      "tooShort": "__TODO__ The recompute schedule runs too often. Use an interval of at least five minutes.",
-      "noUpcoming": "__TODO__ The recompute schedule has no upcoming run. Check the days and months it names."
+      "invalid": "再計算スケジュールは、スケジューラーが実行できる Quartz 式ではありません。6 または 7 フィールドを使用し、秒は 0 に設定してください。",
+      "tooShort": "再計算スケジュールの実行頻度が高すぎます。少なくとも 5 分間隔を指定してください。",
+      "noUpcoming": "再計算スケジュールには今後の実行予定がありません。指定されている日と月を確認してください。"
     }
   },
   "infoHint": {
@@ -523,8 +523,8 @@
       "empty": "—",
       "justificationChain": "正当化チェーン",
       "rule": "ルール",
-      "evidenceSlice": "__TODO__ Evidence slice",
-      "admSchema": "__TODO__ ADM schema"
+      "evidenceSlice": "エビデンスの対象範囲",
+      "admSchema": "ADM スキーマ"
     },
     "questionnaire": {
       "confirmation": "確認",
@@ -548,7 +548,7 @@
       },
       "statusChange": {
         "title": "ステータスを変更",
-        "description": "__TODO__ Move this Authority Relation through its lifecycle. Activation requires the DNA-Coefficient (decision-log only) to be measured within its ceiling and every required affirmation completed."
+        "description": "この Authority Relation をライフサイクルに沿って移行します。有効化するには、DNA-Coefficient（決定ログのみ）が測定済みで上限以内であり、必要なすべての承認が完了している必要があります。"
       }
     },
     "dialog": {
@@ -800,119 +800,119 @@
     "dnaMaxRange": "0 から 1 の間の値を入力してください。",
     "statusConflict": {
       "no_enabled_checks": "ステータスを変更する前に、有効な基準を 1 つ以上追加してください。",
-      "not_measured": "__TODO__ Measure the DNA-Coefficient (decision-log only) before changing the status.",
-      "dna_stale": "__TODO__ The DNA-Coefficient (decision-log only) was measured on an earlier draft. Recompute it first.",
-      "ceiling_exceeded": "__TODO__ The DNA-Coefficient (decision-log only) is above the ceiling. Raise the ceiling or reduce the divergence.",
+      "not_measured": "ステータスを変更する前に、DNA-Coefficient（決定ログのみ）を測定してください。",
+      "dna_stale": "DNA-Coefficient（決定ログのみ）は以前のドラフトで測定されています。先に再計算してください。",
+      "ceiling_exceeded": "DNA-Coefficient（決定ログのみ）が上限を超えています。上限を引き上げるか、乖離を減らしてください。",
       "affirmations_missing": "ステータスを変更する前に、必須の参加者全員が承認する必要があります。",
       "affirmations_stale": "承認は以前のドラフトに対するものです。現在の定義を再度承認してください。",
       "transition_not_allowed": "現在のステータスからこのステータス変更は許可されていません。",
-      "functions_missing": "__TODO__ Activation needs an affirmation from each function. Missing: {{functions}}.",
-      "policy_changed": "__TODO__ A cited policy reference changed after the measurement. Measure this definition again."
+      "functions_missing": "有効化には、各機能からの承認が必要です。不足している機能: {{functions}}。",
+      "policy_changed": "測定後に、引用されたポリシー参照が変更されました。この定義を再度測定してください。"
     },
-    "dnaMaxAgeRange": "__TODO__ Enter a whole number of days between 1 and 3650."
+    "dnaMaxAgeRange": "1 から 3650 までの整数（日数）を入力してください。"
   },
   "adm": {
     "errors": {
-      "notConfigured": "__TODO__ No ADM schema is configured. Set it in Settings > Maturity Levels.",
-      "nonconformant": "__TODO__ The ADM schema does not match the ADM subset this version reads. Fix the tables and columns listed below.",
-      "queryFailed": "__TODO__ The ADM schema could not be queried.",
-      "queryTimeout": "__TODO__ The ADM evidence query timed out. Try a smaller window or sample.",
-      "noWarehouse": "__TODO__ No SQL warehouse is available to read the ADM evidence.",
-      "schemaInvalid": "__TODO__ The ADM schema must be catalog.schema.",
-      "evidenceSliceEmpty": "__TODO__ The evidence slice needs at least one action code.",
-      "evidenceSliceInvalid": "__TODO__ The evidence slice is not valid. Check the action codes, object refs, window and sample size.",
-      "notFound": "__TODO__ The schema was not found, or it holds none of the ADM tables. Check the name, and that the app can read it.",
-      "warehouseUnavailable": "__TODO__ The SQL warehouse is not available. Check that it exists and is running, then try again."
+      "notConfigured": "ADM スキーマが設定されていません。設定 > Maturity Levels で設定してください。",
+      "nonconformant": "ADM スキーマが、このバージョンが読み取る ADM サブセットと一致しません。下に一覧表示されたテーブルと列を修正してください。",
+      "queryFailed": "ADM スキーマに対してクエリを実行できませんでした。",
+      "queryTimeout": "ADM エビデンスのクエリがタイムアウトしました。期間またはサンプルを小さくしてお試しください。",
+      "noWarehouse": "ADM エビデンスを読み取るための SQL ウェアハウスが利用できません。",
+      "schemaInvalid": "ADM スキーマは catalog.schema の形式で指定してください。",
+      "evidenceSliceEmpty": "エビデンスの対象範囲には、アクションコードが 1 つ以上必要です。",
+      "evidenceSliceInvalid": "エビデンスの対象範囲が無効です。アクションコード、オブジェクト参照、期間、サンプルサイズを確認してください。",
+      "notFound": "スキーマが見つからないか、ADM テーブルが 1 つも含まれていません。名前と、アプリがそのスキーマを読み取れるかを確認してください。",
+      "warehouseUnavailable": "SQL ウェアハウスが利用できません。存在していて実行中であることを確認してから、もう一度お試しください。"
     },
     "findings": {
-      "title": "__TODO__ ADM conformance findings",
-      "missing_table": "__TODO__ Missing table",
-      "missing_column": "__TODO__ Missing column",
-      "type_mismatch": "__TODO__ Type mismatch",
-      "expected": "__TODO__ expected {{value}}",
-      "actual": "__TODO__ found {{value}}"
+      "title": "ADM 適合性の検出結果",
+      "missing_table": "テーブルが不足",
+      "missing_column": "列が不足",
+      "type_mismatch": "型の不一致",
+      "expected": "期待値 {{value}}",
+      "actual": "検出値 {{value}}"
     },
     "settings": {
-      "title": "__TODO__ ADM schema",
-      "description": "__TODO__ The shared schema every Authority Relation reads its decision evidence from. An Authority Relation can override it. The schema must conform to the pinned ADM subset.",
-      "schemaLabel": "__TODO__ Schema (catalog.schema)",
-      "schemaPlaceholder": "__TODO__ catalog.schema",
-      "invalidFormat": "__TODO__ Use catalog.schema, for example demo.arf_adm.",
-      "clearHint": "__TODO__ Leave empty and save to clear the shared schema.",
-      "readOnly": "__TODO__ Only admins can change the ADM schema.",
-      "refusedHint": "__TODO__ The schema was not saved. Create or fix the tables and columns below, then save again.",
-      "conformanceLabel": "__TODO__ Conformance",
-      "notConfigured": "__TODO__ No schema is configured. Authority Relations have no evidence until one is set.",
-      "notChecked": "__TODO__ Not checked yet.",
-      "conformant": "__TODO__ Conformant with {{version}}",
-      "nonconformant": "__TODO__ Not conformant with {{version}}",
-      "unavailable": "__TODO__ Conformance could not be checked",
-      "saved": "__TODO__ ADM schema saved",
-      "copyDdl": "__TODO__ Copy DDL",
-      "downloadDdl": "__TODO__ Download DDL",
-      "ddlCopied": "__TODO__ DDL copied to the clipboard",
-      "checkNow": "__TODO__ Check now",
-      "checking": "__TODO__ Checking...",
-      "checkedAt": "__TODO__ Checked {{time}}",
-      "checkDone": "__TODO__ Conformance check complete"
+      "title": "ADM スキーマ",
+      "description": "すべての Authority Relation が意思決定のエビデンスを読み取る共有スキーマです。各 Authority Relation で上書きできます。スキーマは固定された ADM サブセットに適合している必要があります。",
+      "schemaLabel": "スキーマ（catalog.schema）",
+      "schemaPlaceholder": "catalog.schema",
+      "invalidFormat": "catalog.schema の形式で入力してください（例: demo.arf_adm）。",
+      "clearHint": "空欄のまま保存すると、共有スキーマが消去されます。",
+      "readOnly": "ADM スキーマを変更できるのは管理者のみです。",
+      "refusedHint": "スキーマは保存されませんでした。下のテーブルと列を作成または修正してから、もう一度保存してください。",
+      "conformanceLabel": "適合性",
+      "notConfigured": "スキーマが設定されていません。設定するまで、Authority Relation にはエビデンスがありません。",
+      "notChecked": "まだ確認されていません。",
+      "conformant": "{{version}} に適合",
+      "nonconformant": "{{version}} に適合していません",
+      "unavailable": "適合性を確認できませんでした",
+      "saved": "ADM スキーマを保存しました",
+      "copyDdl": "DDL をコピー",
+      "downloadDdl": "DDL をダウンロード",
+      "ddlCopied": "DDL をクリップボードにコピーしました",
+      "checkNow": "今すぐ確認",
+      "checking": "確認中...",
+      "checkedAt": "{{time}} に確認",
+      "checkDone": "適合性チェックが完了しました"
     }
   },
   "dna": {
-    "empty": "__TODO__ Not measured yet. Compute the DNA-Coefficient (decision-log only) to see the position and the magnitude.",
-    "loading": "__TODO__ Computing the DNA-Coefficient (decision-log only)",
-    "magnitudeOfCeiling": "__TODO__ Magnitude {{magnitude}} of ceiling {{ceiling}}",
-    "overCeiling": "__TODO__ Above ceiling",
-    "withinCeiling": "__TODO__ Within ceiling",
-    "combinedPosition": "__TODO__ Combined position {{position}}",
-    "dimensionMagnitude": "__TODO__ magnitude {{value}}",
-    "definitionNote": "__TODO__ Definition completeness. Shown for information; it does not gate activation.",
-    "legacyNote": "__TODO__ Measured before ADM evidence (legacy run). Only the magnitude per dimension is known; no signed position."
+    "empty": "まだ測定されていません。DNA-Coefficient（決定ログのみ）を計算すると、位置と大きさが表示されます。",
+    "loading": "DNA-Coefficient（決定ログのみ）を計算中",
+    "magnitudeOfCeiling": "上限 {{ceiling}} に対する大きさ {{magnitude}}",
+    "overCeiling": "上限を超過",
+    "withinCeiling": "上限以内",
+    "combinedPosition": "総合位置 {{position}}",
+    "dimensionMagnitude": "大きさ {{value}}",
+    "definitionNote": "定義の完全性。参考情報として表示され、有効化の条件にはなりません。",
+    "legacyNote": "ADM エビデンス導入前に測定された結果（レガシー実行）です。次元ごとの大きさのみが分かっており、符号付きの位置はありません。"
   },
   "appSettings": {
-    "title": "__TODO__ Authority Resolution settings",
-    "description": "__TODO__ App-wide settings for the Authority Resolution framework. Only an Admin can change them.",
-    "saved": "__TODO__ Authority Resolution settings saved.",
-    "adminOnly": "__TODO__ Only an Admin can change these settings.",
+    "title": "権限解決の設定",
+    "description": "権限解決フレームワーク全体の設定です。変更できるのは管理者のみです。",
+    "saved": "権限解決の設定を保存しました。",
+    "adminOnly": "これらの設定を変更できるのは管理者のみです。",
     "basis": {
-      "label": "__TODO__ Policy-basis enforcement",
+      "label": "ポリシー根拠の適用",
       "options": {
-        "off": "__TODO__ Off",
-        "conditional": "__TODO__ Conditional (recommended)",
-        "strict": "__TODO__ Strict"
+        "off": "オフ",
+        "conditional": "条件付き（推奨）",
+        "strict": "厳格"
       },
       "hint": {
-        "off": "__TODO__ The policy reference's validity is ignored when deciding.",
-        "conditional": "__TODO__ An approval on an expired, not-yet-valid or superseded policy reference becomes conditional on a recorded basis exception. An AR that cites no reference is still approved.",
-        "strict": "__TODO__ An expired, not-yet-valid or superseded policy reference, or no reference at all, refuses the decision. A recorded exception does not lift the refusal."
+        "off": "判定時に、ポリシー参照の有効性は無視されます。",
+        "conditional": "期限切れ、まだ有効ではない、または置き換えられたポリシー参照に基づく承認は、記録された根拠の例外が付くまで条件付きになります。参照を引用していない AR は引き続き承認されます。",
+        "strict": "期限切れ、まだ有効ではない、置き換えられたポリシー参照、またはポリシー参照がない場合、判定は拒否されます。記録された例外があっても拒否は解除されません。"
       }
     },
     "threeFunctions": {
-      "label": "__TODO__ Require all three functions before activation",
-      "hint": "__TODO__ On: activation needs an affirmation from each of the business, technical and governance functions, on top of every required approver. Off: the approvals alone are enough."
+      "label": "有効化の前に 3 つのすべての機能を必須にする",
+      "hint": "オン: 有効化には、必要なすべての承認者に加えて、ビジネス・テクニカル・ガバナンスの各機能からの承認が必要です。オフ: 承認者の承認だけで十分です。"
     },
     "dnaMaxAge": {
-      "label": "__TODO__ Maximum age of a DNA-Coefficient (decision-log only) measurement (days)",
-      "hint": "__TODO__ An approval on a measurement older than this becomes conditional on a re-measurement. An Authority Relation can set its own maximum. Changing a cited policy reference always asks for a re-measurement.",
-      "invalid": "__TODO__ Enter a whole number of days between 1 and 3650."
+      "label": "DNA-Coefficient（決定ログのみ）の測定値の最大経過日数",
+      "hint": "これより古い測定値に基づく承認は、再測定が完了するまで条件付きになります。Authority Relation では独自の上限を設定できます。引用しているポリシー参照を変更すると、常に再測定が必要になります。",
+      "invalid": "1 から 3650 までの整数（日数）を入力してください。"
     }
   },
   "basisException": {
-    "title": "__TODO__ Policy basis",
-    "holds": "__TODO__ The cited policy reference holds now.",
+    "title": "ポリシーの根拠",
+    "holds": "引用されたポリシー参照は現在有効です。",
     "problems": {
-      "uncited": "__TODO__ No policy reference is cited. Cite one, or record an exception with a reason.",
-      "expired": "__TODO__ The cited policy reference has expired.",
-      "not_yet_valid": "__TODO__ The cited policy reference is not valid yet.",
-      "superseded": "__TODO__ A newer version of the cited policy reference is in effect."
+      "uncited": "ポリシー参照が引用されていません。参照を引用するか、理由を添えて例外を記録してください。",
+      "expired": "引用されたポリシー参照は期限切れです。",
+      "not_yet_valid": "引用されたポリシー参照はまだ有効ではありません。",
+      "superseded": "引用されたポリシー参照のより新しいバージョンが有効になっています。"
     },
-    "recordedBy": "__TODO__ Exception recorded by {{who}}",
-    "unknownUser": "__TODO__ an Admin",
-    "withdraw": "__TODO__ Withdraw exception",
-    "record": "__TODO__ Record exception",
-    "reasonLabel": "__TODO__ Reason (required)",
-    "reasonPlaceholder": "__TODO__ Why is this basis accepted? The reason is kept on the timeline.",
-    "adminOnly": "__TODO__ An Admin can record an exception to the policy basis.",
-    "recorded": "__TODO__ Basis exception recorded.",
-    "withdrawn": "__TODO__ Basis exception withdrawn."
+    "recordedBy": "例外を記録したユーザー: {{who}}",
+    "unknownUser": "管理者",
+    "withdraw": "例外を取り消す",
+    "record": "例外を記録",
+    "reasonLabel": "理由（必須）",
+    "reasonPlaceholder": "この根拠を認める理由は何ですか？ 理由はタイムラインに保存されます。",
+    "adminOnly": "管理者のみ、ポリシーの根拠に対する例外を記録できます。",
+    "recorded": "根拠の例外を記録しました。",
+    "withdrawn": "根拠の例外を取り消しました。"
   }
 }

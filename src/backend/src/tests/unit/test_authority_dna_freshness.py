@@ -239,3 +239,13 @@ def _basis_gate_off(db_session):
     from src.db_models.app_settings import AppSettingDb as _AppSettingDb
     db_session.add(_AppSettingDb(key="authority_basis_enforcement", value="off"))
     db_session.commit()
+
+
+def test_a_non_admin_may_resend_the_unchanged_maximum_but_not_change_it(db_session, mgrs):
+    """The dialog sends every field back: an unchanged Admin-only maximum is not a refusal (A5, G3)."""
+    rm, _ = mgrs
+    rel = _active_ar(rm, db_session, None, "resend-age-ar", max_age=45)
+    rm.update_relation(db_session, rel.id, AuthorityRelationUpdate(dna_max_age_days=45), caller_is_admin=False)
+    db_session.commit()
+    with pytest.raises(AuthorityPermissionError):
+        rm.update_relation(db_session, rel.id, AuthorityRelationUpdate(dna_max_age_days=10), caller_is_admin=False)

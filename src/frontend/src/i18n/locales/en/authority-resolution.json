@@ -228,7 +228,8 @@
       "recomputeFrequency": "Recompute frequency",
       "dnaMaxThreshold": "Max DNA-Coefficient (decision-log only) to activate",
       "admSchemaOverride": "Schema override (catalog.schema)",
-      "basisEnforcement": "Policy-basis enforcement"
+      "basisEnforcement": "Policy-basis enforcement",
+      "dnaMaxAge": "Maximum age of the DNA-Coefficient (decision-log only) measurement (days)"
     },
     "hints": {
       "slug": "Stable key agents use to call this AR. Shared by every version of the family.",
@@ -236,7 +237,8 @@
       "dnaMaxThreshold": "The divergence ceiling. The DNA-Coefficient (decision-log only) measures how far past decisions <strong>diverge</strong> from this rule (0.0 = perfect match, higher = worse). The AR can be activated only while its measured value stays at or below this ceiling; an active AR that later drifts above it is auto-flagged <strong>Needs Review</strong>.",
       "mcpResolverCredentials": "<strong>OBO:</strong> MCP tools run with the caller's own permissions; a caller without a forwarded token gets no_authority. <strong>App service principal:</strong> tools run as the Ontos app for every caller, so the result no longer depends on who is asking. Only use this when the tool must see data callers cannot.",
       "mcpNoCallerToken": "No caller token was forwarded, so this list was fetched as the Ontos app service principal. Callers of an OBO-authenticated AR may not have access to these services.",
-      "basisEnforcement": "Admin only. Overrides the app setting for this Authority Relation: what an expired, not-yet-valid or superseded policy reference does to a decision."
+      "basisEnforcement": "Admin only. Overrides the app setting for this Authority Relation: what an expired, not-yet-valid or superseded policy reference does to a decision.",
+      "dnaMaxAge": "Admin only. Blank uses the app setting. An approval on an older measurement becomes conditional on a re-measurement."
     },
     "sections": {
       "authorityRelation": "Authority Relation",
@@ -292,7 +294,10 @@
       "ownerTeam": "Owner team",
       "project": "Project",
       "noTeam": "No team",
-      "noProject": "No project"
+      "noProject": "No project",
+      "dnaMaxAge": {
+        "placeholder": "App setting"
+      }
     },
     "affirmations": {
       "selectRoleLabel": "Select a role…",
@@ -801,8 +806,10 @@
       "affirmations_missing": "Every required participant must affirm before the status changes.",
       "affirmations_stale": "Affirmations were given on an earlier draft. Affirm the current definition again.",
       "transition_not_allowed": "This status change is not allowed from the current status.",
-      "functions_missing": "Activation needs an affirmation from each function. Missing: {{functions}}."
-    }
+      "functions_missing": "Activation needs an affirmation from each function. Missing: {{functions}}.",
+      "policy_changed": "A cited policy reference changed after the measurement. Measure this definition again."
+    },
+    "dnaMaxAgeRange": "Enter a whole number of days between 1 and 3650."
   },
   "adm": {
     "errors": {
@@ -888,5 +895,24 @@
       "hint": "An approval on a measurement older than this becomes conditional on a re-measurement. An Authority Relation can set its own maximum. Changing a cited policy reference always asks for a re-measurement.",
       "invalid": "Enter a whole number of days between 1 and 3650."
     }
+  },
+  "basisException": {
+    "title": "Policy basis",
+    "holds": "The cited policy reference holds now.",
+    "problems": {
+      "uncited": "No policy reference is cited. Cite one, or record an exception with a reason.",
+      "expired": "The cited policy reference has expired.",
+      "not_yet_valid": "The cited policy reference is not valid yet.",
+      "superseded": "A newer version of the cited policy reference is in effect."
+    },
+    "recordedBy": "Exception recorded by {{who}}",
+    "unknownUser": "an Admin",
+    "withdraw": "Withdraw exception",
+    "record": "Record exception",
+    "reasonLabel": "Reason (required)",
+    "reasonPlaceholder": "Why is this basis accepted? The reason is kept on the timeline.",
+    "adminOnly": "An Admin can record an exception to the policy basis.",
+    "recorded": "Basis exception recorded.",
+    "withdrawn": "Basis exception withdrawn."
   }
 }

@@ -18,7 +18,7 @@ describe('authorityErrorMessage', () => {
   it('maps every status conflict reason and never shows the raw text for a known reason', () => {
     for (const reason of [
       'no_enabled_checks', 'not_measured', 'dna_stale', 'ceiling_exceeded',
-      'affirmations_missing', 'affirmations_stale', 'transition_not_allowed',
+      'affirmations_missing', 'affirmations_stale', 'policy_changed', 'transition_not_allowed',
     ]) {
       const text = authorityErrorMessage(t, 'server text', 'authority_status_conflict', { reason });
       expect(text).toBe(i18n.t(`authority-resolution:errors.statusConflict.${reason}`));

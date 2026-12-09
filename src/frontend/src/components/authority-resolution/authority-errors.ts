@@ -13,6 +13,7 @@ export const STATUS_CONFLICT_REASONS = [
   'affirmations_missing',
   'affirmations_stale',
   'functions_missing',
+  'policy_changed',
   'transition_not_allowed',
 ] as const;
 

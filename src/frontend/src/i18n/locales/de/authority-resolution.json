@@ -134,7 +134,8 @@
       "sample": "__TODO__ Sample by observation status: {{statuses}}.",
       "excluded": "__TODO__ Left out of the measurement: {{notContributing}} not DNA-contributing, {{outOfScope}} out of scope.",
       "unknown": "__TODO__ unknown",
-      "skipped": "__TODO__ Skipped by checks: {{missingOperand}} rows missing an operand ({{unknownActor}} with an unknown actor, {{factGaps}} with fact gaps; these may overlap)."
+      "skipped": "__TODO__ Skipped by checks: {{missingOperand}} rows missing an operand ({{unknownActor}} with an unknown actor, {{factGaps}} with fact gaps; these may overlap).",
+      "none": "__TODO__ none"
     },
     "dnaStructural": "__TODO__ Structural completeness (display only): score {{score}}; missing: {{missing}}.",
     "structuralNone": "__TODO__ nothing",
@@ -227,7 +228,8 @@
       "recomputeFrequency": "Häufigkeit der Neuberechnung",
       "dnaMaxThreshold": "__TODO__ Max DNA-Coefficient (decision-log only) to activate",
       "admSchemaOverride": "__TODO__ Schema override (catalog.schema)",
-      "basisEnforcement": "__TODO__ Policy-basis enforcement"
+      "basisEnforcement": "__TODO__ Policy-basis enforcement",
+      "dnaMaxAge": "__TODO__ Maximum age of the DNA-Coefficient (decision-log only) measurement (days)"
     },
     "hints": {
       "slug": "Stabiler Schlüssel, mit dem Agenten dieses AR aufrufen. Wird von allen Versionen der Familie geteilt.",
@@ -235,7 +237,8 @@
       "dnaMaxThreshold": "__TODO__ The divergence ceiling. The DNA-Coefficient (decision-log only) measures how far past decisions <strong>diverge</strong> from this rule (0.0 = perfect match, higher = worse). The AR can be activated only while its measured value stays at or below this ceiling; an active AR that later drifts above it is auto-flagged <strong>Needs Review</strong>.",
       "mcpResolverCredentials": "<strong>OBO:</strong> MCP-Tools laufen mit den eigenen Berechtigungen des Aufrufers; ein Aufrufer ohne weitergeleitetes Token erhält no_authority. <strong>Service Principal der App:</strong> Tools laufen für jeden Aufrufer als die Ontos-App, sodass das Ergebnis nicht mehr davon abhängt, wer fragt. Verwenden Sie dies nur, wenn das Tool Daten sehen muss, die Aufrufer nicht sehen können.",
       "mcpNoCallerToken": "Es wurde kein Aufrufer-Token weitergeleitet, daher wurde diese Liste als Service Principal der Ontos-App abgerufen. Aufrufer eines OBO-authentifizierten AR haben möglicherweise keinen Zugriff auf diese Dienste.",
-      "basisEnforcement": "__TODO__ Admin only. Overrides the app setting for this Authority Relation: what an expired, not-yet-valid or superseded policy reference does to a decision."
+      "basisEnforcement": "__TODO__ Admin only. Overrides the app setting for this Authority Relation: what an expired, not-yet-valid or superseded policy reference does to a decision.",
+      "dnaMaxAge": "__TODO__ Admin only. Blank uses the app setting. An approval on an older measurement becomes conditional on a re-measurement."
     },
     "sections": {
       "authorityRelation": "Authority Relation",
@@ -291,7 +294,10 @@
       "ownerTeam": "Verantwortliches Team",
       "project": "Projekt",
       "noTeam": "Kein Team",
-      "noProject": "Kein Projekt"
+      "noProject": "Kein Projekt",
+      "dnaMaxAge": {
+        "placeholder": "__TODO__ App setting"
+      }
     },
     "affirmations": {
       "selectRoleLabel": "Rolle auswählen…",
@@ -800,8 +806,10 @@
       "affirmations_missing": "Jeder erforderliche Teilnehmer muss bestätigen, bevor sich der Status ändert.",
       "affirmations_stale": "Die Bestätigungen beziehen sich auf einen älteren Entwurf. Bestätige die aktuelle Definition erneut.",
       "transition_not_allowed": "Diese Statusänderung ist vom aktuellen Status aus nicht erlaubt.",
-      "functions_missing": "__TODO__ Activation needs an affirmation from each function. Missing: {{functions}}."
-    }
+      "functions_missing": "__TODO__ Activation needs an affirmation from each function. Missing: {{functions}}.",
+      "policy_changed": "__TODO__ A cited policy reference changed after the measurement. Measure this definition again."
+    },
+    "dnaMaxAgeRange": "__TODO__ Enter a whole number of days between 1 and 3650."
   },
   "adm": {
     "errors": {
@@ -887,5 +895,24 @@
       "hint": "__TODO__ An approval on a measurement older than this becomes conditional on a re-measurement. An Authority Relation can set its own maximum. Changing a cited policy reference always asks for a re-measurement.",
       "invalid": "__TODO__ Enter a whole number of days between 1 and 3650."
     }
+  },
+  "basisException": {
+    "title": "__TODO__ Policy basis",
+    "holds": "__TODO__ The cited policy reference holds now.",
+    "problems": {
+      "uncited": "__TODO__ No policy reference is cited. Cite one, or record an exception with a reason.",
+      "expired": "__TODO__ The cited policy reference has expired.",
+      "not_yet_valid": "__TODO__ The cited policy reference is not valid yet.",
+      "superseded": "__TODO__ A newer version of the cited policy reference is in effect."
+    },
+    "recordedBy": "__TODO__ Exception recorded by {{who}}",
+    "unknownUser": "__TODO__ an Admin",
+    "withdraw": "__TODO__ Withdraw exception",
+    "record": "__TODO__ Record exception",
+    "reasonLabel": "__TODO__ Reason (required)",
+    "reasonPlaceholder": "__TODO__ Why is this basis accepted? The reason is kept on the timeline.",
+    "adminOnly": "__TODO__ An Admin can record an exception to the policy basis.",
+    "recorded": "__TODO__ Basis exception recorded.",
+    "withdrawn": "__TODO__ Basis exception withdrawn."
   }
 }

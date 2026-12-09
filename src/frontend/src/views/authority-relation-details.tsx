@@ -23,6 +23,7 @@ import { CommentSidebar } from '@/components/comments';
 import EntityMetadataPanel from '@/components/metadata/entity-metadata-panel';
 import { OwnershipPanel } from '@/components/common/ownership-panel';
 import ArConceptLinks from '@/components/authority-resolution/ar-concept-links';
+import BasisExceptionCard from '@/components/authority-resolution/basis-exception-card';
 import { DomainContextView, RuleView } from '@/components/authority-resolution/domain-context-view';
 import DnaPositionDisplay from '@/components/authority-resolution/dna-position-display';
 import PolicyCitationView from '@/components/authority-resolution/policy-citation-view';
@@ -587,7 +588,8 @@ export default function AuthorityRelationDetails() {
       )}
 
       <div className="grid md:grid-cols-2 gap-6">
-        <Card>
+        <BasisExceptionCard relation={relation} isAdmin={isAdmin} onChanged={() => fetchRelation(false)} />
+      <Card>
           <CardHeader><CardTitle className="text-base">{t('details.cardRelation')}</CardTitle></CardHeader>
           <CardContent className="text-sm space-y-1">
             <div><span className="text-muted-foreground">{t('details.labelActorRole')}:</span> {relation.actor_role || '—'}</div>

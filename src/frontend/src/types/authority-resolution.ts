@@ -275,6 +275,8 @@ export interface AuthorityRelation {
   authority_basis_enforcement?: 'off' | 'conditional' | 'strict' | null;
   // Per-AR maximum age of the DNA-Coefficient measurement in days (Admin-only); null = the app setting.
   dna_max_age_days?: number | null;
+  // What is missing for the policy basis now (uncited, expired, not_yet_valid, superseded); empty when it holds.
+  basis_problems?: string[] | null;
   // A cited policy reference changed since the last measurement: re-measure before approval.
   dna_stale?: boolean;
   // The recorded exception to the basis gate, when an Admin accepted the policy-basis problems.
@@ -524,6 +526,7 @@ export interface AuthorityRelationCreate {
   adm_schema_override?: string | null;
   authority_basis_enforcement?: 'off' | 'conditional' | 'strict' | null;
   dna_max_threshold?: number;
+  dna_max_age_days?: number | null;
   domain_ids?: string[];
   primary_domain_id?: string | null;
   affirmations?: AffirmationInput[];

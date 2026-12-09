@@ -6,9 +6,7 @@ DNA-contributing, out of scope), and the rows a check could not read. Disclosure
 """
 from datetime import datetime, timedelta, timezone
 
-import pytest
 
-from src.common import adm
 from src.controller import authority_adm_manager as adm_mod
 from src.controller.authority_resolution_manager import AuthorityResolutionManager
 from src.db_models.app_settings import AppSettingDb

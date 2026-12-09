@@ -870,15 +870,15 @@ class AuthorityResolutionManager(SearchableAsset):
                 return DEFAULT_DNA_CEILING if value is None else float(value)
             return value or None
 
-        for field in AuthorityResolutionManager._ADMIN_ONLY_FIELDS:
-            if field not in data:
+        for admin_field in AuthorityResolutionManager._ADMIN_ONLY_FIELDS:
+            if admin_field not in data:
                 continue
-            old = getattr(current, field, None) if current is not None else None
-            if normal(field, data[field]) == normal(field, old):
+            old = getattr(current, admin_field, None) if current is not None else None
+            if normal(admin_field, data[admin_field]) == normal(admin_field, old):
                 continue
             raise AuthorityPermissionError(
-                f"Only an Admin can change '{field}' on an Authority Relation.",
-                field=field, required_level="Admin",
+                f"Only an Admin can change '{admin_field}' on an Authority Relation.",
+                field=admin_field, required_level="Admin",
             )
 
     @staticmethod

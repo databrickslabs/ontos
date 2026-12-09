@@ -111,23 +111,23 @@
     "testScopeMissing": "ontbreekt",
     "affirmedEarlierDraft": "Bevestigd op een eerder concept",
     "dnaStale": "Gemeten op een eerder concept; opnieuw berekenen",
-    "cardDnaco": "__TODO__ DNA-Coefficient",
-    "dnaMeasuredAt": "__TODO__ Measured",
-    "labelEvidenceSlice": "__TODO__ Evidence slice",
-    "noEvidenceSlice": "__TODO__ No evidence slice set.",
-    "labelAdmSchema": "__TODO__ ADM schema",
-    "admSchemaNone": "__TODO__ None configured",
-    "admSchemaOverridden": "__TODO__ overridden for this AR",
-    "evidenceObjects": "__TODO__ {{count}} specific objects",
-    "evidenceAllObjects": "__TODO__ All objects of these actions",
-    "evidenceWindowSample": "__TODO__ Window {{days}} days, sample {{sample}}",
-    "evidenceDomainScoped": "__TODO__ Domain-scoped rows",
-    "evidenceUnscoped": "__TODO__ Rows not domain-scoped",
-    "missingFunctions": "__TODO__ Level 4 needs an approver for each function. Missing: {{functions}}.",
+    "cardDnaco": "DNA-Coefficient",
+    "dnaMeasuredAt": "Gemeten",
+    "labelEvidenceSlice": "Bewijsselectie",
+    "noEvidenceSlice": "Geen bewijsselectie ingesteld.",
+    "labelAdmSchema": "ADM-schema",
+    "admSchemaNone": "Niet geconfigureerd",
+    "admSchemaOverridden": "overschreven voor deze AR",
+    "evidenceObjects": "{{count}} specifieke objecten",
+    "evidenceAllObjects": "Alle objecten van deze acties",
+    "evidenceWindowSample": "Venster {{days}} dagen, steekproef {{sample}}",
+    "evidenceDomainScoped": "Rijen binnen het domein",
+    "evidenceUnscoped": "Rijen niet binnen het domein beperkt",
+    "missingFunctions": "Niveau 4 heeft voor elke functie een goedkeurder nodig. Ontbrekend: {{functions}}.",
     "functionNames": {
-      "business": "__TODO__ business",
-      "technical": "__TODO__ technical",
-      "governance": "__TODO__ governance"
+      "business": "business",
+      "technical": "technisch",
+      "governance": "governance"
     }
   },
   "conceptLinks": {
@@ -209,7 +209,7 @@
       "minuteOfHour": "Minuut van het uur",
       "recomputeFrequency": "Herberekeningsfrequentie",
       "dnaMaxThreshold": "Max. DNA-Coefficient om te activeren",
-      "admSchemaOverride": "__TODO__ Schema override (catalog.schema)"
+      "admSchemaOverride": "Schema-overschrijving (catalog.schema)"
     },
     "hints": {
       "slug": "Stabiele sleutel waarmee agents deze AR aanroepen. Gedeeld door elke versie van de familie.",
@@ -232,8 +232,8 @@
       "ownership": "Eigenaarschap & project",
       "rule": "Regel (ODRL)",
       "justification": "Onderbouwing (beleidsverwijzing)",
-      "evidenceSlice": "__TODO__ Evidence slice",
-      "admSchema": "__TODO__ ADM schema"
+      "evidenceSlice": "Bewijsselectie",
+      "admSchema": "ADM-schema"
     },
     "sectionDescriptions": {
       "decisionCriteria": "Controles die de gate na de regel afdwingt (en waartegen de DNA-coëfficiënt afwijkingen meet). Elk is een herbruikbare <strong>Compliance Check</strong>.",
@@ -244,8 +244,8 @@
       "domainContext": "Het afgebakende bereik waarin deze bevoegdheid geldt, en haar parameters. Een verzoek buiten het bereik krijgt no_authority; de regel en de controles lezen de parameters als ctx.<key>.",
       "rule": "Wat de bevoegdheid toestaat, als ODRL: <strong>voorwaarden</strong> die moeten gelden, nog te vervullen <strong>verplichtingen</strong> (tot dan is de beslissing <strong>voorwaardelijk</strong>, bijv. een mede-goedkeuring) en <strong>verboden</strong>. Vergelijk met waarden of variabelen (<code>ctx.threshold</code>, <code>req.market</code>).",
       "justification": "De beleidsverwijzing waarop deze Authority Relation rust. De geldigheid wordt getoond, niet afgedwongen. Clausulelabels zijn vrije tekst; de regel en de controles kunnen ze citeren.",
-      "evidenceSlice": "__TODO__ The past decisions the DNA-Coefficient is measured against: the ADM observations for these <strong>action codes</strong> over the window. Each observation is read from the shared ADM schema (or this AR's override).",
-      "admSchema": "__TODO__ The shared ADM schema is the default for every Authority Relation. An admin can override it for this AR. The override is checked for conformance when saved."
+      "evidenceSlice": "De eerdere beslissingen waartegen de DNA-Coefficient wordt gemeten: de ADM-observaties voor deze <strong>actiecodes</strong> over het venster. Elke observatie wordt gelezen uit het gedeelde ADM-schema (of de overschrijving van deze AR).",
+      "admSchema": "Het gedeelde ADM-schema is de standaard voor elke Authority Relation. Een beheerder kan het voor deze AR overschrijven. De overschrijving wordt bij opslaan op conformiteit gecontroleerd."
     },
     "fields": {
       "name": {
@@ -334,32 +334,32 @@
     },
     "immutableNotice": "Actieve en eerdere versies zijn onveranderlijk. Maak een nieuwe versie aan om de definitie te wijzigen.",
     "admSchema": {
-      "placeholder": "__TODO__ Empty uses the shared schema",
-      "shared": "__TODO__ Shared schema: {{schema}}",
-      "sharedNotConfigured": "__TODO__ No shared schema is configured.",
-      "adminOnly": "__TODO__ Only admins can change the override. The effective schema is shown.",
-      "invalidFormat": "__TODO__ Use catalog.schema, for example demo.arf_adm.",
-      "nonconformant": "__TODO__ The override does not conform to the ADM subset. Fix it or clear it."
+      "placeholder": "Leeg gebruikt het gedeelde schema",
+      "shared": "Gedeeld schema: {{schema}}",
+      "sharedNotConfigured": "Er is geen gedeeld schema geconfigureerd.",
+      "adminOnly": "Alleen beheerders kunnen de overschrijving wijzigen. Het effectieve schema wordt getoond.",
+      "invalidFormat": "Gebruik catalog.schema, bijvoorbeeld demo.arf_adm.",
+      "nonconformant": "De overschrijving voldoet niet aan de ADM-subset. Corrigeer of wis hem."
     },
     "evidenceSlice": {
-      "actionCodes": "__TODO__ Action codes",
-      "actionCodesHint": "__TODO__ Lowercase ADM action codes, for example approve. Press Enter or comma to add. Up to {{max}}.",
-      "actionCodePlaceholder": "__TODO__ Add an action code",
-      "objectRefs": "__TODO__ Object refs (optional)",
-      "objectRefsHint": "__TODO__ Narrow to exact object_ref values. Leave empty to read every object of these actions. Up to {{max}}.",
-      "objectRefPlaceholder": "__TODO__ Add an object ref",
-      "domainScope": "__TODO__ Apply the domain-context scope to the observed rows",
-      "windowDays": "__TODO__ Window (days)",
-      "sampleSize": "__TODO__ Sample size",
-      "removeChip": "__TODO__ Remove {{value}}",
-      "invalidToast": "__TODO__ Check the evidence slice.",
+      "actionCodes": "Actiecodes",
+      "actionCodesHint": "ADM-actiecodes in kleine letters, bijvoorbeeld approve. Druk op Enter of komma om toe te voegen. Maximaal {{max}}.",
+      "actionCodePlaceholder": "Actiecode toevoegen",
+      "objectRefs": "Objectverwijzingen (optioneel)",
+      "objectRefsHint": "Beperk tot exacte object_ref-waarden. Leeg laten om alle objecten van deze acties te lezen. Maximaal {{max}}.",
+      "objectRefPlaceholder": "Objectverwijzing toevoegen",
+      "domainScope": "Pas de domeincontext-scope toe op de waargenomen rijen",
+      "windowDays": "Venster (dagen)",
+      "sampleSize": "Steekproefgrootte",
+      "removeChip": "{{value}} verwijderen",
+      "invalidToast": "Controleer de bewijsselectie.",
       "errors": {
-        "actionCodesRequired": "__TODO__ Add at least one action code.",
-        "actionCodesTooMany": "__TODO__ Use at most 20 action codes.",
-        "actionCodeInvalid": "__TODO__ Action codes are lowercase, start with a letter, and use letters, digits, _ or -.",
-        "objectRefsTooMany": "__TODO__ Use at most 200 object refs.",
-        "windowDaysRange": "__TODO__ Enter a whole number of days from {{min}} to {{max}}.",
-        "sampleSizeRange": "__TODO__ Enter a whole number from {{min}} to {{max}}."
+        "actionCodesRequired": "Voeg minstens één actiecode toe.",
+        "actionCodesTooMany": "Gebruik maximaal 20 actiecodes.",
+        "actionCodeInvalid": "Actiecodes zijn in kleine letters, beginnen met een letter en gebruiken letters, cijfers, _ of -.",
+        "objectRefsTooMany": "Gebruik maximaal 200 objectverwijzingen.",
+        "windowDaysRange": "Voer een geheel aantal dagen in van {{min}} tot {{max}}.",
+        "sampleSizeRange": "Voer een geheel getal in van {{min}} tot {{max}}."
       }
     }
   },
@@ -465,9 +465,9 @@
       "scheduled": "De geplande herberekeningstaak voert dit uit volgens dit ritme (opgeslagen als <code>{{cron}}</code>)."
     },
     "errors": {
-      "invalid": "__TODO__ The recompute schedule is not a Quartz expression the scheduler runs. Use six or seven fields, with seconds set to 0.",
-      "tooShort": "__TODO__ The recompute schedule runs too often. Use an interval of at least five minutes.",
-      "noUpcoming": "__TODO__ The recompute schedule has no upcoming run. Check the days and months it names."
+      "invalid": "Het herberekeningsschema is geen Quartz-expressie die de scheduler kan uitvoeren. Gebruik zes of zeven velden, met seconden op 0.",
+      "tooShort": "Het herberekeningsschema draait te vaak. Gebruik een interval van minstens vijf minuten.",
+      "noUpcoming": "Het herberekeningsschema heeft geen komende run. Controleer de dagen en maanden die het noemt."
     }
   },
   "infoHint": {
@@ -495,8 +495,8 @@
       "empty": "—",
       "justificationChain": "Rechtvaardigingsketen",
       "rule": "Regel",
-      "evidenceSlice": "__TODO__ Evidence slice",
-      "admSchema": "__TODO__ ADM schema"
+      "evidenceSlice": "Bewijsselectie",
+      "admSchema": "ADM-schema"
     },
     "questionnaire": {
       "confirmation": "Bevestiging",
@@ -782,59 +782,59 @@
   },
   "adm": {
     "errors": {
-      "notConfigured": "__TODO__ No ADM schema is configured. Set it in Settings > Maturity Levels.",
-      "nonconformant": "__TODO__ The ADM schema does not match the ADM subset this version reads. Fix the tables and columns listed below.",
-      "queryFailed": "__TODO__ The ADM schema could not be queried.",
-      "queryTimeout": "__TODO__ The ADM evidence query timed out. Try a smaller window or sample.",
-      "noWarehouse": "__TODO__ No SQL warehouse is available to read the ADM evidence.",
-      "schemaInvalid": "__TODO__ The ADM schema must be catalog.schema.",
-      "evidenceSliceEmpty": "__TODO__ The evidence slice needs at least one action code.",
-      "evidenceSliceInvalid": "__TODO__ The evidence slice is not valid. Check the action codes, object refs, window and sample size.",
-      "notFound": "__TODO__ The schema was not found, or it holds none of the ADM tables. Check the name, and that the app can read it.",
-      "warehouseUnavailable": "__TODO__ The SQL warehouse is not available. Check that it exists and is running, then try again."
+      "notConfigured": "Er is geen ADM-schema geconfigureerd. Stel dit in via Instellingen > Maturity Levels.",
+      "nonconformant": "Het ADM-schema komt niet overeen met de ADM-subset die deze versie leest. Corrigeer de hieronder vermelde tabellen en kolommen.",
+      "queryFailed": "Het ADM-schema kon niet worden bevraagd.",
+      "queryTimeout": "De ADM-bewijsquery is verlopen. Probeer een kleiner venster of een kleinere steekproef.",
+      "noWarehouse": "Er is geen SQL-warehouse beschikbaar om de ADM-bewijzen te lezen.",
+      "schemaInvalid": "Het ADM-schema moet catalog.schema zijn.",
+      "evidenceSliceEmpty": "De bewijsselectie heeft minstens één actiecode nodig.",
+      "evidenceSliceInvalid": "De bewijsselectie is ongeldig. Controleer de actiecodes, objectverwijzingen, het venster en de steekproefgrootte.",
+      "notFound": "Het schema is niet gevonden of bevat geen van de ADM-tabellen. Controleer de naam en of de app het kan lezen.",
+      "warehouseUnavailable": "Het SQL-warehouse is niet beschikbaar. Controleer of het bestaat en actief is, en probeer het daarna opnieuw."
     },
     "findings": {
-      "title": "__TODO__ ADM conformance findings",
-      "missing_table": "__TODO__ Missing table",
-      "missing_column": "__TODO__ Missing column",
-      "type_mismatch": "__TODO__ Type mismatch",
-      "expected": "__TODO__ expected {{value}}",
-      "actual": "__TODO__ found {{value}}"
+      "title": "ADM-conformiteitsbevindingen",
+      "missing_table": "Ontbrekende tabel",
+      "missing_column": "Ontbrekende kolom",
+      "type_mismatch": "Typeverschil",
+      "expected": "verwacht {{value}}",
+      "actual": "gevonden {{value}}"
     },
     "settings": {
-      "title": "__TODO__ ADM schema",
-      "description": "__TODO__ The shared schema every Authority Relation reads its decision evidence from. An Authority Relation can override it. The schema must conform to the pinned ADM subset.",
-      "schemaLabel": "__TODO__ Schema (catalog.schema)",
-      "schemaPlaceholder": "__TODO__ catalog.schema",
-      "invalidFormat": "__TODO__ Use catalog.schema, for example demo.arf_adm.",
-      "clearHint": "__TODO__ Leave empty and save to clear the shared schema.",
-      "readOnly": "__TODO__ Only admins can change the ADM schema.",
-      "refusedHint": "__TODO__ The schema was not saved. Create or fix the tables and columns below, then save again.",
-      "conformanceLabel": "__TODO__ Conformance",
-      "notConfigured": "__TODO__ No schema is configured. Authority Relations have no evidence until one is set.",
-      "notChecked": "__TODO__ Not checked yet.",
-      "conformant": "__TODO__ Conformant with {{version}}",
-      "nonconformant": "__TODO__ Not conformant with {{version}}",
-      "unavailable": "__TODO__ Conformance could not be checked",
-      "saved": "__TODO__ ADM schema saved",
-      "copyDdl": "__TODO__ Copy DDL",
-      "downloadDdl": "__TODO__ Download DDL",
-      "ddlCopied": "__TODO__ DDL copied to the clipboard",
-      "checkNow": "__TODO__ Check now",
-      "checking": "__TODO__ Checking...",
-      "checkedAt": "__TODO__ Checked {{time}}",
-      "checkDone": "__TODO__ Conformance check complete"
+      "title": "ADM-schema",
+      "description": "Het gedeelde schema waaruit elke Authority Relation zijn beslissingsbewijs leest. Een Authority Relation kan het overschrijven. Het schema moet voldoen aan de vastgezette ADM-subset.",
+      "schemaLabel": "Schema (catalog.schema)",
+      "schemaPlaceholder": "catalog.schema",
+      "invalidFormat": "Gebruik catalog.schema, bijvoorbeeld demo.arf_adm.",
+      "clearHint": "Laat leeg en sla op om het gedeelde schema te wissen.",
+      "readOnly": "Alleen beheerders kunnen het ADM-schema wijzigen.",
+      "refusedHint": "Het schema is niet opgeslagen. Maak of corrigeer de hieronder vermelde tabellen en kolommen en sla daarna opnieuw op.",
+      "conformanceLabel": "Conformiteit",
+      "notConfigured": "Er is geen schema geconfigureerd. Authority Relations hebben geen bewijs totdat er een is ingesteld.",
+      "notChecked": "Nog niet gecontroleerd.",
+      "conformant": "Conform {{version}}",
+      "nonconformant": "Niet conform {{version}}",
+      "unavailable": "Conformiteit kon niet worden gecontroleerd",
+      "saved": "ADM-schema opgeslagen",
+      "copyDdl": "DDL kopiëren",
+      "downloadDdl": "DDL downloaden",
+      "ddlCopied": "DDL gekopieerd naar het klembord",
+      "checkNow": "Nu controleren",
+      "checking": "Controleren...",
+      "checkedAt": "Gecontroleerd {{time}}",
+      "checkDone": "Conformiteitscontrole voltooid"
     }
   },
   "dna": {
-    "empty": "__TODO__ Not measured yet. Compute the DNA-Coefficient to see the position and the magnitude.",
-    "loading": "__TODO__ Computing the DNA-Coefficient",
-    "magnitudeOfCeiling": "__TODO__ Magnitude {{magnitude}} of ceiling {{ceiling}}",
-    "overCeiling": "__TODO__ Above ceiling",
-    "withinCeiling": "__TODO__ Within ceiling",
-    "combinedPosition": "__TODO__ Combined position {{position}}",
-    "dimensionMagnitude": "__TODO__ magnitude {{value}}",
-    "definitionNote": "__TODO__ Definition completeness. Shown for information; it does not gate activation.",
-    "legacyNote": "__TODO__ Measured before ADM evidence (legacy run). Only the magnitude per dimension is known; no signed position."
+    "empty": "Nog niet gemeten. Bereken de DNA-Coefficient om de positie en de omvang te zien.",
+    "loading": "DNA-Coefficient wordt berekend",
+    "magnitudeOfCeiling": "Omvang {{magnitude}} van plafond {{ceiling}}",
+    "overCeiling": "Boven het plafond",
+    "withinCeiling": "Binnen het plafond",
+    "combinedPosition": "Gecombineerde positie {{position}}",
+    "dimensionMagnitude": "omvang {{value}}",
+    "definitionNote": "Volledigheid van de definitie. Ter informatie getoond; bepaalt niet of activering mogelijk is.",
+    "legacyNote": "Gemeten vóór ADM-bewijs (legacy-run). Alleen de omvang per dimensie is bekend; geen positie met teken."
   }
 }

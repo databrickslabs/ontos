@@ -111,23 +111,23 @@
     "testScopeMissing": "mancante",
     "affirmedEarlierDraft": "Confermato su una bozza precedente",
     "dnaStale": "Misurato su una bozza precedente; ricalcolare",
-    "cardDnaco": "__TODO__ DNA-Coefficient",
-    "dnaMeasuredAt": "__TODO__ Measured",
-    "labelEvidenceSlice": "__TODO__ Evidence slice",
-    "noEvidenceSlice": "__TODO__ No evidence slice set.",
-    "labelAdmSchema": "__TODO__ ADM schema",
-    "admSchemaNone": "__TODO__ None configured",
-    "admSchemaOverridden": "__TODO__ overridden for this AR",
-    "evidenceObjects": "__TODO__ {{count}} specific objects",
-    "evidenceAllObjects": "__TODO__ All objects of these actions",
-    "evidenceWindowSample": "__TODO__ Window {{days}} days, sample {{sample}}",
-    "evidenceDomainScoped": "__TODO__ Domain-scoped rows",
-    "evidenceUnscoped": "__TODO__ Rows not domain-scoped",
-    "missingFunctions": "__TODO__ Level 4 needs an approver for each function. Missing: {{functions}}.",
+    "cardDnaco": "DNA-Coefficient",
+    "dnaMeasuredAt": "Misurato",
+    "labelEvidenceSlice": "Porzione di evidenze",
+    "noEvidenceSlice": "Nessuna porzione di evidenze impostata.",
+    "labelAdmSchema": "Schema ADM",
+    "admSchemaNone": "Non configurato",
+    "admSchemaOverridden": "sovrascritto per questa AR",
+    "evidenceObjects": "{{count}} oggetti specifici",
+    "evidenceAllObjects": "Tutti gli oggetti di queste azioni",
+    "evidenceWindowSample": "Finestra di {{days}} giorni, campione {{sample}}",
+    "evidenceDomainScoped": "Righe limitate al dominio",
+    "evidenceUnscoped": "Righe non limitate al dominio",
+    "missingFunctions": "Il livello 4 richiede un approvatore per ogni funzione. Mancanti: {{functions}}.",
     "functionNames": {
-      "business": "__TODO__ business",
-      "technical": "__TODO__ technical",
-      "governance": "__TODO__ governance"
+      "business": "business",
+      "technical": "tecnica",
+      "governance": "governance"
     }
   },
   "conceptLinks": {
@@ -209,7 +209,7 @@
       "minuteOfHour": "Minuto dell'ora",
       "recomputeFrequency": "Frequenza di ricalcolo",
       "dnaMaxThreshold": "DNA-Coefficient massimo per l'attivazione",
-      "admSchemaOverride": "__TODO__ Schema override (catalog.schema)"
+      "admSchemaOverride": "Override dello schema (catalog.schema)"
     },
     "hints": {
       "slug": "Chiave stabile usata dagli agenti per richiamare questa AR. Condivisa da tutte le versioni della famiglia.",
@@ -232,8 +232,8 @@
       "ownership": "Proprietà e progetto",
       "rule": "Regola (ODRL)",
       "justification": "Giustificazione (riferimento di policy)",
-      "evidenceSlice": "__TODO__ Evidence slice",
-      "admSchema": "__TODO__ ADM schema"
+      "evidenceSlice": "Porzione di evidenze",
+      "admSchema": "Schema ADM"
     },
     "sectionDescriptions": {
       "decisionCriteria": "Controlli che il gate applica dopo la regola (e rispetto ai quali il coefficiente DNA misura la divergenza). Ognuno è un <strong>Compliance Check</strong> riutilizzabile.",
@@ -244,8 +244,8 @@
       "domainContext": "L'ambito delimitato in cui vale questa autorità e i suoi parametri. Una richiesta fuori ambito riceve no_authority; la regola e i controlli leggono i parametri come ctx.<key>.",
       "rule": "Ciò che l'autorità permette, in ODRL: <strong>vincoli</strong> che devono valere, <strong>obblighi</strong> ancora da adempiere (fino ad allora la decisione è <strong>condizionata</strong>, ad es. una co-approvazione) e <strong>divieti</strong>. Confronta con valori o variabili (<code>ctx.threshold</code>, <code>req.market</code>).",
       "justification": "Il riferimento di policy su cui si basa questa Authority Relation. La validità è mostrata, non applicata. Le etichette di clausola sono testo libero; la regola e i controlli possono citarle.",
-      "evidenceSlice": "__TODO__ The past decisions the DNA-Coefficient is measured against: the ADM observations for these <strong>action codes</strong> over the window. Each observation is read from the shared ADM schema (or this AR's override).",
-      "admSchema": "__TODO__ The shared ADM schema is the default for every Authority Relation. An admin can override it for this AR. The override is checked for conformance when saved."
+      "evidenceSlice": "Le decisioni passate rispetto alle quali viene misurato il DNA-Coefficient: le osservazioni ADM per questi <strong>codici azione</strong> nella finestra temporale. Ogni osservazione viene letta dallo schema ADM condiviso (o dall'override di questa AR).",
+      "admSchema": "Lo schema ADM condiviso è il valore predefinito per ogni Authority Relation. Un amministratore può sovrascriverlo per questa AR. La sovrascrittura viene verificata per la conformità al salvataggio."
     },
     "fields": {
       "name": {
@@ -334,32 +334,32 @@
     },
     "immutableNotice": "Le versioni attive e precedenti sono immutabili. Crea una nuova versione per modificare la definizione.",
     "admSchema": {
-      "placeholder": "__TODO__ Empty uses the shared schema",
-      "shared": "__TODO__ Shared schema: {{schema}}",
-      "sharedNotConfigured": "__TODO__ No shared schema is configured.",
-      "adminOnly": "__TODO__ Only admins can change the override. The effective schema is shown.",
-      "invalidFormat": "__TODO__ Use catalog.schema, for example demo.arf_adm.",
-      "nonconformant": "__TODO__ The override does not conform to the ADM subset. Fix it or clear it."
+      "placeholder": "Vuoto: usa lo schema condiviso",
+      "shared": "Schema condiviso: {{schema}}",
+      "sharedNotConfigured": "Nessuno schema condiviso configurato.",
+      "adminOnly": "Solo gli amministratori possono modificare l'override. Viene mostrato lo schema effettivo.",
+      "invalidFormat": "Usare catalog.schema, ad esempio demo.arf_adm.",
+      "nonconformant": "La sovrascrittura non è conforme al sottoinsieme ADM. Correggerla o rimuoverla."
     },
     "evidenceSlice": {
-      "actionCodes": "__TODO__ Action codes",
-      "actionCodesHint": "__TODO__ Lowercase ADM action codes, for example approve. Press Enter or comma to add. Up to {{max}}.",
-      "actionCodePlaceholder": "__TODO__ Add an action code",
-      "objectRefs": "__TODO__ Object refs (optional)",
-      "objectRefsHint": "__TODO__ Narrow to exact object_ref values. Leave empty to read every object of these actions. Up to {{max}}.",
-      "objectRefPlaceholder": "__TODO__ Add an object ref",
-      "domainScope": "__TODO__ Apply the domain-context scope to the observed rows",
-      "windowDays": "__TODO__ Window (days)",
-      "sampleSize": "__TODO__ Sample size",
-      "removeChip": "__TODO__ Remove {{value}}",
-      "invalidToast": "__TODO__ Check the evidence slice.",
+      "actionCodes": "Codici azione",
+      "actionCodesHint": "Codici azione ADM in minuscolo, ad esempio approve. Premere Invio o la virgola per aggiungere. Massimo {{max}}.",
+      "actionCodePlaceholder": "Aggiungi un codice azione",
+      "objectRefs": "Riferimenti agli oggetti (facoltativo)",
+      "objectRefsHint": "Limitare ai valori object_ref esatti. Lasciare vuoto per leggere tutti gli oggetti di queste azioni. Massimo {{max}}.",
+      "objectRefPlaceholder": "Aggiungi un riferimento a oggetto",
+      "domainScope": "Applica l'ambito del contesto di dominio alle righe osservate",
+      "windowDays": "Finestra (giorni)",
+      "sampleSize": "Dimensione del campione",
+      "removeChip": "Rimuovi {{value}}",
+      "invalidToast": "Controllare la porzione di evidenze.",
       "errors": {
-        "actionCodesRequired": "__TODO__ Add at least one action code.",
-        "actionCodesTooMany": "__TODO__ Use at most 20 action codes.",
-        "actionCodeInvalid": "__TODO__ Action codes are lowercase, start with a letter, and use letters, digits, _ or -.",
-        "objectRefsTooMany": "__TODO__ Use at most 200 object refs.",
-        "windowDaysRange": "__TODO__ Enter a whole number of days from {{min}} to {{max}}.",
-        "sampleSizeRange": "__TODO__ Enter a whole number from {{min}} to {{max}}."
+        "actionCodesRequired": "Aggiungere almeno un codice azione.",
+        "actionCodesTooMany": "Usare al massimo 20 codici azione.",
+        "actionCodeInvalid": "I codici azione sono in minuscolo, iniziano con una lettera e usano lettere, cifre, _ o -.",
+        "objectRefsTooMany": "Usare al massimo 200 riferimenti a oggetti.",
+        "windowDaysRange": "Inserire un numero intero di giorni da {{min}} a {{max}}.",
+        "sampleSizeRange": "Inserire un numero intero da {{min}} a {{max}}."
       }
     }
   },
@@ -465,9 +465,9 @@
       "scheduled": "Il job di ricalcolo pianificato lo esegue con questa cadenza (memorizzata come <code>{{cron}}</code>)."
     },
     "errors": {
-      "invalid": "__TODO__ The recompute schedule is not a Quartz expression the scheduler runs. Use six or seven fields, with seconds set to 0.",
-      "tooShort": "__TODO__ The recompute schedule runs too often. Use an interval of at least five minutes.",
-      "noUpcoming": "__TODO__ The recompute schedule has no upcoming run. Check the days and months it names."
+      "invalid": "La pianificazione del ricalcolo non è un'espressione Quartz eseguibile dallo scheduler. Usare sei o sette campi, con i secondi impostati a 0.",
+      "tooShort": "La pianificazione del ricalcolo viene eseguita troppo spesso. Usare un intervallo di almeno cinque minuti.",
+      "noUpcoming": "La pianificazione del ricalcolo non ha esecuzioni future. Controllare i giorni e i mesi indicati."
     }
   },
   "infoHint": {
@@ -495,8 +495,8 @@
       "empty": "—",
       "justificationChain": "Catena di giustificazione",
       "rule": "Regola",
-      "evidenceSlice": "__TODO__ Evidence slice",
-      "admSchema": "__TODO__ ADM schema"
+      "evidenceSlice": "Porzione di evidenze",
+      "admSchema": "Schema ADM"
     },
     "questionnaire": {
       "confirmation": "Conferma",
@@ -782,59 +782,59 @@
   },
   "adm": {
     "errors": {
-      "notConfigured": "__TODO__ No ADM schema is configured. Set it in Settings > Maturity Levels.",
-      "nonconformant": "__TODO__ The ADM schema does not match the ADM subset this version reads. Fix the tables and columns listed below.",
-      "queryFailed": "__TODO__ The ADM schema could not be queried.",
-      "queryTimeout": "__TODO__ The ADM evidence query timed out. Try a smaller window or sample.",
-      "noWarehouse": "__TODO__ No SQL warehouse is available to read the ADM evidence.",
-      "schemaInvalid": "__TODO__ The ADM schema must be catalog.schema.",
-      "evidenceSliceEmpty": "__TODO__ The evidence slice needs at least one action code.",
-      "evidenceSliceInvalid": "__TODO__ The evidence slice is not valid. Check the action codes, object refs, window and sample size.",
-      "notFound": "__TODO__ The schema was not found, or it holds none of the ADM tables. Check the name, and that the app can read it.",
-      "warehouseUnavailable": "__TODO__ The SQL warehouse is not available. Check that it exists and is running, then try again."
+      "notConfigured": "Nessuno schema ADM configurato. Impostarlo in Impostazioni > Maturity Levels.",
+      "nonconformant": "Lo schema ADM non corrisponde al sottoinsieme ADM letto da questa versione. Correggere le tabelle e le colonne elencate di seguito.",
+      "queryFailed": "Impossibile interrogare lo schema ADM.",
+      "queryTimeout": "La query delle evidenze ADM è scaduta. Provare con una finestra o un campione più piccolo.",
+      "noWarehouse": "Nessun SQL warehouse disponibile per leggere le evidenze ADM.",
+      "schemaInvalid": "Lo schema ADM deve essere catalog.schema.",
+      "evidenceSliceEmpty": "La porzione di evidenze richiede almeno un codice azione.",
+      "evidenceSliceInvalid": "La porzione di evidenze non è valida. Controllare i codici azione, i riferimenti agli oggetti, la finestra e la dimensione del campione.",
+      "notFound": "Lo schema non è stato trovato oppure non contiene nessuna delle tabelle ADM. Controllare il nome e che l'app possa leggerlo.",
+      "warehouseUnavailable": "Il SQL warehouse non è disponibile. Verificare che esista e sia in esecuzione, quindi riprovare."
     },
     "findings": {
-      "title": "__TODO__ ADM conformance findings",
-      "missing_table": "__TODO__ Missing table",
-      "missing_column": "__TODO__ Missing column",
-      "type_mismatch": "__TODO__ Type mismatch",
-      "expected": "__TODO__ expected {{value}}",
-      "actual": "__TODO__ found {{value}}"
+      "title": "Riscontri di conformità ADM",
+      "missing_table": "Tabella mancante",
+      "missing_column": "Colonna mancante",
+      "type_mismatch": "Tipo non corrispondente",
+      "expected": "atteso {{value}}",
+      "actual": "trovato {{value}}"
     },
     "settings": {
-      "title": "__TODO__ ADM schema",
-      "description": "__TODO__ The shared schema every Authority Relation reads its decision evidence from. An Authority Relation can override it. The schema must conform to the pinned ADM subset.",
-      "schemaLabel": "__TODO__ Schema (catalog.schema)",
-      "schemaPlaceholder": "__TODO__ catalog.schema",
-      "invalidFormat": "__TODO__ Use catalog.schema, for example demo.arf_adm.",
-      "clearHint": "__TODO__ Leave empty and save to clear the shared schema.",
-      "readOnly": "__TODO__ Only admins can change the ADM schema.",
-      "refusedHint": "__TODO__ The schema was not saved. Create or fix the tables and columns below, then save again.",
-      "conformanceLabel": "__TODO__ Conformance",
-      "notConfigured": "__TODO__ No schema is configured. Authority Relations have no evidence until one is set.",
-      "notChecked": "__TODO__ Not checked yet.",
-      "conformant": "__TODO__ Conformant with {{version}}",
-      "nonconformant": "__TODO__ Not conformant with {{version}}",
-      "unavailable": "__TODO__ Conformance could not be checked",
-      "saved": "__TODO__ ADM schema saved",
-      "copyDdl": "__TODO__ Copy DDL",
-      "downloadDdl": "__TODO__ Download DDL",
-      "ddlCopied": "__TODO__ DDL copied to the clipboard",
-      "checkNow": "__TODO__ Check now",
-      "checking": "__TODO__ Checking...",
-      "checkedAt": "__TODO__ Checked {{time}}",
-      "checkDone": "__TODO__ Conformance check complete"
+      "title": "Schema ADM",
+      "description": "Lo schema condiviso da cui ogni Authority Relation legge le evidenze delle decisioni. Un'Authority Relation può sovrascriverlo. Lo schema deve essere conforme al sottoinsieme ADM fissato.",
+      "schemaLabel": "Schema (catalog.schema)",
+      "schemaPlaceholder": "catalog.schema",
+      "invalidFormat": "Usare catalog.schema, ad esempio demo.arf_adm.",
+      "clearHint": "Lasciare vuoto e salvare per rimuovere lo schema condiviso.",
+      "readOnly": "Solo gli amministratori possono modificare lo schema ADM.",
+      "refusedHint": "Lo schema non è stato salvato. Creare o correggere le tabelle e le colonne indicate di seguito, quindi salvare di nuovo.",
+      "conformanceLabel": "Conformità",
+      "notConfigured": "Nessuno schema configurato. Le Authority Relation non hanno evidenze finché non ne viene impostato uno.",
+      "notChecked": "Non ancora verificato.",
+      "conformant": "Conforme a {{version}}",
+      "nonconformant": "Non conforme a {{version}}",
+      "unavailable": "Impossibile verificare la conformità",
+      "saved": "Schema ADM salvato",
+      "copyDdl": "Copia DDL",
+      "downloadDdl": "Scarica DDL",
+      "ddlCopied": "DDL copiato negli appunti",
+      "checkNow": "Verifica ora",
+      "checking": "Verifica in corso...",
+      "checkedAt": "Verificato {{time}}",
+      "checkDone": "Verifica di conformità completata"
     }
   },
   "dna": {
-    "empty": "__TODO__ Not measured yet. Compute the DNA-Coefficient to see the position and the magnitude.",
-    "loading": "__TODO__ Computing the DNA-Coefficient",
-    "magnitudeOfCeiling": "__TODO__ Magnitude {{magnitude}} of ceiling {{ceiling}}",
-    "overCeiling": "__TODO__ Above ceiling",
-    "withinCeiling": "__TODO__ Within ceiling",
-    "combinedPosition": "__TODO__ Combined position {{position}}",
-    "dimensionMagnitude": "__TODO__ magnitude {{value}}",
-    "definitionNote": "__TODO__ Definition completeness. Shown for information; it does not gate activation.",
-    "legacyNote": "__TODO__ Measured before ADM evidence (legacy run). Only the magnitude per dimension is known; no signed position."
+    "empty": "Non ancora misurato. Calcolare il DNA-Coefficient per vedere la posizione e la magnitudine.",
+    "loading": "Calcolo del DNA-Coefficient in corso",
+    "magnitudeOfCeiling": "Magnitudine {{magnitude}} su un limite di {{ceiling}}",
+    "overCeiling": "Sopra il limite",
+    "withinCeiling": "Entro il limite",
+    "combinedPosition": "Posizione combinata {{position}}",
+    "dimensionMagnitude": "magnitudine {{value}}",
+    "definitionNote": "Completezza della definizione. Mostrato a titolo informativo; non condiziona l'attivazione.",
+    "legacyNote": "Misurato prima delle evidenze ADM (esecuzione legacy). È nota solo la magnitudine per dimensione; nessuna posizione con segno."
   }
 }

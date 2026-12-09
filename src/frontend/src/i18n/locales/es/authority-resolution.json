@@ -782,7 +782,7 @@
   },
   "adm": {
     "errors": {
-      "notConfigured": "No hay ningún esquema ADM configurado. Establézcalo en Configuración > Maturity Levels.",
+      "notConfigured": "No hay ningún esquema ADM configurado. Establézcalo en Configuración > Niveles de madurez.",
       "nonconformant": "El esquema ADM no coincide con el subconjunto ADM que lee esta versión. Corrija las tablas y columnas indicadas abajo.",
       "queryFailed": "No se pudo consultar el esquema ADM.",
       "queryTimeout": "La consulta de evidencia ADM agotó el tiempo de espera. Pruebe con una ventana o una muestra más pequeña.",

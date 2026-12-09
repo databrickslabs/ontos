@@ -236,7 +236,7 @@
       "admSchema": "ADM-schema"
     },
     "sectionDescriptions": {
-      "decisionCriteria": "Controles die de gate na de regel afdwingt (en waartegen de DNA-coëfficiënt afwijkingen meet). Elk is een herbruikbare <strong>Compliance Check</strong>.",
+      "decisionCriteria": "Controles die de poort na de regel afdwingt (en waartegen de DNA-coëfficiënt afwijkingen meet). Elk is een herbruikbare <strong>Compliance Check</strong>.",
       "participants": "De N-functionele poort en beoordeling. <strong>Goedkeurders</strong> tellen mee voor de bevestigingspoort. <strong> Beoordelaars</strong> worden tijdens het beoordelingsproces geïnterviewd om te bevestigen dat de relatie de werkelijkheid weergeeft. Een principal kan beide zijn.",
       "requires": "Voorafgaande ARs: elk moet <strong>goedgekeurd</strong> oplossen voordat deze beslist. Gekeyd op de familie-slug (niet de versie), zodat deze AR blijft werken wanneer een voorafgaande AR een nieuwe versie krijgt. Opslaan vereist dat deze AR een eigen slug heeft.",
       "resourceRefs": "Waar veldwaarden vandaan komen. In plaats van een gewone letterlijke waarde ondersteun je een canoniek veld (<code>actor_identity</code>, <code>object_id</code>, <code>domain_context.{{keyPlaceholder}}</code>) met een getypeerde verwijzing. Een <strong> Ontos-entiteit</strong>-verwijzing wordt bij evaluatie opnieuw opgelost tegen de kennisgraaf, zodat de waarde actueel blijft wanneer het onderliggende concept, product of domein verandert. <strong> MCP-tool</strong>-verwijzingen roepen op beslissingstijd een Unity Catalog MCP-service aan; criteria kunnen vergelijken met de opgeloste waarde als <code>obj.ref_{{fieldPlaceholder}}</code> (punten worden underscores, bijv. <code>obj.ref_actor_identity</code>).",
@@ -364,7 +364,7 @@
     }
   },
   "criteria": {
-    "description": "Afgeleide en geaggregeerde predicaten die de regel niet uitdrukt. De gate keurt alleen goed als elke controle slaagt; een controle die faalt voor een eerdere beslissing telt als afwijking in de DNA-coëfficiënt, gewogen en met het teken van haar richting. Regels lezen het verzoek als obj.<field> / req.<key> en de parameters als ctx.<param>.",
+    "description": "Afgeleide en geaggregeerde predicaten die de regel niet uitdrukt. De poort keurt alleen goed als elke controle slaagt; een controle die faalt voor een eerdere beslissing telt als afwijking in de DNA-coëfficiënt, gewogen en met het teken van haar richting. Regels lezen het verzoek als obj.<field> / req.<key> en de parameters als ctx.<param>.",
     "mode": {
       "raw": "Ruwe ASSERT"
     },
@@ -782,7 +782,7 @@
   },
   "adm": {
     "errors": {
-      "notConfigured": "Er is geen ADM-schema geconfigureerd. Stel dit in via Instellingen > Maturity Levels.",
+      "notConfigured": "Er is geen ADM-schema geconfigureerd. Stel dit in via Instellingen > Volwassenheidsniveaus.",
       "nonconformant": "Het ADM-schema komt niet overeen met de ADM-subset die deze versie leest. Corrigeer de hieronder vermelde tabellen en kolommen.",
       "queryFailed": "Het ADM-schema kon niet worden bevraagd.",
       "queryTimeout": "De ADM-bewijsquery is verlopen. Probeer een kleiner venster of een kleinere steekproef.",

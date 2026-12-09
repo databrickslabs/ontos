@@ -86,3 +86,27 @@ def test_no_manifest_for_an_unknown_product(db_session: Session, setup):
     products, contracts, _, _ = setup
 
     assert product_manifest(db_session, products, contracts, str(uuid.uuid4())) is None
+
+
+def test_tables_of_a_dataset_the_contract_governs_are_evidence(db_session: Session, setup):
+    products, contracts, product_id, contract_id = setup
+    table_type = db_session.query(AssetTypeDb).filter(AssetTypeDb.name == "Table").first()
+    dataset_type = AssetTypeDb(name="Dataset")
+    db_session.add(dataset_type)
+    db_session.flush()
+    dataset = AssetDb(name="Sell-out", asset_type_id=dataset_type.id)
+    table = AssetDb(name="sellout_week", asset_type_id=table_type.id, location="cat.sellout.sellout_week")
+    db_session.add_all([dataset, table])
+    db_session.flush()
+    db_session.add_all([
+        EntityRelationshipDb(id=uuid.uuid4(), source_type="Dataset", source_id=str(dataset.id), target_type="DataContract",
+                             target_id=contract_id, relationship_type="governedBy", created_by="t"),
+        EntityRelationshipDb(id=uuid.uuid4(), source_type="Dataset", source_id=str(dataset.id), target_type="Table",
+                             target_id=str(table.id), relationship_type="hasTable", created_by="t"),
+    ])
+    db_session.flush()
+
+    assets = product_manifest(db_session, products, contracts, product_id)["content"]["evidence"]["assets"]
+
+    assert [(a["asset_identifier"], a.get("dataset")) for a in assets] == [
+        ("cat.sellout.sellout_line", None), ("cat.sellout.sellout_week", "Sell-out")]

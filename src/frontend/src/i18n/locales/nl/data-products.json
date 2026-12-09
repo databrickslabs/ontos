@@ -242,7 +242,8 @@
       "discardDraft": "Concept verwerpen",
       "newVersion": "Nieuwe versie",
       "exportODPS": "ODPS exporteren",
-      "manageLineage": "Lineage beheren"
+      "manageLineage": "Lineage beheren",
+      "manifest": "Manifest"
     },
     "banners": {
       "personalDraftTitle": "Persoonlijk Concept",
@@ -1215,5 +1216,32 @@
     "consumer-aligned": "Consumentgericht",
     "source": "Bron",
     "sink": "Bestemming"
+  },
+  "manifest": {
+    "title": "Productmanifest",
+    "description": "Waaruit deze productversie bestaat: de contracten, de tabellen erachter, eigenaren, tags en bedrijfstermen. Elk deel heeft een digest; de content-hash verandert zodra er iets verandert.",
+    "contentHash": "Content-hash",
+    "contracts": "Contracten",
+    "assets": "Tabellen en views",
+    "sections": "Digests per sectie",
+    "none": "Geen",
+    "download": "JSON downloaden",
+    "loadFailed": "Het manifest kon niet worden opgebouwd.",
+    "columns": {
+      "contract": "Contract",
+      "version": "Versie",
+      "digest": "Digest",
+      "port": "Outputpoort",
+      "asset": "Tabel / view",
+      "type": "Type"
+    },
+    "section": {
+      "odps": "Product (ODPS)",
+      "owners": "Eigenaren",
+      "tags": "Tags",
+      "semantic_links": "Bedrijfstermen",
+      "assets": "Tabellen en views",
+      "definition": "Volledige definitie"
+    }
   }
 }

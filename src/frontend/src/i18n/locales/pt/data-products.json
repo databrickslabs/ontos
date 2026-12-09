@@ -242,7 +242,8 @@
       "discardDraft": "Descartar rascunho",
       "newVersion": "Nova versão",
       "exportODPS": "Exportar ODPS",
-      "manageLineage": "Gerenciar linhagem"
+      "manageLineage": "Gerenciar linhagem",
+      "manifest": "Manifesto"
     },
     "banners": {
       "personalDraftTitle": "Rascunho pessoal",
@@ -1215,5 +1216,32 @@
     "consumer-aligned": "Alinhado ao consumidor",
     "source": "Origem",
     "sink": "Destino"
+  },
+  "manifest": {
+    "title": "Manifesto do produto",
+    "description": "Do que esta versão do produto é feita: seus contratos, as tabelas por trás deles, responsáveis, tags e termos de negócio. Cada parte tem um resumo; o hash do conteúdo muda quando algo muda.",
+    "contentHash": "Hash do conteúdo",
+    "contracts": "Contratos",
+    "assets": "Tabelas e views",
+    "sections": "Resumos por seção",
+    "none": "Nenhum",
+    "download": "Baixar JSON",
+    "loadFailed": "Não foi possível montar o manifesto.",
+    "columns": {
+      "contract": "Contrato",
+      "version": "Versão",
+      "digest": "Resumo",
+      "port": "Porta de saída",
+      "asset": "Tabela / view",
+      "type": "Tipo"
+    },
+    "section": {
+      "odps": "Produto (ODPS)",
+      "owners": "Responsáveis",
+      "tags": "Tags",
+      "semantic_links": "Termos de negócio",
+      "assets": "Tabelas e views",
+      "definition": "Definição completa"
+    }
   }
 }

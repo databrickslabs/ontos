@@ -242,7 +242,8 @@
       "discardDraft": "下書きを破棄",
       "newVersion": "新しいバージョン",
       "exportODPS": "ODPSをエクスポート",
-      "manageLineage": "リネージを管理"
+      "manageLineage": "リネージを管理",
+      "manifest": "マニフェスト"
     },
     "banners": {
       "personalDraftTitle": "個人下書き",
@@ -1215,5 +1216,32 @@
     "consumer-aligned": "コンシューマー指向",
     "source": "ソース",
     "sink": "シンク"
+  },
+  "manifest": {
+    "title": "プロダクトマニフェスト",
+    "description": "このプロダクトバージョンの構成：コントラクト、その背後のテーブル、オーナー、タグ、ビジネス用語。各部分にダイジェストがあり、何かが変わるとコンテンツハッシュも変わります。",
+    "contentHash": "コンテンツハッシュ",
+    "contracts": "コントラクト",
+    "assets": "テーブルとビュー",
+    "sections": "セクションのダイジェスト",
+    "none": "なし",
+    "download": "JSON をダウンロード",
+    "loadFailed": "マニフェストを作成できませんでした。",
+    "columns": {
+      "contract": "コントラクト",
+      "version": "バージョン",
+      "digest": "ダイジェスト",
+      "port": "出力ポート",
+      "asset": "テーブル / ビュー",
+      "type": "種類"
+    },
+    "section": {
+      "odps": "プロダクト (ODPS)",
+      "owners": "オーナー",
+      "tags": "タグ",
+      "semantic_links": "ビジネス用語",
+      "assets": "テーブルとビュー",
+      "definition": "定義全体"
+    }
   }
 }

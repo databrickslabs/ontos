@@ -242,7 +242,8 @@
       "discardDraft": "Discard Draft",
       "newVersion": "New Version",
       "exportODPS": "Export ODPS",
-      "manageLineage": "Manage Lineage"
+      "manageLineage": "Manage Lineage",
+      "manifest": "Manifest"
     },
     "banners": {
       "personalDraftTitle": "Personal Draft",
@@ -1215,5 +1216,32 @@
     "consumer-aligned": "Consumer-Aligned",
     "source": "Source",
     "sink": "Sink"
+  },
+  "manifest": {
+    "title": "Product manifest",
+    "description": "What this product version is made of: its contracts, the tables behind them, owners, tags and business terms. Each part has a digest; the content hash changes when anything changes.",
+    "contentHash": "Content hash",
+    "contracts": "Contracts",
+    "assets": "Tables and views",
+    "sections": "Section digests",
+    "none": "None",
+    "download": "Download JSON",
+    "loadFailed": "The manifest could not be built.",
+    "columns": {
+      "contract": "Contract",
+      "version": "Version",
+      "digest": "Digest",
+      "port": "Output port",
+      "asset": "Table / view",
+      "type": "Type"
+    },
+    "section": {
+      "odps": "Product (ODPS)",
+      "owners": "Owners",
+      "tags": "Tags",
+      "semantic_links": "Business terms",
+      "assets": "Tables and views",
+      "definition": "Whole definition"
+    }
   }
 }

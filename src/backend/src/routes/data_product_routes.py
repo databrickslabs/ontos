@@ -1235,6 +1235,30 @@ async def get_product_hierarchy(
         )
 
 
+@router.get('/data-products/{product_id}/manifest')
+async def get_product_manifest(
+    product_id: str,
+    request: Request,
+    db: DBSessionDep,
+    manager: DataProductsManager = Depends(get_data_products_manager),
+    _: bool = Depends(PermissionChecker(DATA_PRODUCTS_FEATURE_ID, FeatureAccessLevel.READ_ONLY)),
+):
+    """The product's manifest: what it is made of (ODPS, its contracts' ODCS, owners, tags,
+    domains, terms, implementing tables), with a digest per section and a content hash."""
+    from src.common.manifest_canonicalization import CanonicalizationError
+    from src.controller.product_manifest import product_manifest
+
+    try:
+        manifest = product_manifest(
+            db, manager, getattr(request.app.state, 'data_contracts_manager', None), product_id,
+        )
+    except CanonicalizationError as e:
+        raise HTTPException(status_code=422, detail=f"The product cannot be serialized canonically: {e}")
+    if manifest is None:
+        raise HTTPException(status_code=404, detail="Data product not found")
+    return manifest
+
+
 @router.get('/data-products/{product_id}/odps/export')
 async def export_odps(
     product_id: str,

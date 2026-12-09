@@ -242,7 +242,8 @@
       "discardDraft": "Abandonner le brouillon",
       "newVersion": "Nouvelle version",
       "exportODPS": "Exporter ODPS",
-      "manageLineage": "Gérer la traçabilité"
+      "manageLineage": "Gérer la traçabilité",
+      "manifest": "Manifeste"
     },
     "banners": {
       "personalDraftTitle": "Brouillon personnel",
@@ -1215,5 +1216,32 @@
     "consumer-aligned": "Aligné sur le consommateur",
     "source": "Source",
     "sink": "Destination"
+  },
+  "manifest": {
+    "title": "Manifeste du produit",
+    "description": "De quoi se compose cette version du produit : ses contrats, les tables derrière eux, les responsables, les tags et les termes métier. Chaque partie a une empreinte ; le hash du contenu change dès que quelque chose change.",
+    "contentHash": "Hash du contenu",
+    "contracts": "Contrats",
+    "assets": "Tables et vues",
+    "sections": "Empreintes des sections",
+    "none": "Aucun",
+    "download": "Télécharger le JSON",
+    "loadFailed": "Le manifeste n'a pas pu être construit.",
+    "columns": {
+      "contract": "Contrat",
+      "version": "Version",
+      "digest": "Empreinte",
+      "port": "Port de sortie",
+      "asset": "Table / vue",
+      "type": "Type"
+    },
+    "section": {
+      "odps": "Produit (ODPS)",
+      "owners": "Responsables",
+      "tags": "Tags",
+      "semantic_links": "Termes métier",
+      "assets": "Tables et vues",
+      "definition": "Définition complète"
+    }
   }
 }

@@ -146,7 +146,9 @@
         "notFound": "{{id}} (bestaat niet meer)",
         "missingOnSave_one": "De gate staat uit voor {{count}} item dat niet meer bestaat. Verwijder het en sla opnieuw op.",
         "missingOnSave_other": "De gate staat uit voor {{count}} items die niet meer bestaan. Verwijder ze en sla opnieuw op."
-      }
+      },
+      "requestable": "Aanbieden in het menu Aanvraag",
+      "requestableHint": "Gebruikers die een dataproduct of datacontract van deze entiteitstypen mogen lezen, kunnen deze workflow uitvoeren vanuit het menu Aanvraag."
     },
     "stepConfig": {
       "title": "Stapconfiguratie",
@@ -975,5 +977,13 @@
       "deleteExecutionsFailed": "Kon uitvoeringen niet verwijderen",
       "errorCopied": "Fout gekopieerd naar klembord."
     }
+  },
+  "requestable": {
+    "groupLabel": "Workflows",
+    "run": "Workflow uitvoeren",
+    "succeeded": "{{name}} is uitgevoerd",
+    "waiting": "{{name}} is gestart en wacht op een goedkeuring",
+    "failed": "{{name}} kon niet worden uitgevoerd",
+    "noDescription": "Voert deze workflow uit op dit item."
   }
 }

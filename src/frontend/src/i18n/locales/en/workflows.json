@@ -146,7 +146,9 @@
         "notFound": "{{id}} (no longer exists)",
         "missingOnSave_one": "The gate is switched off for {{count}} item that no longer exists. Remove it and save again.",
         "missingOnSave_other": "The gate is switched off for {{count}} items that no longer exist. Remove them and save again."
-      }
+      },
+      "requestable": "Offer in the Request menu",
+      "requestableHint": "Users who can read a data product or contract of these entity types can run this workflow on it from its Request menu."
     },
     "stepConfig": {
       "title": "Step Configuration",
@@ -975,5 +977,13 @@
       "deleteExecutionsFailed": "Failed to delete executions",
       "errorCopied": "Error copied to clipboard."
     }
+  },
+  "requestable": {
+    "groupLabel": "Workflows",
+    "run": "Run workflow",
+    "succeeded": "{{name}} ran successfully",
+    "waiting": "{{name}} started and is waiting for an approval",
+    "failed": "{{name}} could not run",
+    "noDescription": "Runs this workflow on this item."
   }
 }

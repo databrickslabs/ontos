@@ -15,6 +15,13 @@ import { useNotificationsStore } from '@/stores/notifications-store';
 import { Loader2, AlertCircle, FileText, Eye, Database, ShieldCheck, Info, RefreshCw, Rocket } from 'lucide-react';
 import type { DeploymentPolicy } from '@/types/deployment-policy';
 import AccessRequestFields from '@/components/access/access-request-fields';
+import {
+  RequestableWorkflowItems,
+  RequestableWorkflowRunButton,
+  WORKFLOW_REQUEST_PREFIX,
+  useRequestableWorkflows,
+  workflowIdOfRequestValue,
+} from '@/components/workflows/requestable-workflows';
 import DeprecationFields, {
   DeprecationValues,
   EMPTY_DEPRECATION,
@@ -57,7 +64,7 @@ export default function RequestContractActionDialog({
   onSuccess,
   canDirectStatusChange: allowDirectStatusChange = false
 }: RequestContractActionDialogProps) {
-  const { t } = useTranslation(['data-contracts', 'common']);
+  const { t } = useTranslation(['data-contracts', 'common', 'workflows']);
   const { post, get } = useApi();
   const { toast } = useToast();
   const refreshNotifications = useNotificationsStore((state) => state.refreshNotifications);
@@ -66,6 +73,10 @@ export default function RequestContractActionDialog({
     t(`data-contracts:status.${(status || '').toLowerCase()}`, { defaultValue: status || '' });
   
   const [requestType, setRequestType] = useState<RequestType>('deploy');
+  // A requestable workflow chosen in the request-type list instead of a request type
+  const [runWorkflowId, setRunWorkflowId] = useState<string | null>(null);
+  const requestableWorkflows = useRequestableWorkflows('data_contract', isOpen);
+  const runWorkflow = requestableWorkflows.find((w) => w.id === runWorkflowId) ?? null;
   const [message, setMessage] = useState('');
   const [justification, setJustification] = useState('');
   const [catalog, setCatalog] = useState('');
@@ -451,12 +462,18 @@ export default function RequestContractActionDialog({
           {/* Request Type Selection */}
           <div className="space-y-3">
             <Label className="text-sm font-medium">{t('data-contracts:requests.requestTypeLabel', 'Request Type *')}</Label>
-            <Select value={requestType} onValueChange={(value) => setRequestType(value as RequestType)}>
+            <Select
+              value={runWorkflow ? `${WORKFLOW_REQUEST_PREFIX}${runWorkflow.id}` : requestType}
+              onValueChange={(value) => {
+                const workflowId = workflowIdOfRequestValue(value);
+                setRunWorkflowId(workflowId);
+                if (!workflowId) setRequestType(value as RequestType);
+              }}
+            >
               <SelectTrigger>
                 <SelectValue>
                   <div className="flex items-center gap-2">
-                    {currentConfig.icon}
-                    <span>{currentConfig.title}</span>
+                    {runWorkflow ? <span>{runWorkflow.name}</span> : <>{currentConfig.icon}<span>{currentConfig.title}</span></>}
                   </div>
                 </SelectValue>
               </SelectTrigger>
@@ -481,11 +498,14 @@ export default function RequestContractActionDialog({
                     </SelectItem>
                   );
                 })}
+                <RequestableWorkflowItems workflows={requestableWorkflows} />
               </SelectContent>
             </Select>
             <div className="p-3 bg-muted/50 rounded-lg border text-sm">
-              <p className="text-muted-foreground">{currentConfig.description}</p>
-              {!currentConfig.enabled && (
+              <p className="text-muted-foreground">
+                {runWorkflow ? (runWorkflow.description || t('workflows:requestable.noDescription')) : currentConfig.description}
+              </p>
+              {!runWorkflow && !currentConfig.enabled && (
                 <p className="text-destructive mt-2 text-xs">
                   {t('data-contracts:requests.notAvailableForStatus', "Not available for status '{{status}}'", { status: statusLabel(contractStatus) })}
                 </p>
@@ -493,6 +513,7 @@ export default function RequestContractActionDialog({
             </div>
           </div>
 
+          {!runWorkflow && (<>
           {/* Dynamic Form Fields - Access Request using shared component */}
           {requestType === 'access' && (
             <AccessRequestFields
@@ -910,6 +931,7 @@ export default function RequestContractActionDialog({
               </AlertDescription>
             </Alert>
           )}
+          </>)}
         </div>
 
         <DialogFooter className="gap-2 sm:gap-0">
@@ -920,6 +942,14 @@ export default function RequestContractActionDialog({
           >
             {t('common:actions.cancel', 'Cancel')}
           </Button>
+          {runWorkflow ? (
+            <RequestableWorkflowRunButton
+              workflow={runWorkflow}
+              entityType="data_contract"
+              entityId={contractId}
+              onDone={() => { onSuccess?.(); onOpenChange(false); }}
+            />
+          ) : (
           <Button
             onClick={handleSubmit}
             disabled={submitting || !currentConfig.enabled}
@@ -929,6 +959,7 @@ export default function RequestContractActionDialog({
               ? (requestType === 'status_change' && canDirectStatusChange ? t('data-contracts:requests.changingStatus', 'Changing Status...') : t('data-contracts:requests.sendingRequest', 'Sending Request...'))
               : (requestType === 'status_change' && canDirectStatusChange ? t('data-contracts:requests.statusChange.changeTitle', 'Change Status') : t('data-contracts:requests.sendRequest', 'Send Request'))}
           </Button>
+          )}
         </DialogFooter>
       </DialogContent>
     </Dialog>

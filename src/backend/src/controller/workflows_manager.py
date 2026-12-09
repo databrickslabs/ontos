@@ -322,6 +322,7 @@ class WorkflowsManager:
                     timezone=trigger_data.get('timezone'),
                     on_error=self._safe_gate_error_mode(trigger_data.get('on_error')),
                     disabled_for=self._safe_gate_exemptions(trigger_data.get('disabled_for')),
+                    requestable=bool(trigger_data.get('requestable')),
                 )
                 
                 # Parse scope
@@ -726,6 +727,7 @@ class WorkflowsManager:
             timezone=trigger_config.get('timezone'),
             on_error=self._safe_gate_error_mode(trigger_config.get('on_error')),
             disabled_for=self._safe_gate_exemptions(trigger_config.get('disabled_for')),
+            requestable=bool(trigger_config.get('requestable')),
         )
         
         scope = WorkflowScope(
@@ -2149,6 +2151,7 @@ class WorkflowsManager:
             timezone=trigger_config.get('timezone'),
             on_error=self._safe_gate_error_mode(trigger_config.get('on_error')),
             disabled_for=self._safe_gate_exemptions(trigger_config.get('disabled_for')),
+            requestable=bool(trigger_config.get('requestable')),
         )
         
         scope = WorkflowScope(

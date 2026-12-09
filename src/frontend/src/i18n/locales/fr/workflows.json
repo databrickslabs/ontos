@@ -146,7 +146,9 @@
         "notFound": "{{id}} (n'existe plus)",
         "missingOnSave_one": "Le gate est désactivé pour {{count}} élément qui n'existe plus. Retirez-le et enregistrez à nouveau.",
         "missingOnSave_other": "Le gate est désactivé pour {{count}} éléments qui n'existent plus. Retirez-les et enregistrez à nouveau."
-      }
+      },
+      "requestable": "Proposer dans le menu Demande",
+      "requestableHint": "Les utilisateurs qui peuvent lire un produit de données ou un contrat de ces types d'entité peuvent exécuter ce workflow depuis son menu Demande."
     },
     "stepConfig": {
       "title": "Configuration de l'étape",
@@ -975,5 +977,13 @@
       "deleteExecutionsFailed": "Échec de la suppression des exécutions",
       "errorCopied": "Erreur copiée dans le presse-papiers."
     }
+  },
+  "requestable": {
+    "groupLabel": "Workflows",
+    "run": "Exécuter le workflow",
+    "succeeded": "{{name}} s'est exécuté avec succès",
+    "waiting": "{{name}} a démarré et attend une approbation",
+    "failed": "{{name}} n'a pas pu s'exécuter",
+    "noDescription": "Exécute ce workflow sur cet élément."
   }
 }

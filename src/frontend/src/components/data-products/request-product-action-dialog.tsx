@@ -14,6 +14,13 @@ import { useNotificationsStore } from '@/stores/notifications-store';
 import { Loader2, AlertCircle, FileText, Eye, Rocket, RefreshCw, ShieldCheck, Info } from 'lucide-react';
 import AccessRequestFields from '@/components/access/access-request-fields';
 import ApprovalWizardDialog from '@/components/workflows/approval-wizard-dialog';
+import {
+  RequestableWorkflowItems,
+  RequestableWorkflowRunButton,
+  WORKFLOW_REQUEST_PREFIX,
+  useRequestableWorkflows,
+  workflowIdOfRequestValue,
+} from '@/components/workflows/requestable-workflows';
 import DeprecationFields, {
   DeprecationValues,
   EMPTY_DEPRECATION,
@@ -111,7 +118,7 @@ export default function RequestProductActionDialog({
   canDirectStatusChange: allowDirectStatusChange = false,
   defaultRequestType = 'access'
 }: RequestProductActionDialogProps) {
-  const { t } = useTranslation(['data-products', 'common']);
+  const { t } = useTranslation(['data-products', 'common', 'workflows']);
   const { post, get } = useApi();
   const { toast } = useToast();
   const { lookupWorkflowId } = useApprovalWizardTrigger();
@@ -121,6 +128,10 @@ export default function RequestProductActionDialog({
     t(`data-products:status.${(status || '').toLowerCase()}`, { defaultValue: status || '' });
 
   const [requestType, setRequestType] = useState<RequestType>(defaultRequestType);
+  // A requestable workflow chosen in the request-type list instead of a request type
+  const [runWorkflowId, setRunWorkflowId] = useState<string | null>(null);
+  const requestableWorkflows = useRequestableWorkflows('data_product', isOpen);
+  const runWorkflow = requestableWorkflows.find((w) => w.id === runWorkflowId) ?? null;
   const [message, setMessage] = useState('');
   const [justification, setJustification] = useState('');
   const [targetStatus, setTargetStatus] = useState('');
@@ -623,8 +634,7 @@ export default function RequestProductActionDialog({
       <DialogContent className="max-w-lg max-h-[85vh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
-            {config.icon}
-            {config.title}
+            {runWorkflow ? runWorkflow.name : <>{config.icon}{config.title}</>}
           </DialogTitle>
           <DialogDescription>
             {productName && <span className="font-medium">{productName}</span>}
@@ -636,7 +646,14 @@ export default function RequestProductActionDialog({
           {/* Request Type Selector */}
           <div className="space-y-2">
             <Label htmlFor="request-type">{t('data-products:requestAction.labels.requestType')}</Label>
-            <Select value={requestType} onValueChange={(value) => setRequestType(value as RequestType)}>
+            <Select
+              value={runWorkflow ? `${WORKFLOW_REQUEST_PREFIX}${runWorkflow.id}` : requestType}
+              onValueChange={(value) => {
+                const workflowId = workflowIdOfRequestValue(value);
+                setRunWorkflowId(workflowId);
+                if (!workflowId) setRequestType(value as RequestType);
+              }}
+            >
               <SelectTrigger id="request-type">
                 <SelectValue placeholder={t('data-products:requestAction.placeholders.selectRequestType')} />
               </SelectTrigger>
@@ -671,10 +688,15 @@ export default function RequestProductActionDialog({
                     {t('data-products:requestAction.selectItems.access')}
                   </div>
                 </SelectItem>
+                <RequestableWorkflowItems workflows={requestableWorkflows} />
               </SelectContent>
             </Select>
-            <p className="text-xs text-muted-foreground">{config.description}</p>
+            <p className="text-xs text-muted-foreground">
+              {runWorkflow ? (runWorkflow.description || t('workflows:requestable.noDescription')) : config.description}
+            </p>
           </div>
+
+          {!runWorkflow && (<>
 
           {/* Wizard-configured notice — replaces the per-request-type form
               when a `for_request_*` workflow is wired up, since the wizard
@@ -870,12 +892,21 @@ export default function RequestProductActionDialog({
               </AlertDescription>
             </Alert>
           )}
+          </>)}
         </div>
 
         <DialogFooter>
           <Button variant="outline" onClick={() => onOpenChange(false)} disabled={submitting}>
             {t('common:actions.cancel')}
           </Button>
+          {runWorkflow ? (
+            <RequestableWorkflowRunButton
+              workflow={runWorkflow}
+              entityType="data_product"
+              entityId={productId}
+              onDone={() => { onSuccess?.(); onOpenChange(false); }}
+            />
+          ) : (
           <Button onClick={handleSubmit} disabled={submitting || !config.enabled}>
             {submitting ? (
               <>
@@ -886,6 +917,7 @@ export default function RequestProductActionDialog({
               isDirectStatusChange ? t('data-products:requestAction.types.statusChange.titleDirect') : (wizardActive ? t('data-products:requestAction.buttons.continue') : t('data-products:requestAction.buttons.sendRequest'))
             )}
           </Button>
+          )}
         </DialogFooter>
       </DialogContent>
     </Dialog>

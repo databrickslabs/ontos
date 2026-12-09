@@ -146,7 +146,9 @@
         "notFound": "{{id}} (ya no existe)",
         "missingOnSave_one": "El gate está desactivado para {{count}} elemento que ya no existe. Quítelo y guarde de nuevo.",
         "missingOnSave_other": "El gate está desactivado para {{count}} elementos que ya no existen. Quítelos y guarde de nuevo."
-      }
+      },
+      "requestable": "Ofrecer en el menú Solicitud",
+      "requestableHint": "Los usuarios que pueden leer un producto de datos o un contrato de estos tipos de entidad pueden ejecutar este flujo de trabajo desde su menú Solicitud."
     },
     "stepConfig": {
       "title": "Configuración del paso",
@@ -975,5 +977,13 @@
       "deleteExecutionsFailed": "No se pudieron eliminar las ejecuciones",
       "errorCopied": "Error copiado al portapapeles."
     }
+  },
+  "requestable": {
+    "groupLabel": "Flujos de trabajo",
+    "run": "Ejecutar flujo de trabajo",
+    "succeeded": "{{name}} se ejecutó correctamente",
+    "waiting": "{{name}} se inició y está esperando una aprobación",
+    "failed": "No se pudo ejecutar {{name}}",
+    "noDescription": "Ejecuta este flujo de trabajo sobre este elemento."
   }
 }

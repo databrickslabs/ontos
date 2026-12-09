@@ -38,6 +38,12 @@ from src.common.workflow_executor import (
 )
 from src.repositories.process_workflows_repository import process_workflow_repo, workflow_execution_repo
 from src.controller.workflows_manager import is_maturity_step
+from src.controller.requestable_workflows import (
+    REQUESTABLE_ENTITY_FEATURES,
+    is_requestable_for,
+    requestable_workflows,
+    requested_entity,
+)
 from src.db_models.compliance import CompliancePolicyDb
 from src.db_models.notifications import NotificationDb
 from src.db_models.process_workflows import WorkflowStepDb
@@ -761,6 +767,89 @@ async def get_workflow_for_trigger(
             detail=f"No active workflow found for trigger type '{trigger_type}'. Load default workflows from Settings.",
         )
     return workflow
+
+
+@router.get("/requestable")
+async def list_requestable_workflows(
+    request: Request,
+    current_user: AuditCurrentUserDep,
+    entity_type: str = Query(..., description="data_product or data_contract"),
+    manager: WorkflowsManager = Depends(get_workflows_manager),
+    auth_manager: AuthorizationManager = Depends(get_auth_manager),
+) -> List[Dict[str, Any]]:
+    """The workflows the caller can run on an entity of this type from its Request menu.
+
+    Only names and descriptions: the steps (webhook targets, headers) stay with
+    the workflow admins.
+    """
+    _require_entity_read(entity_type, auth_manager, current_user, request)
+    return [
+        {"id": w.id, "name": w.name, "description": w.description}
+        for w in requestable_workflows(manager.list_workflows(is_active=True), entity_type)
+    ]
+
+
+@router.post("/{workflow_id}/request", response_model=WorkflowExecution)
+async def request_workflow_run(
+    request: Request,
+    workflow_id: str,
+    db: DBSessionDep,
+    audit_manager: AuditManagerDep,
+    current_user: AuditCurrentUserDep,
+    entity_type: str = Query(..., description="data_product or data_contract"),
+    entity_id: str = Query(..., description="Entity ID"),
+    manager: WorkflowsManager = Depends(get_workflows_manager),
+    executor: WorkflowExecutor = Depends(get_workflow_executor),
+    auth_manager: AuthorizationManager = Depends(get_auth_manager),
+) -> WorkflowExecution:
+    """Run a requestable workflow on a data product or contract (its Request menu).
+
+    The caller needs read access to the entity; the run sees it as ``${entity.*}``
+    with its contract's ODCS YAML as ``${entity.odcs_yaml}``.
+    """
+    _require_entity_read(entity_type, auth_manager, current_user, request)
+    workflow = manager.get_workflow(workflow_id)
+    if not workflow or not is_requestable_for(workflow, entity_type):
+        raise HTTPException(status_code=404, detail="No requestable workflow with this id for this entity type")
+    user_email = current_user.email if current_user else None
+    if entity_type == "data_contract":
+        from src.repositories.data_contracts_repository import data_contract_repo
+        if not data_contract_repo.is_visible_to_user(db, entity_id, user_email or "", []) and not \
+                user_has_feature_level(auth_manager, current_user, 'data-contracts', FeatureAccessLevel.ADMIN, request):
+            raise HTTPException(status_code=404, detail="Entity not found")
+    entity = requested_entity(
+        db, getattr(request.app.state, 'data_contracts_manager', None), entity_type, entity_id,
+    )
+    if entity is None:
+        raise HTTPException(status_code=404, detail="Entity not found")
+    trigger_context = TriggerContext(
+        entity_type=entity_type, entity_id=entity_id, entity_name=entity.get('name'),
+        trigger_type=TriggerType.MANUAL, user_email=user_email,
+    )
+    execution = await run_in_threadpool(
+        executor.execute_workflow,
+        workflow=workflow, entity=entity, entity_type=entity_type, entity_id=entity_id,
+        entity_name=entity.get('name'), user_email=user_email, trigger_context=trigger_context,
+    )
+    audit_manager.log_action(
+        db=db,
+        username=current_user.username if current_user else 'unknown',
+        ip_address=request.client.host if request.client else None,
+        feature='process-workflows',
+        action='REQUEST_RUN',
+        success=True,
+        details={'workflow_id': workflow_id, 'execution_id': execution.id,
+                 'entity_type': entity_type, 'entity_id': entity_id},
+    )
+    return execution
+
+
+def _require_entity_read(entity_type: str, auth_manager, current_user, request) -> None:
+    feature = REQUESTABLE_ENTITY_FEATURES.get(entity_type)
+    if feature is None:
+        raise HTTPException(status_code=400, detail=f"entity_type must be one of {sorted(REQUESTABLE_ENTITY_FEATURES)}")
+    if not user_has_feature_level(auth_manager, current_user, feature, FeatureAccessLevel.READ_ONLY, request):
+        raise HTTPException(status_code=403, detail=f"Requires read access to {feature}")
 
 
 @router.get("/{workflow_id}", response_model=ProcessWorkflow)

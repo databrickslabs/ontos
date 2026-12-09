@@ -3038,6 +3038,16 @@ class WebhookStepHandler(StepHandler):
         additional_headers = self._config.get('additional_headers', {}) or {}
         additional_query_params = self._config.get('additional_query_params', {}) or {}
         path_suffix = self._config.get('path_suffix')
+        # Send the body as a file of a multipart form ({field, filename, content_type}),
+        # with form_fields as further fields: an upload API such as a catalog's
+        # "import a contract file" endpoint. Inline mode only.
+        body_file = self._config.get('body_file') or None
+        form_fields = self._config.get('form_fields', {}) or {}
+        if body_file and connection_name:
+            return StepResult(
+                passed=False,
+                error="Webhook 'body_file' (a multipart upload) needs inline mode ('url'), not a UC Connection",
+            )
 
         # Validate configuration
         if not connection_name and not url:
@@ -3095,7 +3105,18 @@ class WebhookStepHandler(StepHandler):
                     suffix=resolved_path_suffix,
                     query_params=resolved_query_params,
                 )
+                multipart = None
+                if body_file:
+                    multipart = {
+                        'files': {str(body_file.get('field') or 'file'): (
+                            self._substitute_template(str(body_file.get('filename') or 'body.txt'), context),
+                            (body or '').encode('utf-8'),
+                            str(body_file.get('content_type') or 'application/octet-stream'),
+                        )},
+                        'data': {k: self._substitute_template(str(v), context) for k, v in form_fields.items()},
+                    }
                 result = self._execute_direct(
+                    multipart=multipart,
                     url=effective_url,
                     method=method,
                     headers=resolved_headers,
@@ -3279,11 +3300,14 @@ class WebhookStepHandler(StepHandler):
         timeout_seconds: int,
         success_codes: Optional[List[int]],
         retry_count: int,
+        multipart: Optional[Dict[str, Any]] = None,
     ) -> StepResult:
-        """Execute HTTP request directly using httpx."""
+        """Execute HTTP request directly using httpx (``multipart``: ``{files, data}`` of a form upload)."""
         try:
             import httpx
         except ImportError:
+            if multipart:
+                return StepResult(passed=False, error="A multipart webhook needs httpx")
             # Fallback to urllib if httpx not available
             return self._execute_direct_urllib(
                 url, method, headers, body, timeout_seconds, success_codes, retry_count
@@ -3292,7 +3316,7 @@ class WebhookStepHandler(StepHandler):
         # Parse body as JSON if possible
         json_body = None
         content = None
-        if body:
+        if body and not multipart:
             try:
                 import json
                 json_body = json.loads(body)
@@ -3303,13 +3327,19 @@ class WebhookStepHandler(StepHandler):
         for attempt in range(retry_count + 1):
             try:
                 with httpx.Client(timeout=timeout_seconds) as client:
-                    response = client.request(
-                        method=method,
-                        url=url,
-                        headers=headers if headers else None,
-                        json=json_body,
-                        content=content if not json_body else None,
-                    )
+                    if multipart:
+                        response = client.request(
+                            method=method, url=url, headers=headers if headers else None,
+                            files=multipart['files'], data=multipart['data'] or None,
+                        )
+                    else:
+                        response = client.request(
+                            method=method,
+                            url=url,
+                            headers=headers if headers else None,
+                            json=json_body,
+                            content=content if not json_body else None,
+                        )
                     
                     if self._is_success(response.status_code, success_codes):
                         return StepResult(

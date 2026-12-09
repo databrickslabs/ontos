@@ -701,7 +701,7 @@
     "prohibitedWhen": "禁止条件:"
   },
   "nav": {
-    "relations": "権限リレーション",
+    "relations": "Authority Relations",
     "policies": "ポリシー参照"
   },
   "policy": {
@@ -813,7 +813,7 @@
   },
   "adm": {
     "errors": {
-      "notConfigured": "ADM スキーマが設定されていません。設定 > Maturity Levels で設定してください。",
+      "notConfigured": "ADM スキーマが設定されていません。設定 > 成熟度レベル で設定してください。",
       "nonconformant": "ADM スキーマが、このバージョンが読み取る ADM サブセットと一致しません。下に一覧表示されたテーブルと列を修正してください。",
       "queryFailed": "ADM スキーマに対してクエリを実行できませんでした。",
       "queryTimeout": "ADM エビデンスのクエリがタイムアウトしました。期間またはサンプルを小さくしてお試しください。",

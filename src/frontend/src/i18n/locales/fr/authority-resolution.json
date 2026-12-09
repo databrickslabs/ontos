@@ -813,7 +813,7 @@
   },
   "adm": {
     "errors": {
-      "notConfigured": "Aucun schéma ADM n'est configuré. Définissez-le dans Paramètres > Maturity Levels.",
+      "notConfigured": "Aucun schéma ADM n'est configuré. Définissez-le dans Paramètres > Niveaux de maturité.",
       "nonconformant": "Le schéma ADM ne correspond pas au sous-ensemble ADM lu par cette version. Corrigez les tables et colonnes listées ci-dessous.",
       "queryFailed": "Le schéma ADM n'a pas pu être interrogé.",
       "queryTimeout": "La requête de preuves ADM a dépassé le délai imparti. Essayez une fenêtre ou un échantillon plus petit.",

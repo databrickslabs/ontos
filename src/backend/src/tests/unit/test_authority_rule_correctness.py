@@ -404,3 +404,12 @@ def test_rule_validate_answers_the_coded_shape_not_english():
     assert body["detail"]["code"] == "authority_invalid"
     assert "weight" in body["detail"]["message"]
     assert body["detail"]["params"] == {}
+
+
+@pytest.fixture(autouse=True)
+def _basis_gate_off(db_session):
+    """These tests check rules and the lifecycle, not the policy basis. The gate is off here; its own
+    tests (test_authority_basis_gate.py) set the mode they need."""
+    from src.db_models.app_settings import AppSettingDb as _AppSettingDb
+    db_session.add(_AppSettingDb(key="authority_basis_enforcement", value="off"))
+    db_session.commit()

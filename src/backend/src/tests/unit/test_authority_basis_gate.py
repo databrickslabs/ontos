@@ -27,7 +27,7 @@ from src.controller.authority_resolution_manager import (
     VERDICT_CONDITIONAL,
     VERDICT_NO_AUTHORITY,
 )
-from src.models.authority_policy import AuthorityPolicyCreate, PolicyClause
+from src.models.authority_policy import AuthorityPolicyCreate, AuthorityPolicyUpdate, PolicyClause
 from src.models.authority_resolution import AuthorityRelationCreate, AuthorityRelationUpdate, CriterionInput
 
 NOW = datetime.now(timezone.utc)
@@ -127,10 +127,13 @@ def test_strict_refuses_with_a_coded_reason(db_session, mgrs):
     assert out["pending_duties"] == []
 
 
-def test_strict_refuses_an_uncited_ar_but_conditional_does_not_gate_it(db_session, mgrs):
+def test_an_uncited_ar_is_conditional_and_strict_refuses_it(db_session, mgrs):
+    """Unverified basis never approves outright: conditional asks for a citation or an exception."""
     rm, _ = mgrs
     ar = _ar(rm, db_session, None)
-    assert _resolve(rm, db_session, ar)["verdict"] == VERDICT_APPROVED
+    out = _resolve(rm, db_session, ar)
+    assert out["verdict"] == VERDICT_CONDITIONAL
+    assert [d["duty"] for d in out["pending_duties"]] == ["cite_or_confirm_basis"]
     _set_mode(db_session, "strict")
     out = _resolve(rm, db_session, ar)
     assert (out["verdict"], out["reason_code"]) == (VERDICT_NO_AUTHORITY, REASON_BASIS_PREFIX + BASIS_UNCITED)
@@ -165,7 +168,11 @@ def test_a_superseded_reference_is_detected_by_family_and_version(db_session, mg
     rm, pm = mgrs
     v1 = _policy(pm, db_session, key="POL-SUPER")
     ar = _ar(rm, db_session, v1, slug="super-ar")
-    pm.create_new_version(db_session, v1.id, "2", change_summary="Raised the limit.")
+    v2 = pm.create_new_version(db_session, v1.id, "2", change_summary="Raised the limit.")
+    # A draft successor supersedes nothing: its window has not started.
+    assert rm.basis_problems(db_session, ar) == []
+    pm.update_policy(db_session, v2.id, AuthorityPolicyUpdate(valid_from=NOW - timedelta(days=1)))
+    db_session.commit()
     assert BASIS_SUPERSEDED in rm.basis_problems(db_session, ar)
     out = _resolve(rm, db_session, ar)
     assert out["verdict"] == VERDICT_CONDITIONAL
@@ -178,12 +185,6 @@ def test_the_newest_reference_is_not_superseded(db_session, mgrs):
     v2 = pm.create_new_version(db_session, v1.id, "2")
     ar = _ar(rm, db_session, v2, slug="latest-ar")
     assert rm.basis_problems(db_session, ar) == []
-
-
-def test_version_numbers_compare_as_numbers(db_session, mgrs):
-    rm, _ = mgrs
-    assert rm._version_key("1.10") > rm._version_key("1.9")
-    assert rm._version_key("") == (0,)
 
 
 # ------------------------------------------------------------- recorded exceptions
@@ -202,7 +203,7 @@ def test_a_recorded_exception_fulfils_the_duty(db_session, mgrs):
 def test_withdrawing_the_exception_makes_it_conditional_again(db_session, mgrs):
     rm, pm = mgrs
     ar = _ar(rm, db_session, _policy(pm, db_session, start=NOW + timedelta(days=2)))
-    rm.record_basis_exception(db_session, ar.id, caller_is_admin=True, recorded_by="admin@x")
+    rm.record_basis_exception(db_session, ar.id, caller_is_admin=True, recorded_by="admin@x", notes="Interim DoA.")
     rm.clear_basis_exception(db_session, ar.id, caller_is_admin=True)
     assert _resolve(rm, db_session, ar)["verdict"] == VERDICT_CONDITIONAL
 
@@ -211,7 +212,7 @@ def test_an_exception_does_not_lift_a_strict_refusal(db_session, mgrs):
     rm, pm = mgrs
     _set_mode(db_session, "strict")
     ar = _ar(rm, db_session, _policy(pm, db_session, start=NOW + timedelta(days=2)))
-    rm.record_basis_exception(db_session, ar.id, caller_is_admin=True, recorded_by="admin@x")
+    rm.record_basis_exception(db_session, ar.id, caller_is_admin=True, recorded_by="admin@x", notes="Interim DoA.")
     assert _resolve(rm, db_session, ar)["verdict"] == VERDICT_NO_AUTHORITY
 
 
@@ -219,10 +220,12 @@ def test_an_exception_binds_to_the_problems_it_was_recorded_for(db_session, mgrs
     rm, pm = mgrs
     v1 = _policy(pm, db_session, key="POL-BIND", start=NOW - timedelta(days=10), end=NOW - timedelta(days=1))
     ar = _ar(rm, db_session, v1, slug="bind-ar")
-    rm.record_basis_exception(db_session, ar.id, caller_is_admin=True, recorded_by="admin@x")
+    rm.record_basis_exception(db_session, ar.id, caller_is_admin=True, recorded_by="admin@x", notes="Interim DoA.")
     assert _resolve(rm, db_session, ar)["verdict"] == VERDICT_APPROVED
-    # A newer version of the reference appears: superseded is a new problem the exception doesn't cover.
-    pm.create_new_version(db_session, v1.id, "2")
+    # A newer version of the reference comes into effect: superseded is a new problem the exception doesn't cover.
+    v2 = pm.create_new_version(db_session, v1.id, "2")
+    pm.update_policy(db_session, v2.id, AuthorityPolicyUpdate(valid_from=NOW - timedelta(days=1)))
+    db_session.commit()
     assert _resolve(rm, db_session, ar)["verdict"] == VERDICT_CONDITIONAL
 
 
@@ -230,7 +233,7 @@ def test_only_an_admin_records_or_withdraws_an_exception(db_session, mgrs):
     rm, pm = mgrs
     ar = _ar(rm, db_session, _policy(pm, db_session, start=NOW + timedelta(days=2)))
     with pytest.raises(AuthorityPermissionError):
-        rm.record_basis_exception(db_session, ar.id, caller_is_admin=False, recorded_by="rw@x")
+        rm.record_basis_exception(db_session, ar.id, caller_is_admin=False, recorded_by="rw@x", notes="Interim DoA.")
     with pytest.raises(AuthorityPermissionError):
         rm.clear_basis_exception(db_session, ar.id, caller_is_admin=False)
 
@@ -239,7 +242,7 @@ def test_there_is_nothing_to_except_when_the_reference_holds(db_session, mgrs):
     rm, pm = mgrs
     ar = _ar(rm, db_session, _policy(pm, db_session))
     with pytest.raises(AuthorityInvalidError) as exc:
-        rm.record_basis_exception(db_session, ar.id, caller_is_admin=True, recorded_by="admin@x")
+        rm.record_basis_exception(db_session, ar.id, caller_is_admin=True, recorded_by="admin@x", notes="Interim DoA.")
     assert exc.value.params["reason"] == "basis_holds"
 
 
@@ -283,7 +286,24 @@ def test_a_new_version_carries_the_override_and_not_the_exception(db_session, mg
     ar = _ar(rm, db_session, _policy(pm, db_session, start=NOW + timedelta(days=2)))
     rm.update_relation(db_session, ar.id, AuthorityRelationUpdate(authority_basis_enforcement="strict"),
                        caller_is_admin=True)
-    rm.record_basis_exception(db_session, ar.id, caller_is_admin=True, recorded_by="admin@x")
+    rm.record_basis_exception(db_session, ar.id, caller_is_admin=True, recorded_by="admin@x", notes="Interim DoA.")
     v2 = rm.create_new_version(db_session, ar.id, "1.1.0", current_user="author@x")
     assert v2.authority_basis_enforcement == "strict"
     assert v2.basis_exception is None
+
+
+def test_a_recorded_exception_needs_a_reason(db_session, mgrs):
+    rm, pm = mgrs
+    ar = _ar(rm, db_session, _policy(pm, db_session, start=NOW + timedelta(days=2)))
+    with pytest.raises(AuthorityInvalidError) as exc:
+        rm.record_basis_exception(db_session, ar.id, caller_is_admin=True, recorded_by="admin@x", notes="   ")
+    assert exc.value.params["reason"] == "notes_required"
+
+
+def test_an_uncited_ar_is_excepted_with_a_recorded_reason(db_session, mgrs):
+    rm, _ = mgrs
+    ar = _ar(rm, db_session, None)
+    rm.record_basis_exception(db_session, ar.id, caller_is_admin=True, recorded_by="admin@x", notes="Legacy AR, citation pending.")
+    out = _resolve(rm, db_session, ar)
+    assert out["verdict"] == VERDICT_APPROVED
+    assert out["basis"]["outcome"] == "excepted"

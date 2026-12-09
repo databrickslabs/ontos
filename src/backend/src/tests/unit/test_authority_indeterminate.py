@@ -1,3 +1,4 @@
+import pytest
 """ARF 1.2.0 beta, author feedback A4: the ``indeterminate`` verdict (#1294).
 
 A top-level UNKNOWN (a request field the rule reads is absent) is not a denial. It is
@@ -121,3 +122,12 @@ def test_an_indeterminate_decision_does_not_count_as_a_denial(db_session):
     mgr.resolve(db_session, "ind-count", {"value": 1}, record=True, require_active=False)
     db_session.refresh(rel)
     assert rel.denied_count == 0
+
+
+@pytest.fixture(autouse=True)
+def _basis_gate_off(db_session):
+    """These tests check rules and the lifecycle, not the policy basis. The gate is off here; its own
+    tests (test_authority_basis_gate.py) set the mode they need."""
+    from src.db_models.app_settings import AppSettingDb as _AppSettingDb
+    db_session.add(_AppSettingDb(key="authority_basis_enforcement", value="off"))
+    db_session.commit()

@@ -821,3 +821,12 @@ def test_the_ao1_migration_moves_table_evidence_to_a_slice_and_back():
         assert "evidence_slice" not in cols and "dna_position" not in cols
         run_cols = {c["name"] for c in sa.inspect(conn).get_columns("authority_dna_runs")}
         assert "position" not in run_cols and "sample_basis" not in run_cols
+
+
+@pytest.fixture(autouse=True)
+def _basis_gate_off(db_session):
+    """These tests check rules and the lifecycle, not the policy basis. The gate is off here; its own
+    tests (test_authority_basis_gate.py) set the mode they need."""
+    from src.db_models.app_settings import AppSettingDb as _AppSettingDb
+    db_session.add(_AppSettingDb(key="authority_basis_enforcement", value="off"))
+    db_session.commit()

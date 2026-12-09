@@ -223,8 +223,8 @@ class AuthoritySettingsUpdate(BaseModel):
 
 
 class BasisExceptionInput(BaseModel):
-    """Why an Admin accepts the policy-basis problems of an AR's cited reference."""
-    notes: Optional[str] = Field(None, max_length=2000)
+    """Why an Admin accepts the policy-basis problems of an AR's cited reference. The reason is required."""
+    notes: str = Field(..., min_length=1, max_length=2000)
 
 
 class AdmSchemaUpdate(BaseModel):

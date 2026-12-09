@@ -353,3 +353,12 @@ def test_ak6_downgrade_restores_one_linked_policy_per_check():
     name, policy_id, rule, category = rows[0]
     assert (name, rule, category) == ("Cap", "ASSERT obj.value <= 1", "Authority Decision")
     assert policy_id
+
+
+@pytest.fixture(autouse=True)
+def _basis_gate_off(db_session):
+    """These tests check rules and the lifecycle, not the policy basis. The gate is off here; its own
+    tests (test_authority_basis_gate.py) set the mode they need."""
+    from src.db_models.app_settings import AppSettingDb as _AppSettingDb
+    db_session.add(_AppSettingDb(key="authority_basis_enforcement", value="off"))
+    db_session.commit()

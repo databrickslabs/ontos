@@ -14,6 +14,7 @@ from src.controller.authority_policy_manager import AuthorityPolicyManager
 from src.controller.authority_resolution_manager import (
     AuthorityPermissionError,
     AuthorityResolutionManager,
+    AuthorityStatusError,
     DUTY_REMEASURE_DNA,
     STATUS_ACTIVE,
     VERDICT_APPROVED,
@@ -51,7 +52,7 @@ def _active_ar(rm, db, policy, slug, *, max_age=None, measured_days_ago=0):
     db.commit()
     rm.compute_dnaco(db, rel.id, rows=[{"actor_identity": "a"}])
     rel.status = STATUS_ACTIVE
-    rel.dna_measured_at = NOW - timedelta(days=measured_days_ago)
+    rel.dna_measured_at = datetime.now(timezone.utc) - timedelta(days=measured_days_ago)
     db.commit()
     return rel
 
@@ -141,14 +142,47 @@ def test_a_changed_validity_window_flags_every_active_citer(db_session, mgrs):
     assert out["dna_freshness"]["stale_by_policy_change"] is True
 
 
-def test_a_new_version_flags_the_active_citers_of_the_superseded_reference(db_session, mgrs):
+def test_a_draft_successor_flags_nothing(db_session, mgrs):
+    """Creating a new version is not a change for its citers: the draft is not in effect yet (A5, review 4)."""
     rm, pm = mgrs
     policy = _policy(pm, db_session, key="POL-SUPER-FRESH")
     rel = _active_ar(rm, db_session, policy, "super-fresh-ar")
     pm.create_new_version(db_session, policy.id, "2", change_summary="Raised the limit.")
     db_session.commit()
     db_session.refresh(rel)
+    assert rel.dna_stale is False
+    assert _resolve(rm, db_session, rel)["verdict"] == VERDICT_APPROVED
+
+
+def test_a_successor_coming_into_effect_makes_the_citers_re_measure(db_session, mgrs):
+    rm, pm = mgrs
+    policy = _policy(pm, db_session, key="POL-SUPER-EFF")
+    rel = _active_ar(rm, db_session, policy, "super-eff-ar")
+    v2 = pm.create_new_version(db_session, policy.id, "2", change_summary="Raised the limit.")
+    pm.update_policy(db_session, v2.id, AuthorityPolicyUpdate(valid_from=NOW - timedelta(days=1)))
+    db_session.commit()
+    db_session.refresh(rel)
     assert rel.dna_stale is True
+    assert _resolve(rm, db_session, rel)["verdict"] == VERDICT_CONDITIONAL
+
+
+def test_the_staleness_is_computed_not_only_the_cached_flag(db_session, mgrs):
+    """A change recorded on the reference alone (no flag written) still makes the AR re-measure and refuses activation."""
+    rm, pm = mgrs
+    policy = _policy(pm, db_session, key="POL-COMPUTED")
+    rel = _active_ar(rm, db_session, policy, "computed-ar", measured_days_ago=2)
+    policy.definition_changed_at = NOW - timedelta(days=1)
+    db_session.commit()
+    db_session.refresh(rel)
+    assert rel.dna_stale is False
+    out = _resolve(rm, db_session, rel)
+    assert out["verdict"] == VERDICT_CONDITIONAL
+    assert [d["duty"] for d in out["pending_duties"]] == [DUTY_REMEASURE_DNA]
+    rel.status = "draft"
+    db_session.commit()
+    with pytest.raises(AuthorityStatusError) as exc:
+        rm._check_activation(db_session, rm.get_relation(db_session, rel.id))
+    assert exc.value.params["reason"] == "policy_changed"
 
 
 def test_a_draft_citing_the_reference_is_not_flagged(db_session, mgrs):
@@ -196,3 +230,12 @@ def test_a_measurement_clears_the_flag(db_session, mgrs):
     db_session.refresh(rel)
     assert rel.dna_stale is False
     assert _resolve(rm, db_session, rel)["verdict"] == VERDICT_APPROVED
+
+
+@pytest.fixture(autouse=True)
+def _basis_gate_off(db_session):
+    """These tests check rules and the lifecycle, not the policy basis. The gate is off here; its own
+    tests (test_authority_basis_gate.py) set the mode they need."""
+    from src.db_models.app_settings import AppSettingDb as _AppSettingDb
+    db_session.add(_AppSettingDb(key="authority_basis_enforcement", value="off"))
+    db_session.commit()

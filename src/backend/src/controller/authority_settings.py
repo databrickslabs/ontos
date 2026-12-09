@@ -78,6 +78,15 @@ def dna_max_age_days(db: Session) -> int:
         return DEFAULT_DNA_MAX_AGE_DAYS
 
 
+def effective(db: Session) -> Dict[str, Any]:
+    """The settings the resolve reads, read once: the basis mode, the DNA maximum age, three functions."""
+    return {
+        "basis_mode": basis_mode(db),
+        "dna_max_age_days": dna_max_age_days(db),
+        "three_functions": require_three_functions(db),
+    }
+
+
 def snapshot(db: Session) -> Dict[str, Any]:
     """The settings as they are in effect, for the Settings page and the API."""
     return {

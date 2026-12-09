@@ -43,6 +43,7 @@ from src.controller.authority_adm_manager import AuthorityAdmManager, AdmNonconf
 from src.controller import authority_policy_manager as apol
 from src.controller import authority_settings as asettings
 from src.common.mcp_resolver import Deadline, McpHttpClient, McpResolverError
+from src.db_models.authority_policy import AuthorityPolicyDb
 from src.db_models.authority_resolution import (
     AuthorityRelationDb,
     AuthorityAffirmationDb,
@@ -202,6 +203,8 @@ BASIS_PROBLEM_TEXT = {
 REASON_BASIS_PREFIX = "basis_"
 # The duty an approval on a bad basis becomes under ``conditional``; a recorded exception fulfils it.
 DUTY_CONFIRM_BASIS_EXCEPTION = "confirm_basis_exception"
+# The duty an approval on an AR that cites no reference becomes under ``conditional``.
+DUTY_CITE_OR_CONFIRM_BASIS = "cite_or_confirm_basis"
 # The duty an approval on a stale DNA-Coefficient becomes: a re-measurement fulfils it (A5).
 DUTY_REMEASURE_DNA = "remeasure_dna"
 
@@ -363,6 +366,10 @@ class _ResolveCtx:
     deadline: Optional[Deadline] = None
     # Only recorded (production) resolves refresh cached_label.
     write_cache: bool = False
+    # Read once per resolve: the clock, the app settings and each cited reference's state.
+    now: Optional[datetime] = None
+    settings: Optional[Dict[str, Any]] = None
+    policies: Dict[str, Any] = field(default_factory=dict)
     # Concept-label equivalents per context value, shared by every hop of one
     # resolve (each lookup reads the semantic graph).
     equivalents: Dict[str, set] = field(default_factory=dict)
@@ -3152,6 +3159,15 @@ class AuthorityResolutionManager(SearchableAsset):
                 "The DNA-Coefficient (decision-log only) was measured on an earlier draft. Measure this definition again.",
                 reason="dna_stale",
             )
+        # A cited reference changed after the measurement (A5): measure again. Computed from the
+        # reference's own record, so the cached dna_stale flag is not the only guard.
+        changed = self.policy_changed_at(db, relation)
+        measured = apol._aware(relation.dna_measured_at)
+        if relation.dna_stale or (changed is not None and measured is not None and measured < changed):
+            raise AuthorityStatusError(
+                "A cited policy reference changed after the DNA-Coefficient (decision-log only) was measured. Measure this definition again.",
+                reason="policy_changed",
+            )
         ceiling = self._ceiling(relation)
         if relation.dna_magnitude > ceiling:
             raise AuthorityStatusError(
@@ -3407,48 +3423,111 @@ class AuthorityResolutionManager(SearchableAsset):
     # ------------------------------------------------- policy-basis gate (A1)
 
     @staticmethod
-    def _aware(value: Optional[datetime]) -> Optional[datetime]:
-        if value is None:
+    def _policy_state(db: Session, rctx: Optional["_ResolveCtx"], policy_id: Optional[str]) -> Optional[Dict[str, Any]]:
+        """The cited reference and its family, loaded once per resolve (``rctx``) and read by every
+        check that needs it: the basis gate, the freshness check and the citation."""
+        if not policy_id:
             return None
-        return value if value.tzinfo is not None else value.replace(tzinfo=timezone.utc)
+        if rctx is not None and policy_id in rctx.policies:
+            return rctx.policies[policy_id]
+        policy = authority_policy_repo.get(db, policy_id)
+        state = None
+        if policy is not None:
+            family = authority_policy_repo.get_family_versions(db, family_id=policy.version_family_id or policy.id)
+            state = {"policy": policy, "family": list(family)}
+        if rctx is not None:
+            rctx.policies[policy_id] = state
+        return state
 
     @staticmethod
-    def _version_key(version: Any) -> Tuple[int, ...]:
-        """A version string as numbers, so 1.10 is newer than 1.9. Unnumbered versions sort first."""
-        parts = re.findall(r"\d+", str(version or ""))
-        return tuple(int(p) for p in parts) or (0,)
+    def _newer_in_effect(state: Dict[str, Any], at: datetime) -> List[AuthorityPolicyDb]:
+        """Versions of the family created after the cited one whose window has started by ``at``.
+        Only these supersede it: a draft successor (no valid_from) changes nothing for its citers."""
+        policy = state["policy"]
+        mine = apol._aware(policy.created_at)
+        out: List[AuthorityPolicyDb] = []
+        for v in state["family"]:
+            if v.id == policy.id or apol._aware(v.created_at) <= mine:
+                continue
+            if v.valid_from is not None and apol._aware(v.valid_from) <= at:
+                out.append(v)
+        return out
 
-    def basis_problems(self, db: Session, relation: AuthorityRelationDb, at: Optional[datetime] = None) -> List[str]:
-        """The basis problems of the AR's cited policy reference at ``at`` (default now), in order.
+    def basis_problems(
+        self, db: Session, relation: AuthorityRelationDb, at: Optional[datetime] = None,
+        rctx: Optional["_ResolveCtx"] = None,
+    ) -> List[str]:
+        """The basis problems of the AR's cited reference at ``at`` (default now), in order.
 
-        ``uncited`` when no reference is cited. ``expired`` / ``not_yet_valid`` from its validity
-        window. ``superseded`` when another version of the same reference family names it as its
-        parent, or carries a higher version number. The reference's own status plays no part:
-        references are metadata (see :mod:`src.controller.authority_policy_manager`).
+        ``uncited`` when no reference is cited. ``expired`` and ``not_yet_valid`` from the window,
+        through the same view the checks read. ``superseded`` when a newer version of the family is
+        in effect (its window has started). The reference's own status plays no part.
         """
-        at = self._aware(at) or self._aware(self._now())
-        policy_id = getattr(relation, "authority_policy_id", None)
-        policy = authority_policy_repo.get(db, policy_id) if policy_id else None
-        if policy is None:
+        at = apol._aware(at) or apol._aware(self._now())
+        state = self._policy_state(db, rctx, relation.authority_policy_id)
+        if state is None:
             return [BASIS_UNCITED]
+        policy = state["policy"]
         problems: List[str] = []
-        end, start = self._aware(policy.valid_to), self._aware(policy.valid_from)
-        if end is not None and at >= end:
+        if apol.policy_ref_view(policy, at)["expired"]:
             problems.append(BASIS_EXPIRED)
+        start = apol._aware(policy.valid_from)
         if start is not None and at < start:
             problems.append(BASIS_NOT_YET_VALID)
-        family = authority_policy_repo.get_family_versions(db, family_id=policy.version_family_id or policy.id)
-        mine = self._version_key(policy.version)
-        if any(v.id != policy.id and (v.parent_policy_id == policy.id or self._version_key(v.version) > mine)
-               for v in family):
+        if self._newer_in_effect(state, at):
             problems.append(BASIS_SUPERSEDED)
         return problems
 
-    @staticmethod
-    def _basis_mode(db: Session, relation: AuthorityRelationDb) -> str:
-        """The AR's own basis mode when set (Admin override), else the app setting."""
-        own = getattr(relation, "authority_basis_enforcement", None)
-        return own if own in asettings.BASIS_MODES else asettings.basis_mode(db)
+    def dna_freshness(
+        self, db: Session, relation: AuthorityRelationDb, rctx: Optional["_ResolveCtx"] = None,
+    ) -> Dict[str, Any]:
+        """Whether the AR's DNA-Coefficient measurement is too old, or predates a change to a cited
+        reference (A5). Stale by age when older than the AR's maximum (its own ``dna_max_age_days``,
+        else the app setting). Stale by policy when a cited reference changed after it was taken, or
+        the ``dna_stale`` flag says so. A never-measured AR is not stale: activation refuses it."""
+        settings = rctx.settings if rctx is not None and rctx.settings else asettings.effective(db)
+        limit = getattr(relation, "dna_max_age_days", None) or settings["dna_max_age_days"]
+        now = apol._aware((rctx.now if rctx is not None else None) or self._now())
+        measured = apol._aware(relation.dna_measured_at)
+        age_days = None
+        by_age = False
+        by_policy = False
+        if measured is not None:
+            age = now - measured
+            age_days = age.days
+            by_age = age > timedelta(days=limit)
+            changed = self.policy_changed_at(db, relation, rctx=rctx, at=now)
+            by_policy = bool(getattr(relation, "dna_stale", False)) or (changed is not None and measured < changed)
+        if by_policy:
+            message = "Re-measure the DNA-Coefficient: a cited policy reference changed after the last measurement."
+        elif by_age:
+            message = (f"Re-measure the DNA-Coefficient: the last measurement is {age_days} days old "
+                       f"(the maximum is {limit}).")
+        else:
+            message = None
+        return {
+            "max_age_days": limit,
+            "measured_at": measured.isoformat() if measured is not None else None,
+            "age_days": age_days,
+            "stale_by_age": by_age,
+            "stale_by_policy_change": by_policy,
+            "stale": message is not None,
+            "message": message,
+        }
+
+    def policy_changed_at(
+        self, db: Session, relation: AuthorityRelationDb,
+        rctx: Optional["_ResolveCtx"] = None, at: Optional[datetime] = None,
+    ) -> Optional[datetime]:
+        """When the cited reference last changed in a way that counts for a measurement (A5): its own
+        definition-relevant change, or the start of a newer version now in effect. None without one."""
+        at = apol._aware(at) or apol._aware(self._now())
+        state = self._policy_state(db, rctx, relation.authority_policy_id)
+        if state is None:
+            return None
+        times = [apol._aware(state["policy"].definition_changed_at or state["policy"].created_at)]
+        times += [apol._aware(v.valid_from) for v in self._newer_in_effect(state, at)]
+        return max(times)
 
     @staticmethod
     def _basis_exception_covers(relation: AuthorityRelationDb, gating: List[str]) -> Optional[Dict[str, Any]]:
@@ -3458,68 +3537,31 @@ class AuthorityResolutionManager(SearchableAsset):
             return None
         return exc if set(gating) <= set(exc.get("problems") or []) else None
 
-    def dna_freshness(self, db: Session, relation: AuthorityRelationDb) -> Dict[str, Any]:
-        """Whether the AR's DNA-Coefficient (decision-log only) measurement is too old to approve on (A5).
-
-        Stale when the measurement is older than the AR's maximum age (its own
-        ``dna_max_age_days``, else the app setting), or when a cited policy reference changed
-        after it was taken (``dna_stale``). A never-measured AR is not stale: it has no
-        measurement to age, and activation already refuses it.
-        """
-        limit = getattr(relation, "dna_max_age_days", None) or asettings.dna_max_age_days(db)
-        measured = self._aware(relation.dna_measured_at)
-        age_days = None
-        by_age = False
-        if measured is not None:
-            age = self._aware(self._now()) - measured
-            age_days = age.days
-            by_age = age > timedelta(days=limit)
-        by_policy = bool(getattr(relation, "dna_stale", False))
-        if by_policy and measured is not None:
-            message = "Re-measure the DNA-Coefficient (decision-log only): a cited policy reference changed after the last measurement."
-        elif by_age:
-            message = (f"Re-measure the DNA-Coefficient (decision-log only): the last measurement is {age_days} days old "
-                       f"(the maximum is {limit}).")
-        else:
-            message = None
-        return {
-            "max_age_days": limit,
-            "measured_at": measured.isoformat() if measured is not None else None,
-            "age_days": age_days,
-            "stale_by_age": by_age,
-            "stale_by_policy_change": by_policy and measured is not None,
-            "stale": message is not None,
-            "message": message,
-        }
-
     def _basis_gate(
         self, db: Session, relation: AuthorityRelationDb,
         verdict: str, reason: str, own_pending: List[Dict[str, Any]],
+        rctx: Optional["_ResolveCtx"] = None,
     ) -> Tuple[str, str, List[Dict[str, Any]], Dict[str, Any], Optional[str]]:
         """Apply the policy-basis setting to an approval or a conditional. Returns
         ``(verdict, reason, own_pending, basis, reason_code)``; ``basis`` is the record for provenance.
 
-        ``off``: nothing gated. ``conditional``: an expired, not-yet-valid or superseded reference
-        makes an approval conditional on ``confirm_basis_exception`` (a recorded exception fulfils
-        it); a missing reference does not gate. ``strict``: the same problems, and a missing
-        reference too, refuse the decision (``no_authority``, coded ``basis_<problem>``). A
-        recorded exception does not lift a strict refusal. A verdict that is already a refusal
-        (denied, conflict, indeterminate) is left as it is.
+        ``off``: nothing gated. ``conditional``: every basis problem, a missing reference included,
+        makes an approval conditional on a duty (``cite_or_confirm_basis`` without a reference,
+        ``confirm_basis_exception`` otherwise); a recorded exception fulfils it. ``strict``: the same
+        problems refuse the decision (``no_authority``, coded ``basis_<problem>``); an exception does not
+        lift it. A verdict that is already a refusal is left as it is.
         """
-        mode = self._basis_mode(db, relation)
-        problems = self.basis_problems(db, relation)
+        settings = rctx.settings if rctx is not None and rctx.settings else asettings.effective(db)
+        own = getattr(relation, "authority_basis_enforcement", None)
+        mode = own if own in asettings.BASIS_MODES else settings["basis_mode"]
+        problems = self.basis_problems(db, relation, rctx=rctx)
         basis: Dict[str, Any] = {"mode": mode, "problems": problems, "outcome": "clear"}
-        if mode == asettings.BASIS_OFF:
-            gating: List[str] = []
-        elif mode == asettings.BASIS_STRICT:
-            gating = list(problems)
-        else:
-            gating = [p for p in problems if p != BASIS_UNCITED]
         if not problems:
             return verdict, reason, own_pending, basis, None
-        if not gating:
+        if mode == asettings.BASIS_OFF:
             basis["outcome"] = "not_gated"
             return verdict, reason, own_pending, basis, None
+        gating = list(problems)
         if verdict not in (VERDICT_APPROVED, VERDICT_CONDITIONAL):
             basis["outcome"] = "not_needed"
             return verdict, reason, own_pending, basis, None
@@ -3534,45 +3576,51 @@ class AuthorityResolutionManager(SearchableAsset):
                 "recorded_by": exc.get("recorded_by"), "recorded_at": exc.get("recorded_at")}})
             return verdict, reason, own_pending, basis, None
         basis["outcome"] = "conditional"
-        duty: Dict[str, Any] = {
-            "duty": DUTY_CONFIRM_BASIS_EXCEPTION,
-            "message": f"Confirm an exception to the policy basis: {text}",
-            "basis": gating,
-        }
+        if BASIS_UNCITED in gating:
+            duty = {"duty": DUTY_CITE_OR_CONFIRM_BASIS,
+                    "message": "Cite a policy reference, or record a basis exception: the Authority Relation cites no policy reference",
+                    "basis": gating}
+        else:
+            duty = {"duty": DUTY_CONFIRM_BASIS_EXCEPTION,
+                    "message": f"Confirm an exception to the policy basis: {text}",
+                    "basis": gating}
         return VERDICT_CONDITIONAL, reason, own_pending + [duty], basis, None
 
     def record_basis_exception(
         self, db: Session, relation_id: str, *, caller_is_admin: bool,
-        recorded_by: Optional[str], notes: Optional[str] = None,
+        recorded_by: Optional[str], notes: str,
     ) -> Optional[AuthorityRelationDb]:
-        """Record an exception to the policy-basis gate for the problems the cited reference has now.
+        """Record an exception to the policy-basis gate for the problems the AR has now (Admin only).
 
-        Admin only. It binds to the cited reference and the problems it has now: a new problem,
-        or another reference, needs a new exception. Returns None when the AR does not exist.
+        A reason is required. It binds to the cited reference (none, when uncited) and the problems it
+        has now: a new problem, or another reference, needs a new exception. None when the AR is missing.
         """
         if not caller_is_admin:
             raise AuthorityPermissionError(
                 "Only an Admin can record a policy-basis exception.",
                 field="basis_exception", required_level="Admin",
             )
+        text = (notes or "").strip()
+        if not text:
+            raise AuthorityInvalidError("Say why the basis exception is accepted.", field="notes", reason="notes_required")
         relation = authority_relation_repo.get(db, relation_id)
         if relation is None:
             return None
-        gating = [p for p in self.basis_problems(db, relation) if p != BASIS_UNCITED]
-        if not gating:
+        problems = self.basis_problems(db, relation)
+        if not problems:
             raise AuthorityInvalidError(
                 "The cited policy reference holds now, so there is no basis exception to record.",
                 reason="basis_holds",
             )
         exception = {
             "policy_id": relation.authority_policy_id,
-            "problems": gating,
+            "problems": problems,
             "recorded_by": recorded_by,
             "recorded_at": self._now().isoformat(),
-            "notes": (notes or "").strip() or None,
+            "notes": text,
         }
         relation = authority_relation_repo.update(db, db_obj=relation, obj_in={"basis_exception": exception})
-        self._log_timeline(db, relation_id, f"Policy-basis exception recorded ({', '.join(gating)}) by {recorded_by or 'an Admin'}.")
+        self._log_timeline(db, relation_id, f"Policy-basis exception recorded ({', '.join(problems)}) by {recorded_by or 'an Admin'}: {text}")
         return relation
 
     def clear_basis_exception(self, db: Session, relation_id: str, *, caller_is_admin: bool) -> Optional[AuthorityRelationDb]:
@@ -3651,6 +3699,8 @@ class AuthorityResolutionManager(SearchableAsset):
             deadline=Deadline(RESOLVE_BUDGET_S),
             write_cache=record,
         )
+        rctx.now = self._now()
+        rctx.settings = asettings.effective(db)
         out = self._resolve_internal(
             db, ar_ref, req, visited=set(),
             record=record, require_active=require_active, rctx=rctx,
@@ -3810,9 +3860,9 @@ class AuthorityResolutionManager(SearchableAsset):
         verdict, reason, own_pending, decision_code, missing_fields = self._decide(
             relation, req, resolved_refs, policy_label, policy_ref, facts=facts)
         # The policy-basis gate (A1) may make an approval conditional, or refuse it.
-        verdict, reason, own_pending, basis, basis_code = self._basis_gate(db, relation, verdict, reason, own_pending)
+        verdict, reason, own_pending, basis, basis_code = self._basis_gate(db, relation, verdict, reason, own_pending, rctx)
         # A stale DNA-Coefficient asks for a re-measurement before an approval (A5).
-        freshness = self.dna_freshness(db, relation)
+        freshness = self.dna_freshness(db, relation, rctx)
         if freshness["stale"] and verdict in (VERDICT_APPROVED, VERDICT_CONDITIONAL):
             own_pending = own_pending + [{
                 "duty": DUTY_REMEASURE_DNA, "message": freshness["message"],
@@ -4326,6 +4376,7 @@ class AuthorityResolutionManager(SearchableAsset):
             "adm_schema": self.effective_schema(db, relation),
             "authority_basis_enforcement": getattr(relation, "authority_basis_enforcement", None),
             "basis_exception": getattr(relation, "basis_exception", None),
+            "basis_problems": self.basis_problems(db, relation) if include_state else None,
             "dna_max_age_days": getattr(relation, "dna_max_age_days", None),
             "dna_stale": bool(getattr(relation, "dna_stale", False)),
             "dna_magnitude": relation.dna_magnitude,

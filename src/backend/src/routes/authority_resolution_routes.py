@@ -330,7 +330,7 @@ def record_basis_exception(
     relation_id: str,
     db: DBSessionDep,
     current_user: AuditCurrentUserDep,
-    payload: Optional[BasisExceptionInput] = Body(None),
+    payload: BasisExceptionInput = Body(...),
     _: bool = Depends(PermissionChecker(FEATURE_ID, ADMIN)),
 ):
     """Accept the policy-basis problems of the AR's cited reference (fulfils ``confirm_basis_exception``). Admin only."""
@@ -339,7 +339,7 @@ def record_basis_exception(
     try:
         relation = manager.record_basis_exception(
             db, relation_id, caller_is_admin=True, recorded_by=recorder,
-            notes=payload.notes if payload else None,
+            notes=payload.notes,
         )
     except Exception as e:
         failure = _failure("record_basis_exception", e, coded_status=400)

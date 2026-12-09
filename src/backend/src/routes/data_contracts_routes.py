@@ -1767,6 +1767,7 @@ async def upload_contract(
     create_product: bool = Form(False),
     product_type: Optional[str] = Form(None),
     create_assets: bool = Form(False),
+    run_workflows: bool = Form(False),
     manager: DataContractsManager = Depends(get_data_contracts_manager),
     auth_manager: AuthorizationManager = Depends(get_auth_manager),
     _: bool = Depends(PermissionChecker('data-contracts', FeatureAccessLevel.READ_WRITE)),
@@ -1786,6 +1787,8 @@ async def upload_contract(
     data product (of `product_type`) for each new contract, owned like the
     contract, with an output port governed by it; `create_assets` catalogs the
     Unity Catalog tables the contract's schema names as Table assets and links them.
+    `run_workflows` fires the on_create workflows for each contract created (a
+    new contract or a new version), as creating one in the app does.
     """
     success = False
     details_for_audit = {
@@ -1870,6 +1873,11 @@ async def upload_contract(
                 username=current_user.username if current_user else None,
                 create_product=create_product, product_type=product_type, create_assets=create_assets,
             )
+        if run_workflows:
+            for item in result.items:
+                created = data_contract_repo.get(db, item.entity_id) if item.status == "created" else None
+                if created is not None:
+                    manager.fire_create_trigger(db, created, current_user.email if current_user else None)
 
         # Success = at least one entity created (partial success still 200 with detail).
         success = result.created > 0

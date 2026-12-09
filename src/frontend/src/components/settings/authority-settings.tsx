@@ -5,6 +5,7 @@
 import { useState, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Label } from '@/components/ui/label';
+import { Checkbox } from '@/components/ui/checkbox';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Skeleton } from '@/components/ui/skeleton';
 import { useApi } from '@/hooks/use-api';
@@ -48,10 +49,9 @@ export default function AuthoritySettings() {
     return () => { cancelled = true; };
   }, [get, t]);
 
-  const saveBasis = async (mode: BasisMode) => {
+  const saveSettings = async (payload: Partial<AuthoritySettingsState>) => {
     setSaving(true);
-    const { data, error, errorCode } = await put<AuthoritySettingsState>(
-      '/api/authority/settings', { authority_basis_enforcement: mode });
+    const { data, error, errorCode } = await put<AuthoritySettingsState>('/api/authority/settings', payload);
     setSaving(false);
     if (error) {
       toast({ title: authorityErrorMessage(t, error, errorCode), variant: 'destructive' });
@@ -60,6 +60,8 @@ export default function AuthoritySettings() {
     setState(data);
     toast({ title: t('appSettings.saved') });
   };
+  const saveBasis = (mode: BasisMode) => saveSettings({ authority_basis_enforcement: mode });
+  const saveThreeFunctions = (required: boolean) => saveSettings({ authority_require_three_functions: required });
 
   if (loading) {
     return (
@@ -97,6 +99,19 @@ export default function AuthoritySettings() {
         </select>
         <p className="text-xs text-muted-foreground">{t(`appSettings.basis.hint.${state.authority_basis_enforcement}`)}</p>
         {!isAdmin && <p className="text-xs text-muted-foreground">{t('appSettings.adminOnly')}</p>}
+      </div>
+      <div className="flex items-start gap-3">
+        <Checkbox
+          id="authority-three-functions"
+          className="mt-1"
+          checked={state.authority_require_three_functions !== false}
+          disabled={!isAdmin || saving}
+          onCheckedChange={(checked) => saveThreeFunctions(checked === true)}
+        />
+        <div className="space-y-1">
+          <Label htmlFor="authority-three-functions">{t('appSettings.threeFunctions.label')}</Label>
+          <p className="text-xs text-muted-foreground">{t('appSettings.threeFunctions.hint')}</p>
+        </div>
       </div>
     </section>
   );

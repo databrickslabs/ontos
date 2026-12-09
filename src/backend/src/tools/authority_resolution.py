@@ -74,7 +74,9 @@ class ResolveAuthorityTool(BaseTool):
         "missing, a rule is malformed, or its prerequisites cycle or conflict): escalate "
         "to the AR owner, do not retry with more context. The response lists the scope checks "
         "(scope_check), the prerequisite ARs walked (prerequisite_chain) and where "
-        "each AR field value came from (resolved_refs). The decision is recorded "
+        "each AR field value came from (resolved_refs). tri_functional is true when an "
+        "affirmer of each function (business, technical, governance) has affirmed the current "
+        "definition; activation requires it by default. The decision is recorded "
         "only for a caller with write access (authority:write); a read-only caller "
         "gets the verdict without a record."
     )

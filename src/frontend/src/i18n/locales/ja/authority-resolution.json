@@ -784,7 +784,8 @@
       "ceiling_exceeded": "DNA 係数が上限を超えています。上限を上げるか、乖離を減らしてください。",
       "affirmations_missing": "ステータスを変更する前に、必須の参加者全員が承認する必要があります。",
       "affirmations_stale": "承認は以前のドラフトに対するものです。現在の定義を再度承認してください。",
-      "transition_not_allowed": "現在のステータスからこのステータス変更は許可されていません。"
+      "transition_not_allowed": "現在のステータスからこのステータス変更は許可されていません。",
+      "functions_missing": "__TODO__ Activation needs an affirmation from each function. Missing: {{functions}}."
     }
   },
   "adm": {
@@ -861,6 +862,10 @@
         "conditional": "__TODO__ An approval on an expired, not-yet-valid or superseded policy reference becomes conditional on a recorded basis exception. An AR that cites no reference is still approved.",
         "strict": "__TODO__ An expired, not-yet-valid or superseded policy reference, or no reference at all, refuses the decision. A recorded exception does not lift the refusal."
       }
+    },
+    "threeFunctions": {
+      "label": "__TODO__ Require all three functions before activation",
+      "hint": "__TODO__ On: activation needs an affirmation from each of the business, technical and governance functions, on top of every required approver. Off: the approvals alone are enough."
     }
   }
 }

@@ -2137,6 +2137,13 @@ class AuthorityResolutionManager(SearchableAsset):
         current = current_hash if current_hash is not None else self.definition_hash(db, relation)
         return bool(approvers) and all(a.affirmed and a.definition_hash == current for a in approvers)
 
+    def tri_functional(self, db: Session, relation_id: str, current_hash: Optional[str] = None) -> bool:
+        """An affirmer of each function (business, technical, governance) has affirmed the current
+        definition. Reported on every resolve; activation requires it unless the app setting
+        ``authority_require_three_functions`` is relaxed (A3)."""
+        covered = set(self.affirmed_functions(db, relation_id, current_hash=current_hash))
+        return set(authority_dna.AFFIRMATION_FUNCTIONS) <= covered
+
     # ------------------------------------------------------- review process
 
     # Default structured-elicitation questionnaire per reviewer role. Business /
@@ -3125,6 +3132,16 @@ class AuthorityResolutionManager(SearchableAsset):
                 "All required affirmations must be completed before activation.",
                 reason="affirmations_missing",
             )
+        # Three functions (A3): an affirmer of each of business, technical and governance, on top of
+        # the required approvers. The app setting relaxes it to the approvals alone.
+        if asettings.require_three_functions(db):
+            covered = self.affirmed_functions(db, relation.id, current_hash=current)
+            missing = [f for f in authority_dna.AFFIRMATION_FUNCTIONS if f not in covered]
+            if missing:
+                raise AuthorityStatusError(
+                    "Activation needs an affirmation from each function. Missing: " + ", ".join(missing) + ".",
+                    reason="functions_missing", missing_functions=missing,
+                )
 
     def set_status(
         self, db: Session, relation_id: str, status: str, caller_is_admin: bool = False,
@@ -3899,6 +3916,8 @@ class AuthorityResolutionManager(SearchableAsset):
             "policy": policy or None,
             # Why a fact-based check couldn't read its facts (codes only, no personal data).
             "fact_gaps": list(facts.gaps) if facts is not None else [],
+            # Affirmed by an affirmer of each function (business, technical, governance), A3.
+            "tri_functional": self.tri_functional(db, relation.id),
             # Internal (popped by ``resolve``): this AR's own duties, without the
             # ones inherited from prerequisites (the walker records those per hop).
             "own_pending_duties": own_pending_duties or [],

@@ -517,6 +517,8 @@ export interface ResolveResponse {
   scope_check?: ScopeCheckEntry[];
   pending_duties?: PendingDuty[];
   policy?: PolicyCitation | null;
+  // An affirmer of each function (business, technical, governance) has affirmed the current definition.
+  tri_functional?: boolean;
 }
 
 // ------------------------------------------------------- Policy reference (ARF 1.2.0)

@@ -44,10 +44,16 @@ def _pass():
     return [CriterionInput(name="Not blocked", rule="ASSERT TRUE")]
 
 
+def _approvers():
+    """One named approver per function: activation needs all three (A3)."""
+    return [AffirmationInput(role=f"{f} approver", principal=f"{f}@x.com", role_category=f)
+            for f in ("business", "technical", "governance")]
+
+
 def _draft(mgr, db, slug=None, **kwargs):
     """A complete draft: object, justification and evidence bound, so its structural score is 0."""
     kwargs.setdefault("criteria", _pass())
-    kwargs.setdefault("affirmations", [AffirmationInput(role="Approver", principal="approver@x.com")])
+    kwargs.setdefault("affirmations", _approvers())
     kwargs.setdefault("object_id", "dp-1")
     kwargs.setdefault("justification_chain", {"policy_id": "pol-1"})
     kwargs.setdefault("evidence_slice", EvidenceSlice(action_codes=["approve"]))
@@ -58,8 +64,8 @@ def _draft(mgr, db, slug=None, **kwargs):
 
 
 def _approve_and_measure(mgr, db, rel, rows=({"actor_identity": "a"},)):
-    aff = mgr.to_read_dict(db, rel)["affirmations"][0]
-    mgr.affirm(db, aff["id"], affirmed_by="approver@x.com", user=_user("approver@x.com"))
+    for aff in mgr.to_read_dict(db, rel)["affirmations"]:
+        mgr.affirm(db, aff["id"], affirmed_by=aff["principal"], user=_user(aff["principal"]))
     mgr.compute_dnaco(db, rel.id, rows=list(rows))
     db.commit()
 
@@ -163,7 +169,7 @@ def test_metadata_still_saves_on_an_active_ar(db_session):
     mgr.set_status(db_session, rel.id, STATUS_ACTIVE, caller_is_admin=True)
     same = AuthorityRelationUpdate(
         name="Imm AR", description="new description", criteria=_pass(),
-        affirmations=[AffirmationInput(role="Approver", principal="approver@x.com")],
+        affirmations=_approvers(),
     )
     updated = mgr.update_relation(db_session, rel.id, same, current_user="someone@x.com")
     assert updated.description == "new description"
@@ -229,16 +235,16 @@ def test_a_draft_rename_keeps_the_measurement_and_the_affirmations(db_session):
 def test_affirming_stores_the_hash_of_the_definition_it_vouches_for(db_session):
     mgr = AuthorityResolutionManager()
     rel = _draft(mgr, db_session, slug="draft-hash")
-    aff = mgr.affirm(db_session, mgr.to_read_dict(db_session, rel)["affirmations"][0]["id"],
-                     affirmed_by="approver@x.com", user=_user("approver@x.com"))
+    first = mgr.to_read_dict(db_session, rel)["affirmations"][0]
+    aff = mgr.affirm(db_session, first["id"], affirmed_by=first["principal"], user=_user(first["principal"]))
     assert aff.definition_hash == mgr.definition_hash(db_session, rel)
 
 
 def test_an_affirmation_of_an_earlier_draft_does_not_count(db_session):
     mgr = AuthorityResolutionManager()
     rel = _draft(mgr, db_session, slug="draft-earlier")
-    mgr.affirm(db_session, mgr.to_read_dict(db_session, rel)["affirmations"][0]["id"],
-               affirmed_by="approver@x.com", user=_user("approver@x.com"))
+    first = mgr.to_read_dict(db_session, rel)["affirmations"][0]
+    mgr.affirm(db_session, first["id"], affirmed_by=first["principal"], user=_user(first["principal"]))
     mgr.update_relation(db_session, rel.id, AuthorityRelationUpdate(
         criteria=[CriterionInput(name="Other", rule="ASSERT obj.actor_identity != 'x'")]))
     db_session.commit()

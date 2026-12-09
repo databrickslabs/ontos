@@ -287,13 +287,14 @@ def test_delete_of_a_draft_without_history_still_works(db_session):
 def test_activating_a_version_retires_the_other_active_one_with_timeline_entries(db_session):
     from src.db_models.comments import CommentDb
     mgr = AuthorityResolutionManager()
-    v1 = _ar(mgr, db_session, "s2-fam", caller_is_admin=True, affirmations=[
-        AffirmationInput(role="Approver", principal="approver@x.com")])
+    approvers = [AffirmationInput(role=f"{f} approver", principal=f"{f}@x.com", role_category=f)
+                 for f in ("business", "technical", "governance")]
+    v1 = _ar(mgr, db_session, "s2-fam", caller_is_admin=True, affirmations=approvers)
     _activate_directly(db_session, v1)
     v2 = mgr.create_new_version(db_session, v1.id, "2.0.0", current_user="lars@x.com")
     db_session.commit()
-    aff = mgr.to_read_dict(db_session, v2)["affirmations"][0]
-    mgr.affirm(db_session, aff["id"], affirmed_by="approver@x.com", user=_user("approver@x.com"))
+    for aff in mgr.to_read_dict(db_session, v2)["affirmations"]:
+        mgr.affirm(db_session, aff["id"], affirmed_by=aff["principal"], user=_user(aff["principal"]))
     mgr.compute_dnaco(db_session, v2.id, rows=[{"actor_identity": "a"}])
     db_session.commit()
 

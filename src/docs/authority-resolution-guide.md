@@ -64,7 +64,7 @@ Rules that apply across the lifecycle:
 
 ## Review and affirmations
 
-Before an admin can activate a version, the named reviewers must affirm it.
+Before an admin can activate a version, the named reviewers must affirm it. By default the affirmations must also cover all three functions: an affirmer whose function (the affirmation's role category) is business, one whose function is technical, and one whose function is governance. An admin can relax this in the Authority Resolution settings (`authority_require_three_functions`), and then the approvals alone are enough. A resolve reports `tri_functional`: whether every function has affirmed the current definition. Activation refused for missing functions names them (`functions_missing`).
 
 1. The author starts a **review** from the AR detail view. Each named reviewer receives a notification.
 2. A reviewer opens the review, reads the definition and the DNA result, and submits an outcome. Submitting approves the reviewer's **Asset Review** (the review runs on the `authority-relation-review-request` workflow). The request completes once every reviewer has submitted.

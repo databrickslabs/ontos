@@ -784,7 +784,8 @@
       "ceiling_exceeded": "Der DNA-Koeffizient liegt über der Obergrenze. Erhöhe die Obergrenze oder verringere die Abweichung.",
       "affirmations_missing": "Jeder erforderliche Teilnehmer muss bestätigen, bevor sich der Status ändert.",
       "affirmations_stale": "Die Bestätigungen beziehen sich auf einen älteren Entwurf. Bestätige die aktuelle Definition erneut.",
-      "transition_not_allowed": "Diese Statusänderung ist vom aktuellen Status aus nicht erlaubt."
+      "transition_not_allowed": "Diese Statusänderung ist vom aktuellen Status aus nicht erlaubt.",
+      "functions_missing": "__TODO__ Activation needs an affirmation from each function. Missing: {{functions}}."
     }
   },
   "adm": {
@@ -861,6 +862,10 @@
         "conditional": "__TODO__ An approval on an expired, not-yet-valid or superseded policy reference becomes conditional on a recorded basis exception. An AR that cites no reference is still approved.",
         "strict": "__TODO__ An expired, not-yet-valid or superseded policy reference, or no reference at all, refuses the decision. A recorded exception does not lift the refusal."
       }
+    },
+    "threeFunctions": {
+      "label": "__TODO__ Require all three functions before activation",
+      "hint": "__TODO__ On: activation needs an affirmation from each of the business, technical and governance functions, on top of every required approver. Off: the approvals alone are enough."
     }
   }
 }

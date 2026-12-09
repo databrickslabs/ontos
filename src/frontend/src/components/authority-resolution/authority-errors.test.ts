@@ -26,6 +26,14 @@ describe('authorityErrorMessage', () => {
     }
   });
 
+  it('lists the missing functions of an activation refused for three functions', () => {
+    const text = authorityErrorMessage(t, 'server text', 'authority_status_conflict',
+      { reason: 'functions_missing', missing_functions: ['technical', 'governance'] });
+    expect(text).toContain('technical');
+    expect(text).toContain('governance');
+    expect(text).not.toBe('server text');
+  });
+
   it('maps the cron codes of the recompute schedule to translated text', () => {
     const invalid = authorityErrorMessage(t, 'server text', 'cron_field_count');
     expect(invalid).toBe(i18n.t('authority-resolution:schedule.errors.invalid'));

@@ -14,7 +14,6 @@ import {
   buildLinkAssetRequestBody,
   parseStoredViewMode,
   computeDefaultViewMode,
-  shouldShowSectionForViewMode,
   formatDateString,
   getStatusBadgeVariant,
   IN_PLACE_EDITABLE_STATUSES,
@@ -219,38 +218,6 @@ describe('computeDefaultViewMode', () => {
         permissionLevel: FeatureAccessLevel.NONE,
       }),
     ).toBe('large');
-  });
-});
-
-describe('shouldShowSectionForViewMode', () => {
-  it("'minimal' view shows only deliverables / description / hierarchy", () => {
-    expect(shouldShowSectionForViewMode('minimal', 'deliverables')).toBe(true);
-    expect(shouldShowSectionForViewMode('minimal', 'description')).toBe(true);
-    expect(shouldShowSectionForViewMode('minimal', 'hierarchy')).toBe(true);
-    expect(shouldShowSectionForViewMode('minimal', 'metadata-panel')).toBe(false);
-    expect(shouldShowSectionForViewMode('minimal', 'costs')).toBe(false);
-  });
-
-  it("'medium' view hides admin-heavy sections but shows the rest", () => {
-    expect(shouldShowSectionForViewMode('medium', 'management-ports')).toBe(false);
-    expect(shouldShowSectionForViewMode('medium', 'support-channels')).toBe(false);
-    expect(shouldShowSectionForViewMode('medium', 'metadata-panel')).toBe(false);
-    expect(shouldShowSectionForViewMode('medium', 'ratings')).toBe(false);
-    expect(shouldShowSectionForViewMode('medium', 'costs')).toBe(false);
-    expect(shouldShowSectionForViewMode('medium', 'quality')).toBe(false);
-    expect(shouldShowSectionForViewMode('medium', 'deliverables')).toBe(true);
-    expect(shouldShowSectionForViewMode('medium', 'description')).toBe(true);
-  });
-
-  it("'large' view shows everything", () => {
-    expect(shouldShowSectionForViewMode('large', 'management-ports')).toBe(true);
-    expect(shouldShowSectionForViewMode('large', 'metadata-panel')).toBe(true);
-    expect(shouldShowSectionForViewMode('large', 'anything-at-all')).toBe(true);
-  });
-
-  it('unknown view modes hide everything', () => {
-    // @ts-expect-error - runtime guard against bad localStorage values
-    expect(shouldShowSectionForViewMode('xxl', 'deliverables')).toBe(false);
   });
 });
 

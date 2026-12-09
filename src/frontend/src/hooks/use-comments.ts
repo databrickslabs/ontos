@@ -234,8 +234,10 @@ export const useComments = (entityType?: string, entityId?: string) => {
       return null;
     }
     
-    setRatingAggregation(response.data);
-    return response.data;
+    // Anything that isn't an aggregation (e.g. an error body) counts as no ratings.
+    const aggregation = typeof response.data?.average_rating === 'number' ? response.data : null;
+    setRatingAggregation(aggregation);
+    return aggregation;
   }, [get, entityType, entityId]);
 
   const fetchRatingHistory = useCallback(async (

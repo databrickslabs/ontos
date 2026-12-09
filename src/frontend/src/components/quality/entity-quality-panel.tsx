@@ -1,4 +1,5 @@
 import React from 'react';
+import { useReportContentState, type OnContentState } from '@/hooks/use-report-content-state';
 import { useTranslation } from 'react-i18next';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -31,6 +32,8 @@ type Props = {
   entityType: EntityKind;
   /** If set, uses the product aggregation endpoint instead of the per-entity one. */
   productAggregation?: boolean;
+  /** Reports whether the panel has quality data (see `SectionGate`). */
+  onContentState?: OnContentState;
 };
 
 function fmtDate(iso: string) {
@@ -38,7 +41,7 @@ function fmtDate(iso: string) {
   catch { return iso; }
 }
 
-const EntityQualityPanel: React.FC<Props> = ({ entityId, entityType, productAggregation }) => {
+const EntityQualityPanel: React.FC<Props> = ({ entityId, entityType, productAggregation, onContentState }) => {
   const { t } = useTranslation(['metadata', 'common']);
   const [items, setItems] = React.useState<QualityItem[]>([]);
   const [summary, setSummary] = React.useState<QualitySummary | null>(null);
@@ -72,6 +75,11 @@ const EntityQualityPanel: React.FC<Props> = ({ entityId, entityType, productAggr
   }, [entityId, entityType, productAggregation, toast]);
 
   React.useEffect(() => { fetchData(); }, [fetchData]);
+
+  useReportContentState(
+    onContentState,
+    loading ? 'loading' : items.length > 0 || (summary?.items_count ?? 0) > 0 ? 'content' : 'empty',
+  );
 
   const overallPct = summary?.overall_score_percent ?? 0;
   const byDim = summary?.by_dimension || {};

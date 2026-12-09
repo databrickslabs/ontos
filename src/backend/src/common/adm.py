@@ -383,6 +383,27 @@ def observed_sample_sql(
     )
 
 
+def observed_not_contributing_sql(
+    schema_fqn: str, *, action_codes: Sequence[str], object_refs: Sequence[str],
+    window_start: datetime, window_end: datetime, as_of: datetime,
+) -> str:
+    """How many observations in the same slice are NOT DNA-contributing (``dna_contribution_flag``
+    false). A count only: the sample never reads these rows. Disclosure, not a gate (A6)."""
+    if not action_codes:
+        raise AdmError("evidence_slice_empty", "The Authority Relation declares no action codes to read.")
+    table = table_fqn(schema_fqn, "observed_decision_provenance")
+    where = [
+        "dna_contribution_flag = false",
+        as_of_clause("observed_decision_provenance", at=as_of),
+        f"event_at >= {ts_lit(window_start)}",
+        f"event_at < {ts_lit(window_end)}",
+        f"action_code IN {_in_list(list(action_codes))}",
+    ]
+    if object_refs:
+        where.append(f"object_ref IN {_in_list(list(object_refs))}")
+    return f"SELECT COUNT(*) AS n FROM {table} WHERE " + " AND ".join(where)
+
+
 def identity_links_sql(
     schema_fqn: str, *, as_of: datetime, aliases: Optional[Sequence[str]] = None,
     entities: Optional[Sequence[str]] = None, any_validity: bool = False,

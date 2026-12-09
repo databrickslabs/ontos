@@ -167,6 +167,29 @@ describe('AuthorityRelationDetails', () => {
     expect(await screen.findByText(tr('dna.legacyNote'))).toBeInTheDocument();
   });
 
+  it('shows the sample by observation status and what was left out for a DNA run', async () => {
+    mockGet.mockImplementation(async (url: string) => {
+      if (url.endsWith(`/relations/${RELATION_ID}`)) return { data: { ...relation, editable: true } };
+      if (url.includes('dna-runs')) return { data: [{
+        id: 'run-1', status: 'succeeded', magnitude: 0.2, direction: 'positive', sampled_count: 4, divergent_count: 1,
+        instruments: ['decision_log'],
+        disclosure: {
+          sampled: 4,
+          observation_status: { REPORTED: 2, CORROBORATED: 1, DISPUTED: 1 },
+          excluded: { not_contributing: 7, identity_unknown: 1, fact_gaps: 0, out_of_scope: 0, missing_operand: 0 },
+        },
+      }] };
+      if (url.includes('review-tracking')) return { data: { relation_id: RELATION_ID, reviews: [], workflows: [] } };
+      return { data: [] };
+    });
+    renderDetails();
+
+    expect(await screen.findByText(i18n.t('authority-resolution:details.dnaDisclosure.sample',
+      { reported: 2, corroborated: 1, disputed: 1 }))).toBeInTheDocument();
+    expect(await screen.findByText(i18n.t('authority-resolution:details.dnaDisclosure.excluded',
+      { notContributing: 7, identityUnknown: 1, factGaps: 0, outOfScope: 0, missingOperand: 0 }))).toBeInTheDocument();
+  });
+
   it('maps a coded status conflict on activate to the translated reason', async () => {
     mockPost.mockResolvedValue({
       data: {}, error: 'Affirmations are stale', errorCode: 'authority_status_conflict',

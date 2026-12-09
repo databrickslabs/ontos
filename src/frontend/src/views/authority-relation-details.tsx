@@ -519,12 +519,32 @@ export default function AuthorityRelationDetails() {
                 <div className="text-xs uppercase text-muted-foreground">{t('details.dnaRunsSection')}</div>
                 {dnaRuns.slice(0, 8).map((r) => (
                   <div key={r.id} className="flex items-center justify-between border-b py-2 last:border-0 text-sm">
+                    <div className="space-y-1">
                     <div className="flex items-center gap-2">
                       <Badge variant={r.status === 'succeeded' ? 'default' : r.status === 'failed' ? 'destructive' : 'secondary'}>{t(`dnaRunStatus.${r.status}`, { defaultValue: r.status })}</Badge>
                       {r.status === 'succeeded' && (
                         <span>{formatDna(r.magnitude, r.direction)} · {t('details.dnaRunResult', { divergent: r.divergent_count ?? 0, total: r.sampled_count ?? 0 })}</span>
                       )}
                       {r.error_message && <span className="text-muted-foreground">{r.error_message}</span>}
+                    </div>
+                    {r.status === 'succeeded' && r.disclosure && (
+                      <div className="space-y-0.5 text-xs text-muted-foreground">
+                        {r.disclosure.observation_status && (
+                          <div>{t('details.dnaDisclosure.sample', {
+                            reported: r.disclosure.observation_status.REPORTED ?? 0,
+                            corroborated: r.disclosure.observation_status.CORROBORATED ?? 0,
+                            disputed: r.disclosure.observation_status.DISPUTED ?? 0,
+                          })}</div>
+                        )}
+                        <div>{t('details.dnaDisclosure.excluded', {
+                          notContributing: r.disclosure.excluded.not_contributing ?? t('details.dnaDisclosure.unknown'),
+                          identityUnknown: r.disclosure.excluded.identity_unknown,
+                          factGaps: r.disclosure.excluded.fact_gaps,
+                          outOfScope: r.disclosure.excluded.out_of_scope,
+                          missingOperand: r.disclosure.excluded.missing_operand,
+                        })}</div>
+                      </div>
+                    )}
                     </div>
                     {r.started_at && <span className="text-muted-foreground"><RelativeDate date={r.started_at} /></span>}
                   </div>

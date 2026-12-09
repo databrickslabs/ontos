@@ -2639,6 +2639,18 @@ class AuthorityResolutionManager(SearchableAsset):
                 "skipped": result.skipped_count,
                 "out_of_scope": out_of_scope,
             })
+            # Disclosure (A6): what the sample holds and what was left out, by reason. Behaviour is unchanged.
+            basis["disclosure"] = {
+                "sampled": result.sampled_count,
+                "observation_status": basis.get("observation_status"),
+                "excluded": {
+                    "not_contributing": basis.get("not_contributing"),
+                    "identity_unknown": basis.get("identity_unknown", 0),
+                    "fact_gaps": sum((basis.get("fact_gaps") or {}).values()),
+                    "out_of_scope": out_of_scope,
+                    "missing_operand": result.skipped_count,
+                },
+            }
             run = authority_dna_run_repo.update(db, db_obj=run, obj_in={
                 "status": "succeeded",
                 "finished_at": self._now(),
@@ -2897,6 +2909,13 @@ class AuthorityResolutionManager(SearchableAsset):
         observed = self._adm_query(sql, allow_truncated=True)
         links_by_entity, _ = self._identity_links(
             schema, snapshot, [obs.get("actor_entity_id") for obs in observed])
+        # Disclosure (A6): the sampled observations by status, and the slice's non-contributing count.
+        status_counts: Dict[str, int] = {}
+        for obs in observed:
+            status = obs.get("observation_status") or "UNRECORDED"
+            status_counts[status] = status_counts.get(status, 0) + 1
+        not_contributing = self._not_contributing_count(
+            schema, codes, list(ev.get("object_refs") or []), window_start, window_end, snapshot)
 
         rows: List[Dict[str, Any]] = []
         unknown = 0
@@ -2926,8 +2945,25 @@ class AuthorityResolutionManager(SearchableAsset):
             "truncated": bool(getattr(observed, "truncated", False)),
             "invalid_action_codes": invalid_codes,
             "identity_unknown": unknown,
+            "observation_status": status_counts,
+            "not_contributing": not_contributing,
         }
         return _AdmSample(rows=rows, basis=basis)
+
+    def _not_contributing_count(
+        self, schema: str, codes: List[str], object_refs: List[str],
+        window_start: datetime, window_end: datetime, snapshot: datetime,
+    ) -> Optional[int]:
+        """Observations in the slice that are not DNA-contributing. None when the count can't be read:
+        it is disclosure only, so a failed count never fails the measurement (A6)."""
+        sql = adm.observed_not_contributing_sql(
+            schema, action_codes=codes, object_refs=object_refs,
+            window_start=window_start, window_end=window_end, as_of=snapshot)
+        try:
+            rows = self._adm_query(sql)
+        except (AdmQueryError, adm.AdmError):
+            return None
+        return int(rows[0].get("n") or 0) if rows else 0
 
     def _fact_rule_texts(self, relation: AuthorityRelationDb) -> List[str]:
         """The rule texts an AR evaluates (its ODRL rule and its checks), for finding fact reads."""

@@ -129,6 +129,11 @@
       "business": "business",
       "technical": "technical",
       "governance": "governance"
+    },
+    "dnaDisclosure": {
+      "sample": "Sample by observation status: {{reported}} reported, {{corroborated}} corroborated, {{disputed}} disputed.",
+      "excluded": "Left out: {{notContributing}} not DNA-contributing, {{identityUnknown}} with an unknown actor, {{factGaps}} with fact gaps, {{outOfScope}} out of scope, {{missingOperand}} missing an operand.",
+      "unknown": "unknown"
     }
   },
   "conceptLinks": {

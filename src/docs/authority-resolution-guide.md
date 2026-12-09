@@ -125,7 +125,7 @@ The DNA-Coefficient (decision-log only) measures whether the documented authorit
 
 Checks with weight 0 are informational: they are reported but do not affect the position or the magnitude.
 
-Sampling is deterministic. The same evidence snapshot, AR id, version and window produce the same sample. A DNA run records how many decisions were sampled and whether the read was truncated.
+Sampling is deterministic. The same evidence snapshot, AR id, version and window produce the same sample. A DNA run records how many decisions were sampled and whether the read was truncated. Each run also discloses what the sample holds and what was left out: the sampled observations by status (REPORTED, CORROBORATED, DISPUTED), and the observations left out as not DNA-contributing, with an unknown actor, with fact gaps, out of scope, or missing an operand. Disputed evidence is counted, not hidden; the disclosure does not change which rows are sampled.
 
 DNA reads `fact.*` names and identity links as of each event's time, so a historical decision is measured against the entitlements, roles and identity links that held then.
 

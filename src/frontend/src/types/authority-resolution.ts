@@ -333,6 +333,19 @@ export interface AuthorityReviewTracking {
   workflows: AuthorityReviewTrackingWorkflow[];
 }
 
+export interface DnaDisclosure {
+  sampled: number;
+  // Counts by observation status; null when the sample was supplied, not read.
+  observation_status: Record<string, number> | null;
+  excluded: {
+    not_contributing: number | null;   // null when the count could not be read
+    identity_unknown: number;
+    fact_gaps: number;
+    out_of_scope: number;
+    missing_operand: number;
+  };
+}
+
 export interface AuthorityDnaRun {
   id: string;
   status: string;                  // running | succeeded | failed
@@ -344,6 +357,8 @@ export interface AuthorityDnaRun {
   direction?: string | null;
   // What the coefficient measures: the decision log only (1.3.0 adds signed decisions).
   instruments?: string[];
+  // How the sample breaks down and what was left out (disclosure only; sampling is unchanged).
+  disclosure?: DnaDisclosure | null;
   error_message?: string | null;
 }
 

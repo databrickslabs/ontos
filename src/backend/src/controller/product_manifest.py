@@ -39,27 +39,45 @@ def _owners(db: Session, product_id: str) -> Dict[str, Any]:
     return {"members": [{"username": o.user_email, "role": role} for o, role in rows]}
 
 
-def _assets(db: Session, ports: List[Any]) -> List[Dict[str, Any]]:
-    """The tables and views that implement each output port's contract."""
+def _asset(db: Session, asset_id: Any):
     from src.db_models.assets import AssetDb
-    from src.db_models.entity_relationships import EntityRelationshipDb
 
-    out = []
+    try:
+        return db.get(AssetDb, uuid.UUID(str(asset_id)))
+    except ValueError:
+        return None
+
+
+def _assets(db: Session, ports: List[Any]) -> List[Dict[str, Any]]:
+    """The tables and views that implement each output port's contract: those linked to it
+    directly (implementsContract) and those of the datasets it governs (governedBy, hasTable)."""
+    from src.db_models.entity_relationships import EntityRelationshipDb as Rel
+
+    out, seen = [], set()
+
+    def add(port, contract_id, rel_type, asset_id, dataset=None):
+        asset = _asset(db, asset_id)
+        if asset is None or (port.name, asset.id) in seen:
+            return
+        seen.add((port.name, asset.id))
+        entry = {"port": port.name, "asset_identifier": asset.location or asset.name,
+                 "asset_type": rel_type, "contract_id": contract_id}
+        if dataset is not None:
+            entry["dataset"] = dataset.name
+        out.append(entry)
+
     for port in ports:
         if not port.contract_id:
             continue
-        rels = db.query(EntityRelationshipDb).filter(
-            EntityRelationshipDb.target_type == "DataContract", EntityRelationshipDb.target_id == port.contract_id,
-            EntityRelationshipDb.relationship_type == "implementsContract").all()
-        for rel in rels:
-            try:
-                asset_id = uuid.UUID(str(rel.source_id))
-            except ValueError:
-                continue
-            asset = db.get(AssetDb, asset_id)
-            if asset is not None:
-                out.append({"port": port.name, "asset_identifier": asset.location or asset.name,
-                            "asset_type": rel.source_type, "contract_id": port.contract_id})
+        for rel in db.query(Rel).filter(Rel.target_type == "DataContract", Rel.target_id == port.contract_id,
+                                        Rel.relationship_type == "implementsContract").all():
+            add(port, port.contract_id, rel.source_type, rel.source_id)
+        for gov in db.query(Rel).filter(Rel.source_type == "Dataset", Rel.target_type == "DataContract",
+                                        Rel.target_id == port.contract_id, Rel.relationship_type == "governedBy").all():
+            dataset = _asset(db, gov.source_id)
+            for has in db.query(Rel).filter(Rel.source_type == "Dataset", Rel.source_id == gov.source_id,
+                                            Rel.relationship_type == "hasTable").all():
+                add(port, port.contract_id, has.target_type, has.target_id, dataset)
     return out
 
 

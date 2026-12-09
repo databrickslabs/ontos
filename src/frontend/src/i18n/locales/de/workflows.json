@@ -1,4 +1,15 @@
 {
+  "clarification": {
+    "button": "Klärung anfordern",
+    "messageRequiredTitle": "Nachricht erforderlich",
+    "messageRequiredDesc": "Schreiben Sie, was der Antragsteller klären soll.",
+    "requestedTitle": "Klärung angefordert",
+    "requestedDesc": "Der Antragsteller wurde um weitere Informationen zu '{{name}}' gebeten.",
+    "errors": {
+      "clarify_not_supported": "Dieser Genehmigungsschritt unterstützt keine Klärung.",
+      "clarification_message_required": "Eine Klärung braucht eine Nachricht an den Antragsteller."
+    }
+  },
   "designer": {
     "newWorkflow": "Neuer Workflow",
     "newStepName": "Neuer {{type}}-Schritt",
@@ -85,6 +96,7 @@
       "create_asset_review": "Asset-Überprüfung",
       "webhook": "Webhook",
       "grant_permissions": "Berechtigungen erteilen",
+      "evaluate_asset_maturity": "Asset-Reifegrad bewerten",
       "on_behalf_of": "Im Namen von",
       "legal_document": "Rechtsdokument",
       "acknowledgement_checklist": "Bestätigungs-Checkliste",
@@ -115,6 +127,10 @@
       "descriptionPlaceholder": "Workflow-Beschreibung",
       "failClosed": "Übergang ablehnen, wenn dieses Gate nicht ausgewertet werden kann",
       "failClosedHint": "Fail closed: Wenn bei der Auswertung dieses Gates ein Fehler auftritt (kein normales Fehlschlagen), wird die Statusänderung abgelehnt. Aus (fail open) wird die Änderung durchgeführt und der Fehler protokolliert und auditiert.",
+      "updateGate": {
+        "failClosed": "Aktualisierung ablehnen, wenn dieses Gate nicht ausgewertet werden kann",
+        "failClosedHint": "Fail closed: Wenn bei der Auswertung dieses Gates ein Fehler auftritt (kein normales Fehlschlagen), wird die Aktualisierung abgelehnt. Aus (fail open) wird die Aktualisierung durchgeführt und der Fehler protokolliert und auditiert."
+      },
       "disabledFor": {
         "title": "Deaktiviert für",
         "hint": "Dieses Gate läuft nicht für die hier aufgeführten Domänen, Datenprodukte und Datenverträge (eine Domäne umfasst ihre Produkte und Verträge). Jedes Überspringen wird protokolliert und auditiert.",
@@ -309,25 +325,22 @@
         "sql": "SQL"
       },
       "code": "Code",
-      "pythonPlaceholder": "if not entity.get('description'):\n    result = {'passed': False, 'message': 'Missing description'}",
-      "sqlPlaceholder": "SELECT COUNT(*) FROM ${entity_id}",
-      "timeout": "Zeitlimit (Sekunden)",
-      "timeoutHelp": "Der Schritt schlägt fehl, wenn das Skript länger läuft.",
-      "variablesTitle": "Verfügbare Variablen",
-      "pythonVariables": {
-        "entity": "Die Daten der Entität (ein Dictionary)",
-        "entity_type": "Der Typ der Entität",
-        "entity_id": "Die ID der Entität",
-        "entity_name": "Der Name der Entität",
-        "user_email": "E-Mail des Benutzers, der den Workflow ausgelöst hat",
-        "step_results": "Ergebnisse der bereits ausgeführten Schritte, nach Schritt-ID"
-      },
-      "pythonResultHelp": "Setzen Sie result, um den Zweig zu wählen: result = {'passed': False, 'message': '...'} folgt dem Fail-Zweig; ohne result ist der Schritt erfolgreich. Nur grundlegende Built-ins sind verfügbar: keine Imports, Dateien oder Netzwerk.",
-      "sqlHelp": "Läuft auf dem in den Einstellungen festgelegten SQL Warehouse. ${variable}-Platzhalter werden vor der Ausführung ersetzt; der Schritt ist erfolgreich, wenn die Anweisung erfolgreich ist. Die Anweisung wartet bis zu 50 Sekunden.",
+      "sqlPlaceholder": "SELECT COUNT(*) FROM ${entity_id} WHERE owner = ${user_email}",
+      "sqlHelp": "Läuft auf dem in den Einstellungen festgelegten SQL-Warehouse. Jede ${variable} geht als Parameter an das Warehouse und wird nie in das SQL eingefügt: Schreiben Sie sie dort, wo ein Wert steht (owner = ${user_email}), oder nach FROM oder JOIN für einen Tabellennamen. Der Schritt ist erfolgreich, wenn die Anweisung erfolgreich ausgeführt wird. Die Anweisung wartet bis zu 50 Sekunden.",
       "errors": {
         "script_code_required": "Geben Sie den Code des Skripts ein.",
-        "script_timeout_invalid": "Geben Sie eine ganze Zahl an Sekunden ein, mindestens {{minimum}}.",
         "script_language_unsupported": "Die Sprache \"{{language}}\" wird nicht unterstützt. Unterstützt: {{supported}}."
+      }
+    },
+    "scriptStepSafety": {
+      "placeholderRules": "Ein Platzhalter darf nicht in Anführungszeichen oder Backticks stehen ('%${entity_name}%'), nicht Teil eines längeren Namens sein (main.${entity_id}) und nicht die ganze Liste eines IN (...) bilden. Schreiben Sie stattdessen concat('%', ${entity_name}, '%'), IDENTIFIER(concat('main.', ${entity_id})) oder array_contains(from_json(${variable}, 'array<string>'), spalte). Auch ein typisiertes Literal wie DATE '${entity_name}' nimmt keinen an: schreiben Sie CAST('${entity_name}' AS DATE). Für einen Tabellennamen an jeder anderen Stelle schreiben Sie IDENTIFIER(${entity_id}): Der Wert wird darin gebunden.",
+      "errors": {
+        "script_python_disabled": "Python-Skriptschritte sind deaktiviert: Schreiben Sie den Schritt in SQL um oder entfernen Sie ihn.",
+        "script_sql_placeholder_in_quotes": "Der Platzhalter {{placeholder}} steht in Anführungszeichen oder Backticks, wo sein Wert nicht als Parameter übergeben werden kann. Schreiben Sie ihn allein: name = {{placeholder}}, concat('%', {{placeholder}}, '%') oder IDENTIFIER({{placeholder}}).",
+        "script_sql_placeholder_in_identifier": "Der Platzhalter {{placeholder}} ist Teil eines längeren Namens. Bilden Sie den Namen mit IDENTIFIER(...), zum Beispiel IDENTIFIER(concat('main.', {{placeholder}})).",
+        "script_sql_placeholder_as_list": "Der Platzhalter {{placeholder}} ist die ganze Liste eines IN (...), sein Wert ist aber ein einzelner Text. Verwenden Sie = {{placeholder}} für einen Wert oder array_contains(from_json({{placeholder}}, 'array<string>'), spalte) für eine JSON-Liste.",
+        "script_sql_placeholder_typed_literal": "Der Platzhalter {{placeholder}} ist der Text eines typisierten oder mit Präfix versehenen Literals ({{keyword}} '...'), das keinen Parameter annimmt. Verwenden Sie CAST('{{placeholder}}' AS DATE) (oder den benötigten Typ).",
+        "script_sql_placeholder_name_position": "Der Platzhalter {{placeholder}} steht dort, wo der Name eines Katalogs oder Schemas steht (nach IN, CATALOG, SCHEMA, DATABASE oder USE), was keinen Parameter annimmt. Schreiben Sie IDENTIFIER({{placeholder}})."
       }
     },
     "validationIssues": {
@@ -337,6 +350,9 @@
       "stepConfigMissing": "Bei Schritt \"{{step}}\" fehlen Pflichteinstellungen: {{fields}}.",
       "assignTagValueSourceUnknown": "Schritt „{{step}}“ verwendet die unbekannte Wertquelle „{{source}}“.",
       "policyCheckPolicyMissing": "Der Schritt \"{{step}}\" benötigt eine vorhandene Compliance-Richtlinie. Wählen Sie in den Schritteinstellungen eine aus.",
+      "updateGate": {
+        "stepNotAllowed": "Schritt \"{{step}}\" ({{type}}) kann nicht in einem before-update-Gate laufen: Was er tut, bliebe bestehen, wenn die Aktualisierung abgelehnt wird. Entfernen Sie den Schritt oder verschieben Sie ihn in einen on-update-Workflow."
+      },
       "branch": {
         "on_pass": "Erfolgs",
         "on_fail": "Fehler"
@@ -361,8 +377,13 @@
       "terminalStepHasNext": "Schritt \"{{step}}\" beendet den Workflow, daher wird seine Verknüpfung zu \"{{target}}\" ignoriert und beim Speichern entfernt.",
       "conditionalBranchMissing": "Bedingung \"{{step}}\" hat keinen Schritt für den Zweig {{branch}}. Ist die Bedingung {{branch}}, endet der Workflow als erfolgreich.",
       "unreachableSteps": "Diese Schritte sind vom ersten Schritt aus nicht erreichbar: {{steps}}.",
+      "assignTagKeyUnknown": "Der Schritt \"{{step}}\" weist den Tag \"{{key}}\" zu, der nicht im Tag-Katalog vorhanden ist. Der Schritt schlägt fehl, bis der Tag angelegt ist.",
       "storedEntityTypeUnknown": "Der Trigger enthält \"{{entityType}}\", einen Entity-Typ, den es nicht mehr gibt. Er löst dafür nie aus.",
       "storedEntityTypeUnsupported": "Der Trigger-Typ „{{trigger}}“ löst nie für {{entity}} aus."
+    },
+    "llmCheckIssues": {
+      "policyCheckUsesLlmCheck": "Schritt \"{{step}}\" prüft eine Richtlinie, die LLM_CHECK verwendet. LLM_CHECK wird nur in Compliance-Läufen ausgewertet, daher würde der Schritt jede Entität ablehnen. Wählen Sie eine Richtlinie ohne LLM_CHECK.",
+      "validationRuleUsesLlmCheck": "Schritt \"{{step}}\" hat eine Regel mit LLM_CHECK. LLM_CHECK wird nur in Compliance-Läufen ausgewertet, daher würde der Schritt jede Entität ablehnen. Entfernen Sie LLM_CHECK aus der Regel."
     }
   },
   "approvalResponse": {
@@ -372,6 +393,13 @@
     "adjustTerms": "Genehmigungsbedingungen anpassen",
     "durationDays": "Dauer (Tage)",
     "permissionLevel": "Berechtigungsstufe",
+    "accessDecision": {
+      "adminHint": "Als Admin können Sie Ihren eigenen Antrag entscheiden und mehr gewähren als beantragt. Das Audit-Protokoll vermerkt dies als Übersteuerung.",
+      "failedTitle": "Entscheidung gespeichert, Zugriff noch nicht aktualisiert",
+      "failed": "Der Workflow hat Ihre Entscheidung, aber der Zugriffsantrag konnte nicht aktualisiert werden. Es wird automatisch erneut versucht.",
+      "narrowedTitle": "Bedingungen durch einen früheren Schritt verringert",
+      "narrowed": "Ein früherer Genehmigungsschritt hat weniger gewährt als Sie gewählt haben: {{granted_level}} für {{granted_days}} Tage (gesendet: {{sent_level}}, {{sent_days}} Tage)."
+    },
     "reasonLabel": "Grund für Genehmigung oder Ablehnung",
     "reasonPlaceholder": "Geben Sie Ihren Grund ein...",
     "approved": "Genehmigt",
@@ -398,6 +426,13 @@
       "waitingForApprovers_other": "Es fehlen noch {{count}} Genehmigende."
     },
     "errors": {
+      "access_request_already_decided": "Über diese Zugriffsanfrage wurde bereits entschieden.",
+      "access_terms_duration_not_allowed": "{{days}} Tage sind keine zulässige Dauer (zulässig: {{allowed}}).",
+      "access_terms_exceed_requested_duration": "Sie können höchstens die angefragten {{requested}} Tage gewähren.",
+      "access_terms_exceed_requested_permission": "Sie können höchstens die angefragte Stufe ({{requested}}) gewähren.",
+      "access_terms_invalid_duration": "Die Dauer muss zwischen {{min}} und {{max}} Tagen liegen.",
+      "access_terms_invalid_permission": "Diese Berechtigungsstufe kann nicht erteilt werden.",
+      "own_access_request_approval": "Sie können nicht über Ihre eigene Zugriffsanfrage entscheiden.",
       "own_owner_approval": "Diese Genehmigung ist Sache der Eigentümer; Sie können Ihre eigene Anfrage nicht genehmigen.",
       "own_change_request_approval": "Sie können Ihre eigene Änderungsanfrage nicht genehmigen.",
       "approval_already_decided": "Sie haben über diese Genehmigung bereits entschieden.",
@@ -522,6 +557,22 @@
       "previewCancelled": "Vorschau abgebrochen"
     }
   },
+  "assetMaturityStep": {
+    "catalog": "Katalog",
+    "catalogPlaceholder": "Alle Kataloge",
+    "schema": "Schema",
+    "schemaPlaceholder": "Alle Schemas (benötigt einen Katalog)",
+    "help": "Bewertet den Reifegrad der Tabellen-, View- und Metric-View-Assets in diesem Bereich wie Einstellungen > Reifegrade und speichert die Zahlen im Schrittergebnis. Mit einem geplanten Trigger läuft er regelmäßig.",
+    "identityNote": "Der Lauf liest Unity-Catalog-Tabellen mit der Identität der App. Speichern, Aktivieren oder Ausführen dieses Workflows erfordert Schreibzugriff auf die Einstellungen.",
+    "triggerHint": "Dieser Schritt läuft nur in geplanten und manuellen Workflows.",
+    "allCatalogs": "Alle Kataloge",
+    "triggerUnsupported": "Schritt '{{step}}' bewertet den Asset-Reifegrad und läuft nur in geplanten und manuellen Workflows, nicht bei {{trigger}}.",
+    "permissionRequired": "Dieser Workflow führt die Bewertung des Asset-Reifegrads aus. Speichern, Aktivieren oder Ausführen erfordert Schreibzugriff auf die Einstellungen.",
+    "summary": "{{evaluated}} von {{total}} Assets bewertet: {{changed}} mit geändertem Reifegrad, {{skipped}} übersprungen, {{errors}} Fehler",
+    "errors": {
+      "maturity_bulk_scope_invalid": "Geben Sie für das Schema einen Katalog an, ohne Punkte oder Backticks."
+    }
+  },
   "entityTypeSelect": {
     "label": "Gilt für",
     "helper": "Auf welche Arten von Objekten dies angewendet wird",
@@ -542,7 +593,12 @@
     "removedStepsHint": "Diese Schritte liefen in dieser Ausführung und wurden später aus dem Workflow entfernt.",
     "stepErrors": {
       "rule_where_evaluation_failed": "Die WHERE-Klausel der Richtlinie '{{policyName}}' konnte für {{entityType}} {{entityId}} nicht ausgewertet werden",
+      "tag_not_found": "Die Tag '{{tag}}' wurde im Tag-Katalog nicht gefunden und daher nicht zugewiesen",
+      "update_gate_step_not_allowed": "Ein {{stepType}}-Schritt kann nicht in einem before-update-Gate laufen: Was er tut, bliebe bestehen, wenn die Aktualisierung abgelehnt wird. Entfernen Sie den Schritt oder verschieben Sie ihn in einen on-update-Workflow.",
       "approval_rejected": "Anfrage abgelehnt",
+      "maturity_bulk_run_in_progress": "Es läuft bereits eine Massenbewertung des Asset-Reifegrads, daher wurde dieser Lauf nicht gestartet",
+      "maturity_bulk_scope_invalid": "Der Katalog oder das Schema des Schritts ist ungültig",
+      "maturity_bulk_run_failed": "Die Massenbewertung des Asset-Reifegrads ist fehlgeschlagen; Details stehen im Server-Log",
       "output_port_contracts_missing": "Veröffentlichung nicht möglich: Den Ausgabeports {{ports}} müssen Datenverträge zugewiesen sein",
       "output_port_contracts_unapproved": "Veröffentlichung nicht möglich: Diese Ausgabeports haben nicht genehmigte Verträge: {{ports}}. Die Verträge müssen zuerst genehmigt werden.",
       "rule_entity_load_failed": "{{entityType}} {{entityId}} konnte nicht geladen werden, um die Regel auszuwerten",
@@ -881,6 +937,7 @@
       "rejectResumeSuccess": "Workflow abgelehnt und fortgesetzt",
       "rejectFailed": "Workflow konnte nicht abgelehnt werden",
       "forceDecisionRequireAll": "Nur die Genehmigenden können diesen Schritt entscheiden (alle müssen entscheiden). Sie können die Ausführung stattdessen abbrechen.",
+      "forceDecisionAccessRequest": "Zugriffsanfragen entscheiden ihre Genehmigenden, nicht von hier aus erzwungen.",
       "noChanges": "Keine Änderungen",
       "allAlreadyEnabled": "Alle ausgewählten Workflows sind bereits aktiviert.",
       "allAlreadyDisabled": "Alle ausgewählten Workflows sind bereits deaktiviert.",

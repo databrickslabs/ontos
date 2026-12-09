@@ -41,6 +41,7 @@ const hasControlChars = (value: string) => Array.from(value).some((c) => c.charC
 const SERVER_ERROR_KEYS: Record<string, string> = {
   instance_id_invalid: 'settings:general.instanceIdentity.id.invalid',
   instance_name_invalid: 'settings:general.instanceIdentity.name.invalid',
+  volume_invalid: 'settings:general.unityCatalog.volume.invalid',
 };
 
 /** A blank or out-of-range import limit falls back to the default: it never fails the save. */
@@ -163,8 +164,20 @@ export default function GeneralSettings() {
         }),
       });
       if (response.ok) {
+        // Saved; what didn't apply comes as coded warnings ({code, params, message})
+        const saved = await response.json().catch(() => null);
+        type SaveWarning = { code: string; params?: Record<string, unknown>; message?: string };
+        const warnings: SaveWarning[] = Array.isArray(saved?.warnings) ? saved.warnings : [];
         toast({
           title: t('settings:general.messages.saveSuccess', 'Settings saved successfully'),
+          ...(warnings.length > 0 && {
+            description: warnings
+              .map((w) => String(t(`settings:general.warnings.${w.code}`, {
+                ...(w.params ?? {}),
+                defaultValue: w.message ?? w.code,
+              })))
+              .join(' '),
+          }),
         });
       } else {
         // Structured error ({code, message, params}): show it translated when we know the code.

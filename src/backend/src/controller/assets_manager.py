@@ -1,4 +1,4 @@
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 from uuid import UUID
 
 from databricks.sdk import WorkspaceClient
@@ -11,6 +11,7 @@ from src.common.version_visibility import is_visible_consumer
 from src.repositories.entity_domain_association_repository import entity_domain_repo
 from src.common.uc_comments import split_column_location
 from src.repositories.business_owners_repository import business_owner_repo
+from src.repositories.maturity_repository import IN_CLAUSE_CHUNK, maturity_repo
 from src.models.assets import (
     description_sync_state,
     AssetTypeCreate, AssetTypeUpdate, AssetTypeRead, AssetTypeSummary,
@@ -18,20 +19,40 @@ from src.models.assets import (
     AssetRelationshipCreate, AssetRelationshipRead,
     PaginatedAssetSummary,
     DeletePreviewItem, CascadeDeleteResult,
-    PHYSICAL_TABLE_ASSET_TYPES, with_internal_properties,
+    PHYSICAL_TABLE_ASSET_TYPES, public_properties, with_internal_properties,
 )
 from src.db_models.assets import AssetTypeDb, AssetDb, AssetRelationshipDb
+from src.common.api_errors import CodedValueError
 from src.common.errors import ConflictError, NotFoundError, ValidationError
 from src.common.logging import get_logger
+from src.common.odcs_logical_types import column_logical_type, schemas_for_version
 from src.common.search_interfaces import SearchableAsset, SearchIndexItem
 from src.common.database import get_session_factory
 from src.controller.change_log_manager import change_log_manager
+from src.controller.asset_description_history import (
+    current_description_source, record_description_change,
+)
 from src.controller.costs_manager import CostsManager
 from src.controller.metadata_manager import MetadataManager
 
 logger = get_logger(__name__)
 
+_UNSET = object()
+
 ONTOS_NS = "http://ontos.app/ontology#"
+
+
+class BelowFirstLevelNeedsOwnerError(CodedValueError):
+    """``below_first_maturity_level`` without ``owned_by_me``: refused, since it
+    reads the caller's UC grant on every candidate table."""
+
+    code = 'below_first_maturity_level_needs_owned_by_me'
+
+    def __init__(self):
+        super().__init__(
+            "below_first_maturity_level=true needs owned_by_me=true: it reads each "
+            "candidate table in Unity Catalog with your token."
+        )
 
 
 class AssetsManager(SearchableAsset):
@@ -218,7 +239,7 @@ class AssetsManager(SearchableAsset):
     # --- Asset CRUD ---
 
     def create_asset(self, db: Session, *, asset_in: AssetCreate, current_user_id: str) -> AssetRead:
-        """Creates a new asset."""
+        """Creates a new asset; a table, view or column description is logged in its history."""
         db_type = self._type_repo.get(db, asset_in.asset_type_id)
         if not db_type:
             raise NotFoundError(f"Asset type '{asset_in.asset_type_id}' not found.")
@@ -228,6 +249,13 @@ class AssetsManager(SearchableAsset):
         data = asset_in.model_dump()
         domain_ids = data.pop("domain_ids", None) or []
         primary_domain_id = data.pop("primary_domain_id", None)
+        # A stage of its lifecycle stage group; without one, the group's first
+        # active stage (assets were created active before stage groups)
+        from src.controller.lifecycle_service import lifecycle_service
+        data["lifecycle_stage_group_id"], data["status"] = lifecycle_service.stage_for_new(
+            db, 'asset', data.get("lifecycle_stage_group_id"), data.get("status"),
+            default_category='active',
+        )
         data["created_by"] = current_user_id
         db_asset = AssetDb(**data)
 
@@ -245,6 +273,10 @@ class AssetsManager(SearchableAsset):
             # Reload with relationships
             db_asset = self._asset_repo.get_with_relationships(db, db_asset.id)
             logger.info(f"Created asset '{db_asset.name}' (id: {db_asset.id})")
+            # Not best-effort: the history is stored with the asset, or the creation fails
+            record_description_change(
+                db, db_asset, before=None, after=db_asset.description,
+                source=current_description_source(), username=current_user_id)
             try:
                 change_log_manager.log_change(
                     db,
@@ -269,6 +301,10 @@ class AssetsManager(SearchableAsset):
         if not db_asset:
             return None
         return self._asset_to_read(db_asset)
+
+    def asset_exists(self, db: Session, asset_id: UUID) -> bool:
+        """Whether an asset has this id (without loading its relationships)."""
+        return self._asset_repo.get(db, asset_id) is not None
 
     # --- Data-Product asset scoping (issue #347) ---
     #
@@ -310,7 +346,12 @@ class AssetsManager(SearchableAsset):
         asset_ids = data_products_manager.list_linked_asset_ids_for_products(
             db, product_ids=dp_ids,
         )
-        return list(asset_ids)
+        # The tree the product page's hierarchy shows (#1614): the product's
+        # datasets, their tables and views, and those tables' and views' columns.
+        from src.repositories.entity_relationships_repository import entity_relationship_repo
+
+        tree = entity_relationship_repo.get_product_tree_asset_ids(db, product_ids=dp_ids)
+        return list(set(asset_ids) | tree)
 
     def is_asset_accessible(
         self,
@@ -342,6 +383,8 @@ class AssetsManager(SearchableAsset):
         status: Optional[str] = None, name: Optional[str] = None,
         restrict_to_ids: Optional[List[UUID]] = None,
         owner_email: Optional[str] = None,
+        below_first_maturity_level: bool = False,
+        uc_workspace_client: Optional[Callable[[], Any]] = None,
     ) -> PaginatedAssetSummary:
         """Gets a paginated page of asset summaries.
 
@@ -353,9 +396,24 @@ class AssetsManager(SearchableAsset):
         ``owner_email`` (when not None) keeps only the assets with an active
         business-owner assignment for that user. It intersects with
         ``restrict_to_ids``, so it can only narrow the result.
+
+        ``below_first_maturity_level`` keeps only the assets whose latest maturity
+        evaluation reached no level (tables and views; never-evaluated assets are
+        left out). It narrows the same way, and needs ``owner_email``
+        (``BelowFirstLevelNeedsOwnerError`` without it): it reads a UC table per
+        candidate. A stored level comes from the Unity Catalog read of whoever
+        evaluated it, so an asset whose snapshot was evaluated against a UC table
+        is kept only when ``uc_workspace_client`` (the caller's own client factory)
+        reads that table now; without one, such assets are left out.
         """
+        if below_first_maturity_level and owner_email is None:
+            raise BelowFirstLevelNeedsOwnerError()
         if owner_email is not None:
             restrict_to_ids = self._narrow_to_owned(db, owner_email, restrict_to_ids)
+        if below_first_maturity_level:
+            restrict_to_ids = self._narrow_to_below_first_level(
+                db, restrict_to_ids, uc_workspace_client,
+            )
         filter_kwargs = dict(
             asset_type_id=asset_type_id, asset_type_names=asset_type_names,
             platform=platform, domain_id=domain_id, domain_ids=domain_ids, status=status, name=name,
@@ -404,10 +462,66 @@ class AssetsManager(SearchableAsset):
             owned &= {UUID(str(i)) for i in restrict_to_ids}
         return sorted(owned, key=str)
 
-    def update_asset(self, db: Session, *, asset_id: UUID, asset_in: AssetUpdate, current_user_id: str) -> AssetRead:
+    @staticmethod
+    def _narrow_to_below_first_level(
+        db: Session, restrict_to_ids: Optional[List[UUID]],
+        uc_workspace_client: Optional[Callable[[], Any]] = None,
+    ) -> List[UUID]:
+        """Asset IDs below the first maturity level, intersected with ``restrict_to_ids``.
+
+        The latest snapshot of an asset is kept only when ``uc_workspace_client``
+        reads the UC table it was evaluated against (the history's rule: that
+        table, or the asset's current one when the snapshot doesn't record it;
+        one ``tables.get`` per table; fails closed).
+        """
+        from src.controller.entity_dict_builder import (
+            SNAPSHOT_UC_TABLE_UNKNOWN, snapshot_uc_table, uc_table_name, uc_table_name_readable,
+        )
+
+        snapshot_of: Dict[UUID, Optional[str]] = {}
+        candidates = None if restrict_to_ids is None else [str(i) for i in restrict_to_ids]
+        for entity_id, gate_results_json in maturity_repo.latest_snapshots_below_first_level(
+            db, entity_type="Asset", entity_ids=candidates,
+        ):
+            try:
+                snapshot_of[UUID(str(entity_id))] = gate_results_json
+            except ValueError:
+                logger.warning("Skipping a maturity snapshot with a non-UUID asset id")
+        below = sorted(snapshot_of, key=str)
+        if restrict_to_ids is not None:
+            allowed = {UUID(str(i)) for i in restrict_to_ids}
+            below = [i for i in below if i in allowed]
+        readable: Dict[Any, bool] = {}
+        kept: List[UUID] = []
+        # Chunked like the candidate list (bind-parameter limits)
+        for start in range(0, len(below), IN_CLAUSE_CHUNK):
+            chunk = below[start:start + IN_CLAUSE_CHUNK]
+            for row in db.query(AssetDb).filter(AssetDb.id.in_(chunk)).all():
+                table = snapshot_uc_table(
+                    snapshot_of[row.id], uc_table_name(row.platform, row.location),
+                )
+                if table is SNAPSHOT_UC_TABLE_UNKNOWN:
+                    continue
+                if table not in readable:
+                    readable[table] = uc_table_name_readable(
+                        table, uc_workspace_client, asset_id=str(row.id),
+                    )
+                if readable[table]:
+                    kept.append(row.id)
+        return sorted(kept, key=str)
+
+    def update_asset(
+        self, db: Session, *, asset_id: UUID, asset_in: AssetUpdate, current_user_id: str,
+        commit: bool = True, reindex: bool = True,
+    ) -> AssetRead:
+        """Update an asset. ``commit=False``: only flushed, the caller's transaction decides.
+
+        ``reindex=False``: the search index is not touched; the caller upserts it once for
+        all its assets (``upsert_search_index_for``) after its commit."""
         db_asset = self._asset_repo.get(db, asset_id)
         if not db_asset:
             raise NotFoundError(f"Asset '{asset_id}' not found.")
+        previous_description = db_asset.description
 
         if asset_in.asset_type_id and asset_in.asset_type_id != db_asset.asset_type_id:
             db_type = self._type_repo.get(db, asset_in.asset_type_id)
@@ -416,13 +530,38 @@ class AssetsManager(SearchableAsset):
 
         effective_type_id = asset_in.asset_type_id or db_asset.asset_type_id
         if asset_in.properties is not None:
-            self._validate_properties(db, effective_type_id, asset_in.properties)
+            # Only what the update changes: a stored legacy value that doesn't fit the
+            # schema doesn't block an edit of another field (the dialog sends them back).
+            # A type change checks them all: none was checked against the new type.
+            checked = asset_in.properties
+            if str(effective_type_id) == str(db_asset.asset_type_id):
+                stored = db_asset.properties or {}
+                checked = {k: v for k, v in checked.items() if stored.get(k, _UNSET) != v}
+            self._validate_properties(db, effective_type_id, checked)
+        elif ('properties' not in asset_in.model_fields_set
+              and str(effective_type_id) != str(db_asset.asset_type_id)):
+            # Omitted, the stored properties are kept: on a type change they must fit
+            # the new type (null clears them, so there is nothing to check)
+            self._validate_properties(
+                db, effective_type_id, public_properties(db_asset.properties))
 
         update_data = asset_in.model_dump(exclude_unset=True)
-        if update_data.get('properties') is not None:
-            # Clients never see the internal keys, so they can't send them back
+        # A status change is a move its lifecycle stage group must allow
+        # (coded invalid_status_transition otherwise); repeating it is no change
+        from src.controller.lifecycle_service import lifecycle_service
+        if 'status' in update_data:
+            requested = (update_data.get('status') or '').strip().lower()
+            if not requested or requested == (db_asset.status or '').lower():
+                update_data.pop('status')
+            else:
+                _from, update_data['status'] = lifecycle_service.check_transition(
+                    db, 'asset', db_asset, requested,
+                )
+        if 'properties' in update_data:
+            # Clients never see the internal keys, so they can't send them back; null
+            # clears the public properties like {} and keeps the internal ones
             update_data['properties'] = with_internal_properties(
-                update_data['properties'], db_asset.properties)
+                update_data['properties'] or {}, db_asset.properties)
         domains_provided = 'domain_ids' in update_data
         domain_ids = update_data.pop('domain_ids', None) or []
         primary_domain_id = update_data.pop('primary_domain_id', None)
@@ -439,6 +578,11 @@ class AssetsManager(SearchableAsset):
                 )
             updated = self._asset_repo.get_with_relationships(db, updated.id)
             logger.info(f"Updated asset '{updated.name}' (id: {asset_id})")
+            if 'description' in update_data:
+                # Not best-effort: the history is stored with the change, or the save fails
+                record_description_change(
+                    db, updated, before=previous_description, after=updated.description,
+                    source=current_description_source(), username=current_user_id)
             try:
                 change_log_manager.log_change_with_details(
                     db,
@@ -447,10 +591,12 @@ class AssetsManager(SearchableAsset):
                     action="updated",
                     username=current_user_id,
                     details={"name": updated.name, "changed_fields": list(update_data.keys())},
+                    commit=commit,
                 )
             except Exception as e:
                 logger.warning(f"Failed to log change for asset update: {e}")
-            self._update_search_index(updated)
+            if reindex:
+                self._update_search_index(updated)
             return self._asset_to_read(updated)
         except IntegrityError as e:
             db.rollback()
@@ -765,7 +911,9 @@ class AssetsManager(SearchableAsset):
         junction lookup once instead of querying per asset (avoids N+1); when omitted the
         single-item path queries via the object's session.
         """
-        if asset_db_obj.status == 'retired':
+        # A retired-category stage leaves the search index
+        from src.controller.lifecycle_service import lifecycle_service
+        if lifecycle_service.category_of_row(asset_db_obj) == 'retired':
             return None
         type_name = asset_db_obj.asset_type.name if asset_db_obj.asset_type else 'Asset'
         tags = list(asset_db_obj.tags) if isinstance(asset_db_obj.tags, list) else []
@@ -843,7 +991,9 @@ class AssetsManager(SearchableAsset):
                 return []
 
             with session_factory() as db:
-                all_assets = db.query(AssetDb).filter(AssetDb.status != 'retired').all()
+                from src.controller.lifecycle_service import lifecycle_service
+                retired = lifecycle_service.category_filter(db, AssetDb, 'asset', ['retired'])
+                all_assets = db.query(AssetDb).filter(~retired).all()
                 # Batch-load domains once for the whole index build (avoids N+1).
                 domains_map = entity_domain_repo.get_domains_for_entities(
                     db, entity_type="asset", entity_ids=[str(a.id) for a in all_assets]
@@ -867,7 +1017,7 @@ class AssetsManager(SearchableAsset):
     _CONTAINER_TYPES = {"Schema", "Catalog"}
 
     def infer_schema_from_asset(
-        self, db: Session, asset_id: UUID
+        self, db: Session, asset_id: UUID, api_version: Optional[str] = None,
     ) -> List[Dict[str, Any]]:
         """
         Extract ODCS-compatible schema objects from an asset and its children.
@@ -877,7 +1027,12 @@ class AssetsManager(SearchableAsset):
         - Catalog: returns schema objects for all Table/View descendants.
 
         Each returned dict has: name, physicalName, description, physicalType, properties.
+        ``api_version`` is the target contract's ODCS version: below v3.1.0 the logical
+        types are those that version lists (``timestamp`` -> ``date``, ``time`` -> ``string``).
         """
+        return schemas_for_version(self._infer_schemas(db, asset_id), api_version)
+
+    def _infer_schemas(self, db: Session, asset_id: UUID) -> List[Dict[str, Any]]:
         db_asset = self._asset_repo.get_with_relationships(db, asset_id)
         if not db_asset:
             raise NotFoundError(f"Asset '{asset_id}' not found")
@@ -905,7 +1060,9 @@ class AssetsManager(SearchableAsset):
                     {
                         "name": c.get("name", ""),
                         "physicalType": c.get("data_type", ""),
-                        "logicalType": c.get("logical_type", "string"),
+                        "logicalType": column_logical_type(
+                            c.get("logical_type"), c.get("data_type")
+                        ),
                         "required": not c.get("nullable", True),
                         "description": c.get("description", ""),
                         "partitioned": c.get("is_partition_key", False),
@@ -937,7 +1094,9 @@ class AssetsManager(SearchableAsset):
             columns.append({
                 "name": child.name,
                 "physicalType": props.get("data_type", ""),
-                "logicalType": props.get("logical_type", "string"),
+                "logicalType": column_logical_type(
+                    props.get("logical_type"), props.get("data_type")
+                ),
                 "required": not props.get("nullable", True),
                 "description": child.description or "",
                 "partitioned": props.get("is_partition_key", False),

@@ -4,6 +4,7 @@ import { act, cleanup, screen, waitFor, within } from '@testing-library/react';
 import { renderWithProviders } from '@/test/utils';
 import { FeatureAccessLevel, HomeSection } from '@/types/settings';
 import { ACCESS_LEVEL_ORDER } from '@/lib/permissions';
+import i18n from '@/i18n/config';
 
 const state = vi.hoisted(() => {
   // The UI customization store fetches on import; keep it offline until a test sets routes.
@@ -226,6 +227,7 @@ describe('Home by role home section', () => {
     expect(screen.getByTestId('essentials-section-understand')).toBeInTheDocument();
     expect(screen.queryByTestId('essentials-section-trust')).not.toBeInTheDocument();
     expect(screen.queryByTestId('essentials-section-publish')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('essentials-section-maturity')).not.toBeInTheDocument();
     expect(screen.queryByTestId('essentials-maintain-requests')).not.toBeInTheDocument();
     expect(screen.queryByTestId('essentials-maintain-reviews')).not.toBeInTheDocument();
     // A consumer-only user gets no producer part: no heading, Maintain card or approvals.
@@ -256,6 +258,52 @@ describe('Home by role home section', () => {
     renderWithProviders(<Home />);
     expect(screen.queryByTestId('essentials-approvals')).not.toBeInTheDocument();
     expect(screen.queryByTestId('required-actions')).not.toBeInTheDocument();
+  });
+
+  describe('REQUIRED_ACTIONS added to the journey by a group union', () => {
+    const applyUnion = () => {
+      state.roles = [
+        {
+          id: 'journey', name: 'Journey', assigned_groups: ['g'],
+          home_sections: [HomeSection.JOURNEY],
+        },
+        {
+          id: 'actions', name: 'Actions', assigned_groups: ['g'],
+          home_sections: [HomeSection.REQUIRED_ACTIONS],
+        },
+      ];
+      state.applied = null;
+      useUserStore.setState({
+        userInfo: { email: 'me@x.com', username: 'me', user: 'me', ip: null, groups: ['g'] } as any,
+      });
+    };
+
+    it('shows the role-request actions to a user who reads no contracts or products', () => {
+      state.perms = { assets: RO, 'data-catalog': RO };
+      applyUnion();
+      renderWithProviders(<Home />);
+      const card = screen.getByTestId('journey-required-actions');
+      expect(within(card).getByTestId('required-actions')).toHaveAttribute(
+        'data-fetch-queue', 'false',
+      );
+      expect(screen.queryByTestId('essentials-approvals')).not.toBeInTheDocument();
+    });
+
+    it('shows them once, in the approvals card, to a user who reads contracts', () => {
+      applyUnion();
+      renderWithProviders(<Home />);
+      expect(screen.getAllByTestId('required-actions')).toHaveLength(1);
+      expect(screen.getByTestId('essentials-approvals')).toBeInTheDocument();
+      expect(screen.queryByTestId('journey-required-actions')).not.toBeInTheDocument();
+    });
+
+    it('leaves them out when no role of the union has the section', () => {
+      state.perms = { assets: RO, 'data-catalog': RO };
+      applyUnion();
+      state.roles = [state.roles[0]];
+      renderWithProviders(<Home />);
+      expect(screen.queryByTestId('required-actions')).not.toBeInTheDocument();
+    });
   });
 
   it('Publish lists owned assets with gaps and offers a review request', async () => {
@@ -457,6 +505,58 @@ describe('Home by role home section', () => {
       'href', '/data-asset-reviews/r1',
     );
     expect(within(reviews).queryByText('Review r2')).not.toBeInTheDocument();
+  });
+
+  it('counts my tables below the first maturity level and links to each one', async () => {
+    state.routes['/api/assets?below_first_maturity_level=true'] = {
+      items: [{ id: 'a3', name: 'pedidos_diarios' }, { id: 'a4', name: 'entregas' }],
+      total: 7, skip: 0, limit: 5,
+    };
+    applyJourneyRole();
+    await i18n.changeLanguage('pt');
+    try {
+      renderWithProviders(<Home />);
+      const card = screen.getByTestId('essentials-section-maturity');
+      expect(within(card).getByText('Tabelas abaixo do primeiro nível')).toBeInTheDocument();
+      expect(await within(card).findByTestId('essentials-maturity-count')).toHaveTextContent('7');
+      expect(within(card).getByText('pedidos_diarios')).toHaveAttribute('href', '/assets/a3');
+      expect(within(card).getByText('entregas')).toHaveAttribute('href', '/assets/a4');
+      expect(within(card).getByText('Mostrando 2 de 7.')).toBeInTheDocument();
+    } finally {
+      await i18n.changeLanguage('en');
+    }
+    const call = state.calls.find((u) => u.includes('below_first_maturity_level'));
+    const q = new URL(call!, 'http://x').searchParams;
+    expect(q.get('owned_by_me')).toBe('true');
+    expect(q.get('limit')).toBe('5');
+  });
+
+  it('says none of my tables is below the first level when the list is empty', async () => {
+    state.routes['/api/assets?below_first_maturity_level=true'] = {
+      items: [], total: 0, skip: 0, limit: 5,
+    };
+    applyJourneyRole();
+    renderWithProviders(<Home />);
+    const card = screen.getByTestId('essentials-section-maturity');
+    expect(await within(card).findByText(
+      'None of your evaluated tables is below the first level.',
+    )).toBeInTheDocument();
+    expect(within(card).getByTestId('essentials-maturity-count')).toHaveTextContent('0');
+    expect(within(card).queryByTestId('essentials-maturity-list')).not.toBeInTheDocument();
+  });
+
+  it('shows an error instead of a zero count when the card fails to load', async () => {
+    // No route for the below-first-level call: the fetch answers 404.
+    applyJourneyRole();
+    renderWithProviders(<Home />);
+    const card = screen.getByTestId('essentials-section-maturity');
+    expect(await within(card).findByTestId('essentials-maturity-error')).toHaveTextContent(
+      "Couldn't load your tables below the first level.",
+    );
+    expect(within(card).queryByTestId('essentials-maturity-count')).not.toBeInTheDocument();
+    expect(within(card).queryByText(
+      'None of your evaluated tables is below the first level.',
+    )).not.toBeInTheDocument();
   });
 
   it('a user whose groups match a role with the journey section gets the journey home', () => {

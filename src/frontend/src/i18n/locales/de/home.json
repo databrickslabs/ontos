@@ -42,6 +42,13 @@
       "pageSize": "Pro Seite",
       "requestReview": "Prüfung anfordern"
     },
+    "maturity": {
+      "title": "Tabellen unter der ersten Stufe",
+      "description": "Ihre Tabellen und Views, deren letzte Reifegradbewertung keine Stufe erreicht hat.",
+      "empty": "Keine Ihrer bewerteten Tabellen liegt unter der ersten Stufe.",
+      "more": "{{shown}} von {{total}} angezeigt.",
+      "error": "Ihre Tabellen unterhalb der ersten Stufe konnten nicht geladen werden."
+    },
     "maintain": {
       "title": "Pflegen",
       "description": "Ihre offenen Anfragen und Prüfungen.",
@@ -126,6 +133,10 @@
   "myActions": {
     "title": "Meine Aktionen",
     "approvals": "Genehmigungen"
+  },
+  "approvalOverdue": {
+    "badge": "Überfällig",
+    "hint": "Wartet über die Frist hinaus; die Genehmigenden und der Antragsteller wurden erinnert."
   },
   "quickActions": {
     "title": "Schnellzugriff",
@@ -266,9 +277,9 @@
     },
     "products": {
       "available": "{{count}} Produkt verfügbar",
-      "available_plural": "{{count}} Produkte verfügbar",
+      "available_other": "{{count}} Produkte verfügbar",
       "subscribed": "{{count}} abonniertes Produkt",
-      "subscribed_plural": "{{count}} abonnierte Produkte",
+      "subscribed_other": "{{count}} abonnierte Produkte",
       "noProducts": "Keine Datenprodukte gefunden.",
       "adjustFilters": "Versuchen Sie, Ihre Suche oder Filter anzupassen.",
       "noSubscriptions": "Sie haben noch keine Datenprodukte abonniert.",
@@ -281,9 +292,9 @@
     },
     "datasets": {
       "available": "{{count}} Datensatz verfügbar",
-      "available_plural": "{{count}} Datensätze verfügbar",
+      "available_other": "{{count}} Datensätze verfügbar",
       "subscribed": "{{count}} abonnierter Datensatz",
-      "subscribed_plural": "{{count}} abonnierte Datensätze",
+      "subscribed_other": "{{count}} abonnierte Datensätze",
       "noDatasets": "Keine Datensätze gefunden.",
       "adjustFilters": "Versuchen Sie, Ihre Suche anzupassen.",
       "noSubscriptions": "Sie haben noch keine Datensätze abonniert.",
@@ -299,12 +310,52 @@
       "pills": "Liste",
       "graph": "Graph"
     },
+    "details": {
+      "status": "Status",
+      "publishedTo": "Veröffentlicht für",
+      "statusLabels": {
+        "sandbox": "Sandbox",
+        "draft": "Entwurf",
+        "proposed": "Vorgeschlagen",
+        "active": "Aktiv",
+        "deprecated": "Wird eingestellt",
+        "retired": "Eingestellt",
+        "under_review": "In Prüfung",
+        "approved": "Genehmigt"
+      },
+      "scopes": {
+        "domain": "Domäne",
+        "organization": "Organisation",
+        "external": "Extern"
+      }
+    },
+    "filters": {
+      "activeDomains": "Gefiltert nach:",
+      "removeDomain": "{{name}} aus dem Filter entfernen",
+      "focusNotFiltering": "{{name}} wird im Graphen angezeigt, filtert aber nicht. Klicken Sie auf einen Knoten, um danach zu filtern.",
+      "noDomainFilter": "Produkte aller Domänen werden angezeigt. Klicken Sie im Graphen auf eine Domäne, um zu filtern.",
+      "advanced": "Erweiterte Filter"
+    },
+    "graph": {
+      "rootDomain": "Domäne der obersten Ebene"
+    },
+    "trust": {
+      "retiring": "Wird eingestellt",
+      "preview": "Vorschau",
+      "retiringUseInstead": "Wird eingestellt, stattdessen {{name}} verwenden",
+      "retiringNoReplacement": "Wird eingestellt, kein Ersatz genannt"
+    },
+    "search": {
+      "error": "Die Suche ist derzeit nicht verfügbar.",
+      "clear": "Suche zurücksetzen",
+      "searchAllDomains": "In allen Domänen suchen"
+    },
     "exactMatchOnly": "Nur exakte Übereinstimmung",
     "selectDomainForGraph": "Wählen Sie eine Domain, um ihre Hierarchie anzuzeigen.",
     "domainInfo": {
       "parentDomain": "Übergeordnet",
       "childDomains": "{{count}} untergeordnete Domain",
-      "childDomains_plural": "{{count}} untergeordnete Domains"
+      "childDomains_other": "{{count}} untergeordnete Domains"
     },
     "tilesPerRow": {
       "placeholder": "Kacheln",

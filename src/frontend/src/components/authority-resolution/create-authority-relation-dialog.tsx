@@ -82,6 +82,8 @@ export default function CreateAuthorityRelationDialog({ open, onOpenChange, onCr
   const [paramRows, setParamRows] = useState<ParamRow[]>([]);
   const [ruleItems, setRuleItems] = useState<ItemDraft[]>([]);
   const [dnaMax, setDnaMax] = useState('0.3');
+  // Admin-only policy-basis override; '' = the app setting.
+  const [basisMode, setBasisMode] = useState<string>('');
   const [criteriaRows, setCriteriaRows] = useState<CriterionRow[]>([]);
   const [evidenceDraft, setEvidenceDraft] = useState<EvidenceSliceDraft>(newEvidenceSliceDraft());
   // The per-AR ADM schema override (Admin-only to change), and the shared schema it falls back to.
@@ -204,6 +206,7 @@ export default function CreateAuthorityRelationDialog({ open, onOpenChange, onCr
       setParamRows(paramRowsFrom(relation.domain_context));
       setRuleItems(itemsFromRule(relation.rule));
       setDnaMax(relation.dna_max_threshold != null ? String(relation.dna_max_threshold) : '0.3');
+      setBasisMode(relation.authority_basis_enforcement ?? '');
       setCriteriaRows(rowsFromCriteria(relation.criteria));
       setEvidenceDraft(relation.evidence_slice
         ? draftFromEvidenceSlice(relation.evidence_slice)
@@ -366,6 +369,7 @@ export default function CreateAuthorityRelationDialog({ open, onOpenChange, onCr
       evidence_slice: evidenceSliceFromDraft(evidenceDraft),
       adm_schema_override: admOverridePayload,
       dna_max_threshold: dnaMaxNumber,
+      authority_basis_enforcement: isAdmin ? (basisMode || null) : (relation?.authority_basis_enforcement ?? null),
       domain_ids: domainIds,
       primary_domain_id: primaryDomainId,
       owner_team_id: ownerTeamId,
@@ -924,6 +928,23 @@ export default function CreateAuthorityRelationDialog({ open, onOpenChange, onCr
               className="max-w-[200px]"
             />
             {dnaMaxError && <p className="text-xs text-destructive">{t('errors.dnaMaxRange')}</p>}
+          </div>
+
+          <div className="space-y-1 pt-2">
+            <Label htmlFor="ar-basis-enforcement">{t('editor.labels.basisEnforcement')}</Label>
+            <select
+              id="ar-basis-enforcement"
+              className="flex h-9 w-full max-w-[320px] rounded-md border border-input bg-background px-3 py-1 text-sm disabled:opacity-50"
+              value={basisMode}
+              disabled={!isAdmin || locked}
+              onChange={(e) => setBasisMode(e.target.value)}
+            >
+              <option value="">{t('editor.basisEnforcement.appSetting')}</option>
+              <option value="off">{t('appSettings.basis.options.off')}</option>
+              <option value="conditional">{t('appSettings.basis.options.conditional')}</option>
+              <option value="strict">{t('appSettings.basis.options.strict')}</option>
+            </select>
+            <p className="text-xs text-muted-foreground">{t('editor.hints.basisEnforcement')}</p>
           </div>
         </div>
 

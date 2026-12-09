@@ -41,6 +41,7 @@ from src.common.adm_sql import ADM_RESULT_TRUNCATED, AdmQueryError, run_query
 from src.controller import authority_adm_manager as adm_manager
 from src.controller.authority_adm_manager import AuthorityAdmManager, AdmNonconformantError, workspace_and_warehouse
 from src.controller import authority_policy_manager as apol
+from src.controller import authority_settings as asettings
 from src.common.mcp_resolver import Deadline, McpHttpClient, McpResolverError
 from src.db_models.authority_resolution import (
     AuthorityRelationDb,
@@ -183,6 +184,24 @@ VERDICT_CONDITIONAL = "conditional"
 # Not approved, and not refused either: a request field the rule reads is absent, so the
 # rule can't be decided yet. The caller supplies the fields (or escalates) and asks again.
 VERDICT_INDETERMINATE = "indeterminate"
+
+# The policy-basis gate (ARF 1.2.0 beta, #1294 author feedback A1). What an expired,
+# not-yet-valid or superseded policy reference, or no reference at all, does to a decision
+# is the app setting ``authority_basis_enforcement`` (or the AR's own override).
+BASIS_UNCITED = "uncited"
+BASIS_NOT_YET_VALID = "not_yet_valid"
+BASIS_EXPIRED = "expired"
+BASIS_SUPERSEDED = "superseded"
+BASIS_PROBLEM_TEXT = {
+    BASIS_UNCITED: "the Authority Relation cites no policy reference",
+    BASIS_NOT_YET_VALID: "the cited policy reference is not valid yet",
+    BASIS_EXPIRED: "the cited policy reference has expired",
+    BASIS_SUPERSEDED: "the cited policy reference has been superseded by a newer version",
+}
+# Coded reasons for a refusal from the basis gate (``reason_code``): ``basis_<problem>``.
+REASON_BASIS_PREFIX = "basis_"
+# The duty an approval on a bad basis becomes under ``conditional``; a recorded exception fulfils it.
+DUTY_CONFIRM_BASIS_EXCEPTION = "confirm_basis_exception"
 
 # AR lifecycle statuses.
 STATUS_DRAFT = "draft"
@@ -696,6 +715,7 @@ class AuthorityResolutionManager(SearchableAsset):
             "evidence_slice": evidence_slice,
             "adm_schema_override": schema_override,
             "dna_max_threshold": data.get("dna_max_threshold", 0.3),
+            "authority_basis_enforcement": data.get("authority_basis_enforcement") or None,
             "dna_scoring_config": data.get("dna_scoring_config"),
             "schedule_cron": self._validate_schedule(data.get("schedule_cron")),
             "decision_logic": data.get("decision_logic"),
@@ -808,7 +828,8 @@ class AuthorityResolutionManager(SearchableAsset):
 
     # Settings only an Admin may set or change (permission matrix, ARF 1.2.0):
     # the MCP identity, the DNA ceiling and the recompute schedule.
-    _ADMIN_ONLY_FIELDS = ("resolver_auth", "dna_max_threshold", "schedule_cron", "adm_schema_override")
+    _ADMIN_ONLY_FIELDS = ("resolver_auth", "dna_max_threshold", "schedule_cron", "adm_schema_override",
+                          "authority_basis_enforcement")
 
     @staticmethod
     def _refuse_admin_only_changes(
@@ -1209,6 +1230,7 @@ class AuthorityResolutionManager(SearchableAsset):
         "decision_logic",
         "evidence_slice", "adm_schema_override",
         "dna_max_threshold", "dna_scoring_config", "schedule_cron",
+        "authority_basis_enforcement",
         "resolver_auth", "owner_team_id", "project_id",
     )
 
@@ -3313,6 +3335,157 @@ class AuthorityResolutionManager(SearchableAsset):
                 d["message"] or d["duty"] for d in pending), pending, None, []
         return VERDICT_APPROVED, "all checks passed", [], None, []
 
+    # ------------------------------------------------- policy-basis gate (A1)
+
+    @staticmethod
+    def _aware(value: Optional[datetime]) -> Optional[datetime]:
+        if value is None:
+            return None
+        return value if value.tzinfo is not None else value.replace(tzinfo=timezone.utc)
+
+    @staticmethod
+    def _version_key(version: Any) -> Tuple[int, ...]:
+        """A version string as numbers, so 1.10 is newer than 1.9. Unnumbered versions sort first."""
+        parts = re.findall(r"\d+", str(version or ""))
+        return tuple(int(p) for p in parts) or (0,)
+
+    def basis_problems(self, db: Session, relation: AuthorityRelationDb, at: Optional[datetime] = None) -> List[str]:
+        """The basis problems of the AR's cited policy reference at ``at`` (default now), in order.
+
+        ``uncited`` when no reference is cited. ``expired`` / ``not_yet_valid`` from its validity
+        window. ``superseded`` when another version of the same reference family names it as its
+        parent, or carries a higher version number. The reference's own status plays no part:
+        references are metadata (see :mod:`src.controller.authority_policy_manager`).
+        """
+        at = self._aware(at) or self._aware(self._now())
+        policy_id = getattr(relation, "authority_policy_id", None)
+        policy = authority_policy_repo.get(db, policy_id) if policy_id else None
+        if policy is None:
+            return [BASIS_UNCITED]
+        problems: List[str] = []
+        end, start = self._aware(policy.valid_to), self._aware(policy.valid_from)
+        if end is not None and at >= end:
+            problems.append(BASIS_EXPIRED)
+        if start is not None and at < start:
+            problems.append(BASIS_NOT_YET_VALID)
+        family = authority_policy_repo.get_family_versions(db, family_id=policy.version_family_id or policy.id)
+        mine = self._version_key(policy.version)
+        if any(v.id != policy.id and (v.parent_policy_id == policy.id or self._version_key(v.version) > mine)
+               for v in family):
+            problems.append(BASIS_SUPERSEDED)
+        return problems
+
+    @staticmethod
+    def _basis_mode(db: Session, relation: AuthorityRelationDb) -> str:
+        """The AR's own basis mode when set (Admin override), else the app setting."""
+        own = getattr(relation, "authority_basis_enforcement", None)
+        return own if own in asettings.BASIS_MODES else asettings.basis_mode(db)
+
+    @staticmethod
+    def _basis_exception_covers(relation: AuthorityRelationDb, gating: List[str]) -> Optional[Dict[str, Any]]:
+        """The recorded exception when it covers every gating problem of the cited reference now."""
+        exc = getattr(relation, "basis_exception", None)
+        if not isinstance(exc, dict) or exc.get("policy_id") != relation.authority_policy_id:
+            return None
+        return exc if set(gating) <= set(exc.get("problems") or []) else None
+
+    def _basis_gate(
+        self, db: Session, relation: AuthorityRelationDb,
+        verdict: str, reason: str, own_pending: List[Dict[str, Any]],
+    ) -> Tuple[str, str, List[Dict[str, Any]], Dict[str, Any], Optional[str]]:
+        """Apply the policy-basis setting to an approval or a conditional. Returns
+        ``(verdict, reason, own_pending, basis, reason_code)``; ``basis`` is the record for provenance.
+
+        ``off``: nothing gated. ``conditional``: an expired, not-yet-valid or superseded reference
+        makes an approval conditional on ``confirm_basis_exception`` (a recorded exception fulfils
+        it); a missing reference does not gate. ``strict``: the same problems, and a missing
+        reference too, refuse the decision (``no_authority``, coded ``basis_<problem>``). A
+        recorded exception does not lift a strict refusal. A verdict that is already a refusal
+        (denied, conflict, indeterminate) is left as it is.
+        """
+        mode = self._basis_mode(db, relation)
+        problems = self.basis_problems(db, relation)
+        basis: Dict[str, Any] = {"mode": mode, "problems": problems, "outcome": "clear"}
+        if mode == asettings.BASIS_OFF:
+            gating: List[str] = []
+        elif mode == asettings.BASIS_STRICT:
+            gating = list(problems)
+        else:
+            gating = [p for p in problems if p != BASIS_UNCITED]
+        if not problems:
+            return verdict, reason, own_pending, basis, None
+        if not gating:
+            basis["outcome"] = "not_gated"
+            return verdict, reason, own_pending, basis, None
+        if verdict not in (VERDICT_APPROVED, VERDICT_CONDITIONAL):
+            basis["outcome"] = "not_needed"
+            return verdict, reason, own_pending, basis, None
+        text = "; ".join(BASIS_PROBLEM_TEXT[p] for p in gating)
+        if mode == asettings.BASIS_STRICT:
+            basis["outcome"] = "refused"
+            return (VERDICT_NO_AUTHORITY, f"The policy basis does not hold: {text}.", [], basis,
+                    REASON_BASIS_PREFIX + gating[0])
+        exc = self._basis_exception_covers(relation, gating)
+        if exc is not None:
+            basis.update({"outcome": "excepted", "exception": {
+                "recorded_by": exc.get("recorded_by"), "recorded_at": exc.get("recorded_at")}})
+            return verdict, reason, own_pending, basis, None
+        basis["outcome"] = "conditional"
+        duty: Dict[str, Any] = {
+            "duty": DUTY_CONFIRM_BASIS_EXCEPTION,
+            "message": f"Confirm an exception to the policy basis: {text}",
+            "basis": gating,
+        }
+        return VERDICT_CONDITIONAL, reason, own_pending + [duty], basis, None
+
+    def record_basis_exception(
+        self, db: Session, relation_id: str, *, caller_is_admin: bool,
+        recorded_by: Optional[str], notes: Optional[str] = None,
+    ) -> Optional[AuthorityRelationDb]:
+        """Record an exception to the policy-basis gate for the problems the cited reference has now.
+
+        Admin only. It binds to the cited reference and the problems it has now: a new problem,
+        or another reference, needs a new exception. Returns None when the AR does not exist.
+        """
+        if not caller_is_admin:
+            raise AuthorityPermissionError(
+                "Only an Admin can record a policy-basis exception.",
+                field="basis_exception", required_level="Admin",
+            )
+        relation = authority_relation_repo.get(db, relation_id)
+        if relation is None:
+            return None
+        gating = [p for p in self.basis_problems(db, relation) if p != BASIS_UNCITED]
+        if not gating:
+            raise AuthorityInvalidError(
+                "The cited policy reference holds now, so there is no basis exception to record.",
+                reason="basis_holds",
+            )
+        exception = {
+            "policy_id": relation.authority_policy_id,
+            "problems": gating,
+            "recorded_by": recorded_by,
+            "recorded_at": self._now().isoformat(),
+            "notes": (notes or "").strip() or None,
+        }
+        relation = authority_relation_repo.update(db, db_obj=relation, obj_in={"basis_exception": exception})
+        self._log_timeline(db, relation_id, f"Policy-basis exception recorded ({', '.join(gating)}) by {recorded_by or 'an Admin'}.")
+        return relation
+
+    def clear_basis_exception(self, db: Session, relation_id: str, *, caller_is_admin: bool) -> Optional[AuthorityRelationDb]:
+        """Withdraw a recorded basis exception. Admin only."""
+        if not caller_is_admin:
+            raise AuthorityPermissionError(
+                "Only an Admin can withdraw a policy-basis exception.",
+                field="basis_exception", required_level="Admin",
+            )
+        relation = authority_relation_repo.get(db, relation_id)
+        if relation is None:
+            return None
+        relation = authority_relation_repo.update(db, db_obj=relation, obj_in={"basis_exception": None})
+        self._log_timeline(db, relation_id, "Policy-basis exception withdrawn.")
+        return relation
+
     def _check_scope(
         self, relation: AuthorityRelationDb, req: Dict[str, Any], rctx: "_ResolveCtx",
     ) -> Tuple[bool, str, List[Dict[str, Any]]]:
@@ -3533,20 +3706,30 @@ class AuthorityResolutionManager(SearchableAsset):
         facts = facts_read.values if facts_read is not None else None
         verdict, reason, own_pending, decision_code, missing_fields = self._decide(
             relation, req, resolved_refs, policy_label, policy_ref, facts=facts)
+        # The policy-basis gate (A1) may make an approval conditional, or refuse it.
+        verdict, reason, own_pending, basis, basis_code = self._basis_gate(db, relation, verdict, reason, own_pending)
         # A conditional prerequisite's duties are this decision's duties too.
         pending = [d for e in chain for d in (e.get("pending_duties") or [])] + own_pending
         if verdict == VERDICT_APPROVED and pending:
             verdict = VERDICT_CONDITIONAL
             reason = "permitted once duties are fulfilled: " + ", ".join(
                 d.get("message") or d["duty"] for d in pending)
+        elif verdict == VERDICT_CONDITIONAL and basis.get("outcome") == "conditional":
+            reason = "permitted once duties are fulfilled: " + ", ".join(
+                d.get("message") or d["duty"] for d in pending)
+        if verdict == VERDICT_NO_AUTHORITY and basis.get("outcome") == "refused":
+            pending = []
         out = self._finalize_resolve(
             db, relation, req, verdict, reason, chain, resolved_refs, record,
             scope_check=scope_results, pending_duties=pending, own_pending_duties=own_pending,
-            policy=citation, facts=facts_read, missing_fields=missing_fields,
+            policy=citation, facts=facts_read, missing_fields=missing_fields, basis=basis,
         )
+        out["basis"] = basis
         if missing_fields:
             out["missing_fields"] = missing_fields
-        if decision_code:
+        if basis_code:
+            out["reason_code"] = basis_code
+        elif decision_code:
             out["reason_code"] = decision_code
         if verdict == VERDICT_NO_AUTHORITY and reason == NO_ENABLED_CHECKS_MESSAGE:
             out["reason_code"] = REASON_NO_ENABLED_CHECKS
@@ -3656,6 +3839,7 @@ class AuthorityResolutionManager(SearchableAsset):
         policy: Any = _UNSET,
         facts: Optional[FactsRead] = None,
         missing_fields: Optional[List[str]] = None,
+        basis: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         pending_duties = pending_duties or []
         # The cited reference and its clause labels: what the decision was grounded in,
@@ -3663,7 +3847,7 @@ class AuthorityResolutionManager(SearchableAsset):
         if policy is _UNSET:
             policy = self._policy_citation(db, relation)
         provenance: Optional[Dict[str, Any]] = None
-        if chain or resolved_refs or scope_check or pending_duties or policy or facts is not None or missing_fields:
+        if chain or resolved_refs or scope_check or pending_duties or policy or facts is not None or missing_fields or basis is not None:
             provenance = {}
             if policy:
                 provenance["policy"] = policy
@@ -3678,6 +3862,9 @@ class AuthorityResolutionManager(SearchableAsset):
             if missing_fields:
                 # The request fields the verdict was indeterminate for (the caller supplies them).
                 provenance["missing_fields"] = list(missing_fields)
+            if basis is not None:
+                # The policy-basis check at decision time: the mode, the problems, what the gate did.
+                provenance["basis"] = basis
             if facts is not None:
                 # The facts the verdict read, as they stood at the resolve (ADM section 4.2).
                 provenance["facts"] = {"at": self._now().isoformat(), "values": facts.values, "gaps": facts.gaps}
@@ -4017,6 +4204,8 @@ class AuthorityResolutionManager(SearchableAsset):
             "evidence_slice": relation.evidence_slice,
             "adm_schema_override": relation.adm_schema_override,
             "adm_schema": self.effective_schema(db, relation),
+            "authority_basis_enforcement": getattr(relation, "authority_basis_enforcement", None),
+            "basis_exception": getattr(relation, "basis_exception", None),
             "dna_magnitude": relation.dna_magnitude,
             "dna_position": relation.dna_position,
             "dna_direction": relation.dna_direction,

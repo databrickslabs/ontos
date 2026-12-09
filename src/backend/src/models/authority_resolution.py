@@ -5,7 +5,7 @@ ORM-mode across Pydantic versions; these models are primarily for request
 validation and typed response shapes.
 """
 from datetime import datetime
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Literal, Optional
 
 from pydantic import BaseModel, Field, field_validator
 
@@ -138,6 +138,8 @@ class AuthorityRelationCreate(BaseModel):
     evidence_slice: Optional[EvidenceSlice] = None
     # Admin-only: another ADM v0.4 conformant schema ("catalog.schema") for this AR.
     adm_schema_override: Optional[str] = Field(None, max_length=255)
+    # Admin-only: this AR's policy-basis gate. None = the app setting (authority_basis_enforcement).
+    authority_basis_enforcement: Optional[Literal["off", "conditional", "strict"]] = None
     dna_max_threshold: float = Field(0.3, ge=0, le=1, allow_inf_nan=False)
     dna_scoring_config: Optional[Dict[str, Any]] = None
     schedule_cron: Optional[str] = None
@@ -184,6 +186,7 @@ class AuthorityRelationUpdate(BaseModel):
     decision_logic: Optional[Dict[str, Any]] = None
     evidence_slice: Optional[EvidenceSlice] = None
     adm_schema_override: Optional[str] = Field(None, max_length=255)
+    authority_basis_enforcement: Optional[Literal["off", "conditional", "strict"]] = None
     dna_max_threshold: Optional[float] = Field(None, ge=0, le=1, allow_inf_nan=False)
     dna_scoring_config: Optional[Dict[str, Any]] = None
     schedule_cron: Optional[str] = None
@@ -207,6 +210,18 @@ class NewVersionRequest(BaseModel):
 
 class StatusChangeRequest(BaseModel):
     status: str                                 # active|draft|needs_review|retired
+
+
+class AuthoritySettingsUpdate(BaseModel):
+    """The app-wide Authority Resolution settings. A field left out is not changed."""
+    authority_basis_enforcement: Optional[Literal["off", "conditional", "strict"]] = None
+    authority_require_three_functions: Optional[bool] = None
+    authority_dna_max_age_days: Optional[int] = Field(None, ge=1, le=3650)
+
+
+class BasisExceptionInput(BaseModel):
+    """Why an Admin accepts the policy-basis problems of an AR's cited reference."""
+    notes: Optional[str] = Field(None, max_length=2000)
 
 
 class AdmSchemaUpdate(BaseModel):

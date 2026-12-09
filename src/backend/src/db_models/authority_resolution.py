@@ -93,6 +93,10 @@ class AuthorityRelationDb(Base):
     # ``adm_schema_override`` (Admin-only, conformance-checked) names another ADM schema.
     evidence_slice = Column(JSON, nullable=True)
     adm_schema_override = Column(String, nullable=True)  # "catalog.schema"
+    # Per-AR override of the policy-basis gate (off|conditional|strict); NULL = the app setting.
+    authority_basis_enforcement = Column(String, nullable=True)
+    # The recorded exception to the basis gate ({policy_id, problems, recorded_by, recorded_at, notes}).
+    basis_exception = Column(JSON, nullable=True)
 
     # --- DNA-Coefficient (aggregate, rolled up from decisions/evidence) -----
     # dna_magnitude: share of sampled decisions that diverge on any dimension (0 = best).

@@ -211,14 +211,16 @@
       "minuteOfHour": "Minute der Stunde",
       "recomputeFrequency": "Häufigkeit der Neuberechnung",
       "dnaMaxThreshold": "Maximaler DNA-Coefficient für die Aktivierung",
-      "admSchemaOverride": "__TODO__ Schema override (catalog.schema)"
+      "admSchemaOverride": "__TODO__ Schema override (catalog.schema)",
+      "basisEnforcement": "__TODO__ Policy-basis enforcement"
     },
     "hints": {
       "slug": "Stabiler Schlüssel, mit dem Agenten dieses AR aufrufen. Wird von allen Versionen der Familie geteilt.",
       "authorityRelation": "Das ARF-Tupel: <strong>Wer</strong> (Akteursrolle + Signaturidentität) darf welche <strong>Aktion</strong> auf welchem <strong>Objekt</strong> ausführen.",
       "dnaMaxThreshold": "Die Divergenz-Obergrenze. Der DNA-Coefficient misst, wie stark vergangene Entscheidungen von dieser Regel <strong>abweichen</strong> (0,0 = perfekte Übereinstimmung, höher = schlechter). Das AR kann nur aktiviert werden, solange der gemessene Wert höchstens dieser Obergrenze entspricht; ein aktives AR, das später darüber driftet, wird automatisch als <strong>Überprüfung erforderlich</strong> markiert.",
       "mcpResolverCredentials": "<strong>OBO:</strong> MCP-Tools laufen mit den eigenen Berechtigungen des Aufrufers; ein Aufrufer ohne weitergeleitetes Token erhält no_authority. <strong>Service Principal der App:</strong> Tools laufen für jeden Aufrufer als die Ontos-App, sodass das Ergebnis nicht mehr davon abhängt, wer fragt. Verwenden Sie dies nur, wenn das Tool Daten sehen muss, die Aufrufer nicht sehen können.",
-      "mcpNoCallerToken": "Es wurde kein Aufrufer-Token weitergeleitet, daher wurde diese Liste als Service Principal der Ontos-App abgerufen. Aufrufer eines OBO-authentifizierten AR haben möglicherweise keinen Zugriff auf diese Dienste."
+      "mcpNoCallerToken": "Es wurde kein Aufrufer-Token weitergeleitet, daher wurde diese Liste als Service Principal der Ontos-App abgerufen. Aufrufer eines OBO-authentifizierten AR haben möglicherweise keinen Zugriff auf diese Dienste.",
+      "basisEnforcement": "__TODO__ Admin only. Overrides the app setting for this Authority Relation: what an expired, not-yet-valid or superseded policy reference does to a decision."
     },
     "sections": {
       "authorityRelation": "Authority Relation",
@@ -363,6 +365,9 @@
         "windowDaysRange": "__TODO__ Enter a whole number of days from {{min}} to {{max}}.",
         "sampleSizeRange": "__TODO__ Enter a whole number from {{min}} to {{max}}."
       }
+    },
+    "basisEnforcement": {
+      "appSetting": "__TODO__ Use the app setting"
     }
   },
   "criteria": {
@@ -838,5 +843,24 @@
     "dimensionMagnitude": "__TODO__ magnitude {{value}}",
     "definitionNote": "__TODO__ Definition completeness. Shown for information; it does not gate activation.",
     "legacyNote": "__TODO__ Measured before ADM evidence (legacy run). Only the magnitude per dimension is known; no signed position."
+  },
+  "appSettings": {
+    "title": "__TODO__ Authority Resolution settings",
+    "description": "__TODO__ App-wide settings for the Authority Resolution framework. Only an Admin can change them.",
+    "saved": "__TODO__ Authority Resolution settings saved.",
+    "adminOnly": "__TODO__ Only an Admin can change these settings.",
+    "basis": {
+      "label": "__TODO__ Policy-basis enforcement",
+      "options": {
+        "off": "__TODO__ Off",
+        "conditional": "__TODO__ Conditional (recommended)",
+        "strict": "__TODO__ Strict"
+      },
+      "hint": {
+        "off": "__TODO__ The policy reference's validity is ignored when deciding.",
+        "conditional": "__TODO__ An approval on an expired, not-yet-valid or superseded policy reference becomes conditional on a recorded basis exception. An AR that cites no reference is still approved.",
+        "strict": "__TODO__ An expired, not-yet-valid or superseded policy reference, or no reference at all, refuses the decision. A recorded exception does not lift the refusal."
+      }
+    }
   }
 }

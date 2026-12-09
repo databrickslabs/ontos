@@ -271,6 +271,10 @@ export interface AuthorityRelation {
   adm_schema_override?: string | null;
   // The EFFECTIVE schema: the override, else the shared one. Null when neither is set.
   adm_schema?: string | null;
+  // Per-AR policy-basis gate override (Admin-only); null = the app setting.
+  authority_basis_enforcement?: 'off' | 'conditional' | 'strict' | null;
+  // The recorded exception to the basis gate, when an Admin accepted the policy-basis problems.
+  basis_exception?: { policy_id: string; problems: string[]; recorded_by?: string | null; recorded_at?: string; notes?: string | null } | null;
   dna_magnitude?: number | null;     // 0..1, share of sampled decisions that diverge; the ceiling gates on it
   dna_position?: number | null;      // -1..+1 combined signed position
   dna_direction?: string | null;
@@ -491,6 +495,7 @@ export interface AuthorityRelationCreate {
   decision_logic?: Record<string, any>;
   evidence_slice?: EvidenceSlice;
   adm_schema_override?: string | null;
+  authority_basis_enforcement?: 'off' | 'conditional' | 'strict' | null;
   dna_max_threshold?: number;
   domain_ids?: string[];
   primary_domain_id?: string | null;

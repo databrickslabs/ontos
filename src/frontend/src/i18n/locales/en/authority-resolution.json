@@ -211,14 +211,16 @@
       "minuteOfHour": "Minute of hour",
       "recomputeFrequency": "Recompute frequency",
       "dnaMaxThreshold": "Max DNA-Coefficient to activate",
-      "admSchemaOverride": "Schema override (catalog.schema)"
+      "admSchemaOverride": "Schema override (catalog.schema)",
+      "basisEnforcement": "Policy-basis enforcement"
     },
     "hints": {
       "slug": "Stable key agents use to call this AR. Shared by every version of the family.",
       "authorityRelation": "The ARF tuple: <strong>who</strong> (actor role + signing identity) may perform which <strong>action</strong> on which <strong>object</strong>.",
       "dnaMaxThreshold": "The divergence ceiling. The DNA-Coefficient measures how far past decisions <strong>diverge</strong> from this rule (0.0 = perfect match, higher = worse). The AR can be activated only while its measured value stays at or below this ceiling; an active AR that later drifts above it is auto-flagged <strong>Needs Review</strong>.",
       "mcpResolverCredentials": "<strong>OBO:</strong> MCP tools run with the caller's own permissions; a caller without a forwarded token gets no_authority. <strong>App service principal:</strong> tools run as the Ontos app for every caller, so the result no longer depends on who is asking. Only use this when the tool must see data callers cannot.",
-      "mcpNoCallerToken": "No caller token was forwarded, so this list was fetched as the Ontos app service principal. Callers of an OBO-authenticated AR may not have access to these services."
+      "mcpNoCallerToken": "No caller token was forwarded, so this list was fetched as the Ontos app service principal. Callers of an OBO-authenticated AR may not have access to these services.",
+      "basisEnforcement": "Admin only. Overrides the app setting for this Authority Relation: what an expired, not-yet-valid or superseded policy reference does to a decision."
     },
     "sections": {
       "authorityRelation": "Authority Relation",
@@ -363,6 +365,9 @@
         "windowDaysRange": "Enter a whole number of days from {{min}} to {{max}}.",
         "sampleSizeRange": "Enter a whole number from {{min}} to {{max}}."
       }
+    },
+    "basisEnforcement": {
+      "appSetting": "Use the app setting"
     }
   },
   "criteria": {
@@ -838,5 +843,24 @@
     "dimensionMagnitude": "magnitude {{value}}",
     "definitionNote": "Definition completeness. Shown for information; it does not gate activation.",
     "legacyNote": "Measured before ADM evidence (legacy run). Only the magnitude per dimension is known; no signed position."
+  },
+  "appSettings": {
+    "title": "Authority Resolution settings",
+    "description": "App-wide settings for the Authority Resolution framework. Only an Admin can change them.",
+    "saved": "Authority Resolution settings saved.",
+    "adminOnly": "Only an Admin can change these settings.",
+    "basis": {
+      "label": "Policy-basis enforcement",
+      "options": {
+        "off": "Off",
+        "conditional": "Conditional (recommended)",
+        "strict": "Strict"
+      },
+      "hint": {
+        "off": "The policy reference's validity is ignored when deciding.",
+        "conditional": "An approval on an expired, not-yet-valid or superseded policy reference becomes conditional on a recorded basis exception. An AR that cites no reference is still approved.",
+        "strict": "An expired, not-yet-valid or superseded policy reference, or no reference at all, refuses the decision. A recorded exception does not lift the refusal."
+      }
+    }
   }
 }

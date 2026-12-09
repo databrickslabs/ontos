@@ -211,14 +211,16 @@
       "minuteOfHour": "分",
       "recomputeFrequency": "再計算の頻度",
       "dnaMaxThreshold": "有効化に必要な DNA-Coefficient の上限",
-      "admSchemaOverride": "__TODO__ Schema override (catalog.schema)"
+      "admSchemaOverride": "__TODO__ Schema override (catalog.schema)",
+      "basisEnforcement": "__TODO__ Policy-basis enforcement"
     },
     "hints": {
       "slug": "エージェントがこの AR を呼び出すための固定キー。ファミリー内のすべてのバージョンで共通です。",
       "authorityRelation": "ARF タプル: <strong>誰が</strong>（アクターのロール + 署名 ID）、どの<strong>オブジェクト</strong>に対して、どの<strong>アクション</strong>を実行できるか。",
       "dnaMaxThreshold": "乖離の上限。DNA-Coefficient は、過去の決定がこのルールからどれだけ<strong>乖離</strong>しているかを測定します（0.0 = 完全一致、値が大きいほど悪い）。AR は、測定値がこの上限以下の間のみ有効化できます。有効な AR の値が後から上限を超えた場合は、自動的に<strong>要レビュー</strong>としてフラグが付きます。",
       "mcpResolverCredentials": "<strong>OBO:</strong> MCP ツールは呼び出し元自身の権限で実行されます。トークンが転送されない呼び出し元には no_authority が返されます。<strong>アプリのサービスプリンシパル:</strong> ツールはすべての呼び出し元に対して Ontos アプリとして実行されるため、結果は問い合わせ元に依存しなくなります。呼び出し元が参照できないデータをツールが参照する必要がある場合にのみ使用してください。",
-      "mcpNoCallerToken": "呼び出し元のトークンが転送されなかったため、この一覧は Ontos アプリのサービスプリンシパルとして取得されました。OBO 認証の AR の呼び出し元は、これらのサービスにアクセスできない可能性があります。"
+      "mcpNoCallerToken": "呼び出し元のトークンが転送されなかったため、この一覧は Ontos アプリのサービスプリンシパルとして取得されました。OBO 認証の AR の呼び出し元は、これらのサービスにアクセスできない可能性があります。",
+      "basisEnforcement": "__TODO__ Admin only. Overrides the app setting for this Authority Relation: what an expired, not-yet-valid or superseded policy reference does to a decision."
     },
     "sections": {
       "authorityRelation": "Authority Relation",
@@ -363,6 +365,9 @@
         "windowDaysRange": "__TODO__ Enter a whole number of days from {{min}} to {{max}}.",
         "sampleSizeRange": "__TODO__ Enter a whole number from {{min}} to {{max}}."
       }
+    },
+    "basisEnforcement": {
+      "appSetting": "__TODO__ Use the app setting"
     }
   },
   "criteria": {
@@ -838,5 +843,24 @@
     "dimensionMagnitude": "__TODO__ magnitude {{value}}",
     "definitionNote": "__TODO__ Definition completeness. Shown for information; it does not gate activation.",
     "legacyNote": "__TODO__ Measured before ADM evidence (legacy run). Only the magnitude per dimension is known; no signed position."
+  },
+  "appSettings": {
+    "title": "__TODO__ Authority Resolution settings",
+    "description": "__TODO__ App-wide settings for the Authority Resolution framework. Only an Admin can change them.",
+    "saved": "__TODO__ Authority Resolution settings saved.",
+    "adminOnly": "__TODO__ Only an Admin can change these settings.",
+    "basis": {
+      "label": "__TODO__ Policy-basis enforcement",
+      "options": {
+        "off": "__TODO__ Off",
+        "conditional": "__TODO__ Conditional (recommended)",
+        "strict": "__TODO__ Strict"
+      },
+      "hint": {
+        "off": "__TODO__ The policy reference's validity is ignored when deciding.",
+        "conditional": "__TODO__ An approval on an expired, not-yet-valid or superseded policy reference becomes conditional on a recorded basis exception. An AR that cites no reference is still approved.",
+        "strict": "__TODO__ An expired, not-yet-valid or superseded policy reference, or no reference at all, refuses the decision. A recorded exception does not lift the refusal."
+      }
+    }
   }
 }

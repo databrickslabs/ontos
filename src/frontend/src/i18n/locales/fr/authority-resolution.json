@@ -211,14 +211,16 @@
       "minuteOfHour": "Minute de l'heure",
       "recomputeFrequency": "Fréquence de recalcul",
       "dnaMaxThreshold": "DNA-Coefficient maximal pour activer",
-      "admSchemaOverride": "__TODO__ Schema override (catalog.schema)"
+      "admSchemaOverride": "__TODO__ Schema override (catalog.schema)",
+      "basisEnforcement": "__TODO__ Policy-basis enforcement"
     },
     "hints": {
       "slug": "Clé stable utilisée par les agents pour appeler cette AR. Partagée par toutes les versions de la famille.",
       "authorityRelation": "Le tuple ARF : <strong>qui</strong> (rôle de l'acteur + identité de signature) peut effectuer quelle <strong>action</strong> sur quel <strong>objet</strong>.",
       "dnaMaxThreshold": "Le plafond de divergence. Le DNA-Coefficient mesure dans quelle mesure les décisions passées <strong>divergent</strong> de cette règle (0,0 = correspondance parfaite, plus élevé = pire). L'AR ne peut être activée que tant que sa valeur mesurée reste au niveau de ce plafond ou en dessous ; une AR active qui dérive ensuite au-dessus est automatiquement marquée <strong>À réviser</strong>.",
       "mcpResolverCredentials": "<strong>OBO :</strong> les outils MCP s'exécutent avec les permissions propres de l'appelant ; un appelant sans jeton transmis obtient no_authority. <strong>Principal de service de l'application :</strong> les outils s'exécutent en tant qu'application Ontos pour chaque appelant, si bien que le résultat ne dépend plus de qui pose la question. À n'utiliser que lorsque l'outil doit voir des données auxquelles les appelants n'ont pas accès.",
-      "mcpNoCallerToken": "Aucun jeton d'appelant n'a été transmis ; cette liste a donc été récupérée en tant que principal de service de l'application Ontos. Les appelants d'une AR authentifiée par OBO peuvent ne pas avoir accès à ces services."
+      "mcpNoCallerToken": "Aucun jeton d'appelant n'a été transmis ; cette liste a donc été récupérée en tant que principal de service de l'application Ontos. Les appelants d'une AR authentifiée par OBO peuvent ne pas avoir accès à ces services.",
+      "basisEnforcement": "__TODO__ Admin only. Overrides the app setting for this Authority Relation: what an expired, not-yet-valid or superseded policy reference does to a decision."
     },
     "sections": {
       "authorityRelation": "Relation d'autorité",
@@ -363,6 +365,9 @@
         "windowDaysRange": "__TODO__ Enter a whole number of days from {{min}} to {{max}}.",
         "sampleSizeRange": "__TODO__ Enter a whole number from {{min}} to {{max}}."
       }
+    },
+    "basisEnforcement": {
+      "appSetting": "__TODO__ Use the app setting"
     }
   },
   "criteria": {
@@ -838,5 +843,24 @@
     "dimensionMagnitude": "__TODO__ magnitude {{value}}",
     "definitionNote": "__TODO__ Definition completeness. Shown for information; it does not gate activation.",
     "legacyNote": "__TODO__ Measured before ADM evidence (legacy run). Only the magnitude per dimension is known; no signed position."
+  },
+  "appSettings": {
+    "title": "__TODO__ Authority Resolution settings",
+    "description": "__TODO__ App-wide settings for the Authority Resolution framework. Only an Admin can change them.",
+    "saved": "__TODO__ Authority Resolution settings saved.",
+    "adminOnly": "__TODO__ Only an Admin can change these settings.",
+    "basis": {
+      "label": "__TODO__ Policy-basis enforcement",
+      "options": {
+        "off": "__TODO__ Off",
+        "conditional": "__TODO__ Conditional (recommended)",
+        "strict": "__TODO__ Strict"
+      },
+      "hint": {
+        "off": "__TODO__ The policy reference's validity is ignored when deciding.",
+        "conditional": "__TODO__ An approval on an expired, not-yet-valid or superseded policy reference becomes conditional on a recorded basis exception. An AR that cites no reference is still approved.",
+        "strict": "__TODO__ An expired, not-yet-valid or superseded policy reference, or no reference at all, refuses the decision. A recorded exception does not lift the refusal."
+      }
+    }
   }
 }

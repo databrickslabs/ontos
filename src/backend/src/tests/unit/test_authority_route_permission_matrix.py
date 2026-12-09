@@ -62,6 +62,11 @@ MATRIX = {
     ("PUT", "/api/authority/adm-schema"): AD,
     ("GET", "/api/authority/adm-schema/ddl"): RO,
     ("GET", "/api/authority/adm-schema/demo-seed"): RO,
+    # ARF 1.2.0 beta (#1294 author feedback A1): the policy-basis gate and the app settings.
+    ("GET", "/api/authority/settings"): RO,
+    ("PUT", "/api/authority/settings"): AD,
+    ("POST", "/api/authority/relations/{relation_id}/basis-exception"): AD,
+    ("DELETE", "/api/authority/relations/{relation_id}/basis-exception"): AD,
     ("POST", "/api/authority/recompute-scheduled"): AD,
     ("GET", "/api/authority/relations/{relation_id}/review-tracking"): RO,
     ("GET", "/api/authority/relations/{relation_id}/review-context"): RO,

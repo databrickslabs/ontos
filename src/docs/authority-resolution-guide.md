@@ -149,10 +149,15 @@ Maturity gates are Compliance-style checks. They report whether an AR meets a le
 A policy reference points at the source document an authority rests on: the name, an external id, a description, a version, valid-from and valid-to dates, an optional URL and an owner team.
 
 - **References are shared.** One reference, one record per source-document version, can be cited by many ARs. The **cited-by** list shows which ARs cite it.
-- **References are not enforced.** Nothing is approved, nothing is blocked, and there is no approve or withdraw step. An expired reference does not stop a resolve on its own.
+- **References are metadata, with one configurable gate.** Nothing is approved or blocked by a reference's status, and there is no approve or withdraw step. What an expired, not-yet-valid or superseded reference does to a decision is the **policy-basis enforcement** setting (Settings › Maturity Levels, Authority Resolution settings; the default is `conditional`):
+  - `off`: the reference's validity is ignored when deciding.
+  - `conditional` (default): an approval on a bad basis becomes `conditional` with the pending duty `confirm_basis_exception`. An Admin accepts the basis problems with a recorded exception, which fulfils the duty. A new problem (for example a newer version of the reference) needs a new exception. An AR that cites no reference is not gated in this mode.
+  - `strict`: a bad basis, or no reference at all, refuses the decision with `no_authority` and a coded `reason_code` (`basis_expired`, `basis_not_yet_valid`, `basis_superseded` or `basis_uncited`). A recorded exception does not lift the refusal.
+
+  An Admin can set a different mode on one AR. The decision records the basis check in its provenance (`basis`: the mode, the problems and what the gate did).
 - **Editing and deleting.** Create, edit and delete need Read-write. A reference cited by any AR version cannot be deleted (409, `authority_policy_in_use`); remove the citations first.
 - **Clause labels are free text.** Decision reasons cite the clause as `[ref version §x]`. Ontos does not validate the label against the source document.
-- **Expiry is exposed to checks.** `policy_ref.cited`, `policy_ref.valid_from`, `policy_ref.valid_to` and `policy_ref.expired` are readable by checks. Enforcing expiry is the author's choice per AR: add the window template as a decision check (enforced at resolve) or as a Maturity gate (reported).
+- **Expiry is exposed to checks.** `policy_ref.cited`, `policy_ref.valid_from`, `policy_ref.valid_to` and `policy_ref.expired` are readable by checks. A check can also enforce the window per AR: add the window template as a decision check (enforced at resolve) or as a Maturity gate (reported).
 - **The approvers verify the reference themselves** by reading the document and checking it against the AR's values.
 
 ## Resolving a decision
@@ -183,7 +188,7 @@ The feature is `authority-resolution` in Settings › Roles. Four levels:
 | **None** | No access. |
 | **Read-only** | View ARs, policy references, decisions and DNA runs. Resolve. A resolve is not recorded. |
 | **Read-write** | Everything in Read-only, plus: author drafts, run DNA, re-evaluate maturity, start and submit reviews and affirmations, record resolves, use the MCP write tools. |
-| **Admin** | Everything in Read-write, plus: activate and retire, set the DNA ceiling, set `app_sp` references, set the shared ADM schema and per-AR overrides, delete ARs, recompute all. |
+| **Admin** | Everything in Read-write, plus: activate and retire, set the DNA ceiling, set `app_sp` references, set the shared ADM schema and per-AR overrides, set the policy-basis enforcement (app-wide and per AR), record or withdraw a basis exception, delete ARs, recompute all. |
 
 Separation of duties applies on top of these levels (see above).
 
@@ -210,7 +215,7 @@ The `actor_identity` an agent passes is a **claim**. Ontos checks it against `so
 
 - **Single DNA instrument.** The DNA-Coefficient is measured from the decision log only. Verifiable (signed) decisions are 1.3.0.
 - **No AR chains yet.** Chains of relations, document extraction and signed decision tokens are 1.3.0.
-- **Policy references are not enforced.** They are metadata. Enforcing them (approval, lifecycle gates) is 1.3.0.
+- **Policy references are metadata.** Only the policy-basis gate reads their validity (see [Policy references](#policy-references)). Enforcing them through approval and lifecycle gates is 1.3.0.
 - **Fact gaps fail closed.** Facts that are absent or fail to read are UNKNOWN at resolve time, and a rule that reads one does not pass. Gap codes are returned as `fact_gaps` in the resolve result and in MCP output (see the [ADM schema setup](/user-docs/authority-resolution-adm-setup#facts-available-to-checks)).
 - **Three or more dimensions are bars, not a radar chart.**
 - **Translations are pending** for non-English locales. Strings without a translation show the English text.

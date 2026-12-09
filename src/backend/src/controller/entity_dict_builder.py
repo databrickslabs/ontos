@@ -95,6 +95,12 @@ def build_data_product_dicts(db: Session, product_ids: Iterable[Any]) -> Dict[st
         base["entity_type"] = "DataProduct"
         base["type"] = "data_product"
         base["owner"] = product.owner_team_id
+        # The product type by key (e.g. WHERE p.product_type = 'source-aligned'); the
+        # product_type_id column is a UUID, which a rule's string literal never equals
+        ptype = getattr(product, "product_type", None)
+        base["product_type"] = ptype.key if ptype is not None else None
+        if base.get("product_type_id") is not None:
+            base["product_type_id"] = str(base["product_type_id"])
 
         # Description fields. ``description`` is the purpose text, as compliance rules read it.
         desc = product.description

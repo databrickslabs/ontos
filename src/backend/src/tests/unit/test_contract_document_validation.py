@@ -53,8 +53,15 @@ def test_an_existing_team_is_the_owner(db_session: Session):
     db_session.add(TeamDb(id=str(uuid.uuid4()), name="sales-data", created_by="t", updated_by="t"))
     _policy(db_session, "MATCH (c:data_contract) ASSERT c.has_owner = true")
 
-    assert validate_contract_document(db_session, _doc(team={"name": "sales-data"}))["valid"]
-    unknown = validate_contract_document(db_session, _doc(team={"name": "nobody"}))
+    assert validate_contract_document(db_session, _doc(
+        customProperties=[{"property": "ontosOwnerTeam", "value": "sales-data"}]))["valid"]
+    # owner (upload's legacy spelling) names the team too, though the ODCS schema doesn't know it
+    legacy = validate_contract_document(db_session, _doc(owner="sales-data"))
+    assert [p["status"] for p in legacy["policies"]] == ["passed"]
+    assert any("'owner' was unexpected" in e for e in legacy["errors"])
+    # team.name lists the members' team; upload doesn't take it as the owner team
+    assert not validate_contract_document(db_session, _doc(team={"name": "sales-data"}))["valid"]
+    unknown = validate_contract_document(db_session, _doc(owner="nobody"))
     assert not unknown["valid"] and unknown["warnings"] == ["Team 'nobody' does not exist in Ontos"]
 
 
@@ -85,3 +92,14 @@ def test_nothing_is_written(db_session: Session):
     validate_contract_document(db_session, _doc())
 
     assert db_session.query(DataContractDb).count() == before
+
+
+def test_maturity_policies_are_not_checked_at_commit(db_session: Session):
+    db_session.add(CompliancePolicyDb(id=str(uuid.uuid4()), name="[Maturity L5] Entity is certified",
+                                      category="Maturity", severity="high",
+                                      rule="ASSERT obj.effective_certification >= 1"))
+    db_session.flush()
+
+    out = validate_contract_document(db_session, _doc())
+
+    assert out["valid"] and out["policies"] == []

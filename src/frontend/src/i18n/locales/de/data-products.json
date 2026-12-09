@@ -238,7 +238,8 @@
       "discardDraft": "Entwurf verwerfen",
       "newVersion": "Neue Version",
       "exportODPS": "ODPS exportieren",
-      "manageLineage": "Lineage verwalten"
+      "manageLineage": "Lineage verwalten",
+      "manifest": "Manifest"
     },
     "banners": {
       "personalDraftTitle": "Persönlicher Entwurf",
@@ -1183,5 +1184,32 @@
     "colSubscriber": "Abonnent",
     "colSubscribed": "Abonniert",
     "colReason": "Grund"
+  },
+  "manifest": {
+    "title": "Produktmanifest",
+    "description": "Woraus diese Produktversion besteht: ihre Verträge, die Tabellen dahinter, Verantwortliche, Tags und Fachbegriffe. Jeder Teil hat einen Digest; der Inhalts-Hash ändert sich, sobald sich etwas ändert.",
+    "contentHash": "Inhalts-Hash",
+    "contracts": "Verträge",
+    "assets": "Tabellen und Views",
+    "sections": "Digests der Abschnitte",
+    "none": "Keine",
+    "download": "JSON herunterladen",
+    "loadFailed": "Das Manifest konnte nicht erstellt werden.",
+    "columns": {
+      "contract": "Vertrag",
+      "version": "Version",
+      "digest": "Digest",
+      "port": "Output-Port",
+      "asset": "Tabelle / View",
+      "type": "Typ"
+    },
+    "section": {
+      "odps": "Produkt (ODPS)",
+      "owners": "Verantwortliche",
+      "tags": "Tags",
+      "semantic_links": "Fachbegriffe",
+      "assets": "Tabellen und Views",
+      "definition": "Gesamte Definition"
+    }
   }
 }

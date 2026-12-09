@@ -16,7 +16,7 @@ import { useApi } from '@/hooks/use-api';
 import { useApprovalWizardTrigger } from '@/hooks/use-approval-wizard-trigger';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
-import { Loader2, Pencil, Trash2, AlertCircle, Sparkles, CopyPlus, ArrowLeft, Package, KeyRound, Plus, FileText, Download, Bell, BellOff, Users, ShieldCheck, Globe } from 'lucide-react';
+import { Loader2, Pencil, Trash2, AlertCircle, Sparkles, CopyPlus, ArrowLeft, Package, KeyRound, Plus, FileText, Download, Fingerprint, Bell, BellOff, Users, ShieldCheck, Globe } from 'lucide-react';
 import {
   DetailHeaderSkeleton,
   PanelSkeleton,
@@ -45,6 +45,7 @@ import { RatingPanel } from '@/components/ratings';
 import AccessGrantsPanel from '@/components/access/access-grants-panel';
 import { useDomains } from '@/hooks/use-domains';
 import RequestProductActionDialog from '@/components/data-products/request-product-action-dialog';
+import ProductManifestDialog from '@/components/data-products/product-manifest-dialog';
 import CommitDraftDialog from '@/components/data-products/commit-draft-dialog';
 import ApprovalWizardDialog from '@/components/workflows/approval-wizard-dialog';
 import EntityCostsPanel from '@/components/costs/entity-costs-panel';
@@ -510,6 +511,7 @@ export default function DataProductDetails() {
   const [links, setLinks] = useState<EntitySemanticLink[]>([]);
   const [isCommentSidebarOpen, setIsCommentSidebarOpen] = useState(false);
   const [isRequestDialogOpen, setIsRequestDialogOpen] = useState(false);
+  const [isManifestOpen, setIsManifestOpen] = useState(false);
   const [isVersioningDialogOpen, setIsVersioningDialogOpen] = useState(false);
   const [versioningAnalysis, setVersioningAnalysis] = useState<any>(null);
   const [versioningUserCanOverride, setVersioningUserCanOverride] = useState(false);
@@ -1508,6 +1510,9 @@ export default function DataProductDetails() {
           <Button variant="outline" onClick={() => setIsImportExportDialogOpen(true)} size="sm">
             <Download className="mr-2 h-4 w-4" /> {t('data-products:details.actions.exportODPS')}
           </Button>
+          <Button variant="outline" onClick={() => setIsManifestOpen(true)} size="sm">
+            <Fingerprint className="mr-2 h-4 w-4" /> {t('data-products:details.actions.manifest')}
+          </Button>
           {/* Subscribe/Unsubscribe Button */}
           {isSubscribable && (
             subscriptionStatus?.subscribed ? (
@@ -2433,6 +2438,9 @@ export default function DataProductDetails() {
         }
       />
 
+      {productId && (
+        <ProductManifestDialog isOpen={isManifestOpen} onOpenChange={setIsManifestOpen} productId={productId} />
+      )}
       <RequestProductActionDialog
         isOpen={isRequestDialogOpen}
         onOpenChange={setIsRequestDialogOpen}

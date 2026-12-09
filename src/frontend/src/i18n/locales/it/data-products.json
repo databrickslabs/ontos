@@ -238,7 +238,8 @@
       "discardDraft": "Annulla la bozza",
       "newVersion": "Nuova versione",
       "exportODPS": "Esporta ODPS",
-      "manageLineage": "Gestisci il lineage"
+      "manageLineage": "Gestisci il lineage",
+      "manifest": "Manifesto"
     },
     "banners": {
       "personalDraftTitle": "Bozza personale",
@@ -1183,5 +1184,32 @@
     "colSubscriber": "Sottoscrittore",
     "colSubscribed": "Sottoscritto",
     "colReason": "Motivo"
+  },
+  "manifest": {
+    "title": "Manifesto del prodotto",
+    "description": "Di cosa è composta questa versione del prodotto: i suoi contratti, le tabelle che li implementano, i responsabili, i tag e i termini di business. Ogni parte ha un digest; l'hash del contenuto cambia quando cambia qualcosa.",
+    "contentHash": "Hash del contenuto",
+    "contracts": "Contratti",
+    "assets": "Tabelle e viste",
+    "sections": "Digest delle sezioni",
+    "none": "Nessuno",
+    "download": "Scarica JSON",
+    "loadFailed": "Impossibile creare il manifesto.",
+    "columns": {
+      "contract": "Contratto",
+      "version": "Versione",
+      "digest": "Digest",
+      "port": "Porta di output",
+      "asset": "Tabella / vista",
+      "type": "Tipo"
+    },
+    "section": {
+      "odps": "Prodotto (ODPS)",
+      "owners": "Responsabili",
+      "tags": "Tag",
+      "semantic_links": "Termini di business",
+      "assets": "Tabelle e viste",
+      "definition": "Definizione completa"
+    }
   }
 }

@@ -359,6 +359,8 @@ export interface AuthorityDnaRun {
   instruments?: string[];
   // How the sample breaks down and what was left out (disclosure only; sampling is unchanged).
   disclosure?: DnaDisclosure | null;
+  // The definition's structural completeness at this run (display only; never gates).
+  structural?: { score: number; missing: string[]; items: { key: string; present: boolean }[] } | null;
   error_message?: string | null;
 }
 

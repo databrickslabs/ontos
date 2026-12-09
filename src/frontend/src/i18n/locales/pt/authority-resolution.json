@@ -134,6 +134,15 @@
       "sample": "__TODO__ Sample by observation status: {{reported}} reported, {{corroborated}} corroborated, {{disputed}} disputed.",
       "excluded": "__TODO__ Left out: {{notContributing}} not DNA-contributing, {{identityUnknown}} with an unknown actor, {{factGaps}} with fact gaps, {{outOfScope}} out of scope, {{missingOperand}} missing an operand.",
       "unknown": "__TODO__ unknown"
+    },
+    "dnaStructural": "__TODO__ Structural completeness (display only): score {{score}}; missing: {{missing}}.",
+    "structuralNone": "__TODO__ nothing",
+    "structuralItems": {
+      "justification": "__TODO__ a documented basis",
+      "object": "__TODO__ a governed object",
+      "evidence_slice": "__TODO__ an evidence slice",
+      "decision_check": "__TODO__ an enabled check or rule",
+      "approver": "__TODO__ an approver"
     }
   },
   "conceptLinks": {

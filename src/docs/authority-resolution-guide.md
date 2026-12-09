@@ -120,7 +120,7 @@ The DNA-Coefficient (decision-log only) measures whether the documented authorit
 - **Ceiling.** The activation ceiling is an Admin-set limit on the **magnitude**. An AR above its ceiling cannot be activated. The default ceiling is 0.3.
 - **Maximum age.** A measurement older than the AR's maximum age (the AR's own `dna_max_age_days`, else the app setting `authority_dna_max_age_days`, 90 days by default) no longer supports an approval. The resolve becomes `conditional` with the pending duty `remeasure_dna`; measuring again fulfils it. The resolve records the measurement's age and the maximum in its provenance (`dna_freshness`). Only an Admin can set the AR's maximum.
 - **Policy references re-measure.** Changing a cited reference's validity window, or superseding it with a new version, marks every **active** AR that cites it as needing a re-measurement. The AR stays active; its approvals become conditional on `remeasure_dna` until the next measurement. A timeline entry records the change.
-- **Structural score.** Shown for information. It does not gate anything.
+- **Structural score.** Shown for information. It does not gate anything. It checks five essentials of the definition (a documented basis, a governed object, a declared evidence slice, an enabled check or rule, an approver). Each DNA run keeps the score with the items missing, and each recorded decision keeps the same breakdown in its provenance (`structural`).
 - **Display.** Two dimensions are one −1..+1 line with a marker per dimension and the combined marker. Three or more dimensions are shown as bars.
 
 Checks with weight 0 are informational: they are reported but do not affect the position or the magnitude.

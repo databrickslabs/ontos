@@ -134,6 +134,15 @@
       "sample": "Sample by observation status: {{reported}} reported, {{corroborated}} corroborated, {{disputed}} disputed.",
       "excluded": "Left out: {{notContributing}} not DNA-contributing, {{identityUnknown}} with an unknown actor, {{factGaps}} with fact gaps, {{outOfScope}} out of scope, {{missingOperand}} missing an operand.",
       "unknown": "unknown"
+    },
+    "dnaStructural": "Structural completeness (display only): score {{score}}; missing: {{missing}}.",
+    "structuralNone": "nothing",
+    "structuralItems": {
+      "justification": "a documented basis",
+      "object": "a governed object",
+      "evidence_slice": "an evidence slice",
+      "decision_check": "an enabled check or rule",
+      "approver": "an approver"
     }
   },
   "conceptLinks": {

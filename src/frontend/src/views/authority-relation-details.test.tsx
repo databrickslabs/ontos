@@ -167,7 +167,7 @@ describe('AuthorityRelationDetails', () => {
     expect(await screen.findByText(tr('dna.legacyNote'))).toBeInTheDocument();
   });
 
-  it('shows the sample by observation status and what was left out for a DNA run', async () => {
+  it('shows the sample by observation status, what was left out and the structural score for a DNA run', async () => {
     mockGet.mockImplementation(async (url: string) => {
       if (url.endsWith(`/relations/${RELATION_ID}`)) return { data: { ...relation, editable: true } };
       if (url.includes('dna-runs')) return { data: [{
@@ -178,6 +178,7 @@ describe('AuthorityRelationDetails', () => {
           observation_status: { REPORTED: 2, CORROBORATED: 1, DISPUTED: 1 },
           excluded: { not_contributing: 7, identity_unknown: 1, fact_gaps: 0, out_of_scope: 0, missing_operand: 0 },
         },
+        structural: { score: 0.4, missing: ['object', 'evidence_slice'], items: [] },
       }] };
       if (url.includes('review-tracking')) return { data: { relation_id: RELATION_ID, reviews: [], workflows: [] } };
       return { data: [] };
@@ -188,6 +189,8 @@ describe('AuthorityRelationDetails', () => {
       { reported: 2, corroborated: 1, disputed: 1 }))).toBeInTheDocument();
     expect(await screen.findByText(i18n.t('authority-resolution:details.dnaDisclosure.excluded',
       { notContributing: 7, identityUnknown: 1, factGaps: 0, outOfScope: 0, missingOperand: 0 }))).toBeInTheDocument();
+    expect(await screen.findByText(i18n.t('authority-resolution:details.dnaStructural',
+      { score: '0.40', missing: 'a governed object, an evidence slice' }))).toBeInTheDocument();
   });
 
   it('maps a coded status conflict on activate to the translated reason', async () => {

@@ -618,19 +618,28 @@ class AuthorityResolutionManager(SearchableAsset):
 
     # Essential elements an AR definition should carry; each missing one raises the
     # 'structural' DNAco dimension. Extensible — add checks here.
+    def structural_breakdown(self, relation: AuthorityRelationDb) -> Dict[str, Any]:
+        """The AR *definition's* completeness, item by item (A7). ``score`` is 0.0 when complete and
+        rises with each essential missing. It is display-only: it never gates a decision or an
+        activation. The ``structural`` DNAco dimension is this score, evaluated on the AR itself,
+        not on evidence rows."""
+        checks = {
+            "justification": self._has_justification(relation),                        # documented basis
+            "object": bool(relation.object_id),                                        # governs a concrete object
+            "evidence_slice": bool((relation.evidence_slice or {}).get("action_codes")),  # evidence slice declared
+            "decision_check": any(getattr(c, "enabled", True) for c in (relation.criteria or [])) or arule.has_rule(getattr(relation, "rule", None)),  # an enabled check or rule
+            "approver": any(getattr(a, "is_approver", True) for a in (relation.affirmations or [])),  # has an approver
+        }
+        missing = [key for key, ok in checks.items() if not ok]
+        return {
+            "score": round(len(missing) / len(checks), 4),
+            "items": [{"key": key, "present": ok} for key, ok in checks.items()],
+            "missing": missing,
+            "display_only": True,
+        }
+
     def _structural_score(self, relation: AuthorityRelationDb) -> float:
-        """Score the AR *definition's* completeness (0.0 = complete, higher = more
-        essentials missing). This is the ``structural`` DNAco dimension — evaluated
-        on the AR itself, not on evidence rows."""
-        checks = [
-            self._has_justification(relation),                        # documented basis
-            bool(relation.object_id),                                 # governs a concrete object
-            bool((relation.evidence_slice or {}).get("action_codes")),  # evidence slice declared
-            any(getattr(c, "enabled", True) for c in (relation.criteria or [])) or arule.has_rule(getattr(relation, "rule", None)),  # has an enabled decision check or rule
-            any(getattr(a, "is_approver", True) for a in (relation.affirmations or [])),  # has an approver
-        ]
-        missing = sum(1 for ok in checks if not ok)
-        return round(missing / len(checks), 4)
+        return self.structural_breakdown(relation)["score"]
 
     @staticmethod
     def _has_justification(relation: AuthorityRelationDb) -> bool:
@@ -2613,7 +2622,8 @@ class AuthorityResolutionManager(SearchableAsset):
                 d: {"position": s.position, "magnitude": s.magnitude, "weight": s.weight}
                 for d, s in result.dimensions.items()
             }
-            dimensions["structural"] = {"position": 0.0, "magnitude": self._structural_score(relation), "weight": 0.0, "kind": "definition"}
+            structural = self.structural_breakdown(relation)
+            dimensions["structural"] = {"position": 0.0, "magnitude": structural["score"], "weight": 0.0, "kind": "definition"}
 
             # One decision row per sampled observation (ARF 1.2.0 S5/N3): divergent or not.
             for rd in result.rows:
@@ -2639,6 +2649,8 @@ class AuthorityResolutionManager(SearchableAsset):
                 "skipped": result.skipped_count,
                 "out_of_scope": out_of_scope,
             })
+            # The structural score and its breakdown, kept with the run (A7). Display only.
+            basis["structural"] = structural
             # Disclosure (A6): what the sample holds and what was left out, by reason. Behaviour is unchanged.
             basis["disclosure"] = {
                 "sampled": result.sampled_count,
@@ -3969,6 +3981,8 @@ class AuthorityResolutionManager(SearchableAsset):
             if dna_freshness is not None:
                 # The measurement's age against its maximum, at decision time (A5).
                 provenance["dna_freshness"] = dna_freshness
+            # The definition's structural breakdown at decision time (A7). Display only.
+            provenance["structural"] = self.structural_breakdown(relation)
             if facts is not None:
                 # The facts the verdict read, as they stood at the resolve (ADM section 4.2).
                 provenance["facts"] = {"at": self._now().isoformat(), "values": facts.values, "gaps": facts.gaps}

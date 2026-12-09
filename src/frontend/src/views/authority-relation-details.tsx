@@ -545,6 +545,16 @@ export default function AuthorityRelationDetails() {
                         })}</div>
                       </div>
                     )}
+                    {r.status === 'succeeded' && r.structural && (
+                      <div className="text-xs text-muted-foreground">
+                        {t('details.dnaStructural', {
+                          score: r.structural.score.toFixed(2),
+                          missing: r.structural.missing.length
+                            ? r.structural.missing.map((k) => t(`details.structuralItems.${k}`)).join(', ')
+                            : t('details.structuralNone'),
+                        })}
+                      </div>
+                    )}
                     </div>
                     {r.started_at && <span className="text-muted-foreground"><RelativeDate date={r.started_at} /></span>}
                   </div>

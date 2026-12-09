@@ -525,6 +525,7 @@ async def list_dna_runs(
             "magnitude": r.magnitude, "direction": r.direction, "error_message": r.error_message,
             "instruments": list(authority_dna.DNA_INSTRUMENTS),
             "disclosure": (r.sample_basis or {}).get("disclosure") if isinstance(r.sample_basis, dict) else None,
+            "structural": (r.sample_basis or {}).get("structural") if isinstance(r.sample_basis, dict) else None,
         }
         for r in runs
     ]

@@ -13,7 +13,7 @@ This guide covers the beta in Ontos 1.2.0: the concepts, the lifecycle of an Aut
 3. [Review and affirmations](#review-and-affirmations)
 4. [Separation of duties](#separation-of-duties)
 5. [Decision checks](#decision-checks)
-6. [The DNA-Coefficient](#the-dna-coefficient)
+6. [The DNA-Coefficient (decision-log only)](#the-dna-coefficient-decision-log-only)
 7. [Maturity levels](#maturity-levels)
 8. [Policy references](#policy-references)
 9. [Resolving a decision](#resolving-a-decision)
@@ -35,7 +35,7 @@ An **Authority Relation (AR)** is a versioned statement of authority. It has the
 | **Domain context** | The scope the authority holds within, and its parameters. The scope is matched against the decision context at resolve time. The parameters (for example `threshold`) are read by checks as `ctx.<name>`. |
 | **Justification** | A **policy reference**: the source document the authority rests on. It is metadata. Ontos does not enforce it (see [Policy references](#policy-references)). |
 | **Checks** | The decision checks the AR owns. They run at every resolve. See [Decision checks](#decision-checks). |
-| **DNA-Coefficient** | A measurement of how far lived decisions diverge from the documented authority. See [The DNA-Coefficient](#the-dna-coefficient). |
+| **DNA-Coefficient (decision-log only)** | A measurement of how far lived decisions diverge from the documented authority. See [The DNA-Coefficient (decision-log only)](#the-dna-coefficient-decision-log-only). |
 
 A relation can name prerequisite relations. A resolve walks them first.
 
@@ -111,9 +111,9 @@ A **co-sign** is not a check. It is a **duty** (the decision is *conditional* un
 
 The justification-window template is the one to run on a schedule. Scheduled Compliance runs do not cover ARs, so a Maturity gate using that rule is how you see which ARs cite an expired policy reference, without blocking any decision. Maturity evaluation then lists those ARs; no decision changes.
 
-## The DNA-Coefficient
+## The DNA-Coefficient (decision-log only)
 
-The DNA-Coefficient measures whether the documented authority matches lived practice. It is computed from the **observed decisions** in the AR's evidence slice, read from the shared ADM schema (see [ADM schema setup](/user-docs/authority-resolution-adm-setup)).
+The DNA-Coefficient (decision-log only) measures whether the documented authority matches lived practice. It is computed from the **observed decisions** in the AR's evidence slice, read from the shared ADM schema (see [ADM schema setup](/user-docs/authority-resolution-adm-setup)). It measures the **decision log only**: every DNA run and the API report `instruments: ["decision_log"]`. Verifiable (signed) decisions are 1.3.0, so the coefficient is not evidence of what was signed.
 
 - **Position** (signed, −1 to +1). A weighted signed mean per dimension, and a combined position. The sign says which way decisions diverge: positive or negative.
 - **Magnitude** (0 to 1). The share of sampled decisions that diverge on **any** weighted check, counted per decision row. Divergences do not cancel out.
@@ -139,8 +139,8 @@ Maturity is a level the AR reaches by meeting the gates of each level. The seede
 |-------|------|-------|
 | L1 | Documented | The AR has a name. |
 | L2 | Object-Resolved | The relation names the object it governs. |
-| L3 | DNA-Measured | Evidence is bound and the DNA-Coefficient is measured. |
-| L4 | N-Functionally-Affirmed | The DNA-Coefficient is within its ceiling, **every required approver** has affirmed the current definition (fully affirmed), and **each function** (business, technical, governance) has an affirmer (affirmed by each function). |
+| L3 | DNA-Measured | Evidence is bound and the DNA-Coefficient (decision-log only) is measured. |
+| L4 | N-Functionally-Affirmed | The DNA-Coefficient (decision-log only) is within its ceiling, **every required approver** has affirmed the current definition (fully affirmed), and **each function** (business, technical, governance) has an affirmer (affirmed by each function). |
 
 Affirmations count only against the current definition hash, so an affirmation of an older definition does not count. An affirmation's function is its role category. Without the L4 gates, the AR stays at L3.
 
@@ -215,7 +215,7 @@ The `actor_identity` an agent passes is a **claim**. Ontos checks it against `so
 
 ## Beta limits
 
-- **Single DNA instrument.** The DNA-Coefficient is measured from the decision log only. Verifiable (signed) decisions are 1.3.0.
+- **Single DNA instrument.** The DNA-Coefficient (decision-log only) is measured from the decision log only. Verifiable (signed) decisions are 1.3.0.
 - **No AR chains yet.** Chains of relations, document extraction and signed decision tokens are 1.3.0.
 - **Policy references are metadata.** Only the policy-basis gate reads their validity (see [Policy references](#policy-references)). Enforcing them through approval and lifecycle gates is 1.3.0.
 - **Maximum age is not triggered by roles or entitlements.** A change to an ADM role or entitlement does not re-measure an AR; only the maximum age and a policy-reference change do. Role and entitlement events are 1.3.0.

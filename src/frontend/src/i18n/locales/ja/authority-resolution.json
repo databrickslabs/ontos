@@ -3,7 +3,7 @@
     "main": "権限解決"
   },
   "list": {
-    "description": "意思決定の権限を明示し、エージェントから呼び出せるようにする Authority Relation（ARF）を作成します。各リレーションは、紐付けられたエビデンスから算出される DNA-Coefficient（乖離度を表す指標で、0.0 が最良）を持ち、しきい値内に収まり、かつ完全に承認された場合にのみ有効になります。",
+    "description": "__TODO__ Author Authority Relations (ARF) that make soft decision authority explicit and agent-callable. Each relation carries a DNA-Coefficient (decision-log only) — a divergence measure where 0.0 is best — computed from bound evidence, and becomes active only once it is within its threshold and fully affirmed.",
     "buttonNew": "新規 Authority Relation",
     "buttonDeleteSelected": "選択したものを削除（{{count}}）",
     "columnDnaco": "DNAco",
@@ -38,9 +38,9 @@
     "tileUsage": "使用状況",
     "tileApproved": "承認",
     "tileDenied": "拒否",
-    "tileDnaco": "DNA-Coefficient",
+    "tileDnaco": "__TODO__ DNA-Coefficient (decision-log only)",
     "tileDnacoHint": "0.0 が最良",
-    "activationRequires": "有効化するには、DNA-Coefficient が測定済みで上限（{{threshold}}）以内であり、必要なすべての承認が完了している必要があります{{affirmed}}。",
+    "activationRequires": "__TODO__ Activation requires the DNA-Coefficient (decision-log only) to be measured and within its ceiling ({{threshold}}), and every required affirmation completed{{affirmed}}.",
     "notYetFullyAffirmed": "（まだ完全には承認されていません）",
     "cardApprovers": "承認者（N 機能ゲート）",
     "noApprovers": "承認者が定義されていません。",
@@ -57,7 +57,7 @@
     "linkOpenReview": "レビューを開く",
     "notStarted": "未開始",
     "cardHistory": "履歴",
-    "dnaRunsSection": "DNA-Coefficient の実行",
+    "dnaRunsSection": "__TODO__ DNA-Coefficient (decision-log only) runs",
     "dnaRunResult": "{{divergent}}/{{total}} 件が乖離",
     "decisionsSection": "最近の決定",
     "cardRelation": "Authority Relation",
@@ -112,7 +112,7 @@
     "testScopeMissing": "なし",
     "affirmedEarlierDraft": "以前のドラフトで承認済み",
     "dnaStale": "以前のドラフトで測定済み。再計算してください",
-    "cardDnaco": "__TODO__ DNA-Coefficient",
+    "cardDnaco": "__TODO__ DNA-Coefficient (decision-log only)",
     "dnaMeasuredAt": "__TODO__ Measured",
     "labelEvidenceSlice": "__TODO__ Evidence slice",
     "noEvidenceSlice": "__TODO__ No evidence slice set.",
@@ -210,14 +210,14 @@
       "dayOfWeek": "曜日",
       "minuteOfHour": "分",
       "recomputeFrequency": "再計算の頻度",
-      "dnaMaxThreshold": "有効化に必要な DNA-Coefficient の上限",
+      "dnaMaxThreshold": "__TODO__ Max DNA-Coefficient (decision-log only) to activate",
       "admSchemaOverride": "__TODO__ Schema override (catalog.schema)",
       "basisEnforcement": "__TODO__ Policy-basis enforcement"
     },
     "hints": {
       "slug": "エージェントがこの AR を呼び出すための固定キー。ファミリー内のすべてのバージョンで共通です。",
       "authorityRelation": "ARF タプル: <strong>誰が</strong>（アクターのロール + 署名 ID）、どの<strong>オブジェクト</strong>に対して、どの<strong>アクション</strong>を実行できるか。",
-      "dnaMaxThreshold": "乖離の上限。DNA-Coefficient は、過去の決定がこのルールからどれだけ<strong>乖離</strong>しているかを測定します（0.0 = 完全一致、値が大きいほど悪い）。AR は、測定値がこの上限以下の間のみ有効化できます。有効な AR の値が後から上限を超えた場合は、自動的に<strong>要レビュー</strong>としてフラグが付きます。",
+      "dnaMaxThreshold": "__TODO__ The divergence ceiling. The DNA-Coefficient (decision-log only) measures how far past decisions <strong>diverge</strong> from this rule (0.0 = perfect match, higher = worse). The AR can be activated only while its measured value stays at or below this ceiling; an active AR that later drifts above it is auto-flagged <strong>Needs Review</strong>.",
       "mcpResolverCredentials": "<strong>OBO:</strong> MCP ツールは呼び出し元自身の権限で実行されます。トークンが転送されない呼び出し元には no_authority が返されます。<strong>アプリのサービスプリンシパル:</strong> ツールはすべての呼び出し元に対して Ontos アプリとして実行されるため、結果は問い合わせ元に依存しなくなります。呼び出し元が参照できないデータをツールが参照する必要がある場合にのみ使用してください。",
       "mcpNoCallerToken": "呼び出し元のトークンが転送されなかったため、この一覧は Ontos アプリのサービスプリンシパルとして取得されました。OBO 認証の AR の呼び出し元は、これらのサービスにアクセスできない可能性があります。",
       "basisEnforcement": "__TODO__ Admin only. Overrides the app setting for this Authority Relation: what an expired, not-yet-valid or superseded policy reference does to a decision."
@@ -231,7 +231,7 @@
       "requires": "前提条件",
       "resourceRefs": "リソース参照",
       "mcpResolverCredentials": "MCP リゾルバーの認証情報",
-      "dnaSchedule": "DNA-Coefficient のスケジュール",
+      "dnaSchedule": "__TODO__ DNA-Coefficient (decision-log only) schedule",
       "tags": "タグ",
       "ownership": "所有者とプロジェクト",
       "rule": "ルール (ODRL)",
@@ -240,15 +240,15 @@
       "admSchema": "__TODO__ ADM schema"
     },
     "sectionDescriptions": {
-      "decisionCriteria": "ルールの後にゲートが適用するチェックです(DNA 係数はこれに対する乖離を測定します)。それぞれ再利用可能な <strong>Compliance Check</strong> です。",
+      "decisionCriteria": "__TODO__ Checks the gate enforces after the rule (and the DNA-Coefficient (decision-log only) measures divergence against). Each is a reusable <strong>Compliance Check</strong>.",
       "participants": "N 機能ゲートとレビュー。<strong>承認者</strong>は承認ゲートの集計対象になります。<strong> レビュアー</strong>は、リレーションが実態を反映していることを確認するため、レビュープロセス中にヒアリングされます。1 人のプリンシパルが両方を兼ねることもできます。",
       "requires": "前提となる AR: この AR が判定する前に、それぞれが<strong>承認</strong>に解決される必要があります。バージョンではなくファミリーのスラッグで指定するため、前提条件のバージョンが更新されてもこの AR は引き続き機能します。保存するには、この AR 自身のスラッグが必要です。",
       "resourceRefs": "フィールド値の取得元。単純なリテラルの代わりに、標準フィールド（<code>actor_identity</code>、<code>object_id</code>、<code>domain_context.{{keyPlaceholder}}</code>）を型付きポインタで裏付けます。<strong> Ontos エンティティ</strong>参照は評価時にナレッジグラフに対して再解決されるため、基になるコンセプト、プロダクト、ドメインが変更されても値は最新に保たれます。<strong> MCP ツール</strong>参照は決定時に Unity Catalog の MCP サービスを呼び出します。基準では解決された値を <code>obj.ref_{{fieldPlaceholder}}</code>（ドットはアンダースコアになります。例: <code>obj.ref_actor_identity</code>）として比較できます。",
-      "dnaSchedule": "エビデンスソースに対して DNA-Coefficient を再計算する頻度。",
+      "dnaSchedule": "__TODO__ How often the DNA-Coefficient (decision-log only) is recomputed against the evidence sources.",
       "domainContext": "この権限が有効な限定されたスコープとそのパラメーターです。スコープ外のリクエストには no_authority が返り、ルールとチェックはパラメーターを ctx.<key> として読みます。",
       "rule": "権限が許可する内容を ODRL で表します: 満たすべき<strong>制約</strong>、まだ履行が必要な<strong>義務</strong>(それまで決定は<strong>条件付き</strong>、例: 共同承認)、そして<strong>禁止</strong>です。値または変数 (<code>ctx.threshold</code>, <code>req.market</code>) と比較します。",
       "justification": "この Authority Relation が根拠とするポリシー参照です。有効期間は表示されるだけで、強制はされません。条項ラベルはフリーテキストで、ルールとチェックから引用できます。",
-      "evidenceSlice": "__TODO__ The past decisions the DNA-Coefficient is measured against: the ADM observations for these <strong>action codes</strong> over the window. Each observation is read from the shared ADM schema (or this AR's override).",
+      "evidenceSlice": "__TODO__ The past decisions the DNA-Coefficient (decision-log only) is measured against: the ADM observations for these <strong>action codes</strong> over the window. Each observation is read from the shared ADM schema (or this AR's override).",
       "admSchema": "__TODO__ The shared ADM schema is the default for every Authority Relation. An admin can override it for this AR. The override is checked for conformance when saved."
     },
     "fields": {
@@ -371,7 +371,7 @@
     }
   },
   "criteria": {
-    "description": "ルールでは表現しない派生・集計の述語です。すべてのチェックに合格した場合にのみゲートは承認します。過去の決定で失敗したチェックは DNA 係数の乖離として、方向に応じた符号と重みで計上されます。ルールはリクエストを obj.<field> / req.<key>、パラメーターを ctx.<param> として読みます。",
+    "description": "__TODO__ Derived and aggregate predicates the rule doesn't express. The gate approves only when every check passes; a check that fails for a past decision counts as a divergence in the DNA-Coefficient (decision-log only), weighted and signed by its direction. Rules read the request as obj.<field> / req.<key> and the parameters as ctx.<param>.",
     "mode": {
       "raw": "Raw ASSERT"
     },
@@ -467,7 +467,7 @@
       "saturday": "土曜日"
     },
     "descriptions": {
-      "off": "自動再計算は行われません。DNA-Coefficient は、計算をクリックするか AR を編集した場合にのみ更新されます。",
+      "off": "__TODO__ No automatic recompute. The DNA-Coefficient (decision-log only) updates only when you click Compute or edit the AR.",
       "custom": "カスタムスケジュール: <code>{{cron}}</code>",
       "scheduled": "スケジュールされた再計算ジョブがこの間隔で実行されます（<code>{{cron}}</code> として保存）。"
     },
@@ -527,7 +527,7 @@
       },
       "statusChange": {
         "title": "ステータスを変更",
-        "description": "この Authority Relation をライフサイクルに沿って移行します。有効化するには、DNA-Coefficient が測定済みで上限以内であり、必要なすべての承認が完了している必要があります。"
+        "description": "__TODO__ Move this Authority Relation through its lifecycle. Activation requires the DNA-Coefficient (decision-log only) to be measured within its ceiling and every required affirmation completed."
       }
     },
     "dialog": {
@@ -779,9 +779,9 @@
     "dnaMaxRange": "0 から 1 の間の値を入力してください。",
     "statusConflict": {
       "no_enabled_checks": "ステータスを変更する前に、有効な基準を 1 つ以上追加してください。",
-      "not_measured": "ステータスを変更する前に DNA 係数を測定してください。",
-      "dna_stale": "DNA 係数は以前のドラフトで測定されています。先に再計算してください。",
-      "ceiling_exceeded": "DNA 係数が上限を超えています。上限を上げるか、乖離を減らしてください。",
+      "not_measured": "__TODO__ Measure the DNA-Coefficient (decision-log only) before changing the status.",
+      "dna_stale": "__TODO__ The DNA-Coefficient (decision-log only) was measured on an earlier draft. Recompute it first.",
+      "ceiling_exceeded": "__TODO__ The DNA-Coefficient (decision-log only) is above the ceiling. Raise the ceiling or reduce the divergence.",
       "affirmations_missing": "ステータスを変更する前に、必須の参加者全員が承認する必要があります。",
       "affirmations_stale": "承認は以前のドラフトに対するものです。現在の定義を再度承認してください。",
       "transition_not_allowed": "現在のステータスからこのステータス変更は許可されていません。",
@@ -835,8 +835,8 @@
     }
   },
   "dna": {
-    "empty": "__TODO__ Not measured yet. Compute the DNA-Coefficient to see the position and the magnitude.",
-    "loading": "__TODO__ Computing the DNA-Coefficient",
+    "empty": "__TODO__ Not measured yet. Compute the DNA-Coefficient (decision-log only) to see the position and the magnitude.",
+    "loading": "__TODO__ Computing the DNA-Coefficient (decision-log only)",
     "magnitudeOfCeiling": "__TODO__ Magnitude {{magnitude}} of ceiling {{ceiling}}",
     "overCeiling": "__TODO__ Above ceiling",
     "withinCeiling": "__TODO__ Within ceiling",
@@ -868,7 +868,7 @@
       "hint": "__TODO__ On: activation needs an affirmation from each of the business, technical and governance functions, on top of every required approver. Off: the approvals alone are enough."
     },
     "dnaMaxAge": {
-      "label": "__TODO__ Maximum age of a DNA-Coefficient measurement (days)",
+      "label": "__TODO__ Maximum age of a DNA-Coefficient (decision-log only) measurement (days)",
       "hint": "__TODO__ An approval on a measurement older than this becomes conditional on a re-measurement. An Authority Relation can set its own maximum. Changing a cited policy reference always asks for a re-measurement.",
       "invalid": "__TODO__ Enter a whole number of days between 1 and 3650."
     }

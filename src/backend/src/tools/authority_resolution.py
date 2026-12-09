@@ -18,6 +18,7 @@ from typing import Any
 from starlette.concurrency import run_in_threadpool
 
 from src.common.features import FeatureAccessLevel
+from src.common import authority_resolution_dna as authority_dna
 from src.tools.base import BaseTool, ToolContext, ToolResult, tool_failure
 from src.controller.authority_resolution_manager import AuthorityResolutionManager
 
@@ -175,7 +176,7 @@ class GetAuthorityRelationTool(BaseTool):
     name = "get_authority_relation"
     description = (
         "Fetch a single Authority Relation (ARF) by id or slug, including its "
-        "current DNA-Coefficient, status, maturity level, and affirmations."
+        "current DNA-Coefficient (decision-log only), status, maturity level, and affirmations."
     )
     parameters = {
         "ar_id": {"type": "string", "description": "Authority Relation id or slug."},
@@ -198,7 +199,7 @@ class GetAuthorityRelationTool(BaseTool):
 class ComputeDnaCoefficientTool(BaseTool):
     name = "compute_dna_coefficient"
     description = (
-        "Recompute the DNA-Coefficient for an Authority Relation (ARF) by re-"
+        "Recompute the DNA-Coefficient (decision-log only) for an Authority Relation (ARF) by re-"
         "evaluating its authored criteria against the observed decisions in its "
         "evidence slice, read from the shared ADM schema. The magnitude is the "
         "share of sampled decisions that diverge (0.0 = documented authority "
@@ -240,4 +241,5 @@ class ComputeDnaCoefficientTool(BaseTool):
             "direction": run.direction,
             "per_dimension_scores": run.per_dimension_scores,
             "error_message": run.error_message,
+            "instruments": list(authority_dna.DNA_INSTRUMENTS),
         })

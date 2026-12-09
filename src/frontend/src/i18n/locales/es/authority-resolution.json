@@ -3,7 +3,7 @@
     "main": "Resolución de autoridad"
   },
   "list": {
-    "description": "Cree Relaciones de autoridad (ARF) que hacen explícita y invocable por agentes la autoridad de decisión flexible. Cada relación tiene un DNA-Coefficient —una medida de divergencia donde 0.0 es lo mejor— calculado a partir de la evidencia vinculada, y solo se activa cuando está dentro de su umbral y totalmente afirmada.",
+    "description": "__TODO__ Author Authority Relations (ARF) that make soft decision authority explicit and agent-callable. Each relation carries a DNA-Coefficient (decision-log only) — a divergence measure where 0.0 is best — computed from bound evidence, and becomes active only once it is within its threshold and fully affirmed.",
     "buttonNew": "Nueva Relación de autoridad",
     "buttonDeleteSelected": "Eliminar seleccionadas ({{count}})",
     "columnDnaco": "DNAco",
@@ -38,9 +38,9 @@
     "tileUsage": "Uso",
     "tileApproved": "Aprobadas",
     "tileDenied": "Denegadas",
-    "tileDnaco": "DNA-Coefficient",
+    "tileDnaco": "__TODO__ DNA-Coefficient (decision-log only)",
     "tileDnacoHint": "0.0 es lo mejor",
-    "activationRequires": "La activación requiere que el DNA-Coefficient esté medido y dentro de su límite ({{threshold}}), y que se hayan completado todas las afirmaciones requeridas{{affirmed}}.",
+    "activationRequires": "__TODO__ Activation requires the DNA-Coefficient (decision-log only) to be measured and within its ceiling ({{threshold}}), and every required affirmation completed{{affirmed}}.",
     "notYetFullyAffirmed": "(aún no totalmente afirmada)",
     "cardApprovers": "Aprobadores (puerta N-funcional)",
     "noApprovers": "No hay aprobadores definidos.",
@@ -57,7 +57,7 @@
     "linkOpenReview": "Abrir revisión",
     "notStarted": "no iniciada",
     "cardHistory": "Historial",
-    "dnaRunsSection": "Ejecuciones del DNA-Coefficient",
+    "dnaRunsSection": "__TODO__ DNA-Coefficient (decision-log only) runs",
     "dnaRunResult": "{{divergent}}/{{total}} divergentes",
     "decisionsSection": "Decisiones recientes",
     "cardRelation": "Relación de autoridad",
@@ -112,7 +112,7 @@
     "testScopeMissing": "falta",
     "affirmedEarlierDraft": "Confirmado en un borrador anterior",
     "dnaStale": "Medido en un borrador anterior; recalcular",
-    "cardDnaco": "__TODO__ DNA-Coefficient",
+    "cardDnaco": "__TODO__ DNA-Coefficient (decision-log only)",
     "dnaMeasuredAt": "__TODO__ Measured",
     "labelEvidenceSlice": "__TODO__ Evidence slice",
     "noEvidenceSlice": "__TODO__ No evidence slice set.",
@@ -210,14 +210,14 @@
       "dayOfWeek": "Día de la semana",
       "minuteOfHour": "Minuto de la hora",
       "recomputeFrequency": "Frecuencia de recálculo",
-      "dnaMaxThreshold": "DNA-Coefficient máximo para activar",
+      "dnaMaxThreshold": "__TODO__ Max DNA-Coefficient (decision-log only) to activate",
       "admSchemaOverride": "__TODO__ Schema override (catalog.schema)",
       "basisEnforcement": "__TODO__ Policy-basis enforcement"
     },
     "hints": {
       "slug": "Clave estable que usan los agentes para invocar esta AR. Compartida por todas las versiones de la familia.",
       "authorityRelation": "La tupla ARF: <strong>quién</strong> (rol del actor + identidad firmante) puede realizar qué <strong>acción</strong> sobre qué <strong>objeto</strong>.",
-      "dnaMaxThreshold": "El límite de divergencia. El DNA-Coefficient mide cuánto <strong>divergen</strong> las decisiones pasadas de esta regla (0.0 = coincidencia perfecta, más alto = peor). La AR solo puede activarse mientras su valor medido se mantenga en o por debajo de este límite; una AR activa que luego lo supere se marca automáticamente como <strong>Requiere revisión</strong>.",
+      "dnaMaxThreshold": "__TODO__ The divergence ceiling. The DNA-Coefficient (decision-log only) measures how far past decisions <strong>diverge</strong> from this rule (0.0 = perfect match, higher = worse). The AR can be activated only while its measured value stays at or below this ceiling; an active AR that later drifts above it is auto-flagged <strong>Needs Review</strong>.",
       "mcpResolverCredentials": "<strong>OBO:</strong> las herramientas MCP se ejecutan con los permisos propios de quien llama; si quien llama no tiene un token reenviado, obtiene no_authority. <strong>Service principal de la aplicación:</strong> las herramientas se ejecutan como la aplicación Ontos para cualquier llamante, por lo que el resultado ya no depende de quién pregunta. Úselo solo cuando la herramienta deba ver datos a los que los llamantes no pueden acceder.",
       "mcpNoCallerToken": "No se reenvió ningún token de quien llama, por lo que esta lista se obtuvo como el service principal de la aplicación Ontos. Es posible que quienes llaman a una AR autenticada con OBO no tengan acceso a estos servicios.",
       "basisEnforcement": "__TODO__ Admin only. Overrides the app setting for this Authority Relation: what an expired, not-yet-valid or superseded policy reference does to a decision."
@@ -231,7 +231,7 @@
       "requires": "Requiere",
       "resourceRefs": "Referencias de recursos",
       "mcpResolverCredentials": "Credenciales del resolvedor MCP",
-      "dnaSchedule": "Programación del DNA-Coefficient",
+      "dnaSchedule": "__TODO__ DNA-Coefficient (decision-log only) schedule",
       "tags": "Etiquetas",
       "ownership": "Propiedad y proyecto",
       "rule": "Regla (ODRL)",
@@ -240,15 +240,15 @@
       "admSchema": "__TODO__ ADM schema"
     },
     "sectionDescriptions": {
-      "decisionCriteria": "Controles que la puerta aplica tras la regla (y frente a los que el coeficiente DNA mide la divergencia). Cada uno es un <strong>Compliance Check</strong> reutilizable.",
+      "decisionCriteria": "__TODO__ Checks the gate enforces after the rule (and the DNA-Coefficient (decision-log only) measures divergence against). Each is a reusable <strong>Compliance Check</strong>.",
       "participants": "La puerta N-funcional y la revisión. Los <strong>Aprobadores</strong> cuentan para la puerta de afirmación. Los <strong>Revisores</strong> son entrevistados durante el proceso de revisión para confirmar que la relación refleja la realidad. Un principal puede ser ambos.",
       "requires": "AR prerrequisito: cada una debe resolverse como <strong>aprobada</strong> antes de que esta decida. Se identifican por el slug de la familia (no por la versión), de modo que esta AR sigue funcionando cuando se incrementa la versión de un prerrequisito. Para guardar, esta AR debe tener su propio slug.",
       "resourceRefs": "De dónde provienen los valores de los campos. En lugar de un literal simple, respalde un campo canónico (<code>actor_identity</code>, <code>object_id</code>, <code>domain_context.{{keyPlaceholder}}</code>) con un puntero tipado. Una referencia de <strong>entidad de Ontos</strong> se vuelve a resolver contra el grafo de conocimiento en el momento de la evaluación, de modo que el valor se mantiene actualizado cuando cambia el concepto, producto o dominio subyacente. Las referencias de <strong>herramienta MCP</strong> llaman a un servicio MCP de Unity Catalog en el momento de la decisión; los criterios pueden compararse con el valor resuelto como <code>obj.ref_{{fieldPlaceholder}}</code> (los puntos se convierten en guiones bajos, p. ej. <code>obj.ref_actor_identity</code>).",
-      "dnaSchedule": "Con qué frecuencia se recalcula el DNA-Coefficient contra las fuentes de evidencia.",
+      "dnaSchedule": "__TODO__ How often the DNA-Coefficient (decision-log only) is recomputed against the evidence sources.",
       "domainContext": "El ámbito acotado en el que rige esta autoridad y sus parámetros. Una solicitud fuera del ámbito recibe no_authority; la regla y los controles leen los parámetros como ctx.<key>.",
       "rule": "Lo que la autoridad permite, en ODRL: <strong>restricciones</strong> que deben cumplirse, <strong>obligaciones</strong> pendientes (hasta entonces la decisión es <strong>condicional</strong>, p. ej. una coaprobación) y <strong>prohibiciones</strong>. Compare con valores o variables (<code>ctx.threshold</code>, <code>req.market</code>).",
       "justification": "La referencia de política en la que se basa esta Authority Relation. Su vigencia se muestra, no se aplica. Las etiquetas de cláusula son texto libre; la regla y las comprobaciones pueden citarlas.",
-      "evidenceSlice": "__TODO__ The past decisions the DNA-Coefficient is measured against: the ADM observations for these <strong>action codes</strong> over the window. Each observation is read from the shared ADM schema (or this AR's override).",
+      "evidenceSlice": "__TODO__ The past decisions the DNA-Coefficient (decision-log only) is measured against: the ADM observations for these <strong>action codes</strong> over the window. Each observation is read from the shared ADM schema (or this AR's override).",
       "admSchema": "__TODO__ The shared ADM schema is the default for every Authority Relation. An admin can override it for this AR. The override is checked for conformance when saved."
     },
     "fields": {
@@ -371,7 +371,7 @@
     }
   },
   "criteria": {
-    "description": "Predicados derivados y agregados que la regla no expresa. La puerta aprueba solo si se cumplen todos los controles; un control que falla en una decisión pasada cuenta como divergencia en el coeficiente DNA, ponderada y con el signo de su dirección. Las reglas leen la solicitud como obj.<field> / req.<key> y los parámetros como ctx.<param>.",
+    "description": "__TODO__ Derived and aggregate predicates the rule doesn't express. The gate approves only when every check passes; a check that fails for a past decision counts as a divergence in the DNA-Coefficient (decision-log only), weighted and signed by its direction. Rules read the request as obj.<field> / req.<key> and the parameters as ctx.<param>.",
     "mode": {
       "raw": "ASSERT sin procesar"
     },
@@ -467,7 +467,7 @@
       "saturday": "Sábado"
     },
     "descriptions": {
-      "off": "Sin recálculo automático. El DNA-Coefficient se actualiza solo cuando hace clic en Calcular o edita la AR.",
+      "off": "__TODO__ No automatic recompute. The DNA-Coefficient (decision-log only) updates only when you click Compute or edit the AR.",
       "custom": "Programación personalizada: <code>{{cron}}</code>",
       "scheduled": "El trabajo de recálculo programado se ejecuta con esta cadencia (almacenada como <code>{{cron}}</code>)."
     },
@@ -527,7 +527,7 @@
       },
       "statusChange": {
         "title": "Cambiar estado",
-        "description": "Mueva esta Relación de autoridad a lo largo de su ciclo de vida. La activación requiere que el DNA-Coefficient esté medido dentro de su límite y que se hayan completado todas las afirmaciones requeridas."
+        "description": "__TODO__ Move this Authority Relation through its lifecycle. Activation requires the DNA-Coefficient (decision-log only) to be measured within its ceiling and every required affirmation completed."
       }
     },
     "dialog": {
@@ -779,9 +779,9 @@
     "dnaMaxRange": "Introduce un valor entre 0 y 1.",
     "statusConflict": {
       "no_enabled_checks": "Añade al menos un criterio habilitado antes de cambiar el estado.",
-      "not_measured": "Mide el coeficiente DNA antes de cambiar el estado.",
-      "dna_stale": "El coeficiente DNA se midió en un borrador anterior. Recalcúlalo primero.",
-      "ceiling_exceeded": "El coeficiente DNA supera el límite. Aumenta el límite o reduce la divergencia.",
+      "not_measured": "__TODO__ Measure the DNA-Coefficient (decision-log only) before changing the status.",
+      "dna_stale": "__TODO__ The DNA-Coefficient (decision-log only) was measured on an earlier draft. Recompute it first.",
+      "ceiling_exceeded": "__TODO__ The DNA-Coefficient (decision-log only) is above the ceiling. Raise the ceiling or reduce the divergence.",
       "affirmations_missing": "Cada participante requerido debe confirmar antes de cambiar el estado.",
       "affirmations_stale": "Las confirmaciones se dieron sobre un borrador anterior. Vuelve a confirmar la definición actual.",
       "transition_not_allowed": "Este cambio de estado no está permitido desde el estado actual.",
@@ -835,8 +835,8 @@
     }
   },
   "dna": {
-    "empty": "__TODO__ Not measured yet. Compute the DNA-Coefficient to see the position and the magnitude.",
-    "loading": "__TODO__ Computing the DNA-Coefficient",
+    "empty": "__TODO__ Not measured yet. Compute the DNA-Coefficient (decision-log only) to see the position and the magnitude.",
+    "loading": "__TODO__ Computing the DNA-Coefficient (decision-log only)",
     "magnitudeOfCeiling": "__TODO__ Magnitude {{magnitude}} of ceiling {{ceiling}}",
     "overCeiling": "__TODO__ Above ceiling",
     "withinCeiling": "__TODO__ Within ceiling",
@@ -868,7 +868,7 @@
       "hint": "__TODO__ On: activation needs an affirmation from each of the business, technical and governance functions, on top of every required approver. Off: the approvals alone are enough."
     },
     "dnaMaxAge": {
-      "label": "__TODO__ Maximum age of a DNA-Coefficient measurement (days)",
+      "label": "__TODO__ Maximum age of a DNA-Coefficient (decision-log only) measurement (days)",
       "hint": "__TODO__ An approval on a measurement older than this becomes conditional on a re-measurement. An Authority Relation can set its own maximum. Changing a cited policy reference always asks for a re-measurement.",
       "invalid": "__TODO__ Enter a whole number of days between 1 and 3650."
     }

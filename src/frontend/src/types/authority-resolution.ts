@@ -342,6 +342,8 @@ export interface AuthorityDnaRun {
   divergent_count?: number | null;
   magnitude?: number | null;
   direction?: string | null;
+  // What the coefficient measures: the decision log only (1.3.0 adds signed decisions).
+  instruments?: string[];
   error_message?: string | null;
 }
 

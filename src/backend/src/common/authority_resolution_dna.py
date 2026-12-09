@@ -337,3 +337,7 @@ def compute_dnaco(criteria: List[Criterion], rows: List[Dict[str, Any]]) -> DnaR
 # The affirmation functions an L4 needs: at least one affirmer of each (role_category on the
 # affirmation: the Business Role's category, set when the approver is named).
 AFFIRMATION_FUNCTIONS = ("business", "technical", "governance")
+
+# What a DNA-Coefficient measures, for the API and the UI (A2): the decision log only. Verifiable
+# (signed) decisions are 1.3.0; until then the coefficient is labelled "(decision-log only)".
+DNA_INSTRUMENTS = ("decision_log",)

@@ -882,10 +882,10 @@ class AuthorityResolutionManager(SearchableAsset):
         try:
             number = float(value)
         except (TypeError, ValueError):
-            raise AuthorityInvalidError("The DNA-Coefficient ceiling must be a number between 0 and 1.")
+            raise AuthorityInvalidError("The DNA-Coefficient (decision-log only) ceiling must be a number between 0 and 1.")
         if not math.isfinite(number) or number < 0 or number > 1:
             raise AuthorityInvalidError(
-                "The DNA-Coefficient ceiling must be between 0 and 1.", value=number,
+                "The DNA-Coefficient (decision-log only) ceiling must be between 0 and 1.", value=number,
             )
 
     @staticmethod
@@ -1141,7 +1141,7 @@ class AuthorityResolutionManager(SearchableAsset):
                 })
                 self._log_timeline(
                     db, relation_id,
-                    "Definition changed: the DNA-Coefficient and the affirmations of the earlier "
+                    "Definition changed: the DNA-Coefficient (decision-log only) and the affirmations of the earlier "
                     "definition no longer count. Measure and affirm this draft again.",
                 )
         self._reindex(db, relation)
@@ -2542,7 +2542,7 @@ class AuthorityResolutionManager(SearchableAsset):
         self, db: Session, relation_id: str, rows: Optional[List[Dict[str, Any]]] = None,
         *, requested_by: Optional[str] = None,
     ) -> Optional[AuthorityDnaRunDb]:
-        """Compute the DNA-Coefficient over the AR's ADM evidence (ARF 1.2.0, #1294 slice 4).
+        """Compute the DNA-Coefficient (decision-log only) over the AR's ADM evidence (ARF 1.2.0, #1294 slice 4).
 
         ``rows`` may be supplied directly (tests); otherwise the sample is read from the
         shared ADM schema (or the AR's override) as the app service principal. The run
@@ -2575,7 +2575,7 @@ class AuthorityResolutionManager(SearchableAsset):
             else:
                 basis["source"] = "supplied"
             if not rows:
-                raise AuthorityInvalidError("No evidence rows were read; the DNA-Coefficient cannot be measured.")
+                raise AuthorityInvalidError("No evidence rows were read; the DNA-Coefficient (decision-log only) cannot be measured.")
             # The ODRL rule and the checks, evaluated per row: every failure
             # (a constraint, a prohibition, an unfulfilled duty, a check) diverges.
             criteria = self._rule_criteria(relation) + self._load_criteria(relation)
@@ -2598,13 +2598,13 @@ class AuthorityResolutionManager(SearchableAsset):
             if not rows:
                 raise AuthorityInvalidError(
                     f"All {out_of_scope} evidence rows are outside the Authority Relation's scope; "
-                    "the DNA-Coefficient cannot be measured."
+                    "the DNA-Coefficient (decision-log only) cannot be measured."
                 )
             result = authority_dna.compute_dnaco(criteria, rows)
             if result.sampled_count == 0:
                 raise AuthorityInvalidError(
                     f"No evidence row carries the operands the rule and checks read ({result.skipped_count} skipped); "
-                    "the DNA-Coefficient cannot be measured."
+                    "the DNA-Coefficient (decision-log only) cannot be measured."
                 )
 
             # Per-dimension {position, magnitude, weight}, and the definition-based 'structural'
@@ -2674,7 +2674,7 @@ class AuthorityResolutionManager(SearchableAsset):
                 f"{k} {v['position']:+.2f}" for k, v in sorted(dimensions.items()) if v.get("kind") != "definition"
             )
             msg = (
-                f"DNA-Coefficient computed: magnitude {result.magnitude:.2f} "
+                f"DNA-Coefficient (decision-log only) computed: magnitude {result.magnitude:.2f} "
                 f"({result.divergent_count}/{result.sampled_count} sampled decisions diverge), "
                 f"position {result.position:+.2f} ({dims_str})."
             )
@@ -2690,7 +2690,7 @@ class AuthorityResolutionManager(SearchableAsset):
         except Exception as e:
             authority_dna_run_repo.update(db, db_obj=run, obj_in={
                 "status": "failed", "finished_at": self._now(),
-                "error_message": client_failure_text("DNA-Coefficient computation", e),
+                "error_message": client_failure_text("DNA-Coefficient (decision-log only) computation", e),
             })
             raise
 
@@ -2732,7 +2732,7 @@ class AuthorityResolutionManager(SearchableAsset):
         return kept, skipped
 
     def recompute_scheduled(self, db: Session) -> Dict[str, Any]:
-        """Recompute the DNA-Coefficient for every AR whose own ``schedule_cron`` is due.
+        """Recompute the DNA-Coefficient (decision-log only) for every AR whose own ``schedule_cron`` is due.
 
         Invoked by the scheduled ``authority_dna_recompute`` Databricks workflow (which
         runs on its own cadence) and by the Admin trigger endpoint. An AR is due when its
@@ -2769,7 +2769,7 @@ class AuthorityResolutionManager(SearchableAsset):
             except Exception as e:
                 results.append({
                     "relation_id": r.id, "status": "failed",
-                    "error": client_failure_text("scheduled DNA-Coefficient recompute", e),
+                    "error": client_failure_text("scheduled DNA-Coefficient (decision-log only) recompute", e),
                 })
         return {"scheduled": len(scheduled), "results": results}
 
@@ -2879,7 +2879,7 @@ class AuthorityResolutionManager(SearchableAsset):
         if not codes:
             raise adm.AdmError(
                 "evidence_slice_empty",
-                "This Authority Relation declares no valid action codes to read, so its DNA-Coefficient cannot be measured.",
+                "This Authority Relation declares no valid action codes to read, so its DNA-Coefficient (decision-log only) cannot be measured.",
             )
         snapshot = (run.started_at if run is not None and run.started_at else self._now())
         snapshot = snapshot if snapshot.tzinfo else snapshot.replace(tzinfo=timezone.utc)
@@ -3096,18 +3096,18 @@ class AuthorityResolutionManager(SearchableAsset):
                 reason="no_enabled_checks",
             )
         if relation.dna_magnitude is None:
-            raise AuthorityStatusError("The DNA-Coefficient has not been measured yet.", reason="not_measured")
+            raise AuthorityStatusError("The DNA-Coefficient (decision-log only) has not been measured yet.", reason="not_measured")
         current = self.definition_hash(db, relation)
         latest_ok = self._latest_succeeded_run(db, relation.id)
         if latest_ok is None or latest_ok.definition_hash != current:
             raise AuthorityStatusError(
-                "The DNA-Coefficient was measured on an earlier draft. Measure this definition again.",
+                "The DNA-Coefficient (decision-log only) was measured on an earlier draft. Measure this definition again.",
                 reason="dna_stale",
             )
         ceiling = self._ceiling(relation)
         if relation.dna_magnitude > ceiling:
             raise AuthorityStatusError(
-                f"DNA-Coefficient {relation.dna_magnitude} exceeds the maximum {ceiling}.",
+                f"DNA-Coefficient (decision-log only) {relation.dna_magnitude} exceeds the maximum {ceiling}.",
                 reason="ceiling_exceeded", magnitude=relation.dna_magnitude, ceiling=ceiling,
             )
         # Upstream versions may have changed since this version's edges were saved (review #7):
@@ -3411,7 +3411,7 @@ class AuthorityResolutionManager(SearchableAsset):
         return exc if set(gating) <= set(exc.get("problems") or []) else None
 
     def dna_freshness(self, db: Session, relation: AuthorityRelationDb) -> Dict[str, Any]:
-        """Whether the AR's DNA-Coefficient measurement is too old to approve on (A5).
+        """Whether the AR's DNA-Coefficient (decision-log only) measurement is too old to approve on (A5).
 
         Stale when the measurement is older than the AR's maximum age (its own
         ``dna_max_age_days``, else the app setting), or when a cited policy reference changed
@@ -3428,9 +3428,9 @@ class AuthorityResolutionManager(SearchableAsset):
             by_age = age > timedelta(days=limit)
         by_policy = bool(getattr(relation, "dna_stale", False))
         if by_policy and measured is not None:
-            message = "Re-measure the DNA-Coefficient: a cited policy reference changed after the last measurement."
+            message = "Re-measure the DNA-Coefficient (decision-log only): a cited policy reference changed after the last measurement."
         elif by_age:
-            message = (f"Re-measure the DNA-Coefficient: the last measurement is {age_days} days old "
+            message = (f"Re-measure the DNA-Coefficient (decision-log only): the last measurement is {age_days} days old "
                        f"(the maximum is {limit}).")
         else:
             message = None

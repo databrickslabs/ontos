@@ -32,6 +32,7 @@ from src.common.features import FeatureAccessLevel
 from src.common.manager_dependencies import get_auth_manager
 from src.common.authority_rule import UNCITED_POLICY_REF
 from src.common import adm
+from src.common import authority_resolution_dna as authority_dna
 from src.controller.authority_adm_manager import AdmNonconformantError, AuthorityAdmManager
 from src.controller import authority_settings as asettings
 from src.models.authority_resolution import AuthoritySettingsUpdate, BasisExceptionInput
@@ -293,6 +294,7 @@ async def compute_dnaco(
         "run_id": run.id, "status": run.status, "sampled_count": run.sampled_count,
         "divergent_count": run.divergent_count, "magnitude": run.magnitude,
         "position": run.position, "direction": run.direction,
+        "instruments": list(authority_dna.DNA_INSTRUMENTS),
     }
 
 
@@ -521,6 +523,7 @@ async def list_dna_runs(
             "id": r.id, "status": r.status, "started_at": r.started_at, "finished_at": r.finished_at,
             "sampled_count": r.sampled_count, "divergent_count": r.divergent_count,
             "magnitude": r.magnitude, "direction": r.direction, "error_message": r.error_message,
+            "instruments": list(authority_dna.DNA_INSTRUMENTS),
         }
         for r in runs
     ]

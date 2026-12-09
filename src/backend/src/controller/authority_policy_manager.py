@@ -353,7 +353,7 @@ class AuthorityPolicyManager(SearchableAsset):
         # A changed validity window is a definition change for every AR citing it (A5).
         if window_before != (_aware(policy.valid_from), _aware(policy.valid_to)):
             self._flag_active_citers(db, policy.id,
-                                     f"Cited policy reference {policy.policy_key} v{policy.version} changed its validity window; re-measure the DNA-Coefficient.")
+                                     f"Cited policy reference {policy.policy_key} v{policy.version} changed its validity window; re-measure the DNA-Coefficient (decision-log only).")
         return policy
 
     def _flag_active_citers(self, db: Session, policy_id: str, message: str) -> None:
@@ -435,7 +435,7 @@ class AuthorityPolicyManager(SearchableAsset):
         self._reindex(db, policy)
         # The new version supersedes the one the ARs cite: they re-measure (A5).
         self._flag_active_citers(db, source.id,
-                                 f"Cited policy reference {source.policy_key} v{source.version} was superseded by v{new_version}; re-measure the DNA-Coefficient.")
+                                 f"Cited policy reference {source.policy_key} v{source.version} was superseded by v{new_version}; re-measure the DNA-Coefficient (decision-log only).")
         return policy
 
     # ------------------------------------------------------------- reads

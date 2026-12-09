@@ -216,6 +216,10 @@ The `actor_identity` an agent passes is a **claim**. Ontos checks it against `so
 ## Beta limits
 
 - **Single DNA instrument.** The DNA-Coefficient (decision-log only) is measured from the decision log only. Verifiable (signed) decisions are 1.3.0.
+- **Cross-domain object resolution is not validated.** `arf:resolvesTo` across process, system and real-world identifiers is not checked. The object binds to an Ontos catalog object or a business concept only. Validate the binding before production use.
+- **Delegations match at role level only.** There is no sub-delegation depth and no walk up the parent chain yet. A delegated authority matches on the role named, not on who delegated it.
+- **One instrument gates activation.** The decision log is the only instrument, and it alone gates activation. Recommend the beta only for restricted, risk-assessed use, with the three-function affirmation in place.
+- **No historical DNA reproduction.** A past DNA run cannot be reproduced yet; the run records its basis, but it is not re-executed.
 - **No AR chains yet.** Chains of relations, document extraction and signed decision tokens are 1.3.0.
 - **Policy references are metadata.** Only the policy-basis gate reads their validity (see [Policy references](#policy-references)). Enforcing them through approval and lifecycle gates is 1.3.0.
 - **Maximum age is not triggered by roles or entitlements.** A change to an ADM role or entitlement does not re-measure an AR; only the maximum age and a policy-reference change do. Role and entitlement events are 1.3.0.

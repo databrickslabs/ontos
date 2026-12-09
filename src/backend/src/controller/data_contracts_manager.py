@@ -5126,6 +5126,9 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
             entity_data={
                 "contract_id": str(contract.id), "name": contract.name,
                 "status": getattr(contract, 'status', 'draft'),
+                # ${entity.version}; a new version names the one it follows
+                "version": getattr(contract, 'version', None),
+                "parent_contract_id": getattr(contract, 'parent_contract_id', None),
             },
             user_email=user_email,
         )

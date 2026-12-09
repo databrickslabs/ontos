@@ -55,6 +55,15 @@ class ImportItemResult(BaseModel):
     delivery: Optional[ImportDeliveryResult] = Field(
         None, description="Delivery of a created entity (None when no delivery mode is active)",
     )
+    version_of: Optional[str] = Field(
+        None, description="Id of the contract a created entity is a new version of (on_duplicate=version)",
+    )
+    product_id: Optional[str] = Field(
+        None, description="Data product created for a new contract (upload with create_product)",
+    )
+    asset_ids: Optional[List[str]] = Field(
+        None, description="Table assets created for the contract's schema (upload with create_assets)",
+    )
 
 
 class BatchImportResult(BaseModel):

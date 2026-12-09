@@ -22,6 +22,16 @@ def _is_valid_uuid(value: str) -> bool:
         return False
 
 
+def _version_sort_key(contract) -> tuple:
+    """Order contracts by semantic version, then creation time (a non-semver version sorts lowest)."""
+    import re
+    m = re.match(r"^\s*v?(\d+)\.(\d+)\.(\d+)", str(contract.version or ""))
+    created = contract.created_at or datetime.min.replace(tzinfo=timezone.utc)
+    if created.tzinfo is None:
+        created = created.replace(tzinfo=timezone.utc)
+    return (tuple(int(x) for x in m.groups()) if m else (-1, -1, -1), created)
+
+
 def _canonical_uuid(value: str) -> Optional[str]:
     """Return the canonical lowercase hyphenated form of a UUID string, or None.
 
@@ -932,6 +942,66 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
         except Exception as e:
             logger.warning(f"Failed to get entity relationships for contract {contract_id}: {e}")
             return {"outgoing": [], "incoming": [], "total": 0}
+
+    def create_table_assets(
+        self,
+        db_session: Session,
+        contract_id: str,
+        assets_manager,
+        current_user: str,
+    ) -> Dict[str, Any]:
+        """Catalog the Unity Catalog tables a contract's schema names, then link them.
+
+        A schema object names its table by a three-part ``physicalName``
+        (catalog.schema.table), or by its table name with the catalog and schema
+        of the contract's first server that has both. A table that is already an
+        asset (same location) is only linked. New assets are Table assets in the
+        contract's domains; the links are ``auto_link_schema_to_assets``'s.
+        """
+        from src.db_models.assets import AssetDb, AssetTypeDb
+        from src.models.assets import AssetCreate
+
+        contract = data_contract_repo.get_with_all(db_session, id=contract_id)
+        if not contract:
+            raise ValueError(f"Contract {contract_id} not found")
+        table_type = db_session.query(AssetTypeDb).filter(AssetTypeDb.name == "Table").first()
+        if table_type is None:
+            return {"created": [], "skipped": ["No Table asset type"], "linked": {}}
+        catalog = schema = None
+        for server in contract.servers or []:
+            props = {p.key: p.value for p in (server.properties or [])}
+            if props.get("catalog") and props.get("schema"):
+                catalog, schema = props["catalog"], props["schema"]
+                break
+        domains = entity_domain_repo.get_domains_for_entity(
+            db_session, entity_type="data_contract", entity_id=contract_id
+        )
+        created, skipped = [], []
+        for schema_obj in contract.schema_objects or []:
+            physical = (schema_obj.physical_name or schema_obj.name or "").strip()
+            parts = physical.split(".")
+            if len(parts) == 3:
+                fqn = physical
+            elif len(parts) == 1 and physical and catalog and schema:
+                fqn = f"{catalog}.{schema}.{physical}"
+            else:
+                skipped.append(f"'{physical or schema_obj.id}' names no catalog and schema")
+                continue
+            if db_session.query(AssetDb).filter(AssetDb.location == fqn).first() is not None:
+                continue
+            asset = assets_manager.create_asset(
+                db_session,
+                asset_in=AssetCreate(
+                    name=fqn.split(".")[-1], asset_type_id=table_type.id, platform="Databricks",
+                    location=fqn, description=schema_obj.description or None,
+                    domain_ids=[str(d.domain_id) for d in domains],
+                    primary_domain_id=next((d.domain_id for d in domains if d.is_primary), None),
+                ),
+                current_user_id=current_user,
+            )
+            created.append({"id": str(asset.id), "location": fqn})
+        linked = self.auto_link_schema_to_assets(db_session, contract_id, current_user)
+        return {"created": created, "skipped": skipped, "linked": linked}
 
     def auto_link_schema_to_assets(
         self,
@@ -3656,6 +3726,7 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
         lifecycle_stage_group_id: Optional[str] = None,
         owner_restorer: Optional[OwnerRestorer] = None,
         compliance_import=None,
+        version_of: Optional[DataContractDb] = None,
     ) -> DataContractDb:
         """
         Create a contract from uploaded ODCS file. Manages transaction.
@@ -3675,6 +3746,10 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
             compliance_import: A ``ComplianceImport`` (the importer's rights): the schema
                 objects' ``ontosComplianceValues`` are written to the matching table and
                 view assets, and what was written is recorded on it
+            version_of: the contract this file is a new version of (a re-import
+                matched by its id): the new row joins that version family, with
+                it as its parent, and keeps its owner team when the file names none.
+
         Returns:
             Created DataContractDb instance
 
@@ -3750,6 +3825,7 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
             # owner as a team name
             owner_team_id = (
                 pop_owner_team(db, parsed_odcs) or self._resolve_team_name_to_id(db, owner_val)
+                or (version_of.owner_team_id if version_of is not None else None)
             )
             # The business owners an Ontos export wrote (ontosOwners) whose role exists
             restored_owners = take_owners(db, parsed_odcs, owner_restorer)
@@ -3810,6 +3886,10 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
                 description_limitations=description.get('limitations'),
                 sla_default_element=parsed_odcs.get('slaDefaultElement'),
                 contract_created_ts=datetime.fromisoformat(parsed_odcs.get('contractCreatedTs').replace('Z', '+00:00')) if parsed_odcs.get('contractCreatedTs') else None,
+                **({
+                    "parent_contract_id": version_of.id,
+                    "version_family_id": version_of.version_family_id or version_of.id,
+                } if version_of is not None else {}),
                 created_by=current_user,
                 updated_by=current_user,
             )
@@ -4024,6 +4104,46 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
                     ))
         return entries
 
+    @staticmethod
+    def family_for_source_id(db, source_id: str) -> List[DataContractDb]:
+        """The version family of the contract imported from ``source_id``, newest version first.
+
+        Matches the id an import recorded (``ontosOriginalId``, or the legacy
+        ``sourceId``) and, for a UUID, a contract with that primary key (a file
+        an Ontos export wrote). Empty when no contract came from this id.
+        """
+        if not isinstance(source_id, str) or not source_id.strip():
+            return []
+        # Custom property values are stored as typed text: an id that reads as JSON
+        # (a bare number) is stored JSON-encoded
+        values = {source_id, typed_text(source_id)}
+        matched = (
+            db.query(DataContractDb)
+            .join(DataContractCustomPropertyDb, DataContractCustomPropertyDb.contract_id == DataContractDb.id)
+            .filter(
+                DataContractCustomPropertyDb.property.in_([ONTOS_ORIGINAL_ID_PROPERTY, SOURCE_ID_PROPERTY]),
+                DataContractCustomPropertyDb.value.in_(values),
+            )
+            .all()
+        )
+        canon = _canonical_uuid(source_id)
+        if canon:
+            by_pk = data_contract_repo.get(db, canon)
+            if by_pk is not None:
+                matched.append(by_pk)
+        families = {c.version_family_id or c.id for c in matched}
+        if not families:
+            return []
+        if len(families) > 1:
+            logger.warning("Source id %r matches %d contract families; using the newest", source_id, len(families))
+        rows = db.query(DataContractDb).filter(
+            (DataContractDb.version_family_id.in_(families)) | (DataContractDb.id.in_(families))
+        ).all()
+        newest_family = max(rows, key=lambda c: _version_sort_key(c)[1])
+        family = newest_family.version_family_id or newest_family.id
+        members = [c for c in rows if (c.version_family_id or c.id) == family]
+        return sorted(members, key=_version_sort_key, reverse=True)
+
     def create_contracts_from_files(
         self,
         db,
@@ -4049,7 +4169,11 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
                 UUID is adopted as the primary key; otherwise a fresh UUID is generated.
             on_duplicate: what to do when the payload id is a valid UUID that already exists —
                 "skip" (default, recorded as skipped) or "new" (import as a new copy with a
-                fresh UUID). Import stays create-only either way.
+                fresh UUID). "version" matches the id the file carries against the contracts
+                imported before (``family_for_source_id``, any id, not only UUIDs): a version
+                already imported is skipped, any other becomes a new version of the family,
+                with the newest version as its parent, starting in the first lifecycle stage.
+                Import never changes an existing contract.
 
         Returns:
             A :class:`BatchImportResult`. Per-entity failures are captured as failed
@@ -4127,6 +4251,22 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
                 # cannot bypass the dup check (#853 review item 2).
                 canon_source = _canonical_uuid(source_id) if isinstance(source_id, str) else None
                 dup = bool(canon_source and data_contract_repo.get(db, canon_source) is not None)
+                version_of = None
+                if on_duplicate == "version":
+                    family = self.family_for_source_id(db, source_id)
+                    file_version = str(entity.get('version') or '1.0.0')
+                    same = next((c for c in family if c.version == file_version), None)
+                    if same is not None:
+                        result.add(ImportItemResult(
+                            index=index, source_file=filename, source_id=source_id,
+                            **({"entity_id": same.id, "name": same.name} if reveal_dup_detail else {}),
+                            status="skipped", code="import.versionExists",
+                            params={"version": file_version},
+                            message=f"Version {file_version} is already imported",
+                        ))
+                        index += 1
+                        continue
+                    version_of = family[0] if family else None
                 if dup and on_duplicate == "skip":
                     # Don't surface the existing row's id/name to a caller who can't
                     # read it — otherwise the skipped-dup message becomes an
@@ -4153,19 +4293,28 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
                         db, 'data_contract', entity.get('status'),
                         entity.get('customProperties'),
                     )
+                    if version_of is not None:
+                        # A new version starts over in its family's first stage,
+                        # whatever status the file carries (as create_new_version)
+                        group_id, status_value = lifecycle_service.initial_stage_of(
+                            db, 'data_contract', version_of
+                        )
+                        status_note = None
                     entity = {**entity, 'status': status_value}
                     created = self.create_from_upload(
                         db=db, parsed_odcs=entity, current_user=current_user,
                         create_missing_domains=create_missing_domains,
-                        adopt_ids=adopt_ids and not dup,
+                        adopt_ids=adopt_ids and not dup and version_of is None,
                         import_links=links,
                         lifecycle_stage_group_id=group_id,
                         owner_restorer=owner_restorer,
                         compliance_import=compliance_import,
+                        version_of=version_of,
                     )
                     result.add(ImportItemResult(
                         index=index, source_file=filename, source_id=source_id,
                         entity_id=created.id, name=created.name, status="created",
+                        version_of=version_of.id if version_of is not None else None,
                         **(status_note or {}),
                     ))
                 except ImportedLifecycleError as e:

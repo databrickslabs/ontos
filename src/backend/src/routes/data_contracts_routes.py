@@ -1772,6 +1772,10 @@ async def upload_contract(
     create_missing_domains: bool = Form(False),
     adopt_ids: bool = Form(False),
     on_duplicate: str = Form("skip"),
+    create_product: bool = Form(False),
+    product_type: Optional[str] = Form(None),
+    create_assets: bool = Form(False),
+    run_workflows: bool = Form(False),
     manager: DataContractsManager = Depends(get_data_contracts_manager),
     auth_manager: AuthorizationManager = Depends(get_auth_manager),
     _: bool = Depends(PermissionChecker('data-contracts', FeatureAccessLevel.READ_WRITE)),
@@ -1786,6 +1790,14 @@ async def upload_contract(
 
     `create_missing_domains` is the opt-in "Create missing domains" toggle (#851),
     applied per-upload to every entity in the batch (default off).
+
+    For a pipeline that pushes contract files from Git: `on_duplicate=version`
+    imports a re-committed file as a new version; `create_product` creates a draft
+    data product (of `product_type`) for each new contract, owned like the
+    contract, with an output port governed by it; `create_assets` catalogs the
+    Unity Catalog tables the contract's schema names as Table assets and links them.
+    `run_workflows` fires the on_create workflows for each contract created (a
+    new contract or a new version), as creating one in the app does.
     """
     success = False
     details_for_audit = {
@@ -1806,11 +1818,20 @@ async def upload_contract(
             )
         # Validate on_duplicate at the route (#853 review item 3): a typo in a bare
         # form string must not silently fall through to the "new" branch.
-        if on_duplicate not in ("skip", "new"):
+        if on_duplicate not in ("skip", "new", "version"):
             raise HTTPException(
                 status_code=400,
-                detail=f"on_duplicate must be 'skip' or 'new' (got {on_duplicate!r}).",
+                detail=f"on_duplicate must be 'skip', 'new' or 'version' (got {on_duplicate!r}).",
             )
+        # Products and assets created alongside need the caller's write on those features
+        for wanted, feature in ((create_product, 'data-products'), (create_assets, 'assets')):
+            if wanted and not user_has_feature_level(
+                auth_manager, current_user, feature, FeatureAccessLevel.READ_WRITE, request
+            ):
+                raise HTTPException(
+                    status_code=403,
+                    detail=f"Creating {feature.replace('-', ' ')} on import requires '{feature}' write permission.",
+                )
         # ID adoption is gated on the new 'Adopt entity IDs on import' app-role
         # privilege (OR feature-Admin). Non-privileged callers silently fall back to
         # a generated UUID + ontosOriginalId provenance (#853 review item 1).
@@ -1858,6 +1879,17 @@ async def upload_contract(
                 index=result.total, source_file=safe_filename, status="failed",
                 message="File is not valid UTF-8 text (expected an ODCS .yaml, .yml or .json file).",
             ))
+        if create_product or create_assets:
+            _create_upload_followups(
+                request, db, manager, result,
+                username=current_user.username if current_user else None,
+                create_product=create_product, product_type=product_type, create_assets=create_assets,
+            )
+        if run_workflows:
+            for item in result.items:
+                created = data_contract_repo.get(db, item.entity_id) if item.status == "created" else None
+                if created is not None:
+                    manager.fire_create_trigger(db, created, current_user.email if current_user else None)
 
         # Success = at least one entity created (partial success still 200 with detail).
         success = result.created > 0
@@ -1887,6 +1919,48 @@ async def upload_contract(
             success=success,
             details=details_for_audit
         )
+
+def _create_upload_followups(request, db, manager, result, *, username, create_product, product_type, create_assets):
+    """The table assets and the draft data product of the contracts an upload created.
+
+    Runs after each contract is committed; a failure is a note on its item, and
+    the contract stays imported.
+    """
+    from src.common.manager_dependencies import get_assets_manager, get_data_products_manager
+    from src.controller.data_products_manager import UnknownDataProductTypeError
+
+    assets_manager = get_assets_manager(request) if create_assets else None
+    products_manager = get_data_products_manager(request) if create_product else None
+    for item in result.items:
+        if item.status != "created" or not item.entity_id:
+            continue
+        notes = list(item.notes or [])
+        if create_assets:
+            try:
+                out = manager.create_table_assets(db, item.entity_id, assets_manager, username)
+                db.commit()
+                item.asset_ids = [a["id"] for a in out["created"]]
+            except Exception:
+                db.rollback()
+                logger.warning("Could not create the table assets of contract %s", item.entity_id, exc_info=True)
+                notes.append({"code": "import.assetsFailed", "params": None,
+                              "message": "The contract was imported, but its table assets could not be created."})
+        if create_product and item.version_of is None:
+            try:
+                product = products_manager.create_from_contract(
+                    contract_id=item.entity_id, product_name=item.name or "Data product", version="1.0.0",
+                    user_email=username, product_type=product_type, allow_unapproved_contract=True,
+                )
+                item.product_id = str(product.id)
+            except UnknownDataProductTypeError:
+                notes.append({"code": "import.unknownProductType", "params": {"productType": product_type},
+                              "message": f"No data product was created: unknown product type {product_type!r}."})
+            except Exception:
+                logger.warning("Could not create the data product of contract %s", item.entity_id, exc_info=True)
+                notes.append({"code": "import.productFailed", "params": None,
+                              "message": "The contract was imported, but its data product could not be created."})
+        item.notes = notes or None
+
 
 # Old document-based export removed - use /data-contracts/{contract_id}/odcs/export instead
 
@@ -1932,10 +2006,10 @@ async def import_odcs_json(
                 detail="Creating missing domains on import requires 'data-domains' write permission. "
                        "Re-run with the toggle off, or ask an administrator.",
             )
-        if on_duplicate not in ("skip", "new"):
+        if on_duplicate not in ("skip", "new", "version"):
             raise HTTPException(
                 status_code=400,
-                detail=f"on_duplicate must be 'skip' or 'new' (got {on_duplicate!r}).",
+                detail=f"on_duplicate must be 'skip', 'new' or 'version' (got {on_duplicate!r}).",
             )
         effective_adopt_ids = adopt_ids and user_can_adopt_entity_ids_for(
             auth_manager, current_user, 'data-contracts'

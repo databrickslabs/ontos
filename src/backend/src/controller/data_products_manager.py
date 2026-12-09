@@ -4231,6 +4231,7 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
         output_port_name: Optional[str] = None,
         user_email: Optional[str] = None,
         product_type: Optional[str] = None,
+        allow_unapproved_contract: bool = False,
     ) -> DataProductApi:
         """
         Creates a new ODPS v1.0.0 Data Product from an existing Data Contract.
@@ -4247,6 +4248,9 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
             product_type: Optional product type key. Must be an active type;
                 when omitted, the default type is used (if one is set). Stored
                 on ``product_type_id``.
+            allow_unapproved_contract: also for a contract that isn't approved
+                or active yet (a contract and its product imported together,
+                both in draft, reviewed afterwards)
 
         Returns:
             Created DataProduct API model
@@ -4272,7 +4276,7 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
             raise ValueError(f"Data Contract with ID {contract_id} not found")
 
         # An active-category stage or approved, the rule for publishing it
-        if contract_db.status and not lifecycle_service.contract_publishable(
+        if contract_db.status and not allow_unapproved_contract and not lifecycle_service.contract_publishable(
                 self._db, contract_db):
             raise ValueError(
                 f"Cannot create product from contract in status '{contract_db.status}'. "
@@ -4303,6 +4307,13 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
                 }
             ]
         }
+
+        # The contract's owner team and project own the product too; without
+        # them only the creator could see it (a personal draft)
+        if contract_db.owner_team_id:
+            product_data['owner_team_id'] = contract_db.owner_team_id
+        if contract_db.project_id:
+            product_data['project_id'] = contract_db.project_id
 
         # TODO: Add team members from contract owner
         if contract_db.owner_team_id:

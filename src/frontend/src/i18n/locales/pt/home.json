@@ -42,6 +42,13 @@
       "pageSize": "Por página",
       "requestReview": "Solicitar revisão"
     },
+    "maturity": {
+      "title": "Tabelas abaixo do primeiro nível",
+      "description": "Suas tabelas e views cuja última avaliação de maturidade não alcançou nenhum nível.",
+      "empty": "Nenhuma das suas tabelas avaliadas está abaixo do primeiro nível.",
+      "more": "Mostrando {{shown}} de {{total}}.",
+      "error": "Não foi possível carregar suas tabelas abaixo do primeiro nível."
+    },
     "maintain": {
       "title": "Manter",
       "description": "Suas solicitações e revisões em aberto.",
@@ -126,6 +133,10 @@
   "myActions": {
     "title": "Minhas ações",
     "approvals": "Aprovações"
+  },
+  "approvalOverdue": {
+    "badge": "Atrasada",
+    "hint": "Aguardando além do prazo; os aprovadores e o solicitante foram lembrados."
   },
   "quickActions": {
     "title": "Ações rápidas",
@@ -266,9 +277,9 @@
     },
     "products": {
       "available": "{{count}} produto disponível",
-      "available_plural": "{{count}} produtos disponíveis",
+      "available_other": "{{count}} produtos disponíveis",
       "subscribed": "{{count}} produto assinado",
-      "subscribed_plural": "{{count}} produtos assinados",
+      "subscribed_other": "{{count}} produtos assinados",
       "noProducts": "Nenhum produto de dados encontrado.",
       "adjustFilters": "Tente ajustar sua pesquisa ou filtro.",
       "noSubscriptions": "Você ainda não assinou nenhum produto de dados.",
@@ -281,9 +292,9 @@
     },
     "datasets": {
       "available": "{{count}} conjunto de dados disponível",
-      "available_plural": "{{count}} conjuntos de dados disponíveis",
+      "available_other": "{{count}} conjuntos de dados disponíveis",
       "subscribed": "{{count}} conjunto de dados assinado",
-      "subscribed_plural": "{{count}} conjuntos de dados assinados",
+      "subscribed_other": "{{count}} conjuntos de dados assinados",
       "noDatasets": "Nenhum conjunto de dados encontrado.",
       "adjustFilters": "Tente ajustar sua pesquisa.",
       "noSubscriptions": "Você ainda não assinou nenhum conjunto de dados.",
@@ -299,12 +310,52 @@
       "pills": "Lista",
       "graph": "Grafo"
     },
+    "details": {
+      "status": "Status",
+      "publishedTo": "Publicado para",
+      "statusLabels": {
+        "sandbox": "Sandbox",
+        "draft": "Rascunho",
+        "proposed": "Proposto",
+        "active": "Ativo",
+        "deprecated": "Em desativação",
+        "retired": "Desativado",
+        "under_review": "Em revisão",
+        "approved": "Aprovado"
+      },
+      "scopes": {
+        "domain": "Domínio",
+        "organization": "Organização",
+        "external": "Externo"
+      }
+    },
+    "filters": {
+      "activeDomains": "Filtrado por:",
+      "removeDomain": "Remover {{name}} do filtro",
+      "focusNotFiltering": "{{name}} aparece no grafo, mas não está filtrando. Clique em um nó para filtrar por ele.",
+      "noDomainFilter": "Mostrando produtos de todos os domínios. Clique em um domínio no grafo para filtrar.",
+      "advanced": "Filtros avançados"
+    },
+    "graph": {
+      "rootDomain": "Domínio de nível superior"
+    },
+    "trust": {
+      "retiring": "Em desativação",
+      "preview": "Prévia",
+      "retiringUseInstead": "Em desativação, use {{name}}",
+      "retiringNoReplacement": "Em desativação, sem substituto indicado"
+    },
+    "search": {
+      "error": "A busca está indisponível no momento.",
+      "clear": "Limpar busca",
+      "searchAllDomains": "Buscar em todos os domínios"
+    },
     "exactMatchOnly": "Somente correspondência exata",
     "selectDomainForGraph": "Selecione um domínio para ver sua hierarquia.",
     "domainInfo": {
       "parentDomain": "Pai",
       "childDomains": "{{count}} domínio filho",
-      "childDomains_plural": "{{count}} domínios filhos"
+      "childDomains_other": "{{count}} domínios filhos"
     },
     "tilesPerRow": {
       "placeholder": "Cartões",

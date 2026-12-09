@@ -27,6 +27,37 @@ down_revision: Union[str, Sequence[str], None] = "s1_workflow_is_customized"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
+
+# Twin revision. The v1.1.x release line carries this change as its own revision
+# (a ``v111_*`` copy in a chain off ``c5_merge_cv2_b8``); development carries both twins,
+# joined by ``v111_merge_t2_outbox``. A database applies the change once, from whichever twin
+# it reaches first, and skips the other one.
+_TWIN = 'v111_r2_relationship_types'
+_IS_COPY = False
+
+
+def _twin_applied() -> bool:
+    """Whether ``_TWIN`` is applied: a current version or an ancestor of one.
+
+    Offline (``--sql``) there is no database to ask, so the original runs, and a copy
+    runs only where its twin doesn't exist (the release line). Outside an Alembic run
+    (a test calling ``upgrade()`` directly) the twin isn't applied.
+    """
+    from alembic import context
+
+    try:
+        script = context.script
+    except (AttributeError, NameError):
+        return False
+    if context.is_offline_mode():
+        return _IS_COPY and any(rev.revision == _TWIN for rev in script.walk_revisions())
+    return any(
+        rev.revision == _TWIN
+        for head in context.get_context().get_current_heads()
+        for rev in script.iterate_revisions(head, 'base')
+    )
+
+
 ONTOS_NS = "http://ontos.app/ontology#"
 _WHITESPACE = re.compile(r"\s+")
 
@@ -44,6 +75,8 @@ def _canonical(value: Optional[str]) -> Optional[str]:
 
 
 def upgrade() -> None:
+    if _twin_applied():
+        return
     conn = op.get_bind()
     rows = conn.execute(sa.text(
         "SELECT id, source_type, source_id, target_type, target_id, relationship_type, created_at "

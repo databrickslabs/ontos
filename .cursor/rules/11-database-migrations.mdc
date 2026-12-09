@@ -41,8 +41,19 @@ Migrations live in `src/backend/alembic/versions/` and use a `<letter><number>_<
 
 **Common pitfalls**
 
+- The `revision` id must be **at most 32 characters**: `alembic_version.version_num` is `VARCHAR(32)`, so a longer id fails the stamp on Postgres at startup (SQLite doesn't enforce it). Keep the slug short (`test_alembic_single_head.py` checks it).
 - The **filename prefix is cosmetic**; only the `revision` string variable matters for chain integrity. Keep them in sync regardless.
 - `down_revision` must point at the **current live head**, not a historical one. A stale `down_revision` (e.g. on a long-running branch) creates a second head after merge and breaks CI.
 - Re-pointing a stale `down_revision` is only safe while the branch's migrations have **never run against a deployed/shared DB**. Once they have, re-pointing makes the other branch's migrations ancestors of an already-stamped revision, so `upgrade head` silently skips them (missing columns/tables). Use a merge revision instead and keep the original parents.
 - Don't rename historical migrations — descendants reference their `revision` strings and renaming the variable will orphan them.
 - Postgres-specific column types (`from sqlalchemy.dialects.postgresql import JSON`) are fine; the project deploys on Postgres.
+
+**Release-line twins (backported migrations)**
+
+A patch release can't take a migration from `development` as it is: its `down_revision` points at revisions the release line doesn't have. The release line carries it as a **twin** instead: a copy under its own id, in a chain off the release line's head. `development` carries both twins, joined by a merge revision. Each twin names the other in `_TWIN` and skips its change when `_twin_applied()`, so a database applies the change once, whichever twin it reaches first.
+
+- v1.1.x: copies `v111_*` off `c5_merge_cv2_b8` (the v1.1.0 head), merged into `development` by `v111_merge_t2_outbox`. `unit/test_alembic_v111_twins.py` checks the chain, the pairing and that each copy makes the same change as its original.
+- Never change the `down_revision` of a revision that `development` already has, merge revisions included: databases that applied it would run it again, or skip the revisions in between.
+- To backport another migration: add the copy at the end of the release line's chain (its `down_revision` is the chain's last copy), give both twins `_TWIN`/`_IS_COPY`/`_twin_applied()` (the helper is identical in every twin), add a **new** merge revision on `development` that joins its head and the new copy, and in `src/tests/alembic_twins.py` add the pair to `PAIRS` and point `MERGE` at the new merge revision (both twin tests read it).
+- Offline (`--sql`) can't ask the database, so the original runs and a copy runs only where its twin doesn't exist (the release line).
+- Downgrades use the same skip, so whichever twin is removed **last** undoes the change: the object exists while either twin is applied. Alembic updates `alembic_version` after each step, so the second twin no longer sees the first. A fixed owner would break when only one side is taken down (the copies alone, or `development` below the original). `integration/test_alembic_v111_twins_pg.py` checks each way across the merge on Postgres. Add a reversible backport's object to its `OWNED`, and for a data migration a row that a second run would change to its upgrade test.

@@ -176,4 +176,4 @@ def test_migration_steps_match_the_shipped_yaml(migration):
 
 def test_revision_chains_on_ak8(migration):
     assert migration.revision == _NAME
-    assert migration.down_revision == 'ak8_authority_prerequisites_by_version'
+    assert migration.down_revision == 'ak8_authority_prereqs'

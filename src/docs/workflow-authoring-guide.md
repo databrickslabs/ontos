@@ -93,7 +93,7 @@ Notes:
 
 - **Data products fire them whatever the entry point.** A product created, changed, deleted, certified or (un)published through the REST API, Ask Ontos, an MCP client or an ODPS import (one `on_create` per imported product) fires the same triggers, with the same gates, for the user who made the change.
 - **"After" triggers never undo the action.** The product is already created, updated or moved when an `on_*` workflow runs; if the workflow fails, the action stays done. Errors while firing them are logged and don't fail the action.
-- **`scheduled` runs on a Quartz cron.** `trigger.schedule` is a Quartz expression as in Databricks Jobs (`sec min hour day-of-month month day-of-week [year]`, e.g. `0 30 2 * * ?` = daily 02:30) and `trigger.timezone` an IANA name (default `UTC`). Ontos runs these itself, so it takes a subset of Quartz: seconds must be `0`, `?` goes in exactly one of day-of-month and day-of-week, `W`, `L` and `#` are not supported (Databricks job schedules accept them), and runs must be at least 5 minutes apart. Runs follow the local wall clock: a time the DST fall-back repeats (01:30 in New York on the first Sunday of November) runs once, at its first occurrence, and a time the spring-forward skips runs at the first valid time after it. Each slot runs at most once across app instances, with `triggered_by = system:scheduler` and the payload `{type: schedule, id: <workflow id>, scheduled_for}`, so `requester` resolves to nobody. After downtime only the latest missed slot runs, if it is at most 24 hours old. The runs go to a pool of `WORKFLOW_SCHEDULER_MAX_WORKERS` threads per instance (default 4), so a long run doesn't delay other scheduled workflows; a workflow whose previous run is still going waits for it before its next slot runs. A slot is claimed before its run starts, so if the instance stops after the claim (a crash, a redeploy) that slot isn't run again; on shutdown the scheduler waits up to `WORKFLOW_SCHEDULER_DRAIN_SECONDS` (default 30) for the runs in progress. Nothing polls the database on a timer: the scheduler sleeps until the next slot, so Lakebase can idle. The instance that saves a workflow reschedules at once; another app instance picks the change up when one of its requests uses the database (at most once per `WORKFLOW_SCHEDULER_CHANGE_CHECK_SECONDS`, default 60) or at its next due slot. `WORKFLOW_SCHEDULER_IDLE_RECHECK_SECONDS` > 0 adds a timed check as a fallback (default 0, off). In the designer, a `scheduled` trigger has a Quartz cron field and a timezone field; the API takes the same fields (`POST /api/workflows`, `PUT /api/workflows/{id}`), and a save that leaves both out keeps the stored ones.
+- **`scheduled` runs on a Quartz cron.** `trigger.schedule` is a Quartz expression as in Databricks Jobs (`sec min hour day-of-month month day-of-week [year]`, e.g. `0 30 2 * * ?` = daily 02:30) and `trigger.timezone` an IANA name (default `UTC`). Ontos runs these itself, so it takes a subset of Quartz: seconds must be `0`, `?` goes in exactly one of day-of-month and day-of-week, `W`, `L` and `#` are not supported (Databricks job schedules accept them), and runs must be at least 5 minutes apart. Runs follow the local wall clock: a time the DST fall-back repeats (01:30 in New York on the first Sunday of November) runs once, at its first occurrence, and a time the spring-forward skips runs at the first valid time after it. Each slot runs at most once across app instances, with `triggered_by = system:scheduler` and the payload `{type: schedule, id: <workflow id>, scheduled_for}`, so `requester` resolves to nobody. After downtime only the latest missed slot runs, if it is at most 24 hours old. The runs go to a pool of `WORKFLOW_SCHEDULER_MAX_WORKERS` threads per instance (default 4), so a long run doesn't delay other scheduled workflows; a workflow whose previous run is still going waits for it before its next slot runs, and a run that waits for a free thread until the workflow's next slot (or 24 hours) is not started (its claim's outcome is `skipped`, `reason: late`). The scheduler and each run's own session use their own `WORKFLOW_SCHEDULER_MAX_WORKERS` + 1 database connections, apart from the request pool (`DB_POOL_SIZE` + `DB_MAX_OVERFLOW`), so count them in the database's connection limit: per replica, `DB_POOL_SIZE` + `DB_MAX_OVERFLOW` + `WORKFLOW_SCHEDULER_MAX_WORKERS` + 1, which is 20 with the defaults (5 + 10 + 4 + 1), times the number of replicas. What a run triggers (audit entries, search index updates, tag sync requests) takes a request-pool connection for a moment, so it counts inside `DB_POOL_SIZE` + `DB_MAX_OVERFLOW`, not on top. When the scheduler restarts inside a running app (the startup retry), a run still going after the drain keeps its old connection until it ends, so the count can briefly be higher. Claims older than 30 days are deleted (the latest one per workflow is kept). A slot is claimed before its run starts, so if the instance stops after the claim (a crash, a redeploy) that slot isn't run again; on shutdown the scheduler waits up to `WORKFLOW_SCHEDULER_DRAIN_SECONDS` (default 30) for the runs in progress, records the queued ones as `not_started` and starts no new one; a run still going after that is cut off by the exit. Nothing polls the database on a timer: the scheduler sleeps until the next slot, so Lakebase can idle. The instance that saves a workflow reschedules at once; another app instance picks the change up when one of its requests uses the database (at most once per `WORKFLOW_SCHEDULER_CHANGE_CHECK_SECONDS`, default 60) or at its next due slot. `WORKFLOW_SCHEDULER_IDLE_RECHECK_SECONDS` > 0 adds a timed check as a fallback (default 0, off). In the designer, a `scheduled` trigger has a Quartz cron field and a timezone field; the API takes the same fields (`POST /api/workflows`, `PUT /api/workflows/{id}`), and a save that leaves both out keeps the stored ones.
 - **`manual` runs see only what you pass.** A manual run passes `{id, name, type}` from the query as the trigger payload; without `entity_name`, `${entity_name}` is empty. Rule steps still see the stored entity (see below); notification texts and scripts only have those three fields.
 
 ### Filters
@@ -120,12 +120,13 @@ Each step ends with a pass or a fail, which picks the next step. A step that rai
 | `policy_check` | The referenced compliance policy's rule holds, or the policy is inactive | The rule fails, or the policy doesn't exist |
 | `approval` | The approver approves (the step pauses first) | The approver rejects, or no approver could be resolved |
 | `notification` | At least one notification was created | None could be created |
-| `assign_tag`, `remove_tag` | The tag was written or removed | The value couldn't be resolved or written |
+| `assign_tag`, `remove_tag` | The tag was written or removed | The value couldn't be resolved or written, or the tag isn't in the catalog (`assign_tag` only, as `tag_not_found`) |
 | `script` | The script's `result` says so (see below) | `result` says not passed, the script raises, or times out |
 | `webhook` | The response code is a success code (default 200-299) | Other codes, or the call fails after `retry_count` retries |
 | `create_asset_review` | The review was created | It couldn't be created |
 | `entity_action` | The action (certify, decertify, publish, unpublish, set publication scope) was applied | The action isn't allowed or fails |
 | `grant_permissions` | The Unity Catalog grant was made | It couldn't be made |
+| `evaluate_asset_maturity` | The bulk maturity evaluation of its scope completed (see below) | Another run is going (`maturity_bulk_run_in_progress`), the scope is invalid (`maturity_bulk_scope_invalid`), or the run failed (`maturity_bulk_run_failed`) |
 | `pass` | Always | Never |
 | `fail` | Never | Always; its `message` becomes the execution's error |
 
@@ -134,7 +135,8 @@ Each step ends with a pass or a fail, which picks the next step. A step that rai
 Validation, conditional and policy check steps evaluate their rule on `obj`:
 
 - For data products and data contracts, `obj` is the **stored entity** (the fields maturity gates use, such as `status`, `has_owner`, `has_description`, `output_port_contract_count`, `certification_level`, `is_published`) merged with the trigger payload; payload fields win.
-- For other entity types, and for `before_update` gates (whose payload is the proposed change), `obj` is the trigger payload only.
+- For `before_update` gates, `obj` is the contract **as it will be after the update**: the stored contract with the update's fields over it (a field the update leaves out or sends as `null` keeps its stored value), the tags it will have (a `tags` list replaces the stored ones, tag steps of the gate go on top), and the derived fields (`has_owner`, `has_purpose`, `schema_object_count`) for that future state; `quality_check_count` (the contract's quality items from the quality API, not its ODCS `qualityRules`) and the relationship counts keep their stored values, which a contract update doesn't change. `c.domain` is the primary domain's name and `c.domain_id` its id, whether or not the update changes the domain. Other request fields (`contract_schema`, `servers`, `team`, `sla`, ...) appear in the request's shape, which differs from what the other triggers see, so write rules on the fields above.
+- For other entity types, `obj` is the trigger payload only.
 - If the stored entity can't be loaded, the step fails with the code `rule_entity_load_failed` instead of evaluating the rule on the payload alone.
 
 A field that doesn't exist on `obj` makes comparisons like `obj.field != ''` true. Check fields that exist; the defaults use `obj.output_port_contract_count > 0`, `obj.schema_object_count > 0` and `obj.has_owner = true`.
@@ -143,20 +145,41 @@ In a validation step, only the `ASSERT` part is evaluated. When it fails, the st
 
 ### Scripts
 
-A Python script runs with a small set of safe built-ins (`len`, `str`, `dict`, `sorted`, `min`, `max`, ...) and these variables: `entity` (the trigger payload), `entity_type`, `entity_id`, `entity_name`, `user_email`, `step_results`.
+Script steps run SQL. Python script steps are disabled, because code run in the app's process can't be sandboxed: saving or activating a workflow with one is refused (`script_python_disabled`), and one stored before fails when it runs, with the same code. A step without `language` counts as Python (the former default); the designer sets `sql` on new steps.
 
-- Set a variable named `result`: `True` / `False`, or a dict `{"passed": bool, "message": str, "data": {...}}`. Without `result`, the step passes.
-- Don't use `return`: the code isn't a function body, so `return` fails with `'return' outside function`.
-- `import` is not available (`__import__ not found`).
-- The step fails after `timeout_seconds` (default 60).
+A SQL script runs on the SQL warehouse set in Settings. Each `${...}` / `{{...}}` value is sent as a statement parameter (`:p0`, `:p1`, ...), never pasted into the SQL text, so a value can't change the statement. Where the placeholder is written decides how it is sent:
 
-A SQL script runs on the SQL warehouse set in Settings, with variables substituted into the SQL text as they are: values are not quoted or escaped, so don't build SQL from user-entered fields.
+| Written as | Sent as |
+|------------|---------|
+| `owner = ${user_email}`, `IDENTIFIER(${entity_id})`, `concat('%', ${entity_name}, '%')` | a value: `:p0` |
+| `name = '${entity_name}'` (the whole quoted literal) | the literal's value: `:p0` |
+| `FROM ${entity_id}` (after `FROM`, `JOIN`, `INTO`, `UPDATE`, `TABLE`) | a table name: `IDENTIFIER(:p0)` |
+
+Five places can't hold a parameter. A script that uses one is refused on save and on activation, and a stored one fails when it runs:
+
+- inside a longer quoted text, double quotes or backticks (`'%${entity_name}%'`, `` `${entity_id}` ``): `script_sql_placeholder_in_quotes`. Write `concat('%', ${entity_name}, '%')` or `IDENTIFIER(${entity_id})`.
+- glued to other name text (`main.${entity_id}`, `t_${entity_name}`): `script_sql_placeholder_in_identifier`. Write `IDENTIFIER(concat('main.', ${entity_id}))`.
+- as a typed or prefixed literal (`DATE '${d}'`, `INTERVAL '${n}' DAY`, `X'${h}'`, `r'${s}'`): `script_sql_placeholder_typed_literal`. The parameter would replace only the text. Write `CAST('${d}' AS DATE)` (or the type you need).
+- as a catalog or schema name, right after `IN`, `CATALOG`, `SCHEMA`, `DATABASE` or `USE` (`SHOW TABLES IN ${s}`, `USE CATALOG ${c}`): `script_sql_placeholder_name_position`. Write `IDENTIFIER(${s})`.
+- as the whole list of an `IN (...)` (`IN (${entity.ids})`): `script_sql_placeholder_as_list`. The value is one string, so the list would have one item. Use `= ${...}` for one value, or `array_contains(from_json(${entity.ids}, 'array<string>'), column)` for a list (lists in the entity are JSON).
+
+Placeholders in SQL comments are left as written. A placeholder that doesn't resolve is also left as written (without the quotes of a whole literal), so the warehouse reports it.
+
+### Asset maturity evaluation
+
+`evaluate_asset_maturity` runs the bulk maturity evaluation of table, view and metric view assets that **Settings → Maturity Levels** starts (`POST /api/maturity-evaluations/assets`), and waits for it to end. Use it on a `scheduled` trigger to evaluate assets regularly; the default workflow **Nightly Asset Maturity Evaluation** (inactive) does that every night at 02:00 UTC.
+
+- Config: `catalog` (optional, empty = every catalog) and `schema_name` (optional, needs `catalog`). The step is allowed only on `scheduled` and `manual` workflows (`evaluate_asset_maturity_trigger_unsupported` on others), since it evaluates every asset of its scope.
+- Result data: `run_id`, `state`, `scope`, `total`, `processed`, `evaluated`, `changed`, `skipped` (count per reason code) and `error_count`. The execution view shows the counts; the run is also the last run on the Maturity Levels card.
+- One run at a time per app instance: a slot that comes while a run is going (started from the card, or a previous slot) fails the step with `maturity_bulk_run_in_progress`, and `on_fail` can follow it. The scheduler doesn't run a workflow's next slot before its previous run ended.
+- Identity: scheduled and manual workflow runs of this step read the Unity Catalog tables with the app's identity (a step has no user token), so they see what the app's service principal can read. A run started from the Maturity Levels card uses the token of the admin who starts it. The run is started by `system:scheduler`, or by the user of a manual run.
+- Permission: creating or editing a workflow with this step, activating it, running it with **Run** and retrying one of its executions need Settings read/write access (the permission of the bulk evaluation), on top of the workflow permission (403 `workflow_step_requires_settings_write`). Removing the step or deactivating the workflow doesn't.
 
 ## Variables and Templates
 
 ### Where variables are substituted
 
-Variables are substituted in notification messages (`custom_message`), approval messages (`message`), webhook bodies, headers, query parameters and path suffixes, and SQL scripts. They are not substituted in rules or conditions.
+Variables are substituted in notification messages (`custom_message`), approval messages (`message`), webhook bodies, headers, query parameters and path suffixes. SQL scripts send them as statement parameters instead ([Scripts](#scripts)). They are not substituted in rules or conditions.
 
 Both `${name}` and `{{name}}` work. A variable that can't be resolved is left as written (for example `${entity.no_such_field}` stays in the text), which makes typos visible in the notification.
 
@@ -195,7 +218,7 @@ For some trigger and entity type pairs, `GET /api/workflows/template-vars?trigge
 
 ## Recipients and Approvers
 
-Notification `recipients` and approval `approvers` take one of these values, or several separated by commas:
+Notification `recipients` and approval `approvers` take one of these values, or several separated by commas. The explicit forms (`user:<x>`, an email, an app role id, `group:<name>`) are read first, so a group or user named like a token below (`reviewer`, `admins`) is that principal, not the token:
 
 | Value | Resolves to |
 |--|--|
@@ -208,6 +231,10 @@ Notification `recipients` and approval `approvers` take one of these values, or 
 | An app role name or id | Everyone in that role's groups (case, spaces and underscores are ignored in names) |
 | `business:<role id>` | The users holding that business role for the entity |
 | An email, or `user:<email>` | That user |
+| `group:<name>` | The members of that directory group, ignoring case (the designer saves picked groups this way, with a `,` in the name written `%2C` and a `%` `%25`) |
+| `reviewer` | The reviewer chosen by the requester (`reviewer_email`), else the Admin role |
+
+A bare group name (saved before the designer added the prefix) still reaches the group's members, unless it matches a token or an app role name.
 
 **A value that matches nothing is used as written**: `data_stewardz` creates a notification addressed to `data_stewardz`, which nobody sees, and the step passes. Check the `recipients` / `approvers` in the step's result data after a test run (see [Debugging](#debugging-recent-executions)).
 
@@ -228,13 +255,13 @@ Without `require_all` (the default), the first decision resumes the execution.
 With `require_all: true`, every notification target the step resolved when it paused must decide:
 
 - a user target needs that user's decision; a group or role target needs one decision from any member. A role's members are the members of its assigned groups and the users assigned to it individually; a role nobody is assigned to falls back to the admins. The owners of a business role are one target (one decision for the role). To require N named people, list them as users;
-- one person fills at most one target per step: their own user target if it is still pending, else the first still-pending group or role target in the order the step resolved them. So someone listed by email who is also in an approver group fills their own target, and the group needs another member;
+- one person decides once per step: the decision fills every still-pending user target naming them (`user:alice`, `alice` and `alice@example.com` are one person), else the first still-pending group or role target in the order the step resolved them. So someone listed by email who is also in an approver group fills their own target, and the group needs another member. `group:<name>` and `user:<x>` targets are matched as on delivery (group names ignoring case);
 - the execution stays paused until every target has approved, then follows `on_pass`;
 - any rejection follows `on_fail` at once: the outcome follows every stored decision, so a rejection stored earlier fails the step even if a later decision approves;
 - a second decision by someone who has filled a target of the step is refused with `409`, code `approval_already_decided`; the first one stands. Someone whose targets have all been filled by others (e.g. another member of a group that has decided) gets `409`, code `approval_no_longer_pending`;
 - only the targets decide: anyone else, an admin included, is refused with `403`, code `approval_not_an_approver`, and nothing is recorded (this also applies to the admins' Force Approve / Force Reject and to `POST /api/workflows/executions/{id}/resume`). An admin who is one of the targets (or a member of an approver group or role) decides like any other. An admin who isn't can **cancel** the execution (see Cancel below), for example when an approver has left: until `timeout_days` is enforced, the step would otherwise wait forever. Without `require_all`, admins may still act on any approval, except one addressed to a business role (see Who can decide).
 
-The decisions are stored with the step, one per target, in the `decisions` list of its step result: `target` (the user, group or role name; for a business role, the owner who decided), `role_id` (for a role target), `decided_by`, `decision` (`approved` / `rejected`), `at`, `reason`. The targets and `require_all` are read from when the step paused (`resolved_targets` in the pause record), so editing the workflow doesn't change approvals already pending. Only targets whose approval notification was created are stored: a target nobody could tell about the approval isn't waited for. Each target's notification is marked handled when it is filled; the others stay open. When the step is decided, its pause record gets `status: decided`, so a workflow that comes back to the same step starts a new round with no decisions.
+The decisions are stored with the step, one per target, in the `decisions` list of its step result: `target` (the user, group or role name; for a business role, the owner who decided), `role_id` (for a role target), `decided_by`, `decision` (`approved` / `rejected`), `at`, `reason`. The targets and `require_all` are read from when the step paused (`resolved_targets` in the pause record), so editing the workflow doesn't change approvals already pending. Only targets whose approval notification was created are stored: a target nobody could tell about the approval isn't waited for. Each target's notification is marked handled when it is filled; the others stay open. The open group and role notifications the decider is a member of record that they decided (`decided_by_users` in the notification's payload; other approvers' own notifications don't). One person decides once per step, so such a notification leaves My actions and the bell for a member who decided through another target, for example their own user target, also in the bell history once it is handled, while the other members still see it until the target is filled or the step ends. Such a member also stops counting as a pending reviewer of the entity through that notification. Nothing is backfilled: on a step already paused when this was deployed, a member who had decided before keeps seeing the shared notification (and gets `409 approval_already_decided` on it) until its target is filled or the step ends. When the step is decided, its pause record gets `status: decided`, so a workflow that comes back to the same step starts a new round with no decisions.
 
 Decisions arriving at the same time are taken one after the other: each locks the execution and reads it afresh, and the decision that ends the step moves the execution out of `paused` in its first commit, so a decision waiting for the lock finds the step decided (`409`, code `approval_no_longer_pending`, for an approver).
 
@@ -299,7 +326,15 @@ Each reason is the Fail step's `message` (or the failing step's message), so wri
 
 **A gate that errors.** A gate whose evaluation raises an error (an exception, not a Fail step) is logged and the change goes ahead (#1103). A `PUT /api/data-products/{id}` or `PUT /api/data-contracts/{id}` that changes `status` doesn't run gates at all. STATUS_PR changes both: the trigger's `on_error` decides what a gate error does (`fail_open`, the default, lets the change through with a `GATE_ERROR` audit entry; `fail_closed` refuses it with `status_change_gate_error`), `disabled_for: {domains, data_products, data_contracts}` switches a gate off for those entities (audited as `GATE_SKIPPED`), and a `PUT` with a different `status` is refused with `status_change_requires_transition`.
 
+A `before_update` gate has the same `on_error` setting ("Refuse the update if this gate can't be evaluated" in the designer): `fail_open`, the default, lets the update through with a `GATE_ERROR` audit entry; `fail_closed` refuses it (HTTP 400, code `update_gate_error`, with the gates in `params.workflows`). This also applies when the gates can't even be listed: the `fail_closed` `before_update` gates are then read from the workflows table.
+
 **Don't put an approval in a gate.** A gate with an approval step pauses, which is not `succeeded`, so the change is refused with "waiting for approval", and approving later doesn't apply the change. To require an approval for a status change, use a status change request (`on_request_status_change`), which applies the change when it is approved.
+
+For a `before_update` gate this means: the `PUT` answers 400 "Pre-update validation failed" with the gate `paused`. Approving it runs the gate's remaining steps on the update as it was sent then, but nothing writes the update afterwards (and their tag steps write no tags). The user has to send the update again, which runs the gate again and starts a new approval round. A `before_update` gate with an approval step therefore never lets an update through.
+
+**Tag steps in a `before_update` gate** don't write while the gate runs: the update writes their tag change, after its own `tags` list and in the same commit, so a refused or failed update leaves no tag assigned or removed. Later steps of the same gate, and the gates that run after it (in workflow name order), already see the tag change (on top of the update's `tags` list, when it sends one). If the tag change can't be written, the update is refused (`update_gate_tag_write_failed`), whatever `on_error` says. Likewise, when the update's own `tags` list, which the gates checked, can't be written, the update is refused (`update_gate_tag_list_write_failed`); without gates such an update is saved with the old tags, as before.
+
+**No side-effect steps in a `before_update` gate.** Entity actions (certify, publish, unpublish), asset reviews, deliveries and permission grants commit, or act outside Ontos, as they run, so they would stay done when a later step refuses the update. Saving a `before_update` workflow with one of these steps is refused (`update_gate_step_not_allowed`, with the step type in `params.stepType`); one saved before fails at that step without running it, and the gate ends there as failed whatever the step's `on_fail`, so the update is refused. Put the step in an `on_update` workflow instead. Webhook steps stay allowed (a webhook is often the check itself, and a call that only reads changes nothing), and notification steps still notify, also when the update is then refused.
 
 ## Failures, Retries and Cancellation
 
@@ -309,7 +344,7 @@ Each reason is the Fail step's `message` (or the failing step's message), so wri
 | `on_pass` / `on_fail` names a step that doesn't exist | Saving the workflow is refused (HTTP 400, `Step '<id>' references unknown step '<name>'`) |
 | An `on_*` workflow fails | The action that fired it is already done and stays done |
 | A gate fails or pauses | The action is refused |
-| A gate's evaluation raises an error | The action goes ahead (STATUS_PR adds `on_error: fail_closed` to refuse it) |
+| A gate's evaluation raises an error | The action goes ahead (STATUS_PR adds `on_error: fail_closed` to refuse it; a `before_update` gate has it too) |
 | The server restarts while an execution is paused | It stays paused and can still be decided |
 
 **Retry** (admins, failed executions only, `POST /api/workflows/executions/{id}/retry` or the Retry action in Recent Executions) runs the same execution again from the first step, with the trigger payload it was started with. Its previous step results are replaced, and every step runs again: notifications are sent again and webhooks called again.
@@ -443,35 +478,35 @@ It runs next to the default "Status Change Request" workflow, which still asks f
 
 The steward sees "Please check <product>" in the approval notification. After they approve with "looks fine", `${user_email}` is the steward and `${step_results.ask.reason}` is "looks fine".
 
-### A script that returns data to later steps
+### A SQL step whose result later steps read
 
 ```json
 {
-  "name": "Score the name",
+  "name": "Count the requester's audit rows",
   "trigger": { "type": "manual", "entity_types": ["data_product"] },
   "is_active": true,
   "steps": [
-    { "step_id": "score", "step_type": "script",
-      "config": { "language": "python",
-                  "code": "ok = entity_name.startswith('Trading')\nresult = {'passed': ok, 'message': 'name checked', 'data': {'len': len(entity_name)}}" },
+    { "step_id": "count", "step_type": "script",
+      "config": { "language": "sql",
+                  "code": "SELECT * FROM main.audit.events WHERE actor = ${user_email}" },
       "on_pass": "tell", "on_fail": "bad" },
     { "step_id": "tell", "step_type": "notification",
       "config": { "recipients": "requester", "template": "validation_passed",
-                  "custom_message": "Name length: ${step_results.score.data.len}" },
+                  "custom_message": "Audit rows: ${step_results.count.data.row_count}" },
       "on_pass": "done" },
     { "step_id": "done", "step_type": "pass" },
-    { "step_id": "bad", "step_type": "fail", "config": { "message": "Script said no" } }
+    { "step_id": "bad", "step_type": "fail", "config": { "message": "The query failed" } }
   ]
 }
 ```
 
-Run on "Trading Analytics Dashboard v1" (with `entity_name` in the query), the notification says "Name length: 30". Without `entity_name`, the script fails on `None.startswith` and the execution fails with "Script said no".
+`${user_email}` reaches the warehouse as the parameter `:p0`. The step's result data has `row_count` and `sql` (the statement with its parameter markers, without the values).
 
 ## Known Limitations
 
 As of this version:
 
-- **After an approval, `requester` and `trigger_user` resolve to the approver**, as does `${user_email}`: a notification to the requester after an approval reaches the approver instead. Until this is fixed (PR #1017), address the requester after an approval by email, or notify them before the approval step.
+- **After an approval, `requester` and `trigger_user` resolve to the approver**, as does `${user_email}`: a notification to the requester after an approval reaches the approver instead. Until this is fixed (PR #1017), address the requester after an approval by email, or notify them before the approval step. In a `scheduled` run no user is the requester, so there they resolve to nobody, also after an approval (and a `create_asset_review` step fails, as it does for any run whose trigger has no user).
 - Workflow scopes are saved but not applied.
 - A gate whose evaluation errors lets the change through, and a `PUT` that changes `status` skips gates (STATUS_PR adds `on_error` and refuses that `PUT`).
 - An approval step's `timeout_days` is not enforced (#1119).
@@ -479,6 +514,6 @@ As of this version:
 - A validation step's failure message is not stored with the step (fixed by WORKFLOWS_PR).
 - Reload All Defaults also reset the defaults' active flag to the shipped value, and reset defaults a user had edited (fixed by #1456: activation is kept, and edited defaults are kept unless you opt in).
 - After an approval, a field of the entity's latest completed request wizard replaces an approval field with the same name (`${step_results.<approval_step_id>.reason}` can be the requester's reason) (fixed by WORKFLOWS_PR).
-- The `config` example of the script step in the API schema uses `return`, which fails; set `result` instead (fixed by WORKFLOWS_PR).
+- The bulk asset maturity evaluation allows one run at a time per app instance (`evaluate_asset_maturity`, `maturity_bulk_run_in_progress`). The scheduler's claims run each slot on one instance only, but a run started on another instance (from the Maturity Levels card, or a manual workflow run) can overlap it. The overlapping run skips the assets already evaluated since it started (`maturity_bulk_skipped_evaluated_in_run`), so they are not evaluated twice by it.
 
 See also the [Future Roadmap section of the Process Workflows Guide](/user-docs/process-workflows-guide#future-roadmap-deferred-items) for timeout expiry, escalation and crash recovery.

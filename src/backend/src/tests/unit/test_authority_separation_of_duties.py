@@ -171,6 +171,6 @@ def _load_migration(name):
 
 
 def test_definition_tracking_migration_chains_on_the_grants_head():
-    migration = _load_migration("ak5_authority_definition_tracking")
-    assert migration.revision == "ak5_authority_definition_tracking"
+    migration = _load_migration("ak5_authority_def_tracking")
+    assert migration.revision == "ak5_authority_def_tracking"
     assert migration.down_revision == "ak4_authority_resolution_grants"

@@ -1,7 +1,7 @@
 """Own each Authority Relation's decision checks on the version row (#859 review B7, S12)
 
 Revision ID: ak6_authority_check_ownership
-Revises: ak5_authority_definition_tracking
+Revises: ak5_authority_def_tracking
 Create Date: 2026-11-22
 
 Until now an AR's ``authority_criteria`` row linked a shared ``compliance_policies``
@@ -35,7 +35,7 @@ import sqlalchemy as sa
 
 
 revision: str = 'ak6_authority_check_ownership'
-down_revision: Union[str, None] = 'ak5_authority_definition_tracking'
+down_revision: Union[str, None] = 'ak5_authority_def_tracking'
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 

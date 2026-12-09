@@ -32,6 +32,7 @@ from src.db_models.teams import TeamDb
 from src.models.users import UserInfo
 from src.routes.mcp_routes import MCP_AUTH_FAILED, MCPError, MCPHandler
 from src.tools.base import (
+    ANY_CALLER,
     TOOL_NOT_PERMITTED_CODE,
     ToolCaller,
     ToolContext,
@@ -74,12 +75,9 @@ EXPECTED = {
     'remove_semantic_link': ('semantic-models', RW),
     # Reads, but admins only: POST /semantic-models/query (Read/Write), one level up
     'execute_sparql_query': ('semantic-models', ADMIN),
-    # Authority Resolution: the ARF tools declare their routes' levels. Resolving is
-    # Read-only (a decision row is written only for a write-capable caller); computing
-    # the DNA-Coefficient writes the AR's measurement, so Read-write.
-    'resolve_authority': ('authority-resolution', RO),
-    'find_authority_for_concept': ('authority-resolution', RO),
-    'get_authority_relation': ('authority-resolution', RO),
+    # Authority Resolution: computing the DNA-Coefficient writes the AR's measurement,
+    # so Read-write. Its Read-only tools (resolve_authority, find_authority_for_concept,
+    # get_authority_relation) are checked in test_tool_read_rules.py.
     'compute_dna_coefficient': ('authority-resolution', RW),
 }
 WRITE_PREFIXES = ('create_', 'update_', 'delete_', 'add_', 'remove_', 'assign_', 'set_')
@@ -117,8 +115,11 @@ def _assert_refused(res, feature, level):
 class TestDeclaredLevels:
     def test_each_write_tool_declares_the_level_of_its_rest_route(self):
         registry = create_default_registry()
+        # The tools that change data (Read/Write or Admin); the reads and ANY_CALLER
+        # are checked in test_tool_authz_fail_closed.
         declared = {
-            t.name: t.required_permission for t in registry.list_tools() if t.required_permission
+            t.name: t.required_permission for t in registry.list_tools()
+            if t.required_permission[1] in (RW, ADMIN)
         }
         assert declared == EXPECTED
 
@@ -187,10 +188,10 @@ class TestRegistryChecksTheLevel:
             assert _run(registry.execute(name, _ctx(caller=caller), {})).success is True
         assert sorted(calls) == sorted(EXPECTED)
 
-    def test_read_tools_need_no_caller(self, monkeypatch):
+    def test_tools_marked_any_caller_need_no_caller(self, monkeypatch):
         registry = create_default_registry()
         tool = registry.get('get_domain')
-        assert tool.required_permission is None
+        assert tool.required_permission == ANY_CALLER
 
         async def _fake(ctx, **kwargs):
             return ToolResult(success=True, data={'ok': True})

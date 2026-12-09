@@ -382,15 +382,20 @@ def initialize_database():
         raise RuntimeError("Application cannot start due to database initialization error.") from e
 
 def start_workflow_scheduler(app: FastAPI, settings) -> None:
-    """Start the workflow scheduler (#941) with its settings, unless it is turned off.
+    """Start the workflow scheduler (#941) with its settings.
 
-    A failure is logged and doesn't stop the startup.
+    Turned off, its thread still delivers the delivery outbox's pending rows
+    (#1688), with no workflow read or run. A failure is logged and doesn't stop
+    the startup.
     """
     try:
-        if not settings.WORKFLOW_SCHEDULER_ENABLED:
-            return
         from src.controller.workflow_scheduler import WorkflowScheduler
 
+        if not settings.WORKFLOW_SCHEDULER_ENABLED:
+            app.state.workflow_scheduler = WorkflowScheduler(run_workflows=False, max_workers=1)
+            app.state.workflow_scheduler.start()
+            logger.info("Workflow scheduler turned off: its thread delivers the outbox only")
+            return
         app.state.workflow_scheduler = WorkflowScheduler(
             change_check_seconds=settings.WORKFLOW_SCHEDULER_CHANGE_CHECK_SECONDS,
             idle_recheck_seconds=settings.WORKFLOW_SCHEDULER_IDLE_RECHECK_SECONDS,
@@ -788,13 +793,19 @@ async def startup_event_handler(app: FastAPI):
         try:
             from src.repositories.certification_levels_repository import certification_levels_repo
             from src.repositories.maturity_repository import maturity_repo
+            from src.repositories.lifecycle_stage_groups_repository import (
+                lifecycle_stage_groups_repo,
+            )
 
             session_factory = get_session_factory()
             with session_factory() as db_session:
                 certification_levels_repo.seed_defaults(db_session)
                 maturity_repo.seed_defaults(db_session)
                 maturity_repo.seed_authority_defaults(db_session)
+                lifecycle_stage_groups_repo.seed_defaults(db_session)
                 db_session.commit()
+                from src.controller.lifecycle_service import lifecycle_service
+                lifecycle_service.warm(db_session)
             logger.info("Reference data seed step complete.")
         except Exception as e:
             logger.warning(f"Failed seeding reference data: {e}", exc_info=True)

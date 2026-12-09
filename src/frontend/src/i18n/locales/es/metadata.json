@@ -106,7 +106,9 @@
     },
     "messages": {
       "deleteFailed": "Error al eliminar",
-      "uploadFailed": "Error al subir"
+      "uploadFailed": "Error al subir",
+      "volume_invalid": "«{{value}}» no indica un volumen de Unity Catalog. Usa /Volumes/<catalog>/<schema>/<volume>, <catalog>.<schema>.<volume> o el nombre de un volumen; un nombre simple necesita un catálogo y un esquema sin puntos, barras ni espacios. Pide a un administrador que lo corrija en Configuración > General.",
+      "volume_not_configured": "No hay un volumen configurado para los documentos. Pida a un administrador que configure uno en Configuración > General."
     },
     "importedFrom": "Importado de {{path}}"
   },
@@ -177,7 +179,10 @@
       "updated": "Coste actualizado",
       "deleted": "Coste eliminado",
       "deleteFailed": "Error al eliminar",
-      "saveFailed": "Error al guardar"
+      "saveFailed": "Error al guardar",
+      "requestFailed": "No se pudo completar la solicitud.",
+      "validationFailed": "Comprueba los valores introducidos e inténtalo de nuevo.",
+      "invalidResponse": "El servidor devolvió una respuesta no válida."
     }
   },
   "quality": {
@@ -319,5 +324,16 @@
     "preview": "Vista previa",
     "previewing": "Generando vista previa…",
     "previewNote": "Solo vista previa: esto es lo que haría Importar. No se guardó nada."
+  },
+  "inherited": {
+    "title": "Heredado",
+    "description": "Metadatos de solo lectura heredados de los contratos y activos de esta entidad. Edítelos en su origen.",
+    "refresh": "Actualizar metadatos heredados",
+    "fromContract": "del contrato {{name}}",
+    "fromAsset": "del activo {{name}}",
+    "shared": "compartido",
+    "table": {
+      "source": "Origen"
+    }
   }
 }

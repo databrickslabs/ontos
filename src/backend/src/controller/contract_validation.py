@@ -8,6 +8,8 @@ The policies see the contract as they would once it is imported (the fields of
 ``entity_dict_builder.build_data_contract_dicts``), derived from the document:
 tags, domain, owner team and its owners, description, schema and quality counts.
 A rule that needs the stored contract (an LLM check) is reported as skipped.
+Maturity policies (category Maturity: certification, lineage, linked terms) measure
+how far an entity has come, not whether a file may be committed; they are left out.
 """
 import copy
 import re
@@ -30,12 +32,20 @@ logger = get_logger(__name__)
 SEMVER = re.compile(r"^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$")
 # A failed policy of these severities is reported but doesn't make the file invalid
 NON_BLOCKING_SEVERITIES = {"info", "low"}
+# Policies of these categories describe maturity levels, not what a new file needs
+NOT_CHECKED_CATEGORIES = {"maturity"}
 
 
-def _team_name(document: Dict[str, Any]) -> Optional[str]:
-    team = document.get("team")
-    if isinstance(team, dict):
-        return team.get("name")
+def _owner_team_name(document: Dict[str, Any]) -> Optional[str]:
+    """The owner team the document names, as upload reads it: ``ontosOwnerTeam``, else ``owner``."""
+    props = document.get("customProperties")
+    if isinstance(props, dict) and props.get("ontosOwnerTeam"):
+        value = props["ontosOwnerTeam"]
+        return value.get("name") if isinstance(value, dict) else str(value)
+    for entry in props if isinstance(props, list) else []:
+        if isinstance(entry, dict) and entry.get("property") == "ontosOwnerTeam" and entry.get("value"):
+            value = entry["value"]
+            return value.get("name") if isinstance(value, dict) else str(value)
     return document.get("owner") if isinstance(document.get("owner"), str) else None
 
 
@@ -55,8 +65,8 @@ def contract_rule_object(db: Session, document: Dict[str, Any]) -> Dict[str, Any
         description = {"purpose": description}
     description = description if isinstance(description, dict) else {}
     tags = [t for t in doc.get("tags") or [] if isinstance(t, str)]
+    team_name = _owner_team_name(doc)
     owner_team_id = pop_owner_team(db, doc)
-    team_name = _team_name(doc)
     if not owner_team_id and team_name:
         team = team_repo.get_by_name(db, name=team_name)
         owner_team_id = str(team.id) if team else None
@@ -155,6 +165,8 @@ def validate_contract_document(db: Session, document: Any) -> Dict[str, Any]:
     active = db.query(CompliancePolicyDb).filter(CompliancePolicyDb.is_active.is_(True)).order_by(
         CompliancePolicyDb.name).all()
     for policy in active:
+        if str(policy.category or "").lower() in NOT_CHECKED_CATEGORIES:
+            continue
         outcome = _check_policy(policy, obj)
         if outcome is not None:
             policies.append(outcome)

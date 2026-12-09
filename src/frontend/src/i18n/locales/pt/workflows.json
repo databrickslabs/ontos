@@ -146,7 +146,9 @@
         "notFound": "{{id}} (não existe mais)",
         "missingOnSave_one": "O gate está desligado para {{count}} item que não existe mais. Remova-o e salve de novo.",
         "missingOnSave_other": "O gate está desligado para {{count}} itens que não existem mais. Remova-os e salve de novo."
-      }
+      },
+      "requestable": "Oferecer no menu Solicitação",
+      "requestableHint": "Usuários que podem ler um produto de dados ou contrato desses tipos de entidade podem executar este fluxo de trabalho pelo menu Solicitação."
     },
     "stepConfig": {
       "title": "Configuração da etapa",
@@ -975,5 +977,13 @@
       "deleteExecutionsFailed": "Falha ao excluir execuções",
       "errorCopied": "Erro copiado para a área de transferência."
     }
+  },
+  "requestable": {
+    "groupLabel": "Fluxos de trabalho",
+    "run": "Executar fluxo de trabalho",
+    "succeeded": "{{name}} foi executado com sucesso",
+    "waiting": "{{name}} foi iniciado e aguarda uma aprovação",
+    "failed": "Não foi possível executar {{name}}",
+    "noDescription": "Executa este fluxo de trabalho neste item."
   }
 }

@@ -223,6 +223,13 @@ class WorkflowTrigger(BaseModel):
     )
 
     # For on_status_change
+    requestable: bool = Field(
+        False,
+        description=(
+            "manual only: users who can read an entity of entity_types (any, when empty) "
+            "run it on that entity from the entity's Request menu"
+        ),
+    )
     from_status: Optional[str] = Field(None, description="Status to transition from (for status change triggers)")
     to_status: Optional[str] = Field(None, description="Status to transition to (for status change triggers)")
 

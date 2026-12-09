@@ -139,6 +139,8 @@ export interface WorkflowTrigger {
   unknown_entity_types?: string[];
   from_status?: string;
   to_status?: string;
+  /** manual only: users who can read an entity of entity_types run it from the entity's Request menu */
+  requestable?: boolean;
   /** scheduled only: Quartz cron (sec min hour day-of-month month day-of-week [year]) */
   schedule?: string | null;
   /** scheduled only: IANA timezone of the schedule; empty means UTC */

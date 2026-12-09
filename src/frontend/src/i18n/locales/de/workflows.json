@@ -146,7 +146,9 @@
         "notFound": "{{id}} (existiert nicht mehr)",
         "missingOnSave_one": "Das Gate ist für {{count}} Eintrag abgeschaltet, der nicht mehr existiert. Entfernen Sie ihn und speichern Sie erneut.",
         "missingOnSave_other": "Das Gate ist für {{count}} Einträge abgeschaltet, die nicht mehr existieren. Entfernen Sie sie und speichern Sie erneut."
-      }
+      },
+      "requestable": "Im Menü „Anfrage“ anbieten",
+      "requestableHint": "Benutzer, die ein Datenprodukt oder einen Datenvertrag dieser Entitätstypen lesen dürfen, können diesen Workflow über dessen Menü „Anfrage“ ausführen."
     },
     "stepConfig": {
       "title": "Schritt-Konfiguration",
@@ -975,5 +977,13 @@
       "deleteExecutionsFailed": "Ausführungen konnten nicht gelöscht werden",
       "errorCopied": "Fehler in die Zwischenablage kopiert."
     }
+  },
+  "requestable": {
+    "groupLabel": "Workflows",
+    "run": "Workflow ausführen",
+    "succeeded": "{{name}} wurde erfolgreich ausgeführt",
+    "waiting": "{{name}} wurde gestartet und wartet auf eine Genehmigung",
+    "failed": "{{name}} konnte nicht ausgeführt werden",
+    "noDescription": "Führt diesen Workflow für dieses Element aus."
   }
 }

@@ -978,6 +978,8 @@ export default function WorkflowDesigner({ workflowId }: WorkflowDesignerProps) 
   const [triggerDisabledFor, setTriggerDisabledFor] = useState<GateExemptions>(EMPTY_GATE_EXEMPTIONS);
   // scheduled only: Quartz cron and IANA timezone, and the backend's error about them
   const [triggerSchedule, setTriggerSchedule] = useState('');
+  // manual only: users run it on an entity from the entity's Request menu
+  const [triggerRequestable, setTriggerRequestable] = useState(false);
   const [triggerTimezone, setTriggerTimezone] = useState(DEFAULT_SCHEDULE_TIMEZONE);
   const [scheduleIssue, setScheduleIssue] = useState<WorkflowValidationIssue | null>(null);
   // Selected exemptions whose entity was deleted: the backend refuses to save them
@@ -1056,6 +1058,7 @@ export default function WorkflowDesigner({ workflowId }: WorkflowDesignerProps) 
     triggerType: TriggerType;
     entityTypes: EntityType[];
     schedule?: string;
+    requestable?: boolean;
     timezone?: string;
     isActive: boolean;
     steps: WorkflowStepCreate[];
@@ -1127,6 +1130,7 @@ export default function WorkflowDesigner({ workflowId }: WorkflowDesignerProps) 
     if (triggerType !== originalState.triggerType) return true;
     if (triggerType === 'scheduled' && (triggerSchedule !== (originalState.schedule ?? '')
       || triggerTimezone !== (originalState.timezone ?? DEFAULT_SCHEDULE_TIMEZONE))) return true;
+    if (triggerType === 'manual' && triggerRequestable !== (originalState.requestable ?? false)) return true;
     if (isActive !== originalState.isActive) return true;
     
     // Compare entity types
@@ -1140,7 +1144,7 @@ export default function WorkflowDesigner({ workflowId }: WorkflowDesignerProps) 
     return false;
   }, [
     originalState, name, description, triggerType, entityTypes, unknownEntityTypes,
-    storedUnknownTypes.length, triggerSchedule, triggerTimezone,
+    storedUnknownTypes.length, triggerSchedule, triggerTimezone, triggerRequestable,
     isActive, steps, isNew,
   ]);
 
@@ -1243,6 +1247,7 @@ export default function WorkflowDesigner({ workflowId }: WorkflowDesignerProps) 
             // The stored timezone as is (empty = UTC): a save that leaves both unchanged
             // isn't checked again by the backend
             setTriggerSchedule(response.data.trigger.schedule || '');
+            setTriggerRequestable(!!response.data.trigger.requestable);
             setTriggerTimezone(response.data.trigger.timezone || '');
             setIsActive(response.data.is_active);
             setWorkflowType((response.data.workflow_type as WorkflowTypeValue) || 'process');
@@ -1265,6 +1270,7 @@ export default function WorkflowDesigner({ workflowId }: WorkflowDesignerProps) 
               triggerType: response.data.trigger.type,
               entityTypes: [...response.data.trigger.entity_types],
               schedule: response.data.trigger.schedule || '',
+              requestable: !!response.data.trigger.requestable,
               timezone: response.data.trigger.timezone || '',
               isActive: response.data.is_active,
               steps: loadedSteps.map(s => ({ ...s })),
@@ -1620,6 +1626,7 @@ export default function WorkflowDesigner({ workflowId }: WorkflowDesignerProps) 
       ...(triggerToStatus ? { to_status: triggerToStatus } : {}),
       ...(triggerType === 'before_status_change' ? { on_error: triggerOnError, disabled_for: triggerDisabledFor } : {}),
       ...(triggerType === 'before_update' ? { on_error: triggerOnError } : {}),
+      ...(triggerType === 'manual' ? { requestable: triggerRequestable } : {}),
       // Both sent, even empty: an empty schedule gets the backend's schedule_required
       ...(triggerType === 'scheduled'
         ? { schedule: triggerSchedule.trim(), timezone: triggerTimezone.trim() || null }
@@ -1822,6 +1829,7 @@ export default function WorkflowDesigner({ workflowId }: WorkflowDesignerProps) 
           triggerType,
           entityTypes: [...entityTypes],
           schedule: triggerSchedule,
+          requestable: triggerRequestable,
           timezone: triggerTimezone,
           isActive,
           steps: steps.map(s => ({ ...s })),
@@ -2234,6 +2242,20 @@ export default function WorkflowDesigner({ workflowId }: WorkflowDesignerProps) 
                       </div>
                     );
                   })()}
+
+                  {triggerType === 'manual' && (
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="space-y-1">
+                        <Label htmlFor="trigger-requestable">{t('workflows:designer.triggerConfig.requestable')}</Label>
+                        <p className="text-xs text-muted-foreground">{t('workflows:designer.triggerConfig.requestableHint')}</p>
+                      </div>
+                      <Switch
+                        id="trigger-requestable"
+                        checked={triggerRequestable}
+                        onCheckedChange={setTriggerRequestable}
+                      />
+                    </div>
+                  )}
 
                   {triggerType === 'scheduled' && (
                     <TriggerScheduleFields

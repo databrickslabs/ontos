@@ -60,6 +60,7 @@ from src.common.asset_access import (
     ensure_asset_readable, get_data_products_manager, user_has_assets_feature, user_has_feature,
 )
 from src.common.logging import get_logger
+from src.controller.compliance_template_assets import reconcile_asset
 
 logger = get_logger(__name__)
 
@@ -498,6 +499,12 @@ def update_asset(
             db, settings, request, manager, asset_id, asset_in, current_user.email,
             background_tasks, details)
         success = True
+        # Compliance templates: materialize template defaults on table and view
+        # assets, as on a data product edit. Never fails the edit.
+        reconcile_asset(
+            db, asset_id=str(asset_id), asset_type_name=result.asset_type_name,
+            user_email=current_user.email,
+        )
         return result
     except NotFoundError as e:
         details["exception"] = {"type": "NotFoundError", "message": str(e)}

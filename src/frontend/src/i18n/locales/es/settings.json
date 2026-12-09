@@ -105,6 +105,7 @@
     "roles": "Roles",
     "rdfSources": "Fuentes RDF",
     "tags": "Etiquetas",
+    "complianceTemplates": "Plantillas de cumplimiento",
     "search": "Búsqueda",
     "mcpTokens": "Tokens MCP",
     "workflows": "Flujos de trabajo",

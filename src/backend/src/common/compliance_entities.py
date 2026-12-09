@@ -93,9 +93,14 @@ def all_hold(conditions: List[Any], entity: Dict[str, Any]) -> bool:
 class UnityCatalogLoader(EntityLoader):
     """Load entities from Unity Catalog."""
 
-    def __init__(self, workspace_client, table_enrichment: Optional[TableEnrichment] = None):
+    def __init__(
+        self, workspace_client, table_enrichment: Optional[TableEnrichment] = None,
+        db: Optional[Session] = None,
+    ):
         self.ws = workspace_client
         self.table_enrichment = table_enrichment
+        # Optional: the app database, for the compliance template keys of tables and views
+        self.db = db
 
     SUPPORTED_TYPES = ('catalog', 'schema', 'table', 'view', 'function', 'volume')
 
@@ -107,6 +112,31 @@ class UnityCatalogLoader(EntityLoader):
             enrichment.groups, enrichment.runner, enrichment.table_reader,
         )
         return entities
+
+    def _table_template_fields(self) -> Dict[str, Dict[str, Any]]:
+        """Compliance template keys (``template_complete``, ...) by table full name key.
+
+        A table or view gets the keys of the Ontos table or view asset whose location
+        is its full name. Empty without a database or when they can't be read (rules on
+        the keys then see ``None``); read in a savepoint, as for the app entities.
+        """
+        if self.db is None:
+            return {}
+        try:
+            from src.controller.compliance_template_assets import (
+                ASSET_ENTITY_TYPE,
+                template_asset_ids_by_location,
+            )
+            from src.controller.compliance_templates_manager import compliance_templates_manager
+            with self.db.begin_nested():
+                asset_ids = template_asset_ids_by_location(self.db)
+                fields = compliance_templates_manager.rule_fields_for_entities(
+                    self.db, entity_type=ASSET_ENTITY_TYPE, entity_ids=asset_ids.values()
+                ) if asset_ids else {}
+        except Exception:
+            logger.exception("Failed to load compliance template fields for tables")
+            return {}
+        return {name: fields[i] for name, i in asset_ids.items() if i in fields}
 
     def get_supported_types(self) -> List[str]:
         return list(self.SUPPORTED_TYPES)
@@ -163,6 +193,8 @@ class UnityCatalogLoader(EntityLoader):
 
             # Load tables and views
             if 'table' in entity_types or 'view' in entity_types:
+                template_fields = self._table_template_fields()
+                from src.controller.compliance_template_assets import location_key
                 for catalog in self.ws.catalogs.list():
                     # With enrichment, tables are read in chunks of whole schemas and
                     # each chunk is enriched with one statement per field group, before
@@ -183,6 +215,9 @@ class UnityCatalogLoader(EntityLoader):
                                     )
                                     if entity['type'] not in entity_types:
                                         continue
+                                    entity.update(template_fields.get(
+                                        location_key(getattr(table, 'full_name', '')), {}
+                                    ))
                                     if self.table_enrichment is None:
                                         yield entity
                                     else:
@@ -566,7 +601,7 @@ def create_entity_iterator(
     loaders = []
 
     if workspace_client:
-        loaders.append(UnityCatalogLoader(workspace_client, table_enrichment))
+        loaders.append(UnityCatalogLoader(workspace_client, table_enrichment, db=db))
 
     if db:
         loaders.append(AppEntityLoader(db))

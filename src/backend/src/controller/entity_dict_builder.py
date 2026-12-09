@@ -86,6 +86,8 @@ def build_data_product_dicts(db: Session, product_ids: Iterable[Any]) -> Dict[st
         db, 'DataProduct', [(pid, p.owner_team_id) for pid, p in products.items()],
     )
 
+    template_fields = _compliance_template_fields(db, "data_product", list(products))
+
     result: Dict[str, Dict[str, Any]] = {}
     for product_id, product in products.items():
         base = _extract_base_fields(product)
@@ -100,6 +102,9 @@ def build_data_product_dicts(db: Session, product_ids: Iterable[Any]) -> Dict[st
         base["has_description"] = bool(desc and (desc.purpose or desc.usage))
         base["has_purpose"] = bool(desc and desc.purpose)
         base["has_usage"] = bool(desc and desc.usage)
+
+        # Compliance template (template_complete, template_field_<ref>, ...)
+        base.update(template_fields.get(str(product_id), {}))
 
         # Owner
         base["has_owner"] = bool(product.owner_team_id)
@@ -772,6 +777,32 @@ def _add_tags(db: Session, d: Dict[str, Any], entity_id: str, entity_type: str) 
     d["tags"] = tag_values(assigned)
     d["tag_count"] = len(assigned)
     d["has_tags"] = bool(assigned)
+
+
+def _compliance_template_fields(db: Session, entity_type: str,
+                                entity_ids: List[Any]) -> Dict[str, Dict[str, Any]]:
+    """The compliance template keys (``template_complete``, ...) per entity id, one read.
+
+    Read in a savepoint: if it fails, the keys stay absent (rules on them see
+    ``None``) and the rest of the evaluation keeps a usable session.
+    """
+    from src.controller.compliance_templates_manager import compliance_templates_manager
+    if not entity_ids:
+        return {}
+    try:
+        with db.begin_nested():
+            return compliance_templates_manager.rule_fields_for_entities(
+                db, entity_type=entity_type, entity_ids=[str(i) for i in entity_ids]
+            )
+    except Exception:
+        logger.exception("Failed to read compliance template keys for %s", entity_type)
+        return {}
+
+
+def _add_compliance_template_fields(db: Session, d: Dict[str, Any],
+                                    entity_type: str, entity_id: str) -> None:
+    """Add the compliance template keys of one entity to its dict (see ``_compliance_template_fields``)."""
+    d.update(_compliance_template_fields(db, entity_type, [entity_id]).get(str(entity_id), {}))
 
 
 def _add_quality_check_count(db: Session, d: Dict[str, Any],

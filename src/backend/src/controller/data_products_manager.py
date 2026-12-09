@@ -247,6 +247,9 @@ from src.repositories.data_product_types_repository import (
     normalize_type_key,
     type_label_for,
 )
+from src.controller.compliance_templates_manager import compliance_templates_manager
+from src.controller import compliance_template_exchange
+from src.models.data_products import SHOW_COMPLIANCE_UNMATCHED
 
 logger = get_logger(__name__)
 
@@ -1643,6 +1646,15 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
                     f"Product must be active to publish. Current status: {product_db.status}"
                 )
             self._validate_output_port_contracts(product_db, db)
+            # Compliance Templates (#712): a publish needs the mandatory compliance fields
+            completeness = compliance_templates_manager.check_completeness(
+                db, entity_type="data_product", entity_id=product_id
+            )
+            if not completeness.passed:
+                raise ValueError(
+                    "Cannot publish product: Missing mandatory compliance fields:\n"
+                    + "\n".join(completeness.messages)
+                )
             product_db.publication_scope = scope
             if not was_published:
                 # A scope change keeps who published it and when
@@ -1895,6 +1907,19 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
             blocking=True,
         )
 
+    def reconcile_compliance_values(self, db: Session, product_id: str, user_email: Optional[str]) -> None:
+        """Materialize a product's compliance template defaults after an update, and commit them.
+
+        Never breaks the update: a failure is logged and the product stays as saved.
+        """
+        try:
+            compliance_templates_manager.reconcile_entity(
+                db, entity_type="data_product", entity_id=product_id, user_email=user_email,
+            )
+            db.commit()  # reconcile only flushes; the update itself is already committed
+        except Exception as e:
+            logger.warning(f"Compliance reconcile failed for product {product_id}: {e}")
+
     def publish_product(self, product_id: str, current_user: Optional[str] = None) -> DataProductApi:
         """
         Publish an approved product (approved → active).
@@ -1924,6 +1949,19 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
             self._validate_output_port_contracts(product_db)
             # A product deprecated while published keeps its scope (e.g. domain)
             was_published = (product_db.publication_scope or 'none').lower() != 'none'
+
+            # Check compliance template completeness (blocks publish if mandatory fields are missing)
+            completeness_result = compliance_templates_manager.check_completeness(
+                self._db, entity_type="data_product", entity_id=product_id
+            )
+            if not completeness_result.passed:
+                error_message = "Cannot publish product: Missing mandatory compliance fields:\n" + "\n".join(
+                    completeness_result.messages
+                )
+                logger.error(f"Compliance check failed for product {product_id}: {error_message}")
+                raise ValueError(error_message)
+
+            logger.info(f"Compliance check passed for product {product_id}")
 
             # Use transition_status for validation and update
             result = self._apply_action(product_id, 'publish', current_user)
@@ -2440,7 +2478,8 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
     def upload_products_batch(
         self,
         file_content: bytes,
-        filename: str
+        filename: str,
+        compliance_import=None,
     ) -> tuple[List[DataProductApi], List[Dict[str, Any]]]:
         """
         Process and create multiple data products from uploaded YAML/JSON file.
@@ -2455,6 +2494,9 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
         Args:
             file_content: Raw file bytes
             filename: Original filename (used to detect format)
+            compliance_import: A ``ComplianceImport`` (the importer's rights): each
+                product's ``ontosComplianceValues`` are written to its compliance
+                template values, and what was written is recorded on it
 
         Returns:
             Tuple of (created_products, errors_list)
@@ -2484,9 +2526,18 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
             try:
                 # create_product() always generates a UUID; preserve_source_id=True
                 # stores any non-UUID original id as a sourceId custom property
+                compliance_entries = None
+                if compliance_import is not None:
+                    compliance_entries = compliance_template_exchange.take_product_entries(
+                        product_data
+                    )
                 created_product = self.create_product(
                     product_data, preserve_source_id=True, create_missing_type=True,
                 )
+                if compliance_entries is not None:
+                    self._import_compliance_values(
+                        created_product.id, *compliance_entries, compliance_import
+                    )
                 created_products.append(created_product)
                 logger.info(f"Successfully created product {created_product.id} from batch upload")
 
@@ -2555,6 +2606,7 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
         on_duplicate: str = "skip",
         reveal_dup_detail: bool = False,
         workflow_user: Optional[str] = None,
+        compliance_import=None,
     ) -> BatchImportResult:
         """Import ODPS products from one or more uploaded files.
 
@@ -2571,6 +2623,9 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
                 copy with a fresh UUID). Import stays create-only either way.
             workflow_user: Who the ``on_create`` workflows of each imported product
                 run for (``create_product``); defaults to ``user``.
+            compliance_import: A ``ComplianceImport`` (the importer's rights): each
+                product's ``ontosComplianceValues`` are written to its compliance
+                template values, and what was written is recorded on it.
 
         Returns:
             A :class:`BatchImportResult`. A file that cannot be parsed at all is
@@ -2687,6 +2742,11 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
                         **product_data, 'status': status_value,
                         'lifecycle_stage_group_id': group_id,
                     }
+                    compliance_entries = None
+                    if compliance_import is not None:
+                        compliance_entries = compliance_template_exchange.take_product_entries(
+                            product_data
+                        )
                     # Delivered once committed, before the import returns
                     deliveries: List[ImportDeliveryResult] = []
                     created = self._create_imported_product(
@@ -2697,6 +2757,10 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
                         workflow_user=workflow_user,
                         on_delivery=deliveries.append,
                     )
+                    if compliance_entries is not None:
+                        self._import_compliance_values(
+                            created.id, *compliance_entries, compliance_import
+                        )
                     # Only a product that was created can be a replacement of
                     # the import: one that failed leaves no link
                     links.record(source_id, created.id)
@@ -2751,6 +2815,27 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
             result.created, result.skipped, result.failed, result.total,
         )
         return result
+    def _import_compliance_values(
+        self, product_id: str, values, carried, compliance_import
+    ) -> None:
+        """Store an imported product's template values in the product's transaction.
+
+        The values are written in a savepoint and committed with the product, as
+        the batch upload commits it (this doesn't commit). What isn't written is
+        kept as the product's ``ontosComplianceValuesUnmatched`` custom property
+        when the importer may write values. A failure here rolls back only the
+        savepoint and leaves the product as it is.
+        """
+        try:
+            with self._db.begin_nested():
+                compliance_template_exchange.import_product_values(
+                    self._db, product_id=str(product_id), values=values, carried=carried,
+                    imp=compliance_import,
+                )
+        except Exception:
+            logger.warning(
+                "Compliance values of imported product %s not stored", product_id, exc_info=True
+            )
 
     def create_new_version(self, original_product_id: str, request: NewVersionRequest) -> DataProductApi:
         """Creates a new version of an ODPS v1.0.0 data product."""
@@ -2763,7 +2848,9 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
         # Create new product data (exclude id, created_at, updated_at; the new version
         # gets its own creation timestamp)
         new_product_data = original_product.model_dump(
-            exclude={'id', 'created_at', 'updated_at', 'productCreatedTs'}
+            exclude={'id', 'created_at', 'updated_at', 'productCreatedTs'},
+            # A new version keeps the compliance values an import couldn't write
+            context={SHOW_COMPLIANCE_UNMATCHED: True},
         )
 
         # Generate new ID and set new version
@@ -4554,8 +4641,12 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
         self,
         product_id: str,
         db: Optional[Session] = None,
+        compliance_read=None,
     ) -> Dict[str, Any]:
         """Build a full ODPS v1.0.0-compatible YAML export of a Data Product.
+
+        ``compliance_read`` (a ``ValuesReadAccess``): the exporting user's right to
+        read the product's compliance template values; without it they're omitted.
 
         Includes the standard ODPS structure plus entity relationship-based
         dataset hierarchy as an extension section.
@@ -4682,6 +4773,10 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
             odps["customProperties"] = domain_export_adapter.merge_custom_properties(
                 rebuilt_props, odps.get("customProperties")
             )
+        # Compliance template values of the product (replaces a stored copy)
+        compliance_template_exchange.apply_product_export(
+            session, odps, product_id=product_id, access=compliance_read
+        )
 
         # ontosEntityId (#853): re-derive the current Ontos primary key so a re-import can
         # detect/rebind. ontosOriginalId (provenance) rides along in the rebuilt properties.

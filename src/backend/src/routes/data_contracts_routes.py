@@ -72,6 +72,9 @@ from src.models.notifications import NotificationType, Notification
 from src.models.data_asset_reviews import AssetType, ReviewedAssetStatus
 from src.common.deployment_dependencies import get_deployment_policy_manager
 from src.controller.deployment_policy_manager import DeploymentPolicyManager
+from src.common.authorization import get_user_details_from_sdk
+from src.controller import compliance_template_exchange
+from src.models.users import UserInfo
 from pydantic import BaseModel, Field
 import uuid
 import yaml
@@ -152,6 +155,11 @@ async def readable_contract(
     if contract is None or not manager.can_read_contract(db, contract, **scope):
         raise HTTPException(status_code=404, detail="Contract not found")
     return contract
+async def _compliance_import(
+    request: Request, user: UserInfo, auth_manager: AuthorizationManager
+) -> compliance_template_exchange.ComplianceImport:
+    """The importer's rights on table and view template values (and the audit record)."""
+    return await compliance_template_exchange.import_access(request, user, auth_manager)
 
  
 
@@ -1767,6 +1775,7 @@ async def upload_contract(
     manager: DataContractsManager = Depends(get_data_contracts_manager),
     auth_manager: AuthorizationManager = Depends(get_auth_manager),
     _: bool = Depends(PermissionChecker('data-contracts', FeatureAccessLevel.READ_WRITE)),
+    user: UserInfo = Depends(get_user_details_from_sdk),
 ):
     """Upload one or more contract files (each single-entity or an ODCS array).
 
@@ -1831,6 +1840,7 @@ async def upload_contract(
                 continue
             file_inputs.append((safe_filename, contract_text, content_type or 'application/json'))
 
+        compliance_import = await _compliance_import(request, user, auth_manager)
         result = manager.create_contracts_from_files(
             db=db,
             files=file_inputs,
@@ -1840,7 +1850,9 @@ async def upload_contract(
             on_duplicate=on_duplicate,
             reveal_dup_detail=reveal_dup_detail,
             owner_restorer=_owner_restorer(request, audit_manager, auth_manager, current_user),
+            compliance_import=compliance_import,
         )
+        details_for_audit["compliance_values_written"] = compliance_import.written
         for safe_filename in decode_failures:
             result.add(ImportItemResult(
                 index=result.total, source_file=safe_filename, status="failed",
@@ -1905,6 +1917,7 @@ async def import_odcs_json(
     manager: DataContractsManager = Depends(get_data_contracts_manager),
     auth_manager: AuthorizationManager = Depends(get_auth_manager),
     _: bool = Depends(PermissionChecker('data-contracts', FeatureAccessLevel.READ_WRITE)),
+    user: UserInfo = Depends(get_user_details_from_sdk),
 ):
     """Import ODCS contract(s) from a pasted JSON object or array."""
     success = False
@@ -1932,6 +1945,7 @@ async def import_odcs_json(
             auth_manager, current_user, 'data-contracts', FeatureAccessLevel.ADMIN, request
         )
         contract_text = json.dumps(body)
+        compliance_import = await _compliance_import(request, user, auth_manager)
         result = manager.create_contracts_from_files(
             db=db,
             files=[("paste.json", contract_text, "application/json")],
@@ -1941,7 +1955,9 @@ async def import_odcs_json(
             on_duplicate=on_duplicate,
             reveal_dup_detail=reveal_dup_detail,
             owner_restorer=_owner_restorer(request, audit_manager, auth_manager, current_user),
+            compliance_import=compliance_import,
         )
+        details_for_audit["compliance_values_written"] = compliance_import.written
 
         success = result.created > 0
         details_for_audit["summary"] = {"created": result.created, "skipped": result.skipped, "failed": result.failed}
@@ -2169,10 +2185,13 @@ async def get_schema_properties(
 @router.get('/data-contracts/{contract_id}/odcs/export')
 async def export_odcs(
     contract_id: str,
+    request: Request,
     db: DBSessionDep,
     manager: DataContractsManager = Depends(get_data_contracts_manager),
     _: bool = Depends(PermissionChecker('data-contracts', FeatureAccessLevel.READ_ONLY)),
     _contract: DataContractDb = Depends(readable_contract),
+    user: UserInfo = Depends(get_user_details_from_sdk),
+    auth_manager: AuthorizationManager = Depends(get_auth_manager),
 ):
     try:
         from fastapi.responses import Response
@@ -2180,7 +2199,11 @@ async def export_odcs(
         db_obj = data_contract_repo.get_with_all(db, id=contract_id)
         if not db_obj:
             raise HTTPException(status_code=404, detail="Contract not found")
-        odcs = manager.build_odcs_from_db(db_obj, db, for_export=True)
+        # Tables' compliance template values only for a user who may read them
+        compliance_read = await compliance_template_exchange.read_access(
+            request, user, auth_manager, db
+        )
+        odcs = manager.build_odcs_from_db(db_obj, db, for_export=True, compliance_read=compliance_read)
 
         # Convert to YAML format for ODCS compliance
         yaml_content = yaml.dump(odcs, default_flow_style=False, allow_unicode=True, sort_keys=False)

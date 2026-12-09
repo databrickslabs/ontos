@@ -105,6 +105,7 @@
     "roles": "Rollen",
     "rdfSources": "RDF-Quellen",
     "tags": "Tags",
+    "complianceTemplates": "Compliance-Vorlagen",
     "search": "Suche",
     "mcpTokens": "MCP-Token",
     "workflows": "Workflows",

@@ -113,7 +113,8 @@
     "schemaImporter": "Importador de esquemas",
     "dataProductTypes": "Tipos de produto de dados",
     "certificationLevels": "Níveis de certificação",
-    "maturityLevels": "Níveis de maturidade"
+    "maturityLevels": "Níveis de maturidade",
+    "complianceTemplates": "__TODO__ Compliance Templates"
   },
   "accessDenied": {
     "title": "Acesso negado",

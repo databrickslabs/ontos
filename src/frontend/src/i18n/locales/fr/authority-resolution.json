@@ -131,9 +131,10 @@
       "governance": "__TODO__ governance"
     },
     "dnaDisclosure": {
-      "sample": "__TODO__ Sample by observation status: {{reported}} reported, {{corroborated}} corroborated, {{disputed}} disputed.",
-      "excluded": "__TODO__ Left out: {{notContributing}} not DNA-contributing, {{identityUnknown}} with an unknown actor, {{factGaps}} with fact gaps, {{outOfScope}} out of scope, {{missingOperand}} missing an operand.",
-      "unknown": "__TODO__ unknown"
+      "sample": "__TODO__ Sample by observation status: {{statuses}}.",
+      "excluded": "__TODO__ Left out of the measurement: {{notContributing}} not DNA-contributing, {{outOfScope}} out of scope.",
+      "unknown": "__TODO__ unknown",
+      "skipped": "__TODO__ Skipped by checks: {{missingOperand}} rows missing an operand ({{unknownActor}} with an unknown actor, {{factGaps}} with fact gaps; these may overlap)."
     },
     "dnaStructural": "__TODO__ Structural completeness (display only): score {{score}}; missing: {{missing}}.",
     "structuralNone": "__TODO__ nothing",

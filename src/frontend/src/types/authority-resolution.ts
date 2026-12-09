@@ -335,14 +335,18 @@ export interface AuthorityReviewTracking {
 
 export interface DnaDisclosure {
   sampled: number;
-  // Counts by observation status; null when the sample was supplied, not read.
+  // Counts by observation status over the sampled rows (every status, UNRECORDED included); null when supplied.
   observation_status: Record<string, number> | null;
+  // Rows left out of the measurement.
   excluded: {
     not_contributing: number | null;   // null when the count could not be read
-    identity_unknown: number;
-    fact_gaps: number;
     out_of_scope: number;
+  };
+  // Rows a check could not read. The unknown-actor and fact-gap rows may overlap missing_operand.
+  skipped_by_checks: {
     missing_operand: number;
+    unknown_actor_rows: number;
+    fact_gap_rows: number;
   };
 }
 

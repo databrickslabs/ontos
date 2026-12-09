@@ -1,16 +1,14 @@
 """ARF 1.2.0 beta, author feedback A6: disputed evidence is disclosed, not hidden (#1294).
 
-The DNA sample is read exactly as before. Alongside it, the run records how the sample breaks
-down by observation status (REPORTED / CORROBORATED / DISPUTED) and why observations were left
-out: not DNA-contributing, unknown actor, fact gaps, out of scope, missing an operand. The counts
-are disclosure only; a failed count never fails the measurement.
+The DNA sample is read exactly as before. Alongside it, the run records the sample by observation
+status (every status, UNRECORDED included), what was left out of the measurement (not
+DNA-contributing, out of scope), and the rows a check could not read. Disclosure only.
 """
 from datetime import datetime, timedelta, timezone
 
 import pytest
 
 from src.common import adm
-from src.common.adm_sql import AdmQueryError
 from src.controller import authority_adm_manager as adm_mod
 from src.controller.authority_resolution_manager import AuthorityResolutionManager
 from src.db_models.app_settings import AppSettingDb
@@ -29,14 +27,13 @@ def _obs(i, status):
     }
 
 
-def _fake(monkeypatch, observed, *, not_contributing=4, count_fails=False):
+def _fake(monkeypatch, observed, *, not_contributing=4):
+    """The sample statement answers with the window column on each row, as the warehouse does."""
+    rows = [dict(o, not_contributing_total=not_contributing) for o in observed]
+
     def fake_query(self, sql, **kw):
-        if "COUNT(*)" in sql:
-            if count_fails:
-                raise AdmQueryError("The ADM read failed.", code="adm_query_failed")
-            return [{"n": not_contributing}]
         if "observed_decision_provenance" in sql:
-            return list(observed)
+            return list(rows)
         return []
 
     monkeypatch.setattr(AuthorityResolutionManager, "_adm_query", fake_query)
@@ -67,22 +64,28 @@ def test_the_sample_is_broken_down_by_observation_status(db_session, monkeypatch
     assert disclosure["observation_status"] == {"REPORTED": 2, "CORROBORATED": 1, "DISPUTED": 1}
 
 
-def test_the_excluded_rows_are_counted_by_reason(db_session, monkeypatch):
+def test_excluded_lists_only_rows_not_measured_and_skips_are_reported_apart(db_session, monkeypatch):
     _fake(monkeypatch, [_obs(1, "DISPUTED")], not_contributing=7)
     _, _, run = _measured(db_session, "disc-excluded")
-    excluded = run.sample_basis["disclosure"]["excluded"]
-    assert excluded["not_contributing"] == 7
-    assert excluded["identity_unknown"] == 1      # no VERIFIED link for the actor
-    assert excluded["fact_gaps"] == 0
-    assert excluded["out_of_scope"] == 0
-    assert excluded["missing_operand"] == 0
+    disclosure = run.sample_basis["disclosure"]
+    assert disclosure["excluded"] == {"not_contributing": 7, "out_of_scope": 0}
+    assert disclosure["skipped_by_checks"] == {"missing_operand": 0, "unknown_actor_rows": 1, "fact_gap_rows": 0}
 
 
-def test_a_failed_count_is_reported_as_unknown_and_the_measurement_still_succeeds(db_session, monkeypatch):
-    _fake(monkeypatch, [_obs(1, "REPORTED")], count_fails=True)
-    _, _, run = _measured(db_session, "disc-count-fails")
+def test_a_slice_without_the_count_reports_it_as_unknown(db_session, monkeypatch):
+    """A read that carries no window column (an older fake or a partial read) reports None, not zero."""
+    _fake(monkeypatch, [_obs(1, "REPORTED")])
+    monkeypatch.setattr(AuthorityResolutionManager, "_adm_query",
+                        lambda self, sql, **kw: [_obs(1, "REPORTED")] if "observed_decision_provenance" in sql else [])
+    _, _, run = _measured(db_session, "disc-no-count")
     assert run.status == "succeeded"
     assert run.sample_basis["disclosure"]["excluded"]["not_contributing"] is None
+
+
+def test_every_status_is_counted_over_the_sampled_rows(db_session, monkeypatch):
+    _fake(monkeypatch, [_obs(1, "REPORTED"), _obs(2, None), _obs(3, "SUPERSEDED")])
+    _, _, run = _measured(db_session, "disc-all-statuses")
+    assert run.sample_basis["disclosure"]["observation_status"] == {"REPORTED": 1, "UNRECORDED": 1, "SUPERSEDED": 1}
 
 
 def test_the_run_list_carries_the_disclosure(db_session, monkeypatch):
@@ -106,3 +109,16 @@ def test_a_supplied_sample_has_no_status_breakdown(db_session, monkeypatch):
     db_session.commit()
     assert run.sample_basis["source"] == "supplied"
     assert run.sample_basis["disclosure"]["observation_status"] is None
+
+
+def test_the_count_rides_on_the_sample_statement_and_treats_null_as_not_contributing():
+    from datetime import timedelta as _td
+    from src.common import adm as _adm
+    now = datetime.now(timezone.utc)
+    sql = _adm.observed_sample_sql(
+        SCHEMA, action_codes=["approve"], object_refs=[], window_start=now - _td(days=90), window_end=now,
+        as_of=now, seed="s", sample_size=10)
+    assert "not_contributing_total" in sql
+    assert "dna_contribution_flag IS NOT TRUE" in sql
+    assert "WHERE dna_contribution_flag = true" in sql
+    assert sql.count("observed_decision_provenance") == 1

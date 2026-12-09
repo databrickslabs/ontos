@@ -2659,15 +2659,20 @@ class AuthorityResolutionManager(SearchableAsset):
             # The structural score and its breakdown, kept with the run (A7). Display only.
             basis["structural"] = structural
             # Disclosure (A6): what the sample holds and what was left out, by reason. Behaviour is unchanged.
+            # ``excluded`` holds only the rows that were not measured. ``skipped_by_checks`` holds the rows
+            # a check could not read: ``missing_operand`` is the skip count (not added to anything);
+            # the unknown-actor and fact-gap rows are context for it and may overlap it.
             basis["disclosure"] = {
                 "sampled": result.sampled_count,
                 "observation_status": basis.get("observation_status"),
                 "excluded": {
                     "not_contributing": basis.get("not_contributing"),
-                    "identity_unknown": basis.get("identity_unknown", 0),
-                    "fact_gaps": sum((basis.get("fact_gaps") or {}).values()),
                     "out_of_scope": out_of_scope,
+                },
+                "skipped_by_checks": {
                     "missing_operand": result.skipped_count,
+                    "unknown_actor_rows": basis.get("identity_unknown", 0),
+                    "fact_gap_rows": sum((basis.get("fact_gaps") or {}).values()),
                 },
             }
             run = authority_dna_run_repo.update(db, db_obj=run, obj_in={
@@ -2933,8 +2938,9 @@ class AuthorityResolutionManager(SearchableAsset):
         for obs in observed:
             status = obs.get("observation_status") or "UNRECORDED"
             status_counts[status] = status_counts.get(status, 0) + 1
-        not_contributing = self._not_contributing_count(
-            schema, codes, list(ev.get("object_refs") or []), window_start, window_end, snapshot)
+        # The slice's non-contributing count rides on the sample statement (no extra round trip).
+        total = observed[0].get("not_contributing_total") if len(observed) else None
+        not_contributing = int(total) if total is not None else None
 
         rows: List[Dict[str, Any]] = []
         unknown = 0
@@ -2968,21 +2974,6 @@ class AuthorityResolutionManager(SearchableAsset):
             "not_contributing": not_contributing,
         }
         return _AdmSample(rows=rows, basis=basis)
-
-    def _not_contributing_count(
-        self, schema: str, codes: List[str], object_refs: List[str],
-        window_start: datetime, window_end: datetime, snapshot: datetime,
-    ) -> Optional[int]:
-        """Observations in the slice that are not DNA-contributing. None when the count can't be read:
-        it is disclosure only, so a failed count never fails the measurement (A6)."""
-        sql = adm.observed_not_contributing_sql(
-            schema, action_codes=codes, object_refs=object_refs,
-            window_start=window_start, window_end=window_end, as_of=snapshot)
-        try:
-            rows = self._adm_query(sql)
-        except (AdmQueryError, adm.AdmError):
-            return None
-        return int(rows[0].get("n") or 0) if rows else 0
 
     def _fact_rule_texts(self, relation: AuthorityRelationDb) -> List[str]:
         """The rule texts an AR evaluates (its ODRL rule and its checks), for finding fact reads."""
@@ -3706,6 +3697,9 @@ class AuthorityResolutionManager(SearchableAsset):
             record=record, require_active=require_active, rctx=rctx,
         )
         out.pop("own_pending_duties", None)
+        # Top-level only: the verdict's three-function status (one definition hash, read once).
+        if out.get("relation_id"):
+            out["tri_functional"] = self.tri_functional(db, out["relation_id"])
         return out
 
     def test_relation(
@@ -3820,7 +3814,7 @@ class AuthorityResolutionManager(SearchableAsset):
             )
         visited.add(head_key)
         try:
-            outer_verdict, blocker_reason, chain = self._walk_prerequisites(
+            outer_verdict, blocker_reason, chain, blocker = self._walk_prerequisites(
                 db, relation.id, head_key, req, visited,
                 require_active=require_active, rctx=rctx,
             )
@@ -3835,7 +3829,17 @@ class AuthorityResolutionManager(SearchableAsset):
                 db, relation, req, outer_verdict, blocker_reason,
                 chain, resolved_refs, record, scope_check=scope_results, policy=citation,
             )
-            if outer_verdict == VERDICT_NO_AUTHORITY:
+            if blocker is not None:
+                # Attributed to the prerequisite that blocked: the caller supplies the same request
+                # fields, and the parent says which upstream AR needs them, and why.
+                out["blocked_by"] = {k: blocker[k] for k in ("slug", "verdict", "reason")}
+                if blocker["missing_fields"]:
+                    out["missing_fields"] = blocker["missing_fields"]
+                if blocker["reason_code"]:
+                    out["reason_code"] = blocker["reason_code"]
+                if blocker["fact_gaps"]:
+                    out["fact_gaps"] = blocker["fact_gaps"]
+            if outer_verdict == VERDICT_NO_AUTHORITY and not (blocker and blocker["reason_code"]):
                 out["resolver_failure"] = True
             return out
 
@@ -3872,9 +3876,9 @@ class AuthorityResolutionManager(SearchableAsset):
         pending = [d for e in chain for d in (e.get("pending_duties") or [])] + own_pending
         if verdict == VERDICT_APPROVED and pending:
             verdict = VERDICT_CONDITIONAL
-            reason = "permitted once duties are fulfilled: " + ", ".join(
-                d.get("message") or d["duty"] for d in pending)
-        elif verdict == VERDICT_CONDITIONAL and basis.get("outcome") == "conditional":
+        if verdict == VERDICT_CONDITIONAL:
+            # The reason lists every pending duty: this AR's own, its basis and freshness duties, and
+            # the ones inherited from prerequisites (not only the duties the rule itself raised).
             reason = "permitted once duties are fulfilled: " + ", ".join(
                 d.get("message") or d["duty"] for d in pending)
         if verdict == VERDICT_NO_AUTHORITY and basis.get("outcome") == "refused":
@@ -3907,7 +3911,7 @@ class AuthorityResolutionManager(SearchableAsset):
         *,
         require_active: bool,
         rctx: _ResolveCtx,
-    ) -> Tuple[Optional[str], Optional[str], List[Dict[str, Any]]]:
+    ) -> Tuple[Optional[str], Optional[str], List[Dict[str, Any]], Optional[Dict[str, Any]]]:
         """Depth-first walk over the AR's declared prerequisite edges.
 
         Each edge is recursed through :meth:`_resolve_internal` with
@@ -3921,7 +3925,8 @@ class AuthorityResolutionManager(SearchableAsset):
         is ``None`` when every required edge approved, ``conflict`` when the
         blocking edge hit a cycle, ``no_authority`` when it hit an MCP resolver
         failure, else ``denied``. ``chain`` is the full walk
-        order (always populated for the caller to persist).
+        order (always populated for the caller to persist). The fourth element is the blocking
+        prerequisite's own outcome (its missing fields, reason code and fact gaps), or None.
         """
         chain: List[Dict[str, Any]] = []
         # The version being resolved owns the edges: another version's edges never apply.
@@ -3940,6 +3945,10 @@ class AuthorityResolutionManager(SearchableAsset):
                 "reason": inner.get("reason"),
                 "required": e.required,
             }
+            if inner.get("missing_fields"):
+                hop["missing_fields"] = list(inner["missing_fields"])
+            if inner.get("reason_code"):
+                hop["reason_code"] = inner["reason_code"]
             # Only the prerequisite's own duties: its chain entries below carry theirs.
             own_duties = inner.get("own_pending_duties") or []
             if own_duties and e.required:
@@ -3954,18 +3963,29 @@ class AuthorityResolutionManager(SearchableAsset):
                     f"blocked by prerequisite ar:{pre_slug} — "
                     f"{inner.get('reason') or inner['verdict']}"
                 )
-                # A resolver (MCP) failure upstream is "can't decide", not a denial; neither is
-                # an indeterminate prerequisite (a missing input): the parent is not approved either.
+                # A resolver (MCP) failure upstream is "can't decide", not a denial; neither is an
+                # indeterminate prerequisite (a missing input), nor a basis refusal (the upstream's
+                # policy basis does not hold): the parent is not approved, and is not denied either.
+                basis_refused = (inner["verdict"] == VERDICT_NO_AUTHORITY
+                                 and str(inner.get("reason_code") or "").startswith(REASON_BASIS_PREFIX))
                 if inner["verdict"] == VERDICT_CONFLICT:
                     blocked = VERDICT_CONFLICT
                 elif inner["verdict"] == VERDICT_INDETERMINATE:
                     blocked = VERDICT_INDETERMINATE
-                elif inner.get("resolver_failure"):
+                elif inner.get("resolver_failure") or basis_refused:
                     blocked = VERDICT_NO_AUTHORITY
                 else:
                     blocked = VERDICT_DENIED
-                return blocked, reason, chain
-        return None, None, chain
+                blocker = {
+                    "slug": pre_slug,
+                    "verdict": inner["verdict"],
+                    "reason": inner.get("reason"),
+                    "missing_fields": list(inner.get("missing_fields") or []),
+                    "reason_code": inner.get("reason_code"),
+                    "fact_gaps": list(inner.get("fact_gaps") or []),
+                }
+                return blocked, reason, chain, blocker
+        return None, None, chain, None
 
     @staticmethod
     def _bump_usage_counters(db: Session, relation: AuthorityRelationDb, verdict: str) -> None:
@@ -4067,8 +4087,6 @@ class AuthorityResolutionManager(SearchableAsset):
             "policy": policy or None,
             # Why a fact-based check couldn't read its facts (codes only, no personal data).
             "fact_gaps": list(facts.gaps) if facts is not None else [],
-            # Affirmed by an affirmer of each function (business, technical, governance), A3.
-            "tri_functional": self.tri_functional(db, relation.id),
             # Internal (popped by ``resolve``): this AR's own duties, without the
             # ones inherited from prerequisites (the walker records those per hop).
             "own_pending_duties": own_pending_duties or [],
@@ -4234,7 +4252,7 @@ class AuthorityResolutionManager(SearchableAsset):
 
             unmet: List[str] = []
             head_key = slug or relation.id
-            _, _, chain = self._walk_prerequisites(
+            _, _, chain, _ = self._walk_prerequisites(
                 db, relation.id, head_key, req, {head_key}, require_active=True, rctx=rctx,
             )
             # A conditional prerequisite passes (its duties carry over), as in resolve.

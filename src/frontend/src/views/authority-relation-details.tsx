@@ -531,17 +531,18 @@ export default function AuthorityRelationDetails() {
                       <div className="space-y-0.5 text-xs text-muted-foreground">
                         {r.disclosure.observation_status && (
                           <div>{t('details.dnaDisclosure.sample', {
-                            reported: r.disclosure.observation_status.REPORTED ?? 0,
-                            corroborated: r.disclosure.observation_status.CORROBORATED ?? 0,
-                            disputed: r.disclosure.observation_status.DISPUTED ?? 0,
+                            statuses: Object.entries(r.disclosure.observation_status)
+                              .map(([status, count]) => `${status} ${count}`).join(', ') || t('details.dnaDisclosure.none'),
                           })}</div>
                         )}
                         <div>{t('details.dnaDisclosure.excluded', {
                           notContributing: r.disclosure.excluded.not_contributing ?? t('details.dnaDisclosure.unknown'),
-                          identityUnknown: r.disclosure.excluded.identity_unknown,
-                          factGaps: r.disclosure.excluded.fact_gaps,
                           outOfScope: r.disclosure.excluded.out_of_scope,
-                          missingOperand: r.disclosure.excluded.missing_operand,
+                        })}</div>
+                        <div>{t('details.dnaDisclosure.skipped', {
+                          missingOperand: r.disclosure.skipped_by_checks.missing_operand,
+                          unknownActor: r.disclosure.skipped_by_checks.unknown_actor_rows,
+                          factGaps: r.disclosure.skipped_by_checks.fact_gap_rows,
                         })}</div>
                       </div>
                     )}

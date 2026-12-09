@@ -175,8 +175,9 @@ describe('AuthorityRelationDetails', () => {
         instruments: ['decision_log'],
         disclosure: {
           sampled: 4,
-          observation_status: { REPORTED: 2, CORROBORATED: 1, DISPUTED: 1 },
-          excluded: { not_contributing: 7, identity_unknown: 1, fact_gaps: 0, out_of_scope: 0, missing_operand: 0 },
+          observation_status: { REPORTED: 2, CORROBORATED: 1, DISPUTED: 1, UNRECORDED: 0 },
+          excluded: { not_contributing: 7, out_of_scope: 0 },
+          skipped_by_checks: { missing_operand: 1, unknown_actor_rows: 1, fact_gap_rows: 0 },
         },
         structural: { score: 0.4, missing: ['object', 'evidence_slice'], items: [] },
       }] };
@@ -186,9 +187,11 @@ describe('AuthorityRelationDetails', () => {
     renderDetails();
 
     expect(await screen.findByText(i18n.t('authority-resolution:details.dnaDisclosure.sample',
-      { reported: 2, corroborated: 1, disputed: 1 }))).toBeInTheDocument();
+      { statuses: 'REPORTED 2, CORROBORATED 1, DISPUTED 1, UNRECORDED 0' }))).toBeInTheDocument();
     expect(await screen.findByText(i18n.t('authority-resolution:details.dnaDisclosure.excluded',
-      { notContributing: 7, identityUnknown: 1, factGaps: 0, outOfScope: 0, missingOperand: 0 }))).toBeInTheDocument();
+      { notContributing: 7, outOfScope: 0 }))).toBeInTheDocument();
+    expect(await screen.findByText(i18n.t('authority-resolution:details.dnaDisclosure.skipped',
+      { missingOperand: 1, unknownActor: 1, factGaps: 0 }))).toBeInTheDocument();
     expect(await screen.findByText(i18n.t('authority-resolution:details.dnaStructural',
       { score: '0.40', missing: 'a governed object, an evidence slice' }))).toBeInTheDocument();
   });

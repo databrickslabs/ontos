@@ -109,6 +109,33 @@ def test_business_term_count_is_zero_without_links(db_session, product_id):
     assert counts["has_business_terms"] is False
 
 
+def test_asset_concept_links_count_toward_the_business_term_gate(db_session):
+    """An asset's maturity gate counts its concepts (both stores, each once) like a product's."""
+    from src.controller.entity_dict_builder import build_asset_dict
+    from src.db_models.assets import AssetDb, AssetTypeDb
+
+    asset_type = AssetTypeDb(id=uuid4(), name="Table", category="data", is_system=True,
+                             status="active", created_by="test")
+    db_session.add(asset_type)
+    asset = AssetDb(id=uuid4(), name="orders", asset_type_id=asset_type.id, status="active")
+    db_session.add(asset)
+    db_session.flush()
+    asset_id = str(asset.id)
+    same = "http://example.org/concept/customer"
+    db_session.add(EntitySemanticLinkDb(entity_id=asset_id, entity_type="asset", iri=same))
+    _rel(db_session, asset_id, same, "hasSemanticConcept", source_type="Table")
+    _rel(db_session, asset_id, "http://example.org/concept/order", "hasSemanticConcept",
+         source_type="Table")
+    _rel(db_session, asset_id, str(uuid4()), "hasTerm", source_type="Table",
+         target_type="LegacyBusinessTerm")
+
+    d = build_asset_dict(db_session, asset_id)
+
+    # two distinct concepts (the shared one once) plus one legacy term link
+    assert d["business_term_count"] == 3
+    assert d["has_business_terms"] is True
+
+
 def test_concept_linked_in_both_stores_counts_once(db_session, product_id):
     iri = "http://example.org/concept/customer"
     db_session.add(EntitySemanticLinkDb(entity_id=product_id, entity_type="data_product", iri=iri))

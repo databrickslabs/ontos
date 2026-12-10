@@ -204,6 +204,7 @@ def build_data_contract_dicts(db: Session, contract_ids: Iterable[Any]) -> Dict[
 _ASSOCIATION_ENTITY_TYPES = {
     "DataProduct": "data_product",
     "DataContract": "data_contract",
+    "Asset": "asset",
 }
 
 
@@ -541,7 +542,11 @@ def build_asset_dict(
     # Relationships are stored with the asset type name (``Table``/``View``)
     rels = _relationships_of(db, asset_type, entity_id)
     base["relationship_count"] = len(rels)
-    base["business_term_count"] = _business_term_count(rels, entity_id)
+    # Concept links (#970) count like the DataProduct/DataContract gate: each concept once
+    # across both stores, plus the legacy hasTerm/relatesTo rows of archived terms.
+    base["business_term_count"] = (
+        len(concept_iris_for(db, "Asset", entity_id, rels)) + _business_term_count(rels, entity_id)
+    )
     base["has_business_terms"] = base["business_term_count"] > 0
     _add_semantic_link_count(db, base, "asset", entity_id)
 

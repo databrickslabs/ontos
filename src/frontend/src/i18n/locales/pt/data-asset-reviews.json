@@ -95,7 +95,8 @@
     "requestInformation": "Informações da Solicitação",
     "currentStatus": "Status Atual",
     "assetsForReview": "Ativos para Revisão ({{count}})",
-    "reviewing": "Revisando: {{fqn}}"
+    "reviewing": "Revisando: {{fqn}}",
+    "allAssetsApproved": "Todos os ativos foram revisados e aprovados."
   },
   "dialog": {
     "description": "Selecione os ativos e atribua um revisor.",

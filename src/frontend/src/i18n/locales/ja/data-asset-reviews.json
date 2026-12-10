@@ -95,7 +95,8 @@
     "requestInformation": "リクエスト情報",
     "currentStatus": "現在のステータス",
     "assetsForReview": "レビュー対象のアセット ({{count}})",
-    "reviewing": "レビュー中: {{fqn}}"
+    "reviewing": "レビュー中: {{fqn}}",
+    "allAssetsApproved": "すべてのアセットがレビューされ、承認されました。"
   },
   "dialog": {
     "description": "アセットを選択してレビュー担当者を割り当てます。",

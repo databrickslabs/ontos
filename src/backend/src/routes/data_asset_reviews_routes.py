@@ -12,6 +12,7 @@ from src.models.data_asset_reviews import (
     DataAssetReviewRequestUpdateStatus,
     ReviewedAsset as ReviewedAssetApi,
     ReviewedAssetUpdate,
+    ReviewedAssetStatus,
     AssetType,
     AssetAnalysisRequest,
     AssetAnalysisResponse
@@ -255,6 +256,12 @@ def update_review_request_status(
             details=details
         )
 
+def _request_status(manager: DataAssetReviewManager, request_id: str) -> Optional[str]:
+    """The review request's status value, or None when it doesn't exist."""
+    review = manager.get_review_request(request_id=request_id)
+    return review.status.value if review else None
+
+
 @router.put("/data-asset-reviews/{request_id}/assets/{asset_id}/status", response_model=ReviewedAssetApi)
 def update_reviewed_asset_status(
     request: Request,
@@ -280,7 +287,16 @@ def update_reviewed_asset_status(
 
     try:
         logger.info(f"Updating status for asset ID: {asset_id} in request {request_id} to {asset_update.status}")
+        # Approving the last asset approves the request (#181); audit that change too
+        approving = asset_update.status == ReviewedAssetStatus.APPROVED
+        status_before = _request_status(manager, request_id) if approving else None
         updated_asset = manager.update_reviewed_asset_status(request_id=request_id, asset_id=asset_id, update_data=asset_update)
+        if approving and updated_asset is not None:
+            status_after = _request_status(manager, request_id)
+            if status_after != status_before:
+                details["request_status_change"] = {
+                    "from": status_before, "to": status_after, "automatic": True,
+                }
         if updated_asset is None:
             # Distinguish between request not found and asset not found in request
             request_exists = manager.get_review_request(request_id=request_id)

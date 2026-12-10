@@ -95,7 +95,8 @@
     "requestInformation": "Request Information",
     "currentStatus": "Current Status",
     "assetsForReview": "Assets for Review ({{count}})",
-    "reviewing": "Reviewing: {{fqn}}"
+    "reviewing": "Reviewing: {{fqn}}",
+    "allAssetsApproved": "All assets have been reviewed and approved."
   },
   "dialog": {
     "description": "Select assets and assign a reviewer.",

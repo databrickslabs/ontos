@@ -95,7 +95,8 @@
     "requestInformation": "Anfrageinformationen",
     "currentStatus": "Aktueller Status",
     "assetsForReview": "Assets zur Überprüfung ({{count}})",
-    "reviewing": "Überprüfung: {{fqn}}"
+    "reviewing": "Überprüfung: {{fqn}}",
+    "allAssetsApproved": "Alle Assets wurden geprüft und genehmigt."
   },
   "dialog": {
     "description": "Wählen Sie Assets aus und weisen Sie einen Prüfer zu.",

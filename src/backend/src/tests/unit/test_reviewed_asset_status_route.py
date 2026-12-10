@@ -18,20 +18,28 @@ from src.models.data_asset_reviews import (
     ReviewedAsset,
     ReviewedAssetStatus,
     ReviewedAssetUpdate,
+    ReviewRequestStatus,
 )
 from src.routes.data_asset_reviews_routes import update_reviewed_asset_status
 
 
-def _save(manager):
+def _save(manager, audit_manager=None):
     return update_reviewed_asset_status(
         request=SimpleNamespace(client=None),
         request_id='r1',
         asset_id='a1',
         asset_update=ReviewedAssetUpdate(status=ReviewedAssetStatus.APPROVED, comments='Looks good'),
         db=MagicMock(),
-        audit_manager=MagicMock(),
+        audit_manager=audit_manager or MagicMock(),
         audit_user=SimpleNamespace(username='rev@x.com'),
         manager=manager,
+    )
+
+
+def _saved_asset():
+    return ReviewedAsset(
+        id='a1', asset_fqn='main.s.t', asset_type=AssetType.TABLE,
+        status=ReviewedAssetStatus.APPROVED, comments='Looks good', updated_at=datetime(2026, 12, 10),
     )
 
 
@@ -53,9 +61,35 @@ def test_saving_an_asset_decision_reaches_the_manager():
 def test_an_unknown_asset_is_not_found():
     manager = create_autospec(DataAssetReviewManager, instance=True)
     manager.update_reviewed_asset_status.return_value = None
-    manager.get_review_request.return_value = object()
+    manager.get_review_request.return_value = SimpleNamespace(status=ReviewRequestStatus.QUEUED)
 
     with pytest.raises(HTTPException) as raised:
         _save(manager)
 
     assert raised.value.status_code == 404
+
+
+def test_the_audit_entry_records_a_request_approved_with_its_last_asset():
+    manager = create_autospec(DataAssetReviewManager, instance=True)
+    manager.update_reviewed_asset_status.return_value = _saved_asset()
+    manager.get_review_request.side_effect = [
+        SimpleNamespace(status=ReviewRequestStatus.QUEUED),
+        SimpleNamespace(status=ReviewRequestStatus.APPROVED),
+    ]
+    audit = MagicMock()
+
+    _save(manager, audit)
+
+    details = audit.log_action.call_args.kwargs['details']
+    assert details['request_status_change'] == {'from': 'queued', 'to': 'approved', 'automatic': True}
+
+
+def test_the_audit_entry_has_no_request_change_when_the_request_stays_open():
+    manager = create_autospec(DataAssetReviewManager, instance=True)
+    manager.update_reviewed_asset_status.return_value = _saved_asset()
+    manager.get_review_request.return_value = SimpleNamespace(status=ReviewRequestStatus.QUEUED)
+    audit = MagicMock()
+
+    _save(manager, audit)
+
+    assert 'request_status_change' not in audit.log_action.call_args.kwargs['details']

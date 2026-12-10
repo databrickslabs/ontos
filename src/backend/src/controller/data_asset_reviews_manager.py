@@ -29,6 +29,7 @@ from src.models.data_asset_reviews import (
 )
 # Import Repository
 from src.repositories.data_asset_reviews_repository import data_asset_review_repo
+from src.db_models.data_asset_reviews import DataAssetReviewRequestDb
 
 # Import Notification Manager (Assuming NotificationsManager is in this path)
 from src.controller.notifications_manager import NotificationsManager
@@ -90,6 +91,15 @@ def derive_review_title(review: Any) -> str:
     if requester:
         return f"Review request by {requester}"
     return "Review request"
+
+
+def _status_value(status: Any) -> str:
+    """A status stored as an enum or as its string value, as the string value."""
+    return status.value if hasattr(status, 'value') else str(status)
+
+
+# Requests still waiting on a decision; approving their last asset approves them
+_OPEN_REQUEST_STATUSES = (ReviewRequestStatus.QUEUED.value, ReviewRequestStatus.IN_REVIEW.value)
 
 
 @searchable_asset # Register this manager with the search system
@@ -378,9 +388,9 @@ class DataAssetReviewManager(SearchableAsset): # Inherit from SearchableAsset
                 logger.warning(f"Attempted to update status for non-existent review request: {request_id}")
                 return None
             
-            from_status = db_obj.status.value if hasattr(db_obj.status, 'value') else str(db_obj.status)
+            from_status = _status_value(db_obj.status)
             updated_db_obj = self._repo.update_request_status(db=self._db, db_obj=db_obj, status=update_data.status, notes=update_data.notes)
-            to_status = updated_db_obj.status.value if hasattr(updated_db_obj.status, 'value') else str(updated_db_obj.status)
+            to_status = _status_value(updated_db_obj.status)
 
             # --- Reflect the reviewer decision onto a KNOWLEDGE_CONCEPT --- #
             # When the reviewed asset is a concept, drive the concept lifecycle
@@ -475,8 +485,7 @@ class DataAssetReviewManager(SearchableAsset): # Inherit from SearchableAsset
         is logged and skipped rather than crashing the review update.
         """
         try:
-            status = updated_db_obj.status
-            status_val = status.value if hasattr(status, 'value') else str(status)
+            status_val = _status_value(updated_db_obj.status)
 
             from src.controller.semantic_models_manager import SemanticModelsManager
             from src.common.app_state import get_app_state_manager
@@ -631,9 +640,12 @@ class DataAssetReviewManager(SearchableAsset): # Inherit from SearchableAsset
                 return None
             
             updated_db_asset_obj = self._repo.update_asset_status(db=self._db, db_asset_obj=db_asset_obj, status=update_data.status, comments=update_data.comments)
-            
-            # TODO: Check if all assets are reviewed and potentially update overall request status?
-            
+
+            # Approving the last asset approves the request (only rolls forward: an
+            # asset changed back later leaves the request for the reviewer to decide)
+            if update_data.status == ReviewedAssetStatus.APPROVED:
+                self._approve_request_when_all_assets_approved(request_id)
+
             return ReviewedAssetApi.from_orm(updated_db_asset_obj)
         except SQLAlchemyError as e:
              logger.error(f"Database error updating asset {asset_id} status in request {request_id}: {e}")
@@ -644,6 +656,44 @@ class DataAssetReviewManager(SearchableAsset): # Inherit from SearchableAsset
         except Exception as e:
             logger.error(f"Unexpected error updating asset {asset_id} status: {e}")
             raise
+
+    def _approve_request_when_all_assets_approved(self, request_id: str) -> bool:
+        """Approve the request once every asset in it is approved (#181).
+
+        Goes through ``update_review_request_status``, like a reviewer setting the
+        status, so the status-change workflows and notifications fire. Only an
+        open request (queued or in review) is approved: one the reviewer denied,
+        sent back or cancelled is left alone. The request row is locked first, so
+        two reviewers approving the last two assets at once can't both miss it.
+
+        Returns whether the request was approved. A database error propagates (the
+        session can't be used after it); any other failure is logged and leaves
+        the asset decision in place.
+        """
+        request_db = (
+            self._db.query(DataAssetReviewRequestDb)
+            .filter(DataAssetReviewRequestDb.id == request_id)
+            .populate_existing()
+            .with_for_update()
+            .one_or_none()
+        )
+        if not request_db or not request_db.assets:
+            return False
+        if _status_value(request_db.status) not in _OPEN_REQUEST_STATUSES:
+            return False
+        if not all(_status_value(a.status) == ReviewedAssetStatus.APPROVED.value for a in request_db.assets):
+            return False
+        logger.info(f"All assets of review request {request_id} are approved; approving the request")
+        try:
+            self.update_review_request_status(
+                request_id, DataAssetReviewRequestUpdateStatus(status=ReviewRequestStatus.APPROVED),
+            )
+        except SQLAlchemyError:
+            raise
+        except Exception as e:
+            logger.warning(f"Could not approve review request {request_id} after its last asset was approved: {e}")
+            return False
+        return True
 
     def update_asset_status_by_id(self, asset_id: str, status: ReviewedAssetStatus, db: Optional[Session] = None) -> bool:
         """Update the status of a reviewed asset by ID only.

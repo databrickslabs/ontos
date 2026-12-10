@@ -95,7 +95,8 @@
     "requestInformation": "Verzoekinformatie",
     "currentStatus": "Huidige Status",
     "assetsForReview": "Assets voor beoordeling ({{count}})",
-    "reviewing": "Beoordelen: {{fqn}}"
+    "reviewing": "Beoordelen: {{fqn}}",
+    "allAssetsApproved": "Alle assets zijn beoordeeld en goedgekeurd."
   },
   "dialog": {
     "description": "Selecteer assets en wijs een beoordelaar toe.",

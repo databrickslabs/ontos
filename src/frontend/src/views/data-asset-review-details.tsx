@@ -3,7 +3,7 @@ import { Link, useParams, useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { reviewStatusLabel } from '@/lib/status-labels';
 import { ColumnDef } from "@tanstack/react-table";
-import { Loader2, AlertCircle, ArrowLeft, X, ArrowUpDown, Pencil, Check, Copy } from 'lucide-react';
+import { Loader2, AlertCircle, ArrowLeft, X, ArrowUpDown, Pencil, Check, Copy, CheckCircle2 } from 'lucide-react';
 import { useApi } from '@/hooks/use-api';
 import { useToast } from "@/hooks/use-toast";
 import useBreadcrumbStore from '@/stores/breadcrumb-store';
@@ -154,6 +154,20 @@ export default function DataAssetReviewDetails() {
             toast({ title: t('common:toast.error'), description: t('data-asset-reviews:details.loadRequestError', { error: errorMessage }), variant: 'destructive' });
         } finally {
             setLoading(false);
+        }
+    };
+
+    // Re-read the request's status, e.g. after the backend approved it with its last asset (#181)
+    const refreshRequestStatus = async () => {
+        if (!requestId) return;
+        try {
+            const response = await get<DataAssetReviewRequest>(`/api/data-asset-reviews/${requestId}`);
+            if (response.error || !response.data) return;
+            const refreshed = response.data;
+            setRequest(prev => (prev ? { ...prev, status: refreshed.status, updated_at: refreshed.updated_at } : prev));
+        } catch (err) {
+            // The page keeps the status it shows; a reload reads it again
+            console.warn('Could not refresh the review request status', err);
         }
     };
 
@@ -455,6 +469,14 @@ export default function DataAssetReviewDetails() {
                         <CardTitle>{t('data-asset-reviews:details.assetsForReview', { count: request.assets?.length ?? 0 })}</CardTitle>
                     </CardHeader>
                     <CardContent>
+                        {request.status === ReviewRequestStatus.APPROVED
+                            && (request.assets?.length ?? 0) > 0
+                            && request.assets.every(a => a.status === ReviewedAssetStatus.APPROVED) && (
+                            <Alert className="mb-4">
+                                <CheckCircle2 className="h-4 w-4" />
+                                <AlertDescription>{t('data-asset-reviews:details.allAssetsApproved')}</AlertDescription>
+                            </Alert>
+                        )}
                         <DataTable
                             columns={assetColumns}
                             data={request.assets ?? []}
@@ -485,6 +507,14 @@ export default function DataAssetReviewDetails() {
                                 asset={selectedAsset}
                                 api={api}
                                 onReviewSave={(updatedAsset) => {
+                                    // Approving the last asset approves the request on the backend
+                                    const assetsAfterSave = (request?.assets ?? []).map(a =>
+                                        a.id === updatedAsset.id ? updatedAsset : a
+                                    );
+                                    if (assetsAfterSave.length > 0
+                                        && assetsAfterSave.every(a => a.status === ReviewedAssetStatus.APPROVED)) {
+                                        refreshRequestStatus();
+                                    }
                                     // Update the asset list in the main request state
                                     setRequest(prevRequest => {
                                         if (!prevRequest) return null;

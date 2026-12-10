@@ -567,7 +567,8 @@ export default function DataProductDetails() {
     ApprovalEntity.PRODUCTS,
     userInfo?.groups,
     availableRoles,
-    appliedRoleId
+    appliedRoleId,
+    userInfo?.email
   );
 
   // Versioned editing: determine if product can be edited in place based on status

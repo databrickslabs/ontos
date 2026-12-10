@@ -317,7 +317,8 @@ export default function DataContractDetails() {
     ApprovalEntity.CONTRACTS,
     userInfo?.groups,
     availableRoles,
-    appliedRoleId
+    appliedRoleId,
+    userInfo?.email
   )
 
   // Computed properties for status-based editability

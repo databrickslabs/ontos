@@ -204,15 +204,19 @@ class TestProjectReadsCarryTags:
 
     def test_list_falls_back_to_one_by_one_when_the_batch_fails(self, db_session, tags, project, monkeypatch):
         """A listed project without its tags would be saved with ``tags: []``."""
+        from sqlalchemy import text
+
         from src.controller.projects_manager import ProjectsManager
+        from src.tests.helpers import postgres_aborts
         self._tag_project(db_session, project, tags[0])
         manager = ProjectsManager()
 
-        def boom(*args, **kwargs):
-            raise RuntimeError('batch failed')
+        def boom(db, *args, **kwargs):
+            db.execute(text('SELECT * FROM missing_project_tags'))
 
         monkeypatch.setattr(manager.tags_manager, 'list_assigned_tags_for_entities', boom)
-        listed = manager.get_all_projects(db_session, is_admin=True, limit=10_000)
+        with postgres_aborts(db_session):
+            listed = manager.get_all_projects(db_session, is_admin=True, limit=10_000)
 
         by_id = {p.id: p for p in listed}
         assert [t.tag_id for t in by_id[project.id].tags] == [tags[0].id]

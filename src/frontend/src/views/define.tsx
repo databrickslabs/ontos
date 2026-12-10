@@ -549,13 +549,16 @@ export default function DefineView() {
               </CardContent>
             </Card>
           ))}
-          <PaginationControls
-            page={inProgressPageNum}
-            pageCount={inProgressPageCount}
-            onPageChange={setInProgressPage}
-            pageSize={inProgressPageSize}
-            onPageSizeChange={setInProgressPageSize}
-          />
+          {/* Not while loading: the sample row alone is about the height of the empty message */}
+          {!runsLoading && (
+            <PaginationControls
+              page={inProgressPageNum}
+              pageCount={inProgressPageCount}
+              onPageChange={setInProgressPage}
+              pageSize={inProgressPageSize}
+              onPageSizeChange={setInProgressPageSize}
+            />
+          )}
         </div>
       </ContentSkeleton>
 

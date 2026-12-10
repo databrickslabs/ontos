@@ -183,9 +183,11 @@
         "label": "Activer les fonctionnalités IA"
       },
       "endpoint": {
-        "label": "Point de terminaison LLM",
-        "placeholder": "databricks-claude-sonnet-4-5",
-        "help": "Nom du point de terminaison de service Databricks pour le LLM."
+        "label": "Model service du LLM",
+        "placeholder": "system.ai.claude-sonnet-4-5",
+        "help": "Model service Unity Gateway, par son nom en trois parties (p. ex. system.ai.claude-sonnet-4-5). L'application a besoin de EXECUTE dessus.",
+        "legacy": "Il s'agit d'un point de terminaison de service hérité ; les points de terminaison pay-per-token hérités arrivent en fin de vie. Utilisez plutôt un model service Unity Gateway (catalog.schema.service).",
+        "legacyWithSuggestion": "Il s'agit d'un point de terminaison de service hérité ; les points de terminaison pay-per-token hérités arrivent en fin de vie. Utilisez plutôt le model service {{suggestion}}."
       },
       "systemPrompt": {
         "label": "Invite système",

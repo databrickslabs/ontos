@@ -206,17 +206,49 @@ class TestGlobalSearch:
 
 
 class TestGlobalSearchWithoutGroups:
-    """/api/search returns nothing to a user with no groups (SearchManager.search)."""
+    """A user with no groups reads what their email and team-role assignments grant,
+    as on /api/search (``SearchManager.search`` with ``resolve_effective_permissions``,
+    #1245). ``resolve_tool_caller`` resolves the caller's levels the same way."""
 
-    def test_a_user_without_groups_gets_nothing(self, world):
-        caller = ToolCaller(email='carl@example.com', auth_path='test', permissions=LEVELS)
+    # No groups; Read-only on teams and projects from an email or team-role assignment.
+    GROUPLESS = ToolCaller(email='carl@example.com', auth_path='test', permissions=LEVELS)
+
+    def test_they_get_what_their_roles_grant(self, world):
+        data = _call(world, self.GROUPLESS, 'global_search', limit=100)
+        assert data['total_count'] == 2  # the public project and the team
+        assert _ids(data['results']) == {world.public.id, world.team.id}
+
+    def test_groups_add_nothing_to_the_same_levels(self, world):
+        with_group = ToolCaller(email='carl@example.com', auth_path='test', permissions=LEVELS,
+                                groups=['users'])
+        assert (_ids(_call(world, with_group, 'global_search', limit=100)['results'])
+                == _ids(_call(world, self.GROUPLESS, 'global_search', limit=100)['results']))
+
+    def test_without_a_level_they_get_nothing(self, world):
+        caller = ToolCaller(email='carl@example.com', auth_path='test')
         data = _call(world, caller, 'global_search', limit=100)
         assert data['results'] == [] and data['total_count'] == 0
 
-    def test_the_same_user_with_a_group_gets_results(self, world):
-        caller = ToolCaller(email='carl@example.com', auth_path='test', permissions=LEVELS,
-                            groups=['users'])
-        assert _call(world, caller, 'global_search', limit=100)['total_count'] == 2
+    def test_it_matches_rest_search_for_the_same_user(self, world, monkeypatch):
+        from src.controller import projects_manager as pm_module
+
+        monkeypatch.setattr(world.search, 'searchable_managers',
+                            [*world.search.searchable_managers, pm_module.projects_manager])
+        monkeypatch.setattr('src.common.database.get_session_factory',
+                            lambda: (lambda: _NoClose(world.db)))
+        from src.controller.authorization_manager import AuthorizationManager
+
+        auth = MagicMock()
+        # The real level check (Read-only), on the permissions passed in
+        auth.has_permission.side_effect = (
+            lambda perms, feature, level: AuthorizationManager.has_permission(
+                None, perms, feature, level))
+        user = SimpleNamespace(email=self.GROUPLESS.email, groups=[], username='carl')
+        rest = {i.id.split('::', 1)[1]
+                for i in world.search.search('customer', auth, user, effective_permissions=LEVELS)}
+        mcp = _ids(_call(world, self.GROUPLESS, 'global_search', query='customer',
+                         limit=100)['results'])
+        assert rest == mcp == {world.public.id, world.team.id}
 
     def test_the_api_key_policy_is_not_a_user(self, world):
         # No user and no groups: its reads come from the token's scopes.

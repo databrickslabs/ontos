@@ -279,6 +279,9 @@ export default function DataContractDetails() {
   const [schemaProperties, setSchemaProperties] = useState<Record<string, SchemaProperty[]>>({})
   const [schemaPropTotal, setSchemaPropTotal] = useState<Record<string, number>>({})
   const [schemaPropPage, setSchemaPropPage] = useState<Record<string, number>>({})
+  // Bumped by clearSchemaCache, so the selected schema's columns reload even
+  // when the cache is cleared after the contract itself was reloaded
+  const [schemaCacheVersion, setSchemaCacheVersion] = useState(0)
   const [loadingSchemaProps, setLoadingSchemaProps] = useState(false)
   const PROPS_PAGE_SIZE = 50
 
@@ -767,7 +770,7 @@ export default function DataContractDetails() {
   // Fetch authoritative definitions for the currently selected schema only
   useEffect(() => {
     fetchSelectedSchemaAuthDefs()
-  }, [contract?.schema, selectedSchemaIndex])
+  }, [contract?.schema, selectedSchemaIndex, schemaCacheVersion])
 
   // Lazy-load properties and schema-level semantic links for the currently selected schema
   useEffect(() => {
@@ -781,7 +784,7 @@ export default function DataContractDetails() {
       fetchSchemaSemanticLinks(schema.name)
     }
     fetchPropertySemanticLinks(schema.name)
-  }, [contract?.schema, selectedSchemaIndex, fetchSchemaProperties, fetchSchemaSemanticLinks, fetchPropertySemanticLinks])
+  }, [contract?.schema, selectedSchemaIndex, schemaCacheVersion, fetchSchemaProperties, fetchSchemaSemanticLinks, fetchPropertySemanticLinks])
 
   // Poll for profiling updates while profiling is running
   useEffect(() => {
@@ -1020,6 +1023,7 @@ export default function DataContractDetails() {
     setAllSchemaProperties({})
     setSchemaLinks({})
     setSchemaAuthDefs({})
+    setSchemaCacheVersion(v => v + 1)
   }
 
   // Schema CRUD handlers

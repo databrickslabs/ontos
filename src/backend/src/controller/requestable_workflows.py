@@ -6,7 +6,13 @@ none) can run it on that entity, e.g. "Export to Collibra". The run sees the
 entity as ``${entity.*}``: id, name, type, version and status, plus the ODCS
 YAML of the contract (``${entity.odcs_yaml}``; for a product, of the contract
 governing its first output port that has one, also as ``${entity.contract_id}``).
+
+An external catalog keeps one contract across its versions, so the run also sees
+``${entity.manifest_id}``, the id the contract keeps across versions (the
+``ontosOriginalId`` it was imported with, else its version family's id), and
+``${entity.active}``, "true" only for an active contract.
 """
+import json
 from typing import Any, Dict, List, Optional
 
 import yaml
@@ -43,6 +49,38 @@ def _contract_odcs_yaml(db: Session, contracts_manager, contract_id: str) -> Opt
     return yaml.dump(odcs, default_flow_style=False, allow_unicode=True, sort_keys=False)
 
 
+def _stored_text(value: Optional[str]) -> Optional[str]:
+    # Custom property values are typed text: an id that reads as JSON is stored JSON-encoded
+    try:
+        decoded = json.loads(value)
+    except (TypeError, ValueError):
+        return value
+    return str(decoded) if isinstance(decoded, (str, int)) else value
+
+
+def _contract_identity(db: Session, contract_id: Optional[str]) -> Dict[str, Any]:
+    """The stable manifest id and the active flag of a contract, for ``${entity.*}``."""
+    from src.controller.data_contracts_manager import ONTOS_ORIGINAL_ID_PROPERTY
+    from src.db_models.data_contracts import DataContractCustomPropertyDb, DataContractDb
+
+    row = db.get(DataContractDb, contract_id) if contract_id else None
+    if row is None:
+        return {"manifest_id": None, "active": "false"}
+    family = row.version_family_id or row.id
+    members = db.query(DataContractDb.id).filter(
+        (DataContractDb.version_family_id == family) | (DataContractDb.id == family))
+    original = (
+        db.query(DataContractCustomPropertyDb.value)
+        .filter(DataContractCustomPropertyDb.property == ONTOS_ORIGINAL_ID_PROPERTY,
+                DataContractCustomPropertyDb.contract_id.in_([row.id] + [m.id for m in members]))
+        # this version's own id first, then any of the family's
+        .order_by((DataContractCustomPropertyDb.contract_id != row.id))
+        .first()
+    )
+    manifest_id = _stored_text(original.value) if original and original.value else family
+    return {"manifest_id": manifest_id, "active": "true" if (row.status or "").lower() == "active" else "false"}
+
+
 def requested_entity(db: Session, contracts_manager, entity_type: str, entity_id: str) -> Optional[Dict[str, Any]]:
     """The entity a requested run is about, as ``${entity.*}`` sees it; None when it doesn't exist."""
     if entity_type == "data_contract":
@@ -53,7 +91,7 @@ def requested_entity(db: Session, contracts_manager, entity_type: str, entity_id
             return None
         return {"id": row.id, "name": row.name, "type": entity_type, "version": row.version,
                 "status": row.status, "contract_id": row.id,
-                "odcs_yaml": _contract_odcs_yaml(db, contracts_manager, row.id)}
+                "odcs_yaml": _contract_odcs_yaml(db, contracts_manager, row.id), **_contract_identity(db, row.id)}
     if entity_type == "data_product":
         from src.db_models.data_products import DataProductDb
 
@@ -63,5 +101,6 @@ def requested_entity(db: Session, contracts_manager, entity_type: str, entity_id
         contract_id = next((p.contract_id for p in row.output_ports or [] if p.contract_id), None)
         return {"id": row.id, "name": row.name, "type": entity_type, "version": row.version,
                 "status": row.status, "contract_id": contract_id,
-                "odcs_yaml": _contract_odcs_yaml(db, contracts_manager, contract_id) if contract_id else None}
+                "odcs_yaml": _contract_odcs_yaml(db, contracts_manager, contract_id) if contract_id else None,
+                **_contract_identity(db, contract_id)}
     return None

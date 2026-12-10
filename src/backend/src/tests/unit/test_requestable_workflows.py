@@ -74,6 +74,27 @@ def test_a_requested_product_run_sees_its_contracts_odcs_yaml(db_session: Sessio
     assert requested_entity(db_session, mgr, "data_product", str(uuid.uuid4())) is None
 
 
+def test_a_requested_run_sees_the_id_the_contract_keeps_across_versions(db_session: Session):
+    from src.db_models.data_contracts import DataContractDb
+
+    mgr, contract_id = _contract_id(db_session)
+    first = db_session.get(DataContractDb, contract_id)
+    first.status = "active"
+    newer = DataContractDb(id=str(uuid.uuid4()), name="Sell-out", version="1.3.0", status="draft",
+                           kind="DataContract", api_version="v3.1.0",
+                           version_family_id=first.version_family_id or first.id, parent_contract_id=first.id)
+    db_session.add(newer)
+    db_session.flush()
+
+    def identity(cid):
+        entity = requested_entity(db_session, mgr, "data_contract", cid)
+        return entity["manifest_id"], entity["active"]
+
+    assert identity(contract_id) == ("urn:test:sell-out", "true")
+    # The newer version carries no id of its own: it gets its family's
+    assert identity(newer.id) == ("urn:test:sell-out", "false")
+
+
 def _ctx():
     return StepContext(entity={"name": "Sell-out", "odcs_yaml": "kind: DataContract\nname: Sell-out\n"},
                        entity_type="data_product", entity_id="dp-1", entity_name="Sell-out",

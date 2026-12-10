@@ -166,9 +166,8 @@ describe('DescriptionResetDialog', () => {
     getMock.mockResolvedValue({ data: preview });
     renderDialog();
 
-    expect(
-      await screen.findByRole('button', { name: 'Substituir descrição' })
-    ).toBeInTheDocument();
-    expect(screen.getByText('No Unity Catalog')).toBeInTheDocument();
+    // The label comes with the loaded preview; the button is there from the first render.
+    expect(await screen.findByText('No Unity Catalog')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Substituir descrição' })).toBeInTheDocument();
   });
 });

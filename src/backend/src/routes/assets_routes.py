@@ -336,6 +336,11 @@ def create_asset(
         # doesn't allow): its code reaches the UI
         details["exception"] = {"type": type(e).__name__, "message": str(e)}
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e)) from e
+    except HTTPException as e:
+        # A refusal raised below the route (a tag value outside its possible values,
+        # 422 with its code): it keeps its status and detail
+        details["exception"] = {"type": "HTTPException", "status_code": e.status_code, "detail": e.detail}
+        raise
     except Exception as e:
         logger.exception("Failed to create asset '%s'", asset_in.name)
         details["exception"] = {"type": type(e).__name__, "message": str(e)}
@@ -513,6 +518,11 @@ def update_asset(
         # doesn't allow): its code reaches the UI
         details["exception"] = {"type": type(e).__name__, "message": str(e)}
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e)) from e
+    except HTTPException as e:
+        # A refusal raised below the route (a tag value outside its possible values,
+        # 422 with its code): it keeps its status and detail
+        details["exception"] = {"type": "HTTPException", "status_code": e.status_code, "detail": e.detail}
+        raise
     except Exception as e:
         logger.exception("Failed to update asset %s", asset_id)
         details["exception"] = {"type": type(e).__name__, "message": str(e)}

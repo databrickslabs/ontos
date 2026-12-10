@@ -118,8 +118,10 @@ export default function TagsSettings() {
   const [selectedNamespace, setSelectedNamespace] = useState<string>('');
   const [tags, setTags] = useState<Tag[]>([]);
   const [permissions, setPermissions] = useState<TagNamespacePermission[]>([]);
-  const [isLoadingTags, setIsLoadingTags] = useState(false);
-  const [isLoadingPermissions, setIsLoadingPermissions] = useState(false);
+  // Start loading so the tables never show their empty state before the first fetch
+  const [namespacesLoaded, setNamespacesLoaded] = useState(false);
+  const [isLoadingTags, setIsLoadingTags] = useState(true);
+  const [isLoadingPermissions, setIsLoadingPermissions] = useState(true);
   
   // Tag display format setting
   const [tagDisplayFormat, setTagDisplayFormat] = useState<'short' | 'long'>('short');
@@ -165,6 +167,8 @@ export default function TagsSettings() {
     } catch (err: any) {
       setError(err.message);
       toast({ variant: 'destructive', title: t('settings:tags.toasts.fetchNamespacesError'), description: err.message });
+    } finally {
+      setNamespacesLoaded(true);
     }
   }, [get, toast, selectedNamespace]);
 
@@ -614,7 +618,8 @@ export default function TagsSettings() {
         </CardContent>
       </Card>
 
-      {selectedNamespace && (
+      {/* Shown (loading) while the namespaces load, so the cards don't pop in */}
+      {(selectedNamespace || !namespacesLoaded) && (
         <>
           {/* Tags Management */}
           <Card>
@@ -629,7 +634,7 @@ export default function TagsSettings() {
                     {t('settings:tags.list.description')}
                   </CardDescription>
                 </div>
-                <Button onClick={() => openTagDialog()}>
+                <Button onClick={() => openTagDialog()} disabled={!selectedNamespace}>
                   <Plus className="mr-2 h-4 w-4" />
                   {t('settings:tags.list.add')}
                 </Button>
@@ -653,7 +658,7 @@ export default function TagsSettings() {
                     {t('settings:tags.permissions.description')}
                   </CardDescription>
                 </div>
-                <Button onClick={() => openPermissionDialog()}>
+                <Button onClick={() => openPermissionDialog()} disabled={!selectedNamespace}>
                   <Plus className="mr-2 h-4 w-4" />
                   {t('settings:tags.permissions.add')}
                 </Button>

@@ -1185,8 +1185,6 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
                                 logical_type_options = None
                         if not isinstance(logical_type_options, dict):
                             logical_type_options = {}
-                        # The exported (normalized) apiVersion: a row stored as '3.0.2'
-                        # exports as v3.0.2 and needs the nested form too
                         if nests_type_options(api_version):
                             # ODCS v3.x: logicalTypeOptions, items.logicalType and
                             # ontos.* custom properties (utils/odcs_type_options)

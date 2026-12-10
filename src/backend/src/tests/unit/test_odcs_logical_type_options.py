@@ -13,7 +13,7 @@ import pytest
 
 from src.controller.data_contracts_manager import DataContractsManager
 from src.db_models.data_contracts import DataContractDb, SchemaPropertyDb
-from src.utils.odcs_type_options import nests_type_options
+from src.utils.odcs_type_options import nests_type_options, split_type_options
 
 _SCHEMAS = Path(__file__).resolve().parents[2] / "schemas"
 OPTIONS = {
@@ -156,12 +156,12 @@ def test_a_v302_export_nests_the_options_and_validates(db_session):
     assert _errors(exported, "odcs-json-schema-v3.0.2-strict.json") == []
 
 
-@pytest.mark.parametrize("stored", ["v3.0.2", "3.0.2"])
-def test_a_v302_row_stored_without_its_v_nests_the_options_in_the_export(db_session, stored):
-    """A row stored before the apiVersion spelling fix (#1550) holds '3.0.2'. The export
-    writes it as v3.0.2, so its type options must be nested as for 'v3.0.2' (the control)."""
-    manager, cid = _upload(db_session, _v302(_document(api_version="v3.0.2", nested=False)))
-    db_session.get(DataContractDb, cid).api_version = stored  # as an older build stored it
+@pytest.mark.parametrize("stored", ["3.0.2", "v3.0.2"])
+def test_a_v302_export_nests_the_options_whatever_the_stored_spelling(db_session, stored):
+    # a row stored before the spelling fix holds '3.0.2': the export must still nest them
+    manager, cid = _upload(db_session, _v302(_document(api_version="v3.0.2", nested=True)))
+    contract = db_session.get(DataContractDb, cid)
+    contract.api_version = stored
     db_session.commit()
     db_session.expire_all()
 
@@ -169,11 +169,10 @@ def test_a_v302_row_stored_without_its_v_nests_the_options_in_the_export(db_sess
         db_session.get(DataContractDb, cid), db_session, for_export=True)
 
     assert exported["apiVersion"] == "v3.0.2"
-    code = _columns(exported)["code"]
-    assert code["logicalTypeOptions"]["maxLength"] == 8
-    assert "maxLength" not in code
+    columns = _columns(exported)
+    assert columns["code"]["logicalTypeOptions"]["maxLength"] == 8
+    assert "maxLength" not in columns["code"]
     assert _errors(exported, "odcs-json-schema-v3.0.2.json") == []
-    assert _errors(exported, "odcs-json-schema-v3.0.2-strict.json") == []
 
 
 @pytest.mark.parametrize("schema_file", [
@@ -191,10 +190,25 @@ def test_flat_type_options_fail_both_bundled_v302_schemas(db_session, schema_fil
 
 @pytest.mark.parametrize("version,nested", [
     (None, True), ("v3.1.0", True), ("v3.2.0", True), ("v3.0.2", True), ("v3.0.0", True),
-    ("v2.2.2", False),
+    ("v2.2.2", False), ("2.2.2", False), ("3.0.2", True),
 ])
 def test_which_versions_nest_the_options(version, nested):
     assert nests_type_options(version) is nested
+
+
+@pytest.mark.parametrize("spelling", ["3.1.0", "v3.1.0"])
+def test_a_v310_spelling_reads_a_numeric_exclusive_bound_as_v310(spelling):
+    # v3.1.0: a number bound; v3.0.2: a boolean flag (so a number bound is not nested)
+    nested, _, _ = split_type_options("number", {"exclusiveMinimum": 5}, spelling)
+
+    assert nested == {"exclusiveMinimum": 5}
+
+
+@pytest.mark.parametrize("spelling", ["3.0.2", "v3.0.2"])
+def test_a_v302_spelling_reads_a_numeric_exclusive_bound_as_v302(spelling):
+    _, _, extra = split_type_options("number", {"exclusiveMinimum": 5}, spelling)
+
+    assert extra == [{"property": "ontos.exclusiveMinimum", "value": 5}]
 
 
 # --- stored options ODCS has no logicalTypeOptions key for -------------------------

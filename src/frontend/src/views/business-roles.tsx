@@ -157,7 +157,8 @@ export default function BusinessRolesView() {
             <DropdownMenuItem
               onClick={() => openDeleteDialog(row.original.id)}
               className="text-red-600 focus:text-red-600 focus:bg-red-50 dark:text-red-400 dark:focus:text-red-400 dark:focus:bg-red-950"
-              disabled={!canAdmin}
+              disabled={!canAdmin || row.original.is_system}
+              title={row.original.is_system ? t('deleteSystemDisabled') : undefined}
             >
               {t('deleteRole')}
             </DropdownMenuItem>

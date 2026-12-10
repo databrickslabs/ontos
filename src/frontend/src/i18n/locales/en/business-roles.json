@@ -4,6 +4,7 @@
   "addNew": "Add Role",
   "editRole": "Edit Role",
   "deleteRole": "Delete Role",
+  "deleteSystemDisabled": "Built-in roles cannot be deleted.",
   "systemBadge": "System",
   "openMenu": "Open menu",
   "table": {

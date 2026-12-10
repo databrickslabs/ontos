@@ -167,12 +167,19 @@ export default function DataContracts() {
           error: odcsApiVersionErrorText(errorText, t) ?? internalErrorText(errorText) ?? errorText,
         }));
       }
-      await fetchContracts();
-      toast({ 
-        title: t('data-contracts:messages.success', 'Success'), 
+      // #1731: open the new contract itself. The list is sorted by name and paged,
+      // so the new draft is often not on the first page.
+      const created = await response.json().catch(() => null) as { id?: string } | null;
+      toast({
+        title: t('data-contracts:messages.success', 'Success'),
         description: t('data-contracts:form.createSuccess', 'Data contract created successfully')
       });
       setOpenWizard(false); // Close the wizard on success
+      if (created?.id) {
+        navigate(`/data-contracts/${created.id}`);
+        return;
+      }
+      await fetchContracts();
     } catch (err) {
       const message = err instanceof Error ? err.message : t('data-contracts:form.createError', 'Failed to create data contract');
       setError(message);

@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Check, ChevronsUpDown, Plus } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -70,6 +70,7 @@ const TagSelector: React.FC<TagSelectorProps> = ({
   const [searchValue, setSearchValue] = useState('');
   const [availableTags, setAvailableTags] = useState<Tag[]>([]);
   const [loading, setLoading] = useState(false);
+  const rootRef = useRef<HTMLDivElement>(null);
   const { get } = useApi();
 
   // Escape should close only this popover, not the surrounding modal Dialog.
@@ -186,7 +187,7 @@ const TagSelector: React.FC<TagSelectorProps> = ({
   );
 
   return (
-    <div className={cn('space-y-2', className)}>
+    <div ref={rootRef} className={cn('space-y-2', className)}>
       {label && <Label>{label}</Label>}
 
       {/* Selected tags display */}
@@ -237,6 +238,13 @@ const TagSelector: React.FC<TagSelectorProps> = ({
         <PopoverContent
           className="w-full p-0 pointer-events-auto"
           align="start"
+          /*
+            #1732: inside a modal Dialog, the Dialog's focus trap rejects focus in a
+            body-portaled popover and bounces it back to the trigger, which dismisses
+            the popover as soon as the user types. Portal into the dialog instead so
+            focus stays inside the trapped container.
+          */
+          container={rootRef.current?.closest<HTMLElement>('[role="dialog"]') ?? null}
           onKeyDown={(e) => {
             // Escape closes only this popover, not the surrounding modal Dialog.
             // Stop it before Radix's document-level Escape listeners fire and

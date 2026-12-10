@@ -24,7 +24,6 @@ _REPLACEMENT_COLUMN = {
     'data_contract': 'replacement_contract_id',
 }
 
-
 class LifecycleFieldError(CodedValueError):
     """A deprecation the details don't allow; the UI translates ``code``
     (``common:deprecation.errors.<code>``), the message is the fallback."""
@@ -363,6 +362,14 @@ def _check_replacement(
                 replacementId=replacement_id, replacedBy=replaced_by,
             )
         raise LifecycleFieldError(message, 'replacement_deprecated', replacementId=replacement_id)
+    # Only active entities (by Stage Category, so custom stages count) or approved
+    # ones may replace; drafts and other in-review stages are refused. The UI
+    # picker filters the same way, by status_category.
+    if status != 'active' and (replacement.status or '').lower() != 'approved':
+        raise LifecycleFieldError(
+            f"Replacement {replacement_id} is not approved or active", 'replacement_not_active',
+            replacementId=replacement_id,
+        )
 
 
 def check_lifecycle_fields(

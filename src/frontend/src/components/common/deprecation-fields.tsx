@@ -1,8 +1,8 @@
 /**
  * Deprecation details asked for when a data product or data contract is
  * moved to `deprecated`: a required reason, an optional sunset date and an
- * optional replacement of the same type (not deprecated or retired, not the
- * entity itself).
+ * optional replacement of the same type (approved or active, not the entity
+ * itself).
  */
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -18,6 +18,7 @@ import {
 } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
 import { useApi } from '@/hooks/use-api';
+import { replacementCandidates } from '@/lib/replacement-candidates';
 
 export interface DeprecationValues {
   deprecationReason: string;
@@ -63,6 +64,7 @@ interface Candidate {
   name?: string;
   version?: string;
   status?: string;
+  status_category?: string | null;
 }
 
 interface DeprecationFieldsProps {
@@ -102,15 +104,10 @@ export default function DeprecationFields({
       const byId = new Map<string, Candidate>();
       for (const res of responses) {
         for (const c of Array.isArray(res.data) ? res.data : []) {
-          if (
-            c.id !== entityId
-            && !['deprecated', 'retired'].includes((c.status || '').toLowerCase())
-          ) {
-            byId.set(c.id, c);
-          }
+          byId.set(c.id, c);
         }
       }
-      setCandidates([...byId.values()]);
+      setCandidates(replacementCandidates([...byId.values()], entityId));
     });
     return () => {
       cancelled = true;

@@ -827,6 +827,7 @@
       "replacement_is_self": "An entity can't be its own replacement.",
       "replacement_not_found": "The replacement {{replacementId}} was not found.",
       "replacement_retired": "The replacement {{replacementId}} is retired.",
+      "replacement_not_active": "The replacement {{replacementId}} is not approved or active.",
       "replacement_deprecated": "The replacement {{replacementId}} is deprecated.",
       "replacement_deprecated_replaced": "The replacement {{replacementId}} is deprecated; it is replaced by {{replacedBy}}.",
       "replacement_leads_back": "The replacement {{replacementId}} leads back to this entity: {{chain}}."

@@ -202,6 +202,10 @@
       "query_failed": "la query non è riuscita",
       "timed_out": "la query era ancora in esecuzione al limite di tempo",
       "budget_exceeded": "l'esecuzione ha raggiunto il limite di query sul SQL warehouse",
+      "table_no_access": "nessun accesso alla tabella",
+      "table_not_found": "la tabella non è stata trovata",
+      "table_read_failed": "non è stato possibile leggere la tabella",
+      "table_read_limit": "l'esecuzione ha raggiunto il limite di letture di tabelle",
       "transient": "il SQL warehouse era temporaneamente non disponibile, anche dopo i nuovi tentativi",
       "not_found": "la tabella di sistema non è stata trovata (lo schema di sistema è abilitato?)",
       "not_loaded": "i tag di questo tipo di oggetto non vengono ancora letti"
@@ -271,10 +275,10 @@
     "codes": {
       "llm_check_not_available": "LLM_CHECK viene valutato solo nelle esecuzioni di conformità, nell'ASSERT.",
       "llm_check_disabled": "Le funzioni LLM sono disattivate, quindi LLM_CHECK non riesce.",
-      "llm_check_no_endpoint": "Non è configurato alcun endpoint di serving, quindi LLM_CHECK non riesce.",
+      "llm_check_no_endpoint": "Nessun model service o endpoint di serving è configurato, quindi LLM_CHECK fallisce.",
       "llm_check_budget_exceeded": "Non verificato: l'esecuzione ha raggiunto il suo budget di chiamate al modello.",
       "llm_check_text_too_long": "Non verificato: il testo è troppo lungo.",
-      "llm_check_call_failed": "Non è stato possibile chiamare l'endpoint di serving.",
+      "llm_check_call_failed": "Non è stato possibile chiamare il modello.",
       "llm_check_refused": "Il modello si è rifiutato di giudicare il testo.",
       "llm_check_empty_reply": "Il modello non ha restituito alcuna risposta.",
       "llm_check_truncated": "La risposta del modello non è stata completata.",
@@ -284,7 +288,7 @@
       "rule_evaluation_failed": "Non è stato possibile valutare la regola su questa entità.",
       "llm_check_text_rejected": "Non verificato: il controllo di sicurezza ha segnalato il testo (ad esempio istruzioni al modello).",
       "llm_check_daily_quota_exceeded": "Non verificato: hai usato le tue chiamate al modello di oggi.",
-      "llm_check_external_endpoint": "Non verificato: LLM_BASE_URL punta fuori da questo workspace Databricks, e LLM_CHECK invia il testo delle entità solo ai serving endpoint del workspace."
+      "llm_check_external_endpoint": "Non verificato: LLM_BASE_URL punta fuori da questo workspace Databricks, e LLM_CHECK invia il testo delle entità solo ai model service o agli endpoint di serving del workspace."
     },
     "errors": {
       "sample_entity_not_found": "Non è stata trovata alcuna entità a cui la regola si applica. Controlla il nome, oppure lascialo vuoto per usare la prima corrispondenza.",

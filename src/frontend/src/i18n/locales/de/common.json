@@ -388,6 +388,7 @@
       "generate_pdf": "PDF generieren",
       "deliver": "Ausliefern",
       "grant_permissions": "Berechtigungen erteilen",
+      "evaluate_asset_maturity": "Asset-Reifegrad bewerten",
       "on_behalf_of": "Im Auftrag von"
     }
   },
@@ -756,6 +757,11 @@
     "testPersona": "Test-Persona",
     "noToken": "Kein Token",
     "noneRealIdentity": "Keine (echte Identität)",
+    "testBadge": "Test",
+    "nowViewingAs": "Ontos wird jetzt angezeigt als",
+    "stopActing": "Nicht mehr simulieren: zurück zur eigenen Identität",
+    "presenterSize": "Präsentationsgröße",
+    "cycleShortcut": "Alt + ] nächste Persona, Alt + [ vorherige",
     "actual": " (Tatsächlich)",
     "unknownRole": "Unbekannte Rolle",
     "accessLevel": {
@@ -792,6 +798,20 @@
     "createdSkipped": "Erstellt: {{created}}, übersprungen: {{skipped}}.",
     "createdFailed": "Erstellt: {{created}}, fehlgeschlagen: {{failed}}.",
     "createdSkippedFailed": "Erstellt: {{created}}, übersprungen: {{skipped}}, fehlgeschlagen: {{failed}}."
+  },
+  "importDelivery": {
+    "notDelivered": "Ausgeliefert: {{delivered}}, nicht ausgeliefert: {{failed}}.",
+    "reason": {
+      "delivery_git_unavailable": "Importiert, aber nicht ausgeliefert: Das Git-Repository ist nicht verfügbar. Prüfen Sie Einstellungen > Git.",
+      "delivery_git_write_failed": "Importiert, aber nicht ausgeliefert: Die Datei konnte nicht in das Git-Repository geschrieben werden.",
+      "delivery_entity_not_found": "Importiert, aber nicht ausgeliefert: Das Produkt war nach dem Import nicht mehr vorhanden.",
+      "delivery_failed": "Importiert, aber nicht ausgeliefert. Details stehen in den Server-Logs."
+    }
+  },
+  "importDeliveryOutbox": {
+    "pending": "Importiert; die Zustellung steht in der Warteschlange und läuft in Kürze.",
+    "notDelivered": "Noch nicht zugestellt: {{count}}. Ontos wiederholt sie automatisch.",
+    "openSettings": "Einstellungen > Zustellmodi öffnen"
   },
   "deprecation": {
     "reason": "Grund der Abkündigung",

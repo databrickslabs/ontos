@@ -191,9 +191,11 @@
         "label": "Ativar recursos de IA"
       },
       "endpoint": {
-        "label": "Endpoint de LLM",
-        "placeholder": "databricks-claude-sonnet-4-5",
-        "help": "Nome do endpoint de serving do Databricks para o LLM."
+        "label": "Model service do LLM",
+        "placeholder": "system.ai.claude-sonnet-4-5",
+        "help": "Model service do Unity Gateway, pelo nome de três partes (ex.: system.ai.claude-sonnet-4-5). O app precisa de EXECUTE nele.",
+        "legacy": "Este é um serving endpoint legado; os endpoints pay-per-token legados chegam ao fim da vida útil. Use um model service do Unity Gateway (catalog.schema.service).",
+        "legacyWithSuggestion": "Este é um serving endpoint legado; os endpoints pay-per-token legados chegam ao fim da vida útil. Use o model service {{suggestion}}."
       },
       "systemPrompt": {
         "label": "Prompt do sistema",
@@ -432,10 +434,12 @@
         "title": "Seções da página inicial",
         "description": "Selecione quais seções aparecem na página inicial para usuários com este papel.",
         "labels": {
-          "JOURNEY": "Início por jornada"
+          "JOURNEY": "Início por jornada",
+          "MARKETPLACE": "Início no Marketplace"
         },
         "descriptions": {
-          "JOURNEY": "Substitui a página inicial completa por Encontrar, Entender, Confiar, Publicar e Manter. Não pode ser combinada com outras seções."
+          "JOURNEY": "Substitui a página inicial completa por Encontrar, Entender, Confiar, Publicar e Manter. Não pode ser combinada com outras seções.",
+          "MARKETPLACE": "Substitui a página inicial completa pelo marketplace. Não pode ser combinada com outras seções."
         }
       },
       "approvalPrivileges": {
@@ -587,6 +591,62 @@
       "submitFailed": "Falha ao enviar a solicitação de acesso ao papel",
       "sending": "Enviando solicitação...",
       "send": "Enviar solicitação"
+    }
+  },
+  "navigationPresets": {
+    "title": "Predefinições de navegação",
+    "help": "Defina os menus e a página inicial dos papéis padrão em um só passo. Uma predefinição altera apenas o que os menus e a página inicial mostram, nunca os níveis de acesso. Os papéis são identificados pelo nome e cada papel continua editável depois.",
+    "loadFailed": "Não foi possível carregar as predefinições de navegação.",
+    "presets": {
+      "essentials": {
+        "name": "Essenciais",
+        "description": "Início por jornada e um menu enxuto: catálogo, ativos e conceitos, além de revisões e conformidade para curadores e governança."
+      },
+      "data-consumer": {
+        "name": "Consumidor de dados",
+        "description": "Início no Marketplace para consumidores de dados, com Marketplace e Meus produtos no menu."
+      }
+    },
+    "preview": {
+      "role": "Papel",
+      "menu": "Menu após aplicar",
+      "home": "Página inicial",
+      "status": "Status",
+      "menuEmpty": "Nenhuma entrada de menu",
+      "homeUnchanged": "Sem alteração",
+      "noAccess": "Não exibido: o papel não tem acesso a {{features}}."
+    },
+    "status": {
+      "changes": "Altera",
+      "noChange": "Sem alteração",
+      "notFound": "Papel não encontrado"
+    },
+    "actions": {
+      "apply": "Aplicar predefinição",
+      "undo": "Desfazer última predefinição"
+    },
+    "nothingToApply": "Todos os papéis já correspondem a esta predefinição.",
+    "lastApplied": "Última aplicação: {{preset}} por {{user}}, {{date}}",
+    "unknownUser": "usuário desconhecido",
+    "confirm": {
+      "applyTitle": "Aplicar a predefinição {{preset}}?",
+      "applyDescription_one": "Isso altera o menu e a página inicial de {{count}} papel. Os níveis de acesso não mudam e você pode desfazer depois.",
+      "applyDescription_other": "Isso altera os menus e as páginas iniciais de {{count}} papéis. Os níveis de acesso não mudam e você pode desfazer depois.",
+      "undoTitle": "Desfazer a última predefinição?",
+      "undoDescription_one": "Isso restaura o menu e a página inicial que {{preset}} alterou em {{count}} papel.",
+      "undoDescription_other": "Isso restaura os menus e as páginas iniciais que {{preset}} alterou em {{count}} papéis."
+    },
+    "applied": "Predefinição {{preset}} aplicada",
+    "nothingChanged": "Nada a alterar",
+    "appliedSummary": "Alterados: {{changed}}, sem alteração: {{unchanged}}, não encontrados: {{missing}}.",
+    "applyFailed": "Não foi possível aplicar a predefinição",
+    "undone": "Predefinição {{preset}} desfeita",
+    "undoneSummary": "Restaurados: {{restored}}, não encontrados: {{missing}}.",
+    "undoFailed": "Não foi possível desfazer a predefinição",
+    "errors": {
+      "navigation_preset_nothing_to_undo": "Não há nenhuma aplicação de predefinição para desfazer.",
+      "navigation_preset_unknown": "Esta predefinição não existe.",
+      "generic": "A solicitação falhou. Tente novamente."
     }
   },
   "mcpTokens": {
@@ -1237,6 +1297,55 @@
       "importErrorDescription": "Falha ao importar a ontologia"
     }
   },
+  "deliveryOutbox": {
+    "title": "Alterações ainda não entregues",
+    "description": "Alterações salvas no Ontos que um modo de entrega ainda não entregou. Uma entrega que falha é tentada de novo automaticamente, até {{max}} tentativas.",
+    "empty": "Todas as alterações foram entregues.",
+    "loadError": "Não foi possível carregar as alterações ainda não entregues.",
+    "refresh": "Atualizar",
+    "deletedEntity": "(não existe mais)",
+    "deliverAgain": "Entregar de novo",
+    "noRetry": "Sem novas tentativas automáticas",
+    "attempts": "{{attempts}} de {{max}}",
+    "columns": {
+      "entity": "Entidade",
+      "change": "Alteração",
+      "mode": "Modo",
+      "status": "Status",
+      "reason": "Motivo",
+      "attempts": "Tentativas",
+      "nextAttempt": "Próxima tentativa"
+    },
+    "status": {
+      "pending": "Pendente",
+      "failed": "Falhou",
+      "delivered": "Entregue"
+    },
+    "mode": {
+      "direct": "Direto",
+      "indirect": "Indireto",
+      "manual": "Manual"
+    },
+    "change": {
+      "product_create": "Produto de dados criado",
+      "product_update": "Produto de dados atualizado"
+    },
+    "result": {
+      "delivered": "Entregue.",
+      "skipped": "Nada a entregar: nenhum modo ativo se aplica.",
+      "pending": "Na fila: será entregue em instantes.",
+      "failed": "Ainda não entregue: {{reason}}",
+      "refused": "Não foi possível entregar de novo."
+    },
+    "reason": {
+      "delivery_git_unavailable": "O repositório Git não está disponível. Verifique Configurações > Git.",
+      "delivery_git_write_failed": "Não foi possível gravar o arquivo no repositório Git.",
+      "delivery_entity_not_found": "A entidade não existe mais.",
+      "delivery_entity_type_unsupported": "Este tipo de entidade não pode ser entregue de novo.",
+      "delivery_no_active_mode": "Nenhum modo de entrega está ativo.",
+      "delivery_failed": "A entrega falhou. Os logs do servidor têm os detalhes."
+    }
+  },
   "delivery": {
     "description": "Configure como as alterações de governança são propagadas para sistemas externos. Vários modos podem estar ativos simultaneamente.",
     "direct": {
@@ -1321,6 +1430,25 @@
       "data_product_type_default_inactive": "\"{{key}}\" não pode ser padrão e inativo ao mesmo tempo. Torne outro tipo o padrão primeiro."
     }
   },
+  "delivery": {
+    "description": "Configure como as alterações de governança são propagadas para sistemas externos. Vários modos podem estar ativos simultaneamente.",
+    "direct": {
+      "description": "Aplicar alterações diretamente no Unity Catalog via SDK (GRANTs, atribuições de tags).",
+      "dryRun": "Modo de simulação (registrar alterações sem aplicar)",
+      "label": "Modo direto"
+    },
+    "indirect": {
+      "description": "Persistir alterações como arquivos YAML em um repositório Git para integração com CI/CD.",
+      "gitInfo": "Configure o repositório Git na guia Git. As alterações serão exportadas para o UC Volume configurado em /git-export/.",
+      "label": "Modo indireto"
+    },
+    "manual": {
+      "description": "Gerar notificações para que administradores apliquem as alterações manualmente em sistemas externos.",
+      "label": "Modo manual"
+    },
+    "saveButton": "Configurações de entrega salvas com sucesso",
+    "title": "Modos de entrega"
+  },
   "certificationLevels": {
     "title": "Níveis de certificação",
     "description": "Defina os níveis de certificação disponíveis para produtos de dados, contratos e ativos.",
@@ -1384,6 +1512,7 @@
       "maturity_bulk_skipped_not_stored": "Não armazenado: não foi possível ler a tabela",
       "maturity_bulk_evaluation_failed": "Falha na avaliação (veja o log do servidor)",
       "maturity_bulk_run_failed": "A execução parou (veja o log do servidor)",
+      "maturity_bulk_authentication_failed": "Interrompida: o Unity Catalog recusou o token (pode ter expirado); execute novamente",
       "maturity_bulk_run_in_progress": "Já há uma avaliação em massa em andamento.",
       "maturity_bulk_scope_invalid": "O escopo não é válido."
     }

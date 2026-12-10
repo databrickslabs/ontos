@@ -138,6 +138,9 @@ class StepType(str, Enum):
     DELIVER = "deliver"
     GRANT_PERMISSIONS = "grant_permissions"  # Process workflow: grant UC permissions via SP workspace client
     ON_BEHALF_OF = "on_behalf_of"  # Approval workflow: capture self/group/SP principal at wizard start ()
+    # Process workflow: bulk maturity evaluation of table and view assets (#1414), for
+    # scheduled and manual workflows
+    EVALUATE_ASSET_MATURITY = "evaluate_asset_maturity"
 
 
 # Steps that end a process workflow run with their own outcome. They have no next
@@ -528,17 +531,15 @@ class ConditionalStepConfig(BaseModel):
 
 
 class ScriptStepConfig(BaseModel):
-    """Configuration for script execution steps."""
-    language: str = Field(default="python", description="Script language: 'python' or 'sql'")
-    code: str = Field(..., description="Script code to execute")
-    timeout_seconds: int = Field(default=60, description="Execution timeout")
-    
+    """Configuration for script execution steps (SQL; Python steps are disabled)."""
+    language: str = Field(default="sql", description="Script language: 'sql'")
+    code: str = Field(..., description="SQL statement; ${...} values are bound as parameters")
+
     class Config:
         json_schema_extra = {
             "example": {
-                "language": "python",
-                "code": "result = {'passed': True, 'data': {'status': 'ok'}}",
-                "timeout_seconds": 30
+                "language": "sql",
+                "code": "SELECT COUNT(*) FROM ${entity_id} WHERE owner = ${user_email}",
             }
         }
 

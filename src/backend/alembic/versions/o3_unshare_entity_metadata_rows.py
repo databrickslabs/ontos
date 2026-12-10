@@ -17,6 +17,37 @@ down_revision: Union[str, None] = 's3_notif_read_requests_handled'
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
+
+# Twin revision. The v1.1.x release line carries this change as its own revision
+# (a ``v111_*`` copy in a chain off ``c5_merge_cv2_b8``); development carries both twins,
+# joined by ``v111_merge_t2_outbox``. A database applies the change once, from whichever twin
+# it reaches first, and skips the other one.
+_TWIN = 'v111_o3_unshare_metadata_rows'
+_IS_COPY = False
+
+
+def _twin_applied() -> bool:
+    """Whether ``_TWIN`` is applied: a current version or an ancestor of one.
+
+    Offline (``--sql``) there is no database to ask, so the original runs, and a copy
+    runs only where its twin doesn't exist (the release line). Outside an Alembic run
+    (a test calling ``upgrade()`` directly) the twin isn't applied.
+    """
+    from alembic import context
+
+    try:
+        script = context.script
+    except (AttributeError, NameError):
+        return False
+    if context.is_offline_mode():
+        return _IS_COPY and any(rev.revision == _TWIN for rev in script.walk_revisions())
+    return any(
+        rev.revision == _TWIN
+        for head in context.get_context().get_current_heads()
+        for rev in script.iterate_revisions(head, 'base')
+    )
+
+
 _TABLES = ('rich_text_metadata', 'link_metadata', 'document_metadata')
 _SHARED_ENTITY_ID = '__shared__'
 
@@ -31,6 +62,8 @@ def upgrade() -> None:
     the flag cleared it is listed on its entity again, under that entity's
     access rules. Attachments that point at it are kept.
     """
+    if _twin_applied():
+        return
     bind = op.get_bind()
     for table in _TABLES:
         bind.execute(

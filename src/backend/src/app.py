@@ -44,6 +44,7 @@ from src.routes import (
     mcp_tokens_routes,
     mdm_routes,
     metadata_routes,
+    navigation_presets_routes,
     notifications_routes,
     notification_recipients_routes,
     search_routes,
@@ -525,6 +526,8 @@ asset_bulk_routes.register_routes(app)
 business_roles_routes.register_routes(app)
 business_owners_routes.register_routes(app)
 delivery_methods_routes.register_routes(app)
+from src.routes import delivery_routes
+delivery_routes.register_routes(app)  # delivery outbox (#1688)
 
 # Governance - Standards and approval workflows
 semantic_models_routes.register_routes(app)
@@ -566,6 +569,7 @@ llm_search_routes.register_routes(app)
 jobs_routes.register_routes(app)
 user_routes.register_routes(app)
 test_personas_routes.register_routes(app)
+navigation_presets_routes.register_routes(app)
 audit_routes.register_routes(app)
 change_log_routes.register_routes(app)
 mcp_routes.register_routes(app)

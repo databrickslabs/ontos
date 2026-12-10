@@ -73,6 +73,7 @@ import {
   Database,
   Send,
   KeyRound,
+  Activity,
   Eye,
   Edit2,
   Check,
@@ -109,9 +110,14 @@ import {
   GeneratePdfNode,
   DeliverNode,
   GrantPermissionsNode,
+  EvaluateAssetMaturityNode,
   OnBehalfOfNode,
 } from './workflow-nodes';
-import { ConditionalStepConfig, ScriptStepConfig } from './step-config-forms';
+import {
+  ConditionalStepConfig,
+  EvaluateAssetMaturityStepConfig,
+  ScriptStepConfig,
+} from './step-config-forms';
 import {
   localStepConfigIssue,
   stepConfigIssueText,
@@ -487,6 +493,7 @@ const nodeTypes = {
   generate_pdf: GeneratePdfNode,
   deliver: DeliverNode,
   grant_permissions: GrantPermissionsNode,
+  evaluate_asset_maturity: EvaluateAssetMaturityNode,
   on_behalf_of: OnBehalfOfNode,
   default: DefaultStepNode,
 };
@@ -720,6 +727,7 @@ const PROCESS_PALETTE_STEPS: { type: StepType; label: string; icon: typeof Shiel
   { type: 'create_asset_review', label: 'Asset Review', icon: FileSearch },
   { type: 'webhook', label: 'Webhook', icon: Globe },
   { type: 'grant_permissions', label: 'Grant Permissions', icon: KeyRound },
+  { type: 'evaluate_asset_maturity', label: 'Evaluate Asset Maturity', icon: Activity },
 ];
 
 const APPROVAL_PALETTE_STEPS: { type: StepType; label: string; icon: typeof Shield; disabled?: boolean }[] = [
@@ -1499,7 +1507,9 @@ export default function WorkflowDesigner({ workflowId }: WorkflowDesignerProps) 
       step_id: stepId,
       name: t('workflows:designer.newStepName', { type }),
       step_type: type,
-      config: type === 'entity_action' ? { action: 'certify' } : {},
+      // A Script step without a language is a (disabled) Python step: new ones are SQL
+      config: type === 'entity_action' ? { action: 'certify' }
+        : type === 'script' ? { language: 'sql' } : {},
       order: steps.length,
       // Below the lowest node, on a spot no other node takes.
       position: newStepPosition(nodes.map(n => n.position)),
@@ -1582,8 +1592,7 @@ export default function WorkflowDesigner({ workflowId }: WorkflowDesignerProps) 
   // Conditional and Script steps the backend would reject, with a translatable issue.
   const findStepConfigIssue = async (): Promise<{ step: WorkflowStepCreate; issue: StepConfigIssue } | null> => {
     for (const step of steps) {
-      const schema = _stepTypes.find(s => s.type === step.step_type)?.config_schema;
-      const local = localStepConfigIssue(step, schema);
+      const local = localStepConfigIssue(step);
       if (local) {
         return { step, issue: local };
       }
@@ -1769,6 +1778,14 @@ export default function WorkflowDesigner({ workflowId }: WorkflowDesignerProps) 
           const conflicts = response.errorParams?.conflicts;
           setActivationConflicts(Array.isArray(conflicts) ? conflicts as WorkflowActivationConflict[] : []);
           setShowOverlapDialog(true);
+          return;
+        }
+        if (response.errorCode === 'workflow_step_requires_settings_write') {
+          toast({
+            title: t('common:toast.error'),
+            description: t('workflows:assetMaturityStep.permissionRequired'),
+            variant: 'destructive',
+          });
           return;
         }
         const issues = response.errorCode === 'workflow_invalid' && Array.isArray(response.errorParams?.issues)
@@ -2577,6 +2594,16 @@ export default function WorkflowDesigner({ workflowId }: WorkflowDesignerProps) 
                       key={selectedStep.step_id}
                       config={(selectedStep.config || {}) as Record<string, unknown>}
                       onChange={(config) => updateStep(selectedStep.step_id, { config })}
+                      showRequired={invalidStepId === selectedStep.step_id}
+                    />
+                  )}
+
+                  {selectedStep.step_type === 'evaluate_asset_maturity' && (
+                    <EvaluateAssetMaturityStepConfig
+                      key={selectedStep.step_id}
+                      config={(selectedStep.config || {}) as Record<string, unknown>}
+                      onChange={(config) => updateStep(selectedStep.step_id, { config })}
+                      triggerType={triggerType}
                       showRequired={invalidStepId === selectedStep.step_id}
                     />
                   )}

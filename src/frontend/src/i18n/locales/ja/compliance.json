@@ -202,6 +202,10 @@
       "query_failed": "クエリが失敗しました",
       "timed_out": "制限時間に達した時点でクエリがまだ実行中でした",
       "budget_exceeded": "この実行は SQL ウェアハウスでのクエリ数の上限に達しました",
+      "table_no_access": "テーブルにアクセスできません",
+      "table_not_found": "テーブルが見つかりません",
+      "table_read_failed": "テーブルを読み取れませんでした",
+      "table_read_limit": "この実行はテーブル読み取り数の上限に達しました",
       "transient": "SQL ウェアハウスが一時的に利用できず、再試行しても回復しませんでした",
       "not_found": "システムテーブルが見つかりません (システムスキーマは有効ですか?)",
       "not_loaded": "このオブジェクト種別のタグはまだ読み込まれません"
@@ -271,10 +275,10 @@
     "codes": {
       "llm_check_not_available": "LLM_CHECK はコンプライアンス実行の ASSERT でのみ評価されます。",
       "llm_check_disabled": "LLM 機能がオフになっているため、LLM_CHECK は失敗します。",
-      "llm_check_no_endpoint": "サービングエンドポイントが設定されていないため、LLM_CHECK は失敗します。",
+      "llm_check_no_endpoint": "モデルサービスもサービングエンドポイントも設定されていないため、LLM_CHECKは失敗します。",
       "llm_check_budget_exceeded": "未チェック: 実行がモデル呼び出しの上限に達しました。",
       "llm_check_text_too_long": "未チェック: テキストが長すぎます。",
-      "llm_check_call_failed": "サービングエンドポイントを呼び出せませんでした。",
+      "llm_check_call_failed": "モデルを呼び出せませんでした。",
       "llm_check_refused": "モデルがテキストの判定を拒否しました。",
       "llm_check_empty_reply": "モデルから回答がありませんでした。",
       "llm_check_truncated": "モデルの回答が完了しませんでした。",
@@ -284,7 +288,7 @@
       "rule_evaluation_failed": "このエンティティでルールを評価できませんでした。",
       "llm_check_text_rejected": "未チェック: 安全性チェックがテキストを検出しました (モデルへの指示など)。",
       "llm_check_daily_quota_exceeded": "未チェック: 本日のモデル呼び出しを使い切りました。",
-      "llm_check_external_endpoint": "未チェック: LLM_BASE_URL がこの Databricks ワークスペースの外を指しています。LLM_CHECK はエンティティのテキストをワークスペースのサービングエンドポイントにのみ送信します。"
+      "llm_check_external_endpoint": "未チェック: LLM_BASE_URLがこのDatabricksワークスペースの外を指しています。LLM_CHECKはエンティティのテキストをワークスペースのモデルサービスまたはサービングエンドポイントにのみ送信します。"
     },
     "errors": {
       "sample_entity_not_found": "ルールに一致するエンティティが見つかりませんでした。名前を確認するか、空欄にして最初の一致を使用してください。",

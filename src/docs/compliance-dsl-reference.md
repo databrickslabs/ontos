@@ -182,7 +182,7 @@ ASSERT LOWER(obj.name) = obj.name  # Enforce lowercase
 ```
 
 ### LLM Check
-- `LLM_CHECK(text, 'criterion')` - Ask the configured serving endpoint (`LLM_ENDPOINT`)
+- `LLM_CHECK(text, 'criterion')` - Ask the configured model (`LLM_ENDPOINT`: a Unity Gateway model service, or a legacy serving endpoint)
   whether the text meets the criterion; true or false, with a short reason
 
 ```
@@ -236,7 +236,7 @@ daily quota is shared).
   types the rule matches (data products, contracts, domains, reviews) need read
   access to their feature (`llm_check_entity_read_required`). Scheduled runs use
   the app's identity.
-- The serving endpoint is called with the app's identity, also for runs and
+- The model is called with the app's identity, also for runs and
   tests a user starts: the user's token reads Unity Catalog, not the model. What
   bounds it is the admin gate above, the per-run budget and the user's daily quota.
 - Actions: a rule with `LLM_CHECK` can't have `ASSIGN_TAG` or `REMOVE_TAG`; saving
@@ -250,11 +250,14 @@ daily quota is shared).
   verdicts can be revisited once verdicts can go through Authority Resolution
   (#831) before anything is written.
 - Data leaves the compliance store: the text under test (descriptions, column
-  comments, owner text) goes to the serving endpoint, Foundation Model APIs or
-  the model behind `LLM_ENDPOINT`, with no redaction of personal data or
-  secrets. `LLM_CHECK` only calls the workspace's own serving endpoints
-  (`<DATABRICKS_HOST>/serving-endpoints`): with an `LLM_BASE_URL` on another
-  host it fails without a call (`llm_check_external_endpoint`).
+  comments, owner text) goes to the model behind `LLM_ENDPOINT` (a Unity
+  Gateway model service or a serving endpoint), with no redaction of personal
+  data or secrets. `LLM_CHECK` only calls the workspace's own routes
+  (`<DATABRICKS_HOST>/ai-gateway/mlflow/v1` for a model service,
+  `<DATABRICKS_HOST>/serving-endpoints` for a legacy endpoint): with an
+  `LLM_BASE_URL` on another host it fails without a call
+  (`llm_check_external_endpoint`). The app's service principal needs `EXECUTE`
+  on the model service.
 - There is no switch for `LLM_CHECK` alone: turning on the LLM features
   (`LLM_ENABLED`, used by Ask Ontos) also turns it on, for the compliance admins
   who may save and run such rules.
@@ -518,7 +521,7 @@ Entities have different properties based on their type:
 
 #### Table and View Columns
 Tables and views also carry fields computed from their columns, as returned by Unity Catalog
-when Ontos lists the tables (no extra call per table):
+when Ontos lists the tables (no extra call per table), plus the key column fields below:
 
 - `columns` - List of `{name, type, comment, is_partition_key}`
 - `column_count` - Number of columns
@@ -537,7 +540,30 @@ MATCH (t:table) ASSERT t.partition_columns_without_comment_count = 0
 MATCH (v:view) ASSERT v.columns_without_comment_count = 0
 ```
 
-Primary and foreign keys are not available yet.
+#### Table and View Key Columns
+The key column fields come from the table's constraints, which the table listing does not
+return. Ontos reads them with one `tables.get` per table, only for the tables the rule
+selects (the `AND`-ed parts of its `WHERE` that don't read these fields), and only for rules
+that read them:
+
+- `primary_key_columns`, `foreign_key_columns` - Names of the columns in the table's primary and
+  foreign key constraints, in constraint order, without repeats (empty lists when the table has
+  none)
+- `primary_key_columns_without_comment_count`, `foreign_key_columns_without_comment_count` - Key
+  columns with no comment (a blank comment counts as none)
+
+```
+MATCH (t:table) WHERE t.schema = 'sales' ASSERT t.primary_key_columns_without_comment_count = 0
+```
+
+When a table's constraints can't be read, its key fields are not set to empty lists (that would
+pass `... = 0` for a table that may have undocumented keys): the table is reported as not
+evaluated, like the fields of the next section, with source `unity_catalog.tables.get` and a
+reason: `table_no_access` (no grant on the table), `table_not_found`, `table_read_failed` or
+`table_read_limit`. A policy run makes at most 2000 `tables.get` calls and spends at most 10
+minutes on them, counted from the first of those calls (listing the tables and LLM checks don't
+consume it); past that, the remaining tables are not evaluated (reason
+`table_read_limit`). Scope a rule to a catalog or schema to stay within the limit.
 
 #### Table and View Tags and Lineage
 These fields come from system tables, read through the SQL warehouse the app is configured

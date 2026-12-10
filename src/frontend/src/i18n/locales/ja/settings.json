@@ -183,9 +183,11 @@
         "label": "AI機能を有効化"
       },
       "endpoint": {
-        "label": "LLMエンドポイント",
-        "placeholder": "databricks-claude-sonnet-4-5",
-        "help": "LLM用のDatabricksサービングエンドポイント名。"
+        "label": "LLMモデルサービス",
+        "placeholder": "system.ai.claude-sonnet-4-5",
+        "help": "Unity Gatewayのモデルサービス（3部構成の名前、例: system.ai.claude-sonnet-4-5）。アプリにはそのEXECUTE権限が必要です。",
+        "legacy": "これはレガシーのサービングエンドポイントです。レガシーの従量課金エンドポイントはサポート終了となります。代わりにUnity Gatewayのモデルサービス（catalog.schema.service）を使用してください。",
+        "legacyWithSuggestion": "これはレガシーのサービングエンドポイントです。レガシーの従量課金エンドポイントはサポート終了となります。代わりにモデルサービス {{suggestion}} を使用してください。"
       },
       "systemPrompt": {
         "label": "システムプロンプト",

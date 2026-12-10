@@ -24,7 +24,7 @@ import { Loader2, Check, XCircle, ExternalLink } from 'lucide-react';
 import { useApi } from '@/hooks/use-api';
 import { useToast } from '@/hooks/use-toast';
 import { useIsOntosAdmin } from '@/hooks/use-is-ontos-admin';
-import { approvalEntityTypeLabel, approvalFieldLabel, approvalFieldValue } from '@/lib/approval-payload-labels';
+import { approvalEntityTypeLabel, approvalFieldLabel, approvalFieldValue, isEmptyApprovalValue } from '@/lib/approval-payload-labels';
 import { getUnderlyingEntityDetailPath } from '@/lib/entity-detail-path';
 import { useKnowledgeGraphStore } from '@/stores/knowledge-graph-store';
 import { useDefaultWorkflowText } from '@/lib/workflow-default-texts';
@@ -211,12 +211,16 @@ function buildDetailRows(
       'message', 'workflow_name', 'workflow_id', 'execution_id', 'request_id',
       'workspace_id', 'step_results', 'required_fields_answers', 'data_product_name',
       'definition', 'concept_type', 'source_context', 'source_label',
+      // The wizard answers are also splatted at the top level; the first
+      // principal's value repeats consumer_principals; requests from before
+      // #1687 sent the level as requested_permission_level too
+      'wizard_data', 'consumer_principals_value', 'requested_permission_level',
     ]);
     for (const [key, val] of Object.entries(withReplacementName(payload.full_payload))) {
       if (key.startsWith('_')) continue;
       if (SKIP_KEYS.has(key)) continue;
       if (alreadySurfaced.has(key)) continue;
-      if (val === null || val === undefined || val === '') continue;
+      if (isEmptyApprovalValue(val)) continue;
       rows.push({ label: approvalFieldLabel(key, t), value: approvalFieldValue(key, val, resourceType, t) });
     }
   }

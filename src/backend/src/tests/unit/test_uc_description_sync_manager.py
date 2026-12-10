@@ -559,42 +559,50 @@ def test_the_guard_compares_normalised_comments(db_session):
 
 
 def test_a_single_save_read_does_not_wait_for_ever(db_session, monkeypatch):
-    import time
+    import threading
     from src.controller import uc_description_sync_manager as manager
 
     monkeypatch.setattr(manager, 'SINGLE_READ_TIMEOUT_SECONDS', 0.05)
     asset = _asset(db_session)
     ws = _ws(comment='Old text')
-    ws.tables.get.side_effect = lambda **kw: time.sleep(0.5)
+    release = threading.Event()  # the read hangs until the test lets it go
+    ws.tables.get.side_effect = lambda **kw: release.wait()
 
-    started = time.monotonic()
-    outcome = _sync_outcome(db_session, asset, ws)
+    try:
+        outcome = _sync_outcome(db_session, asset, ws)
+    finally:
+        release.set()
 
-    assert time.monotonic() - started < 0.4
+    assert ws.tables.get.call_count == 1  # the one read timed out: no retry
     assert outcome.warning.code == CODE_WRITE_FAILED
     assert _statements(ws) == []
 
 
 def test_a_single_save_read_back_does_not_wait_for_ever(db_session, monkeypatch):
-    import time
+    import threading
     from src.controller import uc_description_sync_manager as manager
 
     monkeypatch.setattr(manager, 'SINGLE_READ_TIMEOUT_SECONDS', 0.05)
     asset = _asset(db_session)
     ws = _ws(comment='Old text')
-    answers = iter([SimpleNamespace(comment='Old text', table_type=None, columns=[]), None])
+    release = threading.Event()  # the read-back hangs until the test lets it go
+    answers = iter([SimpleNamespace(comment='Old text', table_type=None, columns=[])])
 
     def get(**kw):
-        answer = next(answers)
+        answer = next(answers, None)
         if answer is None:
-            time.sleep(0.5)  # the read-back hangs
+            release.wait()
         return answer
 
     ws.tables.get.side_effect = get
 
-    started = time.monotonic()
-    outcome = _sync_outcome(db_session, asset, ws)
+    try:
+        outcome = _sync_outcome(db_session, asset, ws)
+    finally:
+        release.set()
 
-    assert time.monotonic() - started < 0.4
+    # The check before the write, then the read-back that timed out: no retry after it
+    assert ws.tables.get.call_count == 2
+    assert _statements(ws) == ["COMMENT ON TABLE `main`.`sales`.`orders` IS 'New text'"]
     assert not outcome.in_sync and outcome.warning.code == CODE_WRITE_UNVERIFIED
     assert outcome.audit['verified'] is False

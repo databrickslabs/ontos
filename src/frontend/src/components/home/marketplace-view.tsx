@@ -912,7 +912,9 @@ export default function MarketplaceView({ className }: MarketplaceViewProps) {
           {productsLoading || matchesLoading || searchPending ? (
             <div aria-busy="true">
               <span className="sr-only" role="status">{t('common:states.loading')}</span>
-              <TileGridSkeleton count={6} columns={tilesPerRow} />
+              {/* The "N products available" line, then tiles about as tall as the cards */}
+              <div className="h-5 mb-4 flex items-center"><SkeletonLine height="h-4" width="w-36" /></div>
+              <TileGridSkeleton count={6} columns={tilesPerRow} tileHeight="h-[220px]" />
             </div>
           ) : productsError ? (
             <Alert variant="destructive">

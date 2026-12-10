@@ -189,3 +189,50 @@ def test_empty_ontology_retires_nothing(db_session):
     db_session.expire_all()
     assert db_session.get(AssetTypeDb, in_use.id).status == "active"
     assert db_session.get(AssetDb, asset.id) is not None
+
+
+def test_archived_term_edit_uses_the_schema_kept_on_its_type(db_session, osm):
+    """An archived term has no ontology IRI, so the edit form reads the schema kept on its
+    type row. The API serves that schema and accepts the edited properties; creating a new
+    asset of the type is still refused."""
+    from src.controller.assets_manager import AssetsManager
+    from src.common.errors import ValidationError
+    from src.models.assets import AssetCreate, AssetUpdate
+
+    osm.sync_asset_types(db_session)
+    legacy = asset_type_repo.get_by_name(db_session, name=LEGACY)
+    # What migration s5 copies from BusinessTerm onto the archived type
+    legacy.required_fields = {
+        "termDefinition": {"type": "string", "title": "definition", "field_type": "textarea",
+                           "field_order": 10, "field_group": "basic"},
+    }
+    legacy.optional_fields = {
+        "synonyms": {"type": "string", "title": "synonyms", "field_type": "text",
+                     "field_order": 11, "field_group": "basic"},
+        "examples": {"type": "string", "title": "examples", "field_type": "textarea",
+                     "field_order": 12, "field_group": "basic"},
+    }
+    term = _asset(db_session, legacy, "net revenue")
+    term.properties = {"termDefinition": "old", "synonyms": "Net sales", "examples": "Q3"}
+    db_session.flush()
+
+    manager = AssetsManager()
+    kept = manager.get_asset_type(db_session, type_id=legacy.id)
+    assert kept.status == "retired"
+    assert set(kept.required_fields) == {"termDefinition"}
+    assert set(kept.optional_fields) == {"synonyms", "examples"}
+
+    updated = manager.update_asset(
+        db_session, asset_id=term.id, current_user_id="u@x.com", commit=False, reindex=False,
+        asset_in=AssetUpdate(properties={
+            "termDefinition": "new", "synonyms": "Net sales", "examples": "Q3 by region",
+        }),
+    )
+    assert updated.properties["termDefinition"] == "new"
+    assert updated.properties["examples"] == "Q3 by region"
+
+    with pytest.raises(ValidationError) as exc:
+        manager.create_asset(db_session, asset_in=AssetCreate(
+            name="another term", asset_type_id=legacy.id,
+        ), current_user_id="u@x.com")
+    assert exc.value.detail["code"] == "asset_type_retired"

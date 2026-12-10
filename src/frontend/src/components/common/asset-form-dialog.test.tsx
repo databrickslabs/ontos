@@ -86,7 +86,7 @@ describe('AssetFormDialog - Unity Catalog description warning', () => {
     });
     const onSuccess = renderDialog();
 
-    await userEvent.click(screen.getByRole('button', { name: /save changes/i }));
+    await userEvent.click(await screen.findByRole('button', { name: /save changes/i }));
 
     await waitFor(() => expect(onSuccess).toHaveBeenCalled());
     expect(toastMock).toHaveBeenCalledTimes(1);
@@ -101,7 +101,7 @@ describe('AssetFormDialog - Unity Catalog description warning', () => {
     putMock.mockResolvedValue({ data: { ...asset, warnings: [] } });
     const onSuccess = renderDialog();
 
-    await userEvent.click(screen.getByRole('button', { name: /save changes/i }));
+    await userEvent.click(await screen.findByRole('button', { name: /save changes/i }));
 
     await waitFor(() => expect(onSuccess).toHaveBeenCalled());
     expect(toastMock).toHaveBeenCalledTimes(1);

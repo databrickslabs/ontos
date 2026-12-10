@@ -230,6 +230,16 @@ class TestTeamRolesWithMembers:
         # Identifiers match ignoring case, like the team lookup.
         assert roles == [ROLE_ID["Admin"]]
 
+    def test_padded_override_name_is_trimmed_like_on_save(self, manager, db_session):
+        team = _team(db_session)
+
+        roles = manager.team_roles_with_members(
+            db_session, team.id, [_create("alice@example.com", override="  Team Admin ")],
+            user_identifier="alice@example.com", user_groups=[],
+        )
+
+        assert roles == [ROLE_ID["Team Admin"]]
+
     def test_override_from_another_team_is_kept(self, manager, db_session):
         team = _team(db_session)
         other = _team(db_session, name="Other Team")
@@ -479,6 +489,10 @@ class TestMemberRoutesValidateOverrides:
                     feature_permissions={"teams": L.ADMIN, "settings": L.ADMIN}, home_sections=[], approval_privileges={}),
             AppRole(id=uuid.UUID(ROLE_ID["Data Producer"]), name="Data Producer", description="", assigned_groups=["data-producers"],
                     feature_permissions={"teams": L.READ_WRITE}, home_sections=[], approval_privileges={}),
+            AppRole(id=uuid.UUID(ROLE_ID["Team Admin"]), name="Team Admin", description="", assigned_groups=[],
+                    feature_permissions={"teams": L.READ_WRITE}, home_sections=[], approval_privileges={}),
+            AppRole(id=uuid.UUID(ROLE_ID["Data Consumer"]), name="Data Consumer", description="", assigned_groups=[],
+                    feature_permissions={}, home_sections=[], approval_privileges={}),
         ]
         settings = MagicMock()
         settings.list_app_roles.return_value = roles
@@ -554,6 +568,29 @@ class TestMemberRoutesValidateOverrides:
         resp = client.put(f"/api/teams/{team_id}/members/{member_id}", json={"app_role_override": "Admin"})
 
         assert resp.status_code == 403
+
+    def test_team_only_manager_padded_role_name_is_saved_trimmed_without_409(self, client, db_session):
+        # Pat's only teams access is her own team entry, so the self-lockout guard decides.
+        self.user = UserInfo(email="pat@example.com", username="pat", user="Pat", ip="127.0.0.1", groups=[])
+        team = _team(db_session)
+        member_id = _member(db_session, team, "pat@example.com", override="Admin").id
+        team_id = team.id
+
+        resp = client.put(f"/api/teams/{team_id}/members/{member_id}", json={"app_role_override": " Team Admin "})
+
+        assert resp.status_code == 200
+        db_session.expire_all()
+        assert db_session.get(TeamMemberDb, member_id).app_role_override_id == ROLE_ID["Team Admin"]
+
+    def test_team_only_manager_real_self_lockout_still_gets_409(self, client, db_session):
+        self.user = UserInfo(email="pat@example.com", username="pat", user="Pat", ip="127.0.0.1", groups=[])
+        team = _team(db_session)
+        member_id = _member(db_session, team, "pat@example.com", override="Admin").id
+        team_id = team.id
+
+        resp = client.put(f"/api/teams/{team_id}/members/{member_id}", json={"app_role_override": " Data Consumer "})
+
+        assert resp.status_code == 409
 
     def test_removing_the_admin_teams_group_entry_without_teams_admin_gets_403(self, client, db_session):
         team = _team(db_session)

@@ -622,7 +622,9 @@ class TeamsManager(SearchableAsset):
         isn't in it yet). Names that match no role grant nothing.
         """
         groups = list(user_groups or [])
-        role_ids = self._role_ids_by_name(db, [m.app_role_override for m in members])
+        # Names are trimmed as on save (add/update/replace), so the lookup matches what gets stored
+        overrides = [(m, (m.app_role_override or "").strip() or None) for m in members]
+        role_ids = self._role_ids_by_name(db, [name for _, name in overrides])
         others = [
             m for m in self.team_member_repo.get_role_overrides_for_user(db, user_identifier, groups)
             if m.team_id != team_id
@@ -631,9 +633,9 @@ class TeamsManager(SearchableAsset):
             SimpleNamespace(
                 member_type=m.member_type,
                 member_identifier=m.member_identifier,
-                app_role_override_id=role_ids.get(m.app_role_override) if m.app_role_override else None,
+                app_role_override_id=role_ids.get(name) if name else None,
             )
-            for m in members
+            for m, name in overrides
         ]
         return team_role_overrides(others + swapped, user_identifier, groups)
 

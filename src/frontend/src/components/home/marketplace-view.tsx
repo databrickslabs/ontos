@@ -36,8 +36,8 @@ import {
 } from '@/lib/marketplace-utils';
 
 const SEARCH_DEBOUNCE_MS = 300;
-// Domain pills drawn while the domains load: about two to three rows at the usual widths
-const PILL_SKELETON_COUNT = 16;
+// Domain pills drawn while the domains load: about three rows at the usual widths
+const PILL_SKELETON_COUNT = 12;
 
 interface MarketplaceViewProps {
   className?: string;

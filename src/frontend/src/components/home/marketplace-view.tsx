@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
-import { SkeletonBlock, TileGridSkeleton } from '@/components/common/list-view-skeleton';
+import { SkeletonBlock, SkeletonLine, TileGridSkeleton, skeletonWidth } from '@/components/common/list-view-skeleton';
 import {
   Database, Search, Bell, X, LayoutList, Network, Package, Grid2X2, ExternalLink,
   ChevronDown, ChevronRight, AlertTriangle,
@@ -36,6 +36,8 @@ import {
 } from '@/lib/marketplace-utils';
 
 const SEARCH_DEBOUNCE_MS = 300;
+// Domain pills drawn while the domains load: about two to three rows at the usual widths
+const PILL_SKELETON_COUNT = 16;
 
 interface MarketplaceViewProps {
   className?: string;
@@ -707,7 +709,22 @@ export default function MarketplaceView({ className }: MarketplaceViewProps) {
           </div>
         </div>
 
-        {domainsLoading || domainDetailsLoading ? (
+        {(domainsLoading || domainDetailsLoading) && domainBrowserStyle === 'pills' ? (
+          // Pill bones that wrap like the domain pills (the count is a guess, the shape is not)
+          <div className="flex flex-wrap gap-2" aria-busy="true">
+            <span className="sr-only" role="status">{t('marketplace.loadingDomains')}</span>
+            {Array.from({ length: PILL_SKELETON_COUNT }, (_, i) => (
+              <SkeletonLine
+                key={i}
+                height="h-8"
+                width=""
+                className="rounded-full"
+                style={{ width: `${skeletonWidth(i, 72, 96)}px` }}
+              />
+            ))}
+          </div>
+        ) : domainsLoading || domainDetailsLoading ? (
+          // Same height as the domain graph
           <div className="h-[220px] border rounded-lg bg-muted/20 p-4" aria-busy="true">
             <span className="sr-only" role="status">{t('marketplace.loadingDomains')}</span>
             <SkeletonBlock height="h-full" />

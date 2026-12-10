@@ -164,6 +164,7 @@
     "coreMetadata": {
       "status": "Status",
       "version": "Version",
+      "type": "Typ",
       "owner": "Eigentümer",
       "domain": "Domäne",
       "created": "Erstellt",
@@ -266,6 +267,7 @@
       "noDeliverables": "Keine Deliverables definiert.",
       "noDeliverablesWithEdit": "Keine Deliverables definiert. Fügen Sie Deliverables hinzu und verknüpfen Sie Assets, wenn Sie bereit sind.",
       "contractLabel": "Vertrag: {{name}}",
+      "portTypeLabel": "Port-Typ: {{type}}",
       "editTitle": "Deliverable bearbeiten",
       "deleteTitle": "Deliverable löschen",
       "linkAsset": "Asset verknüpfen",

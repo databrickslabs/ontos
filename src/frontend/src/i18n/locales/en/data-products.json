@@ -164,6 +164,7 @@
     "coreMetadata": {
       "status": "Status",
       "version": "Version",
+      "type": "Type",
       "owner": "Owner",
       "domain": "Domain",
       "created": "Created",
@@ -266,6 +267,7 @@
       "noDeliverables": "No deliverables defined.",
       "noDeliverablesWithEdit": "No deliverables defined. Add deliverables and link assets when ready.",
       "contractLabel": "Contract: {{name}}",
+      "portTypeLabel": "Port type: {{type}}",
       "editTitle": "Edit deliverable",
       "deleteTitle": "Delete deliverable",
       "linkAsset": "Link Asset",

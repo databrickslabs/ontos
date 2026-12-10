@@ -164,6 +164,7 @@
     "coreMetadata": {
       "status": "Status",
       "version": "Versie",
+      "type": "Type",
       "owner": "Eigenaar",
       "domain": "Domein",
       "created": "Aangemaakt",
@@ -266,6 +267,7 @@
       "noDeliverables": "Geen leveringen gedefinieerd.",
       "noDeliverablesWithEdit": "Geen leveringen gedefinieerd. Voeg leveringen toe en koppel assets wanneer je klaar bent.",
       "contractLabel": "Contract: {{name}}",
+      "portTypeLabel": "Poorttype: {{type}}",
       "editTitle": "Levering bewerken",
       "deleteTitle": "Levering verwijderen",
       "linkAsset": "Asset koppelen",

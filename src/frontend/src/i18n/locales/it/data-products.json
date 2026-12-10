@@ -164,6 +164,7 @@
     "coreMetadata": {
       "status": "Stato",
       "version": "Versione",
+      "type": "Tipo",
       "owner": "Proprietario",
       "domain": "Dominio",
       "created": "Creato",
@@ -266,6 +267,7 @@
       "noDeliverables": "Nessun deliverable definito.",
       "noDeliverablesWithEdit": "Nessun deliverable definito. Aggiungi deliverable e collega asset quando sei pronto.",
       "contractLabel": "Contratto: {{name}}",
+      "portTypeLabel": "Tipo di porta: {{type}}",
       "editTitle": "Modifica deliverable",
       "deleteTitle": "Elimina deliverable",
       "linkAsset": "Collega asset",

@@ -188,6 +188,27 @@ def test_an_edited_message_is_sent_as_written(db_session):
     assert sent.data == {'i18n': {'title': 'notifications:workflowDefaults.templates.request_approved.title'}}
 
 
+def test_a_step_title_is_sent_as_written(db_session):
+    sent = _sent(db_session, {
+        'recipients': 'requester', 'template': 'validation_passed', 'title': 'Exported to Collibra',
+        'custom_message': "'${entity_name}' is in Collibra.",
+    }, _context())
+
+    assert (sent.title, sent.description) == ('Exported to Collibra', "'orders' is in Collibra.")
+    # No title key left that the bell would translate back to the template's
+    assert not (sent.data or {}).get('i18n', {}).get('title')
+
+    shipped = _sent(db_session, {
+        'recipients': 'requester', 'template': 'request_approved', 'title': 'Deployed',
+        'custom_message': DEPLOY_APPROVED,
+    }, _context())
+    assert shipped.title == 'Deployed'
+    assert shipped.data['i18n'] == {
+        'description': 'notifications:workflowDefaults.messages.contract-deploy-request.notify-approved',
+        'params': {'entity_name': 'orders'},
+    }
+
+
 def test_a_template_message_is_sent_with_its_key(db_session):
     sent = _sent(db_session, {'recipients': 'requester', 'template': 'request_submitted'},
                  _context(entity_name=None))

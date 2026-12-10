@@ -1940,6 +1940,15 @@ class NotificationStepHandler(StepHandler):
                     context.entity_name or context.entity_id,
                     lambda name: substitute_template('${' + name + '}', context),
                 )
+                # A step's own title ("Exported to Collibra") replaces the template's,
+                # shown as written: the bell translates only the template titles
+                custom_title = self._config.get('title')
+                if custom_title:
+                    title = substitute_template(str(custom_title), context)
+                    i18n_block = dict((i18n_data or {}).get('i18n') or {})
+                    i18n_block.pop('title', None)
+                    i18n_data = {**(i18n_data or {}), 'i18n': i18n_block} if i18n_block else {
+                        k: v for k, v in (i18n_data or {}).items() if k != 'i18n'}
             link = None
             if not custom_message and template in LIFECYCLE_TEMPLATES:
                 # Reason, sunset date and replacement, each on its own line when set

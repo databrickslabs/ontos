@@ -313,8 +313,8 @@ async def upload_document(
                 user_email=current_user.email if current_user else None,
             )
         except Exception:
-            # No row points to the file: don't leave it in the volume
-            manager.delete_document_files(ws, [dest_path])
+            # Don't leave the file in the volume, unless its row was stored before the failure
+            manager.delete_unreferenced_upload(db, ws, dest_path)
             raise
 
         audit_manager.log_action(
@@ -522,8 +522,8 @@ async def upload_shared_document(
                 user_email=current_user.email if current_user else None,
             )
         except Exception:
-            # No row points to the file: don't leave it in the volume
-            manager.delete_document_files(ws, [dest_path])
+            # Don't leave the file in the volume, unless its row was stored before the failure
+            manager.delete_unreferenced_upload(db, ws, dest_path)
             raise
         
         audit_manager.log_action(

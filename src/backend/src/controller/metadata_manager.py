@@ -307,6 +307,30 @@ class MetadataManager(SearchableAsset):
             return True
         return False
 
+    def delete_unreferenced_upload(
+        self, db: Session, ws: Optional[WorkspaceClient], storage_path: str,
+    ) -> bool:
+        """After a failed document create: delete the uploaded file unless a stored row
+        points to it.
+
+        The document row commits before its change-log entry, so a failure in the change
+        log leaves a committed row that needs the file. When the row can't be checked, the
+        file is kept: an unused file is better than a row without its file. Returns whether
+        the file was deleted.
+        """
+        try:
+            db.rollback()  # the failed write's transaction; the committed row stays
+            if self._storage_path_in_use(db, storage_path):
+                logger.warning(
+                    "Upload %s kept: its document row was stored before the failure", storage_path)
+                return False
+        except Exception:
+            logger.warning("Could not check whether upload %s is in use; keeping it",
+                           storage_path, exc_info=True)
+            return False
+        self.delete_document_files(ws, [storage_path])
+        return True
+
     @staticmethod
     def _storage_path_in_use(db: Session, storage_path: str) -> bool:
         """Whether a document row still points to the uploaded file at ``storage_path``."""

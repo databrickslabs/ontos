@@ -230,9 +230,9 @@ describe('DescriptionHistoryPanel', () => {
     });
     renderPanel();
 
-    const title = await screen.findByText('Histórico da descrição');
-    expect(title).toBeInTheDocument();
-    expect(screen.getByText('Restauração')).toBeInTheDocument();
+    // The entry (and its restore buttons) arrive with the mocked fetch; the title does not.
+    expect(await screen.findByText('Restauração')).toBeInTheDocument();
+    expect(screen.getByText('Histórico da descrição')).toBeInTheDocument();
     expect(within(document.body).getByRole('button', { name: 'Restaurar o texto novo' }))
       .toBeInTheDocument();
   });

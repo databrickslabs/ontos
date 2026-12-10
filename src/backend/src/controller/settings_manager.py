@@ -43,6 +43,7 @@ from src.common.features import (
     ACCESS_LEVEL_ORDER, is_known_nav_id,
 )
 from src.common.logging import get_logger
+from src.common.llm_client import is_model_service_name, log_legacy_target, resolve_llm_target
 from src.common.thread_session import ThreadBoundDb, thread_session
 from src.common.api_errors import CodedValueError
 from src.repositories.settings_repository import app_role_repo, role_hierarchy_repo
@@ -204,6 +205,11 @@ class SettingsManager(ThreadBoundDb):
         if self._startup_volume and self._startup_volume != getattr(
                 settings, 'DATABRICKS_VOLUME', None):
             self._settings.DATABRICKS_VOLUME = self._startup_volume
+        # LLM_ENDPOINT as loaded at startup (the app resource or .env), before any stored
+        # override is applied: what clearing the override returns to
+        startup_llm = getattr(settings, 'LLM_ENDPOINT', None)
+        self._startup_llm_endpoint: Optional[str] = (
+            startup_llm.strip() or None if isinstance(startup_llm, str) else None)
         # Available jobs derive from workflows on disk
         self._available_jobs: List[str] = []
         self._installations: Dict[str, WorkflowInstallation] = {}
@@ -354,8 +360,10 @@ class SettingsManager(ThreadBoundDb):
                 logger.debug(f"Loaded LLM_ENABLED from database: {self._settings.LLM_ENABLED}")
             
             if 'LLM_ENDPOINT' in all_settings and all_settings['LLM_ENDPOINT'] is not None:
+                env_endpoint = self._settings.LLM_ENDPOINT
                 self._settings.LLM_ENDPOINT = all_settings['LLM_ENDPOINT']
                 logger.debug(f"Loaded LLM_ENDPOINT from database: {all_settings['LLM_ENDPOINT']}")
+                self._warn_saved_legacy_llm_endpoint(env_endpoint)
             
             if 'LLM_SYSTEM_PROMPT' in all_settings and all_settings['LLM_SYSTEM_PROMPT'] is not None:
                 self._settings.LLM_SYSTEM_PROMPT = all_settings['LLM_SYSTEM_PROMPT']
@@ -1435,6 +1443,7 @@ class SettingsManager(ThreadBoundDb):
             # LLM settings
             'llm_enabled': self._settings.LLM_ENABLED,
             'llm_endpoint': self._settings.LLM_ENDPOINT,
+            'llm_target': resolve_llm_target(self._settings).as_public_dict(),
             'llm_system_prompt': self._settings.LLM_SYSTEM_PROMPT,
             'llm_disclaimer_text': self._settings.LLM_DISCLAIMER_TEXT,
             # Tag display settings
@@ -1685,6 +1694,10 @@ class SettingsManager(ThreadBoundDb):
             error_summary = f"Failed to update {len(errors)} workflow(s): " + "; ".join(errors)
             raise RuntimeError(error_summary)
 
+    def _env_llm_endpoint(self) -> Optional[str]:
+        """The LLM_ENDPOINT the app started with: what applies once the override is cleared."""
+        return self._startup_llm_endpoint
+
     def _env_volume(self) -> Optional[str]:
         """The volume the app started with (environment or .env): what applies once the
         override is cleared."""
@@ -1767,6 +1780,30 @@ class SettingsManager(ThreadBoundDb):
                            "llm_check_disabled, reinstall the job.",
             }
         return None
+
+    def _warn_saved_legacy_llm_endpoint(self, env_endpoint: Any) -> None:
+        """Log when the saved LLM_ENDPOINT override keeps the app on a legacy endpoint.
+
+        The value saved in Settings wins over the app's ``LLM_ENDPOINT``
+        environment value, so an app redeployed with a Unity Gateway model
+        service would still call the legacy endpoint saved before. The override
+        is kept (it is the admin's choice); this says what to change.
+        """
+        target = resolve_llm_target(self._settings)
+        if not target.deprecated:
+            return
+        env_target = (
+            env_endpoint.strip() if isinstance(env_endpoint, str) and env_endpoint.strip() else None
+        )
+        if env_target and is_model_service_name(env_target):
+            logger.warning(
+                "The LLM endpoint saved in Settings (%r) overrides the app's model service "
+                "%r and is a legacy serving endpoint. Clear it in Settings > General > AI "
+                "to use the model service, or save a model service there.",
+                target.model, env_target,
+            )
+        else:
+            log_legacy_target(target)
 
     def _llm_job_values(self) -> Tuple[Any, Any]:
         """The LLM settings the installed compliance job gets as parameters."""
@@ -1920,10 +1957,12 @@ class SettingsManager(ThreadBoundDb):
             logger.info(f"Updated LLM_ENABLED to: {value}")
         
         if 'llm_endpoint' in settings:
-            value = settings.get('llm_endpoint') or None
+            value = (settings.get('llm_endpoint') or '').strip() or None
             app_settings_repo.set(self._db, 'LLM_ENDPOINT', value)
-            self._settings.LLM_ENDPOINT = value
+            # Clearing the override leaves what a restart would load: the environment value.
+            self._settings.LLM_ENDPOINT = value or self._env_llm_endpoint()
             logger.info(f"Updated LLM_ENDPOINT to: {value}")
+            log_legacy_target(resolve_llm_target(self._settings))
 
         if self._llm_job_values() != llm_values_before:
             warning = self._refresh_llm_job_parameters()

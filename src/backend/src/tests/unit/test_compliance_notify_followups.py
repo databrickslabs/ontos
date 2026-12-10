@@ -264,6 +264,95 @@ class TestUnityCatalogOwner:
         assert _failed_names(db_session, 'consumer@example.com')[1]['params'] == {'count': '1'}
 
 
+def _author_notifier(db, is_admin=False):
+    audience = NotifyAudience(email='writer@example.com', is_admin=is_admin, role_ids=frozenset({'role-w'}))
+    return ComplianceRunNotifier(
+        db, policy_id='pol-1', policy_name='P', run_id='run-1', audience=audience, run_user=RUN_USER,
+    )
+
+
+def _group_owned_catalog(notifier):
+    return _context(notifier, entity_type='catalog', entity_id='main', name='main', owner='all-staff')
+
+
+class TestOwnerGroupForNonAdmins:
+    """#1500 review: a UC owner that is a group is no target for a non-admin's 'owner'."""
+
+    def test_a_non_admin_owner_does_not_reach_a_group_uc_owner(self, db_session):
+        notifier = _author_notifier(db_session)
+
+        result = NotifyAction('owner').execute(_group_owned_catalog(notifier))
+        notifier.flush(failed=1, passed=0)
+
+        # Falls back to the entity's owners (never a group); the catalog has none
+        assert (result.success, result.code) == (False, 'notify_no_recipients')
+        assert 'all-staff' not in _recipients(db_session)
+
+    def test_the_fallback_is_the_entity_owners(self, db_session):
+        notifier = _author_notifier(db_session)
+        resolver = 'src.common.workflow_executor._resolve_role_to_users'
+        with patch(resolver, return_value=[('owner@example.com', None)]) as resolve:
+            assert notifier._resolve('owner', _group_owned_catalog(notifier)) == [('owner@example.com', None)]
+        assert resolve.call_args.args[1] == 'entity_owner'
+
+    def test_a_non_admin_owner_reaches_a_user_uc_owner(self, db_session):
+        notifier = _author_notifier(db_session)
+        context = _context(
+            notifier, entity_type='table', entity_id='main.sales.orders', name='orders',
+            owner='uc-owner@example.com',
+        )
+
+        assert NotifyAction('owner').execute(context).success is True
+        notifier.flush(failed=1, passed=0)
+
+        assert _recipients(db_session) == ['uc-owner@example.com']
+
+    def test_an_admin_owner_still_reaches_the_group(self, db_session):
+        notifier = _author_notifier(db_session, is_admin=True)
+
+        assert NotifyAction('owner').execute(_group_owned_catalog(notifier)).success is True
+        notifier.flush(failed=1, passed=0)
+
+        assert _recipients(db_session) == ['all-staff']
+
+    def test_an_admin_curated_recipient_may_reach_the_group(self, db_session):
+        import json
+
+        from src.db_models.notification_recipients import NotificationRecipientDb
+
+        db_session.add(NotificationRecipientDb(
+            name='Catalog owners', targets=json.dumps(['owner']),
+            allowed_role_ids=json.dumps(['role-w']), is_active=True,
+        ))
+        db_session.flush()
+        notifier = _author_notifier(db_session)
+
+        assert NotifyAction('recipient:Catalog owners').execute(_group_owned_catalog(notifier)).success is True
+        notifier.flush(failed=1, passed=0)
+
+        assert _recipients(db_session) == ['all-staff']
+
+
+class TestRecipientCache:
+    def test_entity_dependent_targets_resolve_per_entity(self, db_session):
+        import json
+
+        from src.db_models.notification_recipients import NotificationRecipientDb
+
+        db_session.add(NotificationRecipientDb(
+            name='Owners', targets=json.dumps(['entity_owner']), allowed_role_ids='[]', is_active=True,
+        ))
+        db_session.flush()
+        notifier = _notifier(db_session)
+        resolver = 'src.common.workflow_executor._resolve_role_to_users'
+        with patch(resolver, side_effect=lambda db, spec, ctx: [(f'{ctx.entity_id}-owner@example.com', None)]):
+            first = notifier._resolve('recipient:Owners', _context(notifier, entity_id='p1'))
+            second = notifier._resolve('recipient:Owners', _context(notifier, entity_id='p2'))
+
+        assert first == [('p1-owner@example.com', None)]
+        assert second == [('p2-owner@example.com', None)]
+
+
 # --- 4. recipient keywords ignore case; unknown names fail --------------------------
 
 class TestRecipientTokens:

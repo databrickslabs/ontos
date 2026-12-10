@@ -20,7 +20,9 @@ owners of the entity's domain / of the entity, without the approval rules of wor
 steps: the run user is kept, and nobody is put in place of missing owners.
 ``owner`` means the entity's owners, as ``entity_owner``, for app entities (their
 compliance ``owner`` field holds a team id, which is no recipient), and the UC owner
-for Unity Catalog objects. Recipients
+for Unity Catalog objects. A UC owner that is a group is reached only by an admin's
+policy or through a Notification Recipient; for other authors ``owner`` is a user UC
+owner, else the entity's owners. Recipients
 that don't depend on the entity are resolved once per run. ``requester`` /
 ``trigger_user`` is the user who started the run, so it resolves to nobody for
 scheduled runs of the compliance-checks job.
@@ -250,7 +252,9 @@ class ComplianceRunNotifier:
             emails = resolve_owner_emails(self._db, entity_type, entity_id)
         return [(email, None) for email in emails if email]
 
-    def _resolve_token(self, token: str, step_context) -> List[Tuple[str, Optional[str]]]:
+    def _resolve_token(
+        self, token: str, step_context, curated: bool = False,
+    ) -> List[Tuple[str, Optional[str]]]:
         from src.common.workflow_executor import _resolve_role_to_users
 
         def resolve(spec: str) -> List[Tuple[str, Optional[str]]]:
@@ -264,6 +268,14 @@ class ComplianceRunNotifier:
         owner_role = _OWNER_TOKENS.get(key)
         if owner_role:
             return self._owner_recipients(owner_role, token, step_context)
+        if key == 'owner' and not curated and not self._audience.is_admin:
+            # A UC owner is often a group, which only admins and the admin-curated
+            # Notification Recipients may reach: for others only a user owner
+            # counts, else the entity's owners (as 'entity_owner', never a group)
+            owner = (step_context.entity or {}).get('owner')
+            if owner and '@' in str(owner):
+                return [(str(owner).strip(), None)]
+            return resolve('entity_owner')
         if key in _KEYWORDS:
             return resolve(_KEYWORDS[key])
         bare = token[len('user:'):].strip() if lowered.startswith('user:') else token
@@ -300,11 +312,18 @@ class ComplianceRunNotifier:
                 'notify_recipient_disabled', f"Notification recipient '{recipient.name}' is disabled",
                 recipient=recipient.name,
             )
-        targets = ','.join(json_list(recipient.targets))
-        self._cache[key] = self._resolve(targets, context) if targets else []
-        return self._cache[key]
+        target_list = json_list(recipient.targets)
+        targets = ','.join(target_list)
+        # Admin-curated targets: 'owner' may reach a group owner here
+        users = self._resolve(targets, context, curated=True) if targets else []
+        # Targets that depend on the entity resolve again for the next entity
+        if not any(_entity_dependent(t) for t in target_list):
+            self._cache[key] = users
+        return users
 
-    def _resolve(self, recipients: str, context: ActionContext) -> List[Tuple[str, Optional[str]]]:
+    def _resolve(
+        self, recipients: str, context: ActionContext, curated: bool = False,
+    ) -> List[Tuple[str, Optional[str]]]:
 
         resolved: List[Tuple[str, Optional[str]]] = []
         step_context = None
@@ -327,7 +346,7 @@ class ComplianceRunNotifier:
                 step_context = self._step_context(context)
             # A failed lookup must not abort the run's transaction (Postgres)
             with self._db.begin_nested():
-                users = self._resolve_token(token, step_context)
+                users = self._resolve_token(token, step_context, curated=curated)
             if cacheable:
                 self._cache[token] = users
             resolved.extend(users)

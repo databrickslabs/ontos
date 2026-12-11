@@ -99,14 +99,15 @@ export function BusinessRoleFormDialog({
   // What a rename touches: the active owner assignments and the workflows that use the role
   useEffect(() => {
     if (!pendingRename || !role) return;
-    get<{ owner_assignments: number; workflows: { id: string; name: string }[] }>(
+    get<{ owner_assignments: number; past_owner_assignments: number; workflows: { id: string; name: string }[] }>(
       `/api/business-roles/${role.id}/usage`,
     ).then((res) => {
       if (res.error || !res.data) throw new Error(res.error || 'no usage data');
-      const lines: string[] = [];
-      if (res.data.owner_assignments > 0) {
-        lines.push(t('common:roleRename.activeOwnerAssignments', { count: res.data.owner_assignments }));
-      }
+      // Both counts: a rename changes how the past assignments read too
+      const lines: string[] = [
+        t('common:roleRename.activeOwnerAssignments', { count: res.data.owner_assignments }),
+        t('common:roleRename.pastOwnerAssignments', { count: res.data.past_owner_assignments }),
+      ];
       if (res.data.workflows.length > 0) {
         lines.push(t('common:roleRename.workflows', {
           count: res.data.workflows.length,

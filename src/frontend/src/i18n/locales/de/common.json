@@ -856,7 +856,8 @@
     "locked": "__TODO__ Der Name ist nach dem Anlegen festgelegt. Nur ein Ontos-Admin kann ihn ändern.",
     "adminHint": "__TODO__ Als Ontos-Admin können Sie diese Rolle umbenennen. Die Änderung wird vorher bestätigt.",
     "edit": "__TODO__ Name bearbeiten",
-    "lockedError": "__TODO__ Der Name dieser Rolle ist gesperrt. Nur ein Ontos-Admin kann ihn ändern."
+    "lockedError": "__TODO__ Der Name dieser Rolle ist gesperrt. Nur ein Ontos-Admin kann ihn ändern.",
+    "fixedAdmin": "__TODO__ Der Name der Rolle Admin ist festgelegt: Andere Funktionen finden die Rolle über diesen Namen."
   },
   "roleRename": {
     "title": "__TODO__ Rolle umbenennen?",
@@ -870,13 +871,15 @@
     "cancel": "__TODO__ Abbrechen",
     "activeOwnerAssignments_one": "__TODO__ {{count}} aktive Owner-Zuweisung",
     "activeOwnerAssignments_other": "__TODO__ {{count}} aktive Owner-Zuweisungen",
+    "pastOwnerAssignments_one": "__TODO__ {{count}} vergangene Owner-Zuweisung (inaktiv oder entfernt)",
+    "pastOwnerAssignments_other": "__TODO__ {{count}} vergangene Owner-Zuweisungen (inaktiv oder entfernt)",
     "workflows_one": "__TODO__ {{count}} Workflow: {{names}}",
     "workflows_other": "__TODO__ {{count}} Workflows: {{names}}",
     "groups_one": "__TODO__ {{count}} Gruppe",
     "groups_other": "__TODO__ {{count}} Gruppen",
     "users_one": "__TODO__ {{count}} Benutzer",
     "users_other": "__TODO__ {{count}} Benutzer",
-    "teamOverrides_one": "__TODO__ {{count}} Team-Überschreibung",
-    "teamOverrides_other": "__TODO__ {{count}} Team-Überschreibungen"
+    "teamOverrides_one": "__TODO__ {{count}} Team-Überschreibung wird aktualisiert",
+    "teamOverrides_other": "__TODO__ {{count}} Team-Überschreibungen werden aktualisiert"
   }
 }

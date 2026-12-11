@@ -856,7 +856,8 @@
     "locked": "__TODO__ De naam ligt vast zodra de rol is aangemaakt. Alleen een Ontos-beheerder kan hem wijzigen.",
     "adminHint": "__TODO__ Als Ontos-beheerder kunt u deze rol hernoemen. De wijziging wordt eerst bevestigd.",
     "edit": "__TODO__ Naam bewerken",
-    "lockedError": "__TODO__ De naam van deze rol is vergrendeld. Alleen een Ontos-beheerder kan hem hernoemen."
+    "lockedError": "__TODO__ De naam van deze rol is vergrendeld. Alleen een Ontos-beheerder kan hem hernoemen.",
+    "fixedAdmin": "__TODO__ De naam van de rol Admin is vast: andere functies vinden de rol op deze naam."
   },
   "roleRename": {
     "title": "__TODO__ Rol hernoemen?",
@@ -870,13 +871,15 @@
     "cancel": "__TODO__ Annuleren",
     "activeOwnerAssignments_one": "__TODO__ {{count}} actieve eigenaartoewijzing",
     "activeOwnerAssignments_other": "__TODO__ {{count}} actieve eigenaartoewijzingen",
+    "pastOwnerAssignments_one": "__TODO__ {{count}} eerdere eigenaartoewijzing (inactief of verwijderd)",
+    "pastOwnerAssignments_other": "__TODO__ {{count}} eerdere eigenaartoewijzingen (inactief of verwijderd)",
     "workflows_one": "__TODO__ {{count}} workflow: {{names}}",
     "workflows_other": "__TODO__ {{count}} workflows: {{names}}",
     "groups_one": "__TODO__ {{count}} groep",
     "groups_other": "__TODO__ {{count}} groepen",
     "users_one": "__TODO__ {{count}} gebruiker",
     "users_other": "__TODO__ {{count}} gebruikers",
-    "teamOverrides_one": "__TODO__ {{count}} rolvervanging in team",
-    "teamOverrides_other": "__TODO__ {{count}} rolvervangingen in team"
+    "teamOverrides_one": "__TODO__ {{count}} rolvervanging in team wordt bijgewerkt",
+    "teamOverrides_other": "__TODO__ {{count}} rolvervangingen in team worden bijgewerkt"
   }
 }

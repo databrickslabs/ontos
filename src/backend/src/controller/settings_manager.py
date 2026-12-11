@@ -2659,6 +2659,13 @@ class SettingsManager(ThreadBoundDb):
             logger.warning(f"Failed to queue delivery for AppRole: {e}")
             return False
 
+    def rename_team_role_overrides(self, old_name: str, new_name: str) -> int:
+        """Point the team member overrides that name ``old_name`` at ``new_name``. Not committed:
+        the caller's transaction does it. Returns the number of overrides updated."""
+        return self._db.query(TeamMemberDb).filter(
+            TeamMemberDb.app_role_override == old_name,
+        ).update({TeamMemberDb.app_role_override: new_name}, synchronize_session=False)
+
     def update_app_role(
         self,
         role_id: str,
@@ -2680,6 +2687,8 @@ class SettingsManager(ThreadBoundDb):
             role_db = self.app_role_repo.get(db=self._db, id=role_id)
             if not role_db:
                 return None
+
+            old_name = role_db.name
 
             # Validate name uniqueness if name is being changed
             if role_update.name is not None and role_update.name != role_db.name:
@@ -2705,6 +2714,11 @@ class SettingsManager(ThreadBoundDb):
                     self._db, role_id, role_update.approver_roles
                 )
             
+            # A rename: the team overrides that name the role follow it, in this same
+            # transaction (they store the role's name, #1872)
+            if role_update.name is not None and role_update.name != old_name:
+                followed = self.rename_team_role_overrides(old_name, role_update.name)
+                logger.info(f"Renamed role {role_id}: {followed} team override(s) follow the new name")
             self._db.commit()
             logger.info(f"Successfully updated role (ID: {role_id})")
             result = self._map_db_to_api(updated_role_db)

@@ -569,7 +569,7 @@ const RoleFormDialog: React.FC<RoleFormDialogProps> = ({
                                         {isEditMode && (
                                             <div className="flex items-center justify-between gap-2 mt-1">
                                                 <p className="text-xs text-muted-foreground">
-                                                    {t(canEditName ? 'common:roleName.adminHint' : 'common:roleName.locked')}
+                                                    {t(isBuiltInAdmin ? 'common:roleName.fixedAdmin' : canEditName ? 'common:roleName.adminHint' : 'common:roleName.locked')}
                                                 </p>
                                                 {canEditName && !nameEditing && (
                                                     <Button type="button" variant="link" size="sm" className="h-auto p-0" onClick={() => setNameEditing(true)}>

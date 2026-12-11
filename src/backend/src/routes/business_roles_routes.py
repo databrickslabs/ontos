@@ -201,8 +201,10 @@ def get_role_usage(
 ):
     """What uses the role: active owner assignments and workflows, shown before a rename (#1872)."""
     workflows = get_role_workflow_usage(role_id=role_id, db=db)["used_in_workflows"]
+    owners = manager.count_owner_assignments(db, role_id=role_id)
     return {
-        "owner_assignments": manager.count_active_owner_assignments(db, role_id=role_id),
+        "owner_assignments": owners["current"],
+        "past_owner_assignments": owners["past"],
         "workflows": workflows,
     }
 

@@ -13,13 +13,27 @@ import pytest
 from fastapi import HTTPException
 
 from src.common.role_name_lock import RoleNameLockedError, check_role_rename
+from src.db_models.settings import AppRoleDb
 from src.db_models.teams import TeamDb, TeamMemberDb
+from src.controller.settings_manager import SettingsManager
 from src.controller.business_roles_manager import BusinessRolesManager
 from src.db_models.business_owners import BusinessOwnerDb
 from src.db_models.business_roles import BusinessRoleDb
 from src.models.business_roles import BusinessRoleUpdate
 from src.models.settings import AppRole
 from src.routes import business_roles_routes, settings_routes
+
+def make_settings(tmp_path):
+    from src.common.config import Settings
+
+    return Settings(
+        _env_file=None,
+        DATABRICKS_HOST="https://test.example.com",
+        DATABRICKS_WAREHOUSE_ID="wh",
+        APP_AUDIT_LOG_DIR=str(tmp_path),
+        ENV="TEST",
+    )
+
 
 ADMIN = SimpleNamespace(email="admin@example.com", username="admin", groups=["admins"])
 USER = SimpleNamespace(email="steward@example.com", username="steward", groups=["data-stewards"])
@@ -132,7 +146,7 @@ class TestBusinessRoleNameLock:
 
 class TestBusinessRoleUsage:
 
-    def test_counts_active_owner_assignments_only(self, db_session):
+    def test_counts_current_and_past_owner_assignments(self, db_session):
         role = _role(db_session)
         for active in (True, True, False):
             db_session.add(BusinessOwnerDb(
@@ -141,7 +155,9 @@ class TestBusinessRoleUsage:
             ))
         db_session.flush()
 
-        assert BusinessRolesManager().count_active_owner_assignments(db_session, role_id=role.id) == 2
+        counts = BusinessRolesManager().count_owner_assignments(db_session, role_id=role.id)
+
+        assert counts == {"current": 2, "past": 1}
 
 
 class TestAppRoleNameLock:
@@ -211,6 +227,43 @@ class TestAppRoleNameLock:
         role = AppRole(id=uuid.uuid4(), name="A", allow_rename=True)
 
         assert "allow_rename" not in role.model_dump()
+
+    def _team_with_overrides(self, db_session, overrides):
+        team = TeamDb(id=str(uuid.uuid4()), name=f"team-{uuid.uuid4().hex[:6]}", created_by="x", updated_by="x")
+        db_session.add(team)
+        db_session.flush()
+        for override in overrides:
+            db_session.add(TeamMemberDb(
+                id=str(uuid.uuid4()), team_id=team.id, member_type="user",
+                member_identifier=f"{uuid.uuid4().hex[:6]}@example.com", app_role_override=override, added_by="x",
+            ))
+        db_session.flush()
+        return team
+
+    def test_rename_moves_the_team_overrides_that_named_the_role(self, db_session, tmp_path):
+        team = self._team_with_overrides(db_session, ["Steward", "Steward", "Other"])
+        manager = SettingsManager(db=db_session, settings=make_settings(tmp_path), workspace_client=None)
+
+        moved = manager.rename_team_role_overrides("Steward", "Curator")
+        db_session.flush()
+
+        overrides = sorted(m.app_role_override for m in db_session.query(TeamMemberDb).filter(TeamMemberDb.team_id == team.id))
+        assert moved == 2
+        assert overrides == ["Curator", "Curator", "Other"]
+
+    def test_app_role_rename_cascades_to_team_overrides_in_one_update(self, db_session, tmp_path):
+        from src.models.settings import AppRoleUpdate
+
+        manager = SettingsManager(db=db_session, settings=make_settings(tmp_path), workspace_client=None)
+        role = AppRoleDb(id=str(uuid.uuid4()), name="Steward Cascade", assigned_groups="[]", feature_permissions="{}")
+        db_session.add(role)
+        db_session.flush()
+        team = self._team_with_overrides(db_session, ["Steward Cascade"])
+
+        manager.update_app_role(str(role.id), AppRoleUpdate(name="Curator Cascade"))
+
+        overrides = [m.app_role_override for m in db_session.query(TeamMemberDb).filter(TeamMemberDb.team_id == team.id)]
+        assert overrides == ["Curator Cascade"]
 
     def test_usage_counts_team_overrides_that_name_the_role(self, db_session):
         role = self._role(name="Steward")

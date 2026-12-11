@@ -123,6 +123,10 @@
     "unknownProduct": "Onbekend product",
     "viewAllSubscribed": "Alle abonnementen bekijken"
   },
+  "discoveryDomainGraph": {
+    "unavailable": "De domeinhiërarchie is niet beschikbaar voor uw rol.",
+    "error": "De domeinhiërarchie kon niet worden geladen"
+  },
   "dataCurationSection": {
     "title": "Data Curatie",
     "createDataProduct": {
@@ -234,6 +238,46 @@
     "domainView": {
       "pills": "Lijst",
       "graph": "Grafiek"
+    },
+    "details": {
+      "status": "Status",
+      "publishedTo": "Gepubliceerd voor",
+      "statusLabels": {
+        "sandbox": "Sandbox",
+        "draft": "Concept",
+        "proposed": "Voorgesteld",
+        "active": "Actief",
+        "deprecated": "Wordt uitgefaseerd",
+        "retired": "Uitgefaseerd",
+        "under_review": "In beoordeling",
+        "approved": "Goedgekeurd"
+      },
+      "scopes": {
+        "domain": "Domein",
+        "organization": "Organisatie",
+        "external": "Extern"
+      }
+    },
+    "filters": {
+      "activeDomains": "Gefilterd op:",
+      "removeDomain": "{{name}} uit het filter verwijderen",
+      "focusNotFiltering": "{{name}} staat in de grafiek maar filtert niet. Klik op een knooppunt om erop te filteren.",
+      "noDomainFilter": "Producten van alle domeinen worden getoond. Klik op een domein in de grafiek om te filteren.",
+      "advanced": "Geavanceerde filters"
+    },
+    "graph": {
+      "rootDomain": "Domein op hoogste niveau"
+    },
+    "trust": {
+      "retiring": "Wordt uitgefaseerd",
+      "preview": "Voorbeeld",
+      "retiringUseInstead": "Wordt uitgefaseerd, gebruik {{name}}",
+      "retiringNoReplacement": "Wordt uitgefaseerd, geen vervanger genoemd"
+    },
+    "search": {
+      "error": "Zoeken is momenteel niet beschikbaar.",
+      "clear": "Zoekopdracht wissen",
+      "searchAllDomains": "Zoeken in alle domeinen"
     },
     "exactMatchOnly": "Alleen exacte overeenkomst",
     "selectDomainForGraph": "Selecteer een domein om de hiërarchie te bekijken.",

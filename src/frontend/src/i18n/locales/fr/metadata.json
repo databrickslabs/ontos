@@ -106,7 +106,9 @@
     },
     "messages": {
       "deleteFailed": "Échec de la suppression",
-      "uploadFailed": "Échec du téléchargement"
+      "uploadFailed": "Échec du téléchargement",
+      "volume_invalid": "« {{value}} » ne désigne pas un volume Unity Catalog. Utilisez /Volumes/<catalog>/<schema>/<volume>, <catalog>.<schema>.<volume> ou un nom de volume ; un nom simple nécessite un catalogue et un schéma sans point, barre oblique ni espace. Demandez à un administrateur de le corriger dans Paramètres > Général.",
+      "volume_not_configured": "Aucun volume n'est défini pour les documents. Demandez à un administrateur d'en définir un dans Paramètres > Général."
     }
   },
   "sharedAssets": {
@@ -176,7 +178,10 @@
       "updated": "Coût mis à jour",
       "deleted": "Coût supprimé",
       "deleteFailed": "Échec de la suppression",
-      "saveFailed": "Échec de l'enregistrement"
+      "saveFailed": "Échec de l'enregistrement",
+      "requestFailed": "Impossible de terminer la requête.",
+      "validationFailed": "Vérifiez les valeurs saisies et réessayez.",
+      "invalidResponse": "Le serveur a renvoyé une réponse non valide."
     }
   },
   "quality": {

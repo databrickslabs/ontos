@@ -1,4 +1,8 @@
 {
+  "productAccess": {
+    "notOwnerTitle": "Pas propriétaire",
+    "notOwnerMessage": "Vous pouvez consulter ce produit, mais pas le modifier. Seuls l'équipe propriétaire, les membres de son projet, le propriétaire du brouillon ou un administrateur des produits de données peuvent le modifier."
+  },
   "title": "Produits de Données",
   "subtitle": "Gérez vos produits de données",
   "newProduct": "Nouveau Produit de Données",
@@ -679,7 +683,8 @@
     },
     "errors": {
       "cannotRequest": "« {{requestType}} » n'est pas disponible pour un produit au statut {{productStatus}}.",
-      "failedToSubmit": "Échec de l'envoi de la demande"
+      "failedToSubmit": "Échec de l'envoi de la demande",
+      "notProductOwner": "Seuls les propriétaires du produit ou un administrateur peuvent demander sa revue."
     },
     "toast": {
       "statusChanged": "Statut modifié",

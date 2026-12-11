@@ -10,7 +10,8 @@ from src.models.assets import (
     PaginatedAssetSummary,
     DeletePreviewItem, CascadeDeleteRequest, CascadeDeleteResult,
 )
-from src.controller.assets_manager import assets_manager
+from src.common import manager_dependencies
+from src.controller.assets_manager import AssetsManager, assets_manager
 from src.common.authorization import PermissionChecker
 from src.common.features import FeatureAccessLevel
 from src.common.dependencies import (
@@ -20,6 +21,9 @@ from src.common.dependencies import (
     AuditCurrentUserDep,
 )
 from src.common.errors import NotFoundError, ConflictError, ValidationError
+from src.common.asset_access import (
+    ensure_asset_readable, get_data_products_manager, user_has_assets_feature,
+)
 from src.common.logging import get_logger
 
 logger = get_logger(__name__)
@@ -29,49 +33,24 @@ assets_router = APIRouter(prefix="/api/assets", tags=["Assets"])
 FEATURE_ID = "assets"
 
 
-def get_assets_manager():
-    return assets_manager
+def get_assets_manager(request: Request = None) -> AssetsManager:
+    """The AssetsManager wired at startup (``app.state.assets_manager``).
 
-
-def _get_data_products_manager(request: Request):
-    """Pull the DataProductsManager singleton from app.state.
-
-    Returns None when not configured (e.g. early in tests); callers must
-    handle that defensively rather than raising — scoping should fail closed
-    (i.e. return empty for non-admins) rather than 500.
+    That instance has the search manager and the ontology; the module-level
+    singleton has neither, so using it would silently skip the search index
+    update. With a request and no wired manager this raises 503 (same as every
+    other manager dependency). The singleton is returned only without a request.
     """
-    return getattr(request.app.state, "data_products_manager", None)
+    if request is None:
+        return assets_manager
+    return manager_dependencies.get_assets_manager(request)
 
 
-def _user_has_assets_feature(request: Request, current_user, level: FeatureAccessLevel) -> bool:
-    """Check whether the current user has the ``assets`` feature at ``level``.
-
-    Used for branching: when a Data Consumer lacks the feature, we still
-    allow DP-scoped reads of linked assets (issue #347), but block writes.
-    """
-    try:
-        auth_manager = getattr(request.app.state, "authorization_manager", None)
-        settings_manager = getattr(request.app.state, "settings_manager", None)
-        if not auth_manager or not current_user:
-            return False
-        applied_role_id = None
-        if settings_manager:
-            try:
-                applied_role_id = settings_manager.get_applied_role_override_for_user(
-                    current_user.email
-                )
-            except Exception:
-                applied_role_id = None
-        if applied_role_id and settings_manager:
-            effective = settings_manager.get_feature_permissions_for_role_id(applied_role_id)
-        else:
-            effective = auth_manager.get_user_effective_permissions(
-                current_user.groups or [], None
-            )
-        return auth_manager.has_permission(effective, FEATURE_ID, level)
-    except Exception:
-        logger.exception("Failed to check assets feature for user")
-        return False
+# The read rule (issue #347) lives in a shared module, so the metadata and
+# costs routes apply it too; the old names stay for the callers of this module.
+_get_data_products_manager = get_data_products_manager
+_user_has_assets_feature = user_has_assets_feature
+_ensure_asset_readable = ensure_asset_readable
 
 
 # ===================== Asset Types =====================
@@ -125,7 +104,7 @@ def get_all_asset_types(
     db: DBSessionDep,
     manager=Depends(get_assets_manager),
     skip: int = 0,
-    limit: int = 100,
+    limit: Optional[int] = None,
     category: Optional[str] = Query(None),
     type_status: Optional[str] = Query(None, alias="status"),
 ):
@@ -452,10 +431,15 @@ def infer_schema_from_asset(
     asset_id: UUID,
     db: DBSessionDep,
     manager=Depends(get_assets_manager),
+    api_version: Optional[str] = Query(
+        None,
+        description="ODCS apiVersion of the target contract; below v3.1.0, timestamp "
+        "columns are inferred as date and time columns as string. Default: v3.1.0.",
+    ),
 ):
     """Extract ODCS-compatible schema objects from an asset and its children."""
     try:
-        return manager.infer_schema_from_asset(db=db, asset_id=asset_id)
+        return manager.infer_schema_from_asset(db=db, asset_id=asset_id, api_version=api_version)
     except NotFoundError as e:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
     except Exception as e:

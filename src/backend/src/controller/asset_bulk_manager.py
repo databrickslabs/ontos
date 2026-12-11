@@ -19,6 +19,7 @@ from openpyxl import load_workbook
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
+from src.common.errors import ValidationError
 from src.common.logging import get_logger
 from src.controller.assets_manager import AssetsManager
 from src.db_models.assets import AssetDb, AssetRelationshipDb
@@ -137,6 +138,19 @@ def _parse_properties(raw: Optional[str]) -> Optional[Dict[str, Any]]:
         raise ValueError(f"Invalid JSON in properties: {raw[:100]}")
 
 
+def _row_properties_update(
+    properties: Optional[Dict[str, Any]], stored: Optional[Dict[str, Any]],
+) -> Dict[str, Any]:
+    """The ``properties`` field of an update row, as ``AssetUpdate`` keyword arguments.
+
+    A row's properties replace the stored ones, as on ``PUT /api/assets/{id}``. An
+    empty properties cell sets nothing: the stored properties are kept.
+    """
+    if properties is None:
+        return {}
+    return {"properties": properties}
+
+
 def _format_properties(props: Optional[dict]) -> str:
     if not props:
         return ""
@@ -150,6 +164,51 @@ class AssetBulkManager:
         self._asset_repo = asset_repo
         self._rel_repo = asset_relationship_repo
         logger.debug("AssetBulkManager initialized.")
+
+    def _validate_row_properties(
+        self, db: Session, type_id: UUID, properties: Optional[Dict[str, Any]],
+    ) -> None:
+        """Check a row's properties against the type's JSON schema, as POST/PUT /api/assets do.
+
+        Needs the wired AssetsManager (it carries the ontology); without one
+        there is nothing to check.
+        Raises ValidationError (422) on a violation.
+        """
+        if self._assets_manager is None or not properties:
+            return
+        self._assets_manager._validate_properties(db, type_id, properties)
+
+    def _validate_kept_properties(
+        self, db: Session, type_id: UUID, properties: Optional[Dict[str, Any]], existing: Any,
+    ) -> None:
+        """An empty properties cell keeps the stored properties: when the row changes the
+        asset's type, they must fit the new type's schema. Raises ValidationError (422)."""
+        if properties is not None or str(existing.asset_type_id) == str(type_id):
+            return
+        self._validate_row_properties(db, type_id, dict(existing.properties or {}))
+
+    def index_committed_import(self, db: Session, result: "ImportResult") -> None:
+        """Index the assets an import wrote, in one batch. Call only after the DB commit.
+
+        Indexing inside execute_import ran before the request committed: a rollback
+        left index entries for assets that do not exist. Failures here are logged,
+        not raised: the data is already committed.
+        """
+        if self._assets_manager is None:
+            return
+        asset_ids = [
+            UUID(item.asset_id)
+            for item in result.items
+            if item.asset_id and item.action in (ImportAction.CREATE, ImportAction.UPDATE)
+        ]
+        if not asset_ids:
+            return
+        try:
+            self._assets_manager.upsert_search_index_for(db, asset_ids)
+        except Exception:
+            logger.warning(
+                "Failed to index %d assets after bulk import", len(asset_ids), exc_info=True,
+            )
 
     def _set_asset_domains(self, db, asset_id, domain_ids, primary_domain_id, user):
         """Replace an asset's domain assignments from a bulk-import row (no-op if empty)."""
@@ -494,11 +553,18 @@ class AssetBulkManager:
                 result.items.append(item)
                 continue
 
-            # Validate properties JSON
+            # Validate properties JSON and the type's schema
             try:
-                _parse_properties(row.get("properties", ""))
+                preview_props = _parse_properties(row.get("properties", ""))
             except ValueError as e:
                 item.message = str(e)
+                result.errors += 1
+                result.items.append(item)
+                continue
+            try:
+                self._validate_row_properties(db, type_id, preview_props)
+            except ValidationError as e:
+                item.message = str(e.detail)
                 result.errors += 1
                 result.items.append(item)
                 continue
@@ -511,6 +577,13 @@ class AssetBulkManager:
                 except (ValueError, Exception):
                     existing = None
                 if existing:
+                    try:
+                        self._validate_kept_properties(db, type_id, preview_props, existing)
+                    except ValidationError as e:
+                        item.message = str(e.detail)
+                        result.errors += 1
+                        result.items.append(item)
+                        continue
                     item.action = ImportAction.UPDATE
                     item.existing_asset_id = str(existing.id)
                     result.will_update += 1
@@ -606,11 +679,18 @@ class AssetBulkManager:
                 result.items.append(item)
                 continue
 
-            # Parse properties
+            # Parse properties, then check them against the type's schema (as the single routes do)
             try:
                 properties = _parse_properties(row.get("properties", ""))
             except ValueError as e:
                 item.message = str(e)
+                result.errors += 1
+                result.items.append(item)
+                continue
+            try:
+                self._validate_row_properties(db, type_id, properties)
+            except ValidationError as e:
+                item.message = str(e.detail)
                 result.errors += 1
                 result.items.append(item)
                 continue
@@ -640,6 +720,13 @@ class AssetBulkManager:
                         result.errors += 1
                         result.items.append(item)
                         continue
+                    try:
+                        self._validate_kept_properties(db, type_id, properties, existing)
+                    except ValidationError as e:
+                        item.message = str(e.detail)
+                        result.errors += 1
+                        result.items.append(item)
+                        continue
 
                     update_data = AssetUpdate(
                         name=name,
@@ -647,7 +734,7 @@ class AssetBulkManager:
                         asset_type_id=type_id,
                         platform=platform_val,
                         location=location_val,
-                        properties=properties,
+                        **_row_properties_update(properties, existing.properties),
                         tags=tags,
                         status=status_val,
                     )
@@ -668,7 +755,7 @@ class AssetBulkManager:
                     if existing:
                         update_data = AssetUpdate(
                             description=description,
-                            properties=properties,
+                            **_row_properties_update(properties, existing.properties),
                             tags=tags,
                             status=status_val,
                         )

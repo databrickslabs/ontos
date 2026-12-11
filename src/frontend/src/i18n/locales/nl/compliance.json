@@ -58,7 +58,8 @@
     "failed": "Mislukt",
     "showFailed": "Mislukte Tonen",
     "showAll": "Alles Tonen",
-    "empty": "-"
+    "empty": "-",
+    "actions": "Acties"
   },
   "policyDetails": {
     "backToList": "Terug naar Lijst",
@@ -175,5 +176,26 @@
     "rule_parse_failed": "De regel kon niet worden geparseerd: {{detail}}",
     "workspace_client_unavailable": "De Databricks-workspace is niet beschikbaar en deze regel controleert Unity Catalog-objecten, dus kon hij niet worden uitgevoerd.",
     "tags_load_failed": "De tags van de {{entityType}}-entiteiten konden niet worden geladen, dus de regel kon niet worden geëvalueerd."
+  },
+  "actionOutcomes": {
+    "status": {
+      "done": "Gedaan",
+      "failed": "Mislukt"
+    },
+    "types": {
+      "ASSIGN_TAG": "Tag {{target}} toewijzen",
+      "REMOVE_TAG": "Tag {{target}} verwijderen",
+      "NOTIFY": "{{target}} informeren"
+    },
+    "errors": {
+      "tag_manager_unavailable": "Tags kunnen in deze uitvoering niet worden gewijzigd",
+      "tag_not_found": "Tag {{tag}} niet gevonden",
+      "tag_value_not_allowed": "Waarde {{value}} is niet toegestaan voor {{tag}} (toegestaan: {{allowed}})",
+      "tag_entity_type_unsupported": "Op {{entityType}}-entiteiten kunnen geen tags worden gezet",
+      "tag_entity_without_id": "De entiteit heeft geen id",
+      "notification_manager_unavailable": "Meldingen zijn in deze uitvoering niet beschikbaar",
+      "notify_no_recipients": "{{recipients}} levert geen ontvanger op",
+      "action_failed": "De actie is mislukt"
+    }
   }
 }

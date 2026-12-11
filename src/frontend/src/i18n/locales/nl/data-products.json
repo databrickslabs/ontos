@@ -1,4 +1,8 @@
 {
+  "productAccess": {
+    "notOwnerTitle": "Geen eigenaar",
+    "notOwnerMessage": "U kunt dit product bekijken, maar niet bewerken. Alleen het eigenaarsteam, leden van het project, de eigenaar van het concept of een beheerder van dataproducten kunnen het bewerken."
+  },
   "title": "Dataproducten",
   "subtitle": "Beheer je dataproducten",
   "newProduct": "Nieuw Dataproduct",
@@ -679,7 +683,8 @@
     },
     "errors": {
       "cannotRequest": "\"{{requestType}}\" is niet beschikbaar voor een product met status {{productStatus}}.",
-      "failedToSubmit": "Verzenden van verzoek mislukt"
+      "failedToSubmit": "Verzenden van verzoek mislukt",
+      "notProductOwner": "Alleen de eigenaren van het product of een beheerder kunnen een review ervan aanvragen."
     },
     "toast": {
       "statusChanged": "Status Gewijzigd",

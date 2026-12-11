@@ -1,4 +1,8 @@
 {
+  "productAccess": {
+    "notOwnerTitle": "所有者ではありません",
+    "notOwnerMessage": "この製品は閲覧できますが、編集はできません。編集できるのは、所有チーム、そのプロジェクトのメンバー、ドラフトの所有者、またはデータ製品の管理者のみです。"
+  },
   "title": "データ製品",
   "subtitle": "データ製品を管理",
   "newProduct": "新規データ製品",
@@ -679,7 +683,8 @@
     },
     "errors": {
       "cannotRequest": "「{{requestType}}」はステータス {{productStatus}} のプロダクトでは利用できません。",
-      "failedToSubmit": "リクエストの送信に失敗しました"
+      "failedToSubmit": "リクエストの送信に失敗しました",
+      "notProductOwner": "このプロダクトのレビューを依頼できるのは、プロダクトのオーナーまたは管理者のみです。"
     },
     "toast": {
       "statusChanged": "ステータスを変更しました",

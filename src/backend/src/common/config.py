@@ -19,6 +19,9 @@ logger = get_logger(__name__)
 # Define paths
 DOTENV_FILE = Path(__file__).parent.parent.parent / Path(".env")
 
+# Shortest DEMO_SETUP_TOKEN accepted; a shorter one is dropped at startup (token path disabled).
+MIN_DEMO_SETUP_TOKEN_LENGTH = 32
+
 # Security: Secure default for LLM injection detection prompt
 # This constant ensures DRY compliance between Field default and validator
 LLM_INJECTION_CHECK_PROMPT_SECURE_DEFAULT = (
@@ -156,6 +159,13 @@ class Settings(BaseSettings):
     MOCK_USER_GROUPS: Optional[str] = Field(None, env='MOCK_USER_GROUPS')
     MOCK_USER_IP: Optional[str] = Field(None, env='MOCK_USER_IP')
 
+    # Requests without the user's on-behalf-of token (x-forwarded-access-token).
+    # False (default): routes that call Databricks as the user answer 403
+    # (user_token_required). True: they use the app's service principal client
+    # instead, for deployments where on-behalf-of auth isn't enabled. ENV=LOCAL*
+    # always uses the app's client (no Apps proxy forwards a token locally).
+    OBO_ALLOW_SP_FALLBACK: bool = Field(False, env='OBO_ALLOW_SP_FALLBACK')
+
     # Testing flag (replaces ad-hoc os.environ.get('TESTING') reads)
     TESTING: bool = Field(False, env='TESTING')
 
@@ -164,6 +174,13 @@ class Settings(BaseSettings):
     # may impersonate any user via X-Test-User-Email (+ optional X-Test-User-Groups).
     # SECURITY: Leave UNSET in production. The feature is fully disabled when None.
     TEST_USER_TOKEN: Optional[str] = Field(None, env='TEST_USER_TOKEN')
+
+    # Optional setup token for the demo-data load/clear routes. When set, a request
+    # carrying it in the X-Demo-Setup-Token header is accepted instead of the settings-general
+    # ADMIN check (this is what Swagger "Authorize" sends). Unset = token path disabled.
+    # SECURITY: treat as a secret; never logged. Shorter than MIN_DEMO_SETUP_TOKEN_LENGTH =
+    # not configured (see drop_short_demo_setup_token).
+    DEMO_SETUP_TOKEN: Optional[str] = Field(None, env='DEMO_SETUP_TOKEN')
 
     # LLM Configuration
     LLM_ENABLED: bool = Field(False, env='LLM_ENABLED')
@@ -296,6 +313,23 @@ class Settings(BaseSettings):
         return self
 
     @model_validator(mode='after')
+    def drop_short_demo_setup_token(self) -> 'Settings':
+        """Treat a DEMO_SETUP_TOKEN shorter than the minimum as not configured.
+
+        Logs the setting name and the minimum length, never the value.
+        """
+        if self.DEMO_SETUP_TOKEN and len(self.DEMO_SETUP_TOKEN) < MIN_DEMO_SETUP_TOKEN_LENGTH:
+            logger.error(
+                "DEMO_SETUP_TOKEN is shorter than %d characters and is ignored: the setup "
+                "token path of the demo-data routes is disabled. Set a token of at least "
+                "%d characters.",
+                MIN_DEMO_SETUP_TOKEN_LENGTH,
+                MIN_DEMO_SETUP_TOKEN_LENGTH,
+            )
+            self.DEMO_SETUP_TOKEN = None
+        return self
+
+    @model_validator(mode='after')
     def enforce_injection_prompt_security(self) -> 'Settings':
         """
         Prevent LLM_INJECTION_CHECK_PROMPT override in non-LOCAL environments.
@@ -386,6 +420,41 @@ class VolumeInvalidError(CodedValueError):
     """The volume setting, or the catalog/schema it falls back to, can't name a volume."""
 
     code = 'volume_invalid'
+
+
+class VolumeNotConfiguredError(CodedValueError):
+    """A feature needs the volume setting, and it is empty."""
+
+    code = 'volume_not_configured'
+
+
+def canonical_volume_value(value: Optional[str]) -> Optional[str]:
+    """The volume setting as it is stored: trimmed, and for a path with repeated
+    slashes collapsed and no trailing slash. None when empty.
+
+    The Git export decides local directory or volume from the raw text
+    (``startswith('/Volumes/')``), while ``resolve_volume`` skips empty parts, so
+    ``//Volumes/c/s/v`` passed one and was treated as the other.
+    """
+    raw = (value or '').strip()
+    if raw.startswith('/'):
+        raw = '/' + '/'.join(part for part in raw.split('/') if part)
+    return raw or None
+
+
+def is_local_volume_path(value: Optional[str]) -> bool:
+    """True for a volume setting that is a local directory (development).
+
+    An absolute path outside ``/Volumes``. ``resolve_git_paths`` exports to it
+    directly, so it needs no Unity Catalog volume. A path under ``/Volumes`` in any
+    other casing (``/volumes/c/s/v``) is a malformed volume path, not a directory:
+    ``resolve_volume`` refuses it.
+    """
+    raw = (value or '').strip()
+    if not raw.startswith('/'):
+        return False
+    first = next((part for part in raw.split('/') if part), '')
+    return first.lower() != 'volumes'
 
 
 def resolve_volume(settings: Settings) -> Optional[Tuple[str, str, str]]:

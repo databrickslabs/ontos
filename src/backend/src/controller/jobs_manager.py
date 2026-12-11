@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta
+from datetime import timedelta
 from pathlib import Path
 from typing import Dict, List, Optional, Any
 import json
@@ -14,6 +14,7 @@ from databricks.sdk.service import jobs, compute
 from databricks.sdk.service.jobs import RunLifeCycleState, RunResultState
 from sqlalchemy.orm import Session
 
+from src.common.timestamps import utc_now
 from src.common.logging import get_logger
 from src import __version__
 from src.repositories.workflow_installations_repository import workflow_installation_repo
@@ -236,14 +237,15 @@ class JobsManager:
                 # Use host as workspace identifier since DATABRICKS_WORKSPACE_ID doesn't exist
                 workspace_id = self._settings.DATABRICKS_HOST
 
+            now = utc_now()
             installation = WorkflowInstallation(
                 workflow_id=workflow_id,
                 name=wf_def.get('name', workflow_id),
                 job_id=job_id,
                 workspace_id=workspace_id,
                 status='installed',
-                installed_at=datetime.utcnow(),
-                updated_at=datetime.utcnow()
+                installed_at=now,
+                updated_at=now
             )
             workflow_installation_repo.create(self._db, obj_in=installation)
             self._db.commit()
@@ -251,12 +253,24 @@ class JobsManager:
             # Wake the polling thread: it may have parked itself after confirming
             # zero installations. None forces a DB re-check on the next cycle.
             self._has_installations = None
+            self._mark_enable_requests_handled(workflow_id)
         except Exception as e:
             logger.error(f"Failed to persist installation record for workflow '{workflow_id}': {e}")
             self._db.rollback()
             # Don't fail the installation if DB persist fails, but log it
 
         return job_id
+
+    def _mark_enable_requests_handled(self, workflow_id: str) -> None:
+        """Installing the job decides the users' requests to enable it: the ``handled``
+        marker takes them out of My actions and lets a later ask through the dedup once the
+        job is removed again (#1527 review). The handle path commits, and rolls back and
+        logs on an error, so it never fails the installation."""
+        if not self._notifications_manager:
+            return
+        self._notifications_manager.handle_actionable_notification(
+            self._db, 'handle_job_enable_request', {'workflow_id': workflow_id},
+        )
 
     def update_workflow(self, workflow_id: str, job_id: int, *, job_cluster_id: Optional[str] = None) -> None:
         wf_def = self._get_workflow_definition(workflow_id, job_cluster_id=job_cluster_id)
@@ -814,7 +828,7 @@ class JobsManager:
                 "status": "RUNNING"
             },
             target_roles=["Admin"],  # Only notify admins
-            created_at=datetime.utcnow()
+            created_at=utc_now()
         )
         
         # Create notification via notifications manager
@@ -894,7 +908,7 @@ class JobsManager:
                 title=title,
                 message=message,
                 data=data,
-                updated_at=datetime.utcnow()
+                updated_at=utc_now()
             )
             
             self._notifications_manager.update_notification(notification_id, update, db=self._db)
@@ -1217,7 +1231,7 @@ class JobsManager:
                         # every cycle), and combined with the change-gated upserts
                         # a quiet cycle results in zero Lakebase writes.
                         backfill_days = self._settings.JOB_POLLING_BACKFILL_DAYS if self._settings else 7
-                        backfill_floor_ms = int((datetime.utcnow() - timedelta(days=backfill_days)).timestamp() * 1000)
+                        backfill_floor_ms = int((utc_now() - timedelta(days=backfill_days)).timestamp() * 1000)
                         start_time_from = backfill_floor_ms
                         if installation.last_polled_at:
                             # 2x the poll interval of overlap comfortably covers
@@ -1399,7 +1413,7 @@ class JobsManager:
                     "error_type": "job_failure"
                 },
                 target_roles=["Admin"],
-                created_at=datetime.utcnow()
+                created_at=utc_now()
             )
 
             self._notifications_manager.create_notification(notification, db=db)

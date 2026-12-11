@@ -1,11 +1,18 @@
+import posixpath
+import re
+from io import BytesIO
 from typing import List, Optional, Dict, Any, Tuple
+from collections.abc import Callable
+from uuid import UUID, uuid4
 
+from sqlalchemy import event
 from sqlalchemy.orm import Session
 from databricks.sdk import WorkspaceClient
 from databricks.sdk.service.catalog import VolumeType
 
 from src.common.logging import get_logger
-from src.common.config import Settings, resolve_volume
+from src.common.config import Settings, VolumeNotConfiguredError, resolve_volume
+from src.common.workspace_client import get_workspace_client
 from src.models.metadata import (
     RichText, RichTextCreate, RichTextUpdate,
     Link, LinkCreate, LinkUpdate,
@@ -16,15 +23,33 @@ from src.models.metadata import (
 from src.repositories.metadata_repository import (
     rich_text_repo, link_repo, document_repo, attachment_repo,
     RichTextRepository, LinkRepository, DocumentRepository, MetadataAttachmentRepository,
+    SHARED_ENTITY_ID,
 )
 from src.repositories.change_log_repository import change_log_repo
 from src.db_models.change_log import ChangeLogDb
-from src.db_models.metadata import MetadataAttachmentDb
+from src.db_models.metadata import DocumentMetadataDb, MetadataAttachmentDb
 
 logger = get_logger(__name__)
 
-# Constant for shared asset entity_id
-SHARED_ENTITY_ID = "__shared__"
+# Session.info keys of the document files to delete once the session commits.
+_PENDING_FILES_KEY = "ontos_pending_document_files"
+_PENDING_FILES_LISTENING = "ontos_pending_document_files_listening"
+# Name of the directory each uploaded file gets of its own: <base_dir>/<uuid hex>/<filename> (#1691).
+_UPLOAD_DIR_NAME = re.compile(r"[0-9a-f]{32}")
+
+
+def _drop_pending_files(session: Session, previous_transaction) -> None:
+    """On a rollback the document rows come back: keep their files.
+
+    ``after_soft_rollback`` also fires when the session's transaction is joined
+    to an outer one (``after_rollback`` doesn't); a savepoint rollback keeps
+    the paths, since they are queued only once their savepoint is released.
+    """
+    if previous_transaction.nested:
+        return
+    pending = session.info.pop(_PENDING_FILES_KEY, [])
+    if pending:
+        logger.info("Rolled back: %d document file(s) kept in the volume", len(pending))
 
 
 class MetadataManager:
@@ -65,11 +90,12 @@ class MetadataManager:
             Filesystem mount path for the volume (e.g., /Volumes/catalog/schema/volume)
             
         Raises:
+            VolumeNotConfiguredError: If no volume is set (a coded ``ValueError``)
             Exception: If volume creation or access fails
         """
         resolved = resolve_volume(settings)
         if not resolved:
-            raise ValueError("DATABRICKS_VOLUME is not configured")
+            raise VolumeNotConfiguredError("DATABRICKS_VOLUME is not configured")
         catalog, schema, volume = resolved
         # Unity Catalog volume name (catalog.schema.volume)
         volume_name = f"{catalog}.{schema}.{volume}"
@@ -99,6 +125,8 @@ class MetadataManager:
 
     # --- Rich Text ---
     def create_rich_text(self, db: Session, *, data: RichTextCreate, user_email: Optional[str]) -> RichText:
+        # A row of an entity: shared rows come only from create_shared_rich_text.
+        data = data.model_copy(update={'is_shared': False})
         db_obj = self._rich_text_repo.create(db, obj_in=data)
         db.commit()
         db.refresh(db_obj)
@@ -108,6 +136,10 @@ class MetadataManager:
     def list_rich_texts(self, db: Session, *, entity_type: str, entity_id: str) -> List[RichText]:
         rows = self._rich_text_repo.list_for_entity(db, entity_type=entity_type, entity_id=entity_id)
         return [RichText.from_orm(r) for r in rows]
+
+    def get_rich_text(self, db: Session, *, id: str) -> Optional[RichText]:
+        db_obj = self._rich_text_repo.get(db, id=id)
+        return RichText.from_orm(db_obj) if db_obj else None
 
     def update_rich_text(self, db: Session, *, id: str, data: RichTextUpdate, user_email: Optional[str]) -> Optional[RichText]:
         db_obj = self._rich_text_repo.get(db, id=id)
@@ -133,6 +165,8 @@ class MetadataManager:
 
     # --- Link ---
     def create_link(self, db: Session, *, data: LinkCreate, user_email: Optional[str]) -> Link:
+        # A row of an entity: shared rows come only from create_shared_link.
+        data = data.model_copy(update={'is_shared': False})
         db_obj = self._link_repo.create(db, obj_in=data)
         db.commit()
         db.refresh(db_obj)
@@ -142,6 +176,10 @@ class MetadataManager:
     def list_links(self, db: Session, *, entity_type: str, entity_id: str) -> List[Link]:
         rows = self._link_repo.list_for_entity(db, entity_type=entity_type, entity_id=entity_id)
         return [Link.from_orm(r) for r in rows]
+
+    def get_link(self, db: Session, *, id: str) -> Optional[Link]:
+        db_obj = self._link_repo.get(db, id=id)
+        return Link.from_orm(db_obj) if db_obj else None
 
     def update_link(self, db: Session, *, id: str, data: LinkUpdate, user_email: Optional[str]) -> Optional[Link]:
         db_obj = self._link_repo.get(db, id=id)
@@ -166,14 +204,46 @@ class MetadataManager:
         return False
 
     # --- Document ---
+    def store_document_file(
+        self, ws: WorkspaceClient, *, volume_fs_base: str, base_dir: str, filename: str,
+        content: bytes,
+    ) -> str:
+        """Write an uploaded file to a directory of its own; returns its volume path.
+
+        ``ws.files.upload`` overwrites by default, so two documents with the same
+        file name in one ``base_dir`` used to share one file (#1691). Each file
+        now goes to ``<base_dir>/<uuid>/<filename>``, and ``overwrite=False``
+        makes a reused path fail instead of replacing another document's file.
+        """
+        upload_dir = f"{volume_fs_base}/{base_dir}/{uuid4().hex}"
+        try:
+            ws.files.create_directory(upload_dir)
+        except Exception:
+            logger.debug("Could not create %s before the upload", upload_dir, exc_info=True)
+        dest_path = f"{upload_dir}/{filename}"
+        ws.files.upload(dest_path, BytesIO(content), overwrite=False)
+        return dest_path
+
     def create_document_record(self, db: Session, *, data: DocumentCreate, filename: str, content_type: Optional[str], size_bytes: Optional[int], storage_path: str, user_email: Optional[str]) -> Document:
         # DocumentCreate has base fields; other metadata supplied by upload logic
+        db_obj = self._add_document_row(
+            db, data=data, entity_id=data.entity_id, is_shared=False, filename=filename,
+            content_type=content_type, size_bytes=size_bytes, storage_path=storage_path, user_email=user_email,
+        )
+        self._log_change(db, entity_type=f"{data.entity_type}:document", entity_id=data.entity_id, action="CREATE", username=user_email)
+        return Document.from_orm(db_obj)
+
+    def _add_document_row(self, db: Session, *, data: DocumentCreate, entity_id: str, is_shared: bool, filename: str, content_type: Optional[str], size_bytes: Optional[int], storage_path: str, user_email: Optional[str]):
+        """Store a document record. Entity documents are never library rows (#1342)."""
         from src.db_models.metadata import DocumentMetadataDb
         db_obj = DocumentMetadataDb(
-            entity_id=data.entity_id,
+            entity_id=entity_id,
             entity_type=data.entity_type,
             title=data.title,
             short_description=data.short_description,
+            is_shared=is_shared,
+            level=data.level,
+            inheritable=data.inheritable,
             original_filename=filename,
             content_type=content_type,
             size_bytes=size_bytes,
@@ -184,8 +254,7 @@ class MetadataManager:
         db.add(db_obj)
         db.commit()
         db.refresh(db_obj)
-        self._log_change(db, entity_type=f"{data.entity_type}:document", entity_id=data.entity_id, action="CREATE", username=user_email)
-        return Document.from_orm(db_obj)
+        return db_obj
 
     def list_documents(self, db: Session, *, entity_type: str, entity_id: str) -> List[Document]:
         rows = self._document_repo.list_for_entity(db, entity_type=entity_type, entity_id=entity_id)
@@ -196,18 +265,176 @@ class MetadataManager:
         if not db_obj:
             return False
         entity_type, entity_id = db_obj.entity_type, db_obj.entity_id
+        storage_path = db_obj.storage_path
         removed = self._document_repo.remove(db, id=id)
         if removed:
+            if storage_path and not self._storage_path_in_use(db, storage_path):
+                # An upload's file goes with its document. Documents uploaded
+                # before #1691 may share one file; it stays while another uses it.
+                self.delete_document_files_after_commit(db, [storage_path])
             db.commit()
             self._log_change(db, entity_type=f"{entity_type}:document", entity_id=entity_id, action="DELETE", username=user_email)
             return True
         return False
+
+    def delete_unreferenced_upload(
+        self, db: Session, ws: Optional[WorkspaceClient], storage_path: str,
+    ) -> bool:
+        """After a failed document create: delete the uploaded file unless a stored row
+        points to it.
+
+        The document row commits before its change-log entry, so a failure in the change
+        log leaves a committed row that needs the file. When the row can't be checked, the
+        file is kept: an unused file is better than a row without its file. Returns whether
+        the file was deleted.
+        """
+        try:
+            db.rollback()  # the failed write's transaction; the committed row stays
+            if self._storage_path_in_use(db, storage_path):
+                logger.warning(
+                    "Upload %s kept: its document row was stored before the failure", storage_path)
+                return False
+        except Exception:
+            logger.warning("Could not check whether upload %s is in use; keeping it",
+                           storage_path, exc_info=True)
+            return False
+        self.delete_document_files(ws, [storage_path])
+        return True
+
+    @staticmethod
+    def _storage_path_in_use(db: Session, storage_path: str) -> bool:
+        """Whether a document row still points to the uploaded file at ``storage_path``."""
+        return db.query(DocumentMetadataDb.id).filter(
+            DocumentMetadataDb.storage_path == storage_path,
+        ).first() is not None
+
+    def get_row_owner(self, db: Session, *, kind: str, id: str) -> Optional[Tuple[str, str]]:
+        """``(entity_type, entity_id)`` of a note, link or document, from the stored row.
+
+        ``kind`` is ``rich_text``, ``link`` or ``document``. The row isn't converted
+        to its response model, so a row that model can't load still has an owner
+        (access checks rely on it). ``None`` when no row has this id; an id that
+        isn't a UUID can't be one.
+        """
+        repo = {
+            'rich_text': self._rich_text_repo, 'link': self._link_repo,
+            'document': self._document_repo,
+        }[kind]
+        try:
+            UUID(str(id))
+        except ValueError:
+            return None
+        db_obj = repo.get(db, id=id)
+        return (db_obj.entity_type, db_obj.entity_id) if db_obj else None
 
     def get_document(self, db: Session, *, id: str) -> Optional[Document]:
         db_obj = self._document_repo.get(db, id=id)
         if not db_obj:
             return None
         return Document.from_orm(db_obj)
+
+    # --- Entity deletion ---
+    def remove_all_for_entity(
+        self, db: Session, *, entity_type: str, entity_id: str,
+    ) -> Tuple[Dict[str, int], List[str]]:
+        """Delete the notes, links, documents and attachments stored for an entity.
+
+        Runs in the caller's transaction (no commit). Returns the number of rows
+        removed per kind, and the volume paths of the removed documents' files,
+        for ``delete_document_files``.
+        """
+        rich_texts = self._rich_text_repo.remove_all_for_entity(
+            db, entity_type=entity_type, entity_id=entity_id,
+        )
+        links = self._link_repo.remove_all_for_entity(
+            db, entity_type=entity_type, entity_id=entity_id,
+        )
+        paths = self._document_repo.remove_all_for_entity(
+            db, entity_type=entity_type, entity_id=entity_id,
+        )
+        attachments = self._attachment_repo.remove_all_for_entity(
+            db, entity_type=entity_type, entity_id=entity_id,
+        )
+        counts = {
+            'rich_texts': rich_texts, 'links': links, 'documents': len(paths),
+            'attachments': attachments,
+        }
+        return counts, paths
+
+    def delete_document_files(
+        self, ws: Optional[WorkspaceClient], paths: List[str],
+    ) -> Tuple[int, int]:
+        """Delete document files from the volume, best effort: a failure is logged, not raised.
+
+        Without ``ws``, the app's workspace client is used. Returns (deleted, failed).
+        A path listed twice is deleted once: documents uploaded before #1691 may
+        share one file.
+        """
+        paths = list(dict.fromkeys(path for path in paths if path))
+        if paths and ws is None:
+            try:
+                ws = get_workspace_client()
+            except Exception:
+                logger.warning("No workspace client: %d document file(s) left in the volume",
+                               len(paths), exc_info=True)
+                return 0, len(paths)
+        deleted = failed = 0
+        for path in paths:
+            try:
+                ws.files.delete(path)
+                deleted += 1
+            except Exception:
+                logger.warning("Failed to delete document file %s from the volume", path,
+                               exc_info=True)
+                failed += 1
+                continue
+            self._remove_upload_dir(ws, path)
+        return deleted, failed
+
+    @staticmethod
+    def _remove_upload_dir(ws: WorkspaceClient, path: str) -> None:
+        """Remove the directory of its own a deleted file was uploaded to, best effort.
+
+        Only ``<base_dir>/<uuid>/`` directories (``store_document_file``) are
+        removed; the Files API removes only empty directories in any case.
+        """
+        upload_dir = posixpath.dirname(path)
+        if not _UPLOAD_DIR_NAME.fullmatch(posixpath.basename(upload_dir)):
+            return
+        try:
+            ws.files.delete_directory(upload_dir)
+        except Exception:
+            logger.debug("Could not remove the upload directory %s", upload_dir, exc_info=True)
+
+    def delete_document_files_after_commit(
+        self, db: Session, paths: List[str], ws: Optional[WorkspaceClient] = None,
+    ) -> None:
+        """Delete document files from the volume once ``db`` commits, best effort.
+
+        The rows that point to the files are deleted in ``db``'s transaction;
+        deleting the files before the commit would leave rows pointing to
+        missing files if the transaction rolls back. The paths wait in
+        ``db.info`` and are deleted on the next commit, or dropped (the files
+        kept) on a rollback of the session's transaction. The counts are logged, never raised.
+        """
+        paths = [path for path in paths if path]
+        if not paths:
+            return
+        pending = db.info.setdefault(_PENDING_FILES_KEY, [])
+        pending.extend((path, ws) for path in paths)
+        if not db.info.get(_PENDING_FILES_LISTENING):
+            db.info[_PENDING_FILES_LISTENING] = True
+            event.listen(db, 'after_commit', self._delete_pending_files)
+            event.listen(db, 'after_soft_rollback', _drop_pending_files)
+
+    def _delete_pending_files(self, session: Session) -> None:
+        pending = session.info.pop(_PENDING_FILES_KEY, [])
+        if not pending:
+            return
+        ws = next((client for _, client in pending if client is not None), None)
+        deleted, failed = self.delete_document_files(ws, [path for path, _ in pending])
+        logger.info("Deleted %d document file(s) from the volume after commit, %d failed",
+                    deleted, failed)
 
     # =========================================================================
     # Shared Assets Management
@@ -244,6 +471,15 @@ class MetadataManager:
         db.refresh(db_obj)
         self._log_change(db, entity_type="shared:link", entity_id=str(db_obj.id), action="CREATE", username=user_email)
         return Link.from_orm(db_obj)
+
+    def create_shared_document_record(self, db: Session, *, data: DocumentCreate, filename: str, content_type: Optional[str], size_bytes: Optional[int], storage_path: str, user_email: Optional[str]) -> Document:
+        """Create a shared document record for a file already stored in the shared folder."""
+        db_obj = self._add_document_row(
+            db, data=data, entity_id=SHARED_ENTITY_ID, is_shared=True, filename=filename,
+            content_type=content_type, size_bytes=size_bytes, storage_path=storage_path, user_email=user_email,
+        )
+        self._log_change(db, entity_type="shared:document", entity_id=str(db_obj.id), action="CREATE", username=user_email)
+        return Document.from_orm(db_obj)
 
     # =========================================================================
     # Metadata Attachments (attaching shared assets to entities)
@@ -307,11 +543,25 @@ class MetadataManager:
         return removed
     
     def list_attachments(
-        self, db: Session, *, entity_type: str, entity_id: str
+        self, db: Session, *, entity_type: str, entity_id: str,
+        can_read_row: Optional[Callable[[str, str], bool]] = None,
     ) -> List[MetadataAttachment]:
-        """List all shared asset attachments for an entity."""
+        """List all shared asset attachments for an entity.
+
+        ``can_read_row(entity_type, entity_id)``: attachments of a row stored on an
+        entity it refuses are left out, as in ``get_merged_metadata`` (#1342).
+        """
         rows = self._attachment_repo.list_for_entity(db, entity_type=entity_type, entity_id=entity_id)
+        if can_read_row is not None:
+            rows = [r for r in rows if self._attached_row_readable(db, r, can_read_row)]
         return [MetadataAttachment.from_orm(r) for r in rows]
+
+    def _attached_row_readable(self, db: Session, attachment, can_read_row) -> bool:
+        if attachment.asset_type not in ('rich_text', 'link', 'document'):
+            return True
+        owner = self.get_row_owner(db, kind=attachment.asset_type, id=attachment.asset_id)
+        # A row that no longer exists tells nothing about an asset.
+        return owner is None or can_read_row(*owner)
 
     # =========================================================================
     # Merged Metadata with Inheritance
@@ -320,6 +570,7 @@ class MetadataManager:
     def get_merged_metadata(
         self, db: Session, *,
         entity_type: str, entity_id: str,
+        can_read_row: Optional[Callable[[str, str], bool]] = None,
         contract_ids: Optional[List[str]] = None,
         max_level_inheritance: int = 99
     ) -> MergedMetadataResponse:
@@ -360,6 +611,14 @@ class MetadataManager:
         attached_rich_texts = self._rich_text_repo.get_by_ids(db, ids=attached_rt_ids)
         attached_links = self._link_repo.get_by_ids(db, ids=attached_link_ids)
         attached_docs = self._document_repo.get_by_ids(db, ids=attached_doc_ids)
+        # can_read_row(entity_type, entity_id): attached rows stored on an entity it
+        # refuses are left out (an asset's row the caller can't read, #1342).
+        if can_read_row is not None:
+            attached_rich_texts = [
+                r for r in attached_rich_texts if can_read_row(r.entity_type, r.entity_id)
+            ]
+            attached_links = [r for r in attached_links if can_read_row(r.entity_type, r.entity_id)]
+            attached_docs = [r for r in attached_docs if can_read_row(r.entity_type, r.entity_id)]
         
         for rt in attached_rich_texts:
             sources[str(rt.id)] = f"shared:{entity_id}"

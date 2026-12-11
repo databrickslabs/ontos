@@ -1,9 +1,11 @@
 from typing import Any, Dict, List, Optional
 from uuid import UUID
 
+from databricks.sdk import WorkspaceClient
 from sqlalchemy.orm import Session, object_session
 from sqlalchemy.exc import IntegrityError
 
+from src.controller.entity_data_cleanup import remove_entity_rows
 from src.repositories.assets_repository import asset_type_repo, asset_repo, asset_relationship_repo
 from src.common.version_visibility import is_visible_consumer
 from src.repositories.entity_domain_association_repository import entity_domain_repo
@@ -17,11 +19,16 @@ from src.models.assets import (
 from src.db_models.assets import AssetTypeDb, AssetDb, AssetRelationshipDb
 from src.common.errors import ConflictError, NotFoundError, ValidationError
 from src.common.logging import get_logger
+from src.common.odcs_logical_types import column_logical_type, schemas_for_version
 from src.common.search_interfaces import SearchableAsset, SearchIndexItem
 from src.common.database import get_session_factory
 from src.controller.change_log_manager import change_log_manager
+from src.controller.costs_manager import CostsManager
+from src.controller.metadata_manager import MetadataManager
 
 logger = get_logger(__name__)
+
+_UNSET = object()
 
 ONTOS_NS = "http://ontos.app/ontology#"
 
@@ -32,6 +39,8 @@ class AssetsManager(SearchableAsset):
         self._asset_repo = asset_repo
         self._rel_repo = asset_relationship_repo
         self._ontology = ontology_schema_manager
+        self._metadata_manager = MetadataManager()
+        self._costs_manager = CostsManager()
         logger.debug("AssetsManager initialized (ontology validation=%s).", self._ontology is not None)
 
     # --- Helpers ---
@@ -156,14 +165,14 @@ class AssetsManager(SearchableAsset):
         return self._type_to_read(db, db_type)
 
     def get_all_asset_types(
-        self, db: Session, *, skip: int = 0, limit: int = 100,
+        self, db: Session, *, skip: int = 0, limit: Optional[int] = None,
         category: Optional[str] = None, status: Optional[str] = None
     ) -> List[AssetTypeRead]:
         db_types = self._type_repo.get_multi_filtered(db, skip=skip, limit=limit, category=category, status=status)
         return [self._type_to_read(db, t) for t in db_types]
 
     def get_asset_types_summary(self, db: Session) -> List[AssetTypeSummary]:
-        db_types = self._type_repo.get_multi_filtered(db, limit=1000)
+        db_types = self._type_repo.get_multi_filtered(db)
         return [self._type_to_summary(t) for t in db_types]
 
     def update_asset_type(self, db: Session, *, type_id: UUID, type_in: AssetTypeUpdate, current_user_id: str) -> AssetTypeRead:
@@ -259,6 +268,10 @@ class AssetsManager(SearchableAsset):
             return None
         return self._asset_to_read(db_asset)
 
+    def asset_exists(self, db: Session, asset_id: UUID) -> bool:
+        """Whether an asset has this id (without loading its relationships)."""
+        return self._asset_repo.get(db, asset_id) is not None
+
     # --- Data-Product asset scoping (issue #347) ---
     #
     # Data Consumers (and other non-admin users) should only see assets linked
@@ -286,9 +299,7 @@ class AssetsManager(SearchableAsset):
         if is_admin:
             return None
         try:
-            products = data_products_manager.list_products(
-                skip=0, limit=10_000, is_admin=True,
-            )
+            products = data_products_manager.list_products(is_admin=True)
             products = [p for p in products if is_visible_consumer(p)]
         except Exception:
             logger.exception("Failed to list accessible data products for scoping")
@@ -301,7 +312,12 @@ class AssetsManager(SearchableAsset):
         asset_ids = data_products_manager.list_linked_asset_ids_for_products(
             db, product_ids=dp_ids,
         )
-        return list(asset_ids)
+        # The tree the product page's hierarchy shows (#1614): the product's
+        # datasets, their tables and views, and those tables' and views' columns.
+        from src.repositories.entity_relationships_repository import entity_relationship_repo
+
+        tree = entity_relationship_repo.get_product_tree_asset_ids(db, product_ids=dp_ids)
+        return list(set(asset_ids) | tree)
 
     def is_asset_accessible(
         self,
@@ -380,9 +396,25 @@ class AssetsManager(SearchableAsset):
 
         effective_type_id = asset_in.asset_type_id or db_asset.asset_type_id
         if asset_in.properties is not None:
-            self._validate_properties(db, effective_type_id, asset_in.properties)
+            # Only what the update changes: a stored legacy value that doesn't fit the
+            # schema doesn't block an edit of another field (the dialog sends them back).
+            # A type change checks them all: none was checked against the new type.
+            checked = asset_in.properties
+            if str(effective_type_id) == str(db_asset.asset_type_id):
+                stored = db_asset.properties or {}
+                checked = {k: v for k, v in checked.items() if stored.get(k, _UNSET) != v}
+            self._validate_properties(db, effective_type_id, checked)
+        elif ('properties' not in asset_in.model_fields_set
+              and str(effective_type_id) != str(db_asset.asset_type_id)):
+            # Omitted, the stored properties are kept: on a type change they must fit
+            # the new type (null clears them, so there is nothing to check)
+            self._validate_properties(
+                db, effective_type_id, dict(db_asset.properties or {}))
 
         update_data = asset_in.model_dump(exclude_unset=True)
+        if 'properties' in update_data and update_data['properties'] is None:
+            # null clears the properties, like {}
+            update_data['properties'] = {}
         domains_provided = 'domain_ids' in update_data
         domain_ids = update_data.pop('domain_ids', None) or []
         primary_domain_id = update_data.pop('primary_domain_id', None)
@@ -418,14 +450,43 @@ class AssetsManager(SearchableAsset):
                 raise ConflictError("Asset identity conflict.")
             raise
 
-    def delete_asset(self, db: Session, *, asset_id: UUID, current_user_id: str = "system") -> AssetRead:
+    def _remove_asset_with_data(
+        self, db: Session, asset_id: UUID, ws: Optional[WorkspaceClient] = None,
+    ) -> Dict[str, int]:
+        """Delete an asset and what is stored for it (#1343), in the caller's transaction.
+
+        Removes its domain associations, notes, links, documents, attachments
+        and cost items (rows with ``entity_type == "asset"`` and its id), then
+        the asset row, all in one savepoint: if any of it fails, none of it
+        stays (a cascade goes on with the next asset, whose commit would
+        otherwise keep this asset's partial deletes). The documents' files
+        are deleted from the volume once the transaction commits (kept if it
+        rolls back); a file that can't be deleted is logged, never raised.
+        Returns the number of rows removed per kind, for the change log.
+        """
+        entity_id = str(asset_id)
+        with db.begin_nested():
+            removed: Dict[str, int] = {
+                "domains": entity_domain_repo.remove_all_for_entity(
+                    db, entity_type="asset", entity_id=entity_id,
+                ),
+            }
+            entity_rows, paths = remove_entity_rows(db, entity_type="asset", entity_id=entity_id)
+            removed.update(entity_rows)
+            self._asset_repo.remove(db=db, id=asset_id)
+        self._metadata_manager.delete_document_files_after_commit(db, paths, ws)
+        return removed
+
+    def delete_asset(
+        self, db: Session, *, asset_id: UUID, current_user_id: str = "system",
+        ws: Optional[WorkspaceClient] = None,
+    ) -> AssetRead:
         db_asset = self._asset_repo.get_with_relationships(db, asset_id)
         if not db_asset:
             raise NotFoundError(f"Asset '{asset_id}' not found.")
 
         read = self._asset_to_read(db_asset)
-        entity_domain_repo.remove_all_for_entity(db, entity_type="asset", entity_id=str(asset_id))
-        self._asset_repo.remove(db=db, id=asset_id)
+        removed = self._remove_asset_with_data(db, asset_id, ws)
         self._notify_index_remove(f"asset::{asset_id}")
         logger.info(f"Deleted asset '{read.name}' (id: {asset_id})")
         try:
@@ -435,7 +496,8 @@ class AssetsManager(SearchableAsset):
                 entity_id=str(asset_id),
                 action="deleted",
                 username=current_user_id,
-                details={"name": read.name, "asset_type": read.asset_type_name},
+                details={"name": read.name, "asset_type": read.asset_type_name,
+                         "removed": removed},
             )
         except Exception as e:
             logger.warning(f"Failed to log change for asset deletion: {e}")
@@ -486,6 +548,7 @@ class AssetsManager(SearchableAsset):
 
     def cascade_delete_assets(
         self, db: Session, *, asset_ids: List[UUID], current_user_id: str = "system",
+        ws: Optional[WorkspaceClient] = None,
     ) -> CascadeDeleteResult:
         """Delete multiple assets in leaf-first order within a single transaction."""
         ordered = self._topological_sort_for_delete(db, asset_ids)
@@ -498,7 +561,7 @@ class AssetsManager(SearchableAsset):
                     continue
                 name = db_asset.name
                 type_name = db_asset.asset_type.name if db_asset.asset_type else None
-                self._asset_repo.remove(db=db, id=aid)
+                removed = self._remove_asset_with_data(db, aid, ws)
                 self._notify_index_remove(f"asset::{aid}")
                 logger.info(f"Cascade-deleted asset '{name}' (id: {aid})")
                 try:
@@ -508,7 +571,7 @@ class AssetsManager(SearchableAsset):
                         entity_id=str(aid),
                         action="deleted",
                         username=current_user_id,
-                        details={"name": name, "asset_type": type_name},
+                        details={"name": name, "asset_type": type_name, "removed": removed},
                     )
                 except Exception as e:
                     logger.warning(f"Failed to log change for cascade-deleted asset {aid}: {e}")
@@ -633,6 +696,35 @@ class AssetsManager(SearchableAsset):
         item = self._build_search_index_item(asset_db_obj)
         if item is not None:
             self._notify_index_upsert(item)
+        else:
+            # Retired assets have no item: drop any entry an earlier version indexed.
+            self._notify_index_remove(f"asset::{asset_db_obj.id}")
+
+    def upsert_search_index_for(self, db: Session, asset_ids: List[UUID]) -> None:
+        """Upsert the given assets in the search index with one batch call.
+
+        For writers that commit later (bulk import): call after the DB commit, so a
+        rolled-back write never leaves index entries behind.
+        """
+        if not asset_ids:
+            return
+        assets = db.query(AssetDb).filter(AssetDb.id.in_(list(asset_ids))).all()
+        if not assets:
+            return
+        domains_map = entity_domain_repo.get_domains_for_entities(
+            db, entity_type="asset", entity_ids=[str(a.id) for a in assets]
+        )
+        items = []
+        for a in assets:
+            item = self._build_search_index_item(
+                a, preloaded_domains=domains_map.get(str(a.id), []),
+            )
+            if item is not None:
+                items.append(item)
+            else:
+                # Retired: drop an entry indexed while the asset was active.
+                self._notify_index_remove(f"asset::{a.id}")
+        self._notify_index_upsert_many(items)
 
     def get_search_index_items(self) -> List[SearchIndexItem]:
         """Index all active assets for unified search."""
@@ -669,7 +761,7 @@ class AssetsManager(SearchableAsset):
     _CONTAINER_TYPES = {"Schema", "Catalog"}
 
     def infer_schema_from_asset(
-        self, db: Session, asset_id: UUID
+        self, db: Session, asset_id: UUID, api_version: Optional[str] = None,
     ) -> List[Dict[str, Any]]:
         """
         Extract ODCS-compatible schema objects from an asset and its children.
@@ -679,7 +771,12 @@ class AssetsManager(SearchableAsset):
         - Catalog: returns schema objects for all Table/View descendants.
 
         Each returned dict has: name, physicalName, description, physicalType, properties.
+        ``api_version`` is the target contract's ODCS version: below v3.1.0 the logical
+        types are those that version lists (``timestamp`` -> ``date``, ``time`` -> ``string``).
         """
+        return schemas_for_version(self._infer_schemas(db, asset_id), api_version)
+
+    def _infer_schemas(self, db: Session, asset_id: UUID) -> List[Dict[str, Any]]:
         db_asset = self._asset_repo.get_with_relationships(db, asset_id)
         if not db_asset:
             raise NotFoundError(f"Asset '{asset_id}' not found")
@@ -707,7 +804,9 @@ class AssetsManager(SearchableAsset):
                     {
                         "name": c.get("name", ""),
                         "physicalType": c.get("data_type", ""),
-                        "logicalType": c.get("logical_type", "string"),
+                        "logicalType": column_logical_type(
+                            c.get("logical_type"), c.get("data_type")
+                        ),
                         "required": not c.get("nullable", True),
                         "description": c.get("description", ""),
                         "partitioned": c.get("is_partition_key", False),
@@ -739,7 +838,9 @@ class AssetsManager(SearchableAsset):
             columns.append({
                 "name": child.name,
                 "physicalType": props.get("data_type", ""),
-                "logicalType": props.get("logical_type", "string"),
+                "logicalType": column_logical_type(
+                    props.get("logical_type"), props.get("data_type")
+                ),
                 "required": not props.get("nullable", True),
                 "description": child.description or "",
                 "partitioned": props.get("is_partition_key", False),

@@ -88,12 +88,17 @@ With the Postgres backend, search reads from the `search_documents` table; there
   - An entity type that no manager returned is never removed.
   - Either way, a broken manager can't empty its part of the index.
 - Edits and deletions made while the reconcile runs win over its snapshot.
-- Engine detection and index creation run on the same background thread. Until they finish, search answers without the typo fallback.
+- Engine detection and index creation run in the startup connection probe. A failed probe is retried (after 1s and 3s), then search falls back to the in-memory backend.
+  - The fallback is shown with its reason on `/api/health` (`search` section) and in Settings > Search, along with the last probe time and outcome.
+  - A background re-probe runs with backoff (30s, doubling, up to 5 minutes). On success, the next search or write reconciles the table and switches back to Postgres.
+  - The in-memory index is built from the same entities, so while the database is down it is empty until Postgres returns.
 - If the table is empty (first boot), startup waits up to `SEARCH_BACKFILL_WAIT_SECONDS`, then serves from the partial index while the backfill finishes. Otherwise search answers from the existing rows straight away.
 - With several replicas, only one reconciles at a time (Postgres advisory lock). All replicas read and write the same table.
 - Progress is logged as `Search reconcile: …`. `POST /api/search/rebuild-index` starts a reconcile on demand.
 
 To roll back, set `SEARCH_BACKEND=memory` and restart: the in-memory index is rebuilt from the entities, nothing is lost.
+
+**Upgrade note:** deployed apps now use DB-backed search by default (`SEARCH_BACKEND=postgres` in `app.yaml` and `databricks.yaml`). If Postgres isn't usable at startup, search falls back to the in-memory backend, with the reason shown on health and Settings. The `SEARCH_BACKEND` default in the code is still `memory`, so local runs and tests stay on memory unless the variable is set.
 
 - **`pg_trgm`** (typo-tolerant fallback when a query has no matches) ships with Postgres. The in-memory backend has no typo fallback, so the two backends differ for misspelled queries: Postgres finds "custmer" as "customer", memory returns nothing. It's a trusted extension, so the app creates it itself when the app user has `CREATE` on the database, which the grants above include.
 - **`pgvector`** (vector search, coming in a later release) needs a separate install: `brew install pgvector`.

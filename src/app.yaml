@@ -9,8 +9,10 @@ env:
     value: "false"
 
   # DB-backed search over the search_documents table (no in-memory index, shared by
-  # all replicas). Rollback: set to "memory" and restart; the in-memory index is
-  # rebuilt from the managers at startup, no data is lost.
+  # all replicas). If Postgres isn't usable at startup, search falls back to the
+  # in-memory backend (reason on /api/health and Settings > Search). Rollback: set
+  # to "memory" and restart; the in-memory index is rebuilt from the managers at
+  # startup, no data is lost.
   - name: "SEARCH_BACKEND"
     value: "postgres"
 

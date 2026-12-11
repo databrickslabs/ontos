@@ -174,7 +174,7 @@ def test_the_requester_cannot_approve_their_own_request(
 
 
 def test_a_rejection_keeps_the_baseline(client, db_session, asset, user_ws, workflow):
-    read = client.get(f'/api/assets/{asset.id}/metric-view', headers=TOKEN)
+    read = client.post(f'/api/assets/{asset.id}/metric-view/check', headers=TOKEN)
     assert read.status_code == 200, read.text
     baseline_digest = read.json()['baseline']['digest']
     request = _submitted(client, asset)
@@ -201,11 +201,19 @@ def test_the_routes_refuse_an_invalid_proposal_with_a_coded_error(client, asset,
     assert set(detail['params']) == {'line', 'column'}
 
 
-def test_the_routes_read_unity_catalog_as_the_user(client, asset, user_ws):
-    response = client.get(f'/api/assets/{asset.id}/metric-view/change-requests')
+def test_the_change_routes_read_unity_catalog_as_the_user(client, asset, user_ws):
+    response = client.post(f'/api/assets/{asset.id}/metric-view/change-requests',
+                           json={'definition': 'version: 1.1'})
 
     assert response.status_code == 403
     assert response.json()['detail']['code'] == 'user_token_required'
+
+
+def test_the_list_reads_no_unity_catalog(client, asset, user_ws):
+    response = client.get(f'/api/assets/{asset.id}/metric-view/change-requests')
+
+    assert response.status_code == 200, response.text
+    user_ws.tables.get.assert_not_called()
 
 
 def test_the_list_shows_the_asset_requests(client, asset, user_ws, workflow):

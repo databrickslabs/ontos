@@ -100,7 +100,7 @@ class TestAssetMetricViewRoute:
         # The app's client could read it too: it must not be the one asked
         mock_workspace_client.tables.get.return_value = _table(TableType.METRIC_VIEW, SPEC)
 
-        response = client.get(f'/api/assets/{asset.id}/metric-view', headers=TOKEN)
+        response = client.post(f'/api/assets/{asset.id}/metric-view/check', headers=TOKEN)
 
         assert response.status_code == 200, response.text
         body = response.json()
@@ -116,7 +116,7 @@ class TestAssetMetricViewRoute:
     ):
         mock_workspace_client.tables.get.return_value = _table(TableType.METRIC_VIEW, SPEC)
 
-        response = client.get(f'/api/assets/{asset.id}/metric-view')
+        response = client.post(f'/api/assets/{asset.id}/metric-view/check')
 
         assert response.status_code == 403
         assert response.json()['detail']['code'] == 'user_token_required'
@@ -134,7 +134,7 @@ class TestAssetMetricViewRoute:
         monkeypatch.setattr(assets_routes, 'get_obo_workspace_client', _broken, raising=False)
         mock_workspace_client.tables.get.return_value = _table(TableType.METRIC_VIEW, SPEC)
 
-        response = client.get(f'/api/assets/{asset.id}/metric-view', headers=TOKEN)
+        response = client.post(f'/api/assets/{asset.id}/metric-view/check', headers=TOKEN)
 
         assert response.status_code == 503
         assert response.json()['detail']['code'] == 'user_client_unavailable'
@@ -147,7 +147,7 @@ class TestAssetMetricViewRoute:
         user_ws.tables.get.side_effect = PermissionDenied('no SELECT on the view')
         mock_workspace_client.tables.get.return_value = _table(TableType.METRIC_VIEW, SPEC)
 
-        response = client.get(f'/api/assets/{asset.id}/metric-view', headers=TOKEN)
+        response = client.post(f'/api/assets/{asset.id}/metric-view/check', headers=TOKEN)
 
         assert response.status_code == 404
         assert response.json()['detail']['code'] == 'metric_view_not_found'
@@ -157,7 +157,7 @@ class TestAssetMetricViewRoute:
     def test_a_token_unity_catalog_refuses_answers_a_coded_401(self, client, asset, user_ws):
         user_ws.tables.get.side_effect = Unauthenticated('Token expired: dapi-secret')
 
-        response = client.get(f'/api/assets/{asset.id}/metric-view', headers=TOKEN)
+        response = client.post(f'/api/assets/{asset.id}/metric-view/check', headers=TOKEN)
 
         assert response.status_code == 401
         assert response.json()['detail']['code'] == 'user_token_required'
@@ -166,7 +166,7 @@ class TestAssetMetricViewRoute:
     def test_a_name_unity_catalog_refuses_is_not_found(self, client, asset, user_ws):
         user_ws.tables.get.side_effect = BadRequest('INVALID_PARAMETER_VALUE: bad name')
 
-        response = client.get(f'/api/assets/{asset.id}/metric-view', headers=TOKEN)
+        response = client.post(f'/api/assets/{asset.id}/metric-view/check', headers=TOKEN)
 
         assert response.status_code == 404
         assert response.json()['detail']['code'] == 'metric_view_not_found'
@@ -175,7 +175,7 @@ class TestAssetMetricViewRoute:
     def test_a_plain_view_answers_a_coded_404(self, client, asset, user_ws):
         user_ws.tables.get.return_value = _table(TableType.VIEW, 'SELECT 1')
 
-        response = client.get(f'/api/assets/{asset.id}/metric-view', headers=TOKEN)
+        response = client.post(f'/api/assets/{asset.id}/metric-view/check', headers=TOKEN)
 
         assert response.status_code == 404
         detail = response.json()['detail']
@@ -254,7 +254,7 @@ class TestMetricViewLinksNeedSemanticModels:
 
         act_as('Metric view without concepts', {'assets': FeatureAccessLevel.ADMIN})
 
-        response = client.get(f'/api/assets/{asset.id}/metric-view', headers=TOKEN)
+        response = client.post(f'/api/assets/{asset.id}/metric-view/check', headers=TOKEN)
 
         assert response.status_code == 200, response.text
         body = response.json()
@@ -271,7 +271,7 @@ class TestMetricViewLinksNeedSemanticModels:
         act_as('Metric view concepts reader', {
             'assets': FeatureAccessLevel.ADMIN, 'semantic-models': FeatureAccessLevel.READ_ONLY})
 
-        response = client.get(f'/api/assets/{asset.id}/metric-view', headers=TOKEN)
+        response = client.post(f'/api/assets/{asset.id}/metric-view/check', headers=TOKEN)
 
         assert response.status_code == 200, response.text
         _assert_links(response.json()['links'])

@@ -28,6 +28,7 @@ from src.models.assets import (
     AssetOwnership,
     AssetStatistics,
     AssetValidationResult,
+    METRIC_VIEW_DEFINITION_KEY,
     ColumnInfo,
     SampleData,
     SchemaInfo,
@@ -655,6 +656,7 @@ class DatabricksConnector(AssetConnector):
             if asset_type == UnifiedAssetType.UC_METRIC:
                 # A metric view's YAML spec: source, dimensions and measures
                 properties['metric_view'] = parse_metric_view_definition(table.view_definition)
+                properties[METRIC_VIEW_DEFINITION_KEY] = table.view_definition
 
             return AssetMetadata(
                 identifier=table.full_name or identifier,

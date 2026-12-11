@@ -26,6 +26,7 @@ from src.db_models.connections import ConnectionDb
 from src.models.assets import (
     DESCRIPTION_BASELINE_PROPERTY,
     METRIC_VIEW_ASSET_TYPE,
+    METRIC_VIEW_DEFINITION_KEY,
     AssetCreate,
     AssetRelationshipCreate,
     AssetStatus,
@@ -586,10 +587,11 @@ class SchemaImportManager:
         try:
             meta = connector.get_asset_metadata(item.path)
             spec = (meta.properties or {}).get(METRIC_VIEW_PROPERTY) if meta else None
+            definition = (meta.properties or {}).get(METRIC_VIEW_DEFINITION_KEY) if meta else None
             asset = asset_repo.get(db, id=item.existing_asset_id)
             if spec and asset is not None:
                 with db.begin_nested():
-                    store_metric_view(db, asset, spec)
+                    store_metric_view(db, asset, spec, definition)
         except Exception:
             logger.warning("Could not refresh the metric view fingerprints of %s",
                            item.path, exc_info=True)
@@ -960,7 +962,8 @@ class SchemaImportManager:
                     if item.asset_type == METRIC_VIEW_ASSET_TYPE:
                         # The parsed spec and its measure fingerprints (#1263)
                         stored = build_stored_metric_view(
-                            (meta.properties or {}).get(METRIC_VIEW_PROPERTY))
+                            (meta.properties or {}).get(METRIC_VIEW_PROPERTY),
+                            (meta.properties or {}).get(METRIC_VIEW_DEFINITION_KEY))
                         if stored:
                             properties[METRIC_VIEW_PROPERTY] = stored
             except Exception as exc:

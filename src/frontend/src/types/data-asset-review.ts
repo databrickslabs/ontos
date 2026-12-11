@@ -225,10 +225,11 @@ export interface MetricViewDefinition {
         parameters?: { name: string; data_type?: string | null; default?: unknown }[];
     } | null; // null when the YAML could not be parsed
     links?: MetricViewLinks | null;
-    // GET /api/assets/{id}/metric-view only
+    // GET /api/assets/{id}/metric-view (the snapshot) and POST .../metric-view/check only
     baseline?: MetricViewBaseline | null;
-    drift?: MetricViewDrift | null;
-    refresh?: MetricViewRefresh | null; // null when the view isn't materialized
+    drift?: MetricViewDrift | null; // on the snapshot: the last check's result
+    refresh?: MetricViewRefresh | null; // null when not materialized, and on the snapshot
+    synced_at?: string | null; // when the definition was last read from Unity Catalog
 }
 
 // Type for Table Preview Data (reuse from Catalog Commander or define similarly)

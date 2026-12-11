@@ -14,6 +14,7 @@ from src.repositories.business_owners_repository import business_owner_repo
 from src.repositories.maturity_repository import IN_CLAUSE_CHUNK, maturity_repo
 from src.models.assets import (
     description_sync_state,
+    metric_view_snapshot,
     AssetTypeCreate, AssetTypeUpdate, AssetTypeRead, AssetTypeSummary,
     AssetCreate, AssetUpdate, AssetRead, AssetSummary,
     AssetRelationshipCreate, AssetRelationshipRead,
@@ -88,6 +89,7 @@ class AssetsManager(SearchableAsset):
             rels.extend([AssetRelationshipRead.model_validate(r) for r in db_asset.target_relationships])
         read.relationships = rels
         read.description_sync = description_sync_state(db_asset.properties)
+        read.metric_view = metric_view_snapshot(db_asset.properties)
         # Attach polymorphic domain assignments from the junction table.
         session = object_session(db_asset)
         if session is not None:

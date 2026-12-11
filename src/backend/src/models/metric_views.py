@@ -81,13 +81,15 @@ class MetricViewRefresh(BaseModel):
 class MetricViewRead(BaseModel):
     """A metric view's YAML, its parsed spec (None when unparseable) and its links.
 
-    The asset route adds the baseline, the drift state and the refresh state
-    (None on the review route, which doesn't read them).
+    The asset routes add the baseline and the drift state, and the live check the
+    refresh state (None on the snapshot and on the review route).
     """
     definition: str
     metric_view: Optional[Dict[str, Any]] = None
     links: MetricViewLinks
     baseline: Optional[MetricViewBaseline] = None
     drift: Optional[MetricViewDrift] = None
-    # None when the metric view isn't materialized
+    # None when the metric view isn't materialized, or on the snapshot (not read live)
     refresh: Optional[MetricViewRefresh] = None
+    # When the definition was last read from Unity Catalog (the snapshot's "as of")
+    synced_at: Optional[datetime] = None

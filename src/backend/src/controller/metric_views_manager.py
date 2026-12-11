@@ -15,7 +15,7 @@ from src.controller.metric_view_baselines_manager import MetricViewBaselinesMana
 from src.controller.metric_view_consistency_manager import store_metric_view
 from src.controller.metric_view_refresh import read_refresh_state
 from src.controller.semantic_links_manager import SemanticLinksManager
-from src.models.assets import METRIC_VIEW_ASSET_TYPE
+from src.models.assets import METRIC_VIEW_ASSET_TYPE, metric_view_snapshot
 from src.models.metric_views import MetricViewLinks, MetricViewRead
 from src.repositories.assets_repository import asset_repo
 
@@ -47,15 +47,48 @@ class MetricViewsManager:
         self._db = db
         self._links = links_manager
 
+    def get_snapshot(self, asset_id: UUID, include_links: bool = True) -> MetricViewRead:
+        """The metric view stored on an asset (its snapshot), without reading Unity Catalog.
+
+        Writes nothing: the drift state is the one the last check recorded, and
+        the refresh state (read from Unity Catalog) is left out. Anyone who can
+        read the asset may read it (docs/decisions/asset-detail-renders-from-snapshot.md).
+
+        Raises ``MetricViewNotFoundError`` when the asset doesn't exist or holds no
+        metric view definition (not imported as a Metric View yet, or never read).
+        """
+        asset = asset_repo.get(self._db, id=asset_id)
+        snapshot = metric_view_snapshot(asset.properties) if asset is not None else None
+        fqn = _uc_fqn(asset.location) if asset is not None else None
+        if snapshot is None or fqn is None:
+            raise MetricViewNotFoundError(
+                'This asset holds no metric view definition.', assetId=str(asset_id)
+            )
+        baseline, drift = MetricViewBaselinesManager(self._db).last_result(fqn)
+        return MetricViewRead(
+            definition=snapshot.definition or '',
+            metric_view=snapshot.spec,
+            links=(
+                self._links.list_for_metric_view(fqn, snapshot.spec) if include_links
+                else MetricViewLinks(view_entity_id=metric_view_entity_id(fqn))
+            ),
+            baseline=baseline,
+            drift=drift,
+            synced_at=snapshot.synced_at,
+        )
+
     def get_for_asset(
         self, asset_id: UUID, ws_client: Optional[WorkspaceClient],
         user_email: Optional[str] = None,
         include_links: bool = True,
     ) -> MetricViewRead:
-        """The metric view an asset points at (its ``location`` is the view's FQN).
+        """The metric view an asset points at (its ``location`` is the view's FQN),
+        read live from Unity Catalog: the explicit check
+        (``POST /api/assets/{id}/metric-view/check``), not a page view.
 
-        The spec read is stored on a Metric View asset with its measure
-        fingerprints (``metric_view_consistency_manager.store_metric_view``).
+        The spec and YAML read are stored on a Metric View asset with its measure
+        fingerprints (``metric_view_consistency_manager.store_metric_view``), which
+        refreshes the snapshot ``get_snapshot`` returns.
 
         ``ws_client`` is the requesting user's client, so Unity Catalog decides
         whether they may read the definition. The definition read is checked
@@ -103,7 +136,7 @@ class MetricViewsManager:
             )
         definition = getattr(table, 'view_definition', None) or ''
         spec = parse_metric_view_definition(definition)
-        self._store_fingerprints(asset, spec)
+        self._store_fingerprints(asset, spec, definition)
         baseline, drift = MetricViewBaselinesManager(self._db).check(
             fqn, spec, asset_id=asset_id, user_email=user_email,
         )
@@ -117,9 +150,10 @@ class MetricViewsManager:
             baseline=baseline,
             drift=drift,
             refresh=read_refresh_state(ws_client, table, spec),
+            synced_at=getattr(metric_view_snapshot(asset.properties), 'synced_at', None),
         )
 
-    def _store_fingerprints(self, asset, spec) -> None:
+    def _store_fingerprints(self, asset, spec, definition: Optional[str] = None) -> None:
         """Refresh the spec and measure fingerprints stored on a Metric View asset (#1263).
 
         Never fails the read: an error is logged and the stored ones stay as they were.
@@ -129,7 +163,7 @@ class MetricViewsManager:
             return
         try:
             with self._db.begin_nested():
-                store_metric_view(self._db, asset, spec)
+                store_metric_view(self._db, asset, spec, definition)
         except Exception:
             logger.warning("Could not store the fingerprints of metric view asset %s",
                            asset.id, exc_info=True)

@@ -1253,7 +1253,8 @@
       "title": "Zoekengine",
       "backend": "Backend (gevraagd / actief)",
       "engine": "Engine (gevraagd / actief)",
-      "reason": "Reden voor terugval"
+      "reason": "Reden voor terugval",
+      "lastProbe": "Laatste controle"
     }
   },
   "ontologyLibrary": {

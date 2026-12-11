@@ -551,8 +551,18 @@ def search_index_items(
     return items
 
 
+# Transaction-scoped advisory lock: replicas serialize full rebuilds of search_documents.
+SEARCH_REBUILD_LOCK_KEY = 866001
+
+
 def replace_all(db: Session, items: Iterable[SearchIndexItem]) -> int:
-    """Full rebuild: clear the table and re-insert all items (one transaction)."""
+    """Full rebuild: clear the table and re-insert all items (one transaction).
+
+    On Postgres the transaction first takes SEARCH_REBUILD_LOCK_KEY, so two replicas
+    re-syncing at once run one after the other (released at commit).
+    """
+    if db.get_bind().dialect.name == "postgresql":
+        db.execute(text("SELECT pg_advisory_xact_lock(:k)"), {"k": SEARCH_REBUILD_LOCK_KEY})
     db.execute(text("DELETE FROM search_documents"))
     return upsert_documents(db, items)
 

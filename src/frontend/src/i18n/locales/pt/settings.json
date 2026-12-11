@@ -1253,7 +1253,8 @@
       "title": "Motor de pesquisa",
       "backend": "Backend (solicitado / ativo)",
       "engine": "Motor (solicitado / ativo)",
-      "reason": "Motivo do fallback"
+      "reason": "Motivo do fallback",
+      "lastProbe": "Última verificação"
     }
   },
   "ontologyLibrary": {

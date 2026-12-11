@@ -1235,7 +1235,8 @@
       "title": "Motor de búsqueda",
       "backend": "Backend (solicitado / activo)",
       "engine": "Motor (solicitado / activo)",
-      "reason": "Motivo del respaldo"
+      "reason": "Motivo del respaldo",
+      "lastProbe": "Última comprobación"
     }
   },
   "ontologyLibrary": {

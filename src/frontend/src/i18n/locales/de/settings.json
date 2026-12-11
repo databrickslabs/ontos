@@ -1235,7 +1235,8 @@
       "title": "Suchmaschine",
       "backend": "Backend (angefordert / aktiv)",
       "engine": "Engine (angefordert / aktiv)",
-      "reason": "Grund für den Fallback"
+      "reason": "Grund für den Fallback",
+      "lastProbe": "Letzte Prüfung"
     }
   },
   "ontologyLibrary": {

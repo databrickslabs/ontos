@@ -361,6 +361,9 @@ async def shutdown_event():
     logger.info("Running application shutdown event...")
     # stop() joins the scheduler thread and drains the runs: not on the event loop.
     await asyncio.to_thread(_stop_workflow_scheduler)
+    search_manager = getattr(app.state, "search_manager", None)
+    if search_manager is not None:
+        search_manager.stop()  # the supervisor is a daemon thread; stop() ends its loop
     logger.info("Application shutdown complete.")
 
 # --- FastAPI App Instantiation (AFTER defining lifecycle functions) ---

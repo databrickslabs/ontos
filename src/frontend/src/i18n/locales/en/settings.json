@@ -1253,7 +1253,8 @@
       "title": "Search engine",
       "backend": "Backend (requested / active)",
       "engine": "Engine (requested / active)",
-      "reason": "Fallback reason"
+      "reason": "Fallback reason",
+      "lastProbe": "Last probe"
     }
   },
   "ontologyLibrary": {

@@ -17,8 +17,11 @@ hooks) don't care which is active:
 """
 from __future__ import annotations
 
+import functools
 from abc import ABC, abstractmethod
 from typing import Any, Callable, Dict, Iterable, List, Optional
+
+from sqlalchemy.exc import InterfaceError, OperationalError
 
 from src.common.logging import get_logger
 from src.common.search_interfaces import SearchIndexItem
@@ -138,6 +141,23 @@ class InMemoryBackend(SearchBackend):
         self._m.index = list(items)
 
 
+def _is_connectivity_error(exc: BaseException) -> bool:
+    """A database that can't be reached or dropped the connection (not a bad query)."""
+    return isinstance(exc, (OperationalError, InterfaceError))
+
+
+def _reports_connectivity(method):
+    """Report connectivity failures to the manager (it may fall back to memory)."""
+    @functools.wraps(method)
+    def wrapper(self, *args, **kwargs):
+        try:
+            return method(self, *args, **kwargs)
+        except Exception as e:
+            self._report_failure(e)
+            raise
+    return wrapper
+
+
 class PostgresBackend(SearchBackend):
     """DB-backed search over the search_documents table, ranked by the
     advanced-search Settings exactly like the in-memory scorer."""
@@ -148,6 +168,7 @@ class PostgresBackend(SearchBackend):
         config_provider: Optional[Callable[[], Any]] = None,
         engine_name: str = "auto",
         trgm_threshold: float = 0.45,
+        on_failure: Optional[Callable[[Any, Exception], None]] = None,
     ):
         # session_factory() -> context manager yielding a Session (get_db_session).
         # config_provider() -> the current SearchConfig (hot-reloaded per call), so
@@ -156,8 +177,18 @@ class PostgresBackend(SearchBackend):
         self._config_provider = config_provider
         self._engine_name = engine_name
         self._trgm_threshold = trgm_threshold
+        # Called as on_failure(backend, exc) for connectivity errors only.
+        self._on_failure = on_failure
         self.engine = None  # SearchEngine, set by prepare()
         self.unusable_reason: Optional[str] = None  # set when the database can't be used
+
+    def _report_failure(self, exc: BaseException) -> None:
+        if self._on_failure is None or not _is_connectivity_error(exc):
+            return
+        try:
+            self._on_failure(self, exc)
+        except Exception:
+            logger.exception("search backend failure callback raised")
 
     def prepare(self) -> None:
         """Detect the engine from installed extensions and ensure its indexes.
@@ -237,6 +268,7 @@ class PostgresBackend(SearchBackend):
                 search_repository.upsert_documents(db, rows)
         except Exception as e:  # best-effort incremental sync; periodic reindex is the backstop
             logger.warning(f"PostgresBackend.upsert failed for {len(rows)} item(s): {e}")
+            self._report_failure(e)
 
     def remove(self, item_id: str) -> None:
         from src.repositories import search_repository
@@ -245,6 +277,7 @@ class PostgresBackend(SearchBackend):
                 search_repository.delete_document(db, item_id)
         except Exception as e:
             logger.warning(f"PostgresBackend.remove failed for {item_id}: {e}")
+            self._report_failure(e)
 
     def rebuild(self, items: Iterable[SearchIndexItem]) -> None:
         from src.repositories import search_repository
@@ -252,6 +285,10 @@ class PostgresBackend(SearchBackend):
         with self._session_factory() as db:
             search_repository.replace_all(db, rows)
         logger.info(f"PostgresBackend: rebuilt search_documents with {len(rows)} items.")
+
+
+for _name in ("search", "match_ids", "search_items", "indexed_types"):
+    setattr(PostgresBackend, _name, _reports_connectivity(getattr(PostgresBackend, _name)))
 
 
 def create_backend(
@@ -264,6 +301,7 @@ def create_backend(
         return PostgresBackend(
             get_db_session, config_provider=lambda: manager.config,
             engine_name=engine_name, trgm_threshold=trgm_threshold,
+            on_failure=getattr(manager, "_postgres_failed", None),
         )
     logger.info("SearchManager using InMemoryBackend (in-process index).")
     return InMemoryBackend(manager)

@@ -65,6 +65,16 @@ def _loader():
     return loader
 
 
+def _no_sleep(**overrides):
+    """SearchManager kwargs with no background thread and no real waits."""
+    kwargs = dict(
+        searchable_managers=[], config_loader=_loader(),
+        wait=lambda seconds: False, startup_retry_delays=(), supervise=False,
+    )
+    kwargs.update(overrides)
+    return kwargs
+
+
 def test_unusable_postgres_falls_back_to_memory_and_says_so(monkeypatch):
     monkeypatch.setattr("src.common.config.get_settings", lambda: _settings("postgres", "auto"))
 
@@ -73,7 +83,7 @@ def test_unusable_postgres_falls_back_to_memory_and_says_so(monkeypatch):
         self.unusable_reason = "Postgres search backend not usable (OperationalError)"
 
     monkeypatch.setattr(search_backend.PostgresBackend, "prepare", broken_prepare)
-    manager = SearchManager(searchable_managers=[], config_loader=_loader())
+    manager = SearchManager(**_no_sleep())
     assert isinstance(manager.backend, search_backend.InMemoryBackend)
     status = manager.search_status()
     assert status["backend_requested"] == "postgres"
@@ -88,7 +98,7 @@ def test_bad_engine_on_postgres_keeps_postgres_and_reports_the_reason(monkeypatc
         lambda session_factory, requested: choose_engine(requested, {"pg_trgm"}),
     )
     monkeypatch.setattr(SearchManager, "build_index", lambda self: None)
-    manager = SearchManager(searchable_managers=[], config_loader=_loader())
+    manager = SearchManager(**_no_sleep())
     assert isinstance(manager.backend, search_backend.PostgresBackend)
     status = manager.search_status()
     assert status["backend_active"] == "postgres"

@@ -156,6 +156,8 @@ export interface SearchEngineStatus {
     trgm?: boolean;
     lakebase_installed?: string[];
     reason?: string | null;
+    probe_last_at?: string | null;
+    probe_last_outcome?: string | null;
     status?: string;
 }
 

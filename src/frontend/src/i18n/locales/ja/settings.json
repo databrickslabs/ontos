@@ -1235,7 +1235,8 @@
       "title": "検索エンジン",
       "backend": "バックエンド（指定 / 使用中）",
       "engine": "エンジン（指定 / 使用中）",
-      "reason": "フォールバックの理由"
+      "reason": "フォールバックの理由",
+      "lastProbe": "最終確認"
     }
   },
   "ontologyLibrary": {

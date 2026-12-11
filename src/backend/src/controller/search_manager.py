@@ -1,7 +1,9 @@
 from __future__ import annotations # Ensure forward references work
 from dataclasses import dataclass
-from typing import Any, Dict, List, Optional, Iterable, Set, TYPE_CHECKING
+from typing import Any, Callable, Dict, List, Optional, Iterable, Set, TYPE_CHECKING
 import re
+import threading
+from datetime import datetime, timezone
 
 # Import Search Interfaces
 from src.common.search_interfaces import SearchableAsset, SearchIndexItem
@@ -54,7 +56,14 @@ class SearchManager:
     def __init__(
         self,
         searchable_managers: Iterable[SearchableAsset],
-        config_loader: Optional[SearchConfigLoader] = None
+        config_loader: Optional[SearchConfigLoader] = None,
+        *,
+        probe: Optional[Callable[[], Any]] = None,
+        wait: Optional[Callable[[float], bool]] = None,
+        startup_retry_delays: Iterable[float] = (1.0, 3.0),
+        reprobe_base_seconds: float = 30.0,
+        reprobe_max_seconds: float = 300.0,
+        supervise: bool = True,
     ):
         """
         Initialize search manager with a collection of pre-instantiated searchable asset managers.
@@ -79,18 +88,37 @@ class SearchManager:
             backend_name = "memory"
         self._backend_requested = (backend_name or "memory").strip().lower()
         self._engine_requested = (engine_name or "auto").strip().lower() or "auto"
+        self._engine_name = engine_name
+        self._trgm_threshold = trgm_threshold
+
+        # Recovery state: probe injection and timing are parameters so tests never sleep.
+        self._stop = threading.Event()
+        self._wake = threading.Event()          # a live Postgres backend reported a failure
+        self._write_lock = threading.RLock()    # writes and backend switches are serialized
+        self._wait: Callable[[float], bool] = wait if wait is not None else self._stop.wait
+        self._probe: Callable[[], Any] = probe if probe is not None else self._probe_postgres
+        self._startup_retry_delays = tuple(startup_retry_delays)
+        self._reprobe_base = float(reprobe_base_seconds)
+        self._reprobe_max = float(reprobe_max_seconds)
+        self._probe_last_at: Optional[str] = None
+        self._probe_last_outcome: Optional[str] = None
+        self._last_failure: Optional[str] = None
         self._backend_fallback_reason: Optional[str] = None
-        self._backend = create_backend(self, backend_name, engine_name, trgm_threshold)
-        if isinstance(self._backend, PostgresBackend):
+
+        if self._backend_requested == "postgres":
             # Engine detection + engine-specific indexes, before the backfill below.
-            self._backend.prepare()
-            if self._backend.unusable_reason:
+            backend, error = self._probe_with_retries()
+            if backend is not None:
+                self._backend = backend
+            else:
                 # The database can't serve search: keep search working in memory.
                 self._backend_fallback_reason = (
-                    f"{self._backend.unusable_reason}; using the in-memory backend"
+                    f"Postgres search backend not usable ({error}); using the in-memory backend"
                 )
                 logger.error(f"Search falls back to the in-memory backend: {self._backend_fallback_reason}")
                 self._backend = create_backend(self, "memory", engine_name, trgm_threshold)
+        else:
+            self._backend = create_backend(self, backend_name, engine_name, trgm_threshold)
 
         logger.info(
             f"SearchManager initialized with {len(self.searchable_managers)} managers "
@@ -98,6 +126,11 @@ class SearchManager:
         )
 
         self.build_index() # Build index after receiving managers
+
+        if supervise and self._backend_requested == "postgres":
+            threading.Thread(
+                target=self._supervise, name="search-backend-supervisor", daemon=True,
+            ).start()
 
     @property
     def backend(self):
@@ -114,6 +147,8 @@ class SearchManager:
         status["engine_requested"] = status.get("engine_requested") or self._engine_requested
         reasons = [r for r in (self._backend_fallback_reason, status.get("reason")) if r]
         status["reason"] = "; ".join(reasons) or None
+        status["probe_last_at"] = self._probe_last_at
+        status["probe_last_outcome"] = self._probe_last_outcome
         return status
 
     def _uses_postgres(self) -> bool:
@@ -147,25 +182,26 @@ class SearchManager:
             return bool(getattr(item, 'feature_id', None))
         return self._is_item_enabled(item)
 
-    def build_index(self):
-        """Builds or rebuilds the search index by querying searchable managers."""
-        logger.info(f"Building search index from {len(self.searchable_managers)} managers...")
-        new_index: List[SearchIndexItem] = []
-        uses_postgres = self._uses_postgres()
-
+    def _collect_items(self, uses_postgres: bool) -> List[SearchIndexItem]:
+        """Items of every searchable manager that belong in the index."""
+        items: List[SearchIndexItem] = []
         for manager in self.searchable_managers:
             manager_name = manager.__class__.__name__
             try:
-                items = manager.get_search_index_items()
-                for item in items:
+                for item in manager.get_search_index_items():
                     if not self._is_item_indexable(item, uses_postgres):
                         logger.debug(f"Skipping item {item.id} from {manager_name} (disabled or missing feature_id)")
                         continue
-                    new_index.append(item)
+                    items.append(item)
             except Exception as e:
                 logger.error(f"Failed to get search items from {manager_name}: {e}", exc_info=True)
+        return items
 
-        self.index = new_index
+    def build_index(self):
+        """Builds or rebuilds the search index by querying searchable managers."""
+        logger.info(f"Building search index from {len(self.searchable_managers)} managers...")
+        uses_postgres = self._uses_postgres()
+        self.index = self._collect_items(uses_postgres)
         logger.info(f"Search index build complete. Total items: {len(self.index)}")
 
         # Postgres backend: backfill the search_documents table, then drop the
@@ -179,28 +215,149 @@ class SearchManager:
 
     def upsert_item(self, item: SearchIndexItem) -> None:
         """Insert or update a single item in the active backend's index."""
-        if not self._is_item_indexable(item, self._uses_postgres()):
-            logger.debug(f"upsert_item: skipping {item.id} (disabled or missing feature_id)")
-            # A now-disabled item should also be removed if present.
-            self._backend.remove(item.id)
-            return
-        self._backend.upsert([item])
+        with self._write_lock:
+            if not self._is_item_indexable(item, self._uses_postgres()):
+                logger.debug(f"upsert_item: skipping {item.id} (disabled or missing feature_id)")
+                # A now-disabled item should also be removed if present.
+                self._backend.remove(item.id)
+                return
+            self._backend.upsert([item])
 
     def upsert_items(self, items: List[SearchIndexItem]) -> None:
         """Insert or update several items in one backend call; disabled items are removed."""
         enabled: List[SearchIndexItem] = []
-        uses_postgres = self._uses_postgres()
-        for item in items:
-            if self._is_item_indexable(item, uses_postgres):
-                enabled.append(item)
-            else:
-                self._backend.remove(item.id)
-        if enabled:
-            self._backend.upsert(enabled)
+        with self._write_lock:
+            uses_postgres = self._uses_postgres()
+            for item in items:
+                if self._is_item_indexable(item, uses_postgres):
+                    enabled.append(item)
+                else:
+                    self._backend.remove(item.id)
+            if enabled:
+                self._backend.upsert(enabled)
 
     def remove_item(self, item_id: str) -> None:
         """Remove an item from the active backend's index. No-op if not found."""
-        self._backend.remove(item_id)
+        with self._write_lock:
+            self._backend.remove(item_id)
+
+    # --- Postgres availability: bounded retry, memory fallback, background re-probe ---
+
+    def _probe_postgres(self):
+        """One probe of the Postgres backend (engine detection, indexes). Raises on failure."""
+        backend = create_backend(self, "postgres", self._engine_name, self._trgm_threshold)
+        backend.prepare()
+        if backend.unusable_reason:
+            raise RuntimeError(backend.unusable_reason)
+        return backend
+
+    def _record_probe(self, ok: bool, error: Optional[str]) -> None:
+        self._probe_last_at = datetime.now(timezone.utc).isoformat()
+        self._probe_last_outcome = "ok" if ok else f"failed: {error}"
+
+    def _probe_with_retries(self):
+        """The first attempt, then one retry per startup delay. Returns (backend, error)."""
+        error: Optional[str] = None
+        for delay in (0.0,) + self._startup_retry_delays:
+            if delay and self._wait(delay):
+                return None, "stopped"
+            try:
+                backend = self._probe()
+            except Exception as e:
+                error = f"{type(e).__name__}: {e}"
+                logger.warning(f"Postgres search probe failed: {error}")
+                self._record_probe(False, error)
+                continue
+            self._record_probe(True, None)
+            return backend, None
+        return None, error
+
+    def _fall_back_to_memory(self, error: str) -> None:
+        with self._write_lock:
+            self._backend = create_backend(self, "memory", self._engine_name, self._trgm_threshold)
+            self._backend_fallback_reason = (
+                f"Postgres search backend not usable ({error}); using the in-memory backend"
+            )
+            logger.error(f"Search falls back to the in-memory backend: {error}")
+            self.build_index()
+
+    def _switch_to_postgres(self, backend) -> bool:
+        """Full reconcile into search_documents, then serve from Postgres.
+
+        Writes are held off (write lock) while the table is rebuilt from the managers'
+        current state, and the rebuild holds the advisory lock. Writes made while this
+        replica was on memory never reached the table, so a stale-row sweep alone
+        would not be enough.
+        """
+        with self._write_lock:
+            try:
+                items = self._collect_items(uses_postgres=True)
+                backend.rebuild(items)
+            except Exception as e:
+                error = f"resync failed: {type(e).__name__}: {e}"
+                logger.error(f"Switch back to Postgres aborted: {error}")
+                self._record_probe(False, error)
+                return False
+            self._backend = backend
+            self.index = []
+            self._backend_fallback_reason = None
+            self._last_failure = None
+            self._record_probe(True, None)
+        logger.info(f"Search switched back to Postgres ({len(items)} items reconciled).")
+        return True
+
+    def _reprobe_until_recovered(self, wait: Callable[[float], bool]) -> bool:
+        """Memory fallback: re-probe Postgres with exponential backoff (base, doubling,
+        capped at max) until it can serve again. Returns False if stopped first."""
+        delay = self._reprobe_base
+        while True:
+            if wait(delay):
+                return False
+            try:
+                backend = self._probe()
+            except Exception as e:
+                self._record_probe(False, f"{type(e).__name__}: {e}")
+                delay = min(delay * 2, self._reprobe_max)
+                continue
+            if self._switch_to_postgres(backend):
+                return True
+            delay = min(delay * 2, self._reprobe_max)
+
+    def _recover_from_postgres_failure(self) -> None:
+        """The active Postgres backend reported a connectivity failure: the same bounded
+        retry as startup, then memory fallback (the re-probe loop takes over)."""
+        error = self._last_failure or "backend failed"
+        backend, why = self._probe_with_retries()
+        if backend is not None and self._switch_to_postgres(backend):
+            return
+        if why == "stopped":
+            return
+        self._fall_back_to_memory(why or error)
+
+    def _postgres_failed(self, backend, exc: BaseException) -> None:
+        """Called from request and write threads; only wakes the supervisor."""
+        if backend is not self._backend:
+            return  # a backend we already left
+        self._last_failure = f"{type(exc).__name__}: {exc}"
+        logger.error(f"Postgres search backend failed: {self._last_failure}")
+        self._wake.set()
+
+    def _supervise(self) -> None:
+        """Daemon thread: recover from Postgres failures, or re-probe while on memory."""
+        while not self._stop.is_set():
+            if self._uses_postgres():
+                self._wake.wait()
+                self._wake.clear()
+                if self._stop.is_set():
+                    return
+                self._recover_from_postgres_failure()
+            elif not self._reprobe_until_recovered(self._wait):
+                return
+
+    def stop(self) -> None:
+        """Stop the supervisor thread (called on application shutdown)."""
+        self._stop.set()
+        self._wake.set()
 
     # --- in-memory index mutation used by InMemoryBackend ---
     def _index_upsert_local(self, item: SearchIndexItem) -> None:

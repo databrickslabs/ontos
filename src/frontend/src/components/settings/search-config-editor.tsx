@@ -363,6 +363,12 @@ export default function SearchConfigEditor() {
                     <dd>{searchStatus.reason}</dd>
                   </>
                 )}
+                <dt className="text-muted-foreground">{t('settings:search.engine.lastProbe')}</dt>
+                <dd>
+                  {searchStatus.probe_last_at
+                    ? `${searchStatus.probe_last_at} (${searchStatus.probe_last_outcome ?? '-'})`
+                    : '-'}
+                </dd>
               </dl>
             </AlertDescription>
           </Alert>

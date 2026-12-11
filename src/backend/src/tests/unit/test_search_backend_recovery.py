@@ -1,0 +1,216 @@
+"""Postgres search backend recovery: bounded startup retry, memory fallback, background
+re-probe with backoff, reconcile on switch-back, and failure handling after a switch.
+
+Timing is injected (``wait`` and the backoff parameters), and probes are scripted, so
+nothing here sleeps and no database is needed.
+"""
+from unittest.mock import MagicMock
+
+import pytest
+from sqlalchemy.exc import OperationalError
+
+from src.common.search_interfaces import SearchIndexItem
+from src.controller import search_backend
+from src.controller.search_manager import SearchManager
+from src.models.search_config import SearchConfig
+
+
+class FakePg(search_backend.PostgresBackend):
+    """A Postgres backend that records the reconcile instead of touching a database."""
+
+    def __init__(self):
+        self.engine = None
+        self.unusable_reason = None
+        self._on_failure = None
+        self.rebuilt = None
+        self.fail_rebuild = False
+
+    def rebuild(self, items):
+        if self.fail_rebuild:
+            raise RuntimeError("rebuild failed")
+        self.rebuilt = list(items)
+
+    def status(self):
+        return {"backend_active": "postgres", "engine_requested": "auto", "engine_active": "pg",
+                "trgm": False, "lakebase_installed": [], "reason": None}
+
+
+class FakeManager:
+    def __init__(self, items):
+        self._items = items
+
+    def get_search_index_items(self):
+        return list(self._items)
+
+
+def _item(i):
+    return SearchIndexItem(
+        id=f"product::{i}", type="data-product", feature_id="data-products",
+        title=f"Product {i}", description="", link=f"/data-products/{i}",
+    )
+
+
+def _loader():
+    loader = MagicMock()
+    loader.load.return_value = SearchConfig()
+    return loader
+
+
+def _settings(monkeypatch, backend="postgres"):
+    settings = MagicMock()
+    settings.SEARCH_BACKEND = backend
+    settings.SEARCH_ENGINE = "auto"
+    settings.SEARCH_TRGM_THRESHOLD = 0.45
+    monkeypatch.setattr("src.common.config.get_settings", lambda: settings)
+
+
+def scripted(outcomes):
+    """A probe that returns or raises the next scripted outcome; ``calls`` counts them."""
+    outcomes = list(outcomes)
+    calls = []
+
+    def probe():
+        calls.append(1)
+        outcome = outcomes.pop(0)
+        if isinstance(outcome, Exception):
+            raise outcome
+        return outcome
+
+    probe.calls = calls
+    return probe
+
+
+class Clock:
+    """Fake ``wait``: records each requested delay; returns True (stop) after ``stop_after``."""
+
+    def __init__(self, stop_after=None):
+        self.waits = []
+        self.stop_after = stop_after
+
+    def __call__(self, seconds):
+        self.waits.append(seconds)
+        return self.stop_after is not None and len(self.waits) >= self.stop_after
+
+
+def _manager(monkeypatch, probe, clock=None, managers=(), **kwargs):
+    _settings(monkeypatch)
+    return SearchManager(
+        searchable_managers=list(managers), config_loader=_loader(),
+        probe=probe, wait=clock or Clock(), supervise=False, **kwargs,
+    )
+
+
+def test_a_failed_first_probe_is_retried_then_succeeds(monkeypatch):
+    clock = Clock()
+    manager = _manager(
+        monkeypatch, scripted([RuntimeError("blip"), FakePg()]), clock,
+        startup_retry_delays=(1.0, 3.0),
+    )
+    assert isinstance(manager.backend, FakePg)
+    assert clock.waits == [1.0]
+    assert manager.search_status()["backend_active"] == "postgres"
+    assert manager.search_status()["reason"] is None
+
+
+def test_every_startup_attempt_failing_falls_back_to_memory_with_reason(monkeypatch):
+    clock = Clock()
+    probe = scripted([RuntimeError("down")] * 3)
+    manager = _manager(monkeypatch, probe, clock, startup_retry_delays=(1.0, 3.0))
+    assert probe.calls == [1, 1, 1]          # first attempt + two retries
+    assert clock.waits == [1.0, 3.0]
+    assert isinstance(manager.backend, search_backend.InMemoryBackend)
+    status = manager.search_status()
+    assert status["backend_requested"] == "postgres"
+    assert status["backend_active"] == "memory"
+    assert "using the in-memory backend" in status["reason"]
+    assert status["probe_last_outcome"].startswith("failed:")
+
+
+def test_reprobe_switches_back_and_reconciles_the_table(monkeypatch):
+    items = [_item(1), _item(2)]
+    fake_pg = FakePg()
+    clock = Clock()
+    manager = _manager(
+        monkeypatch, scripted([RuntimeError("down"), RuntimeError("still down"), fake_pg]),
+        clock, managers=[FakeManager(items)], startup_retry_delays=(),
+    )
+    assert isinstance(manager.backend, search_backend.InMemoryBackend)
+
+    switched = manager._reprobe_until_recovered(clock)
+
+    assert switched is True
+    assert clock.waits == [30.0, 60.0]  # startup probe, then two backed-off re-probes
+    assert manager.backend is fake_pg
+    assert [i.id for i in fake_pg.rebuilt] == ["product::1", "product::2"]  # full reconcile
+    status = manager.search_status()
+    assert status["backend_active"] == "postgres"
+    assert status["reason"] is None
+    assert status["probe_last_outcome"] == "ok"
+
+
+def test_backoff_doubles_up_to_the_cap_and_stays_on_memory_while_failing(monkeypatch):
+    clock = Clock(stop_after=4)
+    probe = scripted([RuntimeError("down")] * 10)
+    manager = _manager(
+        monkeypatch, scripted([RuntimeError("down")]), clock,
+        startup_retry_delays=(), reprobe_base_seconds=30.0, reprobe_max_seconds=100.0,
+    )
+    manager._probe = probe            # the startup probe already ran; now every re-probe fails
+
+    switched = manager._reprobe_until_recovered(clock)
+
+    assert switched is False
+    assert clock.waits == [30.0, 60.0, 100.0, 100.0]
+    assert probe.calls == [1, 1, 1]   # one re-probe per wait that did not stop
+    assert isinstance(manager.backend, search_backend.InMemoryBackend)
+
+
+def test_a_failed_reconcile_does_not_switch_back(monkeypatch):
+    bad_pg = FakePg()
+    bad_pg.fail_rebuild = True
+    clock = Clock(stop_after=2)
+    manager = _manager(
+        monkeypatch, scripted([RuntimeError("down"), bad_pg, bad_pg]), clock,
+        startup_retry_delays=(),
+    )
+    assert manager._reprobe_until_recovered(clock) is False
+    assert isinstance(manager.backend, search_backend.InMemoryBackend)
+    assert manager.search_status()["probe_last_outcome"].startswith("failed: resync failed")
+
+
+def test_connectivity_failure_after_switch_goes_through_retry_then_fallback(monkeypatch):
+    fake_pg = FakePg()
+    manager = _manager(monkeypatch, scripted([fake_pg]), startup_retry_delays=())
+    assert manager.backend is fake_pg
+    fake_pg._on_failure = manager._postgres_failed   # what create_backend wires in production
+
+    fake_pg._report_failure(OperationalError("SELECT 1", {}, Exception("connection reset")))
+    assert manager._wake.is_set()
+
+    manager._probe = scripted([RuntimeError("still down")])   # the retry fails
+    manager._recover_from_postgres_failure()
+
+    assert isinstance(manager.backend, search_backend.InMemoryBackend)
+    assert "using the in-memory backend" in manager.search_status()["reason"]
+
+
+def test_a_non_connectivity_error_does_not_trigger_fallback(monkeypatch):
+    fake_pg = FakePg()
+    fake_pg._on_failure = MagicMock()
+    fake_pg._report_failure(ValueError("bad query"))
+    fake_pg._on_failure.assert_not_called()
+
+
+def test_a_failure_from_a_backend_we_already_left_is_ignored(monkeypatch):
+    fake_pg = FakePg()
+    manager = _manager(monkeypatch, scripted([fake_pg]), startup_retry_delays=())
+    stale = FakePg()
+    manager._postgres_failed(stale, OperationalError("SELECT 1", {}, Exception("reset")))
+    assert not manager._wake.is_set()
+
+
+def test_stop_ends_the_supervisor_without_waiting(monkeypatch):
+    manager = _manager(monkeypatch, scripted([RuntimeError("down")]), startup_retry_delays=())
+    manager.stop()
+    manager._supervise()              # returns at once: stop is already set
+    assert isinstance(manager.backend, search_backend.InMemoryBackend)

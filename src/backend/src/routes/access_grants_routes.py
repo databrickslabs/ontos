@@ -309,7 +309,7 @@ async def cancel_request(
     manager = get_manager(request, notifications)
     
     try:
-        success = manager.cancel_request(db, str(request_id), current_user.email)
+        success = manager.cancel_request(db, request_id, current_user.email)
         if not success:
             raise HTTPException(status_code=404, detail="Request not found")
     except ValueError as e:

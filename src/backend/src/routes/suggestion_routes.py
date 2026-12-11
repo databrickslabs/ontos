@@ -11,7 +11,7 @@ from src.common.authorization import enforce_feature_permission, get_user_detail
 from src.common.features import FeatureAccessLevel
 from src.common.dependencies import DBSessionDep
 from src.common.logging import get_logger
-from src.common.manager_dependencies import get_data_contracts_manager
+from src.common.manager_dependencies import get_assets_manager, get_data_contracts_manager
 from src.common.ontology_type_names import ONTOS_NS, canonical_type_name
 from src.models.users import UserInfo
 
@@ -120,7 +120,10 @@ def get_link_candidates(
                 user=user_details, contract_scope=contract_scope, contracts_manager=contracts_manager,
             )
         else:
-            candidates, total = _search_assets(db, target_type, search_term, limit)
+            candidates, total = _search_assets(
+                db, target_type, search_term, limit,
+                restrict_to_ids=_accessible_asset_ids(db, request, user_details),
+            )
     except Exception:
         logger.error("Error fetching link candidates for %s", target_type, exc_info=True)
         raise HTTPException(status_code=500, detail="Failed to fetch link candidates")
@@ -145,16 +148,39 @@ def _asset_types(db: Session, target_type: str) -> Dict:
     }
 
 
+def _accessible_asset_ids(db: Session, request: Request, user: UserInfo) -> Optional[List]:
+    """The assets the caller may open, as the asset list scopes them; ``None`` for all.
+
+    ``assets`` READ_WRITE reads every asset; anyone else only assets linked to a
+    data product they can access. Fails closed: no data products manager, no assets.
+    """
+    from src.common.asset_access import get_data_products_manager, user_has_assets_feature
+
+    if user_has_assets_feature(request, user, FeatureAccessLevel.READ_WRITE):
+        return None
+    data_products_manager = get_data_products_manager(request)
+    if data_products_manager is None:
+        return []
+    return get_assets_manager(request).resolve_accessible_asset_ids(
+        db, data_products_manager=data_products_manager, is_admin=False,
+    )
+
+
 def _search_assets(
     db: Session, target_type: str, search_term: str, limit: int,
+    *, restrict_to_ids: Optional[List] = None,
 ) -> Tuple[List[LinkCandidate], int]:
+    """Assets of ``target_type`` matching ``search_term``; ``restrict_to_ids`` (when not
+    ``None``) limits them to the ones the caller may open, before counting."""
     from src.db_models.assets import AssetDb
 
     type_names = _asset_types(db, target_type)
-    if not type_names:
+    if not type_names or restrict_to_ids == []:
         return [], 0
 
     q = db.query(AssetDb).filter(AssetDb.asset_type_id.in_(list(type_names)), AssetDb.status != 'retired')
+    if restrict_to_ids is not None:
+        q = q.filter(AssetDb.id.in_(restrict_to_ids))
     if search_term:
         conditions = []
         for part in search_term.lower().replace('.', ' ').split():

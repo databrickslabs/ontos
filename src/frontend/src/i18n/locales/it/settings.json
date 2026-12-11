@@ -183,9 +183,11 @@
         "label": "Abilita funzionalità AI"
       },
       "endpoint": {
-        "label": "Endpoint LLM",
-        "placeholder": "databricks-claude-sonnet-4-5",
-        "help": "Nome dell'endpoint di serving Databricks per l'LLM."
+        "label": "Model service dell'LLM",
+        "placeholder": "system.ai.claude-sonnet-4-5",
+        "help": "Model service di Unity Gateway, con il nome in tre parti (es. system.ai.claude-sonnet-4-5). L'app ha bisogno di EXECUTE su di esso.",
+        "legacy": "Questo è un serving endpoint legacy; gli endpoint pay-per-token legacy raggiungono la fine del ciclo di vita. Usa invece un model service di Unity Gateway (catalog.schema.service).",
+        "legacyWithSuggestion": "Questo è un serving endpoint legacy; gli endpoint pay-per-token legacy raggiungono la fine del ciclo di vita. Usa invece il model service {{suggestion}}."
       },
       "systemPrompt": {
         "label": "Prompt di sistema",
@@ -424,10 +426,12 @@
         "title": "Sezioni home",
         "description": "Selezionare quali sezioni appaiono nella pagina home per gli utenti con questo ruolo.",
         "labels": {
-          "JOURNEY": "Home per percorso"
+          "JOURNEY": "Home per percorso",
+          "MARKETPLACE": "Home Marketplace"
         },
         "descriptions": {
-          "JOURNEY": "Sostituisce la home completa con Trova, Comprendi, Fidati, Pubblica e Mantieni. Non può essere combinata con altre sezioni."
+          "JOURNEY": "Sostituisce la home completa con Trova, Comprendi, Fidati, Pubblica e Mantieni. Non può essere combinata con altre sezioni.",
+          "MARKETPLACE": "Sostituisce la home page completa con il marketplace. Non può essere combinata con altre sezioni."
         }
       },
       "approvalPrivileges": {
@@ -579,6 +583,62 @@
       "submitFailed": "Impossibile inviare la richiesta di accesso al ruolo",
       "sending": "Invio della richiesta...",
       "send": "Invia richiesta"
+    }
+  },
+  "navigationPresets": {
+    "title": "Preset di navigazione",
+    "help": "Imposta i menu e la home page dei ruoli predefiniti in un solo passaggio. Un preset cambia soltanto ciò che mostrano i menu e la home page, mai i livelli di accesso. I ruoli sono riconosciuti dal nome e ogni ruolo resta modificabile in seguito.",
+    "loadFailed": "Impossibile caricare i preset di navigazione.",
+    "presets": {
+      "essentials": {
+        "name": "Essenziali",
+        "description": "Home per percorso e un menu breve: catalogo, asset e concetti, più revisioni e conformità per steward e governance."
+      },
+      "data-consumer": {
+        "name": "Consumatore di dati",
+        "description": "Home Marketplace per i consumatori di dati, con Marketplace e I miei prodotti nel menu."
+      }
+    },
+    "preview": {
+      "role": "Ruolo",
+      "menu": "Menu dopo l'applicazione",
+      "home": "Home page",
+      "status": "Stato",
+      "menuEmpty": "Nessuna voce di menu",
+      "homeUnchanged": "Invariata",
+      "noAccess": "Non mostrato: il ruolo non ha accesso a {{features}}."
+    },
+    "status": {
+      "changes": "Modifica",
+      "noChange": "Nessuna modifica",
+      "notFound": "Ruolo non trovato"
+    },
+    "actions": {
+      "apply": "Applica preset",
+      "undo": "Annulla ultimo preset"
+    },
+    "nothingToApply": "Tutti i ruoli corrispondono già a questo preset.",
+    "lastApplied": "Ultima applicazione: {{preset}} da {{user}}, {{date}}",
+    "unknownUser": "utente sconosciuto",
+    "confirm": {
+      "applyTitle": "Applicare il preset {{preset}}?",
+      "applyDescription_one": "Questo modifica il menu e la home page di {{count}} ruolo. I livelli di accesso non cambiano e potrai annullare in seguito.",
+      "applyDescription_other": "Questo modifica i menu e le home page di {{count}} ruoli. I livelli di accesso non cambiano e potrai annullare in seguito.",
+      "undoTitle": "Annullare l'ultimo preset?",
+      "undoDescription_one": "Questo ripristina il menu e la home page che {{preset}} ha modificato su {{count}} ruolo.",
+      "undoDescription_other": "Questo ripristina i menu e le home page che {{preset}} ha modificato su {{count}} ruoli."
+    },
+    "applied": "Preset {{preset}} applicato",
+    "nothingChanged": "Niente da modificare",
+    "appliedSummary": "Modificati: {{changed}}, invariati: {{unchanged}}, non trovati: {{missing}}.",
+    "applyFailed": "Impossibile applicare il preset",
+    "undone": "Preset {{preset}} annullato",
+    "undoneSummary": "Ripristinati: {{restored}}, non trovati: {{missing}}.",
+    "undoFailed": "Impossibile annullare il preset",
+    "errors": {
+      "navigation_preset_nothing_to_undo": "Non c'è nessuna applicazione di preset da annullare.",
+      "navigation_preset_unknown": "Questo preset non esiste.",
+      "generic": "La richiesta non è riuscita. Riprova."
     }
   },
   "mcpTokens": {
@@ -1218,6 +1278,55 @@
       "importErrorDescription": "Impossibile importare l'ontologia"
     }
   },
+  "deliveryOutbox": {
+    "title": "Modifiche non ancora consegnate",
+    "description": "Modifiche salvate in Ontos che una modalità di consegna non ha ancora consegnato. Una consegna non riuscita viene ritentata automaticamente, fino a {{max}} tentativi.",
+    "empty": "Tutte le modifiche sono state consegnate.",
+    "loadError": "Impossibile caricare le modifiche non ancora consegnate.",
+    "refresh": "Aggiorna",
+    "deletedEntity": "(non esiste più)",
+    "deliverAgain": "Consegna di nuovo",
+    "noRetry": "Nessun altro tentativo automatico",
+    "attempts": "{{attempts}} di {{max}}",
+    "columns": {
+      "entity": "Entità",
+      "change": "Modifica",
+      "mode": "Modalità",
+      "status": "Stato",
+      "reason": "Motivo",
+      "attempts": "Tentativi",
+      "nextAttempt": "Prossimo tentativo"
+    },
+    "status": {
+      "pending": "In attesa",
+      "failed": "Non riuscita",
+      "delivered": "Consegnata"
+    },
+    "mode": {
+      "direct": "Diretta",
+      "indirect": "Indiretta",
+      "manual": "Manuale"
+    },
+    "change": {
+      "product_create": "Prodotto dati creato",
+      "product_update": "Prodotto dati aggiornato"
+    },
+    "result": {
+      "delivered": "Consegnato.",
+      "skipped": "Niente da consegnare: nessuna modalità attiva si applica.",
+      "pending": "In coda: verrà consegnato a breve.",
+      "failed": "Ancora non consegnato: {{reason}}",
+      "refused": "Impossibile consegnarlo di nuovo."
+    },
+    "reason": {
+      "delivery_git_unavailable": "Il repository Git non è disponibile. Controlla Impostazioni > Git.",
+      "delivery_git_write_failed": "Impossibile scrivere il file nel repository Git.",
+      "delivery_entity_not_found": "L'entità non esiste più.",
+      "delivery_entity_type_unsupported": "Questo tipo di entità non può essere consegnato di nuovo.",
+      "delivery_no_active_mode": "Nessuna modalità di consegna è attiva.",
+      "delivery_failed": "La consegna non è riuscita. I log del server contengono i dettagli."
+    }
+  },
   "delivery": {
     "description": "Configura come le modifiche di governance vengono propagate ai sistemi esterni. Più modalità possono essere attive contemporaneamente.",
     "direct": {
@@ -1302,6 +1411,25 @@
       "data_product_type_default_inactive": "\"{{key}}\" non può essere predefinito e inattivo contemporaneamente. Imposta prima un altro tipo come predefinito."
     }
   },
+  "delivery": {
+    "description": "Configura come le modifiche di governance vengono propagate ai sistemi esterni. Più modalità possono essere attive contemporaneamente.",
+    "direct": {
+      "description": "Applica le modifiche direttamente a Unity Catalog tramite SDK (GRANT, assegnazioni di tag).",
+      "dryRun": "Modalità dry-run (registra le modifiche senza applicarle)",
+      "label": "Modalità diretta"
+    },
+    "indirect": {
+      "description": "Rendi persistenti le modifiche come file YAML in un repository Git per l'integrazione CI/CD.",
+      "gitInfo": "Configura il repository Git nella scheda Git. Le modifiche verranno esportate nel volume UC configurato in /git-export/.",
+      "label": "Modalità indiretta"
+    },
+    "manual": {
+      "description": "Genera notifiche affinché gli amministratori applichino manualmente le modifiche nei sistemi esterni.",
+      "label": "Modalità manuale"
+    },
+    "saveButton": "Impostazioni di consegna salvate correttamente",
+    "title": "Modalità di consegna"
+  },
   "certificationLevels": {
     "title": "Livelli di certificazione",
     "description": "Definisci i livelli di certificazione disponibili per prodotti dati, contratti e asset.",
@@ -1365,6 +1493,7 @@
       "maturity_bulk_skipped_not_stored": "Non salvato: non è stato possibile leggere la tabella",
       "maturity_bulk_evaluation_failed": "Valutazione non riuscita (vedi il log del server)",
       "maturity_bulk_run_failed": "L'esecuzione si è interrotta (vedi il log del server)",
+      "maturity_bulk_authentication_failed": "Interrotta: Unity Catalog ha rifiutato il token (potrebbe essere scaduto); eseguila di nuovo",
       "maturity_bulk_run_in_progress": "Una valutazione in blocco è già in corso.",
       "maturity_bulk_scope_invalid": "L'ambito non è valido."
     }

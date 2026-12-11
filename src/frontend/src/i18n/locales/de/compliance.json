@@ -198,6 +198,10 @@
       "query_failed": "die Abfrage ist fehlgeschlagen",
       "timed_out": "die Abfrage lief beim Zeitlimit noch",
       "budget_exceeded": "der Lauf hat sein Limit an Abfragen auf dem SQL-Warehouse erreicht",
+      "table_no_access": "kein Zugriff auf die Tabelle",
+      "table_not_found": "die Tabelle wurde nicht gefunden",
+      "table_read_failed": "die Tabelle konnte nicht gelesen werden",
+      "table_read_limit": "der Lauf hat sein Limit an Tabellenlesevorgängen erreicht",
       "transient": "das SQL-Warehouse war vorübergehend nicht verfügbar, auch nach erneuten Versuchen",
       "not_found": "die Systemtabelle wurde nicht gefunden (ist das Systemschema aktiviert?)",
       "not_loaded": "Tags werden für diesen Objekttyp noch nicht gelesen"
@@ -260,10 +264,10 @@
     "codes": {
       "llm_check_not_available": "LLM_CHECK wird nur in Compliance-Läufen ausgewertet, im ASSERT.",
       "llm_check_disabled": "Die LLM-Funktionen sind ausgeschaltet, daher schlägt LLM_CHECK fehl.",
-      "llm_check_no_endpoint": "Es ist kein Serving-Endpunkt konfiguriert, daher schlägt LLM_CHECK fehl.",
+      "llm_check_no_endpoint": "Kein Model Service oder Serving-Endpunkt ist konfiguriert, daher schlägt LLM_CHECK fehl.",
       "llm_check_budget_exceeded": "Nicht geprüft: Der Lauf hat sein Budget an Modellaufrufen erreicht.",
       "llm_check_text_too_long": "Nicht geprüft: Der Text ist zu lang.",
-      "llm_check_call_failed": "Der Serving-Endpunkt konnte nicht aufgerufen werden.",
+      "llm_check_call_failed": "Das Modell konnte nicht aufgerufen werden.",
       "llm_check_refused": "Das Modell hat es abgelehnt, den Text zu bewerten.",
       "llm_check_empty_reply": "Das Modell hat keine Antwort geliefert.",
       "llm_check_truncated": "Die Antwort des Modells wurde nicht abgeschlossen.",
@@ -273,7 +277,7 @@
       "rule_evaluation_failed": "Die Regel konnte für diese Entität nicht ausgewertet werden.",
       "llm_check_text_rejected": "Nicht geprüft: Die Sicherheitsprüfung hat den Text markiert (zum Beispiel Anweisungen an das Modell).",
       "llm_check_daily_quota_exceeded": "Nicht geprüft: Sie haben Ihre Modellaufrufe für heute aufgebraucht.",
-      "llm_check_external_endpoint": "Nicht geprüft: LLM_BASE_URL verweist außerhalb dieses Databricks-Workspace, und LLM_CHECK sendet Entitätstexte nur an die Serving-Endpunkte des Workspace."
+      "llm_check_external_endpoint": "Nicht geprüft: LLM_BASE_URL zeigt außerhalb dieses Databricks-Workspaces, und LLM_CHECK sendet Entitätstext nur an die Model Services oder Serving-Endpunkte des Workspaces."
     },
     "errors": {
       "sample_entity_not_found": "Es wurde keine Entität gefunden, auf die die Regel zutrifft. Prüfen Sie den Namen oder lassen Sie ihn leer, um den ersten Treffer zu verwenden.",

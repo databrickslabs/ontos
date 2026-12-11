@@ -42,7 +42,11 @@ from src.models.process_workflows import (
 )
 from src.repositories.process_workflows_repository import process_workflow_repo
 from src.common.logging import get_logger
-from src.common.workflow_step_config import check_condition, check_script_config
+from src.common.workflow_step_config import (
+    SCRIPT_LANGUAGES,
+    check_condition,
+    check_script_config,
+)
 from src.common.quartz_cron import QuartzCronError, validate_schedule
 
 logger = get_logger(__name__)
@@ -112,6 +116,16 @@ def _stored_trigger(trigger: WorkflowTrigger | Dict[str, Any] | None) -> Optiona
     if isinstance(trigger, WorkflowTrigger):
         return json.loads(trigger.stored_config_json())
     return trigger
+
+
+# Trigger types an evaluate_asset_maturity step may run on (#1414 follow-up)
+_MATURITY_STEP_TRIGGER_TYPES = frozenset({TriggerType.SCHEDULED.value, TriggerType.MANUAL.value})
+
+
+def is_maturity_step(step: Any) -> bool:
+    """A step (create model, model or DB row) of type ``evaluate_asset_maturity``."""
+    step_type = getattr(step, 'step_type', None)
+    return getattr(step_type, 'value', step_type) == StepType.EVALUATE_ASSET_MATURITY.value
 
 
 # Value sources the assign_tag step resolves (AssignTagStepHandler._resolve_value_source).
@@ -542,6 +556,20 @@ class WorkflowsManager:
                 ))
         return errors
 
+    @staticmethod
+    def script_step_errors(steps: Iterable[Any]) -> List[CodedMessage]:
+        """Errors of Script steps that can't run: Python, or SQL placeholders that can't be bound.
+
+        Checked on save (``_validate_step_config``) and again when a stored workflow
+        is activated, so one saved before these rules can't be switched on.
+        """
+        errors = []
+        for step in steps:
+            if step.step_type == StepType.SCRIPT:
+                errors.extend(_step_issue(step, issue)
+                              for issue in check_script_config(step.config or {}))
+        return errors
+
     def toggle_active(
         self,
         workflow_id: str,
@@ -852,6 +880,7 @@ class WorkflowsManager:
         for step in workflow.steps:
             step_errors = self._validate_step_config(step)
             errors.extend(step_errors)
+        errors.extend(self.maturity_step_trigger_errors(workflow.trigger, workflow.steps))
 
         errors.extend(self._validate_gate_exemptions(workflow.trigger))
         errors.extend(self.changed_schedule_errors(workflow.trigger, stored_trigger))
@@ -862,6 +891,28 @@ class WorkflowsManager:
             errors=errors,
             warnings=warnings,
         )
+
+    @staticmethod
+    def maturity_step_trigger_errors(
+        trigger: Optional[WorkflowTrigger], steps: Iterable[Any],
+    ) -> List[str]:
+        """``evaluate_asset_maturity`` steps on a trigger other than scheduled or manual.
+
+        The step starts a bulk run over every asset of its scope; on an event trigger it
+        would start one per event (and fail while the previous one runs).
+        """
+        if trigger is None or trigger.type.value in _MATURITY_STEP_TRIGGER_TYPES:
+            return []
+        return [
+            CodedMessage(
+                f"Step '{step.step_id}': the asset maturity evaluation runs on scheduled "
+                "and manual workflows only",
+                'evaluate_asset_maturity_trigger_unsupported',
+                step=step.step_id, triggerType=trigger.type.value,
+            )
+            for step in steps or []
+            if is_maturity_step(step)
+        ]
 
     def trigger_widening_errors(
         self, stored: WorkflowTrigger, new: Optional[WorkflowTrigger],
@@ -1222,6 +1273,17 @@ class WorkflowsManager:
             if not config.get('action'):
                 errors.append(_missing(step, "Entity action step requires 'action' in config", ['action']))
 
+        elif step.step_type == StepType.EVALUATE_ASSET_MATURITY:
+            from src.controller.maturity_bulk_evaluator import (
+                MaturityBulkScopeError,
+                normalize_scope,
+            )
+            try:
+                normalize_scope(config.get('catalog'), config.get('schema_name'))
+            except MaturityBulkScopeError as e:
+                errors.append(CodedMessage(f"Step '{step.step_id}': {e}", e.code,
+                                           step=step.step_id))
+
         return errors
 
     def get_step_type_schemas(self) -> List[StepTypeSchema]:
@@ -1326,14 +1388,16 @@ class WorkflowsManager:
             StepTypeSchema(
                 type=StepType.SCRIPT,
                 name="Script",
-                description="Execute custom Python or SQL script",
+                description="Run a SQL statement on the configured SQL warehouse",
                 icon="code",
                 config_schema={
                     "type": "object",
                     "properties": {
-                        "language": {"type": "string", "enum": ["python", "sql"], "default": "python"},
-                        "code": {"type": "string", "description": "Script code"},
-                        "timeout_seconds": {"type": "integer", "default": 60}
+                        # Python steps are disabled (workflow_step_config)
+                        "language": {
+                            "type": "string", "enum": list(SCRIPT_LANGUAGES), "default": "sql",
+                        },
+                        "code": {"type": "string", "description": "SQL statement"},
                     },
                     "required": ["code"]
                 },
@@ -1602,6 +1666,24 @@ class WorkflowsManager:
                             "description": "The dot-separated path to the principal email in step results (e.g. 'step_results.access_request.on_behalf_of').",
                             "x-visible-when": {"field": "principal_source", "value": "from_variable"},
                         },
+                    },
+                },
+                has_pass_branch=True,
+                has_fail_branch=True,
+            ),
+            StepTypeSchema(
+                type=StepType.EVALUATE_ASSET_MATURITY,
+                name="Evaluate Asset Maturity",
+                description="Run the bulk maturity evaluation of table and view assets, "
+                            "for scheduled and manual workflows.",
+                icon="gauge",
+                config_schema={
+                    "type": "object",
+                    "properties": {
+                        "catalog": {"type": "string", "title": "Catalog",
+                                    "description": "Empty: every catalog"},
+                        "schema_name": {"type": "string", "title": "Schema",
+                                        "description": "Needs a catalog; empty: every schema"},
                     },
                 },
                 has_pass_branch=True,

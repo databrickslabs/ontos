@@ -96,6 +96,7 @@
       "create_asset_review": "Asset-beoordeling",
       "webhook": "Webhook",
       "grant_permissions": "Machtigingen Verlenen",
+      "evaluate_asset_maturity": "Assetvolwassenheid evalueren",
       "on_behalf_of": "Namens",
       "legal_document": "Juridisch Document",
       "acknowledgement_checklist": "Bevestigingschecklist",
@@ -324,25 +325,22 @@
         "sql": "SQL"
       },
       "code": "Code",
-      "pythonPlaceholder": "if not entity.get('description'):\n    result = {'passed': False, 'message': 'Missing description'}",
-      "sqlPlaceholder": "SELECT COUNT(*) FROM ${entity_id}",
-      "timeout": "Time-out (seconden)",
-      "timeoutHelp": "De stap mislukt als het script langer draait.",
-      "variablesTitle": "Beschikbare variabelen",
-      "pythonVariables": {
-        "entity": "De gegevens van de entiteit (een dictionary)",
-        "entity_type": "Het type van de entiteit",
-        "entity_id": "De ID van de entiteit",
-        "entity_name": "De naam van de entiteit",
-        "user_email": "E-mail van de gebruiker die de workflow startte",
-        "step_results": "Resultaten van de stappen die al zijn uitgevoerd, per stap-ID"
-      },
-      "pythonResultHelp": "Stel result in om de tak te kiezen: result = {'passed': False, 'message': '...'} volgt de Fail-tak; zonder result slaagt de stap. Alleen basis-built-ins zijn beschikbaar: geen imports, bestanden of netwerk.",
-      "sqlHelp": "Draait op de SQL-warehouse die in Instellingen is ingesteld. ${variable}-plaatshouders worden vervangen voordat de instructie draait; de stap slaagt als de instructie slaagt. De instructie wacht maximaal 50 seconden.",
+      "sqlPlaceholder": "SELECT COUNT(*) FROM ${entity_id} WHERE owner = ${user_email}",
+      "sqlHelp": "Draait op het SQL-warehouse dat in Instellingen is ingesteld. Elke ${variable} gaat als parameter naar het warehouse en wordt nooit in de SQL geplakt: schrijf hem waar een waarde staat (owner = ${user_email}), of na FROM of JOIN voor een tabelnaam. De stap slaagt wanneer de instructie slaagt. De instructie wacht tot 50 seconden.",
       "errors": {
         "script_code_required": "Voer de code van het script in.",
-        "script_timeout_invalid": "Voer een geheel aantal seconden in, minimaal {{minimum}}.",
         "script_language_unsupported": "De taal \"{{language}}\" wordt niet ondersteund. Ondersteund: {{supported}}."
+      }
+    },
+    "scriptStepSafety": {
+      "placeholderRules": "Een placeholder mag niet tussen aanhalingstekens of backticks staan ('%${entity_name}%'), geen deel zijn van een langere naam (main.${entity_id}) en niet de hele lijst van een IN (...) vormen. Schrijf in plaats daarvan concat('%', ${entity_name}, '%'), IDENTIFIER(concat('main.', ${entity_id})) of array_contains(from_json(${variable}, 'array<string>'), kolom). Ook een getypeerde literal zoals DATE '${entity_name}' accepteert er geen: schrijf CAST('${entity_name}' AS DATE). Voor een tabelnaam op elke andere plek schrijf je IDENTIFIER(${entity_id}): de waarde wordt daarin gebonden.",
+      "errors": {
+        "script_python_disabled": "Python-scriptstappen zijn uitgeschakeld: herschrijf de stap in SQL of verwijder hem.",
+        "script_sql_placeholder_in_quotes": "De placeholder {{placeholder}} staat tussen aanhalingstekens of backticks, waar zijn waarde niet als parameter kan worden meegegeven. Schrijf hem los: name = {{placeholder}}, concat('%', {{placeholder}}, '%') of IDENTIFIER({{placeholder}}).",
+        "script_sql_placeholder_in_identifier": "De placeholder {{placeholder}} is deel van een langere naam. Bouw de naam met IDENTIFIER(...), bijvoorbeeld IDENTIFIER(concat('main.', {{placeholder}})).",
+        "script_sql_placeholder_as_list": "De placeholder {{placeholder}} is de hele lijst van een IN (...), maar zijn waarde is één tekst. Gebruik = {{placeholder}} voor één waarde, of array_contains(from_json({{placeholder}}, 'array<string>'), kolom) voor een JSON-lijst.",
+        "script_sql_placeholder_typed_literal": "De placeholder {{placeholder}} is de tekst van een getypeerde of met voorvoegsel geschreven literal ({{keyword}} '...'), die geen parameter accepteert. Gebruik CAST('{{placeholder}}' AS DATE) (of het type dat je nodig hebt).",
+        "script_sql_placeholder_name_position": "De placeholder {{placeholder}} staat waar de naam van een catalogus of schema hoort (na IN, CATALOG, SCHEMA, DATABASE of USE), waar geen parameter kan staan. Schrijf IDENTIFIER({{placeholder}})."
       }
     },
     "validationIssues": {
@@ -559,6 +557,22 @@
       "previewCancelled": "Voorvertoning geannuleerd"
     }
   },
+  "assetMaturityStep": {
+    "catalog": "Catalogus",
+    "catalogPlaceholder": "Alle catalogi",
+    "schema": "Schema",
+    "schemaPlaceholder": "Alle schema’s (vereist een catalogus)",
+    "help": "Evalueert de volwassenheid van de tabel-, view- en metric-view-assets in dit bereik, zoals Instellingen > Volwassenheidsniveaus, en legt de aantallen vast in het stapresultaat. Gebruik een geplande trigger om het regelmatig uit te voeren.",
+    "identityNote": "De run leest Unity Catalog-tabellen met de identiteit van de app. Deze workflow opslaan, activeren of uitvoeren vereist schrijftoegang tot Instellingen.",
+    "triggerHint": "Deze stap draait alleen in geplande en handmatige workflows.",
+    "allCatalogs": "Alle catalogi",
+    "triggerUnsupported": "Stap '{{step}}' evalueert de assetvolwassenheid, die alleen in geplande en handmatige workflows draait, niet bij {{trigger}}.",
+    "permissionRequired": "Deze workflow voert de evaluatie van de assetvolwassenheid uit. Opslaan, activeren of uitvoeren vereist schrijftoegang tot Instellingen.",
+    "summary": "{{evaluated}} van {{total}} assets geëvalueerd: {{changed}} van niveau veranderd, {{skipped}} overgeslagen, {{errors}} fouten",
+    "errors": {
+      "maturity_bulk_scope_invalid": "Vul een catalogus in voor het schema, zonder punten of backticks."
+    }
+  },
   "entityTypeSelect": {
     "label": "Van toepassing op",
     "helper": "Op welke soorten objecten dit wordt geactiveerd",
@@ -582,6 +596,9 @@
       "tag_not_found": "Tag '{{tag}}' is niet gevonden in de tagcatalogus, dus die is niet toegekend",
       "update_gate_step_not_allowed": "Een {{stepType}}-stap kan niet in een before-update-gate draaien: wat hij doet zou blijven staan als de update wordt geweigerd. Verwijder de stap of verplaats hem naar een on-update-workflow.",
       "approval_rejected": "Verzoek afgewezen",
+      "maturity_bulk_run_in_progress": "Er loopt al een bulkevaluatie van de assetvolwassenheid, dus deze run is niet gestart",
+      "maturity_bulk_scope_invalid": "De catalogus of het schema van de stap is ongeldig",
+      "maturity_bulk_run_failed": "De bulkevaluatie van de assetvolwassenheid is mislukt; de details staan in het serverlog",
       "output_port_contracts_missing": "Publiceren niet mogelijk: de uitvoerpoorten {{ports}} moeten datacontracten toegewezen hebben",
       "output_port_contracts_unapproved": "Publiceren niet mogelijk: deze uitvoerpoorten hebben niet-goedgekeurde contracten: {{ports}}. De contracten moeten eerst worden goedgekeurd.",
       "rule_entity_load_failed": "{{entityType}} {{entityId}} kon niet worden geladen om de regel te evalueren",

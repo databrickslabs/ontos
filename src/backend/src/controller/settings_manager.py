@@ -38,8 +38,12 @@ if TYPE_CHECKING:
 from src.models.notifications import NotificationType, Notification
 from src.models.settings import JobCluster, AppRole, AppRoleCreate, AppRoleUpdate, HomeSection, ApprovalEntity
 from src.models.workflow_installations import WorkflowInstallation
-from src.common.features import get_feature_config, FeatureAccessLevel, get_all_access_levels, APP_FEATURES, ACCESS_LEVEL_ORDER
+from src.common.features import (
+    get_feature_config, FeatureAccessLevel, get_all_access_levels, APP_FEATURES,
+    ACCESS_LEVEL_ORDER, is_known_nav_id,
+)
 from src.common.logging import get_logger
+from src.common.llm_client import is_model_service_name, log_legacy_target, resolve_llm_target
 from src.common.thread_session import ThreadBoundDb, thread_session
 from src.common.api_errors import CodedValueError
 from src.repositories.settings_repository import app_role_repo, role_hierarchy_repo
@@ -201,6 +205,11 @@ class SettingsManager(ThreadBoundDb):
         if self._startup_volume and self._startup_volume != getattr(
                 settings, 'DATABRICKS_VOLUME', None):
             self._settings.DATABRICKS_VOLUME = self._startup_volume
+        # LLM_ENDPOINT as loaded at startup (the app resource or .env), before any stored
+        # override is applied: what clearing the override returns to
+        startup_llm = getattr(settings, 'LLM_ENDPOINT', None)
+        self._startup_llm_endpoint: Optional[str] = (
+            startup_llm.strip() or None if isinstance(startup_llm, str) else None)
         # Available jobs derive from workflows on disk
         self._available_jobs: List[str] = []
         self._installations: Dict[str, WorkflowInstallation] = {}
@@ -351,8 +360,10 @@ class SettingsManager(ThreadBoundDb):
                 logger.debug(f"Loaded LLM_ENABLED from database: {self._settings.LLM_ENABLED}")
             
             if 'LLM_ENDPOINT' in all_settings and all_settings['LLM_ENDPOINT'] is not None:
+                env_endpoint = self._settings.LLM_ENDPOINT
                 self._settings.LLM_ENDPOINT = all_settings['LLM_ENDPOINT']
                 logger.debug(f"Loaded LLM_ENDPOINT from database: {all_settings['LLM_ENDPOINT']}")
+                self._warn_saved_legacy_llm_endpoint(env_endpoint)
             
             if 'LLM_SYSTEM_PROMPT' in all_settings and all_settings['LLM_SYSTEM_PROMPT'] is not None:
                 self._settings.LLM_SYSTEM_PROMPT = all_settings['LLM_SYSTEM_PROMPT']
@@ -487,8 +498,8 @@ class SettingsManager(ThreadBoundDb):
         When role_id is None, the override is cleared and the user's actual group-based
         permissions are used. This stores state in-memory for the backend process lifetime.
 
-        Defense-in-depth: when caller_is_admin is False, the target role_id must intersect
-        with caller_groups (i.e., the user must be a member of a group assigned to that role).
+        Defense-in-depth: when caller_is_admin is False, the user must hold the target role:
+        a group of caller_groups assigned to it, or the user's email in its assigned_users (#1713).
         Admins retain the impersonation power and may set any role_id. Clearing the override
         (role_id=None) is always allowed.
 
@@ -510,11 +521,12 @@ class SettingsManager(ThreadBoundDb):
 
         # Membership validation for non-admin callers
         if not caller_is_admin:
+            from src.controller.authorization_manager import normalize_email, role_matches
+
             group_set = {(g or '').lower() for g in (caller_groups or [])}
-            role_groups = {(g or '').lower() for g in (role.assigned_groups or [])}
-            if not group_set or not role_groups.intersection(group_set):
+            if not role_matches(role, group_set, normalize_email(user_email)):
                 raise PermissionError(
-                    f"User is not a member of any group assigned to role '{role.name}'"
+                    f"User is not assigned to role '{role.name}' by group or by user"
                 )
 
         self._applied_role_overrides[user_email] = role_id
@@ -553,20 +565,27 @@ class SettingsManager(ThreadBoundDb):
             raise ValueError(f"Role with id '{role_id}' not found")
         return role.feature_permissions or {}
 
-    def get_canonical_role_for_groups(self, user_groups: Optional[List[str]]) -> Optional[AppRole]:
+    def get_canonical_role_for_groups(
+        self, user_groups: Optional[List[str]], user_email: Optional[str] = None
+    ) -> Optional[AppRole]:
         """Map a user's groups to the closest configured AppRole.
 
         Algorithm:
-        1) Try direct match via assigned_groups intersection (pick highest-weight role).
+        1) Try direct match via assigned_groups intersection, or the user's email in
+           assigned_users (pick highest-weight role).
         2) If no matches, compute effective permissions from groups and choose the role
            whose permissions are closest (minimum sum of absolute level differences per feature).
         3) Heuristic: if any group contains 'admin' (case-insensitive), prefer Admin role by name.
         """
-        if not user_groups:
+        from src.controller.authorization_manager import normalize_email, role_matches
+
+        user_email_norm = normalize_email(user_email)
+        if not user_groups and not user_email_norm:
             return None
 
         roles = self.list_app_roles()
-        user_group_set = set(user_groups)
+        user_group_set = set(user_groups or [])
+        user_group_lower = {(g or '').lower() for g in user_group_set}
 
         # 3) Admin heuristic first for better UX in local dev
         try:
@@ -582,8 +601,7 @@ class SettingsManager(ThreadBoundDb):
         best_weight = -1
         for role in roles:
             try:
-                role_groups = set(role.assigned_groups or [])
-                if not role_groups.intersection(user_group_set):
+                if not role_matches(role, user_group_lower, user_email_norm):
                     continue
                 weight = sum(ACCESS_LEVEL_ORDER.get(level, 0) for level in (role.feature_permissions or {}).values())
                 if weight > best_weight:
@@ -593,12 +611,17 @@ class SettingsManager(ThreadBoundDb):
                 continue
         if best_role:
             return best_role
+        # Without groups there is nothing to compare; an email only counts by direct match
+        if not user_group_set:
+            return None
 
         # 2) Distance-based fallback using effective permissions
         try:
             from src.controller.authorization_manager import AuthorizationManager
             auth = AuthorizationManager(self)
-            effective = auth.get_user_effective_permissions(list(user_group_set))
+            effective = auth.get_user_effective_permissions(
+                list(user_group_set), user_email=user_email
+            )
             # Normalize feature set
             feature_ids = set(get_feature_config().keys())
             def level_of(perms: Dict[str, FeatureAccessLevel], fid: str) -> int:
@@ -1420,6 +1443,7 @@ class SettingsManager(ThreadBoundDb):
             # LLM settings
             'llm_enabled': self._settings.LLM_ENABLED,
             'llm_endpoint': self._settings.LLM_ENDPOINT,
+            'llm_target': resolve_llm_target(self._settings).as_public_dict(),
             'llm_system_prompt': self._settings.LLM_SYSTEM_PROMPT,
             'llm_disclaimer_text': self._settings.LLM_DISCLAIMER_TEXT,
             # Tag display settings
@@ -1670,6 +1694,10 @@ class SettingsManager(ThreadBoundDb):
             error_summary = f"Failed to update {len(errors)} workflow(s): " + "; ".join(errors)
             raise RuntimeError(error_summary)
 
+    def _env_llm_endpoint(self) -> Optional[str]:
+        """The LLM_ENDPOINT the app started with: what applies once the override is cleared."""
+        return self._startup_llm_endpoint
+
     def _env_volume(self) -> Optional[str]:
         """The volume the app started with (environment or .env): what applies once the
         override is cleared."""
@@ -1752,6 +1780,30 @@ class SettingsManager(ThreadBoundDb):
                            "llm_check_disabled, reinstall the job.",
             }
         return None
+
+    def _warn_saved_legacy_llm_endpoint(self, env_endpoint: Any) -> None:
+        """Log when the saved LLM_ENDPOINT override keeps the app on a legacy endpoint.
+
+        The value saved in Settings wins over the app's ``LLM_ENDPOINT``
+        environment value, so an app redeployed with a Unity Gateway model
+        service would still call the legacy endpoint saved before. The override
+        is kept (it is the admin's choice); this says what to change.
+        """
+        target = resolve_llm_target(self._settings)
+        if not target.deprecated:
+            return
+        env_target = (
+            env_endpoint.strip() if isinstance(env_endpoint, str) and env_endpoint.strip() else None
+        )
+        if env_target and is_model_service_name(env_target):
+            logger.warning(
+                "The LLM endpoint saved in Settings (%r) overrides the app's model service "
+                "%r and is a legacy serving endpoint. Clear it in Settings > General > AI "
+                "to use the model service, or save a model service there.",
+                target.model, env_target,
+            )
+        else:
+            log_legacy_target(target)
 
     def _llm_job_values(self) -> Tuple[Any, Any]:
         """The LLM settings the installed compliance job gets as parameters."""
@@ -1905,10 +1957,12 @@ class SettingsManager(ThreadBoundDb):
             logger.info(f"Updated LLM_ENABLED to: {value}")
         
         if 'llm_endpoint' in settings:
-            value = settings.get('llm_endpoint') or None
+            value = (settings.get('llm_endpoint') or '').strip() or None
             app_settings_repo.set(self._db, 'LLM_ENDPOINT', value)
-            self._settings.LLM_ENDPOINT = value
+            # Clearing the override leaves what a restart would load: the environment value.
+            self._settings.LLM_ENDPOINT = value or self._env_llm_endpoint()
             logger.info(f"Updated LLM_ENDPOINT to: {value}")
+            log_legacy_target(resolve_llm_target(self._settings))
 
         if self._llm_job_values() != llm_values_before:
             warning = self._refresh_llm_job_parameters()
@@ -2226,9 +2280,8 @@ class SettingsManager(ThreadBoundDb):
         # feature config later are filtered out so they never reach the API.
         try:
             hidden_raw = json.loads(getattr(role_db, 'hidden_nav_features', '[]') or '[]')
-            known_features = get_feature_config()
             hidden_nav_features = [
-                f for f in hidden_raw if isinstance(f, str) and f in known_features
+                f for f in hidden_raw if isinstance(f, str) and is_known_nav_id(f)
             ] if isinstance(hidden_raw, list) else []
         except (json.JSONDecodeError, TypeError) as e:
             logger.warning(
@@ -2527,15 +2580,14 @@ class SettingsManager(ThreadBoundDb):
 
     @staticmethod
     def _validate_hidden_nav_features(feature_ids: Optional[List[str]]) -> None:
-        """Refuse feature ids that aren't in the feature configuration (#1325).
+        """Refuse ids that are neither features nor menu entries with their own flag (#1325).
 
         Unlike stale permission keys, these come straight from the role editor, so an
         unknown id is a client error and is answered with a coded 400 instead of
         being dropped silently. Search and My Requests have no feature id and can't
         be hidden per role.
         """
-        feature_config = get_feature_config()
-        unknown = [fid for fid in (feature_ids or []) if fid not in feature_config]
+        unknown = [fid for fid in (feature_ids or []) if not is_known_nav_id(fid)]
         if unknown:
             raise RoleNavFeatureUnknownError(
                 f"Unknown feature ids in hidden_nav_features: {', '.join(map(str, unknown))}",

@@ -388,6 +388,7 @@
       "generate_pdf": "PDF を生成",
       "deliver": "配信",
       "grant_permissions": "権限を付与",
+      "evaluate_asset_maturity": "アセットの成熟度を評価",
       "on_behalf_of": "代理として"
     }
   },
@@ -747,7 +748,12 @@
     "create": "\"{{value}}\" を作成",
     "selectedCount_one": "{{count}} 件のタグを選択中",
     "selectedCount_other": "{{count}} 件のタグを選択中",
-    "selectedOfMax": "{{max}} 件中 {{count}} 件のタグを選択中"
+    "selectedOfMax": "{{max}} 件中 {{count}} 件のタグを選択中",
+    "valueLabel": "値",
+    "valuePlaceholder": "値を入力...",
+    "noValue": "値なし",
+    "valueLoading": "タグの値を読み込んでいます...",
+    "valueUnavailable": "値を利用できません: タグの定義を読み込めませんでした。"
   },
   "userInfo": {
     "actingAs": "{{label}} として操作中（テストモード）",
@@ -756,6 +762,11 @@
     "testPersona": "テストペルソナ",
     "noToken": "トークンなし",
     "noneRealIdentity": "なし（実際の ID）",
+    "testBadge": "テスト",
+    "nowViewingAs": "現在の表示ユーザー",
+    "stopActing": "なりすましを終了（自分の ID に戻る）",
+    "presenterSize": "プレゼンテーション サイズ",
+    "cycleShortcut": "Alt + ] 次のペルソナ、Alt + [ 前のペルソナ",
     "actual": " （実際）",
     "unknownRole": "不明なロール",
     "accessLevel": {
@@ -792,6 +803,20 @@
     "createdSkipped": "作成: {{created}} 件、スキップ: {{skipped}} 件。",
     "createdFailed": "作成: {{created}} 件、失敗: {{failed}} 件。",
     "createdSkippedFailed": "作成: {{created}} 件、スキップ: {{skipped}} 件、失敗: {{failed}} 件。"
+  },
+  "importDelivery": {
+    "notDelivered": "配信: {{delivered}} 件、未配信: {{failed}} 件。",
+    "reason": {
+      "delivery_git_unavailable": "インポートしましたが配信されていません: Git リポジトリを利用できません。設定 > Git を確認してください。",
+      "delivery_git_write_failed": "インポートしましたが配信されていません: Git リポジトリにファイルを書き込めませんでした。",
+      "delivery_entity_not_found": "インポートしましたが配信されていません: インポート後にプロダクトが見つかりませんでした。",
+      "delivery_failed": "インポートしましたが配信されていません。詳細はサーバーログを確認してください。"
+    }
+  },
+  "importDeliveryOutbox": {
+    "pending": "インポートしました。配信はキューに入っており、まもなく実行されます。",
+    "notDelivered": "未配信: {{count}} 件。Ontos が自動で再試行します。",
+    "openSettings": "設定 > 配信モードを開く"
   },
   "deprecation": {
     "reason": "非推奨の理由",

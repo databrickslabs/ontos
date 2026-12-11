@@ -111,9 +111,10 @@ def _where(
     allowed_features: Optional[Iterable[str]],
     disabled_where: str = "",
     allowed_ids_by_type: Optional[Dict[str, Iterable[str]]] = None,
+    types: Optional[Iterable[str]] = None,
 ) -> tuple[str, Dict[str, Any]]:
     """Build the shared candidate WHERE clause + params (filters, permissions,
-    disabled asset types, the per-type allow-list). Query matching is done by the
+    disabled asset types, the per-type allow-list, index types). Query matching is done by the
     scoring CTE, so the allow-list applies before scoring, pagination and facets.
 
     ``allowed_ids_by_type`` (type -> document ids, ``product::<id>``): a
@@ -143,6 +144,9 @@ def _where(
     if type_filter:
         clauses.append("type = :type_filter")
         params["type_filter"] = type_filter
+    if types is not None:
+        clauses.append("type = ANY(:types)")
+        params["types"] = list(types)
     if allowed_features is not None:
         clauses.append("feature_id = ANY(:allowed_features)")
         params["allowed_features"] = list(allowed_features)
@@ -381,6 +385,7 @@ def _row_to_item(row: Any) -> SearchIndexItem:
 def _search_by_tag(
     db: Session, pattern: str, allowed_features: Optional[Iterable[str]], limit: int,
     config: SearchConfig,
+    types: Optional[Iterable[str]] = None,
 ) -> List[SearchIndexItem]:
     """Mirror SearchManager._filter_by_tag: exact match when the pattern has a '/',
     otherwise namespace-prefix match (tag == pattern or starts with 'pattern/')."""
@@ -399,6 +404,9 @@ def _search_by_tag(
     if disabled:
         where.append(disabled)
         params.update(dparams)
+    if types is not None:
+        where.append("type = ANY(:types)")
+        params["types"] = list(types)
     sql = (
         f"SELECT {_COLS} FROM search_documents WHERE {' AND '.join(where)} "
         f"ORDER BY {search_scoring_sql.list_order_sql()} LIMIT :limit"
@@ -412,25 +420,27 @@ def search_index_items(
     *,
     allowed_features: Optional[Iterable[str]] = None,
     limit: int = 200,
+    types: Optional[Iterable[str]] = None,
     config: Optional[SearchConfig] = None,
 ) -> List[SearchIndexItem]:
     """Ranked SearchIndexItems for the REST path (caller applies permission filtering).
 
     Same Settings-driven ranking as ``search``; supports the ``tag:`` prefix like
     the in-memory SearchManager. A query with no searchable terms returns nothing
-    (as ``score_and_rank`` does).
+    (as ``score_and_rank`` does). ``types`` keeps only documents of those index types,
+    in the query itself (so before ``limit``).
     """
     config = config or _default_config()
     limit = max(1, min(limit, 500))
     q = (query or "").strip()
     if q.lower().startswith("tag:"):
-        return _search_by_tag(db, q[4:].strip(), allowed_features, limit, config)
+        return _search_by_tag(db, q[4:].strip(), allowed_features, limit, config, types=types)
 
     tokens = tokenize(q)
     if not tokens:
         return []
     disabled, dparams = search_scoring_sql.disabled_where_only(config)
-    where, params = _where(None, None, allowed_features, disabled)
+    where, params = _where(None, None, allowed_features, disabled, types=types)
     params.update(dparams)
     prefix, sparams, order_by = _matches_cte(config, tokens, where)
     params.update(sparams)
@@ -442,3 +452,8 @@ def replace_all(db: Session, items: Iterable[SearchIndexItem]) -> int:
     """Full rebuild: clear the table and re-insert all items (one transaction)."""
     db.execute(text("DELETE FROM search_documents"))
     return upsert_documents(db, items)
+
+
+def indexed_types(db: Session) -> List[str]:
+    """Distinct document types currently in the search index."""
+    return [r[0] for r in db.execute(text("SELECT DISTINCT type FROM search_documents"))]

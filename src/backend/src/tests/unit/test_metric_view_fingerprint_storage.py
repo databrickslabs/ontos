@@ -78,6 +78,9 @@ class _Connector:
         if path == VIEW:
             # As the Databricks connector reports a metric view
             properties["metric_view"] = parse_metric_view_definition(self.definition)
+            properties["metric_view_definition"] = self.definition
+            properties["delta.enableChangeDataFeed"] = "true"
+            properties["tag_domain"] = "sales"
         return AssetMetadata(
             identifier=path, name=path.rsplit(".", 1)[-1], asset_type=kinds[path],
             connector_type="databricks", properties=properties,
@@ -212,3 +215,30 @@ def test_an_update_from_a_client_keeps_the_stored_definition(db_session, asset_t
 
 def test_without_a_spec_nothing_is_built():
     assert build_stored_metric_view(None) is None
+
+
+def test_an_imported_metric_view_stores_its_yaml_and_sync_time(db_session, asset_types):
+    asset = _import(db_session, _Connector())
+
+    stored = asset.properties[STORE_KEY]
+    assert stored["definition"] == SPEC
+    assert stored["synced_at"]
+    assert "metric_view_definition" not in asset.properties
+
+
+def test_the_platform_settings_are_kept_as_storage_properties(db_session, asset_types):
+    asset = _import(db_session, _Connector())
+
+    # Apart from the business metadata; tag_* entries are tags, not settings
+    assert asset.properties["storage_properties"] == {"delta.enableChangeDataFeed": "true"}
+    assert "delta.enableChangeDataFeed" not in asset.properties
+
+
+def test_a_reimport_with_the_same_spec_refreshes_the_sync_time(db_session, asset_types):
+    asset = _import(db_session, _Connector())
+    first = asset.properties[STORE_KEY]["synced_at"]
+
+    asset = _import(db_session, _Connector())
+
+    assert asset.properties[STORE_KEY]["synced_at"] >= first
+    assert asset.properties[STORE_KEY]["definition"] == SPEC

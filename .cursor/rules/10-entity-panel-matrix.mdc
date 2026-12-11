@@ -195,7 +195,18 @@ Legend: **Y** = show | **—** = hide | **Σ** = summary only
 
 ### Frontend – `asset-detail.tsx`
 
-Use the asset type name to conditionally render panels:
+**Type-specific panels** (what an asset type's properties mean: a metric view's
+measures and dimensions, a table's columns, a policy's enforcement) are **Asset
+Detail Panels** (`GLOSSARY.md`), registered per asset type name in
+`components/assets/detail-panels/registry.tsx`. A handler returns its panels in
+display order and the property keys they show (`claims`); every other property is
+laid out by the generic Properties panel (never as raw JSON, which is behind
+"View raw"), and `storage_properties` gets the collapsed Storage properties panel.
+Add a type's panels there, not inline in the view. Panels render from the asset
+as stored (its snapshot), not from a live platform read
+(`docs/decisions/asset-detail-renders-from-snapshot.md`).
+
+The polymorphic panels below use the asset type name to render conditionally:
 
 ```tsx
 const COST_ELIGIBLE_TYPES = new Set([

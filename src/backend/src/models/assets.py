@@ -559,6 +559,9 @@ METRIC_VIEW_PROPERTY = "metric_view"
 # The metadata key a connector returns a metric view's YAML under, as the platform
 # holds it (stored in METRIC_VIEW_PROPERTY's ``definition``, not as a property)
 METRIC_VIEW_DEFINITION_KEY = "metric_view_definition"
+# The platform's own settings of an imported object (e.g. Delta table properties),
+# kept apart from its business metadata (Storage Properties in GLOSSARY.md)
+STORAGE_PROPERTIES_PROPERTY = "storage_properties"
 # Why the asset's description is not in Unity Catalog: set when writing it there
 # failed, removed when a later write succeeds (see uc_description_sync_manager).
 DESCRIPTION_SYNC_PROPERTY = "uc_description_sync"

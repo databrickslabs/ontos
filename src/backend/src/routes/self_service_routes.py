@@ -32,7 +32,7 @@ from src.db_models.projects import ProjectDb
 from src.controller.catalog_commander_manager import CatalogCommanderManager
 from src.controller.data_contracts_manager import DataContractsManager
 from src.repositories.data_contracts_repository import data_contract_repo
-from src.common.workflow_triggers import get_trigger_registry, TriggerEvent
+from src.common.workflow_triggers import CreateBlockedError, get_trigger_registry, TriggerEvent
 from src.models.process_workflows import TriggerType, EntityType, ExecutionStatus
 
 
@@ -270,7 +270,7 @@ async def self_service_create(
                             {
                                 'step_id': se.step_id,
                                 'passed': se.passed,
-                                'message': se.result_data.get('message') if se.result_data else None,
+                                'message': (se.result_data or {}).get('message') or se.error_message or (None if se.passed else exe.error_message),
                                 'policy_name': se.result_data.get('policy_name') if se.result_data else None,
                             }
                             for se in exe.step_executions
@@ -279,13 +279,8 @@ async def self_service_create(
                 
                 # Block creation if pre-creation validation failed
                 if not pre_passed:
-                    raise HTTPException(
-                        status_code=400,
-                        detail={
-                            'message': 'Pre-creation validation failed',
-                            'workflows': workflow_results,
-                        }
-                    )
+                    blocked = CreateBlockedError(pre_executions, workflows=workflow_results)
+                    raise HTTPException(status_code=400, detail=str(blocked)) from blocked
             except HTTPException:
                 raise
             except Exception as e:
@@ -377,7 +372,7 @@ async def self_service_create(
                             {
                                 'step_id': se.step_id,
                                 'passed': se.passed,
-                                'message': se.result_data.get('message') if se.result_data else None,
+                                'message': (se.result_data or {}).get('message') or se.error_message or (None if se.passed else exe.error_message),
                                 'policy_name': se.result_data.get('policy_name') if se.result_data else None,
                             }
                             for se in exe.step_executions
@@ -386,13 +381,8 @@ async def self_service_create(
                 
                 # Block creation if pre-creation validation failed
                 if not pre_passed:
-                    raise HTTPException(
-                        status_code=400,
-                        detail={
-                            'message': 'Pre-creation validation failed',
-                            'workflows': workflow_results,
-                        }
-                    )
+                    blocked = CreateBlockedError(pre_executions, workflows=workflow_results)
+                    raise HTTPException(status_code=400, detail=str(blocked)) from blocked
             except HTTPException:
                 raise
             except Exception as e:
@@ -489,7 +479,7 @@ async def self_service_create(
                         {
                             'step_id': se.step_id,
                             'passed': se.passed,
-                            'message': se.result_data.get('message') if se.result_data else None,
+                            'message': (se.result_data or {}).get('message') or se.error_message or (None if se.passed else exe.error_message),
                             'policy_name': se.result_data.get('policy_name') if se.result_data else None,
                         }
                         for se in exe.step_executions
@@ -498,13 +488,8 @@ async def self_service_create(
             
             # Block creation if pre-creation validation failed
             if not pre_passed:
-                raise HTTPException(
-                    status_code=400,
-                    detail={
-                        'message': 'Pre-creation validation failed',
-                        'workflows': workflow_results,
-                    }
-                )
+                blocked = CreateBlockedError(pre_executions, workflows=workflow_results)
+                raise HTTPException(status_code=400, detail=str(blocked)) from blocked
         except HTTPException:
             raise
         except Exception as e:

@@ -1,5 +1,7 @@
 {
   "blocked": "Die Statusänderung von {{fromStatus}} zu {{toStatus}} wurde von einem Workflow blockiert: {{reasons}}",
+  "createBlocked": "Die Erstellung wurde von einem Workflow blockiert: {{reasons}}",
+  "updateBlocked": "Die Aktualisierung wurde von einem Workflow blockiert: {{reasons}}",
   "reasons": {
     "waitingForApproval": "wartet auf Genehmigung ({{step}})",
     "entityLoadFailed": "{{entityType}} {{entityId}} konnte zur Auswertung der Regel nicht geladen werden",

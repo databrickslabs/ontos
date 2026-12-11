@@ -1,5 +1,7 @@
 {
   "blocked": "{{fromStatus}} から {{toStatus}} へのステータス変更はワークフローによってブロックされました: {{reasons}}",
+  "createBlocked": "ワークフローによって作成がブロックされました: {{reasons}}",
+  "updateBlocked": "ワークフローによって更新がブロックされました: {{reasons}}",
   "reasons": {
     "waitingForApproval": "承認待ち ({{step}})",
     "entityLoadFailed": "ルールを評価するために {{entityType}} {{entityId}} を読み込めませんでした",

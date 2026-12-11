@@ -1614,16 +1614,12 @@ async def update_contract(
             current_user.email if current_user else None,
         )
         if not pre_passed:
-            raise HTTPException(
-                status_code=400,
-                detail={
-                    'message': 'Pre-update validation failed',
-                    'workflows': [
-                        {'workflow_name': exe.workflow_name, 'status': exe.status.value}
-                        for exe in pre_executions
-                    ],
-                }
+            from src.common.workflow_triggers import UpdateBlockedError
+            blocked = UpdateBlockedError(
+                pre_executions,
+                workflows=[{'workflow_name': exe.workflow_name, 'status': exe.status.value} for exe in pre_executions],
             )
+            raise HTTPException(status_code=400, detail=str(blocked)) from blocked
 
         # Business logic now in manager (delivery handled via DeliveryMixin)
         updated = manager.update_contract_with_relations(

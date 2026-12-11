@@ -403,6 +403,8 @@ class WorkflowsManager:
                 
             except Exception as e:
                 logger.exception(f"Failed to load workflow from YAML: {e}")
+                # Drop what this workflow left uncommitted (a refused save, say), so the next one starts clean
+                self._db.rollback()
                 continue
         
         return result

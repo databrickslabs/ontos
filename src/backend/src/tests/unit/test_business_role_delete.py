@@ -17,6 +17,7 @@ from src.controller.business_roles_manager import (
 from src.db_models.business_owners import BusinessOwnerDb
 from src.db_models.business_roles import BusinessRoleDb
 from src.db_models.process_workflows import ProcessWorkflowDb, WorkflowStepDb
+from src.models.process_workflows import ProcessWorkflowUpdate, StepType, WorkflowStepCreate
 from src.repositories.process_workflows_repository import (
     WorkflowBusinessRoleMissingError,
     _business_role_refs,
@@ -192,6 +193,25 @@ class TestWorkflowSaveLocksBusinessRoles:
         missing = uuid.uuid4()
 
         process_workflow_repo._lock_business_roles(db_session, {missing}, already={missing})
+
+    def test_refused_update_changes_nothing_of_the_workflow(self, db_session):
+        role = _role(db_session)
+        wf = _workflow_referencing(db_session, role, name="Before")
+        version_before = wf.version
+        missing = uuid.uuid4()
+
+        with pytest.raises(WorkflowBusinessRoleMissingError):
+            process_workflow_repo.update(
+                db_session, str(wf.id),
+                ProcessWorkflowUpdate(name="After", steps=[WorkflowStepCreate(
+                    step_id="notify", name="Notify", step_type=StepType.NOTIFICATION,
+                    config={"recipients": [f"business:{missing}"]}, order=0,
+                )]),
+            )
+
+        db_session.refresh(wf)
+        assert wf.name == "Before"
+        assert wf.version == version_before
 
     def test_lock_query_asks_for_key_share_in_id_order(self):
         db = MagicMock()

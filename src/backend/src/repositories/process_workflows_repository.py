@@ -246,6 +246,11 @@ class ProcessWorkflowRepository:
         db_workflow = self.get(db, workflow_id)
         if not db_workflow:
             return None
+
+        # Lock the business roles before any field changes: a refusal then leaves nothing half-applied
+        if workflow.steps is not None:
+            already = _business_role_refs(s.config for s in db_workflow.steps)
+            self._lock_business_roles(db, _business_role_refs(s.config for s in workflow.steps), already=already)
         
         # Update fields
         if workflow.name is not None:
@@ -268,8 +273,6 @@ class ProcessWorkflowRepository:
         
         # Update steps if provided
         if workflow.steps is not None:
-            already = _business_role_refs(s.config for s in db_workflow.steps)
-            self._lock_business_roles(db, _business_role_refs(s.config for s in workflow.steps), already=already)
             self._replace_steps(db, db_workflow, workflow.steps)
 
         db.commit()

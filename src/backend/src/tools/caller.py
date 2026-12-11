@@ -131,6 +131,23 @@ def scope_read_levels(scopes: Any) -> Dict[str, FeatureAccessLevel]:
     return levels
 
 
+def scope_allows(required_scope: Any, alternative_scopes: Any, token_scopes: Any) -> bool:
+    """Whether a token's scopes allow a tool: its own ``required_scope`` (or the
+    ``*`` / ``<prefix>:*`` wildcards), or one of its ``alternative_scopes``. A tool
+    declaring no scope (``None``) is open to any token. (#1871)"""
+    if not required_scope:
+        return True
+    scopes = list(token_scopes or [])
+    if "*" in scopes:
+        return True
+    for wanted in (required_scope, *(alternative_scopes or ())):
+        if wanted in scopes:
+            return True
+        if ":" in wanted and f"{wanted.split(':')[0]}:*" in scopes:
+            return True
+    return False
+
+
 def mcp_api_key_caller(token_info: Any) -> ToolCaller:
     """The caller of an MCP request that has an API key and no forwarded user token.
 

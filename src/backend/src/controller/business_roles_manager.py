@@ -15,12 +15,6 @@ from src.common.logging import get_logger
 logger = get_logger(__name__)
 
 
-class BusinessRoleSystemError(CodedValueError):
-    """A built-in business role: it can't be deleted."""
-
-    code = 'business_role_system'
-
-
 class BusinessRoleInUseError(CodedValueError):
     """A business role still referenced by owner assignments or workflow steps."""
 
@@ -100,26 +94,35 @@ class BusinessRolesManager:
         """Workflows with a step that references this business role (by its ``business:<id>`` token)."""
         from src.db_models.process_workflows import WorkflowStepDb, ProcessWorkflowDb
 
-        search_token = f"business:{role_id}"
-        steps = (
-            db.query(WorkflowStepDb)
-            .filter(WorkflowStepDb.config.contains(search_token))
+        rows = (
+            db.query(ProcessWorkflowDb.id, ProcessWorkflowDb.name)
+            .join(WorkflowStepDb, WorkflowStepDb.workflow_id == ProcessWorkflowDb.id)
+            .filter(WorkflowStepDb.config.contains(f"business:{role_id}"))
+            .distinct()
+            .order_by(ProcessWorkflowDb.name, ProcessWorkflowDb.id)
             .all()
         )
+        return [{"id": str(row.id), "name": row.name} for row in rows]
 
-        workflows = []
-        seen = set()
-        for step in steps:
-            wf = db.query(ProcessWorkflowDb).filter(ProcessWorkflowDb.id == step.workflow_id).first()
-            if wf and str(wf.id) not in seen:
-                seen.add(str(wf.id))
-                workflows.append({"id": str(wf.id), "name": wf.name})
-        return workflows
+    def _lock_role(self, db: Session, role_id: UUID) -> Optional[BusinessRoleDb]:
+        """The role row, locked (SELECT ... FOR UPDATE) until the transaction ends.
 
-    def _in_use_error(self, db: Session, *, db_role: BusinessRoleDb) -> Optional[BusinessRoleInUseError]:
+        A workflow save that references the role takes FOR KEY SHARE on the same row,
+        so the in-use check below and the delete see each other: the save waits, or it
+        sees the delete and is refused.
+        """
+        return (
+            db.query(BusinessRoleDb)
+            .filter(BusinessRoleDb.id == role_id)
+            .with_for_update()
+            .populate_existing()
+            .first()
+        )
+
+    def _in_use_error(self, db: Session, *, role_id: UUID, role_name: str) -> Optional[BusinessRoleInUseError]:
         """The error to raise if the role is still referenced, or None. Inactive and removed assignments count."""
-        owner_assignments = db.query(BusinessOwnerDb).filter(BusinessOwnerDb.role_id == db_role.id).count()
-        workflows = self.get_workflow_usage(db, role_id=db_role.id)
+        owner_assignments = db.query(BusinessOwnerDb).filter(BusinessOwnerDb.role_id == role_id).count()
+        workflows = self.get_workflow_usage(db, role_id=role_id)
         if not owner_assignments and not workflows:
             return None
         parts = []
@@ -128,20 +131,20 @@ class BusinessRolesManager:
         if workflows:
             parts.append(f"{len(workflows)} workflow(s)")
         return BusinessRoleInUseError(
-            f"Business role '{db_role.name}' is still referenced by {' and '.join(parts)} and cannot be deleted.",
+            f"Business role '{role_name}' is still used by {' and '.join(parts)} and cannot be deleted. "
+            "Set it to Deprecated instead: deprecated roles are hidden from new assignments and approver lists, "
+            "and history keeps working.",
             owner_assignments=owner_assignments,
             workflows=workflows,
         )
 
     def delete_role(self, db: Session, *, role_id: UUID) -> BusinessRoleRead:
-        db_role = self._repo.get(db, role_id)
+        db_role = self._lock_role(db, role_id)
         if not db_role:
             raise NotFoundError(f"Business role '{role_id}' not found.")
+        role_name = db_role.name
 
-        if db_role.is_system:
-            raise BusinessRoleSystemError(f"Business role '{db_role.name}' is built in and cannot be deleted.")
-
-        in_use = self._in_use_error(db, db_role=db_role)
+        in_use = self._in_use_error(db, role_id=role_id, role_name=role_name)
         if in_use:
             raise in_use
 
@@ -151,7 +154,7 @@ class BusinessRolesManager:
         except IntegrityError:
             # A reference was added between the check and the delete
             db.rollback()
-            in_use = self._in_use_error(db, db_role=db_role)
+            in_use = self._in_use_error(db, role_id=role_id, role_name=role_name)
             if in_use:
                 raise in_use
             raise

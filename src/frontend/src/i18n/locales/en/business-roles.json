@@ -4,7 +4,12 @@
   "addNew": "Add Role",
   "editRole": "Edit Role",
   "deleteRole": "Delete Role",
-  "deleteSystemDisabled": "Built-in roles cannot be deleted.",
+  "deleteInUse": "This role is still used by {{usage}}, so it can't be deleted. Set it to {{status}} instead: deprecated roles are hidden from new assignments and approver lists, and history keeps working.",
+  "deleteInUseOwners_one": "{{count}} owner assignment",
+  "deleteInUseOwners_other": "{{count}} owner assignments",
+  "deleteInUseWorkflows_one": "{{count}} workflow",
+  "deleteInUseWorkflows_other": "{{count}} workflows",
+  "deleteInUseAnd": " and ",
   "systemBadge": "System",
   "openMenu": "Open menu",
   "table": {
@@ -43,7 +48,7 @@
   },
   "deleteDialog": {
     "title": "Delete Business Role?",
-    "description": "This action cannot be undone. Existing owner assignments using this role may become orphaned.",
+    "description": "This action cannot be undone. A role that is still used by owner assignments or workflows cannot be deleted; set it to {{status}} instead.",
     "cancel": "Cancel",
     "delete": "Delete"
   },

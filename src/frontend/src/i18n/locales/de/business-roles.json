@@ -4,6 +4,12 @@
   "addNew": "Rolle hinzufügen",
   "editRole": "Rolle bearbeiten",
   "deleteRole": "Rolle löschen",
+  "deleteInUse": "Diese Rolle wird noch von {{usage}} verwendet und kann daher nicht gelöscht werden. Setzen Sie sie stattdessen auf {{status}}: Veraltete Rollen werden bei neuen Zuweisungen und Genehmigern nicht mehr angeboten, und der Verlauf bleibt erhalten.",
+  "deleteInUseOwners_one": "{{count}} Owner-Zuweisung",
+  "deleteInUseOwners_other": "{{count}} Owner-Zuweisungen",
+  "deleteInUseWorkflows_one": "{{count}} Workflow",
+  "deleteInUseWorkflows_other": "{{count}} Workflows",
+  "deleteInUseAnd": " und ",
   "systemBadge": "System",
   "openMenu": "Menü öffnen",
   "table": {
@@ -42,7 +48,7 @@
   },
   "deleteDialog": {
     "title": "Geschäftsrolle löschen?",
-    "description": "Diese Aktion kann nicht rückgängig gemacht werden. Bestehende Eigentümerzuweisungen mit dieser Rolle können verwaisen.",
+    "description": "Diese Aktion kann nicht rückgängig gemacht werden. Eine Rolle, die noch von Owner-Zuweisungen oder Workflows verwendet wird, kann nicht gelöscht werden. Setzen Sie sie stattdessen auf {{status}}.",
     "cancel": "Abbrechen",
     "delete": "Löschen"
   },

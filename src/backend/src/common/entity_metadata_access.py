@@ -21,6 +21,13 @@ The ``{entity_type}`` in the path must be one of ``ENTITY_TYPES``, as stored
 ``Asset`` would otherwise be a namespace outside the asset rules. A stored row
 whose type is another casing of ``asset`` gets the asset rules.
 
+An Authority Relation (``entity_type == "authority_relation"``, #1773) follows its
+own feature, as an asset follows ``assets``: reading its notes, links, documents
+and attachments needs ``authority-resolution`` READ_ONLY, changing them needs
+READ_WRITE. Attaching a shared row, or a row of another entity, still needs
+``data-domains`` READ. A row of a relation the user can't read answers as an
+unknown row (404), so a row id doesn't tell whether it exists.
+
 Every other entity type keeps the ``data-domains`` check, run exactly as the
 ``PermissionChecker`` dependency did before. Both checks are dependencies, so
 they run before the request body and the query are validated, as before.
@@ -32,7 +39,7 @@ from fastapi import Depends, HTTPException, Request, status
 
 from src.common.asset_access import (
     ASSETS_FEATURE_ID, AssetNotFoundError, AssetReadDeniedError, AssetWriteDeniedError,
-    ensure_asset_readable, user_has_assets_feature,
+    ensure_asset_readable, user_has_assets_feature, user_has_feature,
 )
 from src.common.api_errors import CodedValueError
 from src.common.authorization import PermissionChecker, get_user_details_from_sdk
@@ -46,6 +53,10 @@ from src.controller.metadata_manager import SHARED_ENTITY_ID
 
 METADATA_FEATURE_ID = "data-domains"
 ASSET_ENTITY_TYPE = "asset"
+# The Authority Resolution feature (``routes/authority_resolution_routes.FEATURE_ID``)
+# and the entity type of its relations (#1773).
+AUTHORITY_FEATURE_ID = "authority-resolution"
+AUTHORITY_ENTITY_TYPE = "authority_relation"
 _ASSETS_WRITE_CHECKER = PermissionChecker(ASSETS_FEATURE_ID, FeatureAccessLevel.READ_WRITE)
 # The entity types the notes, links, documents and costs routes serve: the request
 # models' types and the entity pages that show the metadata panel.
@@ -131,6 +142,11 @@ def _asset_readable(request: Request, db, user_details, entity_id: Optional[str]
     return True
 
 
+def _is_authority_row(owner) -> bool:
+    """Whether a stored row belongs to an Authority Relation (not the shared library)."""
+    return owner is not None and owner[0] == AUTHORITY_ENTITY_TYPE and owner[1] != SHARED_ENTITY_ID
+
+
 def readable_row_filter(request: Request, db, user_details) -> Callable[[str, str], bool]:
     """``(entity_type, entity_id) -> bool``: may the user read a row stored on that entity?
 
@@ -141,8 +157,15 @@ def readable_row_filter(request: Request, db, user_details) -> Callable[[str, st
     ``data-domains`` check covers. One asset lookup per asset and request.
     """
     readable = {}
+    authority_readable = {}
 
     def can_read(entity_type: str, entity_id: str) -> bool:
+        if _is_authority_row((entity_type, entity_id)):
+            if 'read' not in authority_readable:
+                authority_readable['read'] = user_has_feature(
+                    request, user_details, AUTHORITY_FEATURE_ID, FeatureAccessLevel.READ_ONLY,
+                )
+            return authority_readable['read']
         if not _is_asset_row((entity_type, entity_id)):
             return True
         if entity_id not in readable:
@@ -163,6 +186,8 @@ def asset_metadata_log_readable(
     asset's own changes, any casing). Every other type answers yes.
     """
     prefix, _sep, _kind = str(entity_type or '').partition(':')
+    if prefix == AUTHORITY_ENTITY_TYPE:
+        return user_has_feature(request, user_details, AUTHORITY_FEATURE_ID, FeatureAccessLevel.READ_ONLY)
     if not _is_asset(prefix):
         return True
     return _asset_readable(request, db, user_details, entity_id)
@@ -215,6 +240,10 @@ async def _ensure_attached_row_readable(request: Request, db, user_details) -> N
     owner = get_metadata_manager(request).get_row_owner(db, kind=asset_type, id=str(row_id))
     if owner is None or (
         _is_asset_row(owner) and not _asset_readable(request, db, user_details, owner[1])
+    ) or (
+        _is_authority_row(owner) and not user_has_feature(
+            request, user_details, AUTHORITY_FEATURE_ID, FeatureAccessLevel.READ_ONLY,
+        )
     ):
         # An attachment must point at a row the caller may read.
         _refuse(status.HTTP_404_NOT_FOUND, MetadataRowNotFoundError(
@@ -249,6 +278,7 @@ class EntityMetadataPermission:
         self._domain_read_checker = PermissionChecker(
             METADATA_FEATURE_ID, FeatureAccessLevel.READ_ONLY,
         )
+        self._authority_checker = PermissionChecker(AUTHORITY_FEATURE_ID, level)
 
     async def __call__(
         self,
@@ -259,6 +289,12 @@ class EntityMetadataPermission:
     ) -> None:
         entity_type = request.path_params.get('entity_type')
         _ensure_supported_entity_type(entity_type)
+        if entity_type == AUTHORITY_ENTITY_TYPE:
+            await self._authority_checker(request, user_details, auth_manager)
+            if self.attaching:
+                await self._domain_read_checker(request, user_details, auth_manager)
+                await _ensure_attached_row_readable(request, db, user_details)
+            return
         if entity_type != ASSET_ENTITY_TYPE:
             await self._domain_checker(request, user_details, auth_manager)
             if self.attaching:
@@ -313,6 +349,10 @@ class RowMetadataPermission:
         self.level = level
         self.not_found = not_found
         self._domain_checker = PermissionChecker(METADATA_FEATURE_ID, level)
+        self._authority_checker = PermissionChecker(AUTHORITY_FEATURE_ID, level)
+        self._authority_read_checker = PermissionChecker(
+            AUTHORITY_FEATURE_ID, FeatureAccessLevel.READ_ONLY,
+        )
 
     async def __call__(
         self,
@@ -324,6 +364,17 @@ class RowMetadataPermission:
         await self._check(request, db, user_details, auth_manager, self.load_owner(request, db))
 
     async def _check(self, request: Request, db, user_details, auth_manager, owner) -> None:
+        if _is_authority_row(owner):
+            # An unreadable relation answers as an unknown row (404), as an asset does.
+            try:
+                await self._authority_read_checker(request, user_details, auth_manager)
+            except HTTPException as denied:
+                if denied.status_code != status.HTTP_403_FORBIDDEN:
+                    raise
+                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=self.not_found)
+            if self.level != FeatureAccessLevel.READ_ONLY:
+                await self._authority_checker(request, user_details, auth_manager)
+            return
         if not _is_asset_row(owner):
             await self._domain_checker(request, user_details, auth_manager)
             return

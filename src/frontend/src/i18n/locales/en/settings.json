@@ -1248,6 +1248,13 @@
       "dataAssetReview": "Asset Reviews",
       "tag": "Tags",
       "dataDomain": "Data Domains"
+    },
+    "engine": {
+      "title": "Search engine",
+      "backend": "Backend (requested / active)",
+      "engine": "Engine (requested / active)",
+      "reason": "Fallback reason",
+      "lastProbe": "Last probe"
     }
   },
   "ontologyLibrary": {

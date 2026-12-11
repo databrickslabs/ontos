@@ -4,6 +4,7 @@ from typing import Any, Callable, Dict, List, Optional, Iterable, Set, TYPE_CHEC
 import copy
 import re
 import threading
+import types
 from datetime import datetime, timezone
 
 # Import Search Interfaces
@@ -51,6 +52,37 @@ class SearchMatch:
     def total_score(self) -> float:
         """Calculate total score for ranking."""
         return self.boost_score * self.match_quality
+
+
+# Objects from these packages are shared infrastructure (drivers, SDK clients, loggers):
+# they are never copied, and the session references they hold are not rebound.
+_NO_REBIND_MODULES = ("sqlalchemy", "databricks", "pydantic", "threading", "logging", "requests", "httpx")
+
+
+def _rebindable(value) -> bool:
+    cls = type(value)
+    return (
+        hasattr(value, "__dict__")
+        and not isinstance(value, (type, types.ModuleType, types.FunctionType, types.MethodType))
+        and not cls.__module__.startswith(_NO_REBIND_MODULES)
+    )
+
+
+def _rebind_sessions(obj, old, new, memo: dict):
+    """Copy ``obj`` and the app objects reachable through its attributes, replacing
+    every reference to the session ``old`` with ``new``. The originals are untouched.
+    ``memo`` keeps shared and cyclic references pointing at one copy each."""
+    key = id(obj)
+    if key in memo:
+        return memo[key]
+    clone = copy.copy(obj)
+    memo[key] = clone
+    for name, value in list(vars(obj).items()):
+        if value is old:
+            setattr(clone, name, new)
+        elif _rebindable(value):
+            setattr(clone, name, _rebind_sessions(value, old, new, memo))
+    return clone
 
 
 class SearchManager:
@@ -208,13 +240,12 @@ class SearchManager:
 
     @staticmethod
     def _bound_to_session(manager, session):
-        """A shallow copy of ``manager`` whose ``_db`` is ``session``. The shared
-        manager object is not modified."""
-        if not hasattr(manager, "_db"):
+        """A copy of ``manager`` and of the app objects it references, with every
+        reference to its shared session replaced by ``session``. The shared objects
+        are not modified."""
+        if getattr(manager, "_db", None) is None:
             return manager
-        bound = copy.copy(manager)
-        bound._db = session
-        return bound
+        return _rebind_sessions(manager, manager._db, session, {})
 
     def _gather(self, sources, uses_postgres: bool, strict: bool) -> List[SearchIndexItem]:
         items: List[SearchIndexItem] = []
@@ -323,7 +354,13 @@ class SearchManager:
                 f"Postgres search backend not usable ({error}); using the in-memory backend"
             )
             logger.error(f"Search falls back to the in-memory backend: {error}")
-            self.index = self._collect_items(uses_postgres=False, isolated=True)
+            try:
+                self.index = self._collect_items(uses_postgres=False, isolated=True)
+            except Exception as e:
+                # Session open/commit can fail while the database is down. Install the
+                # memory backend anyway; it fills when the sources can read again.
+                logger.error(f"Memory index could not be filled from the sources: {e}")
+                self.index = []
             self._backend = create_backend(self, "memory", self._engine_name, self._trgm_threshold)
 
     def _switch_to_postgres(self, backend) -> bool:

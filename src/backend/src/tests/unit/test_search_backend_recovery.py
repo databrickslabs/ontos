@@ -254,6 +254,75 @@ def test_a_failure_from_a_backend_we_already_left_is_ignored(monkeypatch):
     assert manager._last_failure is None
 
 
+def test_nested_helpers_also_read_through_the_reconcile_session(monkeypatch):
+    """A helper the manager reaches through an attribute holds the request session too;
+    the reconcile must rebind it, not only the manager's own ``_db``."""
+    from contextlib import contextmanager
+
+    request_session = object()
+    opened = []
+
+    @contextmanager
+    def fake_session():
+        session = object()
+        opened.append(session)
+        yield session
+
+    monkeypatch.setattr("src.common.database.get_db_session", fake_session)
+
+    seen = []
+
+    class Helper:
+        def __init__(self):
+            self._db = request_session
+
+        def read(self):
+            seen.append(self._db)
+            return []
+
+    class NestedManager:
+        def __init__(self):
+            self._db = request_session
+            self.helper = Helper()
+
+        def get_search_index_items(self):
+            self.helper.read()
+            seen.append(self._db)
+            return [_item(1)]
+
+    source = NestedManager()
+    clock = Clock()
+    fake_pg = FakePg()
+    manager = _manager(
+        monkeypatch, scripted([RuntimeError("down"), fake_pg]), clock,
+        managers=[source], startup_retry_delays=(),
+    )
+    seen.clear()
+    assert manager._reprobe_until_recovered(clock) is True
+
+    assert len(opened) == 1
+    assert seen and all(s is opened[0] for s in seen)   # manager and helper: own session
+    assert source.helper._db is request_session         # the shared helper is unchanged
+    assert source._db is request_session
+
+
+def test_memory_fallback_installs_even_when_the_reconcile_session_fails(monkeypatch):
+    from contextlib import contextmanager
+
+    @contextmanager
+    def broken_session():
+        raise RuntimeError("cannot open a session while the database is down")
+        yield  # pragma: no cover
+
+    monkeypatch.setattr("src.common.database.get_db_session", broken_session)
+    fake_pg = FakePg()
+    manager = _manager(monkeypatch, scripted([fake_pg]), startup_retry_delays=(),
+                       managers=[FakeManager([_item(1)])])
+    assert manager.backend is fake_pg
+    manager._fall_back_to_memory("connection reset")
+    assert isinstance(manager.backend, search_backend.InMemoryBackend)
+
+
 def test_background_reconcile_reads_through_its_own_session_not_the_request_session(monkeypatch):
     """The re-sync runs on its own session; the manager's shared request session is
     never used from the background thread, and it is not modified."""

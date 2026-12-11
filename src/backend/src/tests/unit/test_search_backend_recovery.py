@@ -254,6 +254,49 @@ def test_a_failure_from_a_backend_we_already_left_is_ignored(monkeypatch):
     assert manager._last_failure is None
 
 
+def test_background_reconcile_reads_through_its_own_session_not_the_request_session(monkeypatch):
+    """The re-sync runs on its own session; the manager's shared request session is
+    never used from the background thread, and it is not modified."""
+    from contextlib import contextmanager
+
+    request_session = object()
+    opened = []
+
+    @contextmanager
+    def fake_session():
+        session = object()
+        opened.append(session)
+        yield session
+
+    monkeypatch.setattr("src.common.database.get_db_session", fake_session)
+
+    seen = []
+
+    class SessionAwareManager:
+        def __init__(self):
+            self._db = request_session
+
+        def get_search_index_items(self):
+            seen.append(self._db)
+            return [_item(1)]
+
+    source = SessionAwareManager()
+    clock = Clock()
+    fake_pg = FakePg()
+    manager = _manager(
+        monkeypatch, scripted([RuntimeError("down"), fake_pg]), clock,
+        managers=[source], startup_retry_delays=(),
+    )
+    seen.clear()  # startup (main thread) reads go through the request session; only the reconcile matters
+    assert manager._reprobe_until_recovered(clock) is True
+
+    assert len(opened) == 1
+    assert seen == [opened[0]]                     # the reconcile used its own session
+    assert all(s is not request_session for s in seen)
+    assert source._db is request_session           # the shared object is unchanged
+    assert [i.id for i in fake_pg.rebuilt] == ["product::1"]
+
+
 def test_stop_ends_background_recovery_without_waiting(monkeypatch):
     manager = _manager(monkeypatch, scripted([RuntimeError("down")]), startup_retry_delays=())
     manager.stop()

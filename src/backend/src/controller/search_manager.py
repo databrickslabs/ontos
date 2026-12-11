@@ -1,6 +1,7 @@
 from __future__ import annotations # Ensure forward references work
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, List, Optional, Iterable, Set, TYPE_CHECKING
+import copy
 import re
 import threading
 from datetime import datetime, timezone
@@ -183,16 +184,41 @@ class SearchManager:
             return bool(getattr(item, 'feature_id', None))
         return self._is_item_enabled(item)
 
-    def _collect_items(self, uses_postgres: bool, strict: bool = False) -> List[SearchIndexItem]:
+    def _collect_items(
+        self, uses_postgres: bool, strict: bool = False, isolated: bool = False,
+    ) -> List[SearchIndexItem]:
         """Items of every searchable manager that belong in the index.
 
         ``strict``: a manager that fails because the database is unreachable raises
         instead of being skipped, so a destructive rebuild never replaces the table
         with a partial list. Other failures (a bug in one manager) are logged and
         skipped, as before; that manager's rows stay missing until it works again.
+
+        ``isolated`` (background reconcile and re-probe): the managers read through
+        a session of this call, opened and closed here. Each manager's shared
+        ``_db`` is never used from another thread; SQLAlchemy sessions aren't
+        thread-safe, and request threads keep using the shared one.
         """
+        if not isolated:
+            return self._gather(self.searchable_managers, uses_postgres, strict)
+        from src.common.database import get_db_session
+        with get_db_session() as session:
+            sources = [self._bound_to_session(m, session) for m in self.searchable_managers]
+            return self._gather(sources, uses_postgres, strict)
+
+    @staticmethod
+    def _bound_to_session(manager, session):
+        """A shallow copy of ``manager`` whose ``_db`` is ``session``. The shared
+        manager object is not modified."""
+        if not hasattr(manager, "_db"):
+            return manager
+        bound = copy.copy(manager)
+        bound._db = session
+        return bound
+
+    def _gather(self, sources, uses_postgres: bool, strict: bool) -> List[SearchIndexItem]:
         items: List[SearchIndexItem] = []
-        for manager in self.searchable_managers:
+        for manager in sources:
             manager_name = manager.__class__.__name__
             try:
                 for item in manager.get_search_index_items():
@@ -297,7 +323,7 @@ class SearchManager:
                 f"Postgres search backend not usable ({error}); using the in-memory backend"
             )
             logger.error(f"Search falls back to the in-memory backend: {error}")
-            self.index = self._collect_items(uses_postgres=False)
+            self.index = self._collect_items(uses_postgres=False, isolated=True)
             self._backend = create_backend(self, "memory", self._engine_name, self._trgm_threshold)
 
     def _switch_to_postgres(self, backend) -> bool:
@@ -310,7 +336,7 @@ class SearchManager:
         """
         with self._write_lock:
             try:
-                items = self._collect_items(uses_postgres=True, strict=True)
+                items = self._collect_items(uses_postgres=True, strict=True, isolated=True)
                 backend.rebuild(items)
             except Exception as e:
                 error = f"resync failed: {type(e).__name__}: {e}"

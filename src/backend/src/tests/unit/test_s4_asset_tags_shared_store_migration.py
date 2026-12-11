@@ -130,3 +130,34 @@ def test_upgrade_stores_only_names_the_tag_model_accepts(tmp_path, migration):
         }
         names = {name for (name,) in conn.execute(text("SELECT name FROM tags")).all()}
         assert all('/' not in name and ' ' not in name and '.' not in name for name in names)
+
+
+def test_an_existing_namespace_in_front_of_the_slash_takes_the_tag(tmp_path, migration):
+    # 'pii/email' files 'email' in the existing 'pii' namespace; no namespace is created
+    engine = create_engine(f"sqlite:///{tmp_path / 'u3d.db'}")
+    with engine.begin() as conn:
+        _create_schema(conn)
+        conn.execute(text("INSERT INTO tag_namespaces VALUES ('ns-default', 'default', '', 'system')"))
+        conn.execute(text("INSERT INTO tag_namespaces VALUES ('ns-pii', 'pii', '', 'system')"))
+        conn.execute(text("INSERT INTO assets VALUES ('a1', :tags)"),
+                     {'tags': json.dumps(['pii/email', 'nosuch/x'])})
+
+        _apply(conn, migration.upgrade)
+
+        assert _assigned(conn, 'a1') == {('pii', 'email'), ('default', 'nosuch_x')}
+        namespaces = {name for (name,) in conn.execute(text("SELECT name FROM tag_namespaces")).all()}
+        assert namespaces == {'default', 'pii'}
+
+
+def test_an_entry_with_no_valid_name_is_skipped_and_logged(tmp_path, migration, caplog):
+    engine = create_engine(f"sqlite:///{tmp_path / 'u3e.db'}")
+    with engine.begin() as conn:
+        _create_schema(conn)
+        conn.execute(text("INSERT INTO tag_namespaces VALUES ('ns-default', 'default', '', 'system')"))
+        conn.execute(text("INSERT INTO assets VALUES ('a1', :tags)"), {'tags': json.dumps(['/', 'keep'])})
+
+        with caplog.at_level('WARNING'):
+            _apply(conn, migration.upgrade)
+
+        assert _assigned(conn, 'a1') == {('default', 'keep')}
+        assert "skipped entry '/'" in caplog.text

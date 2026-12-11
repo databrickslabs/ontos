@@ -183,9 +183,11 @@
         "label": "AI機能を有効化"
       },
       "endpoint": {
-        "label": "LLMエンドポイント",
-        "placeholder": "databricks-claude-sonnet-4-5",
-        "help": "LLM用のDatabricksサービングエンドポイント名。"
+        "label": "LLMモデルサービス",
+        "placeholder": "system.ai.claude-sonnet-4-5",
+        "help": "Unity Gatewayのモデルサービス（3部構成の名前、例: system.ai.claude-sonnet-4-5）。アプリにはそのEXECUTE権限が必要です。",
+        "legacy": "これはレガシーのサービングエンドポイントです。レガシーの従量課金エンドポイントはサポート終了となります。代わりにUnity Gatewayのモデルサービス（catalog.schema.service）を使用してください。",
+        "legacyWithSuggestion": "これはレガシーのサービングエンドポイントです。レガシーの従量課金エンドポイントはサポート終了となります。代わりにモデルサービス {{suggestion}} を使用してください。"
       },
       "systemPrompt": {
         "label": "システムプロンプト",
@@ -424,10 +426,12 @@
         "title": "ホームセクション",
         "description": "このロールを持つユーザーのホームページに表示されるセクションを選択します。",
         "labels": {
-          "JOURNEY": "ジャーニーホーム"
+          "JOURNEY": "ジャーニーホーム",
+          "MARKETPLACE": "マーケットプレイスのホーム"
         },
         "descriptions": {
-          "JOURNEY": "完全なホームページを、検索・理解・信頼・公開・保守の流れに置き換えます。他のセクションとは併用できません。"
+          "JOURNEY": "完全なホームページを、検索・理解・信頼・公開・保守の流れに置き換えます。他のセクションとは併用できません。",
+          "MARKETPLACE": "ホームページ全体をマーケットプレイスに置き換えます。他のセクションとは併用できません。"
         }
       },
       "approvalPrivileges": {
@@ -579,6 +583,62 @@
       "submitFailed": "ロールアクセスリクエストの送信に失敗しました",
       "sending": "リクエストを送信中...",
       "send": "リクエストを送信"
+    }
+  },
+  "navigationPresets": {
+    "title": "ナビゲーションプリセット",
+    "help": "既定ロールのメニューとホームページを一度に設定します。プリセットが変更するのはメニューとホームページの表示だけで、アクセスレベルは変わりません。ロールは名前で照合され、適用後も各ロールを個別に編集できます。",
+    "loadFailed": "ナビゲーションプリセットを読み込めませんでした。",
+    "presets": {
+      "essentials": {
+        "name": "エッセンシャル",
+        "description": "ジャーニーのホームと短いメニュー：カタログ、アセット、コンセプトに加え、スチュワードとガバナンス向けにレビューとコンプライアンス。"
+      },
+      "data-consumer": {
+        "name": "データコンシューマー",
+        "description": "データコンシューマー向けのマーケットプレイスのホーム。メニューにはマーケットプレイスとマイプロダクトを表示します。"
+      }
+    },
+    "preview": {
+      "role": "ロール",
+      "menu": "適用後のメニュー",
+      "home": "ホームページ",
+      "status": "状態",
+      "menuEmpty": "メニュー項目なし",
+      "homeUnchanged": "変更なし",
+      "noAccess": "表示されません：このロールには {{features}} へのアクセス権がありません。"
+    },
+    "status": {
+      "changes": "変更あり",
+      "noChange": "変更なし",
+      "notFound": "ロールが見つかりません"
+    },
+    "actions": {
+      "apply": "プリセットを適用",
+      "undo": "直前のプリセットを元に戻す"
+    },
+    "nothingToApply": "すべてのロールがすでにこのプリセットと一致しています。",
+    "lastApplied": "最終適用：{{preset}}、{{user}}、{{date}}",
+    "unknownUser": "不明なユーザー",
+    "confirm": {
+      "applyTitle": "{{preset}} プリセットを適用しますか？",
+      "applyDescription_one": "{{count}} 件のロールのメニューとホームページを変更します。アクセスレベルは変わらず、後で元に戻せます。",
+      "applyDescription_other": "{{count}} 件のロールのメニューとホームページを変更します。アクセスレベルは変わらず、後で元に戻せます。",
+      "undoTitle": "直前のプリセットを元に戻しますか？",
+      "undoDescription_one": "{{preset}} が {{count}} 件のロールで変更したメニューとホームページを元に戻します。",
+      "undoDescription_other": "{{preset}} が {{count}} 件のロールで変更したメニューとホームページを元に戻します。"
+    },
+    "applied": "{{preset}} プリセットを適用しました",
+    "nothingChanged": "変更する内容はありません",
+    "appliedSummary": "変更：{{changed}}、変更なし：{{unchanged}}、見つからない：{{missing}}。",
+    "applyFailed": "プリセットを適用できませんでした",
+    "undone": "{{preset}} プリセットを元に戻しました",
+    "undoneSummary": "復元：{{restored}}、見つからない：{{missing}}。",
+    "undoFailed": "プリセットを元に戻せませんでした",
+    "errors": {
+      "navigation_preset_nothing_to_undo": "元に戻せるプリセットの適用はありません。",
+      "navigation_preset_unknown": "このプリセットは存在しません。",
+      "generic": "リクエストに失敗しました。もう一度お試しください。"
     }
   },
   "mcpTokens": {
@@ -1218,6 +1278,55 @@
       "importErrorDescription": "オントロジーのインポートに失敗しました"
     }
   },
+  "deliveryOutbox": {
+    "title": "未配信の変更",
+    "description": "Ontos に保存されたが、配信モードでまだ配信されていない変更です。失敗した配信は最大 {{max}} 回まで自動で再試行されます。",
+    "empty": "すべての変更が配信されました。",
+    "loadError": "未配信の変更を読み込めませんでした。",
+    "refresh": "更新",
+    "deletedEntity": "(存在しません)",
+    "deliverAgain": "再配信",
+    "noRetry": "自動再試行はこれ以上ありません",
+    "attempts": "{{attempts}} / {{max}}",
+    "columns": {
+      "entity": "エンティティ",
+      "change": "変更",
+      "mode": "モード",
+      "status": "ステータス",
+      "reason": "理由",
+      "attempts": "試行回数",
+      "nextAttempt": "次回の試行"
+    },
+    "status": {
+      "pending": "保留中",
+      "failed": "失敗",
+      "delivered": "配信済み"
+    },
+    "mode": {
+      "direct": "直接",
+      "indirect": "間接",
+      "manual": "手動"
+    },
+    "change": {
+      "product_create": "データプロダクトの作成",
+      "product_update": "データプロダクトの更新"
+    },
+    "result": {
+      "delivered": "配信しました。",
+      "skipped": "配信するものはありません: 適用される有効なモードがありません。",
+      "pending": "キューに入りました: まもなく配信されます。",
+      "failed": "まだ配信されていません: {{reason}}",
+      "refused": "再配信できませんでした。"
+    },
+    "reason": {
+      "delivery_git_unavailable": "Git リポジトリを利用できません。設定 > Git を確認してください。",
+      "delivery_git_write_failed": "Git リポジトリにファイルを書き込めませんでした。",
+      "delivery_entity_not_found": "エンティティはもう存在しません。",
+      "delivery_entity_type_unsupported": "この種類のエンティティは再配信できません。",
+      "delivery_no_active_mode": "有効な配信モードがありません。",
+      "delivery_failed": "配信に失敗しました。詳細はサーバーログにあります。"
+    }
+  },
   "delivery": {
     "description": "ガバナンスの変更を外部システムに伝播する方法を設定します。複数のモードを同時に有効にできます。",
     "direct": {
@@ -1300,6 +1409,25 @@
       "data_product_type_default_inactive": "「{{key}}」をデフォルトかつ無効にすることはできません。先に別のタイプをデフォルトにしてください。"
     }
   },
+  "delivery": {
+    "description": "ガバナンスの変更を外部システムに伝播する方法を設定します。複数のモードを同時に有効にできます。",
+    "direct": {
+      "description": "SDK 経由で Unity Catalog に変更を直接適用します（GRANT、タグの割り当て）。",
+      "dryRun": "ドライランモード（適用せずに変更をログに記録）",
+      "label": "ダイレクトモード"
+    },
+    "indirect": {
+      "description": "CI/CD 連携のために、変更を Git リポジトリの YAML ファイルとして保存します。",
+      "gitInfo": "Git タブで Git リポジトリを設定してください。変更は設定された UC ボリュームの /git-export/ 配下にエクスポートされます。",
+      "label": "インダイレクトモード"
+    },
+    "manual": {
+      "description": "管理者が外部システムで手動で変更を適用するための通知を生成します。",
+      "label": "手動モード"
+    },
+    "saveButton": "配信設定を正常に保存しました",
+    "title": "配信モード"
+  },
   "certificationLevels": {
     "title": "認定レベル",
     "description": "データプロダクト、契約、アセットで利用可能な認定レベルを定義します。",
@@ -1363,6 +1491,7 @@
       "maturity_bulk_skipped_not_stored": "保存されていません: テーブルを読み取れませんでした",
       "maturity_bulk_evaluation_failed": "評価に失敗しました（サーバーログを確認）",
       "maturity_bulk_run_failed": "実行が停止しました（サーバーログを確認）",
+      "maturity_bulk_authentication_failed": "停止しました: Unity Catalog がトークンを拒否しました（期限切れの可能性があります）。もう一度実行してください",
       "maturity_bulk_run_in_progress": "一括評価がすでに実行中です。",
       "maturity_bulk_scope_invalid": "対象範囲が無効です。"
     }

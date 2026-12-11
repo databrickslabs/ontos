@@ -183,9 +183,11 @@
         "label": "KI-Funktionen aktivieren"
       },
       "endpoint": {
-        "label": "LLM-Endpunkt",
-        "placeholder": "databricks-claude-sonnet-4-5",
-        "help": "Name des Databricks-Serving-Endpunkts für das LLM."
+        "label": "LLM-Model-Service",
+        "placeholder": "system.ai.claude-sonnet-4-5",
+        "help": "Unity-Gateway-Model-Service mit dreiteiligem Namen (z. B. system.ai.claude-sonnet-4-5). Die App benötigt EXECUTE darauf.",
+        "legacy": "Dies ist ein veralteter Serving-Endpunkt; veraltete Pay-per-Token-Endpunkte erreichen ihr Lebensende. Verwenden Sie stattdessen einen Unity-Gateway-Model-Service (catalog.schema.service).",
+        "legacyWithSuggestion": "Dies ist ein veralteter Serving-Endpunkt; veraltete Pay-per-Token-Endpunkte erreichen ihr Lebensende. Verwenden Sie stattdessen den Model Service {{suggestion}}."
       },
       "systemPrompt": {
         "label": "System-Prompt",
@@ -424,10 +426,12 @@
         "title": "Startseiten-Bereiche",
         "description": "Wählen Sie, welche Bereiche auf der Startseite für Benutzer mit dieser Rolle angezeigt werden.",
         "labels": {
-          "JOURNEY": "Journey-Startseite"
+          "JOURNEY": "Journey-Startseite",
+          "MARKETPLACE": "Marktplatz-Startseite"
         },
         "descriptions": {
-          "JOURNEY": "Ersetzt die vollständige Startseite durch Finden, Verstehen, Vertrauen, Veröffentlichen und Pflegen. Es lässt sich nicht mit anderen Bereichen kombinieren."
+          "JOURNEY": "Ersetzt die vollständige Startseite durch Finden, Verstehen, Vertrauen, Veröffentlichen und Pflegen. Es lässt sich nicht mit anderen Bereichen kombinieren.",
+          "MARKETPLACE": "Ersetzt die vollständige Startseite durch den Marktplatz. Lässt sich nicht mit anderen Bereichen kombinieren."
         }
       },
       "approvalPrivileges": {
@@ -579,6 +583,62 @@
       "submitFailed": "Rollenzugriffsanfrage konnte nicht übermittelt werden",
       "sending": "Anfrage wird gesendet...",
       "send": "Anfrage senden"
+    }
+  },
+  "navigationPresets": {
+    "title": "Navigationsvorlagen",
+    "help": "Legt die Menüs und die Startseite der Standardrollen in einem Schritt fest. Eine Vorlage ändert nur, was die Menüs und die Startseite zeigen, nie die Zugriffsstufen. Rollen werden über ihren Namen zugeordnet und bleiben danach einzeln bearbeitbar.",
+    "loadFailed": "Die Navigationsvorlagen konnten nicht geladen werden.",
+    "presets": {
+      "essentials": {
+        "name": "Grundausstattung",
+        "description": "Startseite mit Journey und ein kurzes Menü: Katalog, Assets und Konzepte, dazu Reviews und Compliance für Stewards und Governance."
+      },
+      "data-consumer": {
+        "name": "Datenkonsument",
+        "description": "Marktplatz-Startseite für Datenkonsumenten, mit Marktplatz und Meine Produkte im Menü."
+      }
+    },
+    "preview": {
+      "role": "Rolle",
+      "menu": "Menü nach dem Anwenden",
+      "home": "Startseite",
+      "status": "Status",
+      "menuEmpty": "Keine Menüeinträge",
+      "homeUnchanged": "Unverändert",
+      "noAccess": "Nicht angezeigt: Die Rolle hat keinen Zugriff auf {{features}}."
+    },
+    "status": {
+      "changes": "Ändert",
+      "noChange": "Keine Änderung",
+      "notFound": "Rolle nicht gefunden"
+    },
+    "actions": {
+      "apply": "Vorlage anwenden",
+      "undo": "Letzte Vorlage rückgängig machen"
+    },
+    "nothingToApply": "Alle Rollen entsprechen bereits dieser Vorlage.",
+    "lastApplied": "Zuletzt angewendet: {{preset}} von {{user}}, {{date}}",
+    "unknownUser": "unbekannter Benutzer",
+    "confirm": {
+      "applyTitle": "Vorlage {{preset}} anwenden?",
+      "applyDescription_one": "Das ändert das Menü und die Startseite von {{count}} Rolle. Die Zugriffsstufen bleiben gleich, und Sie können es danach rückgängig machen.",
+      "applyDescription_other": "Das ändert die Menüs und Startseiten von {{count}} Rollen. Die Zugriffsstufen bleiben gleich, und Sie können es danach rückgängig machen.",
+      "undoTitle": "Letzte Vorlage rückgängig machen?",
+      "undoDescription_one": "Das stellt das Menü und die Startseite wieder her, die {{preset}} bei {{count}} Rolle geändert hat.",
+      "undoDescription_other": "Das stellt die Menüs und Startseiten wieder her, die {{preset}} bei {{count}} Rollen geändert hat."
+    },
+    "applied": "Vorlage {{preset}} angewendet",
+    "nothingChanged": "Nichts zu ändern",
+    "appliedSummary": "Geändert: {{changed}}, unverändert: {{unchanged}}, nicht gefunden: {{missing}}.",
+    "applyFailed": "Die Vorlage konnte nicht angewendet werden",
+    "undone": "Vorlage {{preset}} rückgängig gemacht",
+    "undoneSummary": "Wiederhergestellt: {{restored}}, nicht gefunden: {{missing}}.",
+    "undoFailed": "Die Vorlage konnte nicht rückgängig gemacht werden",
+    "errors": {
+      "navigation_preset_nothing_to_undo": "Es gibt keine Vorlagenanwendung zum Rückgängigmachen.",
+      "navigation_preset_unknown": "Diese Vorlage existiert nicht.",
+      "generic": "Die Anfrage ist fehlgeschlagen. Versuchen Sie es erneut."
     }
   },
   "mcpTokens": {
@@ -1218,6 +1278,55 @@
       "importErrorDescription": "Ontologie konnte nicht importiert werden"
     }
   },
+  "deliveryOutbox": {
+    "title": "Noch nicht zugestellte Änderungen",
+    "description": "In Ontos gespeicherte Änderungen, die ein Zustellmodus noch nicht zugestellt hat. Eine fehlgeschlagene Zustellung wird automatisch wiederholt, bis zu {{max}} Versuche.",
+    "empty": "Alle Änderungen wurden zugestellt.",
+    "loadError": "Die noch nicht zugestellten Änderungen konnten nicht geladen werden.",
+    "refresh": "Aktualisieren",
+    "deletedEntity": "(existiert nicht mehr)",
+    "deliverAgain": "Erneut zustellen",
+    "noRetry": "Keine weiteren automatischen Versuche",
+    "attempts": "{{attempts}} von {{max}}",
+    "columns": {
+      "entity": "Entität",
+      "change": "Änderung",
+      "mode": "Modus",
+      "status": "Status",
+      "reason": "Grund",
+      "attempts": "Versuche",
+      "nextAttempt": "Nächster Versuch"
+    },
+    "status": {
+      "pending": "Ausstehend",
+      "failed": "Fehlgeschlagen",
+      "delivered": "Zugestellt"
+    },
+    "mode": {
+      "direct": "Direkt",
+      "indirect": "Indirekt",
+      "manual": "Manuell"
+    },
+    "change": {
+      "product_create": "Datenprodukt erstellt",
+      "product_update": "Datenprodukt aktualisiert"
+    },
+    "result": {
+      "delivered": "Zugestellt.",
+      "skipped": "Nichts zuzustellen: Kein aktiver Modus gilt dafür.",
+      "pending": "In der Warteschlange: wird in Kürze zugestellt.",
+      "failed": "Immer noch nicht zugestellt: {{reason}}",
+      "refused": "Konnte nicht erneut zugestellt werden."
+    },
+    "reason": {
+      "delivery_git_unavailable": "Das Git-Repository ist nicht verfügbar. Prüfen Sie Einstellungen > Git.",
+      "delivery_git_write_failed": "Die Datei konnte nicht in das Git-Repository geschrieben werden.",
+      "delivery_entity_not_found": "Die Entität existiert nicht mehr.",
+      "delivery_entity_type_unsupported": "Diese Art von Entität kann nicht erneut zugestellt werden.",
+      "delivery_no_active_mode": "Kein Zustellmodus ist aktiv.",
+      "delivery_failed": "Die Zustellung ist fehlgeschlagen. Details stehen in den Serverprotokollen."
+    }
+  },
   "delivery": {
     "description": "Konfigurieren Sie, wie Governance-Änderungen an externe Systeme weitergegeben werden. Mehrere Modi können gleichzeitig aktiv sein.",
     "direct": {
@@ -1302,6 +1411,25 @@
       "data_product_type_default_inactive": "„{{key}}“ kann nicht gleichzeitig Standard und inaktiv sein. Legen Sie zuerst einen anderen Typ als Standard fest."
     }
   },
+  "delivery": {
+    "description": "Konfigurieren Sie, wie Governance-Änderungen an externe Systeme weitergegeben werden. Mehrere Modi können gleichzeitig aktiv sein.",
+    "direct": {
+      "description": "Änderungen direkt über das SDK auf Unity Catalog anwenden (GRANTs, Tag-Zuweisungen).",
+      "dryRun": "Testlauf-Modus (Änderungen protokollieren, ohne sie anzuwenden)",
+      "label": "Direkter Modus"
+    },
+    "indirect": {
+      "description": "Änderungen als YAML-Dateien in einem Git-Repository für die CI/CD-Integration speichern.",
+      "gitInfo": "Konfigurieren Sie das Git-Repository im Git-Tab. Änderungen werden in das konfigurierte UC-Volume unter /git-export/ exportiert.",
+      "label": "Indirekter Modus"
+    },
+    "manual": {
+      "description": "Benachrichtigungen für Administratoren erstellen, um Änderungen in externen Systemen manuell anzuwenden.",
+      "label": "Manueller Modus"
+    },
+    "saveButton": "Zustellungseinstellungen erfolgreich gespeichert",
+    "title": "Zustellungsmodi"
+  },
   "certificationLevels": {
     "title": "Zertifizierungsstufen",
     "description": "Definieren Sie die Zertifizierungsstufen, die für Datenprodukte, Verträge und Assets verfügbar sind.",
@@ -1365,6 +1493,7 @@
       "maturity_bulk_skipped_not_stored": "Nicht gespeichert: Die Tabelle konnte nicht gelesen werden",
       "maturity_bulk_evaluation_failed": "Bewertung fehlgeschlagen (siehe Server-Log)",
       "maturity_bulk_run_failed": "Der Lauf wurde gestoppt (siehe Server-Log)",
+      "maturity_bulk_authentication_failed": "Gestoppt: Unity Catalog hat das Token abgelehnt (evtl. abgelaufen); erneut ausführen",
       "maturity_bulk_run_in_progress": "Eine Massenbewertung läuft bereits.",
       "maturity_bulk_scope_invalid": "Der Umfang ist ungültig."
     }

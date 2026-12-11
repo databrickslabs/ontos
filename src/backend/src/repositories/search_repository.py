@@ -12,6 +12,7 @@ backends are interchangeable and MCP tools / the REST route need no changes.
 from __future__ import annotations
 
 import json
+import uuid
 from typing import Any, Dict, Iterable, List, Optional
 
 from sqlalchemy import text
@@ -112,9 +113,10 @@ def _where(
     allowed_features: Optional[Iterable[str]],
     disabled_where: str = "",
     allowed_ids_by_type: Optional[Dict[str, Iterable[str]]] = None,
+    types: Optional[Iterable[str]] = None,
 ) -> tuple[str, Dict[str, Any]]:
     """Build the shared candidate WHERE clause + params (filters, permissions,
-    disabled asset types, the per-type allow-list). Query matching is done by the
+    disabled asset types, the per-type allow-list, index types). Query matching is done by the
     scoring CTE, so the allow-list applies before scoring, pagination and facets.
 
     ``allowed_ids_by_type`` (type -> document ids, ``product::<id>``): a
@@ -144,6 +146,9 @@ def _where(
     if type_filter:
         clauses.append("type = :type_filter")
         params["type_filter"] = type_filter
+    if types is not None:
+        clauses.append("type = ANY(:types)")
+        params["types"] = list(types)
     if allowed_features is not None:
         clauses.append("feature_id = ANY(:allowed_features)")
         params["allowed_features"] = list(allowed_features)
@@ -298,28 +303,39 @@ def search(
             return _empty(query, limit, offset)
         prefix, sparams, order_by = _matches_cte(config, tokens, where)
         params.update(sparams)
-        rel = "matches"
+        # Score once: the matched rows go into a transaction-scoped temp table that
+        # the page query, the count and every facet query read. Without it each of
+        # those statements re-runs the scoring CTE (one search = 6-7 scorings).
+        matched_tbl = f"search_matches_{uuid.uuid4().hex[:12]}"
+        rel = matched_tbl
+        db.execute(text(f"CREATE TEMP TABLE {matched_tbl} ON COMMIT DROP AS {prefix}SELECT * FROM matches"), params)
+        prefix = ""
         sql = (
-            f"{prefix}SELECT *, count(*) OVER() AS total_count FROM matches "
+            f"SELECT *, count(*) OVER() AS total_count FROM {matched_tbl} "
             f"ORDER BY {order_by} LIMIT :limit OFFSET :offset"
         )
         with_score = True
 
-    rows = list(db.execute(text(sql), {**params, **page}))
-    if rows:
-        total = int(rows[0]._mapping["total_count"])
-    elif offset > 0:  # page past the end: the window count has no row to ride on
-        total = int(db.execute(text(f"{prefix}SELECT count(*) FROM {rel} AS r"), params).scalar() or 0)
-    else:
-        total = 0
+    try:
+        rows = list(db.execute(text(sql), {**params, **page}))
+        if rows:
+            total = int(rows[0]._mapping["total_count"])
+        elif offset > 0:  # page past the end: the window count has no row to ride on
+            total = int(db.execute(text(f"{prefix}SELECT count(*) FROM {rel} AS r"), params).scalar() or 0)
+        else:
+            total = 0
 
-    if with_score and total == 0 and engine is not None and engine.has_trgm:
-        fb = _trgm_fallback(db, query, where, params, trgm_threshold, limit=limit, offset=offset, engine=engine)
-        if fb is not None:
-            rows, total, rel, params = fb
-            prefix = ""
+        if with_score and total == 0 and engine is not None and engine.has_trgm:
+            fb = _trgm_fallback(db, query, where, params, trgm_threshold, limit=limit, offset=offset, engine=engine)
+            if fb is not None:
+                rows, total, rel, params = fb
+                prefix = ""
 
-    results = [_row_to_result(r, with_score=with_score, fields=fields) for r in rows]
+        results = [_row_to_result(r, with_score=with_score, fields=fields) for r in rows]
+        facets = _facets(db, prefix, rel, params) if include_facets else {}
+    finally:
+        if with_score:
+            db.execute(text(f"DROP TABLE IF EXISTS {matched_tbl}"))
 
     return {
         "results": results,
@@ -328,7 +344,7 @@ def search(
         "offset": offset,
         "limit": limit,
         "has_more": (offset + len(results)) < total,
-        "facets": _facets(db, prefix, rel, params) if include_facets else {},
+        "facets": facets,
         "query": query,
     }
 
@@ -462,6 +478,7 @@ def _row_to_item(row: Any) -> SearchIndexItem:
 def _search_by_tag(
     db: Session, pattern: str, allowed_features: Optional[Iterable[str]], limit: int,
     config: SearchConfig,
+    types: Optional[Iterable[str]] = None,
 ) -> List[SearchIndexItem]:
     """Mirror SearchManager._filter_by_tag: exact match when the pattern has a '/',
     otherwise namespace-prefix match (tag == pattern or starts with 'pattern/')."""
@@ -480,6 +497,9 @@ def _search_by_tag(
     if disabled:
         where.append(disabled)
         params.update(dparams)
+    if types is not None:
+        where.append("type = ANY(:types)")
+        params["types"] = list(types)
     sql = (
         f"SELECT {_COLS} FROM search_documents WHERE {' AND '.join(where)} "
         f"ORDER BY {search_scoring_sql.list_order_sql()} LIMIT :limit"
@@ -493,6 +513,7 @@ def search_index_items(
     *,
     allowed_features: Optional[Iterable[str]] = None,
     limit: int = 200,
+    types: Optional[Iterable[str]] = None,
     config: Optional[SearchConfig] = None,
     engine: Optional[SearchEngine] = None,
     trgm_threshold: float = 0.45,
@@ -501,19 +522,21 @@ def search_index_items(
 
     Same Settings-driven ranking (and trigram typo fallback) as ``search``;
     supports the ``tag:`` prefix like the in-memory SearchManager. A query with
-    no searchable terms returns nothing (as ``score_and_rank`` does).
+    no searchable terms returns nothing (as ``score_and_rank`` does). ``types``
+    keeps only documents of those index types, in the query itself (so before
+    ``limit``).
     """
     config = config or _default_config()
     limit = max(1, min(limit, 500))
     q = (query or "").strip()
     if q.lower().startswith("tag:"):
-        return _search_by_tag(db, q[4:].strip(), allowed_features, limit, config)
+        return _search_by_tag(db, q[4:].strip(), allowed_features, limit, config, types=types)
 
     tokens = tokenize(q)
     if not tokens:
         return []
     disabled, dparams = search_scoring_sql.disabled_where_only(config)
-    where, params = _where(None, None, allowed_features, disabled)
+    where, params = _where(None, None, allowed_features, disabled, types=types)
     params.update(dparams)
     prefix, sparams, order_by = _matches_cte(config, tokens, where)
     params.update(sparams)
@@ -530,3 +553,8 @@ def replace_all(db: Session, items: Iterable[SearchIndexItem]) -> int:
     """Full rebuild: clear the table and re-insert all items (one transaction)."""
     db.execute(text("DELETE FROM search_documents"))
     return upsert_documents(db, items)
+
+
+def indexed_types(db: Session) -> List[str]:
+    """Distinct document types currently in the search index."""
+    return [r[0] for r in db.execute(text("SELECT DISTINCT type FROM search_documents"))]

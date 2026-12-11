@@ -212,3 +212,43 @@ def test_allowed_ids_never_return_for_a_scored_query(seeded):
     ids = repo.match_ids(seeded, "sales", allowed_ids_by_type={"data-product": ["product::1"]})
     assert ids == ["contract::3"]
     assert "product::2" not in ids
+def test_search_index_items_types_filter_applies_before_limit(pg_session):
+    """250 better-ranked glossary terms must not crowd the product out of the limit."""
+    repo.upsert_documents(pg_session, [
+        _item(f"term::{i}", "glossary-term", "glossary", "customer customer", "customer")
+        for i in range(250)
+    ] + [
+        _item("product::p1", "data-product", "data-products", "Shoppers 360", "about customer"),
+    ])
+    pg_session.flush()
+    plain = repo.search_index_items(pg_session, "customer", limit=200)
+    assert "product::p1" not in [i.id for i in plain]
+    typed = repo.search_index_items(pg_session, "customer", limit=200, types=["data-product"])
+    assert [i.id for i in typed] == ["product::p1"]
+    tagged = repo.search_index_items(pg_session, "tag:x", types=["data-product"])
+    assert tagged == []
+    assert set(repo.indexed_types(pg_session)) == {"glossary-term", "data-product"}
+
+
+def test_search_scores_once_per_request(seeded):
+    """The scored match set is materialized once; the page, count and every facet
+    query read it. Counting scoring statements pins the single-scoring contract."""
+    from sqlalchemy import event
+
+    statements = []
+
+    def _record(conn, cursor, statement, parameters, context, executemany):
+        statements.append(statement)
+
+    engine = seeded.get_bind()
+    event.listen(engine, "before_cursor_execute", _record)
+    try:
+        out = repo.search(seeded, "customer")
+    finally:
+        event.remove(engine, "before_cursor_execute", _record)
+
+    assert out["results"]
+    assert out["facets"].get("type")
+    scoring = [s for s in statements if "WITH b AS" in s]
+    assert len(scoring) == 1, scoring
+    assert sum("search_matches_" in s for s in statements) >= 2

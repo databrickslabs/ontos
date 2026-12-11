@@ -388,6 +388,7 @@
       "generate_pdf": "Gerar PDF",
       "deliver": "Entregar",
       "grant_permissions": "Conceder permissões",
+      "evaluate_asset_maturity": "Avaliar maturidade dos assets",
       "on_behalf_of": "Em nome de"
     }
   },
@@ -747,7 +748,12 @@
     "create": "Criar \"{{value}}\"",
     "selectedCount_one": "{{count}} tag selecionada",
     "selectedCount_other": "{{count}} tags selecionadas",
-    "selectedOfMax": "{{count}} de {{max}} tags selecionadas"
+    "selectedOfMax": "{{count}} de {{max}} tags selecionadas",
+    "valueLabel": "Valor",
+    "valuePlaceholder": "Digite um valor",
+    "noValue": "Sem valor",
+    "valueLoading": "Carregando os valores da tag...",
+    "valueUnavailable": "Valores indisponíveis: não foi possível carregar as definições da tag."
   },
   "userInfo": {
     "actingAs": "Atuando como {{label}} (modo de teste)",
@@ -756,6 +762,11 @@
     "testPersona": "Persona de teste",
     "noToken": "Sem token",
     "noneRealIdentity": "Nenhuma (identidade real)",
+    "testBadge": "Teste",
+    "nowViewingAs": "Agora você vê o Ontos como",
+    "stopActing": "Parar de personificar: voltar à sua identidade",
+    "presenterSize": "Tamanho de apresentação",
+    "cycleShortcut": "Alt + ] próxima persona, Alt + [ anterior",
     "actual": " (Real)",
     "unknownRole": "Papel desconhecido",
     "accessLevel": {
@@ -792,6 +803,20 @@
     "createdSkipped": "Criados: {{created}}, ignorados: {{skipped}}.",
     "createdFailed": "Criados: {{created}}, com falha: {{failed}}.",
     "createdSkippedFailed": "Criados: {{created}}, ignorados: {{skipped}}, com falha: {{failed}}."
+  },
+  "importDelivery": {
+    "notDelivered": "Entregues: {{delivered}}, não entregues: {{failed}}.",
+    "reason": {
+      "delivery_git_unavailable": "Importado, mas não entregue: o repositório Git não está disponível. Verifique Configurações > Git.",
+      "delivery_git_write_failed": "Importado, mas não entregue: não foi possível gravar o arquivo no repositório Git.",
+      "delivery_entity_not_found": "Importado, mas não entregue: o produto não existia mais depois da importação.",
+      "delivery_failed": "Importado, mas não entregue. Os logs do servidor têm os detalhes."
+    }
+  },
+  "importDeliveryOutbox": {
+    "pending": "Importado; a entrega está na fila e roda em instantes.",
+    "notDelivered": "Ainda não entregues: {{count}}. O Ontos tenta de novo automaticamente.",
+    "openSettings": "Abrir Configurações > Modos de entrega"
   },
   "deprecation": {
     "reason": "Motivo da descontinuação",

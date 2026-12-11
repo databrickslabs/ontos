@@ -43,6 +43,7 @@ from src.models.schema_import import (
     ImportResultItem,
 )
 from src.db_models.entity_relationships import EntityRelationshipDb
+from src.controller.downstream_use import READ_ASSET_TYPES, link_consumers_of
 from src.repositories.assets_repository import asset_repo, asset_type_repo
 from src.repositories.connections_repository import connections_repo
 from src.repositories.app_settings_repository import app_settings_repo
@@ -576,7 +577,30 @@ class SchemaImportManager:
                     except Exception as exc:
                         logger.debug(f"Entity relationship System -> {item.path}: {exc}")
 
+        # 5. Link the consumers already in Ontos that read the imported tables and views
+        self._link_downstream_use(db, result, current_user_id)
+
         return result
+
+    @staticmethod
+    def _link_downstream_use(db: Session, result: "ImportResult", current_user_id: str) -> None:
+        """Downstream Use from the other side (``downstream_use``): a dashboard imported
+        before the table it reads is linked to it now. In a savepoint: never fails the import.
+        """
+        ids = [
+            item.asset_id for item in result.items
+            if item.asset_id and item.asset_type in READ_ASSET_TYPES
+        ]
+        if not ids:
+            return
+        try:
+            with db.begin_nested():
+                assets = db.query(AssetDb).filter(AssetDb.id.in_(ids)).all()
+                linked = link_consumers_of(db, assets, current_user_id)
+            if linked:
+                logger.info("Linked %d Downstream Use(s) to imported assets", linked)
+        except Exception:
+            logger.warning("Could not link the Downstream Uses of imported assets", exc_info=True)
 
     def _refresh_metric_view(
         self, db: Session, connector: AssetConnector, item: ImportPreviewItem,

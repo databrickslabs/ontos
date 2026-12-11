@@ -104,14 +104,27 @@ SCOPE_FEATURES = {
 }
 
 
+# ``search:read`` reads the features the search index covers (#1871): products,
+# contracts, domains, tags and semantic models, read-only. Per-item rules still apply
+# (published products and contracts only, for the API-key principal).
+SEARCH_SCOPE_FEATURES = (
+    "data-products", "data-contracts", "data-domains", "tags", "semantic-models",
+)
+
+
 def scope_read_levels(scopes: Any) -> Dict[str, FeatureAccessLevel]:
     """Read-only on each feature a token scope names (``<prefix>:read``,
-    ``<prefix>:write`` or ``<prefix>:*``); ``*`` names them all."""
+    ``<prefix>:write`` or ``<prefix>:*``); ``*`` names them all, and ``search:read``
+    names the searchable features."""
     levels: Dict[str, FeatureAccessLevel] = {}
     for scope in scopes or []:
         scope = str(scope)
         if scope == "*":
             return {f: FeatureAccessLevel.READ_ONLY for f in SCOPE_FEATURES.values()}
+        if scope == "search:read":
+            for feature in SEARCH_SCOPE_FEATURES:
+                levels[feature] = FeatureAccessLevel.READ_ONLY
+            continue
         feature = SCOPE_FEATURES.get(scope.split(":", 1)[0])
         if feature:
             levels[feature] = FeatureAccessLevel.READ_ONLY

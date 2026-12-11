@@ -336,7 +336,10 @@ async def startup_event():
                     searchable_managers_instances.append(manager_instance)
             except Exception:
                 continue
+        previous_search_manager = getattr(app.state, "search_manager", None)
         app.state.search_manager = SearchManager(searchable_managers=searchable_managers_instances)
+        if previous_search_manager is not None:
+            previous_search_manager.stop()  # a replaced manager must not keep recovering
         from src.common.app_state import set_app_state_manager
         set_app_state_manager('search_manager', app.state.search_manager)
         app.state.search_manager.build_index()

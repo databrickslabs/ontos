@@ -142,8 +142,16 @@ class InMemoryBackend(SearchBackend):
 
 
 def _is_connectivity_error(exc: BaseException) -> bool:
-    """A database that can't be reached or dropped the connection (not a bad query)."""
-    return isinstance(exc, (OperationalError, InterfaceError))
+    """A database that can't be reached or dropped the connection (not a bad query).
+
+    Connection failures carry no SQLSTATE; statement timeouts (57014), deadlocks
+    (40P01) and lock timeouts (55P03) do, so they are not treated as connectivity.
+    """
+    if isinstance(exc, InterfaceError):
+        return True
+    if isinstance(exc, OperationalError):
+        return not getattr(getattr(exc, "orig", None), "pgcode", None)
+    return False
 
 
 def _reports_connectivity(method):

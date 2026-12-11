@@ -117,6 +117,7 @@ const CommentSidebar: React.FC<CommentSidebarProps> = ({
   onToggle,
   className,
   fetchCountOnMount = true,
+  initialDraft,
 }) => {
   const { t } = useTranslation(['comments', 'common']);
   const { get, post, put, delete: deleteApi, loading } = useApi();
@@ -143,6 +144,21 @@ const CommentSidebar: React.FC<CommentSidebarProps> = ({
     selectedRoles: [],
     selectedPrincipals: [],
   });
+
+  // Prefill the composer from a new draft (adjusting state during render, not in an effect).
+  const [appliedDraft, setAppliedDraft] = useState<CommentSidebarProps['initialDraft']>(null);
+  if (isOpen && initialDraft && initialDraft !== appliedDraft) {
+    setAppliedDraft(initialDraft);
+    setEditingComment(null);
+    setFormData({
+      title: initialDraft.title ?? '',
+      comment: initialDraft.comment,
+      selectedTeams: [],
+      selectedRoles: [],
+      selectedPrincipals: initialDraft.principals ?? [],
+    });
+    setIsFormOpen(true);
+  }
 
   // Keep composer picker default in sync when the main-window project changes.
   useEffect(() => {

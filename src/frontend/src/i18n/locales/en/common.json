@@ -864,7 +864,7 @@
     "from": "From",
     "to": "To",
     "affected": "Affected",
-    "nothingUses": "Nothing uses this role yet.",
+    "nothingUses": "Nothing in this list refers to the role yet.",
     "usageUnavailable": "Usage could not be loaded.",
     "confirm": "Rename",
     "cancel": "Cancel",
@@ -875,6 +875,8 @@
     "groups_one": "{{count}} group",
     "groups_other": "{{count}} groups",
     "users_one": "{{count}} user",
-    "users_other": "{{count}} users"
+    "users_other": "{{count}} users",
+    "teamOverrides_one": "{{count}} team member override",
+    "teamOverrides_other": "{{count}} team member overrides"
   }
 }

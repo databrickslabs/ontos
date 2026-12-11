@@ -864,7 +864,7 @@
     "from": "__TODO__ 変更前",
     "to": "__TODO__ 変更後",
     "affected": "__TODO__ 影響範囲",
-    "nothingUses": "__TODO__ この役割はまだ使用されていません。",
+    "nothingUses": "__TODO__ この一覧には、まだこの役割を参照するものはありません。",
     "usageUnavailable": "__TODO__ 使用状況を読み込めませんでした。",
     "confirm": "__TODO__ 名前を変更",
     "cancel": "__TODO__ キャンセル",
@@ -875,6 +875,8 @@
     "groups_one": "__TODO__ グループ {{count}} 件",
     "groups_other": "__TODO__ グループ {{count}} 件",
     "users_one": "__TODO__ ユーザー {{count}} 名",
-    "users_other": "__TODO__ ユーザー {{count}} 名"
+    "users_other": "__TODO__ ユーザー {{count}} 名",
+    "teamOverrides_one": "__TODO__ チームの役割上書き {{count}} 件",
+    "teamOverrides_other": "__TODO__ チームの役割上書き {{count}} 件"
   }
 }

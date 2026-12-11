@@ -155,7 +155,7 @@ const RoleFormDialog: React.FC<RoleFormDialogProps> = ({
     featuresConfig,
     onSubmitSuccess,
 }) => {
-    const { post, put } = useApi();
+    const { get, post, put } = useApi();
     const { toast } = useToast();
     const { t } = useTranslation(['settings', 'common']);
     const { availableRoles } = usePermissions();
@@ -165,7 +165,10 @@ const RoleFormDialog: React.FC<RoleFormDialogProps> = ({
     const isOntosAdmin = useIsOntosAdmin();
     const [nameEditing, setNameEditing] = useState(false);
     const [pendingRename, setPendingRename] = useState<AppRole | null>(null);
-    const canEditName = isEditMode && isOntosAdmin && initialRole?.id !== 'admin';
+    const [renameUsage, setRenameUsage] = useState<string[] | null>(null);
+    // The built-in Admin role is found by its name: its name stays fixed
+    const isBuiltInAdmin = initialRole?.id === 'admin' || initialRole?.name?.trim().toLowerCase() === 'admin';
+    const canEditName = isEditMode && isOntosAdmin && !isBuiltInAdmin;
     const nameLocked = isEditMode && !(canEditName && nameEditing);
 
     // Helper to normalize deployment policy from backend (handles nulls)
@@ -396,6 +399,7 @@ const RoleFormDialog: React.FC<RoleFormDialogProps> = ({
     const onSubmit = async (data: AppRole) => {
         // A changed name is confirmed first: the rename is sent only after the dialog
         if (isEditMode && initialRole && data.name !== initialRole.name) {
+            setRenameUsage(null);
             setPendingRename(data);
             return;
         }
@@ -408,15 +412,26 @@ const RoleFormDialog: React.FC<RoleFormDialogProps> = ({
         if (data) await saveRole(data, true);
     };
 
-    // What a rename touches: the groups and users assigned to the role
-    const renameUsage = (): string[] => {
-        const lines: string[] = [];
-        const groups = initialRole?.assigned_groups?.length ?? 0;
-        const users = initialRole?.assigned_users?.length ?? 0;
-        if (groups > 0) lines.push(t('common:roleRename.groups', { count: groups }));
-        if (users > 0) lines.push(t('common:roleRename.users', { count: users }));
-        return lines;
-    };
+    // What a rename touches: the groups and users assigned to the role, and the team
+    // overrides that name it (they store the role's name, so they stop resolving after a rename)
+    useEffect(() => {
+        if (!pendingRename || !initialRole) return;
+        get<{ team_overrides: number }>(`/api/settings/roles/${initialRole.id}/usage`)
+            .then((res) => {
+                if (res.error || !res.data) throw new Error(res.error || 'no usage data');
+                const lines: string[] = [];
+                const groups = initialRole.assigned_groups?.length ?? 0;
+                const users = initialRole.assigned_users?.length ?? 0;
+                if (groups > 0) lines.push(t('common:roleRename.groups', { count: groups }));
+                if (users > 0) lines.push(t('common:roleRename.users', { count: users }));
+                if (res.data.team_overrides > 0) {
+                    lines.push(t('common:roleRename.teamOverrides', { count: res.data.team_overrides }));
+                }
+                setRenameUsage(lines);
+            })
+            .catch(() => setRenameUsage([t('common:roleRename.usageUnavailable')]));
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [pendingRename, initialRole]);
 
     const saveRole = async (data: AppRole, allowRename: boolean) => {
         setFormError(null);
@@ -1177,7 +1192,7 @@ const RoleFormDialog: React.FC<RoleFormDialogProps> = ({
             open={pendingRename !== null}
             oldName={initialRole?.name ?? ''}
             newName={pendingRename?.name ?? ''}
-            usage={pendingRename ? renameUsage() : null}
+            usage={pendingRename ? renameUsage : null}
             isSubmitting={isSubmitting}
             onOpenChange={(open) => { if (!open) setPendingRename(null); }}
             onConfirm={confirmRename}

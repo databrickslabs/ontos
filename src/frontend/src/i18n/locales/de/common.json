@@ -864,7 +864,7 @@
     "from": "__TODO__ Von",
     "to": "__TODO__ Auf",
     "affected": "__TODO__ Betroffen",
-    "nothingUses": "__TODO__ Diese Rolle wird noch nicht verwendet.",
+    "nothingUses": "__TODO__ Diese Liste verweist bisher nicht auf die Rolle.",
     "usageUnavailable": "__TODO__ Die Nutzung konnte nicht geladen werden.",
     "confirm": "__TODO__ Umbenennen",
     "cancel": "__TODO__ Abbrechen",
@@ -875,6 +875,8 @@
     "groups_one": "__TODO__ {{count}} Gruppe",
     "groups_other": "__TODO__ {{count}} Gruppen",
     "users_one": "__TODO__ {{count}} Benutzer",
-    "users_other": "__TODO__ {{count}} Benutzer"
+    "users_other": "__TODO__ {{count}} Benutzer",
+    "teamOverrides_one": "__TODO__ {{count}} Team-Überschreibung",
+    "teamOverrides_other": "__TODO__ {{count}} Team-Überschreibungen"
   }
 }

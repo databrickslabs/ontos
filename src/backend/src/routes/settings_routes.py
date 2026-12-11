@@ -44,6 +44,7 @@ from ..common.api_errors import CodedValueError
 # Configure logging
 from src.common.logging import get_logger, redact_sensitive_keys
 from src.common.role_name_lock import RoleNameLockedError, check_role_rename
+from src.db_models.teams import TeamMemberDb
 from src.common.llm_client import resolve_llm_target
 logger = get_logger(__name__)
 
@@ -414,6 +415,21 @@ async def create_role(
             details=details
         )
 
+@router.get("/settings/roles/{role_id}/usage")
+async def get_role_usage(
+    role_id: str,
+    db: DBSessionDep,
+    manager: SettingsManager = Depends(get_settings_manager),
+    _: bool = Depends(PermissionChecker('settings-roles', FeatureAccessLevel.READ_ONLY)),
+):
+    """What refers to the role by its name, shown before a rename (#1872): team member overrides."""
+    role = manager.get_app_role(role_id)
+    if role is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=ROLE_NOT_FOUND)
+    team_overrides = db.query(TeamMemberDb).filter(TeamMemberDb.app_role_override == role.name).count()
+    return {"team_overrides": team_overrides}
+
+
 @router.get("/settings/roles/{role_id}", response_model=AppRole)
 async def get_role(
     role_id: str,
@@ -451,6 +467,7 @@ async def update_role(
         if current is not None and check_role_rename(
             request, current_user, current_name=current.name,
             new_name=role_data.name, allow_rename=role_data.allow_rename,
+            fixed=current.name.strip().lower() == "admin",
         ):
             renamed_from = current.name
         # Delivery handled via _queue_role_delivery in manager

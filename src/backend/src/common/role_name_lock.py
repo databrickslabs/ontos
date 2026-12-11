@@ -26,10 +26,20 @@ def check_role_rename(
     current_name: str,
     new_name: Optional[str],
     allow_rename: bool,
+    fixed: bool = False,
 ) -> bool:
-    """Whether this update renames the role; raises ``RoleNameLockedError`` if it may not."""
+    """Whether this update renames the role; raises ``RoleNameLockedError`` if it may not.
+
+    ``fixed`` roles (the built-in Admin app role, found by its name) can't be renamed
+    at all, not even by an Ontos admin: the rename would break those lookups.
+    """
     if new_name is None or new_name == current_name:
         return False
+    if fixed:
+        raise RoleNameLockedError(
+            f"The name of role '{current_name}' is fixed: other features find the role by this name.",
+            role_name=current_name,
+        )
     if allow_rename and is_ontos_admin(request, user):
         return True
     raise RoleNameLockedError(

@@ -13,6 +13,7 @@ import pytest
 from fastapi import HTTPException
 
 from src.common.role_name_lock import RoleNameLockedError, check_role_rename
+from src.db_models.teams import TeamDb, TeamMemberDb
 from src.controller.business_roles_manager import BusinessRolesManager
 from src.db_models.business_owners import BusinessOwnerDb
 from src.db_models.business_roles import BusinessRoleDb
@@ -69,6 +70,12 @@ class TestCheckRoleRename:
 
     def test_admin_with_the_flag_renames(self, ontos_admin_check):
         assert check_role_rename(MagicMock(), ADMIN, current_name="A", new_name="B", allow_rename=True) is True
+
+    def test_fixed_role_cannot_be_renamed_even_by_an_admin_with_the_flag(self, ontos_admin_check):
+        with pytest.raises(RoleNameLockedError) as exc_info:
+            check_role_rename(MagicMock(), ADMIN, current_name="Admin", new_name="Root", allow_rename=True, fixed=True)
+
+        assert "fixed" in str(exc_info.value)
 
 
 class TestBusinessRoleNameLock:
@@ -189,7 +196,38 @@ class TestAppRoleNameLock:
 
         manager.update_app_role.assert_called_once()
 
+    def test_built_in_admin_role_cannot_be_renamed_even_by_an_ontos_admin(self, ontos_admin_check):
+        current = self._role(name="Admin")
+        manager = self._manager(current)
+        body = current.model_copy(update={"name": "Root", "allow_rename": True})
+
+        with pytest.raises(HTTPException) as exc_info:
+            self._update(body, ADMIN, manager)
+
+        assert exc_info.value.status_code == 403
+        manager.update_app_role.assert_not_called()
+
     def test_allow_rename_is_not_returned(self):
         role = AppRole(id=uuid.uuid4(), name="A", allow_rename=True)
 
         assert "allow_rename" not in role.model_dump()
+
+    def test_usage_counts_team_overrides_that_name_the_role(self, db_session):
+        role = self._role(name="Steward")
+        team = TeamDb(id=str(uuid.uuid4()), name=f"team-{uuid.uuid4().hex[:6]}", created_by="x", updated_by="x")
+        db_session.add(team)
+        db_session.flush()
+        for override in ("Steward", "Steward", "Other"):
+            db_session.add(TeamMemberDb(
+                id=str(uuid.uuid4()), team_id=team.id, member_type="user",
+                member_identifier=f"{uuid.uuid4().hex[:6]}@example.com", app_role_override=override, added_by="x",
+            ))
+        db_session.flush()
+        manager = MagicMock()
+        manager.get_app_role.return_value = role
+
+        usage = asyncio.run(settings_routes.get_role_usage(
+            role_id=str(role.id), db=db_session, manager=manager, _=True,
+        ))
+
+        assert usage == {"team_overrides": 2}

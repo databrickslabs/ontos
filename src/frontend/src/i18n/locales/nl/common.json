@@ -864,7 +864,7 @@
     "from": "__TODO__ Van",
     "to": "__TODO__ Naar",
     "affected": "__TODO__ Getroffen",
-    "nothingUses": "__TODO__ Nog niets gebruikt deze rol.",
+    "nothingUses": "__TODO__ Niets in deze lijst verwijst nog naar de rol.",
     "usageUnavailable": "__TODO__ Het gebruik kon niet worden geladen.",
     "confirm": "__TODO__ Hernoemen",
     "cancel": "__TODO__ Annuleren",
@@ -875,6 +875,8 @@
     "groups_one": "__TODO__ {{count}} groep",
     "groups_other": "__TODO__ {{count}} groepen",
     "users_one": "__TODO__ {{count}} gebruiker",
-    "users_other": "__TODO__ {{count}} gebruikers"
+    "users_other": "__TODO__ {{count}} gebruikers",
+    "teamOverrides_one": "__TODO__ {{count}} rolvervanging in team",
+    "teamOverrides_other": "__TODO__ {{count}} rolvervangingen in team"
   }
 }

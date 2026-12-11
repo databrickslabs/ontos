@@ -864,7 +864,7 @@
     "from": "__TODO__ De",
     "to": "__TODO__ A",
     "affected": "__TODO__ Afectados",
-    "nothingUses": "__TODO__ Nada usa este rol todavía.",
+    "nothingUses": "__TODO__ Nada de esta lista se refiere todavía al rol.",
     "usageUnavailable": "__TODO__ No se pudo cargar el uso.",
     "confirm": "__TODO__ Renombrar",
     "cancel": "__TODO__ Cancelar",
@@ -875,6 +875,8 @@
     "groups_one": "__TODO__ {{count}} grupo",
     "groups_other": "__TODO__ {{count}} grupos",
     "users_one": "__TODO__ {{count}} usuario",
-    "users_other": "__TODO__ {{count}} usuarios"
+    "users_other": "__TODO__ {{count}} usuarios",
+    "teamOverrides_one": "__TODO__ {{count}} sustitución de rol en equipo",
+    "teamOverrides_other": "__TODO__ {{count}} sustituciones de rol en equipos"
   }
 }

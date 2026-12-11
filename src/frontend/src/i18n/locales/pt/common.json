@@ -864,7 +864,7 @@
     "from": "__TODO__ De",
     "to": "__TODO__ Para",
     "affected": "__TODO__ Afetados",
-    "nothingUses": "__TODO__ Nada usa este papel ainda.",
+    "nothingUses": "__TODO__ Nada nesta lista se refere ao papel ainda.",
     "usageUnavailable": "__TODO__ Não foi possível carregar o uso.",
     "confirm": "__TODO__ Renomear",
     "cancel": "__TODO__ Cancelar",
@@ -875,6 +875,8 @@
     "groups_one": "__TODO__ {{count}} grupo",
     "groups_other": "__TODO__ {{count}} grupos",
     "users_one": "__TODO__ {{count}} usuário",
-    "users_other": "__TODO__ {{count}} usuários"
+    "users_other": "__TODO__ {{count}} usuários",
+    "teamOverrides_one": "__TODO__ {{count}} substituição de papel em equipe",
+    "teamOverrides_other": "__TODO__ {{count}} substituições de papel em equipes"
   }
 }

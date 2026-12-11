@@ -864,7 +864,7 @@
     "from": "__TODO__ Da",
     "to": "__TODO__ A",
     "affected": "__TODO__ Interessati",
-    "nothingUses": "__TODO__ Nessuno usa ancora questo ruolo.",
+    "nothingUses": "__TODO__ Nulla in questo elenco fa ancora riferimento al ruolo.",
     "usageUnavailable": "__TODO__ Impossibile caricare l'utilizzo.",
     "confirm": "__TODO__ Rinomina",
     "cancel": "__TODO__ Annulla",
@@ -875,6 +875,8 @@
     "groups_one": "__TODO__ {{count}} gruppo",
     "groups_other": "__TODO__ {{count}} gruppi",
     "users_one": "__TODO__ {{count}} utente",
-    "users_other": "__TODO__ {{count}} utenti"
+    "users_other": "__TODO__ {{count}} utenti",
+    "teamOverrides_one": "__TODO__ {{count}} sostituzione di ruolo in team",
+    "teamOverrides_other": "__TODO__ {{count}} sostituzioni di ruolo in team"
   }
 }

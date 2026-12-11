@@ -385,6 +385,17 @@
           "metric_view_source_not_checked": "source {{source}} の行フィルター、列マスク、ABAC ポリシーを確認できませんでした。"
         }
       }
+    },
+    "panels": {
+      "viewRaw": "生データを表示",
+      "hideRaw": "生データを隠す",
+      "showAll": "すべて表示（{{count}}）",
+      "showFewer": "表示を減らす",
+      "items_one": "{{count}} 件",
+      "items_other": "{{count}} 件",
+      "allShownAbove": "すべてのプロパティは上のパネルに表示されています。",
+      "storageProperties": "ストレージプロパティ",
+      "storagePropertiesHint": "インポート時にプラットフォームが報告した、このオブジェクトのプラットフォーム固有の設定です。"
     }
   },
   "explorer": {

@@ -27,6 +27,7 @@ from src.models.assets import (
     DESCRIPTION_BASELINE_PROPERTY,
     METRIC_VIEW_ASSET_TYPE,
     METRIC_VIEW_DEFINITION_KEY,
+    STORAGE_PROPERTIES_PROPERTY,
     AssetCreate,
     AssetRelationshipCreate,
     AssetStatus,
@@ -959,6 +960,15 @@ class SchemaImportManager:
                         properties["source_tags"] = meta.tags
                     properties["source_path"] = item.path
                     properties["connector_type"] = connector.connector_type
+                    storage = {
+                        k: v for k, v in (meta.properties or {}).items()
+                        if k not in (METRIC_VIEW_PROPERTY, METRIC_VIEW_DEFINITION_KEY)
+                        and not k.startswith("tag_")
+                    }
+                    if storage:
+                        # The platform's own settings of the object (e.g. Delta
+                        # table properties), apart from its business metadata
+                        properties[STORAGE_PROPERTIES_PROPERTY] = storage
                     if item.asset_type == METRIC_VIEW_ASSET_TYPE:
                         # The parsed spec and its measure fingerprints (#1263)
                         stored = build_stored_metric_view(

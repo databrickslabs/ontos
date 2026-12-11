@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback, useMemo } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import {
   ArrowLeft, AlertCircle, Pencil, Trash2,
-  MapPin, Globe, Calendar, User, Tag, FileJson, Network, GitBranch,
+  MapPin, Globe, Calendar, User, Tag, Network, GitBranch,
   LayoutGrid, Share2,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -43,6 +43,10 @@ import EntityQualityPanel from '@/components/quality/entity-quality-panel';
 import ConceptSelectDialog from '@/components/semantic/concept-select-dialog';
 import LinkedConceptChips from '@/components/semantic/linked-concept-chips';
 import AssetMetricViewCard, { mayBeMetricView } from '@/components/assets/asset-metric-view-card';
+import { assetDetailHandlerFor, unclaimedProperties } from '@/components/assets/detail-panels/registry';
+import {
+  GenericPropertiesPanel, StoragePropertiesPanel,
+} from '@/components/assets/detail-panels/generic-properties-panel';
 import type { EntitySemanticLink } from '@/types/semantic-link';
 import { useToast } from '@/hooks/use-toast';
 import { usePermissions } from '@/stores/permissions-store';
@@ -55,56 +59,6 @@ const STATUS_VARIANT: Record<string, 'default' | 'secondary' | 'outline' | 'dest
   deprecated: 'secondary',
   archived: 'destructive',
 };
-
-function PropertyValue({ value }: { value: any }) {
-  const { t } = useTranslation(['assets', 'common']);
-  if (value === null || value === undefined) {
-    return <span className="text-muted-foreground italic">{t('assets:detail.nullValue')}</span>;
-  }
-  if (typeof value === 'boolean') {
-    return <Badge variant={value ? 'default' : 'secondary'}>{value ? t('assets:detail.yes') : t('assets:detail.no')}</Badge>;
-  }
-  if (typeof value === 'object') {
-    return (
-      <pre className="text-xs bg-muted p-2 rounded-md overflow-auto max-h-40 font-mono">
-        {JSON.stringify(value, null, 2)}
-      </pre>
-    );
-  }
-  return <span className="text-sm">{String(value)}</span>;
-}
-
-function PropertiesCard({ properties }: { properties?: Record<string, any> | null }) {
-  const { t } = useTranslation(['assets', 'common']);
-  if (!properties || Object.keys(properties).length === 0) {
-    return null;
-  }
-
-  return (
-    <Card>
-      <CardHeader className="pb-3">
-        <CardTitle className="text-base flex items-center gap-2">
-          <FileJson className="h-4 w-4" />
-          {t('assets:detail.properties')}
-        </CardTitle>
-      </CardHeader>
-      <CardContent>
-        <div className="grid gap-3">
-          {Object.entries(properties).map(([key, value]) => (
-            <div key={key} className="grid grid-cols-3 gap-2 items-start">
-              <Label className="text-sm font-medium text-muted-foreground col-span-1 pt-1">
-                {key.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase())}
-              </Label>
-              <div className="col-span-2">
-                <PropertyValue value={value} />
-              </div>
-            </div>
-          ))}
-        </div>
-      </CardContent>
-    </Card>
-  );
-}
 
 export default function AssetDetailView() {
   const { assetId } = useParams<{ assetId: string }>();
@@ -158,7 +112,7 @@ export default function AssetDetailView() {
   const isPolicy = ontologyTypeName === 'Policy';
   // Maturity levels apply to table and view assets (MATURITY_ASSET_TYPES in the backend)
   const hasMaturity = entityType === 'Table' || entityType === 'View';
-  const isLogicalEntity = ontologyTypeName === 'LogicalEntity';
+  const detailHandler = assetDetailHandlerFor(asset?.asset_type_name);
 
   // The description of a table, view or column on Databricks can be taken from Unity Catalog
   const showDescriptionReset = canWrite && canResetDescription(entityType, asset?.platform);
@@ -490,98 +444,22 @@ export default function AssetDetailView() {
             />
           )}
 
-          {/* Type-specific: BusinessTerm - Definition & Synonyms */}
-          {isBusinessTerm && asset.properties && (
-            <Card>
-              <CardHeader className="pb-3">
-                <CardTitle className="text-base">{t('assets:detail.businessDefinition')}</CardTitle>
-              </CardHeader>
-              <CardContent className="space-y-3">
-                {asset.properties.definition && (
-                  <div>
-                    <Label className="text-xs text-muted-foreground">{t('assets:detail.definition')}</Label>
-                    <p className="text-sm mt-1">{asset.properties.definition}</p>
-                  </div>
-                )}
-                {asset.properties.synonyms && (
-                  <div>
-                    <Label className="text-xs text-muted-foreground">{t('assets:detail.synonyms')}</Label>
-                    <div className="flex flex-wrap gap-1 mt-1">
-                      {String(asset.properties.synonyms).split(',').map((s) => (
-                        <Badge key={s.trim()} variant="secondary" className="text-xs">{s.trim()}</Badge>
-                      ))}
-                    </div>
-                  </div>
-                )}
-                {asset.properties.examples && (
-                  <div>
-                    <Label className="text-xs text-muted-foreground">{t('assets:detail.examples')}</Label>
-                    <p className="text-sm mt-1 text-muted-foreground">{asset.properties.examples}</p>
-                  </div>
-                )}
-              </CardContent>
-            </Card>
-          )}
-
-          {/* Type-specific: LogicalEntity - Domain & Supertype */}
-          {isLogicalEntity && asset.properties && (
-            <Card>
-              <CardHeader className="pb-3">
-                <CardTitle className="text-base">{t('assets:detail.logicalModel')}</CardTitle>
-              </CardHeader>
-              <CardContent className="space-y-3">
-                {asset.properties.entityDomain && (
-                  <div>
-                    <Label className="text-xs text-muted-foreground">{t('common:labels.domain')}</Label>
-                    <p className="text-sm mt-1">{asset.properties.entityDomain}</p>
-                  </div>
-                )}
-                {asset.properties.entitySupertype && (
-                  <div>
-                    <Label className="text-xs text-muted-foreground">{t('assets:detail.supertype')}</Label>
-                    <p className="text-sm mt-1">{asset.properties.entitySupertype}</p>
-                  </div>
-                )}
-              </CardContent>
-            </Card>
-          )}
-
-          {/* Type-specific: Policy - Type & Enforcement */}
-          {isPolicy && asset.properties && (
-            <Card>
-              <CardHeader className="pb-3">
-                <CardTitle className="text-base">{t('assets:detail.policyDetails')}</CardTitle>
-              </CardHeader>
-              <CardContent className="space-y-3">
-                {asset.properties.policyType && (
-                  <div>
-                    <Label className="text-xs text-muted-foreground">{t('assets:detail.policyType')}</Label>
-                    <Badge variant="outline" className="ml-2">{asset.properties.policyType}</Badge>
-                  </div>
-                )}
-                {asset.properties.enforcementLevel && (
-                  <div>
-                    <Label className="text-xs text-muted-foreground">{t('assets:detail.enforcement')}</Label>
-                    <Badge variant="outline" className="ml-2">{asset.properties.enforcementLevel}</Badge>
-                  </div>
-                )}
-                {asset.properties.policyContent && (
-                  <div>
-                    <Label className="text-xs text-muted-foreground">{t('assets:detail.content')}</Label>
-                    <p className="text-sm mt-1 whitespace-pre-wrap">{asset.properties.policyContent}</p>
-                  </div>
-                )}
-              </CardContent>
-            </Card>
-          )}
+          {/* Type-specific Asset Detail Panels (detail-panels/registry.tsx) */}
+          {detailHandler.panels({ asset, canWrite }).map((panel) => (
+            <div key={panel.id} data-panel={panel.id}>{panel.node}</div>
+          ))}
 
           {/* A Unity Catalog metric view: its fields and their concept links */}
           {mayBeMetricView(asset) && (
             <AssetMetricViewCard assetId={asset.id} assetTypeName={asset.asset_type_name} canCheck={canWrite} />
           )}
 
-          {/* Properties (non-type-specific fields) */}
-          {!isBusinessTerm && <PropertiesCard properties={asset.properties} />}
+          {/* The properties no type-specific panel shows, then the platform's settings */}
+          <GenericPropertiesPanel
+            properties={unclaimedProperties(asset.properties, detailHandler)}
+            raw={asset.properties}
+          />
+          <StoragePropertiesPanel storage={asset.properties?.storage_properties} />
 
           {/* Quick relationship summary on overview */}
           <EntityTreePanel

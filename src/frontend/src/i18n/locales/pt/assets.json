@@ -385,6 +385,17 @@
           "metric_view_source_not_checked": "Não foi possível verificar filtros de linhas, máscaras de coluna e políticas ABAC na source {{source}}."
         }
       }
+    },
+    "panels": {
+      "viewRaw": "Ver dados brutos",
+      "hideRaw": "Ocultar dados brutos",
+      "showAll": "Mostrar todos ({{count}})",
+      "showFewer": "Mostrar menos",
+      "items_one": "{{count}} item",
+      "items_other": "{{count}} itens",
+      "allShownAbove": "Todas as propriedades são mostradas nos painéis acima.",
+      "storageProperties": "Propriedades de armazenamento",
+      "storagePropertiesHint": "As configurações próprias da plataforma para este objeto, conforme informadas na importação."
     }
   },
   "explorer": {

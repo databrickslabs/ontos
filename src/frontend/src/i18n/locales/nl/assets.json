@@ -385,6 +385,17 @@
           "metric_view_source_not_checked": "De source {{source}} kon niet worden gecontroleerd op rijfilters, kolommaskers en ABAC-beleid."
         }
       }
+    },
+    "panels": {
+      "viewRaw": "Ruwe gegevens tonen",
+      "hideRaw": "Ruwe gegevens verbergen",
+      "showAll": "Alle {{count}} tonen",
+      "showFewer": "Minder tonen",
+      "items_one": "{{count}} item",
+      "items_other": "{{count}} items",
+      "allShownAbove": "Alle eigenschappen staan in de panelen hierboven.",
+      "storageProperties": "Opslageigenschappen",
+      "storagePropertiesHint": "De eigen instellingen van het platform voor dit object, zoals het die bij de import meldde."
     }
   },
   "explorer": {

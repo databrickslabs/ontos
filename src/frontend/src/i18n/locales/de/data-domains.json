@@ -67,6 +67,11 @@
     "discardDescription": "Sie haben ungespeicherte Änderungen, die verloren gehen, wenn Sie diesen Dialog schließen. Möchten Sie sie wirklich verwerfen?",
     "continueEditing": "Weiter bearbeiten",
     "discardChanges": "Änderungen verwerfen",
+    "parentErrors": {
+      "notFound": "Die gewählte übergeordnete Domäne existiert nicht mehr.",
+      "cycle": "Eine Domäne kann nicht ihre eigene übergeordnete Domäne oder die übergeordnete Domäne eines ihrer Vorfahren sein.",
+      "existingCycle": "Die Domänen oberhalb der gewählten übergeordneten Domäne bilden bereits eine Schleife. Verschieben Sie zuerst eine davon unter eine andere übergeordnete Domäne."
+    },
     "toasts": {
       "updated": "Bereich aktualisiert",
       "created": "Bereich erstellt",
@@ -132,19 +137,6 @@
       "primaryDomain": "Primärer Bereich",
       "additionalDomain": "Zusätzlicher Bereich",
       "noneAssigned": "Keine zugewiesen."
-    },
-    "linkedAssets": {
-      "title": "Verknüpfte Assets",
-      "description": "Assets (Datenprodukte, Verträge usw.), die über semantische Beziehungen mit diesem Datenbereich verknüpft sind.",
-      "empty": "Keine verknüpften Assets gefunden",
-      "countBadge": "{{count}} insgesamt",
-      "columns": {
-        "name": "Asset-Name",
-        "type": "Typ",
-        "unknownType": "Unbekannt",
-        "path": "Pfad",
-        "domain": "Bereich"
-      }
     }
   },
   "toasts": {

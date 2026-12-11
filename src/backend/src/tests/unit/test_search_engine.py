@@ -1,7 +1,7 @@
 """Unit tests for search engine selection (no database needed)."""
 import pytest
 
-from src.repositories.search_engine import SearchEngineUnavailable, choose_engine
+from src.repositories.search_engine import choose_engine
 
 LAKEBASE = {"lakebase_text", "lakebase_vector"}
 
@@ -22,18 +22,20 @@ def test_explicit_pg_ignores_lakebase_extensions():
     assert choose_engine("pg", LAKEBASE).name == "pg"
 
 
-def test_explicit_lakebase_without_extensions_fails_with_missing_list():
-    with pytest.raises(SearchEngineUnavailable, match="lakebase_vector"):
-        choose_engine("lakebase", {"lakebase_text"})
+def test_explicit_lakebase_without_extensions_falls_back_to_pg_with_missing_list():
+    eng = choose_engine("lakebase", {"lakebase_text"})
+    assert eng.name == "pg"
+    assert "lakebase_vector" in eng.reason
 
 
 def test_explicit_lakebase_with_extensions():
     assert choose_engine("LakeBase", LAKEBASE).name == "lakebase"
 
 
-def test_unknown_engine_name_is_rejected():
-    with pytest.raises(SearchEngineUnavailable, match="not one of"):
-        choose_engine("elastic", set())
+def test_unknown_engine_name_falls_back_to_pg_with_reason():
+    eng = choose_engine("elastic", set())
+    assert eng.name == "pg"
+    assert "not one of" in eng.reason
 
 
 def test_trgm_objects_are_schema_qualified_and_quoted():

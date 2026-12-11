@@ -19,8 +19,11 @@ from __future__ import annotations
 
 import threading
 import time
+import functools
 from abc import ABC, abstractmethod
 from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
+
+from sqlalchemy.exc import InterfaceError, OperationalError
 
 from src.common.logging import get_logger
 from src.common.search_interfaces import SearchIndexItem
@@ -62,8 +65,17 @@ class SearchBackend(ABC):
         raise NotImplementedError
 
     @abstractmethod
-    def search_items(self, query: str, *, limit: int = 200) -> List[SearchIndexItem]:
-        """Ranked items for the REST path; the caller applies permission filtering."""
+    def search_items(
+        self, query: str, *, limit: int = 200, types: Optional[Iterable[str]] = None,
+    ) -> List[SearchIndexItem]:
+        """Ranked items for the REST path; the caller applies permission filtering.
+
+        ``types`` keeps only items of those index types, before ``limit`` is applied.
+        """
+
+    @abstractmethod
+    def indexed_types(self) -> List[str]:
+        """Index types that currently have documents."""
 
     # --- index maintenance (no-op-safe) ---
     def upsert(self, items: Iterable[SearchIndexItem]) -> None:  # pragma: no cover - overridden
@@ -78,6 +90,16 @@ class SearchBackend(ABC):
 
 class InMemoryBackend(SearchBackend):
     """Wraps the SearchManager's in-memory index + tokenized scorer."""
+
+    def status(self) -> Dict[str, Any]:
+        return {
+            "backend_active": "memory",
+            "engine_requested": None,
+            "engine_active": None,
+            "trgm": False,
+            "lakebase_installed": [],
+            "reason": None,
+        }
 
     def __init__(self, manager: Any):
         self._m = manager  # SearchManager (duck-typed to avoid a circular import)
@@ -99,9 +121,16 @@ class InMemoryBackend(SearchBackend):
             allowed_ids_by_type=allowed_ids_by_type,
         )
 
-    def search_items(self, query, *, limit=200) -> List[SearchIndexItem]:
-        scored = search_scoring.score_and_rank(self._m.index, query, self._m.config)
+    def search_items(self, query, *, limit=200, types=None) -> List[SearchIndexItem]:
+        index = self._m.index
+        if types is not None:
+            wanted = set(types)
+            index = [i for i in index if i.type in wanted]
+        scored = search_scoring.score_and_rank(index, query, self._m.config)
         return [s.item for s in scored[:limit]]
+
+    def indexed_types(self) -> List[str]:
+        return sorted({i.type for i in self._m.index})
 
     def upsert(self, items: Iterable[SearchIndexItem]) -> None:
         for item in items:
@@ -114,6 +143,37 @@ class InMemoryBackend(SearchBackend):
         self._m.index = list(items)
 
 
+_SERVER_LOSS_SQLSTATES = frozenset({"57P01", "57P02", "57P03", "53300"})
+
+
+def _is_connectivity_error(exc: BaseException) -> bool:
+    """A database that can't be reached or dropped the connection (not a bad query).
+
+    A dropped connection has no SQLSTATE, or one of the server-loss codes: 57P01
+    admin_shutdown, 57P02 crash_shutdown, 57P03 cannot_connect_now, 53300
+    too_many_connections, class 08 (connection exceptions). Statement timeouts
+    (57014), deadlocks (40P01) and lock timeouts (55P03) are not connectivity.
+    """
+    if isinstance(exc, InterfaceError):
+        return True
+    if isinstance(exc, OperationalError):
+        code = getattr(getattr(exc, "orig", None), "pgcode", None) or ""
+        return code == "" or code.startswith("08") or code in _SERVER_LOSS_SQLSTATES
+    return False
+
+
+def _reports_connectivity(method):
+    """Report connectivity failures to the manager (it may fall back to memory)."""
+    @functools.wraps(method)
+    def wrapper(self, *args, **kwargs):
+        try:
+            return method(self, *args, **kwargs)
+        except Exception as e:
+            self._report_failure(e)
+            raise
+    return wrapper
+
+
 class PostgresBackend(SearchBackend):
     """DB-backed search over the search_documents table, ranked by the
     advanced-search Settings exactly like the in-memory scorer."""
@@ -124,6 +184,7 @@ class PostgresBackend(SearchBackend):
         config_provider: Optional[Callable[[], Any]] = None,
         engine_name: str = "auto",
         trgm_threshold: float = 0.45,
+        on_failure: Optional[Callable[[Any, Exception], None]] = None,
     ):
         # session_factory() -> context manager yielding a Session (get_db_session).
         # config_provider() -> the current SearchConfig (hot-reloaded per call), so
@@ -132,41 +193,67 @@ class PostgresBackend(SearchBackend):
         self._config_provider = config_provider
         self._engine_name = engine_name
         self._trgm_threshold = trgm_threshold
+        # Called as on_failure(backend, exc) for connectivity errors only.
+        self._on_failure = on_failure
         self.engine = None  # SearchEngine, set by prepare()
         self._prepared = False
+        self.unusable_reason: Optional[str] = None  # set when the database can't be used
 
     # Engine detection + index DDL runs once per process and database: startup
     # builds more than one SearchManager, and each needs the same engine.
     _prepare_lock = threading.Lock()
     _prepared_engines: Dict[Tuple[Callable, str], Any] = {}
 
+    def _report_failure(self, exc: BaseException) -> None:
+        if self._on_failure is None or not _is_connectivity_error(exc):
+            return
+        try:
+            self._on_failure(self, exc)
+        except Exception:
+            logger.exception("search backend failure callback raised")
+
     def prepare(self) -> None:
         """Detect the engine from installed extensions and ensure its indexes.
 
+
         Runs on the reconcile thread before the backfill (never on the startup
-        path); until it finishes, search answers without the engine extras. A
-        misconfigured explicit ``SEARCH_ENGINE=lakebase`` raises; anything else
-        degrades to plain Settings-driven search (no typo fallback) with a
-        logged warning.
+        path) and, through the manager's probe, before a Postgres backend serves.
+        Never raises: an unusable ``SEARCH_ENGINE`` falls back to the pg engine with
+        the reason recorded (``search_engine.choose_engine``); a database that can't
+        be probed sets ``unusable_reason``. The result is cached per process and
+        database; a failed probe is not cached, so the next one runs again.
         """
-        from src.repositories.search_engine import SearchEngineUnavailable, prepare_engine
+        from src.repositories.search_engine import prepare_engine
         key = (self._session_factory, self._engine_name)
         with PostgresBackend._prepare_lock:
             if key in PostgresBackend._prepared_engines:
                 self.engine = PostgresBackend._prepared_engines[key]
                 self._prepared = True
+                self.unusable_reason = None
                 return
             try:
                 self.engine = prepare_engine(self._session_factory, self._engine_name)
-            except SearchEngineUnavailable:
-                raise
+                self.unusable_reason = None
             except Exception as e:
-                logger.warning(
-                    f"Search engine detection failed; continuing without engine extras: {e}"
-                )
+                logger.error(f"Postgres search backend is not usable: {type(e).__name__}: {e}")
                 self.engine = None
+                self._prepared = False
+                self.unusable_reason = f"Postgres search backend not usable ({type(e).__name__})"
+                return
             PostgresBackend._prepared_engines[key] = self.engine
             self._prepared = True
+
+    def status(self) -> Dict[str, Any]:
+        """Active backend/engine and why they differ from the request (health, Settings)."""
+        eng = self.engine
+        return {
+            "backend_active": "postgres",
+            "engine_requested": (self._engine_name or "auto").strip().lower() or "auto",
+            "engine_active": eng.name if eng else None,
+            "trgm": bool(eng and eng.has_trgm),
+            "lakebase_installed": sorted(eng.installed & {"lakebase_text", "lakebase_vector"}) if eng else [],
+            "reason": (eng.reason if eng else None) or self.unusable_reason,
+        }
 
     def _config(self):
         return self._config_provider() if self._config_provider else None
@@ -194,11 +281,11 @@ class PostgresBackend(SearchBackend):
                 engine=self.engine, trgm_threshold=self._trgm_threshold,
             )
 
-    def search_items(self, query, *, limit=200) -> List[SearchIndexItem]:
+    def search_items(self, query, *, limit=200, types=None) -> List[SearchIndexItem]:
         from src.repositories import search_repository
         with self._session_factory() as db:
             return search_repository.search_index_items(
-                db, query, limit=limit, config=self._config(),
+                db, query, limit=limit, types=types, config=self._config(),
                 engine=self.engine, trgm_threshold=self._trgm_threshold,
             )
 
@@ -223,6 +310,11 @@ class PostgresBackend(SearchBackend):
             for item_id in removed:
                 cls._dirty[item_id] = None
 
+    def indexed_types(self) -> List[str]:
+        from src.repositories import search_repository
+        with self._session_factory() as db:
+            return search_repository.indexed_types(db)
+
     def upsert(self, items: Iterable[SearchIndexItem]) -> None:
         from src.repositories import search_repository
         rows = list(items)
@@ -234,6 +326,7 @@ class PostgresBackend(SearchBackend):
                 search_repository.upsert_documents(db, rows)
         except Exception as e:  # best-effort incremental sync; periodic reindex is the backstop
             logger.warning(f"PostgresBackend.upsert failed for {len(rows)} item(s): {e}")
+            self._report_failure(e)
 
     def remove(self, item_id: str) -> None:
         from src.repositories import search_repository
@@ -243,6 +336,7 @@ class PostgresBackend(SearchBackend):
                 search_repository.delete_document(db, item_id)
         except Exception as e:
             logger.warning(f"PostgresBackend.remove failed for {item_id}: {e}")
+            self._report_failure(e)
 
     def rebuild(self, items: Iterable[SearchIndexItem]) -> None:
         from src.repositories import search_repository
@@ -372,6 +466,10 @@ class PostgresBackend(SearchBackend):
             )
 
 
+for _name in ("search", "match_ids", "search_items", "indexed_types"):
+    setattr(PostgresBackend, _name, _reports_connectivity(getattr(PostgresBackend, _name)))
+
+
 def create_backend(
     manager: Any, backend_name: str, engine_name: str = "auto", trgm_threshold: float = 0.45,
 ) -> SearchBackend:
@@ -382,6 +480,7 @@ def create_backend(
         return PostgresBackend(
             get_db_session, config_provider=lambda: manager.config,
             engine_name=engine_name, trgm_threshold=trgm_threshold,
+            on_failure=getattr(manager, "_postgres_failed", None),
         )
     logger.info("SearchManager using InMemoryBackend (in-process index).")
     return InMemoryBackend(manager)

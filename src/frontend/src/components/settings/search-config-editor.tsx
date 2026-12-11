@@ -19,8 +19,9 @@ import { useToast } from '@/hooks/use-toast';
 import { usePermissions } from '@/stores/permissions-store';
 import { 
   FeatureAccessLevel, 
-  SearchConfig, 
-  FieldConfig, 
+  SearchConfig,
+  SearchEngineStatus,
+  FieldConfig,
   AssetTypeConfig, 
   MatchType, 
   SortField,
@@ -163,6 +164,7 @@ export default function SearchConfigEditor() {
   const [isRebuilding, setIsRebuilding] = useState(false);
   const [hasChanges, setHasChanges] = useState(false);
   const [originalConfig, setOriginalConfig] = useState<SearchConfig | null>(null);
+  const [searchStatus, setSearchStatus] = useState<SearchEngineStatus | null>(null);
 
   // Load config on mount
   useEffect(() => {
@@ -176,7 +178,9 @@ export default function SearchConfigEditor() {
       if (!response.ok) {
         throw new Error('Failed to load search configuration');
       }
-      const data: SearchConfig = await response.json();
+      const { search_status, ...data }: SearchConfig & { search_status?: SearchEngineStatus | null } =
+        await response.json();
+      setSearchStatus(search_status ?? null);
       setConfig(data);
       setOriginalConfig(JSON.parse(JSON.stringify(data)));
       setHasChanges(false);
@@ -341,6 +345,36 @@ export default function SearchConfigEditor() {
       </div>
 
       <div className="space-y-6">
+        {searchStatus && (
+          <Alert variant={searchStatus.reason ? 'destructive' : 'default'} data-testid="search-engine-status">
+            <Layers className="h-4 w-4" />
+            <AlertDescription>
+              <div className="font-medium">{t('settings:search.engine.title')}</div>
+              <dl className="mt-1 grid grid-cols-[max-content_1fr] gap-x-4 text-sm">
+                <dt className="text-muted-foreground">{t('settings:search.engine.backend')}</dt>
+                <dd>
+                  {searchStatus.backend_requested ?? '-'} / {searchStatus.backend_active ?? '-'}
+                </dd>
+                <dt className="text-muted-foreground">{t('settings:search.engine.engine')}</dt>
+                <dd>
+                  {searchStatus.engine_requested ?? '-'} / {searchStatus.engine_active ?? '-'}
+                </dd>
+                {searchStatus.reason && (
+                  <>
+                    <dt className="text-muted-foreground">{t('settings:search.engine.reason')}</dt>
+                    <dd>{searchStatus.reason}</dd>
+                  </>
+                )}
+                <dt className="text-muted-foreground">{t('settings:search.engine.lastProbe')}</dt>
+                <dd>
+                  {searchStatus.probe_last_at
+                    ? `${searchStatus.probe_last_at} (${searchStatus.probe_last_outcome ?? '-'})`
+                    : '-'}
+                </dd>
+              </dl>
+            </AlertDescription>
+          </Alert>
+        )}
         {hasChanges && (
           <Alert>
             <AlertCircle className="h-4 w-4" />

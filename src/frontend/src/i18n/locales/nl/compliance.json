@@ -198,6 +198,10 @@
       "query_failed": "de query is mislukt",
       "timed_out": "de query liep nog bij de tijdslimiet",
       "budget_exceeded": "de uitvoering heeft haar limiet aan query's op het SQL-warehouse bereikt",
+      "table_no_access": "geen toegang tot de tabel",
+      "table_not_found": "de tabel is niet gevonden",
+      "table_read_failed": "de tabel kon niet worden gelezen",
+      "table_read_limit": "de uitvoering heeft haar limiet aan tabelleesacties bereikt",
       "transient": "het SQL-warehouse was tijdelijk niet beschikbaar, ook na nieuwe pogingen",
       "not_found": "de systeemtabel is niet gevonden (is het systeemschema ingeschakeld?)",
       "not_loaded": "tags worden voor dit objecttype nog niet gelezen"
@@ -260,10 +264,10 @@
     "codes": {
       "llm_check_not_available": "LLM_CHECK wordt alleen geëvalueerd in compliance-runs, in de ASSERT.",
       "llm_check_disabled": "De LLM-functies staan uit, dus LLM_CHECK mislukt.",
-      "llm_check_no_endpoint": "Er is geen serving-endpoint geconfigureerd, dus LLM_CHECK mislukt.",
+      "llm_check_no_endpoint": "Er is geen modelservice of serving endpoint geconfigureerd, dus LLM_CHECK faalt.",
       "llm_check_budget_exceeded": "Niet gecontroleerd: de run heeft zijn budget aan modelaanroepen bereikt.",
       "llm_check_text_too_long": "Niet gecontroleerd: de tekst is te lang.",
-      "llm_check_call_failed": "Het serving-endpoint kon niet worden aangeroepen.",
+      "llm_check_call_failed": "Het model kon niet worden aangeroepen.",
       "llm_check_refused": "Het model weigerde de tekst te beoordelen.",
       "llm_check_empty_reply": "Het model gaf geen antwoord.",
       "llm_check_truncated": "Het antwoord van het model werd niet afgemaakt.",
@@ -273,7 +277,7 @@
       "rule_evaluation_failed": "De regel kon niet worden geëvalueerd op deze entiteit.",
       "llm_check_text_rejected": "Niet gecontroleerd: de veiligheidscontrole heeft de tekst gemarkeerd (bijvoorbeeld instructies aan het model).",
       "llm_check_daily_quota_exceeded": "Niet gecontroleerd: u hebt uw modelaanroepen voor vandaag gebruikt.",
-      "llm_check_external_endpoint": "Niet gecontroleerd: LLM_BASE_URL wijst buiten deze Databricks-workspace, en LLM_CHECK stuurt entiteitstekst alleen naar de serving endpoints van de workspace."
+      "llm_check_external_endpoint": "Niet gecontroleerd: LLM_BASE_URL wijst buiten deze Databricks-workspace, en LLM_CHECK stuurt entiteitstekst alleen naar de modelservices of serving endpoints van de workspace."
     },
     "errors": {
       "sample_entity_not_found": "Er is geen entiteit gevonden waarop de regel van toepassing is. Controleer de naam, of laat hem leeg om de eerste overeenkomst te gebruiken.",

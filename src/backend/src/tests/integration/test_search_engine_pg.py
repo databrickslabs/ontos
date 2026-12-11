@@ -23,7 +23,6 @@ from src.db_models.search_documents import SearchDocumentDb
 from src.repositories import search_repository as repo
 from src.repositories.search_engine import (
     TITLE_TRGM_INDEX,
-    SearchEngineUnavailable,
     prepare_engine,
 )
 from src.tests.integration.test_search_settings_parity_pg import _YAML
@@ -117,9 +116,11 @@ def test_prepare_is_idempotent(pg):
     assert first == second
 
 
-def test_explicit_lakebase_fails_fast_on_plain_postgres(pg):
-    with pytest.raises(SearchEngineUnavailable, match="lakebase"):
-        prepare_engine(pg, "lakebase")
+def test_explicit_lakebase_falls_back_to_pg_on_plain_postgres(pg):
+    engine = prepare_engine(pg, "lakebase")
+    assert engine.name == "pg"
+    assert engine.requested == "lakebase"
+    assert "lakebase_text" in engine.reason
 
 
 def test_typo_falls_back_to_trigram(seeded, config):
@@ -199,3 +200,19 @@ def test_match_ids_typo_fallback_respects_the_allow_list(seeded, config):
     assert backend.match_ids("custmer", allowed_ids_by_type=allowed) == ["product::1"]
     # Nothing allowed: the fallback can't resurrect a product outside the list.
     assert backend.match_ids("custmer", allowed_ids_by_type={"data-product": []}) == []
+
+
+def test_failed_fallback_keeps_the_matched_rows_for_facets(seeded, config, monkeypatch):
+    """A fallback that errors must degrade to no results, not break the facets query
+    that reads the same matched-rows temp table (the fallback used to roll back the
+    whole transaction, dropping that table)."""
+    engine = prepare_engine(seeded, "auto")
+    monkeypatch.setattr(
+        repo, "_trgm_rel",
+        lambda where, engine: "(SELECT id FROM search_no_such_table_for_test)",
+    )
+    with seeded() as db:
+        out = repo.search(db, "zzqqxx", config=config, engine=engine)
+    assert out["total_count"] == 0
+    assert out["results"] == []
+    assert out["facets"] == {}

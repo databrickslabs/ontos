@@ -157,6 +157,20 @@ but no value (`True`) as well. To require a tag, use `HAS_TAG('data_classificati
 require one of some values, use `TAG('data_classification') IN ['public', 'internal']`, which
 is false without the tag.
 
+### Semantic Link Functions
+- `HAS_CONCEPT(iri_or_label)` - True when a concept linked to the entity has this IRI or this label (exact match)
+
+```
+ASSERT HAS_CONCEPT('https://example.com/ontology#Customer')
+ASSERT HAS_CONCEPT('Customer')
+ASSERT NOT HAS_CONCEPT('Deprecated term')
+```
+
+The concepts are the entity's semantic links, as stored on it (direct links only: sub-concepts
+are not inferred). They are read for data products, data contracts and domains; for other entity
+types, and for reviews, `HAS_CONCEPT` is false. The same links are available as fields, see
+[Application Entities](#application-entities).
+
 ### String Functions
 - `UPPER(str)` - Convert to uppercase
 - `LOWER(str)` - Convert to lowercase
@@ -168,7 +182,7 @@ ASSERT LOWER(obj.name) = obj.name  # Enforce lowercase
 ```
 
 ### LLM Check
-- `LLM_CHECK(text, 'criterion')` - Ask the configured serving endpoint (`LLM_ENDPOINT`)
+- `LLM_CHECK(text, 'criterion')` - Ask the configured model (`LLM_ENDPOINT`: a Unity Gateway model service, or a legacy serving endpoint)
   whether the text meets the criterion; true or false, with a short reason
 
 ```
@@ -222,7 +236,7 @@ daily quota is shared).
   types the rule matches (data products, contracts, domains, reviews) need read
   access to their feature (`llm_check_entity_read_required`). Scheduled runs use
   the app's identity.
-- The serving endpoint is called with the app's identity, also for runs and
+- The model is called with the app's identity, also for runs and
   tests a user starts: the user's token reads Unity Catalog, not the model. What
   bounds it is the admin gate above, the per-run budget and the user's daily quota.
 - Actions: a rule with `LLM_CHECK` can't have `ASSIGN_TAG` or `REMOVE_TAG`; saving
@@ -236,11 +250,14 @@ daily quota is shared).
   verdicts can be revisited once verdicts can go through Authority Resolution
   (#831) before anything is written.
 - Data leaves the compliance store: the text under test (descriptions, column
-  comments, owner text) goes to the serving endpoint, Foundation Model APIs or
-  the model behind `LLM_ENDPOINT`, with no redaction of personal data or
-  secrets. `LLM_CHECK` only calls the workspace's own serving endpoints
-  (`<DATABRICKS_HOST>/serving-endpoints`): with an `LLM_BASE_URL` on another
-  host it fails without a call (`llm_check_external_endpoint`).
+  comments, owner text) goes to the model behind `LLM_ENDPOINT` (a Unity
+  Gateway model service or a serving endpoint), with no redaction of personal
+  data or secrets. `LLM_CHECK` only calls the workspace's own routes
+  (`<DATABRICKS_HOST>/ai-gateway/mlflow/v1` for a model service,
+  `<DATABRICKS_HOST>/serving-endpoints` for a legacy endpoint): with an
+  `LLM_BASE_URL` on another host it fails without a call
+  (`llm_check_external_endpoint`). The app's service principal needs `EXECUTE`
+  on the model service.
 - There is no switch for `LLM_CHECK` alone: turning on the LLM features
   (`LLM_ENABLED`, used by Ask Ontos) also turns it on, for the compliance admins
   who may save and run such rules.
@@ -492,7 +509,7 @@ Entities have different properties based on their type:
 
 #### Table and View Columns
 Tables and views also carry fields computed from their columns, as returned by Unity Catalog
-when Ontos lists the tables (no extra call per table):
+when Ontos lists the tables (no extra call per table), plus the key column fields below:
 
 - `columns` - List of `{name, type, comment, is_partition_key}`
 - `column_count` - Number of columns
@@ -511,7 +528,30 @@ MATCH (t:table) ASSERT t.partition_columns_without_comment_count = 0
 MATCH (v:view) ASSERT v.columns_without_comment_count = 0
 ```
 
-Primary and foreign keys are not available yet.
+#### Table and View Key Columns
+The key column fields come from the table's constraints, which the table listing does not
+return. Ontos reads them with one `tables.get` per table, only for the tables the rule
+selects (the `AND`-ed parts of its `WHERE` that don't read these fields), and only for rules
+that read them:
+
+- `primary_key_columns`, `foreign_key_columns` - Names of the columns in the table's primary and
+  foreign key constraints, in constraint order, without repeats (empty lists when the table has
+  none)
+- `primary_key_columns_without_comment_count`, `foreign_key_columns_without_comment_count` - Key
+  columns with no comment (a blank comment counts as none)
+
+```
+MATCH (t:table) WHERE t.schema = 'sales' ASSERT t.primary_key_columns_without_comment_count = 0
+```
+
+When a table's constraints can't be read, its key fields are not set to empty lists (that would
+pass `... = 0` for a table that may have undocumented keys): the table is reported as not
+evaluated, like the fields of the next section, with source `unity_catalog.tables.get` and a
+reason: `table_no_access` (no grant on the table), `table_not_found`, `table_read_failed` or
+`table_read_limit`. A policy run makes at most 2000 `tables.get` calls and spends at most 10
+minutes on them, counted from the first of those calls (listing the tables and LLM checks don't
+consume it); past that, the remaining tables are not evaluated (reason
+`table_read_limit`). Scope a rule to a catalog or schema to stay within the limit.
 
 #### Table and View Tags and Lineage
 These fields come from system tables, read through the SQL warehouse the app is configured
@@ -603,22 +643,56 @@ error text is not sent, as it can name objects or hosts the reader can't see; it
 app log.
 
 ### Application Entities
-- `type` - Entity type
-- `id` - Entity ID
-- `name` - Entity name
-- `description` - Description
-- `status` - Status (draft, active, etc.)
-- `version` - Version number
-- `owner` - Owner: the owner team's id for data products and data contracts; for domains, the
-  list of the emails of their active Business Owners (`[]` when none), so test it with
-  `LENGTH(d.owner) > 0` or `d.owner CONTAINS 'user@example.com'`. `d.owner != ''` is true for a domain
-  with no owners (`[] != ''`), so it does not test emptiness. On `before_update` gates the `WHERE`
-  sees the stored owners, but an `ASSERT` on `owner` sees only the change, which carries none
-- `domain` - Name of the primary domain (data products and data contracts); null when there is none, so `x.domain != ''` is also true for an entity without a domain
-- `domain_id` - Id of the primary domain (data products and data contracts); null when there is none
+
+Data products, data contracts, domains and reviews are read from the app database. A data
+product or data contract has the same fields in a compliance run and in a workflow rule (the
+`obj` of a validation step or of a policy check), so `ASSERT obj.has_owner = True` means the same
+in both. A workflow rule also sees the trigger payload: on `before_create`, `before_update` and
+`on_delete` the rule sees the proposed change or the payload, not the stored entity.
+
+**Data products** (`data_product`) and **data contracts** (`data_contract`):
+
+- `type` - `data_product` or `data_contract`
+- `entity_type` - `DataProduct` or `DataContract` (as workflow rules name them)
+- `id`, `name`, `version`, `created_at`, `updated_at` - As stored
+- `status` - Lifecycle status (draft, active, deprecated, retired...)
+- `description` - Purpose text; null when there is none
+- `has_description`, `has_purpose` (both types), `has_usage` (products) - Booleans over the description
+- `owner` - Id of the owning team. It is an id, not an email: use `owner_emails` for addresses
+- `owner_team_id` - The same id as `owner`
+- `owner_team_name` - Name of the owning team, or null
+- `owner_emails` - Email addresses of the owning team's user members, sorted (groups are left out); an empty list when there is no owner
+- `has_owner` - True when an owning team is set
+- `domain` - Name of the primary domain, or null. Same as `domain_name`
+- `domain_name` - Name of the primary domain, or null
+- `domain_id` - Id of the primary domain, or null
+- `tags`, `tag_count`, `has_tags` - Tags, see [Tag Functions](#tag-functions)
+- `concepts`, `concept_iris`, `concept_labels`, `concept_count`, `has_concepts` - Semantic links, see [Semantic Link Functions](#semantic-link-functions)
+- `quality_check_count`, `has_quality_checks` - Quality items of the entity
+- `relationship_count` and the counts by relationship type: `dataset_count`, `business_term_count`, `upstream_system_count`, `upstream_product_count`, `delivery_channel_count`, `logical_attribute_mapping_count`; and the booleans `has_business_terms`, `has_upstream_lineage`, `has_delivery_channels`, `has_logical_attribute_mappings`
+- `publication_scope`, `is_published` - Publication state
+- `certification_level`, `inherited_certification_level`, `effective_certification`, `is_certified` - Certification
+- `maturity_level_order`, `maturity_evaluated_at` - Maturity level as of its last evaluation (null before the first); the level order, not its name
+- Data products only: `output_port_count`, `contract_count` (input contracts of the output ports), `output_port_contract_count`, `has_contract`
+- Data contracts only: `schema_object_count`
+
+**Domains** (`domain`):
+
+- `type`, `id`, `name`, `description`, `created_at`, `updated_at`
+- `owner` - The list of the emails of the active Business Owners (`[]` when none), so test it
+  with `LENGTH(d.owner) > 0` or `d.owner CONTAINS 'user@example.com'`. `d.owner != ''` is true
+  for a domain with no owners (`[] != ''`), so it does not test emptiness. On `before_update`
+  gates the `WHERE` sees the stored owners, but an `ASSERT` on `owner` sees only the change,
+  which carries none
 - `tags` - Tag dictionary
-- `created_at` - Creation timestamp
-- `updated_at` - Last update timestamp
+- `concepts`, `concept_iris`, `concept_labels`, `concept_count`, `has_concepts`
+
+**Reviews** (`review`):
+
+- `type`, `id`, `status`, `created_at`, `updated_at`
+- `reviewer` - Reviewer's email
+- `requester` - Requester's email
+- No concept fields: a review covers many assets, so it has no semantic links
 
 ## Best Practices
 

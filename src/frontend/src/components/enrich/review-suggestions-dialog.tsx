@@ -14,6 +14,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import TermMappingSuggestionReview from '@/components/term-mapping/suggestion-review';
+import { errorText } from '@/lib/error-text';
 
 // ---------------------------------------------------------------------------
 // Inline "Review suggested matches" surface for the Map lane.
@@ -148,7 +149,7 @@ export default function ReviewSuggestionsDialog({
       await onAcceptAndApplyAll();
       setDone(true);
     } catch (e) {
-      setApplyError(e instanceof Error ? e.message : String(e));
+      setApplyError(errorText(e));
     } finally {
       setSubmitting(false);
     }

@@ -44,6 +44,7 @@ from src.routes import (
     mcp_tokens_routes,
     mdm_routes,
     metadata_routes,
+    navigation_presets_routes,
     notifications_routes,
     search_routes,
     security_features_routes,
@@ -335,7 +336,10 @@ async def startup_event():
                     searchable_managers_instances.append(manager_instance)
             except Exception:
                 continue
+        previous_search_manager = getattr(app.state, "search_manager", None)
         app.state.search_manager = SearchManager(searchable_managers=searchable_managers_instances)
+        if previous_search_manager is not None:
+            previous_search_manager.stop()  # a replaced manager must not keep recovering
         from src.common.app_state import set_app_state_manager
         set_app_state_manager('search_manager', app.state.search_manager)
         app.state.search_manager.build_index()
@@ -362,6 +366,9 @@ async def shutdown_event():
     logger.info("Running application shutdown event...")
     # stop() joins the scheduler thread and drains the runs: not on the event loop.
     await asyncio.to_thread(_stop_workflow_scheduler)
+    search_manager = getattr(app.state, "search_manager", None)
+    if search_manager is not None:
+        search_manager.stop()  # the supervisor is a daemon thread; stop() ends its loop
     logger.info("Application shutdown complete.")
 
 # --- FastAPI App Instantiation (AFTER defining lifecycle functions) ---
@@ -526,6 +533,8 @@ asset_bulk_routes.register_routes(app)
 business_roles_routes.register_routes(app)
 business_owners_routes.register_routes(app)
 delivery_methods_routes.register_routes(app)
+from src.routes import delivery_routes
+delivery_routes.register_routes(app)  # delivery outbox (#1688)
 
 # Governance - Standards and approval workflows
 semantic_models_routes.register_routes(app)
@@ -567,6 +576,7 @@ llm_search_routes.register_routes(app)
 jobs_routes.register_routes(app)
 user_routes.register_routes(app)
 test_personas_routes.register_routes(app)
+navigation_presets_routes.register_routes(app)
 audit_routes.register_routes(app)
 change_log_routes.register_routes(app)
 mcp_routes.register_routes(app)
@@ -603,8 +613,16 @@ async def get_app_version():
 # --- Health & retry endpoints ---
 @app.get("/api/health", tags=["System"])
 async def health_check():
-    """Return application health state."""
-    return app.state.health
+    """Return application health state, including the search backend and engine
+    (requested vs active, with the reason for any fallback)."""
+    health = dict(app.state.health)
+    manager = getattr(app.state, "search_manager", None)
+    try:
+        health["search"] = manager.search_status() if manager is not None else {"status": "not_initialized"}
+    except Exception:
+        logger.error("Search status unavailable for /api/health", exc_info=True)
+        health["search"] = {"status": "unavailable"}
+    return health
 
 # Serializes retries: a second click waits for the running one instead of
 # initializing the managers a second time in parallel.

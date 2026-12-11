@@ -73,6 +73,7 @@ import {
   Database,
   Send,
   KeyRound,
+  Activity,
   Eye,
   Edit2,
   Check,
@@ -109,9 +110,14 @@ import {
   GeneratePdfNode,
   DeliverNode,
   GrantPermissionsNode,
+  EvaluateAssetMaturityNode,
   OnBehalfOfNode,
 } from './workflow-nodes';
-import { ConditionalStepConfig, ScriptStepConfig } from './step-config-forms';
+import {
+  ConditionalStepConfig,
+  EvaluateAssetMaturityStepConfig,
+  ScriptStepConfig,
+} from './step-config-forms';
 import {
   localStepConfigIssue,
   stepConfigIssueText,
@@ -174,6 +180,7 @@ import {
   splitRoleAndPrincipals,
   workflowPrincipalValue,
 } from '@/lib/workflow-principals';
+import { cn } from '@/lib/utils';
 
 interface WorkflowActivationConflict {
   id: string;
@@ -487,6 +494,7 @@ const nodeTypes = {
   generate_pdf: GeneratePdfNode,
   deliver: DeliverNode,
   grant_permissions: GrantPermissionsNode,
+  evaluate_asset_maturity: EvaluateAssetMaturityNode,
   on_behalf_of: OnBehalfOfNode,
   default: DefaultStepNode,
 };
@@ -494,6 +502,53 @@ const nodeTypes = {
 // Schema-driven configuration panel for new step types.
 // Reads the JSON schema from the backend step-types API and generates form fields automatically.
 const SCHEMA_DRIVEN_STEP_TYPES = ['legal_document', 'acknowledgement_checklist', 'co_signers', 'persist_agreement', 'generate_pdf', 'deliver', 'grant_permissions', 'on_behalf_of'];
+
+/** The JSON value a config property holds, from its schema type (or type list). */
+function jsonValueKind(type: unknown): 'array' | 'object' | null {
+  const types = Array.isArray(type) ? type : [type];
+  if (types.includes('array')) return 'array';
+  if (types.includes('object')) return 'object';
+  return null;
+}
+
+/**
+ * A JSON config value as editable text. The text is kept as typed and only
+ * saved once it parses to the property's kind (a list, or a plain object), so
+ * typing isn't undone on every key and a wrong kind is never saved.
+ */
+export function JsonConfigField({
+  kind,
+  value,
+  onChange,
+}: {
+  kind: 'array' | 'object';
+  value: unknown;
+  onChange: (parsed: unknown) => void;
+}) {
+  const [draft, setDraft] = useState(() => JSON.stringify(value ?? (kind === 'object' ? {} : []), null, 2));
+  const [invalid, setInvalid] = useState(false);
+  return (
+    <Textarea
+      value={draft}
+      onChange={(e) => {
+        setDraft(e.target.value);
+        try {
+          const parsed: unknown = JSON.parse(e.target.value);
+          const fits = kind === 'array'
+            ? Array.isArray(parsed)
+            : typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed);
+          setInvalid(!fits);
+          if (fits) onChange(parsed);
+        } catch {
+          setInvalid(true);
+        }
+      }}
+      rows={4}
+      aria-invalid={invalid || undefined}
+      className={cn('font-mono text-sm', invalid && 'border-destructive focus-visible:ring-destructive')}
+    />
+  );
+}
 
 function SchemaConfigPanel({
   schema,
@@ -600,22 +655,17 @@ function SchemaConfigPanel({
           );
         }
 
-        // Array → JSON Textarea
-        if (propSchema.type === 'array') {
+        // Array or object → JSON editor (the text input below would show and
+        // save "[object Object]")
+        const jsonKind = jsonValueKind(propSchema.type);
+        if (jsonKind) {
           return (
             <div key={key}>
               <Label>{title}</Label>
-              <Textarea
-                value={JSON.stringify(value || propSchema.default || [], null, 2)}
-                onChange={(e) => {
-                  try {
-                    onUpdate({ ...config, [key]: JSON.parse(e.target.value) });
-                  } catch {
-                    /* ignore parse errors while typing */
-                  }
-                }}
-                rows={4}
-                className="font-mono text-sm"
+              <JsonConfigField
+                kind={jsonKind}
+                value={value ?? propSchema.default}
+                onChange={(parsed) => onUpdate({ ...config, [key]: parsed })}
               />
               {description && (
                 <p className="text-xs text-muted-foreground mt-1">{description}</p>
@@ -720,6 +770,7 @@ const PROCESS_PALETTE_STEPS: { type: StepType; label: string; icon: typeof Shiel
   { type: 'create_asset_review', label: 'Asset Review', icon: FileSearch },
   { type: 'webhook', label: 'Webhook', icon: Globe },
   { type: 'grant_permissions', label: 'Grant Permissions', icon: KeyRound },
+  { type: 'evaluate_asset_maturity', label: 'Evaluate Asset Maturity', icon: Activity },
 ];
 
 const APPROVAL_PALETTE_STEPS: { type: StepType; label: string; icon: typeof Shield; disabled?: boolean }[] = [
@@ -1499,7 +1550,9 @@ export default function WorkflowDesigner({ workflowId }: WorkflowDesignerProps) 
       step_id: stepId,
       name: t('workflows:designer.newStepName', { type }),
       step_type: type,
-      config: type === 'entity_action' ? { action: 'certify' } : {},
+      // A Script step without a language is a (disabled) Python step: new ones are SQL
+      config: type === 'entity_action' ? { action: 'certify' }
+        : type === 'script' ? { language: 'sql' } : {},
       order: steps.length,
       // Below the lowest node, on a spot no other node takes.
       position: newStepPosition(nodes.map(n => n.position)),
@@ -1582,8 +1635,7 @@ export default function WorkflowDesigner({ workflowId }: WorkflowDesignerProps) 
   // Conditional and Script steps the backend would reject, with a translatable issue.
   const findStepConfigIssue = async (): Promise<{ step: WorkflowStepCreate; issue: StepConfigIssue } | null> => {
     for (const step of steps) {
-      const schema = _stepTypes.find(s => s.type === step.step_type)?.config_schema;
-      const local = localStepConfigIssue(step, schema);
+      const local = localStepConfigIssue(step);
       if (local) {
         return { step, issue: local };
       }
@@ -1769,6 +1821,14 @@ export default function WorkflowDesigner({ workflowId }: WorkflowDesignerProps) 
           const conflicts = response.errorParams?.conflicts;
           setActivationConflicts(Array.isArray(conflicts) ? conflicts as WorkflowActivationConflict[] : []);
           setShowOverlapDialog(true);
+          return;
+        }
+        if (response.errorCode === 'workflow_step_requires_settings_write') {
+          toast({
+            title: t('common:toast.error'),
+            description: t('workflows:assetMaturityStep.permissionRequired'),
+            variant: 'destructive',
+          });
           return;
         }
         const issues = response.errorCode === 'workflow_invalid' && Array.isArray(response.errorParams?.issues)
@@ -2581,6 +2641,16 @@ export default function WorkflowDesigner({ workflowId }: WorkflowDesignerProps) 
                     />
                   )}
 
+                  {selectedStep.step_type === 'evaluate_asset_maturity' && (
+                    <EvaluateAssetMaturityStepConfig
+                      key={selectedStep.step_id}
+                      config={(selectedStep.config || {}) as Record<string, unknown>}
+                      onChange={(config) => updateStep(selectedStep.step_id, { config })}
+                      triggerType={triggerType}
+                      showRequired={invalidStepId === selectedStep.step_id}
+                    />
+                  )}
+
                   {selectedStep.step_type === 'script' && (
                     <ScriptStepConfig
                       key={selectedStep.step_id}
@@ -3155,6 +3225,7 @@ export default function WorkflowDesigner({ workflowId }: WorkflowDesignerProps) 
                   {/* Schema-driven config for new step types */}
                   {SCHEMA_DRIVEN_STEP_TYPES.includes(selectedStep.step_type) && (
                     <SchemaConfigPanel
+                      key={selectedStep.step_id}
                       schema={_stepTypes.find(s => s.type === selectedStep.step_type)?.config_schema || {}}
                       config={selectedStep.config as Record<string, unknown>}
                       onUpdate={(newConfig) => updateStep(selectedStep.step_id, { config: newConfig })}

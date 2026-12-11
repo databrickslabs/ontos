@@ -17,6 +17,8 @@ The import reads all of these, and the flat keys of older exports.
 """
 from typing import Any, Dict, List, Optional, Tuple
 
+from src.common.odcs_api_version import normalized_api_version
+
 OPTION_PROPERTY_PREFIX = 'ontos.'
 # How an object column's `logicalTypeOptions.required` (property names) is stored: the
 # contract API shows the options flat, where `required` is the column's own flag
@@ -88,6 +90,12 @@ def valid_type_options(options: Dict[str, Any]) -> Dict[str, Any]:
             if k in _OPTION_CHECKS and v is not None and _OPTION_CHECKS[k](v)}
 
 
+def _spelled(api_version: Optional[str]) -> str:
+    """``api_version`` in the ODCS spelling ('3.0.2' -> 'v3.0.2'); no version is v3.1.0.
+    A row stored before the spelling fix may hold the bare number."""
+    return normalized_api_version(api_version) or 'v3.1.0'
+
+
 def nests_type_options(api_version: Optional[str]) -> bool:
     """Whether an export of a contract with this ``apiVersion`` writes the options
     under ``logicalTypeOptions``: every ODCS v3.x (and no version, which the export
@@ -95,11 +103,11 @@ def nests_type_options(api_version: Optional[str]) -> bool:
     defines ``logicalTypeOptions`` on the property. The flat keys fail the bundled
     v3.0.2 schemas (plain and ``-strict``: ``unevaluatedProperties: false`` on the
     property) under a 2019-09 validator."""
-    return not api_version or api_version >= 'v3'
+    return _spelled(api_version) >= 'v3'
 
 
 def _allowed(logical_type: Optional[str], api_version: Optional[str]):
-    table = _ALLOWED_V302 if (api_version or 'v3.1.0') < 'v3.1.0' else _ALLOWED_V310
+    table = _ALLOWED_V302 if _spelled(api_version) < 'v3.1.0' else _ALLOWED_V310
     return table.get(logical_type or 'string')
 
 
@@ -129,8 +137,7 @@ def _fits(key: str, value: Any, logical_type: Optional[str], api_version: Option
     if key == 'required':
         return isinstance(value, list) and all(isinstance(i, str) for i in value)
     date_like = logical_type in _DATE_TYPES
-    if key in ('exclusiveMinimum', 'exclusiveMaximum') \
-            and (api_version or 'v3.1.0') < 'v3.1.0':
+    if key in ('exclusiveMinimum', 'exclusiveMaximum') and _spelled(api_version) < 'v3.1.0':
         return isinstance(value, bool)  # v3.0.2: a flag on the bound
     if key in ('minimum', 'maximum', 'exclusiveMinimum', 'exclusiveMaximum'):
         return _text(value) if date_like else _number(value)

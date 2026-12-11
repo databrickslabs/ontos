@@ -596,7 +596,9 @@ Consumer, etc.) against the **same running backend**. No restarts are needed.
 
 > ⚠️ **Security:** anyone holding `TEST_USER_TOKEN` can act as any user and
 > any groups, including admin. Only enable it on local or dev/test
-> deployments, never in production. It is **off by default**: when the
+> deployments, never in production: only `ENV=DEV` or `ENV=LOCAL*` allow it. With
+> any other `ENV` (an unset `ENV` is `PROD`) the app refuses to start while it (or
+> `MOCK_USER_DETAILS`) is set, so test deployments set `ENV=DEV`. It is **off by default**: when the
 > variable is unset, the `X-Test-*` headers are ignored, normal OBO resolution
 > applies, and `GET /api/test/personas` returns 404.
 
@@ -700,9 +702,9 @@ Ontos repo is needed.
      lakebase_database:
        description: "Lakebase database on that branch"
        default: "projects/<lakebase-project>/branches/<branch>/databases/<database>"
-     llm_endpoint_name:
-       description: "Model serving endpoint for LLM features"
-       default: "<serving endpoint name>"
+     llm_model_service:
+       description: "Unity Gateway model service for LLM features (three-part name)"
+       default: "system.ai.claude-sonnet-4-5"
      # TEST PERSONAS: where the TEST_USER_TOKEN secret lives (step 2).
      test_user_token_secret_scope:
        description: "Secret scope holding TEST_USER_TOKEN"
@@ -753,7 +755,7 @@ Ontos repo is needed.
            - name: LLM_ENABLED
              value: "True"
            - name: LLM_ENDPOINT
-             value_from: serving-endpoint
+             value_from: model-service
            # TEST PERSONAS: enables impersonation. Remove for production.
            - name: TEST_USER_TOKEN
              value_from: test-user-token
@@ -777,10 +779,11 @@ Ontos repo is needed.
              sql_warehouse:
                id: ${var.sql_warehouse_id}
                permission: CAN_USE
-           - name: serving-endpoint
-             serving_endpoint:
-               name: ${var.llm_endpoint_name}
-               permission: CAN_QUERY
+           - name: model-service
+             uc_securable:
+               securable_type: MODEL_SERVICE
+               securable_full_name: ${var.llm_model_service}
+               permission: EXECUTE
            # WRITE_VOLUME (as in src/manifest.yaml): the app writes audit logs
            # and other files here, and reads the persona override from it.
            - name: volume

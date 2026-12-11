@@ -1333,13 +1333,13 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
                                 logical_type_options = None
                         if not isinstance(logical_type_options, dict):
                             logical_type_options = {}
-                        if nests_type_options(db_obj.api_version):
+                        if nests_type_options(api_version):
                             # ODCS v3.x: logicalTypeOptions, items.logicalType and
                             # ontos.* custom properties (utils/odcs_type_options)
                             if prop.items_logical_type:
                                 logical_type_options['itemType'] = prop.items_logical_type
                             nested, item_type, option_props = split_type_options(
-                                prop.logical_type, logical_type_options, db_obj.api_version)
+                                prop.logical_type, logical_type_options, api_version)
                             if nested:
                                 prop_dict['logicalTypeOptions'] = nested
                             if item_type:
@@ -1665,6 +1665,10 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
             db_session, 'data_contract', db_obj
         )[1].items():
             _upsert_custom_property(odcs, prop, value)
+
+        # No native domain linked: the imported root `domain` goes back out as `domain`
+        if db_session is not None:
+            domain_export_adapter.surface_original_domain(odcs, db_session)
 
         # Build authoritative definitions
         if hasattr(db_obj, 'authoritative_defs') and db_obj.authoritative_defs:
@@ -3123,6 +3127,10 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
                 for i, tag in enumerate(tags_data):
                     if not isinstance(tag, (str, dict)):
                         raise InvalidTagEntryError(i)
+            if tags_data and self._tags_manager:
+                self._tags_manager.check_assigned_values(
+                    db, tags_data, entity_id=str(contract_id), entity_type="data_contract",
+                )
             semantic_manager = None  # set when the update replaces the contract's links
             
             # Determine whether the caller supplied a domain assignment (multi-domain).
@@ -3690,7 +3698,22 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
                 description = {"purpose": description}
             elif not isinstance(description, dict):
                 description = {}
-            
+
+            # v3.1.0 also allows authoritativeDefinitions inside `description` (the export
+            # writes them there): they are contract-level definitions too
+            desc_auth_defs = description.get('authoritativeDefinitions')
+            if isinstance(desc_auth_defs, list) and desc_auth_defs:
+                root_auth_defs = parsed_odcs.get('authoritativeDefinitions')
+                root_auth_defs = list(root_auth_defs) if isinstance(root_auth_defs, list) else []
+                known = {
+                    (d.get('url'), d.get('type')) for d in root_auth_defs if isinstance(d, dict)
+                }
+                root_auth_defs += [
+                    d for d in desc_auth_defs
+                    if isinstance(d, dict) and (d.get('url'), d.get('type')) not in known
+                ]
+                parsed_odcs['authoritativeDefinitions'] = root_auth_defs
+
             # Reconcile the domain assignment from the parsed payload: best-effort ID→name
             # (authoritative ontosDomainId key first, then legacy keys, then the standard
             # `domain` name). No match → unassigned unless create_missing_domains is set (#851).

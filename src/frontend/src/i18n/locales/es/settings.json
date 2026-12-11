@@ -183,9 +183,11 @@
         "label": "Habilitar funciones de IA"
       },
       "endpoint": {
-        "label": "Endpoint LLM",
-        "placeholder": "databricks-claude-sonnet-4-5",
-        "help": "Nombre del endpoint de serving de Databricks para el LLM."
+        "label": "Model service del LLM",
+        "placeholder": "system.ai.claude-sonnet-4-5",
+        "help": "Model service de Unity Gateway, por su nombre de tres partes (p. ej., system.ai.claude-sonnet-4-5). La app necesita EXECUTE sobre él.",
+        "legacy": "Este es un serving endpoint heredado; los endpoints pay-per-token heredados llegan al final de su vida útil. Use un model service de Unity Gateway (catalog.schema.service).",
+        "legacyWithSuggestion": "Este es un serving endpoint heredado; los endpoints pay-per-token heredados llegan al final de su vida útil. Use el model service {{suggestion}}."
       },
       "systemPrompt": {
         "label": "Prompt del sistema",
@@ -424,10 +426,12 @@
         "title": "Secciones de inicio",
         "description": "Seleccionar qué secciones aparecen en la página de inicio para usuarios con este rol.",
         "labels": {
-          "JOURNEY": "Inicio por recorrido"
+          "JOURNEY": "Inicio por recorrido",
+          "MARKETPLACE": "Inicio en el Marketplace"
         },
         "descriptions": {
-          "JOURNEY": "Sustituye la página de inicio completa por Buscar, Entender, Confiar, Publicar y Mantener. No se puede combinar con otras secciones."
+          "JOURNEY": "Sustituye la página de inicio completa por Buscar, Entender, Confiar, Publicar y Mantener. No se puede combinar con otras secciones.",
+          "MARKETPLACE": "Sustituye la página de inicio completa por el marketplace. No se puede combinar con otras secciones."
         }
       },
       "approvalPrivileges": {
@@ -579,6 +583,62 @@
       "submitFailed": "No se pudo enviar la solicitud de acceso a rol",
       "sending": "Enviando solicitud...",
       "send": "Enviar solicitud"
+    }
+  },
+  "navigationPresets": {
+    "title": "Preajustes de navegación",
+    "help": "Configura los menús y la página de inicio de los roles predeterminados en un solo paso. Un preajuste solo cambia lo que muestran los menús y la página de inicio, nunca los niveles de acceso. Los roles se identifican por su nombre y cada rol sigue siendo editable después.",
+    "loadFailed": "No se pudieron cargar los preajustes de navegación.",
+    "presets": {
+      "essentials": {
+        "name": "Esenciales",
+        "description": "Inicio por recorrido y un menú breve: catálogo, activos y conceptos, más revisiones y cumplimiento para stewards y gobernanza."
+      },
+      "data-consumer": {
+        "name": "Consumidor de datos",
+        "description": "Inicio en el Marketplace para consumidores de datos, con Marketplace y Mis productos en el menú."
+      }
+    },
+    "preview": {
+      "role": "Rol",
+      "menu": "Menú tras aplicar",
+      "home": "Página de inicio",
+      "status": "Estado",
+      "menuEmpty": "Sin entradas de menú",
+      "homeUnchanged": "Sin cambios",
+      "noAccess": "No se muestra: el rol no tiene acceso a {{features}}."
+    },
+    "status": {
+      "changes": "Cambia",
+      "noChange": "Sin cambios",
+      "notFound": "Rol no encontrado"
+    },
+    "actions": {
+      "apply": "Aplicar preajuste",
+      "undo": "Deshacer último preajuste"
+    },
+    "nothingToApply": "Todos los roles ya coinciden con este preajuste.",
+    "lastApplied": "Última aplicación: {{preset}} por {{user}}, {{date}}",
+    "unknownUser": "usuario desconocido",
+    "confirm": {
+      "applyTitle": "¿Aplicar el preajuste {{preset}}?",
+      "applyDescription_one": "Esto cambia el menú y la página de inicio de {{count}} rol. Los niveles de acceso no cambian y puedes deshacerlo después.",
+      "applyDescription_other": "Esto cambia los menús y las páginas de inicio de {{count}} roles. Los niveles de acceso no cambian y puedes deshacerlo después.",
+      "undoTitle": "¿Deshacer el último preajuste?",
+      "undoDescription_one": "Esto restaura el menú y la página de inicio que {{preset}} cambió en {{count}} rol.",
+      "undoDescription_other": "Esto restaura los menús y las páginas de inicio que {{preset}} cambió en {{count}} roles."
+    },
+    "applied": "Preajuste {{preset}} aplicado",
+    "nothingChanged": "Nada que cambiar",
+    "appliedSummary": "Cambiados: {{changed}}, sin cambios: {{unchanged}}, no encontrados: {{missing}}.",
+    "applyFailed": "No se pudo aplicar el preajuste",
+    "undone": "Preajuste {{preset}} deshecho",
+    "undoneSummary": "Restaurados: {{restored}}, no encontrados: {{missing}}.",
+    "undoFailed": "No se pudo deshacer el preajuste",
+    "errors": {
+      "navigation_preset_nothing_to_undo": "No hay ninguna aplicación de preajuste que deshacer.",
+      "navigation_preset_unknown": "Este preajuste no existe.",
+      "generic": "La solicitud falló. Inténtalo de nuevo."
     }
   },
   "mcpTokens": {
@@ -1170,6 +1230,13 @@
       "dataAssetReview": "Revisiones de activos",
       "tag": "Etiquetas",
       "dataDomain": "Dominios de datos"
+    },
+    "engine": {
+      "title": "Motor de búsqueda",
+      "backend": "Backend (solicitado / activo)",
+      "engine": "Motor (solicitado / activo)",
+      "reason": "Motivo del respaldo",
+      "lastProbe": "Última comprobación"
     }
   },
   "ontologyLibrary": {
@@ -1216,6 +1283,55 @@
       "warningTitle": "Advertencia",
       "importErrorTitle": "Error de importación",
       "importErrorDescription": "No se pudo importar la ontología"
+    }
+  },
+  "deliveryOutbox": {
+    "title": "Cambios aún no entregados",
+    "description": "Cambios guardados en Ontos que un modo de entrega aún no ha entregado. Una entrega fallida se reintenta automáticamente, hasta {{max}} intentos.",
+    "empty": "Todos los cambios se entregaron.",
+    "loadError": "No se pudieron cargar los cambios aún no entregados.",
+    "refresh": "Actualizar",
+    "deletedEntity": "(ya no existe)",
+    "deliverAgain": "Entregar de nuevo",
+    "noRetry": "Sin más intentos automáticos",
+    "attempts": "{{attempts}} de {{max}}",
+    "columns": {
+      "entity": "Entidad",
+      "change": "Cambio",
+      "mode": "Modo",
+      "status": "Estado",
+      "reason": "Motivo",
+      "attempts": "Intentos",
+      "nextAttempt": "Próximo intento"
+    },
+    "status": {
+      "pending": "Pendiente",
+      "failed": "Fallido",
+      "delivered": "Entregado"
+    },
+    "mode": {
+      "direct": "Directo",
+      "indirect": "Indirecto",
+      "manual": "Manual"
+    },
+    "change": {
+      "product_create": "Producto de datos creado",
+      "product_update": "Producto de datos actualizado"
+    },
+    "result": {
+      "delivered": "Entregado.",
+      "skipped": "Nada que entregar: ningún modo activo se aplica.",
+      "pending": "En cola: se entregará en breve.",
+      "failed": "Aún no entregado: {{reason}}",
+      "refused": "No se pudo entregar de nuevo."
+    },
+    "reason": {
+      "delivery_git_unavailable": "El repositorio Git no está disponible. Revise Configuración > Git.",
+      "delivery_git_write_failed": "No se pudo escribir el archivo en el repositorio Git.",
+      "delivery_entity_not_found": "La entidad ya no existe.",
+      "delivery_entity_type_unsupported": "Este tipo de entidad no se puede entregar de nuevo.",
+      "delivery_no_active_mode": "Ningún modo de entrega está activo.",
+      "delivery_failed": "La entrega falló. Los registros del servidor tienen los detalles."
     }
   },
   "delivery": {
@@ -1302,6 +1418,25 @@
       "data_product_type_default_inactive": "\"{{key}}\" no puede ser predeterminado e inactivo a la vez. Establezca primero otro tipo como predeterminado."
     }
   },
+  "delivery": {
+    "description": "Configura cómo se propagan los cambios de gobernanza a los sistemas externos. Varios modos pueden estar activos simultáneamente.",
+    "direct": {
+      "description": "Aplica los cambios directamente a Unity Catalog mediante el SDK (GRANT, asignaciones de etiquetas).",
+      "dryRun": "Modo de prueba (registra los cambios sin aplicarlos)",
+      "label": "Modo directo"
+    },
+    "indirect": {
+      "description": "Conserva los cambios como archivos YAML en un repositorio de Git para la integración de CI/CD.",
+      "gitInfo": "Configura el repositorio de Git en la pestaña Git. Los cambios se exportarán al volumen de UC configurado en /git-export/.",
+      "label": "Modo indirecto"
+    },
+    "manual": {
+      "description": "Genera notificaciones para que los administradores apliquen los cambios manualmente en los sistemas externos.",
+      "label": "Modo manual"
+    },
+    "saveButton": "Configuración de entrega guardada correctamente",
+    "title": "Modos de entrega"
+  },
   "certificationLevels": {
     "title": "Niveles de certificación",
     "description": "Define los niveles de certificación disponibles para los productos de datos, los contratos y los activos.",
@@ -1365,6 +1500,7 @@
       "maturity_bulk_skipped_not_stored": "No guardado: no se pudo leer la tabla",
       "maturity_bulk_evaluation_failed": "Fallo en la evaluación (vea el log del servidor)",
       "maturity_bulk_run_failed": "La ejecución se detuvo (vea el log del servidor)",
+      "maturity_bulk_authentication_failed": "Detenida: Unity Catalog rechazó el token (puede haber caducado); vuelva a ejecutarla",
       "maturity_bulk_run_in_progress": "Ya hay una evaluación masiva en curso.",
       "maturity_bulk_scope_invalid": "El alcance no es válido."
     }

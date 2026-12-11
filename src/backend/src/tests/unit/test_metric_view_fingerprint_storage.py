@@ -242,3 +242,16 @@ def test_a_reimport_with_the_same_spec_refreshes_the_sync_time(db_session, asset
 
     assert asset.properties[STORE_KEY]["synced_at"] >= first
     assert asset.properties[STORE_KEY]["definition"] == SPEC
+
+
+def test_a_metric_view_column_records_its_role_and_expression():
+    meta = SimpleNamespace(properties={
+        "metric_view": parse_metric_view_definition(SPEC + "dimensions:\n  - name: Month\n    expr: month\n"),
+    })
+    fields = SchemaImportManager._metric_view_field_properties
+
+    assert fields(meta, "Total Revenue") == {"metric_role": "measure", "expression": "SUM(amount)"}
+    assert fields(meta, "Month") == {"metric_role": "dimension", "expression": "month"}
+    assert fields(meta, "other") == {}
+    assert fields(SimpleNamespace(properties={}), "Month") == {}
+    assert fields(None, "Month") == {}

@@ -395,7 +395,42 @@
       "items_other": "{{count}} itens",
       "allShownAbove": "Todas as propriedades são mostradas nos painéis acima.",
       "storageProperties": "Propriedades de armazenamento",
-      "storagePropertiesHint": "As configurações próprias da plataforma para este objeto, conforme informadas na importação."
+      "storagePropertiesHint": "As configurações próprias da plataforma para este objeto, conforme informadas na importação.",
+      "source": {
+        "title": "Origem",
+        "owner": "Proprietário",
+        "steward": "Steward",
+        "team": "Equipe",
+        "path": "Caminho na plataforma",
+        "connector": "Conector",
+        "rows": "Linhas",
+        "size": "Tamanho",
+        "lastModified": "Última modificação",
+        "tags": "Tags da plataforma"
+      },
+      "columns": {
+        "title_one": "Colunas ({{count}})",
+        "title_other": "Colunas ({{count}})",
+        "filter": "Filtrar colunas",
+        "name": "Nome",
+        "type": "Tipo",
+        "description": "Descrição",
+        "partition": "partição",
+        "notNull": "não nulo"
+      },
+      "column": {
+        "title": "Coluna",
+        "logicalType": "Tipo lógico",
+        "nullable": "Anulável",
+        "primaryKey": "Chave primária",
+        "partitionKey": "Chave de partição",
+        "metricRole": "Papel na metric view",
+        "role": {
+          "measure": "Medida",
+          "dimension": "Dimensão"
+        },
+        "expression": "Expressão"
+      }
     }
   },
   "explorer": {

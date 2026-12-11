@@ -1,10 +1,13 @@
 import type { ReactNode } from 'react';
 import type { AssetRead } from '@/types/asset';
 import { businessTermHandler, logicalEntityHandler, policyHandler } from './ontology-handlers';
+import { columnHandler, metricViewHandler, tableHandler } from './physical-handlers';
 
 /** What a handler's panels get to render with. */
 export interface AssetDetailPanelContext {
   asset: AssetRead;
+  /** The asset type's ontology name (e.g. MetricView), as the entity APIs take it */
+  ontologyTypeName: string;
   canWrite: boolean;
 }
 
@@ -32,6 +35,10 @@ const HANDLERS: Record<string, AssetDetailHandler> = {
   'Business Term': businessTermHandler,
   'Logical Entity': logicalEntityHandler,
   Policy: policyHandler,
+  Table: tableHandler,
+  View: tableHandler,
+  'Metric View': metricViewHandler,
+  Column: columnHandler,
 };
 
 const NO_PANELS: AssetDetailHandler = { claims: [], panels: () => [] };

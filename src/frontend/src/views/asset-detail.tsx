@@ -42,7 +42,6 @@ import EntityMetadataPanel from '@/components/metadata/entity-metadata-panel';
 import EntityQualityPanel from '@/components/quality/entity-quality-panel';
 import ConceptSelectDialog from '@/components/semantic/concept-select-dialog';
 import LinkedConceptChips from '@/components/semantic/linked-concept-chips';
-import AssetMetricViewCard, { mayBeMetricView } from '@/components/assets/asset-metric-view-card';
 import { assetDetailHandlerFor, unclaimedProperties } from '@/components/assets/detail-panels/registry';
 import {
   GenericPropertiesPanel, StoragePropertiesPanel,
@@ -445,14 +444,9 @@ export default function AssetDetailView() {
           )}
 
           {/* Type-specific Asset Detail Panels (detail-panels/registry.tsx) */}
-          {detailHandler.panels({ asset, canWrite }).map((panel) => (
+          {detailHandler.panels({ asset, ontologyTypeName, canWrite }).map((panel) => (
             <div key={panel.id} data-panel={panel.id}>{panel.node}</div>
           ))}
-
-          {/* A Unity Catalog metric view: its fields and their concept links */}
-          {mayBeMetricView(asset) && (
-            <AssetMetricViewCard assetId={asset.id} assetTypeName={asset.asset_type_name} canCheck={canWrite} />
-          )}
 
           {/* The properties no type-specific panel shows, then the platform's settings */}
           <GenericPropertiesPanel

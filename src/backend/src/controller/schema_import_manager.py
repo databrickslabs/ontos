@@ -927,6 +927,8 @@ class SchemaImportManager:
                 }
                 if col_info.tags:
                     properties["source_tags"] = col_info.tags
+                properties.update(self._metric_view_field_properties(
+                    (_metadata_cache or {}).get(parent_path), item.name))
             else:
                 properties = {"source_path": item.path}
         else:
@@ -997,6 +999,22 @@ class SchemaImportManager:
         with description_source(SOURCE_UC_IMPORT):
             return self._assets.create_asset(
                 db, asset_in=asset_in, current_user_id=current_user_id)
+
+    @staticmethod
+    def _metric_view_field_properties(parent_meta, column_name: str) -> Dict[str, Any]:
+        """A metric view column's role and expression in its view's definition.
+
+        ``{metric_role: 'measure' | 'dimension', expression}`` when the parent is a
+        metric view defining ``column_name``; empty otherwise.
+        """
+        spec = (getattr(parent_meta, "properties", None) or {}).get(METRIC_VIEW_PROPERTY)
+        if not isinstance(spec, dict):
+            return {}
+        for role, key in (("measure", "measures"), ("dimension", "dimensions")):
+            for field in spec.get(key) or []:
+                if isinstance(field, dict) and field.get("name") == column_name:
+                    return {"metric_role": role, "expression": field.get("expr")}
+        return {}
 
     @staticmethod
     def _find_column_in_cache(

@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import i18n from '@/i18n/config';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
-import AssetMetricViewCard, { mayBeMetricView } from './asset-metric-view-card';
+import AssetMetricViewCard from './asset-metric-view-card';
 
 const getMock = vi.fn();
 const postMock = vi.fn();
@@ -43,17 +43,6 @@ const metricView = {
         removed_fields: [],
     },
 };
-
-describe('mayBeMetricView', () => {
-    it('asks only for Databricks views and metric views', () => {
-        expect(mayBeMetricView({ asset_type_name: 'View', platform: 'databricks' })).toBe(true);
-        expect(mayBeMetricView({ asset_type_name: 'Metric View', platform: 'Databricks' }))
-            .toBe(true);
-        expect(mayBeMetricView({ asset_type_name: 'Table', platform: 'databricks' })).toBe(false);
-        expect(mayBeMetricView({ asset_type_name: 'View', platform: 'snowflake' })).toBe(false);
-        expect(mayBeMetricView({ asset_type_name: 'View', platform: null })).toBe(false);
-    });
-});
 
 const MV = 'Metric View';
 const getResolved = () => getMock.mock.results.length > 0;

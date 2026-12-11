@@ -395,7 +395,42 @@
       "items_other": "{{count}} items",
       "allShownAbove": "All properties are shown in the panels above.",
       "storageProperties": "Storage properties",
-      "storagePropertiesHint": "The platform's own settings of this object, as it reported them at import."
+      "storagePropertiesHint": "The platform's own settings of this object, as it reported them at import.",
+      "source": {
+        "title": "Source",
+        "owner": "Owner",
+        "steward": "Steward",
+        "team": "Team",
+        "path": "Platform path",
+        "connector": "Connector",
+        "rows": "Rows",
+        "size": "Size",
+        "lastModified": "Last modified",
+        "tags": "Platform tags"
+      },
+      "columns": {
+        "title_one": "Columns ({{count}})",
+        "title_other": "Columns ({{count}})",
+        "filter": "Filter columns",
+        "name": "Name",
+        "type": "Type",
+        "description": "Description",
+        "partition": "partition",
+        "notNull": "not null"
+      },
+      "column": {
+        "title": "Column",
+        "logicalType": "Logical type",
+        "nullable": "Nullable",
+        "primaryKey": "Primary key",
+        "partitionKey": "Partition key",
+        "metricRole": "Role in the metric view",
+        "role": {
+          "measure": "Measure",
+          "dimension": "Dimension"
+        },
+        "expression": "Expression"
+      }
     }
   },
   "explorer": {

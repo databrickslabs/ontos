@@ -371,6 +371,7 @@ class TestAssetMetadataRoutes:
             files={"file": ("snapshot.png", b"\x89PNG", "image/png")},
         )
         assert response.status_code == 422, response.text
+        assert response.json()["detail"]["code"] == "entity_type_not_supported"
         mock_ws.files.upload.assert_not_called()
 
 

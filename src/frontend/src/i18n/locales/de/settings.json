@@ -1230,6 +1230,12 @@
       "dataAssetReview": "Asset-Überprüfungen",
       "tag": "Tags",
       "dataDomain": "Datendomänen"
+    },
+    "engine": {
+      "title": "Suchmaschine",
+      "backend": "Backend (angefordert / aktiv)",
+      "engine": "Engine (angefordert / aktiv)",
+      "reason": "Grund für den Fallback"
     }
   },
   "ontologyLibrary": {

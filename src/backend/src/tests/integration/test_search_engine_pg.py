@@ -23,7 +23,6 @@ from src.db_models.search_documents import SearchDocumentDb
 from src.repositories import search_repository as repo
 from src.repositories.search_engine import (
     TITLE_TRGM_INDEX,
-    SearchEngineUnavailable,
     prepare_engine,
 )
 from src.tests.integration.test_search_settings_parity_pg import _YAML
@@ -117,9 +116,11 @@ def test_prepare_is_idempotent(pg):
     assert first == second
 
 
-def test_explicit_lakebase_fails_fast_on_plain_postgres(pg):
-    with pytest.raises(SearchEngineUnavailable, match="lakebase"):
-        prepare_engine(pg, "lakebase")
+def test_explicit_lakebase_falls_back_to_pg_on_plain_postgres(pg):
+    engine = prepare_engine(pg, "lakebase")
+    assert engine.name == "pg"
+    assert engine.requested == "lakebase"
+    assert "lakebase_text" in engine.reason
 
 
 def test_typo_falls_back_to_trigram(seeded, config):

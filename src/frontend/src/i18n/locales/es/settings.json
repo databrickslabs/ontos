@@ -1230,6 +1230,12 @@
       "dataAssetReview": "Revisiones de activos",
       "tag": "Etiquetas",
       "dataDomain": "Dominios de datos"
+    },
+    "engine": {
+      "title": "Motor de búsqueda",
+      "backend": "Backend (solicitado / activo)",
+      "engine": "Motor (solicitado / activo)",
+      "reason": "Motivo del respaldo"
     }
   },
   "ontologyLibrary": {

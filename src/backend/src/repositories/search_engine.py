@@ -16,6 +16,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
+from typing import Optional
 
 from sqlalchemy import text
 
@@ -31,19 +32,17 @@ VALID_ENGINES = ("auto", "pg", "lakebase")
 TITLE_TRGM_INDEX = "ix_search_documents_title_trgm"
 
 
-class SearchEngineUnavailable(RuntimeError):
-    """An explicitly requested engine can't run on this database."""
-
-
 def _qident(name: str) -> str:
     return '"' + name.replace('"', '""') + '"'
 
 
 @dataclass(frozen=True)
 class SearchEngine:
-    name: str                          # "pg" | "lakebase"
+    name: str                          # active engine: "pg" | "lakebase"
     installed: frozenset[str]          # extensions installed in the database
     ext_schemas: Mapping[str, str] = field(default_factory=dict)  # extension -> schema
+    requested: str = "auto"            # SEARCH_ENGINE as configured (normalized)
+    reason: Optional[str] = None       # why the active engine differs from the request
 
     @property
     def has_trgm(self) -> bool:
@@ -64,23 +63,36 @@ class SearchEngine:
 def choose_engine(
     requested: str, installed: Iterable[str], ext_schemas: Mapping[str, str] | None = None,
 ) -> SearchEngine:
-    """Pure selection rule (unit-testable): see module docstring."""
-    req = (requested or "auto").strip().lower()
-    if req not in VALID_ENGINES:
-        raise SearchEngineUnavailable(
-            f"SEARCH_ENGINE={requested!r} is not one of {', '.join(VALID_ENGINES)}"
-        )
+    """Pure selection rule (unit-testable): see module docstring.
+
+    Never raises. A value that is not auto/pg/lakebase, or ``lakebase`` without its
+    extensions, falls back to the portable ``pg`` engine and records why in
+    ``reason``; callers log it and report it on health and Settings.
+    """
+    raw = (requested or "auto").strip()
+    req = raw.lower()
     inst = frozenset(installed)
     has_lakebase = inst >= LAKEBASE_EXTENSIONS
+    reason: Optional[str] = None
+    if req not in VALID_ENGINES:
+        reason = (
+            f"SEARCH_ENGINE={raw!r} is not one of {', '.join(VALID_ENGINES)}; "
+            "using the pg engine"
+        )
+        req = "auto"
     if req == "lakebase" and not has_lakebase:
         missing = ", ".join(sorted(LAKEBASE_EXTENSIONS - inst))
-        raise SearchEngineUnavailable(
-            f"SEARCH_ENGINE=lakebase but the database is missing: {missing}. "
-            "Enable Lakebase Search on the Lakebase project (note: this restarts all "
-            "project computes and can't be undone), or set SEARCH_ENGINE=auto."
+        reason = (
+            f"SEARCH_ENGINE=lakebase but the database is missing: {missing}; "
+            "using the pg engine. Enable Lakebase Search on the Lakebase project "
+            "(this restarts all project computes and can't be undone) or set "
+            "SEARCH_ENGINE=auto."
         )
-    name = "lakebase" if (req == "lakebase" or (req == "auto" and has_lakebase)) else "pg"
-    return SearchEngine(name=name, installed=inst, ext_schemas=dict(ext_schemas or {}))
+    name = "lakebase" if (req in ("lakebase", "auto") and has_lakebase) else "pg"
+    return SearchEngine(
+        name=name, installed=inst, ext_schemas=dict(ext_schemas or {}),
+        requested=raw.lower() or "auto", reason=reason,
+    )
 
 
 def _installed(db) -> dict[str, str]:
@@ -99,9 +111,9 @@ def _available(db) -> frozenset[str]:
 def prepare_engine(session_factory: Callable, requested: str) -> SearchEngine:
     """Create usable portable extensions, pick the engine, ensure its indexes.
 
-    Idempotent; safe on every startup and across replicas. Missing privileges or
-    unavailable extensions degrade the engine (logged), never fail search —
-    except an explicit ``SEARCH_ENGINE=lakebase`` that can't be honored.
+    Idempotent; safe on every startup and across replicas. Missing privileges,
+    unavailable extensions, or an unusable ``SEARCH_ENGINE`` degrade the engine
+    (logged; the reason is recorded on the returned engine), never fail search.
     """
     with session_factory() as db:
         available = _available(db)
@@ -114,6 +126,8 @@ def prepare_engine(session_factory: Callable, requested: str) -> SearchEngine:
         installed = _installed(db)
 
     engine = choose_engine(requested, installed.keys(), installed)
+    if engine.reason:
+        logger.error("Search engine fallback: %s", engine.reason)
     ensure_search_indexes(session_factory, engine)
     logger.info(
         "Search engine: %s (requested=%s; pg_trgm=%s; lakebase_text=%s; lakebase_vector=%s)",

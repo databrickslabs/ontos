@@ -86,6 +86,16 @@ class SearchBackend(ABC):
 class InMemoryBackend(SearchBackend):
     """Wraps the SearchManager's in-memory index + tokenized scorer."""
 
+    def status(self) -> Dict[str, Any]:
+        return {
+            "backend_active": "memory",
+            "engine_requested": None,
+            "engine_active": None,
+            "trgm": False,
+            "lakebase_installed": [],
+            "reason": None,
+        }
+
     def __init__(self, manager: Any):
         self._m = manager  # SearchManager (duck-typed to avoid a circular import)
 
@@ -147,22 +157,36 @@ class PostgresBackend(SearchBackend):
         self._engine_name = engine_name
         self._trgm_threshold = trgm_threshold
         self.engine = None  # SearchEngine, set by prepare()
+        self.unusable_reason: Optional[str] = None  # set when the database can't be used
 
     def prepare(self) -> None:
         """Detect the engine from installed extensions and ensure its indexes.
 
-        Called once at startup before the backfill. A misconfigured explicit
-        ``SEARCH_ENGINE=lakebase`` raises; anything else degrades to plain
-        Settings-driven search (no typo fallback) with a logged warning.
+        Called once at startup before the backfill. Never raises: an unusable
+        ``SEARCH_ENGINE`` falls back to the pg engine with the reason recorded (see
+        ``search_engine.choose_engine``); a database that can't be probed sets
+        ``unusable_reason`` so the manager can fall back to the in-memory backend.
         """
-        from src.repositories.search_engine import SearchEngineUnavailable, prepare_engine
+        from src.repositories.search_engine import prepare_engine
         try:
             self.engine = prepare_engine(self._session_factory, self._engine_name)
-        except SearchEngineUnavailable:
-            raise
+            self.unusable_reason = None
         except Exception as e:
-            logger.warning(f"Search engine detection failed; continuing without engine extras: {e}")
+            logger.error(f"Postgres search backend is not usable: {type(e).__name__}: {e}")
             self.engine = None
+            self.unusable_reason = f"Postgres search backend not usable ({type(e).__name__})"
+
+    def status(self) -> Dict[str, Any]:
+        """Active backend/engine and why they differ from the request (health, Settings)."""
+        eng = self.engine
+        return {
+            "backend_active": "postgres",
+            "engine_requested": (self._engine_name or "auto").strip().lower() or "auto",
+            "engine_active": eng.name if eng else None,
+            "trgm": bool(eng and eng.has_trgm),
+            "lakebase_installed": sorted(eng.installed & {"lakebase_text", "lakebase_vector"}) if eng else [],
+            "reason": (eng.reason if eng else None) or self.unusable_reason,
+        }
 
     def _config(self):
         return self._config_provider() if self._config_provider else None

@@ -605,8 +605,16 @@ async def get_app_version():
 # --- Health & retry endpoints ---
 @app.get("/api/health", tags=["System"])
 async def health_check():
-    """Return application health state."""
-    return app.state.health
+    """Return application health state, including the search backend and engine
+    (requested vs active, with the reason for any fallback)."""
+    health = dict(app.state.health)
+    manager = getattr(app.state, "search_manager", None)
+    try:
+        health["search"] = manager.search_status() if manager is not None else {"status": "not_initialized"}
+    except Exception:
+        logger.error("Search status unavailable for /api/health", exc_info=True)
+        health["search"] = {"status": "unavailable"}
+    return health
 
 # Serializes retries: a second click waits for the running one instead of
 # initializing the managers a second time in parallel.

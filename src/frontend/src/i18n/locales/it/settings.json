@@ -1230,6 +1230,12 @@
       "dataAssetReview": "Revisioni degli asset",
       "tag": "Tag",
       "dataDomain": "Domini dati"
+    },
+    "engine": {
+      "title": "Motore di ricerca",
+      "backend": "Backend (richiesto / attivo)",
+      "engine": "Motore (richiesto / attivo)",
+      "reason": "Motivo del ripiego"
     }
   },
   "ontologyLibrary": {

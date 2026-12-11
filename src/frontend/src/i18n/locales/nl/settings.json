@@ -1248,6 +1248,12 @@
       "dataAssetReview": "Asset-beoordelingen",
       "tag": "Tags",
       "dataDomain": "Datadomeinen"
+    },
+    "engine": {
+      "title": "Zoekengine",
+      "backend": "Backend (gevraagd / actief)",
+      "engine": "Engine (gevraagd / actief)",
+      "reason": "Reden voor terugval"
     }
   },
   "ontologyLibrary": {

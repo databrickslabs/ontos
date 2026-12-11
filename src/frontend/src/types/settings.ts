@@ -147,6 +147,18 @@ export interface RankingConfig {
     tertiary_sort: SortField;
 }
 
+/** Live search backend/engine state: requested vs active, and why they differ. */
+export interface SearchEngineStatus {
+    backend_requested?: string;
+    backend_active?: string;
+    engine_requested?: string | null;
+    engine_active?: string | null;
+    trgm?: boolean;
+    lakebase_installed?: string[];
+    reason?: string | null;
+    status?: string;
+}
+
 export interface SearchConfig {
     version: string;
     defaults: DefaultsConfig;

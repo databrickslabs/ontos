@@ -1230,6 +1230,12 @@
       "dataAssetReview": "アセットレビュー",
       "tag": "タグ",
       "dataDomain": "データドメイン"
+    },
+    "engine": {
+      "title": "検索エンジン",
+      "backend": "バックエンド（指定 / 使用中）",
+      "engine": "エンジン（指定 / 使用中）",
+      "reason": "フォールバックの理由"
     }
   },
   "ontologyLibrary": {

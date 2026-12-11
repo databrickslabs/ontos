@@ -32,6 +32,7 @@ from ..controller.notifications_manager import NotificationsManager
 from ..common.config import get_settings
 from ..common.sanitization import coerce_hex_color, sanitize_markdown_input
 from ..common.search_config_loader import get_search_config_loader
+from ..common.app_state import get_app_state_manager
 from ..common.authorization import (
     PermissionChecker,
     enforce_feature_permission,
@@ -1068,7 +1069,11 @@ async def get_search_config(
     try:
         loader = get_search_config_loader()
         config = loader.load()
-        return SearchConfigResponse.from_config(config)
+        response = SearchConfigResponse.from_config(config)
+        manager = get_app_state_manager('search_manager')
+        if manager is not None:
+            response.search_status = manager.search_status()
+        return response
     except Exception as e:
         logger.error("Error getting search config", exc_info=True)
         raise HTTPException(status_code=500, detail="Failed to get search configuration")

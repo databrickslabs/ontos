@@ -77,10 +77,20 @@ class SearchManager:
             trgm_threshold = settings.SEARCH_TRGM_THRESHOLD
         except Exception:
             backend_name = "memory"
+        self._backend_requested = (backend_name or "memory").strip().lower()
+        self._engine_requested = (engine_name or "auto").strip().lower() or "auto"
+        self._backend_fallback_reason: Optional[str] = None
         self._backend = create_backend(self, backend_name, engine_name, trgm_threshold)
         if isinstance(self._backend, PostgresBackend):
             # Engine detection + engine-specific indexes, before the backfill below.
             self._backend.prepare()
+            if self._backend.unusable_reason:
+                # The database can't serve search: keep search working in memory.
+                self._backend_fallback_reason = (
+                    f"{self._backend.unusable_reason}; using the in-memory backend"
+                )
+                logger.error(f"Search falls back to the in-memory backend: {self._backend_fallback_reason}")
+                self._backend = create_backend(self, "memory", engine_name, trgm_threshold)
 
         logger.info(
             f"SearchManager initialized with {len(self.searchable_managers)} managers "
@@ -93,6 +103,18 @@ class SearchManager:
     def backend(self):
         """The active SearchBackend (InMemory or Postgres)."""
         return self._backend
+
+    def search_status(self) -> Dict[str, Any]:
+        """Requested vs active backend and engine, with the reason for any fallback.
+
+        Reported on ``/api/health`` and the Settings > Search page.
+        """
+        status = dict(self._backend.status())
+        status["backend_requested"] = self._backend_requested
+        status["engine_requested"] = status.get("engine_requested") or self._engine_requested
+        reasons = [r for r in (self._backend_fallback_reason, status.get("reason")) if r]
+        status["reason"] = "; ".join(reasons) or None
+        return status
 
     def _uses_postgres(self) -> bool:
         return isinstance(self._backend, PostgresBackend)

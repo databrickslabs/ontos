@@ -1248,6 +1248,12 @@
       "dataAssetReview": "Revisões de ativos",
       "tag": "Tags",
       "dataDomain": "Domínios de dados"
+    },
+    "engine": {
+      "title": "Motor de pesquisa",
+      "backend": "Backend (solicitado / ativo)",
+      "engine": "Motor (solicitado / ativo)",
+      "reason": "Motivo do fallback"
     }
   },
   "ontologyLibrary": {

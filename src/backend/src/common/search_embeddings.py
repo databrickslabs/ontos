@@ -104,12 +104,19 @@ class DatabricksEmbedder:
         self._client_lock = threading.Lock()
 
     def _get_client(self) -> Any:
-        from src.common.llm_client import create_openai_client
+        from src.common.llm_client import SERVING_ENDPOINTS_PATH, _workspace_url, create_openai_client
 
         with self._client_lock:
             now = time.monotonic()
             if self._client is None or now - self._client_at > self.CLIENT_TTL_SECONDS:
-                self._client = create_openai_client(self._settings).with_options(
+                # Always the workspace serving endpoints: LLM_BASE_URL (a gateway for the
+                # chat model) must not redirect embedding calls.
+                workspace = _workspace_url(self._settings)
+                if not workspace:
+                    raise RuntimeError("Semantic search needs a Databricks workspace host for embeddings")
+                self._client = create_openai_client(
+                    self._settings, base_url=f"{workspace}{SERVING_ENDPOINTS_PATH}",
+                ).with_options(
                     timeout=self.TIMEOUT_SECONDS, max_retries=self.MAX_RETRIES,
                 )
                 self._client_at = now

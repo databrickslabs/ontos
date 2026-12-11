@@ -223,6 +223,12 @@ class PostgresBackend(SearchBackend):
             logger.exception("search backend failure callback raised")
 
     def prepare(self) -> None:
+        """Engine detection under the process lock, then the embedding worker (outside
+        it: starting the worker takes the same lock)."""
+        self._prepare_locked()
+        self._maybe_start_embeddings()
+
+    def _prepare_locked(self) -> None:
         """Detect the engine from installed extensions and ensure its indexes.
 
 
@@ -241,7 +247,6 @@ class PostgresBackend(SearchBackend):
                 self.engine = PostgresBackend._prepared_engines[key]
                 self._prepared = True
                 self.unusable_reason = None
-                self._maybe_start_embeddings()
                 return
             try:
                 self.engine = prepare_engine(
@@ -257,7 +262,6 @@ class PostgresBackend(SearchBackend):
                 return
             PostgresBackend._prepared_engines[key] = self.engine
             self._prepared = True
-        self._maybe_start_embeddings()
 
     def _maybe_start_embeddings(self) -> None:
         """Semantic search runs only with an embedder (SEARCH_EMBEDDING_ENDPOINT set) and

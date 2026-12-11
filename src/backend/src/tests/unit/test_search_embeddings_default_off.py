@@ -18,14 +18,50 @@ def test_no_endpoint_means_no_embedder():
     assert search_embeddings.create_embedder(SimpleNamespace(SEARCH_EMBEDDING_ENDPOINT=None)) is None
 
 
-def test_no_embedder_means_no_worker_and_no_query_embedding(monkeypatch):
+def test_no_embedder_means_no_worker_even_with_a_vector_engine(monkeypatch):
+    """The engine has a vector column (dims > 0), so the missing embedder is what
+    keeps the worker off."""
     called = []
     monkeypatch.setattr(search_backend.PostgresBackend, "start_embeddings",
                         lambda self: called.append(True))
     backend = search_backend.PostgresBackend(lambda: None)
+    backend.engine = SimpleNamespace(embedding_dim=1024)
+    assert backend._embedder is None
     backend._maybe_start_embeddings()
     assert called == []
     assert backend.embedding_worker is None
+
+
+def test_prepare_starts_the_worker_outside_the_process_lock(monkeypatch):
+    """Regression: starting the worker takes the same lock as prepare. The worker is
+    started only after prepare has released it (a non-reentrant lock would deadlock)."""
+    from src.repositories import search_engine as se
+
+    lock_free_when_started = []
+
+    def start(self):
+        acquired = search_backend.PostgresBackend._prepare_lock.acquire(timeout=1)
+        lock_free_when_started.append(acquired)
+        if acquired:
+            search_backend.PostgresBackend._prepare_lock.release()
+
+    monkeypatch.setattr(search_backend.PostgresBackend, "start_embeddings", start)
+    monkeypatch.setattr(se, "prepare_engine",
+                        lambda factory, requested, **kw: SimpleNamespace(
+                            name="pg", embedding_dim=1024, has_trgm=False, reason=None))
+    backend = search_backend.PostgresBackend(lambda: None, embedder=SimpleNamespace(dim=1024))
+    backend.prepare()
+    assert lock_free_when_started == [True]
+
+
+def test_an_embedder_with_a_vector_engine_starts_the_worker(monkeypatch):
+    called = []
+    monkeypatch.setattr(search_backend.PostgresBackend, "start_embeddings",
+                        lambda self: called.append(True))
+    backend = search_backend.PostgresBackend(lambda: None, embedder=object())
+    backend.engine = SimpleNamespace(embedding_dim=1024)
+    backend._maybe_start_embeddings()
+    assert called == [True]
 
 
 def test_prepare_without_embeddings_creates_no_vector_columns_or_indexes(monkeypatch):

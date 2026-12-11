@@ -8,7 +8,7 @@ import { screen, waitFor, act } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { renderWithProviders } from '@/test/utils';
-import TagSelector from './tag-selector';
+import TagSelector, { type TagSelection } from './tag-selector';
 import { Dialog, DialogContent, DialogTitle } from './dialog';
 import { useState } from 'react';
 
@@ -29,12 +29,12 @@ const TAGS = [
 ];
 
 function DialogHarness() {
-  const [tags, setTags] = useState<string[]>([]);
+  const [tags, setTags] = useState<TagSelection[]>([]);
   return (
     <Dialog open={true} onOpenChange={() => {}}>
       <DialogContent>
         <DialogTitle>Edit Contract Metadata</DialogTitle>
-        <TagSelector value={tags} onChange={setTags as any} />
+        <TagSelector value={tags} onChange={setTags} />
       </DialogContent>
     </Dialog>
   );

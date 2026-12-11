@@ -622,6 +622,8 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
 
             # Extract tags (handled separately)
             tags_data = product_data.get('tags', [])
+            if tags_data and self._tags_manager:
+                self._tags_manager.check_assigned_values(db_session, tags_data)
 
             # Create via repository
             created_db_obj = self._repo.create(db=db_session, obj_in=product_api_model)
@@ -975,6 +977,10 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
             # VALIDATE FIRST - before acquiring any database locks
             # Extract tags (handled separately)
             tags_data = product_data_dict.pop('tags', None)
+            if tags_data and self._tags_manager:
+                self._tags_manager.check_assigned_values(
+                    db_session, tags_data, entity_id=str(product_id), entity_type="data_product",
+                )
             # The product type goes onto product_type_id, not into customProperties
             product_type_sent, product_type_value = _pop_product_type(product_data_dict)
 

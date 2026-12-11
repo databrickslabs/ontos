@@ -156,3 +156,20 @@ def test_merged_metadata_leaves_out_a_relation_note_for_users_without_authority_
     assert response.status_code == 200, response.text
     assert note_id in {row['id'] for row in seen_by_reader['rich_texts']}
     assert note_id not in {row['id'] for row in response.json()['rich_texts']}
+
+
+def test_merged_metadata_with_contracts_also_needs_data_domains(client, db_session, act_as):
+    """The merged route returns inheritable contract metadata too, which data-domains covers."""
+    act_as(AR_READ)
+    refused = client.get(
+        '/api/entities/authority_relation/metadata/merged',
+        params={'entity_id': RELATION, 'contract_ids': 'contract-1'},
+    )
+    assert refused.status_code == 403, refused.text
+    assert 'data-domains' in _code_of(refused)
+    act_as(AR_READ_DOMAINS)
+    allowed = client.get(
+        '/api/entities/authority_relation/metadata/merged',
+        params={'entity_id': RELATION, 'contract_ids': 'contract-1'},
+    )
+    assert allowed.status_code == 200, allowed.text

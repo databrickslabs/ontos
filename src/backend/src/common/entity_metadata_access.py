@@ -291,6 +291,9 @@ class EntityMetadataPermission:
         _ensure_supported_entity_type(entity_type)
         if entity_type == AUTHORITY_ENTITY_TYPE:
             await self._authority_checker(request, user_details, auth_manager)
+            contract_ids = (request.query_params.get('contract_ids') or '').split(',')
+            if self.contract_ids_need_domains and any(cid.strip() for cid in contract_ids):
+                await self._domain_checker(request, user_details, auth_manager)
             if self.attaching:
                 await self._domain_read_checker(request, user_details, auth_manager)
                 await _ensure_attached_row_readable(request, db, user_details)

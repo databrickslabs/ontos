@@ -308,6 +308,21 @@ class AssetBulkManager:
             # Unknown domain IDs in the CSV — log and skip rather than fail the whole import.
             logger.warning(f"Bulk import: domain assignment skipped for asset {asset_id}: {e}")
 
+    def _stored_asset_for_row(self, db, row, name, type_id):
+        """The asset a row updates (by its id, or by its identity), or None for a new one."""
+        row_id = row.get("id", "").strip()
+        if row_id:
+            try:
+                return self._asset_repo.get(db, UUID(row_id))
+            except (ValueError, Exception):
+                return None
+        platform_val = row.get("platform", "").strip() or None
+        location_val = row.get("location", "").strip() or None
+        return self._asset_repo.get_by_identity(
+            db, name=name, asset_type_id=type_id,
+            platform=platform_val or "", location=location_val or "",
+        )
+
     def _set_asset_tags(self, db, asset_id, tags, user):
         """Replace an asset's tags from a bulk-import row, in the import's transaction."""
         self._tags_manager.set_tags_for_entity(
@@ -840,9 +855,15 @@ class AssetBulkManager:
                 result.errors += 1
                 result.items.append(item)
                 continue
-            # Refuse a value outside the tag's possible values before this row writes anything
+            # Refuse a value outside the tag's possible values before this row writes anything.
+            # A value the row's asset already stores is not checked again (#1421)
+            stored_asset = self._stored_asset_for_row(db, row, name, type_id)
             try:
-                self._tags_manager.check_assigned_values(db, tags)
+                self._tags_manager.check_assigned_values(
+                    db, tags,
+                    entity_id=str(stored_asset.id) if stored_asset else None,
+                    entity_type='asset' if stored_asset else None,
+                )
             except Exception as e:
                 item.message = f"Invalid tag value: {getattr(e, 'detail', str(e))}"
                 result.errors += 1

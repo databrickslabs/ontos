@@ -642,7 +642,7 @@ export default function AssetDetailView() {
 
       {/* Tags Panel (shared tag store, with values) */}
       {!TAGS_INELIGIBLE_TYPES.has(asset.asset_type_name ?? '') && (
-        <EntityTagsPanel entityId={assetId!} entityType="asset" />
+        <EntityTagsPanel entityId={assetId!} entityType="asset" onSaved={() => fetchAsset(true)} />
       )}
 
       {/* Metadata Panel */}

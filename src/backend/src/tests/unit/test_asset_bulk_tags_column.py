@@ -53,3 +53,33 @@ def test_import_without_a_tags_column_keeps_the_tags(db_session, asset_type, def
     after = AssetsManager().get_asset(db_session, read.id)
     assert [(t.tag_name, t.namespace_name) for t in after.tags] == [('pii', 'default')]
     assert after.description == 'renamed description'
+
+
+def test_reimport_keeps_a_value_the_asset_already_stores_when_the_tag_now_restricts_it(
+    db_session, asset_type, default_namespace,
+):
+    # Stored before the tag was restricted: the re-import of the same value is not refused (#1421)
+    pii = TagDb(name='pii', namespace_id=default_namespace.id, status='active')
+    db_session.add(pii)
+    db_session.flush()
+    read = AssetsManager().create_asset(
+        db_session,
+        asset_in=AssetCreate(name='stored', asset_type_id=asset_type.id,
+                             tags=[{'tag_fqn': 'pii', 'assigned_value': 'silver'}]),
+        current_user_id='alice@example.com',
+    )
+    pii.possible_values = ['gold']
+    db_session.flush()
+    csv_bytes = (
+        "id,name,asset_type,status,tags\n"
+        f"{read.id},stored,{asset_type.name},draft,pii=silver\n"
+    ).encode('utf-8')
+
+    result = AssetBulkManager().execute_import(
+        db_session, file_bytes=csv_bytes, filename='assets.csv', current_user_id='alice@example.com',
+    )
+
+    assert result.errors == 0, result.error_messages
+    db_session.flush()
+    after = AssetsManager().get_asset(db_session, read.id)
+    assert [(t.tag_name, t.assigned_value) for t in after.tags] == [('pii', 'silver')]

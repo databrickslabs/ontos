@@ -26,7 +26,7 @@ def test_persisted_defaults_merge_yaml_saved_config_and_database_parameters():
     }
 
     persisted = _defaults(
-        manager._build_persisted_job_parameters('uc_tag_sync', workflow)
+        manager._job_parameters('uc_tag_sync', workflow)
     )
 
     assert persisted == {
@@ -44,13 +44,13 @@ def test_install_uses_effective_parameters_as_job_defaults(monkeypatch):
     workflow = {'name': 'Scheduled', 'tasks': [], 'parameters': {'database': ''}}
     manager._get_workflow_definition = MagicMock(return_value=workflow)
     manager._build_tasks_from_definition = MagicMock(return_value=[])
-    manager._build_persisted_job_parameters = MagicMock(return_value=['effective'])
+    manager._job_parameters = MagicMock(return_value=['effective'])
     monkeypatch.setattr(workflow_installation_repo, 'create', MagicMock())
 
     assert manager.install_workflow('scheduled') == 123
 
     assert client.jobs.create.call_args.kwargs['parameters'] == ['effective']
-    manager._build_persisted_job_parameters.assert_called_once_with(
+    manager._job_parameters.assert_called_once_with(
         'scheduled', workflow
     )
 
@@ -61,7 +61,7 @@ def test_saving_configuration_refreshes_installed_job_defaults(monkeypatch):
     manager = JobsManager(db=db, ws_client=client)
     workflow = {'parameters': {'tag_sync_configs': '[]'}}
     manager._get_workflow_definition = MagicMock(return_value=workflow)
-    manager._build_persisted_job_parameters = MagicMock(return_value=['effective'])
+    manager._job_parameters = MagicMock(return_value=['effective'])
     monkeypatch.setattr(workflow_configuration_repo, 'upsert', MagicMock())
     monkeypatch.setattr(
         workflow_configuration_repo,

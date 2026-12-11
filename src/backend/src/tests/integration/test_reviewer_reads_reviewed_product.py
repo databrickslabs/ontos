@@ -107,6 +107,13 @@ def _queued_product_ids(client, as_user, identity):
     return {p['id'] for p in response.json()['products']}
 
 
+def _queued_contract_ids(client, as_user, identity):
+    as_user(identity)
+    response = client.get('/api/approvals/queue')
+    assert response.status_code == 200, response.text
+    return {c['id'] for c in response.json()['contracts']}
+
+
 class TestReviewerReadsReviewedProduct:
     def test_the_named_reviewer_reads_the_product(self, client, as_user, reviewed):
         product_id, _ = reviewed
@@ -320,24 +327,20 @@ class TestApprovalsQueue:
         assert product_id not in _queued_product_ids(client, as_user, STEWARD)
         assert product_id not in _queued_product_ids(client, as_user, OTHER_CONSUMER)
 
-    def test_contracts_are_still_listed_to_contract_readers(
+    def test_a_proposed_contract_is_listed_only_to_who_may_open_it(
         self, client, as_user, db_session,
     ):
-        """``GET /api/data-contracts/{id}`` has no gate beyond data-contracts
-        read on this branch, so the queue keeps listing contracts."""
-        from src.db_models.data_contracts import DataContractDb
+        """The queue lists a contract by the rule of ``GET /api/data-contracts/{id}``:
+        its owner and an admin see and open it; an unrelated reader does neither."""
+        contract_id = _add_proposed_contract(db_session, draft_owner=PRODUCER[0])
 
-        contract_id = str(uuid.uuid4())
-        db_session.add(DataContractDb(
-            id=contract_id, name='Proposed contract', version='1.0.0', status='proposed',
-        ))
-        db_session.commit()
-        as_user(OTHER_CONSUMER)
+        for identity in (PRODUCER, ADMIN):
+            assert contract_id in _queued_contract_ids(client, as_user, identity), identity
+            assert client.get(f'/api/data-contracts/{contract_id}').status_code == 200, identity
 
-        response = client.get('/api/approvals/queue')
-
-        assert response.status_code == 200, response.text
-        assert contract_id in {c['id'] for c in response.json()['contracts']}
+        assert contract_id not in _queued_contract_ids(client, as_user, OTHER_CONSUMER)
+        # Same answer as opening it (the last request: a refusal rolls back the test)
+        assert client.get(f'/api/data-contracts/{contract_id}').status_code == 404
 
 
 def _add_role(db_session, group, perms):
@@ -358,12 +361,14 @@ def _add_role(db_session, group, perms):
     db_session.commit()
 
 
-def _add_proposed_contract(db_session):
+def _add_proposed_contract(db_session, draft_owner=None):
+    """A proposed contract; ``draft_owner`` may open it (and so see it queued)."""
     from src.db_models.data_contracts import DataContractDb
 
     contract_id = str(uuid.uuid4())
     db_session.add(DataContractDb(
         id=contract_id, name='Proposed contract', version='1.0.0', status='proposed',
+        draft_owner_id=draft_owner,
     ))
     db_session.commit()
     return contract_id
@@ -399,7 +404,7 @@ class TestApprovalsQueueGate:
         self, client, as_user, db_session,
     ):
         _add_role(db_session, CONTRACTS_ONLY[1][0], {'data-contracts': 'Read-only'})
-        contract_id = _add_proposed_contract(db_session)
+        contract_id = _add_proposed_contract(db_session, draft_owner=CONTRACTS_ONLY[0])
         product_id = _create_draft(client, as_user, 'Reviewed by a contracts reader')
         _request_review(client, as_user, product_id, CONTRACTS_ONLY[0])
         as_user(CONTRACTS_ONLY)

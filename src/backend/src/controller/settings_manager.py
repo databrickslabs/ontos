@@ -2780,15 +2780,14 @@ class SettingsManager(ThreadBoundDb):
             # failing: this is an authorization read path, and raising on a single
             # malformed row would lock the user out of the whole app. Empty strings
             # never match a real group/email, so dirty data is simply ignored here.
+            from src.controller.authorization_manager import normalize_email, role_matches
             user_group_set = set((g or '').lower() for g in (user_groups or []))
-            user_email_norm = (user_email or "").strip().lower() or None
+            user_email_norm = normalize_email(user_email)
             user_role_ids: List[str] = []
             if user_group_set or user_email_norm:
                 all_roles = self.list_app_roles()
                 for role in all_roles:
-                    role_groups = set((g or '').lower() for g in (role.assigned_groups or []))
-                    role_users = set((u or '').lower() for u in (getattr(role, 'assigned_users', None) or []))
-                    if user_group_set.intersection(role_groups) or (user_email_norm and user_email_norm in role_users):
+                    if role_matches(role, user_group_set, user_email_norm):
                         user_role_ids.append(str(role.id))
 
             # Get roles requestable based on user's current roles

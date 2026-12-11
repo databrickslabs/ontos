@@ -140,6 +140,17 @@ def _fresh_lifecycle_cache():
     lifecycle_service.invalidate()
 
 
+@pytest.fixture(autouse=True)
+def _fresh_user_identifiers():
+    """User identifiers are recorded per process (#1842): one test's user must not
+    match a role in the next test."""
+    from src.common.user_identity import clear_user_identifiers
+
+    clear_user_identifiers()
+    yield
+    clear_user_identifiers()
+
+
 @pytest.fixture(scope="function", autouse=True)
 def db_session(setup_test_database): # Depends on the session-scoped setup
     """

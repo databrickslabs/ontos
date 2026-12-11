@@ -837,7 +837,10 @@ async def startup_event_handler(app: FastAPI):
                 except Exception:
                     continue
 
+            previous_search_manager = getattr(app.state, "search_manager", None)
             app.state.search_manager = SearchManager(searchable_managers=searchable_managers_instances)
+            if previous_search_manager is not None:
+                previous_search_manager.stop()  # a replaced manager must not keep recovering
             # As app.py does: code without app.state (e.g. a MetadataManager
             # owned by another manager) finds the index here.
             from src.common.app_state import set_app_state_manager

@@ -21,6 +21,7 @@ from src.controller.metric_views_manager import (
 from src.common.config import get_settings
 from src.common.workspace_client import get_obo_workspace_client, sp_fallback_allowed
 from src.common.run_identity import RunIdentity
+from src.controller.downstream_use_lineage import app_lineage_runner, refresh_downstream_use
 from src.controller.semantic_links_manager import SemanticLinksManager
 from src.controller.uc_description_reset_manager import (
     NOT_SENT as _RESET_NOT_SENT, ResetError, UcDescriptionResetManager,
@@ -38,6 +39,8 @@ from src.models.asset_description import (
     DescriptionResetResult, DescriptionRestoreRequest, ResetSelectedRequest, ResetSelectedResult,
     UcCommentPreview,
 )
+from pydantic import BaseModel
+
 from src.db_models.assets import AssetDb
 from src.models.metric_views import MetricViewRead
 from src.controller.metric_view_change_requests_manager import (
@@ -1174,6 +1177,64 @@ def check_asset_metric_view(
             db=db, username=current_user.username,
             ip_address=request.client.host if request.client else None,
             feature=FEATURE_ID, action="CHECK_METRIC_VIEW", success=success, details=details,
+        )
+
+
+# ===================== Downstream Use (#1859) =====================
+
+class DownstreamUseRefresh(BaseModel):
+    """What a lineage refresh found: links created and consumers not in Ontos."""
+    linked: int
+    unresolved: int
+
+
+@assets_router.post(
+    "/{asset_id}/downstream-use/refresh",
+    response_model=DownstreamUseRefresh,
+    dependencies=[Depends(PermissionChecker(FEATURE_ID, FeatureAccessLevel.READ_WRITE))],
+)
+def refresh_asset_downstream_use(
+    asset_id: UUID,
+    request: Request,
+    db: DBSessionDep,
+    audit_manager: AuditManagerDep,
+    current_user: AuditCurrentUserDep,
+    manager=Depends(get_assets_manager),
+):
+    """Read the dashboards, Genie Agents and notebooks that use a table, view or
+    metric view from Unity Catalog lineage (``system.access.table_lineage``, with the
+    app's own client on the configured SQL warehouse): link the ones in Ontos and
+    store how many others there are (``controller/downstream_use_lineage.py``).
+
+    503 ``lineage_unavailable`` when lineage can't be read (no warehouse, no grant
+    on the system table, an error); what the asset stored is kept.
+    """
+    success = False
+    details = {"params": {"asset_id": str(asset_id)}}
+    try:
+        _ensure_asset_readable(request, db, current_user, manager, asset_id)
+        asset = db.get(AssetDb, asset_id)
+        if asset is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Asset not found")
+        result = refresh_downstream_use(
+            db, app_lineage_runner(), [asset], getattr(current_user, 'email', None))
+        if result is None:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail={'code': 'lineage_unavailable',
+                        'message': 'Unity Catalog lineage could not be read.', 'params': {}},
+            )
+        success = True
+        details["result"] = {"linked": result[0], "unresolved": result[1]}
+        return DownstreamUseRefresh(linked=result[0], unresolved=result[1])
+    except HTTPException as e:
+        details["exception"] = {"type": "HTTPException", "status": e.status_code}
+        raise
+    finally:
+        audit_manager.log_action(
+            db=db, username=current_user.username,
+            ip_address=request.client.host if request.client else None,
+            feature=FEATURE_ID, action="REFRESH_DOWNSTREAM_USE", success=success, details=details,
         )
 
 

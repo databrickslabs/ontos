@@ -110,11 +110,13 @@ class EntityRelationshipsManager:
                 target_iri = self._normalize_entity_type(target_type)
                 if r.target_type_iri == target_iri:
                     return r.label
-                # Check if target is a subclass of the declared range
-                target_ancestors = set()
+                # Check if target is a subclass of the declared range, at any depth
+                # (a Metric View is a View is an Asset)
                 from rdflib import URIRef, RDFS
-                for ancestor in self._osm._graph.objects(URIRef(target_iri), RDFS.subClassOf):
-                    target_ancestors.add(str(ancestor))
+                target_ancestors = {
+                    str(ancestor) for ancestor in
+                    self._osm._graph.transitive_objects(URIRef(target_iri), RDFS.subClassOf)
+                }
                 if r.target_type_iri in target_ancestors:
                     return r.label
 

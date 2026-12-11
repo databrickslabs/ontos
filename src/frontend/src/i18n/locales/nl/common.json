@@ -576,7 +576,10 @@
     "thisAsset": "deze Asset",
     "removeRelationshipTooltip": "Relatie verwijderen",
     "removeRelationshipTitle": "Relatie verwijderen",
-    "removeConfirm": "Weet je zeker dat je deze relatie wilt verwijderen? Deze actie kan niet ongedaan worden gemaakt."
+    "removeConfirm": "Weet je zeker dat je deze relatie wilt verwijderen? Deze actie kan niet ongedaan worden gemaakt.",
+    "inverse": {
+      "consumesFrom": "Gebruikt door"
+    }
   },
   "entityVersionPicker": {
     "latestSuffix": "{{name}} (nieuwste)",

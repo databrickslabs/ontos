@@ -87,6 +87,8 @@ def test_a_metric_view_has_the_relationships_of_a_view(osm):
     ("Metric View", "hasColumn", "Column"),
     ("OutputPort", "portHasView", "Metric View"),
     ("Metric View", "implementsContract", "DataContract"),
+    # consumesFrom ranges over Asset, two subclass steps above Metric View
+    ("Dashboard", "consumesFrom", "Metric View"),
 ])
 def test_relationships_by_asset_type_name_are_validated_on_the_metric_view_class(
         osm, source, relationship, target):

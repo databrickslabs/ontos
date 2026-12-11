@@ -576,7 +576,10 @@
     "thisAsset": "dieses Asset",
     "removeRelationshipTooltip": "Beziehung entfernen",
     "removeRelationshipTitle": "Beziehung entfernen",
-    "removeConfirm": "Möchten Sie diese Beziehung wirklich entfernen? Diese Aktion kann nicht rückgängig gemacht werden."
+    "removeConfirm": "Möchten Sie diese Beziehung wirklich entfernen? Diese Aktion kann nicht rückgängig gemacht werden.",
+    "inverse": {
+      "consumesFrom": "Verwendet von"
+    }
   },
   "entityVersionPicker": {
     "latestSuffix": "{{name}} (neueste)",

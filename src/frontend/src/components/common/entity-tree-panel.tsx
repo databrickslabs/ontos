@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useCallback, useMemo, type ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   Link2, ChevronRight, ChevronDown, Loader2, AlertCircle, ExternalLink,
@@ -57,7 +57,16 @@ interface EntityTreePanelProps {
   title?: string;
   className?: string;
   canEdit?: boolean;
+  /** Shown below the relationships, e.g. what lineage found that isn't in Ontos */
+  footer?: ReactNode;
 }
+
+// Incoming rows of these relationships read from this entity's side (i18n keys
+// in common:entityRelationships.inverse): a dashboard that consumesFrom this view
+// is listed as "Used By" (a Downstream Use). Other incoming rows keep their label.
+const INVERSE_LABEL_KEYS: Record<string, string> = {
+  consumesFrom: 'common:entityRelationships.inverse.consumesFrom',
+};
 
 /** Normalized node used at the root level (from flat relationship data). */
 interface RootNode {
@@ -406,6 +415,7 @@ export function EntityTreePanel({
   title,
   className,
   canEdit = false,
+  footer,
 }: EntityTreePanelProps) {
   const { t } = useTranslation('common');
   const resolvedTitle = title ?? t('common:entityTree.title');
@@ -484,11 +494,13 @@ export function EntityTreePanel({
       entityId: rel.source_id,
       name: rel.source_name || rel.source_id,
       relationshipType: rel.relationship_type,
-      relationshipLabel: rel.relationship_label || rel.relationship_type,
+      relationshipLabel: INVERSE_LABEL_KEYS[rel.relationship_type]
+        ? t(INVERSE_LABEL_KEYS[rel.relationship_type])
+        : rel.relationship_label || rel.relationship_type,
       direction: 'incoming' as const,
     }));
     return [...out, ...inc];
-  }, [outgoing, incoming]);
+  }, [outgoing, incoming, t]);
 
   const typeCounts = useMemo(() => {
     const counts: Record<string, number> = {};
@@ -608,6 +620,7 @@ export function EntityTreePanel({
               )}
             </div>
           )}
+          {footer}
         </CardContent>
       </Card>
 

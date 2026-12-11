@@ -430,6 +430,15 @@
           "dimension": "Dimension"
         },
         "expression": "Expression"
+      },
+      "downstreamUse": {
+        "notInOntos_one": "{{count}} autre utilisation en aval absente d'Ontos",
+        "notInOntos_other": "{{count}} autres utilisations en aval absentes d'Ontos",
+        "import": "Importer",
+        "refresh": "Actualiser depuis le lignage",
+        "refreshed": "Lignage lu : {{linked}} liés, {{unresolved}} absents d'Ontos",
+        "refreshFailed": "Le lignage n'a pas pu être lu",
+        "lineageUnavailable": "Le lignage Unity Catalog n'est pas disponible : vérifiez le SQL warehouse et l'accès de l'app à system.access.table_lineage."
       }
     }
   },

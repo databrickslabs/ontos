@@ -430,6 +430,15 @@
           "dimension": "ディメンション"
         },
         "expression": "式"
+      },
+      "downstreamUse": {
+        "notInOntos_one": "Ontos にない下流の利用があと {{count}} 件",
+        "notInOntos_other": "Ontos にない下流の利用があと {{count}} 件",
+        "import": "インポート",
+        "refresh": "リネージから更新",
+        "refreshed": "リネージを読み取りました: {{linked}} 件をリンク、{{unresolved}} 件は Ontos にありません",
+        "refreshFailed": "リネージを読み取れませんでした",
+        "lineageUnavailable": "Unity Catalog のリネージを利用できません。SQL ウェアハウスと、アプリの system.access.table_lineage へのアクセス権を確認してください。"
       }
     }
   },

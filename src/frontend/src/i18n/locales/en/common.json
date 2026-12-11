@@ -576,7 +576,10 @@
     "thisAsset": "this Asset",
     "removeRelationshipTooltip": "Remove relationship",
     "removeRelationshipTitle": "Remove Relationship",
-    "removeConfirm": "Are you sure you want to remove this relationship? This action cannot be undone."
+    "removeConfirm": "Are you sure you want to remove this relationship? This action cannot be undone.",
+    "inverse": {
+      "consumesFrom": "Used By"
+    }
   },
   "entityVersionPicker": {
     "latestSuffix": "{{name}} (latest)",

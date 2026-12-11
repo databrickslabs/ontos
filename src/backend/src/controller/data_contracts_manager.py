@@ -8000,6 +8000,11 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
                 publication_scope=getattr(c, "publication_scope", None) or "none",
                 published_at=c.published_at.isoformat() if getattr(c, "published_at", None) else None,
                 published_by=c.published_by,
+                certification_level=c.certification_level,
+                inherited_certification_level=getattr(c, "inherited_certification_level", None),
+                certified_at=getattr(c, "certified_at", None),
+                certified_by=getattr(c, "certified_by", None),
+                certification_notes=getattr(c, "certification_notes", None),
             ))
         return results
     
@@ -8332,6 +8337,11 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
             status=db_contract.status,
             lifecycle_stage_group_id=db_contract.lifecycle_stage_group_id,
             status_category=lifecycle_service.category_of_row(db_contract, db=db),
+            certification_level=db_contract.certification_level,
+            inherited_certification_level=db_contract.inherited_certification_level,
+            certified_at=db_contract.certified_at,
+            certified_by=db_contract.certified_by,
+            certification_notes=db_contract.certification_notes,
             owner_team_id=db_contract.owner_team_id,
             owner_team_name=owner_team_name,
             project_id=db_contract.project_id,

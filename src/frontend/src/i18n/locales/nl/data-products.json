@@ -28,7 +28,7 @@
     "noEdit": "Je hebt geen toestemming om dataproducten te bewerken.",
     "noDelete": "Je hebt geen toestemming om dataproducten te verwijderen.",
     "noBulkDelete": "Je hebt geen toestemming voor bulk verwijdering.",
-    "noGenieSpace": "Je hebt geen toestemming om Genie Spaces aan te maken.",
+    "noGenieSpace": "Je hebt geen toestemming om Genie Agents aan te maken.",
     "noUpload": "Je hebt geen toestemming om dataproducten te uploaden."
   },
   "bulk": {
@@ -39,8 +39,8 @@
     "deleteErrorCount": "{{count}} product(en) konden niet worden verwijderd. Eerste fout: {{error}}",
     "requestAccessTitle": "Toegang aanvragen voor geselecteerde",
     "requestAccess": "Toegang Aanvragen ({{count}})",
-    "createGenieSpaceTitle": "Genie Space aanmaken van geselecteerde",
-    "createGenieSpace": "Genie Space Aanmaken ({{count}})",
+    "createGenieSpaceTitle": "Genie Agent aanmaken van geselecteerde",
+    "createGenieSpace": "Genie Agent Aanmaken ({{count}})",
     "deleteTitle": "Geselecteerde verwijderen",
     "deleteSelected": "Geselecteerde Verwijderen ({{count}})"
   },
@@ -83,12 +83,12 @@
   "genie": {
     "noSelection": "Geen Selectie",
     "selectAtLeastOne": "Selecteer alstublieft minimaal één dataproduct.",
-    "createConfirm": "Een Genie Space aanmaken voor {{count}} geselecteerde product(en)?",
-    "initiating": "Genie Space Initiëren",
-    "requestingCreation": "Genie Space aanmaak aanvragen voor {{count}} product(en)...",
+    "createConfirm": "Een Genie Agent aanmaken voor {{count}} geselecteerde product(en)?",
+    "initiating": "Genie Agent Initiëren",
+    "requestingCreation": "Genie Agent aanmaak aanvragen voor {{count}} product(en)...",
     "requestSubmitted": "Verzoek Verzonden",
-    "willBeNotified": "Genie Space aanmaak geïnitieerd. Je wordt op de hoogte gebracht.",
-    "creationError": "Kon Genie Space aanmaak niet starten."
+    "willBeNotified": "Genie Agent aanmaak geïnitieerd. Je wordt op de hoogte gebracht.",
+    "creationError": "Kon Genie Agent aanmaak niet starten."
   },
   "navigation": {
     "error": "Navigatie Fout",
@@ -236,7 +236,7 @@
     "actions": {
       "requestAccess": "Aanvragen...",
       "certify": "Certificeren",
-      "createGenieSpace": "Genie Space aanmaken",
+      "createGenieSpace": "Genie Agent aanmaken",
       "cloneForEditing": "Klonen voor bewerking",
       "commitChanges": "Wijzigingen committen",
       "discardDraft": "Concept verwerpen",
@@ -364,8 +364,8 @@
       "iriLinkedMessage": "IRI gekoppeld aan dataproduct.",
       "iriRemovedTitle": "Verwijderd",
       "iriRemovedMessage": "IRI-koppeling verwijderd.",
-      "genieSpaceRequesting": "Genie Space aanmaak aanvragen...",
-      "genieSpaceInitiated": "Genie Space aanmaak geïnitieerd."
+      "genieSpaceRequesting": "Genie Agent aanmaak aanvragen...",
+      "genieSpaceInitiated": "Genie Agent aanmaak geïnitieerd."
     },
     "confirms": {
       "deleteProduct": "Dataproduct \"{{name}}\" verwijderen?",
@@ -375,7 +375,7 @@
       "deleteManagementPort": "Deze management poort verwijderen?",
       "deleteSupportChannel": "Dit supportkanaal verwijderen?",
       "unlinkContract": "Contract ontkoppelen van deze levering?",
-      "createGenieSpace": "Een Genie Space aanmaken voor \"{{name}}\"?"
+      "createGenieSpace": "Een Genie Agent aanmaken voor \"{{name}}\"?"
     },
     "contractDangling": "Contract bestaat niet meer"
   },

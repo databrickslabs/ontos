@@ -68,12 +68,17 @@ def test_trgm_threshold_accepts_the_useful_range(value):
     assert Settings(_env_file=None, SEARCH_TRGM_THRESHOLD=value).SEARCH_TRGM_THRESHOLD == value
 
 
-def test_refused_create_extension_leaves_fallback_off():
+def test_refused_create_extension_leaves_fallback_off(monkeypatch):
     """pg_trgm is listed as available but CREATE EXTENSION is refused: prepare_engine
     logs and continues, the engine runs without the typo fallback, and no trigram
     index DDL is attempted."""
+    from contextlib import nullcontext
+
+    from src.repositories import search_engine as se_module
     from src.repositories.search_engine import prepare_engine
 
+    # The index lock needs a real connection; this test only checks the extension DDL.
+    monkeypatch.setattr(se_module, "_index_lock", lambda factory: nullcontext())
     statements = []
 
     class _Db:

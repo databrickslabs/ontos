@@ -181,14 +181,23 @@ def prepare_engine(session_factory: Callable, requested: str, *, bm25_enabled: b
 SEARCH_INDEX_LOCK_KEY = 866002
 
 
+@contextmanager
+def _index_lock(session_factory: Callable):
+    """Cross-replica lock for engine index DDL (CONCURRENTLY builds, REINDEX and their
+    cleanup). It runs on an autocommit connection: a lock taken inside a transaction
+    would keep a snapshot open, and CONCURRENTLY DDL on another replica waits for that."""
+    with _autocommit(session_factory) as conn:
+        conn.execute(text("SELECT pg_advisory_lock(:k)"), {"k": SEARCH_INDEX_LOCK_KEY})
+        try:
+            yield
+        finally:
+            conn.execute(text("SELECT pg_advisory_unlock(:k)"), {"k": SEARCH_INDEX_LOCK_KEY})
+
+
 def ensure_search_indexes(session_factory: Callable, engine: SearchEngine) -> None:
     """Engine-specific indexes on search_documents (Alembic only adds portable columns)."""
-    with session_factory() as lock_db:
-        lock_db.execute(text("SELECT pg_advisory_lock(:k)"), {"k": SEARCH_INDEX_LOCK_KEY})
-        try:
-            _ensure_search_indexes(session_factory, engine)
-        finally:
-            lock_db.execute(text("SELECT pg_advisory_unlock(:k)"), {"k": SEARCH_INDEX_LOCK_KEY})
+    with _index_lock(session_factory):
+        _ensure_search_indexes(session_factory, engine)
 
 
 def _ensure_search_indexes(session_factory: Callable, engine: SearchEngine) -> None:
@@ -224,18 +233,19 @@ def refresh_bm25_statistics(session_factory: Callable, engine: Optional[SearchEn
     if engine is None or not engine.has_bm25:
         return {}
     out: Dict[str, Any] = {}
-    for name in BM25_INDEXES.values():
-        started = time.monotonic()
-        try:
-            with _autocommit(session_factory) as conn:
-                conn.execute(text(f"REINDEX INDEX CONCURRENTLY {name}"))
-            out[name] = round(time.monotonic() - started, 3)
-        except Exception as e:  # pragma: no cover - environment dependent
-            logger.warning(f"Could not rebuild {name}: {e}")
-            out[name] = None
-        # An interrupted REINDEX CONCURRENTLY leaves an INVALID <name>_ccnew copy
-        # that still costs a write on every upsert; drop any such leftovers.
-        _drop_invalid_indexes(session_factory, f"{name}_ccnew%")
+    with _index_lock(session_factory):
+        for name in BM25_INDEXES.values():
+            started = time.monotonic()
+            try:
+                with _autocommit(session_factory) as conn:
+                    conn.execute(text(f"REINDEX INDEX CONCURRENTLY {name}"))
+                out[name] = round(time.monotonic() - started, 3)
+            except Exception as e:  # pragma: no cover - environment dependent
+                logger.warning(f"Could not rebuild {name}: {e}")
+                out[name] = None
+            # An interrupted REINDEX CONCURRENTLY leaves an INVALID <name>_ccnew copy
+            # that still costs a write on every upsert; drop any such leftovers.
+            _drop_invalid_indexes(session_factory, f"{name}_ccnew%")
     logger.info(f"BM25 statistics refreshed: {out}")
     return out
 

@@ -38,15 +38,18 @@ def _url(asset, request_id=None, action=None):
 # A refused request rolls the test transaction back: each test ends with at most one.
 
 @pytest.mark.parametrize('read', ['list', 'detail'])
-def test_a_user_unity_catalog_refuses_gets_404(client, asset, user_ws, workflow, read):
+def test_a_user_unity_catalog_refuses_still_reads_the_requests(
+        client, asset, user_ws, workflow, read):
+    """The requests are read with the asset, not from Unity Catalog (the snapshot ADR)."""
     request = _submitted(client, asset)
+    user_ws.tables.get.reset_mock()
     user_ws.tables.get.side_effect = PermissionDenied('no SELECT on the metric view')
 
     response = client.get(_url(asset, request['id'] if read == 'detail' else None),
                           headers=TOKEN)
 
-    assert response.status_code == 404, response.text
-    assert response.json()['detail']['code'] == 'metric_view_not_found'
+    assert response.status_code == 200, response.text
+    user_ws.tables.get.assert_not_called()
 
 
 @pytest.mark.parametrize('action', ['create', 'submit', 'cancel'])

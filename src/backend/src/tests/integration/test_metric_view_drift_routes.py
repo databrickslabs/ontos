@@ -54,7 +54,7 @@ def user_ws(monkeypatch):
 
 def _read(client, asset, user_ws, definition):
     user_ws.tables.get.return_value.view_definition = definition
-    response = client.get(f'/api/assets/{asset.id}/metric-view', headers=TOKEN)
+    response = client.post(f'/api/assets/{asset.id}/metric-view/check', headers=TOKEN)
     assert response.status_code == 200, response.text
     return response.json()
 
@@ -111,7 +111,7 @@ class TestMetricViewDriftRoute:
     def test_a_user_without_the_token_gets_no_drift_check(
         self, client, asset, user_ws, db_session
     ):
-        response = client.get(f'/api/assets/{asset.id}/metric-view')
+        response = client.post(f'/api/assets/{asset.id}/metric-view/check')
 
         assert response.status_code == 403
         assert db_session.query(MetricViewBaselineDb).count() == 0
@@ -159,7 +159,7 @@ class TestMetricViewRefreshRoute:
         user_ws.tables.get.return_value.pipeline_id = 'pipe-1'
         user_ws.pipelines.get.side_effect = PermissionDenied('no CAN_VIEW on pipe-1 secret')
 
-        response = client.get(f'/api/assets/{asset.id}/metric-view', headers=TOKEN)
+        response = client.post(f'/api/assets/{asset.id}/metric-view/check', headers=TOKEN)
 
         assert response.status_code == 200
         assert response.json()['refresh']['status'] == 'unknown'

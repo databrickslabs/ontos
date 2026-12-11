@@ -2,7 +2,8 @@
 
 One-paragraph definitions of every first-class entity in Ontos. Cross-links
 go to the appropriate lifecycle, concept, or role document for the longer
-story.
+story. The canonical project vocabulary (terms to use and to avoid) lives in
+the root [GLOSSARY.md](../../GLOSSARY.md).
 
 ## What you see in Ontos
 

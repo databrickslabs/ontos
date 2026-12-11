@@ -160,3 +160,28 @@ def test_a_retry_answers_202_and_re_runs_in_the_background(
     assert ran == ['slow']
     final = client.get(f'/api/workflows/executions/{failed.id}')
     assert final.json()['status'] == 'succeeded'
+
+
+def test_a_background_resume_of_a_run_that_is_not_paused_is_refused(
+    client, db_session, monkeypatch, background_sessions,
+):
+    from src.db_models.process_workflows import WorkflowExecutionDb
+
+    wf_id = _workflow(db_session)
+    failed = WorkflowExecutionDb(
+        id=str(uuid.uuid4()), workflow_id=wf_id, status='failed', error_message='earlier failure',
+        trigger_context=json.dumps({'entity_type': 'data_contract', 'entity_id': 'c-1', 'trigger_type': 'manual'}),
+        triggered_by='resume@example.com',
+    )
+    db_session.add(failed)
+    db_session.commit()
+    started = []
+    monkeypatch.setattr(workflows_routes, '_resume_in_background', lambda *a, **k: started.append(a))
+
+    resp = client.post(
+        f'/api/workflows/executions/{failed.id}/resume', params={'wait': 'false'},
+        json={'approved': True},
+    )
+
+    assert resp.status_code == 404, resp.text
+    assert started == []

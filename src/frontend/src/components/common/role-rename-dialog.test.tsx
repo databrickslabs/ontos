@@ -34,10 +34,10 @@ describe('RoleRenameDialog', () => {
     expect(screen.getByTestId('rename-usage')).toHaveTextContent('1 workflow: Access approval');
   });
 
-  it('says so when nothing uses the role', () => {
+  it('says so when nothing in the usage list refers to the role', () => {
     renderDialog({ usage: [] });
 
-    expect(screen.getByTestId('rename-usage')).toHaveTextContent('Nothing uses this role yet.');
+    expect(screen.getByTestId('rename-usage')).toHaveTextContent('Nothing in this list refers to the role yet.');
   });
 
   it('does not allow confirming while the usage is loading', () => {

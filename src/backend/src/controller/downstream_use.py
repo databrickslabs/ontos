@@ -45,6 +45,8 @@ MAX_UNRESOLVED_ITEMS = 50
 
 # The asset types that are read: tables with columns
 READ_ASSET_TYPES = PHYSICAL_TABLE_ASSET_TYPES
+# The consumers the Databricks connector imports (dashboards, Genie Agents)
+CONSUMER_ASSET_TYPES = ("Dashboard", "Genie Agent")
 # Asset types that never record reads or a platform ref: scanning skips them
 _NOT_CONSUMERS = (*READ_ASSET_TYPES, "Column", "Catalog", "Schema")
 

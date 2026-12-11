@@ -74,6 +74,12 @@ class UnifiedAssetType(str, Enum):
     # Unity Catalog / Databricks - Semantic Assets (NEW)
     # -------------------------------------------------------------------------
     UC_METRIC = "uc_metric"  # Unity Catalog metric views (table_type METRIC_VIEW)
+
+    # -------------------------------------------------------------------------
+    # Databricks - Consumers (workspace objects outside Unity Catalog)
+    # -------------------------------------------------------------------------
+    DATABRICKS_DASHBOARD = "databricks_dashboard"  # AI/BI (Lakeview) dashboards
+    DATABRICKS_GENIE_AGENT = "databricks_genie_agent"  # Genie Agents (formerly Genie spaces)
     
     # -------------------------------------------------------------------------
     # Snowflake - Structural Containers
@@ -176,6 +182,8 @@ ASSET_TYPE_CATEGORIES: Dict[UnifiedAssetType, AssetCategory] = {
     UnifiedAssetType.UC_PIPELINE: AssetCategory.COMPUTE,
     # UC Semantic
     UnifiedAssetType.UC_METRIC: AssetCategory.SEMANTIC,
+    UnifiedAssetType.DATABRICKS_DASHBOARD: AssetCategory.VISUALIZATION,
+    UnifiedAssetType.DATABRICKS_GENIE_AGENT: AssetCategory.SEMANTIC,
     # Snowflake Data
     UnifiedAssetType.SNOWFLAKE_TABLE: AssetCategory.DATA,
     UnifiedAssetType.SNOWFLAKE_VIEW: AssetCategory.DATA,
@@ -251,6 +259,8 @@ CONNECTOR_ASSET_TYPES: Dict[str, List[UnifiedAssetType]] = {
         UnifiedAssetType.UC_JOB,
         UnifiedAssetType.UC_PIPELINE,
         UnifiedAssetType.UC_METRIC,
+        UnifiedAssetType.DATABRICKS_DASHBOARD,
+        UnifiedAssetType.DATABRICKS_GENIE_AGENT,
     ],
     "snowflake": [
         UnifiedAssetType.SNOWFLAKE_TABLE,

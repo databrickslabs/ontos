@@ -36,6 +36,7 @@ from src.models.assets import (
 )
 from src.common.logging import get_logger
 from src.common.metric_views import parse_metric_view_definition
+from src.connectors import databricks_consumers
 
 logger = get_logger(__name__)
 
@@ -201,6 +202,8 @@ class DatabricksConnector(AssetConnector):
         
         try:
             path = options.path or ""
+            if databricks_consumers.is_consumer_path(path):
+                return databricks_consumers.list_consumers(ws, path, limit)
             parts = path.split(".") if path else []
             
             # Determine what to list based on path depth
@@ -503,7 +506,14 @@ class DatabricksConnector(AssetConnector):
         Single-part identifiers are treated as catalogs, two-part as schemas.
         """
         ws = self._ensure_client()
-        
+
+        if databricks_consumers.is_consumer_path(identifier):
+            try:
+                return databricks_consumers.consumer_metadata(ws, identifier)
+            except Exception as e:
+                logger.warning(f"Error getting metadata for {identifier}: {e}")
+                return None
+
         parts = identifier.split(".") if identifier else []
 
         if len(parts) == 0:
@@ -993,6 +1003,11 @@ class DatabricksConnector(AssetConnector):
                         "comment": catalog.comment,
                         "has_children": True,
                     })
+                # Dashboards and Genie Agents, which read the catalogs' tables
+                containers.extend(databricks_consumers.root_containers())
+            elif databricks_consumers.is_consumer_path(parent_path):
+                # Their children are leaves, listed by list_assets()
+                return []
             else:
                 parts = parent_path.split(".")
                 if len(parts) >= 2:

@@ -70,7 +70,7 @@ def test_upgrade_moves_entries_onto_associations_and_drops_the_column(tmp_path, 
         _apply(conn, migration.upgrade)
 
         assert _assigned(conn, 'a1') == {
-            ('default', 'pii'), ('governance', 'classified'), ('default', 'nosuch/x'), ('default', 'pii/'),
+            ('default', 'pii'), ('governance', 'classified'), ('default', 'nosuch_x'),
         }
         assert _assigned(conn, 'a2') == set()
         assert _assigned(conn, 'a3') == set()
@@ -106,5 +106,27 @@ def test_downgrade_restores_the_column_from_the_associations(tmp_path, migration
             aid: json.loads(raw) if isinstance(raw, str) else raw
             for aid, raw in conn.execute(text("SELECT id, tags FROM assets")).all()
         }
-        assert sorted(restored['a1']) == ['governance/classified', 'pii']
+        # No 'governance' namespace here: the entry is a default-namespace name, rewritten to fit
+        assert sorted(restored['a1']) == ['governance_classified', 'pii']
         assert restored['a2'] == []
+
+
+def test_upgrade_stores_only_names_the_tag_model_accepts(tmp_path, migration):
+    # Each run of characters outside letters, digits, '_' and '-' becomes '_'; an entry
+    # with nothing left is skipped. The names then round-trip through the CSV export.
+    engine = create_engine(f"sqlite:///{tmp_path / 'u3c.db'}")
+    with engine.begin() as conn:
+        _create_schema(conn)
+        conn.execute(text("INSERT INTO tag_namespaces VALUES ('ns-default', 'default', '', 'system')"))
+        conn.execute(
+            text("INSERT INTO assets VALUES ('a1', :tags)"),
+            {'tags': json.dumps(['data owner', 'a.b/c', '/', 'pii/'])},
+        )
+
+        _apply(conn, migration.upgrade)
+
+        assert _assigned(conn, 'a1') == {
+            ('default', 'data_owner'), ('default', 'a_b_c'), ('default', 'pii'),
+        }
+        names = {name for (name,) in conn.execute(text("SELECT name FROM tags")).all()}
+        assert all('/' not in name and ' ' not in name and '.' not in name for name in names)

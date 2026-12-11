@@ -12,14 +12,18 @@ in the same migration; there is no read-only release.
 An entry is a tag name in the default namespace, or ``namespace/name`` in that
 namespace, matched the way ``TagRepository.find_or_create_tag`` does: an existing
 tag is reused, a missing one is created. An entry whose namespace doesn't exist
-is kept whole as a name in the default namespace, so nothing is lost. Duplicate
-entries are assigned once; the entries carry no values.
+is kept as a name in the default namespace. A name must match the tag model's
+pattern (letters, digits, ``_`` and ``-``): each run of other characters becomes
+``_``, so ``nosuch/x`` is stored as ``nosuch_x`` and ``pii/`` as ``pii``; an entry
+with nothing left is skipped. Duplicate entries are assigned once; the entries
+carry no values.
 
 Downgrade re-adds ``assets.tags`` from the associations (best effort): the name
 for default-namespace tags, ``namespace/name`` for the others. The associations
 stay.
 """
 import json
+import re
 import uuid
 from typing import Sequence, Union
 
@@ -35,6 +39,14 @@ depends_on: Union[str, Sequence[str], None] = None
 _DEFAULT_NAMESPACE = 'default'
 _SEPARATOR = '/'
 _ENTITY_TYPE = 'asset'
+# A tag name the tag model accepts (TagBase.name); anything else is rewritten
+_INVALID_NAME_CHARS = re.compile(r'[^A-Za-z0-9_-]+')
+
+
+def _valid_tag_name(name: str):
+    """The name as the tag model accepts it, or None when nothing is left of it."""
+    cleaned = _INVALID_NAME_CHARS.sub('_', name).strip('_')[:255]
+    return cleaned or None
 
 
 def upgrade() -> None:
@@ -75,6 +87,9 @@ def upgrade() -> None:
             head, tail = entry.split(_SEPARATOR, 1)
             if tail.strip() and (head == _DEFAULT_NAMESPACE or head in namespaces):
                 ns_name, tag_name = head, tail.strip()
+        tag_name = _valid_tag_name(tag_name)
+        if tag_name is None:
+            return None
         ns_id = namespace_id(ns_name)
         if ns_id is None:
             return None

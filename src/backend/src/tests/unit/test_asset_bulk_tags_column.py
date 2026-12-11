@@ -1,0 +1,55 @@
+"""A bulk import whose file has no tags column leaves the assets' tags alone (#1502 review).
+
+A missing cell reads as "no tags", and an update with no tags replaces the stored ones, so
+the import would otherwise remove every tag and value on the assets it updates.
+"""
+import uuid
+
+import pytest
+
+from src.controller.asset_bulk_manager import AssetBulkManager
+from src.controller.assets_manager import AssetsManager
+from src.db_models.assets import AssetTypeDb
+from src.db_models.tags import TagDb, TagNamespaceDb
+from src.models.assets import AssetCreate
+
+
+@pytest.fixture
+def asset_type(db_session):
+    row = AssetTypeDb(name=f'Type {uuid.uuid4().hex[:8]}', category='data')
+    db_session.add(row)
+    db_session.flush()
+    return row
+
+
+@pytest.fixture
+def default_namespace(db_session):
+    row = TagNamespaceDb(name='default', description='Default system namespace')
+    db_session.add(row)
+    db_session.flush()
+    return row
+
+
+def test_import_without_a_tags_column_keeps_the_tags(db_session, asset_type, default_namespace):
+    pii = TagDb(name='pii', namespace_id=default_namespace.id, status='active')
+    db_session.add(pii)
+    db_session.flush()
+    read = AssetsManager().create_asset(
+        db_session,
+        asset_in=AssetCreate(name='kept', asset_type_id=asset_type.id, tags=[{'tag_fqn': 'pii'}]),
+        current_user_id='alice@example.com',
+    )
+    csv_bytes = (
+        "id,name,asset_type,status,description\n"
+        f"{read.id},kept,{asset_type.name},draft,renamed description\n"
+    ).encode('utf-8')
+
+    result = AssetBulkManager().execute_import(
+        db_session, file_bytes=csv_bytes, filename='assets.csv', current_user_id='alice@example.com',
+    )
+
+    assert result.errors == 0, result.error_messages
+    db_session.flush()
+    after = AssetsManager().get_asset(db_session, read.id)
+    assert [(t.tag_name, t.namespace_name) for t in after.tags] == [('pii', 'default')]
+    assert after.description == 'renamed description'

@@ -766,6 +766,9 @@ class AssetBulkManager:
         created_assets: Dict[str, UUID] = {}  # name -> asset id
         # A file without a description column leaves every description alone
         has_description_column = "description" in rows[0]
+        # A file without a tags column leaves every asset's tags alone (an absent
+        # cell would otherwise read as "no tags" and remove them)
+        has_tags_column = "tags" in rows[0]
 
         for idx, row in enumerate(rows):
             row_num = idx + 1
@@ -898,7 +901,8 @@ class AssetBulkManager:
                         self._record_description(
                             db, updated, previous_description, description_field, current_user_id)
                         self._set_asset_domains(db, updated.id, domain_ids_val, primary_domain_val, current_user_id)
-                        self._set_asset_tags(db, updated.id, tags, current_user_id)
+                        if has_tags_column:
+                            self._set_asset_tags(db, updated.id, tags, current_user_id)
                         item.action = ImportAction.UPDATE
                         item.asset_id = str(updated.id)
                         result.updated += 1
@@ -927,7 +931,8 @@ class AssetBulkManager:
                                 current_user_id)
                             self._set_asset_domains(
                                 db, updated.id, domain_ids_val, primary_domain_val, current_user_id)
-                            self._set_asset_tags(db, updated.id, tags, current_user_id)
+                            if has_tags_column:
+                                self._set_asset_tags(db, updated.id, tags, current_user_id)
                             item.action = ImportAction.UPDATE
                             item.asset_id = str(updated.id)
                             result.updated += 1
@@ -964,7 +969,8 @@ class AssetBulkManager:
                             self._set_asset_domains(
                                 db, db_asset.id, domain_ids_val, primary_domain_val,
                                 current_user_id)
-                            self._set_asset_tags(db, db_asset.id, tags, current_user_id)
+                            if has_tags_column:
+                                self._set_asset_tags(db, db_asset.id, tags, current_user_id)
                             item.action = ImportAction.CREATE
                             item.asset_id = str(db_asset.id)
                             result.created += 1

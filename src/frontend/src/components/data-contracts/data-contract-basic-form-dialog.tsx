@@ -20,7 +20,7 @@ import DomainMultiSelector, { resolveEffectivePrimary } from '@/components/ui/do
 import { useToast } from '@/hooks/use-toast'
 import type { DataContractCreate } from '@/types/data-contract'
 import type { TeamSummary } from '@/types/team'
-import TagSelector from '@/components/ui/tag-selector'
+import TagSelector, { TagSelection, toTagSelections } from '@/components/ui/tag-selector'
 import { tagsForCreate, tagsForUpdate } from '@/lib/tag-payload'
 import type { AssignedTag } from '@/components/ui/tag-chip'
 import { useProjectContext } from '@/stores/project-store'
@@ -71,7 +71,7 @@ export default function DataContractBasicFormDialog({ isOpen, onOpenChange, onSu
   const [descriptionUsage, setDescriptionUsage] = useState('')
   const [descriptionPurpose, setDescriptionPurpose] = useState('')
   const [descriptionLimitations, setDescriptionLimitations] = useState('')
-  const [tags, setTags] = useState<(string | AssignedTag)[]>([])
+  const [tags, setTags] = useState<TagSelection[]>([])
 
   // Teams state
   const [teams, setTeams] = useState<TeamSummary[]>([])
@@ -115,7 +115,7 @@ export default function DataContractBasicFormDialog({ isOpen, onOpenChange, onSu
       descriptionUsage: initial.descriptionUsage || '',
       descriptionPurpose: initial.descriptionPurpose || '',
       descriptionLimitations: initial.descriptionLimitations || '',
-      tags: initial.tags || [],
+      tags: toTagSelections(initial.tags || []),
     } : {
       name: '',
       version: '0.0.1',
@@ -214,7 +214,7 @@ export default function DataContractBasicFormDialog({ isOpen, onOpenChange, onSu
           : {}),
         tenant: tenant.trim() || undefined,
         // On edit, only a changed selection is sent ([] removes every tag, #1435).
-        tags: (isEdit ? tagsForUpdate(tags, initialFormValues?.tags) : tagsForCreate(tags)) as any,
+        tags: isEdit ? tagsForUpdate(tags, initialFormValues?.tags) : tagsForCreate(tags),
         description: {
           usage: descriptionUsage.trim() || undefined,
           purpose: descriptionPurpose.trim() || undefined,

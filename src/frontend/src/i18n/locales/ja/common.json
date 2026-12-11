@@ -748,7 +748,12 @@
     "create": "\"{{value}}\" を作成",
     "selectedCount_one": "{{count}} 件のタグを選択中",
     "selectedCount_other": "{{count}} 件のタグを選択中",
-    "selectedOfMax": "{{max}} 件中 {{count}} 件のタグを選択中"
+    "selectedOfMax": "{{max}} 件中 {{count}} 件のタグを選択中",
+    "valueLabel": "値",
+    "valuePlaceholder": "値を入力...",
+    "noValue": "値なし",
+    "valueLoading": "タグの値を読み込んでいます...",
+    "valueUnavailable": "値を利用できません: タグの定義を読み込めませんでした。"
   },
   "userInfo": {
     "actingAs": "{{label}} として操作中（テストモード）",

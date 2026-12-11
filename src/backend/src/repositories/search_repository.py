@@ -427,23 +427,25 @@ def _trgm_fallback(
     fparams = {**params, "trgm_q": tq, "trgm_thr": str(float(threshold))}
     rel = _trgm_rel(where, engine)
     try:
-        # Transaction-local threshold for the <% operator.
-        db.execute(text("SELECT set_config('pg_trgm.word_similarity_threshold', :trgm_thr, true)"), fparams)
-        rows = list(db.execute(
-            text(
-                f"SELECT r.*, count(*) OVER() AS total_count FROM {rel} AS r "
-                f"ORDER BY r.score DESC, {search_scoring_sql.list_order_sql()} LIMIT :limit OFFSET :offset"
-            ),
-            {**fparams, "limit": limit, "offset": offset},
-        ))
-        if rows:
-            total = int(rows[0]._mapping["total_count"])
-        else:
-            total = int(db.execute(text(f"SELECT count(*) FROM {rel} AS r"), fparams).scalar() or 0)
+        # A savepoint, not a rollback: a failure here must not drop the matched-rows
+        # temp table that the caller's facets still read.
+        with db.begin_nested():
+            # Transaction-local threshold for the <% operator.
+            db.execute(text("SELECT set_config('pg_trgm.word_similarity_threshold', :trgm_thr, true)"), fparams)
+            rows = list(db.execute(
+                text(
+                    f"SELECT r.*, count(*) OVER() AS total_count FROM {rel} AS r "
+                    f"ORDER BY r.score DESC, {search_scoring_sql.list_order_sql()} LIMIT :limit OFFSET :offset"
+                ),
+                {**fparams, "limit": limit, "offset": offset},
+            ))
+            if rows:
+                total = int(rows[0]._mapping["total_count"])
+            else:
+                total = int(db.execute(text(f"SELECT count(*) FROM {rel} AS r"), fparams).scalar() or 0)
         return rows, total, rel, fparams
     except Exception as e:  # pg_trgm missing/not on search_path, etc.
         logger.warning("Trigram fallback unavailable (%s), skipping", type(e).__name__)
-        db.rollback()
         return None
 
 

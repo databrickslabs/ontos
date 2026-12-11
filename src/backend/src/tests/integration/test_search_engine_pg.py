@@ -199,3 +199,19 @@ def test_match_ids_typo_fallback_respects_the_allow_list(seeded, config):
     assert backend.match_ids("custmer", allowed_ids_by_type=allowed) == ["product::1"]
     # Nothing allowed: the fallback can't resurrect a product outside the list.
     assert backend.match_ids("custmer", allowed_ids_by_type={"data-product": []}) == []
+
+
+def test_failed_fallback_keeps_the_matched_rows_for_facets(seeded, config, monkeypatch):
+    """A fallback that errors must degrade to no results, not break the facets query
+    that reads the same matched-rows temp table (the fallback used to roll back the
+    whole transaction, dropping that table)."""
+    engine = prepare_engine(seeded, "auto")
+    monkeypatch.setattr(
+        repo, "_trgm_rel",
+        lambda where, engine: "(SELECT id FROM search_no_such_table_for_test)",
+    )
+    with seeded() as db:
+        out = repo.search(db, "zzqqxx", config=config, engine=engine)
+    assert out["total_count"] == 0
+    assert out["results"] == []
+    assert out["facets"] == {}

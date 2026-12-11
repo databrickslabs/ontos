@@ -1259,7 +1259,7 @@ def _resolve_role_to_users(
     - 'requester' / 'trigger_user' → original user email
     - 'entity_owner' → owners of the trigger entity (``resolve_owner_emails``)
     - 'owner' → ``owner`` field of the trigger entity, else as 'entity_owner'
-    - 'reviewer' → entity reviewer_email (falls back to the Admin role)
+    - 'reviewer' → entity reviewer_email (else the domain owners, else the Data Stewards and admins)
     - 'domain_owners' / 'DomainOwner' / 'ContractApprover' → see ``_owner_approvers``
     - 'business:<uuid>' → business role → look up entity owners from business_owners table
     - Legacy aliases like 'data_stewards', 'admins', etc.
@@ -1357,7 +1357,10 @@ def _resolve_role_to_users(
         reviewer = context.entity.get('reviewer_email') if context.entity else None
         if reviewer:
             return [(reviewer, None)]
-        return _resolve_role_to_users(db, 'admins', context)
+        # No reviewer was picked (#1783): the owners of the entity's domain, else
+        # the Data Stewards and admins (_owner_approvers), so the approval reaches
+        # someone who can decide it
+        return _owner_approvers(db, 'DomainOwner', context)
 
     if role_spec in role_aliases:
         role_name = role_aliases[role_spec]

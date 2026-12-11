@@ -10,8 +10,8 @@ Covers:
   * the seeded definition passes ``WorkflowsManager.validate_workflow``;
   * submit with a reviewer -> governed=True + an actionable approval
     notification addressed to that reviewer;
-  * submit without a reviewer -> still governed, approval falls back to the
-    Admin role.
+  * submit without a reviewer -> still governed, approval goes to the Data
+    Stewards and admins (#1783).
 """
 import json
 import uuid
@@ -138,7 +138,9 @@ def test_submit_with_reviewer_is_governed_and_notifies_reviewer(client, smm, db_
     assert _payload(notes[0])["requester_email"] == "author@example.com"
 
 
-def test_submit_without_reviewer_falls_back_to_admin_role(client, smm, db_session):
+def test_submit_without_reviewer_falls_back_to_the_stewards_and_admins(client, smm, db_session):
+    """No reviewer picked (#1783): the term has no domain association, so the
+    approval goes to the Data Stewards and the admins, who all get a bell entry."""
     _seeded_workflow(db_session)
     iri = _make_draft_concept(client, "Revenue")
 
@@ -150,8 +152,8 @@ def test_submit_without_reviewer_falls_back_to_admin_role(client, smm, db_sessio
 
     assert out["governed"] is True
     notes = _approval_notifications(db_session, iri)
-    assert len(notes) == 1
-    assert notes[0].recipient == "Admin"
+    assert sorted(n.recipient for n in notes) == ["Admin", "Data Steward"]
+    assert all(n.recipient_role_id for n in notes)
 
 
 def test_governed_submit_skips_parallel_data_asset_review(client, smm, db_session):
@@ -319,3 +321,50 @@ def test_a_group_named_like_a_role_decides_not_the_role(
     _act_as(email, groups)
     response = client.post("/api/workflows/handle-approval", json=body)
     assert response.status_code == status, response.text
+
+
+def _business_owner(db_session: Session, iri: str, email: str, *, active: bool = True):
+    from src.db_models.business_owners import BusinessOwnerDb
+    from src.db_models.business_roles import BusinessRoleDb
+
+    role = BusinessRoleDb(id=uuid.uuid4(), name=f"Concept Owner {uuid.uuid4().hex[:6]}")
+    db_session.add(role)
+    db_session.flush()
+    db_session.add(BusinessOwnerDb(
+        id=uuid.uuid4(), object_type="business_term", object_id=iri, user_email=email,
+        role_id=role.id, is_active=active,
+    ))
+    db_session.flush()
+
+
+def test_author_is_the_creator_of_a_concept_without_owners(client, smm, db_session):
+    """#1783: a read-only user may request the review of a draft they created
+    (no Business Owners on it); anyone else may not."""
+    iri = _make_draft_concept(client, "Gross Margin")
+    creator = smm.get_concept(iri)["created_by"]
+
+    assert creator
+    assert smm.is_concept_author(iri, creator) is True
+    assert smm.is_concept_author(iri, creator.upper()) is True
+    assert smm.is_concept_author(iri, "someone.else@example.com") is False
+    assert smm.is_concept_author(iri, None) is False
+
+
+def test_business_owners_are_the_authors_once_a_concept_has_them(client, smm, db_session):
+    """#1783: with active Business Owners on the term, they author it, not its creator."""
+    iri = _make_draft_concept(client, "Net Revenue")
+    creator = smm.get_concept(iri)["created_by"]
+    _business_owner(db_session, iri, "owner@example.com")
+
+    assert smm.is_concept_author(iri, "owner@example.com") is True
+    assert smm.is_concept_author(iri, creator) is False
+
+
+def test_a_removed_business_owner_does_not_author_the_concept(client, smm, db_session):
+    iri = _make_draft_concept(client, "Churn Rate")
+    creator = smm.get_concept(iri)["created_by"]
+    _business_owner(db_session, iri, "former@example.com", active=False)
+
+    # an inactive owner doesn't count, so the creator is the author again
+    assert smm.is_concept_author(iri, "former@example.com") is False
+    assert smm.is_concept_author(iri, creator) is True

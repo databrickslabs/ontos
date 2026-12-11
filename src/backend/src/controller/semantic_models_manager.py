@@ -6150,6 +6150,38 @@ class SemanticModelsManager(SearchableAsset):
             )
             return {"governed": False, "workflow_names": [], "workflow_count": 0}
 
+    def is_concept_author(self, concept_iri: str, user_email: Optional[str]) -> bool:
+        """Whether ``user_email`` authored this concept, so may request its review without write access (#1783).
+
+        The concept's Business Owners (the Owners panel, ``business_term``) are
+        its authors; a concept without any is authored by its creator.
+        Read-only: changes nothing.
+        """
+        from src.db_models.business_owners import BusinessOwnerDb
+
+        existing = self.get_concept(concept_iri)
+        if not user_email or not existing:
+            return False
+
+        def _email(value: Any) -> str:
+            text = str(value or "").strip()
+            return text[len("urn:user:"):] if text.lower().startswith("urn:user:") else text
+
+        me = _email(user_email).lower()
+        owners = [
+            email.strip().lower()
+            for (email,) in self._db.query(BusinessOwnerDb.user_email).filter(
+                BusinessOwnerDb.object_type == "business_term",
+                BusinessOwnerDb.object_id == concept_iri,
+                BusinessOwnerDb.is_active.is_(True),
+            ).all()
+            if email
+        ]
+        if owners:
+            return me in owners
+        creator = _email(existing.get("created_by")).lower()
+        return bool(creator) and creator == me
+
     def submit_concept_for_review(
         self,
         concept_iri: str,

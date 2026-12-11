@@ -873,8 +873,8 @@ workflows:
         type: "approval"
         config:
           # 'reviewer' resolves to the reviewer picked at submit time
-          # (entity.reviewer_email); falls back to the Admin role when no
-          # reviewer was chosen.
+          # (entity.reviewer_email); when none was chosen, to the domain owners,
+          # else the Data Stewards and admins (#1783).
           approvers: "reviewer"
           timeout_days: 7
           require_all: false

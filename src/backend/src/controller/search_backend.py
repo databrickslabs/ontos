@@ -241,6 +241,7 @@ class PostgresBackend(SearchBackend):
                 self.engine = PostgresBackend._prepared_engines[key]
                 self._prepared = True
                 self.unusable_reason = None
+                self._maybe_start_embeddings()
                 return
             try:
                 self.engine = prepare_engine(
@@ -256,7 +257,11 @@ class PostgresBackend(SearchBackend):
                 return
             PostgresBackend._prepared_engines[key] = self.engine
             self._prepared = True
-            self._prepared = True
+        self._maybe_start_embeddings()
+
+    def _maybe_start_embeddings(self) -> None:
+        """Semantic search runs only with an embedder (SEARCH_EMBEDDING_ENDPOINT set) and
+        a vector column on the engine; otherwise there is no worker and no vectors."""
         if self._embedder is not None and self.engine is not None and self.engine.embedding_dim:
             self.start_embeddings()
 

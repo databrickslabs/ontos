@@ -14,6 +14,7 @@ import { formatCents } from '@/types/costs';
 import { useToast } from '@/hooks/use-toast';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import { readJsonResponse, responseErrorMessage } from '@/lib/http-response';
+import { errorText } from '@/lib/error-text';
 
 type Props = { entityId: string; entityType: EntityKind };
 
@@ -69,7 +70,7 @@ const EntityCostsPanel: React.FC<Props> = ({ entityId, entityType }) => {
       setItems(Array.isArray(list) ? list : []);
       setSummary(sum || null);
     } catch (e: any) {
-      toast({ title: t('metadata:costs.messages.loadFailed'), description: e?.message || String(e), variant: 'destructive' });
+      toast({ title: t('metadata:costs.messages.loadFailed'), description: errorText(e), variant: 'destructive' });
     } finally { setLoading(false); }
   }, [entityId, entityType, month, responseMessages, t, toast]);
 
@@ -163,7 +164,7 @@ const EntityCostsPanel: React.FC<Props> = ({ entityId, entityType }) => {
       toast({ title: editing ? t('metadata:costs.messages.updated') : t('metadata:costs.messages.added') });
       setShowForm(false); resetForm(); fetchData();
     } catch (e: any) {
-      toast({ title: t('metadata:costs.messages.saveFailed'), description: e?.message || String(e), variant: 'destructive' });
+      toast({ title: t('metadata:costs.messages.saveFailed'), description: errorText(e), variant: 'destructive' });
     }
   };
 

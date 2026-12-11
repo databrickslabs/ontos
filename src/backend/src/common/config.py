@@ -206,6 +206,12 @@ class Settings(BaseSettings):
     # always uses the app's client (no Apps proxy forwards a token locally).
     OBO_ALLOW_SP_FALLBACK: bool = Field(False, env='OBO_ALLOW_SP_FALLBACK')
 
+    # Read the Downstream Use of imported tables, views and metric views from
+    # Unity Catalog lineage (system.access.table_lineage) at the end of each
+    # schema import: one SQL warehouse query per import. Off by default; the
+    # Relationships panel's "Refresh from lineage" reads it on request.
+    DOWNSTREAM_USE_LINEAGE_ON_IMPORT: bool = Field(False, env='DOWNSTREAM_USE_LINEAGE_ON_IMPORT')
+
     # Testing flag (replaces ad-hoc os.environ.get('TESTING') reads)
     TESTING: bool = Field(False, env='TESTING')
 

@@ -11,6 +11,7 @@ from uuid import UUID
 
 from sqlalchemy.orm import Session
 
+from src.common.config import get_settings
 from src.common.ontology_type_names import canonical_type_name
 from src.common.logging import get_logger
 from src.connectors.base import AssetConnector, ListAssetsOptions
@@ -43,6 +44,7 @@ from src.models.schema_import import (
     ImportResultItem,
 )
 from src.db_models.entity_relationships import EntityRelationshipDb
+from src.controller.downstream_use_lineage import app_lineage_runner, refresh_downstream_use
 from src.controller.downstream_use import (
     CONSUMER_ASSET_TYPES, READ_ASSET_TYPES, READS_PROPERTY, link_consumers_of, record_reads,
     resolve_imported_consumer,
@@ -139,6 +141,14 @@ _LEAF_ASSET_TYPES = {
     UnifiedAssetType.DATABRICKS_DASHBOARD.value,
     UnifiedAssetType.DATABRICKS_GENIE_AGENT.value,
 }
+
+
+def _lineage_on_import() -> bool:
+    """Whether imports read Downstream Use from lineage (DOWNSTREAM_USE_LINEAGE_ON_IMPORT)."""
+    try:
+        return get_settings().DOWNSTREAM_USE_LINEAGE_ON_IMPORT is True
+    except Exception:
+        return False
 
 
 class SchemaImportManager:
@@ -619,6 +629,10 @@ class SchemaImportManager:
                 if ids:
                     assets = db.query(AssetDb).filter(AssetDb.id.in_(ids)).all()
                     linked += link_consumers_of(db, assets, current_user_id)
+                    if _lineage_on_import():
+                        lineage = refresh_downstream_use(
+                            db, app_lineage_runner(), assets, current_user_id)
+                        linked += lineage[0] if lineage else 0
             if linked:
                 logger.info("Linked %d Downstream Use(s) to imported assets", linked)
         except Exception:

@@ -348,3 +348,16 @@ def test_a_reimported_dashboard_is_linked_to_what_it_reads_now(db_session, asset
 
     assert db_session.query(EntityRelationshipDb).filter_by(target_id=str(view.id),
                                                             relationship_type="consumesFrom").count() == 1
+@pytest.mark.parametrize("enabled", [False, True])
+def test_an_import_reads_lineage_only_when_enabled(db_session, asset_types, monkeypatch, enabled):
+    from src.controller import schema_import_manager as sim
+
+    calls = []
+    monkeypatch.setattr(sim, "_lineage_on_import", lambda: enabled)
+    monkeypatch.setattr(sim, "app_lineage_runner", lambda: "runner")
+    monkeypatch.setattr(sim, "refresh_downstream_use",
+                        lambda db, runner, assets, user: calls.append((runner, len(assets))) or (0, 0))
+
+    _import(db_session, _Connector())
+
+    assert calls == ([("runner", 1)] if enabled else [])

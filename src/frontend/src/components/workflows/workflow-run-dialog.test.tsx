@@ -82,6 +82,22 @@ describe('WorkflowRunDialog', () => {
     expect(onExecuted).toHaveBeenLastCalledWith(expect.objectContaining({ status: 'succeeded' }));
   });
 
+  it('keeps following the run through a failed poll (#1716)', async () => {
+    api.post.mockResolvedValueOnce({ data: { ...EXECUTION, status: 'running' } });
+    api.get
+      .mockResolvedValueOnce({ data: {}, error: 'network down' })
+      .mockResolvedValue({ data: { ...EXECUTION, status: 'succeeded' } });
+    render(<WorkflowRunDialog workflow={workflow(['table'])} open onOpenChange={vi.fn()} />);
+    await userEvent.type(screen.getByLabelText('Entity id'), 'main.sales.orders');
+    await userEvent.click(screen.getByRole('button', { name: 'Run' }));
+
+    await waitFor(
+      () => expect(screen.getByTestId('run-result')).toHaveTextContent('Succeeded'),
+      { timeout: 6000 },
+    );
+    expect(api.get).toHaveBeenCalledTimes(2);
+  });
+
   it('loads a picker for types with a list endpoint', async () => {
     api.get.mockResolvedValue({ data: [{ id: 'p1', name: 'Orders' }] });
     render(<WorkflowRunDialog workflow={workflow(['data_product'])} open onOpenChange={vi.fn()} />);

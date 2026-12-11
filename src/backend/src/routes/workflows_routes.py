@@ -6,13 +6,15 @@ Provides CRUD operations for workflow definitions and execution management.
 
 import json
 from typing import Any, Callable, Collection, Dict, List, Optional, Union
-from fastapi import APIRouter, BackgroundTasks, Body, Depends, HTTPException, Request, Query
+from concurrent.futures import ThreadPoolExecutor
+
+from fastapi import APIRouter, Body, Depends, HTTPException, Request, Query
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
 from sqlalchemy.orm import Session
 
-from src.common.database import get_db, get_session_factory
+from src.common.database import create_dedicated_session_factory, get_db, get_session_factory
 from src.common.dependencies import DBSessionDep, AuditManagerDep, AuditCurrentUserDep, get_notifications_manager
 from src.common.api_errors import CodedValueError
 from src.common.authorization import (
@@ -1190,6 +1192,30 @@ async def duplicate_workflow(
     return result
 
 
+# Manual runs started with wait=false (#1716): a few at a time, each on a
+# connection of a small engine of its own, so a long run neither waits for nor
+# holds the request pool (as the workflow scheduler, #941)
+_MANUAL_RUN_WORKERS = 4
+_manual_runs = ThreadPoolExecutor(max_workers=_MANUAL_RUN_WORKERS, thread_name_prefix='manual-run')
+_manual_run_factory = None
+
+
+def _submit_manual_run(fn, *args) -> None:
+    """Start ``fn`` on the manual-run workers; the caller has already answered."""
+    _manual_runs.submit(fn, *args)
+
+
+def _manual_run_session_factory():
+    """The session factory of the manual runs: a dedicated engine, or the app's in tests."""
+    global _manual_run_factory
+    if _manual_run_factory is None:
+        created = create_dedicated_session_factory(_MANUAL_RUN_WORKERS + 1, 'manual_workflow_runs')
+        if created is None:
+            return get_session_factory()
+        _manual_run_factory = created[0]
+    return _manual_run_factory
+
+
 def _accepted(content: Dict[str, Any], execution_id: str) -> JSONResponse:
     """202 Accepted: the run carries on in the background; poll its execution (#1716)."""
     return JSONResponse(
@@ -1218,7 +1244,7 @@ def _run_manual_execution_in_background(
     entity_name: Optional[str], user_email: Optional[str], trigger_context: Optional[TriggerContext],
 ) -> None:
     """Run the steps of a manual execution recorded by the 202 answer, on its own session (#1716)."""
-    session = get_session_factory()()
+    session = _manual_run_session_factory()()
     try:
         WorkflowExecutor(session).execute_workflow(
             workflow=workflow, entity=entity, entity_type=entity_type, entity_id=entity_id,
@@ -1237,7 +1263,7 @@ def _run_retry_in_background(
     entity_name: Optional[str], user_email: Optional[str], trigger_context: Optional[TriggerContext],
 ) -> None:
     """Re-run a reset execution's steps on its own session (#1716)."""
-    session = get_session_factory()()
+    session = _manual_run_session_factory()()
     try:
         workflow = process_workflow_repo.get(session, workflow_id)
         WorkflowExecutor(session).execute_workflow(
@@ -1257,7 +1283,7 @@ def _resume_in_background(
     user_email: Optional[str], decided_step: Optional[str], open_before: Any,
 ) -> None:
     """Resume a paused execution and close its approval notices, on its own session (#1716)."""
-    session = get_session_factory()()
+    session = _manual_run_session_factory()()
     try:
         result = WorkflowExecutor(session).resume_workflow(
             execution_id=execution_id,
@@ -1296,7 +1322,6 @@ async def execute_workflow(
     auth_manager: AuthorizationManager = Depends(get_auth_manager),
     _: bool = Depends(PermissionChecker('settings-workflows', FeatureAccessLevel.READ_WRITE)),
     wait: bool = Query(True, description="False: start the run in the background and answer 202 Accepted with the execution (poll GET /executions/{id})"),
-    background_tasks: BackgroundTasks = None,
 ) -> WorkflowExecution:
     """Manually execute a workflow.
 
@@ -1325,7 +1350,7 @@ async def execute_workflow(
         pending = executor.start_execution_record(
             workflow, trigger_context=trigger_context, triggered_by=user_email,
         )
-        background_tasks.add_task(
+        _submit_manual_run(
             _run_manual_execution_in_background,
             workflow, pending.id,
             {'id': entity_id, 'name': entity_name, 'type': entity_type.value},
@@ -1539,7 +1564,6 @@ async def resume_workflow_execution(
     executor: WorkflowExecutor = Depends(get_workflow_executor),
     _: bool = Depends(PermissionChecker('settings-workflows', FeatureAccessLevel.READ_WRITE)),
     wait: bool = Query(True, description="False: resume in the background and answer 202 Accepted (poll GET /executions/{id})"),
-    background_tasks: BackgroundTasks = None,
 ) -> Dict[str, Any]:
     """Resume a paused workflow execution after approval decision.
     
@@ -1596,7 +1620,7 @@ async def resume_workflow_execution(
                     status_code=404,
                     detail="Execution not found or not in paused state"
                 )
-            background_tasks.add_task(
+            _submit_manual_run(
                 _resume_in_background, execution_id, approved, message, reason,
                 user_email, decided_step, open_before,
             )
@@ -2797,7 +2821,6 @@ async def retry_execution(
     auth_manager: AuthorizationManager = Depends(get_auth_manager),
     _: bool = Depends(PermissionChecker('process-workflows', FeatureAccessLevel.ADMIN)),
     wait: bool = Query(True, description="False: re-run in the background and answer 202 Accepted (poll GET /executions/{id})"),
-    background_tasks: BackgroundTasks = None,
 ) -> Dict[str, Any]:
     """Retry a failed workflow execution from the beginning.
     
@@ -2840,7 +2863,7 @@ async def retry_execution(
         entity_data = trigger_data.get('entity_data', {}) or {}
 
         if not wait:
-            background_tasks.add_task(
+            _submit_manual_run(
                 _run_retry_in_background, workflow.id, execution_id, entity_data,
                 trigger_data.get('entity_type', 'unknown'), trigger_data.get('entity_id', ''),
                 trigger_data.get('entity_name'), trigger_data.get('user_email'), trigger_context,

@@ -36,9 +36,15 @@ class _SameSession:
 
 @pytest.fixture
 def background_sessions(db_session, monkeypatch):
+    """The runs use the test session, and run inline (the test waits for them)."""
     monkeypatch.setattr(
         workflows_routes, 'get_session_factory',
         lambda: (lambda: _SameSession(db_session)),
+    )
+    monkeypatch.setattr(workflows_routes, '_manual_run_factory', None)
+    monkeypatch.setattr(
+        workflows_routes, '_submit_manual_run',
+        lambda fn, *args: fn(*args),
     )
 
 

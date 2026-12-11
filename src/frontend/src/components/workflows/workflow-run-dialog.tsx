@@ -75,6 +75,9 @@ function toOptions(raw: unknown): EntityOption[] {
 /** How often the run dialog asks for the execution while it runs (#1716). */
 const RUN_POLL_MS = 1500;
 
+/** Failed polls in a row before the dialog stops following the run. */
+const RUN_POLL_FAILURES = 5;
+
 /** A run in progress; a paused one waits for an approver, so it isn't followed. */
 const isRunningStatus = (status?: string) => status === 'pending' || status === 'running';
 
@@ -117,6 +120,8 @@ export function WorkflowRunDialog({
   const [isRunning, setIsRunning] = useState(false);
   const [runError, setRunError] = useState<string | null>(null);
   const [result, setResult] = useState<WorkflowExecution | null>(null);
+  // Failed polls of the running execution in a row (#1716)
+  const [pollFailures, setPollFailures] = useState(0);
 
   // Reset whenever the dialog opens for a workflow.
   useEffect(() => {
@@ -202,15 +207,22 @@ export function WorkflowRunDialog({
     onExecutedRef.current?.(res.data);
   };
 
-  // Follow the run until it finishes (or waits for an approver): poll its execution
+  // Follow the run until it finishes (or waits for an approver): poll its execution.
+  // A failed poll is tried again; after RUN_POLL_FAILURES in a row the follow stops.
   useEffect(() => {
     if (!result || !isRunningStatus(result.status)) return;
+    if (pollFailures >= RUN_POLL_FAILURES) return;
     let cancelled = false;
     const timer = setTimeout(async () => {
       const res = await get<WorkflowExecution>(
         `/api/workflows/executions/${encodeURIComponent(result.id)}`,
       );
-      if (cancelled || res.error || !res.data) return;
+      if (cancelled) return;
+      if (res.error || !res.data) {
+        setPollFailures((n) => n + 1);
+        return;
+      }
+      setPollFailures(0);
       setResult(res.data);
       if (!isRunningStatus(res.data.status)) onExecutedRef.current?.(res.data);
     }, RUN_POLL_MS);
@@ -218,7 +230,7 @@ export function WorkflowRunDialog({
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [result, get]);
+  }, [result, get, pollFailures]);
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -230,6 +242,9 @@ export function WorkflowRunDialog({
 
         {result ? (
           <div className="space-y-3 py-2" data-testid="run-result">
+            {pollFailures >= RUN_POLL_FAILURES && (
+              <p className="text-sm text-destructive" role="alert">{t('workflows:runDialog.failed')}</p>
+            )}
             <div className="flex items-center gap-2">
               <span className="text-sm font-medium">{t('workflows:runDialog.resultStatus')}</span>
               <Badge variant={result.status === 'failed' ? 'destructive' : 'default'}>

@@ -51,7 +51,7 @@ _ASSETS_WRITE_CHECKER = PermissionChecker(ASSETS_FEATURE_ID, FeatureAccessLevel.
 # models' types and the entity pages that show the metadata panel.
 ENTITY_TYPES = frozenset({
     'data_domain', 'data_product', 'data_contract', 'dataset', ASSET_ENTITY_TYPE,
-    'compliance_policy', 'concept', 'collection',
+    'compliance_policy', 'concept', 'collection', 'authority_relation',
 })
 
 

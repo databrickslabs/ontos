@@ -98,15 +98,15 @@ describe('reader without data', () => {
     sections.filter((s) => isSectionVisible(sections, s.key, mode, { ...READER, hasData: false })).map((s) => s.key);
 
   it('data product', () => {
-    expect(visible(DATA_PRODUCT_SECTIONS, 'minimal')).toEqual(['description', 'ownership', 'deliverables', 'ratings']);
+    expect(visible(DATA_PRODUCT_SECTIONS, 'minimal')).toEqual(['description', 'teams-owners', 'deliverables', 'ratings']);
     expect(visible(DATA_PRODUCT_SECTIONS, 'medium')).toEqual([
-      'description', 'ownership', 'deliverables', 'team', 'subscribers', 'ratings',
+      'description', 'teams-owners', 'deliverables', 'subscribers', 'ratings',
     ]);
   });
 
   it('data contract', () => {
-    expect(visible(DATA_CONTRACT_SECTIONS, 'minimal')).toEqual(['description', 'ownership', 'schemas', 'ratings']);
-    expect(visible(DATA_CONTRACT_SECTIONS, 'medium')).toEqual(['description', 'ownership', 'schemas', 'team', 'ratings']);
+    expect(visible(DATA_CONTRACT_SECTIONS, 'minimal')).toEqual(['description', 'teams-owners', 'schemas', 'ratings']);
+    expect(visible(DATA_CONTRACT_SECTIONS, 'medium')).toEqual(['description', 'teams-owners', 'schemas', 'ratings']);
   });
 });
 

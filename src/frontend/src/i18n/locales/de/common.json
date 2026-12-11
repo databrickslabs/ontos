@@ -846,5 +846,42 @@
       "retired": "Stillgelegt",
       "noReason": "Kein Grund angegeben"
     }
+  },
+  "people": {
+    "panelTitle": "Teams & Verantwortliche",
+    "owners": "Verantwortliche",
+    "owner": "Verantwortlich",
+    "noOwners": "Keine Verantwortlichen zugewiesen",
+    "moreOwners": "+{{count}} weitere",
+    "previousOwners": "Frühere ({{count}})",
+    "ownerSince": "Verantwortlich seit {{date}}",
+    "team": "Team",
+    "noTeam": "Kein Team zugewiesen",
+    "noTeamMembers": "Dieses Team hat keine Mitglieder",
+    "membersUnavailable": "Teammitglieder konnten nicht geladen werden",
+    "assignTeamHint": "Weisen Sie im Bearbeitungsdialog ein Team zu, um zu sehen, wer daran arbeitet.",
+    "teamFallback": "Team: {{name}}",
+    "group": "Gruppe",
+    "importedTitle": "Importiertes {{source}}-Team ({{count}})",
+    "importedHint": "Schreibgeschützt, aus der importierten {{source}}-Datei. Wenn Sie Personen als Verantwortliche übernehmen, ändert sich die Datei nicht.",
+    "adoptAll": "Alle als Verantwortliche übernehmen",
+    "adopted": "{{count}} Verantwortliche hinzugefügt",
+    "adoptFailed": "Die Verantwortlichen konnten nicht hinzugefügt werden",
+    "noOwnerRole": "Keine aktive Geschäftsrolle für Verantwortliche vorhanden",
+    "makeOwner": "Zum Verantwortlichen machen",
+    "removeOwner": "Verantwortlichen entfernen",
+    "sendMessage": "Nachricht senden",
+    "email": "E-Mail",
+    "copyEmail": "E-Mail kopieren",
+    "emailCopied": "E-Mail kopiert",
+    "copyFailed": "Kopieren fehlgeschlagen",
+    "showDetails": "Details zu {{name}} anzeigen",
+    "showInPanel": "In Teams & Verantwortliche anzeigen",
+    "showMetadata": "Metadaten anzeigen",
+    "membership": {
+      "in_team": "Im Team",
+      "external": "Extern",
+      "imported": "Importiert"
+    }
   }
 }

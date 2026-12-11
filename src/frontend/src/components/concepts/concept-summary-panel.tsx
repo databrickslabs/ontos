@@ -1,4 +1,5 @@
 import { useTranslation } from 'react-i18next';
+import { InfoCardLayout } from '@/components/common/info-card-layout';
 import { BookOpen, Copy, ExternalLink, Layers, User, Zap } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -47,6 +48,10 @@ export interface ConceptSummaryPanelProps {
   currentVersion?: number | null;
   /** Scheme record's current label; falls back to the prettified source key. */
   schemeLabel?: string;
+  /** Right-hand column of the card, e.g. the owners column (#1829). */
+  aside?: React.ReactNode;
+  /** Extra controls next to the status, e.g. the ⓘ metadata button. */
+  headerExtra?: React.ReactNode;
 }
 
 export function ConceptSummaryPanel({
@@ -54,6 +59,8 @@ export function ConceptSummaryPanel({
   title,
   currentVersion,
   schemeLabel,
+  aside,
+  headerExtra,
 }: ConceptSummaryPanelProps) {
   const { t } = useTranslation(['semantic-models', 'common']);
   const { toast } = useToast();
@@ -99,6 +106,7 @@ export function ConceptSummaryPanel({
               </CardDescription>
             )}
           </div>
+          {headerExtra}
           {showStatus && (
             <div className="flex flex-col items-center gap-1 shrink-0">
               <Badge variant="outline">
@@ -111,7 +119,9 @@ export function ConceptSummaryPanel({
           )}
         </div>
       </CardHeader>
-      <CardContent className="space-y-3">
+      <CardContent>
+        <InfoCardLayout aside={aside}>
+        <div className="space-y-3">
         {/* Full-lifecycle visibility: where this concept sits in the chain. */}
         {showStatus && <StatusProgressBar status={concept.status as string} />}
 
@@ -204,6 +214,8 @@ export function ConceptSummaryPanel({
             </ul>
           </div>
         )}
+        </div>
+        </InfoCardLayout>
       </CardContent>
     </Card>
   );

@@ -846,5 +846,42 @@
       "retired": "Retired",
       "noReason": "No reason recorded"
     }
+  },
+  "people": {
+    "panelTitle": "Teams & Owners",
+    "owners": "Owners",
+    "owner": "Owner",
+    "noOwners": "No owners assigned",
+    "moreOwners": "+{{count}} more",
+    "previousOwners": "Previous ({{count}})",
+    "ownerSince": "Owner since {{date}}",
+    "team": "Team",
+    "noTeam": "No team assigned",
+    "noTeamMembers": "This team has no members",
+    "membersUnavailable": "Team members couldn't be loaded",
+    "assignTeamHint": "Assign a team in the edit dialog to see who works on this.",
+    "teamFallback": "Team: {{name}}",
+    "group": "Group",
+    "importedTitle": "Imported {{source}} team ({{count}})",
+    "importedHint": "Read-only, from the imported {{source}} file. Adopting people as owners doesn't change it.",
+    "adoptAll": "Adopt all as owners",
+    "adopted": "{{count}} owner(s) added",
+    "adoptFailed": "Couldn't add the owners",
+    "noOwnerRole": "No active business role to assign owners with",
+    "makeOwner": "Make owner",
+    "removeOwner": "Remove owner",
+    "sendMessage": "Send message",
+    "email": "Email",
+    "copyEmail": "Copy email",
+    "emailCopied": "Email copied",
+    "copyFailed": "Couldn't copy",
+    "showDetails": "Show details for {{name}}",
+    "showInPanel": "Show in Teams & Owners",
+    "showMetadata": "Show metadata",
+    "membership": {
+      "in_team": "In team",
+      "external": "External",
+      "imported": "Imported"
+    }
   }
 }

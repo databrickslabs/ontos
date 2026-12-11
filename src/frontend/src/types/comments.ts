@@ -49,6 +49,14 @@ export interface CommentPermissions {
 }
 
 // Props for comment-related components
+/** A comment to open the composer with, e.g. "Send message" on a person card (#1829). */
+export interface CommentDraft {
+  comment: string;
+  title?: string;
+  /** Audience principals: plain emails (users) or group names. */
+  principals?: string[];
+}
+
 export interface CommentSidebarProps {
   entityType: string;
   entityId: string;
@@ -56,6 +64,8 @@ export interface CommentSidebarProps {
   onToggle: () => void;
   className?: string;
   fetchCountOnMount?: boolean;
+  /** Opens the composer prefilled once per new draft object while the sidebar is open. */
+  initialDraft?: CommentDraft | null;
 }
 
 export interface CommentItemProps {

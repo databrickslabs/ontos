@@ -40,7 +40,6 @@ import ConceptSelectDialog from '@/components/semantic/concept-select-dialog';
 import LinkedConceptChips from '@/components/semantic/linked-concept-chips';
 import type { EntitySemanticLink } from '@/types/semantic-link';
 import EntityMetadataPanel from '@/components/metadata/entity-metadata-panel';
-import { OwnershipPanel } from '@/components/common/ownership-panel';
 import { CommentSidebar } from '@/components/comments';
 import { RatingPanel } from '@/components/ratings';
 import AccessGrantsPanel from '@/components/access/access-grants-panel';
@@ -59,7 +58,6 @@ import { BusinessLineageView } from '@/components/lineage';
 import { MaturityInline } from '@/components/common/maturity-inline';
 import { LineageEditor } from '@/components/common/lineage-editor';
 import { useCopilotContext } from '@/hooks/use-copilot-context';
-import { Avatar, AvatarFallback } from '@/components/ui/avatar';
 import type { QualitySummary } from '@/types/quality';
 import CertificationBadge from '@/components/common/certification-badge';
 import PublicationScopeBadge from '@/components/common/publication-scope-badge';
@@ -70,6 +68,11 @@ import { omitTags } from '@/lib/tag-payload';
 import { ApprovalEntity } from '@/types/settings';
 import { DATA_PRODUCT_SECTIONS, VIEW_MODES, getSectionRender, type ViewMode } from '@/lib/detail-sections';
 import { SectionGate } from '@/components/common/section-gate';
+import { InfoCardLayout } from '@/components/common/info-card-layout';
+import { EntityMetadataInfoButton } from '@/components/metadata/entity-metadata-info-button';
+import { EntityOwnersColumn } from '@/components/people/entity-owners-column';
+import { TeamsOwnersPanel, TEAMS_OWNERS_ANCHOR_ID, type ImportedPerson } from '@/components/people/teams-owners-panel';
+import { useSendMessage } from '@/hooks/use-send-message';
 
 /**
  * ODPS v1.0.0 Data Product Details View
@@ -483,12 +486,13 @@ export default function DataProductDetails() {
   const [product, setProduct] = useState<DataProduct | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [sidebarOwners, setSidebarOwners] = useState<Array<{ user_name?: string | null; user_email: string; role_name?: string | null }>>([]);
   const [isEditDialogOpen, setIsEditDialogOpen] = useState(false);
   const [isVersionDialogOpen, setIsVersionDialogOpen] = useState(false);
   const [iriDialogOpen, setIriDialogOpen] = useState(false);
   const [links, setLinks] = useState<EntitySemanticLink[]>([]);
   const [isCommentSidebarOpen, setIsCommentSidebarOpen] = useState(false);
+  const openCommentSidebar = useCallback(() => setIsCommentSidebarOpen(true), []);
+  const { commentDraft, sendMessage } = useSendMessage(openCommentSidebar);
   const [isRequestDialogOpen, setIsRequestDialogOpen] = useState(false);
   const [isVersioningDialogOpen, setIsVersioningDialogOpen] = useState(false);
   const [versioningAnalysis, setVersioningAnalysis] = useState<any>(null);
@@ -747,20 +751,6 @@ export default function DataProductDetails() {
       cancelled = true;
     };
   }, [productId, product?.id, get]);
-
-  useEffect(() => {
-    if (!productId) return;
-    (async () => {
-      try {
-        const res = await get<Array<{ user_name?: string | null; user_email: string; role_name?: string | null; is_active: boolean }>>(
-          productOwnersPath(productId),
-        );
-        if (!res.error && Array.isArray(res.data)) {
-          setSidebarOwners(res.data.filter((o) => o.is_active));
-        }
-      } catch { /* sidebar contacts are best-effort */ }
-    })();
-  }, [productId, get]);
 
   const handleEdit = () => {
     if (!canWrite) {
@@ -1386,6 +1376,13 @@ export default function DataProductDetails() {
     );
   }
 
+  // The imported ODPS team, as people for the owners column and Teams & Owners (#1829).
+  const importedPeople: ImportedPerson[] = (product.team?.members ?? []).map((m) => ({
+    name: m.name || null,
+    email: m.username || null,
+    role: m.role || null,
+    description: m.description || null,
+  }));
   return (
     <div className="py-6 space-y-6">
       <div className="flex items-center justify-between">
@@ -1467,6 +1464,7 @@ export default function DataProductDetails() {
             isOpen={isCommentSidebarOpen}
             onToggle={() => setIsCommentSidebarOpen(!isCommentSidebarOpen)}
             className="h-8"
+            initialDraft={commentDraft}
           />
           <Button variant="outline" onClick={handleCreateGenieSpace} disabled={!canModify} size="sm">
             <Sparkles className="mr-2 h-4 w-4" /> {t('data-products:details.actions.createGenieSpace')}
@@ -1584,9 +1582,7 @@ export default function DataProductDetails() {
         </Alert>
       )}
 
-      {/* Basic Info + Contacts sidebar */}
-      <div className="grid grid-cols-1 lg:grid-cols-[1fr_300px] gap-6 items-start">
-        {/* Basic Info Card */}
+      {/* Basic Info Card (owners column on the right, #1829) */}
         <Card>
           <CardHeader>
             <div className="flex items-start justify-between gap-4">
@@ -1600,6 +1596,7 @@ export default function DataProductDetails() {
                 </CardDescription>
               </div>
               <div className="flex items-end gap-5 shrink-0">
+                <EntityMetadataInfoButton entityType="data_product" entityId={productId!} title={product.name} />
                 <div className="flex flex-col items-center gap-1">
                   <Badge variant={getStatusColor(product.status)}>
                     {product.status || '—'}
@@ -1630,7 +1627,21 @@ export default function DataProductDetails() {
               </div>
             </div>
           </CardHeader>
-          <CardContent className="space-y-3">
+          <CardContent>
+            <InfoCardLayout
+              aside={
+                <EntityOwnersColumn
+                  objectType="data_product"
+                  objectId={productId!}
+                  importedContacts={importedPeople}
+                  ownerTeamId={product.owner_team_id}
+                  ownerTeamName={product.owner_team_name}
+                  panelAnchorId={TEAMS_OWNERS_ANCHOR_ID}
+                  onSendMessage={sendMessage}
+                />
+              }
+            >
+            <div className="space-y-3">
             <DeprecationNotice
               entityType="data_product"
               status={product.status}
@@ -1669,20 +1680,6 @@ export default function DataProductDetails() {
                 <Label className="text-xs text-muted-foreground min-w-[4rem]">{t('data-products:details.coreMetadata.tenant')}:</Label>
                 {product.tenant ? (
                   <span className="text-xs text-muted-foreground truncate">{product.tenant}</span>
-                ) : (
-                  <span className="text-xs text-muted-foreground">—</span>
-                )}
-              </div>
-              <div className="flex items-center gap-2">
-                <Label className="text-xs text-muted-foreground min-w-[4rem]">{t('data-products:details.coreMetadata.ownerTeam')}:</Label>
-                {product.owner_team_id && product.owner_team_name ? (
-                  <span
-                    className="text-xs cursor-pointer text-primary hover:underline truncate"
-                    onClick={() => navigate(`/teams/${product.owner_team_id}`)}
-                    title={`Team ID: ${product.owner_team_id}`}
-                  >
-                    {product.owner_team_name}
-                  </span>
                 ) : (
                   <span className="text-xs text-muted-foreground">—</span>
                 )}
@@ -1765,95 +1762,10 @@ export default function DataProductDetails() {
                 </div>
               </div>
             </div>
+            </div>
+            </InfoCardLayout>
           </CardContent>
         </Card>
-
-        {/* Sidebar: Contacts only */}
-        <div className="space-y-4">
-          {/* Contacts */}
-          {(() => {
-            // Determine contact source for fallback indicator
-            const ownerContacts = product.team?.members?.filter(
-              (m) => m.role && ['owner', 'data owner', 'data steward', 'steward'].includes(m.role.toLowerCase())
-            );
-            const contactSource = sidebarOwners.length > 0
-              ? 'owners'
-              : (ownerContacts && ownerContacts.length > 0)
-                ? 'imported'
-                : product.owner_team_name
-                  ? 'team_only'
-                  : 'none';
-
-            return (
-              <Card>
-                <CardHeader className="pb-3">
-                  <CardTitle className="text-sm font-medium">{t('data-products:details.contacts.title')}</CardTitle>
-                  {contactSource === 'imported' && (
-                    <p className="text-[11px] text-muted-foreground italic">{t('data-products:details.contacts.fromImportedData')}</p>
-                  )}
-                  {contactSource === 'team_only' && (
-                    <p className="text-[11px] text-muted-foreground italic">{t('data-products:details.contacts.teamAssignmentOnly')}</p>
-                  )}
-                </CardHeader>
-                <CardContent className="space-y-3">
-                  {contactSource === 'owners' && sidebarOwners.map((owner, idx) => (
-                    <div key={idx} className="flex items-center gap-2">
-                      <Avatar className="h-8 w-8">
-                        <AvatarFallback className="text-xs bg-primary/10 text-primary">
-                          {(owner.user_name || owner.user_email || '?')
-                            .split(/[\s.@]+/)
-                            .filter(Boolean)
-                            .slice(0, 2)
-                            .map((p) => p[0].toUpperCase())
-                            .join('')}
-                        </AvatarFallback>
-                      </Avatar>
-                      <div className="min-w-0">
-                        <div className="text-sm font-medium truncate">{owner.user_name || owner.user_email}</div>
-                        <div className="text-xs text-muted-foreground">{owner.role_name || t('data-products:details.contacts.defaultRole')}</div>
-                      </div>
-                    </div>
-                  ))}
-                  {contactSource === 'imported' && ownerContacts!.map((member, idx) => (
-                    <div key={idx} className="flex items-center gap-2">
-                      <Avatar className="h-8 w-8">
-                        <AvatarFallback className="text-xs bg-primary/10 text-primary">
-                          {(member.name || member.username || '?')
-                            .split(/[\s.@]+/)
-                            .filter(Boolean)
-                            .slice(0, 2)
-                            .map((p) => p[0].toUpperCase())
-                            .join('')}
-                        </AvatarFallback>
-                      </Avatar>
-                      <div className="min-w-0">
-                        <div className="text-sm font-medium truncate">{member.name || member.username}</div>
-                        <div className="text-xs text-muted-foreground">{member.role}</div>
-                      </div>
-                    </div>
-                  ))}
-                  {contactSource === 'team_only' && (
-                    <div className="flex items-center gap-2">
-                      <Avatar className="h-8 w-8">
-                        <AvatarFallback className="text-xs bg-primary/10 text-primary">
-                          {product.owner_team_name!.split(/\s+/).slice(0, 2).map((p) => p[0].toUpperCase()).join('')}
-                        </AvatarFallback>
-                      </Avatar>
-                      <div className="min-w-0">
-                        <div className="text-sm font-medium truncate">{product.owner_team_name}</div>
-                        <div className="text-xs text-muted-foreground">{t('data-products:details.contacts.teamRole')}</div>
-                      </div>
-                    </div>
-                  )}
-                  {contactSource === 'none' && (
-                    <span className="text-xs text-muted-foreground">{t('data-products:details.contacts.noContactsAssigned')}</span>
-                  )}
-                </CardContent>
-              </Card>
-            );
-          })()}
-        </div>
-      </div>
 
       {/* ODPS Structured Description */}
       <SectionGate section="description" resetKey={productId} render={sectionRender('description')}>
@@ -1894,26 +1806,21 @@ export default function DataProductDetails() {
         )}
       </SectionGate>
 
-      {/* Ownership Panel (with imported ODPS contacts) */}
-      <SectionGate section="ownership" resetKey={productId} render={sectionRender('ownership')}>
+      {/* Teams & Owners: owners, Ontos team, imported ODPS team (#1829) */}
+      <SectionGate section="teams-owners" resetKey={productId} render={sectionRender('teams-owners')}>
         {() => (
-          (
-            <OwnershipPanel
-              objectType="data_product"
-              objectId={productId!}
-              canAssign={canModify}
-              className="mb-6"
-              importedContacts={product.team?.members?.map((m) => ({
-                username: m.username,
-                name: m.name,
-                role: m.role,
-                description: m.description,
-              }))}
-              importedContactsLabel={t('data-products:details.contacts.importedContactsLabel')}
-              ownerTeamId={product.owner_team_id}
-              ownerTeamName={product.owner_team_name}
-            />
-          )
+          <TeamsOwnersPanel
+            objectType="data_product"
+            objectId={productId!}
+            viewMode={viewMode}
+            canAssign={canModify}
+            canWrite={canWrite}
+            ownerTeamId={product.owner_team_id}
+            ownerTeamName={product.owner_team_name}
+            importedContacts={importedPeople}
+            importedSource="ODPS"
+            onSendMessage={sendMessage}
+          />
         )}
       </SectionGate>
 
@@ -2135,32 +2042,6 @@ export default function DataProductDetails() {
                 />
               </CardContent>
             </Card>
-          )
-        )}
-      </SectionGate>
-
-      {/* ODPS Team Metadata (read-only provenance) */}
-      <SectionGate section="team" resetKey={productId} render={sectionRender('team')}>
-        {() => (
-          product.team?.members && product.team.members.length > 0 && (
-          <Card>
-            <CardHeader>
-              <CardTitle className="flex items-center justify-between">
-                <span>{t('data-products:details.teamMetadata.titleWithCount', { count: product.team.members.length })}</span>
-              </CardTitle>
-              <p className="text-sm text-muted-foreground">{t('data-products:details.teamMetadata.subtitle')}</p>
-            </CardHeader>
-            <CardContent>
-              <div className="space-y-2">
-                {product.team.members.map((member, idx) => (
-                  <div key={idx} className="flex items-center gap-3 p-3 border rounded-lg">
-                    <Badge variant="outline">{member.role || t('data-products:details.teamMetadata.defaultRole')}</Badge>
-                    <span className="text-sm">{member.name || member.username}</span>
-                  </div>
-                ))}
-              </div>
-            </CardContent>
-          </Card>
           )
         )}
       </SectionGate>

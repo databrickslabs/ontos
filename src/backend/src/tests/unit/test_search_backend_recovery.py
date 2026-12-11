@@ -180,10 +180,11 @@ def test_a_failed_reconcile_does_not_switch_back(monkeypatch):
     assert manager.search_status()["probe_last_outcome"].startswith("failed: resync failed")
 
 
-def test_a_partial_source_aborts_the_switch_so_the_table_is_not_wiped(monkeypatch):
+def test_a_source_losing_the_database_aborts_the_switch_so_the_table_is_not_wiped(monkeypatch):
     fake_pg = FakePg()
     clock = Clock(stop_after=2)
-    managers = [FakeManager([_item(1)]), FakeManager(error=RuntimeError("session closed"))]
+    down = OperationalError("SELECT 1", {}, Exception("server closed the connection"))
+    managers = [FakeManager([_item(1)]), FakeManager(error=down)]
     manager = _manager(
         monkeypatch, scripted([RuntimeError("down"), fake_pg]), clock,
         managers=managers, startup_retry_delays=(),
@@ -191,6 +192,26 @@ def test_a_partial_source_aborts_the_switch_so_the_table_is_not_wiped(monkeypatc
     assert manager._reprobe_until_recovered(clock) is False
     assert fake_pg.rebuilt is None    # no destructive rebuild from a partial list
     assert isinstance(manager.backend, search_backend.InMemoryBackend)
+
+
+def test_a_buggy_source_does_not_pin_the_replica_to_memory(monkeypatch):
+    fake_pg = FakePg()
+    clock = Clock()
+    managers = [FakeManager([_item(1)]), FakeManager(error=RuntimeError("bug in one manager"))]
+    manager = _manager(
+        monkeypatch, scripted([RuntimeError("down"), fake_pg]), clock,
+        managers=managers, startup_retry_delays=(),
+    )
+    assert manager._reprobe_until_recovered(clock) is True
+    assert [i.id for i in fake_pg.rebuilt] == ["product::1"]   # the healthy source is reconciled
+
+
+def test_server_loss_sqlstates_count_as_connectivity(monkeypatch):
+    fake_pg = FakePg()
+    fake_pg._on_failure = MagicMock()
+    shutdown = type("AdminShutdown", (Exception,), {"pgcode": "57P01"})()
+    fake_pg._report_failure(OperationalError("SELECT 1", {}, shutdown))
+    fake_pg._on_failure.assert_called_once()
 
 
 def test_connectivity_failure_after_switch_goes_through_retry_then_fallback(monkeypatch):

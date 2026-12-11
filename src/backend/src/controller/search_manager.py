@@ -24,7 +24,7 @@ from src.models.search_config import (
 )
 # Shared, tokenized scoring core (single source of truth for match logic).
 from src.controller import search_scoring
-from src.controller.search_backend import create_backend, PostgresBackend
+from src.controller.search_backend import create_backend, PostgresBackend, _is_connectivity_error
 
 from src.common.logging import get_logger
 logger = get_logger(__name__)
@@ -186,8 +186,10 @@ class SearchManager:
     def _collect_items(self, uses_postgres: bool, strict: bool = False) -> List[SearchIndexItem]:
         """Items of every searchable manager that belong in the index.
 
-        ``strict``: a manager that fails raises instead of being skipped, so a
-        destructive rebuild never replaces the table with a partial list.
+        ``strict``: a manager that fails because the database is unreachable raises
+        instead of being skipped, so a destructive rebuild never replaces the table
+        with a partial list. Other failures (a bug in one manager) are logged and
+        skipped, as before; that manager's rows stay missing until it works again.
         """
         items: List[SearchIndexItem] = []
         for manager in self.searchable_managers:
@@ -199,7 +201,8 @@ class SearchManager:
                         continue
                     items.append(item)
             except Exception as e:
-                if strict:
+                # The database itself is gone: never rebuild from a partial list.
+                if strict and _is_connectivity_error(e):
                     raise
                 logger.error(f"Failed to get search items from {manager_name}: {e}", exc_info=True)
         return items

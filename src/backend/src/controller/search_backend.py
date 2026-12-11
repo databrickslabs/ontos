@@ -141,16 +141,22 @@ class InMemoryBackend(SearchBackend):
         self._m.index = list(items)
 
 
+_SERVER_LOSS_SQLSTATES = frozenset({"57P01", "57P02", "57P03", "53300"})
+
+
 def _is_connectivity_error(exc: BaseException) -> bool:
     """A database that can't be reached or dropped the connection (not a bad query).
 
-    Connection failures carry no SQLSTATE; statement timeouts (57014), deadlocks
-    (40P01) and lock timeouts (55P03) do, so they are not treated as connectivity.
+    A dropped connection has no SQLSTATE, or one of the server-loss codes: 57P01
+    admin_shutdown, 57P02 crash_shutdown, 57P03 cannot_connect_now, 53300
+    too_many_connections, class 08 (connection exceptions). Statement timeouts
+    (57014), deadlocks (40P01) and lock timeouts (55P03) are not connectivity.
     """
     if isinstance(exc, InterfaceError):
         return True
     if isinstance(exc, OperationalError):
-        return not getattr(getattr(exc, "orig", None), "pgcode", None)
+        code = getattr(getattr(exc, "orig", None), "pgcode", None) or ""
+        return code == "" or code.startswith("08") or code in _SERVER_LOSS_SQLSTATES
     return False
 
 

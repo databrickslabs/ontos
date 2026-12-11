@@ -11,6 +11,7 @@ from uuid import UUID
 
 from sqlalchemy.orm import Session
 
+from src.common.config import get_settings
 from src.common.ontology_type_names import canonical_type_name
 from src.common.logging import get_logger
 from src.connectors.base import AssetConnector, ListAssetsOptions
@@ -43,7 +44,11 @@ from src.models.schema_import import (
     ImportResultItem,
 )
 from src.db_models.entity_relationships import EntityRelationshipDb
-from src.controller.downstream_use import READ_ASSET_TYPES, link_consumers_of
+from src.controller.downstream_use_lineage import app_lineage_runner, refresh_downstream_use
+from src.controller.downstream_use import (
+    CONSUMER_ASSET_TYPES, READ_ASSET_TYPES, READS_PROPERTY, link_consumers_of, record_reads,
+    resolve_imported_consumer,
+)
 from src.repositories.assets_repository import asset_repo, asset_type_repo
 from src.repositories.connections_repository import connections_repo
 from src.repositories.app_settings_repository import app_settings_repo
@@ -74,6 +79,8 @@ _TYPE_MAP: Dict[str, tuple] = {
     UnifiedAssetType.UC_VIEW.value: ("View", "hasView"),
     UnifiedAssetType.UC_MATERIALIZED_VIEW.value: ("View", "hasView"),
     UnifiedAssetType.UC_METRIC.value: (METRIC_VIEW_ASSET_TYPE, "hasView"),
+    UnifiedAssetType.DATABRICKS_DASHBOARD.value: ("Dashboard", "hasPart"),
+    UnifiedAssetType.DATABRICKS_GENIE_AGENT.value: ("Genie Agent", "hasPart"),
     UnifiedAssetType.UC_STREAMING_TABLE.value: ("Table", "hasTable"),
     UnifiedAssetType.UC_FUNCTION.value: ("System", "hasPart"),
     UnifiedAssetType.UC_MODEL.value: ("ML Model", "hasPart"),
@@ -131,7 +138,17 @@ _LEAF_ASSET_TYPES = {
     UnifiedAssetType.UC_MODEL.value,
     UnifiedAssetType.SNOWFLAKE_FUNCTION.value,
     UnifiedAssetType.SNOWFLAKE_PROCEDURE.value,
+    UnifiedAssetType.DATABRICKS_DASHBOARD.value,
+    UnifiedAssetType.DATABRICKS_GENIE_AGENT.value,
 }
+
+
+def _lineage_on_import() -> bool:
+    """Whether imports read Downstream Use from lineage (DOWNSTREAM_USE_LINEAGE_ON_IMPORT)."""
+    try:
+        return get_settings().DOWNSTREAM_USE_LINEAGE_ON_IMPORT is True
+    except Exception:
+        return False
 
 
 class SchemaImportManager:
@@ -443,6 +460,8 @@ class SchemaImportManager:
                         # Still a View: no relationships are wired to it as a Metric View
                         continue
                     self._refresh_metric_view(db, connector, item)
+                elif item.asset_type in CONSUMER_ASSET_TYPES and item.existing_asset_id:
+                    self._refresh_consumer(db, connector, item)
                 result.skipped += 1
                 result.items.append(ImportResultItem(
                     path=item.path,
@@ -584,19 +603,36 @@ class SchemaImportManager:
 
     @staticmethod
     def _link_downstream_use(db: Session, result: "ImportResult", current_user_id: str) -> None:
-        """Downstream Use from the other side (``downstream_use``): a dashboard imported
-        before the table it reads is linked to it now. In a savepoint: never fails the import.
+        """Downstream Use (``downstream_use``) for what was just imported: dashboards and
+        Genie Agents are linked to the tables they read, and imported tables to the
+        consumers already in Ontos that read them. In a savepoint: never fails the import.
         """
         ids = [
             item.asset_id for item in result.items
             if item.asset_id and item.asset_type in READ_ASSET_TYPES
         ]
-        if not ids:
+        consumer_ids = [
+            item.asset_id for item in result.items
+            if item.asset_id and item.asset_type in CONSUMER_ASSET_TYPES
+        ]
+        if not ids and not consumer_ids:
             return
         try:
             with db.begin_nested():
-                assets = db.query(AssetDb).filter(AssetDb.id.in_(ids)).all()
-                linked = link_consumers_of(db, assets, current_user_id)
+                linked = 0
+                for consumer in db.query(AssetDb).filter(AssetDb.id.in_(consumer_ids)).all():
+                    # A dashboard or Genie Agent: linked to the tables it reads, and
+                    # to the ones lineage had named it for
+                    reads = (consumer.properties or {}).get(READS_PROPERTY) or []
+                    linked += record_reads(db, consumer, reads, current_user_id)
+                    linked += resolve_imported_consumer(db, consumer, current_user_id)
+                if ids:
+                    assets = db.query(AssetDb).filter(AssetDb.id.in_(ids)).all()
+                    linked += link_consumers_of(db, assets, current_user_id)
+                    if _lineage_on_import():
+                        lineage = refresh_downstream_use(
+                            db, app_lineage_runner(), assets, current_user_id)
+                        linked += lineage[0] if lineage else 0
             if linked:
                 logger.info("Linked %d Downstream Use(s) to imported assets", linked)
         except Exception:
@@ -620,6 +656,26 @@ class SchemaImportManager:
         except Exception:
             logger.warning("Could not refresh the metric view fingerprints of %s",
                            item.path, exc_info=True)
+
+    def _refresh_consumer(
+        self, db: Session, connector: AssetConnector, item: ImportPreviewItem,
+    ) -> None:
+        """Store what a re-imported dashboard or Genie Agent reads now (and its
+        platform_ref and URL), so the import links it to tables it started reading.
+
+        In a savepoint: a failure is logged and leaves the stored ones as they were.
+        """
+        try:
+            meta = connector.get_asset_metadata(item.path)
+            asset = asset_repo.get(db, id=item.existing_asset_id)
+            if meta is None or asset is None:
+                return
+            with db.begin_nested():
+                # A new dict, so SQLAlchemy sees the JSON column change
+                asset.properties = {**(asset.properties or {}), **(meta.properties or {})}
+                db.flush()
+        except Exception:
+            logger.warning("Could not refresh what %s reads", item.path, exc_info=True)
 
     # ------------------------------------------------------------------
     # Ancestor expansion
@@ -986,7 +1042,11 @@ class SchemaImportManager:
                         properties["source_tags"] = meta.tags
                     properties["source_path"] = item.path
                     properties["connector_type"] = connector.connector_type
-                    storage = {
+                    if item.asset_type in CONSUMER_ASSET_TYPES:
+                        # What a dashboard or Genie Agent is and reads (platform_ref,
+                        # reads, URL): linked as Downstream Use after the import
+                        properties.update(meta.properties or {})
+                    storage = {} if item.asset_type in CONSUMER_ASSET_TYPES else {
                         k: v for k, v in (meta.properties or {}).items()
                         if k not in (METRIC_VIEW_PROPERTY, METRIC_VIEW_DEFINITION_KEY)
                         and not k.startswith("tag_")
@@ -1096,6 +1156,8 @@ _DISPLAY_TYPE_MAP: Dict[str, str] = {
     # Databricks / Unity Catalog
     UnifiedAssetType.UC_CATALOG.value: "catalog",
     UnifiedAssetType.UC_SCHEMA.value: "schema",
+    UnifiedAssetType.DATABRICKS_DASHBOARD.value: "dashboard",
+    UnifiedAssetType.DATABRICKS_GENIE_AGENT.value: "genie_agent",
     UnifiedAssetType.UC_TABLE.value: "table",
     UnifiedAssetType.UC_VIEW.value: "view",
     UnifiedAssetType.UC_MATERIALIZED_VIEW.value: "view",

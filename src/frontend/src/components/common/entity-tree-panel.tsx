@@ -4,7 +4,7 @@ import {
   Link2, ChevronRight, ChevronDown, Loader2, AlertCircle, ExternalLink,
   PlusCircle, Trash2, Box, Table2, Eye, Columns2, LayoutDashboard,
   Globe, FileCode, Brain, Activity, Server, Shield, BookOpen, Database,
-  FolderOpen, Shapes, Network, ArrowLeft,
+  FolderOpen, Shapes, Network, ArrowLeft, Sparkles,
 } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
@@ -85,7 +85,7 @@ interface RootNode {
 
 const ICON_MAP: Record<string, React.ElementType> = {
   Table2, Eye, Columns2, LayoutDashboard, Globe, FileCode, Brain, Activity,
-  Server, Shield, BookOpen, Database, FolderOpen, Shapes, Box, Network,
+  Server, Shield, BookOpen, Database, FolderOpen, Shapes, Box, Network, Sparkles,
 };
 
 const TYPE_ICON_FALLBACK: Record<string, React.ElementType> = {
@@ -95,6 +95,8 @@ const TYPE_ICON_FALLBACK: Record<string, React.ElementType> = {
   Column: Columns2,
   Dataset: Database,
   Dashboard: LayoutDashboard,
+  'Genie Agent': Sparkles,
+  GenieAgent: Sparkles,
   Notebook: FileCode,
   'ML Model': Brain,
   'API Endpoint': Globe,

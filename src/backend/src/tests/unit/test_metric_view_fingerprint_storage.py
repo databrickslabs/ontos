@@ -272,3 +272,92 @@ def test_importing_a_view_links_the_dashboards_that_read_it(db_session, asset_ty
         source_id=str(dashboard.id), target_id=str(view.id), relationship_type="consumesFrom",
     ).one()
     assert (rel.source_type, rel.target_type) == ("Dashboard", "MetricView")
+
+
+class _ConnectorWithDashboard(_Connector):
+    """The metric view connector, plus a dashboard that reads the view."""
+
+    def get_asset_metadata(self, path):
+        if path == "@dashboards/d1":
+            return AssetMetadata(
+                identifier=path, name="Sell-out", asset_type=UnifiedAssetType.DATABRICKS_DASHBOARD,
+                connector_type="databricks",
+                properties={"platform_ref": {"kind": "dashboard", "id": "d1"}, "reads": [VIEW]},
+            )
+        return super().get_asset_metadata(path)
+
+
+def test_an_imported_dashboard_is_linked_to_the_metric_view_it_reads(db_session, asset_types):
+    from src.controller.downstream_use import UNRESOLVED_PROPERTY, record_consumers
+    from src.db_models.entity_relationships import EntityRelationshipDb
+
+    view = _import(db_session, _Connector())
+    # Lineage had named the dashboard before it was imported
+    record_consumers(db_session, view, [{"kind": "dashboard", "id": "d1"}], "u@x.com")
+    connections = MagicMock()
+    connections.get_connector_for_connection.return_value = _ConnectorWithDashboard()
+
+    result = SchemaImportManager(connections, AssetsManager()).execute_import(
+        db_session, ImportRequest(connection_id=uuid4(), selected_paths=["@dashboards/d1"],
+                                  depth=ImportDepth.SELECTED_ONLY),
+        current_user_id="u@x.com",
+    )
+
+    assert result.errors == 0, result.error_messages
+    [dashboard] = db_session.query(AssetDb).filter(AssetDb.location == "@dashboards/d1").all()
+    assert dashboard.asset_type.name == "Dashboard"
+    assert dashboard.properties["platform_ref"] == {"kind": "dashboard", "id": "d1"}
+    assert "storage_properties" not in dashboard.properties
+    rel = db_session.query(EntityRelationshipDb).filter_by(
+        source_id=str(dashboard.id), target_id=str(view.id), relationship_type="consumesFrom",
+    ).one()
+    assert rel.source_type == "Dashboard"
+    db_session.refresh(view)
+    assert UNRESOLVED_PROPERTY not in (view.properties or {})
+
+
+def test_the_genie_agent_asset_type_is_seeded(asset_types):
+    assert "Genie Agent" in asset_types
+
+
+def test_a_reimported_dashboard_is_linked_to_what_it_reads_now(db_session, asset_types):
+    from src.db_models.entity_relationships import EntityRelationshipDb
+
+    class _Reads(_ConnectorWithDashboard):
+        reads = []
+
+        def get_asset_metadata(self, path):
+            meta = super().get_asset_metadata(path)
+            if path == "@dashboards/d1":
+                meta.properties["reads"] = list(self.reads)
+            return meta
+
+    view = _import(db_session, _Connector())
+    connector = _Reads()
+    connections = MagicMock()
+    connections.get_connector_for_connection.return_value = connector
+    request = ImportRequest(connection_id=uuid4(), selected_paths=["@dashboards/d1"],
+                            depth=ImportDepth.SELECTED_ONLY)
+    manager = SchemaImportManager(connections, AssetsManager())
+    manager.execute_import(db_session, request, current_user_id="u@x.com")
+    assert db_session.query(EntityRelationshipDb).filter_by(target_id=str(view.id),
+                                                            relationship_type="consumesFrom").count() == 0
+
+    connector.reads = [VIEW]  # the dashboard now reads the metric view
+    manager.execute_import(db_session, request, current_user_id="u@x.com")
+
+    assert db_session.query(EntityRelationshipDb).filter_by(target_id=str(view.id),
+                                                            relationship_type="consumesFrom").count() == 1
+@pytest.mark.parametrize("enabled", [False, True])
+def test_an_import_reads_lineage_only_when_enabled(db_session, asset_types, monkeypatch, enabled):
+    from src.controller import schema_import_manager as sim
+
+    calls = []
+    monkeypatch.setattr(sim, "_lineage_on_import", lambda: enabled)
+    monkeypatch.setattr(sim, "app_lineage_runner", lambda: "runner")
+    monkeypatch.setattr(sim, "refresh_downstream_use",
+                        lambda db, runner, assets, user: calls.append((runner, len(assets))) or (0, 0))
+
+    _import(db_session, _Connector())
+
+    assert calls == ([("runner", 1)] if enabled else [])

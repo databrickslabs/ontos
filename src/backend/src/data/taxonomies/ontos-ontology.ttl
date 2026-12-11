@@ -456,6 +456,17 @@ ontos:Dashboard a rdfs:Class ;
     ontos:uiDisplayOrder 1 ;
     ontos:uiPersonaVisibility "admin,steward,producer,consumer" .
 
+ontos:GenieAgent a rdfs:Class ;
+    ontos:modelLayer "physical" ;
+    rdfs:subClassOf ontos:Asset ;
+    rdfs:label "Genie Agent"@en ;
+    rdfs:comment "Databricks Genie Agent (formerly Genie space) answering questions over the tables it is configured with, imported from the workspace"@en ;
+    ontos:modelTier "asset" ;
+    ontos:uiIcon "Sparkles" ;
+    ontos:uiCategory "analytics" ;
+    ontos:uiDisplayOrder 2 ;
+    ontos:uiPersonaVisibility "admin,steward,producer,consumer" .
+
 ontos:Notebook a rdfs:Class ;
     ontos:modelLayer "physical" ;
     rdfs:subClassOf ontos:Asset ;
@@ -987,7 +998,8 @@ ontos:consumesFrom a owl:ObjectProperty ;
     rdfs:label "consumes from"@en ;
     rdfs:comment "Indicates an asset reads or depends on another asset"@en ;
     rdfs:domain ontos:Dataset , ontos:Table , ontos:View , ontos:Dashboard ,
-               ontos:Notebook , ontos:MLModel , ontos:APIEndpoint , ontos:Stream ;
+               ontos:Notebook , ontos:MLModel , ontos:APIEndpoint , ontos:Stream ,
+               ontos:GenieAgent ;
     rdfs:range ontos:Asset ;
     ontos:uiLabel "Consumes From"@en ;
     ontos:inverseLabel "Consumed By"@en ;

@@ -14,6 +14,8 @@ import {
   Library,
   HardDrive,
   BarChart3,
+  LayoutDashboard,
+  Sparkles,
   X,
   Search,
   AlertCircle,
@@ -70,6 +72,11 @@ const nodeIconMap: Record<string, typeof Database> = {
   model: Box,
   volume: HardDrive,
   metric: BarChart3,
+  // Databricks workspace objects outside the catalogs (the @dashboards and
+  // @genie-agents roots of the connector)
+  folder: FolderOpen,
+  dashboard: LayoutDashboard,
+  genie_agent: Sparkles,
 };
 
 function getNodeIcon(nodeType: string) {
@@ -78,7 +85,7 @@ function getNodeIcon(nodeType: string) {
 }
 
 /** Container node types that are navigational, not leaf assets */
-const CONTAINER_TYPES = new Set(['catalog', 'schema', 'database', 'dataset', 'project']);
+const CONTAINER_TYPES = new Set(['catalog', 'schema', 'database', 'dataset', 'project', 'folder']);
 
 function findNodeByPath(nodes: TreeNode[], path: string): TreeNode | undefined {
   for (const n of nodes) {

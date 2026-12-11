@@ -6,7 +6,7 @@
 import {
   Box, Boxes, Table2, Eye, Columns2, LayoutDashboard, Globe, FileCode, Brain,
   Activity, Server, Shield, BookOpen, Database, Shapes, Package, Tag, Send,
-  Lightbulb, FileText, ListTree, Plug,
+  Lightbulb, FileText, ListTree, Plug, Sparkles,
 } from 'lucide-react';
 import type React from 'react';
 
@@ -63,7 +63,7 @@ export function hexForType(type: string): string {
 export const ICON_MAP: Record<string, React.ElementType> = {
   Table2, Eye, Columns2, LayoutDashboard, Globe, FileCode, Brain, Activity,
   Server, Shield, BookOpen, Database, Shapes, Box, Boxes, Package, Tag, Send,
-  Lightbulb, FileText, ListTree, Plug,
+  Lightbulb, FileText, ListTree, Plug, Sparkles,
 };
 
 // ─── Route helpers ───────────────────────────────────────────────────────

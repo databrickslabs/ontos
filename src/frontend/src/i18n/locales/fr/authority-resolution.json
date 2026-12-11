@@ -96,6 +96,7 @@
     "dialogTitleTest": "Tester la résolution d'autorité",
     "testDialogDescription": "Simulation sur la logique de décision de cette relation d'autorité — fonctionne quel que soit le statut et n'enregistre pas la décision ni ne modifie les compteurs d'utilisation. Les décisions réelles proviennent de l'outil MCP resolve_authority exécuté sur une AR active.",
     "labelSigner": "Signataire (identité de l'acteur)",
+    "testSignerLockedNote": "Sans droit d'écriture, vous ne pouvez tester qu'en tant que vous-même, signataire.",
     "labelValue": "Valeur",
     "testCosignLabel": "co-signature présente",
     "testEscalatedLabel": "escaladé",

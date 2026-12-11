@@ -3,6 +3,7 @@ import { useParams, useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { useApi } from '@/hooks/use-api';
 import { usePermissions } from '@/stores/permissions-store';
+import { useUserStore } from '@/stores/user-store';
 import { FeatureAccessLevel } from '@/types/settings';
 import { useToast } from '@/hooks/use-toast';
 import { Button } from '@/components/ui/button';
@@ -104,6 +105,7 @@ export default function AuthorityRelationDetails() {
   const { hasPermission, isLoading: permissionsLoading } = usePermissions();
   const canWrite = !permissionsLoading && hasPermission(FEATURE_ID, FeatureAccessLevel.READ_WRITE);
   const isAdmin = !permissionsLoading && hasPermission(FEATURE_ID, FeatureAccessLevel.ADMIN);
+  const { userInfo } = useUserStore();
 
   const [relation, setRelation] = useState<AuthorityRelation | null>(null);
   const [loading, setLoading] = useState(true);
@@ -304,6 +306,14 @@ export default function AuthorityRelationDetails() {
                 <Trash2 className="mr-2 h-4 w-4" /> {t('common:actions.delete')}
               </Button>
             )}
+          </div>
+        )}
+        {!canWrite && !permissionsLoading && (
+          // A Read-only user may dry-run as themselves, the signer (#1780).
+          <div className="flex gap-2 flex-wrap justify-end">
+            <Button variant="outline" size="sm" onClick={() => setTestOpen(true)}>
+              <FlaskConical className="h-4 w-4 mr-1" /> {t('details.buttonTest')}
+            </Button>
           </div>
         )}
       </div>
@@ -735,6 +745,7 @@ export default function AuthorityRelationDetails() {
         onOpenChange={setTestOpen}
         relationId={relationId!}
         scopeKeys={scopeRequestKeys(relation.domain_context?.scope || [])}
+        signerLocked={canWrite ? undefined : (userInfo?.email || '')}
       />
 
       <CreateAuthorityRelationDialog
@@ -810,8 +821,10 @@ export default function AuthorityRelationDetails() {
   );
 }
 
-function TestResolveDialog({ open, onOpenChange, relationId, scopeKeys }: {
+function TestResolveDialog({ open, onOpenChange, relationId, scopeKeys, signerLocked }: {
   open: boolean; onOpenChange: (o: boolean) => void; relationId: string; scopeKeys: string[];
+  /** Set for a Read-only user: the dry run is only as this signer (#1780). */
+  signerLocked?: string;
 }) {
   const { t } = useTranslation(['authority-resolution', 'common']);
   const { post } = useApi();
@@ -821,6 +834,7 @@ function TestResolveDialog({ open, onOpenChange, relationId, scopeKeys }: {
     () => scopeKeys.map((key) => ({ key, value: '' })),
   );
   const [actorIdentity, setActorIdentity] = useState('');
+  const signer = signerLocked ?? actorIdentity;
   const [action, setAction] = useState('approve');
   const [value, setValue] = useState('');
   const [cosign, setCosign] = useState(false);
@@ -830,7 +844,7 @@ function TestResolveDialog({ open, onOpenChange, relationId, scopeKeys }: {
 
   const run = async () => {
     setBusy(true);
-    const body: any = { actor_identity: actorIdentity || undefined, action, cosign_present: cosign, escalated };
+    const body: any = { actor_identity: signer || undefined, action, cosign_present: cosign, escalated };
     if (value.trim()) body.value = parseFloat(value);
     // Numbers and booleans as such, so rules compare them like a resolve would.
     const coerce = (v: string) => (v === 'true' || v === 'false' ? v === 'true' : v.trim() !== '' && Number.isFinite(Number(v)) ? Number(v) : v);
@@ -853,7 +867,11 @@ function TestResolveDialog({ open, onOpenChange, relationId, scopeKeys }: {
           </p>
           <div className="space-y-1">
             <Label>{t('details.labelSigner')}</Label>
-            <Input value={actorIdentity} onChange={(e) => setActorIdentity(e.target.value)} placeholder="rsm-east@example.com" />
+            <Input value={signer} onChange={(e) => setActorIdentity(e.target.value)}
+                   disabled={signerLocked !== undefined} placeholder="rsm-east@example.com" />
+            {signerLocked !== undefined && (
+              <p className="text-xs text-muted-foreground">{t('details.testSignerLockedNote')}</p>
+            )}
           </div>
           <div className="grid grid-cols-2 gap-3">
             <div className="space-y-1">

@@ -3724,18 +3724,17 @@ class AuthorityResolutionManager(SearchableAsset):
         *,
         caller_can_write: bool,
         caller_is_admin: bool,
+        caller_identity: Optional[str] = None,
         **kwargs: Any,
     ) -> Dict[str, Any]:
         """The author's Test dialog: a dry run that records nothing.
 
-        Needs Read-write (B2), and an ``app_sp`` AR is dry-run only by an Admin,
+        Needs Read-write (B2), except that a Read-only caller may dry-run as
+        themselves, the signer (#1780). An ``app_sp`` AR is dry-run only by an Admin,
         since the dry run calls the MCP tool as the app service principal.
         """
         if not caller_can_write:
-            raise AuthorityPermissionError(
-                "Testing an Authority Relation needs Read-write on Authority Resolution.",
-                required_level="Read/Write",
-            )
+            req = self._self_signed_dry_run(req, caller_identity)
         relation = self.resolve_relation_ref(db, relation_id)
         if relation is not None and not caller_is_admin:
             sp_slug = self._app_sp_in_prerequisite_walk(db, relation)
@@ -3746,6 +3745,30 @@ class AuthorityResolutionManager(SearchableAsset):
                     required_level="Admin", ar=sp_slug,
                 )
         return self.resolve(db, relation_id, req, record=False, require_active=False, **kwargs)
+
+    @staticmethod
+    def _self_signed_dry_run(req: Dict[str, Any], caller_identity: Optional[str]) -> Dict[str, Any]:
+        """The request of a Read-only caller's dry run: the caller is the signer (#1780).
+
+        Checked on the merged request (``params`` and ``context`` fold into it), so a
+        signer can't be set around the typed field. Another signer is refused, not
+        replaced, so the caller sees why the verdict isn't theirs.
+        """
+        if not caller_identity:
+            raise AuthorityPermissionError(
+                "Testing an Authority Relation needs Read-write on Authority Resolution.",
+                required_level="Read/Write",
+            )
+        signer = req.get("actor_identity")
+        if signer not in (None, "") and str(signer).strip().lower() != caller_identity.strip().lower():
+            raise AuthorityPermissionError(
+                "Without Read-write on Authority Resolution you can test an Authority Relation "
+                "only as yourself, the signer.",
+                required_level="Read/Write",
+            )
+        scoped = {k: v for k, v in req.items() if k != "arf:actor"}
+        scoped["actor_identity"] = caller_identity
+        return scoped
 
     def _app_sp_in_prerequisite_walk(self, db: Session, relation: AuthorityRelationDb) -> Optional[str]:
         """The slug (or id) of the first app_sp AR in this AR's prerequisite walk, itself included.

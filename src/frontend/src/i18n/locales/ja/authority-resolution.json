@@ -96,6 +96,7 @@
     "dialogTitleTest": "権限解決のテスト",
     "testDialogDescription": "この Authority Relation の判定ロジックに対してドライランを行います。どのステータスでも動作し、決定の記録や使用状況カウンターの変更は行いません。実際の決定は、有効な AR に対する MCP の resolve_authority ツールから行われます。",
     "labelSigner": "署名者（アクターの ID）",
+    "testSignerLockedNote": "読み取り書き込み権限がない場合、テストは署名者本人としてのみ実行できます。",
     "labelValue": "値",
     "testCosignLabel": "連署あり",
     "testEscalatedLabel": "エスカレーション済み",

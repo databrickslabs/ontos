@@ -159,12 +159,61 @@ class _Client:
         return {"approver": "someone@example.com"}
 
 
-def test_read_only_test_is_refused(db_session):
+def test_read_only_test_without_a_caller_is_refused(db_session):
     mgr = AuthorityResolutionManager()
     rel = _make_ar(mgr, db_session, slug="levels-test-ro")
     db_session.commit()
     with pytest.raises(AuthorityPermissionError):
         mgr.test_relation(db_session, rel.id, {}, caller_can_write=False, caller_is_admin=True)
+
+
+def test_read_only_test_runs_as_the_caller_as_signer(db_session):
+    """A Read-only caller dry-runs as themselves: the signer is forced to them (#1780)."""
+    mgr = AuthorityResolutionManager()
+    rel = _make_ar(mgr, db_session, slug="levels-test-ro-self")
+    db_session.commit()
+    out = mgr.test_relation(db_session, rel.id, {"actor_identity": "Me@Example.com"},
+                            caller_can_write=False, caller_is_admin=False,
+                            caller_identity="me@example.com")
+    assert "verdict" in out
+
+
+def test_read_only_test_without_a_signer_uses_the_caller(db_session):
+    mgr = AuthorityResolutionManager()
+    rel = _make_ar(mgr, db_session, slug="levels-test-ro-blank")
+    db_session.commit()
+    req = AuthorityResolutionManager._self_signed_dry_run({"value": 1}, "me@example.com")
+    assert req["actor_identity"] == "me@example.com"
+    out = mgr.test_relation(db_session, rel.id, {}, caller_can_write=False, caller_is_admin=False,
+                            caller_identity="me@example.com")
+    assert "verdict" in out
+
+
+def test_read_only_test_refuses_another_signer(db_session):
+    mgr = AuthorityResolutionManager()
+    rel = _make_ar(mgr, db_session, slug="levels-test-ro-other")
+    db_session.commit()
+    with pytest.raises(AuthorityPermissionError) as exc:
+        mgr.test_relation(db_session, rel.id, {"actor_identity": "boss@example.com"},
+                          caller_can_write=False, caller_is_admin=False,
+                          caller_identity="me@example.com")
+    assert "only as yourself" in str(exc.value)
+
+
+def test_read_only_signer_cannot_be_set_through_the_arf_actor_key():
+    req = AuthorityResolutionManager._self_signed_dry_run(
+        {"actor_identity": "me@example.com", "arf:actor": "boss@example.com"}, "me@example.com",
+    )
+    assert req == {"actor_identity": "me@example.com"}
+
+
+def test_read_only_test_of_an_app_sp_ar_stays_admin_only(db_session):
+    mgr = AuthorityResolutionManager()
+    rel = _sp_ar_with_pinned_market(mgr, db_session, "levels-test-ro-sp")
+    with pytest.raises(AuthorityPermissionError):
+        mgr.test_relation(db_session, rel.id, {}, caller_can_write=False, caller_is_admin=False,
+                          caller_identity="me@example.com", mcp_client_factory=_Client,
+                          app_ws_factory=lambda: object())
 
 
 def test_non_admin_cannot_test_an_app_sp_ar(db_session):

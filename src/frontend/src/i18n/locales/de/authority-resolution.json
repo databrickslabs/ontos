@@ -96,6 +96,7 @@
     "dialogTitleTest": "Authority Resolution testen",
     "testDialogDescription": "Probelauf gegen die Entscheidungslogik dieser Authority Relation — funktioniert in jedem Status und zeichnet weder die Entscheidung auf noch ändert es die Nutzungszähler. Echte Entscheidungen stammen vom MCP-Tool resolve_authority gegen ein aktives AR.",
     "labelSigner": "Unterzeichner (Akteursidentität)",
+    "testSignerLockedNote": "Ohne Schreibrecht können Sie nur als Sie selbst (der Unterzeichner) testen.",
     "labelValue": "Wert",
     "testCosignLabel": "Mitunterzeichnung vorhanden",
     "testEscalatedLabel": "eskaliert",

@@ -255,3 +255,20 @@ def test_a_metric_view_column_records_its_role_and_expression():
     assert fields(meta, "other") == {}
     assert fields(SimpleNamespace(properties={}), "Month") == {}
     assert fields(None, "Month") == {}
+
+
+def test_importing_a_view_links_the_dashboards_that_read_it(db_session, asset_types):
+    from src.controller.downstream_use import record_reads
+    from src.db_models.entity_relationships import EntityRelationshipDb
+
+    dashboard = AssetDb(name="Sell-out", asset_type_id=asset_types["Dashboard"].id)
+    db_session.add(dashboard)
+    db_session.flush()
+    record_reads(db_session, dashboard, [VIEW.upper()], "u@x.com")
+
+    view = _import(db_session, _Connector())
+
+    rel = db_session.query(EntityRelationshipDb).filter_by(
+        source_id=str(dashboard.id), target_id=str(view.id), relationship_type="consumesFrom",
+    ).one()
+    assert (rel.source_type, rel.target_type) == ("Dashboard", "MetricView")

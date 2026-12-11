@@ -122,6 +122,20 @@ def test_permission_filter_by_feature(seeded):
     assert all(r["type"] == "data-product" for r in out["results"])
 
 
+def test_search_never_uses_the_bm25_path(seeded, monkeypatch):
+    """BM25 is a hybrid-fusion input only (#1061): keyword search doesn't call it, so
+    with SEARCH_BM25_ENABLED off the results are the same with or without it."""
+    from unittest.mock import MagicMock
+
+    before = repo.search(seeded, "customer churn")
+    blocked = MagicMock(side_effect=AssertionError("BM25 path must not run"))
+    monkeypatch.setattr(repo, "bm25_rank", blocked)
+    after = repo.search(seeded, "customer churn")
+    assert blocked.call_count == 0
+    assert after["results"] == before["results"]
+    assert after["total_count"] == before["total_count"]
+
+
 def test_facets(seeded):
     out = repo.search(seeded, "*")
     assert out["facets"]["type"]["data-product"] == 2

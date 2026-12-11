@@ -19,6 +19,8 @@ import { Loader2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useApi } from '@/hooks/use-api';
 import { useToast } from '@/hooks/use-toast';
+import { useIsOntosAdmin } from '@/hooks/use-is-ontos-admin';
+import { RoleRenameDialog } from '@/components/common/role-rename-dialog';
 import { BusinessRoleRead, BusinessRoleCategory, BusinessRoleStatus } from '@/types/business-role';
 
 const CATEGORIES: BusinessRoleCategory[] = ['governance', 'technical', 'business', 'operational'];
@@ -49,6 +51,12 @@ export function BusinessRoleFormDialog({
   const { get, post: apiPost, put: apiPut } = useApi();
   const { toast } = useToast();
   const { t } = useTranslation(['business-roles', 'common']);
+  // The name is locked once the role exists; an Ontos admin renames it after a confirmation (#1872)
+  const isOntosAdmin = useIsOntosAdmin();
+  const [nameEditing, setNameEditing] = useState(false);
+  const [pendingRename, setPendingRename] = useState<FormData | null>(null);
+  const [renameUsage, setRenameUsage] = useState<string[] | null>(null);
+  const nameLocked = !!role && !(isOntosAdmin && nameEditing);
 
   const form = useForm<FormData>({
     resolver: zodResolver(formSchema),
@@ -82,7 +90,51 @@ export function BusinessRoleFormDialog({
     }
   }, [isOpen, role, form]);
 
+  useEffect(() => {
+    if (!isOpen) return;
+    setNameEditing(false);
+    setPendingRename(null);
+  }, [isOpen]);
+
+  // What a rename touches: the active owner assignments and the workflows that use the role
+  useEffect(() => {
+    if (!pendingRename || !role) return;
+    get<{ owner_assignments: number; workflows: { id: string; name: string }[] }>(
+      `/api/business-roles/${role.id}/usage`,
+    ).then((res) => {
+      if (res.error || !res.data) throw new Error(res.error || 'no usage data');
+      const lines: string[] = [];
+      if (res.data.owner_assignments > 0) {
+        lines.push(t('common:roleRename.activeOwnerAssignments', { count: res.data.owner_assignments }));
+      }
+      if (res.data.workflows.length > 0) {
+        lines.push(t('common:roleRename.workflows', {
+          count: res.data.workflows.length,
+          names: res.data.workflows.map((w) => w.name).join(', '),
+        }));
+      }
+      setRenameUsage(lines);
+    }).catch(() => setRenameUsage([t('common:roleRename.usageUnavailable')]));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pendingRename, role]);
+
   const handleSubmit = async (data: FormData) => {
+    // A changed name is confirmed first: the rename is sent only after the dialog
+    if (role && data.name !== role.name) {
+      setRenameUsage(null);
+      setPendingRename(data);
+      return;
+    }
+    await save(data, false);
+  };
+
+  const confirmRename = async () => {
+    const data = pendingRename;
+    setPendingRename(null);
+    if (data) await save(data, true);
+  };
+
+  const save = async (data: FormData, allowRename: boolean) => {
     setIsSubmitting(true);
     try {
       const payload = {
@@ -91,12 +143,14 @@ export function BusinessRoleFormDialog({
         category: data.category === 'none' ? undefined : data.category,
         status: data.status,
         is_approver: data.is_approver,
+        ...(allowRename ? { allow_rename: true } : {}),
       };
 
       const response = role
         ? await apiPut<BusinessRoleRead>(`/api/business-roles/${role.id}`, payload)
         : await apiPost<BusinessRoleRead>('/api/business-roles', payload);
 
+      if (response.errorCode === 'role_name_locked') throw new Error(t('common:roleName.lockedError'));
       if (response.error) throw new Error(response.error);
 
       toast({
@@ -120,6 +174,7 @@ export function BusinessRoleFormDialog({
   };
 
   return (
+    <>
     <Dialog open={isOpen} onOpenChange={onOpenChange}>
       <DialogContent className="max-w-lg">
         <DialogHeader>
@@ -138,9 +193,26 @@ export function BusinessRoleFormDialog({
                 <FormItem>
                   <FormLabel>{t('table.name')}</FormLabel>
                   <FormControl>
-                    <Input placeholder={t('form.placeholders.name')} {...field} />
+                    <Input
+                      placeholder={t('form.placeholders.name')}
+                      {...field}
+                      readOnly={nameLocked}
+                      className={nameLocked ? 'bg-muted' : undefined}
+                    />
                   </FormControl>
                   <FormMessage />
+                  {role && (
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="text-xs text-muted-foreground">
+                        {t(isOntosAdmin ? 'common:roleName.adminHint' : 'common:roleName.locked')}
+                      </p>
+                      {isOntosAdmin && !nameEditing && (
+                        <Button type="button" variant="link" size="sm" className="h-auto p-0" onClick={() => setNameEditing(true)}>
+                          {t('common:roleName.edit')}
+                        </Button>
+                      )}
+                    </div>
+                  )}
                 </FormItem>
               )}
             />
@@ -246,5 +318,15 @@ export function BusinessRoleFormDialog({
         </Form>
       </DialogContent>
     </Dialog>
+    <RoleRenameDialog
+      open={pendingRename !== null}
+      oldName={role?.name ?? ''}
+      newName={pendingRename?.name ?? ''}
+      usage={renameUsage}
+      isSubmitting={isSubmitting}
+      onOpenChange={(open) => { if (!open) setPendingRename(null); }}
+      onConfirm={confirmRename}
+    />
+    </>
   );
 }

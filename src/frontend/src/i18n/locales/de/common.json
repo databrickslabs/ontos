@@ -851,5 +851,30 @@
       "retired": "Stillgelegt",
       "noReason": "Kein Grund angegeben"
     }
+  },
+  "roleName": {
+    "locked": "__TODO__ Der Name ist nach dem Anlegen festgelegt. Nur ein Ontos-Admin kann ihn ändern.",
+    "adminHint": "__TODO__ Als Ontos-Admin können Sie diese Rolle umbenennen. Die Änderung wird vorher bestätigt.",
+    "edit": "__TODO__ Name bearbeiten",
+    "lockedError": "__TODO__ Der Name dieser Rolle ist gesperrt. Nur ein Ontos-Admin kann ihn ändern."
+  },
+  "roleRename": {
+    "title": "__TODO__ Rolle umbenennen?",
+    "description": "__TODO__ Zuweisungen und Verweise zeigen den neuen Namen. Code, der Rollen über den Namen findet (etwa Owner-Benachrichtigungen oder der ODCS/ODPS-Import), findet diese Rolle unter dem alten Namen nicht mehr.",
+    "from": "__TODO__ Von",
+    "to": "__TODO__ Auf",
+    "affected": "__TODO__ Betroffen",
+    "nothingUses": "__TODO__ Diese Rolle wird noch nicht verwendet.",
+    "usageUnavailable": "__TODO__ Die Nutzung konnte nicht geladen werden.",
+    "confirm": "__TODO__ Umbenennen",
+    "cancel": "__TODO__ Abbrechen",
+    "activeOwnerAssignments_one": "__TODO__ {{count}} aktive Owner-Zuweisung",
+    "activeOwnerAssignments_other": "__TODO__ {{count}} aktive Owner-Zuweisungen",
+    "workflows_one": "__TODO__ {{count}} Workflow: {{names}}",
+    "workflows_other": "__TODO__ {{count}} Workflows: {{names}}",
+    "groups_one": "__TODO__ {{count}} Gruppe",
+    "groups_other": "__TODO__ {{count}} Gruppen",
+    "users_one": "__TODO__ {{count}} Benutzer",
+    "users_other": "__TODO__ {{count}} Benutzer"
   }
 }

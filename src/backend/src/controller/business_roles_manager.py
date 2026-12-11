@@ -7,6 +7,7 @@ from sqlalchemy.exc import IntegrityError
 from src.repositories.business_roles_repository import business_role_repo
 from src.models.business_roles import BusinessRoleCreate, BusinessRoleUpdate, BusinessRoleRead
 from src.db_models.business_roles import BusinessRoleDb
+from src.db_models.business_owners import BusinessOwnerDb
 from src.common.errors import ConflictError, NotFoundError
 from src.common.logging import get_logger
 
@@ -78,6 +79,14 @@ class BusinessRolesManager:
             if "unique constraint" in str(e).lower():
                 raise ConflictError("Business role name conflict.")
             raise
+
+    def count_active_owner_assignments(self, db: Session, *, role_id: UUID) -> int:
+        """Owner assignments that are still active (the rename confirmation counts these)."""
+        return (
+            db.query(BusinessOwnerDb)
+            .filter(BusinessOwnerDb.role_id == role_id, BusinessOwnerDb.is_active.is_(True))
+            .count()
+        )
 
     def delete_role(self, db: Session, *, role_id: UUID) -> BusinessRoleRead:
         db_role = self._repo.get(db, role_id)

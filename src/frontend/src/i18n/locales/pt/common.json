@@ -851,5 +851,30 @@
       "retired": "Aposentado",
       "noReason": "Nenhum motivo registrado"
     }
+  },
+  "roleName": {
+    "locked": "__TODO__ O nome fica fixo depois de criado o papel. Só um administrador do Ontos pode alterá-lo.",
+    "adminHint": "__TODO__ Como administrador do Ontos, você pode renomear este papel. A alteração é confirmada antes.",
+    "edit": "__TODO__ Editar nome",
+    "lockedError": "__TODO__ O nome deste papel está bloqueado. Só um administrador do Ontos pode renomeá-lo."
+  },
+  "roleRename": {
+    "title": "__TODO__ Renomear o papel?",
+    "description": "__TODO__ Atribuições e referências mostrarão o novo nome. Código que busca papéis pelo nome (notificações a responsáveis, importação ODCS/ODPS) não encontrará mais este papel pelo nome antigo.",
+    "from": "__TODO__ De",
+    "to": "__TODO__ Para",
+    "affected": "__TODO__ Afetados",
+    "nothingUses": "__TODO__ Nada usa este papel ainda.",
+    "usageUnavailable": "__TODO__ Não foi possível carregar o uso.",
+    "confirm": "__TODO__ Renomear",
+    "cancel": "__TODO__ Cancelar",
+    "activeOwnerAssignments_one": "__TODO__ {{count}} atribuição de responsável ativa",
+    "activeOwnerAssignments_other": "__TODO__ {{count}} atribuições de responsável ativas",
+    "workflows_one": "__TODO__ {{count}} workflow: {{names}}",
+    "workflows_other": "__TODO__ {{count}} workflows: {{names}}",
+    "groups_one": "__TODO__ {{count}} grupo",
+    "groups_other": "__TODO__ {{count}} grupos",
+    "users_one": "__TODO__ {{count}} usuário",
+    "users_other": "__TODO__ {{count}} usuários"
   }
 }

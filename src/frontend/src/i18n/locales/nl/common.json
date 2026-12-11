@@ -851,5 +851,30 @@
       "retired": "Buiten Gebruik",
       "noReason": "Geen reden vastgelegd"
     }
+  },
+  "roleName": {
+    "locked": "__TODO__ De naam ligt vast zodra de rol is aangemaakt. Alleen een Ontos-beheerder kan hem wijzigen.",
+    "adminHint": "__TODO__ Als Ontos-beheerder kunt u deze rol hernoemen. De wijziging wordt eerst bevestigd.",
+    "edit": "__TODO__ Naam bewerken",
+    "lockedError": "__TODO__ De naam van deze rol is vergrendeld. Alleen een Ontos-beheerder kan hem hernoemen."
+  },
+  "roleRename": {
+    "title": "__TODO__ Rol hernoemen?",
+    "description": "__TODO__ Toewijzingen en verwijzingen tonen de nieuwe naam. Code die rollen op naam zoekt (meldingen aan eigenaren, de ODCS/ODPS-import) vindt deze rol onder de oude naam niet meer.",
+    "from": "__TODO__ Van",
+    "to": "__TODO__ Naar",
+    "affected": "__TODO__ Getroffen",
+    "nothingUses": "__TODO__ Nog niets gebruikt deze rol.",
+    "usageUnavailable": "__TODO__ Het gebruik kon niet worden geladen.",
+    "confirm": "__TODO__ Hernoemen",
+    "cancel": "__TODO__ Annuleren",
+    "activeOwnerAssignments_one": "__TODO__ {{count}} actieve eigenaartoewijzing",
+    "activeOwnerAssignments_other": "__TODO__ {{count}} actieve eigenaartoewijzingen",
+    "workflows_one": "__TODO__ {{count}} workflow: {{names}}",
+    "workflows_other": "__TODO__ {{count}} workflows: {{names}}",
+    "groups_one": "__TODO__ {{count}} groep",
+    "groups_other": "__TODO__ {{count}} groepen",
+    "users_one": "__TODO__ {{count}} gebruiker",
+    "users_other": "__TODO__ {{count}} gebruikers"
   }
 }

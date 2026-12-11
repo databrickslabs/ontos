@@ -43,6 +43,7 @@ from ..common.api_errors import CodedValueError
 
 # Configure logging
 from src.common.logging import get_logger, redact_sensitive_keys
+from src.common.role_name_lock import RoleNameLockedError, check_role_rename
 from src.common.llm_client import resolve_llm_target
 logger = get_logger(__name__)
 
@@ -441,10 +442,17 @@ async def update_role(
     manager: SettingsManager = Depends(get_settings_manager),
     _: bool = Depends(PermissionChecker('settings-roles', FeatureAccessLevel.ADMIN)),
 ):
-    """Update an existing application role."""
+    """Update an existing application role. The name is locked: an Ontos admin renames with ``allow_rename``."""
     success = False
     details = {"role_id": role_id, "role_name": role_data.name}
+    renamed_from = None
     try:
+        current = manager.get_app_role(role_id)
+        if current is not None and check_role_rename(
+            request, current_user, current_name=current.name,
+            new_name=role_data.name, allow_rename=role_data.allow_rename,
+        ):
+            renamed_from = current.name
         # Delivery handled via _queue_role_delivery in manager
         updated_role = manager.update_app_role(
             role_id,
@@ -458,6 +466,9 @@ async def update_role(
         success = True
         
         return updated_role
+    except RoleNameLockedError as e:
+        details["exception"] = str(e)
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(e)) from e
     except CodedValueError as e:
         details["exception"] = str(e)
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e)) from e
@@ -472,6 +483,8 @@ async def update_role(
         details["exception"] = str(e)
         raise HTTPException(status_code=500, detail="Failed to update role")
     finally:
+        if success and renamed_from is not None:
+            details["rename"] = {"from": renamed_from, "to": role_data.name}
         background_tasks.add_task(
             audit_manager.log_action_background,
             username=current_user.username,

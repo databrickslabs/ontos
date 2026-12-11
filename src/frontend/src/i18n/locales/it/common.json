@@ -851,5 +851,30 @@
       "retired": "Ritirato",
       "noReason": "Nessun motivo registrato"
     }
+  },
+  "roleName": {
+    "locked": "__TODO__ Il nome è fisso dopo la creazione del ruolo. Solo un amministratore Ontos può modificarlo.",
+    "adminHint": "__TODO__ Come amministratore Ontos puoi rinominare questo ruolo. La modifica viene confermata prima.",
+    "edit": "__TODO__ Modifica nome",
+    "lockedError": "__TODO__ Il nome di questo ruolo è bloccato. Solo un amministratore Ontos può rinominarlo."
+  },
+  "roleRename": {
+    "title": "__TODO__ Rinominare il ruolo?",
+    "description": "__TODO__ Assegnazioni e riferimenti mostreranno il nuovo nome. Il codice che cerca i ruoli per nome (notifiche ai proprietari, import ODCS/ODPS) non troverà più questo ruolo con il nome precedente.",
+    "from": "__TODO__ Da",
+    "to": "__TODO__ A",
+    "affected": "__TODO__ Interessati",
+    "nothingUses": "__TODO__ Nessuno usa ancora questo ruolo.",
+    "usageUnavailable": "__TODO__ Impossibile caricare l'utilizzo.",
+    "confirm": "__TODO__ Rinomina",
+    "cancel": "__TODO__ Annulla",
+    "activeOwnerAssignments_one": "__TODO__ {{count}} assegnazione di proprietario attiva",
+    "activeOwnerAssignments_other": "__TODO__ {{count}} assegnazioni di proprietario attive",
+    "workflows_one": "__TODO__ {{count}} workflow: {{names}}",
+    "workflows_other": "__TODO__ {{count}} workflow: {{names}}",
+    "groups_one": "__TODO__ {{count}} gruppo",
+    "groups_other": "__TODO__ {{count}} gruppi",
+    "users_one": "__TODO__ {{count}} utente",
+    "users_other": "__TODO__ {{count}} utenti"
   }
 }

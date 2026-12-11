@@ -1,0 +1,195 @@
+"""A role's name is locked after creation (#1872): only an Ontos admin renames, with allow_rename.
+
+Business roles and app roles, through the update route functions: a non-admin, or an
+admin without the flag, is refused with 403 ``role_name_locked``; an admin with the flag
+renames and the audit log records the old and new name. A same-name update is not a rename.
+"""
+import asyncio
+import uuid
+from types import SimpleNamespace
+from unittest.mock import MagicMock, patch
+
+import pytest
+from fastapi import HTTPException
+
+from src.common.role_name_lock import RoleNameLockedError, check_role_rename
+from src.controller.business_roles_manager import BusinessRolesManager
+from src.db_models.business_owners import BusinessOwnerDb
+from src.db_models.business_roles import BusinessRoleDb
+from src.models.business_roles import BusinessRoleUpdate
+from src.models.settings import AppRole
+from src.routes import business_roles_routes, settings_routes
+
+ADMIN = SimpleNamespace(email="admin@example.com", username="admin", groups=["admins"])
+USER = SimpleNamespace(email="steward@example.com", username="steward", groups=["data-stewards"])
+
+
+@pytest.fixture
+def ontos_admin_check():
+    """Stand-in for is_ontos_admin: only the admin persona is an Ontos admin."""
+    with patch("src.common.role_name_lock.is_ontos_admin", side_effect=lambda request, u: u is ADMIN) as check:
+        yield check
+
+
+def _role(db, *, name="Data Steward"):
+    role = BusinessRoleDb(id=uuid.uuid4(), name=f"{name} {uuid.uuid4().hex[:6]}", status="active", is_system=False)
+    db.add(role)
+    db.flush()
+    return role
+
+
+def _call_business_update(db, role_id, body: BusinessRoleUpdate, user, audit):
+    return business_roles_routes.update_role(
+        role_id=role_id, request=MagicMock(), role_in=body, db=db, audit_manager=audit,
+        current_user=user, manager=BusinessRolesManager(),
+    )
+
+
+def _audit_details(audit) -> dict:
+    return audit.log_action.call_args.kwargs["details"]
+
+
+class TestCheckRoleRename:
+
+    def test_same_name_is_not_a_rename(self, ontos_admin_check):
+        assert check_role_rename(MagicMock(), USER, current_name="A", new_name="A", allow_rename=False) is False
+        assert check_role_rename(MagicMock(), USER, current_name="A", new_name=None, allow_rename=False) is False
+        ontos_admin_check.assert_not_called()
+
+    def test_non_admin_is_refused_even_with_the_flag(self, ontos_admin_check):
+        with pytest.raises(RoleNameLockedError) as exc_info:
+            check_role_rename(MagicMock(), USER, current_name="A", new_name="B", allow_rename=True)
+
+        assert exc_info.value.code == "role_name_locked"
+        assert exc_info.value.params == {"role_name": "A"}
+
+    def test_admin_without_the_flag_is_refused(self, ontos_admin_check):
+        with pytest.raises(RoleNameLockedError):
+            check_role_rename(MagicMock(), ADMIN, current_name="A", new_name="B", allow_rename=False)
+
+    def test_admin_with_the_flag_renames(self, ontos_admin_check):
+        assert check_role_rename(MagicMock(), ADMIN, current_name="A", new_name="B", allow_rename=True) is True
+
+
+class TestBusinessRoleNameLock:
+
+    def test_non_admin_rename_is_refused_and_name_kept(self, db_session, ontos_admin_check):
+        role = _role(db_session)
+        original = role.name
+        audit = MagicMock()
+
+        with pytest.raises(HTTPException) as exc_info:
+            _call_business_update(db_session, role.id, BusinessRoleUpdate(name="Renamed"), USER, audit)
+
+        assert exc_info.value.status_code == 403
+        assert isinstance(exc_info.value.__cause__, RoleNameLockedError)
+        db_session.refresh(role)
+        assert role.name == original
+
+    def test_non_admin_can_still_change_other_fields(self, db_session, ontos_admin_check):
+        role = _role(db_session)
+        audit = MagicMock()
+
+        result = _call_business_update(
+            db_session, role.id, BusinessRoleUpdate(name=role.name, description="New words"), USER, audit,
+        )
+
+        assert result.description == "New words"
+        assert "rename" not in _audit_details(audit)
+
+    def test_admin_without_flag_is_refused(self, db_session, ontos_admin_check):
+        role = _role(db_session)
+
+        with pytest.raises(HTTPException) as exc_info:
+            _call_business_update(db_session, role.id, BusinessRoleUpdate(name="Renamed"), ADMIN, MagicMock())
+
+        assert exc_info.value.status_code == 403
+
+    def test_admin_with_flag_renames_and_audits_old_and_new_name(self, db_session, ontos_admin_check):
+        role = _role(db_session, name="Steward")
+        old_name = role.name
+        audit = MagicMock()
+
+        result = _call_business_update(
+            db_session, role.id, BusinessRoleUpdate(name="Curator", allow_rename=True), ADMIN, audit,
+        )
+
+        assert result.name == "Curator"
+        assert _audit_details(audit)["rename"] == {"from": old_name, "to": "Curator"}
+
+    def test_allow_rename_is_not_stored(self):
+        dumped = BusinessRoleUpdate(name="X", allow_rename=True).model_dump(exclude_unset=True)
+
+        assert "allow_rename" not in dumped
+
+
+class TestBusinessRoleUsage:
+
+    def test_counts_active_owner_assignments_only(self, db_session):
+        role = _role(db_session)
+        for active in (True, True, False):
+            db_session.add(BusinessOwnerDb(
+                object_type="data_product", object_id=str(uuid.uuid4()), user_email="o@example.com",
+                role_id=role.id, is_active=active,
+            ))
+        db_session.flush()
+
+        assert BusinessRolesManager().count_active_owner_assignments(db_session, role_id=role.id) == 2
+
+
+class TestAppRoleNameLock:
+
+    def _role(self, name="Steward"):
+        return AppRole(id=uuid.uuid4(), name=name, assigned_groups=["g"])
+
+    def _update(self, body: AppRole, user, manager):
+        """Runs the route; returns the background tasks, which carry the audit entry."""
+        background = MagicMock()
+        asyncio.run(settings_routes.update_role(
+            role_id=str(body.id), request=MagicMock(), background_tasks=background, db=MagicMock(),
+            audit_manager=MagicMock(), current_user=user, role_data=body, manager=manager,
+        ))
+        return background
+
+    def _manager(self, current: AppRole):
+        manager = MagicMock()
+        manager.get_app_role.return_value = current
+        manager.update_app_role.side_effect = lambda role_id, data, **_: data
+        return manager
+
+    def test_non_admin_rename_is_refused(self, ontos_admin_check):
+        current = self._role()
+        manager = self._manager(current)
+        body = current.model_copy(update={"name": "Renamed"})
+
+        with pytest.raises(HTTPException) as exc_info:
+            self._update(body, USER, manager)
+
+        assert exc_info.value.status_code == 403
+        assert isinstance(exc_info.value.__cause__, RoleNameLockedError)
+        manager.update_app_role.assert_not_called()
+
+    def test_admin_with_flag_renames_and_audits(self, ontos_admin_check):
+        current = self._role(name="Steward")
+        manager = self._manager(current)
+        body = current.model_copy(update={"name": "Curator", "allow_rename": True})
+
+        background = self._update(body, ADMIN, manager)
+
+        manager.update_app_role.assert_called_once()
+        assert background.add_task.call_args.kwargs["details"]["rename"] == {"from": "Steward", "to": "Curator"}
+
+    def test_same_name_update_by_non_admin_is_allowed(self, ontos_admin_check):
+        current = self._role()
+        manager = self._manager(current)
+
+        background = self._update(current.model_copy(update={"description": "more"}), USER, manager)
+
+        assert "rename" not in background.add_task.call_args.kwargs["details"]
+
+        manager.update_app_role.assert_called_once()
+
+    def test_allow_rename_is_not_returned(self):
+        role = AppRole(id=uuid.uuid4(), name="A", allow_rename=True)
+
+        assert "allow_rename" not in role.model_dump()

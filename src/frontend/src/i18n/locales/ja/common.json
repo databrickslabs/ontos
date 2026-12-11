@@ -851,5 +851,30 @@
       "retired": "廃止",
       "noReason": "理由は記録されていません"
     }
+  },
+  "roleName": {
+    "locked": "__TODO__ 役割は作成後に名前を変更できません。名前を変更できるのは Ontos 管理者のみです。",
+    "adminHint": "__TODO__ Ontos 管理者はこの役割の名前を変更できます。変更は事前に確認されます。",
+    "edit": "__TODO__ 名前を編集",
+    "lockedError": "__TODO__ この役割の名前はロックされています。名前を変更できるのは Ontos 管理者のみです。"
+  },
+  "roleRename": {
+    "title": "__TODO__ 役割の名前を変更しますか？",
+    "description": "__TODO__ 割り当てや参照には新しい名前が表示されます。名前で役割を検索する処理（オーナー通知、ODCS/ODPS インポートなど）は、旧名ではこの役割を見つけられなくなります。",
+    "from": "__TODO__ 変更前",
+    "to": "__TODO__ 変更後",
+    "affected": "__TODO__ 影響範囲",
+    "nothingUses": "__TODO__ この役割はまだ使用されていません。",
+    "usageUnavailable": "__TODO__ 使用状況を読み込めませんでした。",
+    "confirm": "__TODO__ 名前を変更",
+    "cancel": "__TODO__ キャンセル",
+    "activeOwnerAssignments_one": "__TODO__ 有効なオーナー割り当て {{count}} 件",
+    "activeOwnerAssignments_other": "__TODO__ 有効なオーナー割り当て {{count}} 件",
+    "workflows_one": "__TODO__ ワークフロー {{count}} 件: {{names}}",
+    "workflows_other": "__TODO__ ワークフロー {{count}} 件: {{names}}",
+    "groups_one": "__TODO__ グループ {{count}} 件",
+    "groups_other": "__TODO__ グループ {{count}} 件",
+    "users_one": "__TODO__ ユーザー {{count}} 名",
+    "users_other": "__TODO__ ユーザー {{count}} 名"
   }
 }

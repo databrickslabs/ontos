@@ -35,6 +35,9 @@ export function roleSaveErrorText(
     errorParams?: Record<string, unknown> | null },
   t: (key: string, options?: Record<string, unknown>) => string,
 ): string | null {
+  if (response.errorCode === 'role_name_locked') {
+    return t('common:roleName.lockedError');
+  }
   if (response.errorCode === 'role_nav_feature_unknown') {
     const ids = response.errorParams?.feature_ids;
     return t('settings:roles.permissions.navigation.unknownFeatures', {

@@ -117,7 +117,7 @@ def test_prepare_is_idempotent(pg):
 
 
 def test_explicit_lakebase_falls_back_to_pg_on_plain_postgres(pg):
-    engine = prepare_engine(pg, "lakebase")
+    engine = prepare_engine(pg, "lakebase", bm25_enabled=True)
     assert engine.name == "pg"
     assert engine.requested == "lakebase"
     assert "lakebase_text" in engine.reason

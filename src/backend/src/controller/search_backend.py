@@ -226,7 +226,7 @@ class PostgresBackend(SearchBackend):
         database; a failed probe is not cached, so the next one runs again.
         """
         from src.repositories.search_engine import prepare_engine
-        key = (self._session_factory, self._engine_name)
+        key = (self._session_factory, self._engine_name, self._bm25_enabled)
         with PostgresBackend._prepare_lock:
             if key in PostgresBackend._prepared_engines:
                 self.engine = PostgresBackend._prepared_engines[key]
@@ -234,7 +234,9 @@ class PostgresBackend(SearchBackend):
                 self.unusable_reason = None
                 return
             try:
-                self.engine = prepare_engine(self._session_factory, self._engine_name)
+                self.engine = prepare_engine(
+                    self._session_factory, self._engine_name, bm25_enabled=self._bm25_enabled,
+                )
                 self.unusable_reason = None
             except Exception as e:
                 logger.error(f"Postgres search backend is not usable: {type(e).__name__}: {e}")

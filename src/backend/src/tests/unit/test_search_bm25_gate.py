@@ -66,3 +66,44 @@ class _Ctx:
 def _no_real_settings(monkeypatch):
     # Settings are read from the environment in this module; keep them off the .env file.
     monkeypatch.delenv("SEARCH_BM25_ENABLED", raising=False)
+
+
+LAKEBASE = {"lakebase_text", "lakebase_vector"}
+
+
+def test_with_bm25_off_auto_stays_on_pg_even_with_lakebase_installed():
+    from src.repositories.search_engine import choose_engine
+
+    eng = choose_engine("auto", LAKEBASE, bm25_enabled=False)
+    assert eng.name == "pg"
+    assert eng.has_bm25 is False
+
+
+def test_with_bm25_off_explicit_lakebase_falls_back_and_says_why():
+    from src.repositories.search_engine import choose_engine
+
+    eng = choose_engine("lakebase", LAKEBASE, bm25_enabled=False)
+    assert eng.name == "pg"
+    assert "SEARCH_BM25_ENABLED" in eng.reason
+
+
+def test_prepare_engine_creates_no_lakebase_extensions_when_off(monkeypatch):
+    from src.repositories import search_engine
+
+    created = []
+    monkeypatch.setattr(search_engine, "_try_ddl", lambda factory, sql, what: created.append(sql))
+    monkeypatch.setattr(search_engine, "_available", lambda db: frozenset({"pg_trgm", "lakebase_text",
+                                                                           "lakebase_vector", "vector"}))
+    monkeypatch.setattr(search_engine, "_installed", lambda db: {"pg_trgm": "public"})
+    monkeypatch.setattr(search_engine, "ensure_search_indexes", lambda factory, engine: None)
+
+    class _Ctx:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+    engine = search_engine.prepare_engine(lambda: _Ctx(), "auto", bm25_enabled=False)
+    assert engine.name == "pg"
+    assert not any("lakebase" in sql for sql in created)

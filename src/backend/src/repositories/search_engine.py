@@ -83,17 +83,22 @@ class SearchEngine:
 
 def choose_engine(
     requested: str, installed: Iterable[str], ext_schemas: Mapping[str, str] | None = None,
+    *, bm25_enabled: bool = True,
 ) -> SearchEngine:
     """Pure selection rule (unit-testable): see module docstring.
 
     Never raises. A value that is not auto/pg/lakebase, or ``lakebase`` without its
     extensions, falls back to the portable ``pg`` engine and records why in
     ``reason``; callers log it and report it on health and Settings.
+
+    The lakebase engine serves the BM25 ranked list, so it is chosen only when
+    ``bm25_enabled`` (SEARCH_BM25_ENABLED). Off, every setting runs on ``pg`` and
+    the lakebase indexes and autovacuum setting are never touched.
     """
     raw = (requested or "auto").strip()
     req = raw.lower()
     inst = frozenset(installed)
-    has_lakebase = inst >= LAKEBASE_EXTENSIONS
+    has_lakebase = bm25_enabled and inst >= LAKEBASE_EXTENSIONS
     reason: Optional[str] = None
     if req not in VALID_ENGINES:
         reason = (
@@ -101,7 +106,12 @@ def choose_engine(
             "using the pg engine"
         )
         req = "auto"
-    if req == "lakebase" and not has_lakebase:
+    if req == "lakebase" and not bm25_enabled:
+        reason = (
+            "SEARCH_ENGINE=lakebase needs SEARCH_BM25_ENABLED (the lakebase engine serves "
+            "the BM25 ranked list); using the pg engine."
+        )
+    elif req == "lakebase" and not has_lakebase:
         missing = ", ".join(sorted(LAKEBASE_EXTENSIONS - inst))
         reason = (
             f"SEARCH_ENGINE=lakebase but the database is missing: {missing}; "
@@ -129,7 +139,7 @@ def _available(db) -> frozenset[str]:
     return frozenset(r[0] for r in db.execute(text("SELECT name FROM pg_available_extensions")))
 
 
-def prepare_engine(session_factory: Callable, requested: str) -> SearchEngine:
+def prepare_engine(session_factory: Callable, requested: str, *, bm25_enabled: bool = False) -> SearchEngine:
     """Create usable portable extensions, pick the engine, ensure its indexes.
 
     Idempotent; safe on every startup and across replicas. Missing privileges,
@@ -140,9 +150,9 @@ def prepare_engine(session_factory: Callable, requested: str) -> SearchEngine:
         available = _available(db)
         installed = _installed(db)
     wanted = list(PORTABLE_EXTENSIONS)
-    if (requested or "auto").strip().lower() in ("auto", "lakebase"):
-        # Only offered once Lakebase Search is enabled on the project (that switch
-        # is the irreversible step; creating the extensions is not).
+    if bm25_enabled and (requested or "auto").strip().lower() in ("auto", "lakebase"):
+        # Only with SEARCH_BM25_ENABLED, and only once Lakebase Search is enabled on the
+        # project (that switch is the irreversible step; creating the extensions is not).
         wanted += sorted(LAKEBASE_EXTENSIONS)
     for ext in wanted:
         if ext in installed or ext not in available:
@@ -152,7 +162,7 @@ def prepare_engine(session_factory: Callable, requested: str) -> SearchEngine:
     with session_factory() as db:
         installed = _installed(db)
 
-    engine = choose_engine(requested, installed.keys(), installed)
+    engine = choose_engine(requested, installed.keys(), installed, bm25_enabled=bm25_enabled)
     if engine.reason:
         logger.error("Search engine fallback: %s", engine.reason)
     ensure_search_indexes(session_factory, engine)
@@ -166,8 +176,22 @@ def prepare_engine(session_factory: Callable, requested: str) -> SearchEngine:
     return engine
 
 
+# Session-level advisory lock: replicas build and drop engine indexes one at a time, so
+# one replica's cleanup of an invalid CONCURRENTLY build can't drop another's in-progress one.
+SEARCH_INDEX_LOCK_KEY = 866002
+
+
 def ensure_search_indexes(session_factory: Callable, engine: SearchEngine) -> None:
     """Engine-specific indexes on search_documents (Alembic only adds portable columns)."""
+    with session_factory() as lock_db:
+        lock_db.execute(text("SELECT pg_advisory_lock(:k)"), {"k": SEARCH_INDEX_LOCK_KEY})
+        try:
+            _ensure_search_indexes(session_factory, engine)
+        finally:
+            lock_db.execute(text("SELECT pg_advisory_unlock(:k)"), {"k": SEARCH_INDEX_LOCK_KEY})
+
+
+def _ensure_search_indexes(session_factory: Callable, engine: SearchEngine) -> None:
     if engine.has_trgm:
         _try_ddl(
             session_factory,

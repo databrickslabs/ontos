@@ -50,7 +50,7 @@ def pg():
 def lakebase():
     factory, teardown = _schema_env(_LAKEBASE_URL)
     try:
-        engine = prepare_engine(factory, "auto")
+        engine = prepare_engine(factory, "auto", bm25_enabled=True)
         with factory() as db:
             repo.upsert_documents(db, ITEMS)
         refresh_bm25_statistics(factory, engine)  # indexes were built on an empty table
@@ -75,7 +75,7 @@ def test_field_tsv_columns_exist_and_pg_has_no_bm25_list(pg):
         tsv = db.execute(text("SELECT title_tsv::text FROM search_documents WHERE id = 'product::1'")).scalar()
     assert {"title_tsv", "description_tsv", "aux_tsv"} <= cols
     assert "churn" in tsv and "custom" in tsv  # english stems
-    engine = prepare_engine(pg, "auto")
+    engine = prepare_engine(pg, "auto", bm25_enabled=True)
     assert engine.name == "pg" and not engine.has_bm25
     with pg() as db:
         assert repo.bm25_rank(db, "customer churn", config=_config(), engine=engine) == []
@@ -181,7 +181,7 @@ def test_bm25_statistics_are_stale_until_refreshed(lakebase):
 @needs_lakebase
 def test_reconcile_refreshes_bm25_statistics(lakebase):
     factory, engine = lakebase
-    backend = PostgresBackend(factory, config_provider=_config)
+    backend = PostgresBackend(factory, config_provider=_config, bm25_enabled=True)
     backend.engine = engine
     extra = SearchIndexItem(id="product::new", type="data-product", feature_id="data-products",
                             title="Customer Churn Forecast", description="", link="/", tags=[], extra_data={})
@@ -286,7 +286,7 @@ def test_aux_field_counts_where_tags_are_not_indexed(lakebase):
 @needs_lakebase
 def test_restart_without_corpus_changes_skips_the_bm25_rebuild(lakebase):
     factory, engine = lakebase
-    backend = PostgresBackend(factory, config_provider=_config)
+    backend = PostgresBackend(factory, config_provider=_config, bm25_enabled=True)
     backend.engine = engine
     stats = backend.reconcile([("All", lambda: ITEMS)], is_indexable=lambda it: bool(it.feature_id))
     assert stats["inserted"] == 0 and "bm25_refresh" not in stats

@@ -141,7 +141,7 @@ def test_prepare_creates_lakebase_extensions_only_when_they_may_be_used(monkeypa
         def __exit__(self, *a):
             return False
 
-    se.prepare_engine(lambda: _Ctx(), requested)
+    se.prepare_engine(lambda: _Ctx(), requested, bm25_enabled=True)
     assert all(s.endswith(" CASCADE") for s in ddl)
     created = {s.split()[5] for s in ddl}
     assert "pg_trgm" in created

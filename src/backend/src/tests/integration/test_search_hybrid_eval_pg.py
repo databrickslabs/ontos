@@ -117,6 +117,7 @@ def test_nonsense_queries_find_nothing(pg_eval):
 def test_settings_changes_apply_on_the_next_request(pg_eval):
     backend, config = pg_eval
     target = "asset::dashboard-customer-lifetime-value-overview"
+    config.hybrid.mode = SearchMode.AUTO    # the shipped default is lexical; this test exercises hybrid
     assert target in _ranker(backend, None)("client attrition")[:5]   # auto = hybrid here
     saved = config.hybrid.model_copy()
     try:

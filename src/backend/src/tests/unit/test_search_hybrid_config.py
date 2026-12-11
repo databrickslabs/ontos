@@ -19,7 +19,7 @@ def loader(tmp_path):
 
 def test_shipped_defaults(loader):
     h = loader.load(force_reload=True).hybrid
-    assert h.mode == SearchMode.AUTO and h.rrf_k == 20 and h.candidate_limit == 50
+    assert h.mode == SearchMode.LEXICAL and h.rrf_k == 20 and h.candidate_limit == 50
     assert h.min_vector_similarity == pytest.approx(0.55)
 
 
@@ -27,7 +27,7 @@ def test_a_file_without_the_block_gets_defaults(loader):
     data = yaml.safe_load(Path(loader.config_path).read_text())
     data.pop("hybrid")
     Path(loader.config_path).write_text(yaml.safe_dump(data))
-    assert loader.load(force_reload=True).hybrid.mode == SearchMode.AUTO
+    assert loader.load(force_reload=True).hybrid.mode == SearchMode.LEXICAL
 
 
 def test_partial_update_round_trips(loader):

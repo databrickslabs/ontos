@@ -80,7 +80,9 @@ def detect_engine(conn, schema: str) -> dict[str, Any]:
         )
     ]
     engine = "lakebase" if all(e in installed for e in LAKEBASE_EXTENSIONS) else "pg"
-    bm25 = sorted(name for name, d in indexes if "lakebase_bm25" in d.lower())
+    # A <name>_ccnew copy is left by an interrupted REINDEX; it's cleaned up, not a target.
+    bm25 = sorted(name for name, d in indexes
+                  if "lakebase_bm25" in d.lower() and not name.endswith("_ccnew"))
     other = sorted(name for name, d in indexes if "lakebase_bm25" not in d.lower() and not name.endswith("_pkey"))
     return {"engine": engine, "bm25_indexes": bm25, "other_indexes": other}
 

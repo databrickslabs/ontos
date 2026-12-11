@@ -408,11 +408,15 @@ class JobsManager(ThreadBoundDb):
         params = wf_def.get('parameters')
         if not isinstance(params, dict):
             return params
-        try:
-            resolved = self.get_merged_job_parameters(workflow_id, saved_config=saved)
-        except Exception as e:
-            logger.warning(f"Could not resolve job parameters for {workflow_id}; using YAML defaults: {e}")
-            resolved = {}
+        # Same normalization as get_workflow_configuration: named default entries
+        # (e.g. tag_sync_configs) must be present for scheduled runs too.
+        if saved is not None:
+            saved = add_missing_mapped_entries(
+                saved, self.get_workflow_parameter_definitions(workflow_id)
+            )
+        # A failure surfaces (install, update, push), as before: a scheduled run with
+        # YAML-only defaults would connect to an empty database host.
+        resolved = self.get_merged_job_parameters(workflow_id, saved_config=saved)
         return [
             jobs.JobParameter(name=key, default=resolved.get(key, str(value)))
             for key, value in params.items()
@@ -622,17 +626,18 @@ class JobsManager(ThreadBoundDb):
 
         # Changes take effect on the installed job right away (scheduled runs
         # only see the job's own schedule and parameter defaults). Pushed before
-        # saving, so a failed push leaves the old configuration in place; only
-        # what changed is pushed, so an unrelated save never resets the schedule.
+        # saving, so a failed push leaves the old configuration in place. The
+        # schedule is pushed only when a schedule key changed, so an unrelated save
+        # never resets it. The parameter defaults are re-baked on every save, so the
+        # app's database connection, schema and version stay current in scheduled runs.
         current = self.get_workflow_configuration(workflow_id) or {}
 
         def changed(keys) -> bool:
             return any(_config_value(current.get(k)) != _config_value(configuration.get(k)) for k in keys)
 
-        param_keys = (set(current) | set(configuration)) - set(_SCHEDULE_CONFIG_KEYS)
         self._push_job_settings(
             workflow_id, configuration,
-            schedule=changed(_SCHEDULE_CONFIG_KEYS), parameters=changed(param_keys),
+            schedule=changed(_SCHEDULE_CONFIG_KEYS), parameters=True,
         )
 
         workflow_configuration_repo.upsert(

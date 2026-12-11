@@ -138,11 +138,15 @@ def test_other_config_changes_update_parameters_but_not_the_schedule(mgr, saved,
     assert {p.name: p.default for p in new_settings.parameters}["reindex_all"] == "True"
 
 
-def test_an_unchanged_save_doesnt_touch_the_job(mgr, saved, installed):
+def test_an_unchanged_save_keeps_the_schedule(mgr, saved, installed):
+    """A save with no schedule change re-bakes the app-derived parameter defaults
+    (database, schema, version) but leaves the schedule alone (#1095 review)."""
     installed[WF] = SimpleNamespace(job_id="99")
     saved[WF] = {"schedule_cron": "0 0 1 * * ?", "reindex_all": True}
     mgr.update_workflow_configuration(WF, {"schedule_cron": "0  0 1 * * ?", "reindex_all": True})
-    mgr._client.jobs.update.assert_not_called()
+    for call in mgr._client.jobs.update.call_args_list:
+        assert call.kwargs["new_settings"].schedule is None
+        assert "schedule" not in call.kwargs.get("fields_to_remove", [])
 
 
 def test_a_failed_push_leaves_the_saved_configuration_alone(mgr, saved, installed):

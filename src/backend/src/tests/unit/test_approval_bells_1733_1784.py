@@ -1,0 +1,194 @@
+"""The bell lists an approval only to the people it was asked of, and only while open.
+
+#1733: an approver's bell kept the approval they had already decided (the decision marker
+``handled`` was written, but the bell only hid the shared rows of #1553).
+#1784: a steward who was not asked saw other people's access approvals, decided or not.
+A group owner is not a user, so the approval for it is routed to the group's members.
+"""
+
+import json
+from datetime import datetime
+from types import SimpleNamespace
+from unittest.mock import MagicMock, patch
+
+from src.common.workflow_executor import _resolve_role_to_users, _scim_quote
+from src.controller.notifications_manager import NotificationsManager
+from src.models.notifications import Notification, NotificationType
+from src.models.users import UserInfo
+
+OWNER = 'owner@x.com'
+STEWARD = 'steward@x.com'
+APPROVER = 'approver@x.com'
+DATA_STEWARD_ROLE = 'role-steward'
+
+
+def _manager(roles=()):
+    settings_manager = MagicMock()
+    settings_manager.list_app_roles.return_value = list(roles)
+    return NotificationsManager(settings_manager=settings_manager)
+
+
+def _user(email, groups=()):
+    return UserInfo(email=email, username=email, user=email, ip='127.0.0.1', groups=list(groups))
+
+
+def _role(role_id, name, groups):
+    return SimpleNamespace(id=role_id, name=name, assigned_groups=list(groups), assigned_users=[])
+
+
+def _approval(recipient, *, handled=False, role_id=None, execution_id='exec-1'):
+    payload = {'execution_id': execution_id, 'step_id': 'approve', 'entity_type': 'access_grant'}
+    if handled:
+        payload.update({'handled': True, 'decision': 'approved', 'handled_by': APPROVER})
+    return Notification(
+        id=f'n-{recipient}-{handled}', created_at=datetime.utcnow(),
+        type=NotificationType.ACTION_REQUIRED, title='Approval Required',
+        recipient=recipient, recipient_role_id=role_id,
+        action_type='workflow_approval', action_payload=json.dumps(payload),
+        read=handled,
+    )
+
+
+def _listed(manager, rows, user):
+    manager._repo = MagicMock()
+    manager._repo.get_addressed_to.return_value = [_as_db(n) for n in rows]
+    return [n.id for n in manager.get_notifications(db=None, user_info=user)]
+
+
+def _as_db(notification):
+    """The DB row the repository hands the manager (payload as stored JSON text)."""
+    row = SimpleNamespace(**notification.model_dump())
+    row.action_payload = notification.action_payload if isinstance(
+        notification.action_payload, str,
+    ) else json.dumps(notification.action_payload)
+    return row
+
+
+class TestDecidedApprovalLeavesTheBell:
+    """#1733: once an approval is decided, nobody's bell lists it."""
+
+    def test_the_approver_does_not_see_their_decided_approval(self):
+        decided = _approval(APPROVER, handled=True)
+
+        assert _listed(_manager(), [decided], _user(APPROVER)) == []
+
+    def test_the_approver_still_sees_an_open_approval(self):
+        open_row = _approval(APPROVER)
+
+        assert _listed(_manager(), [open_row], _user(APPROVER)) == [open_row.id]
+
+    def test_another_recipient_drops_it_once_it_is_decided(self):
+        """Another approver of the same step (a role member) loses the item too."""
+        role_row = _approval('DataSteward', role_id=DATA_STEWARD_ROLE)
+        decided = _approval('DataSteward', handled=True, role_id=DATA_STEWARD_ROLE)
+        roles = [_role(DATA_STEWARD_ROLE, 'DataSteward', ['stewards'])]
+
+        assert _listed(_manager(roles), [decided], _user(STEWARD, ['stewards'])) == []
+        assert _listed(_manager(roles), [role_row], _user(STEWARD, ['stewards'])) == [role_row.id]
+
+
+class TestApprovalsGoOnlyToTheirApprovers:
+    """#1784: a steward who was not asked gets no approval for the owner."""
+
+    def test_a_steward_who_is_not_the_approver_does_not_see_the_owners_approval(self):
+        roles = [_role(DATA_STEWARD_ROLE, 'DataSteward', ['stewards'])]
+        owners_approval = _approval(OWNER)
+        owners_decided = _approval(OWNER, handled=True)
+
+        steward = _user(STEWARD, ['stewards'])
+        assert _listed(_manager(roles), [owners_approval], steward) == []
+        assert _listed(_manager(roles), [owners_decided], steward) == []
+
+    def test_the_owner_does_not_see_the_decided_approval_either(self):
+        assert _listed(_manager(), [_approval(OWNER, handled=True)], _user(OWNER)) == []
+
+
+def _owner_context():
+    return SimpleNamespace(
+        user_email='requester@x.com', entity={}, entity_type='data_product',
+        entity_id='product-1', entity_name='Product',
+    )
+
+
+def _workspace(members):
+    """A workspace client whose one group has ``members`` (``{user id: user name}``)."""
+    ws = MagicMock()
+    ws.groups.list.return_value = [
+        SimpleNamespace(members=[SimpleNamespace(value=uid) for uid in members]),
+    ]
+    ws.users.get.side_effect = lambda uid: SimpleNamespace(user_name=members[uid])
+    return ws
+
+
+class TestGroupOwnersAreExpanded:
+    """#1784: a group owner is not a user, so its members are the owners; stewards get the
+    approval only when nobody resolves (the existing fallback)."""
+
+    REPO = 'src.repositories.entity_owners_repository'
+    WS = 'src.common.workspace_client.get_workspace_client'
+
+    def _resolve(self, db_session, role, *, owner_emails=(), groups=('Product Owners',), ws=None):
+        with patch(f'{self.REPO}.resolve_owner_emails', return_value=list(owner_emails)), \
+                patch(f'{self.REPO}.resolve_owner_group_names', return_value=list(groups)), \
+                patch(self.WS, return_value=ws):
+            return _resolve_role_to_users(db_session, role, _owner_context())
+
+    def test_a_group_owner_routes_the_approval_to_its_members(self, db_session):
+        ws = _workspace({'1': 'ana@x.com', '2': 'ben@x.com'})
+
+        resolved = self._resolve(db_session, 'ContractApprover', ws=ws)
+
+        assert resolved == [('ana@x.com', None), ('ben@x.com', None)]
+        ws.groups.list.assert_called_once()
+
+    def test_the_entity_owner_token_expands_group_owners_too(self, db_session):
+        ws = _workspace({'1': 'ana@x.com'})
+
+        assert self._resolve(db_session, 'entity_owner', ws=ws) == [('ana@x.com', None)]
+
+    def test_a_group_owner_whose_only_member_is_the_requester_falls_back(self, db_session):
+        ws = _workspace({'1': 'requester@x.com'})
+
+        resolved = self._resolve(db_session, 'ContractApprover', ws=ws)
+
+        assert resolved == [('DataSteward', None), ('Admin', None)]
+
+    def test_an_unresolvable_group_falls_back_to_stewards_and_admins(self, db_session):
+        ws = MagicMock()
+        ws.groups.list.side_effect = RuntimeError('SCIM unavailable')
+
+        resolved = self._resolve(db_session, 'ContractApprover', ws=ws)
+
+        assert resolved == [('DataSteward', None), ('Admin', None)]
+
+    def test_no_workspace_client_falls_back_to_stewards_and_admins(self, db_session):
+        with patch(f'{self.REPO}.resolve_owner_emails', return_value=[]), \
+                patch(f'{self.REPO}.resolve_owner_group_names', return_value=['Product Owners']), \
+                patch(self.WS, side_effect=RuntimeError('no client')):
+            resolved = _resolve_role_to_users(db_session, 'ContractApprover', _owner_context())
+
+        assert resolved == [('DataSteward', None), ('Admin', None)]
+
+    def test_a_user_owner_and_a_group_owner_both_get_it_without_duplicates(self, db_session):
+        ws = _workspace({'1': 'ana@x.com', '2': 'cy@x.com'})
+
+        resolved = self._resolve(
+            db_session, 'ContractApprover', owner_emails=['ana@x.com'], ws=ws,
+        )
+
+        assert resolved == [('ana@x.com', None), ('cy@x.com', None)]
+
+    def test_no_group_owner_means_no_workspace_lookup(self, db_session):
+        ws = _workspace({'1': 'ana@x.com'})
+
+        resolved = self._resolve(
+            db_session, 'ContractApprover', owner_emails=['ana@x.com'], groups=(), ws=ws,
+        )
+
+        assert resolved == [('ana@x.com', None)]
+        ws.groups.list.assert_not_called()
+
+
+def test_group_names_are_quoted_for_the_scim_filter():
+    assert _scim_quote('Product Owners') == '"Product Owners"'
+    assert _scim_quote('a"b\\c') == '"a\\"b\\\\c"'

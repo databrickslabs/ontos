@@ -911,8 +911,10 @@ class TestSharedTargetDecidedInReverseOrder:
         first = _decide(client, as_user, CARL, execution_id)
         assert first.json()['status'] == 'paused', first.text
 
-        assert _bell(client, as_user, CARL, execution_id) == {first_role.id: 1}
-        assert _bell(client, as_user, DORA, execution_id) == {second_role.id: 1}
+        # Both decided their rows; Eve's step still waits, so the rows of the decided
+        # approvers leave their bells (#1733) and nothing else is listed for them
+        assert _bell(client, as_user, CARL, execution_id) == {}
+        assert _bell(client, as_user, DORA, execution_id) == {}
 
     def test_also_when_the_deciders_decision_ends_the_step(self, client, as_user, db_session):
         first_role = _role_with_users(db_session, ['carl@example.com'])
@@ -925,8 +927,9 @@ class TestSharedTargetDecidedInReverseOrder:
         last = _decide(client, as_user, CARL, execution_id)
         assert last.json()['status'] == 'succeeded', last.text
 
-        assert _bell(client, as_user, CARL, execution_id) == {first_role.id: 1}
-        assert _bell(client, as_user, DORA, execution_id) == {second_role.id: 1}
+        # The step is decided: its approvals leave every bell (#1733)
+        assert _bell(client, as_user, CARL, execution_id) == {}
+        assert _bell(client, as_user, DORA, execution_id) == {}
 
     def test_a_decision_in_a_loop_back_round_leaves_the_earlier_round_alone(
         self, client, as_user, db_session,
@@ -962,8 +965,9 @@ class TestSharedTargetDecidedInReverseOrder:
         # Round 2: Carl fills the role, Eve still has to decide
         assert _decide(client, as_user, CARL, execution_id).json()['status'] == 'paused'
 
-        # Round 1's role row (Dora's) and round 2's (Carl's own decision)
-        assert _bell(client, as_user, CARL, execution_id) == {role.id: 2}
+        # Round 2 is decided by Carl, so his round-2 rows leave his bell; round 1's
+        # role row (Dora's round) is still open for him, as the step still waits for Eve
+        assert _bell(client, as_user, CARL, execution_id) == {role.id: 1}
 
     @staticmethod
     def _looping_execution(client, as_user, approvers):
@@ -1014,7 +1018,8 @@ class TestSharedTargetDecidedInReverseOrder:
 
     def test_a_member_who_decided_nothing_is_not_recorded(self, client, as_user, db_session):
         """Carl's call ends the step on a stored rejection, his role already filled by Dora:
-        he decided nothing, so the role row stays in his bell."""
+        he decided nothing (not recorded in ``decided_by_users``), and the step is decided,
+        so the role row leaves his bell like every decided approval (#1733)."""
         from src.db_models.process_workflows import WorkflowStepExecutionDb
 
         role = _role_with_users(db_session, ['carl@example.com', 'dora@example.com'])
@@ -1036,4 +1041,4 @@ class TestSharedTargetDecidedInReverseOrder:
         response = _decide(client, as_user, CARL, execution_id)
         assert response.json()['status'] == 'failed', response.text
 
-        assert _bell(client, as_user, CARL, execution_id) == {role.id: 1}
+        assert _bell(client, as_user, CARL, execution_id) == {}

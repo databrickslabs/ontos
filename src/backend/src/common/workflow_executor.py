@@ -1144,10 +1144,77 @@ def _log_requester_fallback(context: 'StepContext') -> None:
 
 
 def _entity_owner_emails(db: Session, context: 'StepContext') -> List[str]:
-    """Owners of the trigger entity (see ``resolve_owner_emails``)."""
+    """Owners of the trigger entity (see ``resolve_owner_emails``), group owners expanded."""
     from src.repositories.entity_owners_repository import resolve_owner_emails
 
-    return resolve_owner_emails(db, *_underlying_entity(context))
+    entity_type, entity_id = _underlying_entity(context)
+    return _with_group_owner_members(
+        db, entity_type, entity_id, resolve_owner_emails(db, entity_type, entity_id),
+    )
+
+
+def _scim_quote(value: str) -> str:
+    """``value`` as a quoted SCIM string literal (backslash and double quote escaped)."""
+    return '"' + value.replace('\\', '\\\\').replace('"', '\\"') + '"'
+
+
+def _group_member_user_names(group_names: List[str]) -> List[str]:
+    """User names of the direct members of the groups, looked up in the workspace.
+
+    The same lookup as the reviewer of a role (``ws.groups`` then ``ws.users``).
+    A group that can't be read adds nobody: the caller then falls back.
+    """
+    from src.common.workspace_client import get_workspace_client
+
+    try:
+        ws = get_workspace_client()
+    except Exception:
+        logger.warning("Owner groups %s not expanded: no workspace client", group_names, exc_info=True)
+        return []
+    user_names: List[str] = []
+    for group_name in group_names:
+        try:
+            groups = list(ws.groups.list(
+                filter=f'displayName eq {_scim_quote(group_name)}', attributes='members',
+            ))
+        except Exception:
+            logger.warning("Failed to look up owner group %s", group_name, exc_info=True)
+            continue
+        for group in groups[:1]:
+            for member in getattr(group, 'members', None) or []:
+                member_id = getattr(member, 'value', None)
+                if not member_id:
+                    continue
+                try:
+                    user = ws.users.get(member_id)
+                except Exception:
+                    logger.warning("Failed to resolve member of owner group %s", group_name, exc_info=True)
+                    continue
+                if user and user.user_name:
+                    user_names.append(user.user_name)
+    return user_names
+
+
+def _with_group_owner_members(
+    db: Session, entity_type: str, entity_id: str, emails: List[str],
+) -> List[str]:
+    """``emails`` plus the direct members of the owner team's groups (#1784).
+
+    A group is not a user: the approval addressed to it would reach nobody, and
+    ``resolve_owner_emails`` skips it. Its members are the owners instead.
+    """
+    from src.repositories.entity_owners_repository import resolve_owner_group_names
+
+    group_names = resolve_owner_group_names(db, entity_type, entity_id)
+    if not group_names:
+        return list(emails)
+    merged = list(emails)
+    seen = {email.lower() for email in merged}
+    for user_name in _group_member_user_names(group_names):
+        if user_name.lower() not in seen:
+            seen.add(user_name.lower())
+            merged.append(user_name)
+    return merged
 
 
 # Approver tokens used by the default workflows that have no app role in a
@@ -1192,7 +1259,9 @@ def _owner_approvers(
     if role_name == 'DomainOwner':
         emails = resolve_domain_owner_emails(db, entity_type, entity_id)
     else:
-        emails = resolve_owner_emails(db, entity_type, entity_id)
+        emails = _with_group_owner_members(
+            db, entity_type, entity_id, resolve_owner_emails(db, entity_type, entity_id),
+        )
     # The requester is often an owner; they must not approve their own request.
     requester = (_requester_email(context) or '').lower()
     emails = [email for email in emails if email.lower() != requester]

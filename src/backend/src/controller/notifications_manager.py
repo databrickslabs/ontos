@@ -7,7 +7,7 @@ from pydantic import ValidationError # Import for error handling
 
 from src.common.api_errors import CodedValueError
 from src.common.timestamps import utc_now
-from src.common.workflow_approvals import has_decided
+from src.common.workflow_approvals import decided_for, is_handled
 from src.models.notifications import Notification, NotificationType # Import the enum too
 # Import SettingsManager for role lookups
 from typing import TYPE_CHECKING
@@ -210,6 +210,8 @@ class NotificationsManager:
             keys=membership.recipient_keys() if membership else None,
             history_limit=BELL_HISTORY_LIMIT,
         )
+        # The paused steps, read only when a handled approval needs them (see decided_for)
+        waiting: Optional[Dict[str, str]] = None
         
         # Convert DB models to Pydantic models (handling potential errors)
         all_notifications_api: List[Notification] = []
@@ -232,15 +234,21 @@ class NotificationsManager:
                 n.recipient_role_name = target_role.name
             # Broadcast: no recipient and no known role
             broadcast = not n.recipient and membership.role_of(None, n.recipient_role_id) is None
-            # A role or group approval shared with others: not this user's once they
-            # decided its step through another target (one decision per person, #1552)
-            if n.action_type == 'workflow_approval' and has_decided(n, user_info):
+            if not (broadcast or membership.is_recipient(n.recipient, n.recipient_role_id)):
                 continue
-            if broadcast or membership.is_recipient(n.recipient, n.recipient_role_id):
-                # Ontos admins can delete any notification they can see
-                if ontos_admin:
-                    n.can_delete = True
-                filtered_notifications.append(n)
+            # A role or group approval shared with others: not this user's once they
+            # decided its step through another target (one decision per person, #1552).
+            # A decided approval leaves the bell once its step is decided (#1733, #1784);
+            # a shared row of a step still waiting for other approvers stays open for them
+            if n.action_type == 'workflow_approval':
+                if waiting is None and is_handled(n):
+                    waiting = self._repo.paused_steps(db)
+                if decided_for(n, user_info, waiting):
+                    continue
+            # Ontos admins can delete any notification they can see
+            if ontos_admin:
+                n.can_delete = True
+            filtered_notifications.append(n)
 
         # Newest first, id breaking a tie, as the repository orders each part
         filtered_notifications.sort(key=lambda x: (x.created_at, x.id), reverse=True)

@@ -12,6 +12,7 @@ backends are interchangeable and MCP tools / the REST route need no changes.
 from __future__ import annotations
 
 import json
+import uuid
 from typing import Any, Dict, Iterable, List, Optional
 
 from sqlalchemy import text
@@ -296,21 +297,31 @@ def search(
             return _empty(query, limit, offset)
         prefix, sparams, order_by = _matches_cte(config, tokens, where)
         params.update(sparams)
-        rel = "matches"
+        # Score once: the matched rows go into a transaction-scoped temp table that
+        # the page query, the count and every facet query read. Without it each of
+        # those statements re-runs the scoring CTE (one search = 6-7 scorings).
+        rel = f"search_matches_{uuid.uuid4().hex[:12]}"
+        db.execute(text(f"CREATE TEMP TABLE {rel} ON COMMIT DROP AS {prefix}SELECT * FROM matches"), params)
+        prefix = ""
         sql = (
-            f"{prefix}SELECT *, count(*) OVER() AS total_count FROM matches "
+            f"SELECT *, count(*) OVER() AS total_count FROM {rel} "
             f"ORDER BY {order_by} LIMIT :limit OFFSET :offset"
         )
         with_score = True
 
-    rows = list(db.execute(text(sql), {**params, **page}))
-    if rows:
-        total = int(rows[0]._mapping["total_count"])
-    elif offset > 0:  # page past the end: the window count has no row to ride on
-        total = int(db.execute(text(f"{prefix}SELECT count(*) FROM {rel} AS r"), params).scalar() or 0)
-    else:
-        total = 0
-    results = [_row_to_result(r, with_score=with_score, fields=fields) for r in rows]
+    try:
+        rows = list(db.execute(text(sql), {**params, **page}))
+        if rows:
+            total = int(rows[0]._mapping["total_count"])
+        elif offset > 0:  # page past the end: the window count has no row to ride on
+            total = int(db.execute(text(f"{prefix}SELECT count(*) FROM {rel} AS r"), params).scalar() or 0)
+        else:
+            total = 0
+        results = [_row_to_result(r, with_score=with_score, fields=fields) for r in rows]
+        facets = _facets(db, prefix, rel, params) if include_facets else {}
+    finally:
+        if with_score:
+            db.execute(text(f"DROP TABLE IF EXISTS {rel}"))
 
     return {
         "results": results,
@@ -319,7 +330,7 @@ def search(
         "offset": offset,
         "limit": limit,
         "has_more": (offset + len(results)) < total,
-        "facets": _facets(db, prefix, rel, params) if include_facets else {},
+        "facets": facets,
         "query": query,
     }
 

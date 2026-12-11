@@ -228,3 +228,27 @@ def test_search_index_items_types_filter_applies_before_limit(pg_session):
     tagged = repo.search_index_items(pg_session, "tag:x", types=["data-product"])
     assert tagged == []
     assert set(repo.indexed_types(pg_session)) == {"glossary-term", "data-product"}
+
+
+def test_search_scores_once_per_request(seeded):
+    """The scored match set is materialized once; the page, count and every facet
+    query read it. Counting scoring statements pins the single-scoring contract."""
+    from sqlalchemy import event
+
+    statements = []
+
+    def _record(conn, cursor, statement, parameters, context, executemany):
+        statements.append(statement)
+
+    engine = seeded.get_bind()
+    event.listen(engine, "before_cursor_execute", _record)
+    try:
+        out = repo.search(seeded, "customer")
+    finally:
+        event.remove(engine, "before_cursor_execute", _record)
+
+    assert out["results"]
+    assert out["facets"].get("type")
+    scoring = [s for s in statements if "WITH b AS" in s]
+    assert len(scoring) == 1, scoring
+    assert sum("search_matches_" in s for s in statements) >= 2

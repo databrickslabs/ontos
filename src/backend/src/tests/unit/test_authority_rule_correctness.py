@@ -337,6 +337,17 @@ def test_a_ctx_read_of_a_scope_key_is_refused_with_the_req_hint(db_session):
     db_session.rollback()
 
 
+def test_a_typed_scope_operand_hints_its_canonical_request_key(db_session):
+    """``arf:actor`` is read as ``actor_identity``, so the hint names that key (#1779)."""
+    mgr = AuthorityResolutionManager()
+    with pytest.raises(arule.UnknownParameterError) as exc:
+        _ar(mgr, db_session, slug="typed-scope", params={},
+            scope=[{"leftOperand": "arf:actor", "operator": "eq", "rightOperand": "alice"}],
+            criteria=[{"name": "Who", "rule": "ASSERT ctx.actor_identity = 'alice'"}])
+    assert "The request supplies 'actor_identity'" in str(exc.value)
+    db_session.rollback()
+
+
 def test_a_ctx_read_that_is_no_request_field_has_no_req_hint():
     with pytest.raises(arule.UnknownParameterError) as exc:
         arule.check_parameter_references(["ASSERT ctx.cap = 1"], known=[], request_fields=["value"])

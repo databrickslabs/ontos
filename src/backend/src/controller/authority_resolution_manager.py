@@ -1640,7 +1640,10 @@ class AuthorityResolutionManager(SearchableAsset):
             texts += [row.rule for row in authority_criterion_repo.list_for_relation(db, relation_id=relation_id)]
         else:
             texts += [row["rule"] for row in criteria_rows]
-        request_fields = [s.get("leftOperand") for s in normalized["scope"] if isinstance(s, dict)]
+        request_fields = [
+            arule.scope_key(s["leftOperand"]) for s in normalized["scope"]
+            if isinstance(s, dict) and s.get("leftOperand")
+        ]
         arule.check_parameter_references(texts, known, request_fields)
         unknown_facts = adm.unknown_fact_references(texts)
         if unknown_facts:

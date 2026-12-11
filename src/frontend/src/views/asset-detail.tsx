@@ -43,6 +43,7 @@ import EntityQualityPanel from '@/components/quality/entity-quality-panel';
 import ConceptSelectDialog from '@/components/semantic/concept-select-dialog';
 import LinkedConceptChips from '@/components/semantic/linked-concept-chips';
 import { assetDetailHandlerFor, unclaimedProperties } from '@/components/assets/detail-panels/registry';
+import { DownstreamUseHint } from '@/components/assets/detail-panels/downstream-use-hint';
 import {
   GenericPropertiesPanel, StoragePropertiesPanel,
 } from '@/components/assets/detail-panels/generic-properties-panel';
@@ -75,6 +76,8 @@ export default function AssetDetailView() {
   const [semanticLinks, setSemanticLinks] = useState<EntitySemanticLink[]>([]);
   const [iriDialogOpen, setIriDialogOpen] = useState(false);
   const [isDescriptionResetOpen, setIsDescriptionResetOpen] = useState(false);
+  // Bumped to reload the Relationships panels (after a lineage refresh linked assets)
+  const [relationshipsVersion, setRelationshipsVersion] = useState(0);
 
   const { get: apiGet, post: apiPost, delete: apiDelete } = useApi();
   const { t, i18n } = useTranslation(['assets', 'common']);
@@ -200,6 +203,18 @@ export default function AssetDetailView() {
     }
     return () => { setStaticSegments([]); setDynamicTitle(null); };
   }, [asset, setStaticSegments, setDynamicTitle]);
+
+  // Downstream Use lineage found that isn't in Ontos, under the Relationships panels
+  const downstreamUseHint = asset ? (
+    <DownstreamUseHint
+      asset={asset}
+      canWrite={canWrite}
+      onRefreshed={() => {
+        fetchAsset(true);
+        setRelationshipsVersion((v) => v + 1);
+      }}
+    />
+  ) : null;
 
   if (loading) {
     // Asset Detail uses a tabbed layout (Overview / Relationships / Lineage /
@@ -457,10 +472,12 @@ export default function AssetDetailView() {
 
           {/* Quick relationship summary on overview */}
           <EntityTreePanel
+            key={`overview-${relationshipsVersion}`}
             entityType={ontologyTypeName}
             entityId={asset.id}
             title={t('assets:detail.tabs.relationships')}
             canEdit={canWrite}
+            footer={downstreamUseHint}
           />
         </TabsContent>
 
@@ -485,10 +502,12 @@ export default function AssetDetailView() {
           </div>
           {relViewMode === 'table' ? (
             <EntityTreePanel
+              key={`all-${relationshipsVersion}`}
               entityType={ontologyTypeName}
               entityId={asset.id}
               title={t('assets:detail.allRelationships')}
               canEdit={canWrite}
+              footer={downstreamUseHint}
             />
           ) : (
             <BusinessLineageGraph

@@ -576,7 +576,10 @@
     "thisAsset": "このアセット",
     "removeRelationshipTooltip": "関係を削除",
     "removeRelationshipTitle": "関係を削除",
-    "removeConfirm": "この関係を削除してもよろしいですか？この操作は元に戻せません。"
+    "removeConfirm": "この関係を削除してもよろしいですか？この操作は元に戻せません。",
+    "inverse": {
+      "consumesFrom": "利用元"
+    }
   },
   "entityVersionPicker": {
     "latestSuffix": "{{name}}（最新）",

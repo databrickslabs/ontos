@@ -430,6 +430,15 @@
           "dimension": "Dimensione"
         },
         "expression": "Espressione"
+      },
+      "downstreamUse": {
+        "notInOntos_one": "{{count}} altro utilizzo a valle non in Ontos",
+        "notInOntos_other": "{{count}} altri utilizzi a valle non in Ontos",
+        "import": "Importa",
+        "refresh": "Aggiorna dalla lineage",
+        "refreshed": "Lineage letta: {{linked}} collegati, {{unresolved}} non in Ontos",
+        "refreshFailed": "Impossibile leggere la lineage",
+        "lineageUnavailable": "La lineage di Unity Catalog non è disponibile: verifica il SQL warehouse e l'accesso dell'app a system.access.table_lineage."
       }
     }
   },

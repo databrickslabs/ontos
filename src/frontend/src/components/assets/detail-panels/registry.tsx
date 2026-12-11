@@ -27,8 +27,9 @@ export interface AssetDetailHandler {
   panels: (ctx: AssetDetailPanelContext) => AssetDetailPanel[];
 }
 
-/** Property keys no panel lays out as business metadata (they have panels of their own). */
-export const ALWAYS_CLAIMED = ['storage_properties'] as const;
+/** Property keys no panel lays out as business metadata (they have panels of their own:
+ * Storage properties, and the Downstream Use hint under Relationships). */
+export const ALWAYS_CLAIMED = ['storage_properties', 'downstream_unresolved'] as const;
 
 // Keyed by the asset type's name (AssetRead.asset_type_name)
 const HANDLERS: Record<string, AssetDetailHandler> = {

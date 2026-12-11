@@ -430,6 +430,15 @@
           "dimension": "Dimensie"
         },
         "expression": "Expressie"
+      },
+      "downstreamUse": {
+        "notInOntos_one": "Nog {{count}} downstream gebruik niet in Ontos",
+        "notInOntos_other": "Nog {{count}} downstream gebruiken niet in Ontos",
+        "import": "Importeren",
+        "refresh": "Vernieuwen uit lineage",
+        "refreshed": "Lineage gelezen: {{linked}} gekoppeld, {{unresolved}} niet in Ontos",
+        "refreshFailed": "De lineage kon niet worden gelezen",
+        "lineageUnavailable": "Unity Catalog-lineage is niet beschikbaar: controleer het SQL-warehouse en de toegang van de app tot system.access.table_lineage."
       }
     }
   },

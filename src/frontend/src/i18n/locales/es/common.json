@@ -576,7 +576,10 @@
     "thisAsset": "este activo",
     "removeRelationshipTooltip": "Quitar relación",
     "removeRelationshipTitle": "Quitar relación",
-    "removeConfirm": "¿Seguro que desea quitar esta relación? Esta acción no se puede deshacer."
+    "removeConfirm": "¿Seguro que desea quitar esta relación? Esta acción no se puede deshacer.",
+    "inverse": {
+      "consumesFrom": "Usado por"
+    }
   },
   "entityVersionPicker": {
     "latestSuffix": "{{name}} (más reciente)",

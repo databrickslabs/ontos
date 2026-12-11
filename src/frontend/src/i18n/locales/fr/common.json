@@ -576,7 +576,10 @@
     "thisAsset": "cet actif",
     "removeRelationshipTooltip": "Supprimer la relation",
     "removeRelationshipTitle": "Supprimer la relation",
-    "removeConfirm": "Êtes-vous sûr de vouloir supprimer cette relation ? Cette action ne peut pas être annulée."
+    "removeConfirm": "Êtes-vous sûr de vouloir supprimer cette relation ? Cette action ne peut pas être annulée.",
+    "inverse": {
+      "consumesFrom": "Utilisé par"
+    }
   },
   "entityVersionPicker": {
     "latestSuffix": "{{name}} (dernière)",

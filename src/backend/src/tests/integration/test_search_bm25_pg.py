@@ -201,7 +201,8 @@ def test_upsert_counts_only_new_rows(pg):
 
 
 def test_reconcile_reports_inserts_so_restarts_skip_the_bm25_rebuild(pg):
-    backend = PostgresBackend(pg, config_provider=_config)
+    # The refresh runs only with SEARCH_BM25_ENABLED (#1094); this test turns it on.
+    backend = PostgresBackend(pg, config_provider=_config, bm25_enabled=True)
     first = backend.reconcile([("All", lambda: ITEMS)], is_indexable=lambda it: True)
     second = backend.reconcile([("All", lambda: ITEMS)], is_indexable=lambda it: True)
     assert first["inserted"] == len(ITEMS) and "bm25_refresh" in first

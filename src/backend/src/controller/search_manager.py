@@ -79,6 +79,7 @@ class SearchManager:
         # Choose the backend from settings ("memory" default, "postgres" = DB-backed FTS).
         engine_name, trgm_threshold = "auto", 0.45
         self._backfill_wait_seconds, self._backfill_batch_size = 30.0, 500
+        self._bm25_enabled = False  # SEARCH_BM25_ENABLED, off by default (#1094)
         try:
             from src.common.config import get_settings
             settings = get_settings()
@@ -87,6 +88,7 @@ class SearchManager:
             trgm_threshold = settings.SEARCH_TRGM_THRESHOLD
             self._backfill_wait_seconds = settings.SEARCH_BACKFILL_WAIT_SECONDS
             self._backfill_batch_size = settings.SEARCH_BACKFILL_BATCH_SIZE
+            self._bm25_enabled = bool(getattr(settings, "SEARCH_BM25_ENABLED", False))
         except Exception:
             backend_name = "memory"
         self._backend_requested = (backend_name or "memory").strip().lower()

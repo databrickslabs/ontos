@@ -65,12 +65,13 @@ _UPSERT_COLS = (
 _CONTENT_COLS = _UPSERT_COLS[1:]
 
 
-def upsert_documents(db: Session, items: Iterable[SearchIndexItem]) -> int:
+def upsert_documents(db: Session, items: Iterable[SearchIndexItem], *, count_inserted: bool = False) -> int:
     """Insert or update search_documents rows for the given items, in one
     statement. Rows whose content is unchanged are left alone (no write, and
     ``updated_at`` keeps meaning "content last changed"), so a reconcile that
     re-sends the whole catalog only writes what actually differs. Returns the
-    number of distinct items sent."""
+    number of distinct items sent, or with ``count_inserted`` only the rows that
+    were newly inserted (updates of existing rows don't count)."""
     by_id: Dict[str, SearchIndexItem] = {}
     for item in items:
         by_id[item.id] = item  # last one wins; ON CONFLICT can't touch a row twice
@@ -94,9 +95,12 @@ def upsert_documents(db: Session, items: Iterable[SearchIndexItem]) -> int:
             updated_at = now()
         WHERE ({", ".join(f"search_documents.{c}" for c in _CONTENT_COLS)})
               IS DISTINCT FROM ({", ".join(f"EXCLUDED.{c}" for c in _CONTENT_COLS)})
+        RETURNING (xmax = 0) AS inserted
         """
     )
-    db.execute(stmt, {
+    # RETURNING only the rows this statement wrote (the WHERE skips unchanged rows);
+    # xmax = 0 marks a freshly inserted row.
+    written = db.execute(stmt, {
         "id": [it.id for it in rows],
         "entity_id": [_entity_id(it.id) for it in rows],
         "type": [it.type for it in rows],
@@ -107,7 +111,9 @@ def upsert_documents(db: Session, items: Iterable[SearchIndexItem]) -> int:
         "tags": [json.dumps([str(t) for t in (it.tags or [])]) for it in rows],
         "extra_data": [json.dumps(it.extra_data or {}) for it in rows],
         "link": [it.link for it in rows],
-    })
+    }).all()
+    if count_inserted:
+        return sum(1 for r in written if r[0])
     return len(rows)
 
 

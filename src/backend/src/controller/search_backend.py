@@ -185,7 +185,9 @@ class PostgresBackend(SearchBackend):
         engine_name: str = "auto",
         trgm_threshold: float = 0.45,
         on_failure: Optional[Callable[[Any, Exception], None]] = None,
+        bm25_enabled: bool = False,
     ):
+        self._bm25_enabled = bool(bm25_enabled)
         # session_factory() -> context manager yielding a Session (get_db_session).
         # config_provider() -> the current SearchConfig (hot-reloaded per call), so
         # Settings changes apply on the next query without a reindex.
@@ -316,7 +318,10 @@ class PostgresBackend(SearchBackend):
             return search_repository.indexed_types(db)
     def bm25_rank(self, query, *, type_filter=None, filters=None, allowed_features=None,
                   limit=100) -> List[Tuple[str, float]]:
-        """BM25 ranked list (lakebase engine only, else ``[]``); input for hybrid fusion (#1061)."""
+        """BM25 ranked list (lakebase engine only, else ``[]``); input for hybrid fusion (#1061).
+        Off unless ``SEARCH_BM25_ENABLED``: then nothing is queried and the result is ``[]``."""
+        if not self._bm25_enabled:
+            return []
         from src.repositories import search_repository
         try:
             with self._session_factory() as db:
@@ -409,7 +414,7 @@ class PostgresBackend(SearchBackend):
         from src.repositories import search_repository as repo
         started = time.monotonic()
         stats: Dict[str, Any] = {
-            "status": "done", "upserted": 0, "removed": 0, "failed_sources": [],
+            "status": "done", "upserted": 0, "inserted": 0, "removed": 0, "failed_sources": [],
         }
         with PostgresBackend._reconcile_lock:
             if not self._prepared:
@@ -424,7 +429,10 @@ class PostgresBackend(SearchBackend):
                     self._reconcile_sources(repo, list(sources), is_indexable, batch_size, stats)
                     # BM25 corpus statistics are fixed at index build time; refresh them after
                     # loading rows (no-op off the lakebase engine).
-                    if stats["upserted"] or stats["removed"]:
+                    # BM25 statistics follow the corpus: refresh when documents were added or
+                    # removed. Edits of existing rows wait for the scheduled reindex job, so a
+                    # restart with no new documents doesn't rebuild.
+                    if self._bm25_enabled and (stats["inserted"] or stats["removed"]):
                         try:
                             stats["bm25_refresh"] = self.refresh_bm25_statistics()
                         except Exception as e:
@@ -452,7 +460,7 @@ class PostgresBackend(SearchBackend):
                     batch = [it for it in items[i:i + batch_size]
                              if it.id not in dirty and it.type not in dirty_types]
                     with self._session_factory() as db:
-                        repo.upsert_documents(db, batch)
+                        stats["inserted"] += repo.upsert_documents(db, batch, count_inserted=True)
                 stats["upserted"] += len(items)
                 logger.info(f"Search reconcile: {name} {len(items)} items ({n}/{len(sources)}).")
             except Exception as e:
@@ -507,6 +515,7 @@ def create_backend(
             get_db_session, config_provider=lambda: manager.config,
             engine_name=engine_name, trgm_threshold=trgm_threshold,
             on_failure=getattr(manager, "_postgres_failed", None),
+            bm25_enabled=bool(getattr(manager, "_bm25_enabled", False)),
         )
     logger.info("SearchManager using InMemoryBackend (in-process index).")
     return InMemoryBackend(manager)

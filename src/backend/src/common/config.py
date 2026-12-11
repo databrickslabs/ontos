@@ -164,6 +164,9 @@ class Settings(BaseSettings):
     SEARCH_BACKFILL_WAIT_SECONDS: float = Field(30.0, env='SEARCH_BACKFILL_WAIT_SECONDS')
     # Rows per upsert transaction during the reconcile.
     SEARCH_BACKFILL_BATCH_SIZE: int = Field(500, env='SEARCH_BACKFILL_BATCH_SIZE')
+    # BM25 ranked list (lakebase engine only): a hybrid-fusion input (#1059/#1061). Off by
+    # default; when off, the BM25 path is never called and search results don't change.
+    SEARCH_BM25_ENABLED: bool = Field(False, env='SEARCH_BM25_ENABLED')
 
     # Workflow scheduler (#941): runs active workflows with a `scheduled` trigger.
     # No fixed polling: the thread sleeps until the next known slot and reads the

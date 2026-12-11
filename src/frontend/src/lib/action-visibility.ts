@@ -6,7 +6,7 @@
  *   - Approve / Reject  -> ApprovalChecker('CONTRACTS') (approval privilege)
  *   - Clone, New Version, Edit Metadata, Delete (contracts) -> data-contracts READ_WRITE
  *   - Delete (products) -> data-products ADMIN
- *   - Create Genie Space, New Version (products) -> canModify (write + ownership/status)
+ *   - Create Genie Agent, New Version (products) -> canModify (write + ownership/status)
  */
 
 export interface ContractActionInput {

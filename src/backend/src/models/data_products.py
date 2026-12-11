@@ -645,8 +645,8 @@ class DataProduct(BaseModel):
 # ============================================================================
 
 class GenieSpaceRequest(BaseModel):
-    """Request model for initiating Genie Space creation."""
-    product_ids: List[str] = Field(..., description="List of Data Product IDs to include in the Genie Space")
+    """Request model for initiating Genie Agent creation."""
+    product_ids: List[str] = Field(..., description="List of Data Product IDs to include in the Genie Agent")
 
 
 class NewVersionRequest(BaseModel):

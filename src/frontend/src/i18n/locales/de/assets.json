@@ -395,7 +395,42 @@
       "items_other": "{{count}} Einträge",
       "allShownAbove": "Alle Eigenschaften werden in den Bereichen oben angezeigt.",
       "storageProperties": "Speichereigenschaften",
-      "storagePropertiesHint": "Die eigenen Einstellungen der Plattform für dieses Objekt, wie sie beim Import gemeldet wurden."
+      "storagePropertiesHint": "Die eigenen Einstellungen der Plattform für dieses Objekt, wie sie beim Import gemeldet wurden.",
+      "source": {
+        "title": "Quelle",
+        "owner": "Eigentümer",
+        "steward": "Steward",
+        "team": "Team",
+        "path": "Plattformpfad",
+        "connector": "Connector",
+        "rows": "Zeilen",
+        "size": "Größe",
+        "lastModified": "Zuletzt geändert",
+        "tags": "Plattform-Tags"
+      },
+      "columns": {
+        "title_one": "Spalten ({{count}})",
+        "title_other": "Spalten ({{count}})",
+        "filter": "Spalten filtern",
+        "name": "Name",
+        "type": "Typ",
+        "description": "Beschreibung",
+        "partition": "Partition",
+        "notNull": "nicht null"
+      },
+      "column": {
+        "title": "Spalte",
+        "logicalType": "Logischer Typ",
+        "nullable": "Nullable",
+        "primaryKey": "Primärschlüssel",
+        "partitionKey": "Partitionsschlüssel",
+        "metricRole": "Rolle in der Metric View",
+        "role": {
+          "measure": "Kennzahl",
+          "dimension": "Dimension"
+        },
+        "expression": "Ausdruck"
+      }
     }
   },
   "explorer": {

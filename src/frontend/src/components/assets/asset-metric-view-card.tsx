@@ -12,19 +12,8 @@ import { useToast } from '@/hooks/use-toast';
 import type { MetricViewDefinition } from '@/types/data-asset-review';
 
 const METRIC_VIEW_TYPE = 'Metric View';
-// A metric view is imported as a Metric View asset; one imported before that type
-// existed is still a View until it is re-imported, so Views are asked too.
-const METRIC_VIEW_ASSET_TYPES = new Set(['View', METRIC_VIEW_TYPE]);
 
 type CardState = 'loading' | 'ready' | 'none' | 'error';
-
-/** Whether an asset may be a Unity Catalog metric view, so its definition is worth asking for. */
-export function mayBeMetricView(
-    asset: { asset_type_name?: string | null; platform?: string | null },
-): boolean {
-    return METRIC_VIEW_ASSET_TYPES.has(asset.asset_type_name ?? '')
-        && (asset.platform ?? '').toLowerCase() === 'databricks';
-}
 
 /**
  * The metric view behind an asset: its dimensions and measures, the
@@ -35,13 +24,17 @@ export function mayBeMetricView(
  * Unity Catalog now, which refreshes the snapshot and reads the refresh state.
  * Renders nothing when the asset holds no metric view (`metric_view_not_found`).
  *
- * On a View asset (most are plain views) the card only appears once the
- * metric view is loaded: loading and errors stay silent there. A Metric View
- * asset shows them.
+ * Shown by the Metric View Asset Detail Panels (detail-panels/physical-handlers.tsx).
+ * For another asset type the card only appears once a metric view is loaded:
+ * loading and errors stay silent there.
  */
-export default function AssetMetricViewCard({ assetId, assetTypeName, canCheck = false }: {
+export default function AssetMetricViewCard({
+    assetId, assetTypeName, canCheck = false, columnAssets,
+}: {
     assetId: string;
     assetTypeName?: string | null;
+    /** The view's Column assets by name, to link each dimension and measure to its own */
+    columnAssets?: Map<string, string>;
     /** Whether the user may check the definition against Unity Catalog (Read/Write) */
     canCheck?: boolean;
 }) {
@@ -157,7 +150,11 @@ export default function AssetMetricViewCard({ assetId, assetTypeName, canCheck =
                             drift={definition.drift}
                             refresh={definition.refresh}
                         />
-                        <MetricViewDefinitionPanel definition={definition} />
+                        <MetricViewDefinitionPanel
+                            definition={definition}
+                            measuresFirst
+                            columnAssets={columnAssets}
+                        />
                         <MeasureConsistencyList assetId={assetId} />
                         <MetricViewChangeRequests
                             assetId={assetId}

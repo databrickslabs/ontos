@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { Link } from 'react-router-dom';
 import { AlertTriangle } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
@@ -21,6 +22,10 @@ import {
 
 interface MetricViewDefinitionPanelProps {
     definition: MetricViewDefinition;
+    /** List the measures before the dimensions (as on the asset detail view) */
+    measuresFirst?: boolean;
+    /** The view's Column assets by field name: each field links to its own */
+    columnAssets?: Map<string, string>;
 }
 
 /** What a concept is linked to: the view (`uc_table`) or one of its fields (`uc_column`). */
@@ -92,10 +97,13 @@ interface FieldLinksProps {
     onRemove: (linkId: string) => void;
 }
 
-function FieldTable({ title, fields, empty, linksByName, canEdit, onAdd, onRemove }: {
+function FieldTable({
+    title, fields, empty, linksByName, canEdit, onAdd, onRemove, columnAssets,
+}: {
     title: string;
     fields: MetricViewField[];
     empty: string;
+    columnAssets?: Map<string, string>;
 } & FieldLinksProps) {
     const { t } = useTranslation('data-asset-reviews');
     return (
@@ -123,7 +131,14 @@ function FieldTable({ title, fields, empty, linksByName, canEdit, onAdd, onRemov
                                 <tr key={field.name} className="border-t align-top">
                                     <td className="p-2">
                                         <div className="font-medium">
-                                            {field.display_name || field.name}
+                                            {columnAssets?.get(field.name) ? (
+                                                <Link
+                                                    to={`/assets/${columnAssets.get(field.name)}`}
+                                                    className="hover:underline"
+                                                >
+                                                    {field.display_name || field.name}
+                                                </Link>
+                                            ) : (field.display_name || field.name)}
                                         </div>
                                         {field.comment && (
                                             <div className="text-muted-foreground">
@@ -167,7 +182,9 @@ function FieldTable({ title, fields, empty, linksByName, canEdit, onAdd, onRemov
  * can link and unlink them. Links of fields that are no longer in the
  * definition are listed apart, so they can be reviewed and removed.
  */
-export default function MetricViewDefinitionPanel({ definition }: MetricViewDefinitionPanelProps) {
+export default function MetricViewDefinitionPanel({
+    definition, measuresFirst = false, columnAssets,
+}: MetricViewDefinitionPanelProps) {
     const { t } = useTranslation('data-asset-reviews');
     const { get, post, delete: apiDelete } = useApi();
     const { toast } = useToast();
@@ -307,20 +324,20 @@ export default function MetricViewDefinitionPanel({ definition }: MetricViewDefi
                             </>
                         )}
                     </dl>
-                    <FieldTable
-                        title={t('editor.metricView.dimensions')}
-                        fields={spec.dimensions}
-                        empty={t('editor.metricView.noDimensions')}
-                        linksByName={linksOf('dimension')}
-                        {...fieldLinkProps}
-                    />
-                    <FieldTable
-                        title={t('editor.metricView.measures')}
-                        fields={spec.measures}
-                        empty={t('editor.metricView.noMeasures')}
-                        linksByName={linksOf('measure')}
-                        {...fieldLinkProps}
-                    />
+                    {(measuresFirst ? ['measure', 'dimension'] as const : ['dimension', 'measure'] as const)
+                        .map((kind) => (
+                            <FieldTable
+                                key={kind}
+                                title={t(kind === 'measure'
+                                    ? 'editor.metricView.measures' : 'editor.metricView.dimensions')}
+                                fields={kind === 'measure' ? spec.measures : spec.dimensions}
+                                empty={t(kind === 'measure'
+                                    ? 'editor.metricView.noMeasures' : 'editor.metricView.noDimensions')}
+                                linksByName={linksOf(kind)}
+                                columnAssets={columnAssets}
+                                {...fieldLinkProps}
+                            />
+                        ))}
                 </>
             ) : (
                 <p className="text-sm text-muted-foreground">{t('editor.metricView.unparsed')}</p>
@@ -346,10 +363,12 @@ export default function MetricViewDefinitionPanel({ definition }: MetricViewDefi
                     </AlertDescription>
                 </Alert>
             )}
-            <details open={!spec}>
-                <summary className="text-sm cursor-pointer">{t('editor.metricView.yaml')}</summary>
-                <pre className="mt-2 border rounded bg-muted/30 p-2 text-xs overflow-auto max-h-96">{definition.definition}</pre>
-            </details>
+            {definition.definition && (
+                <details open={!spec}>
+                    <summary className="text-sm cursor-pointer">{t('editor.metricView.yaml')}</summary>
+                    <pre className="mt-2 border rounded bg-muted/30 p-2 text-xs overflow-auto max-h-96">{definition.definition}</pre>
+                </details>
+            )}
             <ConceptSelectDialog
                 isOpen={target !== null}
                 onOpenChange={(open) => { if (!open) setTarget(null); }}

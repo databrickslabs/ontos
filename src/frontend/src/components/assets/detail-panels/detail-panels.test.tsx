@@ -24,7 +24,7 @@ describe('the registry', () => {
   it('gives types without a handler no panels', () => {
     const handler = assetDetailHandlerFor('Stream');
     expect(handler.claims).toEqual([]);
-    expect(handler.panels({ asset: {} as never, canWrite: false })).toEqual([]);
+    expect(handler.panels({ asset: {} as never, ontologyTypeName: 'Stream', canWrite: false })).toEqual([]);
     expect(assetDetailHandlerFor(undefined).claims).toEqual([]);
   });
 
@@ -42,7 +42,7 @@ describe('the generic Properties panel', () => {
   it('lays out nested properties without any JSON', () => {
     const { container } = render(
       <GenericPropertiesPanel
-        properties={unclaimedProperties(IMPORTED_VIEW, assetDetailHandlerFor('View'))}
+        properties={unclaimedProperties(IMPORTED_VIEW, assetDetailHandlerFor('Stream'))}
         raw={IMPORTED_VIEW}
       />,
     );

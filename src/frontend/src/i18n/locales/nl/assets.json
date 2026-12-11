@@ -395,7 +395,42 @@
       "items_other": "{{count}} items",
       "allShownAbove": "Alle eigenschappen staan in de panelen hierboven.",
       "storageProperties": "Opslageigenschappen",
-      "storagePropertiesHint": "De eigen instellingen van het platform voor dit object, zoals het die bij de import meldde."
+      "storagePropertiesHint": "De eigen instellingen van het platform voor dit object, zoals het die bij de import meldde.",
+      "source": {
+        "title": "Bron",
+        "owner": "Eigenaar",
+        "steward": "Steward",
+        "team": "Team",
+        "path": "Pad in het platform",
+        "connector": "Connector",
+        "rows": "Rijen",
+        "size": "Grootte",
+        "lastModified": "Laatst gewijzigd",
+        "tags": "Platformtags"
+      },
+      "columns": {
+        "title_one": "Kolommen ({{count}})",
+        "title_other": "Kolommen ({{count}})",
+        "filter": "Kolommen filteren",
+        "name": "Naam",
+        "type": "Type",
+        "description": "Beschrijving",
+        "partition": "partitie",
+        "notNull": "niet null"
+      },
+      "column": {
+        "title": "Kolom",
+        "logicalType": "Logisch type",
+        "nullable": "Nullable",
+        "primaryKey": "Primaire sleutel",
+        "partitionKey": "Partitiesleutel",
+        "metricRole": "Rol in de metric view",
+        "role": {
+          "measure": "Maat",
+          "dimension": "Dimensie"
+        },
+        "expression": "Expressie"
+      }
     }
   },
   "explorer": {

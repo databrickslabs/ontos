@@ -395,7 +395,42 @@
       "items_other": "{{count}} 件",
       "allShownAbove": "すべてのプロパティは上のパネルに表示されています。",
       "storageProperties": "ストレージプロパティ",
-      "storagePropertiesHint": "インポート時にプラットフォームが報告した、このオブジェクトのプラットフォーム固有の設定です。"
+      "storagePropertiesHint": "インポート時にプラットフォームが報告した、このオブジェクトのプラットフォーム固有の設定です。",
+      "source": {
+        "title": "ソース",
+        "owner": "オーナー",
+        "steward": "スチュワード",
+        "team": "チーム",
+        "path": "プラットフォーム上のパス",
+        "connector": "コネクタ",
+        "rows": "行数",
+        "size": "サイズ",
+        "lastModified": "最終更新",
+        "tags": "プラットフォームのタグ"
+      },
+      "columns": {
+        "title_one": "列（{{count}}）",
+        "title_other": "列（{{count}}）",
+        "filter": "列を絞り込む",
+        "name": "名前",
+        "type": "型",
+        "description": "説明",
+        "partition": "パーティション",
+        "notNull": "NOT NULL"
+      },
+      "column": {
+        "title": "列",
+        "logicalType": "論理型",
+        "nullable": "NULL 許容",
+        "primaryKey": "主キー",
+        "partitionKey": "パーティションキー",
+        "metricRole": "メトリックビューでの役割",
+        "role": {
+          "measure": "メジャー",
+          "dimension": "ディメンション"
+        },
+        "expression": "式"
+      }
     }
   },
   "explorer": {

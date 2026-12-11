@@ -51,13 +51,35 @@ describe('WorkflowRunDialog', () => {
 
     await waitFor(() => expect(api.post).toHaveBeenCalledTimes(1));
     expect(api.post).toHaveBeenCalledWith(
-      '/api/workflows/wf%201/execute?entity_type=table&entity_id=main.sales.orders', {},
+      '/api/workflows/wf%201/execute?entity_type=table&entity_id=main.sales.orders&wait=false', {},
     );
     expect(await screen.findByTestId('run-result')).toHaveTextContent('Succeeded');
     expect(onExecuted).toHaveBeenCalledWith(EXECUTION);
 
     await userEvent.click(screen.getByRole('button', { name: 'View execution' }));
     expect(onViewExecution).toHaveBeenCalledWith(EXECUTION);
+  });
+
+  it('follows a run that is still running until it finishes (#1716)', async () => {
+    // The run is accepted (202) while it runs; the dialog polls its execution
+    api.post.mockResolvedValueOnce({ data: { ...EXECUTION, status: 'running' } });
+    api.get.mockResolvedValue({ data: { ...EXECUTION, status: 'succeeded' } });
+    const onExecuted = vi.fn();
+    render(
+      <WorkflowRunDialog
+        workflow={workflow(['table'])} open onOpenChange={vi.fn()} onExecuted={onExecuted}
+      />,
+    );
+    await userEvent.type(screen.getByLabelText('Entity id'), 'main.sales.orders');
+    await userEvent.click(screen.getByRole('button', { name: 'Run' }));
+
+    expect(await screen.findByTestId('run-result')).toHaveTextContent('Running');
+    await waitFor(
+      () => expect(screen.getByTestId('run-result')).toHaveTextContent('Succeeded'),
+      { timeout: 5000 },
+    );
+    expect(api.get).toHaveBeenCalledWith('/api/workflows/executions/ex-1');
+    expect(onExecuted).toHaveBeenLastCalledWith(expect.objectContaining({ status: 'succeeded' }));
   });
 
   it('loads a picker for types with a list endpoint', async () => {

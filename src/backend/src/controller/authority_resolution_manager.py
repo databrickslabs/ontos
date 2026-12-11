@@ -1628,7 +1628,8 @@ class AuthorityResolutionManager(SearchableAsset):
         (both are ``ctx.<name>`` at resolve time). ``criteria_rows`` (the save's rows) and
         ``resource_refs`` (the input) are the new state; ``None`` reads the stored ones.
         """
-        known = set(arule.normalize_domain_context(domain_context)["params"])
+        normalized = arule.normalize_domain_context(domain_context)
+        known = set(normalized["params"])
         if resource_refs is None:
             fields = [r.field_path for r in authority_resource_ref_repo.list_for_relation(db, relation_id=relation_id)]
         else:
@@ -1639,7 +1640,8 @@ class AuthorityResolutionManager(SearchableAsset):
             texts += [row.rule for row in authority_criterion_repo.list_for_relation(db, relation_id=relation_id)]
         else:
             texts += [row["rule"] for row in criteria_rows]
-        arule.check_parameter_references(texts, known)
+        request_fields = [s.get("leftOperand") for s in normalized["scope"] if isinstance(s, dict)]
+        arule.check_parameter_references(texts, known, request_fields)
         unknown_facts = adm.unknown_fact_references(texts)
         if unknown_facts:
             raise AuthorityInvalidError(
@@ -3326,6 +3328,7 @@ class AuthorityResolutionManager(SearchableAsset):
     @staticmethod
     def _unknown_outcome(
         c: Criterion, missing: Tuple[Tuple[str, str], ...],
+        request: Optional[Dict[str, Any]] = None,
     ) -> Tuple[str, str, List[Dict[str, Any]], str, List[str]]:
         """A criterion that can't be decided, because an operand it reads is absent (#1491-1).
 
@@ -3340,9 +3343,15 @@ class AuthorityResolutionManager(SearchableAsset):
         fields = list(dict.fromkeys(k for ns, k in missing if ns != arule.NS_CTX))
         if params:
             names = ", ".join(f"'{k}'" for k in params)
-            return (VERDICT_CONFLICT,
-                    f"The Authority Relation's parameter {names} is missing, so '{c.code}' cannot be decided.",
-                    [], REASON_MISSING_PARAMETER, [])
+            message = f"The Authority Relation's parameter {names} is missing, so '{c.code}' cannot be decided."
+            supplied = [k for k in params if request and k in request]
+            if supplied:
+                # The request has the value, but ctx reads only the AR's parameters.
+                message += (
+                    f" The request supplies {', '.join(repr(k) for k in supplied)}: "
+                    f"the rule should read it as {arule.NS_REQ}.<name>."
+                )
+            return (VERDICT_CONFLICT, message, [], REASON_MISSING_PARAMETER, [])
         names = ", ".join(f"'{k}'" for k in fields)
         return (VERDICT_INDETERMINATE,
                 f"The request has no value for {names}, so '{c.code}' cannot be decided. "
@@ -3390,7 +3399,8 @@ class AuthorityResolutionManager(SearchableAsset):
                 return VERDICT_CONFLICT, f"Criterion '{c.code}' has a malformed rule: {parse_error}", [], None, []
             outcome = evaluate_rule_strict(c.rule, obj)
             if outcome.passed is None:
-                verdict, reason, pending, code, missing = self._unknown_outcome(c, outcome.missing)
+                verdict, reason, pending, code, missing = self._unknown_outcome(
+                    c, outcome.missing, obj.get(arule.NS_REQ))
                 return verdict, _cite(reason, c.clause, policy_label), pending, code, missing
             if not outcome.passed:
                 return VERDICT_DENIED, _cite(c.message or outcome.message or f"Criterion '{c.code}' failed",
@@ -3399,7 +3409,8 @@ class AuthorityResolutionManager(SearchableAsset):
         for c in duties:
             outcome = evaluate_rule_strict(c.rule, obj)
             if outcome.passed is None and any(ns == arule.NS_CTX for ns, _ in outcome.missing):
-                verdict, reason, pending_, code, missing = self._unknown_outcome(c, outcome.missing)
+                verdict, reason, pending_, code, missing = self._unknown_outcome(
+                    c, outcome.missing, obj.get(arule.NS_REQ))
                 return verdict, _cite(reason, c.clause, policy_label), pending_, code, missing
             if outcome.passed is not True:
                 duty = {"duty": c.code, "message": c.message}

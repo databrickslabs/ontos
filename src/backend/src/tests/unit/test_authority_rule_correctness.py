@@ -324,6 +324,36 @@ def test_unknown_parameter_in_a_check_is_refused_on_save(db_session):
     db_session.rollback()
 
 
+def test_a_ctx_read_of_a_scope_key_is_refused_with_the_req_hint(db_session):
+    """The request's value is ``req.<key>``; ``ctx.<key>`` is the AR's own parameters (#1779)."""
+    mgr = AuthorityResolutionManager()
+    with pytest.raises(arule.UnknownParameterError) as exc:
+        _ar(mgr, db_session, slug="scope-ctx", params={},
+            scope=[{"leftOperand": "product_status", "operator": "eq", "rightOperand": "active"}],
+            criteria=[{"name": "Status", "rule": "ASSERT ctx.product_status = 'active'"}])
+    assert exc.value.code == "authority_unknown_parameter"
+    assert exc.value.params == {"parameters": ["product_status"]}
+    assert "The request supplies 'product_status': read it as req.<name>" in str(exc.value)
+    db_session.rollback()
+
+
+def test_a_ctx_read_that_is_no_request_field_has_no_req_hint():
+    with pytest.raises(arule.UnknownParameterError) as exc:
+        arule.check_parameter_references(["ASSERT ctx.cap = 1"], known=[], request_fields=["value"])
+    assert "req.<name>" not in str(exc.value)
+
+
+def test_a_missing_parameter_the_request_supplies_names_the_req_namespace():
+    """At resolve time: the request has the key, but ``ctx`` reads only the AR's parameters."""
+    from types import SimpleNamespace
+    criterion = SimpleNamespace(code="Status")
+    verdict, reason, _pending, code, _missing = AuthorityResolutionManager._unknown_outcome(
+        criterion, (("ctx", "product_status"),), {"product_status": "active"},
+    )
+    assert (verdict, code) == (VERDICT_CONFLICT, REASON_MISSING_PARAMETER)
+    assert "'product_status'" in reason and "req.<name>" in reason
+
+
 def test_a_string_literal_is_not_a_parameter_reference():
     assert arule.context_references(["ASSERT obj.note = 'see ctx.cap'"]) == set()
 

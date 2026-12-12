@@ -49,6 +49,11 @@ class TeamMemberDb(Base):
     # Member identification
     member_type = Column(String, nullable=False)  # user or group
     member_identifier = Column(String, nullable=False)  # email for user, name for group
+    # A group's stable ids (#1789), looked up when it's added: the workspace (SCIM)
+    # id, and the IdP's id (SCIM externalId, the Entra object id) when it has one.
+    # Unset for users, and for a group the workspace couldn't resolve (name only).
+    member_group_id = Column(String, nullable=True)
+    member_group_external_id = Column(String, nullable=True)
 
     # Optional app role override (takes precedence over group-based role)
     app_role_override = Column(String, nullable=True)

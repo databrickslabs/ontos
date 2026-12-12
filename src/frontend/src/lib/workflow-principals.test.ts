@@ -13,6 +13,7 @@ import {
   joinRoleAndPrincipals,
   roleSelectValue,
   splitRoleAndPrincipals,
+  workflowPrincipalLabel,
   workflowPrincipalValue,
 } from './workflow-principals';
 
@@ -218,5 +219,31 @@ describe('group principals (#1151 item 5)', () => {
     expect(value).toBe('group:Sales%2C 100%25 EMEA');
     const wire = joinRoleAndPrincipals('requester', [value]);
     expect(splitRoleAndPrincipals(wire).principals).toEqual([value]);
+  });
+});
+
+describe('workflowPrincipalLabel (#1789: groups stored with their ids)', () => {
+  it('shows a group without its stored workspace id and IdP id', () => {
+    expect(workflowPrincipalLabel('group:approvers;id=123;ext=5f0c1d2e-0000-4000-8000-000000000001'))
+      .toBe('group:approvers');
+    expect(workflowPrincipalLabel('group:approvers;id=123')).toBe('group:approvers');
+  });
+
+  it('unescapes the name the designer wrote', () => {
+    expect(workflowPrincipalLabel('group:Sales%2C 100%25 EMEA;id=7')).toBe('group:Sales, 100% EMEA');
+  });
+
+  it('keeps a name-only group, a user and a name that only looks like ids', () => {
+    expect(workflowPrincipalLabel('group:approvers')).toBe('group:approvers');
+    expect(workflowPrincipalLabel('ana@x.com')).toBe('ana@x.com');
+    expect(workflowPrincipalLabel('group:a;b')).toBe('group:a;b');
+    expect(workflowPrincipalLabel('group:;id=1')).toBe('group:;id=1');
+  });
+
+  it('round-trips a stored group with ids through split and join unchanged', () => {
+    const stored = 'requester,group:approvers;id=123;ext=abc-1';
+    const split = splitRoleAndPrincipals(stored);
+    expect(split.principals).toEqual(['group:approvers;id=123;ext=abc-1']);
+    expect(joinRoleAndPrincipals(split.roleToken, split.principals)).toBe(stored);
   });
 });

@@ -140,15 +140,23 @@ def _fresh_lifecycle_cache():
     lifecycle_service.invalidate()
 
 
-@pytest.fixture(autouse=True)
-def _fresh_group_lookup_backoff():
-    """After a failed owner-group lookup the workspace isn't asked for a minute
-    (#1784, per process): one test's failure must not skip the next test's lookup."""
-    from src.common.workflow_executor import _reset_group_lookup_backoff
+def _no_workspace_for_group_membership():
+    raise RuntimeError('no workspace for group membership in tests')
 
-    _reset_group_lookup_backoff()
+
+@pytest.fixture(autouse=True)
+def _no_group_directory():
+    """Group membership (``GroupDirectory``, #1789) reads no workspace in tests.
+
+    Its cache is per process, and its default client would wait for the fake
+    DATABRICKS_HOST to time out. A test that needs members installs its own
+    directory with ``set_group_directory``.
+    """
+    from src.common.group_membership import GroupDirectory, set_group_directory
+
+    set_group_directory(GroupDirectory(client_factory=_no_workspace_for_group_membership))
     yield
-    _reset_group_lookup_backoff()
+    set_group_directory(None)
 
 
 @pytest.fixture(scope="function", autouse=True)

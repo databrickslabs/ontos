@@ -406,7 +406,7 @@ def _search_dedicated_type(
         from src.repositories.projects_repository import project_repo
 
         groups = list(user.groups or []) if user else []
-        if not is_user_admin(groups, get_settings()):
+        if not is_user_admin(groups, get_settings(), user_email=user.email if user else None):
             visible = {p.id for p in project_repo.get_projects_by_domain_relationship(
                 db, user.email if user else None, groups)}
             q = q.filter(model.id.in_(sorted(visible))) if visible else q.filter(False)

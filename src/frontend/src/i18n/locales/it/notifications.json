@@ -296,5 +296,9 @@
   },
   "complianceRunVisibility": {
     "notShown": "{{count}} che non può vedere"
+  },
+  "workflowGroupGone": {
+    "title": "Il gruppo di approvatori non è più nel workspace",
+    "description": "Workflow \"{{workflow}}\", passaggio \"{{step}}\": il gruppo \"{{group}}\" (id {{groupId}}) non esiste più nel workspace. Le sue approvazioni in sospeso non raggiungono nessuno e devono essere riassegnate: modifica gli approvatori del passaggio, poi decidi o riavvia le richieste in attesa."
   }
 }

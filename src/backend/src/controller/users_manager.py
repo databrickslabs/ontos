@@ -1,3 +1,4 @@
+import time
 from typing import Optional, List
 
 from databricks.sdk import WorkspaceClient
@@ -6,18 +7,32 @@ from databricks.sdk.errors import DatabricksError, NotFound
 
 from src.models.users import UserInfo
 
+from src.common.group_membership import scim_quote as _scim_quote
 from src.common.logging import get_logger
 logger = get_logger(__name__)
 
+# After a failed read of a caller's groups with the app's client, the workspace
+# isn't asked again for this long (a request must not wait on it each time)
+_APP_GROUPS_BACKOFF_SECONDS = 60.0
+
+
 class UsersManager:
-    def __init__(self, ws_client: Optional[WorkspaceClient] = None):
+    def __init__(
+        self, ws_client: Optional[WorkspaceClient] = None,
+        lookup_client: Optional[WorkspaceClient] = None,
+    ):
         """
         Initializes the UsersManager.
 
         Args:
             ws_client: Optional Databricks WorkspaceClient for SDK operations.
+            lookup_client: The app's short-timeout client for reading a caller's
+                groups while the request waits (``get_directory_lookup_client``);
+                ``ws_client`` when not given.
         """
         self._ws_client = ws_client
+        self._lookup_client = lookup_client
+        self._app_groups_down_until = 0.0
         if not self._ws_client:
             logger.warning("WorkspaceClient was not provided to UsersManager. SDK operations will fail.")
 
@@ -43,8 +58,8 @@ class UsersManager:
         memberships for the calling identity itself, even without admin
         permissions.
 
-        Returns ``[]`` on any failure so the caller can fall back to the
-        email-as-implicit-group behaviour.
+        Returns ``[]`` on any failure; the caller then tries the app's own client
+        (``_groups_via_app_client``). The email is never used as a group (#1789).
         """
         groups = UsersManager._extract_group_displays(databricks_user)
         if groups:
@@ -83,12 +98,44 @@ class UsersManager:
             return groups
         except Exception as e:  # noqa: BLE001 — preserve fallback path for any SDK/permission error
             logger.warning(
-                "Failed to fetch SCIM groups via service_principals.get(id) for %s: %s. "
-                "Falling back to implicit-group behaviour.",
+                "Failed to fetch SCIM groups via service_principals.get(id) for %s: %s.",
                 user_label,
                 e,
             )
             return []
+
+    def _groups_via_app_client(self, user_name: Optional[str], user_label: str) -> List[str]:
+        """The user's groups read with the app's own client, by user name.
+
+        For a caller whose token can't read its groups (#1789): before, the email
+        stood in as the only group, so a group approver's member got a 403.
+        ``[]`` when the app's client can't read them either.
+        """
+        client = self._lookup_client or self._ws_client
+        if not client or not user_name:
+            return []
+        if time.monotonic() < self._app_groups_down_until:
+            logger.info("Groups of %s not read: the app's client failed recently", user_label)
+            return []
+        try:
+            for user in client.users.list(
+                filter=f'userName eq {_scim_quote(user_name)}',
+                attributes="id,userName,groups",
+            ):
+                groups = self._extract_group_displays(user)
+                if groups:
+                    logger.info(
+                        "Resolved %d SCIM group(s) for %s with the app's client.",
+                        len(groups), user_label,
+                    )
+                return groups
+        except Exception as e:  # noqa: BLE001 — the caller logs the outcome
+            self._app_groups_down_until = time.monotonic() + _APP_GROUPS_BACKOFF_SECONDS
+            logger.warning(
+                "Failed to read the groups of %s with the app's client (not asked again for %ss): %s",
+                user_label, _APP_GROUPS_BACKOFF_SECONDS, e,
+            )
+        return []
 
     def get_user_details_by_email(self, user_email: str, real_ip: Optional[str]) -> UserInfo:
         """
@@ -141,17 +188,13 @@ class UsersManager:
             logger.info(f"UsersManager: Successfully retrieved SDK user info for: {databricks_user.user_name}")
 
             # Resolve real workspace SCIM groups (with users.get(id) fallback if
-            # the listing payload omitted them). Only fall back to
-            # email-as-implicit-group when no real groups can be resolved.
+            # the listing payload omitted them). No groups: none, the email is not
+            # one (#1789); group approvals are checked in the workspace instead.
             group_names: List[str] = self._resolve_scim_groups(
                 self._ws_client, databricks_user, user_email
             )
-            if not group_names and user_email:
-                logger.info(
-                    "Falling back to email-as-implicit-group for %s (no SCIM groups resolved).",
-                    user_email,
-                )
-                group_names = [user_email]
+            if not group_names:
+                logger.warning("No SCIM groups resolved for %s.", user_email)
 
             # Map DatabricksUser fields to UserInfo model
             user_info_response = UserInfo(
@@ -213,16 +256,13 @@ class UsersManager:
             user_label = user_email_resolved or databricks_user.user_name or "<unknown>"
             group_names: List[str] = self._resolve_scim_groups(obo_client, databricks_user, user_label)
 
-            # Fallback: if SCIM gave us nothing, preserve the legacy
-            # email-as-implicit-group behaviour so role rules that match on
-            # email continue to work in FEVM-style workspaces where SCIM
-            # group reads aren't available.
-            if not group_names and user_email_resolved:
-                logger.info(
-                    "Falling back to email-as-implicit-group for %s (no SCIM groups resolved).",
-                    user_label,
-                )
-                group_names = [user_email_resolved]
+            # The token couldn't read them: the app's own client (#1789). The email
+            # is never a group: roles match an email through ``assigned_users``
+            # (#760), and a group approver is checked in the workspace.
+            if not group_names:
+                group_names = self._groups_via_app_client(databricks_user.user_name, user_label)
+            if not group_names:
+                logger.warning("No SCIM groups resolved for %s.", user_label)
 
             # Map DatabricksUser fields to UserInfo model
             user_info_response = UserInfo(

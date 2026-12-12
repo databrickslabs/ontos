@@ -128,13 +128,15 @@ def resolve_owner_emails(db: Session, entity_type: str, entity_id: str) -> list[
     return emails
 
 
-def resolve_owner_group_names(db: Session, entity_type: str, entity_id: str) -> list[str]:
-    """Names of the groups in the owner team of a data product or contract.
+def resolve_owner_group_names(db: Session, entity_type: str, entity_id: str) -> list:
+    """The groups in the owner team of a data product or contract, as ``GroupRef``s.
 
-    Only the groups listed directly in the team: a group nested in another group
-    is not expanded. Read-only; the caller resolves the members in the identity
-    provider (``resolve_owner_emails`` skips group members, #1784).
+    Only the groups listed in the team, with their stored ids when known (#1789);
+    the caller resolves their members in the workspace, by id first, nested groups
+    included (``GroupDirectory``). Read-only (``resolve_owner_emails`` skips group
+    members, #1784).
     """
+    from src.common.group_principals import GroupRef
     from src.db_models.data_contracts import DataContractDb
     from src.db_models.data_products import DataProductDb
     from src.db_models.teams import TeamMemberDb
@@ -148,14 +150,23 @@ def resolve_owner_group_names(db: Session, entity_type: str, entity_id: str) -> 
     if not owner_team_id:
         return []
     rows = (
-        db.query(TeamMemberDb.member_identifier)
+        db.query(
+            TeamMemberDb.member_identifier,
+            TeamMemberDb.member_group_id,
+            TeamMemberDb.member_group_external_id,
+        )
         .filter(TeamMemberDb.team_id == owner_team_id)
         .filter(TeamMemberDb.member_type == 'group')
         .all()
     )
-    return list(dict.fromkeys(
-        row[0].strip() for row in rows if row[0] and row[0].strip()
-    ))
+    refs: dict = {}
+    for name, group_id, external_id in rows:
+        name = (name or '').strip()
+        if not name:
+            continue
+        key = (group_id or '').strip() or name.lower()
+        refs.setdefault(key, GroupRef(name, group_id or None, external_id or None))
+    return list(refs.values())
 
 
 def resolve_domain_owner_emails(db: Session, entity_type: str, entity_id: str) -> list[str]:

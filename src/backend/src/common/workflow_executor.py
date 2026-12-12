@@ -1153,97 +1153,24 @@ def _entity_owner_emails(db: Session, context: 'StepContext') -> List[str]:
     )
 
 
-def _scim_quote(value: str) -> str:
-    """``value`` as a quoted SCIM string literal (backslash and double quote escaped)."""
-    return '"' + value.replace('\\', '\\\\').replace('"', '\\"') + '"'
+def _group_member_user_names(groups: List[Any]) -> List[str]:
+    """User names of the members of the groups, nested groups included (#1789).
 
-
-# After a failed owner-group lookup, the workspace isn't asked again for this long
-_GROUP_LOOKUP_BACKOFF_SECONDS = 60.0
-# The whole expansion (every group and member) gives up after this long
-_GROUP_LOOKUP_DEADLINE_SECONDS = 15.0
-# time.monotonic() until which owner-group lookups are skipped
-_group_lookup_down_until = 0.0
-
-
-def _reset_group_lookup_backoff() -> None:
-    """Forget an earlier failed lookup (tests)."""
-    global _group_lookup_down_until
-    _group_lookup_down_until = 0.0
-
-
-def _group_lookup_failed(reason: str, group_names: List[str]) -> List[str]:
-    """Back off after a failed lookup; the groups add nobody (``[]``)."""
-    global _group_lookup_down_until
-    _group_lookup_down_until = time.monotonic() + _GROUP_LOOKUP_BACKOFF_SECONDS
-    logger.warning(
-        "Owner groups %s not expanded: %s (not asked again for %ss)",
-        group_names, reason, _GROUP_LOOKUP_BACKOFF_SECONDS, exc_info=True,
-    )
-    return []
-
-
-def _group_member_user_names(group_names: List[str]) -> List[str]:
-    """User names of the direct members of the groups, looked up in the workspace.
-
-    The same lookup as the reviewer of a role (``ws.groups`` then ``ws.users``).
-    When the groups can't be read, they add nobody, not part of their members: the
-    caller then falls back to the stewards and admins (a part would leave the other
-    members without the approval, and skip the fallback).
-
-    This runs while recipients resolve, holding the step's DB session, so it must
-    not wait for long: the client gives up after a few seconds
-    (``get_directory_lookup_client``), the whole expansion after
-    ``_GROUP_LOOKUP_DEADLINE_SECONDS``, and after a failure the lookup is skipped for
-    ``_GROUP_LOOKUP_BACKOFF_SECONDS`` instead of waiting for the workspace again on
-    every step. A member the workspace doesn't have (``NotFound``) is only skipped.
+    ``groups`` are names or ``GroupRef``s (with their stored ids, read by id first).
+    Read from the workspace and cached (``GroupDirectory``). When a group can't be
+    read in full, the groups add nobody, not part of their members: the caller then
+    falls back to the stewards and admins (#1865 review). The reads have short
+    timeouts and a deadline, so the step (and its DB session) doesn't wait long.
     """
-    from databricks.sdk.errors import NotFound
+    from src.common.group_membership import get_group_directory
 
-    from src.common.workspace_client import get_directory_lookup_client
-
-    started = time.monotonic()
-    if started < _group_lookup_down_until:
-        logger.info("Owner groups %s not expanded: an earlier lookup failed", group_names)
-        return []
-    try:
-        ws = get_directory_lookup_client()
-    except Exception:
-        return _group_lookup_failed('no workspace client', group_names)
-    deadline = started + _GROUP_LOOKUP_DEADLINE_SECONDS
-    user_names: List[str] = []
-    for group_name in group_names:
-        try:
-            groups = list(ws.groups.list(
-                filter=f'displayName eq {_scim_quote(group_name)}', attributes='members',
-            ))
-        except Exception:
-            return _group_lookup_failed('the group lookup failed', group_names)
-        if not groups:
-            logger.info("Owner group %s not found in the workspace: it adds nobody", group_name)
-        for group in groups[:1]:
-            for member in getattr(group, 'members', None) or []:
-                member_id = getattr(member, 'value', None)
-                if not member_id:
-                    continue
-                if time.monotonic() > deadline:
-                    return _group_lookup_failed('the lookup ran out of time', group_names)
-                try:
-                    user = ws.users.get(member_id)
-                except NotFound:
-                    logger.warning("A member of owner group %s was not found", group_name)
-                    continue
-                except Exception:
-                    return _group_lookup_failed('a member lookup failed', group_names)
-                if user and user.user_name:
-                    user_names.append(user.user_name)
-    return user_names
+    return get_group_directory().member_user_names(groups, complete_only=True)
 
 
 def _with_group_owner_members(
     db: Session, entity_type: str, entity_id: str, emails: List[str],
 ) -> List[str]:
-    """``emails`` plus the direct members of the owner team's groups (#1784).
+    """``emails`` plus the members of the owner team's groups (#1784), at any depth (#1789).
 
     A group is not a user: the approval addressed to it would reach nobody, and
     ``resolve_owner_emails`` skips it. Its members are the owners instead.
@@ -1424,8 +1351,15 @@ def _resolve_role_to_users(
         return [(user if '@' in user else _USER_PREFIX + user, None)]
 
     if role_spec.startswith(_GROUP_PREFIX):
-        group = _decode_group_name(role_spec[len(_GROUP_PREFIX):]).strip()
-        return [(_GROUP_PREFIX + group, None)] if group else []
+        # The stored ids (``;id=..;ext=..``, #1789) stay with the group: the
+        # notification's recipient carries them, so membership is read by id
+        from src.common.group_principals import GroupRef, format_group_principal, split_group_ids
+
+        ref = split_group_ids(role_spec[len(_GROUP_PREFIX):])
+        group = _decode_group_name(ref.name).strip()
+        if not group:
+            return []
+        return [(format_group_principal(GroupRef(group, ref.group_id, ref.external_id)), None)]
 
     if '@' in role_spec:
         # Pre-comma-split single email -- treat as a direct recipient.

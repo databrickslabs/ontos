@@ -504,7 +504,13 @@ def initialize_managers(app: FastAPI):
 
         # Instantiate other managers, passing the settings_manager instance if needed
         audit_manager = AuditManager(settings=settings, db_session=db_session)
-        app.state.users_manager = UsersManager(ws_client=ws_client)
+        try:
+            from src.common.workspace_client import get_directory_lookup_client
+            lookup_client = get_directory_lookup_client(settings)
+        except Exception:
+            logger.warning("No short-timeout directory client; group reads use the main client", exc_info=True)
+            lookup_client = None
+        app.state.users_manager = UsersManager(ws_client=ws_client, lookup_client=lookup_client)
         app.state.audit_manager = audit_manager
         app.state.authorization_manager = AuthorizationManager(
             settings_manager=app.state.settings_manager 

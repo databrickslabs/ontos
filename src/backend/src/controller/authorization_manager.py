@@ -28,6 +28,10 @@ def role_matches(role, user_group_set: Set[str], user_email_norm: Optional[str])
     role_users = {
         (u or '').strip().lower() for u in (getattr(role, 'assigned_users', None) or [])
     }
+    # The user's email (a service principal's: its id) in ``assigned_groups`` names
+    # that user: the documented bootstrap of the first admin when SCIM can't read
+    # groups. It is no longer one of the user's groups (#1789), so it is matched here.
+    role_users |= {g.strip() for g in role_groups}
     return bool(user_group_set.intersection(role_groups)) or bool(
         user_email_norm and user_email_norm in role_users
     )

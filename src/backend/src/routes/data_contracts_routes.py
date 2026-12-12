@@ -1585,7 +1585,7 @@ async def update_contract(
                 from src.common.authorization import is_user_admin
                 from src.common.config import get_settings
                 settings = get_settings()
-                user_is_admin = is_user_admin(current_user.groups, settings)
+                user_is_admin = is_user_admin(current_user.groups, settings, user_email=current_user.email)
                 
                 if impact_analysis['requires_versioning']:
                     # If breaking changes and not admin, force new version
@@ -4025,7 +4025,10 @@ async def get_contract_family_latest(
     )
 
     user_email = current_user.username if current_user else None
-    is_admin = is_user_admin(current_user.groups if current_user else [], get_settings())
+    is_admin = is_user_admin(
+        current_user.groups if current_user else [], get_settings(),
+        user_email=current_user.email if current_user else None,
+    )
 
     # Pull every visible row in the family first; the elevation decision
     # is per-family, so we can compute it from this slice alone.

@@ -54,6 +54,23 @@ export function workflowPrincipalValue(p: Principal): string {
   return `${GROUP_PRINCIPAL_PREFIX}${name}`;
 }
 
+// A group's stored ids after its name (``group:<name>;id=<id>[;ext=<ext id>]``),
+// added by the backend when the workflow is saved (#1789). Same pattern as
+// ``group_principals.py``.
+const GROUP_IDS_SUFFIX_RE = /;id=[A-Za-z0-9._-]+(?:;ext=[A-Za-z0-9._-]+)?$/;
+
+/**
+ * How a stored principal is shown: a group without its stored ids, its name
+ * unescaped (``group:Sales, EMEA``). Anything else as stored.
+ */
+export function workflowPrincipalLabel(value: string): string {
+  if (!value.startsWith(GROUP_PRINCIPAL_PREFIX)) return value;
+  const written = value.slice(GROUP_PRINCIPAL_PREFIX.length).replace(GROUP_IDS_SUFFIX_RE, '');
+  if (!written.trim()) return value;
+  const name = written.replace(/%2C/gi, ',').replace(/%25/g, '%');
+  return `${GROUP_PRINCIPAL_PREFIX}${name}`;
+}
+
 export interface NamedRole {
   id: string;
   name: string;

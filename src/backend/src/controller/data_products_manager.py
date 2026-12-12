@@ -1128,7 +1128,7 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
         # machinery) and passed in as ``is_feature_admin``; without it an
         # in-app admin who isn't the object owner was wrongly denied
         # (ONT-CUJ-015).
-        if is_feature_admin or is_user_admin(user_groups, settings):
+        if is_feature_admin or is_user_admin(user_groups, settings, user_email=user_email):
             logger.debug("User %s is admin — bypassing ownership cascade", user_email)
             return
 

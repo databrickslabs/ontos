@@ -190,3 +190,43 @@ class TestTest:
     def test_raises_on_empty_connection_name(self):
         with pytest.raises(DirectoryError):
             _make_provider(MagicMock(), connection_name="")
+
+
+class TestGetGroup:
+    """#1789: a group's persisted id is its display name, which Graph's
+    ``/groups/<id>`` lookup doesn't accept; it is looked up by name instead."""
+
+    def _path(self, ws):
+        return ws.serving_endpoints.http_request.call_args.kwargs["path"]
+
+    def test_a_display_name_is_looked_up_by_exact_name(self):
+        ws = _ws_returning({"value": [{"id": "g-guid", "displayName": "Data Producers"}]})
+
+        principal = _make_provider(ws).get_group("Data Producers")
+
+        assert principal.id == "Data Producers"
+        assert principal.sub_label == "g-guid"
+        assert "/v1.0/groups?$filter=" in self._path(ws)
+        assert "displayName%20eq%20'Data%20Producers'" in self._path(ws)
+
+    def test_a_quote_in_the_name_is_escaped(self):
+        ws = _ws_returning({"value": [{"id": "g", "displayName": "O'Brien"}]})
+
+        _make_provider(ws).get_group("O'Brien")
+
+        assert "O''Brien" in self._path(ws)
+
+    def test_an_unknown_name_raises(self):
+        ws = _ws_returning({"value": []})
+
+        with pytest.raises(DirectoryError):
+            _make_provider(ws).get_group("nobody")
+
+    def test_a_guid_is_read_by_id(self):
+        guid = "0f8fad5b-d9cb-469f-a165-70867728950e"
+        ws = _ws_returning({"id": guid, "displayName": "Stewards"})
+
+        principal = _make_provider(ws).get_group(guid)
+
+        assert principal.id == "Stewards"
+        assert self._path(ws).startswith(f"/v1.0/groups/{guid}?")

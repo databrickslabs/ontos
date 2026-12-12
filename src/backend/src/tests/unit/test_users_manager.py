@@ -75,24 +75,23 @@ class TestUsersManager:
         assert result.ip == "192.168.1.1"
         assert result.groups == ["data_engineers", "admins"]
 
-    def test_get_user_details_by_email_no_groups_falls_back_to_email(
+    def test_get_user_details_by_email_no_groups_has_no_groups(
         self, manager, mock_ws_client, mock_databricks_user
     ):
-        """When SCIM returns no groups (and users.get also returns none) the
-        fallback should be email-as-implicit-group, preserving FEVM-style
-        compatibility."""
+        """When SCIM returns no groups (and users.get also returns none) the user
+        has none: the email is not made a group (#1789)."""
         mock_databricks_user.groups = []
         mock_ws_client.users.list.return_value = iter([mock_databricks_user])
-        # users.get(id) also returns no groups -> trigger fallback
+        # users.get(id) also returns no groups
         empty_user = Mock()
         empty_user.groups = []
         mock_ws_client.users.get.return_value = empty_user
 
         result = manager.get_user_details_by_email("test@example.com", "192.168.1.1")
 
-        assert result.groups == ["test@example.com"]
+        assert result.groups == []
 
-    def test_get_user_details_by_email_none_groups_falls_back_to_email(
+    def test_get_user_details_by_email_none_groups_has_no_groups(
         self, manager, mock_ws_client, mock_databricks_user
     ):
         """Same as above but with groups=None on the SCIM payload."""
@@ -104,7 +103,7 @@ class TestUsersManager:
 
         result = manager.get_user_details_by_email("test@example.com", "192.168.1.1")
 
-        assert result.groups == ["test@example.com"]
+        assert result.groups == []
 
     def test_get_user_details_by_email_no_email(
         self, manager, mock_ws_client, mock_databricks_user
@@ -268,11 +267,11 @@ class TestUsersManager:
         # Email NOT in groups when real SCIM membership was resolved.
         assert "test@example.com" not in result.groups
 
-    def test_get_current_user_email_fallback_when_scim_unavailable(
+    def test_get_current_user_no_groups_when_scim_unavailable(
         self, manager, mock_databricks_user
     ):
-        """When both me() and users.get(id) return no groups (FEVM-style
-        workspaces), preserve legacy email-as-implicit-group fallback."""
+        """When me(), users.get(id) and the app's client return no groups (FEVM-style
+        workspaces), the user has none: the email is not made a group (#1789)."""
         me_user = Mock()
         me_user.id = "1234567890"
         me_user.user_name = "test@example.com"
@@ -291,13 +290,13 @@ class TestUsersManager:
 
         result = manager.get_current_user(obo_client=obo, real_ip="10.0.0.1")
 
-        assert result.groups == ["test@example.com"]
+        assert result.groups == []
 
-    def test_get_current_user_email_fallback_when_users_get_raises(
+    def test_get_current_user_no_groups_when_users_get_raises(
         self, manager, mock_databricks_user
     ):
-        """If users.get(id) raises (403/timeout/etc), don't blow up — fall
-        back to email-as-implicit-group."""
+        """If users.get(id) raises (403/timeout/etc), don't blow up: no groups, the
+        email is not made one (#1789)."""
         me_user = Mock()
         me_user.id = "1234567890"
         me_user.user_name = "test@example.com"
@@ -313,7 +312,7 @@ class TestUsersManager:
 
         result = manager.get_current_user(obo_client=obo, real_ip="10.0.0.1")
 
-        assert result.groups == ["test@example.com"]
+        assert result.groups == []
 
     def test_get_current_user_service_principal_groups(self, manager):
         """me() of a service principal (an M2M caller): users.get(id) doesn't know

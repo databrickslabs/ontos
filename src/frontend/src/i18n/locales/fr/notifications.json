@@ -296,5 +296,9 @@
   },
   "complianceRunVisibility": {
     "notShown": "{{count}} que vous ne pouvez pas voir"
+  },
+  "workflowGroupGone": {
+    "title": "Le groupe d'approbateurs n'est plus dans le workspace",
+    "description": "Workflow « {{workflow}} », étape « {{step}} » : le groupe « {{group}} » (id {{groupId}}) n'existe plus dans le workspace. Ses approbations en attente n'atteignent personne et doivent être réattribuées : modifiez les approbateurs de l'étape, puis décidez ou relancez les demandes en attente."
   }
 }

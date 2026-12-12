@@ -339,6 +339,12 @@ def get_workspace_client(settings: Optional[Settings] = None, timeout: int = 30)
         from unittest.mock import MagicMock
         mock = MagicMock(spec=WorkspaceClient)
         mock.current_user.me.return_value = MagicMock(user_name="ci-test@example.com", display_name="CI Test User")
+        directory_file = os.getenv('MOCK_WORKSPACE_DIRECTORY', '').strip()
+        if directory_file:
+            # Users and groups for the mock client (see mock_directory)
+            from src.common.mock_directory import MockDirectory
+            MockDirectory.from_file(directory_file).install(mock)
+            logger.info("Mock workspace client users and groups from %s", directory_file)
         logger.info("Using MOCK workspace client (MOCK_WORKSPACE_CLIENT=true)")
         _CLIENT_CACHE['mock_ws'] = (mock, 'mock', time.time())
         return mock

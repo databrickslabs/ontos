@@ -8,6 +8,10 @@
  * (linked-concept chips included) shows while the second run is still waiting
  * on the subscription lookup. Clicking a chip then leaves the page, and the
  * second run used to set "<product name>" over the concept page's title.
+ *
+ * A page that doesn't fetch the same product again once permissions load (the
+ * skeleton stack's stale-response guard, #1661) reads the subscription once.
+ * The test accepts either: in both cases the title must stay the concept's.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen } from '@testing-library/react';
@@ -109,11 +113,13 @@ describe('DataProductDetails breadcrumb', () => {
       </TooltipProvider>,
     );
     await flush();
-    // Permissions arrive while the first run waits: the fetch runs again
+    // Permissions arrive while the first run waits: the fetch may run again
+    // (2 subscription reads), or not when the page skips a refetch of the
+    // same product (1)
     await act(async () => { mocks.finishPermissions(); });
     await flush();
-    expect(mocks.state.subscriptionCalls).toBe(2);
-    // The first run finishes first and shows the page; the second still waits
+    expect([1, 2]).toContain(mocks.state.subscriptionCalls);
+    // The first run finishes first and shows the page; a second one still waits
     await act(async () => { mocks.gates[0].release(); });
 
     const chip = await screen.findByRole('link', { name: 'Customer' });
@@ -122,8 +128,8 @@ describe('DataProductDetails breadcrumb', () => {
     expect(await screen.findByText('concept page')).toBeInTheDocument();
     expect(useBreadcrumbStore.getState().dynamicTitle).toBe('Concept: Customer');
 
-    // The pending product fetch now finishes; it must leave the title alone
-    await act(async () => { mocks.gates[1].release(); });
+    // Any pending product fetch now finishes; it must leave the title alone
+    await act(async () => { mocks.gates.forEach((g) => g.release()); });
     await flush();
     expect(useBreadcrumbStore.getState().dynamicTitle).toBe('Concept: Customer');
   });

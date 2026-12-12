@@ -63,6 +63,14 @@ _UPSERT_COLS = (
     "tags", "extra_data", "link",
 )
 _CONTENT_COLS = _UPSERT_COLS[1:]
+# The per-field tsvectors (BM25, #1059), computed from the row's content. Written with
+# the row; the same expressions as backfill_field_tsv.
+_TSV_COLS = ("title_tsv", "description_tsv", "aux_tsv")
+_TSV_EXPRS = (
+    "to_tsvector('english', coalesce(u.title, ''))",
+    "to_tsvector('english', coalesce(u.description, ''))",
+    "to_tsvector('english', coalesce(u.aux_text, ''))",
+)
 
 
 def upsert_documents(
@@ -81,11 +89,15 @@ def upsert_documents(
         return 0
     rows = list(by_id.values())
     cols = ", ".join(_UPSERT_COLS)
+    tsv_cols = ", ".join(_TSV_COLS)
+    tsv_exprs = ", ".join(_TSV_EXPRS)
+    set_cols = ", ".join(f"{c} = EXCLUDED.{c}" for c in _CONTENT_COLS + _TSV_COLS)
     stmt = text(
         f"""
-        INSERT INTO search_documents ({cols}, updated_at)
+        INSERT INTO search_documents ({cols}, {tsv_cols}, updated_at)
         SELECT u.id, u.entity_id, u.type, u.feature_id, u.title, u.description, u.aux_text,
-               CAST(u.tags AS jsonb), CAST(u.extra_data AS jsonb), u.link, now()
+               CAST(u.tags AS jsonb), CAST(u.extra_data AS jsonb), u.link,
+               {tsv_exprs}, now()
         FROM unnest(
             CAST(:id AS text[]), CAST(:entity_id AS text[]), CAST(:type AS text[]),
             CAST(:feature_id AS text[]), CAST(:title AS text[]), CAST(:description AS text[]),
@@ -93,7 +105,7 @@ def upsert_documents(
             CAST(:link AS text[])
         ) AS u({cols})
         ON CONFLICT (id) DO UPDATE SET
-            {", ".join(f"{c} = EXCLUDED.{c}" for c in _CONTENT_COLS)},
+            {set_cols},
             updated_at = now()
         WHERE ({", ".join(f"search_documents.{c}" for c in _CONTENT_COLS)})
               IS DISTINCT FROM ({", ".join(f"EXCLUDED.{c}" for c in _CONTENT_COLS)})
@@ -117,6 +129,31 @@ def upsert_documents(
     if count_inserted:
         return sum(1 for r in written if r[0])
     return len(rows)
+
+
+# Rows per backfill transaction: short locks, search keeps answering meanwhile.
+FIELD_TSV_BACKFILL_BATCH = 5000
+
+
+def backfill_field_tsv(db: Session, batch_size: int = FIELD_TSV_BACKFILL_BATCH) -> int:
+    """Fill the per-field tsvectors of up to ``batch_size`` rows that still have
+    them NULL (rows written before the columns existed, see n2_search_field_tsv).
+    Returns the rows updated; the caller runs batches in their own transactions
+    until one returns fewer than ``batch_size``. Doesn't touch ``updated_at``
+    (the content didn't change)."""
+    res = db.execute(text(
+        "WITH todo AS ("
+        "  SELECT id FROM search_documents"
+        "  WHERE title_tsv IS NULL OR description_tsv IS NULL OR aux_tsv IS NULL"
+        "  LIMIT :n"
+        ") "
+        "UPDATE search_documents d SET "
+        "  title_tsv = to_tsvector('english', coalesce(d.title, '')), "
+        "  description_tsv = to_tsvector('english', coalesce(d.description, '')), "
+        "  aux_tsv = to_tsvector('english', coalesce(d.aux_text, '')) "
+        "FROM todo WHERE d.id = todo.id"
+    ), {"n": max(1, batch_size)})
+    return int(res.rowcount or 0)
 
 
 def delete_documents(db: Session, item_ids: Iterable[str]) -> int:
@@ -646,7 +683,8 @@ def bm25_rank(
         )
         # Rows whose type doesn't weight this field (boost 0) are excluded inside
         # the top-K, so they can't take slots from rows that would score.
-        cond = f"({boost_sql}) > 0 AND {nonempty}"
+        # A row without its tsvector yet (not backfilled) can't be ranked: it's NULL.
+        cond = f"({boost_sql}) > 0 AND {nonempty} AND {col} IS NOT NULL"
         field_where = f"{where} AND {cond}" if where else f" WHERE {cond}"
         ctes.append(
             f"f{i} AS (SELECT id, ({boost_sql}) * -({dist}) AS s "

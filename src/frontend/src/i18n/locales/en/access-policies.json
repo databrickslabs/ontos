@@ -372,7 +372,7 @@
       "column_mask": "Column mask",
       "row_filter": "Row filter"
     },
-    "deliverBlockedSod": "Separation of duties: you compiled or submitted this release, so an approver must deliver it.",
+    "deliverBlockedSod": "Separation of duties: you compiled or submitted this release, so another user with write access must deliver it.",
     "partial": "Partly checked"
   },
   "ledger": {

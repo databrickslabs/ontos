@@ -655,3 +655,31 @@ async def test_a_writer_delivers_an_approved_release_but_not_its_author(policies
     assert out["delivery_blocked_by_sod"] is False
     entries = [c.comment for c in db_session.query(CommentDb).filter(CommentDb.entity_id == r2.id).all()]
     assert any("break-glass" in (c or "") for c in entries), entries
+
+
+@pytest.mark.asyncio
+async def test_deliver_reports_the_status_first_and_needs_an_identity(policies, rm, db_session: Session, monkeypatch):
+    """Isaac review (#1775): the author delivering a draft gets the status error, not the SoD one; a caller
+    without an identity can't deliver (the SoD check must not be skipped)."""
+    from types import SimpleNamespace
+
+    from fastapi import HTTPException
+
+    from src.models.access_policies import ReleaseDeliverRequest
+    from src.routes import access_policies_routes as routes
+
+    _active_policy(policies, db_session, SALES)
+    draft = rm.create_release(db_session, "uc", AUTHOR)
+    plain = _sod_request(monkeypatch, groups=["data-stewards"], feature_admin=False)
+    with pytest.raises(HTTPException) as e:
+        await routes.deliver_release(draft.id, plain, db_session, SimpleNamespace(email=AUTHOR, groups=[]),
+                                     ReleaseDeliverRequest(), delivery_service=Delivery([DeliveryMode.DIRECT], FakeGrants()), _=True)
+    assert e.value.detail["code"] != "release_deliver_separation_of_duties"
+
+    rm.change_status(db_session, draft.id, "under_review", AUTHOR)
+    rm.change_status(db_session, draft.id, "approved", APPROVER)
+    grants = FakeGrants()
+    with pytest.raises(HTTPException) as e:
+        await routes.deliver_release(draft.id, plain, db_session, SimpleNamespace(email=None, username=None, groups=[]),
+                                     ReleaseDeliverRequest(), delivery_service=Delivery([DeliveryMode.DIRECT], grants), _=True)
+    assert e.value.status_code == 403 and grants.calls == []

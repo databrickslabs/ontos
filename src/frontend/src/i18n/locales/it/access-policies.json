@@ -372,7 +372,7 @@
       "column_mask": "Maschera di colonna",
       "row_filter": "Filtro di riga"
     },
-    "deliverBlockedSod": "Separazione dei compiti: hai compilato o inviato questo rilascio, quindi deve consegnarlo un approvatore.",
+    "deliverBlockedSod": "Separazione dei compiti: hai compilato o inviato questo rilascio, quindi deve consegnarlo un altro utente con accesso in scrittura.",
     "partial": "Verificato in parte"
   },
   "ledger": {

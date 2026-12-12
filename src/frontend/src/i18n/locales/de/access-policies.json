@@ -134,7 +134,7 @@
     "incompleteRules": "Einige Regeln sind unvollständig",
     "offerFor": "Bedingungen für Datenprodukt",
     "offerForNone": "Mit keinem Datenprodukt verknüpft",
-    "offerForHint": "Jede für dieses Datenprodukt geschlossene Vereinbarung (genehmigte Zugriffsanfrage) übernimmt die Verbote und Pflichten dieses Angebots. Ein Angebot selbst gewährt niemandem Zugriff.",
+    "offerForHint": "Jede für dieses Datenprodukt geschlossene Vereinbarung (genehmigte Zugriffsanfrage) übernimmt die Verbote und Pflichten dieses Angebots. Ein Angebot selbst gewährt niemandem Zugriff. Seine Verbote gelten auch für zuvor geschlossene Vereinbarungen und für Freigaben auf den Tabellen des Produkts; ohne Produkt gelten sie für alle.",
     "groups": "Gruppen",
     "groupsPlaceholder": "Gruppen hinzufügen (Verzeichnissuche, sofern konfiguriert)…",
     "users": "Benutzer",
@@ -371,7 +371,8 @@
     "abacKind": {
       "column_mask": "Spaltenmaske",
       "row_filter": "Zeilenfilter"
-    }
+    },
+    "partial": "Teilweise geprüft"
   },
   "ledger": {
     "hint": "Über Releases angewendete und verfolgte Berechtigungen von Ontos — Grundlage für zeitlich begrenzte (DSGVO-)Widerrufe. Außerhalb von Ontos erstellte Berechtigungen werden nicht aufgeführt.",
@@ -407,7 +408,10 @@
     "open": "Offen",
     "note": "Notiz (optional)",
     "failed": "Pflicht konnte nicht erfüllt werden",
-    "done": "{{duty}} erfüllt"
+    "done": "{{duty}} erfüllt",
+    "partyAccepted": "{{party}}: akzeptiert",
+    "partyWaiting": "{{party}}: noch nicht akzeptiert",
+    "partyCannot": "{{party}}: eine Gruppe kann nicht akzeptieren — nur ein benannter Benutzer"
   },
   "terms": {
     "title": "Nutzungsbedingungen",
@@ -495,7 +499,7 @@
     "expiring_outside_scope": "{{count}} zeitlich begrenzte Berechtigung(en) liegen außerhalb des Ziel-Umfangs; sie bleiben hier verfolgt, bis sie ablaufen und widerrufen werden",
     "foreign_target": "{{rule}}: {{target}} ist kein Unity-Catalog- oder Snowflake-Securable — übersprungen",
     "inheritance": "Vererbung: {{detail}}",
-    "ledger_changed": "Das Berechtigungsbuch hat sich seit der Kompilierung dieses Releases geändert, und das Release würde nun ungeprüfte Änderungen ausliefern — setzen Sie es in den Entwurf zurück und kompilieren Sie es neu",
+    "ledger_changed": "Die Richtlinien oder das Berechtigungsbuch haben sich seit der Genehmigung dieses Releases geändert, und das Release würde nun nicht genehmigte Änderungen ausliefern — setzen Sie es in den Entwurf zurück und kompilieren Sie es neu",
     "live_grants_unreadable": "Live-Berechtigungen können von {{system}} noch nicht gelesen werden",
     "logical_empty": "Die logische Bedingung '{{operator}}' benötigt mindestens einen Operanden",
     "mask_overridden": "{{rule}}: Die eigene Erlaubnis der Richtlinie hebt die Maske auf (conflict=perm)",
@@ -569,7 +573,12 @@
     "used_by_active": "Wird noch von aktiven Richtlinien verwendet (zuerst als veraltet markieren oder umstellen): {{names}}",
     "version_exists": "Version {{version}} existiert in dieser Familie bereits",
     "parent_not_active": "Die Elternrichtlinie {{parent}} hat keine aktive Version — aktivieren Sie sie zuerst oder erben Sie nicht mehr von ihr",
-    "connection_user_names_collide": "user_names enthält Principals, die sich nur in der Groß-/Kleinschreibung unterscheiden, oder zwei Principals auf einem Snowflake-NAME — ordnen Sie jedem Principal einen eigenen NAME zu"
+    "connection_user_names_collide": "user_names enthält Principals, die sich nur in der Groß-/Kleinschreibung unterscheiden, oder zwei Principals auf einem Snowflake-NAME — ordnen Sie jedem Principal einen eigenen NAME zu",
+    "release_changed": "Dieses Release wurde nach seiner Genehmigung geändert — setzen Sie es in den Entwurf zurück, kompilieren Sie es neu und lassen Sie es erneut prüfen",
+    "release_not_approved": "Für dieses Release ist nicht festgehalten, was genehmigt wurde — setzen Sie es in den Entwurf zurück, kompilieren Sie es neu und lassen Sie es erneut prüfen",
+    "agreement_not_active": "Dieses Release stellt eine Vereinbarung bereit, die nicht mehr aktiv ist ({{names}}) — verwerfen Sie es",
+    "manage_grant": "{{rule}}: 'ontos:manage' wird zu MANAGE kompiliert — der Empfänger kann darauf Berechtigungen erteilen und entziehen",
+    "prohibition_target_unenforceable": "{{rule}}: {{targets}} lässt sich nicht exakt zuordnen — nennen Sie den Katalog, das Schema oder das Objekt"
   },
   "profile": {
     "actions": {

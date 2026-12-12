@@ -23,8 +23,11 @@ case-sensitive, so ``"ALICE@X.COM"`` is not the user ``alice@x.com``. Users are 
 rendered as Ontos knows them (lower-case) unless the target's connection says otherwise:
 ``user_names`` maps a principal to its exact Snowflake ``NAME`` (e.g. a mixed-case UPN, or
 ``MAP_SCIM_USERNAME_TO_ENTERPRISE_ATTR`` accounts where NAME isn't the login), and
-``user_name_case: upper`` suits accounts whose users were created unquoted. The runbook
-names the ``SHOW USERS`` check for every user it grants to.
+``user_name_case: upper`` suits accounts whose users were created unquoted. The mapping applies
+when the release is compiled: a role membership row names the user by that exact NAME, so the
+Grant Ledger remembers who holds the role, and a later mapping change revokes it from the old
+NAME and grants it to the new one. The runbook names the ``SHOW USERS`` check for every user it
+grants to or revokes from.
 
 No Direct delivery: there's no Snowflake connection in Ontos yet, so releases ship
 Indirect (Git, for the customer's CI) or Manual (runbook).
@@ -146,6 +149,7 @@ class SnowflakeAdapter(TargetAdapter):
         key = target.key if target is not None else ""
         connection = (target.connection if target is not None else None) or {}
         views = {str(v).strip().lower() for v in connection.get("views") or []}
+        user_name = user_name_mapper(connection)
         acc = uc.GrantAccumulator()
         add = acc.add
         for e in plan.entitlements:
@@ -171,7 +175,10 @@ class SnowflakeAdapter(TargetAdapter):
                 add(role, "database:schemas:future", parts[0], "USAGE", e.expires_at, True, src)
             if user:
                 # Explicit, not implied: Ontos made the derived role, so the membership is revoked with it.
-                add(user, KIND_ROLE, role, PRIV_MEMBER, e.expires_at, False, src)
+                # The row names the user by their exact Snowflake NAME (the mapping applied now), so the ledger
+                # remembers who holds the role: a later mapping change revokes it from that NAME and grants it to
+                # the new one, instead of revoking from a user who never had it (#1247 review).
+                add(user_name(user), KIND_ROLE, role, PRIV_MEMBER, e.expires_at, False, src)
         self._future_precedence(acc, plan)
         if any(_kind(self.native_name(e.securable)) == KIND_TABLE and self.native_name(e.securable) not in views
                for e in plan.entitlements):
@@ -229,8 +236,11 @@ class SnowflakeAdapter(TargetAdapter):
         return problems
 
     def render_sql(self, diff: uc.GrantDiff, target: Any = None) -> List[str]:
-        """Runbook / CI script, fail-safe order: memberships off, revokes, roles, grants, memberships on."""
-        user = user_renderer((target.connection if target is not None else None) or {})
+        """Runbook / CI script, fail-safe order: memberships off, revokes, roles, grants, memberships on.
+
+        A membership row names its user by the exact Snowflake NAME it was granted to: rendered as stored, never
+        re-mapped, so a revoke always reaches the user who holds the role."""
+        user = quote_user_name
         out: List[str] = []
         members_off = [g for g in diff.remove if g.securable_type == KIND_ROLE]
         members_on = [g for g in diff.add if g.securable_type == KIND_ROLE]
@@ -260,6 +270,17 @@ USER_NAME_CASES = ("as_is", "upper")
 def _comment_safe(text: str) -> str:
     """One line of a SQL ``--`` comment: control characters (line breaks) can't end it."""
     return "".join(c if c.isprintable() else "?" for c in text)
+
+
+def quote_user_name(name: str) -> str:
+    """A Snowflake user NAME as a quoted (case-sensitive) identifier."""
+    return '"' + name.replace('"', '""') + '"'
+
+
+def user_name_mapper(connection: Optional[Dict[str, Any]] = None) -> Callable[[str], str]:
+    """``login → exact Snowflake user NAME`` (unquoted) for a target connection; see :func:`user_renderer`."""
+    render = user_renderer(connection)
+    return lambda login: render(login)[1:-1].replace('""', '"')
 
 
 def user_renderer(connection: Optional[Dict[str, Any]] = None) -> Callable[[str], str]:

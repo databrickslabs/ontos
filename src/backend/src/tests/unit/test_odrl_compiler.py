@@ -3,7 +3,7 @@ from datetime import datetime, timezone
 
 from src.common import odrl
 from src.common import uc_policy_adapter as uc
-from src.common.odrl_compiler import PolicyInput, compile_policies, typed_principal
+from src.common.odrl_compiler import AbacConfig, PolicyInput, compile_policies, typed_principal
 
 NOW = datetime(2026, 10, 17, tzinfo=timezone.utc)
 AUD = "urn:ontos:audience:analysts"
@@ -253,20 +253,44 @@ def test_live_diff_ignores_principal_case():
 
 
 
-def test_offer_permissions_are_gated_and_only_assigned_offer_prohibitions_apply():
-    offer = PolicyInput(doc={"uid": "urn:ontos:policy:o", "type": "Offer", "conflict": "prohibit",
-                             "permission": [{"target": "uc:main.sales", "action": "read", "assigner": "user:o@x.com"}],
-                             "prohibition": [
-                                 # Unbound product term: binds consumers via their Agreements, not everyone.
-                                 {"target": "uc:main.sales.pii", "action": "use", "assigner": "user:o@x.com"},
-                                 {"target": "uc:main.sales.pii", "action": "use", "assigner": "user:o@x.com",
-                                  "assignee": "user:banned@x.com"}]},
-                        id="o", name="Offer", version="1.0.0")
+def _product_offer(subject=True):
+    doc = {"uid": "urn:ontos:policy:o", "type": "Offer", "conflict": "prohibit",
+           "permission": [{"target": "uc:main.sales", "action": "read", "assigner": "user:o@x.com"}],
+           "prohibition": [
+               # Unbound product term: binds every Agreement (a subject's Offer) or everyone (no subject).
+               {"target": "uc:main.sales.pii", "action": "use", "assigner": "user:o@x.com"},
+               {"target": "uc:main.sales.pii", "action": "use", "assigner": "user:o@x.com",
+                "assignee": "user:banned@x.com"}]}
+    if subject:
+        doc[odrl.SUBJECT_KEY] = "data_product:p1"
+    return PolicyInput(doc=doc, id="o", name="Offer", version="1.0.0")
+
+
+def test_offer_permissions_are_gated_and_a_products_unbound_terms_skip_set_grants():
     other = _policy({"permission": [{"target": "uc:main.sales.pii", "action": "read", "assignee": "user:ok@x.com"},
                                     {"target": "uc:main.sales.pii", "action": "read", "assignee": "user:banned@x.com"}]})
-    plan = _compile(offer, other)
+    plan = _compile(_product_offer(), other)
     assert [e.principal for e in plan.entitlements] == ["user:ok@x.com"]
     assert [g.gate for g in plan.gated] == ["workflow"]
+
+
+def test_a_products_unbound_offer_terms_bind_every_agreement():
+    """#1194 review: an Agreement that didn't snapshot the terms (concluded before the Offer version, a direct
+    table grant, hand-made) is still bound; a Set grant isn't."""
+    agreement = PolicyInput(doc={"uid": "urn:ontos:policy:a", "type": "Agreement", "conflict": "prohibit",
+                                 "permission": [{"target": "uc:main.sales.pii", "action": "read",
+                                                 "assignee": "user:early@x.com", "assigner": "user:o@x.com"}]},
+                            id="a", name="Agreement", version="1.0.0")
+    plan = _compile(_product_offer(), agreement)
+    assert plan.entitlements == []
+    assert any(i.code == "denied_by_prohibition" for i in plan.issues)
+
+
+def test_an_offer_without_a_subject_binds_everyone():
+    """#1194 review: unbound terms of an Offer with no subject bind every grant, as before the Offer change."""
+    other = _policy({"permission": [{"target": "uc:main.sales.pii", "action": "read", "assignee": "group:analysts"}]})
+    plan = _compile(_product_offer(subject=False), other)
+    assert plan.entitlements == []
 
 
 def test_a_set_inheriting_an_active_offer_gets_no_grant_from_the_offer():
@@ -298,3 +322,46 @@ def test_a_group_assignee_is_never_unlocked_by_a_party_record():
     policy.fulfilled_parties = {("ontos:acknowledgeTerms", "user:ana@x.com")}
     assert _compile(policy).entitlements == []
 
+
+def test_an_unconditional_read_does_not_drop_the_filter_on_a_filtered_modify():
+    """Isaac review: the moot-filter check is per action. An unconditional read moots the read filter only;
+    the filtered modify on the same table keeps its row filter (no unfiltered write)."""
+    plan = compile_policies([_policy({"permission": [
+        {"target": "uc:main.sales", "action": "read", "assignee": "user:ana@x.com"},
+        {"target": "uc:main.sales.orders", "action": "read", "assignee": "user:ana@x.com",
+         "constraint": [{"leftOperand": "spatial", "operator": "eq", "rightOperand": "EU"}]},
+        {"target": "uc:main.sales.orders", "action": "modify", "assignee": "user:ana@x.com",
+         "constraint": [{"leftOperand": "spatial", "operator": "eq", "rightOperand": "EU"}]}]})],
+        {}, {}, None, now=NOW, abac=AbacConfig(row_filter_function="main.sec.eu_filter"))
+    unfiltered_modify = [e for e in plan.entitlements if e.action == "modify" and e.row_filter is None]
+    assert unfiltered_modify == []  # the filtered modify is never shipped without its filter
+
+
+
+# ------------------------------------------------------------ #1085 review (minor)
+
+def test_a_prohibition_target_that_matches_nothing_blocks_the_release():
+    """uc:*, uc:main.*.* and non-UC prohibition targets passed and denied nothing."""
+    grant = {"target": "uc:main.sales.orders", "action": "read", "assignee": "group:a"}
+    for target in ("uc:*", "uc:main.*.*", "urn:ontos:data_product:x"):
+        plan = _compile(_policy({"permission": [grant], "prohibition": [
+            {"target": target, "action": "read", "assignee": "group:a"}]}))
+        assert plan.has_errors and any(i.code == "prohibition_target_unenforceable" for i in plan.issues), target
+    ok = _compile(_policy({"permission": [grant], "prohibition": [
+        {"target": "uc:main.sales.*", "action": "read", "assignee": "group:a"}]}))
+    assert not ok.has_errors and ok.entitlements == []  # a trailing .* is exact: denied
+
+
+def test_check_access_applies_a_prohibition_it_cannot_match_exactly():
+    pol = odrl.normalize_policy({"@type": "Set", "uid": "p", "conflict": "prohibit",
+                                 "permission": [{"target": "uc:main.sales.orders", "action": "read", "assignee": "user:a@x.com"}],
+                                 "prohibition": [{"target": "uc:*", "action": "read", "assignee": "user:a@x.com"}]})
+    req = odrl.AccessRequest(principal="a@x.com", action="read", asset="uc:main.sales.orders")
+    assert odrl.evaluate([pol], req).verdict == odrl.VERDICT_DENY
+
+
+def test_manage_is_flagged():
+    plan = _compile(_policy({"permission": [{"target": "uc:main.sales", "action": "ontos:manage", "assignee": "group:a"}]}))
+    grants = uc.build_grants(plan)
+    assert ("a", "schema", "main.sales", "MANAGE") in _keys(grants)
+    assert any(i.code == "manage_grant" and i.severity == "warning" for i in plan.issues)

@@ -253,3 +253,20 @@ def test_activation_refuses_an_inherited_parent_that_is_not_active(mgr, db_sessi
         mgr.change_status(db_session, KIND_POLICY, child.id, "active", APPROVER)
     assert e.value.status_code == 409 and "parent_not_active" in [p.code for p in e.value.details]
 
+
+def test_a_new_version_keeps_the_recorded_fulfilments_and_an_editor_cannot_approve_their_edit(mgr, db_session: Session):
+    """Isaac review: a new version must not lose recorded duty fulfilments (its duties would gate again), and an
+    approver who edited the version isn't a separate, clean approver."""
+    p = _policy(mgr, db_session, {"permission": [{"target": "uc:main.sales", "action": "read"}]})
+    p.fulfilled_duties = [{"action": "ontos:recertify", "fulfilled_by": APPROVER, "fulfilled_at": "2026-01-01T00:00:00Z"}]
+    db_session.flush()
+    newer = mgr.create_new_version(db_session, KIND_POLICY, p.id, "2.0.0", None, USER)
+    assert [d["action"] for d in newer.fulfilled_duties or []] == ["ontos:recertify"]
+    mgr.change_status(db_session, KIND_POLICY, p.id, "under_review", USER)
+    p = mgr.require(db_session, KIND_POLICY, p.id)
+    p.content_updated_by = APPROVER  # the approver edited the draft's content
+    db_session.flush()
+    with pytest.raises(AccessPolicyError) as e:
+        mgr.change_status(db_session, KIND_POLICY, p.id, "approved", APPROVER)
+    assert e.value.status_code == 403 and e.value.code == "separation_of_duties"
+

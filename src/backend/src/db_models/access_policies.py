@@ -51,6 +51,8 @@ class GovernedEntityMixin:
 
     created_by = Column(String, nullable=True)
     updated_by = Column(String, nullable=True)
+    # Who last changed the content (not a status): a separation-of-duties author too (#1195-era Isaac review).
+    content_updated_by = Column(String, nullable=True)
     # Review trail of the current version (separation of duties: approver != submitter/author).
     submitted_by = Column(String, nullable=True)
     approved_by = Column(String, nullable=True)
@@ -199,6 +201,8 @@ class AccessPolicyReleaseDb(Base):
 
     plan = Column(JSON, nullable=False, default=dict)  # {"grants": [...], "ir": {...}}
     changes = Column(JSON, nullable=False, default=dict)  # {"add": [...], "remove": [...], "update": [...]}
+    # Policy releases: the changes as approved. Delivery ships only a subset of them (v10_release_approved_changes).
+    approved_changes = Column(JSON, nullable=True)
     issues = Column(JSON, nullable=False, default=list)
     source_policies = Column(JSON, nullable=False, default=list)
     ledger_fingerprint = Column(String, nullable=True)

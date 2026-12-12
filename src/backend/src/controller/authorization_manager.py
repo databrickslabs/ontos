@@ -1,5 +1,5 @@
 import json
-from typing import Dict, List, Optional, Sequence, Set
+from typing import Any, Dict, List, Optional, Sequence, Set
 from collections import defaultdict
 
 from src.controller.settings_manager import SettingsManager
@@ -244,6 +244,7 @@ class AuthorizationManager:
         applied_role_override_id: Optional[str] = None,
         user_email: Optional[str] = None,
         team_role_ids: Optional[Sequence[str]] = None,
+        roles: Optional[Sequence[Any]] = None,
     ) -> Set[str]:
         """Return the set of AppRole UUIDs the viewer currently holds.
 
@@ -260,11 +261,12 @@ class AuthorizationManager:
             applied_role_override_id: Optional role-ID override (from
                 ``SettingsManager.get_applied_role_override_for_user``).
             user_email: Optional email for direct-assignment matching.
+            roles: The app roles, when the caller already loaded them.
 
         Returns:
             A (possibly empty) set of role-ID strings.
         """
-        all_roles = self._settings_manager.list_app_roles()
+        all_roles = list(roles) if roles is not None else self._settings_manager.list_app_roles()
 
         if applied_role_override_id:
             # Pin to the overridden role only
@@ -307,19 +309,22 @@ class AuthorizationManager:
         Visibility only: access is unchanged. Marketplace and My Products have their
         own ids and follow the roles that grant Products.
         """
+        all_roles = self._settings_manager.list_app_roles()
         role_ids = self.get_user_effective_role_ids(
             user_groups,
             applied_role_override_id=applied_role_override_id,
             user_email=user_email,
             team_role_ids=team_role_ids,
+            roles=all_roles,
         )
         if not role_ids:
             return []
-        roles = [r for r in self._settings_manager.list_app_roles() if str(r.id) in role_ids]
+        roles = [r for r in all_roles if str(r.id) in role_ids]
         if not roles:
             return []
         direct_ids = self.get_user_effective_role_ids(
             user_groups, applied_role_override_id=applied_role_override_id, user_email=user_email,
+            roles=all_roles,
         )
         if any(getattr(r, 'is_admin', False) and str(r.id) in direct_ids for r in roles):
             return []

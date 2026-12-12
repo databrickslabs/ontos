@@ -326,3 +326,13 @@ class TestAdminTeamOverrideBackfill:
 
         assert count == 0
         assert seeded.app_role_override_id is None
+
+
+def test_a_legacy_role_name_token_resolves_without_a_settings_manager(db_session, roles):
+    from src.controller.comments_manager import CommentsManager
+
+    manager = CommentsManager()
+
+    assert manager._resolve_legacy_role_name_to_id("Data Steward", db_session) == roles.steward.id
+    assert manager._resolve_legacy_role_name_to_id("No Such Role", db_session) is None
+    assert manager._resolve_legacy_role_name_to_id("Data Steward") is None

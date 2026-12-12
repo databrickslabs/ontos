@@ -136,3 +136,24 @@ def test_upgrade_trims_padded_member_identifiers(tmp_path, migration):
             "SELECT id FROM team_members WHERE lower(member_identifier) = 'pat@example.com'"
         )).scalar()
         assert found == 'm-padded-user'
+
+
+def test_upgrade_keeps_a_padded_identifier_that_would_duplicate_an_entry(tmp_path, migration, caplog):
+    engine = create_engine(f"sqlite:///{tmp_path / 'ap1-twin.db'}")
+    with engine.begin() as conn:
+        _create_tables(conn)
+        conn.execute(text(
+            "INSERT INTO team_members VALUES "
+            "('m-twin', 't1', 'user', ' A@example.com', 'Admin'), "
+            "('m-other-team', 't2', 'user', ' a@example.com ', 'Admin')"
+        ))
+
+        with caplog.at_level(logging.WARNING, logger='alembic.runtime.migration'):
+            _apply(conn, migration.upgrade)
+
+        identifiers = dict(conn.execute(text("SELECT id, member_identifier FROM team_members")).all())
+        # t1 already has 'a@example.com' (m-padded): trimming m-twin would make a second entry
+        assert identifiers['m-twin'] == ' A@example.com'
+        assert 'm-twin' in caplog.text
+        # In another team there is no twin, so it is trimmed
+        assert identifiers['m-other-team'] == 'a@example.com'

@@ -106,13 +106,23 @@ class CommentsManager:
             logger.exception("_resolve_viewer_role_ids: unexpected error; using the team role ids only")
             return fallback
 
-    def _resolve_legacy_role_name_to_id(self, role_name: str) -> Optional[str]:
-        """Look up a role UUID by name for legacy ``role:<name>`` tokens."""
-        if self._settings_manager is None:
-            return None
+    def _resolve_legacy_role_name_to_id(self, role_name: str, db: Optional[Session] = None) -> Optional[str]:
+        """Look up a role UUID by name for legacy ``role:<name>`` tokens.
+
+        Through the settings manager when there is one, else straight from ``db``: some
+        callers build a CommentsManager without one, and team members must still see the
+        comments aimed at their team's role by name (#1453).
+        """
         try:
-            role = self._settings_manager.get_app_role_by_name(role_name)
-            return str(role.id) if role else None
+            if self._settings_manager is not None:
+                role = self._settings_manager.get_app_role_by_name(role_name)
+                return str(role.id) if role else None
+            if db is None:
+                return None
+            from src.db_models.settings import AppRoleDb
+
+            role_id = db.query(AppRoleDb.id).filter(AppRoleDb.name == role_name).scalar()
+            return str(role_id) if role_id else None
         except Exception:
             logger.exception("_resolve_legacy_role_name_to_id: error resolving name '%s'", role_name)
             return None
@@ -250,7 +260,7 @@ class CommentsManager:
                         for token in aud_tokens:
                             if token.startswith("role:"):
                                 role_name = token[len("role:"):]
-                                resolved_id = self._resolve_legacy_role_name_to_id(role_name)
+                                resolved_id = self._resolve_legacy_role_name_to_id(role_name, db)
                                 if resolved_id and resolved_id in viewer_role_ids:
                                     matched = True
                                     break

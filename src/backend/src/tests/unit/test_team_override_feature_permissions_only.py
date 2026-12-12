@@ -162,3 +162,14 @@ class TestHeldDirectly:
         assert auth.user_can_adopt_entity_ids(USER.groups, USER.email) is True
         assert client.get("/api/user/deployment-policy").json()["allowed_catalogs"] == ["prod"]
         assert client.get("/api/user/navigation").json()["hidden_features"] == []
+
+
+def test_navigation_loads_the_roles_once():
+    consumer, privileged = _roles()
+    settings_manager = MagicMock()
+    settings_manager.list_app_roles.return_value = [consumer, privileged]
+    auth = AuthorizationManager(settings_manager=settings_manager)
+
+    auth.get_user_hidden_nav_features(["data-consumers"], user_email=EMAIL, team_role_ids=[str(privileged.id)])
+
+    assert settings_manager.list_app_roles.call_count == 1

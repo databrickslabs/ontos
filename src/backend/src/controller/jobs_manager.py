@@ -71,6 +71,12 @@ _CRON_TOO_FREQUENT = "jobs_schedule_cron_too_frequent"
 _NUMBER = re.compile(r"[0-9]+")
 
 
+class JobRunAsError(RuntimeError):
+    """The app's service principal isn't known, so a job can't be created or updated
+    with run_as. Raised before any job call (fail closed)."""
+    code = "jobs_run_as_unavailable"
+
+
 def _quartz_value(token: str, lo: int, hi: int, names: Dict[str, int]) -> Optional[int]:
     if token.upper() in names:
         return names[token.upper()]
@@ -269,7 +275,19 @@ class JobsManager(ThreadBoundDb):
                 f"The job will be created but will fail at runtime."
             )
 
+    def _run_as(self) -> jobs.JobRunAs:
+        """Jobs run as the app's service principal. Fails closed when its application
+        ID (DATABRICKS_CLIENT_ID, injected by Databricks Apps) isn't configured."""
+        client_id = getattr(self._settings, 'DATABRICKS_CLIENT_ID', None) if self._settings else None
+        if not client_id or not str(client_id).strip():
+            raise JobRunAsError(
+                "The app service principal is not configured (DATABRICKS_CLIENT_ID); "
+                "the job was not created or updated."
+            )
+        return jobs.JobRunAs(service_principal_name=str(client_id).strip())
+
     def install_workflow(self, workflow_id: str, *, job_cluster_id: Optional[str] = None) -> int:
+        run_as = self._run_as()  # before any code deploy or job call
         wf_def = self._get_workflow_definition(workflow_id, job_cluster_id=job_cluster_id)
         self._deploy_workflow_code(workflow_id, wf_def)
 
@@ -277,7 +295,8 @@ class JobsManager(ThreadBoundDb):
         tasks = self._build_tasks_from_definition(wf_def)
         job_settings_kwargs = {
             'name': wf_def.get('name', workflow_id),
-            'tasks': tasks  # Keep as Task objects
+            'tasks': tasks,  # Keep as Task objects
+            'run_as': run_as,
         }
 
         # If YAML defines environments, convert and include them
@@ -410,12 +429,14 @@ class JobsManager(ThreadBoundDb):
         )
 
     def update_workflow(self, workflow_id: str, job_id: int, *, job_cluster_id: Optional[str] = None) -> None:
+        run_as = self._run_as()  # before any job call
         wf_def = self._get_workflow_definition(workflow_id, job_cluster_id=job_cluster_id)
-        
+
         # Build job settings with additional configuration options
         job_settings = jobs.JobSettings(
             name=wf_def.get('name'),
-            tasks=self._build_tasks_from_definition(wf_def)
+            tasks=self._build_tasks_from_definition(wf_def),
+            run_as=run_as,
         )
         
         # Include environments if defined in YAML
@@ -543,8 +564,9 @@ class JobsManager(ThreadBoundDb):
         if not inst or not getattr(inst, 'job_id', None) or not (schedule or parameters):
             return None
         job_id = int(inst.job_id)
+        run_as = self._run_as()  # before any job call
         wf_def = self._get_workflow_definition(workflow_id, job_cluster_id=None)
-        new_settings = jobs.JobSettings()
+        new_settings = jobs.JobSettings(run_as=run_as)
         fields_to_remove: List[str] = []
         if schedule:
             cron = self._resolve_schedule(workflow_id, wf_def, saved)

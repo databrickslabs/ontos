@@ -42,7 +42,7 @@ def installed(monkeypatch):
 def mgr():
     client = MagicMock()
     client.jobs.create.return_value = SimpleNamespace(job_id=42)
-    return JobsManager(db=MagicMock(), ws_client=client, workflows_root=WORKFLOWS)
+    return JobsManager(db=MagicMock(), ws_client=client, workflows_root=WORKFLOWS, settings=SimpleNamespace(DATABRICKS_CLIENT_ID="sp-app-id", WORKSPACE_DEPLOYMENT_PATH=None, WORKSPACE_APP_PATH=None))
 
 
 def _wf_def(mgr):

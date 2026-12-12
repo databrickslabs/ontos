@@ -12,7 +12,7 @@ def _defaults(parameters):
 
 
 def test_persisted_defaults_merge_yaml_saved_config_and_database_parameters():
-    manager = JobsManager(db=MagicMock(), ws_client=MagicMock())
+    manager = JobsManager(db=MagicMock(), ws_client=MagicMock(), settings=SimpleNamespace(DATABRICKS_CLIENT_ID="sp-app-id", WORKSPACE_DEPLOYMENT_PATH=None, WORKSPACE_APP_PATH=None))
     manager.get_merged_job_parameters = MagicMock(return_value={
         'tag_sync_configs': '[{"entity_type":"semantic_assignment"}]',
         'lakebase_instance_name': 'projects/app/branches/production/endpoints/primary',
@@ -40,7 +40,7 @@ def test_install_uses_effective_parameters_as_job_defaults(monkeypatch):
     db = MagicMock()
     client = MagicMock()
     client.jobs.create.return_value = SimpleNamespace(job_id=123)
-    manager = JobsManager(db=db, ws_client=client)
+    manager = JobsManager(db=db, ws_client=client, settings=SimpleNamespace(DATABRICKS_CLIENT_ID="sp-app-id", WORKSPACE_DEPLOYMENT_PATH=None, WORKSPACE_APP_PATH=None))
     workflow = {'name': 'Scheduled', 'tasks': [], 'parameters': {'database': ''}}
     manager._get_workflow_definition = MagicMock(return_value=workflow)
     manager._build_tasks_from_definition = MagicMock(return_value=[])
@@ -58,7 +58,7 @@ def test_install_uses_effective_parameters_as_job_defaults(monkeypatch):
 def test_saving_configuration_refreshes_installed_job_defaults(monkeypatch):
     db = MagicMock()
     client = MagicMock()
-    manager = JobsManager(db=db, ws_client=client)
+    manager = JobsManager(db=db, ws_client=client, settings=SimpleNamespace(DATABRICKS_CLIENT_ID="sp-app-id", WORKSPACE_DEPLOYMENT_PATH=None, WORKSPACE_APP_PATH=None))
     workflow = {'parameters': {'tag_sync_configs': '[]'}}
     manager._get_workflow_definition = MagicMock(return_value=workflow)
     manager._job_parameters = MagicMock(return_value=['effective'])

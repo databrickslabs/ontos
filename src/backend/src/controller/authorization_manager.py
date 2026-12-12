@@ -8,6 +8,7 @@ from src.common.features import (
     FeatureAccessLevel, ACCESS_LEVEL_ORDER, NAV_ENTRY_FEATURES, get_feature_config,
 )
 from src.common.logging import get_logger
+from src.common.user_identity import known_identifiers
 
 logger = get_logger(__name__)
 
@@ -22,9 +23,15 @@ def role_matches(role, user_group_set: Set[str], user_email_norm: Optional[str])
     ``user_group_set`` is the user's groups lowercased and ``user_email_norm`` the email
     from ``normalize_email``. Both sides are stripped and compared case-insensitively;
     ``(x or '')`` guards against None entries in dirty data (a None element would raise
-    on .lower()).
+    on .lower()). The email also matches through the user's other identifiers
+    (SCIM userName/UPN, other SCIM emails, the proxy email), so a user stored by UPN
+    is found by their first SCIM email and the other way round (#1842).
     """
     role_groups = {(g or '').lower() for g in (role.assigned_groups or [])}
+    if user_group_set.intersection(role_groups):
+        return True
+    if not user_email_norm:
+        return False
     role_users = {
         (u or '').strip().lower() for u in (getattr(role, 'assigned_users', None) or [])
     }
@@ -32,9 +39,7 @@ def role_matches(role, user_group_set: Set[str], user_email_norm: Optional[str])
     # that user: the documented bootstrap of the first admin when SCIM can't read
     # groups. It is no longer one of the user's groups (#1789), so it is matched here.
     role_users |= {g.strip() for g in role_groups}
-    return bool(user_group_set.intersection(role_groups)) or bool(
-        user_email_norm and user_email_norm in role_users
-    )
+    return bool(role_users and known_identifiers(user_email_norm).intersection(role_users))
 
 
 class AuthorizationManager:

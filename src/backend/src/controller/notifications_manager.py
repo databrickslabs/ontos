@@ -7,6 +7,7 @@ from pydantic import ValidationError # Import for error handling
 
 from src.common.api_errors import CodedValueError
 from src.common.timestamps import utc_now
+from src.common.user_identity import known_identifiers
 from src.common.workflow_approvals import decided_for
 from src.models.notifications import Notification, NotificationType # Import the enum too
 # Import SettingsManager for role lookups
@@ -86,9 +87,8 @@ class _RecipientMembership:
         # Group recipients as stored (ids included, lowercased) the user is in by the
         # workspace: the bell's SQL prefilter selects their rows (``add_directory_groups``)
         self._matched_groups: set = set()
-        self._identities = {
-            str(v).strip().lower() for v in (user_info.email, user_info.username) if v
-        }
+        # Email, username and every other identifier of the same user (#1842)
+        self._identities = known_identifiers(user_info.email, user_info.username)
         self._email = str(user_info.email or '').strip().lower()
         # Role ids are UUIDs, notifications store the text form
         self.role_by_id: Dict[str, Any] = {str(role.id): role for role in roles}

@@ -2780,8 +2780,9 @@ class SettingsManager(ThreadBoundDb):
             # failing: this is an authorization read path, and raising on a single
             # malformed row would lock the user out of the whole app. Empty strings
             # never match a real group/email, so dirty data is simply ignored here.
+            from src.controller.authorization_manager import normalize_email, role_matches
             user_group_set = set((g or '').lower() for g in (user_groups or []))
-            user_email_norm = (user_email or "").strip().lower() or None
+            user_email_norm = normalize_email(user_email)
             user_role_ids: List[str] = []
             if user_group_set or user_email_norm:
                 all_roles = self.list_app_roles()

@@ -5,6 +5,7 @@ from databricks.sdk import WorkspaceClient
 from databricks.sdk.service.iam import User as DatabricksUser
 from databricks.sdk.errors import DatabricksError, NotFound
 
+from src.common.user_identity import register_user_identifiers
 from src.models.users import UserInfo
 
 from src.common.group_membership import scim_quote as _scim_quote
@@ -42,6 +43,19 @@ class UsersManager:
         if not databricks_user or not databricks_user.groups:
             return []
         return [g.display for g in databricks_user.groups if getattr(g, "display", None)]
+
+    @staticmethod
+    def _register_identifiers(databricks_user: DatabricksUser) -> None:
+        """Record the SCIM userName and every SCIM email of this user (#1842).
+
+        ``UserInfo.email`` stays the first SCIM email; a role assigned by the
+        UPN (userName) or another email still matches through these.
+        """
+        register_user_identifiers(
+            databricks_user.id or databricks_user.user_name,
+            [databricks_user.user_name]
+            + [getattr(e, "value", None) for e in (databricks_user.emails or [])],
+        )
 
     @staticmethod
     def _resolve_scim_groups(
@@ -196,6 +210,8 @@ class UsersManager:
             if not group_names:
                 logger.warning("No SCIM groups resolved for %s.", user_email)
 
+            self._register_identifiers(databricks_user)
+
             # Map DatabricksUser fields to UserInfo model
             user_info_response = UserInfo(
                 email=(databricks_user.emails[0].value if databricks_user.emails else databricks_user.user_name),
@@ -263,6 +279,8 @@ class UsersManager:
                 group_names = self._groups_via_app_client(databricks_user.user_name, user_label)
             if not group_names:
                 logger.warning("No SCIM groups resolved for %s.", user_label)
+
+            self._register_identifiers(databricks_user)
 
             # Map DatabricksUser fields to UserInfo model
             user_info_response = UserInfo(

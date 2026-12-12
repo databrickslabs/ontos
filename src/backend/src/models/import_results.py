@@ -20,6 +20,14 @@ ImportItemStatus = Literal["created", "skipped", "failed"]
 ImportDeliveryStatus = Literal["delivered", "failed", "skipped", "pending"]
 
 
+class UnparseableImportFile(ValueError):
+    """An uploaded file the YAML or JSON parser can't read.
+
+    Its text comes from the parser, so it stays in the server log: the item gets
+    the code ``file_unparseable``.
+    """
+
+
 class ImportDeliveryResult(BaseModel):
     """Outcome of delivering a created entity (Unity Catalog, Git) once its import
     committed it, read from its delivery outbox rows. A failed delivery doesn't undo
@@ -46,7 +54,15 @@ class ImportItemResult(BaseModel):
     name: Optional[str] = Field(None, description="Entity name, best-effort")
     status: ImportItemStatus = Field(..., description="created | skipped | failed")
     message: Optional[str] = Field(None, description="Skip reason, error detail or note")
-    code: Optional[str] = Field(None, description="Code of the message, for the UI to translate")
+    code: Optional[str] = Field(
+        None,
+        description=(
+            "Code of the message, for the UI to translate: import_failed {expectedKind}, "
+            "wrong_entity_kind {kind}, not_recognized {expectedKind}, duplicate_id, "
+            "id_not_adoptable, file_empty {expectedKind}, entity_not_mapping, file_unparseable, "
+            "file_not_utf8, or a lifecycle or status code"
+        ),
+    )
     params: Optional[Dict[str, Any]] = Field(None, description="Parameters of the coded message")
     notes: Optional[List[Dict[str, Any]]] = Field(
         None,

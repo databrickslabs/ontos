@@ -77,11 +77,11 @@ describe('import report lines', () => {
         + 'O substituto 1111 não existe aqui, então não foi vinculado.');
   });
 
-  it('keeps the message of an unknown code or an uncoded item', () => {
+  it('keeps the message of an unknown code, and labels the status of an item without one', () => {
     expect(importItemLine({ index: 3, name: 'X', status: 'failed', message: 'Could not import',
       code: 'something_else' }, i18n.t)).toBe('• X: Could not import');
     expect(importItemLine({ index: 4, status: 'skipped', source_id: 's-4' }, i18n.t))
-      .toBe('• s-4: skipped');
+      .toBe('• s-4: Skipped');
   });
 
   it('translates a refused `certified` status', async () => {

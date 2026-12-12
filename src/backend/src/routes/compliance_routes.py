@@ -468,10 +468,12 @@ async def run_policy(
         details={'policy_id': policy_id, 'policy_name': policy.name, 'run_id': run.id}
     )
     
-    counts = await run_in_threadpool(
-        manager.viewer_run_counts, db, [run],
-        viewer_read_checks(request, db, current_user, auth_manager),
-    )
+    def _counts():
+        return manager.viewer_run_counts(
+            db, [run], viewer_read_checks(request, db, current_user, auth_manager),
+        )
+
+    counts = await run_in_threadpool(_counts)
     return _run_payload(run, counts[run.id])
 
 
@@ -508,11 +510,13 @@ async def list_runs(
     runs = manager.list_runs(db, policy_id=policy_id, limit=50)
     # Counts and scores over the results the viewer can read (UC with their own
     # token, one listing per schema for all the runs; app entities by their read
-    # rules); off the event loop, as it lists UC
-    counts = await run_in_threadpool(
-        manager.viewer_run_counts, db, runs,
-        viewer_read_checks(request, db, current_user, auth_manager),
-    )
+    # rules); off the event loop, as it lists UC and resolves the viewer's permissions
+    def _counts():
+        return manager.viewer_run_counts(
+            db, runs, viewer_read_checks(request, db, current_user, auth_manager),
+        )
+
+    counts = await run_in_threadpool(_counts)
     return [_run_payload(r, counts[r.id]) for r in runs]
 
 
@@ -535,10 +539,10 @@ async def get_run_results(
     # counts and score over them: Unity Catalog objects with their own token (a run
     # reads as its starter or as the app), app entities by the read rule of their
     # by-id route (compliance admins see them all; #1528, #1639). Off the event
-    # loop, as it lists UC
-    checks = viewer_read_checks(request, db, current_user, auth_manager)
+    # loop, as it lists UC and resolves the viewer's permissions
 
     def _read():
+        checks = viewer_read_checks(request, db, current_user, auth_manager)
         page = manager.viewer_results_page(
             db, run_id=run_id, checks=checks, only_failed=bool(only_failed),
             offset=offset, limit=limit,

@@ -860,8 +860,9 @@ class ComplianceManager:
 
         ids = [r.id for r in runs]
         not_evaluated = self.not_evaluated_counts(db, ids)
+        only, except_ = checks.hideable_types()
         hidden = hidden_result_tallies(
-            compliance_result_repo.typed_result_rows(db, ids, checks.checked_types()), checks,
+            compliance_result_repo.typed_result_rows(db, ids, only, except_), checks,
         )
         counts: Dict[str, Dict[str, int]] = {}
         for run in runs:
@@ -886,9 +887,9 @@ class ComplianceManager:
         from src.common.compliance_result_visibility import hidden_result_tallies
 
         # Also batches the app-entity checks of the rows ``iter_for_run`` reads below
+        only, except_ = checks.hideable_types()
         hidden_by_outcome = hidden_result_tallies(
-            compliance_result_repo.typed_result_rows(db, [run_id], checks.checked_types()),
-            checks,
+            compliance_result_repo.typed_result_rows(db, [run_id], only, except_), checks,
         ).get(run_id, {})
         hidden = (hidden_by_outcome.get('failed', 0) if only_failed
                   else sum(hidden_by_outcome.values()))

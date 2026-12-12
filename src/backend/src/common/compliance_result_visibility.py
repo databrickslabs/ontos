@@ -25,11 +25,11 @@ by-id route (``AppEntityReadChecks``, #1528 / #1639):
   published, data-contracts admin, or elevated for its version family; never
   another user's personal draft);
 - a domain or a review: read access to data-domains / data-asset-reviews, as
-  their list and by-id routes check nothing more.
+  their list and by-id routes check nothing more (the row is not looked up).
 
 Compliance admins (Data Governance Officers and Admins by default) see every
-app-entity result. A result whose entity no longer exists, or of a type
-without a read rule, is hidden from everyone else (fails closed).
+app-entity result. For everyone else, a result on a product or contract that
+no longer exists, or of a type without a read rule, is hidden (fails closed).
 """
 
 from typing import Any, Callable, Dict, Iterable, List, Optional, Set, Tuple, TypeVar
@@ -42,6 +42,9 @@ UC_RESULT_TYPES = ('catalog', 'schema', 'table', 'view', 'function', 'volume')
 
 T = TypeVar('T')
 
+
+# Products or contracts read per query by ``AppEntityReadChecks``
+BATCH_SIZE = 1000
 
 # Feature of each app entity type a run stores results for
 # (``compliance_entities.APP_ENTITY_FEATURES``)
@@ -73,6 +76,17 @@ class AppEntityReadChecks:
         """True for a compliance admin: no app-entity result is hidden."""
         return self._sees_all
 
+    def always_visible_types(self) -> Tuple[str, ...]:
+        """App-entity types whose every result the viewer sees: those of the
+        features they read with no per-row rule (domains, reviews) or administer."""
+        from src.common.compliance_entities import APP_ENTITY_FEATURES
+
+        return tuple(sorted(
+            t for t, f in APP_ENTITY_FEATURES.items()
+            if f in self._readable_features
+            and (t not in self._checked or f in self._admin_features)
+        ))
+
     def _needs_row_check(self, object_type: Optional[str]) -> bool:
         from src.common.compliance_entities import APP_ENTITY_FEATURES
 
@@ -97,6 +111,11 @@ class AppEntityReadChecks:
                 self._check_batch(object_type, sorted(ids))
 
     def _check_batch(self, object_type: str, ids: List[str]) -> None:
+        # In chunks: one IN (...) per chunk stays under the bind-parameter limits
+        for start in range(0, len(ids), BATCH_SIZE):
+            self._check_chunk(object_type, ids[start:start + BATCH_SIZE])
+
+    def _check_chunk(self, object_type: str, ids: List[str]) -> None:
         from src.common.search_entity_visibility import (
             readable_contract_ids, readable_product_ids,
         )
@@ -180,10 +199,16 @@ class ViewerReadChecks:
             self._listed[key] = names
         return self._listed[key]
 
-    def checked_types(self) -> Optional[Tuple[str, ...]]:
-        """The result types a result can be hidden for: the UC types for a viewer
-        who sees every app entity, else None (every type)."""
-        return UC_RESULT_TYPES if self._app is not None and self._app.sees_all else None
+    def hideable_types(self) -> Tuple[Optional[Tuple[str, ...]], Tuple[str, ...]]:
+        """``(only, except_)``: the result types a result can be hidden for, as
+        ``ComplianceResultRepository.typed_result_rows`` filters them. The UC types
+        for a viewer who sees every app entity; else every type (None) but the
+        app-entity types the viewer always sees, so the counts don't read their rows."""
+        if self._app is None:
+            return None, ()
+        if self._app.sees_all:
+            return UC_RESULT_TYPES, ()
+        return None, self._app.always_visible_types()
 
     def prepare(self, pairs: Iterable[Tuple[Optional[str], Optional[str]]]) -> None:
         """Batch the app-entity checks of ``(object_type, object_id)`` pairs."""

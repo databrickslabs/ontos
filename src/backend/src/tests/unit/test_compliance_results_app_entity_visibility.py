@@ -266,3 +266,34 @@ def test_the_run_list_counts_match_the_results_page(db_session):
     listed = next(r for r in runs if r['id'] == run.id)
     assert (listed['success_count'], listed['failure_count'], listed['score']) == (2, 1, 66.67)
     assert listed['hidden_count'] == 2
+
+
+def test_large_batches_are_read_in_chunks(db_session):
+    from src.common import compliance_result_visibility as visibility
+
+    checks = _checks(db_session)
+    ids = [str(uuid.uuid4()) for _ in range(5)]
+    with patch.object(visibility, 'BATCH_SIZE', 2), \
+            patch('src.common.search_entity_visibility.readable_product_ids',
+                  side_effect=lambda db, chunk, *a: set(chunk[:1])) as products:
+        checks.prepare([('data_product', i) for i in ids])
+
+    assert [len(c.args[1]) for c in products.call_args_list] == [2, 2, 1]
+    assert sum(checks.can_read('data_product', i) for i in ids) == 3
+
+
+def test_the_counts_skip_the_rows_of_types_the_viewer_always_sees(db_session):
+    ids = _entities(db_session)
+    run = _run(db_session, ids)
+    checks = ViewerReadChecks(lambda: None, _checks(db_session, admin=('data-products',)))
+
+    only, except_ = checks.hideable_types()
+    assert only is None
+    assert except_ == ('data_product', 'domain', 'review')
+
+    from src.repositories.compliance_repository import compliance_result_repo
+
+    rows = compliance_result_repo.typed_result_rows(db_session, [run.id], only, except_)
+    assert {r[1] for r in rows} == {'data_contract'}
+    assert ViewerReadChecks(lambda: None, _checks(db_session, sees_all=True)).hideable_types()[0] \
+        == ('catalog', 'schema', 'table', 'view', 'function', 'volume')

@@ -93,9 +93,11 @@ class ComplianceResultRepository(CRUDBase[ComplianceResultDb, Dict[str, Any], Di
 
     def typed_result_rows(
         self, db: Session, run_ids: List[str], object_types: Optional[Sequence[str]],
+        except_types: Sequence[str] = (),
     ) -> List[Tuple[str, str, str, bool, bool]]:
         """``(run_id, object_type, object_id, passed, not_evaluated)`` of the runs'
-        results on ``object_types`` (None: of every type), without their messages."""
+        results on ``object_types`` (None: of every type) but ``except_types``,
+        without their messages."""
         from src.common.uc_table_enrichment import result_not_evaluated
 
         if not run_ids:
@@ -114,6 +116,8 @@ class ComplianceResultRepository(CRUDBase[ComplianceResultDb, Dict[str, Any], Di
         ).where(model.run_id.in_(run_ids))
         if object_types is not None:
             query = query.where(model.object_type.in_(list(object_types)))
+        if except_types:
+            query = query.where(model.object_type.notin_(list(except_types)))
         rows = db.execute(query)
         return [
             (run_id, object_type, object_id, bool(passed),

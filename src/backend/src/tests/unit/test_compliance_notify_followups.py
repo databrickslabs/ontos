@@ -6,9 +6,13 @@ os.environ['TESTING'] = 'true'
 os.environ['SKIP_STARTUP_TASKS'] = 'true'
 
 import uuid
+from unittest.mock import patch
+
+import pytest
 
 from src.common.compliance_actions import ActionContext, NotifyAction
 from src.common.compliance_notifications import ComplianceRunNotifier
+from src.common.notification_audience import NotifyAudience
 from src.db_models.notifications import NotificationDb
 
 RUN_USER = 'steward@example.com'
@@ -16,7 +20,8 @@ RUN_USER = 'steward@example.com'
 
 def _notifier(db, run_user=RUN_USER):
     return ComplianceRunNotifier(
-        db, policy_id='pol-1', policy_name='P', run_id='run-1', run_user=run_user,
+        db, policy_id='pol-1', policy_name='P', run_id='run-1',
+        audience=NotifyAudience(email=None, is_admin=True, role_ids=frozenset()), run_user=run_user,
     )
 
 
@@ -259,6 +264,95 @@ class TestUnityCatalogOwner:
         assert _failed_names(db_session, 'consumer@example.com')[1]['params'] == {'count': '1'}
 
 
+def _author_notifier(db, is_admin=False):
+    audience = NotifyAudience(email='writer@example.com', is_admin=is_admin, role_ids=frozenset({'role-w'}))
+    return ComplianceRunNotifier(
+        db, policy_id='pol-1', policy_name='P', run_id='run-1', audience=audience, run_user=RUN_USER,
+    )
+
+
+def _group_owned_catalog(notifier):
+    return _context(notifier, entity_type='catalog', entity_id='main', name='main', owner='all-staff')
+
+
+class TestOwnerGroupForNonAdmins:
+    """#1500 review: a UC owner that is a group is no target for a non-admin's 'owner'."""
+
+    def test_a_non_admin_owner_does_not_reach_a_group_uc_owner(self, db_session):
+        notifier = _author_notifier(db_session)
+
+        result = NotifyAction('owner').execute(_group_owned_catalog(notifier))
+        notifier.flush(failed=1, passed=0)
+
+        # Falls back to the entity's owners (never a group); the catalog has none
+        assert (result.success, result.code) == (False, 'notify_no_recipients')
+        assert 'all-staff' not in _recipients(db_session)
+
+    def test_the_fallback_is_the_entity_owners(self, db_session):
+        notifier = _author_notifier(db_session)
+        resolver = 'src.common.workflow_executor._resolve_role_to_users'
+        with patch(resolver, return_value=[('owner@example.com', None)]) as resolve:
+            assert notifier._resolve('owner', _group_owned_catalog(notifier)) == [('owner@example.com', None)]
+        assert resolve.call_args.args[1] == 'entity_owner'
+
+    def test_a_non_admin_owner_reaches_a_user_uc_owner(self, db_session):
+        notifier = _author_notifier(db_session)
+        context = _context(
+            notifier, entity_type='table', entity_id='main.sales.orders', name='orders',
+            owner='uc-owner@example.com',
+        )
+
+        assert NotifyAction('owner').execute(context).success is True
+        notifier.flush(failed=1, passed=0)
+
+        assert _recipients(db_session) == ['uc-owner@example.com']
+
+    def test_an_admin_owner_still_reaches_the_group(self, db_session):
+        notifier = _author_notifier(db_session, is_admin=True)
+
+        assert NotifyAction('owner').execute(_group_owned_catalog(notifier)).success is True
+        notifier.flush(failed=1, passed=0)
+
+        assert _recipients(db_session) == ['all-staff']
+
+    def test_an_admin_curated_recipient_may_reach_the_group(self, db_session):
+        import json
+
+        from src.db_models.notification_recipients import NotificationRecipientDb
+
+        db_session.add(NotificationRecipientDb(
+            name='Catalog owners', targets=json.dumps(['owner']),
+            allowed_role_ids=json.dumps(['role-w']), is_active=True,
+        ))
+        db_session.flush()
+        notifier = _author_notifier(db_session)
+
+        assert NotifyAction('recipient:Catalog owners').execute(_group_owned_catalog(notifier)).success is True
+        notifier.flush(failed=1, passed=0)
+
+        assert _recipients(db_session) == ['all-staff']
+
+
+class TestRecipientCache:
+    def test_entity_dependent_targets_resolve_per_entity(self, db_session):
+        import json
+
+        from src.db_models.notification_recipients import NotificationRecipientDb
+
+        db_session.add(NotificationRecipientDb(
+            name='Owners', targets=json.dumps(['entity_owner']), allowed_role_ids='[]', is_active=True,
+        ))
+        db_session.flush()
+        notifier = _notifier(db_session)
+        resolver = 'src.common.workflow_executor._resolve_role_to_users'
+        with patch(resolver, side_effect=lambda db, spec, ctx: [(f'{ctx.entity_id}-owner@example.com', None)]):
+            first = notifier._resolve('recipient:Owners', _context(notifier, entity_id='p1'))
+            second = notifier._resolve('recipient:Owners', _context(notifier, entity_id='p2'))
+
+        assert first == [('p1-owner@example.com', None)]
+        assert second == [('p2-owner@example.com', None)]
+
+
 # --- 4. recipient keywords ignore case; unknown names fail --------------------------
 
 class TestRecipientTokens:
@@ -299,6 +393,25 @@ class TestRecipientTokens:
         notifier.flush(failed=1, passed=0)
 
         assert _recipients(db_session) == ['data-engineers']
+
+    @pytest.mark.parametrize('spelling, canonical', [
+        ('Entity Owner', 'entity_owner'), ('ENTITY OWNER', 'entity_owner'), ('Owner', 'owner'),
+    ])
+    def test_owner_spellings_resolve_as_the_canonical_token(self, db_session, spelling, canonical):
+        # The audience check (test_notification_recipients) accepts the same spellings
+        notifier = _notifier(db_session)
+        resolver = 'src.common.workflow_executor._resolve_role_to_users'
+        with patch(resolver, return_value=[('owner@example.com', None)]) as resolve:
+            assert notifier._resolve(spelling, _context(notifier)) == [('owner@example.com', None)]
+        assert resolve.call_args.args[1] == canonical
+
+    def test_self_spellings_resolve_to_the_author(self, db_session):
+        audience = NotifyAudience(email='author@example.com', is_admin=False, role_ids=frozenset())
+        notifier = ComplianceRunNotifier(
+            db_session, policy_id='pol-1', policy_name='P', run_id='run-1', audience=audience, run_user=RUN_USER,
+        )
+        for spelling in ('self', 'Self', 'SELF', 'S_E_L_F'):
+            assert notifier._resolve(spelling, _context(notifier)) == [('author@example.com', None)], spelling
 
     def test_an_app_role_name_still_resolves(self, db_session):
         from src.db_models.settings import AppRoleDb
@@ -416,3 +529,130 @@ class TestOwnerTokensWithOwners:
         assert result.success is True
         assert resolver.call_args.args[1] == 'business:role-1'
         assert _recipients(db_session) == ['custodian@example.com']
+
+
+class TestRecipientsSavedThroughTheApi:
+    """#1500 review: recipients saved the way Settings saves them, then used by NOTIFY.
+
+    A group picked in Settings was saved bare (``stewards``), which the notifier
+    reads as an app role and refuses; it is saved as ``group:<name>`` now. And
+    the curated owner path was reachable only for a row inserted directly:
+    saving ``owner`` through the manager was refused.
+    """
+
+    def _save(self, db, name, targets, allowed_role_ids=()):
+        from src.controller.notification_recipients_manager import NotificationRecipientsManager
+        from src.models.notification_recipients import NotificationRecipientCreate
+
+        return NotificationRecipientsManager().create(
+            db, NotificationRecipientCreate(
+                name=name, targets=list(targets), allowed_role_ids=list(allowed_role_ids)),
+            username='admin@example.com',
+        )
+
+    def _writer_role(self, db):
+        import json
+
+        from src.db_models.settings import AppRoleDb
+
+        role = AppRoleDb(id='role-w', name=f'NR writer {uuid.uuid4().hex[:4]}', assigned_groups='[]',
+                         feature_permissions=json.dumps({'compliance': 'Read/Write'}))
+        db.add(role)
+        db.flush()
+        return role
+
+    def test_a_group_picked_in_settings_reaches_the_group(self, db_session):
+        # The value the Settings picker writes for a directory group (workflowPrincipalValue)
+        self._save(db_session, 'Stewards', ['group:stewards', 'rita@example.com'])
+        notifier = _notifier(db_session)
+
+        result = NotifyAction('recipient:Stewards').execute(_context(notifier))
+        notifier.flush(failed=1, passed=0)
+
+        assert result.success is True, result
+        assert _recipients(db_session) == ['rita@example.com', 'stewards']
+
+    def test_a_group_name_with_a_comma_is_read_back(self, db_session):
+        self._save(db_session, 'Comma group', ['group:sales%2C emea'])
+        notifier = _notifier(db_session)
+
+        assert NotifyAction('recipient:Comma group').execute(_context(notifier)).success is True
+        notifier.flush(failed=1, passed=0)
+        assert _recipients(db_session) == ['sales, emea']
+
+    def test_a_bare_group_name_is_no_target_the_notifier_can_resolve(self, db_session):
+        # Why the prefix matters: a bare name is an app role, and there is none
+        self._save(db_session, 'Bare', ['stewards'])
+        notifier = _notifier(db_session)
+
+        result = NotifyAction('recipient:Bare').execute(_context(notifier))
+
+        assert (result.success, result.code) == (False, 'notify_unknown_recipient')
+
+    def test_an_owner_recipient_saved_by_an_admin_reaches_a_group_owner(self, db_session):
+        self._writer_role(db_session)
+        self._save(db_session, 'Catalog owners', ['owner'], allowed_role_ids=['role-w'])
+        notifier = _author_notifier(db_session)  # a non-admin author with role-w
+
+        assert NotifyAction('recipient:Catalog owners').execute(_group_owned_catalog(notifier)).success is True
+        notifier.flush(failed=1, passed=0)
+
+        assert _recipients(db_session) == ['all-staff']
+
+    @pytest.mark.parametrize('token', ['owner', 'entity_owner', 'Entity Owner'])
+    def test_the_owner_tokens_can_be_saved(self, db_session, token):
+        import json
+
+        saved = self._save(db_session, f'Owners {uuid.uuid4().hex[:4]}', [token])
+        assert json.loads(saved.targets) == [token]
+
+    @pytest.mark.parametrize('token', ['requester', 'reviewer', 'self', 'domain_owner', 'asset_owner'])
+    def test_the_other_entity_dependent_tokens_are_still_refused(self, db_session, token):
+        from src.controller.notification_recipients_manager import NotificationRecipientTargetError
+
+        with pytest.raises(NotificationRecipientTargetError):
+            self._save(db_session, f'Refused {uuid.uuid4().hex[:4]}', [token])
+
+
+class TestReviewPassFollowUps:
+    """From the review pass on the notification recipients (#1500)."""
+
+    def test_a_recipient_naming_a_recipient_fails_instead_of_recursing(self, db_session):
+        import json
+
+        from src.db_models.notification_recipients import NotificationRecipientDb
+
+        # Only a row written around the API can hold this (the API refuses it)
+        db_session.add(NotificationRecipientDb(
+            name='Loop', targets=json.dumps(['recipient:Loop']), allowed_role_ids='[]', is_active=True,
+        ))
+        db_session.flush()
+        notifier = _notifier(db_session)
+
+        result = NotifyAction('recipient:Loop').execute(_context(notifier))
+
+        assert (result.success, result.code) == (False, 'notify_unknown_recipient')
+
+    def test_user_prefixed_own_email_is_the_author(self, db_session):
+        from src.common.notification_audience import target_violation
+
+        audience = NotifyAudience(email='writer@example.com', is_admin=False, role_ids=frozenset())
+        assert target_violation(db_session, 'user:Writer@example.com', audience) is None
+        assert target_violation(db_session, 'user:other@example.com', audience) is not None
+
+    def test_a_team_role_counts_for_the_recipient_allow_list(self, db_session):
+        from src.common.notification_audience import audience_for
+
+        with patch('src.common.notification_audience._team_role_ids', return_value=['role-team']), \
+                patch('src.common.notification_audience.feature_admin_offline', return_value=False):
+            audience = audience_for(db_session, 'writer@example.com', ['writers'])
+        assert 'role-team' in audience.role_ids
+
+    def test_a_failed_team_lookup_leaves_the_session_usable(self, db_session):
+        from src.common.notification_audience import _team_role_ids
+        from src.db_models.settings import AppRoleDb
+
+        with patch('src.controller.teams_manager.TeamsManager.get_team_rows_for_user',
+                   side_effect=RuntimeError('boom')):
+            assert _team_role_ids(db_session, 'writer@example.com', ['writers']) == []
+        assert db_session.query(AppRoleDb).count() >= 0  # the session still runs queries

@@ -20,10 +20,17 @@ owners of the entity's domain / of the entity, without the approval rules of wor
 steps: the run user is kept, and nobody is put in place of missing owners.
 ``owner`` means the entity's owners, as ``entity_owner``, for app entities (their
 compliance ``owner`` field holds a team id, which is no recipient), and the UC owner
-for Unity Catalog objects. Recipients
+for Unity Catalog objects. A UC owner that is a group is reached only by an admin's
+policy or through a Notification Recipient; for other authors ``owner`` is a user UC
+owner, else the entity's owners. Recipients
 that don't depend on the entity are resolved once per run. ``requester`` /
 ``trigger_user`` is the user who started the run, so it resolves to nobody for
 scheduled runs of the compliance-checks job.
+
+``self`` is the policy's author, and ``recipient:<name>`` expands to the targets of a
+Notification Recipient (#1450). Each NOTIFY is first checked against the author's
+audience (``notification_audience``); a target the author may not use fails that action
+with a coded reason, and the run carries on.
 
 Notifications are flushed into the run's session; the run's own commit stores
 them. Only the in-app channel is used.
@@ -38,17 +45,13 @@ from sqlalchemy.orm import Session
 
 from src.common.compliance_actions import APP_ENTITY_TYPES, ActionContext, ActionError
 from src.common.logging import get_logger
+from src.common.notification_audience import (
+    ENTITY_DEPENDENT_TOKENS, RECIPIENT_PREFIX, SELF_TOKEN, NotifyAudience, normalized, violation_text, violations,
+)
 from src.common.notification_i18n import notification_i18n_data
+from src.repositories.notification_recipient_repository import json_list, notification_recipient_repo
 
 logger = get_logger(__name__)
-
-# Recipient tokens whose users depend on the entity (resolved per entity, not cached),
-# compared without case, spaces and underscores
-_ENTITY_TOKENS = {
-    'entityowner', 'owner', 'reviewer', 'domainowner', 'domainowners', 'contractapprover',
-    'assetowner', 'assetowners',
-}
-
 
 # Owner tokens resolved without the approval rules (normalized as above)
 _OWNER_TOKENS = {
@@ -76,16 +79,9 @@ _KEYWORDS = {
 _GROUP_PREFIX = 'group:'
 
 
-def _normalized(token: str) -> str:
-    return token.strip().lower().replace(' ', '').replace('_', '')
-
-
 def _entity_dependent(token: str) -> bool:
-    normalized = token.strip().lower()
-    return (
-        normalized.replace(' ', '').replace('_', '') in _ENTITY_TOKENS
-        or normalized.startswith('business:')
-    )
+    """Recipients whose users depend on the entity or the run: resolved per entity, not cached."""
+    return normalized(token) in ENTITY_DEPENDENT_TOKENS or token.strip().lower().startswith('business:')
 
 
 class _Bucket:
@@ -185,16 +181,26 @@ class ComplianceRunNotifier:
         policy_id: str,
         policy_name: str,
         run_id: str,
+        audience: NotifyAudience,
         run_user: Optional[str] = None,
     ):
         self._db = db
         self._policy_id = policy_id
         self._policy_name = policy_name
         self._run_id = run_id
+        self._audience = audience
         self._run_user = run_user
         self._buckets: Dict[Tuple[str, Optional[str]], _Bucket] = {}
         self._cache: Dict[str, List[Tuple[str, Optional[str]]]] = {}
+        self._checked: Dict[str, list] = {}
         self._reads = _ReadChecks(db)
+        # Notifications created by flush(): a count for the run's change log
+        self.sent = 0
+
+    def set_audience(self, audience: NotifyAudience) -> None:
+        """The policy author's audience, once the rule is parsed (its NOTIFY targets are checked against it)."""
+        self._audience = audience
+        self._checked = {}
 
     def _step_context(self, context: ActionContext):
         from src.common.workflow_executor import StepContext
@@ -235,9 +241,9 @@ class ComplianceRunNotifier:
             resolve_owner_emails,
         )
 
-        names = {owner_role.lower(), _normalized(token)}
+        names = {owner_role.lower(), normalized(token)}
         for role in self._db.query(AppRoleDb).all():
-            if _normalized(role.name) in names:
+            if normalized(role.name) in names:
                 return [(role.name, role.id)]
         entity_type, entity_id = _underlying_entity(step_context)
         if owner_role == 'DomainOwner':
@@ -246,22 +252,33 @@ class ComplianceRunNotifier:
             emails = resolve_owner_emails(self._db, entity_type, entity_id)
         return [(email, None) for email in emails if email]
 
-    def _resolve_token(self, token: str, step_context) -> List[Tuple[str, Optional[str]]]:
-        from src.common.workflow_executor import _resolve_role_to_users
+    def _resolve_token(
+        self, token: str, step_context, curated: bool = False,
+    ) -> List[Tuple[str, Optional[str]]]:
+        from src.common.workflow_executor import _decode_group_name, _resolve_role_to_users
 
         def resolve(spec: str) -> List[Tuple[str, Optional[str]]]:
             return [(i, r) for i, r in _resolve_role_to_users(self._db, spec, step_context) if i]
 
         lowered = token.lower()
         if lowered.startswith(_GROUP_PREFIX):
-            group = token[len(_GROUP_PREFIX):].strip()
+            # Written as the Workflow Designer's picker writes it (a ',' as %2C)
+            group = _decode_group_name(token[len(_GROUP_PREFIX):]).strip()
             return [(group, None)] if group else self._unknown(token)
-        normalized = _normalized(token)
-        owner_role = _OWNER_TOKENS.get(normalized)
+        key = normalized(token)
+        owner_role = _OWNER_TOKENS.get(key)
         if owner_role:
             return self._owner_recipients(owner_role, token, step_context)
-        if normalized in _KEYWORDS:
-            return resolve(_KEYWORDS[normalized])
+        if key == 'owner' and not curated and not self._audience.is_admin:
+            # A UC owner is often a group, which only admins and the admin-curated
+            # Notification Recipients may reach: for others only a user owner
+            # counts, else the entity's owners (as 'entity_owner', never a group)
+            owner = (step_context.entity or {}).get('owner')
+            if owner and '@' in str(owner):
+                return [(str(owner).strip(), None)]
+            return resolve('entity_owner')
+        if key in _KEYWORDS:
+            return resolve(_KEYWORDS[key])
         bare = token[len('user:'):].strip() if lowered.startswith('user:') else token
         if '@' in bare:
             return [(bare, None)]
@@ -281,12 +298,54 @@ class ComplianceRunNotifier:
             recipient=token,
         )
 
-    def _resolve(self, recipients: str, context: ActionContext) -> List[Tuple[str, Optional[str]]]:
+    def _resolve_recipient(self, name: str, context: ActionContext) -> List[Tuple[str, Optional[str]]]:
+        """The users of a Notification Recipient: its targets, resolved as recipients."""
+        key = f'{RECIPIENT_PREFIX}{name.strip().lower()}'
+        if key in self._cache:
+            return self._cache[key]
+        recipient = notification_recipient_repo.get_by_name(self._db, name)
+        if recipient is None:
+            raise ActionError(
+                'notify_recipient_not_found', f"Notification recipient '{name}' does not exist", recipient=name,
+            )
+        if not recipient.is_active:
+            raise ActionError(
+                'notify_recipient_disabled', f"Notification recipient '{recipient.name}' is disabled",
+                recipient=recipient.name,
+            )
+        target_list = json_list(recipient.targets)
+        targets = ','.join(target_list)
+        # Admin-curated targets: 'owner' may reach a group owner here
+        users = self._resolve(targets, context, curated=True) if targets else []
+        # Targets that depend on the entity resolve again for the next entity
+        if not any(_entity_dependent(t) for t in target_list):
+            self._cache[key] = users
+        return users
+
+    def _resolve(
+        self, recipients: str, context: ActionContext, curated: bool = False,
+    ) -> List[Tuple[str, Optional[str]]]:
 
         resolved: List[Tuple[str, Optional[str]]] = []
         step_context = None
         for token in (t.strip() for t in recipients.split(',')):
             if not token:
+                continue
+            if token.lower().startswith(RECIPIENT_PREFIX):
+                if curated:
+                    # A recipient inside a recipient (only a row written around the API,
+                    # which refuses it): refused, so it can't recurse
+                    raise ActionError(
+                        'notify_unknown_recipient',
+                        f"NOTIFY recipient '{token}' can't be a target of a Notification Recipient",
+                        recipient=token,
+                    )
+                resolved.extend(self._resolve_recipient(token[len(RECIPIENT_PREFIX):].strip(), context))
+                continue
+            if normalized(token) == SELF_TOKEN:
+                # The policy's author, not the user who runs it (a scheduled run has none)
+                if self._audience.email:
+                    resolved.append((self._audience.email, None))
                 continue
             cacheable = not _entity_dependent(token)
             if cacheable and token in self._cache:
@@ -296,14 +355,21 @@ class ComplianceRunNotifier:
                 step_context = self._step_context(context)
             # A failed lookup must not abort the run's transaction (Postgres)
             with self._db.begin_nested():
-                users = self._resolve_token(token, step_context)
+                users = self._resolve_token(token, step_context, curated=curated)
             if cacheable:
                 self._cache[token] = users
             resolved.extend(users)
         return list(dict.fromkeys(resolved))
 
     def notify(self, recipients: str, context: ActionContext) -> None:
-        """Queue the entity for every recipient ``recipients`` resolves to."""
+        """Queue the entity for every recipient ``recipients`` resolves to.
+
+        Raises ActionError (coded) if the policy's author may not notify a target.
+        """
+        if recipients not in self._checked:
+            self._checked[recipients] = violations(self._db, recipients, self._audience)
+        for code, _target, params in self._checked[recipients]:
+            raise ActionError(code, violation_text(code, params), **params)
         resolved = self._resolve(recipients, context)
         if not resolved:
             raise ActionError(
@@ -396,6 +462,7 @@ class ComplianceRunNotifier:
             )
             notification_repo.create(db=self._db, obj_in=notification)
             created += 1
+        self.sent += created
         if created:
             logger.info(
                 "Compliance run %s of policy %s: %d notification(s) created",

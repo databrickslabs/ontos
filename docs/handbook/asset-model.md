@@ -66,6 +66,33 @@ description, typed `asset_type_id`, optional `domain_id`, platform,
 `location` (FQN, URL, or path), JSON `properties`, quick tags, and
 lifecycle `status` (`draft` / `active` / `deprecated` / `retired`).
 
+### Updating `properties` {#updating-properties}
+
+`PUT /api/assets/{id}` changes only the fields it is sent. For `properties`,
+`properties_mode` says how the sent object is applied:
+
+| Sent `properties` | `replace` (default) | `merge` |
+|---|---|---|
+| omitted | kept | kept |
+| `null` or `{}` | cleared | no change |
+| `{"a": 1}` | becomes exactly `{"a": 1}` | `a` set to 1, other keys kept |
+| `{"a": null}` | becomes `{"a": null}` | `a` removed, other keys kept |
+
+- `replace` is the behaviour from before `properties_mode` existed, so existing
+  clients are unchanged. A client that knows only some keys (the Edit dialog,
+  which shows only the ontology fields; scripts that own a few keys) uses `merge`
+  and doesn't read and send back the others.
+- The internal keys Ontos keeps for itself (such as `uc_description_sync`) are
+  never returned, can't be set or removed by a client, and are kept in both modes.
+- The values the update changes are checked against the asset type's schema;
+  on a type change all the resulting properties are checked (422 on a violation).
+- `expected_updated_at` (optional) is an optimistic concurrency check: send the
+  `updated_at` you read. If the asset has changed since (by anyone, Ontos
+  included, e.g. a maturity re-evaluation), nothing is saved and the answer is
+  409: read the asset again and retry. Without it, the last write wins.
+- Bulk import update rows use `replace`: a non-empty properties cell replaces the
+  stored properties, an empty cell keeps them and `{}` clears them.
+
 ### Asset-type sync from the TTL {#asset-type-sync}
 
 The asset-type pipeline runs at startup:

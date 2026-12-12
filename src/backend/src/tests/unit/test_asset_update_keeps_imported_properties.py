@@ -182,7 +182,7 @@ def test_a_put_replaces_the_public_properties_as_documented(db_session, osm):
     assert db_session.get(AssetDb, view.id).properties == {
         "team": "sales", METRIC_VIEW_PROPERTY: {"source": "sales"},
     }
-    assert "Replaces the stored properties" in AssetUpdate.model_fields["properties"].description
+    assert "`replace` (default)" in AssetUpdate.model_fields["properties"].description
 
 
 def test_a_type_change_checks_every_property_against_the_new_type(db_session, osm):

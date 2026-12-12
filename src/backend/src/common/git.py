@@ -704,6 +704,13 @@ class GitService:
             logger.error(f"Error loading YAML file from Git: {e}")
             return None
 
+    def has_file(self, filename: str, subdir: Optional[str] = None) -> bool:
+        """Is there a file ``filename`` (in ``subdir``) in the working copy?"""
+        if not self.is_cloned:
+            return False
+        file_dir = self._repo_dir / subdir if subdir else self._repo_dir
+        return (file_dir / filename).is_file()
+
     def delete_file(self, filename: str, subdir: Optional[str] = None) -> bool:
         """Delete a file from the repository (without committing).
         

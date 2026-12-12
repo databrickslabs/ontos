@@ -372,13 +372,13 @@ class DataDomainManager(DeliveryMixin, SearchableAsset):
             raise
 
     @staticmethod
-    def _collect_domain_and_descendant_ids(domain: DataDomain) -> List[str]:
-        """Return the domain's id plus every descendant id (children cascade-delete).
+    def _collect_domain_and_descendants(domain: DataDomain) -> List[DataDomain]:
+        """Return the domain plus every descendant (children cascade-delete), depth first.
 
         Each domain is listed once: a loop stored by an older version (A -> B -> A)
         ends the walk instead of recursing until the stack runs out.
         """
-        ids: List[str] = []
+        domains: List[DataDomain] = []
         seen = set()
         stack = [domain]
         while stack:
@@ -387,9 +387,14 @@ class DataDomainManager(DeliveryMixin, SearchableAsset):
             if node_id in seen:
                 continue
             seen.add(node_id)
-            ids.append(node_id)
+            domains.append(node)
             stack.extend(reversed(node.children or []))
-        return ids
+        return domains
+
+    @staticmethod
+    def _collect_domain_and_descendant_ids(domain: DataDomain) -> List[str]:
+        """Return the domain's id plus every descendant id (children cascade-delete)."""
+        return [str(node.id) for node in DataDomainManager._collect_domain_and_descendants(domain)]
 
     def get_domain_deletion_impact(self, db: Session, domain_id: UUID) -> Dict[str, Any]:
         """Report which entities would block deletion of a domain and the assignment counts.
@@ -482,6 +487,13 @@ class DataDomainManager(DeliveryMixin, SearchableAsset):
         read_model_of_deleted = self._convert_db_to_read_model(db_domain_to_delete, db)
 
         try:
+            # The Git file names of the domain and of the descendants deleted with
+            # it, read while they are there
+            delivery_snapshots = [
+                self._delivery_snapshot(domain)
+                for domain in self._collect_domain_and_descendants(db_domain_to_delete)
+            ]
+
             # Clean up any additional-only association rows first (FK to data_domains has
             # no ON DELETE CASCADE), across the domain and its cascade-deleted descendants.
             for did in affected_domain_ids:
@@ -493,6 +505,13 @@ class DataDomainManager(DeliveryMixin, SearchableAsset):
             # The actual object `db_domain_to_delete` will become stale after deletion from session.
             self.repository.remove(db=db, id=domain_id)
             self._notify_index_remove(f"domain::{domain_id}")
+            # Their files go once the delete is committed
+            from src.controller.delivery_service import DeliveryChangeType
+            for snapshot in delivery_snapshots:
+                self._queue_delivery(
+                    entity=snapshot, change_type=DeliveryChangeType.DOMAIN_DELETE,
+                    user=current_user_id, db=db,
+                )
             
             # Log the change before commit
             try:

@@ -32,6 +32,16 @@ class _Git:
         self.files[f"{subdir}/{filename}"] = data
         return True
 
+    def list_files(self, pattern="*.yaml", subdir=None):
+        return [path.split("/", 1)[1] for path in self.files if path.startswith(f"{subdir}/")]
+
+    def load_text(self, filename, subdir=None):
+        data = self.files.get(f"{subdir}/{filename}")
+        return None if data is None else yaml.safe_dump(data)
+
+    def delete_file(self, filename, subdir=None):
+        return self.files.pop(f"{subdir}/{filename}", None) is not None
+
 
 @pytest.fixture
 def git(monkeypatch):

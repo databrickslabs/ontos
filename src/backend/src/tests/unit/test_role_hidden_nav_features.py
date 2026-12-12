@@ -7,7 +7,6 @@ import importlib.util
 import json
 import uuid
 from pathlib import Path
-from types import SimpleNamespace
 from unittest.mock import MagicMock, Mock
 
 import pytest
@@ -125,16 +124,8 @@ def test_unparseable_column_reads_as_empty(settings_manager):
 # --- Role YAML export -----------------------------------------------------------------
 
 def test_role_yaml_carries_hidden_features_only_when_set():
-    # to_yaml_dict reads an ``entity.permissions`` attribute AppRoleDb doesn't have, so
-    # the rows are stand-ins with the attributes it reads.
-    with_hidden = SimpleNamespace(
-        name='r', description=None, permissions=None, assigned_groups='[]',
-        hidden_nav_features='["assets"]',
-    )
-    without = SimpleNamespace(
-        name='r', description=None, permissions=None, assigned_groups='[]',
-        hidden_nav_features='[]',
-    )
+    with_hidden = AppRoleDb(name='r', assigned_groups='[]', hidden_nav_features='["assets"]')
+    without = AppRoleDb(name='r', assigned_groups='[]', hidden_nav_features='[]')
 
     assert RoleFileModel.to_yaml_dict(with_hidden)['hiddenNavFeatures'] == ['assets']
     assert 'hiddenNavFeatures' not in RoleFileModel.to_yaml_dict(without)

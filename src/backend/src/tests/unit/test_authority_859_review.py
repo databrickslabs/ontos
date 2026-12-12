@@ -105,3 +105,54 @@ def test_the_recompute_runs_only_the_ars_whose_cron_slot_has_passed(db_session, 
 
     assert set(computed) == {never_run.id, ran_before_slot.id}
     assert summary["scheduled"] == 2
+
+
+def test_a_new_version_carries_the_tags_of_its_source(db_session, monkeypatch):
+    """#859 review: New Version dropped the tags. They are copied as AssignedTagCreate, by tag id."""
+    from uuid import uuid4
+    from types import SimpleNamespace
+    import src.controller.tags_manager as tm
+    mgr = AuthorityResolutionManager()
+    source = _ar(mgr, db_session, "tags-source")
+    tag_id = uuid4()
+    seen = {}
+    monkeypatch.setattr(tm.TagsManager, "list_assigned_tags", lambda self, db, entity_id, entity_type: [
+        SimpleNamespace(tag_id=tag_id, assigned_value="gold")])
+    monkeypatch.setattr(tm.TagsManager, "set_tags_for_entity", lambda self, db, **kw: seen.update(kw))
+
+    mgr.create_new_version(db_session, source.id, "1.0.1", current_user=AUTHOR)
+
+    assert seen["entity_type"] == "authority_relation" and seen["entity_id"] != source.id
+    assert [(t.tag_id, t.assigned_value) for t in seen["tags"]] == [(tag_id, "gold")]
+
+
+def test_an_approval_step_fails_the_run_even_with_fail_flow_off():
+    """#859 review (B9): fail_flow_on_failure: false applies to best-effort steps only."""
+    from types import SimpleNamespace
+    from src.common.workflow_executor import StepResult, WorkflowExecutor
+    executor = WorkflowExecutor.__new__(WorkflowExecutor)
+    failed = StepResult(passed=False, error="approvers could not be resolved")
+    approval = SimpleNamespace(step_id="approve", step_type="approval",
+                               config={"fail_flow_on_failure": False}, on_pass="next", on_fail="reject")
+    notify = SimpleNamespace(step_id="notify", step_type="notification",
+                             config={"fail_flow_on_failure": False}, on_pass="next", on_fail="reject")
+    assert executor._route_after(approval, failed) is False
+    assert failed.non_fatal is False
+    notify_result = StepResult(passed=False, error="webhook down")
+    assert executor._route_after(notify, notify_result) is True
+    assert notify_result.non_fatal is True
+
+
+def test_the_mcp_resolve_refuses_an_app_sp_chain_for_a_non_admin(db_session):
+    import asyncio
+    from unittest.mock import MagicMock
+    from src.tools.authority_resolution import ResolveAuthorityTool
+    from src.tools.base import ToolContext
+    mgr = AuthorityResolutionManager()
+    rel = _ar(mgr, db_session, "mcp-app-sp", resolver_auth="app_sp")
+    caller = MagicMock()
+    caller.has_level.return_value = False
+    caller.token_scopes = None
+    ctx = ToolContext(db=db_session, settings=MagicMock(), caller=caller)
+    result = asyncio.run(ResolveAuthorityTool().execute(ctx, ar_id=rel.id))
+    assert result.success is False

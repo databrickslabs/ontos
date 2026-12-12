@@ -95,6 +95,10 @@ class ResolveAuthorityTool(BaseTool):
         }
         # Resolves may make blocking MCP/HTTP calls; keep them off the event loop.
         try:
+            # A chain that resolves as the app SP runs only for an Admin (#859 review).
+            caller = getattr(ctx, "caller", None)
+            is_admin = bool(caller is not None and caller.has_level(FEATURE_ID, FeatureAccessLevel.ADMIN))
+            _manager.require_admin_for_app_sp(ctx.db, ar_id, caller_is_admin=is_admin)
             result = await run_in_threadpool(
                 _manager.resolve,
                 ctx.db, ar_id, req,

@@ -1158,6 +1158,21 @@ class AuthorityResolutionManager(SearchableAsset):
                 assigned_by=current_user,
             )
 
+        # Carry the source's tags onto the new version (#859 review: they were dropped). The tag
+        # repository takes AssignedTagCreate objects, by tag id, so the values are kept as assigned.
+        try:
+            from src.controller.tags_manager import TagsManager
+            from src.models.tags import AssignedTagCreate
+            assigned = TagsManager().list_assigned_tags(db, entity_id=source.id, entity_type=ENTITY_TYPE)
+            if assigned:
+                TagsManager().set_tags_for_entity(
+                    db, entity_id=new_id, entity_type=ENTITY_TYPE,
+                    tags=[AssignedTagCreate(tag_id=t.tag_id, assigned_value=t.assigned_value) for t in assigned],
+                    user_email=current_user, commit=False,
+                )
+        except Exception as e:  # pragma: no cover - tag copy is best-effort, like the read
+            logger.warning(f"Could not copy tags from AR {source.id} to {new_id}: {e}")
+
         # Clone the version's own decision checks (each version owns its copy).
         for c in authority_criterion_repo.list_for_relation(db, relation_id=source.id):
             authority_criterion_repo.create(db, obj_in={

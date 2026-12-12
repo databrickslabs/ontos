@@ -24,11 +24,13 @@ vi.mock('@/stores/project-store', () => ({
 }));
 
 // The real picker needs the tag catalog; the tests only need to change the selection.
-vi.mock('@/components/ui/tag-selector', () => ({
+// Keep the real selection helpers (toTagSelections, toTagPayload).
+vi.mock('@/components/ui/tag-selector', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/components/ui/tag-selector')>()),
   default: ({ onChange }: { onChange: (tags: unknown[]) => void }) => (
     <div>
       <button type="button" onClick={() => onChange([])}>remove all tags</button>
-      <button type="button" onClick={() => onChange(['ns/other'])}>pick other tag</button>
+      <button type="button" onClick={() => onChange([{ fqn: 'ns/other' }])}>pick other tag</button>
     </div>
   ),
 }));
@@ -85,7 +87,7 @@ describe('DataContractBasicFormDialog — tags', () => {
     save();
 
     await waitFor(() => expect(onSubmit).toHaveBeenCalled());
-    expect(onSubmit.mock.calls[0][0].tags).toEqual(['ns/other']);
+    expect(onSubmit.mock.calls[0][0].tags).toEqual([{ tag_fqn: 'ns/other' }]);
   });
 
   it('leaves the domain assignment out when it was not changed', async () => {

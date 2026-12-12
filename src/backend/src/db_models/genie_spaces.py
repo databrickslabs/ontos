@@ -1,7 +1,8 @@
 """
-Genie Spaces Database Models
+Genie Agents Database Models (formerly Genie spaces: the table and model names
+keep the old name)
 
-This module defines SQLAlchemy models for tracking Databricks Genie Spaces
+This module defines SQLAlchemy models for tracking Databricks Genie Agents
 created from Data Products.
 """
 
@@ -14,7 +15,7 @@ from src.common.database import Base
 
 
 class GenieSpaceDb(Base):
-    """Database model for Genie Spaces."""
+    """Database model for Genie Agents."""
     __tablename__ = "genie_spaces"
 
     id = Column(PG_UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)

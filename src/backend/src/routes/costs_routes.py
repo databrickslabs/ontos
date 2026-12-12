@@ -11,7 +11,7 @@ from src.common.entity_metadata_access import EntityMetadataPermission, cost_ite
 from src.common.logging import get_logger
 from src.controller.costs_manager import CostsManager
 from src.common.manager_dependencies import get_costs_manager, get_metadata_manager
-from src.models.costs import CostItem, CostItemCreate, CostItemUpdate, CostSummary
+from src.models.costs import COST_ENTITY_FEATURES, CostItem, CostItemCreate, CostItemUpdate, CostSummary
 
 logger = get_logger(__name__)
 
@@ -31,7 +31,7 @@ async def create_cost_item(
     audit_manager: AuditManagerDep,
     audit_user: AuditCurrentUserDep,
     manager: CostsManager = Depends(get_costs_manager),
-    _: None = Depends(EntityMetadataPermission(FeatureAccessLevel.READ_WRITE)),
+    _: None = Depends(EntityMetadataPermission(FeatureAccessLevel.READ_WRITE, features=COST_ENTITY_FEATURES)),
 ):
     success = False
     details = {
@@ -77,7 +77,7 @@ async def list_cost_items(
     month: Optional[str] = Query(None, description="YYYY-MM to filter active recurring items"),
     db: DBSessionDep = None,
     manager: CostsManager = Depends(get_costs_manager),
-    _: None = Depends(EntityMetadataPermission(FeatureAccessLevel.READ_ONLY)),
+    _: None = Depends(EntityMetadataPermission(FeatureAccessLevel.READ_ONLY, features=COST_ENTITY_FEATURES)),
 ):
     month_date = None
     if month:
@@ -95,7 +95,7 @@ async def summarize_cost_items(
     month: str = Query(..., description="YYYY-MM month to summarize"),
     db: DBSessionDep = None,
     manager: CostsManager = Depends(get_costs_manager),
-    _: None = Depends(EntityMetadataPermission(FeatureAccessLevel.READ_ONLY)),
+    _: None = Depends(EntityMetadataPermission(FeatureAccessLevel.READ_ONLY, features=COST_ENTITY_FEATURES)),
 ):
     try:
         month_date = datetime.strptime(month + "-01", "%Y-%m-%d").date()

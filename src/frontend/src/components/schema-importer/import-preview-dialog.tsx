@@ -48,6 +48,7 @@ import type {
   StartImportRunResponse,
   SchemaImportRunDetail,
 } from '@/types/schema-import';
+import { errorText } from '@/lib/error-text';
 
 // ---------------------------------------------------------------------------
 // Tree helpers
@@ -186,13 +187,18 @@ export default function ImportPreviewDialog({
         dry_run: true,
       };
       const resp = await apiPost<ImportPreviewItem[]>('/api/schema-import/preview', payload);
+      // useApi returns a failed request's error instead of throwing it
+      if (resp.error) {
+        toast({ title: t('database-schema:preview.previewFailed'), description: resp.error, variant: 'destructive' });
+        return;
+      }
       if (resp.data) {
         setPreviewItems(resp.data);
         setHasLoaded(true);
       }
     } catch (err) {
       console.error('Preview failed:', err);
-      toast({ title: t('database-schema:preview.previewFailed'), description: String(err), variant: 'destructive' });
+      toast({ title: t('database-schema:preview.previewFailed'), description: errorText(err), variant: 'destructive' });
     } finally {
       setIsLoadingPreview(false);
     }
@@ -213,6 +219,10 @@ export default function ImportPreviewDialog({
         path_mappings: Object.keys(mappingsForApi).length > 0 ? mappingsForApi : undefined,
       };
       const resp = await apiPost<ImportResult>('/api/schema-import/import', payload);
+      if (resp.error) {
+        toast({ title: t('database-schema:preview.importFailed'), description: resp.error, variant: 'destructive' });
+        return;
+      }
       if (resp.data) {
         setImportResult(resp.data);
         setCollapsed(new Set());
@@ -227,7 +237,7 @@ export default function ImportPreviewDialog({
       }
     } catch (err) {
       console.error('Import failed:', err);
-      toast({ title: t('database-schema:preview.importFailed'), description: String(err), variant: 'destructive' });
+      toast({ title: t('database-schema:preview.importFailed'), description: errorText(err), variant: 'destructive' });
     } finally {
       setIsImporting(false);
     }
@@ -248,6 +258,10 @@ export default function ImportPreviewDialog({
         path_mappings: Object.keys(mappingsForApi).length > 0 ? mappingsForApi : undefined,
       };
       const resp = await apiPost<StartImportRunResponse>('/api/schema-import/import-async', payload);
+      if (resp.error) {
+        toast({ title: t('database-schema:preview.async.startFailed'), description: resp.error, variant: 'destructive' });
+        return;
+      }
       if (resp.data) {
         setAsyncRun({
           id: resp.data.run_id,
@@ -264,7 +278,7 @@ export default function ImportPreviewDialog({
       }
     } catch (err) {
       console.error('Async import failed to start:', err);
-      toast({ title: t('database-schema:preview.async.startFailed'), description: String(err), variant: 'destructive' });
+      toast({ title: t('database-schema:preview.async.startFailed'), description: errorText(err), variant: 'destructive' });
     } finally {
       setIsStartingAsync(false);
     }
@@ -273,9 +287,11 @@ export default function ImportPreviewDialog({
   const cancelAsyncImport = async () => {
     if (!asyncRun) return;
     try {
-      await apiPost(`/api/schema-import/runs/${asyncRun.id}/cancel`, {});
+      const resp = await apiPost(`/api/schema-import/runs/${asyncRun.id}/cancel`, {});
+      if (resp.error) toast({ title: t('common:toast.error'), description: resp.error, variant: 'destructive' });
     } catch (err) {
       console.error('Cancel failed:', err);
+      toast({ title: t('common:toast.error'), description: errorText(err), variant: 'destructive' });
     }
   };
 

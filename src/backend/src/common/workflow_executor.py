@@ -2850,6 +2850,11 @@ class CreateAssetReviewStepHandler(StepHandler):
             review = data_asset_review_repo.create_with_assets(db=self._db, obj_in=full_request)
             
             logger.info(f"Created asset review {review.id} for {asset_fqns} by {reviewer_email}")
+
+            # Make the review findable in search, as reviews created through the manager are
+            from src.common.app_state import get_app_state_manager
+            from src.controller.data_asset_reviews_manager import index_stored_review
+            index_stored_review(review, get_app_state_manager('search_manager'))
             
             return StepResult(
                 passed=True,

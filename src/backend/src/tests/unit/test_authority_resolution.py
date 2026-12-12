@@ -2115,6 +2115,7 @@ def test_mcp_tools_never_pass_the_callers_client_as_the_app_sp(monkeypatch):
 
     monkeypatch.setattr(tools_mod._manager, "resolve", fake_resolve)
     monkeypatch.setattr(tools_mod._manager, "find_authority_for_concept", fake_find)
+    monkeypatch.setattr(tools_mod._manager, "require_admin_for_app_sp", lambda *a, **k: None)
     ctx = SimpleNamespace(db=None, workspace_client=caller, semantic_models_manager=None,
                           obo_workspace_client_factory=lambda: caller)
     asyncio.run(tools_mod.ResolveAuthorityTool().execute(ctx, ar_id="x"))

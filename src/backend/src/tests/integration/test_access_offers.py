@@ -306,3 +306,16 @@ def test_only_product_owners_edit_or_version_its_terms(policies, product, db_ses
                     can_manage_subject=lambda p: False)  # metadata isn't the terms
     policies.update(db_session, KIND_POLICY, v2.id, AccessPolicyUpdate(rules={"permission": _NO_ORDERS["permission"]}),
                     OWNER, can_manage_subject=lambda p: True)
+
+
+def test_an_agreement_takes_the_offers_conflict_and_the_offer_still_binds_it(policies, product, db_session: Session):
+    """conflict=perm: the Agreement keeps the Offer's strategy for its own rules, but the product's unbound term
+    is also in force on its own (any deny wins across policies), so the Agreement gets no SELECT on orders."""
+    rules = {**_NO_ORDERS}
+    o = policies.create(db_session, KIND_POLICY, AccessPolicyCreate(
+        name="Terms", policy_type="Offer", conflict="perm", rules=rules,
+        subject_entity_type="data_product", subject_entity_id=product.id), OWNER)
+    _activate(policies, db_session, o)
+    a = _approve(db_session, product)
+    assert a.conflict == "perm"
+    assert not any(g[1] == "main.sales.orders" for g in _grants(policies, db_session))

@@ -159,6 +159,25 @@ class TestBusinessRoleUsage:
 
         assert counts == {"current": 2, "past": 1}
 
+    def test_usage_route_counts_the_role(self, db_session):
+        role = _role(db_session)
+        db_session.add(BusinessOwnerDb(
+            object_type="data_product", object_id=str(uuid.uuid4()), user_email="o@example.com",
+            role_id=role.id, is_active=True,
+        ))
+        db_session.flush()
+
+        usage = business_roles_routes.get_role_usage(role_id=role.id, db=db_session, manager=BusinessRolesManager())
+
+        assert usage["owner_assignments"] == 1
+        assert usage["past_owner_assignments"] == 0
+
+    def test_usage_of_an_unknown_role_is_404(self, db_session):
+        with pytest.raises(HTTPException) as exc_info:
+            business_roles_routes.get_role_usage(role_id=uuid.uuid4(), db=db_session, manager=BusinessRolesManager())
+
+        assert exc_info.value.status_code == 404
+
 
 class TestAppRoleNameLock:
 

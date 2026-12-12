@@ -200,6 +200,8 @@ def get_role_usage(
     manager=Depends(get_business_roles_manager),
 ):
     """What uses the role: active owner assignments and workflows, shown before a rename (#1872)."""
+    if manager.get_role(db, role_id) is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Business role '{role_id}' not found")
     workflows = get_role_workflow_usage(role_id=role_id, db=db)["used_in_workflows"]
     owners = manager.count_owner_assignments(db, role_id=role_id)
     return {

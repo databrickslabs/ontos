@@ -386,7 +386,7 @@ def create_release(db: DBSessionDep, current_user: AuditCurrentUserDep,
 async def _release_for_caller(request: Request, current_user: Any, row: Any) -> Dict[str, Any]:
     """A release as the caller sees it. The author or submitter can't deliver it by hand unless they are a
     workspace admin (#1775), so every route that returns a release carries that flag, not just the detail view."""
-    out = releases.to_read_dict(row)
+    out = await run_in_threadpool(releases.to_read_dict, row)  # sync ORM work: off the event loop
     me = _email(current_user)
     may_waive = await _is_sod_waiver(request, current_user)
     out["delivery_blocked_by_sod"] = releases.is_author_or_submitter(row, me) and not may_waive

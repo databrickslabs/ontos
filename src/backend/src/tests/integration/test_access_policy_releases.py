@@ -674,7 +674,7 @@ async def test_deliver_reports_the_status_first_and_needs_an_identity(policies, 
     with pytest.raises(HTTPException) as e:
         await routes.deliver_release(draft.id, plain, db_session, SimpleNamespace(email=AUTHOR, groups=[]),
                                      ReleaseDeliverRequest(), delivery_service=Delivery([DeliveryMode.DIRECT], FakeGrants()), _=True)
-    assert e.value.detail["code"] != "release_deliver_separation_of_duties"
+    assert e.value.status_code == 409 and e.value.detail["code"] == "deliver_status"
 
     rm.change_status(db_session, draft.id, "under_review", AUTHOR)
     rm.change_status(db_session, draft.id, "approved", APPROVER)

@@ -14,6 +14,8 @@ Design notes:
   the AR's compiled ``decision_logic`` and never (re)computes the DNAco. The
   DNAco is an *activation-time* gate only.
 """
+import hashlib
+import json
 import math
 import re
 import uuid
@@ -2137,8 +2139,38 @@ class AuthorityResolutionManager(SearchableAsset):
         current = current_hash if current_hash is not None else self.definition_hash(db, relation)
         affirmed = [a for a in approvers if a.affirmed and a.definition_hash == current]
         fully = bool(approvers) and len(affirmed) == len(approvers)
-        covered = {a.role_category for a in affirmed}
-        return fully, [f for f in authority_dna.AFFIRMATION_FUNCTIONS if f in covered]
+        return fully, self._distinct_functions(affirmed)
+
+    @staticmethod
+    def _distinct_functions(affirmed: List[AuthorityAffirmationDb]) -> List[str]:
+        """The functions the affirmers cover, each by a different person (#1827 review).
+
+        One principal covers one function, however many rows they hold: a maximum matching
+        between the functions and the principals who affirmed as them (augmenting paths).
+        Tri-functional needs three different people.
+        """
+        functions = list(authority_dna.AFFIRMATION_FUNCTIONS)
+        options: Dict[str, List[str]] = {
+            f: sorted({(a.principal or "").strip().casefold() for a in affirmed
+                       if a.role_category == f and (a.principal or "").strip()})
+            for f in functions
+        }
+        function_of: Dict[str, str] = {}
+
+        def place(function: str, tried: set) -> bool:
+            for person in options[function]:
+                if person in tried:
+                    continue
+                tried.add(person)
+                if person not in function_of or place(function_of[person], tried):
+                    function_of[person] = function
+                    return True
+            return False
+
+        for function in functions:
+            place(function, set())
+        matched = set(function_of.values())
+        return [f for f in functions if f in matched]
 
     def affirmed_functions(self, db: Session, relation_id: str, current_hash: Optional[str] = None) -> List[str]:
         return self.approval_state(db, relation_id, current_hash=current_hash)[1]
@@ -4055,7 +4087,16 @@ class AuthorityResolutionManager(SearchableAsset):
             provenance["structural"] = self.structural_breakdown(relation)
             if facts is not None:
                 # The facts the verdict read, as they stood at the resolve (ADM section 4.2).
-                provenance["facts"] = {"at": self._now().isoformat(), "values": facts.values, "gaps": facts.gaps}
+                # Only the names, the gaps and a digest of the values: the values are a person's
+                # entitlements and roles, and provenance is readable by Read-only users (#1659 review).
+                # The digest lets an auditor check a reproduced read against the stored one.
+                values_digest = hashlib.sha256(
+                    json.dumps(facts.values, sort_keys=True, default=str).encode("utf-8"),
+                ).hexdigest()
+                provenance["facts"] = {
+                    "at": self._now().isoformat(), "keys": sorted(facts.values), "gaps": facts.gaps,
+                    "values_digest": values_digest,
+                }
         if record:
             authority_decision_repo.create(db, obj_in={
                 "id": str(uuid.uuid4()),

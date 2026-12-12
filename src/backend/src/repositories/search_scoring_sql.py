@@ -146,29 +146,28 @@ class ScoringSql:
     prefilter: str = ""
 
 
-def _branches(config: SearchConfig) -> list[tuple[str, dict[str, FieldConfig]]]:
-    """(type-match SQL template, effective field configs) in CASE order.
+# Settings name for the catch-all branch: no asset_types entry, so get_all_field_configs
+# and get_stemmed_fields fall back to the defaults.
+_DEFAULT_BRANCH = "__default__"
+
+
+def _branch_specs(config: SearchConfig) -> list[tuple[str, str]]:
+    """(type-match SQL template, type name its settings come from) in CASE order.
 
     Order mirrors get_all_field_configs: an explicitly configured type first,
     then ``asset-*`` falling back to the ``asset`` config, then the defaults.
     Templates use ``{ty}`` placeholders filled with bound names by the caller.
     """
-    out: list[tuple[str, dict[str, FieldConfig]]] = []
-    for name in config.asset_types:
-        out.append((f"type = {{ty:{name}}}", config.get_all_field_configs(name)))
+    out = [(f"type = {{ty:{name}}}", name) for name in config.asset_types]
     if "asset" in config.asset_types:
-        out.append(("type LIKE 'asset-%'", config.get_all_field_configs("asset")))
-    out.append(("TRUE", config.get_all_field_configs("__default__")))
+        out.append(("type LIKE 'asset-%'", "asset"))
+    out.append(("TRUE", _DEFAULT_BRANCH))
     return out
 
 
-def _branch_types(config: SearchConfig) -> list[str]:
-    """The type name each ``_branches`` entry resolves its settings from (same order)."""
-    names = list(config.asset_types)
-    if "asset" in config.asset_types:
-        names.append("asset")
-    names.append("__default__")
-    return names
+def _branches(config: SearchConfig) -> list[tuple[str, dict[str, FieldConfig]]]:
+    """(type-match SQL template, effective field configs) in CASE order."""
+    return [(cond, config.get_all_field_configs(name)) for cond, name in _branch_specs(config)]
 
 
 def disabled_types_sql(config: SearchConfig, b: _Binder) -> str:
@@ -215,7 +214,8 @@ def _fill_types(template: str, config: SearchConfig, b: _Binder, ty_names: dict[
 def build_scoring_sql(config: SearchConfig, tokens: list[str]) -> ScoringSql:
     """Compile the config scorer for ``tokens`` (already lower-cased by tokenize)."""
     b = _Binder()
-    branches = _branches(config)
+    specs = _branch_specs(config)
+    branches = [(cond, config.get_all_field_configs(name)) for cond, name in specs]
 
     # One bound name per configured type name.
     ty_names: dict[str, str] = {}
@@ -251,7 +251,7 @@ def build_scoring_sql(config: SearchConfig, tokens: list[str]) -> ScoringSql:
     # Stemming (#1851): mirrors search_scoring.stem_variants / score_item.
     stem_words = [stem_variant(t) for t in tokens] if config.uses_stemming() else [None] * len(tokens)
     stems = [_bind_token(w, b) if w is not None else None for w in stem_words]
-    stemmed = [config.get_stemmed_fields(n) for n in _branch_types(config)] if any(stems) else []
+    stemmed = [config.get_stemmed_fields(name) for _, name in specs] if any(stems) else []
     stem_w = _f8(config.stemming.weight)
     laterals: list[str] = []
     for i, tok in enumerate(toks):

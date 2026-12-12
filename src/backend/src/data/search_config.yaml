@@ -248,7 +248,8 @@ hybrid:
 # "policies"/"policy" -> "polic"), in that field's own match_type. Query-side only, no
 # reindex. Off by default: it finds plural/singular forms, but the extra matches are looser
 # ("polic" also finds "police") and on the labeled evaluation it lowers recall@5 a little.
-# Per type or per field, `stemming: true|false` overrides `enabled` (field > type > default).
+# Per type or per field, `stemming: true|false` overrides `enabled`. Most specific wins: a
+# type's own field (fields / extra_fields) > the type > a field under defaults > `enabled`.
 stemming:
   enabled: false               # global default for types and fields that don't set it
   weight: 0.5                  # score factor of a stem-only match, so exact forms rank first

@@ -190,18 +190,27 @@ def score_item(
     tokens: List[str],
     config: SearchConfig,
     stems: Optional[List[Optional[str]]] = None,
+    stemmed_by_type: Optional[Dict[str, frozenset]] = None,
 ) -> Optional[ScoredItem]:
     """Score one item against pre-tokenized query terms. Returns None if no term matched.
 
     ``stems`` (from :func:`stem_variants`) are matched in the fields that stem,
     scaled by ``stemming.weight``; a field scores the better of term and stem.
+    ``stemmed_by_type`` caches the stemmed fields per type across items.
     """
     field_configs = config.get_all_field_configs(item.type)
     if not field_configs:
         return None
     if stems is None:
         stems = stem_variants(tokens, config)
-    stemmed = config.get_stemmed_fields(item.type) if any(stems) else frozenset()
+    stemmed: frozenset = frozenset()
+    if any(stems):
+        if stemmed_by_type is None:
+            stemmed = config.get_stemmed_fields(item.type)
+        else:
+            if item.type not in stemmed_by_type:
+                stemmed_by_type[item.type] = config.get_stemmed_fields(item.type)
+            stemmed = stemmed_by_type[item.type]
     stem_weight = config.stemming.weight
 
     total_score = 0.0
@@ -273,7 +282,8 @@ def score_and_rank(
     if not tokens:
         return []
     stems = stem_variants(tokens, config)
-    scored = [s for s in (score_item(item, tokens, config, stems) for item in items) if s is not None]
+    by_type: Dict[str, frozenset] = {}
+    scored = [s for s in (score_item(item, tokens, config, stems, by_type) for item in items) if s is not None]
     scored.sort(key=lambda s: _sort_key(s, config.ranking))
     return scored
 

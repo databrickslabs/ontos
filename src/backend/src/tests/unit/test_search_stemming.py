@@ -43,6 +43,9 @@ def _ranked(items, query, cfg):
     ("policies", "polic"), ("policy", "polic"),         # singular and plural share the stem
     ("categories", "categor"), ("category", "categor"),
     ("batches", "batch"), ("indexes", "index"), ("boxes", "boxes"),   # "box" is too short a stem
+    ("statuses", "status"), ("aliases", "alias"), ("databases", "databas"),  # prefix of the singular
+    ("sizes", "size"), ("cases", "case"),                # "-es" too short: fall back to "-s"
+    ("quizzes", "quiz"), ("classes", "class"),
     ("dashboards", "dashboard"), ("sales", "sale"),
     ("status", "status"), ("class", "class"), ("analysis", "analysis"), ("news", "news"),
     ("data", "data"), ("pos", "pos"), ("v3", "v3"), ("days", "days"), ("key", "key"),

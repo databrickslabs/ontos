@@ -26,7 +26,9 @@ _WORD = re.compile(r"[a-z]+")
 _VOWELS = frozenset("aeiou")
 # Endings that look like a plural -s but aren't one (class, status, analysis, news).
 _NOT_PLURAL = ("ss", "us", "is", "ews")
-_SIBILANT_ES = ("sses", "shes", "ches", "xes", "zes")
+# "-es" after a sibilant: dropping "es" leaves a prefix of the singular whether
+# that ends in the sibilant (batch, status) or in "-se"/"-ze" (database, size).
+_SIBILANT_ES = ("ses", "shes", "ches", "xes", "zes")
 
 
 @lru_cache(maxsize=4096)
@@ -34,17 +36,26 @@ def stem(token: str) -> str:
     """The stem of a lower-cased query term, or the term itself when no rule applies."""
     if not _WORD.fullmatch(token or ""):
         return token
+    for cand in _candidates(token):       # longest strip first; the first long enough wins
+        if len(cand) >= _MIN_STEM:
+            return cand
+    return token
+
+
+def _candidates(token: str) -> list:
     if token.endswith("ies"):
-        cand = token[:-3]                 # policies -> polic
-    elif token.endswith(_SIBILANT_ES):
-        cand = token[:-2]                 # batches -> batch
-    elif token.endswith("s") and not token.endswith(_NOT_PLURAL):
-        cand = token[:-1]                 # customers -> customer
-    elif token.endswith("y") and token[-2:-1] not in _VOWELS:
-        cand = token[:-1]                 # policy -> polic (a prefix of "policies")
-    else:
-        return token
-    return cand if len(cand) >= _MIN_STEM else token
+        return [token[:-3]]               # policies -> polic
+    if token.endswith("zzes"):
+        return [token[:-3]]               # quizzes -> quiz
+    if token.endswith(("ses", "zes")):
+        return [token[:-2], token[:-1]]   # statuses -> status; too short: sizes -> size, cases -> case
+    if token.endswith(_SIBILANT_ES):
+        return [token[:-2]]               # batches -> batch (boxes: "box" too short, unstemmed)
+    if token.endswith("s") and not token.endswith(_NOT_PLURAL):
+        return [token[:-1]]               # customers -> customer
+    if token.endswith("y") and token[-2:-1] not in _VOWELS:
+        return [token[:-1]]               # policy -> polic (a prefix of "policies")
+    return []
 
 
 def stem_variant(token: str) -> Optional[str]:

@@ -7,6 +7,7 @@ import { Label } from '@/components/ui/label';
 import { useToast } from '@/hooks/use-toast';
 import { useApi } from '@/hooks/use-api';
 import { Rocket } from 'lucide-react';
+import { statusChangeErrorText } from '@/lib/status-change-error';
 
 type Props = {
   isOpen: boolean;
@@ -39,7 +40,8 @@ export default function HandlePublishRequestDialog({
         message: message || undefined,
       };
       const res = await post(`/api/data-contracts/${contractId}/handle-publish`, body);
-      if (res.error) throw new Error(res.error);
+      // A before_publish gate's reasons (e.g. waiting for approval) in the user's language
+      if (res.error) throw new Error(statusChangeErrorText(res, t, 'data-contracts'));
 
       toast({
         title: decision === 'approve'

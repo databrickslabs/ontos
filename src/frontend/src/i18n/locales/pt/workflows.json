@@ -357,6 +357,9 @@
       "updateGate": {
         "stepNotAllowed": "A etapa \"{{step}}\" ({{type}}) não pode rodar em um gate before update: o que ela faz continuaria feito quando a atualização fosse recusada. Remova a etapa ou mova-a para um fluxo on update."
       },
+      "publishGate": {
+        "stepNotAllowed": "Etapa \"{{step}}\": um gate antes da publicação não pode publicar nem despublicar, pois a publicação aguardaria a própria execução do gate. Remova a etapa ou mova-a para um workflow ao publicar."
+      },
       "branch": {
         "on_pass": "sucesso",
         "on_fail": "falha"
@@ -599,6 +602,7 @@
       "rule_where_evaluation_failed": "Não foi possível avaliar a cláusula WHERE da política '{{policyName}}' em {{entityType}} {{entityId}}",
       "tag_not_found": "A tag '{{tag}}' não foi encontrada no catálogo de tags, então não foi atribuída",
       "update_gate_step_not_allowed": "Uma etapa {{stepType}} não pode rodar em um gate before update: o que ela faz continuaria feito quando a atualização fosse recusada. Remova a etapa ou mova-a para um fluxo on update.",
+      "publish_gate_step_not_allowed": "Um gate antes da publicação não pode publicar nem despublicar: a publicação aguardaria a própria execução do gate. Remova a etapa do gate.",
       "approval_rejected": "Solicitação negada",
       "maturity_bulk_run_in_progress": "Já há uma avaliação em massa da maturidade dos assets em andamento, então esta execução não começou",
       "maturity_bulk_scope_invalid": "O catálogo ou o schema da etapa não é válido",

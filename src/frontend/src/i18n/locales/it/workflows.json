@@ -357,6 +357,9 @@
       "updateGate": {
         "stepNotAllowed": "Il passaggio \"{{step}}\" ({{type}}) non può essere eseguito in un gate before update: ciò che fa resterebbe eseguito quando l'aggiornamento viene rifiutato. Rimuovi il passaggio o spostalo in un workflow on update."
       },
+      "publishGate": {
+        "stepNotAllowed": "Passaggio \"{{step}}\": un gate prima della pubblicazione non può pubblicare né ritirare, perché la pubblicazione attenderebbe l'esecuzione del gate stesso. Rimuovi il passaggio o spostalo in un workflow alla pubblicazione."
+      },
       "branch": {
         "on_pass": "successo",
         "on_fail": "errore"
@@ -599,6 +602,7 @@
       "rule_where_evaluation_failed": "Non è stato possibile valutare la clausola WHERE della policy '{{policyName}}' su {{entityType}} {{entityId}}",
       "tag_not_found": "Il tag '{{tag}}' non è stato trovato nel catalogo, quindi non è stato assegnato",
       "update_gate_step_not_allowed": "Un passaggio {{stepType}} non può essere eseguito in un gate before update: ciò che fa resterebbe eseguito quando l'aggiornamento viene rifiutato. Rimuovi il passaggio o spostalo in un workflow on update.",
+      "publish_gate_step_not_allowed": "Un gate prima della pubblicazione non può pubblicare né ritirare: la pubblicazione attenderebbe l'esecuzione del gate stesso. Rimuovi il passaggio dal gate.",
       "approval_rejected": "Richiesta rifiutata",
       "maturity_bulk_run_in_progress": "È già in corso una valutazione massiva della maturità degli asset, quindi questa esecuzione non è partita",
       "maturity_bulk_scope_invalid": "Il catalogo o lo schema del passaggio non è valido",

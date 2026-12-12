@@ -357,6 +357,9 @@
       "updateGate": {
         "stepNotAllowed": "ステップ「{{step}}」({{type}}) は before update ゲートでは実行できません。更新が拒否されても、その処理は実行済みのまま残ります。ステップを削除するか、on update ワークフローに移してください。"
       },
+      "publishGate": {
+        "stepNotAllowed": "ステップ \"{{step}}\": 公開前ゲートは公開や公開取り消しを行えません。公開がゲート自身の実行を待つことになるためです。ステップを削除するか、公開時ワークフローに移動してください。"
+      },
       "branch": {
         "on_pass": "成功時",
         "on_fail": "失敗時"
@@ -599,6 +602,7 @@
       "rule_where_evaluation_failed": "ポリシー '{{policyName}}' の WHERE 句を {{entityType}} {{entityId}} で評価できませんでした",
       "tag_not_found": "タグ '{{tag}}' がタグカタログに見つからなかったため、割り当てませんでした",
       "update_gate_step_not_allowed": "{{stepType}} ステップは before update ゲートでは実行できません。更新が拒否されても、その処理は実行済みのまま残ります。ステップを削除するか、on update ワークフローに移してください。",
+      "publish_gate_step_not_allowed": "公開前ゲートは公開や公開取り消しを行えません。公開がゲート自身の実行を待つことになります。ゲートからステップを削除してください。",
       "approval_rejected": "リクエストが却下されました",
       "maturity_bulk_run_in_progress": "アセット成熟度の一括評価がすでに実行中のため、この実行は開始されませんでした",
       "maturity_bulk_scope_invalid": "ステップのカタログまたはスキーマが無効です",

@@ -71,3 +71,18 @@ describe('before_publish trigger', () => {
     await i18n.changeLanguage('en');
   });
 });
+
+describe('a before_publish gate that would publish', () => {
+  it('is explained when saving the gate', async () => {
+    const { workflowValidationIssueText } = await import('@/components/workflows/step-config-checks');
+    const issue = {
+      code: 'publish_gate_step_not_allowed',
+      message: "Step 'pub': a before_publish gate can't publish",
+      params: { step: 'pub', action: 'publish' },
+    };
+    expect(workflowValidationIssueText(issue, i18n.t)).toBe(
+      'Step "pub": a before publish gate can\'t publish or unpublish, since the publication '
+      + "would wait for the gate's own run. Remove the step, or move it to an on publish workflow.",
+    );
+  });
+});

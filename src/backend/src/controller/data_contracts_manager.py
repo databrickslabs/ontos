@@ -6986,8 +6986,10 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
                 # The before_publish gates (#996), before anything is written
                 from src.common.workflow_triggers import publish_gate_inputs, run_publish_gates
                 from src.models.process_workflows import EntityType as WFEntityType
+                # For the requester, as if they published it themselves
                 run_publish_gates(db, entity_type=WFEntityType.DATA_CONTRACT,
-                                  user_email=approver_email, **publish_gate_inputs(contract))
+                                  user_email=requester_email or approver_email,
+                                  **publish_gate_inputs(contract))
             contract.publication_scope = requested_scope
             if not was_effectively_published:
                 # Approving a scope change keeps who published it and when

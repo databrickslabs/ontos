@@ -357,6 +357,9 @@
       "updateGate": {
         "stepNotAllowed": "Stap \"{{step}}\" ({{type}}) kan niet in een before-update-gate draaien: wat hij doet zou blijven staan als de update wordt geweigerd. Verwijder de stap of verplaats hem naar een on-update-workflow."
       },
+      "publishGate": {
+        "stepNotAllowed": "Stap \"{{step}}\": een gate voor publicatie kan niet publiceren of depubliceren, omdat de publicatie dan op de eigen run van de gate zou wachten. Verwijder de stap of verplaats hem naar een workflow bij publicatie."
+      },
       "branch": {
         "on_pass": "succes",
         "on_fail": "fout"
@@ -599,6 +602,7 @@
       "rule_where_evaluation_failed": "De WHERE-clausule van beleid '{{policyName}}' kon niet worden geëvalueerd op {{entityType}} {{entityId}}",
       "tag_not_found": "Tag '{{tag}}' is niet gevonden in de tagcatalogus, dus die is niet toegekend",
       "update_gate_step_not_allowed": "Een {{stepType}}-stap kan niet in een before-update-gate draaien: wat hij doet zou blijven staan als de update wordt geweigerd. Verwijder de stap of verplaats hem naar een on-update-workflow.",
+      "publish_gate_step_not_allowed": "Een gate voor publicatie kan niet publiceren of depubliceren: de publicatie zou op de eigen run van de gate wachten. Verwijder de stap uit de gate.",
       "approval_rejected": "Verzoek afgewezen",
       "maturity_bulk_run_in_progress": "Er loopt al een bulkevaluatie van de assetvolwassenheid, dus deze run is niet gestart",
       "maturity_bulk_scope_invalid": "De catalogus of het schema van de stap is ongeldig",

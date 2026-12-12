@@ -357,6 +357,9 @@
       "updateGate": {
         "stepNotAllowed": "Schritt \"{{step}}\" ({{type}}) kann nicht in einem before-update-Gate laufen: Was er tut, bliebe bestehen, wenn die Aktualisierung abgelehnt wird. Entfernen Sie den Schritt oder verschieben Sie ihn in einen on-update-Workflow."
       },
+      "publishGate": {
+        "stepNotAllowed": "Schritt \"{{step}}\": Ein Gate vor der Veröffentlichung kann nicht veröffentlichen oder zurückziehen, da die Veröffentlichung auf den eigenen Lauf des Gates warten würde. Entfernen Sie den Schritt oder verschieben Sie ihn in einen Workflow bei Veröffentlichung."
+      },
       "branch": {
         "on_pass": "Erfolgs",
         "on_fail": "Fehler"
@@ -599,6 +602,7 @@
       "rule_where_evaluation_failed": "Die WHERE-Klausel der Richtlinie '{{policyName}}' konnte für {{entityType}} {{entityId}} nicht ausgewertet werden",
       "tag_not_found": "Die Tag '{{tag}}' wurde im Tag-Katalog nicht gefunden und daher nicht zugewiesen",
       "update_gate_step_not_allowed": "Ein {{stepType}}-Schritt kann nicht in einem before-update-Gate laufen: Was er tut, bliebe bestehen, wenn die Aktualisierung abgelehnt wird. Entfernen Sie den Schritt oder verschieben Sie ihn in einen on-update-Workflow.",
+      "publish_gate_step_not_allowed": "Ein Gate vor der Veröffentlichung kann nicht veröffentlichen oder zurückziehen: Die Veröffentlichung würde auf den eigenen Lauf des Gates warten. Entfernen Sie den Schritt aus dem Gate.",
       "approval_rejected": "Anfrage abgelehnt",
       "maturity_bulk_run_in_progress": "Es läuft bereits eine Massenbewertung des Asset-Reifegrads, daher wurde dieser Lauf nicht gestartet",
       "maturity_bulk_scope_invalid": "Der Katalog oder das Schema des Schritts ist ungültig",

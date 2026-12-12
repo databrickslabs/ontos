@@ -357,6 +357,9 @@
       "updateGate": {
         "stepNotAllowed": "El paso \"{{step}}\" ({{type}}) no puede ejecutarse en un gate before update: lo que hace quedaría hecho cuando se rechace la actualización. Elimine el paso o muévalo a un flujo on update."
       },
+      "publishGate": {
+        "stepNotAllowed": "Paso \"{{step}}\": una puerta antes de publicar no puede publicar ni retirar, porque la publicación esperaría a la propia ejecución de la puerta. Quite el paso o muévalo a un flujo al publicar."
+      },
       "branch": {
         "on_pass": "éxito",
         "on_fail": "fallo"
@@ -599,6 +602,7 @@
       "rule_where_evaluation_failed": "No se pudo evaluar la cláusula WHERE de la política '{{policyName}}' en {{entityType}} {{entityId}}",
       "tag_not_found": "No se encontró la etiqueta '{{tag}}' en el catálogo, así que no se asignó",
       "update_gate_step_not_allowed": "Un paso {{stepType}} no puede ejecutarse en un gate before update: lo que hace quedaría hecho cuando se rechace la actualización. Elimine el paso o muévalo a un flujo on update.",
+      "publish_gate_step_not_allowed": "Una puerta antes de publicar no puede publicar ni retirar: la publicación esperaría a la propia ejecución de la puerta. Quite el paso de la puerta.",
       "approval_rejected": "Solicitud denegada",
       "maturity_bulk_run_in_progress": "Ya hay una evaluación masiva de madurez de activos en curso, por lo que esta ejecución no se inició",
       "maturity_bulk_scope_invalid": "El catálogo o el esquema del paso no es válido",

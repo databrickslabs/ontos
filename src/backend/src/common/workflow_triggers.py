@@ -457,11 +457,11 @@ class TriggerRegistry:
         """Run the ``before_publish`` gates of a publication (#996).
 
         A gate passes when the entity's current version (``entity_version``)
-        already has a succeeded run of it. A run of that version still waiting
-        (an approval) is reused, not started again, and blocks. Otherwise (no
-        run yet, or the last one failed or was cancelled, e.g. a rejected
-        approval) a new run starts: it passes when it succeeds at once, else it
-        blocks until it is approved and the entity is published again.
+        already has a succeeded run of it. A run of that version waiting for an
+        approval is reused, not started again, and blocks. Otherwise (no run
+        yet, or only failed, cancelled or stale ones, e.g. a rejected approval)
+        a new run starts: it passes when it succeeds at once, else it blocks
+        until it is approved and the entity is published again.
 
         A gate applies to the entity when its scope does (``_publish_gate_applies``).
         Returns ``(all_passed, executions)``, one execution per gate that applies.
@@ -498,13 +498,13 @@ class TriggerRegistry:
         gate_errors: List[Tuple[ProcessWorkflow, Exception]] = []
         for workflow in gates:
             try:
-                earlier = _latest_publish_gate_run(
-                    self._db, workflow.id, entity_type.value, str(entity_id), entity_version,
-                )
-                if earlier is not None and earlier.status in _REUSED_GATE_RUN_STATUSES:
-                    executions.append(executor._db_to_model(earlier, workflow.name))
-                    continue
                 with _workflow_savepoint(self._db):
+                    earlier = _reusable_publish_gate_run(
+                        self._db, workflow.id, entity_type.value, str(entity_id), entity_version,
+                    )
+                    if earlier is not None:
+                        executions.append(executor._db_to_model(earlier, workflow.name))
+                        continue
                     execution = executor.execute_workflow(
                         workflow=workflow,
                         entity=entity_data or {},
@@ -522,6 +522,9 @@ class TriggerRegistry:
                 )
             except Exception as e:
                 gate_errors.append((workflow, e))
+                # A database error may have aborted the transaction: the next
+                # gate and the publication's own write must still run
+                _recover_session_after_gate_error(self._db)
         for workflow, error in gate_errors:
             report_gate_error(event, error, workflow=workflow)
         closed = [wf.name for wf, _ in gate_errors if wf.trigger.on_error == GateErrorMode.FAIL_CLOSED]
@@ -1599,11 +1602,15 @@ def _is_open(db: Session, savepoint: Any) -> bool:
     return False
 
 
-def _fail_closed_gate_names(db: Session, event: TriggerEvent) -> List[str]:
+def _fail_closed_gate_names(
+    db: Session, event: TriggerEvent, project_id: Optional[str] = None,
+) -> List[str]:
     """Active ``fail_closed`` gates that would match ``event``, read directly from the table.
 
     Used when listing the gates through the workflows manager raised, so the
     mode of each gate is still honoured. Kept independent of that code path.
+    A ``before_publish`` gate counts only where its scope covers the entity
+    (``project_id`` is the entity's project); when that can't be told, it counts.
     """
     import json
     from src.db_models.process_workflows import ProcessWorkflowDb
@@ -1621,6 +1628,17 @@ def _fail_closed_gate_names(db: Session, event: TriggerEvent) -> List[str]:
             continue
         entity_types = trigger.get('entity_types') or []
         if entity_types and event.entity_type.value not in entity_types:
+            continue
+        if event.trigger_type == TriggerType.BEFORE_PUBLISH:
+            try:
+                scope = json.loads(row.scope_config) if row.scope_config else {}
+                covered = _publish_scope_covers(
+                    db, (scope or {}).get('type'), (scope or {}).get('ids'), event, project_id,
+                )
+            except Exception:  # Can't tell: the gate counts
+                covered = True
+            if covered:
+                names.append(row.name)
             continue
         if event.trigger_type != TriggerType.BEFORE_STATUS_CHANGE:
             # Statuses and exemptions are before_status_change settings
@@ -1799,21 +1817,23 @@ def run_status_gates(
     proceed()
 
 
-# A gate run of the current version that is reused rather than started again: a
-# succeeded one lets the publication through, a waiting one blocks it
-_REUSED_GATE_RUN_STATUSES = frozenset({
-    ExecutionStatus.SUCCEEDED.value, ExecutionStatus.PAUSED.value,
-    ExecutionStatus.PENDING.value, ExecutionStatus.RUNNING.value,
-})
+# The gate runs of the current version that are reused rather than started
+# again, in this order: a succeeded one lets the publication through, one waiting
+# for its approval blocks it. A run left pending or running (it runs inline, so
+# only a crash leaves it so) is stale: a new run starts.
+_REUSED_GATE_RUN_STATUSES = (ExecutionStatus.SUCCEEDED.value, ExecutionStatus.PAUSED.value)
 
 
-def _latest_publish_gate_run(
+def _reusable_publish_gate_run(
     db: Session, workflow_id: str, entity_type: str, entity_id: str, version: Optional[str],
 ) -> Optional[Any]:
-    """The newest ``before_publish`` run of ``workflow_id`` for this entity and version.
+    """The ``before_publish`` run of ``workflow_id`` to reuse for this entity and version.
 
-    The run's entity, trigger and version are in its stored trigger context (JSON).
-    Version ``None`` matches runs stored without one.
+    A succeeded run first, else a paused one (the newest of either); None when
+    there is neither. The run's entity, trigger and version are in its stored
+    trigger context (JSON); version ``None`` matches runs stored without one.
+    Only succeeded and paused runs are read, so failed runs piling up don't
+    slow a publication down.
     """
     import json
     from src.db_models.process_workflows import WorkflowExecutionDb
@@ -1822,12 +1842,14 @@ def _latest_publish_gate_run(
         db.query(WorkflowExecutionDb)
         .filter(
             WorkflowExecutionDb.workflow_id == workflow_id,
+            WorkflowExecutionDb.status.in_(_REUSED_GATE_RUN_STATUSES),
             # Narrows the rows to parse; the JSON decides
             WorkflowExecutionDb.trigger_context.contains(entity_id),
         )
-        .order_by(WorkflowExecutionDb.started_at.desc(), WorkflowExecutionDb.id.desc())
+        .order_by(WorkflowExecutionDb.started_at.desc())
         .all()
     )
+    rows.sort(key=lambda r: _REUSED_GATE_RUN_STATUSES.index(r.status))  # stable: newest first
     for row in rows:
         try:
             context = json.loads(row.trigger_context or '{}')
@@ -1857,13 +1879,21 @@ def _publish_gate_applies(
     """
     scope = workflow.scope
     scope_type = getattr(getattr(scope, 'type', None), 'value', getattr(scope, 'type', None))
-    if not scope or scope_type in (None, 'all', 'catalog'):
+    return _publish_scope_covers(db, scope_type, getattr(scope, 'ids', None), event, project_id)
+
+
+def _publish_scope_covers(
+    db: Session, scope_type: Optional[str], ids: Optional[List[Any]],
+    event: TriggerEvent, project_id: Optional[str],
+) -> bool:
+    """``_publish_gate_applies`` for a scope given as its type and ids."""
+    if scope_type in (None, 'all', 'catalog'):
         return True
-    ids = {str(i) for i in (scope.ids or [])}
+    wanted = {str(i) for i in (ids or [])}
     if scope_type == 'domain':
-        return bool(ids & {str(d) for d in _entity_domain_ids(db, event)})
+        return bool(wanted & {str(d) for d in _entity_domain_ids(db, event)})
     if scope_type == 'project':
-        return project_id is not None and str(project_id) in ids
+        return project_id is not None and str(project_id) in wanted
     return True
 
 
@@ -1900,13 +1930,14 @@ def run_publish_gates(
             entity_type, entity_id, entity_version=entity_version, entity_name=entity_name,
             entity_data=entity_data, user_email=user_email, project_id=project_id,
         )
-    except ValueError:
+    except PublishGateEvaluationError:
         raise
     except Exception as e:
+        # Listing the gates or checking their scope raised (a ValueError too)
         report_gate_error(event, e)
         _recover_session_after_gate_error(db)
         try:
-            closed = _fail_closed_gate_names(db, event)
+            closed = _fail_closed_gate_names(db, event, project_id)
         except Exception as lookup_err:
             logger.error(
                 f"Could not read the gates' on_error mode after the gate error, "

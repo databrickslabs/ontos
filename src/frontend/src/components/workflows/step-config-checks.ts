@@ -143,6 +143,12 @@ export function workflowValidationIssueText(issue: WorkflowValidationIssue, t: T
         type: getStepTypeLabel(String(params.stepType) as StepType, t),
         defaultValue: fallback,
       });
+    // A before_publish gate that would publish: it would wait for its own run (#996)
+    case 'publish_gate_step_not_allowed':
+      return t('workflows:designer.validationIssues.publishGate.stepNotAllowed', {
+        step: params.step,
+        defaultValue: fallback,
+      });
     case 'policy_check_policy_missing':
       return t('workflows:designer.validationIssues.policyCheckPolicyMissing', {
         step: params.step,

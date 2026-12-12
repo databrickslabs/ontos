@@ -321,3 +321,106 @@ def test_run_publish_gates_without_gates_returns(db_session):
     product = _product(db_session)
     run_publish_gates(db_session, entity_type=EntityType.DATA_PRODUCT, entity_id=product.id,
                       entity_version=product.version)
+
+
+# --- Review follow-ups ------------------------------------------------------------
+
+def test_a_stale_running_run_is_not_reused(db_session, products):
+    gate = _gate(db_session)
+    product = _product(db_session)
+    with pytest.raises(PublishBlockedError):
+        _publish(products, db_session, product)
+    (run,) = _runs(db_session, gate.id)
+    run.status = ExecutionStatus.RUNNING.value  # e.g. the process stopped mid-run
+    db_session.commit()
+
+    with pytest.raises(PublishBlockedError):
+        _publish(products, db_session, product)
+
+    statuses = sorted(r.status for r in _runs(db_session, gate.id))
+    assert statuses == [ExecutionStatus.PAUSED.value, ExecutionStatus.RUNNING.value]
+
+
+def test_a_succeeded_run_wins_over_a_newer_failed_or_paused_one(db_session, products):
+    gate = _gate(db_session)
+    product = _product(db_session)
+    with pytest.raises(PublishBlockedError):
+        _publish(products, db_session, product)
+    _decide(db_session, _runs(db_session, gate.id)[0].id, True)
+    # Rows with the same start time and the same version: the approval decides
+    (approved,) = _runs(db_session, gate.id)
+    db_session.add(WorkflowExecutionDb(
+        id=str(uuid.uuid4()), workflow_id=gate.id, trigger_context=approved.trigger_context,
+        status=ExecutionStatus.FAILED.value, started_at=approved.started_at,
+    ))
+    db_session.commit()
+
+    assert _publish(products, db_session, product).publication_scope == "organization"
+
+
+def test_the_fail_closed_fallback_counts_only_gates_whose_scope_covers_the_entity(
+    db_session, products, monkeypatch,
+):
+    _gate(db_session, on_error="fail_closed", name="Other project gate",
+          scope=WorkflowScope(type=ScopeType.PROJECT, ids=["proj-other"]))
+    _gate(db_session, on_error="fail_closed", name="This project gate",
+          scope=WorkflowScope(type=ScopeType.PROJECT, ids=["proj-1"]))
+
+    def listing_fails(self, **kwargs):
+        raise RuntimeError("workflows table unreadable")
+
+    monkeypatch.setattr(WorkflowsManager, "get_workflows_for_trigger", listing_fails)
+    with pytest.raises(PublishGateEvaluationError) as error:
+        _publish(products, db_session, _product(db_session, project_id="proj-1"))
+    assert error.value.params == {"workflows": ["This project gate"]}
+
+    # Outside both projects no fail_closed gate counts: the publication proceeds
+    assert _publish(products, db_session, _product(db_session, project_id="proj-2"))
+
+
+def test_a_value_error_while_listing_the_gates_follows_fail_open(db_session, products, monkeypatch):
+    _gate(db_session)  # fail_open
+
+    def bad_config(self, **kwargs):
+        raise ValueError("bad trigger config")
+
+    monkeypatch.setattr(WorkflowsManager, "get_workflows_for_trigger", bad_config)
+    assert _publish(products, db_session, _product(db_session)).publication_scope == "organization"
+
+
+def test_a_gate_may_not_publish(db_session):
+    from src.models.process_workflows import ProcessWorkflowCreate as Create
+
+    manager = WorkflowsManager(db_session)
+    workflow = Create(
+        name="Self-publishing gate",
+        trigger=WorkflowTrigger(type=TriggerType.BEFORE_PUBLISH, entity_types=[EntityType.DATA_PRODUCT]),
+        steps=[WorkflowStepCreate(step_id="pub", name="Publish", step_type=StepType.ENTITY_ACTION,
+                                  config={"action": "publish"})],
+    )
+    result = manager.validate_workflow(workflow)
+    assert not result.valid
+    assert "publish_gate_step_not_allowed" in [i.code for i in result.issues]
+
+    # One stored before the rule fails its step instead of waiting for itself
+    from src.common.workflow_executor import EntityActionStepHandler
+
+    handler = EntityActionStepHandler(db_session, {"action": "publish"})
+    context = SimpleNamespace(
+        user_email=PUBLISHER, entity_name="p",
+        trigger_context=SimpleNamespace(trigger_type=TriggerType.BEFORE_PUBLISH),
+    )
+    product = _product(db_session)
+    refusal = handler._publish_gates_refusal("data_product", product.id, product, context)
+    assert refusal.passed is False and refusal.data["error_code"] == "publish_gate_step_not_allowed"
+
+
+def test_publish_product_with_no_publish_move_starts_no_gate_run(db_session, products):
+    gate = _gate(db_session)
+    product = _product(db_session, status="draft")  # draft has no publish move
+
+    with pytest.raises(ValueError) as error:
+        products.publish_product(product.id, PUBLISHER)
+
+    assert not isinstance(error.value, PublishBlockedError)
+    assert _runs(db_session, gate.id) == []

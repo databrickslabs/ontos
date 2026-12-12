@@ -422,6 +422,9 @@ UPDATE_GATE_REFUSED_STEP_TYPES = (
     'entity_action', 'delivery', 'create_asset_review', 'grant_permissions',
 )
 UPDATE_GATE_STEP_NOT_ALLOWED = 'update_gate_step_not_allowed'
+# A before_publish gate can't publish or unpublish: it would wait for its own run (#996)
+PUBLISH_GATE_STEP_NOT_ALLOWED = 'publish_gate_step_not_allowed'
+PUBLICATION_ENTITY_ACTIONS = ('publish', 'set_publication_scope', 'unpublish')
 
 
 def update_gate_step_refusal(step_type: Any, context: 'StepContext') -> Optional['StepResult']:
@@ -3574,6 +3577,13 @@ class EntityActionStepHandler(StepHandler):
         from src.common.workflow_triggers import publish_gate_inputs, run_publish_gates
         from src.models.process_workflows import EntityType as WFEntityType
 
+        if _trigger_type(context) == TriggerType.BEFORE_PUBLISH.value:
+            # Saving such a gate is refused; this stops one stored before that rule
+            return StepResult(
+                passed=False,
+                error="A before_publish gate can't publish: it would wait for its own run",
+                data={'error_code': PUBLISH_GATE_STEP_NOT_ALLOWED, 'error_params': {}},
+            )
         wf_type = {
             'data_product': WFEntityType.DATA_PRODUCT,
             'data_contract': WFEntityType.DATA_CONTRACT,

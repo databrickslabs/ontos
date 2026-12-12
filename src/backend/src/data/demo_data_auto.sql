@@ -740,13 +740,19 @@ WHERE id = '02a00101-0004-4000-8000-000000000001'
 -- The before_publish trigger exists now (#996). Installs that hold a shipped gate with the
 -- earlier note get the current one, and the shipped steps' links to steps that don't
 -- exist ('approve', 'reject', 'block') are cleared, so an approval or a failed check ends
--- the run. A text or link an admin changed is left alone. The gates stay inactive.
+-- the run. A text or link an admin changed is left alone (a link to a step an admin
+-- added under that id too), and so is an active gate's text. The gates stay inactive.
 UPDATE process_workflows SET description = 'Multi-stage approval gate before any connected-vehicle release: cybersecurity review, functional safety sign-off, program manager approval. Example only, inactive: activate it to make publishing wait until this workflow has succeeded for the current version of the product (issue #996).'
 WHERE id = '02a00101-0004-4000-8000-000000000001'
-  AND description = 'Multi-stage approval gate before any connected-vehicle release: cybersecurity review, functional safety sign-off, program manager approval. Example only, inactive: the before_publish trigger it is written for does not exist yet (a blocking pre-publish gate is planned after signed manifests, issue #997), so the workflow never runs.';
+  AND description = 'Multi-stage approval gate before any connected-vehicle release: cybersecurity review, functional safety sign-off, program manager approval. Example only, inactive: the before_publish trigger it is written for does not exist yet (a blocking pre-publish gate is planned after signed manifests, issue #997), so the workflow never runs.'
+  AND is_active = false;
 
-UPDATE workflow_steps SET on_pass = NULL WHERE id IN ('02b00101-0004-4000-8000-000000000001', '02b00102-0004-4000-8000-000000000002', '02b00103-0004-4000-8000-000000000003') AND on_pass = 'approve';
-UPDATE workflow_steps SET on_fail = NULL WHERE id IN ('02b00101-0004-4000-8000-000000000001', '02b00102-0004-4000-8000-000000000002', '02b00103-0004-4000-8000-000000000003') AND on_fail IN ('reject', 'block');
+UPDATE workflow_steps SET on_pass = NULL WHERE id IN ('02b00101-0004-4000-8000-000000000001', '02b00102-0004-4000-8000-000000000002', '02b00103-0004-4000-8000-000000000003') AND on_pass = 'approve'
+  AND NOT EXISTS (SELECT 1 FROM workflow_steps AS target
+    WHERE target.workflow_id = workflow_steps.workflow_id AND target.step_id = workflow_steps.on_pass);
+UPDATE workflow_steps SET on_fail = NULL WHERE id IN ('02b00101-0004-4000-8000-000000000001', '02b00102-0004-4000-8000-000000000002', '02b00103-0004-4000-8000-000000000003') AND on_fail IN ('reject', 'block')
+  AND NOT EXISTS (SELECT 1 FROM workflow_steps AS target
+    WHERE target.workflow_id = workflow_steps.workflow_id AND target.step_id = workflow_steps.on_fail);
 
 -- ============================================================================
 -- 19. COMPLIANCE RUNS + RESULTS (AUTO)

@@ -140,6 +140,8 @@ class FindAuthorityForConceptTool(BaseTool):
         if not concept_iri:
             return ToolResult(success=False, error="concept_iri is required")
         try:
+            caller = getattr(ctx, "caller", None)
+            is_admin = bool(caller is not None and caller.has_level(FEATURE_ID, FeatureAccessLevel.ADMIN))
             result = await run_in_threadpool(
                 _manager.find_authority_for_concept,
                 ctx.db, concept_iri,
@@ -148,6 +150,7 @@ class FindAuthorityForConceptTool(BaseTool):
                 request=kwargs.get("request") or {},
                 semantic_models_manager=ctx.semantic_models_manager,
                 obo_ws_factory=ctx.obo_workspace_client_factory,
+                caller_is_admin=is_admin,
                 app_ws_factory=_app_sp_workspace_client,
             )
         except Exception as e:

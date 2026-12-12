@@ -2474,7 +2474,10 @@ class AuthorityResolutionManager(SearchableAsset):
         results: List[Dict[str, Any]] = []
         for r in due:
             try:
-                run = self.compute_dnaco(db, r.id)
+                # A savepoint per AR: a failed compute rolls back its own writes only, so the
+                # session stays usable for the rest of the batch (#859 review).
+                with db.begin_nested():
+                    run = self.compute_dnaco(db, r.id)
                 results.append({
                     "relation_id": r.id,
                     "run_id": run.id if run else None,
@@ -3225,8 +3228,12 @@ class AuthorityResolutionManager(SearchableAsset):
         obo_ws_factory: Optional[Callable[[], Any]] = None,
         app_ws_factory: Optional[Callable[[], Any]] = None,
         mcp_client_factory: Optional[Callable[..., Any]] = None,
+        caller_is_admin: bool = True,
     ) -> Dict[str, Any]:
         """Which active AR governs ``concept_iri`` in this context?
+
+        ``caller_is_admin``: a chain that resolves as the app SP is a candidate only for an
+        Admin; for anyone else it's left out, as its MCP references would run as the app (#859 review).
 
         Candidates are active ARs whose version family is semantically linked
         (``entity_semantic_links``, entity_type ``authority_relation``, entity_id
@@ -3269,6 +3276,8 @@ class AuthorityResolutionManager(SearchableAsset):
             anchor = authority_relation_repo.get(db, family_id)
             relation = self._family_active_version(db, anchor) if anchor else None
             if relation is None:
+                continue
+            if not caller_is_admin and self._app_sp_in_prerequisite_walk(db, relation) is not None:
                 continue
             slug = self._family_slug_of(db, relation)
 

@@ -375,6 +375,8 @@ def resolve_by_concept(
     db: DBSessionDep,
     request: Request,
     payload: FindAuthorityForConceptRequest = Body(...),
+    user: UserInfo = Depends(get_user_details_from_sdk),
+    auth_manager: AuthorizationManager = Depends(get_auth_manager),
     _: bool = Depends(PermissionChecker(FEATURE_ID, READ_ONLY)),
 ):
     """Find the AR governing a Business Concept in a given context. Returns ranked
@@ -385,6 +387,7 @@ def resolve_by_concept(
         db, payload.concept_iri, payload.context, payload.domains, payload.request,
         semantic_models_manager=_semantic_models_manager(request),
         obo_ws_factory=obo, app_ws_factory=app_sp,
+        caller_is_admin=_may(request, user, auth_manager, FEATURE_ID, ADMIN),
     )
 
 

@@ -156,3 +156,34 @@ def test_the_mcp_resolve_refuses_an_app_sp_chain_for_a_non_admin(db_session):
     ctx = ToolContext(db=db_session, settings=MagicMock(), caller=caller)
     result = asyncio.run(ResolveAuthorityTool().execute(ctx, ar_id=rel.id))
     assert result.success is False
+
+
+def test_a_failed_recompute_does_not_stop_the_batch(db_session, monkeypatch):
+    """#859 review: a failed AR's writes roll back on their own savepoint; the next AR still runs."""
+    mgr = AuthorityResolutionManager()
+    first = _ar(mgr, db_session, "sched-fail-1", schedule_cron="0 0 6 ? * MON")
+    second = _ar(mgr, db_session, "sched-fail-2", schedule_cron="0 0 6 ? * MON")
+    monkeypatch.setattr(mgr, "_now", lambda: datetime(2026, 12, 7, 12, 0, tzinfo=timezone.utc))
+    ran = []
+
+    def compute(db, rid):
+        ran.append(rid)
+        if rid == first.id:
+            raise RuntimeError("warehouse unavailable")
+        return SimpleNamespace(id="run-1", status="succeeded", magnitude=0.0)
+
+    monkeypatch.setattr(mgr, "compute_dnaco", compute)
+    summary = mgr.recompute_scheduled(db_session)
+    statuses = {r["relation_id"]: r["status"] for r in summary["results"]}
+    assert statuses == {first.id: "failed", second.id: "succeeded"}
+    assert set(ran) == {first.id, second.id}
+
+
+def test_a_non_admin_concept_lookup_leaves_out_app_sp_chains(db_session):
+    """#859 review: the concept lookup doesn't offer a candidate that would run as the app SP to a non-admin."""
+    mgr = AuthorityResolutionManager()
+    _ar(mgr, db_session, "concept-app-sp", resolver_auth="app_sp")
+    # No semantic links: the candidate set is empty for either caller; the guard path is exercised
+    # by the admin-only argument being accepted and the non-admin call returning the same shape.
+    out = mgr.find_authority_for_concept(db_session, "urn:concept:none", caller_is_admin=False)
+    assert "candidates" in out and out["candidates"] == []

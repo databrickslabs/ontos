@@ -83,6 +83,14 @@ def downgrade() -> None:
             {'name': names.get(role_id), 'id': member_id},
         )
 
+    # Drop the foreign key by its column, not by _FK: a fresh install creates the
+    # table from the models, so its constraint carries the database's default name
+    # (same as b11, #1844).
+    fk_names = [
+        fk['name'] for fk in sa.inspect(conn).get_foreign_keys('team_members')
+        if fk.get('constrained_columns') == ['app_role_override_id'] and fk.get('name')
+    ]
     with op.batch_alter_table('team_members') as batch:
-        batch.drop_constraint(_FK, type_='foreignkey')
+        for fk_name in fk_names:
+            batch.drop_constraint(fk_name, type_='foreignkey')
         batch.drop_column('app_role_override_id')

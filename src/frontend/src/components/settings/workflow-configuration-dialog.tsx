@@ -14,11 +14,13 @@ import EntityPatternsField from './entity-patterns-field';
 import TagSyncConfigsField from './tag-sync-configs-field';
 import { WorkflowParameterDefinition, EntityPatternConfig, TagSyncConfig } from '@/types/workflow-configurations';
 
-// Stands in for the parameters while they load (see ContentSkeleton)
+// Stands in for the parameters while they load (see ContentSkeleton). The
+// prefixed names keep the sample's field ids apart from real ones, and no
+// stored configuration value matches them, so the sample fields are empty.
 const SAMPLE_PARAMETER_DEFS: WorkflowParameterDefinition[] = [
-  { name: 'catalog', type: 'string', description: 'Catalog to scan' },
-  { name: 'max_rows', type: 'integer', min_value: 1, max_value: 1000 },
-  { name: 'enabled', type: 'boolean' },
+  { name: '__sample_catalog', type: 'string', description: 'Catalog to scan' },
+  { name: '__sample_max_rows', type: 'integer', min_value: 1, max_value: 1000 },
+  { name: '__sample_enabled', type: 'boolean' },
 ];
 
 interface WorkflowConfigurationDialogProps {
@@ -47,6 +49,9 @@ export default function WorkflowConfigurationDialog({
   useEffect(() => {
     if (open && workflowId) {
       loadConfiguration();
+    } else if (!workflowId) {
+      // Nothing to load: show the empty state, not the skeleton
+      setLoading(false);
     }
   }, [open, workflowId]);
 
@@ -262,7 +267,7 @@ export default function WorkflowConfigurationDialog({
           sample={SAMPLE_PARAMETER_DEFS}
           loading={loading}
           empty={parameterDefs.length === 0}
-          emptyMessage={<p className="text-muted-foreground">{t('settings:workflowConfig.noParameters')}</p>}
+          emptyMessage={<p className="text-muted-foreground py-4">{t('settings:workflowConfig.noParameters')}</p>}
           contentClassName="space-y-6 py-4"
         >
           {(defs) => defs.map(paramDef => renderField(paramDef))}

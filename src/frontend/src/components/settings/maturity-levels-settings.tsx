@@ -294,7 +294,8 @@ export default function MaturityLevelsSettings() {
           </p>
         </div>
         <div className="flex items-center gap-2">
-          {!hasAssetLevels && (
+          {/* Hidden until the levels loaded: before, no level looks like an Asset level */}
+          {!loading && !hasAssetLevels && (
             <Button
               variant="outline"
               size="sm"
@@ -308,7 +309,7 @@ export default function MaturityLevelsSettings() {
               {t('maturityLevels.assetDefaults.load')}
             </Button>
           )}
-          <Button onClick={handleOpenCreate} size="sm">
+          <Button onClick={handleOpenCreate} size="sm" disabled={loading}>
             <Plus className="h-4 w-4 mr-1" /> {t('maturityLevels.addLevel')}
           </Button>
         </div>

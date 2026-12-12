@@ -8,7 +8,7 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Send, Bot, User, Loader2, AlertCircle, Trash2, MessageSquare, Plus, ChevronDown, Sparkles, RefreshCw, Pencil, Bug, ChevronRight, Clock, Wrench, CheckCircle2, XCircle } from 'lucide-react';
-import { ListItemSkeleton } from '@/components/common/list-view-skeleton';
+import { LoadingSkeleton, SkeletonLine } from '@/components/common/list-view-skeleton';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Textarea } from '@/components/ui/textarea';
@@ -343,7 +343,12 @@ function SessionList({
   const { t } = useTranslation(['search', 'common']);
 
   if (loading) {
-    return <ListItemSkeleton count={3} height="h-12" className="space-y-2" />;
+    // Shaped like the History button below (size="sm")
+    return (
+      <LoadingSkeleton>
+        <SkeletonLine height="h-9" width="w-28" />
+      </LoadingSkeleton>
+    );
   }
 
   if (sessions.length === 0) {

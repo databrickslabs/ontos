@@ -293,5 +293,16 @@
     "usage": "LLM_CHECK: {{calls}} model calls, {{cached}} verdicts from the cache.",
     "notEvaluated": "Not evaluated",
     "notEvaluatedCount": "Not evaluated: {{count}} (an LLM_CHECK could not run; not counted as failed or in the score)."
+  },
+  "objectTypes": {
+    "data_product": "Data product",
+    "data_contract": "Data contract",
+    "domain": "Domain",
+    "review": "Asset review",
+    "catalog": "Catalog",
+    "schema": "Schema",
+    "function": "Function",
+    "volume": "Volume",
+    "unknown": "Other"
   }
 }

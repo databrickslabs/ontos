@@ -293,5 +293,16 @@
     "usage": "LLM_CHECK: {{calls}} modelaanroepen, {{cached}} oordelen uit de cache.",
     "notEvaluated": "Niet geëvalueerd",
     "notEvaluatedCount": "Niet geëvalueerd: {{count}} (een LLM_CHECK kon niet worden uitgevoerd; telt niet als mislukt en niet mee in de score)."
+  },
+  "objectTypes": {
+    "data_product": "Dataproduct",
+    "data_contract": "Datacontract",
+    "domain": "Domein",
+    "review": "Asset-review",
+    "catalog": "Catalogus",
+    "schema": "Schema",
+    "function": "Functie",
+    "volume": "Volume",
+    "unknown": "Overig"
   }
 }

@@ -35,7 +35,8 @@ async def readable_quality_entity(
     current_user: CurrentUserDep,
     auth_manager: AuthorizationManager = Depends(get_auth_manager),
 ) -> None:
-    """The read gate of the entity whose quality items are read (#2011).
+    """The read gate of the entity whose quality items are read (#2011) or
+    created (#2017).
 
     A data product gets the gates of ``GET /api/data-products/{id}``, a data
     contract those of ``GET /api/data-contracts/{id}``: read access to the
@@ -77,6 +78,7 @@ async def create_quality_item(
     audit_user: AuditCurrentUserDep,
     manager: QualityManager = Depends(get_quality_manager),
     _: bool = Depends(PermissionChecker(FEATURE_ID, FeatureAccessLevel.READ_WRITE)),
+    __: None = Depends(readable_quality_entity),
 ):
     success = False
     details = {

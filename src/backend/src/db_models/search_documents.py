@@ -41,13 +41,15 @@ _CREATE_TSV_INDEX = (
 
 # One plain tsvector per field (#1059). BM25 (lakebase_text) has no field
 # weights, so the lakebase engine indexes each field separately and applies the
-# Settings boosts when combining. Plain tsvector, so valid on every engine.
+# Settings boosts when combining. Plain nullable columns, not generated ones: a
+# generated column makes ADD COLUMN rewrite the table under ACCESS EXCLUSIVE
+# (8 s on 100k rows, measured for #1094). The upsert writes them with the row;
+# rows written before the columns existed stay NULL until the batched backfill
+# (search_repository.backfill_field_tsv) fills them.
 FIELD_TSV_COLUMNS = {"title": "title_tsv", "description": "description_tsv", "aux_text": "aux_tsv"}
-# One ALTER TABLE adding all three, so an existing table is rewritten once.
+# One ALTER TABLE adding all three; no default, so it doesn't rewrite the table.
 FIELD_TSV_DDL = f"ALTER TABLE {SEARCH_DOCUMENTS_TABLE} " + ", ".join(
-    f"ADD COLUMN IF NOT EXISTS {col} tsvector "
-    f"GENERATED ALWAYS AS (to_tsvector('english', coalesce({src}, ''))) STORED"
-    for src, col in FIELD_TSV_COLUMNS.items()
+    f"ADD COLUMN IF NOT EXISTS {col} tsvector" for col in FIELD_TSV_COLUMNS.values()
 )
 
 

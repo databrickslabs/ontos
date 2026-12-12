@@ -3643,7 +3643,10 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
         try:
             from rdflib.namespace import SKOS
             from src.repositories.rdf_triples_repository import rdf_triples_repo
-            return rdf_triples_repo.current_objects_for_subjects(self._db, iris, str(SKOS.altLabel))
+            # A savepoint: a failed lookup rolls back only itself, not the caller's
+            # transaction (the product write that follows must still succeed).
+            with self._db.begin_nested():
+                return rdf_triples_repo.current_objects_for_subjects(self._db, iris, str(SKOS.altLabel))
         except Exception as syn_err:
             logger.debug("Could not load concept synonyms for the product search index: %s", syn_err)
             return {}

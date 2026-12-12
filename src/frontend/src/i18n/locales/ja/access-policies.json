@@ -494,6 +494,7 @@
     "duty_fulfilled": "'{{action}}' はすでに履行されています",
     "duty_not_agreement": "履行義務はアグリーメント（特定の当事者間の取り決め）で履行されます",
     "duty_not_on_permission": "履行義務を持てるのは許可のみです（禁止には 'remedy' を使用してください）",
+    "party_duty_needs_user": "'{{action}}' を履行できるのはユーザーのみですが、この許可は {{assignee}} に割り当てられています。ユーザーに割り当てるか、履行義務を削除してください",
     "expired": "{{rule}} は {{at}} に期限切れになりました — 付与されません",
     "expires_at_prohibition": "{{principal}} の {{securable}} に対する {{action}} は、{{rule}} が有効になる {{at}} に失効します",
     "expiring_outside_scope": "期限付きの付与 {{count}} 件がターゲットのスコープ外にあります。期限が切れて取り消されるまで、ここで追跡され続けます",
@@ -645,6 +646,10 @@
       "inform": {
         "label": "通知",
         "description": "利用について当事者に知らせます（通知）。"
+      },
+      "attribute": {
+        "label": "帰属表示",
+        "description": "アセットの利用を所有者に帰属させる（ODRL の帰属義務）。"
       }
     },
     "operands": {

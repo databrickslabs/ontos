@@ -26,8 +26,7 @@ def policies():
     return AccessPoliciesManager(attribute_sources=[])
 
 
-@pytest.fixture
-def agreement(policies, db_session: Session):
+def _agreement_with_duties(policies, db_session: Session, duties):
     dp = DataProductDb(id=str(uuid.uuid4()), name="Sales", version="1.0.0", status="active")
     db_session.add(dp)
     db_session.flush()
@@ -36,7 +35,7 @@ def agreement(policies, db_session: Session):
     offer = policies.create(db_session, KIND_POLICY, AccessPolicyCreate(
         name="Terms", policy_type="Offer", subject_entity_type="data_product", subject_entity_id=dp.id,
         rules={"permission": [{"target": "uc:main.sales", "action": "read", "assigner": f"user:{OWNER}",
-                               "duty": [{"action": "ontos:acknowledgeTerms"}, {"action": "ontos:recertify"}]}]}), OWNER)
+                               "duty": duties}]}), OWNER)
     for st, who in (("under_review", OWNER), ("approved", APPROVER), ("active", APPROVER)):
         policies.change_status(db_session, KIND_POLICY, offer.id, st, who)
     req = AccessGrantRequestDb(requester_email=GRANTEE, entity_type="data_product", entity_id=dp.id, entity_name="Sales",
@@ -45,6 +44,11 @@ def agreement(policies, db_session: Session):
     db_session.flush()
     _, grant = AccessGrantsManager().handle_request(db_session, APPROVER, AccessGrantHandlePayload(request_id=req.id, approved=True))
     return db_session.query(AccessPolicyDb).filter(AccessPolicyDb.access_grant_id == str(grant.id)).one()
+
+
+@pytest.fixture
+def agreement(policies, db_session: Session):
+    return _agreement_with_duties(policies, db_session, [{"action": "ontos:acknowledgeTerms"}, {"action": "ontos:recertify"}])
 
 
 def _select(policies, db):
@@ -101,6 +105,22 @@ def test_duty_actions_are_normalized_and_labelled(policies, agreement, db_sessio
     access_agreements.fulfill_duty(db_session, agreement, "acknowledgeTerms", GRANTEE, False)
     status = {d["action"]: d for d in access_agreements.duty_status(db_session, agreement, GRANTEE, False)}
     assert status["ontos:acknowledgeTerms"]["fulfilled"] and status["ontos:acknowledgeTerms"]["label"] == "Acknowledge terms"
+
+
+@pytest.mark.parametrize("duty", ["attribute", "inform", "odrl:attribute"])
+def test_consumer_side_duties_fall_to_the_grantee(policies, db_session: Session, duty):
+    """#1777: attribute / inform are performed by the grantee: an Offer carrying them activates, only the
+    grantee can fulfil them (an admin can't), and the fulfilment is keyed to the grantee's party."""
+    agreement = _agreement_with_duties(policies, db_session, [{"action": duty}])
+    key = duty.split(":")[-1]
+    status = {d["action"]: d for d in access_agreements.duty_status(db_session, agreement, GRANTEE, False)}
+    assert status[key]["fulfilled_by_assignee_only"] and status[key]["can_fulfill"]
+    with pytest.raises(AccessPolicyError) as e:
+        access_agreements.fulfill_duty(db_session, agreement, duty, APPROVER, True)
+    assert e.value.status_code == 403 and e.value.code == "duty_assignee_only"
+    access_agreements.fulfill_duty(db_session, agreement, duty, GRANTEE, False)
+    assert agreement.fulfilled_duties[-1]["action"] == key and agreement.fulfilled_duties[-1]["party"] == f"user:{GRANTEE}"
+    assert [g["principal"] for g in _select(policies, db_session)] == [GRANTEE]
 
 
 def test_notification_uses_the_stored_email_case(policies, db_session: Session):
@@ -176,15 +196,72 @@ def test_inherited_duties_are_listed_and_fulfilled_per_party(policies, db_sessio
 
 
 def test_a_group_party_can_never_accept(policies, db_session: Session):
+    """A stored policy from before #1777 (a consumer-side duty on a group) still never unlocks the group."""
     agreement = _hand_agreement(policies, db_session, [
-        {"target": "uc:main.sales.orders", "action": "read", "assignee": f"user:{GRANTEE}", "duty": _ACK},
-        {"target": "uc:main.sales", "action": "read", "assignee": "group:contractors", "duty": _ACK},
-    ])
+        {"target": "uc:main.sales.orders", "action": "read", "assignee": f"user:{GRANTEE}", "duty": _ACK}])
+    agreement.body = policies._normalize_rules("Agreement", agreement.conflict, [], {"permission": [
+        {"target": "uc:main.sales.orders", "action": "read", "assigner": f"user:{OWNER}",
+         "assignee": f"user:{GRANTEE}", "duty": _ACK},
+        {"target": "uc:main.sales", "action": "read", "assigner": f"user:{OWNER}",
+         "assignee": "group:contractors", "duty": _ACK}]})  # written directly: the save path refuses it
+    db_session.flush()
     access_agreements.fulfill_duty(db_session, agreement, "ontos:acknowledgeTerms", GRANTEE, False)
     ack = access_agreements.duty_status(db_session, agreement, APPROVER, True)[0]
     assert not ack["fulfilled"]
     assert {p["party"]: p["can_be_fulfilled"] for p in ack["parties"]} == {f"user:{GRANTEE}": True, "group:contractors": False}
     assert [g["principal"] for g in _select(policies, db_session)] == [GRANTEE]
+
+
+@pytest.mark.parametrize("assignee", ["group:contractors", "sp:etl-bot", "contractors"])
+@pytest.mark.parametrize("duty", ["ontos:acknowledgeTerms", "attribute", "inform"])
+def test_a_consumer_side_duty_on_a_group_or_sp_is_refused_at_save(policies, db_session: Session, assignee, duty):
+    """#1777: only a user can fulfil a consumer-side duty, so a permission for a group or service principal
+    carrying one is refused when it is saved (fail closed), with a coded error."""
+    with pytest.raises(AccessPolicyError) as exc:
+        policies.create(db_session, KIND_POLICY, AccessPolicyCreate(
+            name="Group terms", policy_type="Set",
+            rules={"permission": [{"target": "uc:main.sales", "action": "read", "assignee": assignee,
+                                   "duty": [{"action": duty}]}]}), OWNER)
+    assert exc.value.code == "party_duty_needs_user"
+    assert exc.value.params == {"action": duty, "assignee": assignee}
+    assert exc.value.status_code == 400
+
+
+def test_a_consumer_side_duty_on_a_group_is_refused_on_update_and_validate(policies, db_session: Session):
+    from src.models.access_policies import AccessPolicyUpdate
+    row = policies.create(db_session, KIND_POLICY, AccessPolicyCreate(
+        name="Group read", policy_type="Set",
+        rules={"permission": [{"target": "uc:main.sales", "action": "read", "assignee": "group:contractors",
+                               "duty": [{"action": "ontos:recertify"}]}]}), OWNER)  # an admin duty is fine
+    bad = {"permission": [{"target": "uc:main.sales", "action": "read", "assignee": "group:contractors",
+                           "duty": [{"action": "ontos:recertify"}, {"action": "attribute"}]}]}
+    with pytest.raises(AccessPolicyError) as exc:
+        policies.update(db_session, KIND_POLICY, row.id, AccessPolicyUpdate(rules=bad), OWNER)
+    assert exc.value.code == "party_duty_needs_user"
+    issues = policies.validate_body(db_session, "Set", None, [], bad)
+    assert [(i["code"], i["path"]) for i in issues if i["severity"] == "error"] == [
+        ("party_duty_needs_user", "permission[0].duty[1]")]
+
+
+def test_a_user_or_open_permission_keeps_its_consumer_side_duties(policies, db_session: Session):
+    for assignee in (f"user:{GRANTEE}", GRANTEE, None):
+        rule = {"target": "uc:main.sales", "action": "read", "duty": [{"action": "attribute"}, {"action": "inform"}]}
+        if assignee:
+            rule["assignee"] = assignee
+        policies.create(db_session, KIND_POLICY, AccessPolicyCreate(
+            name=f"Terms {assignee}", policy_type="Set", rules={"permission": [rule]}), OWNER)
+
+
+def test_an_inherited_consumer_side_duty_on_a_group_is_refused(policies, db_session: Session):
+    """The check runs on the resolved terms: a group Agreement inheriting an Offer's acceptance duty is refused."""
+    offer = _offer(policies, db_session, _ACK)
+    with pytest.raises(AccessPolicyError) as exc:
+        policies.create(db_session, KIND_POLICY, AccessPolicyCreate(
+            name="Group agreement", policy_type="Agreement", inherit_from=[offer.uid],
+            rules={"permission": [{"target": "uc:main.sales.orders", "action": "read", "assigner": f"user:{OWNER}",
+                                   "assignee": "group:contractors"}]}), OWNER)
+    assert exc.value.code == "party_duty_needs_user"
+    assert exc.value.params["assignee"] == "group:contractors"
 
 
 def test_edited_terms_void_earlier_acceptances(policies, agreement, db_session: Session):
@@ -257,3 +334,37 @@ def test_extending_an_agreement_to_a_published_port_keeps_accepted_terms(policie
     assert access_agreements.on_product_ports_changed(db_session, product_id, OWNER) == [agreement]
     assert access_agreements.open_duties(db_session, agreement) == []
     assert sorted(g["securable_name"] for g in _select(policies, db_session)) == ["main.sales.orders", "main.sales.returns"]
+
+
+def test_isaac_review_party_duty_edge_cases(policies, db_session: Session):
+    """#1777 review: a metadata edit of an older policy isn't refused (only a terms edit is); an inherited duty is
+    reported by validate and blocks activation even when the parent was a draft at save; a blank assignee counts
+    as none; a dict action doesn't crash the check."""
+    from src.common import odrl
+    from src.models.access_policies import AccessPolicyUpdate
+
+    # Older policy (written before the rule) — a name change still saves.
+    legacy = policies.create(db_session, KIND_POLICY, AccessPolicyCreate(
+        name="Legacy", policy_type="Set", rules={"permission": [
+            {"target": "uc:main.sales", "action": "read", "assignee": "group:g", "duty": [{"action": "ontos:recertify"}]}]}), OWNER)
+    legacy.body = policies._normalize_rules("Set", legacy.conflict, [], {"permission": [
+        {"target": "uc:main.sales", "action": "read", "assignee": "group:g", "duty": _ACK}]})
+    db_session.flush()
+    assert policies.update(db_session, KIND_POLICY, legacy.id, AccessPolicyUpdate(name="Legacy renamed"), OWNER).name == "Legacy renamed"
+    assert "party_duty_needs_user" in {p.code for p in policies.activation_problems(db_session, KIND_POLICY, legacy)}
+
+    # A draft parent isn't resolved at save; once active, validate reports the inherited duty and activation refuses.
+    offer = policies.create(db_session, KIND_POLICY, AccessPolicyCreate(
+        name="Draft terms", policy_type="Offer",
+        rules={"permission": [{"target": "uc:main.sales", "action": "read", "assigner": f"user:{OWNER}", "duty": _ACK}]}), OWNER)
+    child = policies.create(db_session, KIND_POLICY, AccessPolicyCreate(
+        name="Group deal", policy_type="Agreement", inherit_from=[offer.uid],
+        rules={"permission": [{"target": "uc:main.sales.orders", "action": "read", "assigner": f"user:{OWNER}",
+                               "assignee": "group:contractors"}]}), OWNER)
+    _activate(policies, db_session, offer)
+    issues = policies.validate_body(db_session, "Agreement", child.conflict, [offer.uid], child.body)
+    assert "party_duty_needs_user" in {i["code"] for i in issues if i["severity"] == "error"}
+    assert "party_duty_needs_user" in {p.code for p in policies.activation_problems(db_session, KIND_POLICY, child)}
+
+    assert odrl.party_duty_issues({"permission": [{"assignee": "  ", "duty": _ACK}]}) == []
+    assert odrl.party_duty_issues({"permission": [{"assignee": "group:g", "duty": [{"action": {"x": 1}}]}]}) == []

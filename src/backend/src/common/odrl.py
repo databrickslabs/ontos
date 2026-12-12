@@ -113,6 +113,7 @@ ACTIONS: Dict[str, ActionDef] = {a.key: a for a in (
     ActionDef("delete", "Delete", "use", "Permanently remove all copies of the asset."),
     ActionDef("anonymize", "Anonymize", "use", "Anonymize all or part of the asset."),
     ActionDef("inform", "Inform", "use", "Inform a party about the use (notification)."),
+    ActionDef("attribute", "Attribute", "use", "Attribute the use of the asset to its owner (ODRL attribution duty)."),
 )}
 
 LEFT_OPERANDS: Dict[str, LeftOperandDef] = {o.key: o for o in (
@@ -638,6 +639,7 @@ def validate_policy(
     for kind in RULE_KINDS:
         for i, r in enumerate(norm.get(kind) or []):
             check_rule(r, f"{kind}[{i}]", kind)
+    issues.extend(party_duty_issues(norm))
     return issues
 
 
@@ -674,7 +676,7 @@ OFFER_DUTY = "ontos:obtainApproval"
 
 # Duties only the party holding the permission can fulfil (the consumer's own acceptance, attribution,
 # informing the assigner). Their fulfilment is keyed to that party, never to the whole policy (#1195).
-ASSIGNEE_DUTIES = frozenset({"ontos:acknowledgeTerms"})
+ASSIGNEE_DUTIES = frozenset({"ontos:acknowledgeTerms", "attribute", "inform"})
 
 
 def duty_party(assignee: Any) -> Optional[str]:
@@ -689,6 +691,34 @@ def duty_party(assignee: Any) -> Optional[str]:
     if "@" in s and not low.startswith(("group:", "sp:", "urn:")):
         return "user:" + low
     return None
+
+
+def _party_label(assignee: Any) -> str:
+    if isinstance(assignee, dict):
+        return str(assignee.get("uid") or assignee.get("source") or assignee.get("@id") or "a party collection")
+    return str(assignee)
+
+
+def party_duty_issues(doc: Dict[str, Any]) -> List[Issue]:
+    """Consumer-side duties (``ASSIGNEE_DUTIES``) on a permission assigned to a group, service principal or
+    party collection. Only a user can fulfil them, so such a permission could never be granted: it is refused
+    at save (#1777, fail closed). A permission without an assignee is fine (the Agreement names the user).
+    ``doc`` is a normalized policy; pass the resolved terms to cover inherited duties too."""
+    issues: List[Issue] = []
+    for i, r in enumerate(doc.get("permission") or []):
+        assignee = r.get("assignee")
+        if assignee is None or (isinstance(assignee, str) and not assignee.strip()) or duty_party(assignee):
+            continue
+        for j, d in enumerate(r.get("duty") or []):
+            act = d.get("action") if isinstance(d, dict) else None
+            key = term_key(act) if act is not None else None
+            if (key or (act if isinstance(act, str) else None)) in ASSIGNEE_DUTIES:
+                issues.append(Issue(
+                    "error", f"permission[{i}].duty[{j}]",
+                    f"'{act}' can only be fulfilled by a user, but the permission is assigned to "
+                    f"{_party_label(assignee)} — assign it to a user or drop the duty",
+                    "party_duty_needs_user", {"action": act, "assignee": _party_label(assignee)}))
+    return issues
 
 
 def terms_hash(doc: Dict[str, Any]) -> str:

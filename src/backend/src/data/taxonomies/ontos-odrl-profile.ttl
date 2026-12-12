@@ -128,3 +128,4 @@ odrl:aggregate skos:inScheme <http://ontos.app/odrl/profile/v1> .
 odrl:delete skos:inScheme <http://ontos.app/odrl/profile/v1> .
 odrl:anonymize skos:inScheme <http://ontos.app/odrl/profile/v1> .
 odrl:inform skos:inScheme <http://ontos.app/odrl/profile/v1> .
+odrl:attribute skos:inScheme <http://ontos.app/odrl/profile/v1> .

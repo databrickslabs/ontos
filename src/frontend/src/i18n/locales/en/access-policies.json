@@ -494,6 +494,7 @@
     "duty_fulfilled": "'{{action}}' is already fulfilled",
     "duty_not_agreement": "Duties are fulfilled on Agreements (a concrete party's deal)",
     "duty_not_on_permission": "Only permissions may carry duties (use 'remedy' on prohibitions)",
+    "party_duty_needs_user": "'{{action}}' can only be fulfilled by a user, but the permission is assigned to {{assignee}} — assign it to a user or drop the duty",
     "expired": "{{rule}} expired at {{at}} — not granted",
     "expires_at_prohibition": "{{principal}} {{action}} {{securable}} expires at {{at}} when {{rule}} takes effect",
     "expiring_outside_scope": "{{count}} time-bound grant(s) are outside the target's scope; they stay tracked here until they expire and are revoked",
@@ -645,6 +646,10 @@
       "inform": {
         "label": "Inform",
         "description": "Inform a party about the use (notification)."
+      },
+      "attribute": {
+        "label": "Attribute",
+        "description": "Attribute the use of the asset to its owner (ODRL attribution duty)."
       }
     },
     "operands": {

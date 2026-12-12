@@ -494,6 +494,7 @@
     "duty_fulfilled": "'{{action}}' est déjà rempli",
     "duty_not_agreement": "Les devoirs sont remplis sur les Accords (la convention d'une partie concrète)",
     "duty_not_on_permission": "Seules les permissions peuvent porter des devoirs (utilisez 'remedy' sur les interdictions)",
+    "party_duty_needs_user": "Seul un utilisateur peut remplir '{{action}}', mais la permission est attribuée à {{assignee}} — attribuez-la à un utilisateur ou retirez le devoir",
     "expired": "{{rule}} a expiré le {{at}} — non octroyé",
     "expires_at_prohibition": "{{principal}} {{action}} {{securable}} expire le {{at}}, date d'entrée en vigueur de {{rule}}",
     "expiring_outside_scope": "{{count}} octroi(s) à durée limitée sont hors du périmètre de la cible ; ils restent suivis ici jusqu'à leur expiration, puis sont révoqués",
@@ -645,6 +646,10 @@
       "inform": {
         "label": "Informer",
         "description": "Informer une partie de l'utilisation (notification)."
+      },
+      "attribute": {
+        "label": "Attribuer",
+        "description": "Attribuer l'usage de l'actif à son propriétaire (devoir d'attribution ODRL)."
       }
     },
     "operands": {

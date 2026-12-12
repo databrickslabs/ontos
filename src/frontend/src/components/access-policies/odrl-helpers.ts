@@ -9,8 +9,10 @@ export const RULE_KINDS: RuleKind[] = ['permission', 'prohibition', 'obligation'
 export const LIST_OPERATORS = ['isAnyOf', 'isAllOf', 'isNoneOf'];
 
 /** Actions offered for data rules vs. duty/obligation rules. */
-export const DUTY_ACTIONS = ['ontos:acknowledgeTerms', 'ontos:obtainApproval', 'ontos:recertify', 'inform', 'delete', 'anonymize'];
+export const DUTY_ACTIONS = ['ontos:acknowledgeTerms', 'ontos:obtainApproval', 'ontos:recertify', 'inform', 'delete', 'anonymize', 'attribute'];
 export const REMEDY_ACTIONS = ['delete', 'anonymize', 'inform'];
+/** Duties a permission can carry: the admin workflow ones plus the consumer-side ones the grantee fulfils (#1777). */
+export const PERMISSION_DUTY_ACTIONS = ['ontos:acknowledgeTerms', 'ontos:obtainApproval', 'ontos:recertify', 'inform', 'attribute'];
 
 export interface FormConstraint {
   leftOperand: string;

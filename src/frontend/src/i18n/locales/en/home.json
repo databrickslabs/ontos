@@ -351,7 +351,17 @@
     "domainInfo": {
       "parentDomain": "Parent",
       "childDomains": "{{count}} child domain",
-      "childDomains_other": "{{count}} child domains"
+      "childDomains_other": "{{count}} child domains",
+      "open": "Domain info: {{name}}",
+      "loading": "Loading domain…",
+      "unavailable": "Domain not available",
+      "title": "Data domain",
+      "subDomains": "Sub-domains",
+      "ownerTeam": "Owner team",
+      "teams": "Teams",
+      "publishedProducts": "Published products",
+      "activeContracts": "Active contracts",
+      "assets": "Assets"
     },
     "tilesPerRow": {
       "placeholder": "Tiles",

@@ -351,7 +351,17 @@
     "domainInfo": {
       "parentDomain": "Parent",
       "childDomains": "{{count}} domaine enfant",
-      "childDomains_other": "{{count}} domaines enfants"
+      "childDomains_other": "{{count}} domaines enfants",
+      "open": "Infos du domaine : {{name}}",
+      "loading": "Chargement du domaine…",
+      "unavailable": "Domaine non disponible",
+      "title": "Domaine de données",
+      "subDomains": "Sous-domaines",
+      "ownerTeam": "Équipe propriétaire",
+      "teams": "Équipes",
+      "publishedProducts": "Produits publiés",
+      "activeContracts": "Contrats actifs",
+      "assets": "Actifs"
     },
     "tilesPerRow": {
       "placeholder": "Tuiles",

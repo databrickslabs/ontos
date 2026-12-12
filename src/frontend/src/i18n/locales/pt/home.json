@@ -351,7 +351,17 @@
     "domainInfo": {
       "parentDomain": "Pai",
       "childDomains": "{{count}} domínio filho",
-      "childDomains_other": "{{count}} domínios filhos"
+      "childDomains_other": "{{count}} domínios filhos",
+      "open": "Informações do domínio: {{name}}",
+      "loading": "Carregando domínio…",
+      "unavailable": "Domínio indisponível",
+      "title": "Domínio de dados",
+      "subDomains": "Subdomínios",
+      "ownerTeam": "Equipe responsável",
+      "teams": "Equipes",
+      "publishedProducts": "Produtos publicados",
+      "activeContracts": "Contratos ativos",
+      "assets": "Ativos"
     },
     "tilesPerRow": {
       "placeholder": "Cartões",

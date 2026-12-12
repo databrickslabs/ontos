@@ -493,6 +493,7 @@ export default function DefineView() {
       </h3>
       <ContentSkeleton
         loading={runsLoading}
+        label={t('semantic-models:define.runsLoading')}
         empty={inProgress.length === 0}
         emptyMessage={
           <p className="text-sm text-muted-foreground py-4">

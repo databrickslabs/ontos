@@ -36,7 +36,7 @@ import useBreadcrumbStore from '@/stores/breadcrumb-store';
 import { useKnowledgeGraphStore } from '@/stores/knowledge-graph-store';
 import type { Connection } from '@/types/connections';
 import SchemaBrowser from '@/components/schema-importer/schema-browser';
-import { SkeletonLine } from '@/components/common/list-view-skeleton';
+import { LoadingSkeleton, SkeletonLine } from '@/components/common/list-view-skeleton';
 import { errorText } from '@/lib/error-text';
 
 // -- Types --
@@ -514,7 +514,9 @@ export default function OntologyGeneratorView() {
             <CardContent>
               {isLoadingConnections ? (
                 // Shaped like the connection select below
-                <SkeletonLine height="h-10" width="w-full" />
+                <LoadingSkeleton>
+                  <SkeletonLine height="h-10" width="w-full" />
+                </LoadingSkeleton>
               ) : connections.length === 0 ? (
                 <p className="text-sm text-muted-foreground">
                   {t('semantic-models:ontologyGenerator.noConnections')}

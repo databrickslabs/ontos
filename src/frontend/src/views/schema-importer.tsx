@@ -22,7 +22,7 @@ import SchemaBrowser from '@/components/schema-importer/schema-browser';
 import ImportPreviewDialog from '@/components/schema-importer/import-preview-dialog';
 import { useUICustomizationStore } from '@/stores/ui-customization-store';
 import { useToast } from '@/hooks/use-toast';
-import { SkeletonLine } from '@/components/common/list-view-skeleton';
+import { LoadingSkeleton, SkeletonLine } from '@/components/common/list-view-skeleton';
 import { errorText } from '@/lib/error-text';
 
 export default function SchemaImporterView() {
@@ -160,7 +160,9 @@ export default function SchemaImporterView() {
             <CardContent>
               {isLoadingConnections ? (
                 // Shaped like the connection select below
-                <SkeletonLine height="h-10" width="w-full" />
+                <LoadingSkeleton>
+                  <SkeletonLine height="h-10" width="w-full" />
+                </LoadingSkeleton>
               ) : connections.length === 0 ? (
                 <p className="text-sm text-muted-foreground">
                   {t('database-schema:importer.noConnections')}

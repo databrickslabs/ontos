@@ -20,6 +20,10 @@ Admins can perform multiple actions such as creating, modifying, and deleting do
 We suggest using tags to enhance discoverability, management, and governance. Check the [Tags](../admin_guide/configs) guide to understand the process.
 :::
 
+:::info
+An entity's domain is set with the domain selector. The *belongs to domain* relationship does not change it. See [Ownership, Domains and Concepts](./ownership-domains-and-concepts).
+:::
+
 ### Create a domain
 
 1. Navigate to the ⚙️ *Settings* page located in the upper right corner.

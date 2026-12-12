@@ -282,3 +282,4 @@ Domains appear in other route groups as filters or sub-collections:
 
 - [Organize with Domains](../../user_guide/basic_elements) — the user-facing guide.
 - [Core Concepts](../../introduction/concepts) — how domains relate to other Ontos entities.
+- [Ownership, Domains and Concepts](../../user_guide/ownership-domains-and-concepts) — which domain and owner paths the platform reads.

@@ -958,7 +958,16 @@
     "saveSuccess": "Configuración del flujo de trabajo guardada correctamente",
     "selectOption": "Selecciona una opción",
     "noParameters": "No hay parámetros configurables para este flujo de trabajo.",
-    "saveButton": "Guardar configuración"
+    "saveButton": "Guardar configuración",
+    "noTeam": "Ningún equipo",
+    "teamsUnavailable": "No se pudieron cargar los equipos",
+    "unknownTeam": "Equipo desconocido ({{teamId}})",
+    "errors": {
+      "teamNotFound": "El equipo {{teamId}} no existe. Elige un equipo existente o ningún equipo."
+    },
+    "warnings": {
+      "jobArgumentsNotUpdated": "Guardado, pero el trabajo instalado no se pudo actualizar, por lo que aún no pasa {{arguments}}. Vuelve a instalar el trabajo."
+    }
   },
   "tags": {
     "enable": "Habilitar",

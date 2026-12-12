@@ -7,7 +7,7 @@
 
 export interface WorkflowParameterDefinition {
   name: string;
-  type: 'string' | 'integer' | 'boolean' | 'select' | 'entity_patterns' | 'tag_sync_configs';
+  type: 'string' | 'integer' | 'boolean' | 'select' | 'team' | 'entity_patterns' | 'tag_sync_configs';  // team: a team id, or null for none
   default?: any;
   description?: string;
   required?: boolean;

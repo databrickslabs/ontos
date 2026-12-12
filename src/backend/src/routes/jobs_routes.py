@@ -14,7 +14,7 @@ from src.common.manager_dependencies import (
     get_settings_manager,
 )
 from src.common.database import get_db
-from src.controller.jobs_manager import JobsManager
+from src.controller.jobs_manager import JobsManager, WorkflowConfigurationError
 from src.controller.notifications_manager import NotificationsManager
 from src.controller.settings_manager import SettingsManager
 from src.models.notifications import Notification, NotificationType
@@ -24,6 +24,7 @@ from src.repositories.workflow_installations_repository import workflow_installa
 from src.models.workflow_configurations import (
     WorkflowParameterDefinition,
     WorkflowConfiguration,
+    WorkflowConfigurationSaved,
     WorkflowConfigurationUpdate,
     WorkflowConfigurationResponse
 )
@@ -650,7 +651,7 @@ async def update_workflow_configuration(
     current_user: AuditCurrentUserDep,
     jobs_manager: JobsManager = Depends(get_jobs_manager),
     _: bool = Depends(PermissionChecker('jobs', FeatureAccessLevel.ADMIN))
-) -> WorkflowConfiguration:
+) -> WorkflowConfigurationSaved:
     """Update workflow configuration.
 
     Saves parameter values for a workflow. These will be merged with runtime parameters
@@ -671,6 +672,12 @@ async def update_workflow_configuration(
         )
         success = True
         return updated_config
+    except WorkflowConfigurationError as e:
+        details["exception"] = {"type": "WorkflowConfigurationError", "code": e.code}
+        raise HTTPException(
+            status_code=400,
+            detail={'code': e.code, 'message': str(e), 'params': e.params},
+        )
     except HTTPException as e:
         details["exception"] = {
             "type": "HTTPException",

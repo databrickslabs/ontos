@@ -3,7 +3,7 @@
  * skos:prefLabel in any language beats rdfs:label in the UI language.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, within } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 
 const get = vi.fn();
@@ -37,6 +37,7 @@ vi.mock('@/components/comments', () => ({ CommentSidebar: Stub }));
 vi.mock('@/components/semantic/status-progress-bar', () => ({ StatusProgressBar: Stub }));
 
 import ConceptDetailView from './concept-detail';
+import useBreadcrumbStore from '@/stores/breadcrumb-store';
 
 const IRI = 'http://example.org/concepts/Mixed';
 const PARENT = 'http://example.org/concepts/Parent';
@@ -82,5 +83,19 @@ describe('ConceptDetailView label precedence', () => {
       .querySelector<HTMLElement>('[data-panel="hierarchy"]')!;
     expect(within(hierarchy).getByText('ParentPref')).toBeInTheDocument();
     expect(within(hierarchy).queryByText('Parent', { selector: '.cursor-pointer' })).toBeNull();
+  });
+
+  it('titles the breadcrumb "Concept: {label}" but keeps the bare label as heading (#883)', async () => {
+    render(
+      <MemoryRouter initialEntries={[`/concepts/${encodeURIComponent(IRI)}`]}>
+        <Routes>
+          <Route path="/concepts/*" element={<ConceptDetailView />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    const summary = await screen.findByTestId('concept-summary-panel');
+    expect(await within(summary).findByText('PrefEN')).toBeInTheDocument();
+    expect(within(summary).queryByText('Concept: PrefEN')).toBeNull();
+    await waitFor(() => expect(useBreadcrumbStore.getState().dynamicTitle).toBe('Concept: PrefEN'));
   });
 });

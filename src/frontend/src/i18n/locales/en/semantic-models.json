@@ -150,6 +150,7 @@
   },
   "details": {
     "backToList": "Back to Concepts",
+    "breadcrumbTitle": "Concept: {{label}}",
     "edit": "Edit",
     "delete": "Delete",
     "notFound": "Concept not found",

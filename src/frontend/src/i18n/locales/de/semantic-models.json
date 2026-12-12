@@ -150,6 +150,7 @@
   },
   "details": {
     "backToList": "Zurück zu Konzepten",
+    "breadcrumbTitle": "Konzept: {{label}}",
     "edit": "Bearbeiten",
     "delete": "Löschen",
     "notFound": "Konzept nicht gefunden",

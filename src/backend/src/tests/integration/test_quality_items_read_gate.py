@@ -4,8 +4,10 @@
 (#2011) answer, for a ``data_product`` or ``data_contract``, the way the product
 page and the contract routes do: 404 with the entity's not-found body when it's
 missing or the caller can't read it, 200 otherwise. ``POST .../quality-items``
-(#2017) applies the same gate and writes nothing when it denies. Other entity
-types are unchanged.
+(#2017) applies the same gate and writes nothing when it denies.
+``PUT``/``DELETE /api/quality-items/{id}`` run it on the item's stored entity and
+answer 404 when the item is missing or its entity is missing or unreadable,
+changing nothing. Other entity types are unchanged.
 """
 import json
 import uuid
@@ -276,3 +278,134 @@ def test_create_for_other_entity_types_is_unchanged(as_persona, entities, entity
     response = as_persona("steward").post(CREATE_ROUTE.format(type=entity_type, id=entity_id),
                                           json=_payload(entity_type, entity_id))
     assert response.status_code == 201, response.text
+
+
+# ── PUT/DELETE /api/quality-items/{id} ──────────────────────────────────────
+
+ITEM_ROUTE = "/api/quality-items/{id}"
+ITEM_NOT_FOUND = {"detail": "Quality item not found"}
+
+
+@pytest.fixture
+def items(db_session, entities):
+    """The id of each entity's quality item, plus an item whose product or contract
+    is missing (``orphan``) and an id that matches no item (``missing``)."""
+    ids = {}
+    for (entity_type, state), entity_id in entities.items():
+        if state == "missing":
+            orphan = QualityItemDb(
+                entity_type=entity_type, entity_id=entity_id, dimension="accuracy",
+                source="manual", score_percent=80.0,
+            )
+            db_session.add(orphan)
+            db_session.flush()
+            ids[(entity_type, "orphan")] = orphan.id
+            ids[(entity_type, "missing")] = str(uuid.uuid4())
+        else:
+            ids[(entity_type, state)] = db_session.query(QualityItemDb).filter_by(
+                entity_type=entity_type, entity_id=entity_id).one().id
+    db_session.commit()
+    return ids
+
+
+ITEM_CASES = [
+    # (entity type, state, persona, expected status of a PUT; a DELETE's 2xx is 204)
+    (entity_type, state, persona, expected)
+    for entity_type in ("data_product", "data_contract")
+    for state, persona, expected in [
+        ("draft", "admin", 200),
+        ("draft", "owner_writer", 200),
+        ("draft", "steward", 404),  # may write quality items, can't open the draft
+        ("draft", "consumer", 403),  # no data-domains write
+        ("active", "admin", 200),
+        ("active", "owner_writer", 200),
+        ("active", "steward", 200),
+        ("active", "consumer", 403),
+        ("orphan", "admin", 404),
+        ("orphan", "owner_writer", 404),
+        ("orphan", "steward", 404),
+        ("orphan", "consumer", 403),
+        ("missing", "admin", 404),
+        ("missing", "owner_writer", 404),
+        ("missing", "steward", 404),
+        ("missing", "consumer", 403),
+    ]
+]
+ITEM_IDS = [f"{t}-{s}-{p}" for t, s, p, _ in ITEM_CASES]
+
+
+def _item(db_session, item_id):
+    db_session.expire_all()
+    row = db_session.get(QualityItemDb, uuid.UUID(str(item_id)))
+    return None if row is None else (row.score_percent, row.dimension)
+
+
+@pytest.mark.parametrize("entity_type,state,persona,expected", ITEM_CASES, ids=ITEM_IDS)
+def test_update_follows_the_entity_read_gate(
+        as_persona, db_session, items, entity_type, state, persona, expected):
+    item_id = items[(entity_type, state)]
+    before = _item(db_session, item_id)
+    response = as_persona(persona).put(ITEM_ROUTE.format(id=item_id), json={"score_percent": 12.5})
+    assert response.status_code == expected, response.text
+    if expected == 200:
+        assert response.json()["score_percent"] == 12.5
+        assert _item(db_session, item_id) == (12.5, before[1])
+    else:
+        assert _item(db_session, item_id) == before
+    if expected == 404:
+        assert response.json() == ITEM_NOT_FOUND
+
+
+@pytest.mark.parametrize("entity_type,state,persona,expected", ITEM_CASES, ids=ITEM_IDS)
+def test_delete_follows_the_entity_read_gate(
+        as_persona, db_session, items, entity_type, state, persona, expected):
+    item_id = items[(entity_type, state)]
+    before = _item(db_session, item_id)
+    response = as_persona(persona).delete(ITEM_ROUTE.format(id=item_id))
+    assert response.status_code == (204 if expected == 200 else expected), response.text
+    if expected == 200:
+        assert _item(db_session, item_id) is None
+    else:
+        assert _item(db_session, item_id) == before
+    if expected == 404:
+        assert response.json() == ITEM_NOT_FOUND
+
+
+@pytest.mark.parametrize("entity_type", ["data_product", "data_contract"])
+def test_update_and_delete_require_the_entity_feature(
+        as_persona, db_session, items, domains_writer_role, entity_type):
+    """data-domains write alone doesn't let a caller change or remove a published
+    product's or contract's items."""
+    client = as_persona("domains_writer")
+    item_id = items[(entity_type, "active")]
+    before = _item(db_session, item_id)
+    feature = {"data_product": "data-products", "data_contract": "data-contracts"}[entity_type]
+    for response in (client.put(ITEM_ROUTE.format(id=item_id), json={"score_percent": 1.0}),
+                     client.delete(ITEM_ROUTE.format(id=item_id))):
+        assert response.status_code == 403, response.text
+        assert f"'{feature}'" in response.json()["detail"]
+    assert _item(db_session, item_id) == before
+
+
+def test_update_and_delete_of_a_malformed_id_answer_404(as_persona):
+    client = as_persona("admin")
+    for response in (client.put(ITEM_ROUTE.format(id="not-a-uuid"), json={"score_percent": 1.0}),
+                     client.delete(ITEM_ROUTE.format(id="not-a-uuid"))):
+        assert response.status_code == 404, response.text
+        assert response.json() == ITEM_NOT_FOUND
+
+
+@pytest.mark.parametrize("entity_type", ["data_domain", "asset"])
+def test_update_and_delete_for_other_entity_types_are_unchanged(
+        as_persona, db_session, entities, entity_type):
+    """No existence or read-rule check for the other types: a writer may change and
+    remove an item whose entity id matches nothing."""
+    row = QualityItemDb(entity_type=entity_type, entity_id=str(uuid.uuid4()),
+                        dimension="accuracy", source="manual", score_percent=80.0)
+    db_session.add(row)
+    db_session.commit()
+    client = as_persona("steward")
+    updated = client.put(ITEM_ROUTE.format(id=row.id), json={"score_percent": 10.0})
+    assert updated.status_code == 200, updated.text
+    assert client.delete(ITEM_ROUTE.format(id=row.id)).status_code == 204
+    assert _item(db_session, row.id) is None

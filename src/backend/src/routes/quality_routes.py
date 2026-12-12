@@ -1,5 +1,6 @@
 from __future__ import annotations
 from typing import List, Optional
+from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 
@@ -11,6 +12,7 @@ from src.controller.authorization_manager import AuthorizationManager
 from src.common.logging import get_logger
 from src.controller.quality_manager import QualityManager
 from src.models.quality import QualityItem, QualityItemCreate, QualityItemUpdate, QualitySummary
+from src.repositories.quality_repository import quality_items_repo
 
 logger = get_logger(__name__)
 
@@ -36,7 +38,8 @@ async def readable_quality_entity(
     auth_manager: AuthorizationManager = Depends(get_auth_manager),
 ) -> None:
     """The read gate of the entity whose quality items are read (#2011) or
-    created (#2017).
+    created (#2017). ``readable_quality_item`` runs it for an item's update
+    and delete.
 
     A data product gets the gates of ``GET /api/data-products/{id}``, a data
     contract those of ``GET /api/data-contracts/{id}``: read access to the
@@ -57,6 +60,42 @@ async def readable_quality_entity(
         await _CONTRACTS_READ(request, current_user, auth_manager)
         scope = await contract_read_scope(request, db, current_user)
         await readable_contract(entity_id, db, scope, get_data_contracts_manager(request))
+
+
+_ITEM_NOT_FOUND = "Quality item not found"
+
+
+async def readable_quality_item(
+    id: str,
+    request: Request,
+    db: DBSessionDep,
+    current_user: CurrentUserDep,
+    auth_manager: AuthorizationManager = Depends(get_auth_manager),
+) -> None:
+    """The read gate of the entity a stored quality item belongs to, for the
+    item's update and delete.
+
+    Loads the item and runs ``readable_quality_entity`` on its stored
+    ``entity_type``/``entity_id``. A missing item (or an id that isn't a UUID)
+    and an item whose product or contract is missing or can't be read answer
+    the same 404, so a refusal doesn't tell whether the item exists. Without
+    read access to the entity's feature the answer is 403, as for the entity
+    routes. Other entity types are not checked here.
+    """
+    try:
+        item_id = UUID(id)
+    except ValueError:
+        item_id = None  # can't name an item
+    item = quality_items_repo.get(db, id=item_id) if item_id else None
+    if item is None:
+        raise HTTPException(status_code=404, detail=_ITEM_NOT_FOUND)
+    try:
+        await readable_quality_entity(
+            item.entity_type, item.entity_id, request, db, current_user, auth_manager)
+    except HTTPException as e:
+        if e.status_code == status.HTTP_404_NOT_FOUND:
+            raise HTTPException(status_code=404, detail=_ITEM_NOT_FOUND) from None
+        raise
 
 
 # ── CRUD ─────────────────────────────────────────────────────────────────
@@ -157,6 +196,7 @@ async def update_quality_item(
     audit_user: AuditCurrentUserDep,
     manager: QualityManager = Depends(get_quality_manager),
     _: bool = Depends(PermissionChecker(FEATURE_ID, FeatureAccessLevel.READ_WRITE)),
+    __: None = Depends(readable_quality_item),
 ):
     success = False
     details = {"params": {"quality_item_id": id}}
@@ -194,6 +234,7 @@ async def delete_quality_item(
     audit_user: AuditCurrentUserDep,
     manager: QualityManager = Depends(get_quality_manager),
     _: bool = Depends(PermissionChecker(FEATURE_ID, FeatureAccessLevel.READ_WRITE)),
+    __: None = Depends(readable_quality_item),
 ):
     success = False
     details = {"params": {"quality_item_id": id}}

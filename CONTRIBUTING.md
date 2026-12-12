@@ -601,6 +601,11 @@ Consumer, etc.) against the **same running backend**. No restarts are needed.
 > `MOCK_USER_DETAILS`) is set, so test deployments set `ENV=DEV`. It is **off by default**: when the
 > variable is unset, the `X-Test-*` headers are ignored, normal OBO resolution
 > applies, and `GET /api/test/personas` returns 404.
+>
+> `ENV=LOCAL*` on its own runs every request as the local mock admin, so a
+> deployed app refuses to start with it. A deployment is recognised by
+> `DATABRICKS_APP_PORT`, which the Apps runtime sets. `databricks apps run-local`
+> sets it too, so use `ENV=DEV` there.
 
 **How it works:**
 

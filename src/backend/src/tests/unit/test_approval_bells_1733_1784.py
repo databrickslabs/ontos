@@ -198,6 +198,202 @@ def test_group_names_are_quoted_for_the_scim_filter():
     assert scim_quote('a"b\\c') == '"a\\"b\\\\c"'
 
 
+class _Clock:
+    def __init__(self, now=1000.0):
+        self.now = now
+
+    def __call__(self):
+        return self.now
+
+
+def _groups_workspace(groups, users=None):
+    """A workspace client with ``groups`` (``{name: [user id, ...]}``); a user id is
+    read as ``users[uid]`` (default ``<uid>@x.com``)."""
+    ws = MagicMock()
+    by_name = {
+        name.lower(): SimpleNamespace(id=f'g-{name}', display_name=name, members=[
+            SimpleNamespace(value=uid, ref=f'Users/{uid}') for uid in uids
+        ])
+        for name, uids in groups.items()
+    }
+
+    def _list(filter=None, **_):
+        name = (filter or '').split(' eq ', 1)[-1].strip('"').lower()
+        return [by_name[name]] if name in by_name else []
+
+    ws.groups.list.side_effect = _list
+    users = users or {}
+    ws.users.get.side_effect = lambda uid: users.get(uid) or SimpleNamespace(
+        user_name=f'{uid}@x.com', emails=[],
+    )
+    return ws
+
+
+class TestOwnerGroupLookupDoesNotStall:
+    """#1865's stall fix, on ``GroupDirectory`` (#1990). The owner expansion runs while
+    recipients resolve, with the step's DB session open. An unreachable workspace must
+    not hold it for the SDK's 300 s retry budget on every step: a short-timeout client,
+    one deadline for the whole expansion, and after a failure a minute without reads."""
+
+    def _expand(self, groups, *, ws=None, factory=None, clock=None, **kwargs):
+        from src.common.workflow_executor import _group_member_user_names
+
+        if self.directory is None:
+            self.directory = GroupDirectory(
+                client_factory=factory or (lambda: ws), clock=clock or _Clock(), **kwargs,
+            )
+            set_group_directory(self.directory)
+        return _group_member_user_names(list(groups))
+
+    @pytest.fixture(autouse=True)
+    def _directory(self):
+        self.directory = None
+        yield
+
+    def test_a_failed_lookup_stops_and_the_next_steps_skip_the_workspace(self):
+        ws = MagicMock()
+        ws.groups.list.side_effect = RuntimeError('workspace unreachable')
+        factory = MagicMock(return_value=ws)
+
+        assert self._expand(['A', 'B'], factory=factory) == []
+        # The second group isn't tried after the first failed
+        assert ws.groups.list.call_count == 1
+        # The next step, within the back-off, doesn't ask the workspace at all
+        assert self._expand(['A']) == []
+        assert self._expand(['C']) == []
+        assert factory.call_count == 1
+        assert ws.groups.list.call_count == 1
+
+    def test_the_workspace_is_asked_again_after_the_back_off(self):
+        clock = _Clock()
+        calls = {'n': 0}
+        good = _groups_workspace({'A': ['ana']})
+
+        def _factory():
+            calls['n'] += 1
+            if calls['n'] == 1:
+                down = MagicMock()
+                down.groups.list.side_effect = RuntimeError('workspace unreachable')
+                return down
+            return good
+
+        assert self._expand(['A'], factory=_factory, clock=clock, failure_ttl=60) == []
+        clock.now += 30
+        assert self._expand(['A']) == []
+        assert calls['n'] == 1
+
+        clock.now += 31
+        assert self._expand(['A']) == ['ana@x.com']
+
+    def test_no_client_backs_off_too(self):
+        factory = MagicMock(side_effect=RuntimeError('no client'))
+
+        assert self._expand(['A'], factory=factory) == []
+        assert self._expand(['B']) == []
+        assert factory.call_count == 1
+
+    def test_a_member_lookup_failure_adds_nobody_and_backs_off(self):
+        """Not the members found so far: they would get the approval alone, and the
+        steward fallback would not run (#1865 review)."""
+        ws = _groups_workspace({'A': ['ana', 'ben', 'cy'], 'B': ['dan']})
+        real_get = ws.users.get.side_effect
+
+        def _get(uid):
+            if uid == 'ben':
+                raise RuntimeError('timeout')
+            return real_get(uid)
+
+        ws.users.get.side_effect = _get
+
+        assert self._expand(['A', 'B'], ws=ws) == []
+        # The read stopped at the failed member, and B wasn't asked for
+        assert [c.args[0] for c in ws.users.get.call_args_list] == ['ana', 'ben']
+        assert ws.groups.list.call_count == 1
+        # Nor is it on the next step, within the back-off
+        assert self._expand(['B']) == []
+        assert ws.groups.list.call_count == 1
+
+    def test_a_later_group_failing_adds_nobody(self):
+        ws = _groups_workspace({'A': ['ana']})
+        real_list = ws.groups.list.side_effect
+
+        def _list(filter=None, **kw):
+            if '"B"' in (filter or ''):
+                raise RuntimeError('workspace unreachable')
+            return real_list(filter=filter, **kw)
+
+        ws.groups.list.side_effect = _list
+
+        assert self._expand(['A', 'B'], ws=ws) == []
+
+    def test_a_partial_expansion_falls_back_to_stewards_and_admins(self, db_session):
+        ws = _groups_workspace({'A': ['ana']})
+        real_list = ws.groups.list.side_effect
+
+        def _list(filter=None, **kw):
+            if '"B"' in (filter or ''):
+                raise RuntimeError('workspace unreachable')
+            return real_list(filter=filter, **kw)
+
+        ws.groups.list.side_effect = _list
+        set_group_directory(GroupDirectory(client_factory=lambda: ws))
+        repo = 'src.repositories.entity_owners_repository'
+
+        with patch(f'{repo}.resolve_owner_emails', return_value=[]), \
+                patch(f'{repo}.resolve_owner_group_names', return_value=['A', 'B']):
+            resolved = _resolve_role_to_users(db_session, 'ContractApprover', _owner_context())
+
+        assert resolved == [('DataSteward', None), ('Admin', None)]
+
+    def test_the_whole_expansion_has_a_deadline(self):
+        """15 s for every group together, not per group: each member read takes 4 s."""
+        clock = _Clock()
+        ws = _groups_workspace({'A': ['a1', 'a2', 'a3'], 'B': ['b1', 'b2', 'b3']})
+        real_get = ws.users.get.side_effect
+
+        def _slow(uid):
+            clock.now += 4
+            return real_get(uid)
+
+        ws.users.get.side_effect = _slow
+
+        assert self._expand(['A', 'B'], ws=ws, clock=clock) == []
+        # A was read (12 s); B ran out of time after its first member
+        assert 3 < ws.users.get.call_count < 6
+
+    def test_a_group_reached_after_the_deadline_is_not_read(self):
+        clock = _Clock()
+        ws = _groups_workspace({'A': ['a1'], 'B': ['b1']})
+        real_list = ws.groups.list.side_effect
+
+        def _slow_list(filter=None, **kw):
+            clock.now += 16
+            return real_list(filter=filter, **kw)
+
+        ws.groups.list.side_effect = _slow_list
+
+        assert self._expand(['A', 'B'], ws=ws, clock=clock) == []
+        assert ws.groups.list.call_count == 1
+
+    def test_a_member_the_workspace_does_not_have_is_skipped_without_backing_off(self):
+        from databricks.sdk.errors import NotFound
+
+        ws = _groups_workspace({'A': ['gone', 'ana'], 'B': ['ben']})
+        real_get = ws.users.get.side_effect
+
+        def _get(uid):
+            if uid == 'gone':
+                raise NotFound('no such user')
+            return real_get(uid)
+
+        ws.users.get.side_effect = _get
+
+        assert self._expand(['A'], ws=ws) == ['ana@x.com']
+        # No back-off: the next group is read from the workspace
+        assert self._expand(['B']) == ['ben@x.com']
+        assert ws.groups.list.call_count == 2
+
+
 class TestDirectoryLookupClient:
     """``get_directory_lookup_client``: the app's auth, short timeouts, no connectivity check."""
 

@@ -126,13 +126,14 @@ class TestGroupDirectory:
         assert len(calls) == 1
 
     def test_a_group_read_in_part_keeps_its_members_for_the_short_time(self):
-        """A member that can't be read: the others count, and the group is read again
+        """A member that can't be read: the members read before it count, the rest
+        isn't read (#1865: the workspace is likely down), and the group is read again
         after the failure time, not the full time."""
         ws, clock = _ws(), _Clock()
         real_get = ws.users.get.side_effect
 
         def _flaky(uid):
-            if uid == 'u-ben@x.com':
+            if uid == 'u-ana@x.com':
                 raise RuntimeError('timeout')
             return real_get(uid)
 
@@ -140,7 +141,7 @@ class TestGroupDirectory:
         directory = GroupDirectory(client_factory=lambda: ws, ttl=300, failure_ttl=60, clock=clock)
 
         group = directory.members('emea')
-        assert group.user_names == ('cy@x.com', 'ana@x.com')
+        assert group.user_names == ('ben@x.com', 'cy@x.com')
         assert not group.complete
 
         clock.now += 61

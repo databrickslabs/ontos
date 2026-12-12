@@ -22,10 +22,15 @@ A stored group principal may carry the group's workspace id (``group_principals`
 it is read by that id (``ws.groups.get``), so a renamed group keeps its members, and
 by its name only when the workspace doesn't have the id or can't be read for it.
 
-The reads use the app's short-timeout client (``get_directory_lookup_client``):
-after a failed read no other is tried for ``FAILURE_TTL_SECONDS``, and reading one
-group gives up after ``LOAD_DEADLINE_SECONDS``, so a request or a workflow step never
-waits minutes for an unreachable workspace (#1865 review).
+The reads use the app's short-timeout client (``get_directory_lookup_client``). They
+run while a request or a workflow step waits with its DB session open, so they never
+wait long for an unreachable workspace (#1865's stall fix, kept here):
+
+- after a failed read (no client, or a group or member that can't be read) the read
+  stops there, and the workspace isn't asked again for ``FAILURE_TTL_SECONDS``;
+- reading one group gives up after ``LOAD_DEADLINE_SECONDS``, and a step's owner
+  expansion (``member_user_names``, all its groups) after ``EXPANSION_DEADLINE_SECONDS``;
+- a member the workspace doesn't have (``NotFound``) is only skipped: that is no failure.
 """
 
 import threading
@@ -45,6 +50,11 @@ MAX_DEPTH = 10
 # Reading one group (its members and nested groups) gives up after this long: the
 # reads run while a request or a workflow step waits (#1865 review)
 LOAD_DEADLINE_SECONDS = 30.0
+# ``member_user_names`` (a step's owner expansion, all its groups) gives up after this
+# long, like #1865's owner-group lookup
+EXPANSION_DEADLINE_SECONDS = 15.0
+# In a read's failures: the workspace failed a read, so the rest isn't asked for
+_WORKSPACE_FAILED = 'workspace'
 
 
 @dataclass(frozen=True)
@@ -123,6 +133,7 @@ class GroupDirectory:
         failure_ttl: float = FAILURE_TTL_SECONDS,
         max_depth: int = MAX_DEPTH,
         load_deadline: float = LOAD_DEADLINE_SECONDS,
+        expansion_deadline: float = EXPANSION_DEADLINE_SECONDS,
         clock: Callable[[], float] = time.monotonic,
         on_gone: Optional[Callable[[str], None]] = None,
     ) -> None:
@@ -134,6 +145,7 @@ class GroupDirectory:
         self._failure_ttl = failure_ttl
         self._max_depth = max_depth
         self._load_deadline = load_deadline
+        self._expansion_deadline = expansion_deadline
         self._clock = clock
         self._lock = threading.Lock()
         # 'name:<lowercased name>' / 'id:<group id>' -> (expires at, lookup)
@@ -212,12 +224,24 @@ class GroupDirectory:
         nobody (``[]``), not the members found: a caller that falls back when nobody
         resolves (owner approvals, #1784) then does, rather than reaching part of the
         members only. A group the workspace doesn't have adds nobody either way.
+
+        The groups are read within ``EXPANSION_DEADLINE_SECONDS`` together (a step
+        waits for them): a group not read by then counts as not read in full.
         """
+        specs = [_as_ref(spec) for spec in groups]
         out: List[str] = []
         seen = set()
-        for spec in groups:
-            ref = _as_ref(spec)
-            lookup = self._lookup(ref.name, ref.group_id)
+        deadline = self._clock() + self._expansion_deadline
+        for ref in specs:
+            if self._clock() > deadline and not self._is_cached(ref):
+                logger.warning(
+                    "Groups %s: reading their members took longer than %ss; %s is not read",
+                    [s.name for s in specs], self._expansion_deadline, ref.name,
+                )
+                if complete_only:
+                    return []
+                break
+            lookup = self._lookup(ref.name, ref.group_id, deadline)
             group = lookup.members
             if complete_only and (lookup.failed or (group is not None and not group.complete)):
                 logger.warning(
@@ -257,10 +281,24 @@ class GroupDirectory:
 
     # ----- cache -----------------------------------------------------------
 
-    def _lookup(self, group_name: Optional[str], group_id: Optional[str]) -> _Lookup:
+    def _is_cached(self, ref: GroupRef) -> bool:
+        """Whether the group's read is cached (answering it asks no workspace)."""
+        now = self._clock()
+        gid = str(ref.group_id or '').strip()
+        name = (ref.name or '').strip().lower()
+        keys = [k for k in (('id:' + gid) if gid else '', ('name:' + name) if name else '') if k]
+        with self._lock:
+            return any(
+                (cached := self._cache.get(key)) is not None and cached[0] > now for key in keys
+            )
+
+    def _lookup(
+        self, group_name: Optional[str], group_id: Optional[str],
+        deadline: Optional[float] = None,
+    ) -> _Lookup:
         gid = str(group_id or '').strip()
         if gid:
-            by_id = self._cached('id:' + gid, lambda: self._load_by_id(gid))
+            by_id = self._cached('id:' + gid, lambda: self._load_by_id(gid, deadline))
             if by_id.members is not None:
                 return by_id
             if by_id.gone:
@@ -271,7 +309,7 @@ class GroupDirectory:
         name = (group_name or '').strip()
         if not name:
             return _Lookup(None)
-        by_name = self._cached('name:' + name.lower(), lambda: self._load(name))
+        by_name = self._cached('name:' + name.lower(), lambda: self._load(name, deadline))
         if gid and by_name.members is None:
             return _Lookup(None, failed=by_id.failed or by_name.failed)
         return by_name
@@ -331,7 +369,7 @@ class GroupDirectory:
             return None, False
         return group_ref_from_workspace(group, group_name), False
 
-    def _load(self, group_name: str) -> _Lookup:
+    def _load(self, group_name: str, deadline: Optional[float] = None) -> _Lookup:
         ws = self._client()
         if ws is None:
             return _Lookup(None, failed=True)
@@ -352,9 +390,9 @@ class GroupDirectory:
         if group is None or not getattr(group, 'id', None):
             logger.info("Group %s not found in the workspace", group_name)
             return _Lookup(None)
-        return _Lookup(self._expand(ws, group, group_name))
+        return _Lookup(self._expand(ws, group, group_name, deadline))
 
-    def _load_by_id(self, group_id: str) -> _Lookup:
+    def _load_by_id(self, group_id: str, deadline: Optional[float] = None) -> _Lookup:
         ws = self._client()
         if ws is None:
             return _Lookup(None, failed=True)
@@ -375,7 +413,7 @@ class GroupDirectory:
         if group is None or str(getattr(group, 'id', None) or '') != group_id:
             logger.info("Group id %s not found in the workspace", group_id)
             return _Lookup(None)
-        return _Lookup(self._expand(ws, group, group_id))
+        return _Lookup(self._expand(ws, group, group_id, deadline))
 
     def _report_gone(self, group_id: str) -> None:
         if self._on_gone is None:
@@ -386,13 +424,18 @@ class GroupDirectory:
             # The alert must never change the membership answer
             logger.error("Could not report gone group id %s", group_id, exc_info=True)
 
-    def _expand(self, ws: Any, group: Any, fallback_name: str) -> GroupMembers:
+    def _expand(
+        self, ws: Any, group: Any, fallback_name: str, deadline: Optional[float] = None,
+    ) -> GroupMembers:
+        """The group's members. ``deadline`` (``clock`` time, the caller's, e.g. a
+        step's whole owner expansion) cuts the read shorter than the group's own."""
         user_names: List[str] = []
         identities = set()
         nested: List[str] = []
         visited = {str(group.id)}
         failures: List[str] = []
-        deadline = self._clock() + self._load_deadline
+        own_deadline = self._clock() + self._load_deadline
+        deadline = own_deadline if deadline is None else min(own_deadline, deadline)
         self._collect(ws, group, 0, visited, user_names, identities, nested, failures, deadline)
         external_id = getattr(group, 'external_id', None)
         return GroupMembers(
@@ -405,20 +448,34 @@ class GroupDirectory:
             external_id=str(external_id) if isinstance(external_id, str) and external_id else None,
         )
 
+    def _member_read_failed(self, what: str, group: Any, failures: List[str]) -> None:
+        """A member read the workspace failed (not ``NotFound``): the rest of the group
+        isn't read, and no other read is tried for ``FAILURE_TTL_SECONDS`` (#1865:
+        an unreachable workspace would make every further read wait for it)."""
+        logger.warning(
+            "Failed to read %s in group %s; the rest is not read (retrying in %ss)",
+            what, getattr(group, 'display_name', None), self._failure_ttl, exc_info=True,
+        )
+        if _WORKSPACE_FAILED not in failures:
+            failures.append(_WORKSPACE_FAILED)
+        self._workspace_failed()
+
     def _collect(
         self, ws: Any, group: Any, depth: int, visited: set,
         user_names: List[str], identities: set, nested: List[str], failures: List[str],
         deadline: float,
     ) -> None:
         for member in getattr(group, 'members', None) or []:
+            if _WORKSPACE_FAILED in failures:
+                return
             member_id = str(getattr(member, 'value', None) or '').strip()
             if not member_id:
                 continue
             if self._clock() > deadline:
                 if 'deadline' not in failures:
                     logger.warning(
-                        "Group %s: reading its members took longer than %ss; the rest is not read",
-                        getattr(group, 'display_name', None), self._load_deadline,
+                        "Group %s: reading its members ran out of time; the rest is not read",
+                        getattr(group, 'display_name', None),
                     )
                     failures.append('deadline')
                 return
@@ -430,7 +487,7 @@ class GroupDirectory:
                 ws, member_id, user_names, identities, group, kind, failures,
             ):
                 continue
-            if kind not in (None, 'groups'):
+            if kind not in (None, 'groups') or _WORKSPACE_FAILED in failures:
                 continue
             # A nested group (or a member of unknown kind that isn't a user)
             if member_id in visited:
@@ -446,13 +503,15 @@ class GroupDirectory:
                 continue
             try:
                 child = ws.groups.get(member_id)
-            except Exception:
-                logger.warning(
-                    "Failed to read a group nested in %s", getattr(group, 'display_name', None),
-                    exc_info=True,
-                )
-                failures.append(member_id)
-                continue
+            except Exception as e:
+                if _is_not_found(e):
+                    logger.warning(
+                        "A group nested in %s is not in the workspace: skipped",
+                        getattr(group, 'display_name', None),
+                    )
+                    continue
+                self._member_read_failed('a nested group', group, failures)
+                return
             if child is None:
                 continue
             child_name = getattr(child, 'display_name', None)
@@ -462,40 +521,44 @@ class GroupDirectory:
                 ws, child, depth + 1, visited, user_names, identities, nested, failures, deadline,
             )
 
-    @staticmethod
     def _add_service_principal(
-        ws: Any, member_id: str, identities: set, group: Any, failures: List[str],
+        self, ws: Any, member_id: str, identities: set, group: Any, failures: List[str],
     ) -> None:
         """A service principal member counts by its application id (what an M2M
         caller's identity is). It is no user name: it gets no owner approvals."""
         try:
             principal = ws.service_principals.get(member_id)
-        except Exception:
-            logger.warning(
-                "Failed to read a service principal in group %s",
-                getattr(group, 'display_name', None), exc_info=True,
-            )
-            failures.append(member_id)
+        except Exception as e:
+            if _is_not_found(e):
+                logger.warning(
+                    "A service principal in group %s is not in the workspace: skipped",
+                    getattr(group, 'display_name', None),
+                )
+                return
+            self._member_read_failed('a service principal', group, failures)
             return
         application_id = getattr(principal, 'application_id', None) if principal else None
         if isinstance(application_id, str) and application_id.strip():
             identities.add(application_id.strip().lower())
 
-    @staticmethod
     def _add_user(
-        ws: Any, member_id: str, user_names: List[str], identities: set,
+        self, ws: Any, member_id: str, user_names: List[str], identities: set,
         group: Any, kind: Optional[str], failures: List[str],
     ) -> bool:
-        """Add the user ``member_id``; ``False`` when it isn't a user that could be read."""
+        """Add the user ``member_id``; ``False`` when it may be a group instead (a
+        member without ``$ref`` the workspace has no user for)."""
         try:
             user = ws.users.get(member_id)
-        except Exception:
+        except Exception as e:
+            if not _is_not_found(e):
+                self._member_read_failed('a member', group, failures)
+                return True
             if kind == 'users':
+                # A user the workspace doesn't have (#1865): skipped, no failure
                 logger.warning(
-                    "Failed to resolve a member of group %s", getattr(group, 'display_name', None),
-                    exc_info=True,
+                    "A member of group %s is not in the workspace: skipped",
+                    getattr(group, 'display_name', None),
                 )
-                failures.append(member_id)
                 return True
             return False
         user_name = str(getattr(user, 'user_name', None) or '').strip() if user else ''

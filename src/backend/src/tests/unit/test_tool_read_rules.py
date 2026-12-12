@@ -726,8 +726,10 @@ def test_readable_ids_read_only_the_rule_columns(world):
     finally:
         event.remove(engine, 'before_cursor_execute', _count)
     assert ids == {world.p['published'].id}
-    assert len(statements) == 1, statements
-    assert 'data_products.name' not in statements[0]
+    # The savepoint's own statements aren't queries: count the SELECTs only.
+    selects = [s for s in statements if s.lstrip().upper().startswith('SELECT')]
+    assert len(selects) == 1, statements
+    assert 'data_products.name' not in selects[0]
 
 
 def test_app_state_published_count_follows_the_read_rule(world):
@@ -1034,3 +1036,50 @@ def test_a_failing_product_rule_denies_the_read(world, monkeypatch):
     res = _call(world, 'owner', 'get_data_product', product_id=draft.id)
     assert res.success is False and res.error.endswith('not found')
     assert res.denied_reason == NOT_READABLE
+
+
+class TestReadableIdLookupsInASavepoint:
+    """``readable_ids`` and ``readable_asset_ids`` run in savepoints (#1805): a failed
+    lookup fails closed without aborting the transaction the tools use after it."""
+
+    class _FailingQueryDb:
+        """A session whose ``query`` fails the way a Postgres statement does."""
+
+        def __init__(self, db):
+            self._db = db
+
+        def __getattr__(self, name):
+            return getattr(self._db, name)
+
+        def query(self, *entities):
+            from sqlalchemy import text
+
+            self._db.execute(text('SELECT * FROM no_such_table'))
+
+    def test_a_failing_product_lookup_fails_closed(self, db_session):
+        from sqlalchemy import text
+
+        from src.tests.helpers import postgres_aborts
+        from src.tools import read_access
+
+        ctx = ToolContext(db=self._FailingQueryDb(db_session), settings=MagicMock(),
+                          caller=CONSUMER)
+        with postgres_aborts(db_session):
+            assert read_access.readable_ids(ctx, read_access.PRODUCT_TYPE) == set()
+            assert db_session.execute(text('SELECT 1')).scalar() == 1
+
+    def test_a_failing_asset_lookup_fails_closed(self, db_session):
+        from sqlalchemy import text
+
+        from src.tests.helpers import postgres_aborts
+        from src.tools import read_access
+
+        class _FailingManager:
+            def readable_asset_ids(self, db, **kwargs):
+                db.execute(text('SELECT * FROM no_such_table'))
+
+        ctx = ToolContext(db=db_session, settings=MagicMock(), caller=CONSUMER,
+                          search_manager=_FailingManager())
+        with postgres_aborts(db_session):
+            assert read_access.readable_asset_ids(ctx) == set()
+            assert db_session.execute(text('SELECT 1')).scalar() == 1

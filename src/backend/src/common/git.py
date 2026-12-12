@@ -599,6 +599,24 @@ class GitService:
     # The files Sync All deleted as orphans, kept with the working copy until a push
     ORPHANS_FILE = 'ontos-orphans.json'
 
+    def requeue_unpushed_commits(self) -> int:
+        """Turn the commits of the branch that the remote doesn't have back into
+        staged changes, so the next ``commit_and_push`` sends them: a commit whose
+        push failed is otherwise left behind, with nothing pending to push again.
+        The number of commits taken back (0 while the remote has no such branch)."""
+        if not self.is_cloned:
+            return 0
+        upstream = f"origin/{self._settings.GIT_BRANCH}"
+        try:
+            ahead = int(self._repo.git.rev_list('--count', f'{upstream}..HEAD').strip() or 0)
+            if ahead:
+                self._repo.git.reset('--soft', upstream)
+        except (git.GitCommandError, ValueError):
+            return 0  # an empty remote, or no commit yet
+        if ahead:
+            logger.info("Taking back %d unpushed commit(s) to push them again", ahead)
+        return ahead
+
     def record_orphans(self, paths: List[str]) -> None:
         """Add ``paths`` to the orphans Sync All deleted (kept in ``.git``, so not
         exported, and across restarts) until the next push."""

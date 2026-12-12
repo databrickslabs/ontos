@@ -1449,6 +1449,12 @@
     "indirect": {
       "description": "Persistir alterações como arquivos YAML em um repositório Git para integração com CI/CD.",
       "gitInfo": "Configure o repositório Git na guia Git. As alterações serão exportadas para o UC Volume configurado em /git-export/.",
+      "autoCommit": {
+        "label": "Commit automático",
+        "description": "Fazer commit e push das alterações exportadas periodicamente. Desativado: um administrador as revisa e envia pela aba Git.",
+        "interval": "Intervalo (segundos)",
+        "intervalInvalid": "Informe um número inteiro de segundos entre {{min}} e {{max}}."
+      },
       "label": "Modo indireto"
     },
     "manual": {

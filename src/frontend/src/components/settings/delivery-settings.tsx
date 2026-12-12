@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import DeliveryOutboxList from '@/components/settings/delivery-outbox-list';
 import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
+import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
 import { Separator } from '@/components/ui/separator';
 import { Loader2, Save, Truck } from 'lucide-react';
@@ -16,7 +17,13 @@ interface DeliveryModeSettings {
   deliveryModeIndirect: boolean;
   deliveryModeManual: boolean;
   deliveryDirectDryRun: boolean;
+  gitAutoCommit: boolean;
+  gitAutoCommitInterval: number;
 }
+
+// Seconds the auto-commit interval accepts (the backend checks the same)
+const AUTO_COMMIT_MIN = 10;
+const AUTO_COMMIT_MAX = 86400;
 
 export default function DeliverySettings() {
   const { t } = useTranslation(['settings', 'common']);
@@ -30,6 +37,8 @@ export default function DeliverySettings() {
     deliveryModeIndirect: false,
     deliveryModeManual: true,
     deliveryDirectDryRun: false,
+    gitAutoCommit: false,
+    gitAutoCommitInterval: 60,
   });
   const [isLoading, setIsLoading] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
@@ -46,6 +55,8 @@ export default function DeliverySettings() {
             deliveryModeIndirect: data.delivery_mode_indirect || false,
             deliveryModeManual: data.delivery_mode_manual ?? true,
             deliveryDirectDryRun: data.delivery_direct_dry_run || false,
+            gitAutoCommit: data.git_auto_commit || false,
+            gitAutoCommitInterval: data.git_auto_commit_interval ?? 60,
           });
         }
       } catch (error) {
@@ -56,6 +67,11 @@ export default function DeliverySettings() {
     };
     fetchSettings();
   }, []);
+
+  const intervalValid =
+    Number.isInteger(settings.gitAutoCommitInterval) &&
+    settings.gitAutoCommitInterval >= AUTO_COMMIT_MIN &&
+    settings.gitAutoCommitInterval <= AUTO_COMMIT_MAX;
 
   const handleSave = async () => {
     setIsSaving(true);
@@ -68,6 +84,9 @@ export default function DeliverySettings() {
           delivery_mode_indirect: settings.deliveryModeIndirect,
           delivery_mode_manual: settings.deliveryModeManual,
           delivery_direct_dry_run: settings.deliveryDirectDryRun,
+          git_auto_commit: settings.gitAutoCommit,
+          // The interval is only edited (and checked) while auto-commit is on
+          ...(settings.gitAutoCommit ? { git_auto_commit_interval: settings.gitAutoCommitInterval } : {}),
         }),
       });
       if (response.ok) {
@@ -177,6 +196,45 @@ export default function DeliverySettings() {
               <p className="text-sm text-muted-foreground">
                 {t('settings:delivery.indirect.gitInfo', 'Configure Git repository in the Git tab. Changes will be exported to the configured UC Volume under /git-export/.')}
               </p>
+              <div className="flex items-center justify-between">
+                <div className="space-y-0.5">
+                  <Label htmlFor="git-auto-commit" className="text-sm font-medium">
+                    {t('settings:delivery.indirect.autoCommit.label', 'Auto-commit')}
+                  </Label>
+                  <p className="text-sm text-muted-foreground">
+                    {t('settings:delivery.indirect.autoCommit.description', 'Commit and push the exported changes on a timer. Off: an admin reviews and pushes them from the Git tab.')}
+                  </p>
+                </div>
+                <Switch
+                  id="git-auto-commit"
+                  checked={settings.gitAutoCommit}
+                  onCheckedChange={(checked) => setSettings(prev => ({ ...prev, gitAutoCommit: checked }))}
+                  disabled={!hasWriteAccess || isLoading}
+                />
+              </div>
+              {settings.gitAutoCommit && (
+                <div className="space-y-1">
+                  <Label htmlFor="git-auto-commit-interval" className="text-sm">
+                    {t('settings:delivery.indirect.autoCommit.interval', 'Interval (seconds)')}
+                  </Label>
+                  <Input
+                    id="git-auto-commit-interval"
+                    type="number"
+                    min={AUTO_COMMIT_MIN}
+                    max={AUTO_COMMIT_MAX}
+                    className="w-40"
+                    value={Number.isNaN(settings.gitAutoCommitInterval) ? '' : settings.gitAutoCommitInterval}
+                    onChange={(e) => setSettings(prev => ({ ...prev, gitAutoCommitInterval: e.target.valueAsNumber }))}
+                    disabled={!hasWriteAccess || isLoading}
+                    aria-invalid={!intervalValid}
+                  />
+                  {!intervalValid && (
+                    <p className="text-sm text-destructive">
+                      {t('settings:delivery.indirect.autoCommit.intervalInvalid', 'Enter a whole number of seconds from {{min}} to {{max}}.', { min: AUTO_COMMIT_MIN, max: AUTO_COMMIT_MAX })}
+                    </p>
+                  )}
+                </div>
+              )}
             </div>
           )}
         </div>
@@ -204,7 +262,7 @@ export default function DeliverySettings() {
         </div>
         {hasWriteAccess && (
           <div className="pt-4">
-            <Button onClick={handleSave} disabled={isSaving}>
+            <Button onClick={handleSave} disabled={isSaving || (settings.gitAutoCommit && !intervalValid)}>
               {isSaving ? (
                 <Loader2 className="mr-2 h-4 w-4 animate-spin" />
               ) : (

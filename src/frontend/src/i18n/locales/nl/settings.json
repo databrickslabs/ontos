@@ -1449,6 +1449,12 @@
     "indirect": {
       "description": "Leg wijzigingen vast als YAML-bestanden in een Git-repository voor CI/CD-integratie.",
       "gitInfo": "Configureer de Git-repository op het Git-tabblad. Wijzigingen worden geëxporteerd naar het geconfigureerde UC-volume onder /git-export/.",
+      "autoCommit": {
+        "label": "Automatisch committen",
+        "description": "Geëxporteerde wijzigingen op een vast interval committen en pushen. Uit: een beheerder controleert en pusht ze via het tabblad Git.",
+        "interval": "Interval (seconden)",
+        "intervalInvalid": "Voer een geheel aantal seconden in van {{min}} tot {{max}}."
+      },
       "label": "Indirecte Modus"
     },
     "manual": {

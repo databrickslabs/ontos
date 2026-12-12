@@ -106,6 +106,20 @@ class Settings(BaseSettings):
     # Catalog volume that isn't mounted on this machine (Databricks Apps). The
     # exported files are also written to {volume}/git-export/ through the Files API.
     GIT_WORK_DIR: Optional[str] = Field(None, env='GIT_WORK_DIR')
+    # Auto-commit (#259): commit and push the working copy's changes every
+    # GIT_AUTO_COMMIT_INTERVAL seconds (10..86400). Off by default.
+    GIT_AUTO_COMMIT: bool = Field(False, env='GIT_AUTO_COMMIT')
+    GIT_AUTO_COMMIT_INTERVAL: int = Field(60, env='GIT_AUTO_COMMIT_INTERVAL')
+
+    @field_validator('GIT_AUTO_COMMIT_INTERVAL', mode='before')
+    @classmethod
+    def _auto_commit_interval_in_range(cls, value: Any) -> int:
+        """An interval out of 10..86400 (or not a number) is brought into it, so a
+        bad environment value can't block a settings save."""
+        try:
+            return min(max(int(value), 10), 86400)
+        except (TypeError, ValueError):
+            return 60
 
     # Job settings
     # Track the Databricks job cluster ID (string). Do not scan clusters.

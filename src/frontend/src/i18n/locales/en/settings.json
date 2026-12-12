@@ -1449,6 +1449,12 @@
     "indirect": {
       "description": "Persist changes as YAML files in a Git repository for CI/CD integration.",
       "gitInfo": "Configure Git repository in the Git tab. Changes will be exported to the configured UC Volume under /git-export/.",
+      "autoCommit": {
+        "label": "Auto-commit",
+        "description": "Commit and push the exported changes on a timer. Off: an admin reviews and pushes them from the Git tab.",
+        "interval": "Interval (seconds)",
+        "intervalInvalid": "Enter a whole number of seconds from {{min}} to {{max}}."
+      },
       "label": "Indirect Mode"
     },
     "manual": {

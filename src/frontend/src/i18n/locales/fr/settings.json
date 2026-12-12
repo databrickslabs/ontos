@@ -1431,6 +1431,12 @@
     "indirect": {
       "description": "Conservez les modifications sous forme de fichiers YAML dans un dépôt Git pour l'intégration CI/CD.",
       "gitInfo": "Configurez le dépôt Git dans l'onglet Git. Les modifications seront exportées vers le volume UC configuré sous /git-export/.",
+      "autoCommit": {
+        "label": "Commit automatique",
+        "description": "Committer et pousser les modifications exportées à intervalle régulier. Désactivé : un administrateur les vérifie et les pousse depuis l'onglet Git.",
+        "interval": "Intervalle (secondes)",
+        "intervalInvalid": "Saisissez un nombre entier de secondes entre {{min}} et {{max}}."
+      },
       "label": "Mode indirect"
     },
     "manual": {

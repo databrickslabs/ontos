@@ -385,7 +385,10 @@ export default function LinkSourceDialog({ isOpen, configId, masterContractId, o
             >
               <SelectTrigger>
                 {loading ? (
-                  <SkeletonLine height="h-4" width="w-1/2" />
+                  <>
+                    <span className="sr-only">{t('common:states.loading')}</span>
+                    <span aria-hidden="true"><SkeletonLine height="h-4" width="w-1/2" /></span>
+                  </>
                 ) : (
                   <SelectValue placeholder={t('mdm:link.selectSourceContract')} />
                 )}
@@ -421,7 +424,10 @@ export default function LinkSourceDialog({ isOpen, configId, masterContractId, o
                 >
                   <SelectTrigger>
                     {loadingSchema ? (
-                      <SkeletonLine height="h-4" width="w-1/2" />
+                      <>
+                        <span className="sr-only">{t('common:states.loading')}</span>
+                        <span aria-hidden="true"><SkeletonLine height="h-4" width="w-1/2" /></span>
+                      </>
                     ) : (
                       <SelectValue placeholder={t('mdm:link.selectKeyColumn')} />
                     )}

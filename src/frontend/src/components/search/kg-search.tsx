@@ -14,7 +14,7 @@ import { Switch } from '@/components/ui/switch';
 import { Label } from '@/components/ui/label';
 import { useApi } from '@/hooks/use-api';
 import { HoverCard, HoverCardContent, HoverCardTrigger } from '@/components/ui/hover-card';
-import { DialogSkeleton } from '@/components/common/list-view-skeleton';
+import { DialogSkeleton, LoadingSkeleton } from '@/components/common/list-view-skeleton';
 
 type KGItem = { value: string; type: 'resource' | 'property' };
 type Neighbor = {
@@ -90,7 +90,9 @@ const AppEntityHover: React.FC<{ iri: string; children: React.ReactNode }> = ({ 
       <HoverCardTrigger asChild>{children as any}</HoverCardTrigger>
       <HoverCardContent className="w-96 text-xs">
         {!details ? (
-          <DialogSkeleton rows={4} className="space-y-2" />
+          <LoadingSkeleton>
+            <DialogSkeleton rows={4} className="space-y-2" />
+          </LoadingSkeleton>
         ) : (
           <div className="space-y-1">
             <div className="font-medium text-sm">{details.info?.title || details.name || info.entityId}</div>
@@ -458,7 +460,9 @@ export default function KGSearch({
               {resourceLoadFailed ? (
                 <div className="text-sm text-destructive">{t('search:kg.resourceLoadFailed')}</div>
               ) : resourceDescription == null ? (
-                <DialogSkeleton rows={3} className="space-y-2" />
+                <LoadingSkeleton label={t('search:kg.resourceLoading')}>
+                  <DialogSkeleton rows={3} className="space-y-2" />
+                </LoadingSkeleton>
               ) : resourceDescription.triples.length === 0 ? (
                 <div className="text-sm text-muted-foreground">{t('search:kg.noTriples')}</div>
               ) : (

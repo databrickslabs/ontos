@@ -22,7 +22,7 @@ import { Badge } from '@/components/ui/badge';
 import { useSharedAssets, useMergedMetadata, attachSharedAsset, RichTextItem, LinkItem, DocumentItem, MetadataAttachment } from '@/hooks/use-entity-metadata';
 import { previewDocuments, rewriteImageLinks } from '@/lib/metadata-image-links';
 import { ContentSkeleton } from '@/components/common/content-skeleton';
-import { ListItemSkeleton } from '@/components/common/list-view-skeleton';
+import { ListItemSkeleton, LoadingSkeleton } from '@/components/common/list-view-skeleton';
 
 export type EntityKind = 'data_domain' | 'data_product' | 'data_contract' | 'concept' | 'collection' | 'compliance_policy' | 'asset';
 
@@ -885,7 +885,7 @@ const EntityMetadataPanel: React.FC<Props> = ({ entityId, entityType }) => {
             </DialogHeader>
             <div className="overflow-y-auto max-h-[50vh]">
               {sharedAssets.loading ? (
-                <div className="p-4"><ListItemSkeleton count={3} height="h-14" className="space-y-2" /></div>
+                <LoadingSkeleton label={t('sharedAssets.loading')} className="p-4"><ListItemSkeleton count={3} height="h-14" className="space-y-2" /></LoadingSkeleton>
               ) : (
                 <>
                   {showSharedPicker === 'rich_text' && (

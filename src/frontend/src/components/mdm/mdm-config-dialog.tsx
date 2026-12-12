@@ -1,4 +1,4 @@
-import { DialogSkeleton, SkeletonLine } from '@/components/common/list-view-skeleton';
+import { DialogSkeleton, LoadingSkeleton, SkeletonLine } from '@/components/common/list-view-skeleton';
 import { useState, useEffect, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useForm } from 'react-hook-form';
@@ -305,7 +305,10 @@ export default function MdmConfigDialog({ isOpen, onClose, onSuccess }: MdmConfi
             >
               <SelectTrigger>
                 {loading ? (
-                  <SkeletonLine height="h-4" width="w-1/2" />
+                  <>
+                    <span className="sr-only">{t('common:states.loading')}</span>
+                    <span aria-hidden="true"><SkeletonLine height="h-4" width="w-1/2" /></span>
+                  </>
                 ) : (
                   <SelectValue placeholder={t('mdm:config.selectMasterContract')} />
                 )}
@@ -334,7 +337,9 @@ export default function MdmConfigDialog({ isOpen, onClose, onSuccess }: MdmConfi
           {selectedContractId && (
             <div className="space-y-2 pt-2 border-t">
               {loadingContract ? (
-                <DialogSkeleton rows={3} />
+                <LoadingSkeleton label={t('mdm:config.loadingRules')}>
+                  <DialogSkeleton rows={3} />
+                </LoadingSkeleton>
               ) : (
                 <>
                   <Alert>

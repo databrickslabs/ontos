@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { EntitySemanticLink } from '@/types/semantic-link'
-import { Shapes } from 'lucide-react'
+import { BookOpen, Shapes } from 'lucide-react'
 
 type Props = {
   links: EntitySemanticLink[]
@@ -13,9 +13,15 @@ const isBadLabel = (label?: string) => !!label && (/^https?:\/\//i.test(label) |
 const iriTail = (iri: string) => (iri.split(/[\/#]/).pop() || iri)
 const displayLabel = (iri: string, label?: string) => isBadLabel(label) ? iriTail(iri) : (label || iriTail(iri))
 
+// The kinds a chip can name. The concept details carry the real type: the search
+// types every row 'class' or 'concept', and a glossary term is stored as a SKOS concept.
+const KNOWN_KINDS = new Set(['class', 'concept', 'property', 'individual', 'term'])
+
 export default function LinkedConceptChips({ links, onRemove, trailing }: Props) {
   const { t } = useTranslation(['semantic-models', 'common'])
   const [resolved, setResolved] = useState<Record<string, string>>({})
+  // The kind of each IRI (class, term, ...), from its concept details (#1625)
+  const [kinds, setKinds] = useState<Record<string, string>>({})
 
   useEffect(() => {
     let cancelled = false
@@ -62,6 +68,27 @@ export default function LinkedConceptChips({ links, onRemove, trailing }: Props)
     return () => { cancelled = true }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [links])
+
+  // One details read per IRI for its kind; a failed read leaves the chip without a marker
+  useEffect(() => {
+    let cancelled = false
+    const iris = Array.from(new Set((links || []).map(l => l.iri).filter(Boolean)))
+    iris.forEach(async iri => {
+      try {
+        const r = await fetch(`/api/knowledge/concepts/by-iri?iri=${encodeURIComponent(iri)}`)
+        if (!r.ok) return
+        const detail = await r.json()
+        const type = detail?.concept_type
+        if (!cancelled && typeof type === 'string' && KNOWN_KINDS.has(type)) {
+          setKinds(prev => (prev[iri] === type ? prev : { ...prev, [iri]: type }))
+        }
+      } catch {
+        // no marker for this chip
+      }
+    })
+    return () => { cancelled = true }
+  }, [links])
+
   if (!links || links.length === 0) {
     return (
       <div className="flex flex-wrap gap-2 items-center">
@@ -73,9 +100,21 @@ export default function LinkedConceptChips({ links, onRemove, trailing }: Props)
 
   return (
     <div className="flex flex-wrap gap-2 items-center">
-      {links.map((l) => (
+      {links.map((l) => {
+        const kind = kinds[l.iri]
+        const KindIcon = kind === 'term' ? BookOpen : Shapes
+        const kindLabel = kind ? t(`semantic-models:linkedConcepts.kinds.${kind}`) : undefined
+        return (
         <span key={l.id} className="inline-flex items-center gap-1 border rounded px-2 py-1 text-sm max-w-[420px] truncate">
-          <Shapes className="h-3 w-3" />
+          {/* The kind marker: a class or term icon, named by its kind on hover and for screen readers */}
+          <span
+            className="inline-flex shrink-0"
+            title={kindLabel}
+            role={kindLabel ? 'img' : undefined}
+            aria-label={kindLabel}
+          >
+            <KindIcon className="h-3 w-3" aria-hidden="true" />
+          </span>
           <a
             href={`/concepts/search?tab=kg&path=${encodeURIComponent(l.iri)}`}
             className="hover:underline truncate"
@@ -93,7 +132,8 @@ export default function LinkedConceptChips({ links, onRemove, trailing }: Props)
             </button>
           )}
         </span>
-      ))}
+        )
+      })}
       {trailing}
     </div>
   )

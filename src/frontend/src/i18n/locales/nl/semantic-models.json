@@ -465,7 +465,14 @@
   },
   "linkedConcepts": {
     "empty": "Geen businessconcepten gekoppeld",
-    "removeAria": "Conceptkoppeling verwijderen"
+    "removeAria": "Conceptkoppeling verwijderen",
+    "kinds": {
+      "class": "Klasse",
+      "term": "Term",
+      "concept": "Concept",
+      "individual": "Individu",
+      "property": "Eigenschap"
+    }
   },
   "ontologyGenerator": {
     "title": "Ontologiegenerator",

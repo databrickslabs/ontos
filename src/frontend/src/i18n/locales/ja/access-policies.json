@@ -372,6 +372,8 @@
       "column_mask": "列マスク",
       "row_filter": "行フィルター"
     },
+    "deliverBlockedSod": "職務分掌: このリリースを作成または提出したため、書き込み権限を持つ別のユーザーが配信する必要があります。",
+    "confirmBlockedSod": "職務分掌: このリリースを承認または提出したため、書き込み権限を持つ別のユーザーが適用済みを確認する必要があります。",
     "partial": "一部のみ確認済み"
   },
   "ledger": {
@@ -575,6 +577,8 @@
     "version_exists": "バージョン {{version}} はこのファミリーにすでに存在します",
     "parent_not_active": "親ポリシー {{parent}} に有効なバージョンがありません。先に有効化するか、継承を外してください",
     "connection_user_names_collide": "user_names に大文字小文字だけが異なるプリンシパル、または同じ Snowflake NAME を指す 2 つのプリンシパルがあります。プリンシパルごとに別の NAME を割り当ててください",
+    "release_deliver_separation_of_duties": "職務分掌: 作成者または提出者はこのリリースを配信できません",
+    "release_confirm_separation_of_duties": "職務分掌: このリリースを承認または提出したユーザーは、適用済みの確認ができません",
     "release_changed": "このリリースは承認後に変更されました — 下書きに戻し、再コンパイルして、もう一度レビューしてください",
     "release_not_approved": "このリリースには承認内容の記録がありません — 下書きに戻し、再コンパイルして、もう一度レビューしてください",
     "agreement_not_active": "このリリースは有効でなくなったアグリーメント（{{names}}）をプロビジョニングします — 破棄してください",

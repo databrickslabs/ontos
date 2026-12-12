@@ -372,6 +372,8 @@
       "column_mask": "Spaltenmaske",
       "row_filter": "Zeilenfilter"
     },
+    "deliverBlockedSod": "Aufgabentrennung: Sie haben diese Freigabe erstellt oder eingereicht, daher muss eine andere Person mit Schreibzugriff sie ausliefern.",
+    "confirmBlockedSod": "Aufgabentrennung: Sie haben diese Freigabe genehmigt oder eingereicht, daher muss eine andere Person mit Schreibzugriff ihre Anwendung bestätigen.",
     "partial": "Teilweise geprüft"
   },
   "ledger": {
@@ -575,6 +577,8 @@
     "version_exists": "Version {{version}} existiert in dieser Familie bereits",
     "parent_not_active": "Die Elternrichtlinie {{parent}} hat keine aktive Version — aktivieren Sie sie zuerst oder erben Sie nicht mehr von ihr",
     "connection_user_names_collide": "user_names enthält Principals, die sich nur in der Groß-/Kleinschreibung unterscheiden, oder zwei Principals auf einem Snowflake-NAME — ordnen Sie jedem Principal einen eigenen NAME zu",
+    "release_deliver_separation_of_duties": "Aufgabentrennung: Der Autor oder Einreicher kann diese Freigabe nicht ausliefern",
+    "release_confirm_separation_of_duties": "Aufgabentrennung: Wer diese Freigabe genehmigt oder eingereicht hat, kann ihre Anwendung nicht bestätigen",
     "release_changed": "Dieses Release wurde nach seiner Genehmigung geändert — setzen Sie es in den Entwurf zurück, kompilieren Sie es neu und lassen Sie es erneut prüfen",
     "release_not_approved": "Für dieses Release ist nicht festgehalten, was genehmigt wurde — setzen Sie es in den Entwurf zurück, kompilieren Sie es neu und lassen Sie es erneut prüfen",
     "agreement_not_active": "Dieses Release stellt eine Vereinbarung bereit, die nicht mehr aktiv ist ({{names}}) — verwerfen Sie es",

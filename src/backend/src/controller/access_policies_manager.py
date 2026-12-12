@@ -116,6 +116,12 @@ class AccessPolicyError(ValueError):
         self.params = dict(params or {})
 
 
+def is_author(user: Optional[str], authors: Any) -> bool:
+    """Is ``user`` one of ``authors`` (who authored or submitted the work)? Case- and space-insensitive."""
+    me = (user or "").strip().lower()
+    return bool(me) and me in {(a or "").strip().lower() for a in authors} - {""}
+
+
 def separation_of_duties(user: Optional[str], authors: Any, *, may_waive: bool, message: str, code: str,
                          no_user_message: Optional[str] = None) -> bool:
     """The one separation-of-duties rule (#1776) for policy versions and releases: an author or submitter
@@ -123,12 +129,11 @@ def separation_of_duties(user: Optional[str], authors: Any, *, may_waive: bool, 
     held directly, never through a team or applied-role override: the routes' ``_is_sod_waiver``) lets them
     anyway. Returns True when the rule was waived, so the caller puts the waiver on the record. With
     ``no_user_message``, a call without a signed-in user is refused too."""
-    me = (user or "").strip().lower()
-    if not me:
+    if not (user or "").strip():
         if no_user_message:
             raise AccessPolicyError(no_user_message, 403, code=code)
         return False
-    if me not in {(a or "").strip().lower() for a in authors} - {""}:
+    if not is_author(user, authors):
         return False
     if not may_waive:
         raise AccessPolicyError(message, 403, code=code)

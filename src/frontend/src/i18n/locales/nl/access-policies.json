@@ -372,6 +372,8 @@
       "column_mask": "Kolommasker",
       "row_filter": "Rijfilter"
     },
+    "deliverBlockedSod": "Functiescheiding: u heeft deze release samengesteld of ingediend, dus een andere gebruiker met schrijfrechten moet hem uitleveren.",
+    "confirmBlockedSod": "Functiescheiding: u heeft deze release goedgekeurd of ingediend, dus een andere gebruiker met schrijfrechten moet bevestigen dat hij is toegepast.",
     "partial": "Deels gecontroleerd"
   },
   "ledger": {
@@ -575,6 +577,8 @@
     "version_exists": "Versie {{version}} bestaat al in deze familie",
     "parent_not_active": "Het bovenliggende beleid {{parent}} heeft geen actieve versie — activeer het eerst of erf er niet meer van",
     "connection_user_names_collide": "user_names bevat principals die alleen in hoofdletters verschillen, of twee principals op dezelfde Snowflake-NAME — koppel elk principal aan zijn eigen NAME",
+    "release_deliver_separation_of_duties": "Functiescheiding: de auteur of indiener kan deze release niet uitleveren",
+    "release_confirm_separation_of_duties": "Functiescheiding: wie deze release heeft goedgekeurd of ingediend, kan niet bevestigen dat hij is toegepast",
     "release_changed": "Deze release is na de goedkeuring gewijzigd — zet hem terug naar concept, compileer opnieuw en laat hem opnieuw beoordelen",
     "release_not_approved": "Van deze release is niet vastgelegd wat er is goedgekeurd — zet hem terug naar concept, compileer opnieuw en laat hem opnieuw beoordelen",
     "agreement_not_active": "Deze release richt een overeenkomst in die niet meer actief is ({{names}}) — verwijder hem",

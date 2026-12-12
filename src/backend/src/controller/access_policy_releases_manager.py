@@ -10,8 +10,8 @@ Ontos Delivery Modes the admin picks:
 * **Indirect** — Ontos YAML in the Git repo (``AccessPolicyReleaseFileModel``).
 * **Manual** — an admin notification with a SQL runbook.
 
-Indirect / Manual releases stay ``delivered`` until an admin confirms they were
-applied; only then does the ledger change. *Applying* grants and *tracking*
+Indirect / Manual releases stay ``delivered`` until a Read/Write user (not their approver or
+submitter) confirms they were applied; only then does the ledger change. *Applying* grants and *tracking*
 them are separate: the ledger is what drives time-bound (GDPR) revocation —
 :meth:`PolicyReleaseManager.revoke_expired` ships expired grants as a revocation
 release through the same Delivery Modes.
@@ -41,6 +41,7 @@ from src.controller.access_policies_manager import (
     STATUS_NEEDS_REVIEW,
     AccessPoliciesManager,
     AccessPolicyError,
+    is_author,
     log_timeline,
     separation_of_duties,
 )
@@ -434,6 +435,16 @@ class PolicyReleaseManager:
         return row
 
     @staticmethod
+    def is_author_or_submitter(row: AccessPolicyReleaseDb, user: Optional[str]) -> bool:
+        """Separation of duties: the user who compiled or submitted a release may not deliver it by hand."""
+        return is_author(user, (row.created_by, row.submitted_by))
+
+    @staticmethod
+    def is_approver_or_submitter(row: AccessPolicyReleaseDb, user: Optional[str]) -> bool:
+        """Separation of duties: the user who approved or submitted a release may not confirm it applied (#1775)."""
+        return is_author(user, (row.approved_by, row.submitted_by))
+
+    @staticmethod
     def _is_empty(row: AccessPolicyReleaseDb) -> bool:
         ch = row.changes or {}
         return not (ch.get("add") or ch.get("remove") or ch.get("update") or ch.get("untrack"))
@@ -633,7 +644,8 @@ class PolicyReleaseManager:
 
     def confirm_applied(self, db: Session, release_id: str, user: Optional[str],
                         comment: Optional[str] = None) -> AccessPolicyReleaseDb:
-        """An admin confirms an Indirect / Manual release was applied on the target → update the ledger."""
+        """A Read/Write user confirms an Indirect / Manual release was applied on the target → update the ledger.
+        The route checks separation of duties first (not whoever approved or submitted it, #1775)."""
         row = self.require(db, release_id)
         if row.status != R_DELIVERED:
             raise AccessPolicyError("Only delivered releases can be confirmed as applied", 409, code="confirm_status")

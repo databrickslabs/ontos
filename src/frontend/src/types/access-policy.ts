@@ -360,6 +360,10 @@ export interface AccessRelease {
   notes?: string | null;
   allowed_transitions: ReleaseStatus[];
   deliverable: boolean;
+  /** The caller compiled or submitted this release and isn't a workspace admin (#1775). */
+  delivery_blocked_by_sod?: boolean;
+  /** Separation of duties: the caller approved or submitted it, so can't confirm it applied (#1775). */
+  confirm_blocked_by_sod?: boolean;
   confirmable: boolean;
   counts: {
     add: number;

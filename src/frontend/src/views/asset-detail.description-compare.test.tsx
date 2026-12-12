@@ -7,6 +7,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { TooltipProvider } from '@/components/ui/tooltip';
 
 const get = vi.fn();
 const post = vi.fn();
@@ -66,13 +67,16 @@ const drift = {
   fields: [field('a1', 'orders'), field('c1', 'order_id')],
 };
 
+// The app wraps every page in a TooltipProvider at its root; the page's chips need one
 function renderPage() {
   return render(
-    <MemoryRouter initialEntries={['/assets/a1']}>
-      <Routes>
-        <Route path="/assets/:assetId" element={<AssetDetailView />} />
-      </Routes>
-    </MemoryRouter>,
+    <TooltipProvider>
+      <MemoryRouter initialEntries={['/assets/a1']}>
+        <Routes>
+          <Route path="/assets/:assetId" element={<AssetDetailView />} />
+        </Routes>
+      </MemoryRouter>
+    </TooltipProvider>,
   );
 }
 

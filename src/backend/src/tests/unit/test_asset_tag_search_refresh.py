@@ -196,6 +196,30 @@ class TestRenameAndDelete:
         assert pii.name not in _tag_names(index.last_for(asset.id))
 
 
+    def test_delete_refreshes_both_the_assets_and_the_other_entities(
+        self, manager, db_session, asset, pii, index, monkeypatch,
+    ):
+        # The assignments go with the tag (#1539); the assets that carried it are read
+        # before that, so they are refreshed too, next to the products and contracts.
+        product_id = str(uuid.uuid4())
+        for entity_id, entity_type in ((str(asset.id), 'asset'), (product_id, 'data_product')):
+            manager.add_tag_to_entity(
+                db_session, entity_id=entity_id, entity_type=entity_type, tag_id=pii.id,
+                assigned_value=None, user_email='alice@example.com',
+            )
+        index.calls.clear()
+        others = []
+        monkeypatch.setattr(
+            TagsManager, '_refresh_tagged_search_entries',
+            lambda _self, _db, affected: others.extend(affected),
+        )
+
+        assert manager.delete_tag(db_session, tag_id=pii.id) is True
+
+        assert pii.name not in _tag_names(index.last_for(asset.id))
+        assert (product_id, 'data_product') in [(str(e), t) for e, t in others]
+
+
 class _Tools:
     @staticmethod
     def context(db, permissions):

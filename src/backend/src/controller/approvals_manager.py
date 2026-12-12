@@ -1,9 +1,23 @@
-from typing import Any, Callable, Dict, List
+from typing import Any, Callable, Dict, List, Optional, Set
 from sqlalchemy.orm import Session
 
 from src.common.logging import get_logger
 
 logger = get_logger(__name__)
+
+
+def _visible_ids(db: Session, visible: Callable[[List[Any]], Set[str]], rows: List[Any],
+                 kind: str) -> Set[str]:
+    """The ids ``visible`` allows among ``rows`` (one batch); an error hides them all
+    (fail closed). Runs in a savepoint, so a failure doesn't abort the transaction."""
+    if not rows:
+        return set()
+    try:
+        with db.begin_nested():
+            return {str(i) for i in visible(rows)}
+    except Exception:
+        logger.exception("Approvals queue: visibility check failed for the %s; hiding them", kind)
+        return set()
 
 
 def _shown(db: Session, can_see: Callable[[Any], bool], row: Any) -> bool:
@@ -29,6 +43,8 @@ class ApprovalsManager:
         *,
         can_see_contract: Callable[[Any], bool],
         can_see_product: Callable[[Any], bool],
+        visible_contracts: Optional[Callable[[List[Any]], Set[str]]] = None,
+        visible_products: Optional[Callable[[List[Any]], Set[str]]] = None,
     ) -> Dict[str, List[Dict[str, Any]]]:
         """Get items awaiting approval across different entity types.
         
@@ -44,6 +60,9 @@ class ApprovalsManager:
             db: Database session
             can_see_contract: Whether the caller may see a contract row
             can_see_product: Whether the caller may see a product row
+            visible_contracts / visible_products: The same for all the rows at
+                once (the ids the caller may see), used instead of the per-row
+                check when given: the caller's facts are resolved once (#1341)
             
         Returns:
             Dict with 'contracts' and 'products' keys, each containing a list of items
@@ -62,10 +81,12 @@ class ApprovalsManager:
             q = db.query(DataContractDb).filter(lifecycle_service.category_filter(
                 db, DataContractDb, 'data_contract', ['review'],
             ))
-            for c in q.all():
-                if not lifecycle_service.awaits_review_decision(db, 'data_contract', c):
-                    continue
-                if not _shown(db, can_see_contract, c):
+            rows = [c for c in q.all()
+                    if lifecycle_service.awaits_review_decision(db, 'data_contract', c)]
+            seen = (_visible_ids(db, visible_contracts, rows, 'contracts')
+                    if visible_contracts is not None else None)
+            for c in rows:
+                if not (str(c.id) in seen if seen is not None else _shown(db, can_see_contract, c)):
                     continue
                 items['contracts'].append({
                     'id': c.id,
@@ -89,10 +110,12 @@ class ApprovalsManager:
             q = db.query(DataProductDb).filter(lifecycle_service.category_filter(
                 db, DataProductDb, 'data_product', ['review'],
             ))
-            for p in q.all():
-                if not lifecycle_service.awaits_review_decision(db, 'data_product', p):
-                    continue
-                if not _shown(db, can_see_product, p):
+            rows = [p for p in q.all()
+                    if lifecycle_service.awaits_review_decision(db, 'data_product', p)]
+            seen = (_visible_ids(db, visible_products, rows, 'products')
+                    if visible_products is not None else None)
+            for p in rows:
+                if not (str(p.id) in seen if seen is not None else _shown(db, can_see_product, p)):
                     continue
                 items['products'].append({
                     'id': p.id,

@@ -537,9 +537,9 @@ databricks-sdk==0.167.0 \
     #   -r src/backend/requirements.in
     #   mlflow-skinny
     #   mlflow-tracing
-databricks-sql-connector==4.5.0 \
-    --hash=sha256:2b73a5e3688621873cec90ef27ca367ad30a28a8c03c65472638003440a5408c \
-    --hash=sha256:69f7ac2cc35f77f78c62ffb1aa09dda3aeec3c5037b9d7eddca78ee2e81f046e
+databricks-sql-connector==4.10.0 \
+    --hash=sha256:b7c71566731126edfbd6a59266e53506d42253e4f5a3ebc762b8edcb5397e62e \
+    --hash=sha256:ee68c0214e98ccbe54b98da4990b5884a695fa4ace097d77021c1c65b617d3ff
     # via
     #   -r src/backend/requirements.in
     #   databricks-sqlalchemy

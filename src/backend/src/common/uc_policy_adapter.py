@@ -369,8 +369,10 @@ def sql_literal(value: Any) -> str:
         return "NULL"
     if isinstance(value, bool):
         return "TRUE" if value else "FALSE"
-    if isinstance(value, int) or (isinstance(value, float) and math.isfinite(value)):
-        return repr(value)
+    if isinstance(value, int):
+        return str(int(value))  # int(): an IntEnum's repr is '<E.X: 1>', not a number
+    if isinstance(value, float) and math.isfinite(value):
+        return repr(float(value))
     if isinstance(value, Decimal) and value.is_finite():
         return str(value)
     return sql_string(value)
@@ -438,6 +440,15 @@ def abac_ref(g: UCGrant) -> Dict[str, str]:
     return {"on_securable_type": on_type, "on_securable_fullname": on_name, "name": name}
 
 
+def row_filter_constant(spec: Dict[str, Any]) -> Any:
+    """The row filter's value. None would be sent as NULL, a filter that silently hides every row: refused."""
+    using = spec.get("using") or []
+    value = using[1].get("constant") if len(using) > 1 else None
+    if value is None:
+        raise ValueError(f"row filter {spec.get('name')} has no value to filter on")
+    return value
+
+
 def abac_create_sql(spec: Dict[str, Any]) -> str:
     to = ", ".join(f"`{p.replace('`', '``')}`" for p in spec["to_principals"])
     on = f"{spec['on_securable_type']} {_quote_name(spec['on_securable_fullname'])}"
@@ -446,7 +457,7 @@ def abac_create_sql(spec: Dict[str, Any]) -> str:
         body = (f"COLUMN MASK {_quote_name(spec['function_name'])} TO {to} FOR TABLES "
                 f"MATCH COLUMNS {spec['match_condition']} AS c ON COLUMN c")
     else:
-        value = sql_literal(spec["using"][1]["constant"])
+        value = sql_literal(row_filter_constant(spec))
         body = (f"ROW FILTER {_quote_name(spec['function_name'])} TO {to} FOR TABLES "
                 f"MATCH COLUMNS {spec['match_condition']} AS c USING COLUMNS (c, {value})")
     return f"CREATE POLICY `{spec['name']}` ON {on} COMMENT '{comment}' {body};"

@@ -100,6 +100,25 @@ def test_reindex_all_rebuilds_every_search_index_except_the_primary_key(pg):
     assert all(t is not None for t in summary["reindexed"].values())
 
 
+def test_reindex_fails_fast_behind_an_open_transaction_instead_of_queueing(pg):
+    """REINDEX CONCURRENTLY waits for older transactions that touch the table. An open
+    transaction (here an uncommitted ROW EXCLUSIVE lock) must not hold the job for
+    its whole timeout: lock_timeout (5 s per step) fails each step instead."""
+    schema, engine = pg
+    with engine.connect() as holder:
+        holder.execute(text(f'LOCK TABLE "{schema}".{job.TABLE} IN ROW EXCLUSIVE MODE'))
+        try:
+            summary = job.run_reindex(engine, schema, reindex_all=True)
+        finally:
+            holder.rollback()
+    assert "status" not in summary  # ran, not skipped by the advisory lock
+    rebuilds = [n for n in summary["failed"] if n in summary["reindexed"]]
+    assert rebuilds and all(summary["reindexed"][n] is None for n in rebuilds)
+    # Each step (rebuild or leftover drop) gives up after DDL_LOCK_TIMEOUT (5 s); the
+    # run does not wait out the holder.
+    assert summary["total_seconds"] < 10 * len(summary["reindexed"]) + 10
+
+
 def test_missing_table_is_a_clear_error():
     if not _PG_URL:
         pytest.skip("SEARCH_TEST_PG_URL not set")

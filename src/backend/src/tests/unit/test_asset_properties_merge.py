@@ -12,7 +12,7 @@ from src.controller.assets_manager import AssetsManager
 from src.controller.ontology_schema_manager import OntologySchemaManager
 from src.db_models.assets import AssetDb, AssetTypeDb
 from src.models.assets import (
-    METRIC_VIEW_PROPERTY, AssetUpdate, same_instant, updated_public_properties,
+    METRIC_VIEW_PROPERTY, AssetUpdate, same_instant, same_json_value, updated_public_properties,
 )
 
 TTL = Path(__file__).resolve().parents[2] / "data" / "taxonomies" / "ontos-ontology.ttl"
@@ -55,8 +55,24 @@ def test_same_instant_treats_naive_as_utc():
     aware = datetime(2026, 1, 1, 12, tzinfo=timezone.utc)
     assert same_instant(aware.replace(tzinfo=None), aware)
     assert same_instant(aware.astimezone(timezone(timedelta(hours=2))), aware)
-    assert not same_instant(aware + timedelta(microseconds=1), aware)
+    assert not same_instant(aware, aware + timedelta(microseconds=1))
+    assert not same_instant(aware + timedelta(milliseconds=1), aware)
     assert not same_instant(None, aware)
+
+
+def test_same_instant_accepts_a_millisecond_client_timestamp():
+    stored = datetime(2026, 1, 1, 12, 0, 0, 123456, tzinfo=timezone.utc)
+    assert same_instant(stored, stored.replace(microsecond=123000))
+    assert not same_instant(stored, stored.replace(microsecond=124000))
+    assert not same_instant(stored, stored.replace(microsecond=0))
+
+
+def test_same_json_value_tells_json_types_apart():
+    assert same_json_value({"a": [1, {"b": True}]}, {"a": [1, {"b": True}]})
+    assert not same_json_value({"a": 1}, {"a": True})
+    assert not same_json_value({"a": 1}, {"a": 1.0})
+    assert not same_json_value([1], [1, 2])
+    assert not same_json_value({"a": 1}, {"b": 1})
 
 
 @pytest.fixture(scope="module")

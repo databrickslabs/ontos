@@ -4,7 +4,7 @@
 clients are unchanged); ``merge`` changes only the sent keys. ``expected_updated_at``
 refuses a write based on a stale read with 409.
 """
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
@@ -109,6 +109,14 @@ class TestMerge:
         assert DESCRIPTION_SYNC_PROPERTY not in stored
         assert stored['tier'] == 'bronze'
 
+    def test_a_value_of_another_json_type_is_saved(self, client, db_session, asset):
+        """30 and 30.0, True and 1 are equal in Python, not in JSON."""
+        response = _put(client, asset, {'properties': {'retention': 30.0},
+                                        'properties_mode': 'merge'})
+
+        assert response.status_code == 200, response.text
+        assert isinstance(_stored(db_session, asset)['retention'], float)
+
     def test_an_unknown_mode_is_refused(self, client, db_session, asset):
         response = _put(client, asset, {'properties': {'tier': 'x'}, 'properties_mode': 'patch'})
 
@@ -135,10 +143,38 @@ class TestExpectedUpdatedAt:
         assert _stored(db_session, asset)['tier'] == 'silver'
 
     def test_the_same_instant_in_another_offset_matches(self, client, db_session, asset):
-        other_offset = READ_AT.astimezone(timezone.utc).replace(tzinfo=None).isoformat() + '+00:00'
+        other_offset = READ_AT.astimezone(timezone(timedelta(hours=2))).isoformat()
+        assert other_offset != READ_AT.isoformat()
         response = _put(client, asset, {'name': 'x', 'expected_updated_at': other_offset})
 
         assert response.status_code == 200, response.text
+
+    def test_a_millisecond_timestamp_of_the_read_matches(self, client, db_session, asset):
+        """A JavaScript Date keeps milliseconds only."""
+        millis = READ_AT.replace(microsecond=123000).isoformat()
+        response = _put(client, asset, {'name': 'x', 'expected_updated_at': millis})
+
+        assert response.status_code == 200, response.text
+
+    def test_another_millisecond_does_not_match(self, client, db_session, asset):
+        other = READ_AT.replace(microsecond=124000).isoformat()
+        response = _put(client, asset, {'name': 'x', 'expected_updated_at': other})
+
+        assert response.status_code == 409, response.text
+
+    def test_a_domain_change_moves_updated_at(self, client, db_session, asset):
+        from src.db_models.data_domains import DataDomain
+
+        domain = DataDomain(name='Sales 1629', created_by='test')
+        db_session.add(domain)
+        db_session.flush()
+        first = _put(client, asset, {'domain_ids': [str(domain.id)],
+                                     'primary_domain_id': str(domain.id)})
+        assert first.status_code == 200, first.text
+
+        assert first.json()['updated_at'] != READ_AT.isoformat().replace('+00:00', 'Z')
+        stale = _put(client, asset, {'name': 'x', 'expected_updated_at': READ_AT.isoformat()})
+        assert stale.status_code == 409, stale.text
 
     def test_a_concurrent_update_makes_the_stale_one_fail(
             self, client, db_session, asset, monkeypatch):

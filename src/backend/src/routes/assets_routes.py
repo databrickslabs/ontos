@@ -565,9 +565,12 @@ def _save_asset_edit(
         .with_for_update().populate_existing().one_or_none()
     )
     previous_description = existing.description if existing is not None else None
-    if existing is not None:
-        # Before anything is written: a stale read saves nothing (409)
+    if existing is not None and asset_in.expected_updated_at is not None:
+        # Checked here, once, before anything is written: a stale read saves nothing
+        # (409). Not again in update_asset: keep_baseline below may write the row
+        # (moving updated_at) as part of this very save.
         manager.check_unchanged_since(existing, asset_in.expected_updated_at)
+        asset_in = asset_in.model_copy(update={'expected_updated_at': None})
     if existing is not None and 'description' in asset_in.model_fields_set:
         UcDescriptionSyncManager(settings).keep_baseline(db, existing)
     result = manager.update_asset(
@@ -585,6 +588,11 @@ def _save_asset_edit(
     )
     result = AssetUpdateResult(**result.model_dump(), warnings=_warnings_of(outcome))
     result.description_sync = outcome.state
+    # The write-back may have stored its outcome on the row: answer with the
+    # updated_at a next expected_updated_at must match
+    stored_at = db.query(AssetDb.updated_at).filter(AssetDb.id == asset_id).scalar()
+    if stored_at is not None:
+        result.updated_at = stored_at
     if outcome.warning:
         details["uc_description_warning"] = outcome.warning.code
     if outcome.audit:

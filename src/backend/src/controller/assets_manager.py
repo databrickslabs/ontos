@@ -2,7 +2,9 @@ from typing import Any, Callable, Dict, List, Optional
 from uuid import UUID
 
 from databricks.sdk import WorkspaceClient
+from sqlalchemy import func
 from sqlalchemy.orm import Session, object_session
+from sqlalchemy.orm.attributes import flag_modified
 from sqlalchemy.exc import IntegrityError
 
 from src.controller.entity_data_cleanup import remove_entity_rows
@@ -19,7 +21,7 @@ from src.models.assets import (
     AssetRelationshipCreate, AssetRelationshipRead,
     PaginatedAssetSummary,
     DeletePreviewItem, CascadeDeleteResult,
-    PHYSICAL_TABLE_ASSET_TYPES, PROPERTIES_MODE_MERGE, public_properties, same_instant,
+    PHYSICAL_TABLE_ASSET_TYPES, PROPERTIES_MODE_MERGE, public_properties, same_instant, same_json_value,
     updated_public_properties, with_internal_properties,
 )
 from src.db_models.assets import AssetTypeDb, AssetDb, AssetRelationshipDb
@@ -544,15 +546,21 @@ class AssetsManager(SearchableAsset):
             # all: none was checked against the new type.
             stored = db_asset.properties or {}
             checked = new_public if type_changed else {
-                k: v for k, v in new_public.items() if stored.get(k, _UNSET) != v}
+                k: v for k, v in new_public.items()
+                if not same_json_value(stored.get(k, _UNSET), v)}
             self._validate_properties(db, effective_type_id, checked)
-            if new_public == (public_properties(db_asset.properties) or {}) \
-                    and asset_in.properties_mode == PROPERTIES_MODE_MERGE:
+            if asset_in.properties_mode == PROPERTIES_MODE_MERGE and same_json_value(
+                    new_public, public_properties(db_asset.properties) or {}):
                 # A merge that changes nothing is no change
                 update_data.pop('properties')
             else:
                 update_data['properties'] = with_internal_properties(
                     new_public, db_asset.properties)
+                if not same_json_value(update_data['properties'], db_asset.properties or {}):
+                    # The JSON column compares with ==, which takes 30.0 for 30 and
+                    # True for 1: set it here, marked changed, so such a change is saved
+                    db_asset.properties = update_data['properties']
+                    flag_modified(db_asset, 'properties')
         elif type_changed:
             # Omitted, the stored properties are kept: on a type change they must fit
             # the new type
@@ -579,11 +587,17 @@ class AssetsManager(SearchableAsset):
             db.refresh(updated)
             # Replace domain assignments if the caller supplied domain_ids.
             if domains_provided:
+                before = self._domain_assignment(db, updated.id)
                 entity_domain_repo.set_domains_for_entity(
                     db, entity_type="asset", entity_id=str(updated.id),
                     domain_ids=domain_ids, primary_domain_id=primary_domain_id,
                     assigned_by=current_user_id,
                 )
+                if self._domain_assignment(db, updated.id) != before:
+                    # The assignment lives in another table: mark the asset changed,
+                    # so an expected_updated_at read before it no longer matches
+                    updated.updated_at = func.now()
+                    db.flush()
             updated = self._asset_repo.get_with_relationships(db, updated.id)
             logger.info(f"Updated asset '{updated.name}' (id: {asset_id})")
             if 'description' in update_data:
@@ -611,6 +625,13 @@ class AssetsManager(SearchableAsset):
             if "unique constraint" in str(e).lower():
                 raise ConflictError("Asset identity conflict.")
             raise
+
+    @staticmethod
+    def _domain_assignment(db: Session, asset_id) -> tuple:
+        """The asset's assigned domains and which is primary, comparable."""
+        rows = entity_domain_repo.get_associations_for_entity(
+            db, entity_type="asset", entity_id=str(asset_id))
+        return tuple(sorted((str(r.domain_id), bool(r.is_primary)) for r in rows))
 
     @staticmethod
     def check_unchanged_since(db_asset: AssetDb, expected_updated_at) -> None:

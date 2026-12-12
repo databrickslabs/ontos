@@ -619,14 +619,33 @@ def updated_public_properties(
 
 
 def same_instant(a: Optional[datetime], b: Optional[datetime]) -> bool:
-    """Whether two timestamps are the same instant; a naive one is taken as UTC."""
+    """Whether ``b`` (a client's ``expected_updated_at``) is the instant ``a``.
+
+    A naive timestamp is taken as UTC. A ``b`` without sub-millisecond digits
+    matches ``a`` cut to milliseconds: a client that keeps timestamps in
+    milliseconds (a JavaScript ``Date``) loses the microseconds Postgres stores.
+    """
     if a is None or b is None:
         return a is b
 
     def utc(value: datetime) -> datetime:
         return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
 
-    return utc(a) == utc(b)
+    a, b = utc(a), utc(b)
+    if a == b:
+        return True
+    return b.microsecond % 1000 == 0 and a.replace(microsecond=a.microsecond // 1000 * 1000) == b
+
+
+def same_json_value(a: Any, b: Any) -> bool:
+    """Equality of JSON values that tells types apart (``True`` is not ``1``, ``1`` not ``1.0``)."""
+    if type(a) is not type(b):
+        return False
+    if isinstance(a, dict):
+        return a.keys() == b.keys() and all(same_json_value(a[k], b[k]) for k in a)
+    if isinstance(a, list):
+        return len(a) == len(b) and all(same_json_value(x, y) for x, y in zip(a, b))
+    return a == b
 
 
 class AssetStatus(str, Enum):

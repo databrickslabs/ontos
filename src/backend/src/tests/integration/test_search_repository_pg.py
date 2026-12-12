@@ -115,9 +115,15 @@ def test_status_filter_exact(seeded):
 
 
 def test_permission_filter_by_feature(seeded):
+    # Result rows omit feature_id on purpose (it duplicates type; see
+    # _row_to_result and search_scoring._to_result), so the feature filter is
+    # checked through each row's type.
     out = repo.search(seeded, "*", allowed_features=["data-products"])
     assert out["total_count"] == 2
-    assert all(r["feature_id"] == "data-products" for r in out["results"])
+    assert all(r["type"] == "data-product" for r in out["results"])
+    out = repo.search(seeded, "*", allowed_features=["data-contracts"])
+    assert out["total_count"] == 1
+    assert all(r["type"] == "data-contract" for r in out["results"])
 
 
 def test_facets(seeded):

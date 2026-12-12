@@ -692,7 +692,9 @@ _PENDING_EMBEDDING = (
 REJECTED_HASH_PREFIX = "rejected:"
 
 
-def claim_pending_embeddings(db: Session, limit: int, lease_seconds: float = 300.0) -> List[Dict[str, Any]]:
+def claim_pending_embeddings(
+    db: Session, limit: int, lease_seconds: float = 300.0,
+) -> List[Dict[str, Any]]:
     """Lease up to ``limit`` pending rows, oldest first, and return them.
 
     The lease is a timestamp, not a row lock: the caller commits right away and
@@ -733,9 +735,13 @@ def store_embeddings(db: Session, results: Iterable[Dict[str, Any]], engine: Sea
                    f"embedded_at = clock_timestamp() {guard}")
             params["h"] = REJECTED_HASH_PREFIX + r["hash"]
         elif r.get("vector") is None:
-            sql = f"UPDATE search_documents SET embedded_at = clock_timestamp(), embedding_hash = :h {guard}"
+            sql = (
+                f"UPDATE search_documents SET embedded_at = clock_timestamp(), "
+                f"embedding_hash = :h {guard}"
+            )
         else:
-            sql = (f"UPDATE search_documents SET embedding = CAST(:v AS {vec_type}), embedding_hash = :h, "
+            sql = (f"UPDATE search_documents SET embedding = CAST(:v AS {vec_type}), "
+                f"embedding_hash = :h, "
                    f"embedded_at = clock_timestamp() {guard}")
             params["v"] = "[" + ",".join(repr(float(x)) for x in r["vector"]) + "]"
         n += int(db.execute(text(sql), params).rowcount or 0)
@@ -745,12 +751,16 @@ def store_embeddings(db: Session, results: Iterable[Dict[str, Any]], engine: Sea
 def release_embedding_claims(db: Session, ids: Iterable[str]) -> None:
     ids = list(ids)
     if ids:
-        db.execute(text("UPDATE search_documents SET embedding_claimed_at = NULL WHERE id = ANY(:ids)"),
+        db.execute(
+            text("UPDATE search_documents "
+                 "SET embedding_claimed_at = NULL WHERE id = ANY(:ids)"),
                    {"ids": ids})
 
 
 def count_pending_embeddings(db: Session) -> int:
-    return int(db.execute(text(f"SELECT count(*) FROM search_documents WHERE {_PENDING_EMBEDDING}")).scalar() or 0)
+    return int(db.execute(text(
+        f"SELECT count(*) FROM search_documents "
+        f"WHERE {_PENDING_EMBEDDING}")).scalar() or 0)
 
 
 def vector_rank(
@@ -761,13 +771,17 @@ def vector_rank(
     engine: Optional[SearchEngine] = None,
     type_filter: Optional[str] = None,
     filters: Optional[Dict[str, Optional[str]]] = None,
-    allowed_features: Optional[Iterable[str]] = None,
+    allowed_features: Iterable[str],
     limit: int = 100,
 ) -> List[tuple[str, float]]:
     """Semantic ranked list ``[(id, cosine similarity)]``, best first, over rows
     that have an embedding. Uses the engine's ANN index (HNSW / lakebase_ann)
     via ``ORDER BY embedding <=> :q LIMIT``; same filters, permissions and
     disabled types as keyword search. A signal for hybrid fusion (#1061)."""
+    if allowed_features is None:
+        # None means "no feature filter" in _where: refuse it, so a caller can't skip
+        # the permission check by leaving the argument out. Pass [] to match nothing.
+        raise ValueError("vector_rank needs allowed_features (pass [] to match nothing)")
     if engine is None or not engine.embedding_dim or not query_vector:
         return []
     config = config or _default_config()
@@ -783,7 +797,8 @@ def vector_rank(
     }
     if engine.vector_index_method == "hnsw":
         _hnsw_filtered_scan(db, limit)
-    sql = f"SELECT id, 1 - ({dist}) AS sim FROM search_documents{where} ORDER BY {dist} LIMIT :vr_limit"
+    sql = (f"SELECT id, 1 - ({dist}) AS sim "
+        f"FROM search_documents{where} ORDER BY {dist} LIMIT :vr_limit")
     ranked = [(r._mapping["id"], float(r._mapping["sim"])) for r in db.execute(text(sql), params)]
     return sorted(ranked, key=lambda r: -r[1])  # relaxed_order may return near-ties out of order
 
@@ -796,7 +811,9 @@ def _hnsw_filtered_scan(db: Session, limit: int) -> None:
     larger ``ef_search`` also helps older versions. Transaction-local."""
     try:
         with db.begin_nested():
-            db.execute(text("SELECT set_config('hnsw.ef_search', :ef, true)"), {"ef": str(min(1000, max(40, limit)))})
+            db.execute(
+                text("SELECT set_config('hnsw.ef_search', :ef, true)"),
+                {"ef": str(min(1000, max(40, limit)))})
         with db.begin_nested():
             db.execute(text("SELECT set_config('hnsw.iterative_scan', 'relaxed_order', true)"))
     except Exception as e:  # pgvector < 0.8: no iterative scan
@@ -812,7 +829,9 @@ def replace_all(db: Session, items: Iterable[SearchIndexItem]) -> int:
     if db.get_bind().dialect.name == "postgresql":
         db.execute(text("SELECT pg_advisory_xact_lock(:k)"), {"k": SEARCH_REBUILD_LOCK_KEY})
     rows = list(items)
-    db.execute(text("DELETE FROM search_documents WHERE NOT (id = ANY(:ids))"), {"ids": [it.id for it in rows]})
+    db.execute(
+        text("DELETE FROM search_documents WHERE NOT (id = ANY(:ids))"),
+        {"ids": [it.id for it in rows]})
     return upsert_documents(db, rows)
 
 

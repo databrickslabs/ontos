@@ -369,6 +369,11 @@ async def shutdown_event():
     search_manager = getattr(app.state, "search_manager", None)
     if search_manager is not None:
         search_manager.stop()  # the supervisor is a daemon thread; stop() ends its loop
+        worker = getattr(search_manager.backend, "embedding_worker", None)
+        if worker is not None:
+            # Releases the claims of the batch in flight, so its rows aren't
+            # held until the lease runs out after a restart.
+            await asyncio.to_thread(worker.stop, 10)
     logger.info("Application shutdown complete.")
 
 # --- FastAPI App Instantiation (AFTER defining lifecycle functions) ---

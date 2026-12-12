@@ -162,7 +162,8 @@ def test_ann_operator_class_comes_from_its_own_extension_schema():
     """pgvector preinstalled in public, lakebase_vector created in the app schema."""
     from src.repositories.search_engine import choose_engine
     installed = {"pg_trgm", "vector", "lakebase_text", "lakebase_vector"}
-    schemas = {"vector": "public", "lakebase_vector": "app", "lakebase_text": "app", "pg_trgm": "public"}
+    schemas = {"vector": "public", "lakebase_vector": "app",
+        "lakebase_text": "app", "pg_trgm": "public"}
     lakebase = choose_engine("auto", installed, schemas)
     assert lakebase.vector_index_method == "lakebase_ann"
     assert lakebase.vector_opclass() == '"app".vector_cosine_ops'

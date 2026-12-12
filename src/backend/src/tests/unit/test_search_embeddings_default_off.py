@@ -15,7 +15,8 @@ def test_the_endpoint_is_unset_by_default():
 
 
 def test_no_endpoint_means_no_embedder():
-    assert search_embeddings.create_embedder(SimpleNamespace(SEARCH_EMBEDDING_ENDPOINT=None)) is None
+    assert search_embeddings.create_embedder(
+        SimpleNamespace(SEARCH_EMBEDDING_ENDPOINT=None)) is None
 
 
 def test_no_embedder_means_no_worker_even_with_a_vector_engine(monkeypatch):

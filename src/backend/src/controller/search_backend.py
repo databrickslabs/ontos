@@ -280,13 +280,15 @@ class PostgresBackend(SearchBackend):
             worker = PostgresBackend._embedding_workers.get(self._session_factory)
             if worker is None:
                 worker = EmbeddingWorker(
-                    self._session_factory, self.engine, self._embedder, batch_size=self._embedding_batch_size,
+                    self._session_factory, self.engine, self._embedder,
+                    batch_size=self._embedding_batch_size,
                 )
                 PostgresBackend._embedding_workers[self._session_factory] = worker
         self.embedding_worker = worker
         worker.start()
         logger.info(
-            f"Semantic search on ({self.engine.vector_index_method}, {self.engine.embedding_dim} dims, "
+            f"Semantic search on ({self.engine.vector_index_method}, "
+            f"{self.engine.embedding_dim} dims, "
             f"endpoint {getattr(self._embedder, 'endpoint', '?')})."
         )
 
@@ -294,7 +296,7 @@ class PostgresBackend(SearchBackend):
     def semantic_enabled(self) -> bool:
         return self._query_vectors is not None
 
-    def vector_rank(self, query, *, type_filter=None, filters=None, allowed_features=None,
+    def vector_rank(self, query, *, type_filter=None, filters=None, allowed_features,
                     limit=100) -> List[Tuple[str, float]]:
         """Semantic ranked list (``[]`` when semantic search is off or fails); input
         for hybrid fusion (#1061). The query is embedded once and cached briefly."""

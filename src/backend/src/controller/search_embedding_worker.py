@@ -93,7 +93,10 @@ class EmbeddingWorker:
             return 0
         try:
             model = getattr(self._embedder, "endpoint", "") or ""
-            texts = {r["id"]: embedding_text(r["title"], r["description"], r["aux_text"]) for r in rows}
+            texts = {
+                r["id"]: embedding_text(r["title"], r["description"], r["aux_text"])
+                for r in rows
+            }
             hashes = {i: text_hash(t, model) for i, t in texts.items()}
             results, todo = [], []
             for r in rows:
@@ -105,7 +108,9 @@ class EmbeddingWorker:
                 else:
                     todo.append(res)
             for res, vec in zip(todo, self._embed([texts[res["id"]] for res in todo])):
-                results.append({**res, "vector": vec} if vec is not None else {**res, "rejected": True})
+                results.append(
+                    {**res, "vector": vec} if vec is not None else {**res, "rejected": True}
+                )
             with self._session_factory() as db:
                 repo.store_embeddings(db, results, self._engine)
         finally:
@@ -114,7 +119,9 @@ class EmbeddingWorker:
         with self._lock:
             self.embedded += sum(1 for r in results if r.get("vector") is not None)
             self.rejected += sum(1 for r in results if r.get("rejected"))
-            self.unchanged += sum(1 for r in results if r.get("vector") is None and not r.get("rejected"))
+            self.unchanged += sum(
+                1 for r in results if r.get("vector") is None and not r.get("rejected")
+            )
         return len(rows)
 
     def _embed(self, texts):
@@ -125,13 +132,21 @@ class EmbeddingWorker:
         if not texts:
             return []
         try:
-            return self._embedder.embed(texts)
+            vectors = self._embedder.embed(texts)
         except Exception as e:
             if not is_input_rejection(e):
                 raise
             if len(texts) == 1:
                 logger.warning(f"Search embedding: endpoint rejected a document, skipping it: {e}")
                 return [None]
+        else:
+            # zip() in run_batch would silently leave the missing rows pending
+            # at the head of the queue.
+            if len(vectors) != len(texts):
+                raise RuntimeError(
+                    f"embedding endpoint returned {len(vectors)} vectors for {len(texts)} texts"
+                )
+            return vectors
         out = []
         for t in texts:
             out.extend(self._embed([t]))

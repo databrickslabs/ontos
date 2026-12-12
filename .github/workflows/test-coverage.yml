@@ -157,7 +157,7 @@ jobs:
         # connectivity first; otherwise this job could go green without running them.
         working-directory: ./src
         run: |
-          hatch -e dev run python -c "import os, sqlalchemy as sa; e = sa.create_engine(os.environ['SEARCH_TEST_PG_URL']); c = e.connect(); print(c.execute(sa.text('select version()')).scalar()); print(sorted(r[0] for r in c.execute(sa.text(\"select name from pg_available_extensions where name in ('pg_trgm','vector')\"))))"
+          hatch -e dev run python -c "import os, sqlalchemy as sa; e = sa.create_engine(os.environ['SEARCH_TEST_PG_URL']); c = e.connect(); print(c.execute(sa.text('select version()')).scalar()); exts = sorted(r[0] for r in c.execute(sa.text(\"select name from pg_available_extensions where name in ('pg_trgm','vector')\"))); print(exts); assert exts == ['pg_trgm', 'vector'], exts"
 
       - name: Run Postgres search tests
         working-directory: ./src

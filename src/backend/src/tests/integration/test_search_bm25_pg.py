@@ -38,7 +38,7 @@ def _config():
 # Every feature the seeds use: BM25 calls must name what the caller may see (#1094 review).
 ALL_FEATURES = [
     "assets", "compliance", "data-contracts", "data-products", "glossary", "projects",
-    "semantic-models",
+    "semantic-models", "teams",
 ]
 
 

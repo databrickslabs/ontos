@@ -24,7 +24,7 @@ _LAKEBASE_URL = os.environ.get("SEARCH_TEST_LAKEBASE_URL")
 # Every feature the seeds use: BM25 calls must name what the caller may see.
 ALL_FEATURES = [
     "assets", "compliance", "data-contracts", "data-products", "glossary", "projects",
-    "semantic-models",
+    "semantic-models", "teams",
 ]
 
 _JOB = (

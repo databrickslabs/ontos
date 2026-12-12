@@ -37,7 +37,10 @@ VALID_ENGINES = ("auto", "pg", "lakebase")
 TITLE_TRGM_INDEX = "ix_search_documents_title_trgm"
 # Embedding ANN index (#1060): HNSW (pgvector) on pg, lakebase_ann on lakebase.
 # Separate names, so switching engine replaces one with the other.
-EMBEDDING_INDEXES = {"hnsw": "ix_search_documents_embedding_hnsw", "lakebase_ann": "ix_search_documents_embedding_ann"}
+EMBEDDING_INDEXES = {
+    "hnsw": "ix_search_documents_embedding_hnsw",
+    "lakebase_ann": "ix_search_documents_embedding_ann",
+}
 # lakebase engine: one lakebase_bm25 index per field tsvector (#1059).
 BM25_INDEXES = {
     col: f"ix_search_documents_{col}_bm25" for col in ("title_tsv", "description_tsv", "aux_tsv")
@@ -81,7 +84,8 @@ class SearchEngine:
     def vector_index_method(self) -> str:
         """lakebase_ann (storage-backed, survives scale-to-zero) where Lakebase
         Search is on, pgvector HNSW everywhere else."""
-        return "lakebase_ann" if self.name == "lakebase" and "lakebase_vector" in self.installed else "hnsw"
+        return ("lakebase_ann" if self.name == "lakebase" and "lakebase_vector" in self.installed
+                else "hnsw")
 
     def vec(self, obj: str) -> str:
         schema = self.ext_schemas.get("vector")
@@ -268,12 +272,16 @@ def ensure_embedding_columns(session_factory: Callable, engine: SearchEngine, di
                 db.commit()
                 cols["embedding"] = int(dim) if "embedding" in missing else cols["embedding"]
     except Exception as e:  # pragma: no cover - environment dependent
-        logger.warning(f"Could not add the embedding columns to search_documents; semantic search is off: {e}")
+        logger.warning(
+            f"Could not add the embedding columns to search_documents; "
+            f"semantic search is off: {e}"
+        )
         return False
     actual = cols.get("embedding")
     if int(actual) != int(dim):
         logger.error(
-            f"search_documents.embedding has {actual} dimensions but SEARCH_EMBEDDING_DIM is {dim}; "
+            f"search_documents.embedding has {actual} dimensions "
+            f"but SEARCH_EMBEDDING_DIM is {dim}; "
             "semantic search is off until they match. To switch models, drop the column "
             "(ALTER TABLE search_documents DROP COLUMN embedding) and restart: every document "
             "is embedded again."

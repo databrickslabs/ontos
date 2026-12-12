@@ -74,6 +74,9 @@ class Settings(BaseSettings):
     DATABRICKS_APP_NAME: str = Field("ontos", env='DATABRICKS_APP_NAME')  # Name of the Databricks App
     # Injected by Databricks Apps; absent in local dev
     DATABRICKS_WORKSPACE_ID: Optional[str] = Field(None, env='DATABRICKS_WORKSPACE_ID')
+    # Application (client) ID of the app's service principal. Jobs run as this identity
+    # (run_as); absent in local dev, where job creation then fails closed.
+    DATABRICKS_CLIENT_ID: Optional[str] = Field(None, env='DATABRICKS_CLIENT_ID')
 
     # Instance identity (federation / Estate Manager). When unset, both values are derived
     # from DATABRICKS_WORKSPACE_ID + DATABRICKS_APP_NAME (see compute_instance_identity).

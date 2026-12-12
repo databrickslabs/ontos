@@ -30,6 +30,10 @@ TABLE = "search_documents"
 LAKEBASE_EXTENSIONS = ("lakebase_text", "lakebase_vector")
 # Same key as the app's index maintenance lock (src/repositories/search_engine.py _index_lock).
 SEARCH_INDEX_LOCK_KEY = 866002
+# Longest the job waits for a lock (the index lock's wait for older transactions in
+# REINDEX CONCURRENTLY, or DROP INDEX CONCURRENTLY). Past it the step fails and is
+# reported in ``failed``, instead of queueing behind an open app transaction.
+DDL_LOCK_TIMEOUT = "5s"
 
 
 def _qident(name: str) -> str:
@@ -129,6 +133,9 @@ def run_reindex(engine: Engine, schema: str, *, reindex_all: bool = False) -> di
                 "schema": schema, "status": "skipped", "reindexed": {}, "failed": [],
                 "note": "another search index maintenance run holds the lock",
             }
+        # Session-scoped, not SET LOCAL: the connection is AUTOCOMMIT (REINDEX
+        # CONCURRENTLY can't run in a transaction block), so SET LOCAL would be a no-op.
+        conn.execute(text(f"SET lock_timeout = '{DDL_LOCK_TIMEOUT}'"))
         try:
             return _reindex_locked(conn, schema, reindex_all=reindex_all, started=started)
         finally:
@@ -167,11 +174,15 @@ def _reindex_locked(conn, schema: str, *, reindex_all: bool, started: float) -> 
         # A failed/interrupted REINDEX CONCURRENTLY leaves an INVALID
         # <name>_ccnew copy that still costs a write per upsert: drop it.
         for leftover in _invalid_indexes(conn, schema, f"{name}_ccnew"):
-            conn.execute(text(
-                f"DROP INDEX CONCURRENTLY IF EXISTS "
-                f"{_qident(schema)}.{_qident(leftover)}"
-            ))
-            print(f"  Dropped invalid leftover index {leftover}")
+            try:
+                conn.execute(text(
+                    f"DROP INDEX CONCURRENTLY IF EXISTS "
+                    f"{_qident(schema)}.{_qident(leftover)}"
+                ))
+                print(f"  Dropped invalid leftover index {leftover}")
+            except Exception as e:
+                failed.append(leftover)
+                print(f"  ERROR dropping {leftover}: {e}", file=sys.stderr)
 
     t0 = time.monotonic()
     conn.execute(text(f"ANALYZE {_qident(schema)}.{TABLE}"))

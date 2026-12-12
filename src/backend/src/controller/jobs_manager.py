@@ -9,6 +9,7 @@ import re
 import os
 
 import yaml
+from sqlalchemy.exc import IntegrityError
 from databricks.sdk import WorkspaceClient
 from databricks.sdk.service import jobs, compute
 from databricks.sdk.service.jobs import RunLifeCycleState, RunResultState
@@ -44,17 +45,121 @@ class ScheduleCronError(ValueError):
     never echoes the submitted value."""
     code = "jobs_schedule_cron_invalid"
 
+    def __init__(self, message: str, code: Optional[str] = None):
+        super().__init__(message)
+        if code:
+            self.code = code
+
+
+# Local validator (kept in this module; not shared with any other stack).
+# Quartz syntax per field: "*", "N", "N-M", "N/S", "*/S", and comma lists of those,
+# with month and day-of-week names. L, W and # are not accepted (stricter than Quartz).
+# A schedule must fire at most once an hour: seconds and minutes are single values.
+_QUARTZ_RANGES = {
+    "second": (0, 59), "minute": (0, 59), "hour": (0, 23),
+    "day_of_month": (1, 31), "month": (1, 12), "day_of_week": (1, 7), "year": (1970, 2099),
+}
+_QUARTZ_NAMES = {
+    "month": {m: i for i, m in enumerate(
+        ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"], 1)},
+    "day_of_week": {d: i for i, d in enumerate(
+        ["SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"], 1)},
+}
+_QUARTZ_SHAPE_MESSAGE = (
+    "schedule_cron must be a Quartz cron expression with 6 or 7 fields "
+    "(e.g. '0 30 2 * * ?')"
+)
+_CRON_TOO_FREQUENT = "jobs_schedule_cron_too_frequent"
+_NUMBER = re.compile(r"[0-9]+")
+
+
+class WorkflowConfigStaleError(Exception):
+    """The saved configuration changed after the client read it (optimistic check).
+    Nothing was written. The message carries no data."""
+    code = "jobs_config_stale"
+
+    def __init__(self):
+        super().__init__(
+            "The workflow configuration changed since you loaded it. Reload it and save again."
+        )
+
+
+class WorkflowConfigPushError(Exception):
+    """The installed job couldn't be updated with a saved configuration. The saved
+    configuration was rolled back to the version the save replaced."""
+    code = "jobs_config_push_failed"
+
+    def __init__(self):
+        super().__init__(
+            "The installed job could not be updated with this configuration. "
+            "The saved configuration was rolled back; try again."
+        )
+
+
+class JobRunAsError(RuntimeError):
+    """The app's service principal isn't known, so a job can't be created or updated
+    with run_as. Raised before any job call (fail closed)."""
+    code = "jobs_run_as_unavailable"
+
+
+def _quartz_value(token: str, lo: int, hi: int, names: Dict[str, int]) -> Optional[int]:
+    if token.upper() in names:
+        return names[token.upper()]
+    if _NUMBER.fullmatch(token) and lo <= int(token) <= hi:
+        return int(token)
+    return None
+
+
+def _quartz_field_ok(field: str, lo: int, hi: int, names: Dict[str, int]) -> bool:
+    for item in field.split(","):
+        base, _, step = item.partition("/")
+        if step and (not _NUMBER.fullmatch(step) or int(step) < 1):
+            return False
+        if base == "*":
+            continue
+        start, dash, end = base.partition("-")
+        bounds = [start, end] if dash else [start]
+        values = [_quartz_value(b, lo, hi, names) for b in bounds]
+        if any(v is None for v in values):
+            return False
+        if dash and values[0] > values[1]:
+            return False
+    return True
+
 
 def validate_quartz_cron(expr: str) -> str:
-    """Light shape check (Databricks validates the expression itself): 6 or 7
-    whitespace-separated Quartz fields (seconds first, optional year)."""
+    """Validate a Quartz cron expression (6 or 7 fields, seconds first, optional year)
+    and check that it fires at most once an hour. Returns the normalised expression.
+
+    Rejects: wrong field count, unknown or out-of-range values, both or neither of
+    day-of-month and day-of-week set to '?', and any seconds or minutes field that
+    is not a single value (for example '* * * * * ?' or '0 */30 * * * ?'). Messages
+    name the field, never the submitted value.
+    """
     if not isinstance(expr, str):
         raise ScheduleCronError("schedule_cron must be a string")
     fields = expr.split()
     if len(fields) not in (6, 7):
+        raise ScheduleCronError(_QUARTZ_SHAPE_MESSAGE)
+    second, minute, hour, dom, month, dow, *rest = fields
+    values = {
+        "second": second, "minute": minute, "hour": hour, "day_of_month": dom,
+        "month": month, "day_of_week": dow, "year": rest[0] if rest else "*",
+    }
+    for name, field in values.items():
+        if field == "?" and name in ("day_of_month", "day_of_week"):
+            continue
+        lo, hi = _QUARTZ_RANGES[name]
+        if field == "?" or not _quartz_field_ok(field, lo, hi, _QUARTZ_NAMES.get(name, {})):
+            raise ScheduleCronError(f"schedule_cron has an invalid {name.replace('_', '-')} field")
+    if (dom == "?") == (dow == "?"):
         raise ScheduleCronError(
-            "schedule_cron must be a Quartz cron expression with 6 or 7 fields "
-            "(e.g. '0 30 2 * * ?')"
+            "schedule_cron must set exactly one of day-of-month and day-of-week to '?'"
+        )
+    if not (_NUMBER.fullmatch(second) and _NUMBER.fullmatch(minute)):
+        raise ScheduleCronError(
+            "schedule_cron fires more often than hourly; the minimum interval is 1 hour",
+            code=_CRON_TOO_FREQUENT,
         )
     return " ".join(fields)
 
@@ -195,7 +300,21 @@ class JobsManager(ThreadBoundDb):
                 f"The job will be created but will fail at runtime."
             )
 
+    def _run_as(self) -> jobs.JobRunAs:
+        """Jobs run as the app's service principal. Fails closed when its application
+        ID (DATABRICKS_CLIENT_ID, injected by Databricks Apps) isn't configured."""
+        client_id = (
+            getattr(self._settings, 'DATABRICKS_CLIENT_ID', None) if self._settings else None
+        )
+        if not client_id or not str(client_id).strip():
+            raise JobRunAsError(
+                "The app service principal is not configured (DATABRICKS_CLIENT_ID); "
+                "the job was not created or updated."
+            )
+        return jobs.JobRunAs(service_principal_name=str(client_id).strip())
+
     def install_workflow(self, workflow_id: str, *, job_cluster_id: Optional[str] = None) -> int:
+        run_as = self._run_as()  # before any code deploy or job call
         wf_def = self._get_workflow_definition(workflow_id, job_cluster_id=job_cluster_id)
         self._deploy_workflow_code(workflow_id, wf_def)
 
@@ -203,7 +322,8 @@ class JobsManager(ThreadBoundDb):
         tasks = self._build_tasks_from_definition(wf_def)
         job_settings_kwargs = {
             'name': wf_def.get('name', workflow_id),
-            'tasks': tasks  # Keep as Task objects
+            'tasks': tasks,  # Keep as Task objects
+            'run_as': run_as,
         }
 
         # If YAML defines environments, convert and include them
@@ -336,12 +456,14 @@ class JobsManager(ThreadBoundDb):
         )
 
     def update_workflow(self, workflow_id: str, job_id: int, *, job_cluster_id: Optional[str] = None) -> None:
+        run_as = self._run_as()  # before any job call
         wf_def = self._get_workflow_definition(workflow_id, job_cluster_id=job_cluster_id)
-        
+
         # Build job settings with additional configuration options
         job_settings = jobs.JobSettings(
             name=wf_def.get('name'),
-            tasks=self._build_tasks_from_definition(wf_def)
+            tasks=self._build_tasks_from_definition(wf_def),
+            run_as=run_as,
         )
         
         # Include environments if defined in YAML
@@ -469,8 +591,9 @@ class JobsManager(ThreadBoundDb):
         if not inst or not getattr(inst, 'job_id', None) or not (schedule or parameters):
             return None
         job_id = int(inst.job_id)
+        run_as = self._run_as()  # before any job call
         wf_def = self._get_workflow_definition(workflow_id, job_cluster_id=None)
-        new_settings = jobs.JobSettings()
+        new_settings = jobs.JobSettings(run_as=run_as)
         fields_to_remove: List[str] = []
         if schedule:
             cron = self._resolve_schedule(workflow_id, wf_def, saved)
@@ -618,18 +741,27 @@ class JobsManager(ThreadBoundDb):
             saved, self.get_workflow_parameter_definitions(workflow_id)
         )
     
-    def update_workflow_configuration(self, workflow_id: str, configuration: Dict[str, Any]) -> WorkflowConfiguration:
+    def get_workflow_configuration_version(self, workflow_id: str) -> int:
+        """Stored version of the workflow's configuration; 0 if nothing is saved yet."""
+        return workflow_configuration_repo.get_version(self._db, workflow_id=workflow_id)
+
+    def update_workflow_configuration(
+        self, workflow_id: str, configuration: Dict[str, Any], *, expected_version: int,
+    ) -> WorkflowConfiguration:
         """Update workflow configuration in database.
-        
+
         Args:
             workflow_id: Workflow identifier
             configuration: Parameter name -> value mapping
-            
+            expected_version: The version the client read; a different stored version
+                raises WorkflowConfigStaleError.
+
         Returns:
             Updated configuration
 
         Raises:
             ValueError: ``schedule_cron`` isn't a Quartz cron expression.
+            WorkflowConfigStaleError: the configuration changed since ``expected_version``.
         """
         configuration = dict(configuration or {})
         cron = configuration.get(SCHEDULE_CRON_KEY)
@@ -640,11 +772,10 @@ class JobsManager(ThreadBoundDb):
             configuration[SCHEDULE_CRON_KEY] = validate_quartz_cron(cron)
 
         # Changes take effect on the installed job right away (scheduled runs
-        # only see the job's own schedule and parameter defaults). Pushed before
-        # saving, so a failed push leaves the old configuration in place. The
-        # schedule is pushed only when a schedule key changed, so an unrelated save
-        # never resets it. The parameter defaults are re-baked on every save, so the
-        # app's database connection, schema and version stay current in scheduled runs.
+        # only see the job's own schedule and parameter defaults). The schedule is
+        # pushed only when a schedule key changed, so an unrelated save never resets
+        # it. The parameter defaults are re-baked on every save, so the app's database
+        # connection, schema and version stay current in scheduled runs.
         current = self.get_workflow_configuration(workflow_id) or {}
 
         def changed(keys) -> bool:
@@ -652,17 +783,54 @@ class JobsManager(ThreadBoundDb):
                 _config_value(current.get(k)) != _config_value(configuration.get(k)) for k in keys
             )
 
-        self._push_job_settings(
-            workflow_id, configuration,
-            schedule=changed(_SCHEDULE_CONFIG_KEYS), parameters=True,
-        )
-
-        workflow_configuration_repo.upsert(
-            self._db,
-            workflow_id=workflow_id,
-            configuration=configuration
-        )
+        # Order: the saved configuration is committed first, then the job is updated.
+        # If the job update fails, the saved row goes back to what it was (below).
+        previous = workflow_configuration_repo.get_by_workflow_id(self._db, workflow_id=workflow_id)
+        previous_raw = previous.configuration if previous is not None else None
+        # Optimistic save: the write succeeds only if the version is still the one the
+        # client read. A stale save writes nothing and changes nothing on the job.
+        try:
+            new_version = workflow_configuration_repo.compare_and_set(
+                self._db,
+                workflow_id=workflow_id,
+                expected_version=expected_version,
+                configuration=configuration,
+            )
+        except IntegrityError:
+            # Two first saves raced: the unique workflow_id rejected the second.
+            self._db.rollback()
+            new_version = None
+        if new_version is None:
+            raise WorkflowConfigStaleError()
         self._db.commit()
+
+        try:
+            self._push_job_settings(
+                workflow_id, configuration,
+                schedule=changed(_SCHEDULE_CONFIG_KEYS), parameters=True,
+            )
+        except Exception as e:
+            # Log the exception type only: its text can carry the submitted values.
+            logger.error(
+                f"Could not update the job for workflow '{workflow_id}' "
+                f"({type(e).__name__}); restoring the saved configuration"
+            )
+            restored = workflow_configuration_repo.restore(
+                self._db,
+                workflow_id=workflow_id,
+                from_version=new_version,
+                previous_configuration=previous_raw,
+                previous_version=expected_version,
+            )
+            self._db.commit()
+            if not restored:
+                logger.error(
+                    f"Saved configuration of workflow '{workflow_id}' changed again during "
+                    "the failed save; it was left in place"
+                )
+            if isinstance(e, JobRunAsError):
+                raise  # its message says what is missing; nothing was pushed
+            raise WorkflowConfigPushError() from e
 
         # Return as Pydantic model
         config_dict = workflow_configuration_repo.get_configuration_dict(self._db, workflow_id=workflow_id)

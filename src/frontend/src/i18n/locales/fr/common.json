@@ -851,5 +851,33 @@
       "retired": "Retiré",
       "noReason": "Aucune raison enregistrée"
     }
+  },
+  "importItem": {
+    "import_failed": {
+      "DataProduct": "Impossible d'importer ce produit de données. Les journaux du serveur contiennent les détails.",
+      "DataContract": "Impossible d'importer ce contrat. Les journaux du serveur contiennent les détails."
+    },
+    "wrong_entity_kind": {
+      "DataContract": "Ignoré : il s'agit d'un contrat de données ODCS, pas d'un produit de données. Importez-le depuis la page Contrats de données.",
+      "DataProduct": "Ignoré : il s'agit d'un produit de données ODPS, pas d'un contrat de données. Importez-le depuis la page Produits de données."
+    },
+    "not_recognized": {
+      "DataProduct": "Ignoré : produit de données ODPS non reconnu (attendu : kind DataProduct ou des ports de produit).",
+      "DataContract": "Ignoré : contrat de données ODCS non reconnu (attendu : kind DataContract ou un schéma de contrat)."
+    },
+    "file_empty": {
+      "DataProduct": "Le fichier ne contient aucun produit de données.",
+      "DataContract": "Le fichier ne contient aucun contrat."
+    },
+    "duplicate_id": "Ignoré : déjà présent (même id).",
+    "id_not_adoptable": "Ignoré : l'id du fichier ne peut pas être repris (les options d'import ou une entité existante l'empêchent).",
+    "entity_not_mapping": "Non importé : l'entrée n'est pas un objet.",
+    "file_unparseable": "Impossible d'analyser le fichier. Les journaux du serveur contiennent les détails.",
+    "file_not_utf8": "Le fichier n'est pas un texte UTF-8 valide (fichier ODCS .yaml, .yml ou .json attendu).",
+    "status": {
+      "created": "Créé",
+      "skipped": "Ignoré",
+      "failed": "Échec"
+    }
   }
 }

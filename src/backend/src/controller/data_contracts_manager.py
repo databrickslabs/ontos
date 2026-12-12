@@ -4058,9 +4058,13 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
         index = 0
         for filename, entities, parse_error in parsed_files:
             if parse_error is not None:  # pragma: no cover - see above
+                # The parser's text stays in the log: it can't be translated
+                logger.warning(
+                    "Could not parse uploaded contract file %s: %s", filename, parse_error,
+                )
                 result.add(ImportItemResult(
                     index=index, source_file=filename, status="failed",
-                    message=f"Could not parse file: {parse_error}",
+                    message="Could not parse file.", code="file_unparseable",
                 ))
                 index += 1
                 continue
@@ -4069,6 +4073,7 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
                 result.add(ImportItemResult(
                     index=index, source_file=filename, status="failed",
                     message="File contained no contract entities",
+                    code="file_empty", params={"expectedKind": "DataContract"},
                 ))
                 index += 1
                 continue
@@ -4078,7 +4083,7 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
                 if not isinstance(entity, dict):
                     result.add(ImportItemResult(
                         index=index, source_file=filename, status="failed",
-                        message="Entity is not an object/mapping",
+                        message="Entity is not an object/mapping", code="entity_not_mapping",
                     ))
                     index += 1
                     continue
@@ -4094,14 +4099,17 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
                             "(kind: DataProduct), not a Data Contract. "
                             "Import it from the Data Products page."
                         )
+                        skip_code = {"code": "wrong_entity_kind", "params": {"kind": "DataProduct"}}
                     else:
                         skip_msg = (
                             "Skipped: not a recognizable ODCS Data Contract "
                             "(expected kind: DataContract or a contract schema)."
                         )
+                        skip_code = {"code": "not_recognized", "params": {"expectedKind": "DataContract"}}
                     result.add(ImportItemResult(
                         index=index, source_file=filename, source_id=source_id,
                         name=entity.get('name'), status="skipped", message=skip_msg,
+                        **skip_code,
                     ))
                     index += 1
                     continue
@@ -4119,13 +4127,14 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
                         result.add(ImportItemResult(
                             index=index, source_file=filename, source_id=source_id,
                             entity_id=canon_source, name=entity.get('name'), status="skipped",
-                            message="already present (same id)",
+                            message="already present (same id)", code="duplicate_id",
                         ))
                     else:
                         result.add(ImportItemResult(
                             index=index, source_file=filename, source_id=source_id,
                             status="skipped",
                             message="Supplied id cannot be adopted (import toggles or an existing entity prevent it).",
+                            code="id_not_adoptable",
                         ))
                     index += 1
                     continue
@@ -4185,6 +4194,7 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
                         index=index, source_file=filename, source_id=source_id,
                         name=entity.get('name'), status="failed",
                         message="Could not import this contract. See server logs for details.",
+                        code="import_failed", params={"expectedKind": "DataContract"},
                     ))
                 index += 1
 

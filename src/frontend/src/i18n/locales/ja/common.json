@@ -851,5 +851,33 @@
       "retired": "廃止",
       "noReason": "理由は記録されていません"
     }
+  },
+  "importItem": {
+    "import_failed": {
+      "DataProduct": "このデータプロダクトをインポートできませんでした。詳細はサーバーログを確認してください。",
+      "DataContract": "このコントラクトをインポートできませんでした。詳細はサーバーログを確認してください。"
+    },
+    "wrong_entity_kind": {
+      "DataContract": "スキップ: これはデータプロダクトではなく ODCS データコントラクトです。データコントラクトのページからインポートしてください。",
+      "DataProduct": "スキップ: これはデータコントラクトではなく ODPS データプロダクトです。データプロダクトのページからインポートしてください。"
+    },
+    "not_recognized": {
+      "DataProduct": "スキップ: 認識できる ODPS データプロダクトではありません (kind DataProduct またはプロダクトポートが必要です)。",
+      "DataContract": "スキップ: 認識できる ODCS データコントラクトではありません (kind DataContract またはコントラクトスキーマが必要です)。"
+    },
+    "file_empty": {
+      "DataProduct": "ファイルにデータプロダクトが含まれていません。",
+      "DataContract": "ファイルにコントラクトが含まれていません。"
+    },
+    "duplicate_id": "スキップ: すでに存在します (同じ ID)。",
+    "id_not_adoptable": "スキップ: ファイルの ID は使用できません (インポートオプションまたは既存のエンティティにより使用できません)。",
+    "entity_not_mapping": "インポートされません: エントリがオブジェクトではありません。",
+    "file_unparseable": "ファイルを解析できませんでした。詳細はサーバーログを確認してください。",
+    "file_not_utf8": "ファイルが有効な UTF-8 テキストではありません (ODCS の .yaml、.yml、.json ファイルが必要です)。",
+    "status": {
+      "created": "作成済み",
+      "skipped": "スキップ",
+      "failed": "失敗"
+    }
   }
 }

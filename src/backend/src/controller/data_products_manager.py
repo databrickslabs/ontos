@@ -194,7 +194,7 @@ from src.models.data_products import (
 )
 from src.models.assets import public_properties
 from src.models.import_results import (
-    BatchImportResult, ImportDeliveryResult, ImportItemResult,
+    BatchImportResult, ImportDeliveryResult, ImportItemResult, UnparseableImportFile,
 )
 from src.common.entity_kind import classify_import_entity, describe_import_entity
 from src.common.api_errors import CodedValueError
@@ -2527,9 +2527,9 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
             else:
                 raise ValueError(f"Unsupported file type: {filename}. Must be .yaml, .yml, or .json")
         except yaml.YAMLError as e:
-            raise ValueError(f"Invalid YAML format: {e}")
+            raise UnparseableImportFile(f"Invalid YAML format: {e}")
         except json.JSONDecodeError as e:
-            raise ValueError(f"Invalid JSON format: {e}")
+            raise UnparseableImportFile(f"Invalid JSON format: {e}")
 
         if isinstance(data, dict):
             return [data]
@@ -2598,7 +2598,19 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
         self._ensure_default_tag_namespace(parsed_files, user)
         index = 0
         for filename, data_list, parse_error in parsed_files:
+            if isinstance(parse_error, UnparseableImportFile):
+                # The parser's text stays in the log: it can't be translated
+                logger.warning(
+                    "Could not parse uploaded product file %s: %s", filename, parse_error,
+                )
+                result.add(ImportItemResult(
+                    index=index, source_file=filename, status="failed",
+                    message="Could not parse file.", code="file_unparseable",
+                ))
+                index += 1
+                continue
             if parse_error is not None:
+                # The app's own refusal (file type, top-level shape)
                 result.add(ImportItemResult(
                     index=index, source_file=filename, status="failed",
                     message=str(parse_error),
@@ -2612,6 +2624,7 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
                 result.add(ImportItemResult(
                     index=index, source_file=filename, status="failed",
                     message="File contained no data product entities",
+                    code="file_empty", params={"expectedKind": "DataProduct"},
                 ))
                 index += 1
                 continue
@@ -2621,7 +2634,7 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
                 if not isinstance(product_data, dict):
                     result.add(ImportItemResult(
                         index=index, source_file=filename, status="failed",
-                        message="Entity is not an object/mapping",
+                        message="Entity is not an object/mapping", code="entity_not_mapping",
                     ))
                     index += 1
                     continue
@@ -2637,14 +2650,17 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
                             "(kind: DataContract), not a Data Product. "
                             "Import it from the Data Contracts page."
                         )
+                        skip_code = {"code": "wrong_entity_kind", "params": {"kind": "DataContract"}}
                     else:
                         skip_msg = (
                             "Skipped: not a recognizable ODPS Data Product "
                             "(expected kind: DataProduct or product ports)."
                         )
+                        skip_code = {"code": "not_recognized", "params": {"expectedKind": "DataProduct"}}
                     result.add(ImportItemResult(
                         index=index, source_file=filename, source_id=source_id,
                         name=product_data.get('name'), status="skipped", message=skip_msg,
+                        **skip_code,
                     ))
                     index += 1
                     continue
@@ -2662,13 +2678,14 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
                         result.add(ImportItemResult(
                             index=index, source_file=filename, source_id=source_id,
                             entity_id=canon_source, name=product_data.get('name'), status="skipped",
-                            message="already present (same id)",
+                            message="already present (same id)", code="duplicate_id",
                         ))
                     else:
                         result.add(ImportItemResult(
                             index=index, source_file=filename, source_id=source_id,
                             status="skipped",
                             message="Supplied id cannot be adopted (import toggles or an existing entity prevent it).",
+                            code="id_not_adoptable",
                         ))
                     index += 1
                     continue
@@ -2746,6 +2763,7 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
                         index=index, source_file=filename, source_id=source_id,
                         name=product_data.get('name'), status="failed",
                         message="Could not import this data product. See server logs for details.",
+                        code="import_failed", params={"expectedKind": "DataProduct"},
                     ))
                 index += 1
 

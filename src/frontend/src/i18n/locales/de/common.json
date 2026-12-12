@@ -851,5 +851,33 @@
       "retired": "Stillgelegt",
       "noReason": "Kein Grund angegeben"
     }
+  },
+  "importItem": {
+    "import_failed": {
+      "DataProduct": "Dieses Datenprodukt konnte nicht importiert werden. Details stehen in den Server-Logs.",
+      "DataContract": "Dieser Vertrag konnte nicht importiert werden. Details stehen in den Server-Logs."
+    },
+    "wrong_entity_kind": {
+      "DataContract": "Übersprungen: Dies ist ein ODCS-Datenvertrag, kein Datenprodukt. Importieren Sie ihn auf der Seite „Datenverträge“.",
+      "DataProduct": "Übersprungen: Dies ist ein ODPS-Datenprodukt, kein Datenvertrag. Importieren Sie es auf der Seite „Datenprodukte“."
+    },
+    "not_recognized": {
+      "DataProduct": "Übersprungen: kein erkennbares ODPS-Datenprodukt (erwartet: kind DataProduct oder Produkt-Ports).",
+      "DataContract": "Übersprungen: kein erkennbarer ODCS-Datenvertrag (erwartet: kind DataContract oder ein Vertragsschema)."
+    },
+    "file_empty": {
+      "DataProduct": "Die Datei enthält keine Datenprodukte.",
+      "DataContract": "Die Datei enthält keine Verträge."
+    },
+    "duplicate_id": "Übersprungen: bereits vorhanden (gleiche ID).",
+    "id_not_adoptable": "Übersprungen: Die ID aus der Datei kann nicht übernommen werden (die Importoptionen oder eine vorhandene Entität verhindern es).",
+    "entity_not_mapping": "Nicht importiert: Der Eintrag ist kein Objekt.",
+    "file_unparseable": "Die Datei konnte nicht gelesen werden. Details stehen in den Server-Logs.",
+    "file_not_utf8": "Die Datei ist kein gültiger UTF-8-Text (erwartet wird eine ODCS-Datei .yaml, .yml oder .json).",
+    "status": {
+      "created": "Erstellt",
+      "skipped": "Übersprungen",
+      "failed": "Fehlgeschlagen"
+    }
   }
 }

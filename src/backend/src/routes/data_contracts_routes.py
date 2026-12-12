@@ -1845,6 +1845,7 @@ async def upload_contract(
             result.add(ImportItemResult(
                 index=result.total, source_file=safe_filename, status="failed",
                 message="File is not valid UTF-8 text (expected an ODCS .yaml, .yml or .json file).",
+                code="file_not_utf8",
             ))
 
         # Success = at least one entity created (partial success still 200 with detail).

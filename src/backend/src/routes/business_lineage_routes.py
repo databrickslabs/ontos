@@ -53,12 +53,14 @@ def build_lineage_access(request: Request, db, current_user, contracts_admin: bo
     Products use the same gate as ``GET /data-products/{id}`` (published, or
     admin/owner/team/project member). Contracts mirror the PRD #442 list
     visibility (``DataContractsManager._query_contracts``): admins see all;
-    nobody else sees another user's personal draft; otherwise a contract is
+    nobody else sees another user's personal draft (a first-stage row stamped
+    with their ``draft_owner_id``); otherwise a contract is
     visible when published (active/deprecated) or when the caller is elevated
     for its version family (draft owner or owning-team member of any version).
     Both fail closed.
     """
     from src.common.version_visibility import is_admin_only_status, is_visible_consumer
+    from src.controller.lifecycle_service import lifecycle_service
     from src.db_models.data_contracts import DataContractDb
     from src.routes.data_product_routes import _caller_can_read_product
 
@@ -89,8 +91,16 @@ def build_lineage_access(request: Request, db, current_user, contracts_admin: bo
         if contracts_admin:
             return True
         owner = getattr(row, "draft_owner_id", None)
-        if owner and str(owner).lower() not in identities:
-            return False  # someone else's personal draft
+        if (
+            owner
+            and str(owner).lower() not in identities
+            and lifecycle_service.first_stage_of_row(row, "data_contract")
+        ):
+            # Someone else's personal draft (#1372): the stamp hides a row in
+            # its lifecycle's first stage only, as in
+            # ``DataContractsManager._is_others_personal_draft``. A stamped
+            # row in any other stage follows the rules below.
+            return False
         if not is_admin_only_status(row) and is_visible_consumer(row):
             return True
         family_id = row.version_family_id or row.id

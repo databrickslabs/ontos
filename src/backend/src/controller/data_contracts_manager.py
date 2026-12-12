@@ -7736,6 +7736,39 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
             caller_team_ids=caller_team_ids,
         ))
 
+    def latest_readable_version(
+        self,
+        db,
+        family_id: str,
+        *,
+        is_admin: bool,
+        caller_email: Optional[str],
+        caller_team_ids: Optional[Set[str]],
+    ):
+        """The family's "latest" version among those the caller may read by id.
+
+        ``None`` when the family is empty or the caller can read none of it.
+        The candidates are :meth:`readable_contracts` (the by-id read rule, #1372);
+        the pick is the role-aware rank of :func:`collapse_by_family`, with the
+        in-flight versions first for an admin or a caller elevated for the family.
+        """
+        from src.common.version_visibility import collapse_by_family
+
+        family = data_contract_repo.get_family_versions(db, family_id=family_id, is_admin=True)
+        rows = self.readable_contracts(
+            db, family, is_admin=is_admin, caller_email=caller_email, caller_team_ids=caller_team_ids
+        )
+        if not rows:
+            return None
+        # Elevation is judged on the whole family, as readable_contracts does
+        elevated = is_admin or family_id in self._elevated_contract_families(
+            db, family, caller_email=caller_email, caller_team_ids=caller_team_ids
+        )
+        reps = collapse_by_family(
+            rows, elevated_family_ids={family_id} if elevated else set(), is_admin=is_admin
+        )
+        return reps[0] if reps else None
+
     def _query_contracts(
         self,
         db,

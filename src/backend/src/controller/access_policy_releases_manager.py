@@ -861,10 +861,13 @@ class PolicyReleaseManager:
         checked = set(live)
         report = uc.live_diff([g for g in managed if (g.securable_type, g.securable_name) in checked],
                               [g for g in desired if (g.securable_type, g.securable_name) in checked], live)
+        abac = sum(1 for g in desired + managed if g.securable_type == uc.ABAC_POLICY)
         report.update({"checked_at": _now().isoformat(), "securables_checked": len(checked),
-                       "truncated": truncated, "errors": errors})
-        # What wasn't read (an error, or past the cap) isn't known to be in sync: never report it as such.
-        report["partial"] = bool(errors) or truncated
+                       "truncated": truncated, "errors": errors[:50], "error_count": len(errors),
+                       "abac_unchecked": abac})
+        # What wasn't read (an error, past the cap, or ABAC policies, which live grants don't show) isn't known to be
+        # in sync: never report it as such (Isaac review).
+        report["partial"] = bool(errors) or truncated or bool(abac)
         if report["partial"]:
             report["in_sync"] = False
         row.live_diff = report

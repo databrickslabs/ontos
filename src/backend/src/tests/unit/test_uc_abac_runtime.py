@@ -81,7 +81,7 @@ def test_tag_checker_fails_closed_when_the_result_is_empty(monkeypatch):
     """No result rows (statement failed or still running) must not read as 'verified'."""
     for rows in (None, []):
         check = _checker(monkeypatch, _ws_with_rows(rows))
-        assert check("main.sales.orders", "region") is not True
+        assert check("main.sales.orders", "region") is None  # can't tell, not "no tagged column"
 
 
 def test_tag_checker_error_is_none_and_cached(monkeypatch):
@@ -178,11 +178,21 @@ def test_drop_abac_deletes_the_policy_on_its_securable():
 
 
 def test_drop_abac_missing_policy_counts_as_gone():
-    ref = {"on_securable_type": "SCHEMA", "on_securable_fullname": "main.sales", "name": "p"}
-    for err in ("Policy p does not exist", "Policy p NOT FOUND"):
+    name = "ontos_column_mask_0123456789ab"
+    ref = {"on_securable_type": "SCHEMA", "on_securable_fullname": "main.sales", "name": name}
+    for err in (f"Policy {name} does not exist", f"Policy '{name}' NOT FOUND"):
         ws = MagicMock()
         ws.policies.delete_policy.side_effect = RuntimeError(err)
-        assert _gm(ws).drop_abac_policy(ref) == {"success": True, "message": "ABAC policy p already gone"}
+        assert _gm(ws).drop_abac_policy(ref) == {"success": True, "message": f"ABAC policy {name} already gone"}
+
+
+def test_drop_abac_a_missing_container_is_not_proof_the_policy_is_gone():
+    """Isaac review: 'not found' about the schema (or one the caller can't see) kept dropping the restriction."""
+    name = "ontos_column_mask_0123456789ab"
+    ref = {"on_securable_type": "SCHEMA", "on_securable_fullname": "main.sales", "name": name}
+    ws = MagicMock()
+    ws.policies.delete_policy.side_effect = RuntimeError("Schema 'main.sales' does not exist")
+    assert _gm(ws).drop_abac_policy(ref)["success"] is False
 
 
 def test_drop_abac_other_errors_fail_so_the_restriction_stays_tracked():

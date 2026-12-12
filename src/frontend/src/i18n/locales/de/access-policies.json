@@ -371,7 +371,8 @@
     "abacKind": {
       "column_mask": "Spaltenmaske",
       "row_filter": "Zeilenfilter"
-    }
+    },
+    "partial": "Teilweise geprüft"
   },
   "ledger": {
     "hint": "Über Releases angewendete und verfolgte Berechtigungen von Ontos — Grundlage für zeitlich begrenzte (DSGVO-)Widerrufe. Außerhalb von Ontos erstellte Berechtigungen werden nicht aufgeführt.",

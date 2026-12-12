@@ -371,7 +371,8 @@
     "abacKind": {
       "column_mask": "列マスク",
       "row_filter": "行フィルター"
-    }
+    },
+    "partial": "一部のみ確認済み"
   },
   "ledger": {
     "hint": "リリースと追跡を通じて Ontos が適用した付与。期限付き（GDPR）の取り消しの基準になります。Ontos の外で作成された付与は表示されません。",

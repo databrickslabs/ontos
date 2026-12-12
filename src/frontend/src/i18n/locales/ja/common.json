@@ -832,6 +832,7 @@
       "replacement_is_self": "エンティティを自身の後継にすることはできません。",
       "replacement_not_found": "後継 {{replacementId}} が見つかりません。",
       "replacement_retired": "後継 {{replacementId}} は廃止済みです。",
+      "replacement_not_active": "後継 {{replacementId}} は承認済みでもアクティブでもありません。",
       "replacement_deprecated": "後継 {{replacementId}} は非推奨です。",
       "replacement_deprecated_replaced": "後継 {{replacementId}} は非推奨です。その後継は {{replacedBy}} です。",
       "replacement_leads_back": "後継 {{replacementId}} をたどるとこのエンティティに戻ります: {{chain}}"

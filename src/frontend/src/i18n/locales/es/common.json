@@ -832,6 +832,7 @@
       "replacement_is_self": "Una entidad no puede ser su propio reemplazo.",
       "replacement_not_found": "No se encontró el reemplazo {{replacementId}}.",
       "replacement_retired": "El reemplazo {{replacementId}} está retirado.",
+      "replacement_not_active": "El reemplazo {{replacementId}} no está aprobado ni activo.",
       "replacement_deprecated": "El reemplazo {{replacementId}} está obsoleto.",
       "replacement_deprecated_replaced": "El reemplazo {{replacementId}} está obsoleto; lo reemplaza {{replacedBy}}.",
       "replacement_leads_back": "El reemplazo {{replacementId}} lleva de vuelta a esta entidad: {{chain}}."

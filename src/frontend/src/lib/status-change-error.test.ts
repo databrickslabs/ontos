@@ -87,6 +87,34 @@ describe('statusChangeErrorText', () => {
     }, i18n.t, 'data-contracts')).toBe('A data de desativação 2026-10-18 está no passado.');
   });
 
+  it.each([
+    ['de', 'Der Ersatz p-2 ist weder genehmigt noch aktiv.'],
+    ['es', 'El reemplazo p-2 no está aprobado ni activo.'],
+    ['fr', "Le remplacement p-2 n'est ni approuvé ni actif."],
+    ['it', 'Il sostituto p-2 non è approvato né attivo.'],
+    ['ja', '後継 p-2 は承認済みでもアクティブでもありません。'],
+    ['nl', 'De vervanging p-2 is niet goedgekeurd of actief.'],
+    ['pt', 'O substituto p-2 não está aprovado nem ativo.'],
+  ])('translates a replacement that is not approved or active in %s', async (locale, text) => {
+    await i18n.changeLanguage(locale);
+
+    expect(statusChangeErrorText({
+      error: 'Replacement p-2 is not approved or active',
+      errorCode: 'replacement_not_active',
+      errorParams: { replacementId: 'p-2' },
+    }, i18n.t, 'data-products')).toBe(text);
+  });
+
+  it('has every deprecation error in every language', () => {
+    const english = i18n.getResource('en', 'common', 'deprecation.errors') as Record<string, string>;
+    const languages = Object.keys(i18n.options.resources ?? {}).filter(l => l !== 'en');
+    expect(languages.length).toBe(7);
+    for (const language of languages) {
+      const errors = i18n.getResource(language, 'common', 'deprecation.errors') as Record<string, string>;
+      expect(Object.keys(errors).sort(), language).toEqual(Object.keys(english).sort());
+    }
+  });
+
   it('keeps the English text for a deprecation code without a translation', async () => {
     await i18n.changeLanguage('pt');
 

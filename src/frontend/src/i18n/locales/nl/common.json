@@ -832,6 +832,7 @@
       "replacement_is_self": "Een entiteit kan niet haar eigen vervanging zijn.",
       "replacement_not_found": "De vervanging {{replacementId}} is niet gevonden.",
       "replacement_retired": "De vervanging {{replacementId}} is buiten gebruik.",
+      "replacement_not_active": "De vervanging {{replacementId}} is niet goedgekeurd of actief.",
       "replacement_deprecated": "De vervanging {{replacementId}} is verouderd.",
       "replacement_deprecated_replaced": "De vervanging {{replacementId}} is verouderd; ze wordt vervangen door {{replacedBy}}.",
       "replacement_leads_back": "De vervanging {{replacementId}} leidt terug naar deze entiteit: {{chain}}."

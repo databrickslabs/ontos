@@ -40,10 +40,6 @@
     "tileDenied": "Abgelehnt",
     "tileDnaco": "DNA-Coefficient",
     "tileDnacoHint": "0,0 ist der beste Wert",
-    "tileDnacoHintHover": "0,0 ist der beste Wert — Hover für Dimensionen",
-    "dnacoDimensions": "DNAco-Dimensionen",
-    "dnacoFormula": "Gesamt = 1 − ∏(1 − dₙ) = {{value}}",
-    "dnacoFormulaDescription": "Wahrscheinlichkeit einer Divergenz in ≥1 Dimension",
     "activationRequires": "Die Aktivierung erfordert, dass der DNA-Coefficient gemessen wurde und innerhalb seiner Obergrenze ({{threshold}}) liegt und dass alle erforderlichen Bestätigungen abgeschlossen sind{{affirmed}}.",
     "notYetFullyAffirmed": "(noch nicht vollständig bestätigt)",
     "cardApprovers": "Genehmiger (N-funktionales Gate)",
@@ -75,8 +71,6 @@
     "labelDecisionCriteria": "Entscheidungskriterien",
     "criterion": "Kriterium",
     "noCriteria": "Keine Kriterien — das Gate ist unbeschränkt (genehmigt jede Anfrage).",
-    "labelEvidenceSources": "Evidenzquellen",
-    "linkCatalogCommander": "{{ref}} im Catalog Commander öffnen",
     "labelGovernsConceptsHint": "Steuert Geschäftskonzepte",
     "labelPrerequisites": "Erfordert (vorausgesetzte ARs)",
     "required": "erforderlich",
@@ -116,7 +110,25 @@
     "testScopeCheck": "Prüfung des Geltungsbereichs",
     "testScopeMissing": "fehlt",
     "affirmedEarlierDraft": "Für einen älteren Entwurf bestätigt",
-    "dnaStale": "Für einen älteren Entwurf gemessen; neu berechnen"
+    "dnaStale": "Für einen älteren Entwurf gemessen; neu berechnen",
+    "cardDnaco": "DNA-Coefficient",
+    "dnaMeasuredAt": "Gemessen",
+    "labelEvidenceSlice": "Evidenz-Auswahl",
+    "noEvidenceSlice": "Keine Evidenz-Auswahl festgelegt.",
+    "labelAdmSchema": "ADM-Schema",
+    "admSchemaNone": "Nicht konfiguriert",
+    "admSchemaOverridden": "für diese AR überschrieben",
+    "evidenceObjects": "{{count}} bestimmte Objekte",
+    "evidenceAllObjects": "Alle Objekte dieser Aktionen",
+    "evidenceWindowSample": "Zeitfenster {{days}} Tage, Stichprobe {{sample}}",
+    "evidenceDomainScoped": "Auf die Domäne beschränkte Zeilen",
+    "evidenceUnscoped": "Zeilen ohne Domänen-Beschränkung",
+    "missingFunctions": "Stufe 4 benötigt einen Genehmiger für jede Funktion. Fehlend: {{functions}}.",
+    "functionNames": {
+      "business": "fachlich",
+      "technical": "technisch",
+      "governance": "Governance"
+    }
   },
   "conceptLinks": {
     "failedLink": "Konzept konnte nicht verknüpft werden",
@@ -173,11 +185,6 @@
     "evidence": "Evidenz",
     "ui": "UI"
   },
-  "sourceType": {
-    "delta_table": "Delta-Tabelle",
-    "data_product": "Datenprodukt",
-    "asset": "Asset"
-  },
   "direction": {
     "actual-exceeds-documented": "Tatsächlich übersteigt dokumentiert",
     "documented-exceeds-actual": "Dokumentiert übersteigt tatsächlich",
@@ -201,7 +208,8 @@
       "dayOfWeek": "Wochentag",
       "minuteOfHour": "Minute der Stunde",
       "recomputeFrequency": "Häufigkeit der Neuberechnung",
-      "dnaMaxThreshold": "Maximaler DNA-Coefficient für die Aktivierung"
+      "dnaMaxThreshold": "Maximaler DNA-Coefficient für die Aktivierung",
+      "admSchemaOverride": "Schema-Überschreibung (catalog.schema)"
     },
     "hints": {
       "slug": "Stabiler Schlüssel, mit dem Agenten dieses AR aufrufen. Wird von allen Versionen der Familie geteilt.",
@@ -215,7 +223,6 @@
       "domainContext": "Domain-Context",
       "decisionCriteria": "Compliance Checks",
       "domains": "Domänen",
-      "evidenceSources": "Evidenzquellen",
       "participants": "Teilnehmer",
       "requires": "Erfordert",
       "resourceRefs": "Ressourcenreferenzen",
@@ -224,18 +231,21 @@
       "tags": "Tags",
       "ownership": "Verantwortung & Projekt",
       "rule": "Regel (ODRL)",
-      "justification": "Begründung (Richtlinien-Referenz)"
+      "justification": "Begründung (Richtlinien-Referenz)",
+      "evidenceSlice": "Evidenz-Auswahl",
+      "admSchema": "ADM-Schema"
     },
     "sectionDescriptions": {
-      "decisionCriteria": "Prüfungen, die das Gate nach der Regel durchsetzt (und gegen die der DNA-Koeffizient Abweichungen misst). Jede ist ein wiederverwendbarer <strong>Compliance Check</strong>.",
-      "evidenceSources": "Binden Sie die vergangenen Entscheidungen, gegen die der DNA-Coefficient gemessen wird. Fügen Sie eine oder mehrere Quellen hinzu — eine <strong>Delta-Tabelle</strong>, ein <strong>Datenprodukt</strong> oder ein <strong>Asset</strong> (Volume-Datei, Tabelle oder View). Jede ordnet ihre Spalten über die Spaltenzuordnung den kanonischen AR-Elementen zu.",
+      "decisionCriteria": "Prüfungen, die das Gate nach der Regel durchsetzt (und gegen die der DNA-Coefficient Abweichungen misst). Jede ist ein wiederverwendbarer <strong>Compliance Check</strong>.",
       "participants": "Das N-funktionale Gate und die Überprüfung. <strong>Genehmiger</strong> zählen zum Bestätigungs-Gate. <strong>Prüfer</strong> werden im Überprüfungsprozess befragt, um zu bestätigen, dass die Relation die Realität abbildet. Ein Principal kann beides sein.",
       "requires": "Vorausgesetzte ARs: Jedes muss <strong>genehmigt</strong> aufgelöst werden, bevor dieses entscheidet. Schlüssel ist der Familien-Slug (nicht die Version), damit dieses AR weiterhin funktioniert, wenn eine Voraussetzung eine neue Version erhält. Zum Speichern muss dieses AR einen eigenen Slug haben.",
       "resourceRefs": "Woher Feldwerte stammen. Statt eines einfachen Literals hinterlegen Sie ein kanonisches Feld (<code>actor_identity</code>, <code>object_id</code>, <code>domain_context.{{keyPlaceholder}}</code>) mit einem typisierten Verweis. Eine <strong>Ontos-Entität</strong>-Referenz wird zur Auswertungszeit erneut gegen den Wissensgraphen aufgelöst, sodass der Wert aktuell bleibt, wenn sich das zugrunde liegende Konzept, Produkt oder die Domäne ändert. <strong>MCP-Tool</strong>-Referenzen rufen zur Entscheidungszeit einen Unity Catalog MCP-Dienst auf; Kriterien können mit dem aufgelösten Wert als <code>obj.ref_{{fieldPlaceholder}}</code> vergleichen (Punkte werden zu Unterstrichen, z. B. <code>obj.ref_actor_identity</code>).",
       "dnaSchedule": "Wie oft der DNA-Coefficient gegen die Evidenzquellen neu berechnet wird.",
       "domainContext": "Der begrenzte Geltungsbereich dieser Befugnis und ihre Parameter. Eine Anfrage außerhalb des Geltungsbereichs erhält no_authority; Regel und Prüfungen lesen die Parameter als ctx.<key>.",
       "rule": "Was die Befugnis erlaubt, als ODRL: <strong>Bedingungen</strong>, die gelten müssen, noch zu erfüllende <strong>Pflichten</strong> (bis dahin ist die Entscheidung <strong>bedingt</strong>, z. B. eine Mitgenehmigung) und <strong>Verbote</strong>. Mit Werten oder Variablen vergleichen (<code>ctx.threshold</code>, <code>req.market</code>).",
-      "justification": "Die Richtlinien-Referenz, auf die sich diese Authority Relation stützt. Die Gültigkeit wird angezeigt, nicht erzwungen. Klauselbezeichnungen sind Freitext; Regel und Prüfungen können sie zitieren."
+      "justification": "Die Richtlinien-Referenz, auf die sich diese Authority Relation stützt. Die Gültigkeit wird angezeigt, nicht erzwungen. Klauselbezeichnungen sind Freitext; Regel und Prüfungen können sie zitieren.",
+      "evidenceSlice": "Die vergangenen Entscheidungen, gegen die der DNA-Coefficient gemessen wird: die ADM-Beobachtungen für diese <strong>Aktionscodes</strong> im Zeitfenster. Jede Beobachtung wird aus dem gemeinsamen ADM-Schema gelesen (oder aus der Überschreibung dieser AR).",
+      "admSchema": "Das gemeinsame ADM-Schema ist der Standard für jede Authority Relation. Ein Administrator kann es für diese AR überschreiben. Die Überschreibung wird beim Speichern auf Konformität geprüft."
     },
     "fields": {
       "name": {
@@ -263,23 +273,6 @@
       "project": "Projekt",
       "noTeam": "Kein Team",
       "noProject": "Kein Projekt"
-    },
-    "evidenceSources": {
-      "type": {
-        "deltaTable": "Delta-Tabelle",
-        "dataProduct": "Datenprodukt",
-        "asset": "Asset"
-      },
-      "placeholders": {
-        "deltaTable": "catalog.schema.promotion_decisions",
-        "dataProduct": "Datenprodukt-ID",
-        "asset": "Asset-FQN (Tabelle/View/Volume)",
-        "label": "Optionales Label",
-        "columnMap": "Spaltenzuordnung (JSON)"
-      },
-      "messages": {
-        "dataProductNotYetSupported": "Datenprodukt-Quellen werden erfasst, aber für DNAco noch nicht gelesen (v1)."
-      }
     },
     "affirmations": {
       "selectRoleLabel": "Rolle auswählen…",
@@ -322,7 +315,6 @@
       "appServicePrincipal": "Service Principal der Ontos-App"
     },
     "buttons": {
-      "addEvidenceSource": "Evidenzquelle hinzufügen",
       "addParticipant": "Teilnehmer hinzufügen",
       "addPrerequisite": "Voraussetzung hinzufügen",
       "addResourceRef": "Ressourcenreferenz hinzufügen",
@@ -338,14 +330,41 @@
       "veto": "Veto"
     },
     "validation": {
-      "nameRequired": "Name ist erforderlich",
-      "invalidColumnMap": "Ungültige Spaltenzuordnung",
-      "columnMapError": "Die Spaltenzuordnung für \"{{ref}}\" muss gültiges JSON sein."
+      "nameRequired": "Name ist erforderlich"
     },
-    "immutableNotice": "Aktive und ältere Versionen sind unveränderlich. Erstelle eine neue Version, um die Definition zu ändern."
+    "immutableNotice": "Aktive und ältere Versionen sind unveränderlich. Erstellen Sie eine neue Version, um die Definition zu ändern.",
+    "admSchema": {
+      "placeholder": "Leer verwendet das gemeinsame Schema",
+      "shared": "Gemeinsames Schema: {{schema}}",
+      "sharedNotConfigured": "Kein gemeinsames Schema konfiguriert.",
+      "adminOnly": "Nur Administratoren können die Überschreibung ändern. Das wirksame Schema wird angezeigt.",
+      "invalidFormat": "Verwenden Sie catalog.schema, zum Beispiel demo.arf_adm.",
+      "nonconformant": "Die Überschreibung entspricht nicht der ADM-Teilmenge. Korrigieren Sie sie oder entfernen Sie sie."
+    },
+    "evidenceSlice": {
+      "actionCodes": "Aktionscodes",
+      "actionCodesHint": "Kleingeschriebene ADM-Aktionscodes, zum Beispiel approve. Drücken Sie Eingabe oder Komma zum Hinzufügen. Maximal {{max}}.",
+      "actionCodePlaceholder": "Aktionscode hinzufügen",
+      "objectRefs": "Objektreferenzen (optional)",
+      "objectRefsHint": "Auf genaue object_ref-Werte eingrenzen. Leer lassen, um alle Objekte dieser Aktionen zu lesen. Maximal {{max}}.",
+      "objectRefPlaceholder": "Objektreferenz hinzufügen",
+      "domainScope": "Den Domänenkontext-Geltungsbereich auf die beobachteten Zeilen anwenden",
+      "windowDays": "Zeitfenster (Tage)",
+      "sampleSize": "Stichprobengröße",
+      "removeChip": "{{value}} entfernen",
+      "invalidToast": "Prüfen Sie die Evidenz-Auswahl.",
+      "errors": {
+        "actionCodesRequired": "Fügen Sie mindestens einen Aktionscode hinzu.",
+        "actionCodesTooMany": "Verwenden Sie höchstens 20 Aktionscodes.",
+        "actionCodeInvalid": "Aktionscodes bestehen aus Kleinbuchstaben, beginnen mit einem Buchstaben und verwenden Buchstaben, Ziffern, _ oder -.",
+        "objectRefsTooMany": "Verwenden Sie höchstens 200 Objektreferenzen.",
+        "windowDaysRange": "Geben Sie eine ganze Anzahl von Tagen von {{min}} bis {{max}} ein.",
+        "sampleSizeRange": "Geben Sie eine ganze Zahl von {{min}} bis {{max}} ein."
+      }
+    }
   },
   "criteria": {
-    "description": "Abgeleitete und aggregierte Prädikate, die die Regel nicht ausdrückt. Das Gate genehmigt nur, wenn jede Prüfung besteht; eine Prüfung, die bei einer früheren Entscheidung fehlschlägt, zählt als Abweichung im DNA-Koeffizienten, gewichtet und vorzeichenbehaftet nach ihrer Richtung. Regeln lesen die Anfrage als obj.<field> / req.<key> und die Parameter als ctx.<param>.",
+    "description": "Abgeleitete und aggregierte Prädikate, die die Regel nicht ausdrückt. Das Gate genehmigt nur, wenn jede Prüfung besteht; eine Prüfung, die bei einer früheren Entscheidung fehlschlägt, zählt als Abweichung im DNA-Coefficient, gewichtet und vorzeichenbehaftet nach ihrer Richtung. Regeln lesen die Anfrage als obj.<field> / req.<key> und die Parameter als ctx.<param>.",
     "mode": {
       "raw": "Rohes ASSERT"
     },
@@ -441,9 +460,14 @@
       "saturday": "Samstag"
     },
     "descriptions": {
-      "off": "Keine automatische Neuberechnung. Der DNA-Coefficient wird nur aktualisiert, wenn Sie auf Berechnen klicken oder das AR bearbeiten.",
+      "off": "Keine automatische Neuberechnung. Der DNA-Coefficient wird nur aktualisiert, wenn Sie auf Berechnen klicken oder die AR bearbeiten.",
       "custom": "Benutzerdefinierter Zeitplan: <code>{{cron}}</code>",
       "scheduled": "Der geplante Neuberechnungsjob führt sie in diesem Takt aus (gespeichert als <code>{{cron}}</code>)."
+    },
+    "errors": {
+      "invalid": "Der Neuberechnungs-Zeitplan ist kein Quartz-Ausdruck, den der Scheduler ausführen kann. Verwenden Sie sechs oder sieben Felder, wobei die Sekunden auf 0 gesetzt sind.",
+      "tooShort": "Der Neuberechnungs-Zeitplan läuft zu oft. Verwenden Sie ein Intervall von mindestens fünf Minuten.",
+      "noUpcoming": "Der Neuberechnungs-Zeitplan hat keinen kommenden Lauf. Prüfen Sie die Tage und Monate, die er angibt."
     }
   },
   "infoHint": {
@@ -469,10 +493,10 @@
       "decisionCriteria": "Entscheidungskriterien",
       "criterion": "Kriterium",
       "empty": "—",
-      "evidenceSources": "Evidenzquellen",
-      "evidenceBinding": "Evidenzbindung",
       "justificationChain": "Begründungskette",
-      "rule": "Regel"
+      "rule": "Regel",
+      "evidenceSlice": "Evidenz-Auswahl",
+      "admSchema": "ADM-Schema"
     },
     "questionnaire": {
       "confirmation": "Bestätigung",
@@ -740,22 +764,79 @@
     }
   },
   "errors": {
-    "generic": "Etwas ist schiefgelaufen. Versuche es erneut.",
-    "immutable": "Nur Entwürfe können geändert werden. Erstelle eine neue Version, um diese Definition zu ändern.",
-    "hasHistory": "Diese Version hat Entscheidungen oder DNA-Läufe und kann nicht gelöscht werden. Zieh sie stattdessen zurück.",
-    "duplicateVersion": "Version {{version}} existiert in dieser Familie bereits. Wähle eine andere Version.",
+    "generic": "Etwas ist schiefgelaufen. Versuchen Sie es erneut.",
+    "immutable": "Nur Entwürfe können geändert werden. Erstellen Sie eine neue Version, um diese Definition zu ändern.",
+    "hasHistory": "Diese Version hat Entscheidungen oder DNA-Läufe und kann nicht gelöscht werden. Ziehen Sie sie stattdessen zurück.",
+    "duplicateVersion": "Version {{version}} existiert in dieser Familie bereits. Wählen Sie eine andere Version.",
     "invalidVersion": "Die Version muss im Format X.Y.Z vorliegen, z. B. 2.0.0.",
-    "selfAffirmation": "Du hast diese Definition zuletzt erstellt oder bearbeitet und kannst sie daher nicht bestätigen.",
-    "permissionDenied": "Du hast keine Berechtigung für diese Aktion.",
-    "dnaMaxRange": "Gib einen Wert zwischen 0 und 1 ein.",
+    "selfAffirmation": "Sie haben diese Definition zuletzt erstellt oder bearbeitet und können sie daher nicht bestätigen.",
+    "permissionDenied": "Sie haben keine Berechtigung für diese Aktion.",
+    "dnaMaxRange": "Geben Sie einen Wert zwischen 0 und 1 ein.",
     "statusConflict": {
       "no_enabled_checks": "Füge vor einer Statusänderung mindestens ein aktives Kriterium hinzu.",
-      "not_measured": "Miss den DNA-Koeffizienten, bevor du den Status änderst.",
-      "dna_stale": "Der DNA-Koeffizient wurde für einen älteren Entwurf gemessen. Berechne ihn zuerst neu.",
-      "ceiling_exceeded": "Der DNA-Koeffizient liegt über der Obergrenze. Erhöhe die Obergrenze oder verringere die Abweichung.",
+      "not_measured": "Messen Sie den DNA-Coefficient, bevor Sie den Status ändern.",
+      "dna_stale": "Der DNA-Coefficient wurde für einen älteren Entwurf gemessen. Berechnen Sie ihn zuerst neu.",
+      "ceiling_exceeded": "Der DNA-Coefficient liegt über der Obergrenze. Erhöhen Sie die Obergrenze oder verringern Sie die Abweichung.",
       "affirmations_missing": "Jeder erforderliche Teilnehmer muss bestätigen, bevor sich der Status ändert.",
-      "affirmations_stale": "Die Bestätigungen beziehen sich auf einen älteren Entwurf. Bestätige die aktuelle Definition erneut.",
+      "affirmations_stale": "Die Bestätigungen beziehen sich auf einen älteren Entwurf. Bestätigen Sie die aktuelle Definition erneut.",
       "transition_not_allowed": "Diese Statusänderung ist vom aktuellen Status aus nicht erlaubt."
     }
+  },
+  "adm": {
+    "errors": {
+      "notConfigured": "Kein ADM-Schema konfiguriert. Legen Sie es unter Einstellungen > Reifegradstufen fest.",
+      "nonconformant": "Das ADM-Schema entspricht nicht der ADM-Teilmenge, die diese Version liest. Korrigieren Sie die unten aufgeführten Tabellen und Spalten.",
+      "queryFailed": "Das ADM-Schema konnte nicht abgefragt werden.",
+      "queryTimeout": "Die ADM-Evidenzabfrage hat das Zeitlimit überschritten. Versuchen Sie ein kleineres Zeitfenster oder eine kleinere Stichprobe.",
+      "noWarehouse": "Kein SQL-Warehouse verfügbar, um die ADM-Evidenz zu lesen.",
+      "schemaInvalid": "Das ADM-Schema muss im Format catalog.schema angegeben werden.",
+      "evidenceSliceEmpty": "Die Evidenz-Auswahl benötigt mindestens einen Aktionscode.",
+      "evidenceSliceInvalid": "Die Evidenz-Auswahl ist ungültig. Prüfen Sie Aktionscodes, Objektreferenzen, Zeitfenster und Stichprobengröße.",
+      "notFound": "Das Schema wurde nicht gefunden oder enthält keine der ADM-Tabellen. Prüfen Sie den Namen und ob die App darauf zugreifen kann.",
+      "warehouseUnavailable": "Das SQL-Warehouse ist nicht verfügbar. Prüfen Sie, ob es existiert und läuft, und versuchen Sie es dann erneut."
+    },
+    "findings": {
+      "title": "ADM-Konformitätsbefunde",
+      "missing_table": "Fehlende Tabelle",
+      "missing_column": "Fehlende Spalte",
+      "type_mismatch": "Typabweichung",
+      "expected": "erwartet {{value}}",
+      "actual": "gefunden {{value}}"
+    },
+    "settings": {
+      "title": "ADM-Schema",
+      "description": "Das gemeinsame Schema, aus dem jede Authority Relation ihre Entscheidungsevidenz liest. Eine Authority Relation kann es überschreiben. Das Schema muss der festgelegten ADM-Teilmenge entsprechen.",
+      "schemaLabel": "Schema (catalog.schema)",
+      "schemaPlaceholder": "catalog.schema",
+      "invalidFormat": "Verwenden Sie catalog.schema, zum Beispiel demo.arf_adm.",
+      "clearHint": "Leer lassen und speichern, um das gemeinsame Schema zu entfernen.",
+      "readOnly": "Nur Administratoren können das ADM-Schema ändern.",
+      "refusedHint": "Das Schema wurde nicht gespeichert. Erstellen oder korrigieren Sie die unten aufgeführten Tabellen und Spalten und speichern Sie erneut.",
+      "conformanceLabel": "Konformität",
+      "notConfigured": "Kein Schema konfiguriert. Authority Relations haben keine Evidenz, bis eines festgelegt ist.",
+      "notChecked": "Noch nicht geprüft.",
+      "conformant": "Konform mit {{version}}",
+      "nonconformant": "Nicht konform mit {{version}}",
+      "unavailable": "Konformität konnte nicht geprüft werden",
+      "saved": "ADM-Schema gespeichert",
+      "copyDdl": "DDL kopieren",
+      "downloadDdl": "DDL herunterladen",
+      "ddlCopied": "DDL in die Zwischenablage kopiert",
+      "checkNow": "Jetzt prüfen",
+      "checking": "Wird geprüft...",
+      "checkedAt": "Geprüft {{time}}",
+      "checkDone": "Konformitätsprüfung abgeschlossen"
+    }
+  },
+  "dna": {
+    "empty": "Noch nicht gemessen. Berechnen Sie den DNA-Coefficient, um Position und Betrag zu sehen.",
+    "loading": "DNA-Coefficient wird berechnet",
+    "magnitudeOfCeiling": "Betrag {{magnitude}} von Obergrenze {{ceiling}}",
+    "overCeiling": "Über der Obergrenze",
+    "withinCeiling": "Innerhalb der Obergrenze",
+    "combinedPosition": "Gesamtposition {{position}}",
+    "dimensionMagnitude": "Betrag {{value}}",
+    "definitionNote": "Vollständigkeit der Definition. Nur zur Information angezeigt; sie steuert die Aktivierung nicht.",
+    "legacyNote": "Vor der ADM-Evidenz gemessen (Altlauf). Nur der Betrag je Dimension ist bekannt; keine vorzeichenbehaftete Position."
   }
 }

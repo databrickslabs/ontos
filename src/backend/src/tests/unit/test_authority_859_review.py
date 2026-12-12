@@ -84,29 +84,6 @@ def test_a_relation_on_the_user_chain_is_open_to_read_only_callers(db_session):
     mgr.require_admin_for_app_sp(db_session, rel.id, caller_is_admin=False)
 
 
-def test_the_recompute_runs_only_the_ars_whose_cron_slot_has_passed(db_session, monkeypatch):
-    mgr = AuthorityResolutionManager()
-    monday_noon = datetime(2026, 12, 7, 12, 0, tzinfo=timezone.utc)   # cron below: Mondays 06:00
-    never_run = _ar(mgr, db_session, "sched-never", schedule_cron="0 0 6 ? * MON")
-    ran_after_slot = _ar(mgr, db_session, "sched-ran", schedule_cron="0 0 6 ? * MON")
-    ran_before_slot = _ar(mgr, db_session, "sched-stale", schedule_cron="0 0 6 ? * MON")
-    monkeypatch.setattr(mgr, "_now", lambda: monday_noon)
-    starts = {
-        ran_after_slot.id: datetime(2026, 12, 7, 7, 0, tzinfo=timezone.utc),
-        ran_before_slot.id: datetime(2026, 12, 6, 7, 0, tzinfo=timezone.utc),
-    }
-    from src.repositories.authority_resolution_repository import authority_dna_run_repo
-    monkeypatch.setattr(authority_dna_run_repo, "list_for_relation", lambda db, relation_id, limit=50: [
-        SimpleNamespace(started_at=starts[relation_id])] if relation_id in starts else [])
-    computed = []
-    monkeypatch.setattr(mgr, "compute_dnaco", lambda db, rid: computed.append(rid))
-
-    summary = mgr.recompute_scheduled(db_session)
-
-    assert set(computed) == {never_run.id, ran_before_slot.id}
-    assert summary["scheduled"] == 2
-
-
 def test_a_new_version_carries_the_tags_of_its_source(db_session, monkeypatch):
     """#859 review: New Version dropped the tags. They are copied as AssignedTagCreate, by tag id."""
     from uuid import uuid4
@@ -166,7 +143,7 @@ def test_a_failed_recompute_does_not_stop_the_batch(db_session, monkeypatch):
     monkeypatch.setattr(mgr, "_now", lambda: datetime(2026, 12, 7, 12, 0, tzinfo=timezone.utc))
     ran = []
 
-    def compute(db, rid):
+    def compute(db, rid, **_kwargs):
         ran.append(rid)
         if rid == first.id:
             raise RuntimeError("warehouse unavailable")

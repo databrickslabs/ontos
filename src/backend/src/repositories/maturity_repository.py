@@ -471,6 +471,33 @@ class MaturityLevelRepository:
 
         return created_levels
 
+    def _ensure_authority_gate(self, db: Session, *, level_order: int, gate_name: str, rule: str) -> None:
+        """Add one AR maturity gate to a level, unless its policy already exists (by slug)."""
+        from src.db_models.compliance import CompliancePolicyDb
+        import uuid as _uuid
+
+        slug = f"ar-maturity-{level_order}-{gate_name.lower().replace(' ', '-')}"
+        if db.query(CompliancePolicyDb).filter(CompliancePolicyDb.slug == slug).first() is not None:
+            return
+        level = db.query(MaturityLevelDb).filter(
+            MaturityLevelDb.entity_type == "AuthorityRelation",
+            MaturityLevelDb.level_order == level_order,
+        ).first()
+        if level is None:
+            return
+        policy = CompliancePolicyDb(
+            id=str(_uuid.uuid4()), slug=slug,
+            name=f"[AR Maturity L{level_order}] {gate_name}",
+            description=f"ARF maturity gate for level '{level.name}': {gate_name}",
+            failure_message=f"Gate failed: {gate_name}", rule=rule,
+            category="Authority Maturity", severity="high", is_active=True,
+        )
+        db.add(policy)
+        db.flush()
+        self.add_gate(db, maturity_level_id=level.id, compliance_policy_id=policy.id, required=True,
+                      display_order=len(level.gates) if getattr(level, "gates", None) else 99)
+        logger.info("Added AR maturity gate '%s' to level %s", gate_name, level_order)
+
     def seed_authority_defaults(self, db: Session) -> List[MaturityLevelDb]:
         """Seed the ARF-specific 4-level Authority Maturity ladder + gates.
 
@@ -482,6 +509,9 @@ class MaturityLevelRepository:
         ar_empty = self.is_empty(db, entity_type="AuthorityRelation")
         logger.info(f"seed_authority_defaults: AuthorityRelation levels empty? {ar_empty}")
         if not ar_empty:
+            # Installs seeded before a gate existed get it added here (idempotent, by policy slug).
+            self._ensure_authority_gate(db, level_order=4, gate_name="Affirmed by each function",
+                                        rule="ASSERT obj.functions_covered = True")
             return self.get_all_ordered(db, entity_type="AuthorityRelation")
 
         LEVELS = [
@@ -516,12 +546,14 @@ class MaturityLevelRepository:
             },
             {
                 "level_order": 4, "name": "N-Functionally-Affirmed", "entity_type": "AuthorityRelation",
-                "description": "Divergence is within its ceiling and every required approver has affirmed.",
+                "description": "Divergence is within its ceiling, every required approver has affirmed, and each function has an affirmer.",
                 "icon": "shield-check", "color": "purple",
                 "gates": [
                     {"name": "Within divergence ceiling", "rule": "ASSERT obj.dna_within_ceiling = True",
                      "severity": "high", "category": "Authority Maturity"},
                     {"name": "Fully affirmed", "rule": "ASSERT obj.fully_affirmed = True",
+                     "severity": "high", "category": "Authority Maturity"},
+                    {"name": "Affirmed by each function", "rule": "ASSERT obj.functions_covered = True",
                      "severity": "high", "category": "Authority Maturity"},
                 ],
             },

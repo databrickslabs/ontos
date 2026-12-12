@@ -26,6 +26,30 @@ describe('authorityErrorMessage', () => {
     }
   });
 
+  it('maps the cron codes of the recompute schedule to translated text', () => {
+    const invalid = authorityErrorMessage(t, 'server text', 'cron_field_count');
+    expect(invalid).toBe(i18n.t('authority-resolution:schedule.errors.invalid'));
+    expect(authorityErrorMessage(t, 'server text', 'cron_interval_too_short'))
+      .toBe(i18n.t('authority-resolution:schedule.errors.tooShort'));
+    expect(authorityErrorMessage(t, 'server text', 'cron_no_upcoming_runs'))
+      .toBe(i18n.t('authority-resolution:schedule.errors.noUpcoming'));
+  });
+
+  it('maps the ADM schema and evidence slice codes to their translated text', () => {
+    for (const code of [
+      'adm_schema_not_configured', 'adm_nonconformant', 'adm_query_failed', 'adm_query_timeout',
+      'adm_no_warehouse', 'adm_schema_invalid', 'adm_schema_not_found', 'adm_warehouse_unavailable', 'evidence_slice_empty', 'evidence_slice_invalid',
+    ]) {
+      const text = authorityErrorMessage(t, 'server text', code);
+      expect(text).not.toBe('server text');
+      expect(text).toBe(i18n.t(`authority-resolution:adm.errors.${ {
+        adm_schema_not_configured: 'notConfigured', adm_nonconformant: 'nonconformant',
+        adm_query_failed: 'queryFailed', adm_query_timeout: 'queryTimeout', adm_no_warehouse: 'noWarehouse',
+        adm_schema_invalid: 'schemaInvalid', adm_schema_not_found: 'notFound', adm_warehouse_unavailable: 'warehouseUnavailable', evidence_slice_empty: 'evidenceSliceEmpty', evidence_slice_invalid: 'evidenceSliceInvalid',
+      }[code] }`));
+    }
+  });
+
   it('falls back to the server message for an unknown status reason or code', () => {
     expect(authorityErrorMessage(t, 'server text', 'authority_status_conflict', { reason: 'new_reason' })).toBe('server text');
     expect(authorityErrorMessage(t, 'server text', 'authority_invalid')).toBe('server text');

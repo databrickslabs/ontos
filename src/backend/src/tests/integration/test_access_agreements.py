@@ -67,6 +67,51 @@ def test_entity_targets_use_active_output_ports(product, db_session: Session):
     assert entity_targets(db_session, "data_contract", "x") == []
 
 
+@pytest.mark.parametrize("status", ["draft", "proposed", None, ""])
+def test_ports_that_are_not_live_are_not_grant_targets(product, db_session: Session, status):
+    """#1193 decision (fail closed): only active / published ports get grants."""
+    db_session.add(OutputPortDb(product_id=product.id, name="next", version="1.0.0", asset_type="table",
+                                asset_identifier="main.sales.next", status=status))
+    db_session.add(OutputPortDb(product_id=product.id, name="pub", version="1.0.0", asset_type="table",
+                                asset_identifier="main.sales.pub", status="Published"))
+    db_session.flush()
+    assert entity_targets(db_session, "data_product", product.id) == ["uc:main.sales.orders", "uc:main.sales.pub"]
+
+
+def test_a_draft_port_is_picked_up_when_it_is_published(db_session: Session):
+    """A product with only a draft port: the grant's Agreement has no UC target and grants nothing. Once the
+    port is published, re-sourcing extends the Agreement (same actions, assignee and expiry) and it compiles."""
+    dp = DataProductDb(id=str(uuid.uuid4()), name="Launch", version="1.0.0", status="active")
+    db_session.add(dp)
+    db_session.flush()
+    port = OutputPortDb(product_id=dp.id, name="orders", version="1.0.0", asset_type="table",
+                        asset_identifier="main.launch.orders", status="draft")
+    db_session.add(port)
+    db_session.flush()
+    _, grant = _approve(db_session, dp)
+    agreement = _agreement(db_session, grant)
+    assert [p["target"] for p in agreement.body["permission"]] == [f"urn:ontos:data_product:{dp.id}"]
+    policies = AccessPoliciesManager(attribute_sources=[])
+    rm = PolicyReleaseManager(policies)
+
+    def selects():
+        return [g for g in rm.compile(db_session, "uc")["plan"]["grants"]
+                if g["privilege"] == "SELECT" and g["securable_name"] == "main.launch.orders"]
+    assert selects() == []
+    assert access_agreements.on_product_ports_changed(db_session, dp.id, ADMIN) == []  # still a draft
+
+    port.status = "active"
+    db_session.flush()
+    [extended] = access_agreements.on_product_ports_changed(db_session, dp.id, ADMIN)
+    assert extended.id == agreement.id
+    [perm] = agreement.body["permission"]
+    assert perm["target"] == "uc:main.launch.orders" and perm["assignee"] == f"user:{grant.grantee_email}"
+    assert perm["constraint"][0]["leftOperand"] == "dateTime"
+    [g] = selects()
+    assert g["principal"].lower() == REQUESTER.lower() and g["expires_at"][:10] == grant.expires_at.date().isoformat()
+    assert access_agreements.on_product_ports_changed(db_session, dp.id, ADMIN) == []  # idempotent
+
+
 def test_approved_grant_becomes_active_agreement_that_compiles_with_expiry(product, db_session: Session):
     _, grant = _approve(db_session, product)
     agreement = db_session.query(AccessPolicyDb).filter(AccessPolicyDb.access_grant_id == str(grant.id)).one()
@@ -354,6 +399,72 @@ def test_a_failed_provisioning_is_discarded_when_the_grant_ends(product, db_sess
     assert e.value.code == "agreement_not_active" and grants.calls == []
 
 
+def _timeline(db, entity_id):
+    from src.db_models.comments import CommentDb
+    return [c.comment for c in db.query(CommentDb).filter(CommentDb.entity_id == entity_id).all()]
+
+
+def _admin_notes(db):
+    from src.db_models.notifications import NotificationDb
+    return db.query(NotificationDb).filter(NotificationDb.recipient == "Admin").all()
+
+
+def test_a_delivery_that_failed_partway_leaves_a_cleanup_note_and_no_revoke(product, db_session: Session):
+    """#1193 decision: provisioning raised part-way (nothing recorded, some GRANTs may be live), then the grant
+    ended. The release is discarded, nothing is revoked automatically, and the Agreement's timeline lists the
+    exact grants to check; the admins are notified."""
+    from src.controller.access_policy_releases_manager import R_FAILED
+    policies = AccessPoliciesManager(attribute_sources=[])
+    rm = PolicyReleaseManager(policies)
+    svc = AgreementService(policies)
+    _, grant = _approve(db_session, product)
+    agreement = _agreement(db_session, grant)
+    [rel] = svc.prepare_releases(db_session, [agreement], ADMIN, delivery_service=_delivery(FakeGrants()))
+    rel.status = R_FAILED  # what _deliver_one records when deliver raised
+    db_session.flush()
+    before = len(_admin_notes(db_session))
+
+    svc.retire_for_grant(db_session, grant.id, ADMIN, "revoked")
+    assert rm.require(db_session, rel.id).status == "discarded"
+    [note] = [c for c in _timeline(db_session, agreement.id) if c.startswith("Cleanup needed")]
+    assert f"release #{rel.sequence}" in note
+    assert "SELECT on table main.sales.orders to ana@example.com" in note
+    assert "USE_CATALOG on catalog main to ana@example.com" in note
+    notes = _admin_notes(db_session)
+    assert len(notes) == before + 1 and notes[-1].link == f"/access-policies/policies/{agreement.id}"
+    grants = FakeGrants()  # nothing tracked: the revocation has nothing to ship, so nothing is revoked
+    assert svc.deliver(db_session, [agreement], ADMIN, _delivery(grants), revoke=True) is None
+    assert grants.calls == []
+
+
+def test_a_partial_direct_failure_flags_only_what_ontos_does_not_track(product, db_session: Session):
+    """The grants that went through are in the ledger (revoked by the normal revocation); only the rest is
+    listed for cleanup. A release that never went out (approved) needs no cleanup."""
+    policies = AccessPoliciesManager(attribute_sources=[])
+    rm = PolicyReleaseManager(policies)
+    svc = AgreementService(policies)
+
+    class FailsSelect(FakeGrants):
+        def apply_grant(self, data, dry_run=False):
+            super().apply_grant(data, dry_run)
+            return {"success": "SELECT" not in data["privileges"]}
+
+    _, grant = _approve(db_session, product)
+    agreement = _agreement(db_session, grant)
+    failed = svc.deliver(db_session, [agreement], ADMIN, _delivery(FailsSelect()))
+    assert failed.status == "failed"
+    svc.retire_for_grant(db_session, grant.id, ADMIN, "revoked")
+    [note] = [c for c in _timeline(db_session, agreement.id) if c.startswith("Cleanup needed")]
+    assert "SELECT on table main.sales.orders" in note and "catalog main" not in note  # USE is tracked
+
+    _, other = _approve(db_session, product)
+    approved_only = _agreement(db_session, other)
+    [rel] = svc.prepare_releases(db_session, [approved_only], ADMIN, delivery_service=_delivery(FakeGrants()))
+    svc.retire_for_grant(db_session, other.id, ADMIN, "revoked")
+    assert rm.require(db_session, rel.id).status == "discarded"
+    assert not [c for c in _timeline(db_session, approved_only.id) if c.startswith("Cleanup needed")]
+
+
 def test_a_runbook_confirmed_after_the_grant_ended_is_revoked(product, db_session: Session):
     """#1193 review (Manual / Indirect): confirming a provisioning runbook after the grant was revoked recorded
     active grants for a retired Agreement, and no revocation followed."""
@@ -457,3 +568,30 @@ def test_auto_delivery_ships_or_notes_that_no_delivery_mode_is_enabled(product, 
     from src.db_models.access_policies import AccessPolicyReleaseDb
     rows = db_session.query(AccessPolicyReleaseDb).filter(AccessPolicyReleaseDb.release_kind == "agreement").all()
     assert [r.status for r in rows] == ["applied"] and any(c[0] == "grant" for c in grants.calls)
+
+
+def test_publishing_a_port_through_a_product_update_extends_the_agreement(db_session: Session):
+    """The update path (PUT /data-products/{id}, the tools) runs the re-source when ports are sent."""
+    from unittest.mock import MagicMock, patch
+
+    from src.controller.data_products_manager import DataProductsManager
+
+    dp = DataProductDb(id=str(uuid.uuid4()), api_version="v1.0.0", kind="DataProduct", name="Launch",
+                       version="1.0.0", status="draft", draft_owner_id=ADMIN)
+    db_session.add(dp)
+    db_session.flush()
+    port = OutputPortDb(product_id=dp.id, name="orders", version="1.0.0", asset_type="table",
+                        asset_identifier="main.launch.orders", status="draft")
+    db_session.add(port)
+    db_session.flush()
+    _, grant = _approve(db_session, dp)
+    agreement = _agreement(db_session, grant)
+    products = DataProductsManager(db=db_session, ws_client=MagicMock(), notifications_manager=MagicMock(),
+                                   tags_manager=MagicMock())
+    products._update_search_index = lambda *a, **k: None
+    with patch("src.common.workflow_triggers.get_trigger_registry", return_value=MagicMock()):
+        products.update_product(dp.id, {"output_ports": [{
+            "id": str(port.id), "name": "orders", "version": "1.0.0", "asset_type": "table",
+            "asset_identifier": "main.launch.orders", "status": "active"}]}, db=db_session, user=ADMIN)
+    db_session.refresh(agreement)
+    assert [p["target"] for p in agreement.body["permission"]] == ["uc:main.launch.orders"]

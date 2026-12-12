@@ -242,3 +242,18 @@ def test_a_new_version_with_the_same_terms_keeps_the_acceptance(policies, agreem
     _activate(policies, db_session, v2, author=EDITOR)
     assert access_agreements.open_duties(db_session, v2) == []
     assert [g["principal"] for g in _select(policies, db_session)] == [GRANTEE]
+
+
+def test_extending_an_agreement_to_a_published_port_keeps_accepted_terms(policies, agreement, db_session: Session):
+    """#1193 decision: a port published after the grant extends the Agreement; the grantee's acceptance and the
+    admin's recertification were for the same deal, so they still count (the new table is granted too)."""
+    access_agreements.fulfill_duty(db_session, agreement, "ontos:acknowledgeTerms", GRANTEE, False)
+    access_agreements.fulfill_duty(db_session, agreement, "ontos:recertify", APPROVER, True)
+    assert [g["securable_name"] for g in _select(policies, db_session)] == ["main.sales.orders"]
+    product_id = db_session.query(AccessGrantRequestDb).filter(AccessGrantRequestDb.requester_email == GRANTEE).one().entity_id
+    db_session.add(OutputPortDb(product_id=product_id, name="returns", version="1.0.0", asset_type="table",
+                                asset_identifier="main.sales.returns", status="active"))
+    db_session.flush()
+    assert access_agreements.on_product_ports_changed(db_session, product_id, OWNER) == [agreement]
+    assert access_agreements.open_duties(db_session, agreement) == []
+    assert sorted(g["securable_name"] for g in _select(policies, db_session)) == ["main.sales.orders", "main.sales.returns"]

@@ -6,12 +6,13 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
-import { Skeleton } from '@/components/ui/skeleton';
 import NativeSelect from '@/components/ui/native-select';
 import { useApi } from '@/hooks/use-api';
-import { Loader2, RefreshCw } from 'lucide-react';
+import { RefreshCw } from 'lucide-react';
 import { InfoHint } from '@/components/authority-resolution/info-hint';
 import type { McpServiceInfo, McpToolInfo, ResourceRefInput } from '@/types/authority-resolution';
+import { SkeletonLine } from '@/components/common/list-view-skeleton';
+import { ActionSpinner } from '@/components/ui/action-spinner';
 
 interface Props {
   value: ResourceRefInput;
@@ -126,12 +127,12 @@ export default function McpRefEditor({ value, onChange }: Props) {
           <Input value={schemas} onChange={(e) => setSchemas(e.target.value)} placeholder={t('mcp.extraSchemas.placeholder')} />
         </div>
         <Button variant="outline" size="sm" onClick={refreshServices} disabled={servicesLoading}>
-          {servicesLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}
+          {servicesLoading ? <ActionSpinner className="h-4 w-4" /> : <RefreshCw className="h-4 w-4" />}
         </Button>
       </div>
       <div className="grid grid-cols-2 gap-2">
         {servicesLoading ? (
-          <Skeleton className="h-9 w-full" />
+          <SkeletonLine height="h-9" />
         ) : (
           <NativeSelect
             value={value.mcp_service_name || ''}
@@ -147,7 +148,7 @@ export default function McpRefEditor({ value, onChange }: Props) {
           </NativeSelect>
         )}
         {toolsLoading ? (
-          <Skeleton className="h-9 w-full" />
+          <SkeletonLine height="h-9" />
         ) : (
           <div className="flex items-center gap-1.5">
           <NativeSelect

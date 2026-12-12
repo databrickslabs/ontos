@@ -11,7 +11,8 @@ import { useApi } from '@/hooks/use-api';
 import { usePermissions } from '@/stores/permissions-store';
 import { FeatureAccessLevel } from '@/types/settings';
 import { useNotificationsStore } from '@/stores/notifications-store';
-import { Loader2, AlertCircle, ClipboardCheck, RefreshCw } from 'lucide-react';
+import { AlertCircle, ClipboardCheck, RefreshCw } from 'lucide-react';
+import { ActionSpinner } from '@/components/ui/action-spinner';
 
 type RequestType = 'review' | 'status_change';
 
@@ -193,7 +194,7 @@ export default function RequestAuthorityActionDialog({
         <DialogFooter className="gap-2 sm:gap-0">
           <Button variant="outline" onClick={handleCancel} disabled={submitting}>{t('common:actions.cancel')}</Button>
           <Button onClick={handleSubmit} disabled={submitting}>
-            {submitting && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+            {submitting && <ActionSpinner className="mr-2 h-4 w-4" />}
             {submitting ? t('request.actions.submitting') : (requestType === 'status_change' ? t('request.actions.changeStatus') : t('request.actions.sendRequest'))}
           </Button>
         </DialogFooter>

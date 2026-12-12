@@ -14,7 +14,7 @@ import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
-import { AlertCircle, ArrowLeft, ExternalLink, GitBranch, Loader2, Pencil, Trash2 } from 'lucide-react';
+import { AlertCircle, ArrowLeft, ExternalLink, GitBranch, Pencil, Trash2 } from 'lucide-react';
 import { CommentSidebar } from '@/components/comments';
 import VersionNavigator from '@/components/common/version-navigator';
 import { DetailHeaderSkeleton, PanelSkeleton } from '@/components/common/list-view-skeleton';
@@ -23,6 +23,7 @@ import { ValidityLine, safeHttpUrl } from '@/components/authority-resolution/pol
 import { authorityErrorMessage } from '@/components/authority-resolution/authority-errors';
 import useBreadcrumbStore from '@/stores/breadcrumb-store';
 import type { AuthorityPolicy, PolicyDependent } from '@/types/authority-resolution';
+import { ActionSpinner } from '@/components/ui/action-spinner';
 
 const FEATURE_ID = 'authority-resolution';
 
@@ -279,7 +280,7 @@ export default function AuthorityPolicyDetails() {
           <DialogFooter>
             <Button variant="outline" onClick={() => setVersionOpen(false)}>{t('common:actions.cancel')}</Button>
             <Button onClick={createVersion} disabled={busy || !newVersion.trim()}>
-              {busy && <Loader2 className="h-4 w-4 mr-1 animate-spin" />}
+              {busy && <ActionSpinner className="h-4 w-4 mr-1" />}
               {t('common:actions.create')}
             </Button>
           </DialogFooter>

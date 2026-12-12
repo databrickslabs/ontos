@@ -9,10 +9,11 @@ import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import NativeSelect from '@/components/ui/native-select';
 import { Alert, AlertDescription } from '@/components/ui/alert';
-import { Loader2, AlertCircle, CheckCircle2 } from 'lucide-react';
+import { AlertCircle, CheckCircle2 } from 'lucide-react';
 import { DialogSkeleton, SkeletonLine } from '@/components/common/list-view-skeleton';
 import type { AuthorityReviewContext } from '@/types/authority-resolution';
 import { DomainContextView, RuleView } from '@/components/authority-resolution/domain-context-view';
+import { ActionSpinner } from '@/components/ui/action-spinner';
 
 interface Props {
   relationId: string;
@@ -189,7 +190,7 @@ export default function AuthorityRelationReview({ relationId, reviewer, onComple
       {!completed && (
         <div className="flex justify-end">
           <Button onClick={submit} disabled={saving}>
-            {saving && <Loader2 className="h-4 w-4 mr-2 animate-spin" />}
+            {saving && <ActionSpinner className="h-4 w-4 mr-2" />}
             {t('review.actions.submitReview')}
           </Button>
         </div>

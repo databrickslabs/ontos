@@ -1,7 +1,7 @@
 import { useTranslation } from 'react-i18next';
 import { Badge } from '@/components/ui/badge';
-import { Skeleton } from '@/components/ui/skeleton';
 import { dnaDimensionRows, type DnaDimensionRow, type DnaDimensionValue } from '@/types/authority-resolution';
+import { SkeletonLine } from '@/components/common/list-view-skeleton';
 
 interface Props {
   /** Overall magnitude 0..1; the ceiling gates on it. */
@@ -148,9 +148,9 @@ export default function DnaPositionDisplay({ magnitude, position, ceiling, dimen
   if (loading) {
     return (
       <div className="space-y-3" aria-busy="true" aria-label={t('dna.loading')}>
-        <Skeleton className="h-4 w-1/3" />
-        <Skeleton className="h-14 w-full" />
-        <Skeleton className="h-4 w-2/3" />
+        <SkeletonLine width="w-1/3" />
+        <SkeletonLine height="h-14" />
+        <SkeletonLine width="w-2/3" />
       </div>
     );
   }

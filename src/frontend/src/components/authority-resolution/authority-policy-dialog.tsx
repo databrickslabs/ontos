@@ -10,9 +10,10 @@ import { InfoHint, SectionTitle } from '@/components/authority-resolution/info-h
 import { useApi } from '@/hooks/use-api';
 import { useTeams } from '@/hooks/use-teams';
 import { useToast } from '@/hooks/use-toast';
-import { Loader2, Plus, Trash2 } from 'lucide-react';
+import { Plus, Trash2 } from 'lucide-react';
 import { authorityErrorMessage } from '@/components/authority-resolution/authority-errors';
 import type { AuthorityPolicy, PolicyClause } from '@/types/authority-resolution';
+import { ActionSpinner } from '@/components/ui/action-spinner';
 
 /**
  * Create a policy reference, or edit one. A reference is metadata: name, external id,
@@ -194,7 +195,7 @@ function PolicyForm({ policy, onSaved, onCancel }: { policy?: AuthorityPolicy | 
       <DialogFooter>
         <Button variant="outline" onClick={onCancel}>{t('common:actions.cancel')}</Button>
         <Button onClick={save} disabled={saving}>
-          {saving && <Loader2 className="h-4 w-4 mr-1 animate-spin" />}
+          {saving && <ActionSpinner className="h-4 w-4 mr-1" />}
           {isEdit ? t('common:actions.save') : t('common:actions.create')}
         </Button>
       </DialogFooter>

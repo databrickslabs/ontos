@@ -13,7 +13,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/u
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Alert, AlertDescription } from '@/components/ui/alert';
-import { ArrowLeft, Play, CheckCircle2, FlaskConical, Trash2, Loader2, AlertCircle, Pencil, KeyRound, Workflow, ExternalLink, History, GitBranch } from 'lucide-react';
+import { ArrowLeft, Play, CheckCircle2, FlaskConical, Trash2, AlertCircle, Pencil, KeyRound, Workflow, ExternalLink, History, GitBranch } from 'lucide-react';
 import { formatDna } from './authority-resolution';
 import { authorityErrorMessage } from '@/components/authority-resolution/authority-errors';
 import { RelativeDate } from '@/components/common/relative-date';
@@ -33,6 +33,7 @@ import VersionNavigator from '@/components/common/version-navigator';
 import { DetailHeaderSkeleton, PanelSkeleton, SkeletonLine } from '@/components/common/list-view-skeleton';
 import useBreadcrumbStore from '@/stores/breadcrumb-store';
 import { operandKey, scopeRequestKeys, type AuthorityRelation, type EvidenceSlice, type ResolveResponse, type AuthorityReviewTracking, type AuthorityDnaRun, type AuthorityDecision } from '@/types/authority-resolution';
+import { ActionSpinner } from '@/components/ui/action-spinner';
 
 /** Badge variant per verdict: approved solid, conditional muted, refusals red. */
 const verdictVariant = (verdict?: string | null) =>
@@ -283,7 +284,7 @@ export default function AuthorityRelationDetails() {
               <KeyRound className="h-4 w-4 mr-1" /> {t('details.buttonRequest')}
             </Button>
             <Button variant="outline" size="sm" onClick={computeDna} disabled={busy === 'compute'}>
-              {busy === 'compute' ? <Loader2 className="h-4 w-4 mr-1 animate-spin" /> : <Play className="h-4 w-4 mr-1" />}
+              {busy === 'compute' ? <ActionSpinner className="h-4 w-4 mr-1" /> : <Play className="h-4 w-4 mr-1" />}
               {t('details.buttonComputeDnaco')}
             </Button>
             {isAdmin && relation.status !== 'active' && (
@@ -810,7 +811,7 @@ export default function AuthorityRelationDetails() {
             <div className="flex justify-end gap-2">
               <Button variant="outline" size="sm" onClick={() => setVersionOpen(false)}>{t('common:actions.cancel')}</Button>
               <Button size="sm" onClick={createVersion} disabled={busy === 'version' || !newVersion.trim()}>
-                {busy === 'version' ? <Loader2 className="h-4 w-4 mr-1 animate-spin" /> : <GitBranch className="h-4 w-4 mr-1" />}
+                {busy === 'version' ? <ActionSpinner className="h-4 w-4 mr-1" /> : <GitBranch className="h-4 w-4 mr-1" />}
                 {t('details.buttonCreateVersion')}
               </Button>
             </div>
@@ -988,7 +989,7 @@ function TestResolveDialog({ open, onOpenChange, relationId, scopeKeys, signerLo
         </div>
         <div className="flex justify-end gap-2 pt-2">
           <Button variant="outline" onClick={() => onOpenChange(false)}>{t('common:actions.close')}</Button>
-          <Button onClick={run} disabled={busy}>{busy && <Loader2 className="h-4 w-4 mr-2 animate-spin" />}{t('details.buttonTestResolve')}</Button>
+          <Button onClick={run} disabled={busy}>{busy && <ActionSpinner className="h-4 w-4 mr-2" />}{t('details.buttonTestResolve')}</Button>
         </div>
       </DialogContent>
     </Dialog>

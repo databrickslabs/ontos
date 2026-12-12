@@ -5,7 +5,6 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
-import { Skeleton } from '@/components/ui/skeleton';
 import NativeSelect from '@/components/ui/native-select';
 import DomainMultiSelector from '@/components/ui/domain-multi-selector';
 import TagSelector from '@/components/ui/tag-selector';
@@ -33,7 +32,7 @@ import { FeatureAccessLevel } from '@/types/settings';
 import { useTeams } from '@/hooks/use-teams';
 import { useProjectContext } from '@/stores/project-store';
 import { useToast } from '@/hooks/use-toast';
-import { Plus, Trash2, Loader2 } from 'lucide-react';
+import { Plus, Trash2 } from 'lucide-react';
 import {
   ACTION_VOCAB, operandForKey, scopeKey,
   type AuthorityRelation, type AffirmationInput,
@@ -43,6 +42,8 @@ import {
   ADM_SCHEMA_PATTERN, draftFromEvidenceSlice, evidenceSliceErrors, evidenceSliceFromDraft, newEvidenceSliceDraft,
 } from '@/types/authority-resolution';
 import type { BusinessRoleRead } from '@/types/business-role';
+import { SkeletonLine } from '@/components/common/list-view-skeleton';
+import { ActionSpinner } from '@/components/ui/action-spinner';
 
 interface Props {
   open: boolean;
@@ -609,7 +610,7 @@ export default function CreateAuthorityRelationDialog({ open, onOpenChange, onCr
             info={<Trans i18nKey="editor.sectionDescriptions.participants" ns="authority-resolution" components={{ strong: <strong />, }} />}
           />
           {rolesLoading ? (
-            <Skeleton className="h-9 w-full" />
+            <SkeletonLine height="h-9" />
           ) : null}
           {affirmations.map((a, idx) => {
             // Flag the empty field on a half-authored row so the author sees
@@ -682,7 +683,7 @@ export default function CreateAuthorityRelationDialog({ open, onOpenChange, onCr
             info={<Trans i18nKey="editor.sectionDescriptions.requires" ns="authority-resolution" components={{ strong: <strong />, }} />}
           />
           {slugsLoading ? (
-            <Skeleton className="h-9 w-full" />
+            <SkeletonLine height="h-9" />
           ) : null}
           {prerequisites.map((p, idx) => {
             // Avoid offering the current AR (edit mode) or any already-picked slug.
@@ -818,7 +819,7 @@ export default function CreateAuthorityRelationDialog({ open, onOpenChange, onCr
                 {r.ref_type === 'ontos_entity' && (
                   <div className="grid grid-cols-[auto_1fr] gap-2 items-center">
                     {candidatesLoading[candidateKey] ? (
-                      <Skeleton className="h-9 w-full" />
+                      <SkeletonLine height="h-9" />
                     ) : (
                       <NativeSelect
                         className="w-40"
@@ -853,7 +854,7 @@ export default function CreateAuthorityRelationDialog({ open, onOpenChange, onCr
                       </NativeSelect>
                     )}
                     {candidatesLoading[candidateKey] ? (
-                      <Skeleton className="h-9 w-full" />
+                      <SkeletonLine height="h-9" />
                     ) : (
                       <NativeSelect
                         value={r.entity_id || ''}
@@ -979,7 +980,7 @@ export default function CreateAuthorityRelationDialog({ open, onOpenChange, onCr
         <div className="flex justify-end gap-2 pt-4">
           <Button variant="outline" onClick={() => onOpenChange(false)} disabled={saving}>{t('common:actions.cancel')}</Button>
           <Button onClick={handleSubmit} disabled={saving}>
-            {saving && <Loader2 className="h-4 w-4 mr-2 animate-spin" />}
+            {saving && <ActionSpinner className="h-4 w-4 mr-2" />}
             {isEdit ? t('common:actions.save') : t('common:actions.create')}
           </Button>
         </div>

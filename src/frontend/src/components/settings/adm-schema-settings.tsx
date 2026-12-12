@@ -1,12 +1,11 @@
 import { useState, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Copy, Download, Loader2, RefreshCw, Save } from 'lucide-react';
+import { Copy, Download, RefreshCw, Save } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
-import { Skeleton } from '@/components/ui/skeleton';
 import { useApi } from '@/hooks/use-api';
 import { useToast } from '@/hooks/use-toast';
 import { usePermissions } from '@/stores/permissions-store';
@@ -16,6 +15,8 @@ import {
 } from '@/types/authority-resolution';
 import { authorityErrorMessage } from '@/components/authority-resolution/authority-errors';
 import AdmFindingsList from '@/components/authority-resolution/adm-findings-list';
+import { SkeletonLine } from '@/components/common/list-view-skeleton';
+import { ActionSpinner } from '@/components/ui/action-spinner';
 
 const FEATURE_ID = 'authority-resolution';
 
@@ -145,9 +146,9 @@ export default function AdmSchemaSettings() {
   if (loading) {
     return (
       <section className="space-y-3 border-t pt-6" aria-busy="true">
-        <Skeleton className="h-6 w-48" />
-        <Skeleton className="h-9 w-full max-w-md" />
-        <Skeleton className="h-16 w-full" />
+        <SkeletonLine height="h-6" width="w-48" />
+        <SkeletonLine height="h-9" className="max-w-md" />
+        <SkeletonLine height="h-16" />
       </section>
     );
   }
@@ -186,7 +187,7 @@ export default function AdmSchemaSettings() {
           />
           {isAdmin && (
             <Button size="sm" onClick={save} disabled={saving || unchanged || formatInvalid}>
-              {saving ? <Loader2 className="h-4 w-4 mr-1 animate-spin" /> : <Save className="h-4 w-4 mr-1" />}
+              {saving ? <ActionSpinner className="h-4 w-4 mr-1" /> : <Save className="h-4 w-4 mr-1" />}
               {t('common:actions.save')}
             </Button>
           )}
@@ -243,7 +244,7 @@ export default function AdmSchemaSettings() {
       <div className="flex flex-wrap gap-2">
         {isAdmin && (
           <Button variant="outline" size="sm" onClick={checkNow} disabled={!state.schema || checking || saving}>
-            {checking ? <Loader2 className="h-4 w-4 mr-1 animate-spin" /> : <RefreshCw className="h-4 w-4 mr-1" />}
+            {checking ? <ActionSpinner className="h-4 w-4 mr-1" /> : <RefreshCw className="h-4 w-4 mr-1" />}
             {checking ? t('adm.settings.checking') : t('adm.settings.checkNow')}
           </Button>
         )}

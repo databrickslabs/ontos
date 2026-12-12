@@ -7,12 +7,12 @@ import { useTranslation } from 'react-i18next';
 import { Label } from '@/components/ui/label';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Alert, AlertDescription } from '@/components/ui/alert';
-import { Skeleton } from '@/components/ui/skeleton';
 import { useApi } from '@/hooks/use-api';
 import { useToast } from '@/hooks/use-toast';
 import { usePermissions } from '@/stores/permissions-store';
 import { FeatureAccessLevel } from '@/types/settings';
 import { authorityErrorMessage } from '@/components/authority-resolution/authority-errors';
+import { SkeletonLine } from '@/components/common/list-view-skeleton';
 
 const FEATURE_ID = 'authority-resolution';
 
@@ -73,7 +73,7 @@ export default function AuthoritySettings() {
   if (loading) {
     return (
       <section className="space-y-3 border-t pt-6">
-        <Skeleton className="h-16 w-full" />
+        <SkeletonLine height="h-16" />
       </section>
     );
   }

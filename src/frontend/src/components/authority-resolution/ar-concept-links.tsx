@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/button';
-import { Skeleton } from '@/components/ui/skeleton';
 import ConceptSelectDialog from '@/components/semantic/concept-select-dialog';
 import LinkedConceptChips from '@/components/semantic/linked-concept-chips';
 import { useApi } from '@/hooks/use-api';
 import { useToast } from '@/hooks/use-toast';
 import type { EntitySemanticLink } from '@/types/semantic-link';
+import { SkeletonLine } from '@/components/common/list-view-skeleton';
 
 interface Props {
   /** AR version_family_id — links are family-scoped so they survive version bumps. */
@@ -62,9 +62,9 @@ export default function ArConceptLinks({ familyId }: Props) {
   if (loading) {
     return (
       <div className="flex flex-wrap gap-2">
-        <Skeleton className="h-6 w-32" />
-        <Skeleton className="h-6 w-24" />
-        <Skeleton className="h-8 w-28" />
+        <SkeletonLine height="h-6" width="w-32" />
+        <SkeletonLine height="h-6" width="w-24" />
+        <SkeletonLine height="h-8" width="w-28" />
       </div>
     );
   }

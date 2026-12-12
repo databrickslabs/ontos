@@ -7,9 +7,10 @@ import { Badge } from '@/components/ui/badge';
 import { Textarea } from '@/components/ui/textarea';
 import NativeSelect from '@/components/ui/native-select';
 import { useApi } from '@/hooks/use-api';
-import { CheckCircle2, Loader2, Plus, Trash2, XCircle } from 'lucide-react';
+import { CheckCircle2, Plus, Trash2, XCircle } from 'lucide-react';
 import { InfoHint } from '@/components/authority-resolution/info-hint';
 import { authorityErrorMessage } from '@/components/authority-resolution/authority-errors';
+import { ActionSpinner } from '@/components/ui/action-spinner';
 import {
   ARF_DIRECTIONS, ODRL_OPERATORS, RULE_REQUEST_OPERANDS, operandForKey, operandKey,
   type ArfRule, type DivergenceFacets, type DomainContext, type OdrlConstraint,
@@ -378,7 +379,7 @@ export default function RuleEditor({ items, onChange, paramKeys, scopeKeys, doma
         ))}
         {items.length > 0 && (
           <Button variant="outline" size="sm" onClick={validate} disabled={validating}>
-            {validating && <Loader2 className="h-4 w-4 mr-1 animate-spin" />}
+            {validating && <ActionSpinner className="h-4 w-4 mr-1" />}
             {t('criteria.validation.validateButton')}
           </Button>
         )}

@@ -36,7 +36,7 @@ pass none: those managers don't hold a workspace client. ``MetadataManager``
 then falls back to the app's service client from ``get_workspace_client()``,
 the same one the product manager is built with at startup.
 """
-from typing import Dict, Iterable, List, Optional, Tuple
+from typing import Dict, Iterable, List, Optional, Set, Tuple
 
 from databricks.sdk import WorkspaceClient
 from sqlalchemy import and_, or_
@@ -75,6 +75,8 @@ _TABLES = (
     ("quality_items", QualityItemDb),
     ("maturity_snapshots", MaturitySnapshotDb),
 )
+# Tables unique per (entity, column): a move drops the source's row when the target has one.
+_UNIQUE_PER_ENTITY = {"subscriptions": "subscriber_email", "tags": "tag_id"}
 # Semantic links: also in the knowledge graph (see _remove_semantic_links).
 SEMANTIC_LINKS = "semantic_links"
 _LINK_CONTEXT = "urn:semantic-links"
@@ -136,21 +138,56 @@ def remove_entities_rows(
     return removed, paths
 
 
+# Child-link LIKE conditions bind two parameters per id: keep each OR query small.
+_CHILD_CHUNK = 100
+
+
+def _child_link_owners(db: Session, ids: List[str]) -> Dict[str, List[str]]:
+    """For each contract id, the longer contract ids that start with ``<id>#``: their schema links share the
+    prefix (``A#x#orders`` is contract ``A#x``'s schema), so they're not the deleted contract's."""
+    from src.db_models.data_contracts import DataContractDb
+
+    out: Dict[str, List[str]] = {}
+    for entity_id in ids:
+        longer = [cid for (cid,) in db.query(DataContractDb.id).filter(
+            DataContractDb.id.like(_like_prefix(entity_id) + "%", escape="\\")).all()]
+        if longer:
+            out[entity_id] = longer
+    return out
+
+
+def _like_prefix(entity_id: str) -> str:
+    return entity_id.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "#"
+
+
 def _remove_semantic_links(db: Session, entity_type: str, ids: List[str]) -> List[Tuple[str, str, str]]:
     """Delete the entities' semantic links (and a contract's schema / property links) and their triples in
     ``rdf_triples``, in ``db``'s transaction. Returns them as (entity_type, entity_id, iri)."""
-    conditions = [and_(EntitySemanticLinkDb.entity_type == entity_type, EntitySemanticLinkDb.entity_id.in_(ids))]
-    for child_type in _CHILD_LINK_TYPES.get(entity_type, ()):
-        for entity_id in ids:
-            prefix = entity_id.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "#"
-            conditions.append(and_(EntitySemanticLinkDb.entity_type == child_type,
-                                   EntitySemanticLinkDb.entity_id.like(prefix + "%", escape="\\")))
-    links = [(t, i, iri) for t, i, iri in db.query(
-        EntitySemanticLinkDb.entity_type, EntitySemanticLinkDb.entity_id, EntitySemanticLinkDb.iri,
-    ).filter(or_(*conditions)).all()]
-    if not links:
+    rows = db.query(EntitySemanticLinkDb.id, EntitySemanticLinkDb.entity_type, EntitySemanticLinkDb.entity_id,
+                    EntitySemanticLinkDb.iri).filter(
+        EntitySemanticLinkDb.entity_type == entity_type, EntitySemanticLinkDb.entity_id.in_(ids)).all()
+    child_types = _CHILD_LINK_TYPES.get(entity_type, ())
+    if child_types:
+        owners = _child_link_owners(db, ids)
+        for start in range(0, len(ids), _CHILD_CHUNK):
+            chunk = ids[start:start + _CHILD_CHUNK]
+            found = db.query(EntitySemanticLinkDb.id, EntitySemanticLinkDb.entity_type,
+                             EntitySemanticLinkDb.entity_id, EntitySemanticLinkDb.iri).filter(
+                EntitySemanticLinkDb.entity_type.in_(child_types),
+                or_(*[EntitySemanticLinkDb.entity_id.like(_like_prefix(i) + "%", escape="\\") for i in chunk]),
+            ).all()
+            for row in found:
+                owner = next(i for i in chunk if row.entity_id.startswith(i + "#"))
+                # Not the deleted contract's when a longer contract id owns it.
+                if not any(row.entity_id.startswith(o + "#") for o in owners.get(owner, [])):
+                    rows.append(row)
+    if not rows:
         return []
-    db.query(EntitySemanticLinkDb).filter(or_(*conditions)).delete(synchronize_session=False)
+    link_ids = list({r.id for r in rows})
+    for start in range(0, len(link_ids), _CHUNK_SIZE):
+        db.query(EntitySemanticLinkDb).filter(
+            EntitySemanticLinkDb.id.in_(link_ids[start:start + _CHUNK_SIZE])).delete(synchronize_session=False)
+    links = list(dict.fromkeys((r.entity_type, r.entity_id, r.iri) for r in rows))
     subjects = list({f"urn:ontos:{t}:{i}" for t, i, _ in links})
     for start in range(0, len(subjects), _CHUNK_SIZE):
         db.query(RdfTripleDb).filter(
@@ -234,6 +271,16 @@ def move_entity_data(db: Session, *, entity_type: str, from_id: str, to_id: str)
     """
     moved = {}
     for key, model in _TABLES:
+        unique = _UNIQUE_PER_ENTITY.get(key)
+        if unique is not None:
+            # The target already has this row (same subscriber, same tag): the source's copy goes.
+            column = getattr(model, unique)
+            have = [v for (v,) in db.query(column).filter(
+                model.entity_type == entity_type, model.entity_id == str(to_id)).all()]
+            if have:
+                db.query(model).filter(
+                    model.entity_type == entity_type, model.entity_id == str(from_id), column.in_(have),
+                ).delete(synchronize_session=False)
         moved[key] = db.query(model).filter(
             model.entity_type == entity_type, model.entity_id == str(from_id),
         ).update({model.entity_id: str(to_id)}, synchronize_session=False)
@@ -243,19 +290,36 @@ def move_entity_data(db: Session, *, entity_type: str, from_id: str, to_id: str)
 
 def _move_semantic_links(db: Session, entity_type: str, from_id: str, to_id: str) -> int:
     """Re-key an entity's semantic links and their triples; the in-memory graph follows once ``db`` commits."""
-    iris = [iri for (iri,) in db.query(EntitySemanticLinkDb.iri).filter(
-        EntitySemanticLinkDb.entity_type == entity_type, EntitySemanticLinkDb.entity_id == from_id).all()]
+    def links(entity_id: str) -> Set[str]:
+        return {iri for (iri,) in db.query(EntitySemanticLinkDb.iri).filter(
+            EntitySemanticLinkDb.entity_type == entity_type, EntitySemanticLinkDb.entity_id == entity_id).all()}
+
+    iris = links(from_id)
     if not iris:
         return 0
+    old_subject, new_subject = f"urn:ontos:{entity_type}:{from_id}", f"urn:ontos:{entity_type}:{to_id}"
+    triples = db.query(RdfTripleDb).filter(RdfTripleDb.predicate_uri == _LINK_PREDICATE,
+                                           RdfTripleDb.context_name == _LINK_CONTEXT)
+    # The target already links the same IRI (unique per entity): the source's link and triple go.
+    duplicate = list(iris & links(to_id))
+    if duplicate:
+        db.query(EntitySemanticLinkDb).filter(
+            EntitySemanticLinkDb.entity_type == entity_type, EntitySemanticLinkDb.entity_id == from_id,
+            EntitySemanticLinkDb.iri.in_(duplicate)).delete(synchronize_session=False)
+    have = [v for (v,) in triples.with_entities(RdfTripleDb.object_value).filter(
+        RdfTripleDb.subject_uri == new_subject).all()]
+    if have:
+        triples.filter(RdfTripleDb.subject_uri == old_subject, RdfTripleDb.object_value.in_(have)).delete(
+            synchronize_session=False)
     db.query(EntitySemanticLinkDb).filter(
         EntitySemanticLinkDb.entity_type == entity_type, EntitySemanticLinkDb.entity_id == from_id,
     ).update({EntitySemanticLinkDb.entity_id: to_id}, synchronize_session=False)
-    db.query(RdfTripleDb).filter(
-        RdfTripleDb.subject_uri == f"urn:ontos:{entity_type}:{from_id}",
-        RdfTripleDb.predicate_uri == _LINK_PREDICATE, RdfTripleDb.context_name == _LINK_CONTEXT,
-    ).update({RdfTripleDb.subject_uri: f"urn:ontos:{entity_type}:{to_id}"}, synchronize_session=False)
-    old = [(entity_type, from_id, iri) for iri in iris]
-    new = [(entity_type, to_id, iri) for iri in iris]
+    # source_identifier names the entity the link triple came from (add_entity_semantic_link_to_graph).
+    triples.filter(RdfTripleDb.subject_uri == old_subject).update(
+        {RdfTripleDb.subject_uri: new_subject, RdfTripleDb.source_identifier: f"{entity_type}:{to_id}"},
+        synchronize_session=False)
+    old = [(entity_type, from_id, iri) for iri in sorted(iris)]
+    new = [(entity_type, to_id, iri) for iri in sorted(iris)]
 
     def apply() -> None:
         try:

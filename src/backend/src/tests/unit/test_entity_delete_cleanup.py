@@ -342,3 +342,62 @@ class TestIssue1483:
 
         graph.forget_entity_semantic_links.assert_called_once_with([("concept", "old", LINK_IRI)])
         graph.learn_entity_semantic_links.assert_called_once_with([("concept", "new", LINK_IRI)])
+
+    def test_a_move_onto_an_entity_with_the_same_rows_keeps_one_of_each(self, db_session, shared_note):
+        """Isaac review: subscriptions, tags, links and triples are unique per entity; a move onto an id that
+        already has them must not raise. Moved triples name their new entity (source_identifier)."""
+        from src.controller.entity_data_cleanup import move_entity_data
+        _seed(db_session, "concept", "old", str(shared_note.id))
+        old_tag = db_session.query(EntityTagAssociationDb).filter(EntityTagAssociationDb.entity_id == "old").one()
+        db_session.add(EntitySubscriptionDb(entity_type="concept", entity_id="new", subscriber_email="sub@example.com"))
+        db_session.add(EntityTagAssociationDb(tag_id=old_tag.tag_id, entity_type="concept", entity_id="new",
+                                              assigned_by="u"))
+        db_session.add(EntitySemanticLinkDb(entity_type="concept", entity_id="new", iri=LINK_IRI))
+        db_session.add(RdfTripleDb(subject_uri="urn:ontos:concept:new", predicate_uri=LINK_PREDICATE,
+                                   object_value=LINK_IRI, context_name="urn:semantic-links"))
+        db_session.add(RdfTripleDb(subject_uri="urn:ontos:concept:old", predicate_uri=LINK_PREDICATE,
+                                   object_value="http://example.com/o#Other", context_name="urn:semantic-links",
+                                   source_identifier="concept:old"))
+        db_session.add(EntitySemanticLinkDb(entity_type="concept", entity_id="old", iri="http://example.com/o#Other"))
+        db_session.commit()
+
+        move_entity_data(db_session, entity_type="concept", from_id="old", to_id="new")
+        db_session.commit()
+
+        assert _count(db_session, "concept", "old") == 0
+        def n(model):
+            return db_session.query(model).filter(model.entity_type == "concept", model.entity_id == "new").count()
+        assert n(EntitySubscriptionDb) == 1 and n(EntityTagAssociationDb) == 1 and n(EntitySemanticLinkDb) == 2
+        moved = db_session.query(RdfTripleDb).filter(RdfTripleDb.subject_uri == "urn:ontos:concept:new").all()
+        assert sorted(t.object_value for t in moved) == ["http://example.com/o#Other", LINK_IRI]
+        assert {t.source_identifier for t in moved if t.object_value.endswith("Other")} == {"concept:new"}
+
+    def test_a_contract_whose_id_prefixes_another_keeps_the_other_contracts_links(self, db_session, shared_note,
+                                                                                   no_file_deletes):
+        """Isaac review: links are keyed ``{contractId}#...``; deleting contract ``A`` must not take contract
+        ``A#x``'s schema links (``A#x#orders``)."""
+        short, longer = f"c-{uuid.uuid4().hex[:6]}", None
+        longer = f"{short}#x"
+        for cid in (short, longer):
+            db_session.add(DataContractDb(id=cid, name=cid, version="1.0.0", status="draft", created_by="u"))
+        db_session.add(EntitySemanticLinkDb(entity_type="data_contract_schema", entity_id=f"{short}#orders", iri=LINK_IRI))
+        db_session.add(EntitySemanticLinkDb(entity_type="data_contract_schema", entity_id=f"{longer}#orders", iri=LINK_IRI))
+        db_session.commit()
+
+        remove_entity_data(db_session, entity_type="data_contract", entity_id=short)
+        db_session.commit()
+
+        left = [r.entity_id for r in db_session.query(EntitySemanticLinkDb).all()]
+        assert left == [f"{longer}#orders"]
+
+    def test_many_contracts_at_once_stay_within_the_bind_limits(self, db_session, no_file_deletes):
+        from src.controller.entity_data_cleanup import remove_entities_data
+        ids = [f"k{i}" for i in range(450)]
+        for cid in ids[:3]:
+            db_session.add(EntitySemanticLinkDb(entity_type="data_contract_property", entity_id=f"{cid}#s#p", iri=LINK_IRI))
+        db_session.commit()
+
+        removed = remove_entities_data(db_session, entity_type="data_contract", entity_ids=ids)
+        db_session.commit()
+
+        assert removed["semantic_links"] == 3

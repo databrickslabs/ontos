@@ -142,7 +142,7 @@ def test_personas_get_what_their_audience_allows(demo_db: Session, policies):
     assert _check(policies, demo_db, "alice.chen@example.com", "read", "uc:demo_enterprise.hr.employees") == "deny"
     assert _check(policies, demo_db, "fin@example.com", "modify", "uc:demo_enterprise.finance.invoices",
                   ["group:finance"]) == "allow"
-    # HR read waits for the HR terms to be accepted (duty).
+    # HR read waits for the HR data owner's approval (duty). A group can't accept terms itself (#1777).
     assert _check(policies, demo_db, "hr@example.com", "read", "uc:demo_enterprise.hr.employees",
                   ["group:hr-partners"]) == "conditional"
     # Dynamic audience: whoever holds the Data Steward business role.

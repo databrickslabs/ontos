@@ -674,7 +674,7 @@ async def test_deliver_reports_the_status_first_and_needs_an_identity(policies, 
     with pytest.raises(HTTPException) as e:
         await routes.deliver_release(draft.id, plain, db_session, SimpleNamespace(email=AUTHOR, groups=[]),
                                      ReleaseDeliverRequest(), delivery_service=Delivery([DeliveryMode.DIRECT], FakeGrants()), _=True)
-    assert e.value.detail["code"] != "release_deliver_separation_of_duties"
+    assert e.value.status_code == 409 and e.value.detail["code"] == "deliver_status"
 
     rm.change_status(db_session, draft.id, "under_review", AUTHOR)
     rm.change_status(db_session, draft.id, "approved", APPROVER)
@@ -683,3 +683,81 @@ async def test_deliver_reports_the_status_first_and_needs_an_identity(policies, 
         await routes.deliver_release(draft.id, plain, db_session, SimpleNamespace(email=None, username=None, groups=[]),
                                      ReleaseDeliverRequest(), delivery_service=Delivery([DeliveryMode.DIRECT], grants), _=True)
     assert e.value.status_code == 403 and grants.calls == []
+
+
+@pytest.mark.asyncio
+async def test_a_writer_confirms_an_applied_release_but_not_its_approver_or_submitter(
+        policies, rm, db_session: Session, monkeypatch):
+    """#1775 decision: Confirm applied is open to Read/Write users (no longer admin-only), except whoever approved
+    or submitted the release (the #1776 rule); a workspace admin or direct Ontos Admin may waive it, on the
+    timeline. The caller's view carries the flag for the UI."""
+    from types import SimpleNamespace
+
+    from fastapi import HTTPException
+
+    from src.db_models.comments import CommentDb
+    from src.models.access_policies import ReleaseConfirmRequest
+    from src.routes import access_policies_routes as routes
+
+    _active_policy(policies, db_session, SALES)
+    r = rm.deliver(db_session, _approved_release(rm, db_session).id, ADMIN, Delivery([DeliveryMode.INDIRECT], git=FakeGit()))
+    assert r.status == "delivered"
+    plain = _sod_request(monkeypatch, groups=["data-stewards"], feature_admin=True)  # a team override: no waiver
+    for who in (APPROVER, AUTHOR):  # AUTHOR submitted it
+        caller = SimpleNamespace(email=who.upper(), groups=["data-stewards"])
+        assert (await routes.get_release(r.id, plain, db_session, caller, True))["confirm_blocked_by_sod"] is True
+        with pytest.raises(HTTPException) as e:
+            await routes.confirm_release_applied(r.id, plain, db_session, caller, ReleaseConfirmRequest(), _=True)
+        assert e.value.status_code == 403 and e.value.detail["code"] == "release_confirm_separation_of_duties"
+    with pytest.raises(HTTPException) as e:  # no identity: refused, the check isn't skipped
+        await routes.confirm_release_applied(r.id, plain, db_session, SimpleNamespace(email=None, username=None, groups=[]),
+                                             ReleaseConfirmRequest(), _=True)
+    assert e.value.status_code == 403
+    assert rm.require(db_session, r.id).status == "delivered" and rm.ledger(db_session, "uc") == []
+
+    other = SimpleNamespace(email="writer@example.com", groups=["data-stewards"])
+    assert (await routes.get_release(r.id, plain, db_session, other, True))["confirm_blocked_by_sod"] is False
+    out = await routes.confirm_release_applied(r.id, plain, db_session, other, ReleaseConfirmRequest(comment="PR #7"), _=True)
+    assert out["status"] == "applied" and len(rm.ledger(db_session, "uc")) == 3
+
+    # A workspace admin / direct Ontos Admin who approved it may confirm, on the record.
+    _active_policy(policies, db_session, {"permission": [{"target": "uc:main.sales.returns", "action": "read",
+                                                    "assignee": "group:analysts"}]}, name="Returns read")
+    r2 = rm.deliver(db_session, _approved_release(rm, db_session).id, ADMIN, Delivery([DeliveryMode.INDIRECT], git=FakeGit()))
+    assert r2.status == "delivered"
+    direct = _sod_request(monkeypatch, groups=["ontos-admins"], feature_admin=True, direct=True)
+    approver = SimpleNamespace(email=APPROVER, groups=["ontos-admins"])
+    assert (await routes.get_release(r2.id, direct, db_session, approver, True))["confirm_blocked_by_sod"] is False
+    out = await routes.confirm_release_applied(r2.id, direct, db_session, approver, ReleaseConfirmRequest(), _=True)
+    assert out["status"] == "applied"
+    entries = [c.comment for c in db_session.query(CommentDb).filter(CommentDb.entity_id == r2.id).all()]
+    assert any("break-glass" in (c or "") and "approver or submitter" in c for c in entries), entries
+
+
+@pytest.mark.asyncio
+async def test_confirm_reports_the_status_first(policies, rm, db_session: Session, monkeypatch):
+    """The approver confirming a release that isn't delivered gets the status error, not the SoD one."""
+    from types import SimpleNamespace
+
+    from fastapi import HTTPException
+
+    from src.models.access_policies import ReleaseConfirmRequest
+    from src.routes import access_policies_routes as routes
+
+    _active_policy(policies, db_session, SALES)
+    r = _approved_release(rm, db_session)
+    plain = _sod_request(monkeypatch, groups=[], feature_admin=False)
+    with pytest.raises(HTTPException) as e:
+        await routes.confirm_release_applied(r.id, plain, db_session, SimpleNamespace(email=APPROVER, groups=[]),
+                                             ReleaseConfirmRequest(), _=True)
+    assert e.value.status_code == 409 and e.value.detail["code"] == "confirm_status"
+
+
+def test_confirm_applied_needs_write_not_admin():
+    """The route's permission dependency is Read/Write on access-policies (#1775 decision)."""
+    import inspect
+
+    from src.routes import access_policies_routes as routes
+
+    dep = inspect.signature(routes.confirm_release_applied).parameters["_"].default
+    assert dep is routes._WRITE

@@ -296,16 +296,28 @@ export default function NotificationBell() {
                     </p>
                   )}
                   {/* Render link button if present */}
-                  {notification.link && (
-                    <a 
+                  {notification.link && notification.link.startsWith('/') && (
+                    // In-app path: same tab, like the other notification links (#1778).
+                    <Link
+                      to={notification.link}
+                      onClick={(e) => e.stopPropagation()} // Prevent marking as read when clicking link
+                      className="mt-2 inline-block"
+                    >
+                      <Button variant="outline" size="sm" className="h-7 px-2 text-xs">
+                         {t('notifications:ui.open')}
+                      </Button>
+                    </Link>
+                  )}
+                  {notification.link && !notification.link.startsWith('/') && (
+                    <a
                       href={notification.link}
-                      target="_blank" 
+                      target="_blank"
                       rel="noopener noreferrer"
                       onClick={(e) => e.stopPropagation()} // Prevent marking as read when clicking link
                       className="mt-2 inline-block" // Added inline-block for button alignment
                     >
-                      <Button 
-                        variant="outline" 
+                      <Button
+                        variant="outline"
                         size="sm" // Changed to small size
                         className="h-7 px-2 text-xs" // Use text-xs for smaller font, adjust height/padding
                       >

@@ -373,6 +373,7 @@
       "row_filter": "Filtro di riga"
     },
     "deliverBlockedSod": "Separazione dei compiti: hai compilato o inviato questo rilascio, quindi deve consegnarlo un altro utente con accesso in scrittura.",
+    "confirmBlockedSod": "Separazione dei compiti: hai approvato o inviato questo rilascio, quindi un altro utente con accesso in scrittura deve confermarne l'applicazione.",
     "partial": "Verificato in parte"
   },
   "ledger": {
@@ -420,7 +421,16 @@
     "notFound": "Accordo non trovato, oppure non ne sei parte.",
     "grants": "Il tuo accesso",
     "prohibitions": "Non consentito",
-    "obligations": "Obblighi"
+    "obligations": "Obblighi",
+    "summary": "Accesso {{level}} a {{product}}",
+    "summaryUntil": "Accesso {{level}} a {{product}} fino al {{until}}",
+    "levels": {
+      "READ": "Lettura",
+      "WRITE": "Lettura e scrittura",
+      "MANAGE": "Gestione"
+    },
+    "technicalDetails": "Dettagli tecnici",
+    "grantReference": "Autorizzazione di accesso"
   },
   "targets": {
     "target": "Destinazione",
@@ -495,6 +505,7 @@
     "duty_fulfilled": "'{{action}}' è già adempiuto",
     "duty_not_agreement": "I doveri vengono adempiuti sugli Accordi (l'intesa di una parte concreta)",
     "duty_not_on_permission": "Solo i permessi possono prevedere doveri (usa 'remedy' sui divieti)",
+    "party_duty_needs_user": "Solo un utente può adempiere '{{action}}', ma il permesso è assegnato a {{assignee}}: assegnalo a un utente o rimuovi il dovere",
     "expired": "{{rule}} è scaduta alle {{at}} — non concessa",
     "expires_at_prohibition": "{{principal}} {{action}} {{securable}} scade alle {{at}}, quando {{rule}} entra in vigore",
     "expiring_outside_scope": "{{count}} autorizzazioni a tempo sono al di fuori dell'ambito della destinazione; restano tracciate qui finché non scadono e vengono revocate",
@@ -576,6 +587,7 @@
     "parent_not_active": "La policy padre {{parent}} non ha una versione attiva — attivala prima o smetti di ereditarne",
     "connection_user_names_collide": "user_names contiene principal che differiscono solo per maiuscole, o due principal sullo stesso NAME Snowflake — assegna a ogni principal il suo NAME",
     "release_deliver_separation_of_duties": "Separazione dei compiti: l'autore o chi l'ha inviata non può consegnare questo rilascio",
+    "release_confirm_separation_of_duties": "Separazione dei compiti: chi ha approvato o inviato questo rilascio non può confermarne l'applicazione",
     "release_changed": "Questa release è cambiata dopo l'approvazione — riportala in bozza, ricompilala e falla rivedere",
     "release_not_approved": "Per questa release non risulta cosa sia stato approvato — riportala in bozza, ricompilala e falla rivedere",
     "agreement_not_active": "Questa release fornisce un Accordo non più attivo ({{names}}) — scartala",

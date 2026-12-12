@@ -362,6 +362,8 @@ export interface AccessRelease {
   deliverable: boolean;
   /** The caller compiled or submitted this release and isn't a workspace admin (#1775). */
   delivery_blocked_by_sod?: boolean;
+  /** Separation of duties: the caller approved or submitted it, so can't confirm it applied (#1775). */
+  confirm_blocked_by_sod?: boolean;
   confirmable: boolean;
   counts: {
     add: number;
@@ -472,6 +474,7 @@ export interface AgreementForParty {
   status: AccessStatus;
   policy_type: OdrlPolicyType;
   access_grant_id?: string | null;
+  access?: { entity_name: string; entity_type: string; permission_level: string; expires_at: string | null } | null;
   permissions: AgreementRule[];
   prohibitions: AgreementRule[];
   obligations: AgreementRule[];

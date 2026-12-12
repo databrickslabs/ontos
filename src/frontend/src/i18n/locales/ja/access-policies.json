@@ -373,6 +373,7 @@
       "row_filter": "行フィルター"
     },
     "deliverBlockedSod": "職務分掌: このリリースを作成または提出したため、書き込み権限を持つ別のユーザーが配信する必要があります。",
+    "confirmBlockedSod": "職務分掌: このリリースを承認または提出したため、書き込み権限を持つ別のユーザーが適用済みを確認する必要があります。",
     "partial": "一部のみ確認済み"
   },
   "ledger": {
@@ -420,7 +421,16 @@
     "notFound": "アグリーメントが見つからないか、あなたが当事者ではありません。",
     "grants": "あなたのアクセス",
     "prohibitions": "許可されていません",
-    "obligations": "義務"
+    "obligations": "義務",
+    "summary": "{{product}} への{{level}}アクセス",
+    "summaryUntil": "{{product}} への{{level}}アクセス（{{until}} まで）",
+    "levels": {
+      "READ": "読み取り",
+      "WRITE": "読み取り・書き込み",
+      "MANAGE": "管理"
+    },
+    "technicalDetails": "技術的な詳細",
+    "grantReference": "アクセス付与"
   },
   "targets": {
     "target": "ターゲット",
@@ -495,6 +505,7 @@
     "duty_fulfilled": "'{{action}}' はすでに履行されています",
     "duty_not_agreement": "履行義務はアグリーメント（特定の当事者間の取り決め）で履行されます",
     "duty_not_on_permission": "履行義務を持てるのは許可のみです（禁止には 'remedy' を使用してください）",
+    "party_duty_needs_user": "'{{action}}' を履行できるのはユーザーのみですが、この許可は {{assignee}} に割り当てられています。ユーザーに割り当てるか、履行義務を削除してください",
     "expired": "{{rule}} は {{at}} に期限切れになりました — 付与されません",
     "expires_at_prohibition": "{{principal}} の {{securable}} に対する {{action}} は、{{rule}} が有効になる {{at}} に失効します",
     "expiring_outside_scope": "期限付きの付与 {{count}} 件がターゲットのスコープ外にあります。期限が切れて取り消されるまで、ここで追跡され続けます",
@@ -576,6 +587,7 @@
     "parent_not_active": "親ポリシー {{parent}} に有効なバージョンがありません。先に有効化するか、継承を外してください",
     "connection_user_names_collide": "user_names に大文字小文字だけが異なるプリンシパル、または同じ Snowflake NAME を指す 2 つのプリンシパルがあります。プリンシパルごとに別の NAME を割り当ててください",
     "release_deliver_separation_of_duties": "職務分掌: 作成者または提出者はこのリリースを配信できません",
+    "release_confirm_separation_of_duties": "職務分掌: このリリースを承認または提出したユーザーは、適用済みの確認ができません",
     "release_changed": "このリリースは承認後に変更されました — 下書きに戻し、再コンパイルして、もう一度レビューしてください",
     "release_not_approved": "このリリースには承認内容の記録がありません — 下書きに戻し、再コンパイルして、もう一度レビューしてください",
     "agreement_not_active": "このリリースは有効でなくなったアグリーメント（{{names}}）をプロビジョニングします — 破棄してください",

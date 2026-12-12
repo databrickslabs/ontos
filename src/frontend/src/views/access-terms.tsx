@@ -16,7 +16,7 @@ import type { AgreementForParty } from '@/types/access-policy';
 /** A consumer's view of their Agreement: what it grants, the terms it binds, and the duties to fulfil. */
 export default function AccessTerms() {
   const { agreementId } = useParams<{ agreementId: string }>();
-  const { t } = useTranslation(['access-policies', 'common']);
+  const { t, i18n } = useTranslation(['access-policies', 'common']);
   const { get } = useApi();
   const setStaticSegments = useBreadcrumbStore((s) => s.setStaticSegments);
   const setDynamicTitle = useBreadcrumbStore((s) => s.setDynamicTitle);
@@ -46,6 +46,20 @@ export default function AccessTerms() {
     );
   }
 
+  // Business-readable header: product, access level and a localized end date. The ids and the raw
+  // description stay behind the details toggle (#1778).
+  const access = agreement.access;
+  const level = access ? t(`access-policies:terms.levels.${access.permission_level}`, { defaultValue: access.permission_level }) : '';
+  const until = access?.expires_at
+    ? new Intl.DateTimeFormat(i18n.language, { day: 'numeric', month: 'short', year: 'numeric' }).format(new Date(access.expires_at))
+    : null;
+  const heading = access ? access.entity_name : agreement.name;
+  const summary = access
+    ? until
+      ? t('access-policies:terms.summaryUntil', { level, product: access.entity_name, until })
+      : t('access-policies:terms.summary', { level, product: access.entity_name })
+    : agreement.description;
+
   const rules = (items: AgreementForParty['permissions']) =>
     items.map((r, i) => (
       <li key={i} className="text-sm">
@@ -64,9 +78,20 @@ export default function AccessTerms() {
             <div className="min-w-0 flex-1">
               <CardTitle className="flex items-center text-2xl font-bold">
                 <FileSignature className="mr-3 h-7 w-7 shrink-0 text-primary" />
-                <span className="truncate">{agreement.name}</span>
+                <span className="truncate">{heading}</span>
               </CardTitle>
-              <CardDescription className="pt-1">{agreement.description}</CardDescription>
+              <CardDescription className="pt-1">{summary}</CardDescription>
+              {(agreement.access_grant_id || agreement.description) && (
+                <details className="pt-2 text-xs text-muted-foreground">
+                  <summary className="cursor-pointer">{t('access-policies:terms.technicalDetails')}</summary>
+                  <div className="mt-1 space-y-1 break-all">
+                    {agreement.access_grant_id && (
+                      <div>{t('access-policies:terms.grantReference')}: <span className="font-mono">{agreement.access_grant_id}</span></div>
+                    )}
+                    {agreement.description && <div>{agreement.description}</div>}
+                  </div>
+                </details>
+              )}
             </div>
             <AccessStatusBadge status={agreement.status} />
           </div>

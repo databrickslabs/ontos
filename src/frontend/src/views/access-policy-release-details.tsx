@@ -137,7 +137,6 @@ export default function AccessPolicyReleaseDetails() {
   const { toast } = useToast();
   const { hasPermission } = usePermissions();
   const canWrite = hasPermission(FEATURE_ID, FeatureAccessLevel.READ_WRITE);
-  const canAdmin = hasPermission(FEATURE_ID, FeatureAccessLevel.ADMIN);
   const setStaticSegments = useBreadcrumbStore((s) => s.setStaticSegments);
   const setDynamicTitle = useBreadcrumbStore((s) => s.setDynamicTitle);
 
@@ -256,10 +255,19 @@ export default function AccessPolicyReleaseDetails() {
             </Button>
           )
         )}
-        {canAdmin && release.confirmable && (
-          <Button size="sm" disabled={busy} onClick={() => setConfirmOpen(true)}>
-            <PackageCheck className="mr-1 h-4 w-4" /> {t('access-policies:releases.confirmApplied')}
-          </Button>
+        {canWrite && release.confirmable && (
+          release.confirm_blocked_by_sod ? (
+            // Separation of duties: whoever approved or submitted it can't confirm it applied (#1775).
+            <span title={t('access-policies:releases.confirmBlockedSod')} className="inline-flex">
+              <Button size="sm" disabled>
+                <PackageCheck className="mr-1 h-4 w-4" /> {t('access-policies:releases.confirmApplied')}
+              </Button>
+            </span>
+          ) : (
+            <Button size="sm" disabled={busy} onClick={() => setConfirmOpen(true)}>
+              <PackageCheck className="mr-1 h-4 w-4" /> {t('access-policies:releases.confirmApplied')}
+            </Button>
+          )
         )}
         {canWrite && (
           <Button size="sm" variant="outline" disabled={busy} onClick={runLiveDiff}>

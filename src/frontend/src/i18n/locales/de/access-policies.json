@@ -373,6 +373,7 @@
       "row_filter": "Zeilenfilter"
     },
     "deliverBlockedSod": "Aufgabentrennung: Sie haben diese Freigabe erstellt oder eingereicht, daher muss eine andere Person mit Schreibzugriff sie ausliefern.",
+    "confirmBlockedSod": "Aufgabentrennung: Sie haben diese Freigabe genehmigt oder eingereicht, daher muss eine andere Person mit Schreibzugriff ihre Anwendung bestätigen.",
     "partial": "Teilweise geprüft"
   },
   "ledger": {
@@ -420,7 +421,16 @@
     "notFound": "Vereinbarung nicht gefunden oder Sie sind nicht deren Partei.",
     "grants": "Ihr Zugriff",
     "prohibitions": "Nicht erlaubt",
-    "obligations": "Verpflichtungen"
+    "obligations": "Verpflichtungen",
+    "summary": "{{level}}-Zugriff auf {{product}}",
+    "summaryUntil": "{{level}}-Zugriff auf {{product}} bis {{until}}",
+    "levels": {
+      "READ": "Lesen",
+      "WRITE": "Lesen & Schreiben",
+      "MANAGE": "Verwalten"
+    },
+    "technicalDetails": "Technische Details",
+    "grantReference": "Zugriffsfreigabe"
   },
   "targets": {
     "target": "Ziel",
@@ -495,6 +505,7 @@
     "duty_fulfilled": "'{{action}}' ist bereits erfüllt",
     "duty_not_agreement": "Pflichten werden in Vereinbarungen erfüllt (dem Abkommen einer konkreten Partei)",
     "duty_not_on_permission": "Nur Erlaubnisse dürfen Pflichten enthalten (bei Verboten 'remedy' verwenden)",
+    "party_duty_needs_user": "'{{action}}' kann nur ein Benutzer erfüllen, die Erlaubnis ist aber {{assignee}} zugewiesen — weisen Sie sie einem Benutzer zu oder entfernen Sie die Pflicht",
     "expired": "{{rule}} ist am {{at}} abgelaufen — nicht gewährt",
     "expires_at_prohibition": "{{principal}} {{action}} {{securable}} läuft am {{at}} ab, wenn {{rule}} in Kraft tritt",
     "expiring_outside_scope": "{{count}} zeitlich begrenzte Berechtigung(en) liegen außerhalb des Ziel-Umfangs; sie bleiben hier verfolgt, bis sie ablaufen und widerrufen werden",
@@ -576,6 +587,7 @@
     "parent_not_active": "Die Elternrichtlinie {{parent}} hat keine aktive Version — aktivieren Sie sie zuerst oder erben Sie nicht mehr von ihr",
     "connection_user_names_collide": "user_names enthält Principals, die sich nur in der Groß-/Kleinschreibung unterscheiden, oder zwei Principals auf einem Snowflake-NAME — ordnen Sie jedem Principal einen eigenen NAME zu",
     "release_deliver_separation_of_duties": "Aufgabentrennung: Der Autor oder Einreicher kann diese Freigabe nicht ausliefern",
+    "release_confirm_separation_of_duties": "Aufgabentrennung: Wer diese Freigabe genehmigt oder eingereicht hat, kann ihre Anwendung nicht bestätigen",
     "release_changed": "Dieses Release wurde nach seiner Genehmigung geändert — setzen Sie es in den Entwurf zurück, kompilieren Sie es neu und lassen Sie es erneut prüfen",
     "release_not_approved": "Für dieses Release ist nicht festgehalten, was genehmigt wurde — setzen Sie es in den Entwurf zurück, kompilieren Sie es neu und lassen Sie es erneut prüfen",
     "agreement_not_active": "Dieses Release stellt eine Vereinbarung bereit, die nicht mehr aktiv ist ({{names}}) — verwerfen Sie es",

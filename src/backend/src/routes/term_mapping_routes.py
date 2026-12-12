@@ -118,6 +118,16 @@ async def list_selectable_contexts(
     return _get_manager(request).list_selectable_contexts()
 
 
+@router.get("/shipped-contexts")
+async def list_available_shipped_contexts(
+    request: Request,
+    _: bool = Depends(PermissionChecker(FEATURE_ID, FeatureAccessLevel.READ_ONLY)),
+) -> List[str]:
+    """Shipped opt-in taxonomies a run can include: the ones not switched off
+    in Settings -> RDF Sources."""
+    return _get_manager(request).list_available_shipped_contexts()
+
+
 # ------------------------------------------------------------------
 # Suggestion queue
 # ------------------------------------------------------------------

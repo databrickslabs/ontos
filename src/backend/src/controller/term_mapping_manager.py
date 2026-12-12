@@ -74,6 +74,7 @@ from .term_mapping.concept_source import (
     INTERNAL_BLOCKED_CONTEXTS,
     ConceptSource,
     InvalidContextError,
+    available_shipped_contexts,
     resolve_default_customer_contexts,
     resolve_inline_default_contexts,
     validate_contexts,
@@ -142,6 +143,7 @@ class TermMappingManager:
             effective = validate_contexts(contexts, payload.include_shipped)
         except InvalidContextError as e:
             raise ValueError(str(e)) from e
+        self._reject_switched_off_shipped(payload.include_shipped)
 
         if not effective:
             raise ValueError(
@@ -205,6 +207,20 @@ class TermMappingManager:
         from src.controller.term_mapping.concept_source import list_selectable_contexts
 
         return list_selectable_contexts(self._smm)
+
+    def _reject_switched_off_shipped(self, include_shipped) -> None:
+        """Raise ValueError when a requested shipped taxonomy is switched off."""
+        available = set(available_shipped_contexts(self._smm))
+        switched_off = [c for c in include_shipped if c not in available]
+        if switched_off:
+            raise ValueError(
+                f"Shipped taxonomy {', '.join(switched_off)} is switched off in "
+                "Settings → RDF Sources."
+            )
+
+    def list_available_shipped_contexts(self) -> List[str]:
+        """Shipped opt-in taxonomies a run can include (the ones switched on)."""
+        return available_shipped_contexts(self._smm)
 
     def list_runs(self, db: Session, *, limit: int = 50) -> List[RunSummary]:
         rows = mapping_run_repo.list_recent(db, limit=limit)
@@ -825,6 +841,7 @@ class TermMappingManager:
             shipped_effective = validate_contexts([], payload.include_shipped)
         except InvalidContextError as e:
             raise ValueError(str(e)) from e
+        self._reject_switched_off_shipped(payload.include_shipped)
         effective: List[str] = []
         for ctx in (*contexts, *shipped_effective):
             if ctx not in effective:

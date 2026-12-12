@@ -1687,6 +1687,13 @@
       "saveError": "Failed to save",
       "clearTitleError": "Failed to clear title",
       "clearError": "Failed to clear"
+    },
+    "system": {
+      "title": "System ontologies",
+      "description": "Ontologies that ship with Ontos. Switch one off to leave its concepts out of the concept browser, search and term mapping.",
+      "required": "Required",
+      "requiredTooltip": "Ontos needs this ontology (asset types are defined in it), so it cannot be switched off.",
+      "toggleLabel": "Enable {{name}}"
     }
   }
 }

@@ -224,8 +224,11 @@ class Settings(BaseSettings):
 
     # LLM Configuration
     LLM_ENABLED: bool = Field(False, env='LLM_ENABLED')
-    LLM_ENDPOINT: Optional[str] = Field(None, env='LLM_ENDPOINT')  # Databricks serving endpoint name (e.g., 'databricks-claude-sonnet-4-5')
-    LLM_BASE_URL: Optional[str] = Field(None, env='LLM_BASE_URL')  # Databricks base URL (e.g., 'https://your-workspace.cloud.databricks.com/serving-endpoints')
+    # Unity Gateway model service, three-part name (e.g. 'system.ai.claude-sonnet-4-5');
+    # a name without three parts is a legacy serving endpoint (deprecated). See llm_client.
+    LLM_ENDPOINT: Optional[str] = Field(None, env='LLM_ENDPOINT')
+    # Override of the derived route ('<host>/ai-gateway/mlflow/v1' or '<host>/serving-endpoints')
+    LLM_BASE_URL: Optional[str] = Field(None, env='LLM_BASE_URL')
     LLM_SYSTEM_PROMPT: Optional[str] = Field(None, env='LLM_SYSTEM_PROMPT')  # User-configurable Data Steward role prompt
     LLM_DISCLAIMER_TEXT: Optional[str] = Field(
         "This feature uses AI to analyze data assets. AI-generated content may contain errors. "
@@ -240,7 +243,7 @@ class Settings(BaseSettings):
         LLM_INJECTION_CHECK_PROMPT_SECURE_DEFAULT,
         env='LLM_INJECTION_CHECK_PROMPT'
     )
-    # Most LLM_CHECK calls one compliance run makes to the serving endpoint (cached
+    # Most LLM_CHECK calls one compliance run makes to the model (cached
     # verdicts don't count); the checks past it fail with llm_check_budget_exceeded.
     COMPLIANCE_LLM_CHECK_MAX_CALLS_PER_RUN: int = Field(
         100, ge=0, env='COMPLIANCE_LLM_CHECK_MAX_CALLS_PER_RUN'

@@ -1,7 +1,12 @@
 """Who may read and change the notes, links, documents and cost items of an entity.
 
-The metadata and costs routes are gated by the ``data-domains`` feature. For
-an asset (``entity_type == "asset"``) the asset's own rules apply instead
+Every entity kind is gated by the feature that owns it (``METADATA_ENTITY_FEATURES``,
+``COST_ENTITY_FEATURES``; issues #960, #1089): a note on a data product needs
+``data-products``, one on a contract ``data-contracts``, and so on. Shared library
+rows (``entity_id`` ``__shared__``) keep ``data-domains``, whatever page they were
+created on. No entity-scoped route accepts ``__shared__`` as the entity id (400
+``shared_scope_not_allowed``): the library is served by ``/metadata/shared...``.
+For an asset (``entity_type == "asset"``) the asset's own rules apply
 (issue #1342):
 
 - reading needs the asset to be readable (``assets`` READ_WRITE, or a link to
@@ -21,9 +26,9 @@ The ``{entity_type}`` in the path must be one of ``ENTITY_TYPES``, as stored
 ``Asset`` would otherwise be a namespace outside the asset rules. A stored row
 whose type is another casing of ``asset`` gets the asset rules.
 
-Every other entity type keeps the ``data-domains`` check, run exactly as the
-``PermissionChecker`` dependency did before. Both checks are dependencies, so
-they run before the request body and the query are validated, as before.
+Every other entity type gets a ``PermissionChecker`` check on its own feature, and
+attaching a row also needs read access to the row's feature. Both checks are
+dependencies, so they run before the request body and the query are validated.
 """
 from typing import Callable, Optional
 from uuid import UUID
@@ -32,7 +37,7 @@ from fastapi import Depends, HTTPException, Request, status
 
 from src.common.asset_access import (
     ASSETS_FEATURE_ID, AssetNotFoundError, AssetReadDeniedError, AssetWriteDeniedError,
-    ensure_asset_readable, user_has_assets_feature,
+    ensure_asset_readable, user_has_assets_feature, user_has_feature,
 )
 from src.common.api_errors import CodedValueError
 from src.common.authorization import PermissionChecker, get_user_details_from_sdk
@@ -42,17 +47,16 @@ from src.common.manager_dependencies import (
     get_assets_manager, get_auth_manager, get_costs_manager, get_metadata_manager,
 )
 from src.controller.costs_manager import CostsManager
-from src.controller.metadata_manager import SHARED_ENTITY_ID
+from src.controller.metadata_manager import SHARED_ENTITY_ID, SharedScopeNotAllowedError
+from src.models.metadata import METADATA_ENTITY_FEATURES
 
+# The shared library's feature (and the check for a row id that matches no row).
 METADATA_FEATURE_ID = "data-domains"
 ASSET_ENTITY_TYPE = "asset"
 _ASSETS_WRITE_CHECKER = PermissionChecker(ASSETS_FEATURE_ID, FeatureAccessLevel.READ_WRITE)
 # The entity types the notes, links, documents and costs routes serve: the request
 # models' types and the entity pages that show the metadata panel.
-ENTITY_TYPES = frozenset({
-    'data_domain', 'data_product', 'data_contract', 'dataset', ASSET_ENTITY_TYPE,
-    'compliance_policy', 'concept', 'collection',
-})
+ENTITY_TYPES = frozenset(METADATA_ENTITY_FEATURES)
 
 
 class EntityTypeNotSupportedError(CodedValueError):
@@ -82,15 +86,41 @@ def _is_asset_row(owner) -> bool:
     return owner is not None and _is_asset(owner[0]) and owner[1] != SHARED_ENTITY_ID
 
 
-def _ensure_supported_entity_type(entity_type: Optional[str]) -> None:
-    """Refuse (422) a type outside ``ENTITY_TYPES``, including another casing of one.
+def _ensure_supported_entity_type(entity_type: Optional[str], entity_types=ENTITY_TYPES) -> None:
+    """Refuse (422) a type outside ``entity_types``, including another casing of one.
 
     Rows are stored and filtered under the exact type, so ``Asset`` would be a
     separate namespace that the asset rules don't cover.
     """
-    if entity_type not in ENTITY_TYPES:
+    if entity_type not in entity_types:
         _refuse(status.HTTP_422_UNPROCESSABLE_ENTITY, EntityTypeNotSupportedError(
             f"Unsupported entity type '{entity_type}'.", entityType=str(entity_type),
+        ))
+
+
+def _row_feature(owner) -> str:
+    """The feature that authorizes a stored row that isn't an asset's.
+
+    Library rows (``entity_id`` ``__shared__``) are the shared library's
+    (``data-domains``); others belong to their entity kind's feature. A stored
+    type outside the map (legacy rows) keeps ``data-domains``.
+    """
+    entity_type, entity_id = owner
+    if entity_id == SHARED_ENTITY_ID:
+        return METADATA_FEATURE_ID
+    return METADATA_ENTITY_FEATURES.get(entity_type, METADATA_FEATURE_ID)
+
+
+def _refuse_shared_entity_id(entity_id: Optional[str]) -> None:
+    """Entity-scoped routes never address the shared library (``__shared__``).
+
+    Its rows are stored under that id with the type of the page they were
+    created on: a list, merged view, upload or attach on ``(kind, __shared__)``
+    would read or write library rows under the kind's feature.
+    """
+    if entity_id == SHARED_ENTITY_ID:
+        _refuse(status.HTTP_400_BAD_REQUEST, SharedScopeNotAllowedError(
+            "Shared library records are served by the shared metadata routes.",
         ))
 
 
@@ -135,16 +165,26 @@ def readable_row_filter(request: Request, db, user_details) -> Callable[[str, st
     """``(entity_type, entity_id) -> bool``: may the user read a row stored on that entity?
 
     For the rows attached to an entity (merged metadata): a row that belongs to
-    an asset is kept only when the user may read that asset. The attach check
-    doesn't cover rows attached before it, or access revoked since. Other rows
-    are the shared library's or another entity's, which the route's
-    ``data-domains`` check covers. One asset lookup per asset and request.
+    an asset is kept only when the user may read that asset, and a row of another
+    entity only when the user may read that entity kind's feature. The attach
+    check doesn't cover rows attached before it, or access revoked since. Shared
+    library rows are kept: attaching one needs library read access, and the
+    attached row is then part of the entity. One lookup per asset or feature and
+    request.
     """
     readable = {}
+    features = {}
 
     def can_read(entity_type: str, entity_id: str) -> bool:
-        if not _is_asset_row((entity_type, entity_id)):
+        if entity_id == SHARED_ENTITY_ID:
             return True
+        if not _is_asset_row((entity_type, entity_id)):
+            feature = _row_feature((entity_type, entity_id))
+            if feature not in features:
+                features[feature] = user_has_feature(
+                    request, user_details, feature, FeatureAccessLevel.READ_ONLY,
+                )
+            return features[feature]
         if entity_id not in readable:
             readable[entity_id] = _asset_readable(request, db, user_details, entity_id)
         return readable[entity_id]
@@ -195,11 +235,14 @@ async def _ensure_asset(
         ))
 
 
-async def _ensure_attached_row_readable(request: Request, db, user_details) -> None:
-    """The row to attach must exist and, if it belongs to an asset, be readable.
+async def _ensure_attached_row_readable(request: Request, db, user_details, auth_manager) -> None:
+    """The row to attach must exist and be readable by the caller.
 
-    Both refusals are the same 404 ``metadata_row_not_found``, as on the routes
-    by row id: a row id doesn't tell whether it belongs to an unreadable asset.
+    An unknown row and a row of an unreadable asset are the same 404
+    ``metadata_row_not_found``, as on the routes by row id: a row id doesn't
+    tell whether it belongs to an unreadable asset. Any other row needs read
+    access to its feature (``_row_feature``: the shared library's
+    ``data-domains``, or the feature of the entity it belongs to), else 403.
 
     The attach body isn't validated yet (dependencies run first): a body that
     isn't a JSON object, or doesn't name a row, is left to the route's 422. A
@@ -220,12 +263,20 @@ async def _ensure_attached_row_readable(request: Request, db, user_details) -> N
         _refuse(status.HTTP_404_NOT_FOUND, MetadataRowNotFoundError(
             f"No {asset_type} has the id '{row_id}'.", kind=asset_type, rowId=str(row_id),
         ))
+    if not _is_asset_row(owner):
+        await PermissionChecker(_row_feature(owner), FeatureAccessLevel.READ_ONLY)(
+            request, user_details, auth_manager,
+        )
 
 
 class EntityMetadataPermission:
     """Dependency for the routes with ``{entity_type}`` in the path.
 
     ``entity_id`` is read from the path (costs) or the query (metadata).
+
+    ``features``: entity kind -> feature that authorizes it (the metadata
+    kinds by default; the costs routes pass ``COST_ENTITY_FEATURES``). A kind
+    outside it is refused (422 ``entity_type_not_supported``).
 
     ``contract_ids_need_domains`` (merged metadata): the route also returns
     the inheritable metadata of the contracts in ``contract_ids``, which the
@@ -235,14 +286,16 @@ class EntityMetadataPermission:
     ``attaching`` (attach route): the row to attach is picked by id from the
     shared library or another entity, which only ``data-domains`` READ may
     read, and merged metadata then returns it to every reader of the asset.
-    Attaching to an asset also needs ``data-domains`` READ.
+    Attaching to an asset also needs ``data-domains`` READ, and attaching to
+    any entity needs read access to the attached row (``_row_feature``).
     """
 
     def __init__(
-        self, level: FeatureAccessLevel, *,
+        self, level: FeatureAccessLevel, *, features=None,
         contract_ids_need_domains: bool = False, attaching: bool = False,
     ):
         self.level = level
+        self.features = dict(features if features is not None else METADATA_ENTITY_FEATURES)
         self.contract_ids_need_domains = contract_ids_need_domains
         self.attaching = attaching
         self._domain_checker = PermissionChecker(METADATA_FEATURE_ID, level)
@@ -258,13 +311,16 @@ class EntityMetadataPermission:
         auth_manager=Depends(get_auth_manager),
     ) -> None:
         entity_type = request.path_params.get('entity_type')
-        _ensure_supported_entity_type(entity_type)
-        if entity_type != ASSET_ENTITY_TYPE:
-            await self._domain_checker(request, user_details, auth_manager)
-            if self.attaching:
-                await _ensure_attached_row_readable(request, db, user_details)
-            return
+        _ensure_supported_entity_type(entity_type, self.features)
         entity_id = request.path_params.get('entity_id') or request.query_params.get('entity_id')
+        _refuse_shared_entity_id(entity_id)
+        if entity_type != ASSET_ENTITY_TYPE:
+            await PermissionChecker(self.features[entity_type], self.level)(
+                request, user_details, auth_manager,
+            )
+            if self.attaching:
+                await _ensure_attached_row_readable(request, db, user_details, auth_manager)
+            return
         await _ensure_asset(
             request, db, user_details, auth_manager, entity_id, self.level, require_asset=True,
         )
@@ -273,7 +329,7 @@ class EntityMetadataPermission:
             await self._domain_checker(request, user_details, auth_manager)
         if self.attaching:
             await self._domain_read_checker(request, user_details, auth_manager)
-            await _ensure_attached_row_readable(request, db, user_details)
+            await _ensure_attached_row_readable(request, db, user_details, auth_manager)
 
 
 def _rich_text_owner(request: Request, db):
@@ -300,6 +356,7 @@ class RowMetadataPermission:
     The stored row is read to learn its entity (``load_owner`` returns
     ``(entity_type, entity_id)``, or ``None`` when no row has the id). An unknown
     row gets the ``data-domains`` check, and the route answers 404 as before. A
+    row that isn't an asset's gets its own feature's check (``_row_feature``). A
     failing lookup fails the request (500), never falls back to that check.
 
     A row of an asset the user can't read answers as an unknown row (the
@@ -324,8 +381,13 @@ class RowMetadataPermission:
         await self._check(request, db, user_details, auth_manager, self.load_owner(request, db))
 
     async def _check(self, request: Request, db, user_details, auth_manager, owner) -> None:
-        if not _is_asset_row(owner):
+        if owner is None:
             await self._domain_checker(request, user_details, auth_manager)
+            return
+        if not _is_asset_row(owner):
+            await PermissionChecker(_row_feature(owner), self.level)(
+                request, user_details, auth_manager,
+            )
             return
         if self.level != FeatureAccessLevel.READ_ONLY:
             try:

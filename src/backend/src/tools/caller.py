@@ -104,18 +104,48 @@ SCOPE_FEATURES = {
 }
 
 
+# ``search:read`` reads the features the search index covers (#1871): products,
+# contracts, domains, tags and semantic models, read-only. Per-item rules still apply
+# (published products and contracts only, for the API-key principal).
+SEARCH_SCOPE_FEATURES = (
+    "data-products", "data-contracts", "data-domains", "tags", "semantic-models",
+)
+
+
 def scope_read_levels(scopes: Any) -> Dict[str, FeatureAccessLevel]:
     """Read-only on each feature a token scope names (``<prefix>:read``,
-    ``<prefix>:write`` or ``<prefix>:*``); ``*`` names them all."""
+    ``<prefix>:write`` or ``<prefix>:*``); ``*`` names them all, and ``search:read``
+    names the searchable features."""
     levels: Dict[str, FeatureAccessLevel] = {}
     for scope in scopes or []:
         scope = str(scope)
         if scope == "*":
             return {f: FeatureAccessLevel.READ_ONLY for f in SCOPE_FEATURES.values()}
+        if scope == "search:read":
+            for feature in SEARCH_SCOPE_FEATURES:
+                levels[feature] = FeatureAccessLevel.READ_ONLY
+            continue
         feature = SCOPE_FEATURES.get(scope.split(":", 1)[0])
         if feature:
             levels[feature] = FeatureAccessLevel.READ_ONLY
     return levels
+
+
+def scope_allows(required_scope: Any, alternative_scopes: Any, token_scopes: Any) -> bool:
+    """Whether a token's scopes allow a tool: its own ``required_scope`` (or the
+    ``*`` / ``<prefix>:*`` wildcards), or one of its ``alternative_scopes``. A tool
+    declaring no scope (``None``) is open to any token. (#1871)"""
+    if not required_scope:
+        return True
+    scopes = list(token_scopes or [])
+    if "*" in scopes:
+        return True
+    for wanted in (required_scope, *(alternative_scopes or ())):
+        if wanted in scopes:
+            return True
+        if ":" in wanted and f"{wanted.split(':')[0]}:*" in scopes:
+            return True
+    return False
 
 
 def mcp_api_key_caller(token_info: Any) -> ToolCaller:

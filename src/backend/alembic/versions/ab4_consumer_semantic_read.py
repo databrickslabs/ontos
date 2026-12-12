@@ -1,23 +1,30 @@
-"""Give the seeded Data Consumer role semantic-models Read-only (safe migrate)
+"""Give the seeded default roles their concept permissions (safe migrate)
 
 #1957: consumers got 403 on /api/semantic-links/... and /api/semantic-models/..., so
 the concepts linked to products and contracts were hidden from them. The in-code
-default (DEFAULT_ROLE_PERMISSIONS) already granted semantic-models Read-only, but
-data/settings.yaml, which a fresh install seeds from, didn't; ac1/ac2 granted it only
-to rows that existed when they ran. The seed now grants it, but the seeder only creates
-missing roles, so an existing install keeps its row.
+default (DEFAULT_ROLE_PERMISSIONS) already granted the concept features, but
+data/settings.yaml, which a fresh install seeds from, didn't name them for any
+non-admin role; ac1/ac2 granted them only to rows that existed when they ran. The
+seed now names them, mirroring business-glossary:
 
-This migration grants the same level to an existing Data Consumer row only when the
-row still equals a seeded definition (what the seeder wrote from the code default or
-from settings.yaml). Role rows are editable: a row an admin changed is left alone,
-and the skip is logged so an admin can grant it by hand in Settings > Roles. The
-pattern is ab3_steward_compliance_rw's (#1537).
+  - Data Governance Officer: semantic-models Admin, term-mapping Admin
+  - Data Steward:            semantic-models Read/Write, term-mapping Read/Write
+  - Data Consumer:           semantic-models Read-only
+  - Data Producer:           semantic-models Read-only (term-mapping stays None)
+
+The seeder only creates missing roles, so an existing install keeps its rows. This
+migration grants the same levels to an existing row only when the row still equals a
+seeded definition of its role (what the seeder wrote from the code default or from
+settings.yaml). Role rows are editable: a row an admin changed is left alone, and the
+skip is logged so an admin can grant it by hand in Settings > Roles. The pattern is
+ab3_steward_compliance_rw's (#1537).
 
 Snapshots are kept here, not read from settings.yaml, so later edits to the seed
 don't move this migration. A feature a row doesn't have (the seeder writes only
 known features) is not compared, and a row seeded before 4849ee91 may hold 'None' for
-process-workflows and access-grants (see _HISTORIC_NONE). An empty row is
-never taken as seeded. A row that reads concepts already (Read-only or above) is left alone.
+process-workflows and access-grants (see _HISTORIC_NONE). An empty row is never taken
+as seeded. A feature a row already has at the granted level or above is left alone,
+and a row with nothing left to grant is not reported.
 
 Downgrade is a no-op: a grant made here is indistinguishable from an admin's later one.
 
@@ -27,7 +34,7 @@ Create Date: 2026-12-12
 """
 import json
 import logging
-from typing import Dict, Optional, Sequence, Union
+from typing import Dict, Optional, Sequence, Tuple, Union
 
 from alembic import op
 import sqlalchemy as sa
@@ -40,43 +47,97 @@ depends_on: Union[str, Sequence[str], None] = None
 
 logger = logging.getLogger('alembic.runtime.migration')
 
-ROLE_NAME = 'Data Consumer'
-GRANT_FEATURE = 'semantic-models'
-GRANT_LEVEL = 'Read-only'
-# Levels that already include the grant (FeatureAccessLevel values at or above Read-only).
-# A row with one of them reads concepts already, so it's left alone without a warning.
-_READS_ALREADY = {'Read-only', 'Filtered', 'Read/Write', 'Full', 'Admin'}
+# FeatureAccessLevel values and their order (features.ACCESS_LEVEL_ORDER). A feature at or
+# above its grant already has it.
+_LEVEL_RANK = {'None': 0, 'Read-only': 1, 'Filtered': 2, 'Read/Write': 3, 'Full': 4, 'Admin': 5}
 
-# Data Consumer as DEFAULT_ROLE_PERMISSIONS seeds it (the code default, used when the
-# roles file is missing). It already names semantic-models Read-only, so a row equal to
-# it needs no grant; it's here so such a row isn't reported as changed by an admin.
-# The code default gained semantic-models in 48e5e05b, together with ac1, and ac1/ac2
-# granted it to every row that existed then, so no unchanged code-seeded row is at
-# 'None'. (With today's features such a row equals the _SEED_YAML one anyway, and is
-# granted as that.)
-_SEED_CODE = {
-    'data-domains': 'Read-only', 'data-products': 'Read-only', 'data-contracts': 'Read-only',
-    'data-catalog': 'Read-only', 'teams': 'Read-only', 'projects': 'Read-only',
-    'business-glossary': 'Read-only', 'semantic-models': 'Read-only',
-    'process-workflows': 'Read-only', 'catalog-commander': 'Read-only', 'comments': 'Read/Write',
+# Names the Settings > Roles page shows, for the skip warning.
+_FEATURE_NAMES = {'semantic-models': 'Concept Browser', 'term-mapping': 'Term Mapping'}
+
+# role name -> {feature: level} this migration grants (the new seed).
+GRANTS: Dict[str, Dict[str, str]] = {
+    'Data Governance Officer': {'semantic-models': 'Admin', 'term-mapping': 'Admin'},
+    'Data Steward': {'semantic-models': 'Read/Write', 'term-mapping': 'Read/Write'},
+    'Data Consumer': {'semantic-models': 'Read-only'},
+    'Data Producer': {'semantic-models': 'Read-only'},
 }
 
-# Data Consumer as data/settings.yaml seeded it before #1957 (used when the roles file exists).
-_SEED_YAML = {
-    'data-domains': 'Read-only', 'data-products': 'Read-only', 'data-contracts': 'Read-only',
-    'datasets': 'Read-only', 'data-catalog': 'Read-only', 'teams': 'Read-only',
-    'projects': 'Read-only', 'business-glossary': 'Read-only', 'catalog-commander': 'Read-only',
-    'comments': 'Read/Write', 'process-workflows': 'Read-only', 'access-grants': 'Read-only',
+# Each role as DEFAULT_ROLE_PERMISSIONS seeds it (the code default, used when the roles
+# file is missing). They already name the concept features at the granted levels, so a row
+# equal to one needs no grant; they're here so such a row isn't reported as changed by an
+# admin. The code defaults gained the concept features in 48e5e05b, together with ac1, and
+# ac1/ac2 granted them to every row that existed then, so no unchanged code-seeded row is
+# at 'None' for them.
+_SEED_CODE: Dict[str, Dict[str, str]] = {
+    'Data Governance Officer': {
+        'data-domains': 'Admin', 'data-products': 'Admin', 'data-contracts': 'Admin',
+        'data-catalog': 'Admin', 'teams': 'Read-only', 'projects': 'Read-only',
+        'business-glossary': 'Admin', 'semantic-models': 'Admin', 'term-mapping': 'Admin',
+        'compliance': 'Admin', 'process-workflows': 'Read-only', 'estate-manager': 'Admin',
+        'master-data': 'Admin', 'security-features': 'Admin', 'entitlements': 'Admin',
+        'entitlements-sync': 'Admin', 'data-asset-reviews': 'Admin', 'catalog-commander': 'Full',
+        'comments': 'Read/Write',
+    },
+    'Data Steward': {
+        'data-domains': 'Read/Write', 'data-products': 'Read/Write', 'data-contracts': 'Read/Write',
+        'data-catalog': 'Read/Write', 'teams': 'Read-only', 'projects': 'Read-only',
+        'business-glossary': 'Read/Write', 'semantic-models': 'Read/Write',
+        'term-mapping': 'Read/Write', 'compliance': 'Read-only', 'process-workflows': 'Read-only',
+        'data-asset-reviews': 'Read/Write', 'catalog-commander': 'Read-only', 'comments': 'Read/Write',
+    },
+    'Data Consumer': {
+        'data-domains': 'Read-only', 'data-products': 'Read-only', 'data-contracts': 'Read-only',
+        'data-catalog': 'Read-only', 'teams': 'Read-only', 'projects': 'Read-only',
+        'business-glossary': 'Read-only', 'semantic-models': 'Read-only',
+        'process-workflows': 'Read-only', 'catalog-commander': 'Read-only', 'comments': 'Read/Write',
+    },
+    'Data Producer': {
+        'data-domains': 'Read-only', 'data-products': 'Read/Write', 'data-contracts': 'Read/Write',
+        'data-catalog': 'Read-only', 'teams': 'Read/Write', 'projects': 'Read/Write',
+        'business-glossary': 'Read-only', 'semantic-models': 'Read-only',
+        'process-workflows': 'Read-only', 'catalog-commander': 'Read-only', 'comments': 'Read/Write',
+    },
+}
+
+# Each role as data/settings.yaml seeded it before #1957 (used when the roles file exists).
+_SEED_YAML: Dict[str, Dict[str, str]] = {
+    'Data Governance Officer': {
+        'data-domains': 'Admin', 'data-products': 'Admin', 'data-contracts': 'Admin',
+        'datasets': 'Admin', 'data-catalog': 'Admin', 'teams': 'Read-only', 'projects': 'Read-only',
+        'business-glossary': 'Admin', 'compliance': 'Admin', 'estate-manager': 'Admin',
+        'master-data': 'Admin', 'security-features': 'Admin', 'entitlements': 'Admin',
+        'entitlements-sync': 'Admin', 'data-asset-reviews': 'Admin', 'catalog-commander': 'Full',
+        'comments': 'Read/Write', 'process-workflows': 'Read-only', 'access-grants': 'Admin',
+    },
+    'Data Steward': {
+        'data-domains': 'Read/Write', 'data-products': 'Read/Write', 'data-contracts': 'Read/Write',
+        'datasets': 'Read/Write', 'data-catalog': 'Read/Write', 'teams': 'Read-only',
+        'projects': 'Read-only', 'business-glossary': 'Read/Write', 'compliance': 'Read-only',
+        'data-asset-reviews': 'Read/Write', 'catalog-commander': 'Read-only', 'comments': 'Read/Write',
+        'process-workflows': 'Read-only', 'access-grants': 'Read/Write',
+    },
+    'Data Consumer': {
+        'data-domains': 'Read-only', 'data-products': 'Read-only', 'data-contracts': 'Read-only',
+        'datasets': 'Read-only', 'data-catalog': 'Read-only', 'teams': 'Read-only',
+        'projects': 'Read-only', 'business-glossary': 'Read-only', 'catalog-commander': 'Read-only',
+        'comments': 'Read/Write', 'process-workflows': 'Read-only', 'access-grants': 'Read-only',
+    },
+    'Data Producer': {
+        'data-domains': 'Read-only', 'data-products': 'Read/Write', 'data-contracts': 'Read/Write',
+        'datasets': 'Read/Write', 'data-catalog': 'Read-only', 'teams': 'Read/Write',
+        'projects': 'Read/Write', 'business-glossary': 'Read-only', 'catalog-commander': 'Read-only',
+        'comments': 'Read/Write', 'process-workflows': 'Read-only', 'access-grants': 'Read/Write',
+    },
 }
 
 # Features whose allowed levels have no NONE (features.py IMPLICIT_FEATURE_LEVELS). The
 # seeder gives a role that doesn't name one its lowest allowed level, not NONE.
 _NO_NONE_FALLBACK = {'process-workflows': 'Read-only', 'access-grants': 'Read-only', 'comments': 'Read-only'}
 
-# These two allowed NONE until 4849ee91, and settings.yaml didn't name them before it, so a
-# row seeded by an older release stores 'None' where the snapshot says 'Read-only'. No
-# migration rewrote those rows, and 'None' can't be saved for them any more, so it's read
-# as the older seed, not as an admin's change.
+# These two allowed NONE until 4849ee91, and neither settings.yaml nor (for access-grants)
+# the code default named them before it, so a row seeded by an older release stores 'None'
+# where the snapshot names a level. No migration rewrote those rows, and 'None' can't be
+# saved for them any more, so it's read as the older seed, not as an admin's change.
 _HISTORIC_NONE = {'process-workflows', 'access-grants'}
 
 
@@ -85,38 +146,46 @@ def _as_seeded(seed: Dict[str, str]) -> Dict[str, str]:
     return {**_NO_NONE_FALLBACK, **seed}
 
 
-SEEDED_DEFINITIONS = (
-    _as_seeded(_SEED_CODE),
-    _as_seeded(_SEED_YAML),
-)
+SEEDED_DEFINITIONS: Dict[str, Tuple[Dict[str, str], ...]] = {
+    role: (_as_seeded(_SEED_CODE[role]), _as_seeded(_SEED_YAML[role])) for role in GRANTS
+}
 
 
-def _level_matches(feature: str, level: str, seeded: str) -> bool:
+def _level_matches(feature: str, level: object, seeded: str) -> bool:
     if level == seeded:
         return True
-    return feature in _HISTORIC_NONE and level == 'None' and seeded == 'Read-only'
+    return feature in _HISTORIC_NONE and level == 'None'
 
 
-def _levels_equal(row: Dict[str, str], seed: Dict[str, str]) -> bool:
+def _levels_equal(row: Dict[str, object], seed: Dict[str, str]) -> bool:
     # A feature the seed names but the row lacks isn't one this install has (the seeder
     # writes only known features), so it's ignored. Every feature the row has must match.
     return all(_level_matches(feature, level, seed.get(feature, 'None')) for feature, level in row.items())
 
 
-def matches_seeded_definition(row: Dict[str, str]) -> bool:
-    """Whether a stored Data Consumer row equals one of the seeded definitions.
+def matches_seeded_definition(role: str, row: Dict[str, object]) -> bool:
+    """Whether a stored row of ``role`` equals one of its seeded definitions.
 
     An empty row never does: the seeder writes every known feature.
     """
-    return bool(row) and any(_levels_equal(row, seed) for seed in SEEDED_DEFINITIONS)
+    return bool(row) and any(_levels_equal(row, seed) for seed in SEEDED_DEFINITIONS[role])
 
 
-def granted(row: Dict[str, str]) -> Dict[str, str]:
-    """The row with semantic-models set to the Data Consumer grant."""
-    return {**row, GRANT_FEATURE: GRANT_LEVEL}
+def _has(level: object, wanted: str) -> bool:
+    return isinstance(level, str) and _LEVEL_RANK.get(level, -1) >= _LEVEL_RANK[wanted]
 
 
-def _parse(raw: Optional[str]) -> Optional[Dict[str, str]]:
+def pending(role: str, row: Dict[str, object]) -> Dict[str, str]:
+    """The grants of ``role`` the row doesn't have yet (a level below the grant, or none)."""
+    return {feature: level for feature, level in GRANTS[role].items() if not _has(row.get(feature), level)}
+
+
+def granted(role: str, row: Dict[str, object]) -> Dict[str, object]:
+    """The row with the role's pending grants applied; levels at or above a grant are kept."""
+    return {**row, **pending(role, row)}
+
+
+def _parse(raw: Optional[str]) -> Optional[Dict[str, object]]:
     try:
         value = json.loads(raw or '{}')
     except (TypeError, ValueError):
@@ -124,38 +193,41 @@ def _parse(raw: Optional[str]) -> Optional[Dict[str, str]]:
     return value if isinstance(value, dict) else None
 
 
+def _describe(grants: Dict[str, str]) -> str:
+    return ' and '.join(f"{_FEATURE_NAMES.get(f, f)} to {level}" for f, level in grants.items())
+
+
 def upgrade() -> None:
     conn = op.get_bind()
     if not sa.inspect(conn).has_table('app_roles'):
         return
-    rows = conn.execute(
-        sa.text("SELECT id, feature_permissions FROM app_roles WHERE name = :name"),
-        {'name': ROLE_NAME},
-    ).fetchall()
-    for role_id, raw in rows:
-        current = _parse(raw)
-        if not current:
-            logger.warning(
-                "Data Consumer role %s: feature permissions are empty or not readable; "
-                "semantic-models left unchanged.",
-                role_id,
+    for role in GRANTS:
+        rows = conn.execute(
+            sa.text("SELECT id, feature_permissions FROM app_roles WHERE name = :name"),
+            {'name': role},
+        ).fetchall()
+        for role_id, raw in rows:
+            current = _parse(raw)
+            if not current:
+                logger.warning(
+                    "%s role %s: feature permissions are empty or not readable; "
+                    "concept permissions left unchanged.",
+                    role, role_id,
+                )
+                continue
+            if not pending(role, current):
+                continue
+            if not matches_seeded_definition(role, current):
+                logger.warning(
+                    "%s role %s was changed by an admin, so its concept permissions were not "
+                    "added. To grant them, set %s for this role in Settings > Roles.",
+                    role, role_id, _describe(pending(role, current)),
+                )
+                continue
+            conn.execute(
+                sa.text("UPDATE app_roles SET feature_permissions = :fp WHERE id = :id"),
+                {'fp': json.dumps(granted(role, current)), 'id': role_id},
             )
-            continue
-        level = current.get(GRANT_FEATURE)
-        if isinstance(level, str) and level in _READS_ALREADY:
-            continue
-        if not matches_seeded_definition(current):
-            logger.warning(
-                "Data Consumer role %s was changed by an admin, so semantic-models Read-only was "
-                "not added. To let consumers see linked concepts, set Concept Browser to "
-                "Read-only for this role in Settings > Roles.",
-                role_id,
-            )
-            continue
-        conn.execute(
-            sa.text("UPDATE app_roles SET feature_permissions = :fp WHERE id = :id"),
-            {'fp': json.dumps(granted(current)), 'id': role_id},
-        )
 
 
 def downgrade() -> None:

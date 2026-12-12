@@ -39,6 +39,8 @@ roles:
       teams: Read-only
       projects: Read-only
       business-glossary: Admin
+      semantic-models: Admin  # Concept approver/certifier (#1957)
+      term-mapping: Admin
       compliance: Admin
       estate-manager: Admin
       master-data: Admin
@@ -81,6 +83,8 @@ roles:
       teams: Read-only
       projects: Read-only
       business-glossary: Read/Write
+      semantic-models: Read/Write  # Concept author/curator (#1957)
+      term-mapping: Read/Write
       compliance: Read-only
       data-asset-reviews: Read/Write
       catalog-commander: Read-only
@@ -139,6 +143,7 @@ roles:
       teams: Read/Write
       projects: Read/Write
       business-glossary: Read-only
+      semantic-models: Read-only  # Concepts linked to own products and contracts (#1957)
       catalog-commander: Read-only
       comments: Read/Write
       process-workflows: Read-only  # View workflows triggered by own products

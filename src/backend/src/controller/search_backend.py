@@ -281,11 +281,15 @@ class PostgresBackend(SearchBackend):
                 engine=self.engine, trgm_threshold=self._trgm_threshold,
             )
 
-    def search_items(self, query, *, limit=200, types=None) -> List[SearchIndexItem]:
+    def search_items(self, query, *, limit=200, types=None, allowed_features=None,
+                     allowed_ids_by_type=None) -> List[SearchIndexItem]:
+        """Ranked items for REST. The permission rules are applied in SQL, before
+        ``limit``: ``allowed_features`` (feature ids) and ``allowed_ids_by_type``."""
         from src.repositories import search_repository
         with self._session_factory() as db:
             return search_repository.search_index_items(
-                db, query, limit=limit, types=types, config=self._config(),
+                db, query, limit=limit, types=types, allowed_features=allowed_features,
+                allowed_ids_by_type=allowed_ids_by_type, config=self._config(),
                 engine=self.engine, trgm_threshold=self._trgm_threshold,
             )
 

@@ -603,10 +603,15 @@ class SearchManager:
         effective_permissions: Optional[Dict[str, FeatureAccessLevel]] = None,
         types: Optional[Iterable[str]] = None,
     ) -> List[SearchIndexItem]:
-        """REST search via the Postgres backend: DB-ranked candidates, then the
-        existing per-item permission filter (reused verbatim — no SQL auth)."""
+        """REST search via the Postgres backend.
+
+        The caller's read rules go to SQL as allow-lists (``_rest_read_limits``),
+        so they apply before the candidate LIMIT: a user who can see only some of
+        the matches gets those, not an empty page. The per-item checks below run
+        on the rows that came back, as a backstop; in normal operation they drop
+        nothing.
+        """
         REST_CANDIDATE_LIMIT = 200
-        candidates = self._backend.search_items(query, limit=REST_CANDIDATE_LIMIT, types=types)
 
         if effective_permissions is None and not user.groups:
             logger.warning(f"User {user.username} has no groups, returning empty search results.")
@@ -616,10 +621,22 @@ class SearchManager:
                 effective_permissions = auth_manager.get_user_effective_permissions(
                     user.groups, team_role_override
                 )
+            from src.common.database import get_session_factory
+            session_factory = get_session_factory()
+            if not session_factory:
+                return []
+            with session_factory() as db:
+                allowed_features, allowed_ids_by_type = self._rest_read_limits(
+                    db, auth_manager, user, effective_permissions,
+                )
         except Exception as e:
             logger.error(f"Error checking permissions during search for user {user.username}: {e}", exc_info=True)
             return []
 
+        candidates = self._backend.search_items(
+            query, limit=REST_CANDIDATE_LIMIT, types=types,
+            allowed_features=allowed_features, allowed_ids_by_type=allowed_ids_by_type,
+        )
         results = [
             item for item in candidates
             if auth_manager.has_permission(effective_permissions, item.feature_id, FeatureAccessLevel.READ_ONLY)
@@ -632,6 +649,83 @@ class SearchManager:
             f"after permission filtering for user {user.username}."
         )
         return results
+
+    def _rest_read_limits(
+        self,
+        db,
+        auth_manager: AuthorizationManager,
+        user: UserInfo,
+        effective_permissions: Dict[str, FeatureAccessLevel],
+    ) -> tuple[List[str], Dict[str, Set[str]]]:
+        """The caller's read rules of REST search, as SQL allow-lists.
+
+        Returns ``(allowed_features, allowed_ids_by_type)`` for
+        ``search_documents``: the features the caller has Read-only on, and per
+        index type the ids that may be returned. The rules are the ones
+        ``_search_postgres`` applied to each hit; here they are computed over
+        the whole type, so the candidate LIMIT sees only visible rows.
+
+        * products and contracts: the by-id read rules
+          (``search_entity_visibility.readable_product_ids`` /
+          ``readable_contract_ids``), skipped for the feature admins;
+        * projects and assets (and their documents): the list rules, through
+          ``src.tools.read_access`` with a caller built from the same facts.
+
+        A type not in the dict is not filtered by the allow-list.
+        """
+        from src.common.app_state import get_app_state_manager
+        from src.common.search_entity_visibility import readable_contract_ids, readable_product_ids
+        from src.common.product_read_rule import lookup_member_project_ids, lookup_team_ids
+        from src.db_models.data_contracts import DataContractDb
+        from src.db_models.data_products import DataProductDb
+        from src.controller.data_contracts_manager import DataContractsManager
+        from src.controller.data_products_manager import DataProductsManager
+        from src.tools import read_access
+        from src.tools.base import ToolCaller, ToolContext
+
+        eff = effective_permissions
+
+        def is_admin(feature_id: str) -> bool:
+            return auth_manager.has_permission(eff, feature_id, FeatureAccessLevel.ADMIN)
+
+        allowed_features = sorted(
+            f for f in eff if auth_manager.has_permission(eff, f, FeatureAccessLevel.READ_ONLY)
+        )
+        allowed: Dict[str, Set[str]] = {}
+
+        if not is_admin("data-products"):
+            product_ids = [str(i) for (i,) in db.query(DataProductDb.id).all()]
+            readable = readable_product_ids(
+                db, product_ids, user, get_app_state_manager("notifications_manager"),
+            )
+            prefix = read_access.PRODUCT_ITEM_PREFIX
+            allowed[read_access.PRODUCT_TYPE] = {f"{prefix}{i}" for i in readable}
+
+        contracts_manager = self._manager_of(DataContractsManager)
+        if not is_admin("data-contracts") and contracts_manager is not None:
+            contract_ids = [str(i) for (i,) in db.query(DataContractDb.id).all()]
+            readable = readable_contract_ids(db, contract_ids, user, contracts_manager)
+            prefix = read_access.CONTRACT_ITEM_PREFIX
+            allowed[read_access.CONTRACT_TYPE] = {f"{prefix}{i}" for i in readable}
+
+        caller = ToolCaller(
+            email=user.email,
+            auth_path="rest",
+            groups=list(user.groups or []),
+            permissions=dict(eff),
+            products_admin=is_admin("data-products"),
+            contracts_admin=is_admin("data-contracts"),
+            team_ids=lookup_team_ids(db, user.email, list(user.groups or [])),
+            project_ids=lookup_member_project_ids(db, user.email, list(user.groups or [])),
+        )
+        ctx = ToolContext(
+            db=db, settings=None, caller=caller, search_manager=self,
+            data_products_manager=self._manager_of(DataProductsManager),
+            data_contracts_manager=contracts_manager,
+        )
+        allowed.update(read_access.allowed_project_ids_by_type(ctx))
+        allowed.update(read_access.allowed_asset_ids_by_type(ctx))
+        return allowed_features, allowed
 
     def known_types(self) -> set:
         """Index types a REST ``types`` filter may name: the configured asset types plus

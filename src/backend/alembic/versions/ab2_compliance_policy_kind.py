@@ -10,8 +10,9 @@ now filter on ``kind``, so the kind is a real column instead of the free-text
 ``category`` (which users can edit).
 
 Backfill: a policy is ``maturity`` when a maturity gate references it, or when its
-category is ``Maturity`` (the seeder's category, from before the column existed).
-Every other policy is ``general``. The maturity seeder sets the kind for new loads.
+slug is a seeder slug (``maturity-…``) and its category is ``Maturity``. The category
+alone isn't enough: users can pick ``Maturity`` for their own general policies. Every
+other policy is ``general``. The maturity seeder sets the kind for new loads.
 """
 from typing import Sequence, Union
 
@@ -41,11 +42,14 @@ def upgrade() -> None:
              WHERE id IN (
                    SELECT compliance_policy_id FROM maturity_gates
                     WHERE compliance_policy_id IS NOT NULL)
-                OR category = 'Maturity'
+                OR (category = 'Maturity' AND slug LIKE 'maturity-%')
             """
         )
     else:
-        op.execute("UPDATE compliance_policies SET kind = 'maturity' WHERE category = 'Maturity'")
+        op.execute(
+            "UPDATE compliance_policies SET kind = 'maturity' "
+            "WHERE category = 'Maturity' AND slug LIKE 'maturity-%'"
+        )
 
 
 def downgrade() -> None:

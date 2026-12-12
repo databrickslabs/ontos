@@ -26,6 +26,14 @@ import {
   dimensionColors,
   scoreColor,
 } from '@/types/quality';
+import { errorText } from '@/lib/error-text';
+
+// Stands in for the measurements while they load (see ContentSkeleton)
+const sampleQuality = (id: string, title: string, score: number): QualityItem => ({
+  id, entity_id: 'sample', entity_type: 'data_product' as EntityKind, title, dimension: 'completeness', source: 'manual',
+  score_percent: score, measured_at: '2026-01-01T00:00:00Z', created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z',
+});
+const QUALITY_SAMPLE: QualityItem[] = [sampleQuality('q1', 'Sample completeness check', 98), sampleQuality('q2', 'Null rate', 91)];
 
 // Stands in for the measurements while they load (see ContentSkeleton)
 const sampleQuality = (id: string, title: string, score: number): QualityItem => ({
@@ -75,7 +83,7 @@ const EntityQualityPanel: React.FC<Props> = ({ entityId, entityType, productAggr
       setItems(Array.isArray(list) ? list : []);
       setSummary(sum || null);
     } catch (e: any) {
-      toast({ title: t('metadata:quality.messages.loadFailed'), description: e?.message || String(e), variant: 'destructive' });
+      toast({ title: t('metadata:quality.messages.loadFailed'), description: errorText(e), variant: 'destructive' });
     } finally { setLoading(false); }
   }, [entityId, entityType, productAggregation, toast]);
 
@@ -155,7 +163,7 @@ const EntityQualityPanel: React.FC<Props> = ({ entityId, entityType, productAggr
       toast({ title: editing ? t('metadata:quality.messages.updated') : t('metadata:quality.messages.added') });
       setShowForm(false); resetForm(); fetchData();
     } catch (e: any) {
-      toast({ title: t('metadata:quality.messages.saveFailed'), description: e?.message || String(e), variant: 'destructive' });
+      toast({ title: t('metadata:quality.messages.saveFailed'), description: errorText(e), variant: 'destructive' });
     }
   };
 

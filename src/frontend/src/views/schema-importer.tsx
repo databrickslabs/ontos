@@ -23,6 +23,7 @@ import ImportPreviewDialog from '@/components/schema-importer/import-preview-dia
 import { useUICustomizationStore } from '@/stores/ui-customization-store';
 import { useToast } from '@/hooks/use-toast';
 import { SkeletonLine } from '@/components/common/list-view-skeleton';
+import { errorText } from '@/lib/error-text';
 
 export default function SchemaImporterView() {
   const { t } = useTranslation(['database-schema', 'settings', 'assets', 'concepts', 'common']);
@@ -94,6 +95,11 @@ export default function SchemaImporterView() {
       try {
         const resp = await apiGet<SchemaImportRunDetail>(`/api/schema-import/runs/${runIdParam}`);
         if (cancelled) return;
+        // useApi returns a failed request's error instead of throwing it
+        if (resp.error) {
+          toast({ title: 'Could not load import result', description: resp.error, variant: 'destructive' });
+          return;
+        }
         if (resp.data?.result) {
           setRunResult(resp.data.result);
         } else {
@@ -104,7 +110,7 @@ export default function SchemaImporterView() {
         }
       } catch (err) {
         console.error('Failed to load import run:', err);
-        toast({ title: 'Could not load import result', description: String(err), variant: 'destructive' });
+        toast({ title: 'Could not load import result', description: errorText(err), variant: 'destructive' });
       }
     })();
     return () => { cancelled = true; };

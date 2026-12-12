@@ -15,6 +15,14 @@ import { ContentSkeleton } from '@/components/common/content-skeleton';
 import { useToast } from '@/hooks/use-toast';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import { readJsonResponse, responseErrorMessage } from '@/lib/http-response';
+import { errorText } from '@/lib/error-text';
+
+// Stands in for the cost items while they load (see ContentSkeleton)
+const sampleCost = (id: string, title: string, amount: number): CostItem => ({
+  id, entity_id: 'sample', entity_type: 'data_product' as EntityKind, title, cost_center: 'INFRASTRUCTURE',
+  amount_cents: amount, currency: 'USD', start_month: '2026-01-01', created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z',
+});
+const COSTS_SAMPLE: CostItem[] = [sampleCost('c1', 'Sample compute cost', 125000), sampleCost('c2', 'Storage', 42000)];
 
 // Stands in for the cost items while they load (see ContentSkeleton)
 const sampleCost = (id: string, title: string, amount: number): CostItem => ({
@@ -77,7 +85,7 @@ const EntityCostsPanel: React.FC<Props> = ({ entityId, entityType }) => {
       setItems(Array.isArray(list) ? list : []);
       setSummary(sum || null);
     } catch (e: any) {
-      toast({ title: t('metadata:costs.messages.loadFailed'), description: e?.message || String(e), variant: 'destructive' });
+      toast({ title: t('metadata:costs.messages.loadFailed'), description: errorText(e), variant: 'destructive' });
     } finally { setLoading(false); }
   }, [entityId, entityType, month, responseMessages, t, toast]);
 
@@ -171,7 +179,7 @@ const EntityCostsPanel: React.FC<Props> = ({ entityId, entityType }) => {
       toast({ title: editing ? t('metadata:costs.messages.updated') : t('metadata:costs.messages.added') });
       setShowForm(false); resetForm(); fetchData();
     } catch (e: any) {
-      toast({ title: t('metadata:costs.messages.saveFailed'), description: e?.message || String(e), variant: 'destructive' });
+      toast({ title: t('metadata:costs.messages.saveFailed'), description: errorText(e), variant: 'destructive' });
     }
   };
 

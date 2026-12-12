@@ -26984,7 +26984,7 @@
     "language": "de",
     "namespace": "data-products",
     "key": "details.actions.createGenieSpace",
-    "en": "Create Genie Space"
+    "en": "Create Genie Agent"
   },
   {
     "language": "de",
@@ -27620,13 +27620,13 @@
     "language": "de",
     "namespace": "data-products",
     "key": "details.toasts.genieSpaceRequesting",
-    "en": "Requesting Genie Space creation..."
+    "en": "Requesting Genie Agent creation..."
   },
   {
     "language": "de",
     "namespace": "data-products",
     "key": "details.toasts.genieSpaceInitiated",
-    "en": "Genie Space creation initiated."
+    "en": "Genie Agent creation initiated."
   },
   {
     "language": "de",
@@ -27674,7 +27674,7 @@
     "language": "de",
     "namespace": "data-products",
     "key": "details.confirms.createGenieSpace",
-    "en": "Create a Genie Space for \"{{name}}\"?"
+    "en": "Create a Genie Agent for \"{{name}}\"?"
   },
   {
     "language": "de",
@@ -58387,7 +58387,7 @@
     "language": "es",
     "namespace": "data-products",
     "key": "details.actions.createGenieSpace",
-    "en": "Create Genie Space"
+    "en": "Create Genie Agent"
   },
   {
     "language": "es",
@@ -59023,13 +59023,13 @@
     "language": "es",
     "namespace": "data-products",
     "key": "details.toasts.genieSpaceRequesting",
-    "en": "Requesting Genie Space creation..."
+    "en": "Requesting Genie Agent creation..."
   },
   {
     "language": "es",
     "namespace": "data-products",
     "key": "details.toasts.genieSpaceInitiated",
-    "en": "Genie Space creation initiated."
+    "en": "Genie Agent creation initiated."
   },
   {
     "language": "es",
@@ -59077,7 +59077,7 @@
     "language": "es",
     "namespace": "data-products",
     "key": "details.confirms.createGenieSpace",
-    "en": "Create a Genie Space for \"{{name}}\"?"
+    "en": "Create a Genie Agent for \"{{name}}\"?"
   },
   {
     "language": "es",
@@ -89790,7 +89790,7 @@
     "language": "fr",
     "namespace": "data-products",
     "key": "details.actions.createGenieSpace",
-    "en": "Create Genie Space"
+    "en": "Create Genie Agent"
   },
   {
     "language": "fr",
@@ -90426,13 +90426,13 @@
     "language": "fr",
     "namespace": "data-products",
     "key": "details.toasts.genieSpaceRequesting",
-    "en": "Requesting Genie Space creation..."
+    "en": "Requesting Genie Agent creation..."
   },
   {
     "language": "fr",
     "namespace": "data-products",
     "key": "details.toasts.genieSpaceInitiated",
-    "en": "Genie Space creation initiated."
+    "en": "Genie Agent creation initiated."
   },
   {
     "language": "fr",
@@ -90480,7 +90480,7 @@
     "language": "fr",
     "namespace": "data-products",
     "key": "details.confirms.createGenieSpace",
-    "en": "Create a Genie Space for \"{{name}}\"?"
+    "en": "Create a Genie Agent for \"{{name}}\"?"
   },
   {
     "language": "fr",
@@ -121193,7 +121193,7 @@
     "language": "it",
     "namespace": "data-products",
     "key": "details.actions.createGenieSpace",
-    "en": "Create Genie Space"
+    "en": "Create Genie Agent"
   },
   {
     "language": "it",
@@ -121829,13 +121829,13 @@
     "language": "it",
     "namespace": "data-products",
     "key": "details.toasts.genieSpaceRequesting",
-    "en": "Requesting Genie Space creation..."
+    "en": "Requesting Genie Agent creation..."
   },
   {
     "language": "it",
     "namespace": "data-products",
     "key": "details.toasts.genieSpaceInitiated",
-    "en": "Genie Space creation initiated."
+    "en": "Genie Agent creation initiated."
   },
   {
     "language": "it",
@@ -121883,7 +121883,7 @@
     "language": "it",
     "namespace": "data-products",
     "key": "details.confirms.createGenieSpace",
-    "en": "Create a Genie Space for \"{{name}}\"?"
+    "en": "Create a Genie Agent for \"{{name}}\"?"
   },
   {
     "language": "it",
@@ -152596,7 +152596,7 @@
     "language": "ja",
     "namespace": "data-products",
     "key": "details.actions.createGenieSpace",
-    "en": "Create Genie Space"
+    "en": "Create Genie Agent"
   },
   {
     "language": "ja",
@@ -153232,13 +153232,13 @@
     "language": "ja",
     "namespace": "data-products",
     "key": "details.toasts.genieSpaceRequesting",
-    "en": "Requesting Genie Space creation..."
+    "en": "Requesting Genie Agent creation..."
   },
   {
     "language": "ja",
     "namespace": "data-products",
     "key": "details.toasts.genieSpaceInitiated",
-    "en": "Genie Space creation initiated."
+    "en": "Genie Agent creation initiated."
   },
   {
     "language": "ja",
@@ -153286,7 +153286,7 @@
     "language": "ja",
     "namespace": "data-products",
     "key": "details.confirms.createGenieSpace",
-    "en": "Create a Genie Space for \"{{name}}\"?"
+    "en": "Create a Genie Agent for \"{{name}}\"?"
   },
   {
     "language": "ja",
@@ -183615,7 +183615,7 @@
     "language": "nl",
     "namespace": "data-products",
     "key": "details.actions.createGenieSpace",
-    "en": "Create Genie Space"
+    "en": "Create Genie Agent"
   },
   {
     "language": "nl",
@@ -184251,13 +184251,13 @@
     "language": "nl",
     "namespace": "data-products",
     "key": "details.toasts.genieSpaceRequesting",
-    "en": "Requesting Genie Space creation..."
+    "en": "Requesting Genie Agent creation..."
   },
   {
     "language": "nl",
     "namespace": "data-products",
     "key": "details.toasts.genieSpaceInitiated",
-    "en": "Genie Space creation initiated."
+    "en": "Genie Agent creation initiated."
   },
   {
     "language": "nl",
@@ -184305,7 +184305,7 @@
     "language": "nl",
     "namespace": "data-products",
     "key": "details.confirms.createGenieSpace",
-    "en": "Create a Genie Space for \"{{name}}\"?"
+    "en": "Create a Genie Agent for \"{{name}}\"?"
   },
   {
     "language": "nl",

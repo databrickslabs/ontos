@@ -354,3 +354,86 @@ def test_abac_policies_are_delivered_tracked_and_dropped(policies, rm, db_sessio
     grants.calls.clear()
     rm.deliver(db_session, _approved_release(rm, db_session).id, ADMIN, Delivery([DeliveryMode.DIRECT], grants))
     assert grants.calls[-1][0] == "abac_drop" and rm.ledger(db_session, "uc") == []
+
+
+# ------------------------------------------------------------ #1776: team-override admin can't approve own release
+
+def _sod_request(monkeypatch, *, groups, feature_admin, direct=False):
+    """``feature_admin``: a team/role override makes the caller Admin on the feature (never a waiver).
+    ``direct``: the caller holds an Ontos Admin app role directly (assigned_groups / assigned_users)."""
+    from unittest.mock import AsyncMock, MagicMock
+
+    from src.routes import access_policies_routes as routes
+    monkeypatch.setattr(routes, "is_user_feature_admin", AsyncMock(return_value=feature_admin))
+    request = MagicMock()
+    request.app.state.authorization_manager.is_direct_ontos_admin = lambda email, groups: direct
+    return request
+
+
+@pytest.mark.asyncio
+async def test_team_override_admin_cannot_approve_their_own_release(policies, rm, db_session: Session, monkeypatch):
+    from fastapi import HTTPException
+    from types import SimpleNamespace
+
+    from src.models.access_policies import StatusChangeRequest
+    from src.routes import access_policies_routes as routes
+
+    _active_policy(policies, db_session, SALES)
+    r = rm.create_release(db_session, "uc", AUTHOR)
+    rm.change_status(db_session, r.id, "under_review", AUTHOR)
+    # Not a workspace admin, but a team membership override makes them Admin on access-policies.
+    request = _sod_request(monkeypatch, groups=["data-governance-officers"], feature_admin=True)
+    with pytest.raises(HTTPException) as e:
+        await routes.change_release_status(r.id, request, db_session, SimpleNamespace(email=AUTHOR, groups=["data-governance-officers"]),
+                                           StatusChangeRequest(status="approved"), True)
+    assert e.value.status_code == 403
+    assert rm.to_read_dict(rm.require(db_session, r.id))["status"] == "under_review"
+
+
+@pytest.mark.asyncio
+async def test_workspace_admin_break_glass_is_recorded_on_the_timeline(policies, rm, db_session: Session, monkeypatch):
+    from types import SimpleNamespace
+
+    from src.models.access_policies import StatusChangeRequest
+    from src.routes import access_policies_routes as routes
+
+    _active_policy(policies, db_session, SALES)
+    r = rm.create_release(db_session, "uc", AUTHOR)
+    rm.change_status(db_session, r.id, "under_review", AUTHOR)
+    request = _sod_request(monkeypatch, groups=["admins"], feature_admin=True)
+    out = await routes.change_release_status(r.id, request, db_session, SimpleNamespace(email=AUTHOR, groups=["admins"]),
+                                             StatusChangeRequest(status="approved"), True)
+    assert out["status"] == "approved"
+    from src.db_models.comments import CommentDb
+    entries = db_session.query(CommentDb).filter(CommentDb.entity_id == r.id).all()
+    assert any("break-glass" in (c.comment or "") for c in entries), [c.comment for c in entries]
+
+
+# ------------------------------------------------------------ #1775: who may deliver an approved release
+
+@pytest.mark.asyncio
+async def test_direct_ontos_admin_may_waive_sod_on_the_record_but_a_team_override_may_not(policies, rm, db_session: Session, monkeypatch):
+    from types import SimpleNamespace
+
+    from fastapi import HTTPException
+
+    from src.db_models.comments import CommentDb
+    from src.models.access_policies import StatusChangeRequest
+    from src.routes import access_policies_routes as routes
+
+    _active_policy(policies, db_session, SALES)
+    r = rm.create_release(db_session, "uc", AUTHOR)
+    rm.change_status(db_session, r.id, "under_review", AUTHOR)
+    # Team override only: refused (the override is Admin on the feature, but not a direct Ontos Admin).
+    override = _sod_request(monkeypatch, groups=["data-governance-officers"], feature_admin=True, direct=False)
+    with pytest.raises(HTTPException) as e:
+        await routes.change_release_status(r.id, override, db_session, SimpleNamespace(email=AUTHOR, groups=["data-governance-officers"]),
+                                           StatusChangeRequest(status="approved"), True)
+    assert e.value.status_code == 403
+    # Direct Ontos Admin app role (not a workspace admin): allowed, and the waiver is on the timeline.
+    direct = _sod_request(monkeypatch, groups=["ontos-admins"], feature_admin=True, direct=True)
+    out = await routes.change_release_status(r.id, direct, db_session, SimpleNamespace(email=AUTHOR, groups=["data-governance-officers"]),
+                                             StatusChangeRequest(status="approved"), True)
+    assert out["status"] == "approved"
+    entries = [c.comment for c in db_session.query(CommentDb).filter(CommentDb.entity_id == r.id).all()]
+    assert any("break-glass" in (c or "") for c in entries), entries

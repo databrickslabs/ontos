@@ -387,9 +387,12 @@ class PolicyReleaseManager:
                 raise AccessPolicyError("Release has no changes to deliver", 409, code="release_empty")
             row.submitted_by = user
         if new_status == R_APPROVED:
-            if not is_admin and user and user.lower() in {(row.created_by or "").lower(), (row.submitted_by or "").lower()}:
-                raise AccessPolicyError("Separation of duties: the author or submitter can't approve this release", 403,
-                                        code="release_separation_of_duties")
+            if user and user.lower() in {(row.created_by or "").lower(), (row.submitted_by or "").lower()}:
+                if not is_admin:
+                    raise AccessPolicyError("Separation of duties: the author or submitter can't approve this release", 403,
+                                            code="release_separation_of_duties")
+                self._log_timeline(db, row, "Separation of duties waived: approved by a workspace admin (break-glass) "
+                                            "as author or submitter", user)
             self._rebase_if_stale(db, row, user)
             row.approved_by = user
         if new_status == R_DRAFT:

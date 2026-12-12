@@ -393,8 +393,13 @@ def match_ids(
     config: Optional[SearchConfig] = None,
     engine: Optional[SearchEngine] = None,
     trgm_threshold: float = 0.45,
+    query_vector: Optional[List[float]] = None,
+    mode: str = "lexical",
 ) -> List[str]:
     """Document ids that ``search`` would match (same scorer, same WHERE), unpaginated.
+
+    With ``mode`` hybrid/semantic and a query vector, the ids are the fused
+    matches (keyword, semantic and typo fallback), as ``hybrid_search`` returns them.
 
     Used by the visibility resolver to pick the newest matching version without
     building result rows. Applies the same typo fallback as ``search`` when the
@@ -402,6 +407,12 @@ def match_ids(
     still resolves for ``search_data_products`` / ``search_data_contracts``.
     """
     config = config or _default_config()
+    if mode != "lexical" and query_vector:
+        # Every keyword match (not just a page), so the allow-list is exact.
+        fused = _fuse(db, query, query_vector, mode, need=_ALL_MATCHES, type_filter=type_filter,
+                      filters=filters, allowed_features=None, config=config, engine=engine,
+                      trgm_threshold=trgm_threshold, allowed_ids_by_type=allowed_ids_by_type)
+        return [] if fused is None else [i for i, _ in fused.order]
     disabled, dparams = search_scoring_sql.disabled_where_only(config)
     where, params = _where(type_filter, filters, None, disabled, allowed_ids_by_type)
     params.update(dparams)
@@ -608,6 +619,7 @@ def bm25_rank(
     filters: Optional[Dict[str, Optional[str]]] = None,
     allowed_features: Optional[Iterable[str]] = None,
     allowed_ids_by_type: Optional[Dict[str, Iterable[str]]] = None,
+    types: Optional[Iterable[str]] = None,
     limit: int = 100,
 ) -> List[tuple[str, float]]:
     """BM25 ranked list ``[(search_documents.id, score)]``, best first (lakebase engine).
@@ -631,7 +643,7 @@ def bm25_rank(
     per_field_k = min(max(limit * 3, 100), 1000)
 
     disabled, dparams = search_scoring_sql.disabled_where_only(config)
-    where, params = _where(type_filter, filters, allowed_features, disabled, allowed_ids_by_type)
+    where, params = _where(type_filter, filters, allowed_features, disabled, allowed_ids_by_type, types)
     params = {**params, **dparams, "bm25_q": q, "bm25_k": per_field_k, "bm25_limit": limit}
     to_query = engine.bm25("to_bm25query")
     op = engine.bm25_op()
@@ -759,6 +771,7 @@ def vector_rank(
     filters: Optional[Dict[str, Optional[str]]] = None,
     allowed_features: Optional[Iterable[str]] = None,
     allowed_ids_by_type: Optional[Dict[str, Iterable[str]]] = None,
+    types: Optional[Iterable[str]] = None,
     limit: int = 100,
 ) -> List[tuple[str, float]]:
     """Semantic ranked list ``[(id, cosine similarity)]``, best first, over rows
@@ -770,7 +783,7 @@ def vector_rank(
     config = config or _default_config()
     limit = max(1, min(limit, 1000))
     disabled, dparams = search_scoring_sql.disabled_where_only(config)
-    where, params = _where(type_filter, filters, allowed_features, disabled, allowed_ids_by_type)
+    where, params = _where(type_filter, filters, allowed_features, disabled, allowed_ids_by_type, types)
     cond = "embedding IS NOT NULL"
     where = f"{where} AND {cond}" if where else f" WHERE {cond}"
     dist = f"embedding {engine.vec_op('<=>')} CAST(:qvec AS {engine.vec('vector')})"
@@ -890,10 +903,15 @@ def _optional_list(db: Session, what: str, fn) -> List[tuple[str, float]]:
         return []
 
 
+# Rows read from the keyword list for an exact, unpaginated fused id set.
+_ALL_MATCHES = 1_000_000
+
+
 def _fuse(
     db: Session, query: str, query_vector: Optional[List[float]], mode: str, *, need: int,
     type_filter, filters, allowed_features, config: SearchConfig, engine: Optional[SearchEngine],
     trgm_threshold: float, allowed_ids_by_type: Optional[Dict[str, Iterable[str]]] = None,
+    types: Optional[Iterable[str]] = None,
 ) -> Optional[_Fused]:
     """Reciprocal Rank Fusion of the Settings-driven keyword ranking (all its
     matches), BM25 (lakebase engine) and the semantic list (top
@@ -910,7 +928,7 @@ def _fuse(
     if not tokens:
         return None
     disabled, dparams = search_scoring_sql.disabled_where_only(config)
-    where, params = _where(type_filter, filters, allowed_features, disabled, allowed_ids_by_type)
+    where, params = _where(type_filter, filters, allowed_features, disabled, allowed_ids_by_type, types)
     params.update(dparams)
 
     lists: List[tuple[float, Dict[str, int]]] = []
@@ -942,13 +960,13 @@ def _fuse(
             bm = _optional_list(db, "BM25", lambda: bm25_rank(
                 db, query, config=config, engine=engine, type_filter=type_filter, filters=filters,
                 allowed_features=allowed_features, allowed_ids_by_type=allowed_ids_by_type,
-                limit=h.candidate_limit))
+                types=types, limit=h.candidate_limit))
             lists.append((h.bm25_weight, {i: r for r, (i, _) in enumerate(bm, 1)}))
     if query_vector and h.vector_weight > 0:
         vec = _optional_list(db, "semantic", lambda: vector_rank(
             db, query_vector, config=config, engine=engine, type_filter=type_filter,
             filters=filters, allowed_features=allowed_features, allowed_ids_by_type=allowed_ids_by_type,
-            limit=h.candidate_limit))
+            types=types, limit=h.candidate_limit))
         lists.append((h.vector_weight, {
             i: r for r, (i, _) in enumerate((x for x in vec if x[1] >= h.min_vector_similarity), 1)
         }))
@@ -1045,19 +1063,22 @@ def hybrid_search_items(
     mode: str = "hybrid",
     allowed_features: Optional[Iterable[str]] = None,
     limit: int = 200,
+    types: Optional[Iterable[str]] = None,
     config: Optional[SearchConfig] = None,
     engine: Optional[SearchEngine] = None,
     trgm_threshold: float = 0.45,
 ) -> List[SearchIndexItem]:
-    """REST counterpart of ``hybrid_search`` (ranked items; caller applies auth)."""
+    """REST counterpart of ``hybrid_search`` (ranked items; caller applies auth).
+    ``types`` applies in the query, before ``limit``."""
     config = config or _default_config()
     q = (query or "").strip()
     if mode == "lexical" or q.lower().startswith("tag:") or (mode == "semantic" and not query_vector):
-        return search_index_items(db, q, allowed_features=allowed_features, limit=limit, config=config,
-                                  engine=engine, trgm_threshold=trgm_threshold)
+        return search_index_items(db, q, allowed_features=allowed_features, limit=limit, types=types,
+                                  config=config, engine=engine, trgm_threshold=trgm_threshold)
     limit = max(1, min(limit, 500))
     fused = _fuse(db, q, query_vector, mode, need=limit, type_filter=None, filters=None,
-                  allowed_features=allowed_features, config=config, engine=engine, trgm_threshold=trgm_threshold)
+                  allowed_features=allowed_features, config=config, engine=engine,
+                  trgm_threshold=trgm_threshold, types=types)
     if fused is None:
         return []
     ids = [i for i, _ in fused.order[:limit]]

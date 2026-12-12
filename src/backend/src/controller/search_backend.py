@@ -62,6 +62,7 @@ class SearchBackend(ABC):
         type_filter: Optional[str] = None,
         filters: Optional[Dict[str, Optional[str]]] = None,
         allowed_ids_by_type: Optional[Dict[str, Iterable[str]]] = None,
+        mode: Optional[str] = None,
     ) -> List[str]:  # pragma: no cover - overridden
         """Index ids that ``search`` would match, unpaginated (no result rows)."""
         raise NotImplementedError
@@ -118,7 +119,7 @@ class InMemoryBackend(SearchBackend):
         )
 
     def match_ids(self, query, *, type_filter=None, filters=None,
-                  allowed_ids_by_type=None) -> List[str]:
+                  allowed_ids_by_type=None, mode=None) -> List[str]:
         return search_scoring.match_ids(
             self._m.index, query, self._m.config, type_filter=type_filter, filters=filters,
             allowed_ids_by_type=allowed_ids_by_type,
@@ -378,13 +379,17 @@ class PostgresBackend(SearchBackend):
             )
 
     def match_ids(self, query, *, type_filter=None, filters=None,
-                  allowed_ids_by_type=None) -> List[str]:
+                  allowed_ids_by_type=None, mode=None) -> List[str]:
         from src.repositories import search_repository
+        config = self._config()
+        resolved = self.resolve_mode(config, mode)
+        qvec = self._query_vector(query) if resolved != "lexical" else None
         with self._session_factory() as db:
             return search_repository.match_ids(
                 db, query, type_filter=type_filter, filters=filters,
-                allowed_ids_by_type=allowed_ids_by_type, config=self._config(),
+                allowed_ids_by_type=allowed_ids_by_type, config=config,
                 engine=self.engine, trgm_threshold=self._trgm_threshold,
+                query_vector=qvec, mode=resolved,
             )
 
     def search_items(self, query, *, limit=200, types=None, mode=None) -> List[SearchIndexItem]:
@@ -398,15 +403,10 @@ class PostgresBackend(SearchBackend):
                     db, query, limit=limit, types=types, config=config,
                     engine=self.engine, trgm_threshold=self._trgm_threshold,
                 )
-            items = search_repository.hybrid_search_items(
-                db, query, query_vector=qvec, mode=resolved, limit=limit, config=config,
-                engine=self.engine, trgm_threshold=self._trgm_threshold,
+            return search_repository.hybrid_search_items(
+                db, query, query_vector=qvec, mode=resolved, limit=limit, types=types,
+                config=config, engine=self.engine, trgm_threshold=self._trgm_threshold,
             )
-        # Hybrid ranking has no type filter in SQL yet; filter the fused list here.
-        if types is not None:
-            wanted = set(types)
-            items = [i for i in items if i.type in wanted]
-        return items
 
     # --- writes during a reconcile ------------------------------------------
     # The reconcile writes a snapshot fetched before it started. Incremental

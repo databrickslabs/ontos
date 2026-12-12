@@ -38,7 +38,7 @@ def _load_env(url, requested):
     if not has_vector:
         teardown()
         pytest.skip("pgvector not available on this Postgres")
-    engine = prepare_engine(factory, requested, embedding_dim=ev.DIM)
+    engine = prepare_engine(factory, requested, embedding_dim=ev.DIM, bm25_enabled=True)
     if not engine.embedding_dim:
         teardown()
         pytest.skip("embedding column unavailable")
@@ -229,3 +229,25 @@ def test_tag_queries_are_not_embedded(pg_eval):
     calls = backend._embedder.stats.calls
     backend.search_items("tag:pii", mode="hybrid")
     assert backend._embedder.stats.calls == calls
+
+
+def test_type_filter_applies_before_the_limit(pg_eval):
+    """A types filter returns a full page of that type, not what is left of the
+    fused top ``limit`` after the other types are dropped (#1097 review)."""
+    backend, _ = pg_eval
+    query, kind = "what a shopper is worth", "asset-business-term"
+    everything = backend.search_items(query, limit=200, types=[kind], mode="hybrid")
+    assert len(everything) >= 2
+    page = backend.search_items(query, limit=2, types=[kind], mode="hybrid")
+    assert [i.id for i in page] == [i.id for i in everything[:2]]
+    assert {i.type for i in page} == {kind}
+
+
+def test_visibility_matches_include_semantic_hits(pg_eval):
+    """The allow-list for hybrid tool search keeps semantic-only matches (#1097 review)."""
+    backend, _ = pg_eval
+    query = "anticipating how much shoppers will buy"  # zero keyword overlap, semantic hits only
+    lexical = set(backend.match_ids(query, mode="lexical"))
+    hybrid = set(backend.match_ids(query, mode="hybrid"))
+    assert lexical <= hybrid
+    assert hybrid - lexical, "expected at least one semantic-only match"

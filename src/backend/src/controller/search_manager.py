@@ -815,6 +815,7 @@ class SearchManager:
         type_filter: Optional[str] = None,
         filters: Optional[Dict[str, Optional[str]]] = None,
         allowed_ids_by_type: Optional[Dict[str, Iterable[str]]] = None,
+        mode: Optional[str] = None,
     ) -> List[str]:
         """Index ids ``query_index`` would match with the same arguments, unpaginated.
 
@@ -824,7 +825,7 @@ class SearchManager:
         self._complete_pending_transition()
         return self._backend.match_ids(
             query, type_filter=type_filter, filters=filters,
-            allowed_ids_by_type=allowed_ids_by_type,
+            allowed_ids_by_type=allowed_ids_by_type, mode=mode,
         )
 
     def _filter_by_tag(

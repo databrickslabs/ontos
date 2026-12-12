@@ -9,7 +9,7 @@ definition-relevant part changed after it (its validity window, or a newer versi
 effect). ``authority_policies.definition_changed_at`` records that time.
 
 Upgrade
-- Adds ``authority_policies.definition_changed_at`` (nullable) and backfills it from ``updated_at``
+- Adds ``authority_policies.definition_changed_at`` (nullable) and backfills it from ``created_at``
   (falling back to ``created_at``).
 
 Downgrade
@@ -28,7 +28,9 @@ depends_on: Union[str, Sequence[str], None] = None
 
 def upgrade() -> None:
     op.add_column('authority_policies', sa.Column('definition_changed_at', sa.DateTime(timezone=True), nullable=True))
-    op.execute("UPDATE authority_policies SET definition_changed_at = COALESCE(updated_at, created_at)")
+    # created_at, not updated_at: a title, summary or url edit also moves updated_at, and backfilling
+    # from it would stale every reference edited before the upgrade (#1827 review).
+    op.execute("UPDATE authority_policies SET definition_changed_at = created_at")
 
 
 def downgrade() -> None:

@@ -1,4 +1,9 @@
 {
+  "duties": {
+    "confirm_basis_exception": "Eine Ausnahme zur Richtlinienbasis erfassen oder eine aktuelle Richtlinienreferenz angeben.",
+    "cite_or_confirm_basis": "Eine aktuelle Richtlinienreferenz angeben oder eine Ausnahme zur Richtlinienbasis erfassen.",
+    "remeasure_dna": "Den DNA-Koeffizienten auf der aktuellen Definition neu messen."
+  },
   "title": {
     "main": "Authority Resolution"
   },
@@ -787,6 +792,8 @@
     },
     "errors": {
       "inUse": "Die Referenz wird zitiert von {{names}}. Entfernen Sie zuerst diese Zitate.",
+      "conflict": "Diese Richtlinienreferenz kollidiert mit einer bestehenden ({{field}}).",
+      "invalid": "Die Richtlinienreferenz hat einen ungültigen Wert ({{field}}).",
       "notFound": "Richtlinien-Referenz nicht gefunden."
     }
   },

@@ -1,4 +1,9 @@
 {
+  "duties": {
+    "confirm_basis_exception": "Registrare un'eccezione alla base della policy, oppure citare un riferimento di policy in vigore.",
+    "cite_or_confirm_basis": "Citare un riferimento di policy in vigore, oppure registrare un'eccezione alla base della policy.",
+    "remeasure_dna": "Ricalcolare il coefficiente DNA sulla definizione attuale."
+  },
   "title": {
     "main": "Authority Resolution"
   },
@@ -787,6 +792,8 @@
     },
     "errors": {
       "inUse": "Il riferimento è citato da {{names}}. Rimuovi prima queste citazioni.",
+      "conflict": "Questo riferimento di policy è in conflitto con uno esistente ({{field}}).",
+      "invalid": "Il riferimento di policy ha un valore non valido ({{field}}).",
       "notFound": "Riferimento di policy non trovato."
     }
   },

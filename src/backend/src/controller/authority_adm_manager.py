@@ -31,6 +31,7 @@ SHARED_SCHEMA_SETTING = "authority_adm_schema"
 # The last conformance result for the shared schema, stored with its time: {checked_at, report}.
 CONFORMANCE_SETTING = "authority_adm_conformance"
 ADM_NOT_CONFIGURED = adm.SCHEMA_NOT_CONFIGURED
+ADM_NO_WAREHOUSE = "adm_no_warehouse"
 ADM_NONCONFORMANT = "adm_nonconformant"
 # The schema (or its catalog) doesn't exist, or it holds none of the ADM tables. Distinct from
 # nonconformant: that one is an existing schema with the wrong tables or columns.
@@ -189,7 +190,7 @@ def workspace_and_warehouse():
         or getattr(settings, "DATABRICKS_SQL_WAREHOUSE_ID", None)
     )
     if not warehouse_id:
-        raise adm.AdmError(ADM_NOT_CONFIGURED, "No SQL warehouse is configured for the ADM schema.")
+        raise adm.AdmError(ADM_NO_WAREHOUSE, "No SQL warehouse is configured for the ADM schema.")
     try:
         return get_workspace_client(), warehouse_id
     except Exception as exc:

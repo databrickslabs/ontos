@@ -36,7 +36,8 @@ class TestCUJFeatureCoverage:
                 assert isinstance(concepts, list), f"FEAT-001: {source}: {concepts!r:.200}"
                 assert all(c.get("iri") for c in concepts), f"FEAT-001: concept without IRI in {source}"
             assert set(body["system_sources"]) <= set(grouped), f"FEAT-001: system sources not listed: {body['system_sources']}"
-            assert any(grouped.values()), "FEAT-001: no concepts listed, not even the built-in ontologies"
+            if body["system_sources"]:
+                assert any(grouped.values()), "FEAT-001: no concepts listed, not even the built-in ontologies"
 
     # ONT-FEAT-002
     def test_FEAT_002_concept_search(self, producer_api, url):

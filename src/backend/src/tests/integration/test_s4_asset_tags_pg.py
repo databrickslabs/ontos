@@ -53,7 +53,7 @@ def conn():
         engine.dispose()
 
 
-def test_a_json_string_is_one_entry_and_a_list_moves(conn, migration):
+def _create_schema(conn):
     conn.execute(text("CREATE TABLE assets (id UUID PRIMARY KEY, tags JSON)"))
     conn.execute(text(
         "CREATE TABLE tag_namespaces (id UUID PRIMARY KEY, name VARCHAR UNIQUE, "
@@ -68,6 +68,10 @@ def test_a_json_string_is_one_entry_and_a_list_moves(conn, migration):
         "entity_type VARCHAR, assigned_value VARCHAR, assigned_by VARCHAR, "
         "UNIQUE (tag_id, entity_id, entity_type))"
     ))
+
+
+def test_a_json_string_is_one_entry_and_a_list_moves(conn, migration):
+    _create_schema(conn)
     a_str, a_list = str(uuid.uuid4()), str(uuid.uuid4())
     conn.execute(
         text("INSERT INTO assets VALUES (CAST(:a AS UUID), CAST(:s AS JSON)), (CAST(:b AS UUID), CAST(:l AS JSON))"),
@@ -85,3 +89,43 @@ def test_a_json_string_is_one_entry_and_a_list_moves(conn, migration):
         )).all()
     )
     assert names == {a_str: ['pii'], a_list: ['keep', 'pii']}
+
+
+def test_table_view_and_metric_view_tags_of_an_asset_id_move_onto_the_asset(conn, migration):
+    """UUID-typed ids on Postgres: the asset's id is matched to the association's text
+    id (also in upper case), and a duplicate of an asset tag is dropped."""
+    _create_schema(conn)
+    asset, other_asset = str(uuid.uuid4()), str(uuid.uuid4())
+    ns, pii, gold = str(uuid.uuid4()), str(uuid.uuid4()), str(uuid.uuid4())
+    conn.execute(text("INSERT INTO tag_namespaces VALUES (CAST(:ns AS UUID), 'default', '', 'system')"), {'ns': ns})
+    conn.execute(text(
+        "INSERT INTO tags VALUES (CAST(:p AS UUID), 'pii', 'active', CAST(:ns AS UUID), 'system'), "
+        "(CAST(:g AS UUID), 'gold', 'active', CAST(:ns AS UUID), 'system')"
+    ), {'p': pii, 'g': gold, 'ns': ns})
+    conn.execute(text("INSERT INTO assets VALUES (CAST(:a AS UUID), NULL), (CAST(:b AS UUID), NULL)"),
+                 {'a': asset, 'b': other_asset})
+    rows = [
+        (pii, asset, 'asset', 'kept'),
+        (pii, asset, 'table', 'dropped'),            # the asset has it: dropped
+        (gold, asset.upper(), 'metric_view', 'mv'),  # moves, with the canonical id
+        (pii, other_asset, 'view', None),            # moves
+        (pii, 'main.sales.orders', 'table', None),   # a UC name: stays
+    ]
+    for tag, entity, entity_type, value in rows:
+        conn.execute(text(
+            "INSERT INTO entity_tag_associations VALUES (CAST(:id AS UUID), CAST(:t AS UUID), :e, :et, :v, 'wf')"
+        ), {'id': str(uuid.uuid4()), 't': tag, 'e': entity, 'et': entity_type, 'v': value})
+
+    with Operations.context(MigrationContext.configure(conn)):
+        migration.upgrade()
+
+    found = sorted(conn.execute(text(
+        "SELECT t.name, eta.entity_type, eta.entity_id, eta.assigned_value FROM entity_tag_associations eta "
+        "JOIN tags t ON t.id = eta.tag_id"
+    )).all(), key=lambda r: (r[0], r[1], r[2]))
+    assert [tuple(r) for r in found] == sorted([
+        ('gold', 'asset', asset, 'mv'),
+        ('pii', 'asset', asset, 'kept'),
+        ('pii', 'asset', other_asset, None),
+        ('pii', 'table', 'main.sales.orders', None),
+    ], key=lambda r: (r[0], r[1], r[2]))

@@ -1,6 +1,7 @@
 """Test the u3 migration (assets.tags onto entity_tag_associations) through Alembic."""
 import importlib.util
 import json
+import uuid
 from pathlib import Path
 
 import pytest
@@ -208,3 +209,69 @@ def test_tags_that_are_not_a_json_list_are_logged_and_the_rest_moves(tmp_path, m
         assert _assigned(conn, 'a-ok') == {('default', 'keep')}
         assert "a-bad has tags that aren't JSON" in caplog.text and "'pii, gdpr'" in caplog.text
         assert "a-dict has tags that aren't a list" in caplog.text
+
+
+def _rows(conn, tag_id):
+    return sorted(conn.execute(text(
+        "SELECT entity_type, entity_id, assigned_value FROM entity_tag_associations WHERE tag_id = :t"
+    ), {'t': tag_id}).all())
+
+
+def test_table_view_and_metric_view_tags_of_an_asset_id_move_onto_the_asset(tmp_path, migration, caplog):
+    """A workflow tag step of an asset's table, view or metric view event filed its tag
+    under that type; it moves onto the asset, where the asset page reads it."""
+    a_table, a_view, a_mv = (str(uuid.uuid4()) for _ in range(3))
+    engine = create_engine(f"sqlite:///{tmp_path / 's4m.db'}")
+    with engine.begin() as conn:
+        _create_schema(conn)
+        conn.execute(text("INSERT INTO tag_namespaces VALUES ('ns-default', 'default', '', 'system')"))
+        conn.execute(text("INSERT INTO tags VALUES ('t-pii', 'pii', 'active', 'ns-default', 'system')"))
+        conn.execute(text("INSERT INTO tags VALUES ('t-gold', 'gold', 'active', 'ns-default', 'system')"))
+        conn.execute(text("INSERT INTO assets VALUES (:a, NULL), (:b, NULL), (:c, :tags)"),
+                     {'a': a_table, 'b': a_view, 'c': a_mv, 'tags': json.dumps(['gold'])})
+        conn.execute(text(
+            "INSERT INTO entity_tag_associations VALUES "
+            "('e1', 't-pii', :a, 'table', 'yes', 'wf'), "
+            "('e2', 't-pii', :b_upper, 'view', NULL, 'wf'), "
+            "('e3', 't-gold', :c, 'metric_view', 'mv', 'wf'), "
+            # A UC name (maturity, self-service) isn't an asset id: it stays
+            "('e4', 't-pii', 'main.sales.orders', 'table', NULL, 'wf'), "
+            # A UUID that is no asset's id stays
+            "('e5', 't-gold', :other, 'view', NULL, 'wf'), "
+            # Another entity type with an asset's id stays
+            "('e6', 't-gold', :a, 'data_product', NULL, 'wf')"
+        ), {'a': a_table, 'b_upper': a_view.upper(), 'c': a_mv, 'other': str(uuid.uuid4())})
+
+        with caplog.at_level('INFO'):
+            _apply(conn, migration.upgrade)
+
+        pii = _rows(conn, 't-pii')
+        assert ('asset', a_table, 'yes') in pii
+        assert ('asset', a_view, None) in pii  # canonical id, not the stored upper case
+        assert ('table', 'main.sales.orders', None) in pii and len(pii) == 3
+        gold = _rows(conn, 't-gold')
+        # The metric view's 'gold' is also in assets.tags: one asset row, with the step's value
+        assert [r for r in gold if r[1] == a_mv] == [('asset', a_mv, 'mv')]
+        assert {r[0] for r in gold if r[1] != a_mv} == {'view', 'data_product'}
+        assert 'moved 3 table/view/metric view tags onto their assets' in caplog.text
+
+
+def test_a_moved_tag_the_asset_already_has_keeps_the_asset_row(tmp_path, migration):
+    asset = str(uuid.uuid4())
+    engine = create_engine(f"sqlite:///{tmp_path / 's4n.db'}")
+    with engine.begin() as conn:
+        _create_schema(conn)
+        conn.execute(text("INSERT INTO tag_namespaces VALUES ('ns-default', 'default', '', 'system')"))
+        conn.execute(text("INSERT INTO tags VALUES ('t-pii', 'pii', 'active', 'ns-default', 'system')"))
+        conn.execute(text("INSERT INTO assets VALUES (:a, NULL)"), {'a': asset})
+        conn.execute(text(
+            "INSERT INTO entity_tag_associations VALUES "
+            "('e1', 't-pii', :a, 'asset', 'asset-value', 'alice'), "
+            "('e2', 't-pii', :a, 'table', 'table-value', 'wf'), "
+            "('e3', 't-pii', :a, 'view', 'view-value', 'wf')"
+        ), {'a': asset})
+
+        _apply(conn, migration.upgrade)
+
+        assert _rows(conn, 't-pii') == [('asset', asset, 'asset-value')]
+

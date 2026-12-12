@@ -21,9 +21,15 @@ namespace part is trimmed. Duplicate entries are assigned once; the entries carr
 no values. A ``tags`` value that isn't JSON or isn't a list (a single string counts
 as one entry) is not moved and is logged with its value, since the column is dropped.
 
+Tags a workflow tag step stored under a ``table``, ``view`` or ``metric_view``
+entity whose id is an asset's id move onto the asset (entity type ``asset``), where
+the asset page reads them; a tag the asset already has keeps the asset's row and
+value. Rows under a UC name aren't an asset id and stay.
+
 Downgrade re-adds ``assets.tags`` from the associations (best effort): the name
 for default-namespace tags, ``namespace/name`` for the others. The associations
-stay.
+stay, including the moved table, view and metric view tags (they are not moved
+back).
 """
 import json
 import logging
@@ -55,17 +61,71 @@ def _valid_tag_name(name: str):
     return cleaned or None
 
 
+def _asset_key(value):
+    """An id as compared with an asset id: its canonical UUID form, else the text as is."""
+    try:
+        return str(uuid.UUID(str(value)))
+    except (TypeError, ValueError, AttributeError):
+        return str(value)
+
+
+def _move_asset_event_tags(bind) -> None:
+    """Re-file onto the asset the tags stored under a table, view or metric view entity
+    whose id is an asset's id.
+
+    Workflow tag steps of those events (a metric view change request fires with the asset
+    id) stored the tag under the event's entity type, where the asset page doesn't read
+    it; they now store it under ``asset``. A tag the asset already has keeps the asset's
+    row (and its value), and the moved duplicate is deleted. Rows under a UC name (a
+    maturity event's id, a self-service table) aren't an asset id and stay.
+    """
+    asset_ids = {_asset_key(aid): str(aid) for (aid,) in bind.execute(sa.text("SELECT id FROM assets")).all()}
+    if not asset_ids:
+        return
+    candidates = bind.execute(sa.text(
+        "SELECT id, tag_id, entity_id, entity_type FROM entity_tag_associations "
+        "WHERE entity_type IN ('table', 'view', 'metric_view') ORDER BY entity_type, id"
+    )).all()
+    if not candidates:
+        return
+    assigned = {(_asset_key(eid), str(tid)) for eid, tid in bind.execute(sa.text(
+        "SELECT entity_id, tag_id FROM entity_tag_associations WHERE entity_type = :entity_type"
+    ), {'entity_type': _ENTITY_TYPE}).all()}
+    id_param = 'CAST(:id AS UUID)' if bind.dialect.name == 'postgresql' else ':id'
+    moved = dropped = 0
+    for row_id, tag_id, entity_id, _entity_type in candidates:
+        asset_id = asset_ids.get(_asset_key(entity_id))
+        if asset_id is None:
+            continue
+        key = (_asset_key(asset_id), str(tag_id))
+        if key in assigned:
+            bind.execute(sa.text(f"DELETE FROM entity_tag_associations WHERE id = {id_param}"),
+                         {'id': str(row_id)})
+            dropped += 1
+            continue
+        bind.execute(sa.text(
+            f"UPDATE entity_tag_associations SET entity_type = :entity_type, entity_id = :entity "
+            f"WHERE id = {id_param}"
+        ), {'entity_type': _ENTITY_TYPE, 'entity': asset_id, 'id': str(row_id)})
+        assigned.add(key)
+        moved += 1
+    if moved or dropped:
+        logger.info("s4 asset tags: moved %d table/view/metric view tags onto their assets "
+                    "(%d the asset already had)", moved, dropped)
+
+
 def upgrade() -> None:
     bind = op.get_bind()
     inspector = sa.inspect(bind)
     tables = set(inspector.get_table_names())
     if not {'assets', 'tag_namespaces', 'tags', 'entity_tag_associations'} <= tables:
         return
+    _move_asset_event_tags(bind)
     if 'tags' not in {c['name'] for c in inspector.get_columns('assets')}:
         return
     uuid_param = 'CAST(:{} AS UUID)' if bind.dialect.name == 'postgresql' else ':{}'
 
-    rows = bind.execute(sa.text("SELECT id, tags FROM assets WHERE tags IS NOT NULL")).all()
+    rows =bind.execute(sa.text("SELECT id, tags FROM assets WHERE tags IS NOT NULL")).all()
 
     namespaces = {name: str(ns_id) for ns_id, name in bind.execute(sa.text(
         "SELECT id, name FROM tag_namespaces"

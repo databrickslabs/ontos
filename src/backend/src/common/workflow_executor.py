@@ -14,6 +14,7 @@ import copy
 import json
 import re
 import time
+import uuid
 from abc import ABC, abstractmethod
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -385,11 +386,40 @@ def _trigger_type(context: 'StepContext') -> Optional[str]:
 _ASSET_ENTITY_ALIASES = frozenset({'asset', 'Asset', 'dataset', 'Dataset'})
 
 
-def _tag_entity_type(context: 'StepContext') -> str:
-    """The entity type a tag step stores the step's tags under: ``asset`` for an asset
-    under a legacy name (as ``_get_db_entity`` reads it), else the context's own."""
+# Workflow entity types an asset's events fire as (maturity changes, metric view
+# change requests). With the asset's id in the payload, their tags go on the asset.
+_ASSET_EVENT_ENTITY_TYPES = frozenset({'table', 'view', 'metric_view'})
+
+
+def _payload_asset_id(context: 'StepContext') -> Optional[str]:
+    """The asset id the event's payload carries (``asset_id``), None without a UUID."""
+    trigger_data = getattr(getattr(context, 'trigger_context', None), 'entity_data', None)
+    for data in (trigger_data, context.entity):
+        raw = data.get('asset_id') if isinstance(data, dict) else None
+        if raw:
+            try:
+                return str(uuid.UUID(str(raw)))
+            except (TypeError, ValueError, AttributeError):
+                return None
+    return None
+
+
+def _tag_target(context: 'StepContext') -> Tuple[str, str]:
+    """The (entity type, entity id) a tag step stores the step's tags under.
+
+    ``asset`` for an asset under a legacy name (as ``_get_db_entity`` reads it), and
+    for a table, view or metric view event whose payload carries the asset id: the
+    asset page and its search entry read the tags there (a maturity event's id is
+    the table's UC name). Otherwise the context's own type and id.
+    """
     entity_type = context.entity_type
-    return 'asset' if entity_type in _ASSET_ENTITY_ALIASES else entity_type
+    if entity_type in _ASSET_ENTITY_ALIASES:
+        return 'asset', str(context.entity_id)
+    if entity_type in _ASSET_EVENT_ENTITY_TYPES:
+        asset_id = _payload_asset_id(context)
+        if asset_id:
+            return 'asset', asset_id
+    return entity_type, str(context.entity_id)
 
 
 class UpdateGateTagWriteError(CodedValueError):
@@ -2127,6 +2157,7 @@ class AssignTagStepHandler(StepHandler):
             deferred = None
             effective_value = resolved_value
             tag = None
+            tag_entity_type, tag_entity_id = _tag_target(context)
             try:
                 from src.controller.tags_manager import TagsManager
                 tags_mgr = TagsManager()
@@ -2143,8 +2174,8 @@ class AssignTagStepHandler(StepHandler):
                         if resolved_value is None and not removed:
                             existing = next(
                                 (t for t in tags_mgr.list_assigned_tags(
-                                    self._db, entity_id=context.entity_id,
-                                    entity_type=_tag_entity_type(context),
+                                    self._db, entity_id=tag_entity_id,
+                                    entity_type=tag_entity_type,
                                 ) if t.tag_id == tag.id),
                                 None,
                             )
@@ -2157,16 +2188,16 @@ class AssignTagStepHandler(StepHandler):
                             deferred = {
                                 'action': 'assign',
                                 'seq': len(context.step_results or {}),
-                                'entity_type': _tag_entity_type(context),
-                                'entity_id': str(context.entity_id),
+                                'entity_type': tag_entity_type,
+                                'entity_id': tag_entity_id,
                                 'tag_id': str(tag.id),
                                 'assigned_value': resolved_value,
                             }
                         elif existing is None:
                             tags_mgr.add_tag_to_entity(
                                 db=self._db,
-                                entity_id=context.entity_id,
-                                entity_type=_tag_entity_type(context),
+                                entity_id=tag_entity_id,
+                                entity_type=tag_entity_type,
                                 tag_id=tag.id,
                                 assigned_value=resolved_value,
                                 user_email=context.user_email,
@@ -2180,7 +2211,7 @@ class AssignTagStepHandler(StepHandler):
                 if wrote:
                     # Flushed with the run, which commits the step records. The asset's
                     # search entry is refreshed once the run commits
-                    tags_mgr.refresh_asset_search_after_commit(self._db, _tag_entity_type(context), str(context.entity_id))
+                    tags_mgr.refresh_asset_search_after_commit(self._db, tag_entity_type, tag_entity_id)
             except Exception:
                 # Same false success as a missing tag: nothing was assigned.
                 logger.exception("TagsManager failed assigning tag %s", key)
@@ -2247,6 +2278,7 @@ class RemoveTagStepHandler(StepHandler):
             persisted = False
             deferred = None
             tag = None
+            tag_entity_type, tag_entity_id = _tag_target(context)
             try:
                 from src.controller.tags_manager import TagsManager
                 tags_mgr = TagsManager()
@@ -2258,16 +2290,16 @@ class RemoveTagStepHandler(StepHandler):
                         deferred = {
                             'action': 'remove',
                             'seq': len(context.step_results or {}),
-                            'entity_type': _tag_entity_type(context),
-                            'entity_id': str(context.entity_id),
+                            'entity_type': tag_entity_type,
+                            'entity_id': tag_entity_id,
                             'tag_id': str(tag.id),
                             'tag_fqn': tag.fully_qualified_name,
                         }
                     elif tag:
                         persisted = tags_mgr.remove_tag_from_entity(
                             db=self._db,
-                            entity_id=context.entity_id,
-                            entity_type=_tag_entity_type(context),
+                            entity_id=tag_entity_id,
+                            entity_type=tag_entity_type,
                             tag_id=tag.id,
                             user_email=context.user_email,
                             commit=False,
@@ -2275,7 +2307,7 @@ class RemoveTagStepHandler(StepHandler):
                 if persisted:
                     # Flushed with the run (as the assign step); the search entry is
                     # refreshed once the run commits
-                    tags_mgr.refresh_asset_search_after_commit(self._db, _tag_entity_type(context), str(context.entity_id))
+                    tags_mgr.refresh_asset_search_after_commit(self._db, tag_entity_type, tag_entity_id)
                 elif not tag:
                     logger.warning(f"Tag '{key}' not found by FQN — context updated only")
             except Exception as e:

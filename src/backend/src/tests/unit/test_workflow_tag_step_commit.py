@@ -173,3 +173,98 @@ def test_a_dataset_context_tags_the_asset(db_session, asset, pii, refreshed):
 
     assert db_session.query(EntityTagAssociationDb).filter_by(entity_id=str(asset.id), tag_id=pii.id).count() == 0
     assert refreshed == [[str(asset.id)], [str(asset.id)]]
+
+
+def _asset_event_context(asset, entity_type, entity_id, payload):
+    """A table/view/metric view event of the asset (maturity change, metric view change
+    request): its id is the table's UC name (maturity) or the asset id (metric view)."""
+    trigger = SimpleNamespace(entity_data=dict(payload), trigger_type='on_maturity_change')
+    return StepContext(
+        entity=dict(payload), entity_type=entity_type, entity_id=entity_id,
+        entity_name=asset.name, user_email='alice@example.com', trigger_context=trigger,
+        execution_id=str(uuid.uuid4()), workflow_id=str(uuid.uuid4()), workflow_name='wf',
+        step_results={},
+    )
+
+
+@pytest.mark.parametrize('entity_type', ['table', 'view', 'metric_view'])
+def test_an_asset_event_with_the_asset_id_tags_the_asset(db_session, asset, pii, refreshed, entity_type):
+    """A maturity event fires with the UC name as its id and the asset id in the payload:
+    the tag goes on the asset, where its page and search entry read it."""
+    context = _asset_event_context(
+        asset, entity_type, 'main.sales.orders',
+        {'asset_id': str(asset.id), 'uc_table_name': 'main.sales.orders'},
+    )
+
+    result = AssignTagStepHandler(db_session, {'key': pii.name, 'value': 'yes'}).execute(context)
+    assert result.passed, result.error
+    db_session.commit()
+
+    rows = db_session.query(EntityTagAssociationDb).filter_by(tag_id=pii.id).all()
+    assert [(r.entity_type, r.entity_id, r.assigned_value) for r in rows] == [('asset', str(asset.id), 'yes')]
+    assert refreshed == [[str(asset.id)]]
+    assert context.entity['tags'] == {pii.name: 'yes'}
+
+    result = RemoveTagStepHandler(db_session, {'key': pii.name}).execute(context)
+    assert result.passed, result.error
+    db_session.commit()
+
+    assert db_session.query(EntityTagAssociationDb).filter_by(tag_id=pii.id).count() == 0
+    assert refreshed == [[str(asset.id)], [str(asset.id)]]
+
+
+def test_a_key_only_assign_on_an_asset_event_sees_the_asset_tag(db_session, asset, pii, refreshed):
+    """The already-assigned check reads the asset's tags too: no second row, no change."""
+    TagsManager().add_tag_to_entity(
+        db_session, entity_id=str(asset.id), entity_type='asset', tag_id=pii.id,
+        assigned_value='kept', user_email='alice@example.com', commit=False,
+    )
+    db_session.commit()
+    refreshed.clear()
+    context = _asset_event_context(asset, 'table', 'main.sales.orders', {'asset_id': str(asset.id)})
+
+    result = AssignTagStepHandler(db_session, {'key': pii.name, 'value': None}).execute(context)
+    assert result.passed, result.error
+    db_session.commit()
+
+    assert db_session.query(EntityTagAssociationDb).filter_by(tag_id=pii.id).count() == 1
+    assert context.entity['tags'] == {pii.name: 'kept'}
+    assert refreshed == []
+
+
+def test_an_asset_event_records_the_asset_in_a_deferred_write(db_session, asset, pii):
+    context = _asset_event_context(asset, 'view', 'main.sales.v', {'asset_id': str(asset.id)})
+    context.trigger_context.trigger_type = 'before_update'
+
+    result = AssignTagStepHandler(db_session, {'key': pii.name, 'value': None}).execute(context)
+    assert result.passed, result.error
+
+    deferred = result.data['deferred_tag_write']
+    assert (deferred['entity_type'], deferred['entity_id']) == ('asset', str(asset.id))
+
+
+@pytest.mark.parametrize('payload', [{}, {'asset_id': 'not-a-uuid'}, {'asset_id': None}])
+def test_a_table_event_without_an_asset_id_keeps_its_own_entity(db_session, asset, pii, refreshed, payload):
+    """A self-service table event has no asset: its tags stay under the table's UC name."""
+    context = _asset_event_context(asset, 'table', 'main.sandbox.new_table', payload)
+
+    result = AssignTagStepHandler(db_session, {'key': pii.name, 'value': None}).execute(context)
+    assert result.passed, result.error
+    db_session.commit()
+
+    rows = db_session.query(EntityTagAssociationDb).filter_by(tag_id=pii.id).all()
+    assert [(r.entity_type, r.entity_id) for r in rows] == [('table', 'main.sandbox.new_table')]
+    assert refreshed == []
+
+
+def test_other_entity_types_keep_their_own_entity_with_an_asset_id(db_session, asset, pii):
+    """Only the asset event types move: a contract's payload naming an asset stays on the contract."""
+    contract_id = str(uuid.uuid4())
+    context = _asset_event_context(asset, 'data_contract', contract_id, {'asset_id': str(asset.id)})
+
+    result = AssignTagStepHandler(db_session, {'key': pii.name, 'value': None}).execute(context)
+    assert result.passed, result.error
+    db_session.commit()
+
+    rows = db_session.query(EntityTagAssociationDb).filter_by(tag_id=pii.id).all()
+    assert [(r.entity_type, r.entity_id) for r in rows] == [('data_contract', contract_id)]

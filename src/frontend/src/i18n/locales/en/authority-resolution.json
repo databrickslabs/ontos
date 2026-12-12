@@ -758,6 +758,8 @@
     },
     "errors": {
       "inUse": "The reference is cited by {{names}}. Remove those citations first.",
+      "conflict": "This policy reference conflicts with an existing one ({{field}}).",
+      "invalid": "The policy reference has an invalid value ({{field}}).",
       "notFound": "Policy reference not found."
     }
   },

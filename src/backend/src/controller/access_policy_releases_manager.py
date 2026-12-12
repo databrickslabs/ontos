@@ -467,7 +467,9 @@ class PolicyReleaseManager:
         """
         live: Dict[Tuple[str, str], Optional[set]] = {}
         securables = sorted({(g.securable_type, g.securable_name) for g in adds if g.securable_type != uc.ABAC_POLICY})
-        results = uc.read_live_grants(securables[:LIVE_DIFF_MAX_SECURABLES], get_grants) if get_grants else {}
+        # Every securable, not the first 200: an unread one falls back to "Ontos-made", and a later release would
+        # revoke a grant that existed before Ontos (#1085 review). The cap is for the report-only live diff.
+        results = uc.read_live_grants(securables, get_grants) if get_grants else {}
         for (stype, sname), res in results.items():
             if res.get("success"):
                 live[(stype, sname)] = {(row.get("principal") or "").lower() + "|" + str(p).upper().replace(" ", "_")

@@ -575,7 +575,9 @@
     "connection_user_names_collide": "user_names has principals that differ only in case, or two principals on one Snowflake NAME — map each principal to its own NAME",
     "release_changed": "This release changed after it was approved — send it back to draft, recompile and review it again",
     "release_not_approved": "This release has no record of what was approved — send it back to draft, recompile and review it again",
-    "agreement_not_active": "This release provisions an Agreement that is no longer active ({{names}}) — discard it"
+    "agreement_not_active": "This release provisions an Agreement that is no longer active ({{names}}) — discard it",
+    "manage_grant": "{{rule}}: 'ontos:manage' compiles to MANAGE — the grantee can grant and revoke privileges on it",
+    "prohibition_target_unenforceable": "{{rule}}: {{targets}} can't be matched exactly — name the catalog, schema or object"
   },
   "profile": {
     "actions": {

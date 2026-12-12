@@ -855,6 +855,14 @@ def _securable_covers(target: str, asset: str) -> bool:
     return len(t) <= len(a) and a[: len(t)] == t
 
 
+def _inexact_ref(ref: str) -> bool:
+    """A non-securable reference, or a wildcard other than one trailing ``.*`` (``uc:*``, ``uc:main.*.*``)."""
+    if not securable_prefix(ref):
+        return True
+    body = ref[:-2] if ref.endswith(".*") else ref
+    return "*" in body or body.endswith(":")
+
+
 def _asset_ref_matches(ref: str, asset: str) -> bool:
     if ref == asset:
         return True
@@ -995,6 +1003,10 @@ class Resolver:
             return True
         if isinstance(ref, str) and ref.startswith(ASSET_COLLECTION_IRI_PREFIX):
             return self._unresolved(ref, trail, fail_closed)
+        if fail_closed and isinstance(ref, str) and _inexact_ref(ref):
+            # A prohibition whose target can't be matched exactly applies (the compiler refuses it, #1085 review).
+            trail.append(f"target {ref} can't be matched exactly — the prohibition applies (fail closed)")
+            return True
         return _asset_ref_matches(ref, req.asset)
 
 

@@ -575,7 +575,9 @@
     "connection_user_names_collide": "user_names bevat principals die alleen in hoofdletters verschillen, of twee principals op dezelfde Snowflake-NAME — koppel elk principal aan zijn eigen NAME",
     "release_changed": "Deze release is na de goedkeuring gewijzigd — zet hem terug naar concept, compileer opnieuw en laat hem opnieuw beoordelen",
     "release_not_approved": "Van deze release is niet vastgelegd wat er is goedgekeurd — zet hem terug naar concept, compileer opnieuw en laat hem opnieuw beoordelen",
-    "agreement_not_active": "Deze release richt een overeenkomst in die niet meer actief is ({{names}}) — verwijder hem"
+    "agreement_not_active": "Deze release richt een overeenkomst in die niet meer actief is ({{names}}) — verwijder hem",
+    "manage_grant": "{{rule}}: 'ontos:manage' wordt MANAGE — de ontvanger kan er rechten op toekennen en intrekken",
+    "prohibition_target_unenforceable": "{{rule}}: {{targets}} is niet exact te koppelen — noem de catalogus, het schema of het object"
   },
   "profile": {
     "actions": {

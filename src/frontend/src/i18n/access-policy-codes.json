@@ -115,6 +115,9 @@
   "logical_empty": [
     "operator"
   ],
+  "manage_grant": [
+    "rule"
+  ],
   "mask_overridden": [
     "rule"
   ],
@@ -196,6 +199,10 @@
   "prohibition_scheduled": [
     "at",
     "rule"
+  ],
+  "prohibition_target_unenforceable": [
+    "rule",
+    "targets"
   ],
   "prohibition_unconditional": [
     "rule"

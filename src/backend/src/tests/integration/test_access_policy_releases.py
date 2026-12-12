@@ -516,3 +516,16 @@ def test_approval_and_delivery_resolve_object_kinds_like_the_compile(policies, r
     out = rm.deliver(db_session, r.id, ADMIN, Delivery([DeliveryMode.DIRECT], FakeGrants()), resolve_object_kind=kinds)
     assert out.status == "applied"
     assert {x["securable_type"] for x in rm.ledger(db_session, "uc") if x["securable_name"] == "main.files.raw"} == {"volume"}
+
+
+def test_preexisting_grants_are_read_beyond_200_securables(policies, rm, db_session: Session):
+    """#1085 review: past 200 securables a grant that already existed was recorded as Ontos-made, so a later release
+    would revoke it."""
+    tables = [f"uc:main.s.t{i:03d}" for i in range(230)]
+    _active_policy(policies, db_session, {"permission": [{"target": t, "action": "read", "assignee": "group:analysts"}
+                                                         for t in tables]})
+    live = {("table", "main.s.t229"): [{"principal": "analysts", "privileges": ["SELECT"]}]}
+    grants = LiveGrants(live)
+    rm.deliver(db_session, _approved_release(rm, db_session).id, ADMIN, Delivery([DeliveryMode.DIRECT], grants))
+    rows = {x["securable_name"]: x["preexisting"] for x in rm.ledger(db_session, "uc") if x["privilege"] == "SELECT"}
+    assert rows["main.s.t229"] is True and rows["main.s.t000"] is False

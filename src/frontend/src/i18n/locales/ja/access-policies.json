@@ -575,7 +575,9 @@
     "connection_user_names_collide": "user_names に大文字小文字だけが異なるプリンシパル、または同じ Snowflake NAME を指す 2 つのプリンシパルがあります。プリンシパルごとに別の NAME を割り当ててください",
     "release_changed": "このリリースは承認後に変更されました — 下書きに戻し、再コンパイルして、もう一度レビューしてください",
     "release_not_approved": "このリリースには承認内容の記録がありません — 下書きに戻し、再コンパイルして、もう一度レビューしてください",
-    "agreement_not_active": "このリリースは有効でなくなったアグリーメント（{{names}}）をプロビジョニングします — 破棄してください"
+    "agreement_not_active": "このリリースは有効でなくなったアグリーメント（{{names}}）をプロビジョニングします — 破棄してください",
+    "manage_grant": "{{rule}}: 'ontos:manage' は MANAGE にコンパイルされます — 付与先はその権限を付与・取り消しできます",
+    "prohibition_target_unenforceable": "{{rule}}: {{targets}} は正確に照合できません — カタログ、スキーマ、またはオブジェクトを指定してください"
   },
   "profile": {
     "actions": {

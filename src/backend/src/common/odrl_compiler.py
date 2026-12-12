@@ -799,6 +799,14 @@ def _compile_prohibition(rule: Dict[str, Any], src: RuleRef, conflict: str, part
                    f"{src.label()}: its constraints can't be enforced statically — applied unconditionally", src, params={"rule": src.label()})
     party = parties.resolve(rule.get("assignee"))
     asset = assets.resolve(rule.get("target"))
+    # A target the platform can't match exactly (a wildcard left in the name, a non-UC reference) would deny
+    # nothing: refuse it, never let it lapse silently (#1085 review).
+    loose = sorted(asset.foreign) + sorted(x for x in asset.securables if "*" in x)
+    if loose:
+        plan.issue(SEVERITY_ERROR, "prohibition_target_unenforceable",
+                   f"{src.label()}: {', '.join(loose)} can't be matched exactly — name the catalog, schema or object",
+                   src, params={"rule": src.label(), "targets": ", ".join(loose)})
+        return None
     for what, reason in (("assignee", party.inexact), ("target", asset.inexact)):
         if reason:
             plan.issue(SEVERITY_ERROR, "prohibition_inexact_assignee" if what == "assignee" else "prohibition_inexact_target",

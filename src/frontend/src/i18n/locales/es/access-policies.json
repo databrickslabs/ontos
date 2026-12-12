@@ -575,7 +575,9 @@
     "connection_user_names_collide": "user_names tiene principals que solo difieren en mayúsculas, o dos principals en un mismo NAME de Snowflake: asigne a cada principal su propio NAME",
     "release_changed": "Esta versión cambió después de aprobarse — devuélvala a borrador, vuelva a compilarla y revísela de nuevo",
     "release_not_approved": "Esta versión no tiene constancia de lo que se aprobó — devuélvala a borrador, vuelva a compilarla y revísela de nuevo",
-    "agreement_not_active": "Esta versión aprovisiona un acuerdo que ya no está activo ({{names}}) — descártela"
+    "agreement_not_active": "Esta versión aprovisiona un acuerdo que ya no está activo ({{names}}) — descártela",
+    "manage_grant": "{{rule}}: 'ontos:manage' se compila como MANAGE — el beneficiario puede conceder y revocar privilegios sobre él",
+    "prohibition_target_unenforceable": "{{rule}}: {{targets}} no se puede asociar con exactitud — indique el catálogo, el esquema o el objeto"
   },
   "profile": {
     "actions": {

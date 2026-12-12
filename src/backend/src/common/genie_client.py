@@ -1,8 +1,11 @@
 """
-Genie Spaces Client
+Genie Agents Client
 
-This module provides utility functions for integrating with Databricks Genie Spaces API.
-Handles space creation, dataset collection, and metadata formatting.
+This module provides utility functions for integrating with the Databricks Genie API.
+Handles creation, dataset collection, and metadata formatting.
+
+Genie Agents were called Genie spaces: the API (``space_id``, ``/genie/spaces``)
+and the names in this module still say space.
 """
 
 import json
@@ -25,7 +28,7 @@ async def create_genie_space(
     warehouse_id: Optional[str] = None
 ) -> Dict[str, Any]:
     """
-    Create a Genie Space using Databricks API.
+    Create a Genie Agent using Databricks API.
 
     Args:
         ws_client: Databricks workspace client
@@ -52,7 +55,7 @@ async def create_genie_space(
             warehouse_id = get_settings().DATABRICKS_WAREHOUSE_ID
         if not warehouse_id:
             raise ValueError(
-                "No SQL warehouse configured: Genie spaces require warehouse_id "
+                "No SQL warehouse configured: Genie Agents require warehouse_id "
                 "(set DATABRICKS_WAREHOUSE_ID on the app)"
             )
 
@@ -75,10 +78,10 @@ async def create_genie_space(
             "serialized_space": json.dumps(space_def),
         }
 
-        logger.info(f"Creating Genie Space with {len(datasets)} datasets: {name}")
-        logger.debug(f"Genie Space payload: {payload}")
+        logger.info(f"Creating Genie Agent with {len(datasets)} datasets: {name}")
+        logger.debug(f"Genie Agent payload: {payload}")
 
-        # Call Databricks Genie Spaces API
+        # Call Databricks Genie Agents API
         response = ws_client.api_client.do(
             method='POST',
             path='/api/2.0/genie/spaces',
@@ -96,8 +99,8 @@ async def create_genie_space(
         workspace_url = workspace_url.rstrip('/')
         space_url = f"{workspace_url}/genie/{space_id}"
 
-        logger.info(f"Successfully created Genie Space: {space_id}")
-        logger.info(f"Genie Space URL: {space_url}")
+        logger.info(f"Successfully created Genie Agent: {space_id}")
+        logger.info(f"Genie Agent URL: {space_url}")
 
         return {
             'space_id': space_id,
@@ -106,7 +109,7 @@ async def create_genie_space(
         }
 
     except Exception as e:
-        logger.error(f"Failed to create Genie Space: {e}", exc_info=True)
+        logger.error(f"Failed to create Genie Agent: {e}", exc_info=True)
         raise
 
 

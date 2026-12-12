@@ -43,6 +43,24 @@ documents:
     description: "How workflows run: triggers, branching, variables, approvals, failures and debugging executions"
     category: user-guide
 
+  authority-resolution-guide:
+    file: authority-resolution-guide.md
+    title: Authority Resolution Guide
+    description: "Authority Relations (ARF): concepts, lifecycle, review, decision checks, DNA-Coefficient, maturity, permissions and beta limits"
+    category: user-guide
+
+  authority-resolution-mcp:
+    file: authority-resolution-mcp.md
+    title: Authority Resolution MCP How-To
+    description: "Calling resolve_authority, find_authority_for_concept, get_authority_relation and compute_dna_coefficient from an external agent"
+    category: reference
+
+  authority-resolution-adm-setup:
+    file: authority-resolution-adm-schema-setup.md
+    title: Authority Resolution ADM Schema Setup
+    description: "The shared ADM v0.4 evidence schema: DDL, demo seed, Unity Catalog grants, conformance check and fact names"
+    category: tutorial
+
   release-notes:
     file: RELEASE_NOTES.md
     title: Release Notes

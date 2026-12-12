@@ -1669,6 +1669,13 @@
       "saveError": "Salvataggio non riuscito",
       "clearTitleError": "Impossibile cancellare il titolo",
       "clearError": "Impossibile cancellare"
+    },
+    "system": {
+      "title": "Ontologie di sistema",
+      "description": "Ontologie fornite con Ontos. Disattivane una per escludere i suoi concetti dal browser dei concetti, dalla ricerca e dalla mappatura dei termini.",
+      "required": "Obbligatoria",
+      "requiredTooltip": "Ontos ha bisogno di questa ontologia (vi sono definiti i tipi di asset), quindi non può essere disattivata.",
+      "toggleLabel": "Attiva {{name}}"
     }
   }
 }

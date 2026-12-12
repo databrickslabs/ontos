@@ -237,6 +237,20 @@ def resolve_default_customer_contexts(
     return sorted(contexts)
 
 
+def available_shipped_contexts(
+    semantic_models_manager: "SemanticModelsManager",
+) -> List[str]:
+    """The shipped opt-in taxonomies that are loaded in the graph. One that an
+    admin switched off in Settings -> RDF Sources is not loaded, so it is left out."""
+    graph = semantic_models_manager._graph
+    loaded = {
+        str(ctx.identifier)
+        for ctx in graph.contexts()
+        if str(ctx.identifier) in SHIPPED_OPT_IN_CONTEXTS and len(ctx) > 0
+    }
+    return sorted(loaded)
+
+
 def list_selectable_contexts(
     semantic_models_manager: "SemanticModelsManager",
 ) -> List[dict]:

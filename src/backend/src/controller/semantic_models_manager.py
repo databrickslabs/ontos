@@ -45,6 +45,7 @@ from src.models.ontology import (
 )
 from src.repositories.semantic_models_repository import semantic_models_repo
 from src.repositories.rdf_triples_repository import rdf_triples_repo
+from src.repositories.app_settings_repository import app_settings_repo
 from src.common.app_state import get_app_state_manager
 from src.common.logging import get_logger
 from src.common.search_interfaces import SearchableAsset, SearchIndexItem
@@ -80,6 +81,13 @@ logger = get_logger(__name__)
 #      the UI badge matches what the user picked. The previous detection logic
 #      only knew about skos:Concept / rdfs:Class / owl:Class / owl:ObjectProperty
 #      and defaulted to "concept" or "individual" for everything else.
+
+# Bundled ontologies (``data/taxonomies/*.ttl``) have no semantic_models row, so the
+# ones an admin switched off are kept as a JSON list of file stems in app_settings.
+DISABLED_BUNDLED_TAXONOMIES_KEY = "SEMANTIC_MODELS_DISABLED_BUNDLED"
+# Bundled ontologies the app itself reads (asset types come from the Ontos
+# ontology, see OntologySchemaManager.BASE_ONTOLOGY_CONTEXT), so they stay on.
+REQUIRED_BUNDLED_TAXONOMIES = frozenset({"ontos-ontology"})
 
 _VALID_CONCEPT_TYPES = {"concept", "class", "property", "individual", "term"}
 _VALID_PROPERTY_TYPES = {"object", "datatype", "annotation"}
@@ -281,6 +289,8 @@ class SemanticModelsManager(SearchableAsset):
         self._cached_concepts: Optional[List[OntologyConcept]] = None
         self._cached_taxonomies: Optional[List] = None
         self._cached_stats: Optional[TaxonomyStats] = None
+        # Titles of bundled ontology files, read on demand (see bundled_taxonomy_display_name).
+        self._bundled_titles: Dict[str, Optional[str]] = {}
         # P0-8 graph freshness: when the served in-memory graph was last (re)built
         # or targeted-patched. Advanced on every rebuild AND every targeted write
         # (create/update/publish/deprecate/retire all route through
@@ -302,6 +312,68 @@ class SemanticModelsManager(SearchableAsset):
         except OSError:
             logger.debug("Could not stat bundled taxonomy file", exc_info=True)
         return None
+
+    def bundled_taxonomy_names(self) -> List[str]:
+        """File stems of the ontologies shipped in ``data/taxonomies/``, sorted."""
+        taxonomy_dir = self._data_dir / "taxonomies"
+        try:
+            if taxonomy_dir.is_dir():
+                return sorted(f.stem for f in taxonomy_dir.glob("*.ttl") if f.is_file())
+        except OSError:
+            logger.debug("Could not list bundled taxonomy files", exc_info=True)
+        return []
+
+    def bundled_taxonomy_display_name(self, name: str) -> Optional[str]:
+        """Title of a bundled ontology read from its file, for one that is
+        switched off and so has no context in the graph to take it from."""
+        cache = self._bundled_titles
+        if name not in cache:
+            title = None
+            path = self._data_dir / "taxonomies" / f"{name}.ttl"
+            try:
+                g = Graph()
+                g.parse(path.as_posix(), format="turtle")
+                title = best_display_title_from_graph(g)
+            except Exception:
+                logger.debug("Could not read the title of bundled ontology %s", name, exc_info=True)
+            cache[name] = title
+        return cache[name]
+
+    def disabled_bundled_taxonomies(self) -> set:
+        """Stems of the bundled ontologies that are switched off."""
+        try:
+            raw = app_settings_repo.get_by_key(self._db, DISABLED_BUNDLED_TAXONOMIES_KEY)
+        except Exception as e:
+            logger.warning(f"Could not read disabled bundled ontologies: {e}")
+            return set()
+        if not raw:
+            return set()
+        try:
+            names = json.loads(raw)
+        except ValueError:
+            logger.warning("Ignoring malformed %s setting", DISABLED_BUNDLED_TAXONOMIES_KEY)
+            return set()
+        if not isinstance(names, list):
+            return set()
+        return {n for n in names if isinstance(n, str)} - REQUIRED_BUNDLED_TAXONOMIES
+
+    def set_bundled_taxonomy_enabled(self, name: str, enabled: bool) -> bool:
+        """Switch a bundled ontology on or off. The caller rebuilds the graph.
+
+        Returns False when ``name`` is not a bundled ontology. Raises ValueError
+        for one the app needs (``REQUIRED_BUNDLED_TAXONOMIES``).
+        """
+        if name not in self.bundled_taxonomy_names():
+            return False
+        if name in REQUIRED_BUNDLED_TAXONOMIES:
+            raise ValueError(f"The bundled ontology '{name}' is required and cannot be disabled.")
+        disabled = self.disabled_bundled_taxonomies()
+        if enabled:
+            disabled.discard(name)
+        else:
+            disabled.add(name)
+        app_settings_repo.set(self._db, DISABLED_BUNDLED_TAXONOMIES_KEY, json.dumps(sorted(disabled)))
+        return True
 
     def list(self) -> List[SemanticModelApi]:
         items = semantic_models_repo.get_multi(self._db)
@@ -1527,13 +1599,16 @@ class SemanticModelsManager(SearchableAsset):
                 self._db.rollback()
 
     def _get_disabled_context_names(self) -> set:
-        """Build the set of rdf_triples context names belonging to disabled semantic models."""
+        """Build the set of rdf_triples context names belonging to disabled semantic models
+        and to bundled ontologies that are switched off."""
         disabled_contexts: set = set()
         all_models = semantic_models_repo.get_multi(self._db)
         for m in all_models:
             if not m.enabled:
                 sanitized = _sanitize_context_name(m.name)
                 disabled_contexts.add(f"urn:semantic-model:{sanitized}")
+        for name in self.disabled_bundled_taxonomies():
+            disabled_contexts.add(f"urn:taxonomy:{name}")
         return disabled_contexts
 
     def _load_triples_from_db_to_graph(self) -> None:
@@ -3559,15 +3634,7 @@ class SemanticModelsManager(SearchableAsset):
         Matching on the shipped file stems (not on the ``urn:taxonomy:`` prefix)
         matters: user-created taxonomy collections share that prefix.
         """
-        names: set = set()
-        taxonomy_dir = self._data_dir / "taxonomies"
-        try:
-            if taxonomy_dir.is_dir():
-                for f in taxonomy_dir.glob("*.ttl"):
-                    if f.is_file():
-                        names.add(f.stem)
-        except OSError:
-            logger.debug("Could not list bundled taxonomy files", exc_info=True)
+        names: set = set(self.bundled_taxonomy_names())
         try:
             for m in semantic_models_repo.get_multi(self._db, skip=0, limit=10_000):
                 if (m.created_by or "") == "system@startup":
@@ -3854,7 +3921,9 @@ class SemanticModelsManager(SearchableAsset):
             collection_iris = set()
             for subj in context.subjects(RDF.type, ONTOS.KnowledgeCollection):
                 collection_iris.add(str(subj))
-            
+            # A switched-off source keeps its collection record; don't list it.
+            collection_iris -= self._get_disabled_context_names()
+
             for coll_iri in collection_iris:
                 coll_uri = URIRef(coll_iri)
                 

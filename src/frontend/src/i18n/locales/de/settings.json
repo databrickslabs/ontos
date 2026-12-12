@@ -1669,6 +1669,13 @@
       "saveError": "Speichern fehlgeschlagen",
       "clearTitleError": "Titel konnte nicht gelöscht werden",
       "clearError": "Löschen fehlgeschlagen"
+    },
+    "system": {
+      "title": "Systemontologien",
+      "description": "Ontologien, die mit Ontos ausgeliefert werden. Schalten Sie eine aus, um ihre Konzepte aus dem Konzept-Browser, der Suche und dem Term-Mapping herauszunehmen.",
+      "required": "Erforderlich",
+      "requiredTooltip": "Ontos benötigt diese Ontologie (die Asset-Typen sind darin definiert), daher kann sie nicht ausgeschaltet werden.",
+      "toggleLabel": "{{name}} aktivieren"
     }
   }
 }

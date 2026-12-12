@@ -1669,6 +1669,13 @@
       "saveError": "No se pudo guardar",
       "clearTitleError": "No se pudo borrar el título",
       "clearError": "No se pudo borrar"
+    },
+    "system": {
+      "title": "Ontologías del sistema",
+      "description": "Ontologías incluidas con Ontos. Desactive una para excluir sus conceptos del explorador de conceptos, la búsqueda y el mapeo de términos.",
+      "required": "Obligatoria",
+      "requiredTooltip": "Ontos necesita esta ontología (en ella se definen los tipos de activo), por lo que no se puede desactivar.",
+      "toggleLabel": "Activar {{name}}"
     }
   }
 }

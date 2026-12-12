@@ -1669,6 +1669,13 @@
       "saveError": "Échec de l'enregistrement",
       "clearTitleError": "Échec de l'effacement du titre",
       "clearError": "Échec de l'effacement"
+    },
+    "system": {
+      "title": "Ontologies système",
+      "description": "Ontologies fournies avec Ontos. Désactivez-en une pour retirer ses concepts du navigateur de concepts, de la recherche et du mappage de termes.",
+      "required": "Requise",
+      "requiredTooltip": "Ontos a besoin de cette ontologie (les types d'actifs y sont définis) : elle ne peut pas être désactivée.",
+      "toggleLabel": "Activer {{name}}"
     }
   }
 }

@@ -1687,6 +1687,13 @@
       "saveError": "Falha ao salvar",
       "clearTitleError": "Falha ao limpar o título",
       "clearError": "Falha ao limpar"
+    },
+    "system": {
+      "title": "Ontologias do sistema",
+      "description": "Ontologias fornecidas com o Ontos. Desative uma para excluir seus conceitos do navegador de conceitos, da pesquisa e do mapeamento de termos.",
+      "required": "Obrigatória",
+      "requiredTooltip": "O Ontos precisa desta ontologia (os tipos de ativo são definidos nela), portanto ela não pode ser desativada.",
+      "toggleLabel": "Ativar {{name}}"
     }
   }
 }

@@ -1687,6 +1687,13 @@
       "saveError": "Kon niet opslaan",
       "clearTitleError": "Kon titel niet wissen",
       "clearError": "Kon niet wissen"
+    },
+    "system": {
+      "title": "Systeemontologieën",
+      "description": "Ontologieën die met Ontos worden meegeleverd. Zet er een uit om de concepten ervan weg te laten uit de conceptbrowser, het zoeken en de termkoppeling.",
+      "required": "Vereist",
+      "requiredTooltip": "Ontos heeft deze ontologie nodig (de assettypen zijn erin gedefinieerd), dus die kan niet worden uitgezet.",
+      "toggleLabel": "{{name}} inschakelen"
     }
   }
 }

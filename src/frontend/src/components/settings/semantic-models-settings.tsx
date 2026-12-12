@@ -97,10 +97,13 @@ export default function SemanticModelsSettings() {
   const [titleCustom, setTitleCustom] = useState('');
   const [titleSaving, setTitleSaving] = useState(false);
 
-  const filteredItems = useMemo(() => 
-    items.filter(m => !SYSTEM_RDF_NAMESPACE_KEY_SET.has(m.name)),
+  const filteredItems = useMemo(() =>
+    items.filter(m => !SYSTEM_RDF_NAMESPACE_KEY_SET.has(m.name) && !m.is_system),
     [items]
   );
+
+  // Bundled ontologies, shown in their own System section.
+  const systemItems = useMemo(() => items.filter(m => m.is_system), [items]);
 
   const tableData = useMemo(() => {
     const q = listSearch.trim().toLowerCase();
@@ -176,7 +179,7 @@ export default function SemanticModelsSettings() {
   const onToggleEnabled = async (modelId: string, currentEnabled: boolean) => {
     setUploadingId(modelId);
     try {
-      const response = await fetch(`/api/semantic-models/${modelId}`, {
+      const response = await fetch(`/api/semantic-models/${encodeURIComponent(modelId)}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ enabled: !currentEnabled }),
@@ -196,6 +199,8 @@ export default function SemanticModelsSettings() {
         }),
       });
       await fetchItems();
+      // The graph was rebuilt without (or with) this source: concept views refetch.
+      bumpKnowledgeGraphRefresh('rebuild-graph');
     } catch (e: any) {
       toast({ title: t('messages.error'), description: e.message || t('settings:semanticModels.messages.updateModelError'), variant: 'destructive' });
     } finally {
@@ -400,7 +405,10 @@ export default function SemanticModelsSettings() {
         let label = t('settings:semanticModels.source.unknown');
         let variant: 'default' | 'secondary' | 'outline' = 'secondary';
 
-        if (createdBy === 'system@startup') {
+        if (model.is_system) {
+          label = t('settings:semanticModels.source.system');
+          variant = 'outline';
+        } else if (createdBy === 'system@startup') {
           label = t('settings:semanticModels.source.system');
           variant = 'outline';
         } else if (createdBy === 'system@file') {
@@ -447,7 +455,30 @@ export default function SemanticModelsSettings() {
         const isFileBased = model.id?.startsWith('file-');
         const createdBy = model.created_by || '';
         const isSystemManaged = createdBy.startsWith('system@') && createdBy !== 'system@startup';
-        
+
+        if (model.is_system && model.required) {
+          return (
+            <div data-action-cell="true">
+              <Badge variant="outline" className="text-xs" title={t('settings:semanticModels.system.requiredTooltip')}>
+                {t('settings:semanticModels.system.required')}
+              </Badge>
+            </div>
+          );
+        }
+
+        if (model.is_system) {
+          return (
+            <div data-action-cell="true">
+              <Switch
+                checked={row.getValue('enabled')}
+                onCheckedChange={() => onToggleEnabled(model.id, row.getValue('enabled'))}
+                disabled={isToggling || !canWriteSemantic}
+                aria-label={t('settings:semanticModels.system.toggleLabel', { name: semanticModelDisplayTitle(model, t) })}
+              />
+            </div>
+          );
+        }
+
         if (isFileBased || isSystemManaged) {
           return (
             <div data-action-cell="true">
@@ -580,6 +611,24 @@ export default function SemanticModelsSettings() {
           </div>
         }
       />
+
+      {systemItems.length > 0 && (
+        <section className="mt-8" aria-labelledby="rdf-sources-system-heading">
+          <h2 id="rdf-sources-system-heading" className="text-xl font-semibold">
+            {t('settings:semanticModels.system.title')}
+          </h2>
+          <p className="text-sm text-muted-foreground mt-1 mb-3">
+            {t('settings:semanticModels.system.description')}
+          </p>
+          <DataTable
+            columns={columns}
+            data={systemItems}
+            defaultSortColumn="displayTitle"
+            isLoading={isLoading}
+            storageKey="rdf-sources-system-sort"
+          />
+        </section>
+      )}
 
       <AlertDialog open={deleteDialogOpen} onOpenChange={setDeleteDialogOpen}>
         <AlertDialogContent>

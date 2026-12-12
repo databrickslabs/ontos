@@ -439,6 +439,63 @@ def get_workspace_client(settings: Optional[Settings] = None, timeout: int = 30)
 
     return caching_client
 
+# Directory (SCIM users/groups) lookups made while a request or a workflow step waits
+DIRECTORY_LOOKUP_HTTP_TIMEOUT_SECONDS = 5
+DIRECTORY_LOOKUP_RETRY_TIMEOUT_SECONDS = 5
+_DIRECTORY_CLIENT_KEY = 'directory_lookup'
+
+
+def get_directory_lookup_client(settings: Optional[Settings] = None) -> WorkspaceClient:
+    """The app's own client for directory lookups, with short timeouts.
+
+    The SDK's defaults retry a failing call for 300 s (``retry_timeout_seconds``),
+    and ``get_workspace_client`` checks connectivity first with the same budget. A
+    lookup made while recipients resolve or a request waits would then hold its
+    caller (and its DB session) for minutes when the workspace can't be reached.
+    This client gives up after ``DIRECTORY_LOOKUP_RETRY_TIMEOUT_SECONDS`` (each
+    attempt after ``DIRECTORY_LOOKUP_HTTP_TIMEOUT_SECONDS``) and skips the
+    connectivity check. It authenticates as the app, like ``get_workspace_client``,
+    and is cached the same way.
+    """
+    if os.getenv('MOCK_WORKSPACE_CLIENT', '').lower() == 'true':
+        return get_workspace_client(settings)
+
+    if settings is None:
+        settings = get_settings()
+    _cleanup_client_cache()
+
+    token = settings.DATABRICKS_TOKEN
+    profile = settings.DATABRICKS_CONFIG_PROFILE
+    if token:
+        identifier = f"sp_{_get_token_hash(token)}"
+        auth: Dict[str, Any] = {'host': settings.DATABRICKS_HOST, 'token': token, 'auth_type': 'pat'}
+    elif profile:
+        identifier = f"profile_{profile}"
+        auth = {'profile': profile}
+    else:
+        # The platform's credentials; a change of host needs a new client
+        identifier = f"implicit_{settings.DATABRICKS_HOST or ''}"
+        auth = {'host': settings.DATABRICKS_HOST}
+
+    cached = _CLIENT_CACHE.get(_DIRECTORY_CLIENT_KEY)
+    if cached and cached[1] == identifier:
+        _CLIENT_CACHE[_DIRECTORY_CLIENT_KEY] = (cached[0], identifier, time.time())
+        return cached[0]
+
+    from databricks.sdk.config import Config
+
+    config = Config(
+        **auth,
+        http_timeout_seconds=DIRECTORY_LOOKUP_HTTP_TIMEOUT_SECONDS,
+        retry_timeout_seconds=DIRECTORY_LOOKUP_RETRY_TIMEOUT_SECONDS,
+        product="ontos",
+        product_version=__version__,
+    )
+    client = WorkspaceClient(config=config)
+    _CLIENT_CACHE[_DIRECTORY_CLIENT_KEY] = (client, identifier, time.time())
+    return client
+
+
 USER_TOKEN_REQUIRED_MESSAGE = "This request needs the user's Databricks token, and it has none."
 
 

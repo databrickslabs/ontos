@@ -230,3 +230,60 @@ class TestFire:
         assert registry._event_scopes(TriggerEvent(trigger_type=TriggerType.ON_CREATE,
                                                    entity_type=EntityType.DATA_PRODUCT, entity_id="p")) is None
         assert len(registry.on_create(entity_type=EntityType.DATA_PRODUCT, entity_id="p", entity_name="P")) == 1
+
+
+# ------------------------------------------------------------ a domain scope covers its whole subtree (#1118 decision)
+
+def _domain(db, name, parent=None):
+    from src.db_models.data_domains import DataDomain
+    row = DataDomain(id=str(uuid.uuid4()), name=f"{name}-{uuid.uuid4().hex[:6]}", parent_id=parent, created_by="u")
+    db.add(row)
+    db.commit()
+    return row.id
+
+
+class TestDomainSubtree:
+    """Lars's decision on #1118: a workflow scoped to a domain also applies to the entities of its child
+    domains, at any depth; not the other way round, and not to a sibling's."""
+
+    def test_a_parent_domain_scope_covers_products_in_its_descendants(self, db_session):
+        root = _domain(db_session, "root")
+        mid = _domain(db_session, "mid", root)
+        leaf = _domain(db_session, "leaf", mid)
+        other = _domain(db_session, "other")
+        _workflow(db_session, "root scoped", {"type": "domain", "ids": [root]})
+        _workflow(db_session, "mid scoped", {"type": "domain", "ids": [mid]})
+
+        def fired(pid):
+            return _names(db_session, scopes=resolve_entity_scopes(db_session, EntityType.DATA_PRODUCT, pid))
+        assert fired(_product(db_session, domains=(leaf,))) == ["mid scoped", "root scoped"]
+        assert fired(_product(db_session, domains=(mid,))) == ["mid scoped", "root scoped"]
+        assert fired(_product(db_session, domains=(root,))) == ["root scoped"], "a parent isn't in its child's scope"
+        assert fired(_product(db_session, domains=(other,))) == []
+
+    def test_a_child_domain_itself_and_an_explicit_child_scope_are_in_the_parents(self, db_session):
+        root = _domain(db_session, "root")
+        child = _domain(db_session, "child", root)
+        _workflow(db_session, "root scoped", {"type": "domain", "ids": [root]}, entity_types=("domain",))
+        assert _names(db_session, entity_type=EntityType.DOMAIN,
+                      scopes=resolve_entity_scopes(db_session, EntityType.DOMAIN, child)) == ["root scoped"]
+        _workflow(db_session, "root for products", {"type": "domain", "ids": [root]})
+        assert _names(db_session, scope_type="domain", scope_id=child) == ["root for products"]
+
+    def test_the_fired_trigger_runs_the_parent_scoped_workflow(self, db_session):
+        root = _domain(db_session, "root")
+        leaf = _domain(db_session, "leaf", _domain(db_session, "mid", root))
+        _workflow(db_session, "root scoped", {"type": "domain", "ids": [root]})
+        [execution] = TriggerRegistry(db_session).on_create(
+            entity_type=EntityType.DATA_PRODUCT, entity_id=_product(db_session, domains=(leaf,)), entity_name="P")
+        wf = db_session.query(ProcessWorkflowDb).filter(ProcessWorkflowDb.name == "root scoped").one()
+        assert execution.workflow_id == wf.id
+
+    def test_a_parent_cycle_ends(self, db_session):
+        from src.common.workflow_scope import with_ancestor_domains
+        from src.db_models.data_domains import DataDomain
+        a = _domain(db_session, "a")
+        b = _domain(db_session, "b", a)
+        db_session.get(DataDomain, a).parent_id = b  # bad data: a <-> b
+        db_session.commit()
+        assert with_ancestor_domains(db_session, {"domain": {b}})["domain"] == {a, b}

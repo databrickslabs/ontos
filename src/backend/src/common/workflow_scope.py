@@ -10,7 +10,9 @@ What each entity kind is in:
 
 - ``domain``: the domains assigned to a data product, data contract or asset (every assigned
   domain, not just the primary one); a domain is in itself. A table or view fired by its UC
-  name is in the domains of the asset at that location.
+  name is in the domains of the asset at that location. An entity in a domain is also in every
+  ancestor of it (its parent, the parent's parent, ...): a workflow scoped to a domain applies to
+  its whole subtree.
 - ``project``: the project of a data product or data contract; a project is in itself.
 - ``catalog``: the first part of a catalog, schema, table or view name; for a metric view (fired
   by its asset id), the catalog of the asset's location.
@@ -151,7 +153,36 @@ def resolve_entity_scopes(
             stored = False
     if not stored and not hinted:
         return None  # e.g. an on_delete after the delete: the scope can't be told
-    return scopes
+    return with_ancestor_domains(db, scopes)
+
+
+# Bounds the walk up the domain tree (a parent_id cycle in bad data ends there too).
+_MAX_DOMAIN_DEPTH = 50
+
+
+def with_ancestor_domains(db: Session, scopes: Optional[Dict[str, Set[str]]]) -> Optional[Dict[str, Set[str]]]:
+    """``scopes`` with every ancestor of its domains added: a workflow scoped to a domain applies to the
+    entities of its child domains, at any depth. A lookup failure keeps the scopes as they are."""
+    if not scopes or not scopes.get(SCOPE_DOMAIN):
+        return scopes
+    from src.db_models.data_domains import DataDomain
+
+    seen = set(scopes[SCOPE_DOMAIN])
+    frontier = set(seen)
+    try:
+        for _ in range(_MAX_DOMAIN_DEPTH):
+            parents = {str(p) for (p,) in db.query(DataDomain.parent_id).filter(
+                DataDomain.id.in_(list(frontier)), DataDomain.parent_id.isnot(None)).all()} - seen
+            if not parents:
+                break
+            seen |= parents
+            frontier = parents
+    except Exception as e:  # pragma: no cover - a failed lookup must not break the trigger
+        logger.warning("Could not resolve the parent domains of %s: %s", sorted(scopes[SCOPE_DOMAIN]), e)
+        return scopes
+    out = {k: set(v) for k, v in scopes.items()}
+    out[SCOPE_DOMAIN] = seen
+    return out
 
 
 def workflow_in_scope(scope_config: Optional[Dict[str, Any]], scopes: Dict[str, Set[str]]) -> bool:

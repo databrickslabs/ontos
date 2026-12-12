@@ -2566,7 +2566,7 @@ Create a copy of any workflow:
 #### How Workflows Run
 
 1. **Trigger Event**: An entity event matches a workflow's trigger
-2. **Scope Check**: A workflow scoped to domains, projects or catalogs runs only for entities inside one of them. A product or contract is in every domain assigned to it and in its project; an asset is in its domains and in its catalog; a catalog, schema, table or view is in its catalog; a domain or project is in itself. An entity in none of the scope's ids (for example a product with no domain) gets only the workflows scoped to **all**.
+2. **Scope Check**: A workflow scoped to domains, projects or catalogs runs only for entities inside one of them. A product or contract is in every domain assigned to it and in its project; an asset is in its domains and in its catalog; a catalog, schema, table or view is in its catalog; a domain or project is in itself. A domain scope covers the domain's whole subtree: a workflow scoped to a domain also runs for the entities of its child domains, at any depth (but one scoped to a child domain doesn't run for the parent's or a sibling's entities). An entity in none of the scope's ids (for example a product with no domain) gets only the workflows scoped to **all**.
 3. **Step Execution**: Steps run in sequence following on_pass/on_fail paths
 4. **Result**: Workflow ends at a Pass or Fail terminal step
 
@@ -2661,7 +2661,7 @@ Steps:
 1. Check workflow is **Active**
 2. Verify trigger type matches the event
 3. Check entity types include the affected entity
-4. Check the workflow's scope: a workflow scoped to a domain, project or catalog doesn't fire for an entity outside it, nor for one with no domain (project, catalog)
+4. Check the workflow's scope: a workflow scoped to a domain, project or catalog doesn't fire for an entity outside it (for a domain: outside the domain and its child domains), nor for one with no domain (project, catalog)
 
 #### Step Failing Unexpectedly
 

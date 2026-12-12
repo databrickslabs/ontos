@@ -125,13 +125,17 @@ class ProcessWorkflowRepository:
 
         ``scopes`` are the scopes the event's entity is in (``workflow_scope.resolve_entity_scopes``),
         ``scope_type`` / ``scope_id`` one given explicitly. When either is given, a workflow scoped to
-        a domain, project or catalog matches only if the entity is in one of its ids; an entity in
-        none of them (e.g. with no domain) gets only the unscoped workflows (#1118). With neither
+        a domain, project or catalog matches only if the entity is in one of its ids (for a domain, the
+        domain or one of its descendants); an entity in none of them (e.g. with no domain) gets only
+        the unscoped workflows (#1118). With neither
         (a "is there such a workflow" check, no entity), the scope isn't checked.
         """
-        from src.common.workflow_scope import merge_scopes, workflow_in_scope
+        from src.common.workflow_scope import SCOPE_DOMAIN, merge_scopes, with_ancestor_domains, workflow_in_scope
 
         event_scopes = merge_scopes(scopes, scope_type, scope_id)
+        if scope_id and str(scope_type or "").lower() == SCOPE_DOMAIN:
+            # An explicit domain is in its ancestors' scope too (resolved scopes already are).
+            event_scopes = with_ancestor_domains(db, event_scopes)
         workflows = (
             db.query(ProcessWorkflowDb)
             .options(joinedload(ProcessWorkflowDb.steps))

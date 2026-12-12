@@ -232,7 +232,7 @@ The `scope_config` JSON restricts workflow applicability:
 
 When a trigger fires, the registry resolves the scopes the entity is in (`common/workflow_scope.py`) and `get_for_trigger` keeps a scoped workflow only if one of its `ids` is among them (#1118):
 
-- `domain`: every domain assigned to a data product, data contract or asset (a table or view fired by its UC name uses the asset at that location); a domain is in itself.
+- `domain`: every domain assigned to a data product, data contract or asset (a table or view fired by its UC name uses the asset at that location); a domain is in itself. An entity in a domain is also in all of that domain's ancestors (parent, grandparent, ...), so a workflow scoped to a domain covers its whole subtree: the domain and every child domain at any depth. A workflow scoped to a child domain doesn't apply to entities of its parent or of a sibling. An explicit `scope_id` domain counts with its ancestors too.
 - `project`: the project of a data product or data contract; a project is in itself.
 - `catalog`: the first part of a catalog, schema, table or view name, or the catalog of a metric view's asset (compared case-insensitively).
 

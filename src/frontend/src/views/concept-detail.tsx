@@ -55,6 +55,10 @@ import ConceptNeighborhoodGraph from '@/components/semantic/concept-neighborhood
 import { ConceptEditorDialog } from '@/components/knowledge/concept-editor-dialog';
 import { OwnershipPanel } from '@/components/common/ownership-panel';
 import EntityMetadataPanel from '@/components/metadata/entity-metadata-panel';
+import { EntityMetadataInfoButton } from '@/components/metadata/entity-metadata-info-button';
+import { EntityOwnersColumn } from '@/components/people/entity-owners-column';
+import { TEAMS_OWNERS_ANCHOR_ID } from '@/components/people/teams-owners-panel';
+import { useSendMessage } from '@/hooks/use-send-message';
 import { PublishVersionDialog } from '@/components/semantic/publish-version-dialog';
 import { VersionHistoryPanel } from '@/components/semantic/version-history-panel';
 import { DeprecateConceptDialog } from '@/components/semantic/deprecate-concept-dialog';
@@ -234,6 +238,8 @@ export default function ConceptDetailView() {
   const [requestChangesOpen, setRequestChangesOpen] = useState(false);
   const [requestChangesComment, setRequestChangesComment] = useState('');
   const [isCommentSidebarOpen, setIsCommentSidebarOpen] = useState(false);
+  const openCommentSidebar = useCallback(() => setIsCommentSidebarOpen(true), []);
+  const { commentDraft, sendMessage } = useSendMessage(openCommentSidebar);
   const selectedLanguage = i18n.language?.split('-')[0] || 'en';
 
   // Fetch the focused concept by IRI. This is intentionally separated from
@@ -898,6 +904,7 @@ export default function ConceptDetailView() {
             isOpen={isCommentSidebarOpen}
             onToggle={() => setIsCommentSidebarOpen(!isCommentSidebarOpen)}
             className="h-8"
+            initialDraft={commentDraft}
           />
         </div>
       </div>
@@ -913,6 +920,15 @@ export default function ConceptDetailView() {
           title={conceptTitle}
           currentVersion={currentVersion}
           schemeLabel={schemeLabel}
+          titleExtra={<EntityMetadataInfoButton className="-ml-1" entityType="concept" entityId={concept.iri} title={conceptTitle} />}
+          aside={
+            <EntityOwnersColumn
+              objectType="business_term"
+              objectId={concept.iri}
+              panelAnchorId={TEAMS_OWNERS_ANCHOR_ID}
+              onSendMessage={sendMessage}
+            />
+          }
         />
 
           {/* Definition + property domain/range in one compact full-width card
@@ -959,7 +975,7 @@ export default function ConceptDetailView() {
         )}
 
         {/* Owners panel */}
-        <div data-panel="ownership">
+        <div data-panel="ownership" id={TEAMS_OWNERS_ANCHOR_ID} className="scroll-mt-20">
           <OwnershipPanel
             objectType="business_term"
             objectId={concept.iri}

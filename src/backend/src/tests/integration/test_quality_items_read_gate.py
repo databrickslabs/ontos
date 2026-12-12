@@ -150,9 +150,15 @@ def test_quality_routes_follow_the_entity_read_gate(
 @pytest.mark.parametrize("entity_type", ["data_product", "data_contract"])
 def test_the_entity_feature_is_required(as_persona, entities, domains_only_role, entity_type):
     """data-domains read alone doesn't open a published product's or contract's items."""
-    responses = _responses(as_persona("domains_only"), entity_type,
-                           entities[(entity_type, "active")])
+    client = as_persona("domains_only")
+    # The persona passes the routes' own data-domains check ...
+    domain = _responses(client, "data_domain", str(uuid.uuid4()))
+    assert {r: x.status_code for r, x in domain.items()} == {r: 200 for r in ROUTES}
+    # ... so the 403 comes from the entity's feature check.
+    feature = {"data_product": "data-products", "data_contract": "data-contracts"}[entity_type]
+    responses = _responses(client, entity_type, entities[(entity_type, "active")])
     assert {r: x.status_code for r, x in responses.items()} == {r: 403 for r in ROUTES}
+    assert all(f"'{feature}'" in x.json()["detail"] for x in responses.values())
 
 
 @pytest.mark.parametrize("entity_type", ["data_domain", "asset"])

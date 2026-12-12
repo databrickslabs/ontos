@@ -91,8 +91,9 @@ COLLECTION_KINDS = (KIND_AUDIENCE, KIND_ASSET_COLLECTION)
 
 _LIFECYCLE_COPY = ("name", "description", "owner_team_id", "project_id", "uid")
 _KIND_COPY = {
+    # fulfilled_duties carry over: a new version that dropped them would gate permissions again (#1195 review).
     KIND_POLICY: ("policy_type", "conflict", "inherit_from", "body", "access_grant_id",
-                  "subject_entity_type", "subject_entity_id"),
+                  "subject_entity_type", "subject_entity_id", "fulfilled_duties"),
     KIND_AUDIENCE: ("members", "refinement"),
     KIND_ASSET_COLLECTION: ("members", "refinement"),
     KIND_TARGET: ("key", "system", "connection", "scope", "delivery_modes", "reconcile_schedule", "drift_policy"),
@@ -447,6 +448,7 @@ class AccessPoliciesManager:
             if "refinement" in data and data["refinement"] is not None:
                 row.refinement = [odrl.normalize_constraint(c) for c in data["refinement"]]
         row.updated_by = current_user
+        row.content_updated_by = current_user
         if "domain_ids" in data:
             self._set_domains(db, kind, row.id, data.get("domain_ids") or [], data.get("primary_domain_id"), current_user)
         self._set_tags(db, kind, row.id, data.get("tags"), current_user)
@@ -534,7 +536,9 @@ class AccessPoliciesManager:
             # Separation of duties (#1776 rule): whoever authored or submitted a version can't approve
             # or activate it. Only a workspace admin or a direct Ontos Admin may waive it, on the record.
             me = (current_user or "").lower()
-            authors = {(row.submitted_by or "").lower(), (row.created_by or "").lower()} - {""}
+            # Whoever authored, submitted or last edited the version: an edit by the approver makes them an author too.
+            authors = {(row.submitted_by or "").lower(), (row.created_by or "").lower(),
+                       (row.content_updated_by or "").lower()} - {""}
             if me and me in authors:
                 if not is_admin:
                     raise AccessPolicyError(

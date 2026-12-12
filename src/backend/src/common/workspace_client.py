@@ -473,7 +473,8 @@ def get_directory_lookup_client(settings: Optional[Settings] = None) -> Workspac
         identifier = f"profile_{profile}"
         auth = {'profile': profile}
     else:
-        identifier = "implicit"
+        # The platform's credentials; a change of host needs a new client
+        identifier = f"implicit_{settings.DATABRICKS_HOST or ''}"
         auth = {'host': settings.DATABRICKS_HOST}
 
     cached = _CLIENT_CACHE.get(_DIRECTORY_CLIENT_KEY)

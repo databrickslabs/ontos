@@ -1160,6 +1160,8 @@ def _scim_quote(value: str) -> str:
 
 # After a failed owner-group lookup, the workspace isn't asked again for this long
 _GROUP_LOOKUP_BACKOFF_SECONDS = 60.0
+# The whole expansion (every group and member) gives up after this long
+_GROUP_LOOKUP_DEADLINE_SECONDS = 15.0
 # time.monotonic() until which owner-group lookups are skipped
 _group_lookup_down_until = 0.0
 
@@ -1170,24 +1172,29 @@ def _reset_group_lookup_backoff() -> None:
     _group_lookup_down_until = 0.0
 
 
-def _group_lookup_failed(reason: str, group_names: List[str]) -> None:
+def _group_lookup_failed(reason: str, group_names: List[str]) -> List[str]:
+    """Back off after a failed lookup; the groups add nobody (``[]``)."""
     global _group_lookup_down_until
     _group_lookup_down_until = time.monotonic() + _GROUP_LOOKUP_BACKOFF_SECONDS
     logger.warning(
         "Owner groups %s not expanded: %s (not asked again for %ss)",
         group_names, reason, _GROUP_LOOKUP_BACKOFF_SECONDS, exc_info=True,
     )
+    return []
 
 
 def _group_member_user_names(group_names: List[str]) -> List[str]:
     """User names of the direct members of the groups, looked up in the workspace.
 
     The same lookup as the reviewer of a role (``ws.groups`` then ``ws.users``).
-    A group that can't be read adds nobody: the caller then falls back.
+    When the groups can't be read, they add nobody, not part of their members: the
+    caller then falls back to the stewards and admins (a part would leave the other
+    members without the approval, and skip the fallback).
 
     This runs while recipients resolve, holding the step's DB session, so it must
     not wait for long: the client gives up after a few seconds
-    (``get_directory_lookup_client``), and after a failure the lookup is skipped for
+    (``get_directory_lookup_client``), the whole expansion after
+    ``_GROUP_LOOKUP_DEADLINE_SECONDS``, and after a failure the lookup is skipped for
     ``_GROUP_LOOKUP_BACKOFF_SECONDS`` instead of waiting for the workspace again on
     every step. A member the workspace doesn't have (``NotFound``) is only skipped.
     """
@@ -1195,14 +1202,15 @@ def _group_member_user_names(group_names: List[str]) -> List[str]:
 
     from src.common.workspace_client import get_directory_lookup_client
 
-    if time.monotonic() < _group_lookup_down_until:
+    started = time.monotonic()
+    if started < _group_lookup_down_until:
         logger.info("Owner groups %s not expanded: an earlier lookup failed", group_names)
         return []
     try:
         ws = get_directory_lookup_client()
     except Exception:
-        _group_lookup_failed('no workspace client', group_names)
-        return []
+        return _group_lookup_failed('no workspace client', group_names)
+    deadline = started + _GROUP_LOOKUP_DEADLINE_SECONDS
     user_names: List[str] = []
     for group_name in group_names:
         try:
@@ -1210,21 +1218,23 @@ def _group_member_user_names(group_names: List[str]) -> List[str]:
                 filter=f'displayName eq {_scim_quote(group_name)}', attributes='members',
             ))
         except Exception:
-            _group_lookup_failed('the group lookup failed', group_names)
-            return user_names
+            return _group_lookup_failed('the group lookup failed', group_names)
+        if not groups:
+            logger.info("Owner group %s not found in the workspace: it adds nobody", group_name)
         for group in groups[:1]:
             for member in getattr(group, 'members', None) or []:
                 member_id = getattr(member, 'value', None)
                 if not member_id:
                     continue
+                if time.monotonic() > deadline:
+                    return _group_lookup_failed('the lookup ran out of time', group_names)
                 try:
                     user = ws.users.get(member_id)
                 except NotFound:
                     logger.warning("A member of owner group %s was not found", group_name)
                     continue
                 except Exception:
-                    _group_lookup_failed('a member lookup failed', group_names)
-                    return user_names
+                    return _group_lookup_failed('a member lookup failed', group_names)
                 if user and user.user_name:
                     user_names.append(user.user_name)
     return user_names

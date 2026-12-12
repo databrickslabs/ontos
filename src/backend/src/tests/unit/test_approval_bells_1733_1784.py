@@ -236,7 +236,9 @@ class TestOwnerGroupLookupDoesNotStall:
             assert workflow_executor._group_member_user_names(['A']) == []
         assert factory.call_count == 1
 
-    def test_a_member_lookup_failure_keeps_the_members_found_and_backs_off(self):
+    def test_a_member_lookup_failure_adds_nobody_and_backs_off(self):
+        """Not the members found so far: they would get the approval alone, and the
+        steward fallback would not run (Isaac review)."""
         ws = MagicMock()
         ws.groups.list.return_value = [
             SimpleNamespace(members=[SimpleNamespace(value='1'), SimpleNamespace(value='2')]),
@@ -244,10 +246,47 @@ class TestOwnerGroupLookupDoesNotStall:
         ws.users.get.side_effect = [SimpleNamespace(user_name='ana@x.com'), RuntimeError('timeout')]
 
         with patch(self.WS, return_value=ws):
-            assert workflow_executor._group_member_user_names(['A', 'B']) == ['ana@x.com']
+            assert workflow_executor._group_member_user_names(['A', 'B']) == []
             assert ws.groups.list.call_count == 1
             assert workflow_executor._group_member_user_names(['A']) == []
             assert ws.groups.list.call_count == 1
+
+    def test_a_later_group_failing_adds_nobody(self):
+        ws = MagicMock()
+        ws.groups.list.side_effect = [
+            [SimpleNamespace(members=[SimpleNamespace(value='1')])],
+            RuntimeError('workspace unreachable'),
+        ]
+        ws.users.get.return_value = SimpleNamespace(user_name='ana@x.com')
+
+        with patch(self.WS, return_value=ws):
+            assert workflow_executor._group_member_user_names(['A', 'B']) == []
+
+    def test_a_partial_expansion_falls_back_to_stewards_and_admins(self, db_session):
+        ws = MagicMock()
+        ws.groups.list.side_effect = [
+            [SimpleNamespace(members=[SimpleNamespace(value='1')])],
+            RuntimeError('workspace unreachable'),
+        ]
+        ws.users.get.return_value = SimpleNamespace(user_name='ana@x.com')
+        repo = 'src.repositories.entity_owners_repository'
+
+        with patch(f'{repo}.resolve_owner_emails', return_value=[]), \
+                patch(f'{repo}.resolve_owner_group_names', return_value=['A', 'B']), \
+                patch(self.WS, return_value=ws):
+            resolved = _resolve_role_to_users(db_session, 'ContractApprover', _owner_context())
+
+        assert resolved == [('DataSteward', None), ('Admin', None)]
+
+    def test_the_whole_expansion_has_a_deadline(self):
+        ws = _workspace({str(i): f'u{i}@x.com' for i in range(5)})
+        # Each read of the clock moves it on by 4 s: the 15 s deadline passes mid-group
+        clock = iter(1000.0 + 4 * i for i in range(100))
+
+        with patch(self.WS, return_value=ws), \
+                patch.object(workflow_executor.time, 'monotonic', side_effect=lambda: next(clock)):
+            assert workflow_executor._group_member_user_names(['A']) == []
+        assert 0 < ws.users.get.call_count < 5
 
     def test_a_member_the_workspace_does_not_have_is_skipped_without_backing_off(self):
         ws = MagicMock()
@@ -313,6 +352,18 @@ class TestDirectoryLookupClient:
             other = workspace_client.get_directory_lookup_client(self._settings(token='dapi-other'))
         assert other is not first
         assert client_cls.call_count == 2
+
+    def test_the_implicit_auth_client_is_cached_per_host(self):
+        from src.common import workspace_client
+
+        implicit = dict(token=None, profile=None)
+        with patch('databricks.sdk.config.Config'), \
+                patch.object(workspace_client, 'WorkspaceClient', side_effect=lambda **_: object()):
+            first = workspace_client.get_directory_lookup_client(self._settings(**implicit, host='https://a'))
+            same = workspace_client.get_directory_lookup_client(self._settings(**implicit, host='https://a'))
+            other = workspace_client.get_directory_lookup_client(self._settings(**implicit, host='https://b'))
+        assert same is first
+        assert other is not first
 
     def test_a_real_config_carries_the_timeouts_into_the_api_client(self):
         """Not only the kwargs: the SDK's ApiClient reads them from the config."""

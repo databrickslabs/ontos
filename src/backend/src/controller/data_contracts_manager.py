@@ -194,6 +194,15 @@ class DeployRequestAlreadyDecidedError(CodedValueError):
         super().__init__("This deployment request has already been decided.")
 
 
+class DeployRequestOwnRequestError(CodedValueError):
+    """A decision by the request's own requester, who may not waive separation of duties."""
+
+    code = 'deploy_request_own_request'
+
+    def __init__(self):
+        super().__init__("You can't decide your own deployment request.")
+
+
 class InvalidTagEntryError(CodedValueError):
     """A contract update whose ``tags`` has an entry that is neither a string nor an object."""
 
@@ -7134,14 +7143,19 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
         """
         if not user_info:
             return False
+        return self._requested_by(self._deploy_request_notifications(db, contract_id), user_info)
+
+    @staticmethod
+    def _requested_by(request_rows, user_info) -> bool:
+        """Whether an undecided row of ``request_rows`` was requested by the user."""
         caller = {
             (getattr(user_info, 'email', None) or '').lower(),
             (getattr(user_info, 'username', None) or '').lower(),
         } - {''}
-        return any(
+        return bool(caller) and any(
             not payload.get('handled')
             and str(payload.get('requester_email') or '').strip().lower() in caller
-            for _, payload in self._deploy_request_notifications(db, contract_id)
+            for _, payload in request_rows
         )
 
     def handle_deploy_response(
@@ -7155,6 +7169,8 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
         message: Optional[str] = None,
         current_user: Optional[str] = None,
         self_approval_override: bool = False,
+        approver=None,
+        may_waive_self_approval: bool = False,
     ) -> dict:
         """Handle a deploy request decision (approve/deny).
 
@@ -7173,8 +7189,16 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
             message: Optional approver message
             current_user: Username handling deploy request
             self_approval_override: The approver decides their own request (an
-                admin waiving separation of duties; the route checks who may).
-                The change log entry records it as ``override``.
+                admin waiving separation of duties). The change log entry
+                records it as ``override``. Ignored when ``approver`` is given.
+            approver: The deciding user. When given, whether it's their own
+                request is decided here from the rows read under the lock
+                (the route's check ran before it): their own request is refused
+                unless ``may_waive_self_approval``, and a waived one is recorded
+                as ``override``. The result's ``self_approval_override`` says
+                which it was.
+            may_waive_self_approval: The approver may waive separation of
+                duties (``can_waive_separation_of_duties``; the route decides).
 
         Returns:
             Dict with message and, when ``execute_deployment`` was set, warnings
@@ -7184,6 +7208,8 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
             DeployRequestAlreadyDecidedError: The request's notifications are
                 all decided (read under a row lock, so of two concurrent
                 decisions the second one gets this)
+            DeployRequestOwnRequestError: ``approver`` requested it (read under
+                the lock) and may not waive separation of duties
         """
         from src.models.notifications import NotificationType, Notification
 
@@ -7200,10 +7226,16 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
         request_rows = self._deploy_request_notifications(db, contract_id, lock=True)
         if request_rows and all(payload.get('handled') for _, payload in request_rows):
             raise DeployRequestAlreadyDecidedError()
+        if approver is not None:
+            self_approval_override = self._requested_by(request_rows, approver)
+            if self_approval_override and not may_waive_self_approval:
+                raise DeployRequestOwnRequestError()
 
         now = utc_now()
         response_message = f"Deploy decision '{decision}' recorded successfully"
         result = {"message": response_message}
+        if approver is not None:
+            result["self_approval_override"] = self_approval_override
 
         if execute_deployment:
             logger.warning(

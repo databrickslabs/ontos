@@ -233,9 +233,19 @@ class TestOwnDeployRequest:
     @pytest.mark.parametrize('requester', ['test@example.com', 'Test@Example.COM'])
     @pytest.mark.parametrize('decision', ['approve', 'deny'])
     def test_a_direct_ontos_admin_decides_their_own_request_as_an_override(
-        self, client, db_session, requester, decision,
+        self, client, db_session, requester, decision, monkeypatch,
     ):
-        """The request goes to the Admin role, which its requester holds by group."""
+        """The request goes to the Admin role, which its requester holds by group.
+
+        The workspace admin groups are set to another group, so the waiver comes
+        from the Ontos admin role, not from APP_ADMIN_DEFAULT_GROUPS.
+        """
+        import src.common.authorization as authorization
+
+        settings = authorization.get_settings().model_copy(
+            update={'APP_ADMIN_DEFAULT_GROUPS': '["ws-admins"]'},
+        )
+        monkeypatch.setattr(authorization, 'get_settings', lambda: settings)
         contract_id = _contract_id(client, db_session, requester=requester)
 
         response, audit = _decide_audited(client, contract_id, decision)
@@ -315,6 +325,43 @@ class TestOwnDeployRequest:
         assert response.status_code == 403, response.text
         assert response.json()['detail']['code'] == 'deploy_request_own_request'
         assert audit is None
+
+    def test_an_own_request_seen_only_under_the_lock_is_refused(
+        self, client, db_session, as_user,
+    ):
+        """The own-request check runs again under the manager's row lock (a request
+        re-requested by the caller after the route's check is still refused)."""
+        from unittest.mock import patch
+        from src.controller.data_contracts_manager import DataContractsManager
+
+        role = _data_producer_role(db_session)
+        contract_id = _contract_id(
+            client, db_session, recipient=role.name, role_id=role.id, requester=EDITOR[0],
+        )
+        as_user(*EDITOR)
+        with patch.object(DataContractsManager, 'is_own_deploy_request', return_value=False):
+            response, audit = _decide_audited(client, contract_id)
+
+        assert response.status_code == 403, response.text
+        assert response.json()['detail']['code'] == 'deploy_request_own_request'
+        assert audit is None
+
+    def test_an_admins_own_request_seen_only_under_the_lock_is_an_override(
+        self, client, db_session,
+    ):
+        """The audit entry follows the locked result, not the route's earlier check."""
+        from unittest.mock import patch
+        from src.controller.data_contracts_manager import DataContractsManager
+
+        contract_id = _contract_id(client, db_session, requester='test@example.com')
+        with patch.object(DataContractsManager, 'is_own_deploy_request', return_value=False):
+            response, audit = _decide_audited(client, contract_id)
+
+        assert response.status_code == 200, response.text
+        assert 'self_approval_override' not in response.json()
+        assert (audit['override'], audit['overridden']) == (True, ['self_approval'])
+        change = _decision_change(db_session, contract_id)
+        assert (change['override'], change['overridden']) == (True, ['self_approval'])
 
     def test_an_admin_role_through_a_team_override_does_not_waive(
         self, client, db_session, as_user,

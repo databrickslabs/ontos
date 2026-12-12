@@ -145,7 +145,6 @@ def _pre_1537_yaml_row():
     {'authority-resolution': 'Read/Write'},          # ak4 (ARF)
     {'authority-resolution': 'None'},
     {'access-policies': 'Read/Write'},               # ODRL
-    {'entitlements': 'Admin', 'entitlements-sync': 'Admin'},
     {'semantic-models': 'Read/Write', 'term-mapping': 'Read/Write'},  # ab4 (#1975)
     {'authority-resolution': 'Read/Write', 'access-policies': 'Read/Write',
      'semantic-models': 'Read/Write', 'term-mapping': 'Read/Write'},
@@ -171,6 +170,14 @@ def test_upgrade_leaves_compliance_above_the_grant_alone_without_logging(level, 
 
     assert stored['compliance'] == level
     assert caplog.text == ''
+
+
+@pytest.mark.parametrize('change', [
+    {'entitlements': 'Admin'},           # never seeded for the steward
+    {'access-policies': 'Admin'},        # above ODRL's seed
+])
+def test_other_keys_at_levels_no_migration_sets_are_an_admins_change(change):
+    assert not _migration().matches_seeded_definition({**_pre_1537_yaml_row(), **change})
 
 
 def test_authority_resolution_above_ak4s_level_is_an_admins_change():

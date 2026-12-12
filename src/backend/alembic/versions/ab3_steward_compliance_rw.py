@@ -12,11 +12,13 @@ skip is logged so an admin can grant compliance by hand in Settings > Roles.
 Snapshots are kept here, not read from settings.yaml, so later edits to the seed
 don't move this migration. A feature a row doesn't have (the seeder writes only
 known features) is not compared, and neither are the keys other 1.2 migrations and
-seeds own (_OWNED_ELSEWHERE): ARF's ak4_authority_resolution_grants adds
-authority-resolution, ODRL adds access-policies and retires entitlements and
-entitlements-sync, and #1975's ab4_consumer_semantic_read grants the steward's concept
-features. Alembic may apply those before or after this one, so the outcome doesn't
-depend on the order.
+seeds write, each at the level it gives the steward (_OWNED_ELSEWHERE): ARF's
+ak4_authority_resolution_grants adds authority-resolution and ODRL seeds access-policies.
+#1975's ab4_consumer_semantic_read grants the concept features at the levels the
+seeded definitions already include. Alembic may apply those before or after this one, so
+the outcome doesn't depend on the order. ODRL also retires entitlements and
+entitlements-sync; the steward was never seeded with them, so a row that holds them was
+changed by an admin.
 
 Downgrade is a no-op: a grant made here is indistinguishable from an admin's later one.
 
@@ -71,22 +73,17 @@ _SEED_YAML = {
 _NO_NONE_FALLBACK = {'process-workflows': 'Read-only', 'access-grants': 'Read-only', 'comments': 'Read-only'}
 
 
-# Keys that other 1.2 migrations write or drop, so a row holding them is still a seeded one:
-# feature -> the levels they set (None: any level). authority-resolution only at the level
-# ak4_authority_resolution_grants gives Data Steward (or 'None', no access).
-_OWNED_ELSEWHERE: Dict[str, Optional[frozenset]] = {
-    'authority-resolution': frozenset({'Read/Write', 'None'}),
-    'access-policies': None,
-    'entitlements': None,
-    'entitlements-sync': None,
+# Keys that other 1.2 migrations or seeds write, so a row holding them is still a seeded
+# one: feature -> the levels they give Data Steward ('None' is no access).
+_OWNED_ELSEWHERE: Dict[str, frozenset] = {
+    'authority-resolution': frozenset({'Read/Write', 'None'}),  # ak4 (ARF)
+    'access-policies': frozenset({'Read/Write', 'None'}),       # ODRL's seed
 }
 
 
 def _owned_elsewhere(feature: str, level: object) -> bool:
-    if feature not in _OWNED_ELSEWHERE:
-        return False
-    levels = _OWNED_ELSEWHERE[feature]
-    return levels is None or (isinstance(level, str) and level in levels)
+    levels = _OWNED_ELSEWHERE.get(feature)
+    return levels is not None and isinstance(level, str) and level in levels
 
 
 def _with_concept_grants(seed: Dict[str, str]) -> Dict[str, str]:

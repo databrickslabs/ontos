@@ -18,10 +18,14 @@ export interface ContractActionInput {
   /** Editable in place: admin, or draft/proposed status */
   canEditInPlace: boolean;
   isPersonalDraft: boolean;
+  /** The caller owns the personal draft (isDraftOwner) */
+  isDraftOwner?: boolean;
 }
 
 export interface ContractActionVisibility {
   approveReject: boolean;
+  /** Commit Changes / Discard Draft: the owner's, as the commit and discard routes */
+  commitDiscard: boolean;
   cloneForEditing: boolean;
   newVersion: boolean;
   editMetadata: boolean;
@@ -33,11 +37,23 @@ export function contractActionVisibility(args: ContractActionInput): ContractAct
   const awaitingReview = status === 'proposed' || status === 'under_review';
   return {
     approveReject: awaitingReview && args.canApprove,
+    commitDiscard: args.isPersonalDraft && !!args.isDraftOwner,
     cloneForEditing: args.canWrite && !args.canEditInPlace && !args.isPersonalDraft,
     newVersion: args.canWrite && !args.isPersonalDraft,
     editMetadata: args.canWrite && args.canEditInPlace,
     delete: args.canWrite && args.canEditInPlace,
   };
+}
+
+/**
+ * Whether the caller owns a personal draft. The commit and discard routes compare
+ * ``draft_owner_id`` with the caller's username, so this does too (#2002).
+ */
+export function isDraftOwner(
+  draftOwnerId: string | null | undefined,
+  user: { username?: string | null } | null | undefined,
+): boolean {
+  return !!draftOwnerId && !!user?.username && draftOwnerId === user.username;
 }
 
 export interface ProductActionInput {

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { contractActionVisibility, productActionVisibility } from './action-visibility';
+import { contractActionVisibility, isDraftOwner, productActionVisibility } from './action-visibility';
 
 const contractBase = {
   status: 'proposed',
@@ -60,6 +60,24 @@ describe('contractActionVisibility (#1730)', () => {
     const v = contractActionVisibility({ ...contractBase, status: 'draft', isPersonalDraft: true });
     expect(v.newVersion).toBe(false);
     expect(v.cloneForEditing).toBe(false);
+  });
+
+  it('shows Commit / Discard on a personal draft only to its owner (#2002)', () => {
+    const draft = { ...contractBase, status: 'draft', isPersonalDraft: true };
+    expect(contractActionVisibility({ ...draft, isDraftOwner: true }).commitDiscard).toBe(true);
+    expect(contractActionVisibility({ ...draft, isDraftOwner: false }).commitDiscard).toBe(false);
+    expect(contractActionVisibility(draft).commitDiscard).toBe(false);
+    expect(contractActionVisibility({ ...contractBase, isDraftOwner: true }).commitDiscard).toBe(false);
+  });
+});
+
+describe('isDraftOwner (#2002)', () => {
+  it('matches the draft owner against the username, as the commit route does', () => {
+    expect(isDraftOwner('producer@test.local', { username: 'producer@test.local' })).toBe(true);
+    expect(isDraftOwner('producer@test.local', { username: 'steward@test.local' })).toBe(false);
+    expect(isDraftOwner(null, { username: 'producer@test.local' })).toBe(false);
+    expect(isDraftOwner('producer@test.local', null)).toBe(false);
+    expect(isDraftOwner('producer@test.local', { username: null })).toBe(false);
   });
 });
 

@@ -522,7 +522,7 @@
     "prohibition_inexact_target": "{{rule}}: objetivo: {{reason}}; una prohibición debe ser exacta para poder aplicarse",
     "prohibition_scheduled": "{{rule}} entra en vigor a las {{at}}; las concesiones solapadas caducan entonces",
     "prohibition_unconditional": "{{rule}}: sus restricciones no se pueden aplicar de forma estática; se aplica sin condiciones",
-    "prohibition_unenforceable": "{{rule}} solo se solapa parcialmente con la concesión {{principal}} {{action}} {{securable}} ({{overlap}}); la plataforma no tiene DENY: acota el permiso o la prohibición",
+    "prohibition_unenforceable": "{{rule}} solo se solapa parcialmente con la concesión {{grant}} ({{principal}} {{action}} sobre {{securable}}; solapamiento: {{overlap}}), y {{prohibited}} puede pertenecer a esa audiencia. La plataforma no tiene DENY, así que la prohibición no se puede aplicar en el solapamiento. Para resolverlo: (1) hacer las audiencias disjuntas: quitar a {{prohibited}} de la audiencia de la concesión o de los grupos que la contienen; (2) acotar la prohibición a principals que la concesión no alcanza; (3) si {{prohibited}} debe conservar el acceso, eliminar la prohibición.",
     "recompile_draft_only": "Solo se pueden volver a compilar los releases de política en borrador",
     "ref_not_active": "{{ref}} no tiene ninguna versión activa",
     "refined_collection_uid": "Una colección refinada debe usar 'source', no 'uid' (ODRL §2.5.5/§2.5.6)",

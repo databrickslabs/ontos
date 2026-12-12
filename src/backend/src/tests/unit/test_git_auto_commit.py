@@ -43,6 +43,7 @@ def _git(paths):
     git = MagicMock(is_cloned=True)
     git.get_status.return_value = SimpleNamespace(changed_files=[SimpleNamespace(path=p) for p in paths])
     git.commit_and_push.return_value = SimpleNamespace(error_message=None, error_code=None)
+    git.requeue_unpushed_commits.return_value = 0
     return git
 
 
@@ -236,3 +237,48 @@ def test_an_interval_from_the_environment_is_brought_into_range(value, seconds):
     from src.common.config import Settings
 
     assert Settings._auto_commit_interval_in_range(value) == seconds
+
+
+def test_a_commit_whose_push_failed_is_pushed_by_the_next_tick(tmp_path):
+    """Without #257 a failed push leaves its commit, and the working copy is clean:
+    the next tick takes the unpushed commit back and pushes it."""
+    import subprocess
+
+    from src.common.git import GitService
+
+    no_hooks = tmp_path / 'no-hooks'
+    no_hooks.mkdir()
+
+    def run(*args, cwd=None):
+        return subprocess.run(('git', '-c', f'core.hooksPath={no_hooks}', '-c', 'user.email=t@x',
+                               '-c', 'user.name=t', *args), cwd=cwd, check=True,
+                              capture_output=True, text=True).stdout
+
+    bare, seed = tmp_path / 'remote.git', tmp_path / 'seed'
+    run('init', '--bare', '-b', 'main', str(bare))
+    run('init', '-b', 'main', str(seed))
+    (seed / 'readme.yaml').write_text('a: 1\n')
+    run('add', '.', cwd=seed)
+    run('commit', '-m', 'init', cwd=seed)
+    run('push', str(bare), 'main', cwd=seed)
+    git = GitService(SimpleNamespace(
+        DATABRICKS_VOLUME=str(tmp_path / 'volume'), DATABRICKS_CATALOG='main', DATABRICKS_SCHEMA='gov',
+        GIT_WORK_DIR=None, GIT_REPO_URL=f'file://{bare}', GIT_BRANCH='main',
+        GIT_USERNAME=None, GIT_PASSWORD=None))
+    assert git.clone().clone_status.value == 'cloned'
+    for key, value in (('core.hooksPath', str(no_hooks)), ('user.email', 'o@x'), ('user.name', 'o')):
+        run('config', key, value, cwd=git.repo_dir)
+    # A push that failed after its commit
+    git.save_text('orders-v1-0-0.yaml', 'v: 1\n', subdir='contracts')
+    run('add', '-A', cwd=git.repo_dir)
+    run('commit', '-m', 'push failed', cwd=git.repo_dir)
+    assert git.get_status().pending_changes_count == 0
+
+    result = _worker(git).commit_pending()
+
+    assert result is not None and not result.error_message
+    log = run('log', '--format=%s', 'main', cwd=bare).splitlines()
+    assert log[0].startswith('Ontos auto-sync: 1 file changed (1 contract)') and log[1] == 'init'
+    assert run('show', 'main:contracts/orders-v1-0-0.yaml', cwd=bare) == 'v: 1\n'
+    # Nothing left: the tick after does nothing
+    assert _worker(git).commit_pending() is None

@@ -186,6 +186,8 @@ class GitAutoCommitWorker:
             logger.info("Git auto-commit: the working copy is being written, skipped")
             return None
         try:
+            # A commit whose push failed earlier: sent again with this tick's changes
+            git.requeue_unpushed_commits()
             status = git.get_status()
             if getattr(status, 'error_message', None):
                 logger.warning("Git auto-commit: no status of the working copy: %s", status.error_message)
@@ -198,7 +200,7 @@ class GitAutoCommitWorker:
             if not result.error_message:
                 logger.info("%s", message)
             elif 'No changes to commit' not in result.error_message:
-                # The changes stay pending (#257 undoes the commit of a failed push): next tick
+                # The changes stay pending, or in a commit the next tick takes back: retried
                 logger.warning("Git auto-commit failed (%s): %s",
                                getattr(result, 'error_code', None) or 'error', result.error_message)
             return result

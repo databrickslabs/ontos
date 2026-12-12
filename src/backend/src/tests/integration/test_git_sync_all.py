@@ -312,3 +312,88 @@ def test_a_delivery_during_a_sync_waits_for_it(service, cloned):
     worker.join(5)
     assert done.is_set()
     assert (cloned.repo_dir / 'config' / 'late-domain.yaml').exists()
+
+
+def test_a_delivery_on_the_event_loop_during_a_sync_is_applied_after_it(service, cloned):
+    """After the commit of an async route, the delivery runs on the event loop:
+    waiting there for the sync would hold up every request."""
+    import asyncio
+    import threading
+    import time
+
+    from src.controller.delivery_service import DeliveryChangeType, DeliveryMode, DeliveryPayload
+
+    held, release = threading.Event(), threading.Event()
+
+    def running_sync():
+        with service._git_lock:
+            held.set()
+            release.wait(5)
+
+    holder = threading.Thread(target=running_sync)
+    holder.start()
+    assert held.wait(5)
+    payload = DeliveryPayload(change_type=DeliveryChangeType.DOMAIN_CREATE, entity_type='DataDomain',
+                              entity_id='d9', data={'entity': DataDomain(id='d9', name='Late', created_by='t')})
+
+    async def on_the_loop():
+        started = time.monotonic()
+        results = service.deliver(payload, modes=[DeliveryMode.INDIRECT])
+        return results.results[0], time.monotonic() - started
+
+    try:
+        result, took = asyncio.run(on_the_loop())
+        assert result.success and result.details == {'deferred': True}
+        assert took < 1
+        assert not (cloned.repo_dir / 'config' / 'late-domain.yaml').exists()
+    finally:
+        release.set()
+        holder.join(5)
+    service._deferred.shutdown(wait=True)
+    assert (cloned.repo_dir / 'config' / 'late-domain.yaml').exists()
+
+
+def test_a_type_whose_records_cant_be_read_rolls_the_session_back(service):
+    from sqlalchemy.exc import OperationalError
+
+    from src.controller.delivery_service import SyncResult
+    from src.file_models import DataDomainFileModel
+
+    db = MagicMock()
+
+    def broken(_db):
+        raise OperationalError('SELECT', {}, Exception('boom'))
+
+    result = SyncResult()
+    service._sync_type(db, DataDomainFileModel, broken, result)
+
+    assert [e['code'] for e in result.errors] == ['git_sync_read_failed']
+    db.rollback.assert_called_once()
+
+
+def test_a_push_waits_for_a_running_sync(client, service, cloned, monkeypatch):
+    import threading
+
+    monkeypatch.setattr('src.controller.delivery_service._delivery_service', service)
+    cloned.save_text('note.yaml', 'a: 1\n', subdir='notes')
+    real_push = cloned.commit_and_push
+    pushing, responses = threading.Event(), []
+
+    def commit_and_push(message=None):
+        pushing.set()
+        return real_push(message)
+
+    monkeypatch.setattr(cloned, 'commit_and_push', commit_and_push)
+
+    def push():
+        with patch('src.common.git.get_git_service', return_value=cloned):
+            responses.append(client.post('/api/settings/git/push', json={}))
+
+    with service._git_lock:  # what a running Sync All holds
+        pusher = threading.Thread(target=push)
+        pusher.start()
+        assert not pushing.wait(2), "pushed half way through a Sync All"
+    pusher.join(10)
+
+    assert pushing.is_set()
+    assert responses[0].status_code == 200, responses[0].text

@@ -1891,13 +1891,13 @@ export default function DataContractDetails() {
               <CardTitle className="text-2xl font-bold flex items-center">
                 <FileText className="mr-3 h-7 w-7 text-primary shrink-0" />
                 <span className="truncate">{contract.name}</span>
+                {contract.id && <EntityMetadataInfoButton className="ml-2" entityType="data_contract" entityId={contract.id} title={contract.name} />}
               </CardTitle>
               <CardDescription className="pt-1">
                 {contract.description?.purpose || t('data-contracts:details.noDescription', 'No description provided')}
               </CardDescription>
             </div>
             <div className="flex items-end gap-5 shrink-0">
-              {contract.id && <EntityMetadataInfoButton entityType="data_contract" entityId={contract.id} title={contract.name} />}
               <div className="flex flex-col items-center gap-1">
                 <Badge variant={getStatusColor(contract.status)}>
                   {contract.status || '—'}

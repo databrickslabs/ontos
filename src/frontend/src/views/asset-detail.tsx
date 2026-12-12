@@ -384,10 +384,10 @@ export default function AssetDetailView() {
           {/* Core metadata card */}
           <Card>
             <CardHeader className="pb-3">
-              <div className="flex items-center justify-between gap-2">
-                <CardTitle className="text-base">{t('common:labels.details')}</CardTitle>
-                <EntityMetadataInfoButton entityType="asset" entityId={assetId!} title={asset.name} />
-              </div>
+              <CardTitle className="flex items-center text-base">
+                {t('common:labels.details')}
+                <EntityMetadataInfoButton className="ml-1" entityType="asset" entityId={assetId!} title={asset.name} />
+              </CardTitle>
             </CardHeader>
             <CardContent>
               <InfoCardLayout

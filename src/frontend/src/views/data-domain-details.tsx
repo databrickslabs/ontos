@@ -655,12 +655,10 @@ export default function DataDomainDetailsView() {
 
       <Card>
         <CardHeader>
-            <div className="flex items-start justify-between gap-4">
             <CardTitle className="text-2xl font-bold flex items-center">
                 <ListTree className="mr-3 h-7 w-7 text-primary" />{domain.name}
+                <EntityMetadataInfoButton className="ml-2" entityType="data_domain" entityId={domainId!} title={domain.name} />
             </CardTitle>
-            <EntityMetadataInfoButton entityType="data_domain" entityId={domainId!} title={domain.name} />
-            </div>
             {domain.description && <CardDescription className="pt-1">{domain.description}</CardDescription>}
         </CardHeader>
         <CardContent className="pt-4">

@@ -2,6 +2,7 @@ import * as React from 'react';
 import { useTranslation } from 'react-i18next';
 import { Info } from 'lucide-react';
 
+import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import EntityInfoDialog from '@/components/metadata/entity-info-dialog';
@@ -12,17 +13,18 @@ interface EntityMetadataInfoButtonProps {
   entityId: string;
   /** Dialog title, usually the entity's name. */
   title?: string;
+  className?: string;
 }
 
 // Products and contracts show merged (inherited) metadata, as EntityInfoDialog does.
 const MERGED_TYPES: ReadonlyArray<EntityKind> = ['data_product', 'data_contract'];
 
 /**
- * ⓘ button for an info card header (#1829). Opens the rendered metadata in the same
+ * ⓘ button next to an info card title (#1829). Opens the rendered metadata in the same
  * `EntityInfoDialog` the metadata panel and the Marketplace use; shown only when the
  * entity has metadata, in every view mode (the Metadata panel is hidden in S).
  */
-export function EntityMetadataInfoButton({ entityType, entityId, title }: EntityMetadataInfoButtonProps) {
+export function EntityMetadataInfoButton({ entityType, entityId, title, className }: EntityMetadataInfoButtonProps) {
   const { t } = useTranslation('common');
   const [open, setOpen] = React.useState(false);
   const merged = MERGED_TYPES.includes(entityType);
@@ -40,7 +42,7 @@ export function EntityMetadataInfoButton({ entityType, entityId, title }: Entity
             <Button
               size="icon"
               variant="ghost"
-              className="h-8 w-8"
+              className={cn('h-8 w-8 shrink-0 text-muted-foreground', className)}
               onClick={() => setOpen(true)}
               aria-label={t('common:people.showMetadata')}
             >

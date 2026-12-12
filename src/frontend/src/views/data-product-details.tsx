@@ -1590,13 +1590,13 @@ export default function DataProductDetails() {
                 <CardTitle className="text-2xl font-bold flex items-center">
                   <Package className="mr-3 h-7 w-7 text-primary shrink-0" />
                   <span className="truncate">{product.name || t('data-products:details.unnamedProduct')}</span>
+                  <EntityMetadataInfoButton className="ml-2" entityType="data_product" entityId={productId!} title={product.name} />
                 </CardTitle>
                 <CardDescription className="pt-1">
                   {product.description?.purpose || t('data-products:details.noDescription')}
                 </CardDescription>
               </div>
               <div className="flex items-end gap-5 shrink-0">
-                <EntityMetadataInfoButton entityType="data_product" entityId={productId!} title={product.name} />
                 <div className="flex flex-col items-center gap-1">
                   <Badge variant={getStatusColor(product.status)}>
                     {product.status || '—'}

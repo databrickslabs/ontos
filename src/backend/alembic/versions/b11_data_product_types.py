@@ -115,7 +115,13 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    op.drop_constraint(_FK, "data_products", type_="foreignkey")
+    # A fresh install (create_all) gives this key SQLAlchemy's default name, not _FK,
+    # so find the key by its column and drop whatever it is called. (_INDEX matches
+    # on both paths.)
+    bind = op.get_bind()
+    for fk in sa.inspect(bind).get_foreign_keys("data_products"):
+        if fk["constrained_columns"] == ["product_type_id"] and fk["name"]:
+            op.drop_constraint(fk["name"], "data_products", type_="foreignkey")
     op.drop_index(_INDEX, table_name="data_products")
     op.drop_column("data_products", "product_type_id")
     op.drop_table("data_product_types")

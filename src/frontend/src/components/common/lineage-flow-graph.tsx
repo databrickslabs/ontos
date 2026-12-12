@@ -25,7 +25,7 @@ import {
 import dagre from 'dagre';
 import type { LineageGraph, LineageGraphNode, LineageGraphEdge } from '@/types/ontology-schema';
 import { TYPE_COLOR } from '@/components/lineage/constants';
-import { GraphCanvasSkeleton } from '@/components/common/list-view-skeleton';
+import { GraphCanvasSkeleton, LoadingSkeleton } from '@/components/common/list-view-skeleton';
 import { useFormatLabel } from '@/lib/format-label';
 
 const ICON_MAP: Record<string, React.ElementType> = {
@@ -346,7 +346,11 @@ export function LineageFlowGraph({
   }, [layoutedNodes, layoutedEdges, setNodes, setEdges]);
 
   if (isLoading) {
-    return <GraphCanvasSkeleton showToolbar={false} height={className || 'h-[500px]'} />;
+    return (
+      <LoadingSkeleton label={t('common:lineageFlow.loadingLineage')}>
+        <GraphCanvasSkeleton showToolbar={false} height={className || 'h-[500px]'} />
+      </LoadingSkeleton>
+    );
   }
 
   if (error) {

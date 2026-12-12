@@ -56,6 +56,12 @@ export default function DqxSuggestionsDialog({
   }, [suggestions])
 
   const schemaNames = Object.keys(suggestionsBySchema)
+  // The tabs stay mounted from the skeleton on (ContentSkeleton keeps its
+  // content), when there are no schemas yet, so the active one is controlled:
+  // the picked schema while it exists, else the first
+  const [pickedSchema, setPickedSchema] = useState<string | null>(null)
+  const activeSchema =
+    pickedSchema && schemaNames.includes(pickedSchema) ? pickedSchema : (schemaNames[0] ?? '')
   const pendingCount = suggestions.filter(s => s.status === 'pending').length
 
   useEffect(() => {
@@ -279,7 +285,7 @@ export default function DqxSuggestionsDialog({
                 </div>
               ) : (
                 // Multiple schemas - use tabs
-                <Tabs defaultValue={schemaNames[0]} className="w-full">
+                <Tabs value={activeSchema} onValueChange={setPickedSchema} className="w-full">
                   <TabsList className="w-full justify-start overflow-x-auto flex-nowrap">
                     {schemaNames.map(schemaName => (
                       <TabsTrigger key={schemaName} value={schemaName} className="flex-shrink-0">

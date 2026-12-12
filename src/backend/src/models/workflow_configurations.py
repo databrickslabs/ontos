@@ -152,9 +152,13 @@ class WorkflowConfigurationUpdate(BaseModel):
 
 class WorkflowConfigurationSave(BaseModel):
     """Save request. ``version`` is the version the client read (GET); a stale one is
-    refused with 409 ``jobs_config_stale``. 0 means nothing is saved yet."""
+    refused with 409 ``jobs_config_stale``. 0 means nothing is saved yet. It is optional
+    so existing callers keep working: when absent, the save is not version-checked."""
     configuration: Dict[str, Any] = Field(..., description="Parameter name to value mapping")
-    version: int = Field(..., ge=0, description="Version read with GET (0 if never saved)")
+    version: Optional[int] = Field(
+        default=None, ge=0,
+        description="Version read with GET (0 if never saved). Optional: absent skips the stale check.",
+    )
 
 
 class WorkflowConfigurationResponse(BaseModel):

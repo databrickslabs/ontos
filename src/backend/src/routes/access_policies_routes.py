@@ -4,7 +4,7 @@ from typing import Any, List, Optional
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request
 
 from src.common import odrl
-from src.common.authorization import PermissionChecker, get_user_groups, is_user_feature_admin
+from src.common.authorization import PermissionChecker, is_user_feature_admin
 from src.common.dependencies import AuditCurrentUserDep, DBSessionDep
 from src.common.features import FeatureAccessLevel
 from src.common.logging import get_logger
@@ -52,7 +52,8 @@ async def _is_admin(request: Request, user: Any) -> bool:
     if not email:
         return False
     try:
-        groups = await get_user_groups(email, request)
+        # Development resolves the caller's groups once, on the identity (AuditCurrentUserDep).
+        groups = list(getattr(user, "groups", None) or [])
         return await is_user_feature_admin(email, groups, FEATURE_ID, request)
     except Exception:  # pragma: no cover - auth backends vary per env
         return False

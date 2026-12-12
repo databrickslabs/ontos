@@ -26,8 +26,7 @@ def policies():
     return AccessPoliciesManager(attribute_sources=[])
 
 
-@pytest.fixture
-def agreement(policies, db_session: Session):
+def _agreement_with_duties(policies, db_session: Session, duties):
     dp = DataProductDb(id=str(uuid.uuid4()), name="Sales", version="1.0.0", status="active")
     db_session.add(dp)
     db_session.flush()
@@ -36,7 +35,7 @@ def agreement(policies, db_session: Session):
     offer = policies.create(db_session, KIND_POLICY, AccessPolicyCreate(
         name="Terms", policy_type="Offer", subject_entity_type="data_product", subject_entity_id=dp.id,
         rules={"permission": [{"target": "uc:main.sales", "action": "read", "assigner": f"user:{OWNER}",
-                               "duty": [{"action": "ontos:acknowledgeTerms"}, {"action": "ontos:recertify"}]}]}), OWNER)
+                               "duty": duties}]}), OWNER)
     for st, who in (("under_review", OWNER), ("approved", APPROVER), ("active", APPROVER)):
         policies.change_status(db_session, KIND_POLICY, offer.id, st, who)
     req = AccessGrantRequestDb(requester_email=GRANTEE, entity_type="data_product", entity_id=dp.id, entity_name="Sales",
@@ -45,6 +44,11 @@ def agreement(policies, db_session: Session):
     db_session.flush()
     _, grant = AccessGrantsManager().handle_request(db_session, APPROVER, AccessGrantHandlePayload(request_id=req.id, approved=True))
     return db_session.query(AccessPolicyDb).filter(AccessPolicyDb.access_grant_id == str(grant.id)).one()
+
+
+@pytest.fixture
+def agreement(policies, db_session: Session):
+    return _agreement_with_duties(policies, db_session, [{"action": "ontos:acknowledgeTerms"}, {"action": "ontos:recertify"}])
 
 
 def _select(policies, db):

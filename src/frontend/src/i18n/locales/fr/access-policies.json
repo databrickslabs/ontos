@@ -636,6 +636,10 @@
       "inform": {
         "label": "Informer",
         "description": "Informer une partie de l'utilisation (notification)."
+      },
+      "attribute": {
+        "label": "Attribuer",
+        "description": "Attribuer l'usage de l'actif à son propriétaire (devoir d'attribution ODRL)."
       }
     },
     "operands": {

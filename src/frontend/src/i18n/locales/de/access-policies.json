@@ -636,6 +636,10 @@
       "inform": {
         "label": "Informieren",
         "description": "Eine Partei über die Nutzung informieren (Benachrichtigung)."
+      },
+      "attribute": {
+        "label": "Zuordnen",
+        "description": "Die Nutzung des Assets seinem Eigentümer zuordnen (ODRL-Zuordnungspflicht)."
       }
     },
     "operands": {

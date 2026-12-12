@@ -264,6 +264,10 @@ class AgreementService:
 ASSIGNEE_DUTIES = odrl.ASSIGNEE_DUTIES
 
 
+def _assignee_only(action: str) -> bool:
+    return (odrl.term_key(action) or action) in ASSIGNEE_DUTIES
+
+
 def _assignee_emails(agreement: AccessPolicyDb, *, as_stored: bool = False) -> List[str]:
     """The Agreement's user assignees — lower-cased for comparison, or as stored (for delivery)."""
     out = []
@@ -307,10 +311,10 @@ def duty_status(agreement: AccessPolicyDb, viewer: Optional[str], is_admin: bool
         rec = done.get(a)
         # Separation of duties: an admin can't fulfil the admin-only duties of their own Agreement.
         can = rec is None and agreement.status == STATUS_ACTIVE and (
-            is_assignee if a in ASSIGNEE_DUTIES else (is_admin and not is_assignee))
+            is_assignee if _assignee_only(a) else (is_admin and not is_assignee))
         out.append({"action": a, "label": _duty_label(a), "fulfilled": rec is not None, "fulfilled_by": (rec or {}).get("fulfilled_by"),
                     "fulfilled_at": (rec or {}).get("fulfilled_at"), "note": (rec or {}).get("note"),
-                    "can_fulfill": can, "fulfilled_by_assignee_only": a in ASSIGNEE_DUTIES})
+                    "can_fulfill": can, "fulfilled_by_assignee_only": _assignee_only(a)})
     return out
 
 
@@ -335,10 +339,10 @@ def fulfill_duty(db: Session, agreement: AccessPolicyDb, action: str, user: Opti
     if status[action]["fulfilled"]:
         raise AccessPolicyError(f"'{action}' is already fulfilled", 409, code="duty_fulfilled", params={"action": action})
     if not status[action]["can_fulfill"]:
-        who = ("the Agreement's assignee" if action in ASSIGNEE_DUTIES
+        who = ("the Agreement's assignee" if _assignee_only(action)
                else "an Access Policies admin other than the Agreement's assignee")
         raise AccessPolicyError(f"Only {who} can fulfil '{action}'", 403,
-                                code="duty_assignee_only" if action in ASSIGNEE_DUTIES else "duty_admin_only",
+                                code="duty_assignee_only" if _assignee_only(action) else "duty_admin_only",
                                 params={"action": action})
     # Party-keyed for an assignee-only duty: it unlocks the fulfilling assignee's permissions only (#1195).
     party = f"user:{(user or '').lower()}" if action in ASSIGNEE_DUTIES else ""

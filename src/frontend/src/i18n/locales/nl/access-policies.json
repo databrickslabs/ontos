@@ -636,6 +636,10 @@
       "inform": {
         "label": "Informeren",
         "description": "Een partij op de hoogte stellen van het gebruik (melding)."
+      },
+      "attribute": {
+        "label": "Toeschrijven",
+        "description": "De gebruik van het asset toeschrijven aan de eigenaar (ODRL-toeschrijvingsplicht)."
       }
     },
     "operands": {

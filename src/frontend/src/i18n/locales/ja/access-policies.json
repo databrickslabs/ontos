@@ -636,6 +636,10 @@
       "inform": {
         "label": "通知",
         "description": "利用について当事者に知らせます（通知）。"
+      },
+      "attribute": {
+        "label": "帰属表示",
+        "description": "アセットの利用を所有者に帰属させる（ODRL の帰属義務）。"
       }
     },
     "operands": {

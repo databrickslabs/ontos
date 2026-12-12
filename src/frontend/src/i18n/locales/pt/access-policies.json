@@ -527,7 +527,7 @@
     "prohibition_inexact_target": "{{rule}}: alvo — {{reason}}; uma proibição deve ser exata para ser aplicada",
     "prohibition_scheduled": "{{rule}} entra em vigor em {{at}} — as concessões sobrepostas expiram nesse momento",
     "prohibition_unconditional": "{{rule}}: suas restrições não podem ser aplicadas estaticamente — aplicada incondicionalmente",
-    "prohibition_unenforceable": "{{rule}} se sobrepõe apenas em parte à concessão {{principal}} {{action}} {{securable}} ({{overlap}}); a plataforma não tem DENY — restrinja a permissão ou a proibição",
+    "prohibition_unenforceable": "{{rule}} sobrepõe-se apenas em parte à concessão {{grant}} ({{principal}} {{action}} em {{securable}}; sobreposição: {{overlap}}), e {{prohibited}} pode pertencer a esse público. A plataforma não tem DENY, por isso a proibição não pode ser aplicada na sobreposição. Para resolver: (1) tornar os públicos disjuntos: retirar {{prohibited}} do público da concessão ou dos grupos que o contêm; (2) restringir a proibição a principals que a concessão não alcança; (3) se {{prohibited}} deve manter o acesso, remover a proibição.",
     "recompile_draft_only": "Somente liberações de política em rascunho podem ser recompiladas",
     "ref_not_active": "{{ref}} não tem versão ativa",
     "refined_collection_uid": "Uma coleção refinada deve usar 'source', não 'uid' (ODRL §2.5.5/§2.5.6)",

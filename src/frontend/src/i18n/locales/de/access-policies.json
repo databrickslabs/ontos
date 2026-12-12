@@ -527,7 +527,7 @@
     "prohibition_inexact_target": "{{rule}}: Ziel — {{reason}}; ein Verbot muss exakt sein, um erzwungen zu werden",
     "prohibition_scheduled": "{{rule}} tritt am {{at}} in Kraft — sich überschneidende Berechtigungen laufen dann ab",
     "prohibition_unconditional": "{{rule}}: Die Bedingungen können nicht statisch erzwungen werden — wird unbedingt angewendet",
-    "prohibition_unenforceable": "{{rule}} überschneidet sich nur teilweise mit der Berechtigung {{principal}} {{action}} {{securable}} ({{overlap}}); die Plattform kennt kein DENY — schränken Sie die Erlaubnis oder das Verbot weiter ein",
+    "prohibition_unenforceable": "{{rule}} überschneidet sich nur teilweise mit der Berechtigung {{grant}} ({{principal}} {{action}} auf {{securable}}; Überschneidung: {{overlap}}), und {{prohibited}} kann zu dieser Zielgruppe gehören. Die Plattform kennt kein DENY, daher lässt sich das Verbot für die Überschneidung nicht durchsetzen. Lösung: (1) Zielgruppen trennen: {{prohibited}} aus der Zielgruppe der Berechtigung oder aus deren Gruppen entfernen; (2) das Verbot auf Principals einschränken, die die Berechtigung nicht erreicht; (3) soll {{prohibited}} Zugriff behalten, das Verbot entfernen.",
     "recompile_draft_only": "Nur Richtlinien-Releases im Entwurf können neu kompiliert werden",
     "ref_not_active": "{{ref}} hat keine aktive Version",
     "refined_collection_uid": "Eine eingeschränkte Sammlung muss 'source' verwenden, nicht 'uid' (ODRL §2.5.5/§2.5.6)",

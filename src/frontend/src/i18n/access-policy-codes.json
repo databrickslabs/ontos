@@ -213,8 +213,10 @@
   ],
   "prohibition_unenforceable": [
     "action",
+    "grant",
     "overlap",
     "principal",
+    "prohibited",
     "rule",
     "securable"
   ],

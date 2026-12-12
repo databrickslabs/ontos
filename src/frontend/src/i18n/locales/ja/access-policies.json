@@ -527,7 +527,7 @@
     "prohibition_inexact_target": "{{rule}}: 対象 — {{reason}}。禁止は、強制するために正確である必要があります",
     "prohibition_scheduled": "{{rule}} は {{at}} に有効になります — 重複する付与はその時点で失効します",
     "prohibition_unconditional": "{{rule}}: 制約を静的に強制できないため、無条件で適用されます",
-    "prohibition_unenforceable": "{{rule}} は、付与 {{principal}} の {{securable}} に対する {{action}}（{{overlap}}）と一部しか重複していません。プラットフォームには DENY がないため、許可または禁止の範囲を絞ってください",
+    "prohibition_unenforceable": "{{rule}} は付与 {{grant}}（{{principal}} の {{securable}} に対する {{action}}；重複: {{overlap}}）と一部しか重複していませんが、{{prohibited}} がこの対象に含まれる可能性があります。プラットフォームには DENY がないため、重複部分では禁止を適用できません。解決方法: (1) 対象を分離する: {{prohibited}} を付与の対象、またはその所属グループから外す。(2) 禁止を、付与が及ばないプリンシパルに絞る。(3) {{prohibited}} にアクセスを残すなら、禁止を削除する。",
     "recompile_draft_only": "再コンパイルできるのは下書きのポリシーリリースのみです",
     "ref_not_active": "{{ref}} にはアクティブなバージョンがありません",
     "refined_collection_uid": "絞り込み付きコレクションでは 'uid' ではなく 'source' を使用する必要があります（ODRL §2.5.5/§2.5.6）",

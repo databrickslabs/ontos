@@ -527,7 +527,7 @@
     "prohibition_inexact_target": "{{rule}}: oggetto — {{reason}}; un divieto deve essere esatto per essere applicato",
     "prohibition_scheduled": "{{rule}} entra in vigore alle {{at}} — le autorizzazioni sovrapposte scadono in quel momento",
     "prohibition_unconditional": "{{rule}}: i suoi vincoli non possono essere applicati staticamente — applicata senza condizioni",
-    "prohibition_unenforceable": "{{rule}} si sovrappone solo in parte all'autorizzazione {{principal}} {{action}} {{securable}} ({{overlap}}); la piattaforma non ha DENY — restringi il permesso o il divieto",
+    "prohibition_unenforceable": "{{rule}} si sovrappone solo in parte all'autorizzazione {{grant}} ({{principal}} {{action}} su {{securable}}; sovrapposizione: {{overlap}}), e {{prohibited}} può appartenere a quel pubblico. La piattaforma non ha DENY, quindi il divieto non può essere applicato alla sovrapposizione. Per risolvere: (1) rendere disgiunti i pubblici: togliere {{prohibited}} dal pubblico dell'autorizzazione o dai gruppi che lo contengono; (2) restringere il divieto ai principal che l'autorizzazione non raggiunge; (3) se {{prohibited}} deve mantenere l'accesso, eliminare il divieto.",
     "recompile_draft_only": "Solo i rilasci di policy in bozza possono essere ricompilati",
     "ref_not_active": "{{ref}} non ha una versione attiva",
     "refined_collection_uid": "Una collezione raffinata deve usare 'source', non 'uid' (ODRL §2.5.5/§2.5.6)",

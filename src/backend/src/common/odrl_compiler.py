@@ -573,10 +573,14 @@ def compile_policies(
                 plan.issue(SEVERITY_INFO, "denied_by_prohibition",
                            f"{e.principal} {e.action} {e.securable} removed by {pro.source.label()}", e.source, params={"principal": e.principal, "action": e.action, "securable": e.securable, "rule": pro.source.label()})
             else:
+                prohibited = "everyone" if pro.parties.everyone else (", ".join(sorted(pro.parties.principals)) or "?")
                 plan.issue(SEVERITY_ERROR, "prohibition_unenforceable",
                            f"{pro.source.label()} only partly overlaps the grant {e.principal} {e.action} "
                            f"{e.securable} ({verdict}); the platform has no DENY — narrow the permission or "
-                           "the prohibition", pro.source, params={"rule": pro.source.label(), "principal": e.principal, "action": e.action, "securable": e.securable, "overlap": verdict})
+                           "the prohibition", pro.source,
+                           params={"rule": pro.source.label(), "grant": e.source.label() if e.source else "",
+                                   "principal": e.principal, "prohibited": prohibited, "action": e.action,
+                                   "securable": e.securable, "overlap": verdict})
             denied = True
             break
         if not denied:

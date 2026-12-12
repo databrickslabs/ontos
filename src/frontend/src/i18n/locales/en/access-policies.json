@@ -527,7 +527,7 @@
     "prohibition_inexact_target": "{{rule}}: target — {{reason}}; a prohibition must be exact to be enforced",
     "prohibition_scheduled": "{{rule}} takes effect at {{at}} — overlapping grants expire then",
     "prohibition_unconditional": "{{rule}}: its constraints can't be enforced statically — applied unconditionally",
-    "prohibition_unenforceable": "{{rule}} only partly overlaps the grant {{principal}} {{action}} {{securable}} ({{overlap}}); the platform has no DENY — narrow the permission or the prohibition",
+    "prohibition_unenforceable": "{{rule}} only partly overlaps the grant {{grant}} ({{principal}} {{action}} on {{securable}}; overlap: {{overlap}}), and {{prohibited}} may belong to that audience. The platform has no DENY, so the prohibition can't be enforced on the overlap. To resolve: (1) make the audiences disjoint: take {{prohibited}} out of the grant's audience or out of any group it's in; (2) narrow the prohibition to principals the grant can't reach; (3) if {{prohibited}} should keep access, remove the prohibition.",
     "recompile_draft_only": "Only draft policy releases can be recompiled",
     "ref_not_active": "{{ref}} has no active version",
     "refined_collection_uid": "A refined collection must use 'source', not 'uid' (ODRL §2.5.5/§2.5.6)",

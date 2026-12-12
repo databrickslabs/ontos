@@ -527,7 +527,7 @@
     "prohibition_inexact_target": "{{rule}}: doel — {{reason}}; een verbod moet exact zijn om te worden afgedwongen",
     "prohibition_scheduled": "{{rule}} gaat in op {{at}} — overlappende rechten verlopen dan",
     "prohibition_unconditional": "{{rule}}: de beperkingen kunnen niet statisch worden afgedwongen — onvoorwaardelijk toegepast",
-    "prohibition_unenforceable": "{{rule}} overlapt slechts gedeeltelijk met het recht {{principal}} {{action}} {{securable}} ({{overlap}}); het platform kent geen DENY — beperk de machtiging of het verbod",
+    "prohibition_unenforceable": "{{rule}} overlapt slechts gedeeltelijk met het recht {{grant}} ({{principal}} {{action}} op {{securable}}; overlap: {{overlap}}), en {{prohibited}} kan tot dit publiek behoren. Het platform kent geen DENY, dus het verbod kan niet op de overlap worden afgedwongen. Oplossing: (1) maak de doelgroepen disjunct: haal {{prohibited}} uit het publiek van het recht of uit de groepen die erin zitten; (2) beperk het verbod tot principals die het recht niet bereikt; (3) moet {{prohibited}} toegang behouden, verwijder dan het verbod.",
     "recompile_draft_only": "Alleen conceptreleases van beleid kunnen opnieuw worden gecompileerd",
     "ref_not_active": "{{ref}} heeft geen actieve versie",
     "refined_collection_uid": "Een verfijnde collectie moet 'source' gebruiken, niet 'uid' (ODRL §2.5.5/§2.5.6)",

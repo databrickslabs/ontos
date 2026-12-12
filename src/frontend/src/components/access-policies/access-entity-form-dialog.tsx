@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { AlertTriangle, CheckCircle2, Loader2 } from 'lucide-react';
+import { AlertTriangle, CheckCircle2 } from 'lucide-react';
+import { ActionSpinner } from '@/components/ui/action-spinner';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -683,7 +684,7 @@ export default function AccessEntityFormDialog({ kind, open, onOpenChange, entit
             {t('common:actions.cancel')}
           </Button>
           <Button onClick={save} disabled={saving}>
-            {saving && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+            {saving && <ActionSpinner className="mr-2" />}
             {isEdit ? t('common:actions.save') : t('common:actions.create')}
           </Button>
         </DialogFooter>

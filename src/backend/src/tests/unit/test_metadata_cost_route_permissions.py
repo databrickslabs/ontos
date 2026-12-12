@@ -21,15 +21,28 @@ from src.common.config import get_settings
 from src.common.dependencies import get_current_user_details_for_audit, get_db
 from src.common.features import ACCESS_LEVEL_ORDER, FeatureAccessLevel
 from src.common.manager_dependencies import (
-    get_audit_manager, get_auth_manager, get_costs_manager, get_metadata_manager,
+    get_audit_manager,
+    get_auth_manager,
+    get_costs_manager,
+    get_metadata_manager,
 )
 from src.common.workspace_client import get_workspace_client
 from src.controller.costs_manager import CostsManager
-from src.controller.metadata_manager import MetadataManager, SHARED_ENTITY_ID, SharedScopeNotAllowedError
+from src.controller.metadata_manager import (
+    SHARED_ENTITY_ID,
+    MetadataManager,
+    SharedScopeNotAllowedError,
+)
 from src.models.costs import CostItem, CostItemCreate
 from src.models.metadata import (
-    METADATA_ENTITY_FEATURES, Document, DocumentCreate, LinkCreate, MetadataAttachment,
-    MetadataAttachmentCreate, RichText, RichTextCreate,
+    METADATA_ENTITY_FEATURES,
+    Document,
+    DocumentCreate,
+    LinkCreate,
+    MetadataAttachment,
+    MetadataAttachmentCreate,
+    RichText,
+    RichTextCreate,
 )
 from src.models.users import UserInfo
 from src.routes import costs_routes, metadata_routes
@@ -511,3 +524,64 @@ def test_document_storage_segment(entity_id, expected_safe):
     assert "/" not in segment and ".." not in segment
     assert (segment == entity_id) is expected_safe
     assert metadata_routes._storage_segment(entity_id) == segment  # stable for later uploads
+
+
+# #1887: the per-kind gate. The main symptom (compliance users refused on policy
+# panels, data-domains writers adding notes to policies) was already fixed by #1092;
+# these pin it, per kind and for the compliance personas.
+PER_KIND_TYPES = sorted(t for t in METADATA_ENTITY_FEATURES if t != 'asset')
+
+
+class TestPerKindGating:
+    @pytest.mark.parametrize("entity_type", PER_KIND_TYPES)
+    def test_writes_need_the_kinds_own_read_write_feature(self, make_client, metadata_manager, entity_type):
+        feature = METADATA_ENTITY_FEATURES[entity_type]
+        metadata_manager.create_rich_text.return_value = _rich_text(entity_type)
+        url = f"/api/entities/{entity_type}/rich-texts?entity_id=e1"
+
+        assert make_client({feature: RW}).post(url, json=_note(entity_type)).status_code == 201
+        assert make_client({feature: FeatureAccessLevel.READ_ONLY}).post(
+            url, json=_note(entity_type)).status_code == 403
+        if feature != 'data-domains':
+            # Data-domains write access alone never writes another kind's metadata
+            assert make_client({"data-domains": RW}).post(url, json=_note(entity_type)).status_code == 403
+
+    @pytest.mark.parametrize("entity_type", PER_KIND_TYPES)
+    def test_reads_need_the_kinds_own_feature(self, make_client, metadata_manager, entity_type):
+        feature = METADATA_ENTITY_FEATURES[entity_type]
+        metadata_manager.list_rich_texts.return_value = []
+        url = f"/api/entities/{entity_type}/rich-texts?entity_id=e1"
+
+        assert make_client({feature: FeatureAccessLevel.READ_ONLY}).get(url).status_code == 200
+        if feature != 'data-domains':
+            assert make_client({"data-domains": FeatureAccessLevel.ADMIN}).get(url).status_code == 403
+
+    def test_security_officer_with_compliance_only_reads_and_writes_policy_notes(
+        self, make_client, metadata_manager,
+    ):
+        metadata_manager.list_rich_texts.return_value = []
+        metadata_manager.create_rich_text.return_value = _rich_text('compliance_policy')
+        client = make_client({"compliance": RW})
+        url = "/api/entities/compliance_policy/rich-texts?entity_id=e1"
+
+        assert client.get(url).status_code == 200
+        assert client.post(url, json=_note('compliance_policy')).status_code == 201
+
+    def test_steward_with_domains_write_and_compliance_read_cannot_write_policy_notes(
+        self, make_client, metadata_manager,
+    ):
+        metadata_manager.list_rich_texts.return_value = []
+        client = make_client({"data-domains": RW, "compliance": FeatureAccessLevel.READ_ONLY})
+        url = "/api/entities/compliance_policy/rich-texts?entity_id=e1"
+
+        assert client.get(url).status_code == 200
+        assert client.post(url, json=_note('compliance_policy')).status_code == 403
+        metadata_manager.create_rich_text.assert_not_called()
+
+    def test_consumer_cannot_read_or_write_policy_notes(self, make_client, metadata_manager):
+        client = make_client({"data-domains": FeatureAccessLevel.READ_ONLY})
+        url = "/api/entities/compliance_policy/rich-texts?entity_id=e1"
+
+        assert client.get(url).status_code == 403
+        assert client.post(url, json=_note('compliance_policy')).status_code == 403
+        metadata_manager.create_rich_text.assert_not_called()

@@ -11,8 +11,9 @@ import { markPersonaSwitched } from '@/lib/persona-display';
  * `X-Test-Token`, `X-Test-User-Email`, and `X-Test-User-Groups` headers.
  *
  * A link can pick the persona: `?persona=<id>` selects one, `?persona=` (empty)
- * returns to the real identity. The probe applies it and removes the parameter
- * from the address bar (see `takePersonaParam`).
+ * returns to the real identity. The parameter is read and removed from the
+ * address bar when this module loads, before the router mounts (see
+ * `LINK_PERSONA`), and the probe applies the value.
  *
  * The token itself never travels server -> client. It's read from
  * `import.meta.env.VITE_TEST_USER_TOKEN` (or, when not running through Vite,
@@ -110,6 +111,16 @@ function takePersonaParam(): string | null {
 }
 
 /**
+ * The link's persona, taken when this module loads. That is before the router
+ * mounts (app.tsx imports this store), so the router's location never has the
+ * parameter: stripping it later, with `replaceState` behind the router's back,
+ * left it in the router's location, and the next `setSearchParams` wrote it
+ * back. The value is kept here until the probe applies it, and the parameter
+ * is gone from the address bar even where personas turn out to be disabled.
+ */
+let LINK_PERSONA: string | null = takePersonaParam();
+
+/**
  * The persona probe, in flight or done. Shared by every `initialize` call and
  * by the fetch interceptor, which holds other /api requests back until it
  * settles (#1609): a request sent earlier would go out without the persona
@@ -168,8 +179,9 @@ const useTestPersonaStore = create<TestPersonaState>((set, get) => ({
       } catch {
         /* ignore */
       }
-      // A ?persona= link wins over the stored choice and replaces it.
-      const requested = takePersonaParam();
+      // A ?persona= link wins over the stored choice and replaces it (once).
+      const requested = LINK_PERSONA;
+      LINK_PERSONA = null;
       if (requested !== null) {
         const known = requested === '' || data.personas.some((p) => p.id === requested);
         if (!known) {

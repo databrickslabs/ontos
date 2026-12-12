@@ -46,6 +46,11 @@ class EmbeddingInputRejected(Exception):
     Retrying the same text won't help."""
 
 
+class EmbeddingSchemaMismatch(ValueError):
+    """The endpoint's vector size doesn't match the stored column (or SEARCH_EMBEDDING_DIM).
+    Not a per-document failure: the embedding cycle stops and retries in the next run."""
+
+
 def is_input_rejection(error: BaseException) -> bool:
     if isinstance(error, EmbeddingInputRejected):
         return True
@@ -146,7 +151,7 @@ class DatabricksEmbedder:
         )
         vectors = [list(d.embedding) for d in sorted(resp.data, key=lambda d: d.index)]
         if vectors and len(vectors[0]) != self.dim:
-            raise ValueError(
+            raise EmbeddingSchemaMismatch(
                 f"{self.endpoint} returned {len(vectors[0])}-dim embeddings; "
                 f"SEARCH_EMBEDDING_DIM is {self.dim}"
             )

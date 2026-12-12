@@ -873,7 +873,7 @@ class AccessGrantsManager:
             total=total
         )
 
-    def cancel_request(self, db: Session, request_id: str, user_email: str) -> bool:
+    def cancel_request(self, db: Session, request_id: uuid.UUID, user_email: str) -> bool:
         """Cancel a pending request (by the requester)."""
         request = self._request_repo.get_by_id(db, request_id)
         if not request:
@@ -886,6 +886,9 @@ class AccessGrantsManager:
             raise ValueError("Only pending requests can be cancelled")
         
         result = self._request_repo.cancel(db, request_id)
+        # Its access workflows have nothing left to decide: their approvals would only be
+        # refused (access_request_already_decided) and stay in My actions
+        self.close_request_workflows(db, request.id, closed_by=user_email)
         db.commit()
         # A cancelled request has nothing left to decide: after the commit, as in handle_request
         self._mark_request_notifications_handled(db, request)

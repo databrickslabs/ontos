@@ -69,14 +69,14 @@ describe('productActionVisibility (#1730)', () => {
     expect(productActionVisibility({ canAdmin: true, canModify: false, isReadOnly: true }).delete).toBe(true);
   });
 
-  it('hides Create Genie Space from a read-only consumer on an active product', () => {
+  it('hides Create Genie Agent from a read-only consumer on an active product', () => {
     const v = productActionVisibility({ canAdmin: false, canModify: false, isReadOnly: true });
     expect(v.createGenieSpace).toBe(false);
     expect(v.newVersion).toBe(false);
     expect(v.delete).toBe(false);
   });
 
-  it('shows Create Genie Space and New Version to a user who can modify the product', () => {
+  it('shows Create Genie Agent and New Version to a user who can modify the product', () => {
     const v = productActionVisibility({ canAdmin: false, canModify: true, isReadOnly: false });
     expect(v.createGenieSpace).toBe(true);
     expect(v.newVersion).toBe(true);

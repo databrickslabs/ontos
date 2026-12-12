@@ -6,7 +6,7 @@ the platform → reconcile is in sync → out-of-band changes are reported as dr
 Runs only when ``ONTOS_LIVE_UC_PROFILE`` names a Databricks CLI profile. The catalog
 (``ONTOS_LIVE_UC_CATALOG``, default ``ontos-odrl-test``) must exist with the schemas ``sales``,
 ``finance`` and synthetic tables ``sales.orders`` / ``finance.invoices``; grants go to the
-built-in ``account users`` group and are revoked again at the end::
+built-in ``account users`` group; at the end, what the group held before the test is restored::
 
     ONTOS_LIVE_UC_PROFILE=e2-demo-field-eng hatch -e dev run pytest -q -p no:cacheprovider --no-cov \\
         backend/src/tests/integration/test_access_policies_live_uc.py
@@ -73,6 +73,22 @@ def _clean(ws):
                 PermissionsChange(principal=GROUP, remove=[Privilege(p) for p in sorted(held)])])
 
 
+def _snapshot(ws):
+    """What the group holds on the test securables before the test (grants it didn't make, #1247 review)."""
+    return {(t, n): _privileges(ws, t, n) for t, n in _securables()}
+
+
+def _restore(ws, before):
+    """Put back exactly what the group held before: revoke what the test added, re-grant what ``_clean`` took."""
+    from databricks.sdk.service.catalog import PermissionsChange, Privilege
+    for (securable_type, name), held in before.items():
+        now = _privileges(ws, securable_type, name)
+        remove, add = sorted(now - held), sorted(held - now)
+        if remove or add:
+            ws.grants.update(securable_type, name, changes=[PermissionsChange(
+                principal=GROUP, remove=[Privilege(p) for p in remove], add=[Privilege(p) for p in add])])
+
+
 def _activate(policies, db, kind, row):
     policies.change_status(db, kind, row.id, "under_review", AUTHOR)
     policies.change_status(db, kind, row.id, "approved", APPROVER)
@@ -87,6 +103,7 @@ def test_live_direct_delivery_reconcile_and_drift(db_session: Session, ws):
     policies = AccessPoliciesManager(attribute_sources=[])
     rm = PolicyReleaseManager(policies)
     grants = GrantManager(ws_client=ws)
+    before = _snapshot(ws)
     _clean(ws)
     try:
         rules = {"permission": [
@@ -123,4 +140,4 @@ def test_live_direct_delivery_reconcile_and_drift(db_session: Session, ws):
         # Report only: nothing was changed back.
         assert "SELECT" not in _privileges(ws, SCHEMA_T, f"{CATALOG}.sales")
     finally:
-        _clean(ws)
+        _restore(ws, before)

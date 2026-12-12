@@ -328,10 +328,15 @@ class TestMcpUpdateTools:
         assert db_session.get(DataProductDb, pid).status == 'proposed'
 
     def test_a_contract_status_change_outside_the_lifecycle_is_refused(
-        self, contract_manager, db_session,
+        self, contract_manager, db_session, monkeypatch,
     ):
         import asyncio
+        from src.controller import audit_manager
         from src.tools.data_contracts import UpdateDataContractTool
+
+        # The refused change is audited in its own session, whose commit would
+        # commit this test's rows on the shared in-memory connection.
+        monkeypatch.setattr(audit_manager, 'log_system_action', lambda **kw: None)
 
         cid = _contract(db_session, status='draft')
         result = asyncio.run(UpdateDataContractTool().execute(

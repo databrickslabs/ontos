@@ -1,6 +1,6 @@
 from datetime import datetime
 from typing import Optional, Literal
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 
 SemanticFormat = Literal["rdfs", "skos"]
@@ -84,8 +84,16 @@ class SchemePendingSuggestion(BaseModel):
     confidence: float
     reason: str
     # Bucket from controller/term_mapping/scoring.py, so the UI's "low
-    # confidence" matches the backend's LOW_CONFIDENCE cutoff (#482).
-    confidence_bucket: Literal["high", "medium", "low"] = "medium"
+    # confidence" matches the backend's LOW_CONFIDENCE cutoff (#482). Derived
+    # from ``confidence`` when not given.
+    confidence_bucket: Optional[Literal["high", "medium", "low"]] = None
+
+    @model_validator(mode="after")
+    def _derive_bucket(self) -> "SchemePendingSuggestion":
+        if self.confidence_bucket is None:
+            from src.controller.term_mapping.scoring import confidence_bucket
+            self.confidence_bucket = confidence_bucket(self.confidence)
+        return self
 
 
 class TagPendingItem(BaseModel):

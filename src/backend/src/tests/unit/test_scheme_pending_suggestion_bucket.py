@@ -15,11 +15,11 @@ def manager(db_session, tmp_path):
         yield SemanticModelsManager(db_session, data_dir=tmp_path)
 
 
-def _row(sid: str, confidence: float):
+def _row(sid: str, confidence: float, auto_apply: bool = False):
     return SimpleNamespace(
         id=sid, run_id="run-1", source_entity_type="asset", source_entity_id=f"a-{sid}",
         source_label=None, target_concept_iri="http://ex/C", target_concept_label="C",
-        confidence=confidence, reason="name match",
+        confidence=confidence, reason="name match", auto_apply=auto_apply,
     )
 
 
@@ -30,9 +30,29 @@ def test_pending_suggestions_carry_the_scoring_bucket(manager, db_session, monke
     monkeypatch.setattr(
         mapping_suggestion_repo,
         "list_pending_by_target_concepts",
-        lambda db, iris: [_row("h", 0.95), _row("m", 0.75), _row("l", 0.55)],
+        lambda db, iris: [
+            _row("h", 0.95, auto_apply=True),
+            _row("m", 0.75),
+            # The engine's own auto-apply decision wins over the default cutoff.
+            _row("m2", 0.95, auto_apply=False),
+            _row("l", 0.55),
+        ],
     )
 
     items = manager.get_pending_suggestions_for_scheme(db_session, "scheme")
 
-    assert {i.id: i.confidence_bucket for i in items} == {"h": "high", "m": "medium", "l": "low"}
+    assert {i.id: i.confidence_bucket for i in items} == {
+        "h": "high", "m": "medium", "m2": "medium", "l": "low",
+    }
+
+
+def test_bucket_is_derived_when_not_given():
+    from src.models.semantic_models import SchemePendingSuggestion
+
+    base = dict(
+        id="s", run_id="r", source_entity_type="asset", source_entity_id="a",
+        target_concept_iri="http://ex/C", reason="x",
+    )
+    assert SchemePendingSuggestion(**base, confidence=0.55).confidence_bucket == "low"
+    assert SchemePendingSuggestion(**base, confidence=0.95).confidence_bucket == "high"
+    assert SchemePendingSuggestion(**base, confidence=0.55, confidence_bucket="high").confidence_bucket == "high"

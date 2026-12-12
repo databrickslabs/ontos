@@ -7400,7 +7400,7 @@ class SemanticModelsManager(SearchableAsset):
                 target_concept_label=r.target_concept_label,
                 confidence=r.confidence,
                 reason=r.reason,
-                confidence_bucket=confidence_bucket(r.confidence),
+                confidence_bucket=confidence_bucket(r.confidence, getattr(r, "auto_apply", None)),
             )
             for r in rows
         ]

@@ -403,7 +403,9 @@ export default function EnrichView() {
       if (!decisionsRes.ok) {
         throw new Error(`decisions failed for run ${runId}: ${decisionsRes.status}`);
       }
-      const applyRes = await fetch(`/api/term-mappings/runs/${runId}/apply`, {
+      // apply_auto=false: only what was just accepted. Pending auto-apply
+      // matches the user left unticked must stay pending.
+      const applyRes = await fetch(`/api/term-mappings/runs/${runId}/apply?apply_auto=false`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
       });

@@ -7,7 +7,7 @@ expect. Don't tweak coefficients without updating the PRD threshold notes.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import List, Literal
+from typing import List, Literal, Optional
 
 
 # Public thresholds (same values as the source so reason strings agree).
@@ -20,13 +20,16 @@ LOW_CONFIDENCE = 0.70
 ConfidenceBucket = Literal["high", "medium", "low"]
 
 
-def confidence_bucket(confidence: float) -> ConfidenceBucket:
-    """high = auto-accept band, low = below LOW_CONFIDENCE, medium in between."""
-    if confidence >= AUTO_ACCEPT:
-        return "high"
+def confidence_bucket(confidence: float, auto_apply: Optional[bool] = None) -> ConfidenceBucket:
+    """low = below LOW_CONFIDENCE; high = auto-apply band; medium in between.
+
+    ``auto_apply`` is the engine's own decision for a stored suggestion (its
+    auto-accept cutoff can be configured); without it AUTO_ACCEPT decides.
+    """
     if confidence < LOW_CONFIDENCE:
         return "low"
-    return "medium"
+    high = auto_apply if auto_apply is not None else confidence >= AUTO_ACCEPT
+    return "high" if high else "medium"
 
 
 @dataclass

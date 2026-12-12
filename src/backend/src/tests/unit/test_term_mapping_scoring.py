@@ -75,3 +75,11 @@ class TestConfidenceBucket:
         from src.controller.term_mapping.scoring import confidence_bucket
 
         assert confidence_bucket(confidence) == bucket
+
+    def test_engine_auto_apply_decides_high(self):
+        from src.controller.term_mapping.scoring import confidence_bucket
+
+        assert confidence_bucket(0.95, auto_apply=False) == "medium"
+        assert confidence_bucket(0.85, auto_apply=True) == "high"
+        # Below LOW_CONFIDENCE is low whatever the engine decided.
+        assert confidence_bucket(0.6, auto_apply=True) == "low"

@@ -35,13 +35,6 @@ const sampleQuality = (id: string, title: string, score: number): QualityItem =>
 });
 const QUALITY_SAMPLE: QualityItem[] = [sampleQuality('q1', 'Sample completeness check', 98), sampleQuality('q2', 'Null rate', 91)];
 
-// Stands in for the measurements while they load (see ContentSkeleton)
-const sampleQuality = (id: string, title: string, score: number): QualityItem => ({
-  id, entity_id: 'sample', entity_type: 'data_product' as EntityKind, title, dimension: 'completeness', source: 'manual',
-  score_percent: score, measured_at: '2026-01-01T00:00:00Z', created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z',
-});
-const QUALITY_SAMPLE: QualityItem[] = [sampleQuality('q1', 'Sample completeness check', 98), sampleQuality('q2', 'Null rate', 91)];
-
 type Props = {
   entityId: string;
   entityType: EntityKind;

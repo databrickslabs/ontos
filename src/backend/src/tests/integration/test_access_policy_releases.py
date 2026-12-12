@@ -761,3 +761,150 @@ def test_confirm_applied_needs_write_not_admin():
 
     dep = inspect.signature(routes.confirm_release_applied).parameters["_"].default
     assert dep is routes._WRITE
+
+
+# ------------------------------------------------------------ #1775 decision: revocation-only releases skip SoD
+
+SWEEPER = "sweeper@example.com"
+
+
+def _timeline(db, release_id):
+    from src.db_models.comments import CommentDb
+    return [c.comment or "" for c in db.query(CommentDb).filter(CommentDb.entity_id == release_id).all()]
+
+
+@pytest.mark.asyncio
+async def test_whoever_ran_the_sweep_may_redeliver_a_failed_revocation(policies, rm, db_session: Session, monkeypatch):
+    """#1775 decision: a revocation-only release is exempt from separation of duties. The sweeper is recorded as
+    creator / submitter / approver of the auto-approved revocation, yet re-delivers it without a waiver; the
+    timeline records that SoD wasn't applied."""
+    from src.models.access_policies import ReleaseDeliverRequest
+    from src.routes import access_policies_routes as routes
+
+    _timed(policies, db_session)
+    rm.deliver(db_session, _approved_release(rm, db_session).id, ADMIN, Delivery([DeliveryMode.DIRECT], FakeGrants()))
+    rev = rm.revoke_expired(db_session, "uc", SWEEPER, Delivery([DeliveryMode.DIRECT], FailingRevokes({"main.a.t"})),
+                            now=datetime(2098, 1, 2, tzinfo=timezone.utc))
+    assert rev.status == "failed" and rev.release_kind == "revocation"
+    assert (rev.created_by, rev.submitted_by, rev.approved_by) == (SWEEPER,) * 3
+    plain = _sod_request(monkeypatch, groups=["data-stewards"], feature_admin=False)  # no waiver
+    sweeper = SimpleNamespace(email=SWEEPER, groups=["data-stewards"])
+    seen = await routes.get_release(rev.id, plain, db_session, sweeper, True)
+    assert seen["delivery_blocked_by_sod"] is False and seen["confirm_blocked_by_sod"] is False
+    grants = FakeGrants()
+    out = await routes.deliver_release(rev.id, plain, db_session, sweeper, ReleaseDeliverRequest(),
+                                       delivery_service=Delivery([DeliveryMode.DIRECT], grants), _=True)
+    assert out["status"] == "applied" and {c[0] for c in grants.calls} == {"revoke"}
+    entries = _timeline(db_session, rev.id)
+    assert "SoD not applied: revocation only" in entries, entries
+    assert not any("break-glass" in c for c in entries), entries
+
+
+@pytest.mark.asyncio
+async def test_whoever_ran_the_sweep_may_confirm_a_manual_revocation(policies, rm, db_session: Session, monkeypatch):
+    """#1775 decision: the sweeper confirms an Indirect / Manual revocation as applied, on the record; a caller
+    without an identity is still refused."""
+    from fastapi import HTTPException
+
+    from src.models.access_policies import ReleaseConfirmRequest
+    from src.routes import access_policies_routes as routes
+
+    _timed(policies, db_session)
+    rm.deliver(db_session, _approved_release(rm, db_session).id, ADMIN, Delivery([DeliveryMode.DIRECT], FakeGrants()))
+    rev = rm.revoke_expired(db_session, "uc", SWEEPER, Delivery([DeliveryMode.INDIRECT], git=FakeGit()),
+                            now=datetime(2098, 1, 2, tzinfo=timezone.utc))
+    assert rev.status == "delivered" and "main.a.t" in _active_selects(rm, db_session)
+    plain = _sod_request(monkeypatch, groups=["data-stewards"], feature_admin=False)
+    with pytest.raises(HTTPException) as e:
+        await routes.confirm_release_applied(rev.id, plain, db_session,
+                                             SimpleNamespace(email=None, username=None, groups=[]),
+                                             ReleaseConfirmRequest(), _=True)
+    assert e.value.status_code == 403 and e.value.detail["code"] == "release_confirm_separation_of_duties"
+    sweeper = SimpleNamespace(email=SWEEPER.upper(), groups=["data-stewards"])
+    out = await routes.confirm_release_applied(rev.id, plain, db_session, sweeper, ReleaseConfirmRequest(), _=True)
+    assert out["status"] == "applied" and "main.a.t" not in _active_selects(rm, db_session)
+    assert "SoD not applied: revocation only" in _timeline(db_session, rev.id)
+
+
+@pytest.mark.asyncio
+async def test_exemption_is_not_logged_for_others_and_never_covers_releases_that_grant(
+        policies, rm, db_session: Session, monkeypatch):
+    """Another writer delivering a revocation needs no note (SoD wouldn't have applied); a policy release that adds
+    access keeps separation of duties."""
+    from fastapi import HTTPException
+
+    from src.models.access_policies import ReleaseConfirmRequest
+    from src.routes import access_policies_routes as routes
+
+    _timed(policies, db_session)
+    rm.deliver(db_session, _approved_release(rm, db_session).id, ADMIN, Delivery([DeliveryMode.DIRECT], FakeGrants()))
+    rev = rm.revoke_expired(db_session, "uc", SWEEPER, Delivery([DeliveryMode.INDIRECT], git=FakeGit()),
+                            now=datetime(2098, 1, 2, tzinfo=timezone.utc))
+    plain = _sod_request(monkeypatch, groups=["data-stewards"], feature_admin=False)
+    other = SimpleNamespace(email="writer@example.com", groups=["data-stewards"])
+    await routes.confirm_release_applied(rev.id, plain, db_session, other, ReleaseConfirmRequest(), _=True)
+    assert not any("SoD not applied" in c for c in _timeline(db_session, rev.id))
+
+    _active_policy(policies, db_session, SALES, name="Sales read 2")
+    r = rm.deliver(db_session, _approved_release(rm, db_session).id, ADMIN, Delivery([DeliveryMode.INDIRECT], git=FakeGit()))
+    assert r.status == "delivered" and not rm.is_revocation_only(r)
+    with pytest.raises(HTTPException) as e:
+        await routes.confirm_release_applied(r.id, plain, db_session, SimpleNamespace(email=APPROVER, groups=[]),
+                                             ReleaseConfirmRequest(), _=True)
+    assert e.value.status_code == 403 and e.value.detail["code"] == "release_confirm_separation_of_duties"
+
+
+@pytest.mark.asyncio
+async def test_whoever_delivered_a_manual_release_may_confirm_it(policies, rm, db_session: Session, monkeypatch):
+    """#1775 decision: delivering an Indirect / Manual release doesn't bar the deliverer from confirming it."""
+    from src.models.access_policies import ReleaseConfirmRequest, ReleaseDeliverRequest
+    from src.routes import access_policies_routes as routes
+
+    _active_policy(policies, db_session, SALES)
+    r = _approved_release(rm, db_session)
+    plain = _sod_request(monkeypatch, groups=["data-stewards"], feature_admin=False)
+    writer = SimpleNamespace(email="writer@example.com", groups=["data-stewards"])
+    out = await routes.deliver_release(r.id, plain, db_session, writer, ReleaseDeliverRequest(),
+                                       delivery_service=Delivery([DeliveryMode.INDIRECT], git=FakeGit()), _=True)
+    assert out["status"] == "delivered" and out["confirm_blocked_by_sod"] is False
+    out = await routes.confirm_release_applied(r.id, plain, db_session, writer, ReleaseConfirmRequest(), _=True)
+    assert out["status"] == "applied"
+
+
+@pytest.mark.parametrize("kind,changes,expected", [
+    ("revocation", {"remove": [{"p": 1}]}, True),
+    ("revocation", {"untrack": [{"p": 1}]}, True),
+    ("agreement", {"remove": [{"p": 1}], "update": [{"p": 2}]}, True),  # ledger moves to what still wants a grant
+    ("policy", {"remove": [{"p": 1}]}, False),  # policy releases are re-based on delivery: never exempt
+    ("policy", {"untrack": [{"p": 1}]}, False),
+    ("agreement", {"add": [{"p": 1}]}, False),
+    ("revocation", {"remove": [{"p": 1}], "add": [{"p": 2}]}, False),
+    ("policy", {}, False),
+    ("policy", None, False),
+])
+def test_what_counts_as_revocation_only(kind, changes, expected):
+    row = SimpleNamespace(release_kind=kind, changes=changes)
+    assert PolicyReleaseManager.is_revocation_only(row) is expected
+
+
+@pytest.mark.asyncio
+async def test_a_remove_only_policy_release_keeps_separation_of_duties(policies, rm, db_session: Session, monkeypatch):
+    """Isaac review: a policy release is re-based on delivery and refreshes the ledger from its plan, so even one
+    that only removes grants keeps separation of duties; the author can't deliver it."""
+    from fastapi import HTTPException
+
+    from src.models.access_policies import ReleaseDeliverRequest
+    from src.routes import access_policies_routes as routes
+
+    p = _active_policy(policies, db_session, SALES)
+    rm.deliver(db_session, _approved_release(rm, db_session).id, ADMIN, Delivery([DeliveryMode.DIRECT], FakeGrants()))
+    policies.change_status(db_session, KIND_POLICY, p.id, "deprecated", AUTHOR)
+    r = _approved_release(rm, db_session)
+    assert r.changes.get("remove") and not r.changes.get("add") and not rm.is_revocation_only(r)
+    plain = _sod_request(monkeypatch, groups=["data-stewards"], feature_admin=False)
+    author = SimpleNamespace(email=AUTHOR, groups=["data-stewards"])
+    assert (await routes.get_release(r.id, plain, db_session, author, True))["delivery_blocked_by_sod"] is True
+    with pytest.raises(HTTPException) as e:
+        await routes.deliver_release(r.id, plain, db_session, author, ReleaseDeliverRequest(),
+                                     delivery_service=Delivery([DeliveryMode.DIRECT], FakeGrants()), _=True)
+    assert e.value.status_code == 403 and e.value.detail["code"] == "release_deliver_separation_of_duties"

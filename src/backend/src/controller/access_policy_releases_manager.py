@@ -445,6 +445,18 @@ class PolicyReleaseManager:
         return is_author(user, (row.approved_by, row.submitted_by))
 
     @staticmethod
+    def is_revocation_only(row: AccessPolicyReleaseDb) -> bool:
+        """A release that only takes access away is exempt from separation of duties when it's delivered or
+        confirmed (#1775): whoever ran the expiry sweep may re-deliver or confirm it. Only the automatic kinds
+        qualify (an expiry revocation, or an agreement release ending a grant), and only with nothing to add.
+        Their ``update`` entries move the ledger to what still grants a kept grant. A policy release never
+        qualifies: it's re-based on delivery and refreshes the ledger from its plan, so what it ships isn't
+        fixed until then."""
+        if row.release_kind not in (KIND_REVOCATION, KIND_AGREEMENT):
+            return False
+        return PolicyReleaseManager._revokes_only(row)
+
+    @staticmethod
     def _is_empty(row: AccessPolicyReleaseDb) -> bool:
         ch = row.changes or {}
         return not (ch.get("add") or ch.get("remove") or ch.get("update") or ch.get("untrack"))

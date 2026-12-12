@@ -137,19 +137,6 @@
       "primaryDomain": "Domaine principal",
       "additionalDomain": "Domaine additionnel",
       "noneAssigned": "Aucun affecté."
-    },
-    "linkedAssets": {
-      "title": "Actifs liés",
-      "description": "Actifs (produits de données, contrats, etc.) liés à ce domaine de données par des relations sémantiques.",
-      "empty": "Aucun actif lié trouvé",
-      "countBadge": "{{count}} au total",
-      "columns": {
-        "name": "Nom de l'actif",
-        "type": "Type",
-        "unknownType": "Inconnu",
-        "path": "Chemin",
-        "domain": "Domaine"
-      }
     }
   },
   "toasts": {

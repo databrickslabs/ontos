@@ -10,6 +10,7 @@ Reuses the Lakebase OAuth + engine helpers from the compliance_checks workflow t
 avoid duplicating the DB-connection boilerplate.
 """
 
+import os
 import sys
 import argparse
 from pathlib import Path
@@ -22,7 +23,10 @@ from sqlalchemy.orm import sessionmaker
 from databricks.sdk import WorkspaceClient
 
 # Reuse the vetted DB-connection scaffolding from the compliance workflow.
-from src.workflows.compliance_checks.compliance_checks import create_engine_from_params
+from src.workflows.compliance_checks.compliance_checks import (
+    _initialize_application_config,
+    create_engine_from_params,
+)
 
 
 def main() -> None:
@@ -39,6 +43,8 @@ def main() -> None:
     # Telemetry parameters (passed from app)
     parser.add_argument("--product_name", type=str, default="ontos")
     parser.add_argument("--product_version", type=str, default="0.0.0")
+    # The SQL warehouse the evidence reads run on (the ADM schema). Without it, evidence can't be read.
+    parser.add_argument("--warehouse_id", type=str, default="")
 
     args, _ = parser.parse_known_args()
     verbose = args.verbose.lower() == "true"
@@ -46,6 +52,13 @@ def main() -> None:
     print("\nInitializing workspace client...")
     ws = WorkspaceClient(product=args.product_name, product_version=args.product_version)
     print("  ✓ Workspace client initialized")
+
+    # The app's settings (the ADM schema, the warehouse, the database) must load before the
+    # recompute reads them; without this every AR's evidence read fails (#859 review).
+    if args.warehouse_id.strip():
+        os.environ["DATABRICKS_WAREHOUSE_ID"] = args.warehouse_id.strip()
+    _initialize_application_config(ws)
+    print("  ✓ Application configuration initialized")
 
     print("\nConnecting to database...")
     engine = create_engine_from_params(

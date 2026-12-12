@@ -522,7 +522,7 @@ async def test_compute_dna_coefficient_tool_by_uuid(db_session, monkeypatch):
     ctx = ToolContext(db=db_session, settings=MagicMock())
     # Patch the tool's module-level manager so it doesn't read a real Delta table.
     import src.tools.authority_resolution as artools
-    monkeypatch.setattr(artools._manager, "_collect_evidence", lambda _rel: [
+    monkeypatch.setattr(artools._manager, "_collect_evidence", lambda _rel, *_a, **_k: [
         {"actor_identity": "a", "value": 0.22},   # breaches
         {"actor_identity": "a", "value": 0.10},   # clean
     ])
@@ -555,7 +555,7 @@ async def test_compute_dna_coefficient_tool_resolves_slug_and_handles_not_found(
         name="DNAco-tool AR by slug", slug="dnaco-tool-slug",
     ))
     db_session.commit()
-    monkeypatch.setattr(artools._manager, "_collect_evidence", lambda _rel: [{"actor_identity": "a", "value": 0.0}])
+    monkeypatch.setattr(artools._manager, "_collect_evidence", lambda _rel, *_a, **_k: [{"actor_identity": "a", "value": 0.0}])
 
     tool = ComputeDnaCoefficientTool()
     ctx = ToolContext(db=db_session, settings=MagicMock())
@@ -1766,7 +1766,7 @@ def test_collect_evidence_keeps_raw_columns_and_applies_aliases(monkeypatch):
     from src.controller.authority_resolution_manager import AuthorityResolutionManager
 
     mgr = AuthorityResolutionManager()
-    monkeypatch.setattr(mgr, "_read_evidence_rows", lambda binding: [{"approver": "a@x", "budget_usd": 5}])
+    monkeypatch.setattr(mgr, "_read_evidence_rows", lambda binding, *_a, **_k: [{"approver": "a@x", "budget_usd": 5}])
     rel = SimpleNamespace(evidence_sources=[{"type": "delta_table", "ref": "c.s.t",
                                              "column_map": {"actor_identity": "approver"}}],
                           evidence_binding=None)
@@ -1842,7 +1842,7 @@ def test_editing_a_draft_check_clears_the_measurement_and_the_recompute_scores_t
     rel = mgr.create_relation(db_session, AuthorityRelationCreate(
         name="Draft AR", criteria=[CriterionInput(name="loose", rule="obj.value <= 100")]))
     db_session.commit()
-    monkeypatch.setattr(mgr, "_collect_evidence", lambda _rel: [{"actor_identity": "a", "value": 50}])
+    monkeypatch.setattr(mgr, "_collect_evidence", lambda _rel, *_a, **_k: [{"actor_identity": "a", "value": 50}])
     first = mgr.compute_dnaco(db_session, rel.id)
     assert first.per_dimension_scores.get("people", 0.0) == 0.0  # the loose rule passes every row
 
@@ -2151,8 +2151,16 @@ def test_mcp_tools_never_pass_the_callers_client_as_the_app_sp(monkeypatch):
 
     monkeypatch.setattr(tools_mod._manager, "resolve", fake_resolve)
     monkeypatch.setattr(tools_mod._manager, "find_authority_for_concept", fake_find)
+    monkeypatch.setattr(tools_mod._manager, "require_admin_for_app_sp", lambda *a, **k: None)
     ctx = SimpleNamespace(db=None, workspace_client=caller, semantic_models_manager=None,
                           obo_workspace_client_factory=lambda: caller)
     asyncio.run(tools_mod.ResolveAuthorityTool().execute(ctx, ar_id="x"))
     asyncio.run(tools_mod.FindAuthorityForConceptTool().execute(ctx, concept_iri="urn:c"))
     assert seen == {"resolve": app_sp, "find": app_sp}
+
+
+@pytest.fixture(autouse=True)
+def _allow_the_test_evidence_catalog(monkeypatch):
+    """The evidence fixtures read the table c.s.t; the catalog allow-list (empty by default) is set here."""
+    from src.controller.authority_resolution_manager import AuthorityResolutionManager as _M
+    monkeypatch.setattr(_M, "evidence_allowed_catalogs", staticmethod(lambda db: ["c"]))

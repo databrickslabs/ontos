@@ -336,7 +336,10 @@ async def startup_event():
                     searchable_managers_instances.append(manager_instance)
             except Exception:
                 continue
+        previous_search_manager = getattr(app.state, "search_manager", None)
         app.state.search_manager = SearchManager(searchable_managers=searchable_managers_instances)
+        if previous_search_manager is not None:
+            previous_search_manager.stop()  # a replaced manager must not keep recovering
         from src.common.app_state import set_app_state_manager
         set_app_state_manager('search_manager', app.state.search_manager)
         app.state.search_manager.build_index()
@@ -350,6 +353,8 @@ async def startup_event():
             )
             if isinstance(mgr, DataContractsManager):
                 register_live_contracts_manager(mgr)
+        from src.common.search_live_index import register_live_search_managers
+        register_live_search_managers(searchable_managers_instances)
         logger.info("Search index initialized and built from DB-backed managers (app.py).")
     except Exception as e:
         logger.error(f"Failed initializing or building search index in app.py: {e}", exc_info=True)
@@ -361,6 +366,9 @@ async def shutdown_event():
     logger.info("Running application shutdown event...")
     # stop() joins the scheduler thread and drains the runs: not on the event loop.
     await asyncio.to_thread(_stop_workflow_scheduler)
+    search_manager = getattr(app.state, "search_manager", None)
+    if search_manager is not None:
+        search_manager.stop()  # the supervisor is a daemon thread; stop() ends its loop
     logger.info("Application shutdown complete.")
 
 # --- FastAPI App Instantiation (AFTER defining lifecycle functions) ---
@@ -605,8 +613,16 @@ async def get_app_version():
 # --- Health & retry endpoints ---
 @app.get("/api/health", tags=["System"])
 async def health_check():
-    """Return application health state."""
-    return app.state.health
+    """Return application health state, including the search backend and engine
+    (requested vs active, with the reason for any fallback)."""
+    health = dict(app.state.health)
+    manager = getattr(app.state, "search_manager", None)
+    try:
+        health["search"] = manager.search_status() if manager is not None else {"status": "not_initialized"}
+    except Exception:
+        logger.error("Search status unavailable for /api/health", exc_info=True)
+        health["search"] = {"status": "unavailable"}
+    return health
 
 # Serializes retries: a second click waits for the running one instead of
 # initializing the managers a second time in parallel.

@@ -136,6 +136,11 @@ APP_FEATURES: Dict[str, Dict[str, str | List[FeatureAccessLevel]]] = {
         'allowed_levels': ADMIN_ONLY_LEVELS,  # Admin manages personas/groups
         'group': GROUP_GOVERN,
     },
+    'authority-resolution': {
+        'name': 'Authority Resolution',
+        'allowed_levels': READ_WRITE_ADMIN_LEVELS,  # Stewards author ARs, admins manage
+        'group': GROUP_GOVERN,
+    },
     'entitlements-sync': {
         'name': 'Entitlements Sync',
         'allowed_levels': ADMIN_ONLY_LEVELS,  # Admin manages sync jobs
@@ -454,6 +459,7 @@ NAV_MENU_ENTRIES: Dict[str, str] = {
     'data-asset-reviews': 'data-asset-reviews',
     'security-features': 'security-features',
     'entitlements': 'entitlements',
+    'authority-resolution': 'authority-resolution',
     'entitlements-sync': 'entitlements-sync',
     'estate-manager': 'estate-manager',
     'catalog-commander': 'catalog-commander',

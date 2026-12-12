@@ -1429,25 +1429,6 @@
       "data_product_type_default_inactive": "\"{{key}}\" kan niet tegelijk standaard en inactief zijn. Stel eerst een ander type als standaard in."
     }
   },
-  "delivery": {
-    "description": "Configureer hoe governance-wijzigingen worden doorgegeven aan externe systemen. Meerdere modi kunnen tegelijk actief zijn.",
-    "direct": {
-      "description": "Pas wijzigingen rechtstreeks toe op Unity Catalog via SDK (GRANTs, tag-toewijzingen).",
-      "dryRun": "Dry-run-modus (wijzigingen loggen zonder toe te passen)",
-      "label": "Directe Modus"
-    },
-    "indirect": {
-      "description": "Leg wijzigingen vast als YAML-bestanden in een Git-repository voor CI/CD-integratie.",
-      "gitInfo": "Configureer de Git-repository op het Git-tabblad. Wijzigingen worden geëxporteerd naar het geconfigureerde UC-volume onder /git-export/.",
-      "label": "Indirecte Modus"
-    },
-    "manual": {
-      "description": "Genereer meldingen voor beheerders om wijzigingen handmatig toe te passen in externe systemen.",
-      "label": "Handmatige Modus"
-    },
-    "saveButton": "Leveringsinstellingen succesvol opgeslagen",
-    "title": "Leveringsmodi"
-  },
   "certificationLevels": {
     "title": "Certificeringsniveaus",
     "description": "Definieer de certificeringsniveaus die beschikbaar zijn voor dataproducten, contracten en assets.",
@@ -1544,13 +1525,16 @@
       "iconLabel": "Pictogram",
       "colorLabel": "Kleur",
       "previewLabel": "Voorbeeld",
-      "levelNamePreview": "Niveaunaam"
+      "levelNamePreview": "Niveaunaam",
+      "entityTypeHelp": "Standaard geldt voor elk soort zonder eigen ladder (dataproducten & contracten). Soorten die eigen niveaus definiëren (bijv. Authority Relations) negeren Standaard."
     },
     "entityTypes": {
       "all": "Dataproducten en datacontracten",
       "Asset": "Assets (tabellen, views en metric views)",
       "DataProduct": "Dataproducten",
-      "DataContract": "Datacontracten"
+      "DataContract": "Datacontracten",
+      "AuthorityRelation": "Authority Relations",
+      "default": "Standaard"
     },
     "delete": {
       "title": "Volwassenheidsniveau verwijderen?",
@@ -1573,7 +1557,15 @@
       "loaded_other": "{{count}} assetniveaus aangemaakt",
       "alreadyLoaded": "Er bestaan al assetniveaus: er is niets gewijzigd",
       "loadFailed": "De standaardniveaus voor assets konden niet worden geladen"
-    }
+    },
+    "noLevelsForKind": "Geen volwassenheidsniveaus voor dit soort. Wijzig het filter of voeg er een toe.",
+    "filter": {
+      "allKinds": "Alle"
+    },
+    "noPoliciesAvailable": "Geen beleidsregels beschikbaar",
+    "descriptionPerKind": "Definieer de volwassenheidsladder per entiteitssoort (dataproducten, contracten, authority relations). Elk niveau wordt afgeschermd door compliance-beleid; de volgorde geldt per soort.",
+    "levelCount_one": "{{count}} niveau",
+    "levelCount_other": "{{count}} niveaus"
   },
   "directory": {
     "title": "Directory",

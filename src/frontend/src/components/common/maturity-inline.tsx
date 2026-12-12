@@ -12,7 +12,7 @@ import { errorText } from '@/lib/error-text';
 
 interface MaturityInlineProps {
   /** 'Asset' only for table and view assets (other asset types have no maturity) */
-  entityType: 'DataProduct' | 'DataContract' | 'Asset';
+  entityType: 'DataProduct' | 'DataContract' | 'AuthorityRelation' | 'Asset';
   entityId: string;
   /** Render as a compact column (for header badges area) vs inline row */
   compact?: boolean;
@@ -21,6 +21,7 @@ interface MaturityInlineProps {
 const API_PREFIX: Record<string, string> = {
   DataProduct: '/api/data-products',
   DataContract: '/api/data-contracts',
+  AuthorityRelation: '/api/authority/relations',
   Asset: '/api/assets',
 };
 

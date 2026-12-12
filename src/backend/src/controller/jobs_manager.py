@@ -746,7 +746,7 @@ class JobsManager(ThreadBoundDb):
         return workflow_configuration_repo.get_version(self._db, workflow_id=workflow_id)
 
     def update_workflow_configuration(
-        self, workflow_id: str, configuration: Dict[str, Any], *, expected_version: int,
+        self, workflow_id: str, configuration: Dict[str, Any], *, expected_version: Optional[int] = None,
     ) -> WorkflowConfiguration:
         """Update workflow configuration in database.
 
@@ -754,7 +754,7 @@ class JobsManager(ThreadBoundDb):
             workflow_id: Workflow identifier
             configuration: Parameter name -> value mapping
             expected_version: The version the client read; a different stored version
-                raises WorkflowConfigStaleError.
+                raises WorkflowConfigStaleError. None (no version sent) skips the check.
 
         Returns:
             Updated configuration
@@ -787,6 +787,7 @@ class JobsManager(ThreadBoundDb):
         # If the job update fails, the saved row goes back to what it was (below).
         previous = workflow_configuration_repo.get_by_workflow_id(self._db, workflow_id=workflow_id)
         previous_raw = previous.configuration if previous is not None else None
+        prior_version = workflow_configuration_repo.get_version(self._db, workflow_id=workflow_id)
         # Optimistic save: the write succeeds only if the version is still the one the
         # client read. A stale save writes nothing and changes nothing on the job.
         try:
@@ -820,7 +821,7 @@ class JobsManager(ThreadBoundDb):
                 workflow_id=workflow_id,
                 from_version=new_version,
                 previous_configuration=previous_raw,
-                previous_version=expected_version,
+                previous_version=prior_version,
             )
             self._db.commit()
             if not restored:

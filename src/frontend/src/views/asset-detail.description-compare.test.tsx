@@ -35,6 +35,7 @@ vi.mock('@/components/common/ownership-panel', () => ({ OwnershipPanel: Stub }))
 vi.mock('@/components/comments', () => ({ CommentSidebar: Stub }));
 vi.mock('@/components/ratings', () => ({ RatingPanel: Stub }));
 vi.mock('@/components/metadata/entity-metadata-panel', () => ({ default: Stub }));
+vi.mock('@/components/metadata/entity-tags-panel', () => ({ default: Stub }));
 vi.mock('@/components/quality/entity-quality-panel', () => ({ default: Stub }));
 vi.mock('@/components/semantic/concept-select-dialog', () => ({ default: Stub }));
 vi.mock('@/components/semantic/linked-concept-chips', () => ({ default: Stub }));

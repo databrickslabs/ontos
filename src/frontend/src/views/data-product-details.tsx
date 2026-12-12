@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { deleteOrThrow } from '@/lib/delete-or-throw';
 import { subscribeResponseErrorText } from '@/lib/subscribe-error';
 import { useParams, useNavigate, useLocation } from 'react-router-dom';
@@ -18,12 +18,6 @@ import { useApprovalWizardTrigger } from '@/hooks/use-approval-wizard-trigger';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Pencil, Trash2, AlertCircle, Sparkles, CopyPlus, ArrowLeft, Package, KeyRound, Plus, FileText, Download, Bell, BellOff, Users, ShieldCheck, Globe } from 'lucide-react';
-import {
-  DetailHeaderSkeleton,
-  PanelSkeleton,
-  SkeletonLine,
-  TableSkeleton,
-} from '@/components/common/list-view-skeleton';
 import { Badge } from '@/components/ui/badge';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import TagChip from '@/components/ui/tag-chip';
@@ -70,6 +64,7 @@ import { productActionVisibility } from '@/lib/action-visibility';
 import { omitTags } from '@/lib/tag-payload';
 import { ApprovalEntity } from '@/types/settings';
 import { ContentSkeleton } from '@/components/common/content-skeleton';
+import { EntityLoadProvider } from '@/components/common/entity-load-context';
 import { ActionSpinner } from '@/components/ui/action-spinner';
 
 /**
@@ -482,6 +477,30 @@ export async function putProductUpdate(
   return { status: 'applied' };
 }
 
+// Stands in for the product while it loads: the page renders its sections
+// from this sample in skeleton mode (ContentSkeleton), so the panels can mount
+// and fetch at once (#1661). Lists are kept short.
+const SAMPLE_PRODUCT: DataProduct = {
+  apiVersion: 'v1.0.0',
+  kind: 'DataProduct',
+  id: 'sample',
+  status: 'draft',
+  name: 'Sample data product name',
+  version: '1.0.0',
+  description: {
+    purpose: 'A short sample purpose of this data product and who it is for.',
+    usage: 'How consumers use the data.',
+  },
+  outputPorts: [
+    { name: 'Sample deliverable', version: '1.0.0', description: 'A sample deliverable description.' },
+    { name: 'Second deliverable', version: '1.0.0' },
+  ],
+  inputPorts: [{ name: 'Sample consumable', version: '1.0.0', contractId: 'sample-contract' }],
+  managementPorts: [],
+  support: [{ channel: 'Sample channel', url: 'https://example.com/support' }],
+  tags: [],
+} as DataProduct;
+
 export default function DataProductDetails() {
   const { t } = useTranslation(['data-products', 'common']);
   const { productId } = useParams<{ productId: string }>();
@@ -642,6 +661,9 @@ export default function DataProductDetails() {
 
   const getStatusColor = getStatusBadgeVariant;
 
+  // Product id of the latest details request; responses for another id are dropped
+  const requestedIdRef = useRef<string | undefined>(undefined);
+
   const fetchProductDetails = async () => {
     if (!productId) {
       setError(t('data-products:navigation.missingId'));
@@ -655,8 +677,12 @@ export default function DataProductDetails() {
       setLoading(false);
       return;
     }
+    const requestedId = productId;
+    requestedIdRef.current = requestedId;
     setLoading(true);
     setError(null);
+    // Another product (e.g. after a version switch) shows the sample until it loads
+    setProduct((prev) => (prev?.id === requestedId ? prev : null));
     setStaticSegments([{ label: t('data-products:title'), path: listPath }]);
     setDynamicTitle(t('data-products:details.loading'));
 
@@ -666,7 +692,15 @@ export default function DataProductDetails() {
         get<EntitySemanticLink[]>(`/api/semantic-links/entity/data_product/${productId}`),
         get<QualitySummary>(`/api/data-products/${productId}/quality-summary`).catch(() => ({ data: null, error: null })),
       ]);
+      // A response for a product the page has since left
+      if (requestedIdRef.current !== requestedId) return;
 
+      if (productResp.status === 404) {
+        // The not-found state replaces the page (and its panels)
+        setProduct(null);
+        setDynamicTitle(t('data-products:details.notFound'));
+        return;
+      }
       const productData = checkApiResponse(productResp, 'Product Details');
       setProduct(productData);
       setLinks(Array.isArray(linksResp.data) ? linksResp.data : []);
@@ -675,35 +709,26 @@ export default function DataProductDetails() {
       // Fetch subscription status for current user
       try {
         const subscriptionResp = await get<SubscriptionResponse>(`/api/data-products/${productId}/subscription`);
+        if (requestedIdRef.current !== requestedId) return;
         if (subscriptionResp.data) {
           setSubscriptionStatus(subscriptionResp.data);
         }
       } catch (subErr) {
         console.warn('Failed to fetch subscription status:', subErr);
       }
-
-      // Fetch subscribers (for owners/admins)
-      if (canWrite || canAdmin) {
-        try {
-          const subscribersResp = await get<SubscribersListResponse>(`/api/data-products/${productId}/subscribers`);
-          if (subscribersResp.data) {
-            setSubscribers(subscribersResp.data);
-          }
-        } catch (subErr) {
-          console.warn('Failed to fetch subscribers:', subErr);
-        }
-      }
+      if (requestedIdRef.current !== requestedId) return;
 
       // ODPS v1.0.0: name is at root level
       setDynamicTitle(productData.name || t('data-products:details.unnamedProduct'));
     } catch (err) {
+      if (requestedIdRef.current !== requestedId) return;
       const errorMessage = err instanceof Error ? err.message : 'Failed to fetch data';
       setError(errorMessage);
       setProduct(null);
       setDynamicTitle(t('common:toast.error'));
       toast({ title: t('common:toast.error'), description: t('data-products:details.toasts.loadError', { error: errorMessage }), variant: 'destructive' });
     } finally {
-      setLoading(false);
+      if (requestedIdRef.current === requestedId) setLoading(false);
     }
   };
 
@@ -749,17 +774,49 @@ export default function DataProductDetails() {
     }
   };
 
+  // The product loads at once, in parallel with the permissions and the
+  // panels (#1661); only the product id starts it.
   useEffect(() => {
     fetchProductDetails();
     return () => {
       setStaticSegments([]);
       setDynamicTitle(null);
     };
-  }, [productId, canRead, permissionsLoading]);
+  }, [productId]);
 
+  // Permissions that turn out to deny reading replace the page (see render)
+  const readDenied = !!productId && !permissionsLoading && !canRead;
+  useEffect(() => {
+    if (!readDenied) return;
+    // A product request still in flight no longer applies (its title, its toast)
+    requestedIdRef.current = undefined;
+    setDynamicTitle(t('data-products:permissions.denied'));
+  }, [readDenied]);
+
+  // Subscribers, for owners and admins
+  const canSeeSubscribers = canWrite || canAdmin;
+  useEffect(() => {
+    if (!productId || !canSeeSubscribers) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const subscribersResp = await get<SubscribersListResponse>(`/api/data-products/${productId}/subscribers`);
+        if (!cancelled && subscribersResp.data) setSubscribers(subscribersResp.data);
+      } catch (subErr) {
+        console.warn('Failed to fetch subscribers:', subErr);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [productId, canSeeSubscribers, get]);
+
+  // Product whose access check has finished; actions wait for it (#1661)
+  const [accessSettledFor, setAccessSettledFor] = useState<string | null>(null);
+  const productAccessSettled = accessSettledFor === productId;
   useEffect(() => {
     setProductWritable(null);
-    if (!productId || !product?.id) return;
+    if (!productId) return;
     let cancelled = false;
     (async () => {
       try {
@@ -768,11 +825,14 @@ export default function DataProductDetails() {
           setProductWritable(res.data.can_write);
         }
       } catch { /* unknown: the write routes still check */ }
+      finally {
+        if (!cancelled) setAccessSettledFor(productId);
+      }
     })();
     return () => {
       cancelled = true;
     };
-  }, [productId, product?.id, get]);
+  }, [productId, get]);
 
   useEffect(() => {
     if (!productId) return;
@@ -1365,45 +1425,17 @@ export default function DataProductDetails() {
   const shouldShowSection = (section: string): boolean =>
     shouldShowSectionForViewMode(viewMode, section);
 
-  if (loading || permissionsLoading) {
-    return (
-      <div className="py-6 space-y-6">
-        <DetailHeaderSkeleton actionButtons={6} leftControls={2} />
-        <div className="space-y-3">
-          <div className="flex items-center gap-3">
-            <SkeletonLine height="h-9" width="w-9" className="rounded" />
-            <SkeletonLine height="h-8" width="w-80" />
-            <SkeletonLine height="h-5" width="w-20" />
-          </div>
-          <SkeletonLine height="h-4" width="w-2/3" />
-        </div>
-        <PanelSkeleton rows={3} rowHeight="h-12" />
-        <PanelSkeleton rows={2} rowHeight="h-10" />
-        <div className="border rounded-lg">
-          <div className="p-6 border-b">
-            <div className="flex items-center gap-2">
-              <SkeletonLine height="h-5" width="w-5" />
-              <SkeletonLine height="h-5" width="w-40" />
-            </div>
-          </div>
-          <TableSkeleton columns={5} rows={3} bordered={false} />
-        </div>
-        <PanelSkeleton rows={3} rowHeight="h-10" />
-        <PanelSkeleton rows={2} rowHeight="h-10" />
-      </div>
-    );
-  }
-
-  if (error) {
+  if (error || readDenied) {
     return (
       <Alert variant="destructive">
         <AlertCircle className="h-4 w-4" />
-        <AlertDescription>{error}</AlertDescription>
+        <AlertDescription>{readDenied ? t('data-products:permissions.noView') : error}</AlertDescription>
       </Alert>
     );
   }
 
-  if (!product) {
+  // Settled without a product: not found (404)
+  if (!product && !loading) {
     return (
       <Alert>
         <AlertDescription>{t('data-products:details.notFound')}</AlertDescription>
@@ -1411,7 +1443,18 @@ export default function DataProductDetails() {
     );
   }
 
+  // Until the product has loaded, the page renders a sample in skeleton mode
+  // and its panels already load (#1661)
+  const pending = !product;
+  const shown = product ?? SAMPLE_PRODUCT;
+  // Actions wait for the permissions, the product's status and the caller's
+  // access to it, so none shows (or shows enabled) before they're known
+  const actionsPending = pending || permissionsLoading || (!canAdmin && !productAccessSettled);
+  // Sections with edit buttons (canModify) wait for the same
+  const sectionsPending = actionsPending;
+
   return (
+    <EntityLoadProvider status={pending ? 'loading' : 'loaded'} entityId={productId}>
     <div className="py-6 space-y-6">
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-2">
@@ -1456,11 +1499,11 @@ export default function DataProductDetails() {
             </Button>
           </div>
         </div>
-        <div className="flex items-center gap-2">
+        <ContentSkeleton loading={actionsPending} announce={false} contentClassName="flex items-center gap-2">
           <Button variant="outline" onClick={() => setIsRequestDialogOpen(true)} size="sm">
             <KeyRound className="mr-2 h-4 w-4" /> {t('data-products:details.actions.requestAccess')}
           </Button>
-          {isProductActive(product.status) && canApproveProductLifecycle && (
+          {isProductActive(shown.status) && canApproveProductLifecycle && (
             <Button
               variant="outline"
               size="sm"
@@ -1473,12 +1516,12 @@ export default function DataProductDetails() {
               <ShieldCheck className="mr-2 h-4 w-4" /> {t('data-products:details.actions.certify')}
             </Button>
           )}
-          {isProductActive(product.status) && canWrite && (
+          {isProductActive(shown.status) && canWrite && (
             <Button
               variant="outline"
               size="sm"
               onClick={() => {
-                const cur = (product.publication_scope || 'none') as PublicationScope;
+                const cur = (shown.publication_scope || 'none') as PublicationScope;
                 setSelectedPublishScope(cur === 'none' ? 'organization' : cur);
                 setPublishDialogOpen(true);
               }}
@@ -1578,11 +1621,11 @@ export default function DataProductDetails() {
               <Trash2 className="mr-2 h-4 w-4" /> {t('data-products:details.delete')}
             </Button>
           )}
-        </div>
+        </ContentSkeleton>
       </div>
 
       {/* Personal Draft Banner */}
-      {isPersonalDraft && (
+      {!actionsPending && isPersonalDraft && (
         <Alert className="bg-blue-50 border-blue-300 dark:bg-blue-950 dark:border-blue-800">
           <AlertCircle className="h-4 w-4 text-blue-600 dark:text-blue-400" />
           <AlertDescription className="text-blue-800 dark:text-blue-200">
@@ -1592,7 +1635,7 @@ export default function DataProductDetails() {
       )}
 
       {/* Not an owner: can read, can't edit (#1613) */}
-      {showNotOwnerHint && (
+      {!actionsPending && showNotOwnerHint && (
         <Alert data-testid="product-not-owner-hint">
           <AlertCircle className="h-4 w-4" />
           <AlertDescription>
@@ -1604,11 +1647,11 @@ export default function DataProductDetails() {
       )}
 
       {/* Read-Only Banner */}
-      {isReadOnly && (
+      {!actionsPending && isReadOnly && (
         <Alert className="bg-yellow-50 border-yellow-300 dark:bg-yellow-950 dark:border-yellow-800">
           <AlertCircle className="h-4 w-4 text-yellow-600 dark:text-yellow-400" />
           <AlertDescription className="text-yellow-800 dark:text-yellow-200">
-            <strong>{t('data-products:details.banners.readOnlyTitle')}</strong> - {t('data-products:details.banners.readOnlyMessage', { status: product?.status?.toLowerCase() })}
+            <strong>{t('data-products:details.banners.readOnlyTitle')}</strong> - {t('data-products:details.banners.readOnlyMessage', { status: shown.status?.toLowerCase() })}
           </AlertDescription>
         </Alert>
       )}
@@ -1617,21 +1660,22 @@ export default function DataProductDetails() {
       <div className="grid grid-cols-1 lg:grid-cols-[1fr_300px] gap-6 items-start">
         {/* Basic Info Card */}
         <Card>
+        <ContentSkeleton loading={sectionsPending}>
           <CardHeader>
             <div className="flex items-start justify-between gap-4">
               <div className="min-w-0 flex-1">
                 <CardTitle className="text-2xl font-bold flex items-center">
                   <Package className="mr-3 h-7 w-7 text-primary shrink-0" />
-                  <span className="truncate">{product.name || t('data-products:details.unnamedProduct')}</span>
+                  <span className="truncate">{shown.name || t('data-products:details.unnamedProduct')}</span>
                 </CardTitle>
                 <CardDescription className="pt-1">
-                  {product.description?.purpose || t('data-products:details.noDescription')}
+                  {shown.description?.purpose || t('data-products:details.noDescription')}
                 </CardDescription>
               </div>
               <div className="flex items-end gap-5 shrink-0">
                 <div className="flex flex-col items-center gap-1">
-                  <Badge variant={getStatusColor(product.status)}>
-                    {product.status || '—'}
+                  <Badge variant={getStatusColor(shown.status)}>
+                    {shown.status || '—'}
                   </Badge>
                   <span className="text-[10px] uppercase tracking-wide text-muted-foreground">{t('data-products:details.coreMetadata.status')}</span>
                 </div>
@@ -1662,33 +1706,33 @@ export default function DataProductDetails() {
           <CardContent className="space-y-3">
             <DeprecationNotice
               entityType="data_product"
-              status={product.status}
-              reason={product.deprecation_reason}
-              sunsetDate={product.sunset_date}
-              replacementId={product.replacement_product_id}
+              status={shown.status}
+              reason={shown.deprecation_reason}
+              sunsetDate={shown.sunset_date}
+              replacementId={shown.replacement_product_id}
             />
             <div className="grid md:grid-cols-3 gap-x-6 gap-y-2">
               <div className="flex items-center gap-2">
                 <Label className="text-xs text-muted-foreground min-w-[4rem]">{t('data-products:details.coreMetadata.version')}:</Label>
-                {product.version ? (
-                  <Badge variant="outline" className="text-xs">{product.version}</Badge>
+                {shown.version ? (
+                  <Badge variant="outline" className="text-xs">{shown.version}</Badge>
                 ) : (
                   <span className="text-xs text-muted-foreground">—</span>
                 )}
               </div>
               <ProductDomainBadges
-                product={product}
+                product={shown}
                 onDomainClick={(domainId) => navigate(`/settings/data-domains/${domainId}`)}
               />
               <div className="flex items-center gap-2">
                 <Label className="text-xs text-muted-foreground min-w-[4rem]">{t('data-products:details.coreMetadata.project')}:</Label>
-                {(product as any).project_id && product.project_name ? (
+                {(shown as any).project_id && shown.project_name ? (
                   <span
                     className="text-xs cursor-pointer text-primary hover:underline truncate"
-                    onClick={() => navigate(`/projects/${(product as any).project_id}`)}
-                    title={`Project ID: ${(product as any).project_id}`}
+                    onClick={() => navigate(`/projects/${(shown as any).project_id}`)}
+                    title={`Project ID: ${(shown as any).project_id}`}
                   >
-                    {product.project_name}
+                    {shown.project_name}
                   </span>
                 ) : (
                   <span className="text-xs text-muted-foreground">—</span>
@@ -1696,21 +1740,21 @@ export default function DataProductDetails() {
               </div>
               <div className="flex items-center gap-2">
                 <Label className="text-xs text-muted-foreground min-w-[4rem]">{t('data-products:details.coreMetadata.tenant')}:</Label>
-                {product.tenant ? (
-                  <span className="text-xs text-muted-foreground truncate">{product.tenant}</span>
+                {shown.tenant ? (
+                  <span className="text-xs text-muted-foreground truncate">{shown.tenant}</span>
                 ) : (
                   <span className="text-xs text-muted-foreground">—</span>
                 )}
               </div>
               <div className="flex items-center gap-2">
                 <Label className="text-xs text-muted-foreground min-w-[4rem]">{t('data-products:details.coreMetadata.ownerTeam')}:</Label>
-                {product.owner_team_id && product.owner_team_name ? (
+                {shown.owner_team_id && shown.owner_team_name ? (
                   <span
                     className="text-xs cursor-pointer text-primary hover:underline truncate"
-                    onClick={() => navigate(`/teams/${product.owner_team_id}`)}
-                    title={`Team ID: ${product.owner_team_id}`}
+                    onClick={() => navigate(`/teams/${shown.owner_team_id}`)}
+                    title={`Team ID: ${shown.owner_team_id}`}
                   >
-                    {product.owner_team_name}
+                    {shown.owner_team_name}
                   </span>
                 ) : (
                   <span className="text-xs text-muted-foreground">—</span>
@@ -1718,36 +1762,36 @@ export default function DataProductDetails() {
               </div>
               <div className="flex items-center gap-2">
                 <Label className="text-xs text-muted-foreground min-w-[4rem]">{t('data-products:details.coreMetadata.apiVersion')}:</Label>
-                {product.apiVersion ? (
-                  <Badge variant="outline" className="text-xs">{product.apiVersion}</Badge>
+                {shown.apiVersion ? (
+                  <Badge variant="outline" className="text-xs">{shown.apiVersion}</Badge>
                 ) : (
                   <span className="text-xs text-muted-foreground">—</span>
                 )}
               </div>
               <div className="flex items-center gap-2">
                 <Label className="text-xs text-muted-foreground min-w-[4rem]">{t('data-products:details.coreMetadata.created')}:</Label>
-                {product.created_at ? (
-                  <span className="text-xs text-muted-foreground truncate">{formatDate(product.created_at)}</span>
+                {shown.created_at ? (
+                  <span className="text-xs text-muted-foreground truncate">{formatDate(shown.created_at)}</span>
                 ) : (
                   <span className="text-xs text-muted-foreground">—</span>
                 )}
               </div>
               <div className="flex items-center gap-2">
                 <Label className="text-xs text-muted-foreground min-w-[4rem]">{t('data-products:details.coreMetadata.updated')}:</Label>
-                {product.updated_at ? (
-                  <span className="text-xs text-muted-foreground truncate">{formatDate(product.updated_at)}</span>
+                {shown.updated_at ? (
+                  <span className="text-xs text-muted-foreground truncate">{formatDate(shown.updated_at)}</span>
                 ) : (
                   <span className="text-xs text-muted-foreground">—</span>
                 )}
               </div>
               <div className="flex items-center gap-2">
                 <Label className="text-xs text-muted-foreground min-w-[4rem]">{t('data-products:details.coreMetadata.certification')}:</Label>
-                {(product.certification_level || product.inherited_certification_level) ? (
+                {(shown.certification_level || shown.inherited_certification_level) ? (
                   <CertificationBadge
-                    certificationLevel={product.certification_level}
-                    inheritedCertificationLevel={product.inherited_certification_level}
-                    certifiedAt={product.certified_at}
-                    certifiedBy={product.certified_by}
+                    certificationLevel={shown.certification_level}
+                    inheritedCertificationLevel={shown.inherited_certification_level}
+                    certifiedAt={shown.certified_at}
+                    certifiedBy={shown.certified_by}
                     levels={certificationLevels}
                     size="sm"
                   />
@@ -1757,11 +1801,11 @@ export default function DataProductDetails() {
               </div>
               <div className="flex items-center gap-2">
                 <Label className="text-xs text-muted-foreground min-w-[4rem]">{t('data-products:details.coreMetadata.publishedLabel')}:</Label>
-                {product.publication_scope && product.publication_scope !== 'none' ? (
+                {shown.publication_scope && shown.publication_scope !== 'none' ? (
                   <PublicationScopeBadge
-                    scope={product.publication_scope as PublicationScope}
-                    publishedAt={product.published_at}
-                    publishedBy={product.published_by}
+                    scope={shown.publication_scope as PublicationScope}
+                    publishedAt={shown.published_at}
+                    publishedBy={shown.published_by}
                     size="sm"
                   />
                 ) : (
@@ -1775,8 +1819,8 @@ export default function DataProductDetails() {
                 <div className="flex-1 min-w-0">
                   <Label className="text-xs text-muted-foreground mb-1.5 block">{t('data-products:details.coreMetadata.tags')}:</Label>
                   <div className="flex flex-wrap gap-1">
-                    {(product.tags || []).length > 0 ? (
-                      (product.tags || []).map((tag, index) => (
+                    {(shown.tags || []).length > 0 ? (
+                      (shown.tags || []).map((tag, index) => (
                         <TagChip key={index} tag={tag} size="sm" />
                       ))
                     ) : (
@@ -1795,6 +1839,7 @@ export default function DataProductDetails() {
               </div>
             </div>
           </CardContent>
+        </ContentSkeleton>
         </Card>
 
         {/* Sidebar: Contacts only */}
@@ -1802,19 +1847,20 @@ export default function DataProductDetails() {
           {/* Contacts */}
           {(() => {
             // Determine contact source for fallback indicator
-            const ownerContacts = product.team?.members?.filter(
+            const ownerContacts = shown.team?.members?.filter(
               (m) => m.role && ['owner', 'data owner', 'data steward', 'steward'].includes(m.role.toLowerCase())
             );
             const contactSource = sidebarOwners.length > 0
               ? 'owners'
               : (ownerContacts && ownerContacts.length > 0)
                 ? 'imported'
-                : product.owner_team_name
+                : shown.owner_team_name
                   ? 'team_only'
                   : 'none';
 
             return (
               <Card>
+        <ContentSkeleton loading={pending} announce={false}>
                 <CardHeader className="pb-3">
                   <CardTitle className="text-sm font-medium">{t('data-products:details.contacts.title')}</CardTitle>
                   {contactSource === 'imported' && (
@@ -1865,11 +1911,11 @@ export default function DataProductDetails() {
                     <div className="flex items-center gap-2">
                       <Avatar className="h-8 w-8">
                         <AvatarFallback className="text-xs bg-primary/10 text-primary">
-                          {product.owner_team_name!.split(/\s+/).slice(0, 2).map((p) => p[0].toUpperCase()).join('')}
+                          {shown.owner_team_name!.split(/\s+/).slice(0, 2).map((p) => p[0].toUpperCase()).join('')}
                         </AvatarFallback>
                       </Avatar>
                       <div className="min-w-0">
-                        <div className="text-sm font-medium truncate">{product.owner_team_name}</div>
+                        <div className="text-sm font-medium truncate">{shown.owner_team_name}</div>
                         <div className="text-xs text-muted-foreground">{t('data-products:details.contacts.teamRole')}</div>
                       </div>
                     </div>
@@ -1878,7 +1924,8 @@ export default function DataProductDetails() {
                     <span className="text-xs text-muted-foreground">{t('data-products:details.contacts.noContactsAssigned')}</span>
                   )}
                 </CardContent>
-              </Card>
+              </ContentSkeleton>
+        </Card>
             );
           })()}
         </div>
@@ -1886,9 +1933,10 @@ export default function DataProductDetails() {
 
       {/* Deliverables (Output Ports) – primary composition surface */}
       <Card>
+        <ContentSkeleton loading={sectionsPending} announce={false}>
         <CardHeader>
           <CardTitle className="flex items-center justify-between">
-            <span>{t('data-products:details.deliverables.titleWithCount', { count: product.outputPorts?.length || 0 })}</span>
+            <span>{t('data-products:details.deliverables.titleWithCount', { count: shown.outputPorts?.length || 0 })}</span>
             {canModify && <Button size="sm" onClick={() => setIsOutputPortDialogOpen(true)}><Plus className="mr-2 h-4 w-4" />{t('data-products:details.deliverables.addDeliverable')}</Button>}
           </CardTitle>
           <CardDescription>
@@ -1896,9 +1944,9 @@ export default function DataProductDetails() {
           </CardDescription>
         </CardHeader>
         <CardContent>
-          {product.outputPorts && product.outputPorts.length > 0 ? (
+          {shown.outputPorts && shown.outputPorts.length > 0 ? (
             <div className="space-y-3">
-              {product.outputPorts.map((port, idx) => (
+              {shown.outputPorts.map((port, idx) => (
                 <div key={port.id || idx} className="border rounded-lg p-4">
                   <div className="flex items-start justify-between">
                     <div className="flex-1 space-y-2">
@@ -1997,11 +2045,13 @@ export default function DataProductDetails() {
             </p>
           )}
         </CardContent>
-      </Card>
+      </ContentSkeleton>
+        </Card>
 
       {/* ODPS Structured Description */}
-      {product.description && (
+      {shown.description && (
         <Card>
+        <ContentSkeleton loading={sectionsPending} announce={false}>
           <CardHeader>
             <CardTitle className="flex items-center justify-between">
               <span className="flex items-center">
@@ -2012,25 +2062,26 @@ export default function DataProductDetails() {
             </CardTitle>
           </CardHeader>
           <CardContent className="space-y-4">
-            {product.description.purpose && (
+            {shown.description.purpose && (
               <div>
                 <Label>{t('data-products:details.description.purposeLabel')}:</Label>
-                <p className="text-sm mt-1">{product.description.purpose}</p>
+                <p className="text-sm mt-1">{shown.description.purpose}</p>
               </div>
             )}
-            {product.description.limitations && (
+            {shown.description.limitations && (
               <div>
                 <Label>{t('data-products:details.description.limitationsLabel')}:</Label>
-                <p className="text-sm mt-1">{product.description.limitations}</p>
+                <p className="text-sm mt-1">{shown.description.limitations}</p>
               </div>
             )}
-            {product.description.usage && (
+            {shown.description.usage && (
               <div>
                 <Label>{t('data-products:details.description.usageLabel')}:</Label>
-                <p className="text-sm mt-1">{product.description.usage}</p>
+                <p className="text-sm mt-1">{shown.description.usage}</p>
               </div>
             )}
           </CardContent>
+        </ContentSkeleton>
         </Card>
       )}
 
@@ -2063,16 +2114,17 @@ export default function DataProductDetails() {
       {/* Consumables (Input Ports) */}
       {shouldShowSection('consumables') && (
         <Card>
+        <ContentSkeleton loading={sectionsPending} announce={false}>
           <CardHeader>
             <CardTitle className="flex items-center justify-between">
-              <span>{t('data-products:details.consumables.titleWithCount', { count: product.inputPorts?.length || 0 })}</span>
+              <span>{t('data-products:details.consumables.titleWithCount', { count: shown.inputPorts?.length || 0 })}</span>
               {canModify && <Button size="sm" onClick={() => setIsInputPortDialogOpen(true)}><Plus className="mr-2 h-4 w-4" />{t('data-products:details.consumables.addConsumable')}</Button>}
             </CardTitle>
           </CardHeader>
           <CardContent>
-            {product.inputPorts && product.inputPorts.length > 0 ? (
+            {shown.inputPorts && shown.inputPorts.length > 0 ? (
               <div className="space-y-2">
-                {product.inputPorts.map((port, idx) => (
+                {shown.inputPorts.map((port, idx) => (
                   <div key={idx} className="flex items-start justify-between border rounded p-3">
                     <div className="flex-1">
                       <div className="font-medium">{port.name} (v{port.version})</div>
@@ -2125,23 +2177,25 @@ export default function DataProductDetails() {
               <p className="text-sm text-muted-foreground">{t('data-products:details.consumables.noConsumables')}</p>
             )}
           </CardContent>
+        </ContentSkeleton>
         </Card>
       )}
 
       {/* Management Ports Section (NEW in ODPS v1.0.0) */}
       {shouldShowSection('management-ports') && (
       <Card>
+        <ContentSkeleton loading={sectionsPending} announce={false}>
         <CardHeader>
           <CardTitle className="flex items-center justify-between">
-            <span>{t('data-products:details.managementPorts.titleWithCount', { count: product.managementPorts?.length || 0 })}</span>
+            <span>{t('data-products:details.managementPorts.titleWithCount', { count: shown.managementPorts?.length || 0 })}</span>
             {canModify && <Button size="sm" onClick={() => setIsManagementPortDialogOpen(true)}><Plus className="mr-2 h-4 w-4" />{t('data-products:details.managementPorts.addManagementPort')}</Button>}
           </CardTitle>
           <CardDescription>{t('data-products:details.managementPorts.subtitle')}</CardDescription>
         </CardHeader>
         <CardContent>
-          {product.managementPorts && product.managementPorts.length > 0 ? (
+          {shown.managementPorts && shown.managementPorts.length > 0 ? (
             <div className="space-y-2">
-              {product.managementPorts.map((port, idx) => (
+              {shown.managementPorts.map((port, idx) => (
                 <div key={idx} className="flex items-start justify-between border rounded p-3">
                   <div className="flex-1">
                     <div className="font-medium">{port.name}</div>
@@ -2177,21 +2231,22 @@ export default function DataProductDetails() {
             <p className="text-sm text-muted-foreground">{t('data-products:details.managementPorts.noManagementPorts')}</p>
           )}
         </CardContent>
-      </Card>
+      </ContentSkeleton>
+        </Card>
       )}
 
       {/* ODPS Team Metadata (read-only provenance) */}
-      {shouldShowSection('team') && product.team?.members && product.team.members.length > 0 && (
+      {shouldShowSection('team') && shown.team?.members && shown.team.members.length > 0 && (
       <Card>
         <CardHeader>
           <CardTitle className="flex items-center justify-between">
-            <span>{t('data-products:details.teamMetadata.titleWithCount', { count: product.team.members.length })}</span>
+            <span>{t('data-products:details.teamMetadata.titleWithCount', { count: shown.team.members.length })}</span>
           </CardTitle>
           <p className="text-sm text-muted-foreground">{t('data-products:details.teamMetadata.subtitle')}</p>
         </CardHeader>
         <CardContent>
           <div className="space-y-2">
-            {product.team.members.map((member, idx) => (
+            {shown.team.members.map((member, idx) => (
               <div key={idx} className="flex items-center gap-3 p-3 border rounded-lg">
                 <Badge variant="outline">{member.role || t('data-products:details.teamMetadata.defaultRole')}</Badge>
                 <span className="text-sm">{member.name || member.username}</span>
@@ -2205,16 +2260,17 @@ export default function DataProductDetails() {
       {/* Support Channels */}
       {shouldShowSection('support-channels') && (
       <Card>
+        <ContentSkeleton loading={sectionsPending} announce={false}>
         <CardHeader>
           <CardTitle className="flex items-center justify-between">
-            <span>{t('data-products:details.supportChannels.titleWithCount', { count: product.support?.length || 0 })}</span>
+            <span>{t('data-products:details.supportChannels.titleWithCount', { count: shown.support?.length || 0 })}</span>
             {canModify && <Button size="sm" onClick={() => setIsSupportChannelDialogOpen(true)}><Plus className="mr-2 h-4 w-4" />{t('data-products:details.supportChannels.addChannel')}</Button>}
           </CardTitle>
         </CardHeader>
         <CardContent>
-          {product.support && product.support.length > 0 ? (
+          {shown.support && shown.support.length > 0 ? (
             <div className="space-y-2">
-              {product.support.map((channel, idx) => (
+              {shown.support.map((channel, idx) => (
                 <div key={idx} className="flex items-start justify-between border rounded p-3">
                   <div className="flex-1">
                     <div className="font-medium">{channel.channel}</div>
@@ -2250,22 +2306,23 @@ export default function DataProductDetails() {
             <p className="text-sm text-muted-foreground">{t('data-products:details.supportChannels.noChannels')}</p>
           )}
         </CardContent>
-      </Card>
+      </ContentSkeleton>
+        </Card>
       )}
 
       {/* Authoritative Definitions (read-only provenance from imported product YAML).
           Large-view only, mirroring the contract detail view. */}
-      {shouldShowSection('authoritative-definitions') && product.authoritativeDefinitions && product.authoritativeDefinitions.length > 0 && (
+      {shouldShowSection('authoritative-definitions') && shown.authoritativeDefinitions && shown.authoritativeDefinitions.length > 0 && (
       <Card>
         <CardHeader>
           <CardTitle className="flex items-center justify-between">
-            <span>Authoritative Definitions ({product.authoritativeDefinitions.length})</span>
+            <span>Authoritative Definitions ({shown.authoritativeDefinitions.length})</span>
           </CardTitle>
           <CardDescription>ODPS authoritative sources for this product</CardDescription>
         </CardHeader>
         <CardContent>
           <div className="space-y-2">
-            {product.authoritativeDefinitions.map((def, idx) => (
+            {shown.authoritativeDefinitions.map((def, idx) => (
               <div key={idx} className="border rounded p-3">
                 <Badge variant="outline">{def.type}</Badge>
                 <div className="text-sm mt-1">
@@ -2284,17 +2341,17 @@ export default function DataProductDetails() {
           returns customProperties as an array of {property, value}; null values
           may arrive as the literal string "null" from the importer, so treat
           both null and "null" as empty. */}
-      {shouldShowSection('custom-properties') && product.customProperties && product.customProperties.length > 0 && (
+      {shouldShowSection('custom-properties') && shown.customProperties && shown.customProperties.length > 0 && (
       <Card>
         <CardHeader>
           <CardTitle className="flex items-center justify-between">
-            <span>Custom Properties ({product.customProperties.length})</span>
+            <span>Custom Properties ({shown.customProperties.length})</span>
           </CardTitle>
           <CardDescription>Additional metadata from the imported product profile</CardDescription>
         </CardHeader>
         <CardContent>
           <div className="space-y-2">
-            {product.customProperties.map((prop, idx) => {
+            {shown.customProperties.map((prop, idx) => {
               const v = prop.value;
               const isEmpty = v === null || v === undefined || v === '' || v === 'null';
               const display = isEmpty ? null : (typeof v === 'object' ? JSON.stringify(v) : String(v));
@@ -2368,15 +2425,15 @@ export default function DataProductDetails() {
           objectId={productId!}
           canAssign={canModify}
           className="mb-6"
-          importedContacts={product.team?.members?.map((m) => ({
+          importedContacts={product?.team?.members?.map((m) => ({
             username: m.username,
             name: m.name,
             role: m.role,
             description: m.description,
           }))}
           importedContactsLabel={t('data-products:details.contacts.importedContactsLabel')}
-          ownerTeamId={product.owner_team_id}
-          ownerTeamName={product.owner_team_name}
+          ownerTeamId={product?.owner_team_id}
+          ownerTeamName={product?.owner_team_name}
         />
       )}
 
@@ -2416,8 +2473,11 @@ export default function DataProductDetails() {
         <EntityQualityPanel entityId={productId!} entityType="data_product" productAggregation />
       )}
 
+      {/* Dialogs work on the loaded product */}
+      {product && (
+      <>
       {/* Lineage Editor */}
-      {productId && product && (
+      {productId && (
         <LineageEditor
           isOpen={isLineageEditorOpen}
           onOpenChange={setIsLineageEditorOpen}
@@ -2597,6 +2657,9 @@ export default function DataProductDetails() {
         isSubmitting={lifecycleActionSubmitting}
         onConfirm={handleDirectPublish}
       />
+      </>
+      )}
     </div>
+    </EntityLoadProvider>
   );
 }

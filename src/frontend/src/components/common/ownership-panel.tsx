@@ -26,6 +26,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { useApi } from '@/hooks/use-api';
 import { useToast } from '@/hooks/use-toast';
+import { useLoadErrorToast } from '@/components/common/entity-load-context';
 import { useTranslation } from 'react-i18next';
 import type { BusinessOwnerRead, OwnerObjectType } from '@/types/business-owner';
 import { ContentSkeleton } from '@/components/common/content-skeleton';
@@ -107,6 +108,7 @@ export function OwnershipPanel({
   const { t } = useTranslation(['business-owners', 'common']);
   const { get: apiGet, post: apiPost } = useApi();
   const { toast } = useToast();
+  const loadErrorToast = useLoadErrorToast();
 
   const fetchOwners = useCallback(async () => {
     setIsLoading(true);
@@ -119,13 +121,13 @@ export function OwnershipPanel({
       setCurrentOwners(all.filter((o) => o.is_active));
       setPreviousOwners(all.filter((o) => !o.is_active));
     } catch (err: any) {
-      toast({ variant: 'destructive', title: t('messages.errorFetching'), description: err.message });
+      loadErrorToast({ variant: 'destructive', title: t('messages.errorFetching'), description: err.message });
       setCurrentOwners([]);
       setPreviousOwners([]);
     } finally {
       setIsLoading(false);
     }
-  }, [objectType, objectId, apiGet, toast, t]);
+  }, [objectType, objectId, apiGet, loadErrorToast, t]);
 
   useEffect(() => {
     if (objectId) fetchOwners();

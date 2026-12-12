@@ -12,6 +12,7 @@ import { Plus, RefreshCcw, Eye, Trash2, FileText, LinkIcon, Paperclip, Pencil, S
 import FilePreviewDialog from '@/components/preview/file-preview-dialog';
 import { assetAccessErrorText, responseErrorText } from '@/lib/asset-access-error';
 import { useToast } from '@/hooks/use-toast';
+import { useLoadErrorToast } from '@/components/common/entity-load-context';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
 import MarkdownViewer from '@/components/ui/markdown-viewer';
 import EntityInfoDialog from '@/components/metadata/entity-info-dialog';
@@ -46,6 +47,7 @@ interface Props {
 
 const EntityMetadataPanel: React.FC<Props> = ({ entityId, entityType }) => {
   const { toast } = useToast();
+  const loadErrorToast = useLoadErrorToast();
   const { t } = useTranslation(['metadata', 'common']);
 
   const [richTexts, setRichTexts] = React.useState<RichTextItem[]>([]);
@@ -138,11 +140,11 @@ const EntityMetadataPanel: React.FC<Props> = ({ entityId, entityType }) => {
       setDocuments(sortByLevel(Array.isArray(docs) ? docs : []));
       setAttachments(Array.isArray(att) ? att : []);
     } catch (e: any) {
-      toast({ title: t('messages.loadFailed'), description: e.message, variant: 'destructive' });
+      loadErrorToast({ title: t('messages.loadFailed'), description: e.message, variant: 'destructive' });
     } finally {
       setLoading(false);
     }
-  }, [entityId, entityType, toast]);
+  }, [entityId, entityType, loadErrorToast]);
 
   React.useEffect(() => { fetchMetadata(); }, [fetchMetadata]);
 

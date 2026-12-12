@@ -1,4 +1,4 @@
-import { useEffect, useState, useCallback, useMemo } from 'react'
+import { useEffect, useState, useCallback, useMemo, useRef } from 'react'
 import { buildContractMetadataUpdate } from '@/lib/contract-metadata-payload'
 import { contractDomainErrorText } from '@/lib/contract-domain-error'
 import { useParams, useNavigate, useLocation } from 'react-router-dom'
@@ -9,12 +9,6 @@ import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { AlertCircle, Download, Pencil, Trash2, ArrowLeft, FileText, KeyRound, CopyPlus, Plus, Shapes, Columns2, Database, Sparkles, Package, ShieldCheck, Globe, Link2 } from 'lucide-react'
-import {
-  DetailHeaderSkeleton,
-  PanelSkeleton,
-  SkeletonLine,
-  TableSkeleton,
-} from '@/components/common/list-view-skeleton'
 import { Badge } from '@/components/ui/badge'
 import { Label } from '@/components/ui/label'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
@@ -64,6 +58,7 @@ import VersionNavigator from '@/components/common/version-navigator'
 import { contractActionErrorText } from '@/lib/contract-action-error'
 import type { DataProduct } from '@/types/data-product'
 import { ContentSkeleton } from '@/components/common/content-skeleton'
+import { EntityLoadProvider } from '@/components/common/entity-load-context'
 import type { DataProfilingRun } from '@/types/data-contract'
 import { useCopilotContext } from '@/hooks/use-copilot-context'
 import { useApi } from '@/hooks/use-api'
@@ -237,6 +232,23 @@ const getStatusColor = (status: string | undefined): 'default' | 'secondary' | '
 const LINKED_PRODUCTS_SAMPLE: DataProduct[] = [
   { apiVersion: 'v1.0.0', kind: 'DataProduct', id: 'sample-1', status: 'active', name: 'Sample data product', version: '1.0.0', description: { purpose: 'A short sample purpose of this data product' } },
 ]
+
+// Stands in for the contract while it loads: the page renders its sections
+// from this sample in skeleton mode (ContentSkeleton), so the panels can mount
+// and fetch at once (#1661). Lists are kept short.
+const SAMPLE_CONTRACT: DataContract = {
+  id: 'sample',
+  kind: 'DataContract',
+  apiVersion: 'v3.1.0',
+  version: '1.0.0',
+  status: 'draft',
+  name: 'Sample data contract name',
+  description: { purpose: 'A short sample purpose of this data contract.' },
+  schema: [
+    { name: 'sample_table', physicalName: 'sample_table', properties: [] },
+    { name: 'second_table', physicalName: 'second_table', properties: [] },
+  ],
+} as unknown as DataContract
 
 export default function DataContractDetails() {
   const { t } = useTranslation(['data-contracts', 'common'])
@@ -574,17 +586,34 @@ export default function DataContractDetails() {
     return []
   }, [contractId])
 
+  // Contract id of the latest details request; responses for another id are dropped
+  const requestedIdRef = useRef<string | undefined>(undefined)
+
   const fetchDetails = async () => {
     if (!contractId) return
+    const requestedId = contractId
+    requestedIdRef.current = requestedId
     setLoading(true)
     setError(null)
+    // Another contract (e.g. after a version switch) shows the sample until it
+    // loads, from its first schema (the sample has fewer schemas than the last one)
+    if (contract?.id !== requestedId) setSelectedSchemaIndex(0)
+    setContract((prev) => (prev?.id === requestedId ? prev : null))
     setDynamicTitle(t('common:actions.loading', 'Loading...'))
     try {
       const [contractRes, linksRes] = await Promise.all([
         fetch(`/api/data-contracts/${contractId}`),
         fetch(`/api/semantic-links/entity/data_contract/${contractId}`)
       ])
+      // A response for a contract the page has since left
+      if (requestedIdRef.current !== requestedId) return
 
+      if (contractRes.status === 404) {
+        // The not-found state replaces the page (and its panels)
+        setContract(null)
+        setDynamicTitle(t('data-contracts:detailsView.errors.contractNotFound', 'Contract not found.'))
+        return
+      }
       if (!contractRes.ok) throw new Error(t('data-contracts:detailsView.errors.loadContractFailed', 'Failed to load contract'))
       const contractData: DataContract = await contractRes.json()
       console.log('[DEBUG] Contract data loaded:', {
@@ -603,6 +632,7 @@ export default function DataContractDetails() {
         const tmRes = await fetch(`/api/data-contracts/${contractId}/team-metadata`)
         if (tmRes.ok) {
           const tm = await tmRes.json()
+          if (requestedIdRef.current !== requestedId) return
           setTeamMetadata(tm || {})
           setTeamMetaName(tm?.name || '')
           setTeamMetaDesc(tm?.description || '')
@@ -611,6 +641,7 @@ export default function DataContractDetails() {
 
       if (linksRes.ok) {
         const linksData = await linksRes.json()
+        if (requestedIdRef.current !== requestedId) return
         setLinks(Array.isArray(linksData) ? linksData : [])
       } else {
         setLinks([])
@@ -619,10 +650,12 @@ export default function DataContractDetails() {
       // Schema and property semantic links are now fetched on-demand
       // when the user selects a schema (see fetchSchemaSemanticLinks)
     } catch (e) {
+      if (requestedIdRef.current !== requestedId) return
       setError(e instanceof Error ? e.message : t('data-contracts:detailsView.errors.loadFailed', 'Failed to load'))
+      setContract(null)
       setDynamicTitle(t('common:status.error', 'Error'))
     } finally {
-      setLoading(false)
+      if (requestedIdRef.current === requestedId) setLoading(false)
     }
   }
 
@@ -1680,58 +1713,51 @@ export default function DataContractDetails() {
     return shouldShowSection('linked-products')
   }
 
-  if (loading) {
-    return (
-      <div className="py-6 space-y-6">
-        <DetailHeaderSkeleton actionButtons={5} leftControls={2} />
-        <div className="space-y-3">
-          <div className="flex items-center gap-3">
-            <SkeletonLine height="h-9" width="w-9" className="rounded" />
-            <SkeletonLine height="h-8" width="w-80" />
-            <SkeletonLine height="h-5" width="w-20" />
-          </div>
-          <SkeletonLine height="h-4" width="w-2/3" />
-        </div>
-        <PanelSkeleton rows={3} rowHeight="h-10" />
-        <div className="border rounded-lg">
-          <div className="p-6 border-b">
-            <div className="flex items-center gap-2">
-              <SkeletonLine height="h-5" width="w-5" />
-              <SkeletonLine height="h-5" width="w-32" />
-            </div>
-          </div>
-          <TableSkeleton columns={6} rows={5} bordered={false} />
-        </div>
-        <PanelSkeleton rows={2} rowHeight="h-12" />
-        <PanelSkeleton rows={2} rowHeight="h-10" />
-      </div>
-    )
-  }
-  if (error || !contract) {
+  if (error) {
     return (
       <Alert variant="destructive">
         <AlertCircle className="h-4 w-4" />
-        <AlertDescription>{error || t('data-contracts:detailsView.errors.contractNotFound', 'Contract not found.')}</AlertDescription>
+        <AlertDescription>{error}</AlertDescription>
+      </Alert>
+    )
+  }
+  // Settled without a contract: not found (404)
+  if (!contract && !loading) {
+    return (
+      <Alert variant="destructive">
+        <AlertCircle className="h-4 w-4" />
+        <AlertDescription>{t('data-contracts:detailsView.errors.contractNotFound', 'Contract not found.')}</AlertDescription>
       </Alert>
     )
   }
 
-  const serversList = Array.isArray(contract.servers) ? contract.servers : (contract.servers ? [contract.servers] : [])
+  // Until the contract has loaded, the page renders a sample in skeleton mode
+  // and its panels already load (#1661)
+  const pending = !contract
+  const shown = contract ?? SAMPLE_CONTRACT
+  // Actions and edit buttons wait for the permissions and the contract's
+  // status, so none shows (or shows enabled) before they're known
+  const actionsPending = pending || permissionsLoading
+  const sectionsPending = actionsPending
+
+
+  const serversList = Array.isArray(shown.servers) ? shown.servers : (shown.servers ? [shown.servers] : [])
 
   const renderSchemaPropertiesTable = () => {
-    const schemaName = contract?.schema?.[selectedSchemaIndex]?.name || ''
+    const schemaName = shown.schema?.[selectedSchemaIndex]?.name || ''
     const props = schemaProperties[schemaName] || []
     const totalProps = schemaPropTotal[schemaName] || 0
     const currentPage = schemaPropPage[schemaName] || 0
     const totalPages = Math.ceil(totalProps / PROPS_PAGE_SIZE)
 
     // First page loading: placeholder rows in the real columns (DataTable isLoading)
-    const firstLoad = loadingSchemaProps && props.length === 0
+    // (also while the contract itself loads)
+    const firstLoad = pending || (loadingSchemaProps && props.length === 0)
     if (!firstLoad && props.length === 0 && totalProps === 0) return null
     return (
       <div className="space-y-2">
         <DataTable
-          columns={createSchemaPropertyColumns(contract, selectedSchemaIndex, propertyLinks, t)}
+          columns={createSchemaPropertyColumns(shown, selectedSchemaIndex, propertyLinks, t)}
           data={props}
           searchColumn="name"
           isLoading={firstLoad}
@@ -1750,6 +1776,7 @@ export default function DataContractDetails() {
   }
 
   return (
+    <EntityLoadProvider status={pending ? 'loading' : 'loaded'} entityId={contractId}>
     <div className="py-6 space-y-6">
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-4">
@@ -1795,7 +1822,7 @@ export default function DataContractDetails() {
             </Button>
           </div>
         </div>
-        <div className="flex items-center gap-2">
+        <ContentSkeleton loading={actionsPending} announce={false} contentClassName="flex items-center gap-2">
           {/* Lifecycle actions */}
           {contract && contractActions.approveReject && (
             <>
@@ -1803,7 +1830,7 @@ export default function DataContractDetails() {
               <Button size="sm" variant="destructive" onClick={handleReject}>{t('data-contracts:detailsView.header.reject', 'Reject')}</Button>
             </>
           )}
-          {contract && contract.status?.toLowerCase() === 'active' && canApproveContractLifecycle && (
+          {contract && shown.status?.toLowerCase() === 'active' && canApproveContractLifecycle && (
             <Button
               variant="outline"
               size="sm"
@@ -1817,13 +1844,13 @@ export default function DataContractDetails() {
             </Button>
           )}
           {contract &&
-            ['active', 'approved'].includes((contract.status || '').toLowerCase()) &&
+            ['active', 'approved'].includes((shown.status || '').toLowerCase()) &&
             canWriteContracts && (
               <Button
                 variant="outline"
                 size="sm"
                 onClick={() => {
-                  const cur = (contract.publication_scope || 'none') as PublicationScope
+                  const cur = (shown.publication_scope || 'none') as PublicationScope
                   setSelectedPublishScope(cur === 'none' ? 'organization' : cur)
                   setPublishDialogOpen(true)
                 }}
@@ -1872,20 +1899,20 @@ export default function DataContractDetails() {
           {contractActions.delete && (
             <Button variant="destructive" onClick={handleDelete} size="sm"><Trash2 className="mr-2 h-4 w-4" /> {t('common:actions.delete', 'Delete')}</Button>
           )}
-        </div>
+        </ContentSkeleton>
       </div>
 
       {/* Personal Draft Banner */}
-      {isPersonalDraft && (
+      {!actionsPending && isPersonalDraft && (
         <Alert className="bg-amber-50 border-amber-300 dark:bg-amber-950 dark:border-amber-800">
           <AlertCircle className="h-4 w-4 text-amber-600 dark:text-amber-400" />
           <AlertDescription className="text-amber-800 dark:text-amber-200">
             <strong>{t('data-contracts:detailsView.banners.personalDraftTitle', 'Personal Draft')}</strong> — {t('data-contracts:detailsView.banners.personalDraftText', 'Only visible to you. Commit to share with your team.')}
-            {contract?.parentContractId && (
+            {shown.parentContractId && (
               <span className="ml-2 text-sm">
                 {t('data-contracts:detailsView.banners.basedOn', 'Based on')}{' '}
-                <Button variant="link" className="h-auto p-0 text-amber-700 dark:text-amber-300" onClick={() => navigate(`${listPath}/${contract.parentContractId}`)}>
-                  v{contract?.version?.replace('-draft', '') || 'parent'}
+                <Button variant="link" className="h-auto p-0 text-amber-700 dark:text-amber-300" onClick={() => navigate(`${listPath}/${shown.parentContractId}`)}>
+                  v{shown.version?.replace('-draft', '') || 'parent'}
                 </Button>
               </span>
             )}
@@ -1894,37 +1921,38 @@ export default function DataContractDetails() {
       )}
 
       {/* Read-Only Banner (for active+ contracts that aren't personal drafts) */}
-      {isReadOnly && !isPersonalDraft && (
+      {!actionsPending && isReadOnly && !isPersonalDraft && (
         <Alert className="bg-blue-50 border-blue-300 dark:bg-blue-950 dark:border-blue-800">
           <AlertCircle className="h-4 w-4 text-blue-600 dark:text-blue-400" />
           <AlertDescription className="text-blue-800 dark:text-blue-200">
-            <strong>{t('data-contracts:detailsView.banners.readOnlyTitle', 'Read-Only')}</strong> — {t('data-contracts:detailsView.banners.readOnlyText', 'This contract is {{status}}. Clone to create a new version for editing.', { status: contract?.status?.toLowerCase() })}
+            <strong>{t('data-contracts:detailsView.banners.readOnlyTitle', 'Read-Only')}</strong> — {t('data-contracts:detailsView.banners.readOnlyText', 'This contract is {{status}}. Clone to create a new version for editing.', { status: shown.status?.toLowerCase() })}
           </AlertDescription>
         </Alert>
       )}
 
       {/* Core Metadata Card */}
       <Card>
+        <ContentSkeleton loading={sectionsPending}>
         <CardHeader>
           <div className="flex items-start justify-between gap-4">
             <div className="min-w-0 flex-1">
               <CardTitle className="text-2xl font-bold flex items-center">
                 <FileText className="mr-3 h-7 w-7 text-primary shrink-0" />
-                <span className="truncate">{contract.name}</span>
+                <span className="truncate">{shown.name}</span>
               </CardTitle>
               <CardDescription className="pt-1">
-                {contract.description?.purpose || t('data-contracts:details.noDescription', 'No description provided')}
+                {shown.description?.purpose || t('data-contracts:details.noDescription', 'No description provided')}
               </CardDescription>
             </div>
             <div className="flex items-end gap-5 shrink-0">
               <div className="flex flex-col items-center gap-1">
-                <Badge variant={getStatusColor(contract.status)}>
-                  {contract.status || '—'}
+                <Badge variant={getStatusColor(shown.status)}>
+                  {shown.status || '—'}
                 </Badge>
                 <span className="text-[10px] uppercase tracking-wide text-muted-foreground">{t('data-contracts:detailsView.metadata.status', 'Status')}</span>
               </div>
-              {contract.id && (
-                <MaturityInline entityType="DataContract" entityId={contract.id} compact />
+              {contractId && (
+                <MaturityInline entityType="DataContract" entityId={contractId} compact />
               )}
             </div>
           </div>
@@ -1932,16 +1960,16 @@ export default function DataContractDetails() {
         <CardContent className="space-y-3">
           <DeprecationNotice
             entityType="data_contract"
-            status={contract.status}
-            reason={contract.deprecation_reason}
-            sunsetDate={contract.sunset_date}
-            replacementId={contract.replacement_contract_id}
+            status={shown.status}
+            reason={shown.deprecation_reason}
+            sunsetDate={shown.sunset_date}
+            replacementId={shown.replacement_contract_id}
           />
           <div className="grid md:grid-cols-3 gap-x-6 gap-y-2">
             <div className="flex items-center gap-2">
               <Label className="text-xs text-muted-foreground min-w-[4rem]">{t('data-contracts:detailsView.metadata.version', 'Version')}:</Label>
-              {contract.version ? (
-                <Badge variant="outline" className="text-xs">{contract.version}</Badge>
+              {shown.version ? (
+                <Badge variant="outline" className="text-xs">{shown.version}</Badge>
               ) : (
                 <span className="text-xs text-muted-foreground">—</span>
               )}
@@ -1949,8 +1977,8 @@ export default function DataContractDetails() {
             <div className="flex items-center gap-2">
               <Label className="text-xs text-muted-foreground min-w-[4rem]">{t('data-contracts:detailsView.metadata.domain', 'Domain')}:</Label>
               {(() => {
-                const domainId = contract.domainId;
-                const domainName = getDomainName(domainId) || contract.domain;
+                const domainId = shown.domainId;
+                const domainName = getDomainName(domainId) || shown.domain;
                 if (domainName && domainId) {
                   return (
                     <span
@@ -1969,13 +1997,13 @@ export default function DataContractDetails() {
             </div>
             <div className="flex items-center gap-2">
               <Label className="text-xs text-muted-foreground min-w-[4rem]">{t('data-contracts:detailsView.metadata.project', 'Project')}:</Label>
-              {(contract as any).project_id && contract.project_name ? (
+              {(shown as any).project_id && shown.project_name ? (
                 <span
                   className="text-xs cursor-pointer text-primary hover:underline truncate"
-                  onClick={() => navigate(`/projects/${(contract as any).project_id}`)}
-                  title={t('data-contracts:detailsView.metadata.projectIdTitle', 'Project ID: {{id}}', { id: (contract as any).project_id })}
+                  onClick={() => navigate(`/projects/${(shown as any).project_id}`)}
+                  title={t('data-contracts:detailsView.metadata.projectIdTitle', 'Project ID: {{id}}', { id: (shown as any).project_id })}
                 >
-                  {contract.project_name}
+                  {shown.project_name}
                 </span>
               ) : (
                 <span className="text-xs text-muted-foreground">—</span>
@@ -1983,8 +2011,8 @@ export default function DataContractDetails() {
             </div>
             <div className="flex items-center gap-2">
               <Label className="text-xs text-muted-foreground min-w-[4rem]">{t('data-contracts:detailsView.metadata.tenant', 'Tenant')}:</Label>
-              {contract.tenant ? (
-                <span className="text-xs text-muted-foreground truncate">{contract.tenant}</span>
+              {shown.tenant ? (
+                <span className="text-xs text-muted-foreground truncate">{shown.tenant}</span>
               ) : (
                 <span className="text-xs text-muted-foreground">—</span>
               )}
@@ -1992,29 +2020,29 @@ export default function DataContractDetails() {
             {/* #854: resolve the contract's dataProduct reference to a navigable product link. */}
             <div className="flex items-center gap-2">
               <Label className="text-xs text-muted-foreground min-w-[4rem]">{t('data-contracts:detailsView.metadata.dataProduct', 'Data Product')}:</Label>
-              {contract.dataProductId ? (
+              {shown.dataProductId ? (
                 <span
                   className="text-xs cursor-pointer text-primary hover:underline truncate"
-                  onClick={() => navigate(`/data-products/${contract.dataProductId}`)}
-                  title={t('data-contracts:detailsView.metadata.dataProductIdTitle', 'Product ID: {{id}}', { id: contract.dataProductId })}
+                  onClick={() => navigate(`/data-products/${shown.dataProductId}`)}
+                  title={t('data-contracts:detailsView.metadata.dataProductIdTitle', 'Product ID: {{id}}', { id: shown.dataProductId })}
                 >
-                  {contract.dataProductName || contract.dataProduct}
+                  {shown.dataProductName || shown.dataProduct}
                 </span>
-              ) : contract.dataProduct ? (
-                <span className="text-xs text-muted-foreground truncate">{contract.dataProduct}</span>
+              ) : shown.dataProduct ? (
+                <span className="text-xs text-muted-foreground truncate">{shown.dataProduct}</span>
               ) : (
                 <span className="text-xs text-muted-foreground">—</span>
               )}
             </div>
             <div className="flex items-center gap-2">
               <Label className="text-xs text-muted-foreground min-w-[4rem]">{t('data-contracts:detailsView.metadata.team', 'Team')}:</Label>
-              {contract.owner_team_id && contract.owner_team_name ? (
+              {shown.owner_team_id && shown.owner_team_name ? (
                 <span
                   className="text-xs cursor-pointer text-primary hover:underline truncate"
-                  onClick={() => navigate(`/teams/${contract.owner_team_id}`)}
-                  title={t('data-contracts:detailsView.metadata.teamIdTitle', 'Team ID: {{id}}', { id: contract.owner_team_id })}
+                  onClick={() => navigate(`/teams/${shown.owner_team_id}`)}
+                  title={t('data-contracts:detailsView.metadata.teamIdTitle', 'Team ID: {{id}}', { id: shown.owner_team_id })}
                 >
-                  {contract.owner_team_name}
+                  {shown.owner_team_name}
                 </span>
               ) : (
                 <span className="text-xs text-muted-foreground">—</span>
@@ -2022,36 +2050,36 @@ export default function DataContractDetails() {
             </div>
             <div className="flex items-center gap-2">
               <Label className="text-xs text-muted-foreground min-w-[4rem]">{t('data-contracts:detailsView.metadata.apiVersion', 'API Ver')}:</Label>
-              {contract.apiVersion ? (
-                <Badge variant="outline" className="text-xs">{contract.apiVersion}</Badge>
+              {shown.apiVersion ? (
+                <Badge variant="outline" className="text-xs">{shown.apiVersion}</Badge>
               ) : (
                 <span className="text-xs text-muted-foreground">—</span>
               )}
             </div>
             <div className="flex items-center gap-2">
               <Label className="text-xs text-muted-foreground min-w-[4rem]">{t('data-contracts:detailsView.metadata.created', 'Created')}:</Label>
-              {contract.created ? (
-                <span className="text-xs text-muted-foreground truncate">{formatDate(contract.created)}</span>
+              {shown.created ? (
+                <span className="text-xs text-muted-foreground truncate">{formatDate(shown.created)}</span>
               ) : (
                 <span className="text-xs text-muted-foreground">—</span>
               )}
             </div>
             <div className="flex items-center gap-2">
               <Label className="text-xs text-muted-foreground min-w-[4rem]">{t('data-contracts:detailsView.metadata.updated', 'Updated')}:</Label>
-              {contract.updated ? (
-                <span className="text-xs text-muted-foreground truncate">{formatDate(contract.updated)}</span>
+              {shown.updated ? (
+                <span className="text-xs text-muted-foreground truncate">{formatDate(shown.updated)}</span>
               ) : (
                 <span className="text-xs text-muted-foreground">—</span>
               )}
             </div>
             <div className="flex items-center gap-2">
               <Label className="text-xs text-muted-foreground min-w-[4rem]">{t('data-contracts:detailsView.metadata.cert', 'Cert')}:</Label>
-              {(contract.certification_level || contract.inherited_certification_level) ? (
+              {(shown.certification_level || shown.inherited_certification_level) ? (
                 <CertificationBadge
-                  certificationLevel={contract.certification_level}
-                  inheritedCertificationLevel={contract.inherited_certification_level}
-                  certifiedAt={contract.certified_at}
-                  certifiedBy={contract.certified_by}
+                  certificationLevel={shown.certification_level}
+                  inheritedCertificationLevel={shown.inherited_certification_level}
+                  certifiedAt={shown.certified_at}
+                  certifiedBy={shown.certified_by}
                   levels={certificationLevels}
                   size="sm"
                 />
@@ -2061,11 +2089,11 @@ export default function DataContractDetails() {
             </div>
             <div className="flex items-center gap-2">
               <Label className="text-xs text-muted-foreground min-w-[4rem]">{t('data-contracts:detailsView.metadata.published', 'Published')}:</Label>
-              {contract.publication_scope && contract.publication_scope !== 'none' ? (
+              {shown.publication_scope && shown.publication_scope !== 'none' ? (
                 <PublicationScopeBadge
-                  scope={contract.publication_scope as PublicationScope}
-                  publishedAt={contract.published_at}
-                  publishedBy={contract.published_by}
+                  scope={shown.publication_scope as PublicationScope}
+                  publishedAt={shown.published_at}
+                  publishedBy={shown.published_by}
                   size="sm"
                 />
               ) : (
@@ -2079,8 +2107,8 @@ export default function DataContractDetails() {
               <div className="flex-1 min-w-0">
                 <Label className="text-xs text-muted-foreground mb-1.5 block">{t('data-contracts:detailsView.metadata.tags', 'Tags')}:</Label>
                 <div className="flex flex-wrap gap-1">
-                  {(contract.tags || []).length > 0 ? (
-                    (contract.tags || []).map((tag, index) => (
+                  {(shown.tags || []).length > 0 ? (
+                    (shown.tags || []).map((tag, index) => (
                       <TagChip key={index} tag={tag} size="sm" />
                     ))
                   ) : (
@@ -2099,11 +2127,13 @@ export default function DataContractDetails() {
             </div>
           </div>
         </CardContent>
-      </Card>
+      </ContentSkeleton>
+        </Card>
 
       {/* Structured Description (ODCS) */}
-      {shouldShowSection('description') && contract.description && (contract.description.purpose || contract.description.usage || contract.description.limitations) && (
+      {shouldShowSection('description') && shown.description && (shown.description.purpose || shown.description.usage || shown.description.limitations) && (
         <Card>
+          <ContentSkeleton loading={sectionsPending} announce={false}>
           <CardHeader>
             <CardTitle className="flex items-center justify-between">
               <span className="flex items-center">
@@ -2118,34 +2148,36 @@ export default function DataContractDetails() {
             </CardTitle>
           </CardHeader>
           <CardContent className="space-y-4">
-            {contract.description.purpose && (
+            {shown.description.purpose && (
               <div>
                 <Label>{t('data-contracts:detailsView.description.purpose', 'Purpose')}:</Label>
-                <p className="text-sm mt-1">{contract.description.purpose}</p>
+                <p className="text-sm mt-1">{shown.description.purpose}</p>
               </div>
             )}
-            {contract.description.limitations && (
+            {shown.description.limitations && (
               <div>
                 <Label>{t('data-contracts:detailsView.description.limitations', 'Limitations')}:</Label>
-                <p className="text-sm mt-1">{contract.description.limitations}</p>
+                <p className="text-sm mt-1">{shown.description.limitations}</p>
               </div>
             )}
-            {contract.description.usage && (
+            {shown.description.usage && (
               <div>
                 <Label>{t('data-contracts:detailsView.description.usage', 'Usage')}:</Label>
-                <p className="text-sm mt-1">{contract.description.usage}</p>
+                <p className="text-sm mt-1">{shown.description.usage}</p>
               </div>
             )}
           </CardContent>
+          </ContentSkeleton>
         </Card>
       )}
 
       {/* Schemas Section */}
       <Card>
+        <ContentSkeleton loading={sectionsPending} announce={false}>
         <CardHeader>
           <div className="flex items-center justify-between">
             <div>
-              <CardTitle className="text-xl">{t('data-contracts:detailsView.schemas.title', 'Schemas ({{count}})', { count: contract.schema?.length || 0 })}</CardTitle>
+              <CardTitle className="text-xl">{t('data-contracts:detailsView.schemas.title', 'Schemas ({{count}})', { count: shown.schema?.length || 0 })}</CardTitle>
               <CardDescription>{t('data-contracts:detailsView.schemas.subtitle', 'Database schema definitions')}</CardDescription>
             </div>
             <div className="flex gap-2">
@@ -2157,7 +2189,7 @@ export default function DataContractDetails() {
                       size="sm"
                       variant="outline"
                       onClick={() => setIsDqxSchemaSelectOpen(true)}
-                      disabled={!contract.schema || contract.schema.length === 0 || !isDqxJobInstalled}
+                      disabled={!shown.schema || shown.schema.length === 0 || !isDqxJobInstalled}
                     >
                       <Sparkles className="h-4 w-4 mr-1.5" />
                       {t('data-contracts:detailsView.schemas.profileWithDqx', 'Profile with DQX')}
@@ -2236,7 +2268,7 @@ export default function DataContractDetails() {
               </AlertDescription>
             </Alert>
           )}
-          {!contract.schema || contract.schema.length === 0 ? (
+          {!shown.schema || shown.schema.length === 0 ? (
             <div className="text-center py-12 border-2 border-dashed border-muted-foreground/25 rounded-lg">
               <div className="text-muted-foreground mb-2">{t('data-contracts:detailsView.schemas.noSchemasYet', 'No schemas defined yet')}</div>
               <div className="text-sm text-muted-foreground mb-4">
@@ -2261,15 +2293,15 @@ export default function DataContractDetails() {
                 </div>
               )}
             </div>
-          ) : contract.schema.length === 1 ? (
+          ) : shown.schema.length === 1 ? (
               // Single schema - simple view
               <div className="space-y-4">
                 <div className="flex items-center gap-4 justify-between">
                   <div>
-                    <Label className="text-base font-semibold">{contract.schema[0].name || t('data-contracts:detailsView.schemas.tableFallback', 'Table {{number}}', { number: 1 })}</Label>
-                    {contract.schema[0].name && schemaLinks[contract.schema[0].name] && schemaLinks[contract.schema[0].name].length > 0 && (
+                    <Label className="text-base font-semibold">{shown.schema[0].name || t('data-contracts:detailsView.schemas.tableFallback', 'Table {{number}}', { number: 1 })}</Label>
+                    {shown.schema[0].name && schemaLinks[shown.schema[0].name] && schemaLinks[shown.schema[0].name].length > 0 && (
                       <div className="text-xs text-muted-foreground mt-1 flex flex-wrap gap-2">
-                        {schemaLinks[contract.schema[0].name].map((link, idx) => (
+                        {schemaLinks[shown.schema[0].name].map((link, idx) => (
                           <span key={idx} className="inline-flex items-center gap-1">
                             <Shapes className="h-3 w-3" />
                             <span
@@ -2288,16 +2320,16 @@ export default function DataContractDetails() {
                     )}
                   </div>
                   <div className="flex gap-2">
-                    {contract.schema[0].physicalName && (
+                    {shown.schema[0].physicalName && (
                       <a
-                        href={`/catalog-commander?table=${encodeURIComponent(contract.schema[0].physicalName)}`}
+                        href={`/catalog-commander?table=${encodeURIComponent(shown.schema[0].physicalName)}`}
                         className="flex items-center gap-1.5 text-sm text-primary hover:underline"
                         target="_blank"
                         rel="noopener noreferrer"
-                        title={t('data-contracts:detailsView.schemas.openInCatalogCommander', 'Open {{name}} in Catalog Commander', { name: contract.schema[0].physicalName })}
+                        title={t('data-contracts:detailsView.schemas.openInCatalogCommander', 'Open {{name}} in Catalog Commander', { name: shown.schema[0].physicalName })}
                       >
                         <Database className="h-4 w-4" />
-                        {contract.schema[0].physicalName}
+                        {shown.schema[0].physicalName}
                       </a>
                     )}
                     {canEditInPlace && (
@@ -2316,7 +2348,7 @@ export default function DataContractDetails() {
 
                 {/* Schema Authoritative Definitions */}
                 {shouldShowSection('authoritative-definitions') && (() => {
-                  const schemaId = (contract.schema[0] as any).id || contract.schema[0].name
+                  const schemaId = (shown.schema[0] as any).id || shown.schema[0].name
                   const defs = schemaAuthDefs[schemaId] || []
                   return (
                     <div className="mt-4 pt-4 border-t">
@@ -2380,7 +2412,7 @@ export default function DataContractDetails() {
                   )
                 })()}
               </div>
-            ) : contract.schema.length > 6 ? (
+            ) : shown.schema.length > 6 ? (
               // Many schemas - use dropdown selector
               <div className="space-y-4">
                 <div className="flex items-center gap-4">
@@ -2390,7 +2422,7 @@ export default function DataContractDetails() {
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent className="max-h-[40vh] overflow-y-auto" position="popper" sideOffset={5}>
-                      {contract.schema.map((schemaObj, idx) => (
+                      {shown.schema.map((schemaObj, idx) => (
                         <SelectItem key={idx} value={idx.toString()}>
                           {schemaObj.name || t('data-contracts:detailsView.schemas.tableFallback', 'Table {{number}}', { number: idx + 1 })} {t('data-contracts:detailsView.schemas.columnsCount', '({{count}} columns)', { count: schemaPropTotal[schemaObj.name] ?? schemaObj.propertyCount ?? 0 })}
                         </SelectItem>
@@ -2401,19 +2433,19 @@ export default function DataContractDetails() {
                 <div className="space-y-4">
                   <div className="flex items-center gap-4 justify-between">
                     <div>
-                      <Label className="text-base font-semibold">{contract.schema[selectedSchemaIndex]?.name || t('data-contracts:detailsView.schemas.tableFallback', 'Table {{number}}', { number: selectedSchemaIndex + 1 })}</Label>
-                      {contract.schema[selectedSchemaIndex]?.stableId && (
-                        <span className="ml-2 text-xs font-mono text-muted-foreground" title={t('data-contracts:detailsView.stableIdTitle', 'ODCS StableId')}>{contract.schema[selectedSchemaIndex].stableId}</span>
+                      <Label className="text-base font-semibold">{shown.schema[selectedSchemaIndex]?.name || t('data-contracts:detailsView.schemas.tableFallback', 'Table {{number}}', { number: selectedSchemaIndex + 1 })}</Label>
+                      {shown.schema[selectedSchemaIndex]?.stableId && (
+                        <span className="ml-2 text-xs font-mono text-muted-foreground" title={t('data-contracts:detailsView.stableIdTitle', 'ODCS StableId')}>{shown.schema[selectedSchemaIndex].stableId}</span>
                       )}
-                      {contract.schema[selectedSchemaIndex]?.relationships && contract.schema[selectedSchemaIndex].relationships!.length > 0 && (
+                      {shown.schema[selectedSchemaIndex]?.relationships && shown.schema[selectedSchemaIndex].relationships!.length > 0 && (
                         <Badge variant="outline" className="ml-2 text-xs">
                           <Link2 className="h-3 w-3 mr-1" />
-                          {t('data-contracts:detailsView.schemas.fkCount', '{{count}} FK', { count: contract.schema[selectedSchemaIndex].relationships!.length })}
+                          {t('data-contracts:detailsView.schemas.fkCount', '{{count}} FK', { count: shown.schema[selectedSchemaIndex].relationships!.length })}
                         </Badge>
                       )}
-                      {contract.schema[selectedSchemaIndex]?.name && schemaLinks[contract.schema[selectedSchemaIndex].name] && schemaLinks[contract.schema[selectedSchemaIndex].name].length > 0 && (
+                      {shown.schema[selectedSchemaIndex]?.name && schemaLinks[shown.schema[selectedSchemaIndex].name] && schemaLinks[shown.schema[selectedSchemaIndex].name].length > 0 && (
                         <div className="text-xs text-muted-foreground mt-1 flex flex-wrap gap-2">
-                          {schemaLinks[contract.schema[selectedSchemaIndex].name].map((link, idx) => (
+                          {schemaLinks[shown.schema[selectedSchemaIndex].name].map((link, idx) => (
                             <span key={idx} className="inline-flex items-center gap-1">
                               <Shapes className="h-3 w-3" />
                               <span
@@ -2432,16 +2464,16 @@ export default function DataContractDetails() {
                       )}
                     </div>
                     <div className="flex gap-2">
-                      {contract.schema[selectedSchemaIndex]?.physicalName && (
+                      {shown.schema[selectedSchemaIndex]?.physicalName && (
                         <a
-                          href={`/catalog-commander?table=${encodeURIComponent(contract.schema[selectedSchemaIndex].physicalName)}`}
+                          href={`/catalog-commander?table=${encodeURIComponent(shown.schema[selectedSchemaIndex].physicalName)}`}
                           className="flex items-center gap-1.5 text-sm text-primary hover:underline"
                           target="_blank"
                           rel="noopener noreferrer"
-                          title={t('data-contracts:detailsView.schemas.openInCatalogCommander', 'Open {{name}} in Catalog Commander', { name: contract.schema[selectedSchemaIndex].physicalName })}
+                          title={t('data-contracts:detailsView.schemas.openInCatalogCommander', 'Open {{name}} in Catalog Commander', { name: shown.schema[selectedSchemaIndex].physicalName })}
                         >
                           <Database className="h-4 w-4" />
-                          {contract.schema[selectedSchemaIndex].physicalName}
+                          {shown.schema[selectedSchemaIndex].physicalName}
                         </a>
                       )}
                       {canEditInPlace && (
@@ -2460,7 +2492,7 @@ export default function DataContractDetails() {
 
                   {/* Schema Authoritative Definitions */}
                   {shouldShowSection('authoritative-definitions') && (() => {
-                    const schemaId = (contract.schema[selectedSchemaIndex] as any).id || contract.schema[selectedSchemaIndex].name
+                    const schemaId = (shown.schema[selectedSchemaIndex] as any).id || shown.schema[selectedSchemaIndex].name
                     const defs = schemaAuthDefs[schemaId] || []
                     return (
                       <div className="mt-4 pt-4 border-t">
@@ -2530,7 +2562,7 @@ export default function DataContractDetails() {
               <div className="space-y-4">
                 <div className="w-full overflow-x-auto">
                   <div className="flex border-b border-border">
-                    {contract.schema.map((schemaObj, idx) => (
+                    {shown.schema.map((schemaObj, idx) => (
                       <button
                         key={idx}
                         onClick={() => setSelectedSchemaIndex(idx)}
@@ -2551,19 +2583,19 @@ export default function DataContractDetails() {
                 <div className="space-y-4">
                   <div className="flex items-center gap-4 justify-between">
                     <div>
-                      <Label className="text-base font-semibold">{contract.schema[selectedSchemaIndex]?.name || t('data-contracts:detailsView.schemas.tableFallback', 'Table {{number}}', { number: selectedSchemaIndex + 1 })}</Label>
-                      {contract.schema[selectedSchemaIndex]?.stableId && (
-                        <span className="ml-2 text-xs font-mono text-muted-foreground" title={t('data-contracts:detailsView.stableIdTitle', 'ODCS StableId')}>{contract.schema[selectedSchemaIndex].stableId}</span>
+                      <Label className="text-base font-semibold">{shown.schema[selectedSchemaIndex]?.name || t('data-contracts:detailsView.schemas.tableFallback', 'Table {{number}}', { number: selectedSchemaIndex + 1 })}</Label>
+                      {shown.schema[selectedSchemaIndex]?.stableId && (
+                        <span className="ml-2 text-xs font-mono text-muted-foreground" title={t('data-contracts:detailsView.stableIdTitle', 'ODCS StableId')}>{shown.schema[selectedSchemaIndex].stableId}</span>
                       )}
-                      {contract.schema[selectedSchemaIndex]?.relationships && contract.schema[selectedSchemaIndex].relationships!.length > 0 && (
+                      {shown.schema[selectedSchemaIndex]?.relationships && shown.schema[selectedSchemaIndex].relationships!.length > 0 && (
                         <Badge variant="outline" className="ml-2 text-xs">
                           <Link2 className="h-3 w-3 mr-1" />
-                          {t('data-contracts:detailsView.schemas.fkCount', '{{count}} FK', { count: contract.schema[selectedSchemaIndex].relationships!.length })}
+                          {t('data-contracts:detailsView.schemas.fkCount', '{{count}} FK', { count: shown.schema[selectedSchemaIndex].relationships!.length })}
                         </Badge>
                       )}
-                      {contract.schema[selectedSchemaIndex]?.name && schemaLinks[contract.schema[selectedSchemaIndex].name] && schemaLinks[contract.schema[selectedSchemaIndex].name].length > 0 && (
+                      {shown.schema[selectedSchemaIndex]?.name && schemaLinks[shown.schema[selectedSchemaIndex].name] && schemaLinks[shown.schema[selectedSchemaIndex].name].length > 0 && (
                         <div className="text-xs text-muted-foreground mt-1 flex flex-wrap gap-2">
-                          {schemaLinks[contract.schema[selectedSchemaIndex].name].map((link, idx) => (
+                          {schemaLinks[shown.schema[selectedSchemaIndex].name].map((link, idx) => (
                             <span key={idx} className="inline-flex items-center gap-1">
                               <Shapes className="h-3 w-3" />
                               <span
@@ -2582,16 +2614,16 @@ export default function DataContractDetails() {
                       )}
                     </div>
                     <div className="flex gap-2">
-                      {contract.schema[selectedSchemaIndex]?.physicalName && (
+                      {shown.schema[selectedSchemaIndex]?.physicalName && (
                         <a
-                          href={`/catalog-commander?table=${encodeURIComponent(contract.schema[selectedSchemaIndex].physicalName)}`}
+                          href={`/catalog-commander?table=${encodeURIComponent(shown.schema[selectedSchemaIndex].physicalName)}`}
                           className="flex items-center gap-1.5 text-sm text-primary hover:underline"
                           target="_blank"
                           rel="noopener noreferrer"
-                          title={t('data-contracts:detailsView.schemas.openInCatalogCommander', 'Open {{name}} in Catalog Commander', { name: contract.schema[selectedSchemaIndex].physicalName })}
+                          title={t('data-contracts:detailsView.schemas.openInCatalogCommander', 'Open {{name}} in Catalog Commander', { name: shown.schema[selectedSchemaIndex].physicalName })}
                         >
                           <Database className="h-4 w-4" />
-                          {contract.schema[selectedSchemaIndex].physicalName}
+                          {shown.schema[selectedSchemaIndex].physicalName}
                         </a>
                       )}
                       {canEditInPlace && (
@@ -2610,7 +2642,7 @@ export default function DataContractDetails() {
 
                   {/* Schema Authoritative Definitions */}
                   {shouldShowSection('authoritative-definitions') && (() => {
-                    const schemaId = (contract.schema[selectedSchemaIndex] as any).id || contract.schema[selectedSchemaIndex].name
+                    const schemaId = (shown.schema[selectedSchemaIndex] as any).id || shown.schema[selectedSchemaIndex].name
                     const defs = schemaAuthDefs[schemaId] || []
                     return (
                       <div className="mt-4 pt-4 border-t">
@@ -2678,6 +2710,7 @@ export default function DataContractDetails() {
             )
           }
         </CardContent>
+        </ContentSkeleton>
       </Card>
 
       {/* Linked Data Products Section */}
@@ -2697,7 +2730,7 @@ export default function DataContractDetails() {
                 size="sm"
                 variant="outline"
                 onClick={() => setIsLinkProductDialogOpen(true)}
-                disabled={!contract || !['active', 'approved'].includes((contract.status || '').toLowerCase())}
+                disabled={!contract || !['active', 'approved'].includes((shown.status || '').toLowerCase())}
               >
                 <Plus className="h-4 w-4 mr-1.5" />
                 {t('data-contracts:detailsView.linkedProducts.linkExisting', 'Link to Existing Product')}
@@ -2705,7 +2738,7 @@ export default function DataContractDetails() {
               <Button
                 size="sm"
                 onClick={() => setIsCreateProductDialogOpen(true)}
-                disabled={!contract || !['active', 'approved'].includes((contract.status || '').toLowerCase())}
+                disabled={!contract || !['active', 'approved'].includes((shown.status || '').toLowerCase())}
               >
                 <Plus className="h-4 w-4 mr-1.5" />
                 {t('data-contracts:detailsView.linkedProducts.createProduct', 'Create Data Product')}
@@ -2724,7 +2757,7 @@ export default function DataContractDetails() {
                 <div className="text-sm text-muted-foreground mb-4">
                   {t('data-contracts:detailsView.linkedProducts.emptyHint', 'Create a data product that uses this contract to govern a deliverable')}
                 </div>
-                {contract && ['active', 'approved'].includes((contract.status || '').toLowerCase()) ? (
+                {contract && ['active', 'approved'].includes((shown.status || '').toLowerCase()) ? (
                   <Button onClick={() => setIsCreateProductDialogOpen(true)}>
                     <Plus className="h-4 w-4 mr-2" />
                     {t('data-contracts:detailsView.linkedProducts.createProduct', 'Create Data Product')}
@@ -2780,10 +2813,11 @@ export default function DataContractDetails() {
       {/* Quality Rules Section */}
       {shouldShowSection('quality-rules') && (
         <Card>
+        <ContentSkeleton loading={sectionsPending} announce={false}>
           <CardHeader>
           <div className="flex items-center justify-between">
             <div>
-              <CardTitle className="text-xl">{t('data-contracts:detailsView.qualityRules.title', 'Quality Rules ({{count}})', { count: contract.qualityRules?.length || 0 })}</CardTitle>
+              <CardTitle className="text-xl">{t('data-contracts:detailsView.qualityRules.title', 'Quality Rules ({{count}})', { count: shown.qualityRules?.length || 0 })}</CardTitle>
               <CardDescription>{t('data-contracts:detailsView.qualityRules.subtitle', 'Data quality checks and validations')}</CardDescription>
             </div>
             {canEditInPlace && (
@@ -2795,9 +2829,9 @@ export default function DataContractDetails() {
           </div>
         </CardHeader>
         <CardContent>
-          {contract.qualityRules && contract.qualityRules.length > 0 ? (
+          {shown.qualityRules && shown.qualityRules.length > 0 ? (
             <div className="space-y-3">
-              {contract.qualityRules.map((rule, idx) => (
+              {shown.qualityRules.map((rule, idx) => (
                 <div key={idx} className="border rounded-lg p-3 flex items-center justify-between">
                   <div>
                     <div className="font-medium">{rule.name}</div>
@@ -2824,12 +2858,14 @@ export default function DataContractDetails() {
             <p className="text-sm text-muted-foreground text-center py-8">{t('data-contracts:detailsView.qualityRules.empty', 'No quality rules defined. Click "Add Rule" to create one.')}</p>
           )}
         </CardContent>
+        </ContentSkeleton>
       </Card>
       )}
 
       {/* ODCS Team Metadata (read-only provenance) */}
-      {shouldShowSection('team-members') && (contract.team?.length || teamMetaName || teamMetaDesc) && (
+      {shouldShowSection('team-members') && (shown.team?.length || teamMetaName || teamMetaDesc) && (
         <Card>
+        <ContentSkeleton loading={sectionsPending} announce={false}>
           <CardHeader>
           <div className="flex items-center justify-between">
             <div>
@@ -2854,9 +2890,9 @@ export default function DataContractDetails() {
           )}
 
           {/* Team members list (read-only) */}
-          {contract.team && contract.team.length > 0 ? (
+          {shown.team && shown.team.length > 0 ? (
             <div className="space-y-2">
-              {contract.team.map((member, idx) => (
+              {shown.team.map((member, idx) => (
                 <div key={idx} className="flex items-center justify-between p-3 border rounded-lg">
                   <div className="flex items-center gap-3">
                     <Badge variant="outline">{member.role}</Badge>
@@ -2869,12 +2905,14 @@ export default function DataContractDetails() {
             <p className="text-sm text-muted-foreground text-center py-4">{t('data-contracts:detailsView.teamMetadata.noMembers', 'No imported team members.')}</p>
           )}
         </CardContent>
+        </ContentSkeleton>
       </Card>
       )}
 
       {/* SLA & Infrastructure Section */}
       {shouldShowSection('sla') && (
         <Card>
+        <ContentSkeleton loading={sectionsPending} announce={false}>
           <CardHeader>
           <CardTitle className="text-xl">{t('data-contracts:detailsView.sla.title', 'SLA & Infrastructure')}</CardTitle>
           <CardDescription>{t('data-contracts:detailsView.sla.subtitle', 'Service level agreements and server configurations')}</CardDescription>
@@ -2891,30 +2929,30 @@ export default function DataContractDetails() {
                 </Button>
               )}
             </div>
-            {contract.sla && Object.values(contract.sla).some(v => v != null) ? (
+            {shown.sla && Object.values(shown.sla).some(v => v != null) ? (
               <div className="grid grid-cols-2 gap-3 pl-4">
-                {contract.sla.uptimeTarget != null && (
+                {shown.sla.uptimeTarget != null && (
                   <div className="space-y-1">
                     <Label className="text-sm">{t('data-contracts:detailsView.sla.uptimeTarget', 'Uptime Target')}:</Label>
-                    <span className="text-sm text-muted-foreground block">{contract.sla.uptimeTarget}%</span>
+                    <span className="text-sm text-muted-foreground block">{shown.sla.uptimeTarget}%</span>
                   </div>
                 )}
-                {contract.sla.maxDowntimeMinutes != null && (
+                {shown.sla.maxDowntimeMinutes != null && (
                   <div className="space-y-1">
                     <Label className="text-sm">{t('data-contracts:detailsView.sla.maxDowntime', 'Max Downtime')}:</Label>
-                    <span className="text-sm text-muted-foreground block">{t('data-contracts:detailsView.sla.minutesUnit', '{{value}} min', { value: contract.sla.maxDowntimeMinutes })}</span>
+                    <span className="text-sm text-muted-foreground block">{t('data-contracts:detailsView.sla.minutesUnit', '{{value}} min', { value: shown.sla.maxDowntimeMinutes })}</span>
                   </div>
                 )}
-                {contract.sla.queryResponseTimeMs != null && (
+                {shown.sla.queryResponseTimeMs != null && (
                   <div className="space-y-1">
                     <Label className="text-sm">{t('data-contracts:detailsView.sla.queryResponseTime', 'Query Response Time')}:</Label>
-                    <span className="text-sm text-muted-foreground block">{t('data-contracts:detailsView.sla.msUnit', '{{value}} ms', { value: contract.sla.queryResponseTimeMs })}</span>
+                    <span className="text-sm text-muted-foreground block">{t('data-contracts:detailsView.sla.msUnit', '{{value}} ms', { value: shown.sla.queryResponseTimeMs })}</span>
                   </div>
                 )}
-                {contract.sla.dataFreshnessMinutes != null && (
+                {shown.sla.dataFreshnessMinutes != null && (
                   <div className="space-y-1">
                     <Label className="text-sm">{t('data-contracts:detailsView.sla.dataFreshness', 'Data Freshness')}:</Label>
-                    <span className="text-sm text-muted-foreground block">{t('data-contracts:detailsView.sla.minutesUnit', '{{value}} min', { value: contract.sla.dataFreshnessMinutes })}</span>
+                    <span className="text-sm text-muted-foreground block">{t('data-contracts:detailsView.sla.minutesUnit', '{{value}} min', { value: shown.sla.dataFreshnessMinutes })}</span>
                   </div>
                 )}
               </div>
@@ -2964,29 +3002,32 @@ export default function DataContractDetails() {
             )}
           </div>
         </CardContent>
+        </ContentSkeleton>
       </Card>
       )}
 
       {/* Access Control (read-only for now, can add edit later) */}
-      {shouldShowSection('access-control') && contract.accessControl && (
+      {shouldShowSection('access-control') && shown.accessControl && (
         <Card>
+          <ContentSkeleton loading={sectionsPending} announce={false}>
           <CardHeader>
             <CardTitle className="text-xl">{t('data-contracts:details.accessControl.title', 'Access Control')}</CardTitle>
           </CardHeader>
           <CardContent>
             <div className="grid md:grid-cols-2 gap-3">
-              {contract.accessControl.classification && (
+              {shown.accessControl.classification && (
                 <div className="space-y-1">
                   <Label>{t('data-contracts:detailsView.accessControl.classification', 'Classification')}:</Label>
-                  <Badge variant="secondary">{contract.accessControl.classification}</Badge>
+                  <Badge variant="secondary">{shown.accessControl.classification}</Badge>
                 </div>
               )}
               <div className="space-y-1">
                 <Label>{t('data-contracts:detailsView.accessControl.containsPii', 'Contains PII')}:</Label>
-                <span className="text-sm">{contract.accessControl.containsPii ? t('data-contracts:detailsView.common.yes', 'Yes') : t('data-contracts:detailsView.common.no', 'No')}</span>
+                <span className="text-sm">{shown.accessControl.containsPii ? t('data-contracts:detailsView.common.yes', 'Yes') : t('data-contracts:detailsView.common.no', 'No')}</span>
               </div>
             </div>
           </CardContent>
+          </ContentSkeleton>
         </Card>
       )}
 
@@ -2994,10 +3035,11 @@ export default function DataContractDetails() {
       {/* Custom Properties */}
       {shouldShowSection('custom-properties') && (
         <Card>
+          <ContentSkeleton loading={sectionsPending} announce={false}>
           <CardHeader>
             <div className="flex items-center justify-between">
               <div>
-                <CardTitle className="text-xl">{t('data-contracts:detailsView.customProperties.title', 'Custom Properties ({{count}})', { count: Object.keys(contract.customProperties || {}).length })}</CardTitle>
+                <CardTitle className="text-xl">{t('data-contracts:detailsView.customProperties.title', 'Custom Properties ({{count}})', { count: Object.keys(shown.customProperties || {}).length })}</CardTitle>
                 <CardDescription>{t('data-contracts:detailsView.customProperties.subtitle', 'Additional metadata and configuration')}</CardDescription>
               </div>
               {canEditInPlace && (
@@ -3009,7 +3051,7 @@ export default function DataContractDetails() {
             </div>
           </CardHeader>
           <CardContent>
-            {!contract.customProperties || Object.keys(contract.customProperties).length === 0 ? (
+            {!shown.customProperties || Object.keys(shown.customProperties).length === 0 ? (
               <p className="text-sm text-muted-foreground text-center py-8">{t('data-contracts:detailsView.customProperties.empty', 'No custom properties defined. Click "Add Property" to create one.')}</p>
             ) : (
               <div className="border rounded-lg overflow-hidden">
@@ -3022,7 +3064,7 @@ export default function DataContractDetails() {
                     </tr>
                   </thead>
                   <tbody>
-                    {Object.entries(contract.customProperties).map(([key, value]) => {
+                    {Object.entries(shown.customProperties).map(([key, value]) => {
                       const valueStr = String(value)
                       const isJson = valueStr.startsWith('[') || valueStr.startsWith('{')
                       return (
@@ -3078,18 +3120,20 @@ export default function DataContractDetails() {
               </div>
             )}
           </CardContent>
+          </ContentSkeleton>
         </Card>
       )}
 
       {/* Support Channels (read-only for now) */}
-      {shouldShowSection('support') && contract.support && Object.keys(contract.support).length > 0 && (
+      {shouldShowSection('support') && shown.support && Object.keys(shown.support).length > 0 && (
         <Card>
+          <ContentSkeleton loading={sectionsPending} announce={false}>
           <CardHeader>
             <CardTitle className="text-xl">{t('data-contracts:detailsView.support.title', 'Support')}</CardTitle>
           </CardHeader>
           <CardContent>
             <div className="space-y-2">
-              {Object.entries(contract.support).map(([channel, url]) => (
+              {Object.entries(shown.support).map(([channel, url]) => (
                 <div key={channel} className="flex items-center gap-3">
                   <Badge variant="outline" className="text-xs capitalize">{channel}</Badge>
                   {url ? (
@@ -3101,12 +3145,14 @@ export default function DataContractDetails() {
               ))}
             </div>
           </CardContent>
+          </ContentSkeleton>
         </Card>
       )}
 
       {/* Authoritative Definitions - Contract Level (ODCS) */}
       {shouldShowSection('authoritative-definitions') && (
         <Card>
+        <ContentSkeleton loading={sectionsPending} announce={false}>
           <CardHeader>
           <div className="flex items-center justify-between">
             <div>
@@ -3174,17 +3220,18 @@ export default function DataContractDetails() {
             </div>
           )}
         </CardContent>
+        </ContentSkeleton>
       </Card>
       )}
 
       {/* Ownership Panel (with imported ODCS contacts) */}
-      {shouldShowSection('metadata-panel') && contract.id && (
+      {shouldShowSection('metadata-panel') && contractId && (
         <OwnershipPanel
           objectType="data_contract"
-          objectId={contract.id}
+          objectId={contractId}
           canAssign={canEditInPlace}
           className="mb-6"
-          importedContacts={contract.team?.map((m) => ({
+          importedContacts={contract?.team?.map((m) => ({
             username: m.username,
             name: m.name,
             email: m.email,
@@ -3194,32 +3241,34 @@ export default function DataContractDetails() {
             dateOut: m.dateOut,
           }))}
           importedContactsLabel={t('data-contracts:detailsView.panels.importedContacts', 'Imported Contacts')}
-          ownerTeamId={contract.owner_team_id}
-          ownerTeamName={contract.owner_team_name}
+          ownerTeamId={contract?.owner_team_id}
+          ownerTeamName={contract?.owner_team_name}
         />
       )}
 
       {/* Entity Relationships Panel */}
-      {shouldShowSection('metadata-panel') && contract.id && (
+      {shouldShowSection('metadata-panel') && contractId && (
         <EntityTreePanel
           entityType="DataContract"
-          entityId={contract.id}
+          entityId={contractId}
           title={t('data-contracts:detailsView.panels.relatedEntities', 'Related Entities')}
           canEdit={canEditInPlace}
         />
       )}
 
       {/* Metadata Panel */}
-      {shouldShowSection('metadata-panel') && contract.id && (
-        <EntityMetadataPanel entityId={contract.id} entityType="data_contract" />
+      {shouldShowSection('metadata-panel') && contractId && (
+        <EntityMetadataPanel entityId={contractId} entityType="data_contract" />
       )}
 
       {/* Quality Panel */}
-      {contract.id && (
-        <EntityQualityPanel entityId={contract.id} entityType="data_contract" />
+      {contractId && (
+        <EntityQualityPanel entityId={contractId} entityType="data_contract" />
       )}
 
-      {/* Dialogs */}
+      {/* Dialogs work on the loaded contract */}
+      {contract && (
+      <>
       <DataContractBasicFormDialog
         isOpen={isBasicFormOpen}
         onOpenChange={setIsBasicFormOpen}
@@ -3454,6 +3503,9 @@ export default function DataContractDetails() {
         isSubmitting={lifecycleActionSubmitting}
         onConfirm={handleDirectPublish}
       />
+      </>
+      )}
     </div>
+    </EntityLoadProvider>
   )
 }

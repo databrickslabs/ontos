@@ -8,7 +8,10 @@ the tool name and auth path in the details, for Ask Ontos and MCP alike.
 from contextlib import contextmanager
 from typing import Any, Dict, Optional
 
-from src.tools.base import ToolContext
+from src.common.logging import get_logger
+from src.tools.base import ToolContext, ToolResult
+
+logger = get_logger(__name__)
 
 
 def caller_email(ctx: ToolContext) -> Optional[str]:
@@ -48,3 +51,65 @@ def audited(
         yield outcome
     finally:
         audit_change(ctx, feature, tool_name, action, outcome["success"], details)
+
+
+def next_step_hint(ctx: ToolContext, entity_type: str, entity_id: str, status: str) -> str:
+    """For a refused status change: the move that starts a legal path to ``status``
+    (``lifecycle_service.next_step_hint``). Empty when the entity can't be read."""
+    from src.controller.lifecycle_service import lifecycle_service
+
+    try:
+        # Through ctx.db, the session the lifecycle is evaluated in
+        if entity_type == 'data_product':
+            from src.repositories.data_products_repository import data_product_repo
+
+            entity = data_product_repo.get(ctx.db, id=entity_id)
+        else:
+            from src.repositories.data_contracts_repository import data_contract_repo
+
+            entity = data_contract_repo.get(ctx.db, id=entity_id)
+        if entity is None:
+            return ""
+        return lifecycle_service.next_step_hint(ctx.db, entity_type, entity, status.lower())
+    except Exception:
+        logger.exception("Next-step hint for %s %s failed", entity_type, entity_id)
+        return ""
+
+
+AGENT_STATUS_REFUSED_CODE = "agent_status_change_requires_ui"
+
+
+def agent_status_refusal(
+    ctx: ToolContext, tool_name: str, feature: str, entity_type: str, entity: Any,
+    target: str, details: Dict[str, Any],
+) -> Optional[ToolResult]:
+    """The agent surface (MCP and Ask Ontos tools) doesn't release an entity.
+
+    A move into the group's first active-category stage (``approving_stages``) is
+    refused with a coded error whatever the caller's levels; the UI keeps that move.
+    Moves into and through the review stages stay allowed. From a draft stage, the
+    refusal names the review move an agent can make instead. The refused attempt is
+    audited to the caller as a failed status change. None = not refused.
+    """
+    from src.controller.lifecycle_service import approving_stages, lifecycle_service
+
+    key = str(target or "").strip().lower()
+    group = lifecycle_service.group_for(ctx.db, entity_type, entity)
+    if key not in approving_stages(group):
+        return None
+    error = (
+        f"Moving to the release stage '{key}' (publishing or reactivating) is done in "
+        f"the Ontos UI, not by an agent."
+    )
+    current = str(getattr(entity, 'status', None) or 'draft').lower()
+    review = (
+        lifecycle_service.submit_review_stage(ctx.db, entity_type, entity)
+        if group.category(current) == 'draft' else None
+    )
+    # Only a review stage the entity can move to from where it is
+    if review and review in {s.key for s in group.targets(current)}:
+        error += f" To request review, set status '{review}' (the submit_review action)."
+    # An active-category target: never a deprecation or retirement
+    audit_change(ctx, feature, tool_name, "CHANGE_STATUS",
+                 False, {**details, "to": key, "error_code": AGENT_STATUS_REFUSED_CODE})
+    return ToolResult(success=False, error=error, error_code=AGENT_STATUS_REFUSED_CODE)

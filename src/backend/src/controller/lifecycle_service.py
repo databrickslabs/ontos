@@ -35,8 +35,8 @@ from sqlalchemy.orm import Session, object_session
 
 from src.common.api_errors import CodedValueError, InvalidStatusTransitionError
 from src.common.lifecycle_defaults import (
-    ACTIVE, DEFAULT_GROUP_IDS, DEFAULT_STAGE_CATEGORIES, LIFECYCLE_ENTITY_TYPES, STAGE_CATEGORIES,
-    RETIRED, STANDARD_STATUS_BY_CATEGORY, default_group_definition,
+    ACTIVE, DEFAULT_GROUP_IDS, DEFAULT_STAGE_CATEGORIES, DEPRECATED, LIFECYCLE_ENTITY_TYPES,
+    STAGE_CATEGORIES, RETIRED, STANDARD_STATUS_BY_CATEGORY, default_group_definition,
 )
 from src.common.logging import get_logger
 
@@ -65,6 +65,44 @@ NAMED_ACTIONS: Dict[str, Tuple[str, Tuple[str, ...]]] = {
     'deprecate': ('deprecated', ('deprecated',)),
     'retire': ('retired', ('retired',)),
 }
+
+# The named action that moves to each seeded stage (``reject`` goes back to draft,
+# so it is not a step on the way to a target).
+_ACTION_BY_STAGE: Dict[str, str] = {
+    seeded: name for name, (seeded, _) in NAMED_ACTIONS.items() if name != 'reject'
+}
+
+
+def _first_move(
+    group: Any, start: str, goal: str, skip_end_of_life: bool, avoid: frozenset = frozenset(),
+) -> Optional[str]:
+    """The first stage of a shortest allowed path from ``start`` to ``goal`` (None when
+    there is none). ``skip_end_of_life`` leaves deprecated and retired stages out of the
+    path, and ``avoid`` the stages it names, except as the goal itself."""
+    def passable(key: str) -> bool:
+        if key == goal:
+            return True
+        if key in avoid:
+            return False
+        return not skip_end_of_life or group.category(key) not in (DEPRECATED, RETIRED)
+
+    # Breadth-first; each stage remembers the first move of the path that reached it.
+    first: Dict[str, str] = {}
+    queue = deque()
+    for stage in group.targets(start):
+        if passable(stage.key):
+            first[stage.key] = stage.key
+            queue.append(stage.key)
+    while queue:
+        key = queue.popleft()
+        if key == goal:
+            return first[key]
+        for nxt in group.targets(key):
+            if nxt.key not in first and nxt.key != start and passable(nxt.key):
+                first[nxt.key] = first[key]
+                queue.append(nxt.key)
+    return None
+
 
 _STAGE_KEY_CHARS = set('abcdefghijklmnopqrstuvwxyz0123456789_')
 
@@ -197,6 +235,22 @@ def _action_target(
             if candidates:
                 return None, category, candidates
     return None, None, []
+
+
+def approving_stages(group: Group) -> set:
+    """The stages an agent (MCP, Ask Ontos) may not move an entity into: the group's
+    first stage, in stage order, of the active category, where an entity is released.
+    Empty when the group has no active stage.
+
+    Review stages are not in it, whatever the named action that reaches them: an
+    agent submits for review (``submit_review``), starts one (``start_review``) and
+    moves through the review stages, in the default groups and in custom ones
+    without an ``approved`` stage alike. Releasing is the UI's.
+    """
+    active = [s for s in group.stages.values() if s.category == ACTIVE]
+    if not active:
+        return set()
+    return {min(active, key=lambda s: s.order).key}
 
 
 def _approved_review_stages(group: Group) -> set:
@@ -498,6 +552,38 @@ class LifecycleService:
                 fromStatus=current, toStatus=target, allowed=allowed,
             )
         return current, target
+
+    def next_step_hint(
+        self, db: Optional[Session], entity_type: str, entity: Any, target: str,
+    ) -> str:
+        """The first move of the shortest allowed path from ``entity``'s status to
+        ``target``, as a sentence for a refused status change (the assistant tools
+        and MCP): the stage to move to and the named action that moves there.
+
+        Deprecated and retired stages are not steps on the way, unless no other path
+        leads to ``target``; nor is the stage an agent may not move to
+        (``approving_stages``), unless every path runs through it. Says so when no
+        path leads to ``target`` at all.
+        """
+        group = self.group_for(db, entity_type, entity)
+        start = _normalized(getattr(entity, 'status', None)) or 'draft'
+        goal = _normalized(target)
+        refused = frozenset(approving_stages(group))
+        step = next((
+            s for s in (
+                _first_move(group, start, goal, True, refused),
+                _first_move(group, start, goal, False, refused),
+                _first_move(group, start, goal, True),
+                _first_move(group, start, goal, False),
+            ) if s is not None
+        ), None)
+        if step is None:
+            return f"No allowed path leads from '{start}' to '{goal}'."
+        # ``step`` is an allowed move from ``start``, so the action of its seeded key
+        # resolves to it (``_action_target``)
+        action = _ACTION_BY_STAGE.get(step)
+        via = f" (the {action} action)" if action else ""
+        return f"To reach '{goal}' from '{start}', first move to '{step}'{via}."
 
     def resolve_action(
         self, db: Optional[Session], entity_type: str, entity: Any, action: str,

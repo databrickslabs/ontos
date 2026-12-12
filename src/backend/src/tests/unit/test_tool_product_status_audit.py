@@ -130,3 +130,240 @@ def test_the_schema_lists_retired_as_a_status():
     status = create_default_registry().get('update_data_product').parameters['status']
     assert 'enum' not in status  # any stage key of the group (#1213)
     assert 'retired' in status['description']
+
+
+# --- A status change the lifecycle refuses (#1121) ----------------------------------
+
+def test_a_draft_to_active_is_refused_for_an_agent_and_names_the_review_move(world, run, audit):
+    """Publishing is the UI's: an agent gets a coded refusal that names the review
+    action, and the attempt is audited to the caller."""
+    product = _product(world.db, 'draft')
+    res = _update(world, run, product.id, status='active')
+    assert res.success is False
+    assert res.error_code == 'agent_status_change_requires_ui'
+    assert "set status 'proposed' (the submit_review action)" in res.error
+    world.db.refresh(product)
+    assert product.status == 'draft'
+    assert [(e['action'], e['success'], e['username']) for e in audit] == [
+        ('CHANGE_STATUS', False, CALLER.email),
+    ]
+
+
+def test_a_refusal_with_no_legal_path_says_so(world, run, audit):
+    product = _product(world.db, 'retired')
+    res = _update(world, run, product.id, status='proposed')
+    assert res.success is False
+    assert res.error_code == 'invalid_status_transition'
+    assert "No allowed path leads from 'retired' to 'proposed'." in res.error
+
+
+def test_an_agent_moves_a_product_through_review_but_does_not_release_it(world, run, audit):
+    """Only the move into the first active stage is the UI's (#1121): an agent
+    submits, starts the review and moves it to approved, and is refused active."""
+    product = _product(world.db, 'draft')
+    for status in ('proposed', 'under_review', 'approved'):
+        res = _update(world, run, product.id, status=status)
+        assert res.success is True, res.error
+    res = _update(world, run, product.id, status='active')
+    assert res.success is False
+    assert res.error_code == 'agent_status_change_requires_ui'
+    # Not in a draft stage: no submit-review hint
+    assert 'submit_review' not in res.error
+    world.db.refresh(product)
+    assert product.status == 'approved'
+    assert [(e['action'], e['success'], e['username']) for e in audit] == [
+        ('CHANGE_STATUS', True, CALLER.email),
+        ('CHANGE_STATUS', True, CALLER.email),
+        ('CHANGE_STATUS', True, CALLER.email),
+        ('CHANGE_STATUS', False, CALLER.email),
+    ]
+
+
+def test_an_agent_cannot_publish_an_approved_product(world, run, audit):
+    product = _product(world.db, 'approved')
+    res = _update(world, run, product.id, status='active')
+    assert res.success is False
+    assert res.error_code == 'agent_status_change_requires_ui'
+    world.db.refresh(product)
+    assert product.status == 'approved'
+    assert [(e['action'], e['success']) for e in audit] == [('CHANGE_STATUS', False)]
+
+
+def test_a_field_update_leaves_the_status_alone(world, run, audit):
+    product = _product(world.db, 'draft')
+    res = _update(world, run, product.id, description='A new purpose')
+    assert res.success is True, res.error
+    world.db.refresh(product)
+    assert product.status == 'draft'
+    assert [e['action'] for e in audit] == ['UPDATE']
+    assert audit[0]['username'] == CALLER.email
+
+
+def test_the_next_move_is_the_first_step_of_the_shortest_legal_path(world):
+    from src.controller.lifecycle_service import lifecycle_service
+
+    def hint(status, target):
+        row = _product(world.db, status)
+        return lifecycle_service.next_step_hint(world.db, 'data_product', row, target)
+
+    assert hint('proposed', 'active') == (
+        "To reach 'active' from 'proposed', first move to 'under_review' "
+        "(the start_review action).")
+    # Only through deprecated: the hint says so instead of claiming no path exists
+    assert hint('draft', 'retired') == (
+        "To reach 'retired' from 'draft', first move to 'deprecated' (the deprecate action).")
+    assert hint('retired', 'active') == "No allowed path leads from 'retired' to 'active'."
+
+
+# --- What counts as approving for an agent (#1121) ----------------------------------
+
+def _stage(key, category, order, initial=False):
+    return {'key': key, 'label': key.replace('_', ' ').title(), 'category': category,
+            'color': None, 'order': order, 'is_initial': initial}
+
+
+def _custom_group(db, name, stages, chain, extra=()):
+    """A product group with ``stages`` ((key, category), in order), a move from each
+    key of ``chain`` to the next, then to a ``retired`` stage (a group needs one), and
+    the ``extra`` moves ((from, to))."""
+    from src.controller.lifecycle_service import lifecycle_service
+
+    stages, chain = [*stages, ('retired', 'retired')], [*chain, 'retired']
+    moves = [*zip(chain, chain[1:]), *extra]
+    return lifecycle_service.save_group(db, {
+        'name': name, 'description': None, 'entity_type': 'data_product',
+        'is_default_for_type': False,
+        'stages': [_stage(k, c, i, initial=i == 0) for i, (k, c) in enumerate(stages)],
+        'transitions': [{'from_key': a, 'to_key': b} for a, b in moves],
+    }, 'admin')
+
+
+@pytest.fixture
+def fresh_lifecycle_cache():
+    from src.controller.lifecycle_service import lifecycle_service
+
+    lifecycle_service.invalidate()
+    yield
+    lifecycle_service.invalidate()
+
+
+@pytest.mark.parametrize('entity_type', ['data_product', 'data_contract', 'asset'])
+def test_in_the_default_groups_only_active_is_approving(db_session, entity_type):
+    from src.controller.lifecycle_service import approving_stages, lifecycle_service
+
+    group = lifecycle_service.default_group(db_session, entity_type)
+    assert approving_stages(group) == {'active'}
+
+
+def test_only_the_first_active_stage_of_a_custom_group_is_approving(
+        db_session, fresh_lifecycle_cache):
+    from src.controller.lifecycle_service import approving_stages, lifecycle_service
+
+    row = _custom_group(
+        db_session, 'Two active stages',
+        [('draft', 'draft'), ('review', 'review'), ('approved', 'review'),
+         ('released', 'active'), ('certified', 'active')],
+        ['draft', 'review', 'approved', 'released', 'certified'],
+    )
+    assert approving_stages(lifecycle_service.group(db_session, row.id)) == {'released'}
+    # Saving refuses a group without an active stage; the helper copes with one anyway
+    from src.controller.lifecycle_service import Group, Stage
+
+    no_active = Group(id=None, name='x', entity_type='data_product', is_default_for_type=False,
+                      stages={'draft': Stage('draft', 'Draft', 'draft', None, 0, True)})
+    assert approving_stages(no_active) == set()
+
+
+@pytest.mark.parametrize('stages', [
+    # Seeded review keys, no approved stage: approve from proposed reaches under_review
+    ['draft', 'proposed', 'under_review', 'active'],
+    # No seeded review keys: approve's category fallback from draft reaches review_a
+    ['draft', 'review_a', 'review_b', 'active'],
+])
+def test_in_a_custom_group_without_approved_an_agent_submits_and_starts_review(
+        world, run, audit, fresh_lifecycle_cache, stages):
+    categories = ['draft', 'review', 'review', 'active']
+    row = _custom_group(world.db, 'No approved stage', list(zip(stages, categories)), stages)
+    product = _product(world.db, 'draft')
+    product.lifecycle_stage_group_id = row.id
+    world.db.commit()
+    for status in stages[1:3]:
+        res = _update(world, run, product.id, status=status)
+        assert res.success is True, res.error
+    res = _update(world, run, product.id, status='active')
+    assert res.success is False
+    assert res.error_code == 'agent_status_change_requires_ui'
+    world.db.refresh(product)
+    assert product.status == stages[2]
+    assert [(e['action'], e['success']) for e in audit] == [
+        ('CHANGE_STATUS', True), ('CHANGE_STATUS', True), ('CHANGE_STATUS', False),
+    ]
+
+
+def test_a_seeded_key_the_custom_group_lacks_is_an_invalid_transition(
+        world, run, audit, fresh_lifecycle_cache):
+    """No ``active`` stage in the group: not an agent refusal, just not a stage."""
+    row = _custom_group(world.db, 'Released', [('draft', 'draft'), ('released', 'active')],
+                        ['draft', 'released'])
+    product = _product(world.db, 'draft')
+    product.lifecycle_stage_group_id = row.id
+    world.db.commit()
+    res = _update(world, run, product.id, status='active')
+    assert res.error_code == 'invalid_status_transition'
+    res = _update(world, run, product.id, status='released')
+    assert res.error_code == 'agent_status_change_requires_ui'
+    # From the draft stage of a group without a review stage: no review hint
+    assert 'submit_review' not in res.error
+
+
+def test_the_review_hint_names_only_a_move_the_stage_has(world, run, audit, fresh_lifecycle_cache):
+    """A draft-category stage that can't reach the review stage gets no review hint."""
+    row = _custom_group(
+        world.db, 'Parked stage',
+        [('draft', 'draft'), ('parked', 'draft'), ('proposed', 'review'), ('active', 'active')],
+        ['draft', 'proposed', 'active'], extra=[('draft', 'parked'), ('parked', 'draft')],
+    )
+    product = _product(world.db, 'parked')
+    product.lifecycle_stage_group_id = row.id
+    world.db.commit()
+    res = _update(world, run, product.id, status='active')
+    assert res.error_code == 'agent_status_change_requires_ui'
+    assert 'submit_review' not in res.error
+    # From draft, which moves to proposed, the hint is there
+    product.status = 'draft'
+    world.db.commit()
+    res = _update(world, run, product.id, status='active')
+    assert "set status 'proposed' (the submit_review action)" in res.error
+
+
+def test_the_next_move_avoids_the_stage_an_agent_is_refused(db_session, fresh_lifecycle_cache):
+    """A path through the release stage is the last resort: an agent can't take it."""
+    from src.controller.lifecycle_service import lifecycle_service
+
+    row = _custom_group(
+        db_session, 'Two ways to deprecated',
+        [('draft', 'draft'), ('review', 'review'), ('hold', 'review'), ('hold_2', 'review'),
+         ('active', 'active'), ('deprecated', 'deprecated')],
+        ['draft', 'review', 'active', 'deprecated'],
+        # review -> hold -> hold_2 -> deprecated is longer than review -> active -> ...
+        extra=[('review', 'hold'), ('hold', 'hold_2'), ('hold_2', 'deprecated')],
+    )
+    entity = SimpleNamespace(status='review', lifecycle_stage_group_id=row.id)
+    assert lifecycle_service.next_step_hint(db_session, 'data_product', entity, 'deprecated') == (
+        "To reach 'deprecated' from 'review', first move to 'hold'.")
+    # Only through the release stage: still named, as the UI can take it
+    only = _custom_group(db_session, 'Only through released',
+                         [('draft', 'draft'), ('released', 'active')], ['draft', 'released'])
+    entity = SimpleNamespace(status='draft', lifecycle_stage_group_id=only.id)
+    assert lifecycle_service.next_step_hint(db_session, 'data_product', entity, 'retired') == (
+        "To reach 'retired' from 'draft', first move to 'released'.")
+
+
+def test_an_invalid_transition_error_has_no_trailing_space(world, run, audit, monkeypatch):
+    from src.tools import data_products as tool_module
+
+    monkeypatch.setattr(tool_module, 'next_step_hint', lambda *a, **k: '')
+    product = _product(world.db, 'draft')
+    res = _update(world, run, product.id, status='retired')
+    assert res.error_code == 'invalid_status_transition'
+    assert res.error == res.error.rstrip()

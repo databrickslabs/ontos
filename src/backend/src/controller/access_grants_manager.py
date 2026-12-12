@@ -38,6 +38,7 @@ from src.models.access_grants import (
     AccessGrantSummary,
     UserAccessGrantsSummary,
 )
+from src.controller import access_agreements
 from src.models.notifications import Notification, NotificationType
 from src.repositories.access_grants_repository import (
     access_grant_duration_config_repo,
@@ -446,10 +447,11 @@ class AccessGrantsManager:
             if terms_exceed_request(request, terms):
                 overridden.append(OVERRIDE_TERMS)
 
+        agreements: List[Any] = []
         grant = self._decide(
             db, request, decided_by, payload.approved,
             terms[0] if terms else None, terms[1] if terms else None,
-            payload.message, notify_requester=notify_requester,
+            payload.message, notify_requester=notify_requester, agreements=agreements,
         )
         # Its access workflows have nothing left to decide: closed, not failed
         self.close_request_workflows(db, request.id, closed_by=decided_by)
@@ -461,7 +463,8 @@ class AccessGrantsManager:
         # Refresh request
         db.refresh(request)
         request_response = AccessGrantRequestResponse.model_validate(request)
-        
+        access_agreements.auto_deliver(db, agreements, decided_by, revoke=False)
+
         return AccessDecision(request_response, grant, overridden)
     
     def lock_request(self, db: Session, request_id: Any) -> Optional[AccessGrantRequestDb]:
@@ -546,6 +549,7 @@ class AccessGrantsManager:
         decided_by: str,
         terms: Optional[Tuple[int, str]] = None,
         message: Optional[str] = None,
+        agreements: Optional[List[Any]] = None,
     ) -> None:
         """Record an approval workflow's decision on the access request it was started for.
 
@@ -558,7 +562,7 @@ class AccessGrantsManager:
         """
         days, level = terms if (approved and terms) else (None, None)
         self._decide(db, request, decided_by, approved, days, level, message,
-                     notify_requester=False)
+                     notify_requester=False, agreements=agreements)
 
     def _decide(
         self,
@@ -571,8 +575,13 @@ class AccessGrantsManager:
         message: Optional[str],
         *,
         notify_requester: bool,
+        agreements: Optional[List[Any]] = None,
     ) -> Optional[AccessGrantResponse]:
-        """Approve (with a grant) or deny a pending request; flushed, not committed."""
+        """Approve (with a grant) or deny a pending request; flushed, not committed.
+
+        An approval also records the deal as an ODRL Agreement (Access Policies; best-effort,
+        never blocks approval), appended to ``agreements`` for delivery after the caller's commit.
+        """
         if not approved:
             self._request_repo.update_status(
                 db, request.id, status=AccessGrantRequestStatus.DENIED.value,
@@ -596,6 +605,9 @@ class AccessGrantsManager:
             expires_at=expires_at,
             granted_by=decided_by,
         )
+        agreement = access_agreements.on_grant_approved(db, grant_db, request.requester_email, decided_by)
+        if agreement and agreements is not None:
+            agreements.append(agreement)
         self._request_repo.update_status(
             db, request.id, status=AccessGrantRequestStatus.APPROVED.value,
             handled_by=decided_by, admin_message=message,
@@ -695,6 +707,7 @@ class AccessGrantsManager:
         terms: Optional[Tuple[int, str]],
         message: Optional[str],
         execution_id: Optional[str] = None,
+        agreements: Optional[List[Any]] = None,
     ) -> Optional[Dict[str, Any]]:
         """Carry an access workflow's outcome to its pending, locked ``request`` (#1615).
 
@@ -708,7 +721,7 @@ class AccessGrantsManager:
             return None
         self.apply_workflow_decision(
             db, request, approved=approved, decided_by=decided_by or 'workflow',
-            terms=terms, message=message,
+            terms=terms, message=message, agreements=agreements,
         )
         # Another access workflow of the same request has nothing left to decide
         self.close_request_workflows(
@@ -789,6 +802,7 @@ class AccessGrantsManager:
                 step.execution_id][0]:
                 latest[step.execution_id] = (step.started_at, decision)
         reconciled: List[AccessGrantRequestDb] = []
+        agreements: List[Any] = []
         for execution_id, (_, decision) in latest.items():
             row = self.lock_request(db, request_of[execution_id])
             if row is None or row.status != AccessGrantRequestStatus.PENDING.value:
@@ -800,7 +814,7 @@ class AccessGrantsManager:
             applied = self.record_workflow_outcome(
                 db, row, approved=approved, status=status_of[execution_id],
                 decided_by=decision.get('decided_by'), terms=terms,
-                message=decision.get('message'), execution_id=execution_id,
+                message=decision.get('message'), execution_id=execution_id, agreements=agreements,
             )
             if applied:
                 reconciled.append(row)
@@ -810,6 +824,7 @@ class AccessGrantsManager:
                 )
         if reconciled:
             db.commit()
+            access_agreements.auto_deliver(db, agreements, "workflow", revoke=False)
             for row in reconciled:
                 self._mark_request_notifications_handled(db, row)
         return len(reconciled)
@@ -957,7 +972,9 @@ class AccessGrantsManager:
         if not grant:
             raise ValueError(f"Grant {grant_id} not found")
         
+        ended = access_agreements.on_grant_ended(db, grant.id, revoked_by, reason or "Access Grant revoked")
         db.commit()
+        access_agreements.auto_deliver(db, ended, revoked_by, revoke=True)
         
         # Notify the grantee
         self._notify_grant_revoked(db, grant, reason)
@@ -1103,9 +1120,11 @@ class AccessGrantsManager:
         }
         
         # Mark expired grants
+        ended_agreements: List[Any] = []
         expired = self._grant_repo.get_expired(db)
         for grant in expired:
             self._grant_repo.mark_expired(db, grant.id)
+            ended_agreements += access_agreements.on_grant_ended(db, grant.id, "system", "Access Grant expired")
             self._trigger_expiry_workflow(db, grant)
             results["expired_marked"] += 1
             results["workflows_triggered"] += 1
@@ -1122,6 +1141,7 @@ class AccessGrantsManager:
                 results["warnings_sent"] += 1
         
         db.commit()
+        access_agreements.auto_deliver(db, ended_agreements, "system", revoke=True)
         
         logger.info(
             f"Expiration check complete: {results['expired_marked']} expired, "

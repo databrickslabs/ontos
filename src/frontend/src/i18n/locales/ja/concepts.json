@@ -105,7 +105,28 @@
       "drift": "解決が必要なスキーマドリフト",
       "openFull": "レビューボード全体を開く",
       "applying": "適用中…",
-      "acceptApplyAll": "{{count}} 件すべてを承認して適用"
+      "acceptApplyAll": "{{count}} 件すべてを承認して適用",
+      "acceptApplySelected_one": "{{count}} 件を承認して適用",
+      "acceptApplySelected_other": "{{count}} 件を承認して適用",
+      "include": "{{concept}} → {{target}} を含める",
+      "lowLeftOut_one": "信頼度の低い一致 {{count}} 件は除外されています。含めるにはチェックを入れてください。",
+      "lowLeftOut_other": "信頼度の低い一致 {{count}} 件は除外されています。含めるにはチェックを入れてください。",
+      "bucket": {
+        "high": "高",
+        "medium": "中",
+        "low": "低"
+      },
+      "confirm": {
+        "title_one": "{{count}} 件の一致を承認しますか？",
+        "title_other": "{{count}} 件の一致を承認しますか？",
+        "summary": "高: {{high}} · 中: {{medium}} · 低: {{low}}",
+        "lowIncluded_one": "信頼度の低い一致が {{count}} 件含まれています。承認する前に確認してください。",
+        "lowIncluded_other": "信頼度の低い一致が {{count}} 件含まれています。承認する前に確認してください。",
+        "lowLeftOut_one": "信頼度の低い一致 {{count}} 件は除外され、保留のままになります。",
+        "lowLeftOut_other": "信頼度の低い一致 {{count}} 件は除外され、保留のままになります。",
+        "accept_one": "{{count}} 件を承認",
+        "accept_other": "{{count}} 件を承認"
+      }
     },
     "modes": {
       "direct": "直接",

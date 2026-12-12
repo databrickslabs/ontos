@@ -83,6 +83,9 @@ class SchemePendingSuggestion(BaseModel):
     target_concept_label: Optional[str] = None
     confidence: float
     reason: str
+    # Bucket from controller/term_mapping/scoring.py, so the UI's "low
+    # confidence" matches the backend's LOW_CONFIDENCE cutoff (#482).
+    confidence_bucket: Literal["high", "medium", "low"] = "medium"
 
 
 class TagPendingItem(BaseModel):

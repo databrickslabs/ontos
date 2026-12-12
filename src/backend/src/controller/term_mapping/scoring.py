@@ -7,12 +7,26 @@ expect. Don't tweak coefficients without updating the PRD threshold notes.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import List
+from typing import List, Literal
 
 
 # Public thresholds (same values as the source so reason strings agree).
 AUTO_ACCEPT = 0.90
 AUTO_REJECT = 0.40
+# Below this a match is "low confidence": a bulk accept leaves it out unless
+# the steward includes it, and asks before accepting it (#482).
+LOW_CONFIDENCE = 0.70
+
+ConfidenceBucket = Literal["high", "medium", "low"]
+
+
+def confidence_bucket(confidence: float) -> ConfidenceBucket:
+    """high = auto-accept band, low = below LOW_CONFIDENCE, medium in between."""
+    if confidence >= AUTO_ACCEPT:
+        return "high"
+    if confidence < LOW_CONFIDENCE:
+        return "low"
+    return "medium"
 
 
 @dataclass

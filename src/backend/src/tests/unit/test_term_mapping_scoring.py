@@ -57,3 +57,21 @@ def test_threshold_values_locked():
     Treat the constants as part of the public contract."""
     assert AUTO_ACCEPT == 0.90
     assert AUTO_REJECT == 0.40
+
+
+class TestConfidenceBucket:
+    """The bulk-accept guard (#482) reads its "low confidence" cutoff from here."""
+
+    def test_cutoffs_are_ordered(self):
+        from src.controller.term_mapping.scoring import LOW_CONFIDENCE
+
+        assert AUTO_REJECT < LOW_CONFIDENCE < AUTO_ACCEPT
+
+    @pytest.mark.parametrize(
+        "confidence, bucket",
+        [(1.0, "high"), (0.9, "high"), (0.8999, "medium"), (0.7, "medium"), (0.6999, "low"), (0.5, "low"), (0.0, "low")],
+    )
+    def test_buckets(self, confidence, bucket):
+        from src.controller.term_mapping.scoring import confidence_bucket
+
+        assert confidence_bucket(confidence) == bucket

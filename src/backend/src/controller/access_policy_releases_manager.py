@@ -176,7 +176,8 @@ def column_tag_checker(settings: Any) -> Any:
                                 StatementParameterListItem(name="t", value=name),
                                 StatementParameterListItem(name="g", value=tag)])
                 rows = (res.result.data_array if res and res.result else None) or []
-                verdict = bool(rows) and int(rows[0][0]) > 0
+                # No row is no answer (can't tell), not "no tagged column".
+                verdict = int(rows[0][0]) > 0 if rows else None
         except Exception as e:  # can't tell → fail closed upstream
             logger.warning("Column tag check for %s failed: %s", table, e)
         cache[(table, tag)] = verdict
@@ -862,6 +863,10 @@ class PolicyReleaseManager:
                               [g for g in desired if (g.securable_type, g.securable_name) in checked], live)
         report.update({"checked_at": _now().isoformat(), "securables_checked": len(checked),
                        "truncated": truncated, "errors": errors})
+        # What wasn't read (an error, or past the cap) isn't known to be in sync: never report it as such.
+        report["partial"] = bool(errors) or truncated
+        if report["partial"]:
+            report["in_sync"] = False
         row.live_diff = report
         db.flush()
         return report

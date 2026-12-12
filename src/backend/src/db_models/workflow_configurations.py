@@ -5,7 +5,7 @@ Stores user-configurable parameters for background job workflows.
 """
 
 import uuid
-from sqlalchemy import Column, String, Text, func, TIMESTAMP
+from sqlalchemy import Column, Integer, String, Text, func, TIMESTAMP
 
 from src.common.database import Base
 
@@ -22,6 +22,9 @@ class WorkflowConfigurationDb(Base):
 
     # JSON configuration values (parameter name -> value mapping)
     configuration = Column(Text, nullable=False)
+
+    # Bumped on every save. A save must carry the version it read (optimistic check).
+    version = Column(Integer, nullable=False, default=1, server_default="1")
 
     # Timestamps
     created_at = Column(TIMESTAMP(timezone=True), server_default=func.now(), nullable=False)

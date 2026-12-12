@@ -14,7 +14,9 @@ from src.common.manager_dependencies import (
     get_settings_manager,
 )
 from src.common.database import get_db
-from src.controller.jobs_manager import JobsManager, ScheduleCronError
+from src.controller.jobs_manager import (
+    JobsManager, ScheduleCronError, WorkflowConfigPushError, WorkflowConfigStaleError,
+)
 from src.controller.notifications_manager import NotificationsManager
 from src.controller.settings_manager import SettingsManager
 from src.models.notifications import Notification, NotificationType
@@ -24,7 +26,7 @@ from src.repositories.workflow_installations_repository import workflow_installa
 from src.models.workflow_configurations import (
     WorkflowParameterDefinition,
     WorkflowConfiguration,
-    WorkflowConfigurationUpdate,
+    WorkflowConfigurationSave,
     WorkflowConfigurationResponse
 )
 
@@ -609,8 +611,11 @@ async def get_workflow_configuration(
 
     try:
         configuration = jobs_manager.get_workflow_configuration(workflow_id)
+        version = jobs_manager.get_workflow_configuration_version(workflow_id)
         success = True
-        return {"workflow_id": workflow_id, "configuration": configuration or {}}
+        return {
+            "workflow_id": workflow_id, "configuration": configuration or {}, "version": version,
+        }
     except HTTPException as e:
         details["exception"] = {
             "type": "HTTPException",
@@ -643,7 +648,7 @@ async def get_workflow_configuration(
 @router.put('/jobs/workflows/{workflow_id}/configuration')
 async def update_workflow_configuration(
     workflow_id: str,
-    config_update: WorkflowConfigurationUpdate,
+    config_update: WorkflowConfigurationSave,
     request: Request,
     db: DBSessionDep,
     audit_manager: AuditManagerDep,
@@ -654,7 +659,8 @@ async def update_workflow_configuration(
     """Update workflow configuration.
 
     Saves parameter values for a workflow. These will be merged with runtime parameters
-    when the workflow is executed.
+    when the workflow is executed. ``version`` is the version read with GET; a stale one
+    is refused with 409 ``jobs_config_stale`` and nothing is saved.
     """
     success = False
     details = {
@@ -667,7 +673,8 @@ async def update_workflow_configuration(
     try:
         updated_config = jobs_manager.update_workflow_configuration(
             workflow_id=workflow_id,
-            configuration=config_update.configuration
+            configuration=config_update.configuration,
+            expected_version=config_update.version,
         )
         success = True
         return updated_config
@@ -675,6 +682,18 @@ async def update_workflow_configuration(
         details["exception"] = {"type": "ScheduleCronError", "code": e.code}
         raise HTTPException(
             status_code=400,
+            detail={"code": e.code, "message": str(e), "params": {}},
+        )
+    except WorkflowConfigStaleError as e:
+        details["exception"] = {"type": "WorkflowConfigStaleError", "code": e.code}
+        raise HTTPException(
+            status_code=409,
+            detail={"code": e.code, "message": str(e), "params": {}},
+        )
+    except WorkflowConfigPushError as e:
+        details["exception"] = {"type": "WorkflowConfigPushError", "code": e.code}
+        raise HTTPException(
+            status_code=502,
             detail={"code": e.code, "message": str(e), "params": {}},
         )
     except ValueError as e:

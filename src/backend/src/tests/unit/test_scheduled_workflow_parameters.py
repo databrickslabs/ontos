@@ -2,6 +2,9 @@
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
+_SETTINGS = SimpleNamespace(DATABRICKS_CLIENT_ID='sp-app-id', WORKSPACE_DEPLOYMENT_PATH=None,
+                          WORKSPACE_APP_PATH=None)
+
 from src.controller.jobs_manager import JobsManager
 from src.repositories.workflow_configurations_repository import workflow_configuration_repo
 from src.repositories.workflow_installations_repository import workflow_installation_repo
@@ -12,7 +15,7 @@ def _defaults(parameters):
 
 
 def test_persisted_defaults_merge_yaml_saved_config_and_database_parameters():
-    manager = JobsManager(db=MagicMock(), ws_client=MagicMock(), settings=SimpleNamespace(DATABRICKS_CLIENT_ID="sp-app-id", WORKSPACE_DEPLOYMENT_PATH=None, WORKSPACE_APP_PATH=None))
+    manager = JobsManager(db=MagicMock(), ws_client=MagicMock(), settings=_SETTINGS)
     manager.get_merged_job_parameters = MagicMock(return_value={
         'tag_sync_configs': '[{"entity_type":"semantic_assignment"}]',
         'lakebase_instance_name': 'projects/app/branches/production/endpoints/primary',
@@ -40,7 +43,7 @@ def test_install_uses_effective_parameters_as_job_defaults(monkeypatch):
     db = MagicMock()
     client = MagicMock()
     client.jobs.create.return_value = SimpleNamespace(job_id=123)
-    manager = JobsManager(db=db, ws_client=client, settings=SimpleNamespace(DATABRICKS_CLIENT_ID="sp-app-id", WORKSPACE_DEPLOYMENT_PATH=None, WORKSPACE_APP_PATH=None))
+    manager = JobsManager(db=db, ws_client=client, settings=_SETTINGS)
     workflow = {'name': 'Scheduled', 'tasks': [], 'parameters': {'database': ''}}
     manager._get_workflow_definition = MagicMock(return_value=workflow)
     manager._build_tasks_from_definition = MagicMock(return_value=[])
@@ -58,7 +61,7 @@ def test_install_uses_effective_parameters_as_job_defaults(monkeypatch):
 def test_saving_configuration_refreshes_installed_job_defaults(monkeypatch):
     db = MagicMock()
     client = MagicMock()
-    manager = JobsManager(db=db, ws_client=client, settings=SimpleNamespace(DATABRICKS_CLIENT_ID="sp-app-id", WORKSPACE_DEPLOYMENT_PATH=None, WORKSPACE_APP_PATH=None))
+    manager = JobsManager(db=db, ws_client=client, settings=_SETTINGS)
     workflow = {'parameters': {'tag_sync_configs': '[]'}}
     manager._get_workflow_definition = MagicMock(return_value=workflow)
     manager._job_parameters = MagicMock(return_value=['effective'])
@@ -74,8 +77,10 @@ def test_saving_configuration_refreshes_installed_job_defaults(monkeypatch):
         MagicMock(return_value=SimpleNamespace(job_id=456)),
     )
 
+    monkeypatch.setattr(workflow_configuration_repo, 'get_version', MagicMock(return_value=0))
+    monkeypatch.setattr(workflow_configuration_repo, 'compare_and_set', MagicMock(return_value=1))
     manager.update_workflow_configuration(
-        'uc_tag_sync', {'tag_sync_configs': []}
+        'uc_tag_sync', {'tag_sync_configs': []}, expected_version=0,
     )
 
     update = client.jobs.update.call_args.kwargs

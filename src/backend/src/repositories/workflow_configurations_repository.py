@@ -7,6 +7,7 @@ Provides CRUD operations for workflow configuration storage.
 import json
 from typing import Any, Dict, Optional, Union, List
 
+from sqlalchemy import delete, update
 from sqlalchemy.orm import Session
 
 from src.common.repository import CRUDBase
@@ -98,6 +99,56 @@ class WorkflowConfigurationRepository(CRUDBase[WorkflowConfigurationDb, Workflow
                     configuration=configuration
                 )
             )
+
+    def compare_and_set(
+        self, db: Session, *, workflow_id: str, expected_version: int, configuration: Dict[str, Any]
+    ) -> Optional[int]:
+        """Store ``configuration`` only if the stored version is ``expected_version``
+        (0: no row yet). Returns the new version, or None when it differs (a stale save).
+        One conditional UPDATE, so two saves at the same version can't both win."""
+        if expected_version == 0:
+            if self.get_by_workflow_id(db, workflow_id=workflow_id) is not None:
+                return None
+            db.add(self.model(
+                workflow_id=workflow_id, configuration=json.dumps(configuration), version=1,
+            ))
+            db.flush()
+            return 1
+        result = db.execute(
+            update(self.model)
+            .where(self.model.workflow_id == workflow_id, self.model.version == expected_version)
+            .values(configuration=json.dumps(configuration), version=expected_version + 1)
+            .execution_options(synchronize_session=False)
+        )
+        return expected_version + 1 if result.rowcount == 1 else None
+
+    def restore(
+        self, db: Session, *, workflow_id: str, from_version: int,
+        previous_configuration: Optional[str], previous_version: int,
+    ) -> bool:
+        """Undo a save: put back the stored configuration (raw JSON) and version it
+        replaced. Only while the row is still at ``from_version``, so a newer save is
+        never overwritten. A first save (``previous_version`` 0) is undone by deleting
+        the row. Returns whether the row was restored."""
+        if previous_version == 0:
+            result = db.execute(
+                delete(self.model)
+                .where(self.model.workflow_id == workflow_id, self.model.version == from_version)
+                .execution_options(synchronize_session=False)
+            )
+        else:
+            result = db.execute(
+                update(self.model)
+                .where(self.model.workflow_id == workflow_id, self.model.version == from_version)
+                .values(configuration=previous_configuration, version=previous_version)
+                .execution_options(synchronize_session=False)
+            )
+        return result.rowcount == 1
+
+    def get_version(self, db: Session, *, workflow_id: str) -> int:
+        """Stored version of a workflow's configuration; 0 if nothing is saved yet."""
+        db_obj = self.get_by_workflow_id(db, workflow_id=workflow_id)
+        return int(db_obj.version) if db_obj is not None else 0
 
     def delete_by_workflow_id(self, db: Session, *, workflow_id: str) -> bool:
         """Delete a workflow configuration by workflow_id"""

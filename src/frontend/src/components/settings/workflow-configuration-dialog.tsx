@@ -32,6 +32,8 @@ export default function WorkflowConfigurationDialog({
 
   const [parameterDefs, setParameterDefs] = useState<WorkflowParameterDefinition[]>([]);
   const [configuration, setConfiguration] = useState<Record<string, any>>({});
+  // Version of the saved configuration as read; the save sends it back (409 if stale).
+  const [configVersion, setConfigVersion] = useState<number>(0);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
 
@@ -61,10 +63,11 @@ export default function WorkflowConfigurationDialog({
         });
         
         // Load saved configuration
-        const configResponse = await get<{ workflow_id: string; configuration: Record<string, any> }>(
+        const configResponse = await get<{ workflow_id: string; configuration: Record<string, any>; version: number }>(
           `/api/jobs/workflows/${encodeURIComponent(workflowId)}/configuration`
         );
-        
+        setConfigVersion(configResponse.data?.version ?? 0);
+
         if (configResponse.data?.configuration) {
           // Merge saved configuration with defaults
           setConfiguration({ ...defaults, ...configResponse.data.configuration });
@@ -88,7 +91,7 @@ export default function WorkflowConfigurationDialog({
     try {
       await put(
         `/api/jobs/workflows/${encodeURIComponent(workflowId)}/configuration`,
-        { configuration }
+        { configuration, version: configVersion }
       );
       
       toast({

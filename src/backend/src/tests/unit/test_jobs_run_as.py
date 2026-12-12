@@ -59,10 +59,10 @@ def test_update_runs_the_job_as_the_app_service_principal(saved):
 
 
 def test_a_save_that_pushes_sets_run_as(saved, installed, monkeypatch):
-    monkeypatch.setattr(jm.workflow_configuration_repo, "upsert", lambda *a, **k: None)
+    monkeypatch.setattr(jm.workflow_configuration_repo, "compare_and_set", lambda *a, **k: 1)
     installed[WF] = SimpleNamespace(job_id="99")
     mgr = _manager()
-    mgr.update_workflow_configuration(WF, {"schedule_cron": "0 0 1 * * ?"})
+    mgr.update_workflow_configuration(WF, {"schedule_cron": "0 0 1 * * ?"}, expected_version=0)
     new_settings = mgr._client.jobs.update.call_args.kwargs["new_settings"]
     assert new_settings.run_as.service_principal_name == "sp-app-id"
 
@@ -85,9 +85,10 @@ def test_update_fails_closed_without_the_app_service_principal(saved):
     mgr._client.jobs.update.assert_not_called()
 
 
-def test_a_save_fails_closed_without_the_app_service_principal(saved, installed):
+def test_a_save_fails_closed_without_the_app_service_principal(saved, installed, monkeypatch):
+    monkeypatch.setattr(jm.workflow_configuration_repo, "compare_and_set", lambda *a, **k: 1)
     installed[WF] = SimpleNamespace(job_id="99")
     mgr = _manager(None)
     with pytest.raises(jm.JobRunAsError):
-        mgr.update_workflow_configuration(WF, {"schedule_cron": "0 0 1 * * ?"})
+        mgr.update_workflow_configuration(WF, {"schedule_cron": "0 0 1 * * ?"}, expected_version=0)
     mgr._client.jobs.update.assert_not_called()

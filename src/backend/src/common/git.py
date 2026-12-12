@@ -40,6 +40,18 @@ class GitVolumeInvalidError(CodedValueError):
 
 # Code of the warning shown when an exported file couldn't be written to the volume
 GIT_VOLUME_SYNC_FAILED = 'git_volume_sync_failed'
+# A push stopped because the remote branch has commits that conflict with the local ones
+GIT_PUSH_CONFLICT = 'git_push_conflict'
+# The remote refused the push (e.g. a protected branch)
+GIT_PUSH_REJECTED = 'git_push_rejected'
+
+
+class GitPushConflictError(Exception):
+    """``git pull --rebase`` before a push stopped on a conflict (and was aborted)."""
+
+    def __init__(self, files: List[str]):
+        super().__init__(', '.join(files))
+        self.files = files
 
 
 @dataclass(frozen=True)
@@ -541,8 +553,16 @@ class GitService:
             )
 
     def commit_and_push(self, commit_message: Optional[str] = None) -> GitStatus:
-        """Stage all changes, commit, and push to remote.
-        
+        """Stage all changes, commit, rebase onto the remote branch, and push.
+
+        The commit is rebased onto the remote's (``git pull --rebase``) first, so
+        a remote that moved on since the clone doesn't reject the push. When the
+        rebase stops on a conflict, it is aborted and the status has the coded
+        error ``git_push_conflict`` with the conflicting ``files``; a push the
+        remote refuses is ``git_push_rejected``. On any failure the commit is
+        undone (its changes stay in the working copy, staged), so the next push
+        commits them again instead of finding "No changes to commit".
+
         Args:
             commit_message: Optional commit message. Auto-generated if not provided.
             
@@ -555,12 +575,15 @@ class GitService:
                 error_message="Repository not cloned"
             )
         
+        branch = self._settings.GIT_BRANCH
+        before: Optional[str] = None
+        committed = False
         try:
             # Stage all changes
             self._repo.git.add(A=True)
             
             # Check if there are changes to commit
-            if not self._repo.index.diff("HEAD") and not self._repo.untracked_files:
+            if not self._has_staged_changes():
                 return GitStatus(
                     clone_status=GitCloneStatus.CLONED,
                     error_message="No changes to commit"
@@ -570,28 +593,112 @@ class GitService:
             if not commit_message:
                 commit_message = f"Ontos export at {datetime.utcnow().strftime('%Y-%m-%d %H:%M:%S UTC')}"
             
+            before = self._head_sha()
             # Commit
             self._repo.index.commit(commit_message)
+            committed = True
             
             # Push
             auth_url = self._get_auth_url()
             origin = self._repo.remote('origin')
             with origin.config_writer as cw:
                 cw.set("url", auth_url)
-            
-            origin.push(self._settings.GIT_BRANCH)
+
+            self._rebase_onto_remote(branch)
+            pushed = origin.push(branch)
+            pushed.raise_if_error()
+            refused = git.PushInfo.ERROR | git.PushInfo.REJECTED | git.PushInfo.REMOTE_REJECTED
+            if any(info.flags & refused for info in pushed):
+                raise git.GitCommandError(['git', 'push', 'origin', branch], 1,
+                                          'the remote refused the update')
             self._last_sync = datetime.utcnow()
             
             logger.info(f"Successfully committed and pushed changes: {commit_message}")
             return self.get_status()
-            
+
+        except GitPushConflictError as e:
+            self._undo_commit(before, committed)
+            message = (
+                f"The remote branch '{branch}' has changes that conflict with the local "
+                f"changes to {', '.join(e.files) or 'the exported files'}. The rebase was "
+                "aborted and nothing was pushed; the changes are still pending. Resolve "
+                "the conflict in the remote repository, then push again."
+            )
+            params = {"branch": branch, "files": ', '.join(e.files), "count": len(e.files)}
+            self._set_error(message, GIT_PUSH_CONFLICT, params)
+            logger.warning("Push stopped on a conflict with %s: %s", branch, ', '.join(e.files))
+            return GitStatus(
+                clone_status=self._clone_status, error_message=message,
+                error_code=GIT_PUSH_CONFLICT, error_params=params,
+            )
         except Exception as e:
-            self._set_error(str(e))
+            self._undo_commit(before, committed)
+            rejected = isinstance(e, git.GitCommandError) and 'push' in str(getattr(e, 'command', ''))
             logger.error(f"Error committing/pushing changes: {e}")
+            if rejected:
+                message = (f"The remote refused the push to '{branch}'; the changes are still "
+                           "pending. Check that the branch accepts pushes from the app.")
+                self._set_error(message, GIT_PUSH_REJECTED, {"branch": branch})
+                return GitStatus(
+                    clone_status=self._clone_status, error_message=message,
+                    error_code=GIT_PUSH_REJECTED, error_params={"branch": branch},
+                )
+            self._set_error(str(e))
             return GitStatus(
                 clone_status=self._clone_status,
                 error_message=str(e)
             )
+
+    def _has_staged_changes(self) -> bool:
+        try:
+            return bool(self._repo.index.diff("HEAD"))
+        except (git.BadName, ValueError):
+            # No commit yet (an empty remote): everything staged is new
+            return bool(self._repo.index.entries)
+
+    def _head_sha(self) -> Optional[str]:
+        try:
+            return self._repo.head.commit.hexsha
+        except ValueError:
+            return None
+
+    def _undo_commit(self, before: Optional[str], committed: bool) -> None:
+        """Take back the commit of a failed push, keeping its changes staged."""
+        if not committed:
+            return
+        try:
+            if before:
+                self._repo.git.reset('--soft', before)
+            else:
+                # It was the first commit: back to an unborn branch, the files staged
+                self._repo.git.update_ref('-d', 'HEAD')
+        except Exception:
+            logger.error("Could not undo the commit of a failed push", exc_info=True)
+
+    def _rebase_onto_remote(self, branch: str) -> None:
+        """``git pull --rebase origin <branch>``; on a conflict, abort the rebase and
+        raise GitPushConflictError. Nothing to do while the remote has no such
+        branch (an empty repository: the push creates it)."""
+        if not self._repo.git.ls_remote('--heads', 'origin', branch).strip():
+            return
+        # The rebase writes commits: with the committer of the app's commits
+        committer = git.Actor.committer(self._repo.config_reader())
+        env = {'GIT_COMMITTER_NAME': committer.name or 'Ontos',
+               'GIT_COMMITTER_EMAIL': committer.email or 'ontos@localhost'}
+        try:
+            with self._repo.git.custom_environment(**env):
+                self._repo.git.pull('--rebase', 'origin', branch)
+        except git.GitCommandError:
+            if not self._rebase_in_progress():
+                raise
+            files = [line for line in self._repo.git.diff('--name-only', '--diff-filter=U').splitlines()
+                     if line.strip()]
+            self._repo.git.rebase('--abort')
+            raise GitPushConflictError(files)
+
+    def _rebase_in_progress(self) -> bool:
+        git_dir = Path(self._repo.git_dir)
+        return (git_dir / 'rebase-merge').exists() or (git_dir / 'rebase-apply').exists()
 
     def save_yaml(
         self,

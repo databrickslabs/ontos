@@ -289,7 +289,9 @@
     "volumeSyncWarningTitle": "Export nicht in das Volume geschrieben",
     "errors": {
       "git_volume_invalid": "Die Volume-Einstellung „{{value}}“ bezeichnet kein Unity-Catalog-Volume. Verwenden Sie /Volumes/<catalog>/<schema>/<volume>, <catalog>.<schema>.<volume> oder einen Volume-Namen mit Katalog und Schema aus den allgemeinen Einstellungen.",
-      "git_volume_sync_failed": "{{path}} konnte nicht in das Volume geschrieben werden. Die Änderung ist im Repository und wird wie gewohnt gepusht; prüfen Sie, ob die App in das Volume schreiben darf (WRITE VOLUME)."
+      "git_volume_sync_failed": "{{path}} konnte nicht in das Volume geschrieben werden. Die Änderung ist im Repository und wird wie gewohnt gepusht; prüfen Sie, ob die App in das Volume schreiben darf (WRITE VOLUME).",
+      "git_push_conflict": "Der Remote-Branch {{branch}} enthält Änderungen, die mit den lokalen Änderungen an {{files}} in Konflikt stehen. Es wurde nichts gepusht, die Änderungen sind weiterhin ausstehend. Lösen Sie den Konflikt im Remote-Repository und pushen Sie erneut.",
+      "git_push_rejected": "Das Remote-Repository hat den Push nach {{branch}} abgelehnt. Die Änderungen sind weiterhin ausstehend; prüfen Sie, ob der Branch Pushes der App annimmt."
     },
     "removeTokenButton": "Gespeichertes Token entfernen"
   },

@@ -289,7 +289,9 @@
     "volumeSyncWarningTitle": "Exportación no escrita en el volumen",
     "errors": {
       "git_volume_invalid": "La configuración de volumen \"{{value}}\" no indica un volumen de Unity Catalog. Usa /Volumes/<catalog>/<schema>/<volume>, <catalog>.<schema>.<volume> o el nombre de un volumen con el catálogo y el esquema definidos en la configuración general.",
-      "git_volume_sync_failed": "No se pudo escribir {{path}} en el volumen. El cambio está en el repositorio y se envía como siempre; comprueba que la app pueda escribir en el volumen (WRITE VOLUME)."
+      "git_volume_sync_failed": "No se pudo escribir {{path}} en el volumen. El cambio está en el repositorio y se envía como siempre; comprueba que la app pueda escribir en el volumen (WRITE VOLUME).",
+      "git_push_conflict": "La rama remota {{branch}} tiene cambios que entran en conflicto con los cambios locales de {{files}}. No se ha enviado nada y los cambios siguen pendientes. Resuelva el conflicto en el repositorio remoto y vuelva a enviar.",
+      "git_push_rejected": "El remoto rechazó el envío a {{branch}}. Los cambios siguen pendientes; compruebe que la rama acepta envíos de la aplicación."
     },
     "removeTokenButton": "Eliminar token guardado"
   },

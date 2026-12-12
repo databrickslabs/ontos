@@ -289,7 +289,9 @@
     "volumeSyncWarningTitle": "Esportazione non scritta nel volume",
     "errors": {
       "git_volume_invalid": "L'impostazione del volume \"{{value}}\" non indica un volume Unity Catalog. Usa /Volumes/<catalog>/<schema>/<volume>, <catalog>.<schema>.<volume> o il nome di un volume con catalogo e schema impostati nelle impostazioni generali.",
-      "git_volume_sync_failed": "Impossibile scrivere {{path}} nel volume. La modifica è nel repository e viene inviata come sempre; verifica che l'app possa scrivere nel volume (WRITE VOLUME)."
+      "git_volume_sync_failed": "Impossibile scrivere {{path}} nel volume. La modifica è nel repository e viene inviata come sempre; verifica che l'app possa scrivere nel volume (WRITE VOLUME).",
+      "git_push_conflict": "Il branch remoto {{branch}} contiene modifiche in conflitto con le modifiche locali a {{files}}. Non è stato inviato nulla e le modifiche sono ancora in sospeso. Risolvi il conflitto nel repository remoto, quindi esegui di nuovo il push.",
+      "git_push_rejected": "Il repository remoto ha rifiutato il push su {{branch}}. Le modifiche sono ancora in sospeso; verifica che il branch accetti push dall'app."
     },
     "removeTokenButton": "Rimuovi token salvato"
   },

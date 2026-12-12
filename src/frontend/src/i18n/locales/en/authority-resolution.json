@@ -1,4 +1,9 @@
 {
+  "duties": {
+    "confirm_basis_exception": "Record an exception to the policy basis, or cite a current policy reference.",
+    "cite_or_confirm_basis": "Cite a current policy reference, or record an exception to the policy basis.",
+    "remeasure_dna": "Re-measure the DNA-Coefficient on the current definition."
+  },
   "title": {
     "main": "Authority Resolution"
   },
@@ -787,6 +792,8 @@
     },
     "errors": {
       "inUse": "The reference is cited by {{names}}. Remove those citations first.",
+      "conflict": "This policy reference conflicts with an existing one ({{field}}).",
+      "invalid": "The policy reference has an invalid value ({{field}}).",
       "notFound": "Policy reference not found."
     }
   },

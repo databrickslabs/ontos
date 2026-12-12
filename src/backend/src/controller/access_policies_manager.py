@@ -209,6 +209,13 @@ def log_timeline(db: Session, entity_type: str, entity_id: str, message: str, us
 
 # ------------------------------------------------------------------- the manager
 
+def _fulfilment_doc(records: List[Any]) -> Dict[str, Any]:
+    """The fulfilment keys of a policy doc: policy-level names (admin duties) and party-keyed pairs (#1195)."""
+    policy_actions, parties = odrl.fulfilment_split(records)
+    return {"fulfilledDuties": sorted(policy_actions),
+            "fulfilledParties": [{"action": a, "party": p} for a, p in sorted(parties)]}
+
+
 class AccessPoliciesManager:
     def __init__(self, attribute_sources: Optional[List[PrincipalAttributeSource]] = None):
         self.attribute_sources = attribute_sources if attribute_sources is not None else DEFAULT_ATTRIBUTE_SOURCES
@@ -744,8 +751,7 @@ class AccessPoliciesManager:
         doc = {"uid": policy.uid, "name": f"{policy.name} v{policy.version}", "type": policy.policy_type,
                "conflict": policy.conflict, "profile": [odrl.ONTOS_PROFILE],
                "inheritFrom": policy.inherit_from or [], **(policy.body or {}),
-               "fulfilledDuties": sorted({odrl.term_key(d.get("action")) or d.get("action")
-                                          for d in policy.fulfilled_duties or [] if d.get("action")})}
+               **_fulfilment_doc(policy.fulfilled_duties or [])}
         if not doc["inheritFrom"]:
             return doc, []
 

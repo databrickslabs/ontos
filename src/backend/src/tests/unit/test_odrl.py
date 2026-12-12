@@ -9,6 +9,11 @@ from src.common import odrl
 from src.common.odrl import AccessRequest, CollectionDef, Resolver
 
 
+def _with_fulfilments(pol, parties=(), policy=()):
+    """A policy doc as the manager hands it to the evaluator: fulfilment keys ride along, unnormalised."""
+    return {**pol, "fulfilledDuties": list(policy), "fulfilledParties": list(parties)}
+
+
 def _req(**kw):
     base = dict(principal="ana@example.com", action="read", asset="uc:main.sales.orders")
     base.update(kw)
@@ -174,10 +179,32 @@ def test_datetime_constraint_and_missing_context():
 
 def test_duties_make_permission_conditional():
     pol = _pol({"uid": "p", "conflict": "prohibit", "permission": [{
-        "target": "uc:main", "action": "read", "duty": [{"action": "ontos:acknowledgeTerms"}]}]})
+        "target": "uc:main", "action": "read", "assignee": "user:ana@example.com",
+        "duty": [{"action": "ontos:acknowledgeTerms"}]}]})
     d = odrl.evaluate([pol], _req())
     assert d.verdict == "conditional" and d.pending_duties == ["ontos:acknowledgeTerms"]
-    assert odrl.evaluate([pol], _req(fulfilled_duties=["ontos:acknowledgeTerms"])).verdict == "allow"
+    # A caller's assertion never fulfils a duty (#1195): only a recorded fulfilment does.
+    assert odrl.evaluate([pol], _req(fulfilled_duties=["ontos:acknowledgeTerms"])).verdict == "conditional"
+    recorded = _with_fulfilments(pol, parties=[{"action": "ontos:acknowledgeTerms", "party": "user:ana@example.com"}])
+    assert odrl.evaluate([recorded], _req()).verdict == "allow"
+
+
+def test_a_fulfilment_by_one_party_does_not_unlock_another_party():
+    """#1195: Ana accepting the terms unlocks Ana's permission, not Bob's with the same duty."""
+    pol = _with_fulfilments(_pol({"uid": "p", "conflict": "prohibit", "permission": [
+        {"target": "uc:main", "action": "read", "assignee": "user:bob@example.com",
+         "duty": [{"action": "ontos:acknowledgeTerms"}]}]}), parties=[
+        {"action": "ontos:acknowledgeTerms", "party": "user:ana@example.com"}])
+    assert odrl.evaluate([pol], _req(principal="bob@example.com")).verdict == "conditional"
+    assert odrl.evaluate([pol], _req(principal="ana@example.com")).verdict != "allow"
+
+
+def test_a_group_assignee_cannot_be_fulfilled_by_a_party_record():
+    pol = _with_fulfilments(_pol({"uid": "p", "conflict": "prohibit", "permission": [
+        {"target": "uc:main", "action": "read", "assignee": "group:contractors",
+         "duty": [{"action": "ontos:acknowledgeTerms"}]}]}), parties=[
+        {"action": "ontos:acknowledgeTerms", "party": "user:ana@example.com"}])
+    assert odrl.evaluate([pol], _req()).verdict != "allow"
 
 
 def test_logical_xone():
@@ -449,3 +476,16 @@ def test_issues_and_problems_carry_codes_for_translation():
     assert odrl.problem_dicts([p, "plain"]) == [
         {"code": "audience_empty", "params": {}, "message": "An audience needs members"},
         {"code": "message", "params": {}, "message": "plain"}]
+
+
+def test_legacy_fulfilments_are_attributed_to_their_fulfiller_and_admin_duties_stay_policy_wide():
+    from src.common import odrl
+    policy, parties = odrl.fulfilment_split([
+        {"action": "ontos:acknowledgeTerms", "fulfilled_by": "Ana@Example.com"},   # legacy: no party stored
+        {"action": "ontos:recertify", "fulfilled_by": "approver@example.com", "party": ""},
+        {"action": "ontos:acknowledgeTerms", "fulfilled_by": "", "party": ""},     # unclear: stays unfulfilled
+        "ontos:acknowledgeTerms",                                                  # bare name: unclear
+    ])
+    assert parties == {("ontos:acknowledgeTerms", "user:ana@example.com")}
+    assert policy == {"ontos:recertify"}
+

@@ -26,7 +26,7 @@ from __future__ import annotations
 import itertools
 from dataclasses import dataclass, field
 from datetime import date, datetime, timezone
-from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
 ODRL_NS = "http://www.w3.org/ns/odrl/2/"
 ONTOS_NS = "http://ontos.app/ontology#"
@@ -639,6 +639,51 @@ class CollectionDef:
 # Pending duty reported for a permission that is only offered (odrl:Offer): obtain an Agreement.
 OFFER_DUTY = "ontos:obtainApproval"
 
+# Duties only the party holding the permission can fulfil (the consumer's own acceptance, attribution,
+# informing the assigner). Their fulfilment is keyed to that party, never to the whole policy (#1195).
+ASSIGNEE_DUTIES = frozenset({"ontos:acknowledgeTerms"})
+
+
+def duty_party(assignee: Any) -> Optional[str]:
+    """The fulfilment party of a permission's assignee: ``user:<email>`` (lower-cased), or None for a group,
+    service principal or missing assignee. Only a user can fulfil a party-keyed duty, so anything else stays open."""
+    if not isinstance(assignee, str):
+        return None
+    s = assignee.strip()
+    low = s.lower()
+    if low.startswith("user:") or low.startswith("mailto:"):
+        return "user:" + low.split(":", 1)[1]
+    if "@" in s and not low.startswith(("group:", "sp:", "urn:")):
+        return "user:" + low
+    return None
+
+
+def fulfilment_split(records: Any) -> Tuple[Set[str], Set[Tuple[str, str]]]:
+    """Recorded duty fulfilments as (policy-level action names, (action, party) pairs).
+
+    A record carries ``action``, ``fulfilled_by`` and, for a party-keyed duty, ``party``. Records from before the
+    party was stored have none: an assignee-only duty was fulfilled by its assignee, so the party is the one who
+    fulfilled it. Anything unclear stays unfulfilled (fail closed)."""
+    policy: Set[str] = set()
+    parties: Set[Tuple[str, str]] = set()
+    for rec in records or []:
+        if isinstance(rec, str):
+            action = term_key(rec) or rec
+            if action not in ASSIGNEE_DUTIES:  # a bare name can't say who fulfilled it: policy-level only
+                policy.add(action)
+            continue
+        if not isinstance(rec, dict) or not rec.get("action"):
+            continue
+        action = term_key(rec["action"]) or rec["action"]
+        if action in ASSIGNEE_DUTIES:
+            party = rec.get("party") or (("user:" + str(rec.get("fulfilled_by") or "").strip().lower())
+                                         if rec.get("fulfilled_by") else "")
+            if party and party != "user:":
+                parties.add((action, party))
+        else:
+            policy.add(action)
+    return policy, parties
+
 VERDICT_ALLOW = "allow"
 VERDICT_DENY = "deny"
 VERDICT_CONDITIONAL = "conditional"
@@ -949,6 +994,18 @@ def _non_platform_operands(constraints: Iterable[Dict[str, Any]]) -> List[str]:
     return out
 
 
+def _duties_done_for(rule: Dict[str, Any], pol: Dict[str, Any]) -> Set[str]:
+    """The duty actions fulfilled for this permission. Policy-level fulfilments (admin duties) count for every
+    permission; a party-keyed duty (acknowledgeTerms, attribute, inform) counts only for the permission's own
+    user assignee. A caller can't assert fulfilment: only what was recorded counts (#1195)."""
+    party = duty_party(rule.get("assignee"))
+    done = set(pol.get("fulfilledDuties") or []) - ASSIGNEE_DUTIES
+    for item in pol.get("fulfilledParties") or []:
+        if party and item.get("party") == party and item.get("action"):
+            done.add(item["action"])
+    return done
+
+
 def evaluate(
     policies: Sequence[Dict[str, Any]],
     request: AccessRequest,
@@ -1009,7 +1066,7 @@ def evaluate(
                     m.effect = "prohibit"
                     prohibits.append(m)
                 else:
-                    done = set(request.fulfilled_duties) | set(pol.get("fulfilledDuties") or [])
+                    done = _duties_done_for(rule, pol)
                     unmet = [d.get("action") for d in rule.get("duty") or [] if d.get("action") not in done]
                     if is_offer:
                         unmet.append(OFFER_DUTY)

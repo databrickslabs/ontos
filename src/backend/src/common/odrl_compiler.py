@@ -186,8 +186,10 @@ class PolicyInput:
     id: Optional[str] = None
     name: str = ""
     version: Optional[str] = None
-    # Duty actions recorded as fulfilled on this policy (Agreements).
+    # Policy-level duty actions recorded as fulfilled on this policy (Agreements): admin duties.
     fulfilled_duties: Set[str] = field(default_factory=set)
+    # Party-keyed fulfilments: (action, "user:<email>") for acknowledgeTerms, attribute, inform (#1195).
+    fulfilled_parties: Set[Tuple[str, str]] = field(default_factory=set)
 
 
 # A principal directory enumerates known principals with their attributes, for
@@ -499,7 +501,8 @@ def compile_policies(
                 # Offered terms entitle nobody; access comes from the Agreement concluded on them.
                 plan.gated.append(GatedRule(src, GATE_WORKFLOW, "offered — granted through an Agreement"))
                 continue
-            candidates.extend(_compile_permission(rule, src, parties, assets, now, plan, p.fulfilled_duties, abac))
+            candidates.extend(_compile_permission(rule, src, parties, assets, now, plan, p.fulfilled_duties, abac,
+                                                  p.fulfilled_parties))
         for i, rule in enumerate(norm.get("prohibition") or []):
             src = _rule_ref(p, uid, "prohibition", i, rule)
             if owns is not None and assets.only_elsewhere(rule.get("target"), plan):
@@ -625,12 +628,20 @@ def _rule_ref(p: PolicyInput, uid: str, kind: str, i: int, rule: Dict[str, Any])
 def _compile_permission(rule: Dict[str, Any], src: RuleRef, parties: _Parties, assets: _Assets,
                         now: datetime, plan: EntitlementPlan,
                         fulfilled: Optional[Set[str]] = None,
-                        abac: Optional[AbacConfig] = None) -> List[Entitlement]:
+                        abac: Optional[AbacConfig] = None,
+                        fulfilled_parties: Optional[Set[Tuple[str, str]]] = None) -> List[Entitlement]:
     action = rule.get("action")
     if not action:
         plan.gated.append(GatedRule(src, GATE_UNSUPPORTED, "rule has no action"))
         return []
-    open_duties = [d.get("action") or "?" for d in rule.get("duty") or [] if d.get("action") not in (fulfilled or set())]
+    # A party-keyed duty is fulfilled only for the permission's own user assignee; anything else stays open.
+    party = odrl.duty_party(rule.get("assignee"))
+
+    def satisfied(duty_action: Any) -> bool:
+        if duty_action in odrl.ASSIGNEE_DUTIES:
+            return party is not None and (duty_action, party) in (fulfilled_parties or set())
+        return duty_action in (fulfilled or set())
+    open_duties = [d.get("action") or "?" for d in rule.get("duty") or [] if not satisfied(d.get("action"))]
     if open_duties:
         plan.gated.append(GatedRule(src, GATE_WORKFLOW,
                                     f"conditional on duties ({', '.join(open_duties)}) — granted once fulfilled"))

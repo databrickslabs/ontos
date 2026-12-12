@@ -261,7 +261,7 @@ class AgreementService:
 # ---------------------------------------------------------------- duties
 
 # Duties only the Agreement's assignee can fulfil (a consumer's own acceptance).
-ASSIGNEE_DUTIES = {"ontos:acknowledgeTerms"}
+ASSIGNEE_DUTIES = odrl.ASSIGNEE_DUTIES
 
 
 def _assignee_emails(agreement: AccessPolicyDb, *, as_stored: bool = False) -> List[str]:
@@ -284,7 +284,18 @@ def _duty_label(action: str) -> str:
 
 def duty_status(agreement: AccessPolicyDb, viewer: Optional[str], is_admin: bool) -> List[Dict[str, Any]]:
     """Every duty action on the Agreement's permissions, whether it's fulfilled, and if ``viewer`` may fulfil it."""
-    done = {d.get("action"): d for d in agreement.fulfilled_duties or []}
+    # Assignee-only duties count only when fulfilled by one of this Agreement's assignees (#1195); admin
+    # duties count per Agreement.
+    parties = {f"user:{e}" for e in _assignee_emails(agreement)}
+    done: Dict[str, Dict[str, Any]] = {}
+    for d in agreement.fulfilled_duties or []:
+        a = odrl.term_key(d.get("action")) or d.get("action")
+        if a in ASSIGNEE_DUTIES:
+            party = d.get("party") or (f"user:{str(d.get('fulfilled_by') or '').lower()}" if d.get("fulfilled_by") else "")
+            if party in parties:
+                done.setdefault(a, d)
+        else:
+            done.setdefault(a, d)
     actions: List[str] = []
     for r in (agreement.body or {}).get("permission") or []:
         for d in r.get("duty") or []:
@@ -329,8 +340,10 @@ def fulfill_duty(db: Session, agreement: AccessPolicyDb, action: str, user: Opti
         raise AccessPolicyError(f"Only {who} can fulfil '{action}'", 403,
                                 code="duty_assignee_only" if action in ASSIGNEE_DUTIES else "duty_admin_only",
                                 params={"action": action})
+    # Party-keyed for an assignee-only duty: it unlocks the fulfilling assignee's permissions only (#1195).
+    party = f"user:{(user or '').lower()}" if action in ASSIGNEE_DUTIES else ""
     agreement.fulfilled_duties = list(agreement.fulfilled_duties or []) + [{
-        "action": action, "fulfilled_by": user, "note": note,
+        "action": action, "fulfilled_by": user, "party": party, "note": note,
         "fulfilled_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
     }]
     db.flush()

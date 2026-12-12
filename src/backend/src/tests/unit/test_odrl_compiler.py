@@ -270,3 +270,24 @@ def test_a_set_inheriting_an_active_offer_gets_no_grant_from_the_offer():
     child = _policy({"inheritFrom": ["urn:ontos:policy:o"]})
     plan = _compile(offer, child)
     assert plan.entitlements == []
+
+
+def test_a_party_keyed_fulfilment_unlocks_only_that_party_at_compile_time():
+    """#1195: Ana's acceptance of the terms compiles Ana's grant, not Bob's, although both carry the duty."""
+    policy = _policy({"permission": [
+        {"target": "uc:main.sales", "action": "read", "assignee": "user:ana@x.com",
+         "duty": [{"action": "ontos:acknowledgeTerms"}]},
+        {"target": "uc:main.hr", "action": "read", "assignee": "user:bob@x.com",
+         "duty": [{"action": "ontos:acknowledgeTerms"}]}]})
+    policy.fulfilled_parties = {("ontos:acknowledgeTerms", "user:ana@x.com")}
+    plan = _compile(policy)
+    assert [e.principal for e in plan.entitlements] == ["user:ana@x.com"]
+    assert [g.gate for g in plan.gated] == ["workflow"]
+
+
+def test_a_group_assignee_is_never_unlocked_by_a_party_record():
+    policy = _policy({"permission": [{"target": "uc:main.sales", "action": "read", "assignee": "group:contractors",
+                                      "duty": [{"action": "ontos:acknowledgeTerms"}]}]})
+    policy.fulfilled_parties = {("ontos:acknowledgeTerms", "user:ana@x.com")}
+    assert _compile(policy).entitlements == []
+

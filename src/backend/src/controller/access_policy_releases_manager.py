@@ -248,7 +248,8 @@ class PolicyReleaseManager:
             warnings.extend(f"{p.name}: {e}" for e in errs)
             # One source for fulfilled duties: the policy doc the evaluator reads too.
             inputs.append(PolicyInput(doc=doc, id=p.id, name=p.name, version=p.version,
-                                      fulfilled_duties=set(doc.get("fulfilledDuties") or [])))
+                                      fulfilled_duties=set(doc.get("fulfilledDuties") or []),
+                                      fulfilled_parties={(x["action"], x["party"]) for x in doc.get("fulfilledParties") or []}))
             sources.append({"id": p.id, "uid": p.uid, "name": p.name, "version": p.version})
         return inputs, sources, warnings
 

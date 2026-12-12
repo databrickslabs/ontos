@@ -2432,6 +2432,15 @@ export default function DataProductDetails() {
           setIsEditDialogOpen(false);
           fetchProductDetails();
         }}
+        onVersioningConflict={(update, detail) => {
+          // The refused update is kept for "update in place"; the conflict dialog
+          // then offers the same two choices as the inline edits.
+          setIsEditDialogOpen(false);
+          setPendingUpdate(update);
+          setVersioningAnalysis(detail.change_analysis);
+          setVersioningUserCanOverride(detail.user_can_override);
+          setIsVersioningDialogOpen(true);
+        }}
         product={product || undefined}
         mode="edit"
       />

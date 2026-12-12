@@ -124,8 +124,12 @@ class GroupDirectory:
         max_depth: int = MAX_DEPTH,
         load_deadline: float = LOAD_DEADLINE_SECONDS,
         clock: Callable[[], float] = time.monotonic,
+        on_gone: Optional[Callable[[str], None]] = None,
     ) -> None:
         self._client_factory = client_factory or _default_client
+        # Called with a stored id the workspace answered NotFound for (a deleted
+        # group): the admins are told (``gone_group_alerts``, #1990)
+        self._on_gone = on_gone
         self._ttl = ttl
         self._failure_ttl = failure_ttl
         self._max_depth = max_depth
@@ -362,6 +366,7 @@ class GroupDirectory:
                     "Group id %s is no longer in the workspace: its approvals and "
                     "ownership reach nobody", group_id,
                 )
+                self._report_gone(group_id)
                 return _Lookup(None, gone=True)
             logger.warning("Failed to read group id %s", group_id, exc_info=True)
             self._workspace_failed()
@@ -371,6 +376,15 @@ class GroupDirectory:
             logger.info("Group id %s not found in the workspace", group_id)
             return _Lookup(None)
         return _Lookup(self._expand(ws, group, group_id))
+
+    def _report_gone(self, group_id: str) -> None:
+        if self._on_gone is None:
+            return
+        try:
+            self._on_gone(group_id)
+        except Exception:
+            # The alert must never change the membership answer
+            logger.error("Could not report gone group id %s", group_id, exc_info=True)
 
     def _expand(self, ws: Any, group: Any, fallback_name: str) -> GroupMembers:
         user_names: List[str] = []
@@ -502,11 +516,14 @@ _directory_lock = threading.Lock()
 
 
 def get_group_directory() -> GroupDirectory:
-    """The app's group directory (one cache per process)."""
+    """The app's group directory (one cache per process). A stored id the workspace
+    no longer has is reported to the admins (``gone_group_alerts``)."""
     global _directory
     with _directory_lock:
         if _directory is None:
-            _directory = GroupDirectory()
+            from src.common.gone_group_alerts import report_gone_group
+
+            _directory = GroupDirectory(on_gone=report_gone_group)
         return _directory
 
 

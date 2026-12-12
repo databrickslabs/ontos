@@ -282,3 +282,74 @@ class TestStableGroupIds:
 
 def _no_client():
     raise RuntimeError('workspace unreachable')
+
+
+class TestDeletedGroupAlertsTheAdmins:
+    """Lars's decision on #1990: a deleted group stays fail closed, and the admins are
+    told, once per step and group, in the bell and the audit trail."""
+
+    @pytest.fixture
+    def deleted_group(self, client, as_user, db_session):
+        from sqlalchemy.orm import Session
+
+        from src.common.gone_group_alerts import GoneGroupAlerts
+
+        _use_directory(DIRECTORY)
+        execution_id = _paused_execution(client, as_user, 'group:approvers')
+        alerts = GoneGroupAlerts(session_factory=lambda: Session(
+            bind=db_session.connection(), join_transaction_mode='create_savepoint',
+        ))
+        # The group is deleted; the directory reports it (here at once, not in the background)
+        ws = MagicMock()
+        MockDirectory({'groups': [
+            {'displayName': 'emea', 'members': ['user:ben@example.com']},
+            {'id': 'g-new', 'displayName': 'approvers', 'members': ['user:eve@example.com']},
+        ]}).install(ws)
+        set_group_directory(GroupDirectory(client_factory=lambda: ws, on_gone=alerts.report))
+        return execution_id
+
+    def _alerts(self, client, as_user):
+        as_user(ADMIN)
+        response = client.get('/api/notifications')
+        assert response.status_code == 200, response.text
+        return [n for n in response.json() if n.get('action_type') == 'workflow_group_gone']
+
+    def test_the_admins_see_the_alert_once_and_the_audit_has_it(
+        self, client, as_user, deleted_group,
+    ):
+        # Fail closed: nobody reaches it, not even the namesake
+        assert _bell_approvals(client, as_user, ANA, deleted_group) == []
+        assert _bell_approvals(client, as_user, ('eve@example.com', ['approvers']), deleted_group) == []
+
+        [alert] = self._alerts(client, as_user)
+        assert alert['type'] == 'warning'
+        assert alert['action_payload']['group_id'] == 'g-approvers'
+        assert alert['action_payload']['group_name'] == 'approvers'
+        assert alert['action_payload']['step_id'] == 'approve'
+        assert alert['action_payload']['pending_approvals'] == 1
+        assert 'the group "approvers" (id g-approvers) no longer exists' in alert['description']
+        assert alert['link'] == f"/workflows/{alert['action_payload']['workflow_id']}"
+
+        # Every request checks the group again: still one alert
+        for _ in range(3):
+            _bell_approvals(client, as_user, ANA, deleted_group)
+        assert len(self._alerts(client, as_user)) == 1
+
+        response = client.get('/api/audit', params={
+            'feature': 'process-workflows', 'action': 'APPROVER_GROUP_GONE',
+        })
+        assert response.status_code == 200, response.text
+        [entry] = response.json()['items']
+        assert entry['details']['group_id'] == 'g-approvers'
+        assert 'pending approvals need reassigning' in entry['details']['message']
+
+        # Last: a refusal rolls the test's transaction back
+        assert _decide(client, as_user, BEN, deleted_group).status_code == 403
+
+    def test_a_non_admin_does_not_see_the_alert(self, client, as_user, deleted_group):
+        _bell_approvals(client, as_user, ANA, deleted_group)
+
+        as_user(EVE)
+        response = client.get('/api/notifications')
+        assert response.status_code == 200, response.text
+        assert [n for n in response.json() if n.get('action_type') == 'workflow_group_gone'] == []

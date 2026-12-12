@@ -157,17 +157,22 @@ def test_a_refusal_with_no_legal_path_says_so(world, run, audit):
     assert "No allowed path leads from 'retired' to 'proposed'." in res.error
 
 
-def test_an_agent_requests_review_but_does_not_approve(world, run, audit):
+def test_an_agent_moves_a_product_through_review_but_does_not_release_it(world, run, audit):
+    """Only the move into the first active stage is the UI's (#1121): an agent
+    submits, starts the review and moves it to approved, and is refused active."""
     product = _product(world.db, 'draft')
-    for status in ('proposed', 'under_review'):
+    for status in ('proposed', 'under_review', 'approved'):
         res = _update(world, run, product.id, status=status)
         assert res.success is True, res.error
-    res = _update(world, run, product.id, status='approved')
+    res = _update(world, run, product.id, status='active')
     assert res.success is False
     assert res.error_code == 'agent_status_change_requires_ui'
+    # Not in a draft stage: no submit-review hint
+    assert 'submit_review' not in res.error
     world.db.refresh(product)
-    assert product.status == 'under_review'
+    assert product.status == 'approved'
     assert [(e['action'], e['success'], e['username']) for e in audit] == [
+        ('CHANGE_STATUS', True, CALLER.email),
         ('CHANGE_STATUS', True, CALLER.email),
         ('CHANGE_STATUS', True, CALLER.email),
         ('CHANGE_STATUS', False, CALLER.email),
@@ -210,22 +215,100 @@ def test_the_next_move_is_the_first_step_of_the_shortest_legal_path(world):
     assert hint('retired', 'active') == "No allowed path leads from 'retired' to 'active'."
 
 
+# --- What counts as approving for an agent (#1121) ----------------------------------
 
-def test_the_approving_stages_of_a_custom_group_include_the_review_stage_approve_reaches():
-    """A group without an ``approved`` stage: approve resolves to a review stage, which
-    an agent must not reach directly either (``approving_stages``)."""
-    from types import SimpleNamespace as NS
+def _stage(key, category, order, initial=False):
+    return {'key': key, 'label': key.replace('_', ' ').title(), 'category': category,
+            'color': None, 'order': order, 'is_initial': initial}
 
-    from src.controller.lifecycle_service import approving_stages
 
-    cats = {'review_a': 'review', 'approved_x': 'review', 'active': 'active'}
-    transitions = {'draft': ['review_a'], 'review_a': ['approved_x'],
-                   'approved_x': ['active'], 'active': []}
-    stages = {k: NS(key=k, category=c, order=i) for i, (k, c) in enumerate(cats.items())}
-    group = NS(
-        stages=stages,
-        targets=lambda key: [stages[k] for k in transitions.get((key or '').lower(), [])],
-        category=lambda key: cats.get((key or '').lower()),
+def _custom_group(db, name, stages, chain):
+    """A product group with ``stages`` ((key, category), in order) and a move from
+    each key of ``chain`` to the next, then to a ``retired`` stage (a group needs one)."""
+    from src.controller.lifecycle_service import lifecycle_service
+
+    stages, chain = [*stages, ('retired', 'retired')], [*chain, 'retired']
+    return lifecycle_service.save_group(db, {
+        'name': name, 'description': None, 'entity_type': 'data_product',
+        'is_default_for_type': False,
+        'stages': [_stage(k, c, i, initial=i == 0) for i, (k, c) in enumerate(stages)],
+        'transitions': [{'from_key': a, 'to_key': b} for a, b in zip(chain, chain[1:])],
+    }, 'admin')
+
+
+@pytest.fixture
+def fresh_lifecycle_cache():
+    from src.controller.lifecycle_service import lifecycle_service
+
+    lifecycle_service.invalidate()
+    yield
+    lifecycle_service.invalidate()
+
+
+@pytest.mark.parametrize('entity_type', ['data_product', 'data_contract', 'asset'])
+def test_in_the_default_groups_only_active_is_approving(db_session, entity_type):
+    from src.controller.lifecycle_service import approving_stages, lifecycle_service
+
+    group = lifecycle_service.default_group(db_session, entity_type)
+    assert approving_stages(group) == {'active'}
+
+
+def test_only_the_first_active_stage_of_a_custom_group_is_approving(
+        db_session, fresh_lifecycle_cache):
+    from src.controller.lifecycle_service import approving_stages, lifecycle_service
+
+    row = _custom_group(
+        db_session, 'Two active stages',
+        [('draft', 'draft'), ('review', 'review'), ('approved', 'review'),
+         ('released', 'active'), ('certified', 'active')],
+        ['draft', 'review', 'approved', 'released', 'certified'],
     )
-    assert 'approved_x' in approving_stages(group, 'review_a')
-    assert 'review_a' not in approving_stages(group, 'review_a')
+    assert approving_stages(lifecycle_service.group(db_session, row.id)) == {'released'}
+    # Saving refuses a group without an active stage; the helper copes with one anyway
+    from src.controller.lifecycle_service import Group, Stage
+
+    no_active = Group(id=None, name='x', entity_type='data_product', is_default_for_type=False,
+                      stages={'draft': Stage('draft', 'Draft', 'draft', None, 0, True)})
+    assert approving_stages(no_active) == set()
+
+
+@pytest.mark.parametrize('stages', [
+    # Seeded review keys, no approved stage: approve from proposed reaches under_review
+    ['draft', 'proposed', 'under_review', 'active'],
+    # No seeded review keys: approve's category fallback from draft reaches review_a
+    ['draft', 'review_a', 'review_b', 'active'],
+])
+def test_in_a_custom_group_without_approved_an_agent_submits_and_starts_review(
+        world, run, audit, fresh_lifecycle_cache, stages):
+    categories = ['draft', 'review', 'review', 'active']
+    row = _custom_group(world.db, 'No approved stage', list(zip(stages, categories)), stages)
+    product = _product(world.db, 'draft')
+    product.lifecycle_stage_group_id = row.id
+    world.db.commit()
+    for status in stages[1:3]:
+        res = _update(world, run, product.id, status=status)
+        assert res.success is True, res.error
+    res = _update(world, run, product.id, status='active')
+    assert res.success is False
+    assert res.error_code == 'agent_status_change_requires_ui'
+    world.db.refresh(product)
+    assert product.status == stages[2]
+    assert [(e['action'], e['success']) for e in audit] == [
+        ('CHANGE_STATUS', True), ('CHANGE_STATUS', True), ('CHANGE_STATUS', False),
+    ]
+
+
+def test_a_seeded_key_the_custom_group_lacks_is_an_invalid_transition(
+        world, run, audit, fresh_lifecycle_cache):
+    """No ``active`` stage in the group: not an agent refusal, just not a stage."""
+    row = _custom_group(world.db, 'Released', [('draft', 'draft'), ('released', 'active')],
+                        ['draft', 'released'])
+    product = _product(world.db, 'draft')
+    product.lifecycle_stage_group_id = row.id
+    world.db.commit()
+    res = _update(world, run, product.id, status='active')
+    assert res.error_code == 'invalid_status_transition'
+    res = _update(world, run, product.id, status='released')
+    assert res.error_code == 'agent_status_change_requires_ui'
+    # From the draft stage of a group without a review stage: no review hint
+    assert 'submit_review' not in res.error

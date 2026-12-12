@@ -80,26 +80,28 @@ def agent_status_refusal(
     ctx: ToolContext, tool_name: str, feature: str, entity_type: str, entity: Any,
     target: str, details: Dict[str, Any],
 ) -> Optional[ToolResult]:
-    """The agent surface (MCP and Ask Ontos tools) doesn't approve or publish.
+    """The agent surface (MCP and Ask Ontos tools) doesn't release an entity.
 
-    A move to an approved stage (the ``approve`` action) or to an active one (the
-    ``publish`` action) is refused with a coded error whatever the caller's levels;
-    the UI keeps those moves. The refusal names the review action an agent can use,
-    and is audited to the caller as a failed status change. None = not refused.
+    A move into the group's first active-category stage (``approving_stages``) is
+    refused with a coded error whatever the caller's levels; the UI keeps that move.
+    Moves into and through the review stages stay allowed. From a draft stage, the
+    refusal names the review move an agent can make instead. The refused attempt is
+    audited to the caller as a failed status change. None = not refused.
     """
-    from src.common.lifecycle_defaults import ACTIVE
-    from src.controller.lifecycle_service import NAMED_ACTIONS, approving_stages, lifecycle_service
+    from src.controller.lifecycle_service import approving_stages, lifecycle_service
 
     key = str(target or "").strip().lower()
     group = lifecycle_service.group_for(ctx.db, entity_type, entity)
-    current = str(getattr(entity, 'status', None) or 'draft').lower()
-    if key not in approving_stages(group, current) and group.category(key) != ACTIVE:
+    if key not in approving_stages(group):
         return None
-    review = NAMED_ACTIONS['submit_review'][0]
-    error = (
-        f"Approving and publishing ('{key}') are done in the Ontos UI, not by an agent. "
-        f"To request review, set status '{review}' (the submit_review action)."
+    error = f"Moving to '{key}' (publishing) is done in the Ontos UI, not by an agent."
+    current = str(getattr(entity, 'status', None) or 'draft').lower()
+    review = (
+        lifecycle_service.submit_review_stage(ctx.db, entity_type, entity)
+        if group.category(current) == 'draft' else None
     )
+    if review:
+        error += f" To request review, set status '{review}' (the submit_review action)."
     from src.controller.lifecycle_fields import LIFECYCLE_AUDIT_ACTIONS
 
     audit_change(ctx, feature, tool_name, LIFECYCLE_AUDIT_ACTIONS.get(key, "CHANGE_STATUS"),

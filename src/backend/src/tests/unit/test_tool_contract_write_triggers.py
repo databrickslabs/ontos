@@ -552,18 +552,22 @@ class TestARefusedStatusChangeNamesTheNextMove:
         assert world.audit[0]['username'] == SUE.email
         assert world.audit[0]['details']['contract_id'] == draft.id
 
-    def test_an_agent_cannot_approve_a_contract(self, world, run):
+    def test_an_agent_approves_a_contract_but_does_not_publish_it(self, world, run):
+        """Only the move into the first active stage is the UI's (#1121)."""
         review = DataContractDb(id=str(uuid.uuid4()), name='Review contract', version='0.1.0',
                                 status='under_review', draft_owner_id=SUE.email)
         world.db.add(review)
         world.db.commit()
         res = run(_ctx(world), 'update_data_contract',
                   {'contract_id': review.id, 'status': 'approved'})
+        assert res.success is True, res.error
+        res = run(_ctx(world), 'update_data_contract',
+                  {'contract_id': review.id, 'status': 'active'})
         assert res.success is False
         assert res.error_code == 'agent_status_change_requires_ui'
         world.db.expire_all()
-        assert world.db.get(DataContractDb, review.id).status == 'under_review'
-        assert _actions(world) == [('CHANGE_STATUS', False)]
+        assert world.db.get(DataContractDb, review.id).status == 'approved'
+        assert _actions(world) == [('CHANGE_STATUS', True), ('CHANGE_STATUS', False)]
 
     def test_a_field_update_of_a_contract_leaves_its_status_alone(self, world, run):
         draft = DataContractDb(id=str(uuid.uuid4()), name='Draft contract', version='0.1.0',

@@ -234,19 +234,20 @@ def _action_target(
     return None, None, []
 
 
-def approving_stages(group: Group, current: str) -> set:
-    """The stages an agent may not move ``current`` to because they approve or publish:
-    the approve action's target from ``current``, the review stages approve reaches
-    from another review stage (custom groups without an ``approved`` stage), and the
-    seeded approved and active stages.
+def approving_stages(group: Group) -> set:
+    """The stages an agent (MCP, Ask Ontos) may not move an entity into: the group's
+    first stage, in stage order, of the active category, where an entity is released.
+    Empty when the group has no active stage.
+
+    Review stages are not in it, whatever the named action that reaches them: an
+    agent submits for review (``submit_review``), starts one (``start_review``) and
+    moves through the review stages, in the default groups and in custom ones
+    without an ``approved`` stage alike. Releasing is the UI's.
     """
-    out = set(_approved_review_stages(group))
-    target = _action_target(group, current, 'approve')[0]
-    if target is not None:
-        out.add(target)
-    out.add(NAMED_ACTIONS['approve'][0])
-    out.add(NAMED_ACTIONS['publish'][0])
-    return out
+    active = [s for s in group.stages.values() if s.category == ACTIVE]
+    if not active:
+        return set()
+    return {min(active, key=lambda s: s.order).key}
 
 
 def _approved_review_stages(group: Group) -> set:

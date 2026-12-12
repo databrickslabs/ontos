@@ -1,0 +1,183 @@
+"""Optimistic save of a workflow configuration (jobs_config_stale).
+
+A save carries the version it read. A stale version gets 409 and writes nothing. The
+tests use the real repository on the test session.
+"""
+import asyncio
+import json
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import MagicMock
+
+import pytest
+from fastapi import HTTPException
+
+from src.controller import jobs_manager as jm
+from src.controller.jobs_manager import JobsManager, WorkflowConfigStaleError
+from src.models.workflow_configurations import WorkflowConfigurationSave
+from src.repositories.workflow_configurations_repository import workflow_configuration_repo
+from src.routes import jobs_routes
+
+WORKFLOWS = Path(__file__).resolve().parents[2] / "workflows"
+WF = "search_index_reindex"
+
+
+def _manager(db, client=None):
+    return JobsManager(
+        db=db, ws_client=client or MagicMock(), workflows_root=WORKFLOWS,
+        settings=SimpleNamespace(DATABRICKS_CLIENT_ID="sp-app-id",
+                                 WORKSPACE_DEPLOYMENT_PATH=None, WORKSPACE_APP_PATH=None),
+    )
+
+
+def _row(db):
+    obj = workflow_configuration_repo.get_by_workflow_id(db, workflow_id=WF)
+    return (json.loads(obj.configuration), obj.version) if obj else None
+
+
+def test_a_first_save_is_version_1(db_session):
+    mgr = _manager(db_session)
+    assert mgr.get_workflow_configuration_version(WF) == 0
+    mgr.update_workflow_configuration(WF, {"reindex_all": True}, expected_version=0)
+    assert _row(db_session) == ({"reindex_all": True}, 1)
+
+
+def test_two_saves_with_the_same_stale_version_second_gets_409_and_row_is_unchanged(db_session):
+    mgr = _manager(db_session)
+    mgr.update_workflow_configuration(WF, {"reindex_all": True}, expected_version=0)
+
+    # The second client read version 0 before the first save; it must be refused.
+    with pytest.raises(WorkflowConfigStaleError) as exc:
+        mgr.update_workflow_configuration(WF, {"reindex_all": False}, expected_version=0)
+    assert exc.value.code == "jobs_config_stale"
+    assert "{" not in str(exc.value) and "False" not in str(exc.value)
+    assert _row(db_session) == ({"reindex_all": True}, 1)
+
+
+def test_a_save_at_the_current_version_bumps_it(db_session):
+    mgr = _manager(db_session)
+    mgr.update_workflow_configuration(WF, {"reindex_all": True}, expected_version=0)
+    mgr.update_workflow_configuration(WF, {"reindex_all": False}, expected_version=1)
+    assert _row(db_session) == ({"reindex_all": False}, 2)
+
+
+def test_a_stale_save_never_reaches_the_job(db_session, monkeypatch):
+    client = MagicMock()
+    mgr = _manager(db_session, client)
+    mgr.update_workflow_configuration(WF, {"reindex_all": True}, expected_version=0)
+    monkeypatch.setattr(jm.workflow_installation_repo, "get_by_workflow_id",
+                        lambda db, workflow_id: SimpleNamespace(job_id="99"))
+    with pytest.raises(WorkflowConfigStaleError):
+        mgr.update_workflow_configuration(
+            WF, {"schedule_cron": "0 0 1 * * ?"}, expected_version=0)
+    client.jobs.update.assert_not_called()
+
+
+def test_route_maps_a_stale_save_to_409_with_the_error_shape():
+    manager = MagicMock()
+    manager.update_workflow_configuration.side_effect = WorkflowConfigStaleError()
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(jobs_routes.update_workflow_configuration(
+            workflow_id=WF,
+            config_update=WorkflowConfigurationSave(configuration={"reindex_all": True}, version=0),
+            request=MagicMock(), db=MagicMock(), audit_manager=MagicMock(),
+            current_user=MagicMock(), jobs_manager=manager, _=True,
+        ))
+    assert exc.value.status_code == 409
+    assert exc.value.detail == {
+        "code": "jobs_config_stale",
+        "message": WorkflowConfigStaleError().args[0],
+        "params": {},
+    }
+    assert manager.update_workflow_configuration.call_args.kwargs["expected_version"] == 0
+
+
+def test_save_request_must_carry_a_version():
+    with pytest.raises(ValueError):
+        WorkflowConfigurationSave(configuration={})
+
+
+def _installed(monkeypatch):
+    monkeypatch.setattr(jm.workflow_installation_repo, "get_by_workflow_id",
+                        lambda db, workflow_id: SimpleNamespace(job_id="99"))
+
+
+def test_the_save_is_committed_before_the_job_is_updated(db_session, monkeypatch):
+    _installed(monkeypatch)
+    client = MagicMock()
+    seen = []
+
+    def push(**kwargs):
+        seen.append(_row(db_session))
+
+    client.jobs.update.side_effect = push
+    mgr = _manager(db_session, client)
+    mgr.update_workflow_configuration(WF, {"schedule_cron": "0 0 1 * * ?"}, expected_version=0)
+    assert seen == [({"schedule_cron": "0 0 1 * * ?"}, 1)]
+
+
+def test_a_failed_job_update_restores_the_previous_config_and_version(db_session, monkeypatch):
+    _installed(monkeypatch)
+    client = MagicMock()
+    mgr = _manager(db_session, client)
+    mgr.update_workflow_configuration(WF, {"reindex_all": True}, expected_version=0)
+    assert _row(db_session) == ({"reindex_all": True}, 1)
+
+    client.jobs.update.side_effect = RuntimeError("jobs API down")
+    with pytest.raises(jm.WorkflowConfigPushError) as exc:
+        mgr.update_workflow_configuration(WF, {"reindex_all": False}, expected_version=1)
+    assert exc.value.code == "jobs_config_push_failed"
+    assert _row(db_session) == ({"reindex_all": True}, 1)
+    assert "jobs API down" not in str(exc.value)
+
+    # The restored version is the one the client still holds: a retry at 1 goes through.
+    client.jobs.update.side_effect = None
+    mgr.update_workflow_configuration(WF, {"reindex_all": False}, expected_version=1)
+    assert _row(db_session) == ({"reindex_all": False}, 2)
+
+
+def test_a_failed_first_save_removes_the_row_again(db_session, monkeypatch):
+    _installed(monkeypatch)
+    client = MagicMock()
+    client.jobs.update.side_effect = RuntimeError("jobs API down")
+    mgr = _manager(db_session, client)
+    with pytest.raises(jm.WorkflowConfigPushError):
+        mgr.update_workflow_configuration(WF, {"schedule_cron": "0 0 1 * * ?"}, expected_version=0)
+    assert _row(db_session) is None
+    assert mgr.get_workflow_configuration_version(WF) == 0
+
+
+def test_a_restore_never_overwrites_a_newer_save(db_session, monkeypatch):
+    _installed(monkeypatch)
+    client = MagicMock()
+    mgr = _manager(db_session, client)
+    mgr.update_workflow_configuration(WF, {"reindex_all": True}, expected_version=0)
+
+    def push_then_someone_else_saves(**kwargs):
+        # While the job update is in flight (our save is version 2), another admin saves
+        # on top of it: version 3.
+        assert workflow_configuration_repo.compare_and_set(
+            db_session, workflow_id=WF, expected_version=2, configuration={"reindex_all": "other"},
+        ) == 3
+        db_session.commit()
+        raise RuntimeError("jobs API down")
+
+    client.jobs.update.side_effect = push_then_someone_else_saves
+    with pytest.raises(jm.WorkflowConfigPushError):
+        mgr.update_workflow_configuration(WF, {"reindex_all": False}, expected_version=1)
+    assert _row(db_session) == ({"reindex_all": "other"}, 3)
+
+
+def test_route_maps_a_failed_job_update_to_502_with_the_error_shape():
+    manager = MagicMock()
+    manager.update_workflow_configuration.side_effect = jm.WorkflowConfigPushError()
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(jobs_routes.update_workflow_configuration(
+            workflow_id=WF,
+            config_update=WorkflowConfigurationSave(configuration={"reindex_all": True}, version=1),
+            request=MagicMock(), db=MagicMock(), audit_manager=MagicMock(),
+            current_user=MagicMock(), jobs_manager=manager, _=True,
+        ))
+    assert exc.value.status_code == 502
+    assert exc.value.detail["code"] == "jobs_config_push_failed"
+    assert exc.value.detail["params"] == {}

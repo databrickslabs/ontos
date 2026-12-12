@@ -57,9 +57,6 @@ const STATUS_VARIANT: Record<string, 'default' | 'secondary' | 'outline' | 'dest
   archived: 'destructive',
 };
 
-/** Asset types whose tags panel is hidden (matrix: .cursor/rules/10-entity-panel-matrix.mdc, Tags row). */
-const TAGS_INELIGIBLE_TYPES = new Set(['Column', 'Logical Entity', 'Logical Attribute', 'Delivery Channel']);
-
 function PropertyValue({ value }: { value: any }) {
   const { t } = useTranslation(['assets', 'common']);
   if (value === null || value === undefined) {
@@ -640,10 +637,9 @@ export default function AssetDetailView() {
       {/* Ownership Panel */}
       <OwnershipPanel objectType="asset" objectId={assetId!} canAssign={canWrite} className="mb-6" />
 
-      {/* Tags Panel (shared tag store, with values) */}
-      {!TAGS_INELIGIBLE_TYPES.has(asset.asset_type_name ?? '') && (
-        <EntityTagsPanel entityId={assetId!} entityType="asset" onSaved={() => fetchAsset(true)} />
-      )}
+      {/* Tags Panel (shared tag store, with values): every asset type carries tags
+          (matrix: .cursor/rules/10-entity-panel-matrix.mdc, Tags row) */}
+      <EntityTagsPanel entityId={assetId!} entityType="asset" onSaved={() => fetchAsset(true)} />
 
       {/* Metadata Panel */}
       <EntityMetadataPanel entityId={assetId!} entityType="asset" />

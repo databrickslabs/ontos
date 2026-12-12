@@ -395,7 +395,8 @@ function PortLinkedAssets({ portId, portName, canEdit }: { portId: string; portN
     : relationships.filter(r => r.source_id === portId);
 
   return (
-    <ContentSkeleton loading={isLoading} contentClassName="mt-2 space-y-1">
+    // One per output port: aria-busy, but no status each (see ContentSkeleton announce)
+    <ContentSkeleton loading={isLoading} announce={false} contentClassName="mt-2 space-y-1">
       {linkedAssets.length > 0 && (
         <div className="flex flex-wrap gap-1">
           {linkedAssets.map((rel) => (

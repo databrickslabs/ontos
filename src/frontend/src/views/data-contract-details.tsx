@@ -293,6 +293,9 @@ export default function DataContractDetails() {
   const [linkedProducts, setLinkedProducts] = useState<DataProduct[]>([])
   // Fetched on mount, so loading from the start (no "none yet" flash)
   const [loadingProducts, setLoadingProducts] = useState(true)
+  // Only the first load shows the skeleton; a refetch (after linking or
+  // creating a product) keeps the products already listed in place
+  const linkedProductsFirstLoad = loadingProducts && linkedProducts.length === 0
   const [isCreateProductDialogOpen, setIsCreateProductDialogOpen] = useState(false)
 
   // Team import state
@@ -414,7 +417,10 @@ export default function DataContractDetails() {
   )
 
   const fetchLinkedProducts = async () => {
-    if (!contractId) return
+    if (!contractId) {
+      setLoadingProducts(false)
+      return
+    }
     setLoadingProducts(true)
     try {
       const response = await fetch(`/api/data-products/by-contract/${contractId}`)
@@ -2708,7 +2714,7 @@ export default function DataContractDetails() {
         </CardHeader>
         <CardContent>
           <ContentSkeleton
-            loading={loadingProducts}
+            loading={linkedProductsFirstLoad}
             empty={linkedProducts.length === 0}
             emptyMessage={
               <div className="text-center py-12 border-2 border-dashed border-muted-foreground/25 rounded-lg">
@@ -2731,7 +2737,7 @@ export default function DataContractDetails() {
             }
           >
             <div className="space-y-3">
-              {(loadingProducts ? LINKED_PRODUCTS_SAMPLE : linkedProducts).map((product) => {
+              {(linkedProductsFirstLoad ? LINKED_PRODUCTS_SAMPLE : linkedProducts).map((product) => {
                 // Find output ports that use this contract
                 const linkedPorts = product.outputPorts?.filter(port => port.contractId === contractId) || [];
                 return (

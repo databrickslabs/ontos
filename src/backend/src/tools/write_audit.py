@@ -88,12 +88,12 @@ def agent_status_refusal(
     and is audited to the caller as a failed status change. None = not refused.
     """
     from src.common.lifecycle_defaults import ACTIVE
-    from src.controller.lifecycle_service import NAMED_ACTIONS, lifecycle_service
+    from src.controller.lifecycle_service import NAMED_ACTIONS, approving_stages, lifecycle_service
 
     key = str(target or "").strip().lower()
     group = lifecycle_service.group_for(ctx.db, entity_type, entity)
-    refused_keys = {NAMED_ACTIONS['approve'][0], NAMED_ACTIONS['publish'][0]}
-    if key not in refused_keys and group.category(key) != ACTIVE:
+    current = str(getattr(entity, 'status', None) or 'draft').lower()
+    if key not in approving_stages(group, current) and group.category(key) != ACTIVE:
         return None
     review = NAMED_ACTIONS['submit_review'][0]
     error = (

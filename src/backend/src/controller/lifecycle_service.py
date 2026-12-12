@@ -234,6 +234,21 @@ def _action_target(
     return None, None, []
 
 
+def approving_stages(group: Group, current: str) -> set:
+    """The stages an agent may not move ``current`` to because they approve or publish:
+    the approve action's target from ``current``, the review stages approve reaches
+    from another review stage (custom groups without an ``approved`` stage), and the
+    seeded approved and active stages.
+    """
+    out = set(_approved_review_stages(group))
+    target = _action_target(group, current, 'approve')[0]
+    if target is not None:
+        out.add(target)
+    out.add(NAMED_ACTIONS['approve'][0])
+    out.add(NAMED_ACTIONS['publish'][0])
+    return out
+
+
 def _approved_review_stages(group: Group) -> set:
     """The review stages the approve action moves to from a review stage."""
     out = set()

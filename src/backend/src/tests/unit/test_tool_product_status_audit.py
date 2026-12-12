@@ -208,3 +208,24 @@ def test_the_next_move_is_the_first_step_of_the_shortest_legal_path(world):
     assert hint('draft', 'retired') == (
         "To reach 'retired' from 'draft', first move to 'deprecated' (the deprecate action).")
     assert hint('retired', 'active') == "No allowed path leads from 'retired' to 'active'."
+
+
+
+def test_the_approving_stages_of_a_custom_group_include_the_review_stage_approve_reaches():
+    """A group without an ``approved`` stage: approve resolves to a review stage, which
+    an agent must not reach directly either (``approving_stages``)."""
+    from types import SimpleNamespace as NS
+
+    from src.controller.lifecycle_service import approving_stages
+
+    cats = {'review_a': 'review', 'approved_x': 'review', 'active': 'active'}
+    transitions = {'draft': ['review_a'], 'review_a': ['approved_x'],
+                   'approved_x': ['active'], 'active': []}
+    stages = {k: NS(key=k, category=c, order=i) for i, (k, c) in enumerate(cats.items())}
+    group = NS(
+        stages=stages,
+        targets=lambda key: [stages[k] for k in transitions.get((key or '').lower(), [])],
+        category=lambda key: cats.get((key or '').lower()),
+    )
+    assert 'approved_x' in approving_stages(group, 'review_a')
+    assert 'review_a' not in approving_stages(group, 'review_a')

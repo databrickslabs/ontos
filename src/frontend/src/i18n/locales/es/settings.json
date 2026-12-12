@@ -1711,7 +1711,8 @@
       "notification_recipient_name_taken": "Ya existe un destinatario con este nombre",
       "notification_recipient_name_invalid": "El nombre no puede estar vacío ni contener comas, comillas o caracteres de control",
       "notification_recipient_target_invalid": "'{{target}}' no puede ser un destino: los destinos son correos, grupos o roles fijos",
-      "notification_recipient_role_unknown": "El rol de la app '{{role}}' no existe"
+      "notification_recipient_role_unknown": "El rol de la app '{{role}}' no existe",
+      "notification_recipient_in_use": "'{{recipient}}' lo nombran políticas de cumplimiento ({{policyNames}}), por lo que no se puede eliminar. Cambie primero esas políticas."
     }
   }
 }

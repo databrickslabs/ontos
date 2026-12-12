@@ -12,8 +12,11 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from src.common.api_errors import CodedValueError
+from src.common.compliance_recipient_refs import references, rename_references
 from src.common.notification_audience import ENTITY_DEPENDENT_TOKENS, NotifyAudience, normalized
 from src.common.logging import get_logger
+from src.common.timestamps import utc_now
+from src.db_models.compliance import CompliancePolicyDb
 from src.db_models.notification_recipients import NotificationRecipientDb
 from src.db_models.settings import AppRoleDb
 from src.models.notification_recipients import NotificationRecipientCreate, NotificationRecipientUpdate
@@ -44,6 +47,14 @@ class NotificationRecipientTargetError(NotificationRecipientError):
 
 class NotificationRecipientRoleError(NotificationRecipientError):
     code = 'notification_recipient_role_unknown'
+
+
+class NotificationRecipientInUseError(NotificationRecipientError):
+    """The recipient is named by compliance policies, so it can't be deleted (#1538).
+
+    ``policies``: ``[{id, name}]`` of the policies that reference it.
+    """
+    code = 'notification_recipient_in_use'
 
 
 def _clean_name(name: str) -> str:
@@ -127,6 +138,11 @@ class NotificationRecipientsManager:
             db.rollback()
             raise NotificationRecipientNameTakenError('A notification recipient with this name already exists') from e
 
+    @staticmethod
+    def referencing_policies(db: Session, name: str) -> List[CompliancePolicyDb]:
+        """The compliance policies whose NOTIFY actions name the recipient ``name``."""
+        return [p for p in db.query(CompliancePolicyDb).all() if references(p.rule or '', name)]
+
     def update(
         self, db: Session, recipient_id: str, data: NotificationRecipientUpdate, *, username: Optional[str],
     ) -> Optional[NotificationRecipientDb]:
@@ -138,6 +154,22 @@ class NotificationRecipientsManager:
         self._check_name(db, name, exclude_id=recipient_id)
         targets = _dump(_clean_targets(data.targets))
         allowed_role_ids = _dump(_clean_role_ids(db, data.allowed_role_ids))
+        old_name = existing.name
+        rewritten = []
+        if name != old_name:
+            # The policies reference the recipient by name: rewrite them in this same commit.
+            # Every rule is computed before any is applied, so a failure leaves nothing changed.
+            for policy in self.referencing_policies(db, old_name):
+                try:
+                    rule, _count = rename_references(policy.rule or '', old_name, name)
+                except ValueError as e:
+                    raise NotificationRecipientError(
+                        f"Policy '{policy.name}' can't be re-pointed to the new recipient name: {e}",
+                    ) from e
+                rewritten.append((policy, rule))
+        for policy, rule in rewritten:
+            policy.rule = rule
+            policy.updated_at = utc_now()
         existing.name = name
         existing.description = data.description
         existing.targets = targets
@@ -152,6 +184,14 @@ class NotificationRecipientsManager:
         existing = self.get(db, recipient_id)
         if existing is None:
             return False
+        policies = self.referencing_policies(db, existing.name)
+        if policies:
+            raise NotificationRecipientInUseError(
+                f"'{existing.name}' is named by {len(policies)} compliance "
+                f"{'policy' if len(policies) == 1 else 'policies'}; change those first",
+                recipient=existing.name,
+                policies=[{'id': str(p.id), 'name': p.name} for p in policies],
+            )
         db.delete(existing)
         db.commit()
         return True

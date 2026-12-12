@@ -28,8 +28,12 @@ const ENDPOINT = '/api/settings/notification-recipients';
 /** The error of saving a recipient, in the user's language when the backend sent a code for it. */
 function recipientErrorText(t: (key: string, options?: Record<string, unknown>) => string, response: ApiResponse<unknown>): string {
   if (!response.errorCode) return response.error || '';
+  // A refused delete (#1538) lists the policies that name the recipient
+  const params = (response.errorParams ?? {}) as Record<string, unknown>;
+  const policies = Array.isArray(params.policies) ? params.policies as Array<{ name?: string }> : [];
   return t(`settings:notificationRecipients.errors.${response.errorCode}`, {
-    ...(response.errorParams ?? {}),
+    ...params,
+    policyNames: policies.map((p) => p.name ?? '').join(', '),
     defaultValue: response.error || response.errorCode,
   });
 }
@@ -136,7 +140,7 @@ export default function NotificationRecipientsSettings() {
     const response = await remove(`${ENDPOINT}/${pendingDelete.id}`);
     setPendingDelete(null);
     if (response.error) {
-      toast({ title: t('common:status.error'), description: response.error, variant: 'destructive' });
+      toast({ title: t('common:status.error'), description: recipientErrorText(t, response), variant: 'destructive' });
       return;
     }
     toast({ title: t('settings:notificationRecipients.deleted') });

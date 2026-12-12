@@ -1729,7 +1729,8 @@
       "notification_recipient_name_taken": "A notification recipient with this name already exists",
       "notification_recipient_name_invalid": "The name must not be empty, and must not contain commas, quotes or control characters",
       "notification_recipient_target_invalid": "'{{target}}' can't be a target: targets are fixed emails, groups or roles",
-      "notification_recipient_role_unknown": "App role '{{role}}' does not exist"
+      "notification_recipient_role_unknown": "App role '{{role}}' does not exist",
+      "notification_recipient_in_use": "'{{recipient}}' is named by compliance policies ({{policyNames}}), so it can't be deleted. Change those policies first."
     }
   }
 }

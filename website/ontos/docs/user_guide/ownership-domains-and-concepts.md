@@ -18,7 +18,7 @@ Use the paths in the **Use this** column. Notifications, approvals, filters, mat
 | Which domain an entity belongs to | The domain selector (one primary domain, plus optional additional domains) | The *belongs to domain* relationship |
 | Which business concepts an entity links to | **Linked business concepts** (semantic links) | The *has semantic concept* relationship |
 
-For data products, access works differently from ownership. Published products are visible to everyone. Other products are visible to admins and to their draft owner, the members of their owning team, and the members of their project. Business owners do not change this.
+For data products, access works differently from ownership. Published products (status *active* or *deprecated*) are visible to everyone. Other products are visible to admins and to their draft owner, the members of their owning team, and the members of their project. Business owners do not change this.
 
 ## Ownership
 
@@ -57,7 +57,7 @@ Business owners do not grant access. Asset access is controlled by the `assets` 
 
 - The single domain fields that earlier versions stored on teams, products, contracts and assets no longer exist. Domains are assignments. If an entity shows no domain, assign one with the domain selector.
 - Values in the Owner field are not converted into business owners. To have them count for notifications, approvals and filters, assign them as business owners in the Ownership panel.
-- Relationships you created (*has owner*, *belongs to domain*, *has semantic concept*) are not converted into business owners, domain assignments or linked business concepts. Enter the same information in the matching place. You can delete the relationships afterwards, since they do not affect governance.
+- Relationships you created (*has owner*, *belongs to domain*, *has semantic concept*) are not converted into business owners, domain assignments or linked business concepts. Enter the same information in the matching place. The relationships don't affect governance. Keep them only if you want them in the relationship graph and lineage views.
 - If an entity's Owner field, primary domain or linked concepts disagree with its business owners or assignments, the place listed under **Use this** is the one the platform acts on.
 
 ## See also

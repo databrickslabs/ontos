@@ -79,6 +79,8 @@ def entities(db_session):
 
     Opens a SAVEPOINT first: a request that answers 404 rolls its session back,
     and inside a savepoint that undoes only the request, not the test's data.
+    The tests end each read of the test session before the next request (see
+    ``_end_read``).
     """
     db_session.connection().begin_nested()
     ids = {}
@@ -224,10 +226,24 @@ def _payload(entity_type, entity_id):
     }
 
 
+def _end_read(db_session):
+    """End the test session's transaction after a read (it wrote nothing).
+
+    Inside the ``entities`` savepoint each transaction of a session on the
+    test's connection is a savepoint of its own. One the test session left open
+    across a request is gone once a session that began before it (the app's
+    managers' session, when it is a separate one) rolls back to its own
+    savepoint, and the test's teardown then fails with "no such savepoint".
+    """
+    db_session.commit()
+
+
 def _item_count(db_session, entity_type, entity_id):
     db_session.expire_all()
-    return db_session.query(QualityItemDb).filter_by(
+    count = db_session.query(QualityItemDb).filter_by(
         entity_type=entity_type, entity_id=entity_id).count()
+    _end_read(db_session)
+    return count
 
 
 @pytest.mark.parametrize("entity_type,state,persona,expected", CREATE_CASES,
@@ -337,7 +353,9 @@ ITEM_IDS = [f"{t}-{s}-{p}" for t, s, p, _ in ITEM_CASES]
 def _item(db_session, item_id):
     db_session.expire_all()
     row = db_session.get(QualityItemDb, uuid.UUID(str(item_id)))
-    return None if row is None else (row.score_percent, row.dimension)
+    found = None if row is None else (row.score_percent, row.dimension)
+    _end_read(db_session)
+    return found
 
 
 @pytest.mark.parametrize("entity_type,state,persona,expected", ITEM_CASES, ids=ITEM_IDS)

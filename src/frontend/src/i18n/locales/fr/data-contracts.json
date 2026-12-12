@@ -1284,7 +1284,8 @@
     "contractSuffix": ", contrat {{id}}",
     "working": "Traitement…",
     "errors": {
-      "createFailed": "Échec de la création"
+      "createFailed": "Échec de la création",
+      "bootstrapFailed": "Échec du chargement du catalogue et du schéma par défaut"
     }
   },
   "versioning": {

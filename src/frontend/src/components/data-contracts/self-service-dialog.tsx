@@ -69,14 +69,19 @@ export default function SelfServiceDialog({ isOpen, onOpenChange, initialType }:
     (async () => {
       try {
         setBootstrapping(true);
-        const res = await fetch('/api/self-service/bootstrap');
+        // POST: the route creates the user's personal team and project if missing
+        const res = await fetch('/api/self-service/bootstrap', { method: 'POST' });
+        if (!res.ok) {
+          throw new Error(`HTTP ${res.status}`);
+        }
         const data = await res.json();
         if (data?.defaults) {
           setCatalog(prev => prev || data.defaults.catalog || '');
           setSchema(prev => prev || data.defaults.schema || '');
         }
       } catch (e) {
-        // ignore
+        console.error('Self-service bootstrap failed', e);
+        setError(t('data-contracts:selfService.errors.bootstrapFailed', 'Failed to load default catalog and schema'));
       } finally {
         setBootstrapping(false);
       }

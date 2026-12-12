@@ -1284,7 +1284,8 @@
     "contractSuffix": "、コントラクト {{id}}",
     "working": "処理中…",
     "errors": {
-      "createFailed": "作成に失敗しました"
+      "createFailed": "作成に失敗しました",
+      "bootstrapFailed": "既定のカタログとスキーマを読み込めませんでした"
     }
   },
   "versioning": {

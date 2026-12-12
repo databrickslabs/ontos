@@ -1284,7 +1284,8 @@
     "contractSuffix": " , contratto {{id}}",
     "working": "Elaborazione…",
     "errors": {
-      "createFailed": "Impossibile creare"
+      "createFailed": "Impossibile creare",
+      "bootstrapFailed": "Impossibile caricare il catalogo e lo schema predefiniti"
     }
   },
   "versioning": {

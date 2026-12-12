@@ -1284,7 +1284,8 @@
     "contractSuffix": " , contrato {{id}}",
     "working": "Processando…",
     "errors": {
-      "createFailed": "Falha ao criar"
+      "createFailed": "Falha ao criar",
+      "bootstrapFailed": "Falha ao carregar o catálogo e o esquema padrão"
     }
   },
   "versioning": {

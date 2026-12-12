@@ -2558,13 +2558,25 @@ async def clone_product_for_editing(
     audit_manager: AuditManagerDep,
     current_user: AuditCurrentUserDep,
     manager: DataProductsManager = Depends(get_data_products_manager),
-    _: bool = Depends(PermissionChecker(DATA_PRODUCTS_FEATURE_ID, FeatureAccessLevel.READ_WRITE))
+    _: bool = Depends(PermissionChecker(DATA_PRODUCTS_FEATURE_ID, FeatureAccessLevel.READ_WRITE)),
+    _product: Any = Depends(readable_product),
 ):
     """Clone a product to create a personal draft for editing.
     
     Creates a copy of the product as a personal draft visible only to the owner.
-    Use this when editing a product that is active or above status.
+    Use this when editing a product that is active or above status. A product the
+    caller can't read, or that doesn't exist, answers 404 and nothing is cloned (#2003).
+    A pending reviewer reads an unpublished product only to decide the review
+    (``_caller_can_read_product``), so cloning it takes the published or ownership
+    rule: a reviewer who is neither gets 403.
     """
+    from src.common import product_read_rule as rule
+
+    if not (rule.is_published_product(_product)
+            or _caller_owns_product_or_denies(request, db, current_user, _product)):
+        raise HTTPException(
+            status_code=403, detail="Only the product's owners can clone it for editing",
+        )
     try:
         new_product = manager.clone_product_for_editing(
             db=db,
@@ -2594,15 +2606,24 @@ async def clone_product_for_editing(
 @router.get('/data-products/{product_id}/diff-from-parent', response_model=DiffFromParentResponse)
 async def get_diff_from_parent(
     product_id: str,
+    request: Request,
     db: DBSessionDep,
     current_user: CurrentUserDep,
     manager: DataProductsManager = Depends(get_data_products_manager),
-    _: bool = Depends(PermissionChecker(DATA_PRODUCTS_FEATURE_ID, FeatureAccessLevel.READ_ONLY))
+    _: bool = Depends(PermissionChecker(DATA_PRODUCTS_FEATURE_ID, FeatureAccessLevel.READ_ONLY)),
+    _product: Any = Depends(readable_product),
 ):
     """Compare a draft product to its parent and suggest a version bump.
     
-    Returns diff analysis with suggested semantic version bump.
+    Returns diff analysis with suggested semantic version bump. A product the caller
+    can't read, or that doesn't exist, answers 404 (#2003); so does one whose parent
+    the caller can't read, as the diff shows the parent's content.
     """
+    parent_id = getattr(_product, 'parent_product_id', None)
+    parent = manager.get_product(parent_id) if parent_id else None
+    if parent is not None and not _caller_can_read_product(
+            request, db, current_user, manager, parent):
+        raise HTTPException(status_code=404, detail="Data product not found")
     try:
         diff_data = manager.get_diff_from_parent(db=db, product_id=product_id)
         return diff_data

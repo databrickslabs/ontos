@@ -102,7 +102,8 @@ export default function LinkedConceptChips({ links, onRemove, trailing }: Props)
     <div className="flex flex-wrap gap-2 items-center">
       {links.map((l) => {
         const kind = kinds[l.iri]
-        const KindIcon = kind === 'term' ? BookOpen : Shapes
+        // A SKOS concept (a glossary entry, also when imported without the term annotation) gets the book icon too
+        const KindIcon = kind === 'term' || kind === 'concept' ? BookOpen : Shapes
         const kindLabel = kind ? t(`semantic-models:linkedConcepts.kinds.${kind}`) : undefined
         return (
         <span key={l.id} className="inline-flex items-center gap-1 border rounded px-2 py-1 text-sm max-w-[420px] truncate">

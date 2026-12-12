@@ -44,6 +44,15 @@ describe('LinkedConceptChips kind marker', () => {
     expect(screen.getAllByText('Customer')).toHaveLength(2);
   });
 
+  it('names an imported glossary entry (a SKOS concept) as a concept, not a class', async () => {
+    await i18n.changeLanguage('en');
+    mockFetch({ [TERM_IRI]: 'concept', [CLASS_IRI]: 'class' });
+    render(<MemoryRouter><LinkedConceptChips links={links} /></MemoryRouter>);
+
+    expect(await screen.findByRole('img', { name: 'Concept' })).toBeInTheDocument();
+    expect(await screen.findByRole('img', { name: 'Class' })).toBeInTheDocument();
+  });
+
   it('shows no marker when the concept details cannot be read', async () => {
     await i18n.changeLanguage('en');
     mockFetch({});

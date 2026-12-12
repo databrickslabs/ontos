@@ -972,6 +972,7 @@ export default function DataProductDetails() {
     try {
       await updateProduct(pendingUpdate, true); // Force update
       setIsVersioningDialogOpen(false);
+      setIsEditDialogOpen(false);
       setPendingUpdate(null);
       setVersioningAnalysis(null);
       toast({ title: t('data-products:details.toasts.updatedTitle'), description: t('data-products:details.toasts.updatedMessage') });
@@ -983,6 +984,8 @@ export default function DataProductDetails() {
   const handleVersioningCreateNewVersion = async () => {
     if (!productId) return;
     setIsVersioningDialogOpen(false);
+    setPendingUpdate(null);
+    setVersioningAnalysis(null);
     // Open the version creation dialog instead
     setIsVersionDialogOpen(true);
     // The pending update will be discarded - user needs to apply it to the new version
@@ -2432,6 +2435,14 @@ export default function DataProductDetails() {
           setIsEditDialogOpen(false);
           fetchProductDetails();
         }}
+        onVersioningConflict={(update, detail) => {
+          // The edit dialog stays open under the conflict dialog, so cancelling keeps
+          // the edits. The refused update is kept for "update in place".
+          setPendingUpdate(update);
+          setVersioningAnalysis(detail.change_analysis);
+          setVersioningUserCanOverride(detail.user_can_override);
+          setIsVersioningDialogOpen(true);
+        }}
         product={product || undefined}
         mode="edit"
       />
@@ -2569,7 +2580,13 @@ export default function DataProductDetails() {
       {/* Versioning Recommendation Dialog */}
       <VersioningRecommendationDialog
         isOpen={isVersioningDialogOpen}
-        onOpenChange={setIsVersioningDialogOpen}
+        onOpenChange={(open) => {
+          setIsVersioningDialogOpen(open);
+          if (!open) {
+            setPendingUpdate(null);
+            setVersioningAnalysis(null);
+          }
+        }}
         analysis={versioningAnalysis}
         userCanOverride={versioningUserCanOverride}
         onUpdateInPlace={handleVersioningUpdateInPlace}

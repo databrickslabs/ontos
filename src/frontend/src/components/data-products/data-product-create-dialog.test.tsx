@@ -315,3 +315,57 @@ describe('DataProductCreateDialog — product type', () => {
     expect(productTypeValues(await submittedBody(fetchMock, 'PUT'))).toEqual(['sink']);
   });
 });
+
+describe('DataProductCreateDialog — versioning conflict (409)', () => {
+  // A breaking edit of a non-draft product: the backend answers 409 with the
+  // analysis, and the dialog hands the refused update to the caller (#1535).
+  const versioningDetail = {
+    message: 'Breaking changes detected - recommend new version',
+    requires_versioning: true,
+    change_analysis: { breaking_changes: ['Removed output port: orders'] },
+    user_can_override: true,
+  };
+
+  const setupPutConflict = () => {
+    const base = setupFetchMock();
+    const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method === 'PUT') {
+        return Promise.resolve({
+          ok: false,
+          status: 409,
+          json: () => Promise.resolve({ detail: versioningDetail }),
+        } as Response);
+      }
+      return base(input, init);
+    });
+    global.fetch = fetchMock as any;
+    return fetchMock;
+  };
+
+  it('hands the refused update and the analysis to onVersioningConflict, not onSuccess', async () => {
+    setupPutConflict();
+    const onSuccess = vi.fn();
+    const onVersioningConflict = vi.fn();
+
+    renderWithProviders(
+      <DataProductCreateDialog
+        open={true}
+        onOpenChange={vi.fn()}
+        onSuccess={onSuccess}
+        onVersioningConflict={onVersioningConflict}
+        product={baseProduct}
+        mode="edit"
+      />
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /Save Changes/ }));
+
+    await waitFor(() => {
+      expect(onVersioningConflict).toHaveBeenCalledTimes(1);
+    });
+    const [update, detail] = onVersioningConflict.mock.calls[0];
+    expect(update).toMatchObject({ id: 'prod-1', name: 'Existing Product' });
+    expect(detail).toEqual(versioningDetail);
+    expect(onSuccess).not.toHaveBeenCalled();
+  });
+});

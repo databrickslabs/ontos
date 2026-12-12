@@ -568,7 +568,8 @@ class TestGetUserEffectiveRoleIds:
 
 
 
-def test_is_direct_ontos_admin_matches_groups_or_users_but_never_team_overrides():
+def test_ontos_admin_matches_groups_or_users_but_never_team_overrides():
+    """The SoD waiver check (#1776): is_user_ontos_admin sees direct holders only (group or name)."""
     from types import SimpleNamespace
     from unittest.mock import MagicMock
 
@@ -579,8 +580,8 @@ def test_is_direct_ontos_admin_matches_groups_or_users_but_never_team_overrides(
     settings.list_app_roles.return_value = [role]
     mgr = AuthorizationManager.__new__(AuthorizationManager)
     mgr._settings_manager = settings
-    assert mgr.is_direct_ontos_admin("ana@example.com", ["ONTOS-ADMINS"]) is True
-    assert mgr.is_direct_ontos_admin("boss@example.com", []) is True
-    assert mgr.is_direct_ontos_admin("ana@example.com", ["data-governance-officers"]) is False
+    assert mgr.is_user_ontos_admin(["ONTOS-ADMINS"], "ana@example.com") is True
+    assert mgr.is_user_ontos_admin([], "boss@example.com") is True
+    assert mgr.is_user_ontos_admin(["data-governance-officers"], "ana@example.com") is False
     settings.list_app_roles.return_value = [SimpleNamespace(is_admin=False, assigned_groups=["x"], assigned_users=[])]
-    assert mgr.is_direct_ontos_admin("ana@example.com", ["x"]) is False
+    assert mgr.is_user_ontos_admin(["x"], "ana@example.com") is False

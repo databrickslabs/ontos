@@ -91,8 +91,9 @@ COLLECTION_KINDS = (KIND_AUDIENCE, KIND_ASSET_COLLECTION)
 
 _LIFECYCLE_COPY = ("name", "description", "owner_team_id", "project_id", "uid")
 _KIND_COPY = {
+    # fulfilled_duties carry over: a new version that dropped them would gate permissions again (#1195 review).
     KIND_POLICY: ("policy_type", "conflict", "inherit_from", "body", "access_grant_id",
-                  "subject_entity_type", "subject_entity_id"),
+                  "subject_entity_type", "subject_entity_id", "fulfilled_duties"),
     KIND_AUDIENCE: ("members", "refinement"),
     KIND_ASSET_COLLECTION: ("members", "refinement"),
     KIND_TARGET: ("key", "system", "connection", "scope", "delivery_modes", "reconcile_schedule", "drift_policy"),
@@ -112,6 +113,25 @@ class AccessPolicyError(ValueError):
         # Stable code + params for clients to translate; ``message`` stays the English fallback.
         self.code = code
         self.params = dict(params or {})
+
+
+def separation_of_duties(user: Optional[str], authors: Any, *, may_waive: bool, message: str, code: str,
+                         no_user_message: Optional[str] = None) -> bool:
+    """The one separation-of-duties rule (#1776) for policy versions and releases: an author or submitter
+    (``authors``) can't approve or activate their own work. ``may_waive`` (a workspace admin, or an Ontos Admin
+    held directly, never through a team or applied-role override: the routes' ``_is_sod_waiver``) lets them
+    anyway. Returns True when the rule was waived, so the caller puts the waiver on the record. With
+    ``no_user_message``, a call without a signed-in user is refused too."""
+    me = (user or "").strip().lower()
+    if not me:
+        if no_user_message:
+            raise AccessPolicyError(no_user_message, 403, code=code)
+        return False
+    if me not in {(a or "").strip().lower() for a in authors} - {""}:
+        return False
+    if not may_waive:
+        raise AccessPolicyError(message, 403, code=code)
+    return True
 
 
 # ----------------------------------------------------------- principal attributes
@@ -209,9 +229,10 @@ def log_timeline(db: Session, entity_type: str, entity_id: str, message: str, us
 
 # ------------------------------------------------------------------- the manager
 
-def _fulfilment_doc(records: List[Any]) -> Dict[str, Any]:
-    """The fulfilment keys of a policy doc: policy-level names (admin duties) and party-keyed pairs (#1195)."""
-    policy_actions, parties = odrl.fulfilment_split(records)
+def _fulfilment_doc(records: List[Any], current_terms: str) -> Dict[str, Any]:
+    """The fulfilment keys of a policy doc: policy-level names (admin duties) and party-keyed pairs (#1195),
+    counting only the records made against ``current_terms``."""
+    policy_actions, parties = odrl.fulfilment_split(records, current_terms)
     return {"fulfilledDuties": sorted(policy_actions),
             "fulfilledParties": [{"action": a, "party": p} for a, p in sorted(parties)]}
 
@@ -360,6 +381,13 @@ class AccessPoliciesManager:
                                     "terms of use", 403, code="subject_forbidden")
         return {"subject_entity_type": entity_type, "subject_entity_id": entity_id}
 
+    def _require_subject_owner(self, db: Session, row: Any, can_manage: Optional[Callable[[Any], bool]]) -> None:
+        """An Offer that states a product's terms: only the product's owners (or an admin) may change them.
+        ``can_manage`` omitted = not re-checked (internal callers)."""
+        if can_manage is None or getattr(row, "policy_type", None) != "Offer" or not row.subject_entity_id:
+            return
+        self._subject(db, "Offer", row.subject_entity_type, row.subject_entity_id, can_manage)
+
     def offers_for(self, db: Session, entity_type: str, entity_id: str, *, active_only: bool = True) -> List[AccessPolicyDb]:
         """Offers (terms of use) stated for an entity; with inactive ones, one row per version family."""
         rows = repo_for(KIND_POLICY).list_offers_for(db, entity_type, entity_id, active_only=active_only)
@@ -410,6 +438,11 @@ class AccessPoliciesManager:
             if f in data:
                 setattr(row, f, data[f])
         if kind == KIND_POLICY:
+            if content_keys & set(data):
+                # A product's terms are its owners' to change (#1194 review): the guard covers every content
+                # edit of an Offer with a subject, not only a change of the subject.
+                self._require_subject_owner(db, row, can_manage_subject)
+            terms_before = odrl.terms_hash(self._terms_doc(db, row)[0]) if row.fulfilled_duties else None
             if "policy_type" in data and data["policy_type"]:
                 if data["policy_type"] not in odrl.POLICY_TYPES:
                     raise AccessPolicyError(f"Unsupported policy type '{data['policy_type']}'",
@@ -432,6 +465,10 @@ class AccessPoliciesManager:
                 row.subject_entity_type, row.subject_entity_id = subj["subject_entity_type"], subj["subject_entity_id"]
             if "rules" in data and data["rules"] is not None:
                 row.body = self._normalize_rules(row.policy_type, row.conflict, row.inherit_from or [], data["rules"])
+            if terms_before and odrl.terms_hash(self._terms_doc(db, row)[0]) != terms_before:
+                # Fulfilments are recorded against the terms: edited terms or duties have to be accepted again.
+                self._log_timeline(db, kind, row.id, "The terms changed: earlier duty fulfilments and acceptances "
+                                                     "no longer count — the parties have to fulfil them again", current_user)
             self._rebuild_index(db, row)
         elif kind == KIND_TARGET:
             changes = target_fields(data, partial=True)
@@ -447,6 +484,7 @@ class AccessPoliciesManager:
             if "refinement" in data and data["refinement"] is not None:
                 row.refinement = [odrl.normalize_constraint(c) for c in data["refinement"]]
         row.updated_by = current_user
+        row.content_updated_by = current_user
         if "domain_ids" in data:
             self._set_domains(db, kind, row.id, data.get("domain_ids") or [], data.get("primary_domain_id"), current_user)
         self._set_tags(db, kind, row.id, data.get("tags"), current_user)
@@ -482,8 +520,11 @@ class AccessPoliciesManager:
         return repo_for(kind).get_family_versions(db, family_id=row.version_family_id or row.id)
 
     def create_new_version(self, db: Session, kind: str, entity_id: str, new_version: str,
-                           change_summary: Optional[str], current_user: Optional[str]) -> Any:
+                           change_summary: Optional[str], current_user: Optional[str],
+                           can_manage_subject: Optional[Callable[[Any], bool]] = None) -> Any:
         src = self.require(db, kind, entity_id)
+        if kind == KIND_POLICY:
+            self._require_subject_owner(db, src, can_manage_subject)  # a new version of a product's terms
         family = repo_for(kind).get_family_versions(db, family_id=src.version_family_id or src.id)
         if any(v.version == new_version for v in family):
             raise AccessPolicyError(f"Version {new_version} already exists in this family", 409,
@@ -531,21 +572,15 @@ class AccessPoliciesManager:
                 code="transition_not_allowed",
                 params={"from": row.status, "to": new_status, "allowed": ", ".join(allowed) or "none"})
         if new_status in (STATUS_APPROVED, STATUS_ACTIVE):
-            # Separation of duties (#1776 rule): whoever authored or submitted a version can't approve
-            # or activate it. Only a workspace admin or a direct Ontos Admin may waive it, on the record.
-            me = (current_user or "").lower()
-            authors = {(row.submitted_by or "").lower(), (row.created_by or "").lower()} - {""}
-            if me and me in authors:
-                if not is_admin:
-                    raise AccessPolicyError(
-                        "A version can't be approved or activated by its author or submitter — ask another steward.", 403,
-                        code="separation_of_duties")
+            # Separation of duties: whoever authored, submitted or last edited the version can't approve or
+            # activate it (an edit by the approver makes them an author too).
+            if separation_of_duties(
+                    current_user, (row.submitted_by, row.created_by, row.content_updated_by), may_waive=is_admin,
+                    message="A version can't be approved or activated by its author or submitter — ask another steward.",
+                    no_user_message="A version can't be approved or activated without a signed-in user.",
+                    code="separation_of_duties"):
                 self._log_timeline(db, kind, row.id, f"Separation of duties waived: {new_status} by a workspace "
                                                      "admin or Ontos Admin (break-glass) as author or submitter", current_user)
-            elif not me:
-                raise AccessPolicyError(
-                    "A version can't be approved or activated without a signed-in user.", 403,
-                    code="separation_of_duties")
         if new_status == STATUS_ACTIVE:
             problems = self.activation_problems(db, kind, row)
             if problems:
@@ -590,6 +625,10 @@ class AccessPoliciesManager:
         self._log_timeline(db, kind, row.id, msg, current_user)
         if new_status == STATUS_UNDER_REVIEW:
             self._fire_review_requested(db, kind, row, current_user, comment)
+        if new_status == STATUS_ACTIVE and kind == KIND_POLICY and row.policy_type == "Agreement":
+            # Parties whose acceptance doesn't cover these terms (new, or edited since) are asked again.
+            from src.controller.access_agreements import _notify_open_duties
+            _notify_open_duties(db, row)
         return row
 
     def _other_active_version(self, db: Session, kind: str, row: Any) -> bool:
@@ -752,11 +791,13 @@ class AccessPoliciesManager:
                                           refinement=list(r.refinement or []))
         return out
 
-    def _policy_doc(self, db: Session, policy: AccessPolicyDb) -> Tuple[Dict[str, Any], List[str]]:
+    def _terms_doc(self, db: Session, policy: AccessPolicyDb) -> Tuple[Dict[str, Any], List[str]]:
+        """The policy as ODRL with inheritance resolved, without its recorded fulfilments."""
         doc = {"uid": policy.uid, "name": f"{policy.name} v{policy.version}", "type": policy.policy_type,
                "conflict": policy.conflict, "profile": [odrl.ONTOS_PROFILE],
-               "inheritFrom": policy.inherit_from or [], **(policy.body or {}),
-               **_fulfilment_doc(policy.fulfilled_duties or [])}
+               "inheritFrom": policy.inherit_from or [], **(policy.body or {})}
+        if policy.policy_type == "Offer" and policy.subject_entity_id:
+            doc[odrl.SUBJECT_KEY] = f"{policy.subject_entity_type}:{policy.subject_entity_id}"
         if not doc["inheritFrom"]:
             return doc, []
 
@@ -766,7 +807,14 @@ class AccessPoliciesManager:
                 return None
             return {"uid": parent.uid, "type": parent.policy_type, "conflict": parent.conflict,
                     "profile": [odrl.ONTOS_PROFILE], "inheritFrom": parent.inherit_from or [], **(parent.body or {})}
-        return odrl.resolve_inheritance(doc, lookup)
+        return odrl.resolve_inheritance(doc, lookup, self._collection_defs(db, KIND_ASSET_COLLECTION))
+
+    def _policy_doc(self, db: Session, policy: AccessPolicyDb) -> Tuple[Dict[str, Any], List[str]]:
+        """The policy as compiled and evaluated: the resolved terms plus the fulfilments that still count —
+        only those recorded against these exact terms (an edit, here or in an inherited policy, voids them)."""
+        doc, errors = self._terms_doc(db, policy)
+        doc.update(_fulfilment_doc(policy.fulfilled_duties or [], odrl.terms_hash(doc)))
+        return doc, errors
 
     def principal_attributes(self, db: Session, principal: str) -> Dict[str, List[str]]:
         attrs: Dict[str, List[str]] = {}

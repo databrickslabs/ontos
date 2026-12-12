@@ -67,7 +67,8 @@ def collect():
             elif name == "Problem" and len(a) >= 2:
                 add(kw["code"] if "code" in kw else a[1],
                     _params(kw.get("params") or (a[2] if len(a) > 2 else None)))
-            elif name == "AccessPolicyError" and "code" in kw:
+            elif name in ("AccessPolicyError", "separation_of_duties") and "code" in kw:
+                # separation_of_duties raises AccessPolicyError(code=<its code>) itself, without params.
                 add(kw["code"], _params(kw.get("params")))
     out = dict.fromkeys(EXTRA)
     for code, sets in found.items():

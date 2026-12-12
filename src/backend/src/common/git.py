@@ -11,14 +11,16 @@ with ``EACCES``. In that case the working copy lives on local disk
 app exports is also written to ``{volume}/git-export/`` with the Files API.
 """
 
+import functools
 import os
 import tempfile
+import threading
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
 from io import BytesIO
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, TypeVar
 
 import git
 import yaml
@@ -28,6 +30,26 @@ from .config import get_settings, is_local_volume_path, resolve_volume, Settings
 from .logging import get_logger
 
 logger = get_logger(__name__)
+
+_F = TypeVar('_F', bound=Callable[..., Any])
+
+
+def _one_at_a_time(method: _F) -> _F:
+    """Run ``method`` holding the service's working-copy lock.
+
+    The push runs in a worker thread, and so can a delivery's file writes: two
+    of them on the one working copy at once would trip over ``index.lock``, or
+    a rebase or the undo of a failed push would take back files another request
+    just wrote. Reentrant: the push reads the status while it holds it.
+    """
+    @functools.wraps(method)
+    def locked(self: 'GitService', *args: Any, **kwargs: Any) -> Any:
+        lock = self.__dict__.get('_lock')
+        if lock is None:
+            lock = self.__dict__.setdefault('_lock', threading.RLock())
+        with lock:
+            return method(self, *args, **kwargs)
+    return locked  # type: ignore[return-value]
 
 GIT_EXPORT_SUBDIR = "git-export"
 
@@ -195,6 +217,7 @@ class GitService:
             settings: Application settings. If None, will be loaded from global settings.
         """
         self._settings = settings or get_settings()
+        self._lock = threading.RLock()
         self._repo: Optional[git.Repo] = None
         self._clone_status = GitCloneStatus.NOT_CONFIGURED
         self._last_sync: Optional[datetime] = None
@@ -341,6 +364,7 @@ class GitService:
         
         return url
 
+    @_one_at_a_time
     def clone(self) -> GitStatus:
         """Clone the Git repository to the export location (see the module docstring).
         
@@ -423,6 +447,7 @@ class GitService:
             logger.error(f"Error cloning repository: {e}")
             return self._error_status()
 
+    @_one_at_a_time
     def pull(self) -> GitStatus:
         """Pull latest changes from remote.
         
@@ -457,6 +482,7 @@ class GitService:
                 error_message=str(e)
             )
 
+    @_one_at_a_time
     def get_status(self, include_diffs: bool = False) -> GitStatus:
         """Get current repository status.
         
@@ -556,6 +582,7 @@ class GitService:
                 **self._location_fields(),
             )
 
+    @_one_at_a_time
     def commit_and_push(self, commit_message: Optional[str] = None) -> GitStatus:
         """Stage all changes, commit, rebase onto the remote branch, and push.
 
@@ -582,6 +609,9 @@ class GitService:
         branch = self._settings.GIT_BRANCH
         ours: Optional[git.Commit] = None
         try:
+            # Before the commit: aborting a rebase resets HEAD and the working copy
+            self._abort_leftover_rebase()
+
             # Stage all changes
             self._repo.git.add(A=True)
             
@@ -695,10 +725,6 @@ class GitService:
         """``git pull --rebase origin <branch>``; on a conflict, abort the rebase and
         raise GitPushConflictError. Nothing to do while the remote has no such
         branch (an empty repository: the push creates it)."""
-        if self._rebase_in_progress():
-            # Left by a run that stopped half way: not a conflict of this push
-            logger.warning("Aborting a rebase left in the Git working copy")
-            self._repo.git.rebase('--abort')
         if not self._repo.git.ls_remote('--heads', 'origin', branch).strip():
             return
         # The rebase writes commits: with the committer of the app's commits
@@ -716,10 +742,40 @@ class GitService:
             self._repo.git.rebase('--abort')
             raise GitPushConflictError(files)
 
+    def _abort_leftover_rebase(self) -> None:
+        """Abort a rebase left by a run that stopped half way (it isn't a conflict
+        of this push), keeping the files written to the working copy since.
+
+        ``rebase --abort`` puts HEAD and the tracked files back as they were before
+        that rebase. The changes to tracked files made since (deliveries after it
+        stopped) are taken as a stash commit first and applied again after the
+        abort; new files aren't touched by the abort. A rebase stopped on a
+        conflict has no such changes to keep: its files hold the conflict.
+        """
+        if not self._rebase_in_progress():
+            return
+        logger.warning("Aborting a rebase left in the Git working copy")
+        snapshot = None
+        try:
+            snapshot = self._repo.git.stash('create').strip() or None
+        except git.GitCommandError:
+            # Unmerged files: it stopped on a conflict
+            logger.info("The leftover rebase stopped on a conflict; its files are reset")
+        self._repo.git.rebase('--abort')
+        if snapshot is None:
+            return
+        try:
+            self._repo.git.stash('apply', snapshot)
+        except git.GitCommandError:
+            self._repo.git.reset('--hard')
+            logger.error("The changes made during a leftover rebase don't apply to the branch; "
+                         "they are kept in the stash commit %s", snapshot)
+
     def _rebase_in_progress(self) -> bool:
         git_dir = Path(self._repo.git_dir)
         return (git_dir / 'rebase-merge').exists() or (git_dir / 'rebase-apply').exists()
 
+    @_one_at_a_time
     def save_yaml(
         self,
         filename: str,
@@ -761,6 +817,7 @@ class GitService:
             logger.error(f"Error saving YAML file: {e}")
             return False
 
+    @_one_at_a_time
     def save_text(self, filename: str, text: str, subdir: Optional[str] = None) -> bool:
         """Save a text file in the repository as is (without committing).
 
@@ -831,6 +888,7 @@ class GitService:
             logger.error(f"Error loading YAML file from Git: {e}")
             return None
 
+    @_one_at_a_time
     def delete_file(self, filename: str, subdir: Optional[str] = None) -> bool:
         """Delete a file from the repository (without committing).
         

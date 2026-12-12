@@ -240,23 +240,84 @@ def test_a_remote_that_moves_between_the_pull_and_the_push_is_rebased_onto_again
     assert _remote_log(bare, run) == ['Ontos change', 'edit products/late.yaml', 'init']
 
 
-def test_a_rebase_left_by_an_earlier_run_is_aborted_not_reported_as_a_conflict(tmp_path, run, monkeypatch):
+def _commit_locally(service, run, text: str) -> None:
+    """A commit of the app's that a run stopped before pushing."""
+    service.save_text('orders.yaml', text, subdir='contracts')
+    run('commit', '-am', 'Ontos change, not pushed', cwd=service.repo_dir)
+
+
+def test_a_rebase_left_by_an_earlier_run_is_aborted_before_the_commit(tmp_path, run):
     bare = _remote(tmp_path, run)
     service = _service(tmp_path, bare, run)
-    leftover = service.repo_dir / '.git' / 'rebase-merge'
-    leftover.mkdir()
-    (leftover / 'head-name').write_text('refs/heads/main\n')
-    service.save_text('orders.yaml', 'version: 2\n', subdir='contracts')
-    aborted = []
-
-    def rebase(self, *args):
-        aborted.append(args)
-        __import__('shutil').rmtree(leftover)
-
-    monkeypatch.setattr(gitpython.Git, 'rebase', rebase, raising=False)
+    _commit_locally(service, run, 'version: 2\n')
+    _push_from_elsewhere(tmp_path, bare, run, 'products/sales.yaml', 'name: sales\n')
+    run('fetch', 'origin', cwd=service.repo_dir)
+    # A real rebase that stopped half way: on the app's commit, HEAD detached
+    run('-c', 'sequence.editor=sed -i s/^pick/edit/', 'rebase', '-i', 'origin/main', cwd=service.repo_dir)
+    assert (service.repo_dir / '.git' / 'rebase-merge').exists()
+    # Deliveries since: a tracked file changed, a new file
+    service.save_text('orders.yaml', 'version: 3\n', subdir='contracts')
+    service.save_text('new.yaml', 'name: new\n', subdir='products')
 
     status = service.commit_and_push('Ontos change')
 
-    assert aborted == [('--abort',)]
-    assert status.error_message is None
-    assert _remote_log(bare, run)[0] == 'Ontos change'
+    assert status.error_message is None, status.error_message
+    git_dir = service.repo_dir / '.git'
+    assert not (git_dir / 'rebase-merge').exists() and not (git_dir / 'rebase-apply').exists()
+    assert _remote_log(bare, run) == ['Ontos change', 'Ontos change, not pushed',
+                                      'edit products/sales.yaml', 'init']
+    # Nothing written during the leftover rebase is lost
+    assert run('show', 'main:contracts/orders.yaml', cwd=bare) == 'version: 3\n'
+    assert run('show', 'main:products/new.yaml', cwd=bare) == 'name: new\n'
+    assert run('rev-parse', '--abbrev-ref', 'HEAD', cwd=service.repo_dir).strip() == 'main'
+
+
+def test_a_rebase_left_on_a_conflict_is_aborted_and_new_files_are_kept(tmp_path, run):
+    bare = _remote(tmp_path, run)
+    service = _service(tmp_path, bare, run)
+    _commit_locally(service, run, 'version: ontos\n')
+    _push_from_elsewhere(tmp_path, bare, run, 'contracts/orders.yaml', 'version: remote\n')
+    with pytest.raises(subprocess.CalledProcessError):
+        run('pull', '--rebase', 'origin', 'main', cwd=service.repo_dir)
+    assert (service.repo_dir / '.git' / 'rebase-merge').exists()
+    service.save_text('new.yaml', 'name: new\n', subdir='products')
+
+    status = service.commit_and_push('Ontos change')
+
+    # The app's commit still conflicts with the remote: a conflict of this push
+    assert status.error_code == GIT_PUSH_CONFLICT
+    git_dir = service.repo_dir / '.git'
+    assert not (git_dir / 'rebase-merge').exists() and not (git_dir / 'rebase-apply').exists()
+    assert (service.repo_dir / 'products' / 'new.yaml').read_text() == 'name: new\n'
+    assert '<<<<<<<' not in (service.repo_dir / 'contracts' / 'orders.yaml').read_text()
+
+
+def test_a_file_written_during_a_push_waits_for_it(tmp_path, run, monkeypatch):
+    """The push runs in a worker thread: a delivery's write in another thread
+    waits for it, rather than land half way through its rebase."""
+    import threading
+
+    bare = _remote(tmp_path, run)
+    service = _service(tmp_path, bare, run)
+    real_rebase = service._rebase_onto_remote
+    in_rebase, events = threading.Event(), []
+
+    def slow_rebase(branch):
+        in_rebase.set()
+        threading.Event().wait(0.3)
+        real_rebase(branch)
+        events.append('rebased')
+
+    monkeypatch.setattr(service, '_rebase_onto_remote', slow_rebase)
+    service.save_text('orders.yaml', 'version: 2\n', subdir='contracts')
+    pusher = threading.Thread(target=lambda: events.append(service.commit_and_push('Ontos change').error_message))
+    pusher.start()
+    assert in_rebase.wait(5)
+
+    service.save_text('late.yaml', 'name: late\n', subdir='products')
+    events.append('written')
+    pusher.join(5)
+
+    assert events == ['rebased', None, 'written']
+    # Not in the push: still pending for the next one
+    assert [f.path for f in service.get_status().changed_files] == ['products/late.yaml']

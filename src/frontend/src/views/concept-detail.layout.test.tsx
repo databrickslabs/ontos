@@ -25,7 +25,10 @@ vi.mock('@/components/semantic/concept-relations-panel', () => ({ default: Stub 
 vi.mock('@/components/semantic/linked-objects-panel', () => ({ default: Stub }));
 vi.mock('@/components/semantic/concept-neighborhood-graph', () => ({ default: Stub }));
 vi.mock('@/components/knowledge/concept-editor-dialog', () => ({ ConceptEditorDialog: Stub }));
-vi.mock('@/components/common/ownership-panel', () => ({ OwnershipPanel: Stub }));
+vi.mock('@/components/people/teams-owners-panel', async (orig) => ({
+  ...(await orig<typeof import('@/components/people/teams-owners-panel')>()),
+  TeamsOwnersPanel: Stub,
+}));
 vi.mock('@/components/metadata/entity-metadata-panel', () => ({ default: Stub }));
 vi.mock('@/components/semantic/publish-version-dialog', () => ({ PublishVersionDialog: Stub }));
 vi.mock('@/components/semantic/version-history-panel', () => ({ VersionHistoryPanel: Stub }));
@@ -84,7 +87,7 @@ function renderPage() {
 
 const EXPECTED_ORDER = [
   'definition',
-  'ownership',
+  'teams-owners',
   'details',
   'hierarchy',
   'linked-assets',

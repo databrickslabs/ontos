@@ -55,3 +55,38 @@ test.describe('Teams & Owners (#1829)', () => {
     await expect(page.locator('textarea#comment')).toHaveValue(/@carol\.wu@example\.com/)
   })
 })
+
+// Domain "Finance" (owner Bob Martinez), asset customers_master (Alice Chen, Frank Lee) and an
+// ODCS concept without owners. None of them has an owner team.
+test.describe('Teams & Owners on Domain, Asset and Concept (#1830)', () => {
+  const cases = [
+    { name: 'domain', url: '/settings/data-domains/00000002-0000-4000-8000-000000000002', owner: /bob martinez/i },
+    { name: 'asset', url: '/assets/02500001-0000-4000-8000-000000000001', owner: /alice chen/i },
+    { name: 'concept', url: `/concepts/browser/${encodeURIComponent('http://odcs.bitol.io/ontology#ClassificationLevel')}`, owner: null },
+  ];
+
+  for (const c of cases) {
+    test(`${c.name} shows the panel with owners only`, async ({ page }) => {
+      await page.goto(c.url);
+      const panel = page.getByTestId('teams-owners-panel');
+      await expect(panel).toBeVisible({ timeout: 20_000 });
+      await expect(panel.getByRole('heading', { name: 'Owners' })).toBeVisible();
+      // No owner team on these entities, so no Team sub-section.
+      await expect(panel.getByRole('heading', { name: 'Team' })).toHaveCount(0);
+      // The admin persona can manage owners here.
+      await expect(panel.getByRole('button', { name: /assign owner/i })).toBeVisible();
+      if (c.owner) {
+        await expect(panel.getByRole('button', { name: new RegExp(`show details for ${c.owner.source}`, 'i') })).toBeVisible();
+      } else {
+        await expect(panel.getByText('No owners assigned')).toBeVisible();
+      }
+    });
+  }
+
+  test('the owners column stacks under the fields when the card is narrow', async ({ page }) => {
+    // The domain page renders inside Settings, so its info card is narrow even on a wide window.
+    await page.setViewportSize({ width: 1100, height: 900 });
+    await page.goto(cases[0].url);
+    await expect(page.locator('[data-layout]').first()).toHaveAttribute('data-layout', 'stacked', { timeout: 20_000 });
+  });
+});

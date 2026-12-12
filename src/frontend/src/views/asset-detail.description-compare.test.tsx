@@ -31,7 +31,10 @@ vi.mock('@/components/lineage', () => ({ BusinessLineageView: Stub }));
 vi.mock('@/components/common/lineage-editor', () => ({ LineageEditor: Stub }));
 vi.mock('@/components/data-products/maturity-panel', () => ({ MaturityPanel: Stub }));
 vi.mock('@/components/common/entity-tree-panel', () => ({ EntityTreePanel: Stub }));
-vi.mock('@/components/common/ownership-panel', () => ({ OwnershipPanel: Stub }));
+vi.mock('@/components/people/teams-owners-panel', async (orig) => ({
+  ...(await orig<typeof import('@/components/people/teams-owners-panel')>()),
+  TeamsOwnersPanel: Stub,
+}));
 vi.mock('@/components/comments', () => ({ CommentSidebar: Stub }));
 vi.mock('@/components/ratings', () => ({ RatingPanel: Stub }));
 vi.mock('@/components/metadata/entity-metadata-panel', () => ({ default: Stub }));

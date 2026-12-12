@@ -1,6 +1,6 @@
 /**
  * Dialog for assigning a business owner to an object.
- * Used internally by OwnershipPanel.
+ * Used by TeamsOwnersPanel (Make owner prefills the email and name).
  */
 import { useState, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';

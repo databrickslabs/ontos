@@ -165,8 +165,15 @@ class GroupDirectory:
 
     # ----- queries ---------------------------------------------------------
 
+    def expansion_deadline(self) -> float:
+        """A deadline (``clock`` time) for reading several groups together: the
+        ``deadline`` of ``members`` / ``id_verdict`` / ``is_member``. Once it has
+        passed, a group not in the cache isn't read: it is unknown."""
+        return self._clock() + self._expansion_deadline
+
     def members(
         self, group_name: Optional[str], group_id: Optional[str] = None,
+        *, deadline: Optional[float] = None,
     ) -> Optional[GroupMembers]:
         """The transitive members of the group; ``None`` when it can't be read.
 
@@ -175,7 +182,7 @@ class GroupDirectory:
         the group of that name (the fallback). A group the workspace doesn't have is
         unknown too: it has no members to grant.
         """
-        return self._lookup(group_name, group_id).members
+        return self._lookup(group_name, group_id, deadline).members
 
     def members_by_id(self, group_id: Optional[str]) -> Optional[GroupMembers]:
         """The transitive members of the group of that workspace id; ``None`` when the
@@ -185,7 +192,10 @@ class GroupDirectory:
             return None
         return self._cached('id:' + gid, lambda: self._load_by_id(gid)).members
 
-    def id_verdict(self, identities: Iterable[Optional[str]], group_id: Optional[str]) -> Optional[bool]:
+    def id_verdict(
+        self, identities: Iterable[Optional[str]], group_id: Optional[str],
+        *, deadline: Optional[float] = None,
+    ) -> Optional[bool]:
         """Whether a user is in the group of that stored id, as far as the workspace
         can tell: ``True`` / ``False``, or ``None`` when it can't (the id couldn't be
         read, or the group was read only in part and the user isn't among the members
@@ -194,7 +204,7 @@ class GroupDirectory:
         if not gid:
             return None
         wanted = {str(i).strip().lower() for i in identities if i and str(i).strip()}
-        lookup = self._cached('id:' + gid, lambda: self._load_by_id(gid))
+        lookup = self._cached('id:' + gid, lambda: self._load_by_id(gid, deadline), deadline)
         if lookup.gone:
             return False
         group = lookup.members
@@ -206,13 +216,13 @@ class GroupDirectory:
 
     def is_member(
         self, identities: Iterable[Optional[str]], group_name: Optional[str],
-        group_id: Optional[str] = None,
+        group_id: Optional[str] = None, *, deadline: Optional[float] = None,
     ) -> bool:
         """Whether a user (its email or user name, any case) is in the group, at any depth."""
         wanted = {str(i).strip().lower() for i in identities if i and str(i).strip()}
         if not wanted:
             return False
-        group = self.members(group_name, group_id)
+        group = self.members(group_name, group_id, deadline=deadline)
         return bool(group is not None and wanted & group.identities)
 
     def member_user_names(
@@ -228,19 +238,11 @@ class GroupDirectory:
         The groups are read within ``EXPANSION_DEADLINE_SECONDS`` together (a step
         waits for them): a group not read by then counts as not read in full.
         """
-        specs = [_as_ref(spec) for spec in groups]
         out: List[str] = []
         seen = set()
-        deadline = self._clock() + self._expansion_deadline
-        for ref in specs:
-            if self._clock() > deadline and not self._is_cached(ref):
-                logger.warning(
-                    "Groups %s: reading their members took longer than %ss; %s is not read",
-                    [s.name for s in specs], self._expansion_deadline, ref.name,
-                )
-                if complete_only:
-                    return []
-                break
+        deadline = self.expansion_deadline()
+        for spec in groups:
+            ref = _as_ref(spec)
             lookup = self._lookup(ref.name, ref.group_id, deadline)
             group = lookup.members
             if complete_only and (lookup.failed or (group is not None and not group.complete)):
@@ -281,24 +283,13 @@ class GroupDirectory:
 
     # ----- cache -----------------------------------------------------------
 
-    def _is_cached(self, ref: GroupRef) -> bool:
-        """Whether the group's read is cached (answering it asks no workspace)."""
-        now = self._clock()
-        gid = str(ref.group_id or '').strip()
-        name = (ref.name or '').strip().lower()
-        keys = [k for k in (('id:' + gid) if gid else '', ('name:' + name) if name else '') if k]
-        with self._lock:
-            return any(
-                (cached := self._cache.get(key)) is not None and cached[0] > now for key in keys
-            )
-
     def _lookup(
         self, group_name: Optional[str], group_id: Optional[str],
         deadline: Optional[float] = None,
     ) -> _Lookup:
         gid = str(group_id or '').strip()
         if gid:
-            by_id = self._cached('id:' + gid, lambda: self._load_by_id(gid, deadline))
+            by_id = self._cached('id:' + gid, lambda: self._load_by_id(gid, deadline), deadline)
             if by_id.members is not None:
                 return by_id
             if by_id.gone:
@@ -309,12 +300,19 @@ class GroupDirectory:
         name = (group_name or '').strip()
         if not name:
             return _Lookup(None)
-        by_name = self._cached('name:' + name.lower(), lambda: self._load(name, deadline))
+        by_name = self._cached(
+            'name:' + name.lower(), lambda: self._load(name, deadline), deadline,
+        )
         if gid and by_name.members is None:
             return _Lookup(None, failed=by_id.failed or by_name.failed)
         return by_name
 
-    def _cached(self, key: str, load: Callable[[], _Lookup]) -> _Lookup:
+    def _cached(
+        self, key: str, load: Callable[[], _Lookup], deadline: Optional[float] = None,
+    ) -> _Lookup:
+        """The cached read of ``key``, else ``load()``; ``deadline`` (the caller's, for
+        several groups together): once it has passed, nothing is read (unknown, not
+        cached)."""
         now = self._clock()
         with self._lock:
             cached = self._cache.get(key)
@@ -322,6 +320,9 @@ class GroupDirectory:
                 return cached[1]
             if self._client_down_until > now:
                 return _Lookup(None, failed=True)
+        if deadline is not None and now > deadline:
+            logger.warning("Group %s not read: the reads of its caller ran out of time", key)
+            return _Lookup(None, failed=True)
         result = load()
         with self._lock:
             # A group not read in full, or not found, is read again after the short time

@@ -90,6 +90,8 @@ class _RecipientMembership:
         # Email, username and every other identifier of the same user (#1842)
         self._identities = known_identifiers(user_info.email, user_info.username)
         self._email = str(user_info.email or '').strip().lower()
+        # While ``add_directory_groups`` runs: one deadline for all its workspace reads
+        self._deadline: Optional[float] = None
         # Role ids are UUIDs, notifications store the text form
         self.role_by_id: Dict[str, Any] = {str(role.id): role for role in roles}
         self._role_by_name: Dict[str, Any] = {}
@@ -108,9 +110,9 @@ class _RecipientMembership:
         if self._identities.intersection(users):
             return True
         # The user's email in ``assigned_groups`` names that user (see ``role_matches``)
-        return bool(self._email) and self._email in {
-            str(g).strip().lower() for g in (role.assigned_groups or []) if g
-        }
+        from src.common.group_principals import assigned_groups_name_user
+
+        return assigned_groups_name_user(role.assigned_groups, self._email, self._identities)
 
     def member_of(self, role: Any) -> bool:
         """Assigned to the role; a role nobody is assigned to: the admins."""
@@ -146,7 +148,7 @@ class _RecipientMembership:
             id_key = 'id:' + ref.group_id
             if id_key not in self._directory_checked:
                 self._directory_checked[id_key] = self._directory.id_verdict(
-                    self._identities, ref.group_id,
+                    self._identities, ref.group_id, deadline=self._deadline,
                 )
             verdict = self._directory_checked[id_key]
             if verdict is not None:
@@ -159,19 +161,28 @@ class _RecipientMembership:
         if name_key not in self._directory_checked:
             # The name as stored: the workspace's displayName filter may match case
             self._directory_checked[name_key] = self._directory.is_member(
-                self._identities, ref.name.strip(),
+                self._identities, ref.name.strip(), deadline=self._deadline,
             )
         return bool(self._directory_checked[name_key])
 
     def add_directory_groups(self, names: Iterable[str]) -> None:
         """Count the groups of ``names`` (as the rows store them, ids included) the user
         is a member of in the workspace as the user's, so the bell's SQL prefilter
-        selects their rows too."""
-        for name in names:
-            key = (name or '').strip().lower()
-            if key and key not in self._group_names and key not in self._matched_groups \
-                    and self.in_group(name):
-                self._matched_groups.add(key)
+        selects their rows too.
+
+        The workspace reads of all the groups share one deadline (the bell waits for
+        them, #1865): a group not in the cache by then is left to the token's groups.
+        """
+        if self._directory is not None:
+            self._deadline = self._directory.expansion_deadline()
+        try:
+            for name in names:
+                key = (name or '').strip().lower()
+                if key and key not in self._group_names and key not in self._matched_groups \
+                        and self.in_group(name):
+                    self._matched_groups.add(key)
+        finally:
+            self._deadline = None
 
     def role_of(self, recipient: Optional[str], recipient_role_id: Optional[str]) -> Optional[Any]:
         """The app role a recipient names: by id, else by name (legacy). An

@@ -85,7 +85,10 @@ def _workspace_lookup() -> Optional[Callable[[str], Optional[Ref]]]:
         from src.common.group_membership import GroupDirectory
         from src.common.workspace_client import get_directory_lookup_client
 
-        directory = GroupDirectory(client_factory=get_directory_lookup_client)
+        # No back-off after a failed lookup: it would last as long as the whole lookup
+        # budget, so one transient error would leave every later group name-only for
+        # good (the revision is recorded as applied). The budget bounds the waiting.
+        directory = GroupDirectory(client_factory=get_directory_lookup_client, failure_ttl=0.0)
     except Exception as e:  # no app settings or SDK (a bare alembic run)
         logger.warning("Group ids not resolved: no workspace client (%s)", type(e).__name__)
         return None

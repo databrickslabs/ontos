@@ -422,3 +422,131 @@ def test_the_test_override_gives_no_groups_for_an_unknown_user():
 
     assert info.email == 'ana@x.com'
     assert info.groups == []
+
+
+# ----- review of the #1865/#1890 merges ---------------------------------------
+
+class TestEmailIdentifiersInRoleGroups:
+    """#1890 x #1990: an ``assigned_groups`` entry names the user by any of its
+    identifiers that is an email (#1842), never by a non-email user name: a
+    workspace group may be named like someone's user name."""
+
+    def _role(self, groups):
+        return SimpleNamespace(id='r', name='Admin', assigned_groups=groups, assigned_users=[])
+
+    @pytest.fixture(autouse=True)
+    def _identifiers(self):
+        from src.common.user_identity import register_user_identifiers
+
+        # One SCIM user: first email, UPN, and a non-email user name
+        register_user_identifiers('scim-ana', ['ana@x.com', 'ana.upn@corp.x.com', 'ana'])
+        yield
+
+    def test_an_upn_in_assigned_groups_names_the_user(self):
+        role = self._role(['Ana.UPN@corp.x.com'])
+
+        assert role_matches(role, set(), 'ana@x.com')
+        assert _RecipientMembership(_user('ana@x.com'), [role]).member_of(role)
+
+    def test_a_group_named_like_the_user_name_is_not_the_user(self):
+        role = self._role(['ana'])
+
+        assert not role_matches(role, set(), 'ana@x.com')
+        assert not _RecipientMembership(_user('ana@x.com'), [role]).member_of(role)
+        # Its members still hold it through the group
+        assert role_matches(role, {'ana'}, 'ben@x.com')
+
+    def test_assigned_users_match_every_identifier(self):
+        role = SimpleNamespace(id='r', name='Admin', assigned_groups=[], assigned_users=['ana'])
+
+        assert role_matches(role, set(), 'ana@x.com')
+
+
+class TestBellReadsHaveOneDeadline:
+    """The bell checks every group a notification is addressed to, on the request
+    thread. A slow workspace must not hold it for 30 s per group (#1865 review)."""
+
+    def _directory(self, clock, step):
+        groups = {'groups': [
+            {'id': f'g{i}', 'displayName': f'team-{i}', 'members': [f'user:u{i}@x.com']}
+            for i in range(5)
+        ]}
+        ws = _ws(groups)
+        real_get = ws.users.get.side_effect
+
+        def _slow(uid):
+            clock.now += step
+            return real_get(uid)
+
+        ws.users.get.side_effect = _slow
+        return ws, GroupDirectory(client_factory=lambda: ws, clock=clock, expansion_deadline=15)
+
+    def test_groups_after_the_deadline_are_not_read(self):
+        clock = _Clock()
+        ws, directory = self._directory(clock, step=10)
+        membership = _RecipientMembership(_user('ana@x.com'), [], directory=directory)
+
+        membership.add_directory_groups([f'team-{i}' for i in range(5)])
+
+        # 10 s per group: the second one passes the 15 s, the rest isn't read
+        assert ws.groups.list.call_count == 2
+
+    def test_a_cached_group_still_counts_after_the_deadline(self):
+        clock = _Clock()
+        ws, directory = self._directory(clock, step=10)
+        directory.members('team-4')
+        membership = _RecipientMembership(_user('u4@x.com'), [], directory=directory)
+
+        membership.add_directory_groups([f'team-{i}' for i in range(5)])
+
+        assert 'team-4' in membership.recipient_keys().groups
+
+    def test_the_deadline_is_only_the_bells(self):
+        """A later check (the row-by-row decision) reads the group again."""
+        clock = _Clock()
+        ws, directory = self._directory(clock, step=10)
+        _RecipientMembership(_user('ana@x.com'), [], directory=directory).add_directory_groups(
+            [f'team-{i}' for i in range(5)],
+        )
+
+        assert _RecipientMembership(_user('u4@x.com'), [], directory=directory).in_group('team-4')
+
+    def test_a_past_deadline_reads_nothing(self):
+        clock = _Clock()
+        ws, directory = self._directory(clock, step=0)
+
+        assert not directory.is_member(['u1@x.com'], 'team-1', deadline=clock.now - 1)
+        assert directory.id_verdict(['u1@x.com'], 'g1', deadline=clock.now - 1) is None
+        ws.groups.list.assert_not_called()
+        ws.groups.get.assert_not_called()
+
+
+def test_the_migration_lookup_keeps_trying_after_a_failed_name(monkeypatch):
+    """t3's backfill: one transient error must not leave every later group name-only
+    (a back-off as long as the lookup budget would)."""
+    import importlib.util
+    from pathlib import Path
+
+    from src.common import workspace_client
+
+    ws = _ws({'groups': [{'id': '1001', 'displayName': 'approvers', 'members': []}]})
+    real_list = ws.groups.list.side_effect
+    calls = {'n': 0}
+
+    def _flaky(**kw):
+        calls['n'] += 1
+        if calls['n'] == 1:
+            raise RuntimeError('timeout')
+        return real_list(**kw)
+
+    ws.groups.list.side_effect = _flaky
+    monkeypatch.setattr(workspace_client, 'get_directory_lookup_client', lambda: ws)
+    path = Path(__file__).resolve().parents[3] / 'alembic' / 'versions' / 't3_group_principal_ids.py'
+    spec = importlib.util.spec_from_file_location('t3_group_principal_ids_review', path)
+    migration = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(migration)
+
+    lookup = migration._workspace_lookup()
+
+    assert lookup('approvers') is None
+    assert lookup('approvers') == ('1001', None)

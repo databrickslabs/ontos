@@ -8,6 +8,7 @@ from src.common.features import (
     FeatureAccessLevel, ACCESS_LEVEL_ORDER, NAV_ENTRY_FEATURES, get_feature_config,
 )
 from src.common.logging import get_logger
+from src.common.group_principals import assigned_groups_name_user
 from src.common.user_identity import known_identifiers
 
 logger = get_logger(__name__)
@@ -35,11 +36,13 @@ def role_matches(role, user_group_set: Set[str], user_email_norm: Optional[str])
     role_users = {
         (u or '').strip().lower() for u in (getattr(role, 'assigned_users', None) or [])
     }
+    identities = known_identifiers(user_email_norm)
+    if role_users and identities.intersection(role_users):
+        return True
     # The user's email (a service principal's: its id) in ``assigned_groups`` names
-    # that user: the documented bootstrap of the first admin when SCIM can't read
-    # groups. It is no longer one of the user's groups (#1789), so it is matched here.
-    role_users |= {g.strip() for g in role_groups}
-    return bool(role_users and known_identifiers(user_email_norm).intersection(role_users))
+    # that user (#1789); of its other identifiers only the emails do (#1842): a group
+    # may be named like someone's user name
+    return assigned_groups_name_user(role_groups, user_email_norm, identities)
 
 
 class AuthorizationManager:

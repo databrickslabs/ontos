@@ -209,3 +209,24 @@ def resolve_group_names(names: Iterable[str], decode=None) -> Dict[str, GroupRef
             continue
         out[written.lower()] = found
     return out
+
+
+def assigned_groups_name_user(
+    assigned_groups: Iterable[Optional[str]], email: Optional[str], identities: Iterable[str],
+) -> bool:
+    """Whether a role's ``assigned_groups`` names the user itself, not a group.
+
+    The user's email (a service principal's: its id) in ``assigned_groups`` is the
+    documented bootstrap of the first admin when SCIM can't read groups; it is no
+    longer one of the user's groups (#1789). The user's other identifiers (#1842)
+    count too, but only those that are emails: a workspace group may be named like
+    someone's user name or alias, and its members are not that user.
+    """
+    entries = {str(g).strip().lower() for g in assigned_groups or () if g and str(g).strip()}
+    if not entries:
+        return False
+    email_norm = str(email or '').strip().lower()
+    names = {i for i in identities if i and '@' in i}
+    if email_norm:
+        names.add(email_norm)
+    return bool(names & entries)

@@ -32,7 +32,7 @@
 - ✅ `POST /data-products/{product_id}/versions` - Logs: original ID, new version ID
 - ✅ `PUT /data-products/{product_id}` - Logs: product updates, changes
 - ✅ `DELETE /data-products/{product_id}` - Logs: deleted product ID
-- ✅ `POST /data-products/genie-space` - Logs: genie space creation
+- ✅ `POST /data-products/genie-space` - Logs: Genie Agent creation
 
 **Data Contracts Routes** (`src/backend/src/routes/data_contracts_routes.py`):
 - ✅ `POST /data-contracts/{contract_id}/submit` - Logs: contract_id, status transition

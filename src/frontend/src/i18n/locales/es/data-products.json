@@ -28,7 +28,7 @@
     "noEdit": "No tienes permiso para editar productos de datos.",
     "noDelete": "No tienes permiso para eliminar productos de datos.",
     "noBulkDelete": "No tienes permiso para eliminación masiva.",
-    "noGenieSpace": "No tienes permiso para crear Genie Spaces.",
+    "noGenieSpace": "No tienes permiso para crear Genie Agents.",
     "noUpload": "No tiene permiso para cargar productos de datos."
   },
   "bulk": {
@@ -39,8 +39,8 @@
     "deleteErrorCount": "{{count}} producto(s) no pudieron ser eliminados. Primer error: {{error}}",
     "requestAccessTitle": "Solicitar acceso para seleccionados",
     "requestAccess": "Solicitar Acceso ({{count}})",
-    "createGenieSpaceTitle": "Crear Genie Space desde seleccionados",
-    "createGenieSpace": "Crear Genie Space ({{count}})",
+    "createGenieSpaceTitle": "Crear Genie Agent desde seleccionados",
+    "createGenieSpace": "Crear Genie Agent ({{count}})",
     "deleteTitle": "Eliminar seleccionados",
     "deleteSelected": "Eliminar Seleccionados ({{count}})"
   },
@@ -83,12 +83,12 @@
   "genie": {
     "noSelection": "Sin Selección",
     "selectAtLeastOne": "Por favor selecciona al menos un producto de datos.",
-    "createConfirm": "¿Crear un Genie Space para {{count}} producto(s) seleccionado(s)?",
-    "initiating": "Iniciando Genie Space",
-    "requestingCreation": "Solicitando creación de Genie Space para {{count}} producto(s)...",
+    "createConfirm": "¿Crear un Genie Agent para {{count}} producto(s) seleccionado(s)?",
+    "initiating": "Iniciando Genie Agent",
+    "requestingCreation": "Solicitando creación de Genie Agent para {{count}} producto(s)...",
     "requestSubmitted": "Solicitud Enviada",
-    "willBeNotified": "Creación de Genie Space iniciada. Serás notificado.",
-    "creationError": "Error al iniciar la creación de Genie Space."
+    "willBeNotified": "Creación de Genie Agent iniciada. Serás notificado.",
+    "creationError": "Error al iniciar la creación de Genie Agent."
   },
   "navigation": {
     "error": "Error de Navegación",
@@ -236,7 +236,7 @@
     "actions": {
       "requestAccess": "Solicitar...",
       "certify": "Certificar",
-      "createGenieSpace": "Crear Genie Space",
+      "createGenieSpace": "Crear Genie Agent",
       "cloneForEditing": "Clonar para editar",
       "commitChanges": "Confirmar cambios",
       "discardDraft": "Descartar borrador",
@@ -364,8 +364,8 @@
       "iriLinkedMessage": "IRI vinculado al producto de datos.",
       "iriRemovedTitle": "Quitado",
       "iriRemovedMessage": "Vínculo de IRI eliminado.",
-      "genieSpaceRequesting": "Solicitando la creación del Genie Space...",
-      "genieSpaceInitiated": "Creación del Genie Space iniciada."
+      "genieSpaceRequesting": "Solicitando la creación del Genie Agent...",
+      "genieSpaceInitiated": "Creación del Genie Agent iniciada."
     },
     "confirms": {
       "deleteProduct": "¿Eliminar el producto de datos \"{{name}}\"?",
@@ -375,7 +375,7 @@
       "deleteManagementPort": "¿Eliminar este puerto de gestión?",
       "deleteSupportChannel": "¿Eliminar este canal de soporte?",
       "unlinkContract": "¿Desvincular el contrato de este entregable?",
-      "createGenieSpace": "¿Crear un Genie Space para \"{{name}}\"?"
+      "createGenieSpace": "¿Crear un Genie Agent para \"{{name}}\"?"
     },
     "contractDangling": "El contrato ya no existe"
   },

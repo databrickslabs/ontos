@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 from databricks.sdk import WorkspaceClient
 from databricks.sdk.service.catalog import VolumeType
 
+from src.common.api_errors import CodedValueError
 from src.common.logging import get_logger
 from src.common.app_state import get_app_state_manager
 from src.common.config import Settings, VolumeNotConfiguredError, resolve_volume
@@ -37,6 +38,23 @@ logger = get_logger(__name__)
 
 # Name of the directory each uploaded file gets of its own: <base_dir>/<uuid hex>/<filename> (#1691).
 _UPLOAD_DIR_NAME = re.compile(r"[0-9a-f]{32}")
+
+
+class SharedScopeNotAllowedError(CodedValueError):
+    """Library records are created on the shared metadata routes, not on an entity's own."""
+
+    code = 'shared_scope_not_allowed'
+
+
+def _refuse_shared_scope_create(entity_id: str) -> None:
+    """Entity-scoped creates never store a row under the shared library's id.
+
+    Library rows come only from the ``create_shared_*`` methods; an entity's
+    ``is_shared`` flag is dropped instead (see ``create_rich_text``).
+    """
+    if entity_id == SHARED_ENTITY_ID:
+        raise SharedScopeNotAllowedError("Shared library records are created on the shared metadata routes.")
+
 
 # Where the search result of an imported document leads: the page of its entity.
 _ENTITY_LINKS = {
@@ -149,6 +167,7 @@ class MetadataManager(SearchableAsset):
 
     # --- Rich Text ---
     def create_rich_text(self, db: Session, *, data: RichTextCreate, user_email: Optional[str]) -> RichText:
+        _refuse_shared_scope_create(data.entity_id)
         # A row of an entity: shared rows come only from create_shared_rich_text.
         data = data.model_copy(update={'is_shared': False})
         db_obj = self._rich_text_repo.create(db, obj_in=data)
@@ -189,6 +208,7 @@ class MetadataManager(SearchableAsset):
 
     # --- Link ---
     def create_link(self, db: Session, *, data: LinkCreate, user_email: Optional[str]) -> Link:
+        _refuse_shared_scope_create(data.entity_id)
         # A row of an entity: shared rows come only from create_shared_link.
         data = data.model_copy(update={'is_shared': False})
         db_obj = self._link_repo.create(db, obj_in=data)
@@ -249,6 +269,7 @@ class MetadataManager(SearchableAsset):
         return dest_path
 
     def create_document_record(self, db: Session, *, data: DocumentCreate, filename: str, content_type: Optional[str], size_bytes: Optional[int], storage_path: str, user_email: Optional[str]) -> Document:
+        _refuse_shared_scope_create(data.entity_id)
         # DocumentCreate has base fields; other metadata supplied by upload logic
         db_obj = self._add_document_row(
             db, data=data, entity_id=data.entity_id, is_shared=False, filename=filename,

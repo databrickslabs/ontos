@@ -136,7 +136,7 @@ Certification is a **separate dimension** from status: an `active` product can b
 
 | Method | Path | Description | Authorization |
 | --- | --- | --- | --- |
-| `POST` | `/api/data-products/genie-space` | Create a Genie Space from products | `Read/Write` |
+| `POST` | `/api/data-products/genie-space` | Create a Genie Agent from products | `Read/Write` |
 
 ## Core CRUD
 
@@ -1292,13 +1292,13 @@ Returns just the count — no feature permission required, so it can be shown to
 
 ## Genie
 
-### Create a Genie Space from products
+### Create a Genie Agent from products
 
 ```http
 POST /api/data-products/genie-space
 ```
 
-Starts creation of a Databricks Genie Space seeded with the selected products' datasets. The work runs in the background and the caller is notified on completion.
+Starts creation of a Databricks Genie Agent seeded with the selected products' datasets. The work runs in the background and the caller is notified on completion.
 
 **Authorization:** `data-products` — `Read/Write`
 
@@ -1317,7 +1317,7 @@ Starts creation of a Databricks Genie Space seeded with the selected products' d
 `202 Accepted`
 
 ```json
-{ "message": "Genie Space creation process initiated. You will be notified upon completion." }
+{ "message": "Genie Agent creation process initiated. You will be notified upon completion." }
 ```
 
 #### Errors
@@ -1325,7 +1325,7 @@ Starts creation of a Databricks Genie Space seeded with the selected products' d
 | Code | Condition |
 | --- | --- |
 | `400 Bad Request` | `product_ids` is empty. |
-| `500 Internal Server Error` | Genie Space creation could not be started. |
+| `500 Internal Server Error` | Genie Agent creation could not be started. |
 
 ## See also
 

@@ -6,6 +6,8 @@ multiple modes: Direct, Indirect, and Manual.
 Updated: 2026-01-24 14:47
 """
 
+import hashlib
+import re
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
@@ -57,6 +59,71 @@ class DeliveryChangeType(str, Enum):
     TAG_DELETE = "tag_delete"            # Delete tag namespace
     # Metric views (#1124): a new YAML definition, delivered as YAML + ALTER VIEW DDL
     METRIC_VIEW_UPDATE = "metric_view_update"
+    # Asset descriptions (#1702): a table, view or column comment in Unity Catalog
+    DESCRIPTION_UPDATE = "description_update"
+
+
+# Where Indirect writes descriptions: one YAML file per table or view
+DESCRIPTION_SUBDIR = 'descriptions'
+
+
+def description_filename(table_fqn: str) -> str:
+    """The file a table's descriptions are delivered to: one per table, named by its FQN.
+
+    Unity Catalog names are case-insensitive, so the name is lowercased. A name
+    with characters a file name can't keep gets a digest of the name, so two
+    tables never share a file (``a b`` and ``a_b``).
+    """
+    lowered = table_fqn.lower()
+    safe = re.sub(r'[^a-z0-9._-]', '_', lowered).strip('.') or 'table'
+    if safe != lowered:
+        safe += '-' + hashlib.sha256(lowered.encode('utf-8')).hexdigest()[:10]
+    return f"{safe}.yaml"
+
+
+def description_payload(
+    *,
+    entity_id: str,
+    table_fqn: str,
+    column_name: Optional[str],
+    description: Optional[str],
+    previous: Optional[str] = None,
+    user: Optional[str] = None,
+    entity_type: str = "Asset",
+) -> 'DeliveryPayload':
+    """A ``DESCRIPTION_UPDATE`` payload: set the comment of ``table_fqn`` (or of its column).
+
+    ``description`` is the new text, normalised as Unity Catalog stores it
+    (``uc_comments.normalize_comment``): an empty or blank one removes the comment.
+    ``previous`` is what Ontos had before, for the record (Manual shows it).
+    Raises ``ValueError`` for a name that isn't ``catalog.schema.table`` (blanks
+    around a part are dropped), an empty column name, or a text with a NUL
+    character (Unity Catalog stores none, and the statement wouldn't be valid).
+    """
+    from src.common.uc_comments import normalize_comment
+
+    parts = [p.strip() for p in (table_fqn or '').split('.')]
+    if len(parts) != 3 or not all(parts):
+        raise ValueError(f"Not a catalog.schema.table name: {table_fqn!r}")
+    if column_name is not None:
+        column_name = column_name.strip()
+        if not column_name:
+            raise ValueError("The column name is empty")
+    text = normalize_comment(description)
+    if text and '\x00' in text:
+        raise ValueError("The description contains a NUL character")
+    return DeliveryPayload(
+        change_type=DeliveryChangeType.DESCRIPTION_UPDATE,
+        entity_type=entity_type,
+        entity_id=entity_id,
+        data={
+            'table_fqn': '.'.join(parts),
+            'column_name': column_name,
+            'description': text,
+            'previous': normalize_comment(previous),
+        },
+        user=user,
+    )
 
 
 @dataclass
@@ -143,6 +210,7 @@ class DeliveryService:
         git_service: Optional['GitService'] = None,
         grant_manager: Optional['GrantManager'] = None,
         notifications_manager: Optional['NotificationsManager'] = None,
+        workspace_client: Optional[Any] = None,
     ):
         """Initialize the delivery service.
         
@@ -151,11 +219,14 @@ class DeliveryService:
             git_service: Git service for indirect mode
             grant_manager: Grant manager for direct mode
             notifications_manager: Notifications manager for manual mode
+            workspace_client: The app's own (service principal) workspace client,
+                for direct mode's SQL statements (descriptions)
         """
         self._settings = settings or get_settings()
         self._git_service = git_service
         self._grant_manager = grant_manager
         self._notifications_manager = notifications_manager
+        self._workspace_client = workspace_client
     
     def set_git_service(self, git_service: 'GitService') -> None:
         """Set the Git service for indirect mode."""
@@ -168,6 +239,10 @@ class DeliveryService:
     def set_notifications_manager(self, notifications_manager: 'NotificationsManager') -> None:
         """Set the notifications manager for manual mode."""
         self._notifications_manager = notifications_manager
+
+    def set_workspace_client(self, workspace_client: Any) -> None:
+        """Set the app's (service principal) workspace client for direct mode."""
+        self._workspace_client = workspace_client
     
     def get_active_modes(self) -> List[DeliveryMode]:
         """Get list of currently active delivery modes.
@@ -263,6 +338,9 @@ class DeliveryService:
         Returns:
             DeliveryResult
         """
+        if payload.change_type == DeliveryChangeType.DESCRIPTION_UPDATE:
+            return self._deliver_description_direct(payload)
+
         if not self._grant_manager:
             return DeliveryResult(
                 success=False,
@@ -330,6 +408,8 @@ class DeliveryService:
         """
         if payload.change_type == DeliveryChangeType.METRIC_VIEW_UPDATE:
             return self._deliver_metric_view_files(payload)
+        if payload.change_type == DeliveryChangeType.DESCRIPTION_UPDATE:
+            return self._deliver_description_file(payload)
 
         if not self._git_service:
             return DeliveryResult(
@@ -488,6 +568,147 @@ class DeliveryService:
             details={'files': [name for name, _ in files], 'subdir': DELIVERY_SUBDIR},
         )
 
+    @staticmethod
+    def _description_statement(payload: DeliveryPayload) -> str:
+        """The ``COMMENT ON`` statement that makes Unity Catalog hold the payload's text."""
+        from src.common.uc_comments import comment_statement
+
+        data = payload.data
+        return comment_statement(data['table_fqn'], data.get('column_name'), data.get('description'))
+
+    @staticmethod
+    def _description_target(payload: DeliveryPayload) -> str:
+        data = payload.data
+        column = data.get('column_name')
+        return f"{data['table_fqn']}.{column}" if column else data['table_fqn']
+
+    def _description_failed(
+        self, payload: DeliveryPayload, mode: DeliveryMode, code: str, error: str, **params: Any
+    ) -> DeliveryResult:
+        return DeliveryResult(
+            success=False, mode=mode, change_type=payload.change_type,
+            entity_type=payload.entity_type, entity_id=payload.entity_id, error=error,
+            details={'error_code': code, 'error_params': params},
+        )
+
+    def _deliver_description_direct(self, payload: DeliveryPayload) -> DeliveryResult:
+        """Set the comment in Unity Catalog as the app's service principal (``COMMENT ON``).
+
+        Direct mode is for an approved change (#1702): a user's own edit keeps
+        writing as the user (``UcDescriptionSyncManager``). With
+        ``DELIVERY_DIRECT_DRY_RUN`` the statement is returned, not run. A failure
+        is coded ``description_delivery_direct_*`` with the reason from
+        :mod:`src.common.uc_comments` (e.g. ``permission_denied``).
+        """
+        from src.common.uc_comments import CommentWriteError, set_comment
+
+        statement = self._description_statement(payload)
+        target = self._description_target(payload)
+        # The service's settings, as the grant path reads them
+        settings = self._settings
+        if getattr(settings, 'DELIVERY_DIRECT_DRY_RUN', False):
+            return DeliveryResult(
+                success=True, mode=DeliveryMode.DIRECT, change_type=payload.change_type,
+                entity_type=payload.entity_type, entity_id=payload.entity_id,
+                message="Dry-run completed",
+                details={'dry_run': True, 'statement': statement, 'target': target},
+            )
+        if self._workspace_client is None:
+            return self._description_failed(
+                payload, DeliveryMode.DIRECT, 'description_delivery_direct_unavailable',
+                'Workspace client not available', target=target)
+        warehouse_id = getattr(settings, 'DATABRICKS_WAREHOUSE_ID', None)
+        if not warehouse_id:
+            return self._description_failed(
+                payload, DeliveryMode.DIRECT, 'description_delivery_direct_no_warehouse',
+                'No SQL warehouse configured', target=target)
+        data = payload.data
+        try:
+            set_comment(self._workspace_client, warehouse_id, data['table_fqn'],
+                        data.get('column_name'), data.get('description'))
+        except CommentWriteError as e:
+            logger.warning("Direct description delivery to %s failed (%s)", target, e.reason)
+            return self._description_failed(
+                payload, DeliveryMode.DIRECT, 'description_delivery_direct_failed',
+                str(e), target=target, reason=e.reason)
+        return DeliveryResult(
+            success=True, mode=DeliveryMode.DIRECT, change_type=payload.change_type,
+            entity_type=payload.entity_type, entity_id=payload.entity_id,
+            message="Applied", details={'dry_run': False, 'statement': statement, 'target': target},
+        )
+
+    def _deliver_description_file(self, payload: DeliveryPayload) -> DeliveryResult:
+        """Write the description into the table's YAML file in the Git working copy.
+
+        One file per table or view (``descriptions/<fqn>.yaml``), holding its
+        comment and its columns' comments, so the repository's history is the
+        table's. An empty description removes the entry. Nothing is committed or
+        pushed, as for metric views. Names compare case-insensitively, as in Unity
+        Catalog: the file keeps one entry per column, under the latest spelling. A
+        file that isn't this table's (another ``table``, or no mapping where one
+        is expected) is left alone: ``description_delivery_file_conflict``.
+        """
+        import yaml
+
+        mode = DeliveryMode.INDIRECT
+        git_service = self._git_service
+        if not git_service or not git_service.is_cloned:
+            return self._description_failed(
+                payload, mode, 'description_delivery_git_unavailable',
+                'Git repository not available or not cloned')
+        data = payload.data
+        fqn = data['table_fqn']
+        column = data.get('column_name')
+        text = data.get('description')
+        filename = description_filename(fqn)
+        try:
+            earlier = git_service.load_text(filename, subdir=DESCRIPTION_SUBDIR)
+            doc = yaml.safe_load(earlier) if earlier else None
+        except Exception:
+            logger.error("Could not read the description file of %s", fqn, exc_info=True)
+            return self._description_failed(
+                payload, mode, 'description_delivery_write_failed', 'Failed to read the file')
+        if doc is None:
+            doc = {}
+        columns = doc.get('columns', {}) if isinstance(doc, dict) else None
+        if (
+            not isinstance(doc, dict)
+            or str(doc.get('table', fqn)).lower() != fqn.lower()
+            or not isinstance(columns, dict)
+        ):
+            return self._description_failed(
+                payload, mode, 'description_delivery_file_conflict',
+                "The file is not this table's description file",
+                file=f"{DESCRIPTION_SUBDIR}/{filename}")
+        doc['table'] = fqn
+        if column:
+            # One entry per column whatever its spelling
+            columns = {k: v for k, v in columns.items() if str(k).lower() != column.lower()}
+            if text:
+                columns[column] = text
+            if columns:
+                doc['columns'] = columns
+            else:
+                doc.pop('columns', None)
+        elif text:
+            doc['comment'] = text
+        else:
+            doc.pop('comment', None)
+        # The table first, then its comment and the columns, in a stable order
+        ordered = {k: doc[k] for k in ('table', 'comment', 'columns') if k in doc}
+        ordered.update({k: v for k, v in doc.items() if k not in ordered})
+        body = yaml.safe_dump(ordered, sort_keys=False, allow_unicode=True, default_flow_style=False)
+        if not git_service.save_text(filename, body, subdir=DESCRIPTION_SUBDIR):
+            return self._description_failed(
+                payload, mode, 'description_delivery_write_failed', 'Failed to write the file')
+        return DeliveryResult(
+            success=True, mode=mode, change_type=payload.change_type,
+            entity_type=payload.entity_type, entity_id=payload.entity_id,
+            message="Saved to Git repository",
+            details={'files': [filename], 'subdir': DESCRIPTION_SUBDIR,
+                     'target': self._description_target(payload)},
+        )
+
     def _restore_files(
         self, earlier: Dict[str, Optional[str]], filenames: List[str], subdir: str
     ) -> List[str]:
@@ -532,6 +753,11 @@ class DeliveryService:
             # Build notification message
             title = self._build_manual_notification_title(payload)
             message = self._build_manual_notification_message(payload)
+            details: Dict[str, Any] = {"title": title, "message": message}
+            if payload.change_type == DeliveryChangeType.DESCRIPTION_UPDATE:
+                # The statement to run, for the caller's notification (as for metric views)
+                details["statement"] = self._description_statement(payload)
+                details["target"] = self._description_target(payload)
             
             # TODO: Create notification for admins - requires DB session
             # For now, just log the manual action
@@ -544,7 +770,7 @@ class DeliveryService:
                 entity_type=payload.entity_type,
                 entity_id=payload.entity_id,
                 message="Manual action logged (notification pending DB session)",
-                details={"title": title, "message": message}
+                details=details,
             )
             
         except Exception as e:
@@ -569,6 +795,8 @@ class DeliveryService:
             DeliveryChangeType.PRODUCT_UPDATE: "Update Data Product",
             DeliveryChangeType.ROLE_UPDATE: "Update Role Permissions",
         }
+        if payload.change_type == DeliveryChangeType.DESCRIPTION_UPDATE:
+            return f"Update Description: {self._description_target(payload)}"
         return titles.get(payload.change_type, f"Action Required: {payload.change_type.value}")
     
     def _build_manual_notification_message(self, payload: DeliveryPayload) -> str:
@@ -584,6 +812,13 @@ class DeliveryService:
             principal = payload.data.get('principal', 'Unknown')
             target = payload.data.get('target', payload.entity_id)
             base += f"Revoke access from {principal} on {target}"
+        elif payload.change_type == DeliveryChangeType.DESCRIPTION_UPDATE:
+            target = self._description_target(payload)
+            verb = "Set" if payload.data.get('description') else "Remove"
+            base += f"{verb} the Unity Catalog comment of {target}. Run:\n\n"
+            base += self._description_statement(payload)
+            if payload.data.get('previous'):
+                base += f"\n\nPrevious description: {payload.data['previous']}"
         else:
             base += f"Change type: {payload.change_type.value}\n"
             base += f"Data: {payload.data}"
@@ -603,6 +838,7 @@ def init_delivery_service(
     git_service: Optional['GitService'] = None,
     grant_manager: Optional['GrantManager'] = None,
     notifications_manager: Optional['NotificationsManager'] = None,
+    workspace_client: Optional[Any] = None,
 ) -> DeliveryService:
     """Initialize the global delivery service instance."""
     global _delivery_service
@@ -611,6 +847,7 @@ def init_delivery_service(
         git_service=git_service,
         grant_manager=grant_manager,
         notifications_manager=notifications_manager,
+        workspace_client=workspace_client,
     )
     return _delivery_service
 

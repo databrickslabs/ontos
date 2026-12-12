@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Loader2, RefreshCw } from 'lucide-react';
+import { RefreshCw } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
-import { Skeleton } from '@/components/ui/skeleton';
+import { ActionSpinner } from '@/components/ui/action-spinner';
+import { SkeletonLine } from '@/components/common/list-view-skeleton';
 import { useApi } from '@/hooks/use-api';
 import { useToast } from '@/hooks/use-toast';
 import { errorText } from '@/lib/access-policy-text';
@@ -90,7 +91,7 @@ export default function DriftPanel({ targetKey, canRun, readable }: { targetKey:
         </div>
         {canRun && readable && (
           <Button size="sm" variant="outline" onClick={run} disabled={running}>
-            {running ? <Loader2 className="mr-1 h-4 w-4 animate-spin" /> : <RefreshCw className="mr-1 h-4 w-4" />}
+            {running ? <ActionSpinner className="mr-1" /> : <RefreshCw className="mr-1 h-4 w-4" />}
             {t('access-policies:drift.run')}
           </Button>
         )}
@@ -98,9 +99,9 @@ export default function DriftPanel({ targetKey, canRun, readable }: { targetKey:
       <CardContent className="space-y-3 text-sm">
         {!loaded ? (
           <div className="space-y-2" data-testid="drift-skeleton">
-            <Skeleton className="h-5 w-48" />
-            <Skeleton className="h-4 w-full" />
-            <Skeleton className="h-4 w-2/3" />
+            <SkeletonLine height="h-5" width="w-48" />
+            <SkeletonLine />
+            <SkeletonLine width="w-2/3" />
           </div>
         ) : !latest ? (
           <p className="text-muted-foreground">{t('access-policies:drift.none')}</p>

@@ -25,10 +25,14 @@ RELATION = 'ar-relation-1'
 ROLES = {
     AR_READ: {'authority-resolution': FeatureAccessLevel.READ_ONLY},
     AR_WRITE: {'authority-resolution': FeatureAccessLevel.READ_WRITE},
-    DOMAINS_ONLY: {'data-domains': FeatureAccessLevel.READ_WRITE},
+    # data-products: the product's merged read is gated by its own feature (feature-map gate).
+    DOMAINS_ONLY: {'data-domains': FeatureAccessLevel.READ_WRITE, 'data-products': FeatureAccessLevel.READ_ONLY},
+    # The role reads the product's merged metadata (its feature is data-products, since the
+    # feature-map gate) and the relation's notes (authority-resolution): it sees relation notes.
     AR_READ_DOMAINS: {
         'authority-resolution': FeatureAccessLevel.READ_ONLY,
         'data-domains': FeatureAccessLevel.READ_ONLY,
+        'data-products': FeatureAccessLevel.READ_ONLY,
     },
 }
 
@@ -135,7 +139,11 @@ def test_reader_gets_403_writing_a_relation_note_by_id(client, db_session, act_a
 
 def test_merged_metadata_leaves_out_a_relation_note_for_users_without_authority_access(
         client, db_session, act_as):
-    """A relation's note attached to a product is hidden from data-domains-only readers."""
+    """A relation's note attached to a product is hidden from data-domains-only readers.
+
+    Both readers also get data-products: reading a product's merged metadata needs its own feature
+    (the feature-map gate), and the assertion is about the relation filter, not the product gate.
+    """
     note_id = _seed_note(db_session, 'authority_relation', RELATION)
     act_as('Admin')
     attach = client.post(

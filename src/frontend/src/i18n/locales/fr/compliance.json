@@ -264,10 +264,10 @@
     "codes": {
       "llm_check_not_available": "LLM_CHECK n'est évalué que dans les exécutions de conformité, dans l'ASSERT.",
       "llm_check_disabled": "Les fonctions LLM sont désactivées, donc LLM_CHECK échoue.",
-      "llm_check_no_endpoint": "Aucun endpoint de serving n'est configuré, donc LLM_CHECK échoue.",
+      "llm_check_no_endpoint": "Aucun model service ni point de terminaison de service n'est configuré, donc LLM_CHECK échoue.",
       "llm_check_budget_exceeded": "Non vérifié : l'exécution a atteint son budget d'appels au modèle.",
       "llm_check_text_too_long": "Non vérifié : le texte est trop long.",
-      "llm_check_call_failed": "L'endpoint de serving n'a pas pu être appelé.",
+      "llm_check_call_failed": "Le modèle n'a pas pu être appelé.",
       "llm_check_refused": "Le modèle a refusé de juger le texte.",
       "llm_check_empty_reply": "Le modèle n'a renvoyé aucune réponse.",
       "llm_check_truncated": "La réponse du modèle ne s'est pas terminée.",
@@ -277,7 +277,7 @@
       "rule_evaluation_failed": "La règle n'a pas pu être évaluée sur cette entité.",
       "llm_check_text_rejected": "Non vérifié : le contrôle de sécurité a signalé le texte (par exemple, des instructions au modèle).",
       "llm_check_daily_quota_exceeded": "Non vérifié : vous avez utilisé vos appels au modèle pour aujourd’hui.",
-      "llm_check_external_endpoint": "Non vérifié : LLM_BASE_URL pointe en dehors de cet espace de travail Databricks, et LLM_CHECK n’envoie le texte des entités qu’aux serving endpoints de l’espace de travail."
+      "llm_check_external_endpoint": "Non vérifié : LLM_BASE_URL pointe hors de ce workspace Databricks, et LLM_CHECK n'envoie le texte des entités qu'aux model services ou points de terminaison de service du workspace."
     },
     "errors": {
       "sample_entity_not_found": "Aucune entité à laquelle la règle s'applique n'a été trouvée. Vérifiez le nom, ou laissez-le vide pour utiliser la première correspondance.",

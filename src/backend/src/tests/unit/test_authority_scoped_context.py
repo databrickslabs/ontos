@@ -362,6 +362,7 @@ def test_criteria_validate_route_reads_params_and_context():
 
 def test_mcp_resolve_tool_forwards_context(monkeypatch):
     from src.tools import authority_resolution as tools_mod
+    monkeypatch.setattr(tools_mod._manager, "require_admin_for_app_sp", lambda *a, **k: None)
     seen = {}
     monkeypatch.setattr(tools_mod._manager, "resolve", lambda db, ar, req, **kw: seen.setdefault("req", req))
     ctx = SimpleNamespace(db=None, semantic_models_manager=None, obo_workspace_client_factory=None)
@@ -445,6 +446,7 @@ def test_context_never_overrides_typed_fields(monkeypatch):
     assert (req["value"], req["cosign_present"], req["market"]) == (900, False, "DE")
 
     from src.tools import authority_resolution as tools_mod
+    monkeypatch.setattr(tools_mod._manager, "require_admin_for_app_sp", lambda *a, **k: None)
     seen = {}
     monkeypatch.setattr(tools_mod._manager, "resolve", lambda db, ar, r, **kw: seen.setdefault("req", r))
     ctx = SimpleNamespace(db=None, semantic_models_manager=None, obo_workspace_client_factory=None)

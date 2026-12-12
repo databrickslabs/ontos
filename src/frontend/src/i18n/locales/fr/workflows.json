@@ -390,6 +390,7 @@
     "titleFallback": "Approuver ou rejeter",
     "descriptionFallback": "Indiquez une raison pour votre décision d'approbation ou de rejet.",
     "requestDetails": "Détails de la demande",
+    "details": "Détails",
     "adjustTerms": "Ajuster les conditions d'approbation",
     "durationDays": "Durée (jours)",
     "permissionLevel": "Niveau de permission",

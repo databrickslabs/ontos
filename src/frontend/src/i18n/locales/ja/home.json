@@ -251,7 +251,8 @@
       "actions": "アクション"
     },
     "approveDenyRequest": "リクエストを承認／却下",
-    "approveDenyWorkflow": "ワークフローリクエストを承認／却下"
+    "approveDenyWorkflow": "ワークフローリクエストを承認／却下",
+    "reviewButton": "確認"
   },
   "marketplace": {
     "welcome": "こんにちは",

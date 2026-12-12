@@ -4268,12 +4268,13 @@ async def clone_contract_for_editing(
     current_user: AuditCurrentUserDep,
     manager: DataContractsManager = Depends(get_data_contracts_manager),
     _: bool = Depends(PermissionChecker('data-contracts', FeatureAccessLevel.READ_WRITE)),
-    _parent: DataContractDb = Depends(readable_contract),
+    scope: dict = Depends(contract_read_scope),
 ):
     """Clone a contract to create a personal draft for editing.
     
     The parent passes the read gate of ``GET /data-contracts/{id}``: one the caller
     can't read answers the same 404 as a missing one, and nothing is cloned (#2003).
+    The refused attempt is audited as a failed clone.
     Creates a personal draft that is only visible to the owner.
     The draft version is set to "{parent_version}-draft" as a placeholder.
     The user can edit the draft and then commit it with a final version.
@@ -4282,9 +4283,9 @@ async def clone_contract_for_editing(
     response_status_code = 201
     
     try:
-        # Get parent contract to create placeholder version
+        # The parent, through the read gate of the contract's GET (readable_contract)
         parent = data_contract_repo.get(db, id=contract_id)
-        if not parent:
+        if parent is None or not manager.can_read_contract(db, parent, **scope):
             raise HTTPException(status_code=404, detail="Contract not found")
         
         # Create personal draft with placeholder version
@@ -4310,6 +4311,9 @@ async def clone_contract_for_editing(
             "message": "Personal draft created. Edit and commit when ready."
         }
         
+    except HTTPException as e:
+        response_status_code = e.status_code
+        raise
     except ValueError as e:
         response_status_code = 400
         raise HTTPException(status_code=400, detail=str(e))

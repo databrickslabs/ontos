@@ -172,3 +172,61 @@ def test_the_diff_of_a_draft_follows_its_read_gate(as_persona, db_session, team)
     resp = as_persona("owner").get(url)
     assert resp.status_code == 200, resp.text
     assert resp.json()["parent_version"] == "1.0.0"
+
+
+def test_a_refused_contract_clone_is_audited_as_a_failure(as_persona, db_session, team):
+    from src.common.manager_dependencies import get_audit_manager
+
+    entries = []
+    audit = type("Audit", (), {"log_action": lambda self, **kw: entries.append(kw)})()
+    app.dependency_overrides[get_audit_manager] = lambda: audit
+    try:
+        cid = _contract(db_session, team, status="draft", draft_owner=OWNER)
+        assert _clone_contract(as_persona("stranger"), cid).status_code == 404
+        unknown = str(uuid.uuid4())
+        assert _clone_contract(as_persona("stranger"), unknown).status_code == 404
+    finally:
+        app.dependency_overrides.pop(get_audit_manager, None)
+    assert [(e["action"], e["success"], e["username"], e["details"]["contract_id"])
+            for e in entries] == [
+        ("CLONE_FOR_EDITING", False, STRANGER, cid),
+        ("CLONE_FOR_EDITING", False, STRANGER, unknown),
+    ]
+
+
+def test_another_users_personal_product_draft_is_not_cloned(as_persona, db_session, team):
+    other_team = TeamDb(id=str(uuid.uuid4()), name=f"team-{uuid.uuid4().hex[:8]}",
+                        created_by=OWNER, updated_by=OWNER)
+    db_session.add(other_team)
+    db_session.flush()
+    pid = _product(db_session, other_team, status="draft", draft_owner=OWNER)
+    resp = as_persona("stranger").post(f"/api/data-products/{pid}/clone-for-editing", json={})
+    assert (resp.status_code, resp.json()) == (404, PRODUCT_NOT_FOUND)
+    assert _clones_of_product(db_session, pid) == 0
+
+
+def test_a_pending_reviewer_reads_but_does_not_clone_a_product(
+        as_persona, db_session, team, monkeypatch):
+    """The reviewer rule of the read gate is for deciding the review, not for writes."""
+    from src.common import review_access
+
+    monkeypatch.setattr(review_access, "caller_is_pending_reviewer", lambda *a, **k: True)
+    pid = _product(db_session, team, status="approved")
+    assert as_persona("stranger").get(f"/api/data-products/{pid}").status_code == 200
+    resp = as_persona("stranger").post(f"/api/data-products/{pid}/clone-for-editing", json={})
+    assert resp.status_code == 403
+    assert _clones_of_product(db_session, pid) == 0
+
+
+def test_the_diff_needs_the_parent_to_be_readable_too(as_persona, db_session, team):
+    """The diff shows the parent's content: a parent the caller can't read is a 404."""
+    other_team = TeamDb(id=str(uuid.uuid4()), name=f"team-{uuid.uuid4().hex[:8]}",
+                        created_by=STRANGER, updated_by=STRANGER)
+    db_session.add(other_team)
+    db_session.flush()
+    parent = _product(db_session, other_team, status="approved")
+    draft = _product(db_session, team, status="draft", draft_owner=OWNER, parent_id=parent,
+                     version="1.0.0-draft")
+    assert as_persona("owner").get(f"/api/data-products/{draft}").status_code == 200
+    resp = as_persona("owner").get(f"/api/data-products/{draft}/diff-from-parent")
+    assert (resp.status_code, resp.json()) == (404, PRODUCT_NOT_FOUND)

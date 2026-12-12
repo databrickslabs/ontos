@@ -48,11 +48,14 @@ describe('DataDomainDetailsView assigned entities', () => {
     api.get.mockImplementation(async (url: string) => ({ data: responses[url] ?? [] }));
 
     render(
-      <MemoryRouter initialEntries={['/settings/data-domains/d-1']}>
-        <Routes>
-          <Route path="/settings/data-domains/:domainId" element={<DataDomainDetailsView />} />
-        </Routes>
-      </MemoryRouter>,
+      // The app root provides tooltips; panels render theirs while loading too
+      <TooltipProvider>
+        <MemoryRouter initialEntries={['/settings/data-domains/d-1']}>
+          <Routes>
+            <Route path="/settings/data-domains/:domainId" element={<DataDomainDetailsView />} />
+          </Routes>
+        </MemoryRouter>
+      </TooltipProvider>,
     );
 
     expect(await screen.findByRole('link', { name: 'Reporting concept' })).toHaveAttribute(

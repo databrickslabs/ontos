@@ -3635,6 +3635,19 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
 
     # --- SearchableAsset implementation ---
 
+    def _concept_synonyms(self, iris: List[str]) -> Dict[str, List[str]]:
+        """skos:altLabel values per concept IRI (served graph). Empty on failure:
+        synonyms only widen the index, so a lookup error must not fail indexing."""
+        if not iris:
+            return {}
+        try:
+            from rdflib.namespace import SKOS
+            from src.repositories.rdf_triples_repository import rdf_triples_repo
+            return rdf_triples_repo.current_objects_for_subjects(self._db, iris, str(SKOS.altLabel))
+        except Exception as syn_err:
+            logger.debug("Could not load concept synonyms for the product search index: %s", syn_err)
+            return {}
+
     def _build_search_index_item(self, product: DataProductApi, preloaded_domains=None, preloaded_concepts=None) -> Optional[SearchIndexItem]:
         """Convert a single DataProduct API model to a SearchIndexItem.
 
@@ -3741,6 +3754,10 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
                     label = (sl.label or "").strip()
                     iri_tail = (sl.iri.split('#')[-1].split('/')[-1]).strip() if sl.iri else ""
                     concept_terms.extend(v for v in (label, iri_tail) if v)
+                # Concept synonyms (skos:altLabel): "sales" as a synonym of Revenue finds
+                # the products linked to Revenue (#1608).
+                synonyms = self._concept_synonyms([sl.iri for sl in links if sl.iri])
+                concept_terms.extend(s for sl in links for s in synonyms.get(sl.iri, []))
             tag_strings = tag_strings + [c for c in concept_terms if c]
         except Exception as sem_err:
             logger.debug("Could not load semantic links for product %s search index: %s", product.id, sem_err)
@@ -3800,12 +3817,16 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
             concepts_map: Dict[str, List[str]] = {}
             try:
                 from src.repositories.semantic_links_repository import entity_semantic_links_repo
-                for sl in entity_semantic_links_repo.list_all(self._db):
-                    if sl.entity_type != "data_product":
-                        continue
+                product_links = [
+                    sl for sl in entity_semantic_links_repo.list_all(self._db)
+                    if sl.entity_type == "data_product"
+                ]
+                synonyms = self._concept_synonyms([sl.iri for sl in product_links if sl.iri])
+                for sl in product_links:
                     label = (sl.label or "").strip()
                     iri_tail = (sl.iri.split('#')[-1].split('/')[-1]).strip() if sl.iri else ""
                     terms = [v for v in (label, iri_tail) if v]
+                    terms.extend(synonyms.get(sl.iri, []))
                     if terms:
                         concepts_map.setdefault(str(sl.entity_id), []).extend(terms)
             except Exception as sem_err:

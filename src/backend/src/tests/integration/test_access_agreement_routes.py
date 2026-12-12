@@ -158,3 +158,18 @@ def test_only_owners_or_admins_version_a_products_terms(as_persona, policies, pr
     assert res.status_code == 403
     listed = as_persona("steward").get(f"/api/access-policies/offers?entity_type=data_product&entity_id={product.id}")
     assert listed.status_code == 200 and [o["id"] for o in listed.json()] == [offer.id]
+
+
+def test_a_member_of_the_owner_team_versions_the_products_terms(as_persona, policies, product, db_session):
+    from src.db_models.teams import TeamDb, TeamMemberDb
+    team = TeamDb(name="sales-owners", created_by=OWNER, updated_by=OWNER)
+    db_session.add(team)
+    db_session.flush()
+    db_session.add(TeamMemberDb(team_id=team.id, member_type="user", member_identifier=STEWARD, added_by=OWNER))
+    product.owner_team_id = team.id
+    offer = policies.create(db_session, KIND_POLICY, AccessPolicyCreate(
+        name="Sales terms", policy_type="Offer", subject_entity_type="data_product", subject_entity_id=product.id,
+        rules={"permission": [{"target": "uc:main.sales", "action": "read", "assigner": f"user:{OWNER}"}]}), OWNER)
+    db_session.flush()
+    res = as_persona("steward").post(f"/api/access-policies/policies/{offer.id}/versions", json={"new_version": "2.0.0"})
+    assert res.status_code == 201, res.text

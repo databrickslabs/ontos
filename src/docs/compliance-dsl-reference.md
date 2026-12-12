@@ -162,9 +162,9 @@ MATCH (t:table) WHERE TAGGED_COLUMN_COUNT('pii') > 0 ASSERT HAS_TAG('contains_pi
 
 For Unity Catalog tables and views, in compliance runs. `key` is the column tag's key as Unity
 Catalog stores it, as for `HAS_TAG`; a tag without a value counts. See [Table and View Tags
-and Lineage](#table-and-view-tags-and-lineage) for where the column tags come from. When they
-weren't read for an object (other entity types, an asset's maturity gates), both functions are
-`null`, so a comparison such as `= 0` is false: the rule doesn't pass on tags nobody read.
+and Lineage](#table-and-view-tags-and-lineage) for where the column tags come from. Where they
+aren't read (other entity types, an asset's maturity gates), both functions give an evaluation
+error, so the rule fails (also under `!=` or `NOT`) instead of passing on tags nobody read.
 
 `TAG(key)` is `null` on an entity without that tag, and `null != ''` is true: `ASSERT
 TAG('data_classification') != ''` passes every untagged entity, and an entity with the tag
@@ -586,10 +586,9 @@ and the one running are not waited for (reason `timed_out`):
 
 - `tags` - The table's governed tags as `{key: value}`, read with `HAS_TAG` / `TAG`. Source:
   `system.information_schema.table_tags`
-- `columns[].tags` - Each column's governed tags as `{key: value}`, counted with
-  `COLUMNS_WITHOUT_TAG_COUNT(key)` / `TAGGED_COLUMN_COUNT(key)` (rules can't iterate
-  `columns`). Source: `system.information_schema.column_tags`; the not-evaluated results name
-  the field `column_tags`
+- `column_tags` - Each column's governed tags as `{column: {key: value}}`, also on each entry of
+  `columns` as `tags`; counted with `COLUMNS_WITHOUT_TAG_COUNT(key)` / `TAGGED_COLUMN_COUNT(key)`
+  (rules can't iterate `columns`). Source: `system.information_schema.column_tags`
 - `upstream_count` - Distinct tables this table was written from in the last 90 days, in
   `system.access.table_lineage`
 - `downstream_count` - Distinct tables written from this table in the last 90 days

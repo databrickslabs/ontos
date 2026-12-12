@@ -5,7 +5,8 @@ lineage. This module adds, for the tables of one catalog at a time:
 
 - ``tags`` (``{tag_name: value}``, True for a tag without a value), from
   ``system.information_schema.table_tags``, in one statement per catalog;
-- the tags of each column: ``tags`` on every entry of ``columns``, from
+- the tags of each column: ``tags`` on every entry of ``columns``, and
+  ``column_tags`` (``{column: {tag_name: value}}``), from
   ``system.information_schema.column_tags``, in one statement per catalog. The
   DSL can't iterate ``columns``; rules count them with
   ``COLUMNS_WITHOUT_TAG_COUNT('<key>')`` and ``TAGGED_COLUMN_COUNT('<key>')``;
@@ -54,8 +55,8 @@ TAGS = 'tags'
 COLUMN_TAGS = 'column_tags'
 LINEAGE = 'lineage'
 KEYS = 'keys'
-# The functions that count tagged columns read ``column_tags``: the tags on
-# ``columns``, which are there only when this group is loaded
+# The functions that count tagged columns read ``column_tags``, set only when
+# this group is loaded
 COLUMN_TAG_FUNCTIONS = ('COLUMNS_WITHOUT_TAG_COUNT', 'TAGGED_COLUMN_COUNT')
 GROUP_FIELDS = {
     TAGS: ('tags',),
@@ -287,15 +288,18 @@ def apply_tag_rows(entities: List[Dict[str, Any]], rows: Iterable[Dict[str, Any]
 
 
 def apply_column_tag_rows(entities: List[Dict[str, Any]], rows: Iterable[Dict[str, Any]]) -> None:
-    """Set ``tags`` on every entry of each entity's ``columns`` (empty when it has none).
+    """Set ``tags`` on every entry of each entity's ``columns`` (empty when it has
+    none), and ``column_tags`` on the entity: ``{column name: those tags}``.
 
     Column names are matched without case, as Unity Catalog compares them.
     """
     by_column: Dict[Tuple[str, str, str], Dict[str, Any]] = {}
     for entity in entities:
         schema, table = _table_key(entity)
+        entity['column_tags'] = {}
         for column in entity.get('columns') or []:
             column['tags'] = {}
+            entity['column_tags'][column.get('name')] = column['tags']
             by_column[(schema, table, str(column.get('name') or '').lower())] = column
     for row in rows:
         key = (str(row.get('schema_name') or '').lower(),

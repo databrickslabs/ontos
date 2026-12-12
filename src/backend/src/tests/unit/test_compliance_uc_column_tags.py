@@ -96,9 +96,12 @@ def test_column_tags_are_loaded_only_for_rules_that_count_them(rule, groups):
     assert groups_for_fields(fields_read(parsed['where_clause'], parsed['assert_clause'])) == groups
 
 
-def test_the_functions_take_one_tag_key():
+def test_the_functions_take_one_tag_key_as_a_string():
+    loaded = {'columns': [], 'column_tags': {}}
     with pytest.raises(ValueError, match='expects 1 argument'):
-        _assert("MATCH (t:table) ASSERT TAGGED_COLUMN_COUNT() = 0", {'columns': []})
+        _assert("MATCH (t:table) ASSERT TAGGED_COLUMN_COUNT() = 0", loaded)
+    with pytest.raises(ValueError, match='as a string'):
+        _assert("MATCH (t:table) ASSERT TAGGED_COLUMN_COUNT(['pii']) = 0", loaded)
 
 
 # --- statement and rows ---------------------------------------------------------
@@ -131,6 +134,11 @@ def test_rows_give_each_column_its_tags_matched_without_case():
         {},
     ]
     assert untagged['columns'][0]['tags'] == {}
+    assert orders['column_tags'] == {
+        'id': {'data_classification': 'internal'},
+        'Email': {'pii': True, 'data_classification': 'confidential'},
+        'phone': {},
+    }
     assert _assert("MATCH (t:table) ASSERT COLUMNS_WITHOUT_TAG_COUNT('data_classification')",
                    orders) == 1
     assert _assert("MATCH (t:table) ASSERT TAGGED_COLUMN_COUNT('pii')", orders) == 1
@@ -144,15 +152,19 @@ def test_a_table_without_columns_counts_zero():
     assert _assert("MATCH (t:table) ASSERT COLUMNS_WITHOUT_TAG_COUNT('x') = 0", entity) is True
 
 
-def test_columns_whose_tags_were_not_read_never_pass():
-    # A table listed without the column tags (as a maturity gate's table is):
-    # None, so neither "= 0" nor "> 0" holds
-    entity = enr.table_entity(_table('orders'))
-
-    for rule in ("MATCH (t:table) ASSERT COLUMNS_WITHOUT_TAG_COUNT('pii') = 0",
-                 "MATCH (t:table) ASSERT TAGGED_COLUMN_COUNT('pii') >= 0"):
-        assert _assert(rule, entity) is False
-    assert _assert("MATCH (t:table) ASSERT TAGGED_COLUMN_COUNT('pii') = 0", {}) is False
+@pytest.mark.parametrize('rule', [
+    "MATCH (t:table) ASSERT COLUMNS_WITHOUT_TAG_COUNT('pii') = 0",
+    "MATCH (t:table) ASSERT TAGGED_COLUMN_COUNT('pii') != 0",
+    "MATCH (t:table) ASSERT NOT (TAGGED_COLUMN_COUNT('pii') > 0)",
+])
+@pytest.mark.parametrize('entity', [
+    enr.table_entity(_table('orders')),  # listed without the column tags, as in a maturity gate
+    enr.table_entity(_table('empty', columns=())),
+    {'type': 'data_product', 'name': 'p'},
+], ids=['table', 'table without columns', 'other entity'])
+def test_column_tags_that_were_not_read_are_an_error_whatever_the_operator(rule, entity):
+    with pytest.raises(ValueError, match="column tags of a Unity Catalog table"):
+        _assert(rule, entity)
 
 
 # --- loading ---------------------------------------------------------------------------

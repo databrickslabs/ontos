@@ -270,7 +270,7 @@ ON_FAIL FAIL 'Tag every column with data_classification'
 - Without a warehouse or access to the system table, the tables are reported as *not
   evaluated*, not failed or passed
 - The functions read the column tags in compliance runs only: in an asset's maturity gates
-  they are `null`, so such a gate is not met
+  they give an evaluation error, so such a gate is not met
 
 ---
 

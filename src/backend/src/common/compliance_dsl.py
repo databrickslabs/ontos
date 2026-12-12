@@ -675,24 +675,28 @@ class Evaluator:
 
         raise self.error(f"Unknown function: {node.name}")
 
-    def evaluate_column_tag_count(self, node: FunctionCall) -> Optional[int]:
+    def evaluate_column_tag_count(self, node: FunctionCall) -> int:
         """How many columns of the table have (TAGGED_COLUMN_COUNT) or lack
         (COLUMNS_WITHOUT_TAG_COUNT) the governed tag ``key``.
 
-        None when the entity has no columns or their tags weren't read (each
-        column then has no ``tags``): a comparison with None is false, so the
-        rule doesn't pass on tags nobody read.
+        Reads ``column_tags`` (``{column: {tag: value}}``). Where it wasn't read
+        (not a UC table, or an asset's maturity gate), the call is an evaluation
+        error, so the rule fails under any operator (``!=``, ``NOT``) instead of
+        passing on tags nobody read.
         """
         if len(node.args) != 1:
             raise self.error(f"{node.name} expects 1 argument: a tag key")
         key = self.evaluate(node.args[0])
-        columns = self.obj.get('columns')
-        if not isinstance(columns, list) or not all(
-            isinstance(c, dict) and isinstance(c.get('tags'), dict) for c in columns
-        ):
-            return None
-        tagged = sum(1 for c in columns if key in c['tags'])
-        return tagged if node.name == 'TAGGED_COLUMN_COUNT' else len(columns) - tagged
+        if not isinstance(key, str):
+            raise self.error(f"{node.name} expects a tag key as a string")
+        column_tags = self.obj.get('column_tags')
+        if not isinstance(column_tags, dict):
+            raise self.error(
+                f"{node.name} needs the column tags of a Unity Catalog table, "
+                f"which weren't read for this object"
+            )
+        tagged = sum(1 for tags in column_tags.values() if key in (tags or {}))
+        return tagged if node.name == 'TAGGED_COLUMN_COUNT' else len(column_tags) - tagged
 
     def evaluate_llm_check(self, node: FunctionCall) -> bool:
         """LLM_CHECK(<text>, '<criterion>'): the model's verdict on the text.

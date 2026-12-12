@@ -12,7 +12,6 @@ from src.controller.authorization_manager import AuthorizationManager
 from src.common.logging import get_logger
 from src.controller.quality_manager import QualityManager
 from src.models.quality import QualityItem, QualityItemCreate, QualityItemUpdate, QualitySummary
-from src.repositories.quality_repository import quality_items_repo
 
 logger = get_logger(__name__)
 
@@ -71,31 +70,33 @@ async def readable_quality_item(
     db: DBSessionDep,
     current_user: CurrentUserDep,
     auth_manager: AuthorizationManager = Depends(get_auth_manager),
-) -> None:
+    manager: QualityManager = Depends(get_quality_manager),
+) -> str:
     """The read gate of the entity a stored quality item belongs to, for the
-    item's update and delete.
+    item's update and delete. Returns the item's id in canonical form.
 
     Loads the item and runs ``readable_quality_entity`` on its stored
     ``entity_type``/``entity_id``. A missing item (or an id that isn't a UUID)
-    and an item whose product or contract is missing or can't be read answer
-    the same 404, so a refusal doesn't tell whether the item exists. Without
-    read access to the entity's feature the answer is 403, as for the entity
-    routes. Other entity types are not checked here.
+    and an item whose product or contract is missing or can't be read, also for
+    lack of read access to its feature, answer the same 404. A refusal doesn't
+    tell whether the item exists, and changes nothing. Other entity types are
+    not checked here.
     """
     try:
-        item_id = UUID(id)
+        item_id = str(UUID(id))
     except ValueError:
-        item_id = None  # can't name an item
-    item = quality_items_repo.get(db, id=item_id) if item_id else None
+        raise HTTPException(status_code=404, detail=_ITEM_NOT_FOUND) from None
+    item = manager.get(db, id=item_id)
     if item is None:
         raise HTTPException(status_code=404, detail=_ITEM_NOT_FOUND)
     try:
         await readable_quality_entity(
             item.entity_type, item.entity_id, request, db, current_user, auth_manager)
     except HTTPException as e:
-        if e.status_code == status.HTTP_404_NOT_FOUND:
+        if e.status_code in (status.HTTP_403_FORBIDDEN, status.HTTP_404_NOT_FOUND):
             raise HTTPException(status_code=404, detail=_ITEM_NOT_FOUND) from None
         raise
+    return item_id
 
 
 # ── CRUD ─────────────────────────────────────────────────────────────────
@@ -196,12 +197,12 @@ async def update_quality_item(
     audit_user: AuditCurrentUserDep,
     manager: QualityManager = Depends(get_quality_manager),
     _: bool = Depends(PermissionChecker(FEATURE_ID, FeatureAccessLevel.READ_WRITE)),
-    __: None = Depends(readable_quality_item),
+    item_id: str = Depends(readable_quality_item),
 ):
     success = False
     details = {"params": {"quality_item_id": id}}
     try:
-        updated = manager.update(db, id=id, data=payload, user_email=current_user.email)
+        updated = manager.update(db, id=item_id, data=payload, user_email=current_user.email)
         if not updated:
             raise HTTPException(status_code=404, detail="Quality item not found")
         success = True
@@ -234,12 +235,12 @@ async def delete_quality_item(
     audit_user: AuditCurrentUserDep,
     manager: QualityManager = Depends(get_quality_manager),
     _: bool = Depends(PermissionChecker(FEATURE_ID, FeatureAccessLevel.READ_WRITE)),
-    __: None = Depends(readable_quality_item),
+    item_id: str = Depends(readable_quality_item),
 ):
     success = False
     details = {"params": {"quality_item_id": id}}
     try:
-        ok = manager.delete(db, id=id, user_email=current_user.email)
+        ok = manager.delete(db, id=item_id, user_email=current_user.email)
         if not ok:
             raise HTTPException(status_code=404, detail="Quality item not found")
         success = True

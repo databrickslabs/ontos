@@ -372,19 +372,31 @@ def test_delete_follows_the_entity_read_gate(
 
 
 @pytest.mark.parametrize("entity_type", ["data_product", "data_contract"])
-def test_update_and_delete_require_the_entity_feature(
+def test_update_and_delete_without_the_entity_feature_answer_404(
         as_persona, db_session, items, domains_writer_role, entity_type):
     """data-domains write alone doesn't let a caller change or remove a published
-    product's or contract's items."""
+    product's or contract's items, and the answer is the missing item's 404, so
+    the caller can't tell an existing item from a missing one."""
     client = as_persona("domains_writer")
     item_id = items[(entity_type, "active")]
     before = _item(db_session, item_id)
-    feature = {"data_product": "data-products", "data_contract": "data-contracts"}[entity_type]
     for response in (client.put(ITEM_ROUTE.format(id=item_id), json={"score_percent": 1.0}),
                      client.delete(ITEM_ROUTE.format(id=item_id))):
-        assert response.status_code == 403, response.text
-        assert f"'{feature}'" in response.json()["detail"]
+        assert response.status_code == 404, response.text
+        assert response.json() == ITEM_NOT_FOUND
     assert _item(db_session, item_id) == before
+
+
+def test_update_and_delete_accept_a_non_canonical_uuid(as_persona, db_session, items):
+    """The gate and the handler look the item up by the same, canonical id."""
+    item_id = items[("data_product", "active")]
+    hex_id = uuid.UUID(str(item_id)).hex
+    client = as_persona("admin")
+    updated = client.put(ITEM_ROUTE.format(id=hex_id), json={"score_percent": 12.5})
+    assert updated.status_code == 200, updated.text
+    assert _item(db_session, item_id)[0] == 12.5
+    assert client.delete(ITEM_ROUTE.format(id=hex_id)).status_code == 204
+    assert _item(db_session, item_id) is None
 
 
 def test_update_and_delete_of_a_malformed_id_answer_404(as_persona):

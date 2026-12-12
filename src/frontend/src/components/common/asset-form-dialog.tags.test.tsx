@@ -93,23 +93,30 @@ function renderEdit() {
   )
 }
 
+// The asset's type, active: an edit of an asset without an ontology IRI may read it
+// for an archived type's kept schema (#1501); an active type adds no fields
+const assetType = { id: 'type-1', name: 'Table', status: 'active', required_fields: {}, optional_fields: {} }
+
 describe('AssetFormDialog tags', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    mockGet.mockImplementation(async (url: string) => (
+      url === '/api/asset-types/type-1' ? { data: assetType } : { data: null }
+    ))
     mockPut.mockResolvedValue({ data: asset, error: null })
   })
 
-  it('shows the asset tags in the shared picker', () => {
+  it('shows the asset tags in the shared picker', async () => {
     renderEdit()
 
-    expect(screen.getByLabelText('selected-tags')).toHaveTextContent('default/lookup')
+    expect(await screen.findByLabelText('selected-tags')).toHaveTextContent('default/lookup')
   })
 
   it('leaves unchanged tags out of the update, so the stored tags and values are kept (#1435)', async () => {
     const user = userEvent.setup()
     renderEdit()
 
-    await user.click(screen.getByRole('button', { name: 'common:actions.saveChanges' }))
+    await user.click(await screen.findByRole('button', { name: 'common:actions.saveChanges' }))
 
     await waitFor(() => expect(mockPut).toHaveBeenCalled())
     const [url, payload] = mockPut.mock.calls[0]
@@ -121,7 +128,7 @@ describe('AssetFormDialog tags', () => {
     const user = userEvent.setup()
     renderEdit()
 
-    await user.click(screen.getByRole('button', { name: 'add-tag' }))
+    await user.click(await screen.findByRole('button', { name: 'add-tag' }))
     await user.click(screen.getByRole('button', { name: 'common:actions.saveChanges' }))
 
     await waitFor(() => expect(mockPut).toHaveBeenCalled())

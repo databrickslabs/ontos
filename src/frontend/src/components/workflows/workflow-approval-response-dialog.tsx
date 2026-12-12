@@ -178,7 +178,7 @@ function buildDetailRows(
   }
 
   if (payload.workflow_message) {
-    rows.push({ label: t('common:labels.message'), value: payload.workflow_message });
+    rows.push({ label: t('common:labels.message'), value: payload.workflow_message, summary: true });
   }
 
   if (payload.workflow_name) {
@@ -194,7 +194,7 @@ function buildDetailRows(
   // the generic loop dump them as raw keys further down.
   const conceptType = payload.full_payload?.concept_type;
   if (typeof conceptType === 'string' && conceptType) {
-    rows.push({ label: 'Type', value: conceptType });
+    rows.push({ label: 'Type', value: conceptType, summary: true });
   }
   // Prefer the scheme's label captured at submit time over the raw key.
   const sourceContext = payload.full_payload?.source_context;
@@ -202,11 +202,11 @@ function buildDetailRows(
   const schemeValue =
     typeof sourceLabel === 'string' && sourceLabel ? sourceLabel : sourceContext;
   if (typeof schemeValue === 'string' && schemeValue) {
-    rows.push({ label: 'Scheme', value: schemeValue });
+    rows.push({ label: 'Scheme', value: schemeValue, summary: true });
   }
   const definition = payload.full_payload?.definition;
   if (typeof definition === 'string' && definition) {
-    rows.push({ label: 'Definition', value: definition });
+    rows.push({ label: 'Definition', value: definition, summary: true });
   }
 
   if (payload.full_payload) {
@@ -495,9 +495,10 @@ export default function WorkflowApprovalResponseDialog({
               </div>
             )}
             {(extraRows.length > 0 || rawPayload) && (
-              <Collapsible open={detailsOpen} onOpenChange={setDetailsOpen}>
+              // With no summary rows there is nothing above to collapse into: show the details.
+              <Collapsible open={detailsOpen || summaryRows.length === 0} onOpenChange={setDetailsOpen}>
                 <CollapsibleTrigger className="flex items-center gap-1 text-xs font-medium text-muted-foreground uppercase tracking-wide hover:text-foreground">
-                  <ChevronDown className={`h-3.5 w-3.5 transition-transform ${detailsOpen ? 'rotate-180' : ''}`} />
+                  <ChevronDown className={`h-3.5 w-3.5 transition-transform ${detailsOpen || summaryRows.length === 0 ? 'rotate-180' : ''}`} />
                   {t('workflows:approvalResponse.details')}
                 </CollapsibleTrigger>
                 <CollapsibleContent className="mt-2 space-y-3">

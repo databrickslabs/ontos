@@ -55,4 +55,9 @@ describe('WorkflowApprovalResponseDialog scheme row', () => {
     await screen.findByText('Scheme', { selector: 'dt' });
     expect(schemeValue()).toBe('supply-chain');
   });
+
+  it('shows a concept definition in the summary, without opening Details', async () => {
+    renderDialog({ concept_type: 'Term', definition: 'Units sold to the end customer' });
+    expect(await screen.findByText('Units sold to the end customer', { selector: 'dd' })).toBeTruthy();
+  });
 });

@@ -21,7 +21,7 @@ def upgrade() -> None:
     # Guard against partial previous runs where table already exists
     conn = op.get_bind()
     result = conn.execute(sa.text(
-        "SELECT 1 FROM information_schema.tables WHERE table_name = 'quality_items'"
+        "SELECT 1 FROM information_schema.tables WHERE table_schema = current_schema() AND table_name = 'quality_items'"
     ))
     if result.scalar() is not None:
         return  # Table already exists, skip

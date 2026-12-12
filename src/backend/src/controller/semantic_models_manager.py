@@ -7386,6 +7386,7 @@ class SemanticModelsManager(SearchableAsset):
         if not iris:
             return []
         from src.repositories.term_mapping_repository import mapping_suggestion_repo
+        from src.controller.term_mapping.scoring import confidence_bucket
 
         rows = mapping_suggestion_repo.list_pending_by_target_concepts(db, iris)
         return [
@@ -7399,6 +7400,7 @@ class SemanticModelsManager(SearchableAsset):
                 target_concept_label=r.target_concept_label,
                 confidence=r.confidence,
                 reason=r.reason,
+                confidence_bucket=confidence_bucket(r.confidence, getattr(r, "auto_apply", None)),
             )
             for r in rows
         ]

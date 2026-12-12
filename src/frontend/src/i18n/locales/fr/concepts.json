@@ -105,7 +105,28 @@
       "drift": "Dérive de schéma à résoudre",
       "openFull": "Ouvrir le tableau de revue complet",
       "applying": "Application…",
-      "acceptApplyAll": "Accepter et appliquer les {{count}}"
+      "acceptApplyAll": "Accepter et appliquer les {{count}}",
+      "acceptApplySelected_one": "Accepter et appliquer {{count}}",
+      "acceptApplySelected_other": "Accepter et appliquer {{count}}",
+      "include": "Inclure {{concept}} → {{target}}",
+      "lowLeftOut_one": "{{count}} correspondance à faible confiance est exclue. Cochez-la pour l'inclure.",
+      "lowLeftOut_other": "{{count}} correspondances à faible confiance sont exclues. Cochez-en une pour l'inclure.",
+      "bucket": {
+        "high": "Élevée",
+        "medium": "Moyenne",
+        "low": "Faible"
+      },
+      "confirm": {
+        "title_one": "Accepter {{count}} correspondance ?",
+        "title_other": "Accepter {{count}} correspondances ?",
+        "summary": "Élevée : {{high}} · Moyenne : {{medium}} · Faible : {{low}}",
+        "lowIncluded_one": "{{count}} correspondance à faible confiance est incluse. Vérifiez-la avant d'accepter.",
+        "lowIncluded_other": "{{count}} correspondances à faible confiance sont incluses. Vérifiez-les avant d'accepter.",
+        "lowLeftOut_one": "{{count}} correspondance à faible confiance est exclue et reste en attente.",
+        "lowLeftOut_other": "{{count}} correspondances à faible confiance sont exclues et restent en attente.",
+        "accept_one": "Accepter {{count}}",
+        "accept_other": "Accepter {{count}}"
+      }
     },
     "modes": {
       "direct": "Direct",

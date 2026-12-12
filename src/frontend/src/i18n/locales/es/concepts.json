@@ -105,7 +105,28 @@
       "drift": "Desviación de esquema por resolver",
       "openFull": "Abrir el panel de revisión completo",
       "applying": "Aplicando…",
-      "acceptApplyAll": "Aceptar y aplicar las {{count}}"
+      "acceptApplyAll": "Aceptar y aplicar las {{count}}",
+      "acceptApplySelected_one": "Aceptar y aplicar {{count}}",
+      "acceptApplySelected_other": "Aceptar y aplicar {{count}}",
+      "include": "Incluir {{concept}} → {{target}}",
+      "lowLeftOut_one": "{{count}} coincidencia de baja confianza queda fuera. Márquela para incluirla.",
+      "lowLeftOut_other": "{{count}} coincidencias de baja confianza quedan fuera. Marque una para incluirla.",
+      "bucket": {
+        "high": "Alta",
+        "medium": "Media",
+        "low": "Baja"
+      },
+      "confirm": {
+        "title_one": "¿Aceptar {{count}} coincidencia?",
+        "title_other": "¿Aceptar {{count}} coincidencias?",
+        "summary": "Alta: {{high}} · Media: {{medium}} · Baja: {{low}}",
+        "lowIncluded_one": "Se incluye {{count}} coincidencia de baja confianza. Revísela antes de aceptar.",
+        "lowIncluded_other": "Se incluyen {{count}} coincidencias de baja confianza. Revíselas antes de aceptar.",
+        "lowLeftOut_one": "{{count}} coincidencia de baja confianza queda fuera y sigue pendiente.",
+        "lowLeftOut_other": "{{count}} coincidencias de baja confianza quedan fuera y siguen pendientes.",
+        "accept_one": "Aceptar {{count}}",
+        "accept_other": "Aceptar {{count}}"
+      }
     },
     "modes": {
       "direct": "Directo",

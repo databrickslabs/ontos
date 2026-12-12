@@ -105,7 +105,28 @@
       "drift": "Schema drift to resolve",
       "openFull": "Open full Review Board",
       "applying": "Applying…",
-      "acceptApplyAll": "Accept & apply all {{count}}"
+      "acceptApplyAll": "Accept & apply all {{count}}",
+      "acceptApplySelected_one": "Accept & apply {{count}}",
+      "acceptApplySelected_other": "Accept & apply {{count}}",
+      "include": "Include {{concept}} → {{target}}",
+      "lowLeftOut_one": "{{count}} low-confidence match is left out. Tick it to include it.",
+      "lowLeftOut_other": "{{count}} low-confidence matches are left out. Tick one to include it.",
+      "bucket": {
+        "high": "High",
+        "medium": "Medium",
+        "low": "Low"
+      },
+      "confirm": {
+        "title_one": "Accept {{count}} match?",
+        "title_other": "Accept {{count}} matches?",
+        "summary": "High: {{high}} · Medium: {{medium}} · Low: {{low}}",
+        "lowIncluded_one": "{{count}} low-confidence match is included. Check it before you accept.",
+        "lowIncluded_other": "{{count}} low-confidence matches are included. Check them before you accept.",
+        "lowLeftOut_one": "{{count}} low-confidence match is left out and stays pending.",
+        "lowLeftOut_other": "{{count}} low-confidence matches are left out and stay pending.",
+        "accept_one": "Accept {{count}}",
+        "accept_other": "Accept {{count}}"
+      }
     },
     "modes": {
       "direct": "Direct",

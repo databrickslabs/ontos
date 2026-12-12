@@ -92,9 +92,29 @@ def test_route_maps_a_stale_save_to_409_with_the_error_shape():
     assert manager.update_workflow_configuration.call_args.kwargs["expected_version"] == 0
 
 
-def test_save_request_must_carry_a_version():
+def test_save_request_without_a_version_is_accepted():
+    """Existing callers that don't send a version keep working: no stale check."""
+    assert WorkflowConfigurationSave(configuration={}).version is None
+
+
+def test_save_request_with_a_negative_version_is_rejected():
     with pytest.raises(ValueError):
-        WorkflowConfigurationSave(configuration={})
+        WorkflowConfigurationSave(configuration={}, version=-1)
+
+
+def test_a_save_without_a_version_skips_the_check(db_session):
+    mgr = _manager(db_session)
+    mgr.update_workflow_configuration(WF, {"reindex_all": True}, expected_version=0)
+    mgr.update_workflow_configuration(WF, {"reindex_all": False})  # no version: not checked
+    assert _row(db_session) == ({"reindex_all": False}, 2)
+
+
+def test_a_stale_version_still_gets_409_when_sent(db_session):
+    mgr = _manager(db_session)
+    mgr.update_workflow_configuration(WF, {"reindex_all": True}, expected_version=0)
+    mgr.update_workflow_configuration(WF, {"reindex_all": False})  # bumps to 2, unchecked
+    with pytest.raises(WorkflowConfigStaleError):
+        mgr.update_workflow_configuration(WF, {"reindex_all": True}, expected_version=1)
 
 
 def _installed(monkeypatch):

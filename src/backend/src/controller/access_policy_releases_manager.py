@@ -503,7 +503,9 @@ class PolicyReleaseManager:
         # Revocation / agreement releases are computed against the ledger at delivery time
         # (``_remaining``), so a moved ledger never makes them stale; policy releases are re-based.
         resolved = self.resolve(db, row.target, include_deprecated=True)
-        if row.status == R_APPROVED:
+        if row.status in (R_APPROVED, R_DELIVERED, R_FAILED):
+            # A failed or delivered release is re-shipped from its stored diff: re-base it too, so what was
+            # since retired or revoked is never pushed again (Isaac review).
             self._rebase_if_stale(db, row, user)
         chosen = self._delivery_modes(delivery_service, modes, resolved.delivery_modes, resolved.adapter)
         if pt.CAP_READ_GRANTS not in resolved.adapter.capabilities:

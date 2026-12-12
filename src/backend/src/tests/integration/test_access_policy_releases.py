@@ -354,3 +354,22 @@ def test_abac_policies_are_delivered_tracked_and_dropped(policies, rm, db_sessio
     grants.calls.clear()
     rm.deliver(db_session, _approved_release(rm, db_session).id, ADMIN, Delivery([DeliveryMode.DIRECT], grants))
     assert grants.calls[-1][0] == "abac_drop" and rm.ledger(db_session, "uc") == []
+
+
+def test_a_failed_release_is_rebased_before_redelivery_so_a_retired_policy_is_not_shipped(policies, rm, db_session: Session):
+    """Isaac review: re-delivering a failed release pushed its stored adds again, even after their policy was
+    retired. The release is re-based first, so the retired policy's grants aren't shipped."""
+    p = _active_policy(policies, db_session, SALES)
+    r = _approved_release(rm, db_session)
+    grants = FakeGrants(fail_on={"main.sales.orders"})
+    rm.deliver(db_session, r.id, ADMIN, Delivery([DeliveryMode.DIRECT], grants))
+    assert rm.require(db_session, r.id).status == "failed"
+    policies.change_status(db_session, KIND_POLICY, p.id, "deprecated", AUTHOR)
+    grants.fail_on.clear()
+    grants.calls.clear()
+    try:
+        rm.deliver(db_session, r.id, ADMIN, Delivery([DeliveryMode.DIRECT], grants))
+    except AccessPolicyError:
+        pass  # nothing left to ship is also acceptable
+    assert not [c for c in grants.calls if c[0] == "grant" and "main.sales.orders" in c[2]]
+

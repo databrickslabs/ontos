@@ -86,7 +86,7 @@ def _vector_env(url, requested="pg"):
     if not has_vector:
         teardown()
         pytest.skip("pgvector not available on this Postgres")
-    engine = prepare_engine(factory, requested, embedding_dim=DIM)
+    engine = prepare_engine(factory, requested, embedding_dim=DIM, bm25_enabled=True)
     with factory() as db:
         repo.upsert_documents(db, ITEMS)
     return factory, engine, teardown

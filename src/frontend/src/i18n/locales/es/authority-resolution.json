@@ -101,6 +101,7 @@
     "dialogTitleTest": "Probar resolución de autoridad",
     "testDialogDescription": "Ejecución simulada contra la lógica de decisión de esta Relación de autoridad — funciona en cualquier estado y no registra la decisión ni modifica los contadores de uso. Las decisiones reales provienen de la herramienta MCP resolve_authority sobre una AR activa.",
     "labelSigner": "Firmante (identidad del actor)",
+    "testSignerLockedNote": "Sin permiso de escritura solo puede probar como usted mismo, el firmante.",
     "labelValue": "Valor",
     "testCosignLabel": "cofirma presente",
     "testEscalatedLabel": "escalado",

@@ -506,7 +506,8 @@ def test_resolve(
     recording the decision or touching the usage counters. Used by the detail-view
     Test dialog so authors can preview verdicts before activating.
 
-    Needs Read-write, and an ``app_sp`` AR is dry-run only by an Admin (B2).
+    Needs Read-write, except that a Read-only caller may dry-run as themselves, the
+    signer (#1780). An ``app_sp`` AR is dry-run only by an Admin (B2).
     """
     obo, app_sp = _ws_factories(request)
     try:
@@ -514,6 +515,7 @@ def test_resolve(
             db, relation_id, _resolve_req_dict(payload),
             caller_can_write=_may(request, user, auth_manager, FEATURE_ID, READ_WRITE),
             caller_is_admin=_may(request, user, auth_manager, FEATURE_ID, ADMIN),
+            caller_identity=user.email,
             semantic_models_manager=_semantic_models_manager(request),
             obo_ws_factory=obo, app_ws_factory=app_sp,
         )

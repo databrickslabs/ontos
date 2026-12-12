@@ -101,6 +101,7 @@
     "dialogTitleTest": "Test authority resolution",
     "testDialogDescription": "Dry-run against this Authority Relation's decision logic — works in any status and does not record the decision or change the usage counters. Live decisions come from the MCP resolve_authority tool against an active AR.",
     "labelSigner": "Signer (actor identity)",
+    "testSignerLockedNote": "Without Read-write you can test only as yourself, the signer.",
     "labelValue": "Value",
     "testCosignLabel": "co-sign present",
     "testEscalatedLabel": "escalated",

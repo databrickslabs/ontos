@@ -6,7 +6,7 @@ Provides CRUD operations for workflow definitions, steps, and executions.
 
 import json
 from datetime import timedelta
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Set
 from sqlalchemy.orm import Session, joinedload
 from sqlalchemy import and_, func, or_
 
@@ -119,8 +119,19 @@ class ProcessWorkflowRepository:
         entity_type: EntityType,
         scope_type: Optional[str] = None,
         scope_id: Optional[str] = None,
+        scopes: Optional[Dict[str, Set[str]]] = None,
     ) -> List[ProcessWorkflowDb]:
-        """Get active workflows matching a trigger event."""
+        """Get active workflows matching a trigger event.
+
+        ``scopes`` are the scopes the event's entity is in (``workflow_scope.resolve_entity_scopes``),
+        ``scope_type`` / ``scope_id`` one given explicitly. When either is given, a workflow scoped to
+        a domain, project or catalog matches only if the entity is in one of its ids; an entity in
+        none of them (e.g. with no domain) gets only the unscoped workflows (#1118). With neither
+        (a "is there such a workflow" check, no entity), the scope isn't checked.
+        """
+        from src.common.workflow_scope import merge_scopes, workflow_in_scope
+
+        event_scopes = merge_scopes(scopes, scope_type, scope_id)
         workflows = (
             db.query(ProcessWorkflowDb)
             .options(joinedload(ProcessWorkflowDb.steps))
@@ -142,15 +153,11 @@ class ProcessWorkflowRepository:
                 if entity_types and entity_type.value not in entity_types:
                     continue
                 
-                # Check scope if provided
-                if scope_type and scope_id:
+                # Check the scope when the event's is known
+                if event_scopes is not None:
                     scope_config = json.loads(wf.scope_config) if wf.scope_config else {}
-                    wf_scope_type = scope_config.get('type', 'all')
-                    
-                    if wf_scope_type != 'all':
-                        scope_ids = scope_config.get('ids', [])
-                        if wf_scope_type != scope_type or scope_id not in scope_ids:
-                            continue
+                    if not workflow_in_scope(scope_config, event_scopes):
+                        continue
                 
                 matching.append(wf)
             except (json.JSONDecodeError, TypeError):

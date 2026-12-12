@@ -230,7 +230,13 @@ The `scope_config` JSON restricts workflow applicability:
 | `catalog` | Only entities in specified catalogs |
 | `domain` | Only entities in specified domains |
 
-> **Not applied yet:** the scope is saved with the workflow, but no trigger event carries a scope today, so a scoped workflow fires for every entity that matches its trigger ([#1118](https://github.com/databrickslabs/ontos/issues/1118)).
+When a trigger fires, the registry resolves the scopes the entity is in (`common/workflow_scope.py`) and `get_for_trigger` keeps a scoped workflow only if one of its `ids` is among them (#1118):
+
+- `domain`: every domain assigned to a data product, data contract or asset (a table or view fired by its UC name uses the asset at that location); a domain is in itself.
+- `project`: the project of a data product or data contract; a project is in itself.
+- `catalog`: the first part of a catalog, schema, table or view name, or the catalog of a metric view's asset (compared case-insensitively).
+
+The event payload counts too (`domain_ids`, `primary_domain_id`, `project_id`, `catalog_name`), so a `before_create` gate sees the scope of an entity that isn't stored yet. An entity in no scope of that type runs only the `all` workflows. Other entity kinds (access grants, roles, jobs, users, concepts) are in no scope. If the scope can't be resolved (an error), scoped workflows are not filtered and the error is logged. Callers may also pass `scope_type` / `scope_id` explicitly.
 
 ### Pydantic Models
 

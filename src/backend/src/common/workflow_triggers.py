@@ -7,7 +7,7 @@ and executing matching workflows when events occur.
 
 from contextlib import contextmanager
 from dataclasses import dataclass
-from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple
+from typing import Any, Callable, Dict, Iterator, List, Optional, Set, Tuple
 from sqlalchemy.orm import Session
 
 from src.models.process_workflows import (
@@ -39,6 +39,8 @@ class TriggerEvent:
     to_status: Optional[str] = None
     scope_type: Optional[str] = None  # 'project', 'catalog', 'domain'
     scope_id: Optional[str] = None
+    # The scopes the entity is in (type -> ids). None: resolved when the trigger fires (#1118).
+    scopes: Optional[Dict[str, Set[str]]] = None
 
 
 # Entity types an asset's maturity change fires as; their payload has no levels
@@ -72,6 +74,25 @@ class TriggerRegistry:
             self._workflow_executor = WorkflowExecutor(self._db)
         return self._workflow_executor
 
+    def _event_scopes(self, event: TriggerEvent) -> Optional[Dict[str, Set[str]]]:
+        """The scopes of the event's entity: given on the event, else resolved from the entity.
+
+        If they can't be resolved, None: the scope isn't checked and scoped workflows run (a scoped
+        gate still guards the change; the error is logged)."""
+        if event.scopes is not None:
+            return event.scopes
+        from src.common.workflow_scope import resolve_entity_scopes
+        try:
+            # In a savepoint: a failed lookup must not abort the caller's transaction.
+            with self._db.begin_nested():
+                return resolve_entity_scopes(self._db, event.entity_type, event.entity_id, event.entity_data)
+        except Exception as e:
+            logger.warning(
+                f"Could not resolve the workflow scope of {event.entity_type.value} '{event.entity_id}'; "
+                f"scoped workflows are not filtered: {e}", exc_info=True,
+            )
+            return None
+
     def fire_trigger(
         self,
         event: TriggerEvent,
@@ -95,13 +116,14 @@ class TriggerRegistry:
             f"'{event.entity_id}'"
         )
         
-        # Get matching workflows
+        # Get matching workflows: only those whose scope the entity is in (#1118)
         workflows_manager = self._get_workflows_manager()
         matching_workflows = workflows_manager.get_workflows_for_trigger(
             trigger_type=event.trigger_type,
             entity_type=event.entity_type,
             scope_type=event.scope_type,
             scope_id=event.scope_id,
+            scopes=self._event_scopes(event),
             from_status=event.from_status,
             to_status=event.to_status,
         )

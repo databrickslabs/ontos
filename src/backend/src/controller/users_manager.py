@@ -1,3 +1,4 @@
+import time
 from typing import Optional, List
 
 from databricks.sdk import WorkspaceClient
@@ -10,15 +11,28 @@ from src.common.group_membership import scim_quote as _scim_quote
 from src.common.logging import get_logger
 logger = get_logger(__name__)
 
+# After a failed read of a caller's groups with the app's client, the workspace
+# isn't asked again for this long (a request must not wait on it each time)
+_APP_GROUPS_BACKOFF_SECONDS = 60.0
+
+
 class UsersManager:
-    def __init__(self, ws_client: Optional[WorkspaceClient] = None):
+    def __init__(
+        self, ws_client: Optional[WorkspaceClient] = None,
+        lookup_client: Optional[WorkspaceClient] = None,
+    ):
         """
         Initializes the UsersManager.
 
         Args:
             ws_client: Optional Databricks WorkspaceClient for SDK operations.
+            lookup_client: The app's short-timeout client for reading a caller's
+                groups while the request waits (``get_directory_lookup_client``);
+                ``ws_client`` when not given.
         """
         self._ws_client = ws_client
+        self._lookup_client = lookup_client
+        self._app_groups_down_until = 0.0
         if not self._ws_client:
             logger.warning("WorkspaceClient was not provided to UsersManager. SDK operations will fail.")
 
@@ -97,10 +111,14 @@ class UsersManager:
         stood in as the only group, so a group approver's member got a 403.
         ``[]`` when the app's client can't read them either.
         """
-        if not self._ws_client or not user_name:
+        client = self._lookup_client or self._ws_client
+        if not client or not user_name:
+            return []
+        if time.monotonic() < self._app_groups_down_until:
+            logger.info("Groups of %s not read: the app's client failed recently", user_label)
             return []
         try:
-            for user in self._ws_client.users.list(
+            for user in client.users.list(
                 filter=f'userName eq {_scim_quote(user_name)}',
                 attributes="id,userName,groups",
             ):
@@ -112,7 +130,11 @@ class UsersManager:
                     )
                 return groups
         except Exception as e:  # noqa: BLE001 — the caller logs the outcome
-            logger.warning("Failed to read the groups of %s with the app's client: %s", user_label, e)
+            self._app_groups_down_until = time.monotonic() + _APP_GROUPS_BACKOFF_SECONDS
+            logger.warning(
+                "Failed to read the groups of %s with the app's client (not asked again for %ss): %s",
+                user_label, _APP_GROUPS_BACKOFF_SECONDS, e,
+            )
         return []
 
     def get_user_details_by_email(self, user_email: str, real_ip: Optional[str]) -> UserInfo:

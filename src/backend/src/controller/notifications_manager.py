@@ -127,10 +127,12 @@ class _RecipientMembership:
         """Whether the user is a member of the group ``name`` (ignoring case).
 
         ``name`` may carry the group's stored ids (``<name>;id=..;ext=..``, #1789):
-        then the workspace's group of that id decides, whatever its name now. Without
-        an id, or when the workspace doesn't have it or can't be read for it, the name
-        decides (the fallback): the token groups, else (``directory``) the workspace's
-        members of the group of that name, at any depth.
+        then the workspace's group of that id decides, whatever its name now; a
+        group the workspace no longer has (deleted) reaches nobody, not a group
+        created later under its name. Without an id, or when the id can't be read
+        (or was read only in part, without the user), the name decides (the
+        fallback): the token groups, else (``directory``) the workspace's members of
+        the group of that name, at any depth.
         """
         from src.common.group_principals import split_group_ids
 
@@ -143,9 +145,8 @@ class _RecipientMembership:
         if ref.group_id and self._directory is not None and directory:
             id_key = 'id:' + ref.group_id
             if id_key not in self._directory_checked:
-                group = self._directory.members_by_id(ref.group_id)
-                self._directory_checked[id_key] = (
-                    None if group is None else bool(self._identities & group.identities)
+                self._directory_checked[id_key] = self._directory.id_verdict(
+                    self._identities, ref.group_id,
                 )
             verdict = self._directory_checked[id_key]
             if verdict is not None:
@@ -156,7 +157,10 @@ class _RecipientMembership:
         if self._directory is None or not directory:
             return False
         if name_key not in self._directory_checked:
-            self._directory_checked[name_key] = self._directory.is_member(self._identities, name_key)
+            # The name as stored: the workspace's displayName filter may match case
+            self._directory_checked[name_key] = self._directory.is_member(
+                self._identities, ref.name.strip(),
+            )
         return bool(self._directory_checked[name_key])
 
     def add_directory_groups(self, names: Iterable[str]) -> None:

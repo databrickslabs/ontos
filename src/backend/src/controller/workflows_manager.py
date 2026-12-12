@@ -397,7 +397,8 @@ class WorkflowsManager:
                             steps=steps,
                         )
                         process_workflow_repo.update(
-                            self._db, existing.id, update_data, updated_by='system', customized=False,
+                            self._db, existing.id, _with_group_ids(update_data),
+                            updated_by='system', customized=False,
                         )
                         result['updated'] += 1
                         logger.info(f"Updated default workflow: {name}")
@@ -423,7 +424,7 @@ class WorkflowsManager:
                 
                 process_workflow_repo.create(
                     self._db,
-                    workflow,
+                    _with_group_ids(workflow),
                     is_default=wf_data.get('is_default', True),
                     created_by='system',
                 )

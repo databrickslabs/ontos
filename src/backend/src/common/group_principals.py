@@ -11,7 +11,9 @@ principal now carries, next to its display name:
 
 Matching prefers the id and falls back to the name (``GroupDirectory``): a principal
 whose id can't be read in the workspace, or that has none (stored before, or not
-found when stored), is matched by its name as before.
+found when stored), is matched by its name as before. A principal whose id the
+workspace no longer has (the group was deleted) reaches nobody: a group created
+later under the same name is another group.
 
 **Where the ids are stored**
 
@@ -95,7 +97,8 @@ def split_group_ids(value: str) -> GroupRef:
 def parse_group_principal(value: Optional[str]) -> Optional[GroupRef]:
     """The group a ``group:<name>[;id=..]`` string names; ``None`` for anything else."""
     text = (value or '').strip()
-    if not text.lower().startswith(GROUP_PRINCIPAL_PREFIX):
+    # Case-sensitive, as the resolver reads it (``GROUP:x`` is no group principal)
+    if not text.startswith(GROUP_PRINCIPAL_PREFIX):
         return None
     ref = split_group_ids(text[len(GROUP_PRINCIPAL_PREFIX):])
     return ref if ref.name else None
@@ -136,7 +139,7 @@ def with_group_ids_in_spec(spec: Any, resolve: Dict[str, GroupRef]) -> Any:
     ref. A principal with ids keeps them; one not in ``resolve`` stays name-only.
     The same principal twice (with and without ids) is kept once.
     """
-    if not isinstance(spec, str) or GROUP_PRINCIPAL_PREFIX not in spec.lower():
+    if not isinstance(spec, str) or GROUP_PRINCIPAL_PREFIX not in spec:
         return spec
     segments: List[str] = []
     seen = set()

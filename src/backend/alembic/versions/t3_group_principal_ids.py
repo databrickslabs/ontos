@@ -25,6 +25,7 @@ Create Date: 2026-12-12 12:00:00.000000
 import json
 import logging
 import re
+import time
 from typing import Callable, Dict, Optional, Sequence, Tuple, Union
 
 from alembic import context, op
@@ -98,18 +99,37 @@ def _workspace_lookup() -> Optional[Callable[[str], Optional[Ref]]]:
     return lookup
 
 
+# The lookups give up after this long in total: the upgrade runs at startup, in
+# one transaction; the groups not looked up by then stay name-only (warned)
+_LOOKUP_BUDGET_SECONDS = 60.0
+
+
 class _Resolver:
     """Each name looked up once; unresolved ones warned about once."""
 
-    def __init__(self, lookup: Optional[Callable[[str], Optional[Ref]]]) -> None:
+    def __init__(
+        self, lookup: Optional[Callable[[str], Optional[Ref]]],
+        budget: float = _LOOKUP_BUDGET_SECONDS, clock: Callable[[], float] = time.monotonic,
+    ) -> None:
         self._lookup = lookup
         self._found: Dict[str, Optional[Ref]] = {}
+        self._clock = clock
+        self._deadline = clock() + budget
+        self._out_of_time = False
 
     def __call__(self, name: str) -> Optional[Ref]:
         key = name.strip().lower()
         if key not in self._found:
             found = None
-            if self._lookup is not None:
+            if self._lookup is not None and self._clock() > self._deadline:
+                if not self._out_of_time:
+                    logger.warning(
+                        "Group id lookups stopped after %ss: the remaining groups stay "
+                        "stored by name (they are resolved when saved again)",
+                        _LOOKUP_BUDGET_SECONDS,
+                    )
+                    self._out_of_time = True
+            elif self._lookup is not None:
                 try:
                     found = self._lookup(name.strip())
                 except Exception:
@@ -125,12 +145,13 @@ class _Resolver:
 
 def _with_ids(spec, resolve: _Resolver):
     """``spec`` with ids on its ``group:`` principals that have none."""
-    if not isinstance(spec, str) or _PREFIX not in spec.lower():
+    if not isinstance(spec, str) or _PREFIX not in spec:
         return spec
     out = []
     for raw in spec.split(','):
         segment = raw.strip()
-        if segment.lower().startswith(_PREFIX) and not _ID_SUFFIX_RE.search(segment):
+        # ``group:`` as the resolver reads it: case-sensitive
+        if segment.startswith(_PREFIX) and not _ID_SUFFIX_RE.search(segment):
             written = segment[len(_PREFIX):].strip()
             found = resolve(_decode(written)) if written else None
             if found is not None:
@@ -168,7 +189,7 @@ def _resolve_team_members(bind, resolve: _Resolver) -> int:
 
 def _resolve_workflow_steps(bind, resolve: _Resolver) -> int:
     rows = bind.execute(sa.text(
-        "SELECT id, config FROM workflow_steps WHERE lower(config) LIKE '%group:%'"
+        "SELECT id, config FROM workflow_steps WHERE config LIKE '%group:%'"
     )).fetchall()
     updated = 0
     for row_id, raw in rows:
@@ -195,6 +216,12 @@ def _resolve_workflow_steps(bind, resolve: _Resolver) -> int:
 def upgrade() -> None:
     """Safe to run again: the columns are added when missing, and only principals
     without ids are looked up."""
+    if _offline():
+        # No database to inspect, nor a workspace to ask: the columns only
+        for column in _COLUMNS:
+            op.add_column(_TEAM_MEMBERS, sa.Column(column, sa.String(), nullable=True))
+        logger.warning("Offline migration: group ids are not resolved (stored by name only)")
+        return
     bind = op.get_bind()
     tables = _tables(bind)
     if _TEAM_MEMBERS in tables:
@@ -202,10 +229,6 @@ def upgrade() -> None:
         for column in _COLUMNS:
             if column not in existing:
                 op.add_column(_TEAM_MEMBERS, sa.Column(column, sa.String(), nullable=True))
-
-    if _offline():
-        logger.warning("Offline migration: group ids are not resolved (stored by name only)")
-        return
     resolve = _Resolver(_workspace_lookup())
     teams = _resolve_team_members(bind, resolve) if _TEAM_MEMBERS in tables else 0
     steps = _resolve_workflow_steps(bind, resolve) if 'workflow_steps' in tables else 0
@@ -215,9 +238,13 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     """Drop the team columns and the ids in the step configs (names are kept)."""
+    if _offline():
+        for column in _COLUMNS:
+            op.drop_column(_TEAM_MEMBERS, column)
+        return
     bind = op.get_bind()
     tables = _tables(bind)
-    if 'workflow_steps' in tables and not _offline():
+    if 'workflow_steps' in tables:
         rows = bind.execute(sa.text(
             "SELECT id, config FROM workflow_steps WHERE config LIKE '%;id=%'"
         )).fetchall()
@@ -233,7 +260,7 @@ def downgrade() -> None:
                 spec = changed.get(key)
                 if isinstance(spec, str):
                     changed[key] = ','.join(
-                        _ID_SUFFIX_RE.sub('', s) if s.strip().lower().startswith(_PREFIX) else s
+                        _ID_SUFFIX_RE.sub('', s) if s.strip().startswith(_PREFIX) else s
                         for s in spec.split(',')
                     )
             if changed != config:

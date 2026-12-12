@@ -416,7 +416,8 @@ workspace has one, its IdP id (`externalId`, the Entra object id), next to its
 display name. The ids are looked up when the workflow or team is saved. A
 renamed group keeps its approvals and its members: matching uses the id first,
 and the name only when the group has no stored id or the workspace can't be
-read for it. Members of nested groups count. Rows stored before 1.2.0 are
+read for it. A deleted group reaches nobody, not a group created later under
+its name. Members of nested groups count. Rows stored before 1.2.0 are
 resolved by the upgrade; a group the workspace can't resolve stays stored by
 name and is resolved again the next time it is saved.
 

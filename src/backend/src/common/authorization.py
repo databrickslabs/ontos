@@ -35,8 +35,8 @@ def is_user_admin(
     An entry is a group the user is in (by the token's groups), or the user's own
     email (#1789): before, a user whose groups SCIM couldn't read had the email as
     their only group, and an email entry matched through it. That fallback is gone,
-    so an email entry is matched here explicitly, whatever the groups. Both ignore
-    case.
+    so an email entry is matched here explicitly, whatever the groups (a service
+    principal's application id too, its ``email``). Both ignore case.
 
     Args:
         user_groups: List of user's groups
@@ -59,8 +59,9 @@ def is_user_admin(
 
         if any(group in admin_entries for group in groups_lower):
             return True
-        # An email entry names that user, not a group (#1789)
-        return bool(email) and '@' in email and email in admin_entries
+        # An email entry names that user, not a group (#1789); a service principal's
+        # "email" is its application id, which matched through the old fallback too
+        return bool(email) and email in admin_entries
     except (json.JSONDecodeError, Exception) as e:
         logger.error("Error parsing APP_ADMIN_DEFAULT_GROUPS: %s", e)
         # Fallback to simple check

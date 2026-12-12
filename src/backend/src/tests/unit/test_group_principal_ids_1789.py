@@ -135,10 +135,27 @@ class TestDirectoryById:
         assert directory.members('approvers').user_names == ('eve@x.com',)
         assert directory.member_user_names([GroupRef('approvers', '1001')]) == ['ana@x.com']
 
-    def test_an_id_the_workspace_does_not_have_falls_back_to_the_name(self):
+    def test_an_id_that_cannot_be_read_falls_back_to_the_name(self):
+        ws = _ws()
+        real_get = ws.groups.get.side_effect
+
+        def _get(gid):
+            if gid == '1001':
+                raise RuntimeError('timeout')
+            return real_get(gid)
+
+        ws.groups.get.side_effect = _get
+        directory = GroupDirectory(client_factory=lambda: ws)
+
+        assert directory.members_by_id('1001') is None
+        # The failed read backs the workspace off; once it answers again, the name is read
+        directory._client_down_until = 0.0
+        assert directory.members('approvers', '1001').user_names == ('ana@x.com', 'ben@x.com')
+
+    def test_an_id_the_workspace_no_longer_has_reaches_nobody(self):
         directory = GroupDirectory(client_factory=_ws)
 
-        assert directory.members('approvers', '404').user_names == ('ana@x.com', 'ben@x.com')
+        assert directory.members('approvers', '404') is None
         assert directory.members_by_id('404') is None
 
     def test_a_client_that_answers_for_another_id_is_not_trusted(self):
@@ -361,13 +378,20 @@ class TestAdminEmailEntries:
         assert not is_user_admin([], settings)
         assert not is_user_admin(['data-consumers'], settings, user_email=None)
 
-    def test_group_entries_still_match_and_a_bare_name_is_not_an_email(self):
+    def test_group_entries_still_match(self):
         settings = self._settings(['admins', 'ops'])
 
         assert is_user_admin(['Admins'], settings)
         assert is_user_admin(['ops'], settings, user_email='eve@x.com')
-        # A user whose email is literally a group entry's name doesn't match by email
-        assert not is_user_admin([], settings, user_email='ops')
+        assert not is_user_admin(['data-consumers'], settings, user_email='eve@x.com')
+
+    def test_a_service_principal_application_id_entry_still_matches(self):
+        """Its ``email`` is its application id: it matched through the old fallback."""
+        app_id = '8c1b2a3d-0000-4000-8000-00000000abcd'
+        settings = self._settings(['admins', app_id])
+
+        assert is_user_admin([], settings, user_email=app_id.upper())
+        assert not is_user_admin([], settings, user_email='9d2c3b4e-0000-4000-8000-00000000abcd')
 
     def test_the_bell_admin_check_and_feature_paths_pass_the_email(self):
         """The call sites hand the email over (no regression from dropping the
@@ -499,3 +523,127 @@ class TestMigration:
         """Its own copy of the suffix rule matches ``group_principals``."""
         for value in ('a;id=1', f'a;id=1;ext={EXT}', 'a;b', 'a;id=', 'a;id=1 2'):
             assert bool(migration._ID_SUFFIX_RE.search(value)) == bool(split_group_ids(value).group_id)
+
+
+# ----- from the review of this change ----------------------------------------
+
+class TestReviewFixes:
+    RENAMED_AWAY = {'groups': [
+        # 1001 was deleted; a new group took its name
+        {'id': '2001', 'displayName': 'approvers', 'members': ['user:eve@x.com']},
+    ]}
+
+    def test_a_deleted_groups_namesake_gets_nothing(self):
+        directory = GroupDirectory(client_factory=lambda: _ws(self.RENAMED_AWAY))
+
+        assert directory.members('approvers', '1001') is None
+        assert directory.id_verdict(['eve@x.com'], '1001') is False
+        assert directory.member_user_names([GroupRef('approvers', '1001')], complete_only=True) == []
+        membership = _RecipientMembership(_user('eve@x.com', ['approvers']), [], directory=directory)
+        assert not membership.in_group('approvers;id=1001')
+
+    def test_a_group_read_in_part_by_id_falls_back_to_the_name(self):
+        ws = _ws()
+        real_get = ws.users.get.side_effect
+
+        def _flaky(uid):
+            if uid == 'u-ben@x.com':
+                raise RuntimeError('timeout')
+            return real_get(uid)
+
+        ws.users.get.side_effect = _flaky
+        directory = GroupDirectory(client_factory=lambda: ws)
+
+        assert directory.id_verdict(['ben@x.com'], '1001') is None
+        assert directory.id_verdict(['ana@x.com'], '1001') is True
+        # Ben wasn't read: his token naming the group decides, not a final "no"
+        membership = _RecipientMembership(_user('ben@x.com', ['approvers']), [], directory=directory)
+        assert membership.in_group('approvers;id=1001')
+
+    def test_a_service_principal_member_counts_by_its_application_id(self):
+        ws = MagicMock()
+        ws.groups.get.return_value = SimpleNamespace(
+            id='1001', display_name='approvers', members=[
+                SimpleNamespace(value='sp-1', ref='ServicePrincipals/sp-1'),
+            ],
+        )
+        ws.service_principals.get.return_value = SimpleNamespace(application_id='APP-123')
+        directory = GroupDirectory(client_factory=lambda: ws)
+
+        assert directory.id_verdict(['app-123'], '1001') is True
+        assert directory.members_by_id('1001').user_names == ()
+
+    def test_nesting_cut_at_the_depth_limit_is_not_complete(self):
+        directory = GroupDirectory(client_factory=_ws, max_depth=0)
+
+        group = directory.members('approvers')
+        assert group.user_names == ('ana@x.com',)
+        assert not group.complete
+        assert directory.member_user_names(['approvers'], complete_only=True) == []
+
+    def test_the_name_fallback_asks_the_workspace_with_the_name_as_stored(self):
+        ws = _ws()
+        membership = _RecipientMembership(_user('ana@x.com'), [], directory=GroupDirectory(lambda: ws))
+
+        membership.in_group('Approvers')
+
+        filters = [c.kwargs.get('filter') for c in ws.groups.list.call_args_list]
+        assert 'displayName eq "Approvers"' in filters
+
+    def test_a_lowercase_prefix_only_is_a_group_principal(self):
+        assert parse_group_principal('GROUP:approvers') is None
+        assert with_group_ids_in_spec('GROUP:approvers', {'approvers': GroupRef('approvers', '1')}) == (
+            'GROUP:approvers'
+        )
+
+
+class TestCallerGroupsWithTheAppsClient:
+    def test_uses_the_short_timeout_client_and_backs_off_after_a_failure(self):
+        from src.controller.users_manager import UsersManager
+
+        main, lookup = MagicMock(), MagicMock()
+        lookup.users.list.side_effect = RuntimeError('timeout')
+        manager = UsersManager(ws_client=main, lookup_client=lookup)
+
+        assert manager._groups_via_app_client('ana@x.com', 'ana') == []
+        assert manager._groups_via_app_client('ana@x.com', 'ana') == []
+        assert lookup.users.list.call_count == 1
+        main.users.list.assert_not_called()
+
+
+class TestMigrationReviewFixes:
+    def test_offline_adds_the_columns_without_inspecting(self, migration, monkeypatch):
+        import io
+
+        monkeypatch.setattr(migration, '_offline', lambda: True)
+        monkeypatch.setattr(migration, '_workspace_lookup', lambda: pytest.fail('no lookup offline'))
+        buf = io.StringIO()
+        ctx = MigrationContext.configure(dialect_name='postgresql', opts={'as_sql': True, 'output_buffer': buf})
+        with Operations.context(ctx):
+            migration.upgrade()
+            migration.downgrade()
+
+        sql = buf.getvalue()
+        assert 'ADD COLUMN member_group_id' in sql and 'ADD COLUMN member_group_external_id' in sql
+        assert 'DROP COLUMN member_group_id' in sql
+
+    def test_lookups_stop_after_the_budget(self, migration, caplog):
+        calls, clock = [], _Clock()
+
+        def lookup(name):
+            calls.append(name)
+            clock.now += 40
+            return ('1', None)
+
+        resolve = migration._Resolver(lookup, budget=60, clock=clock)
+        with caplog.at_level(logging.WARNING, logger='alembic.runtime.migration'):
+            results = [resolve(n) for n in ('a', 'b', 'c', 'd')]
+
+        assert calls == ['a', 'b']
+        assert results == [('1', None), ('1', None), None, None]
+        assert 'lookups stopped' in caplog.text
+
+    def test_a_capitalised_prefix_is_left_alone(self, migration):
+        resolve = migration._Resolver(lambda name: ('1', None))
+        assert migration._with_ids('GROUP:approvers', resolve) == 'GROUP:approvers'
+        assert migration._with_ids('group:approvers', resolve) == 'group:approvers;id=1'

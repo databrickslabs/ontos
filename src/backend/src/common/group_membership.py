@@ -44,7 +44,7 @@ FAILURE_TTL_SECONDS = 60.0
 MAX_DEPTH = 10
 # Reading one group (its members and nested groups) gives up after this long: the
 # reads run while a request or a workflow step waits (#1865 review)
-LOAD_DEADLINE_SECONDS = 15.0
+LOAD_DEADLINE_SECONDS = 30.0
 
 
 @dataclass(frozen=True)
@@ -75,6 +75,8 @@ class _Lookup:
 
     members: Optional[GroupMembers]
     failed: bool = False
+    # The workspace answered that it has no group of the stored id (deleted)
+    gone: bool = False
 
 
 GroupSpec = Union[str, GroupRef]
@@ -167,6 +169,25 @@ class GroupDirectory:
             return None
         return self._cached('id:' + gid, lambda: self._load_by_id(gid)).members
 
+    def id_verdict(self, identities: Iterable[Optional[str]], group_id: Optional[str]) -> Optional[bool]:
+        """Whether a user is in the group of that stored id, as far as the workspace
+        can tell: ``True`` / ``False``, or ``None`` when it can't (the id couldn't be
+        read, or the group was read only in part and the user isn't among the members
+        found). A group the workspace no longer has (deleted) is ``False``."""
+        gid = str(group_id or '').strip()
+        if not gid:
+            return None
+        wanted = {str(i).strip().lower() for i in identities if i and str(i).strip()}
+        lookup = self._cached('id:' + gid, lambda: self._load_by_id(gid))
+        if lookup.gone:
+            return False
+        group = lookup.members
+        if group is None:
+            return None
+        if wanted & group.identities:
+            return True
+        return False if group.complete else None
+
     def is_member(
         self, identities: Iterable[Optional[str]], group_name: Optional[str],
         group_id: Optional[str] = None,
@@ -237,6 +258,11 @@ class GroupDirectory:
         if gid:
             by_id = self._cached('id:' + gid, lambda: self._load_by_id(gid))
             if by_id.members is not None:
+                return by_id
+            if by_id.gone:
+                # Deleted: a group created later under its name is another group
+                # and gets nothing (the name is the fallback for an id that can't
+                # be read, not for one the workspace no longer has)
                 return by_id
         name = (group_name or '').strip()
         if not name:
@@ -332,8 +358,11 @@ class GroupDirectory:
             group = ws.groups.get(group_id)
         except Exception as e:
             if _is_not_found(e):
-                logger.info("Group id %s not found in the workspace", group_id)
-                return _Lookup(None)
+                logger.warning(
+                    "Group id %s is no longer in the workspace: its approvals and "
+                    "ownership reach nobody", group_id,
+                )
+                return _Lookup(None, gone=True)
             logger.warning("Failed to read group id %s", group_id, exc_info=True)
             self._workspace_failed()
             return _Lookup(None, failed=True)
@@ -381,6 +410,7 @@ class GroupDirectory:
                 return
             kind = _ref_kind(member)
             if kind == 'serviceprincipals':
+                self._add_service_principal(ws, member_id, identities, group, failures)
                 continue
             if kind != 'groups' and self._add_user(
                 ws, member_id, user_names, identities, group, kind, failures,
@@ -397,6 +427,8 @@ class GroupDirectory:
                     "Group %s: nesting deeper than %d levels not expanded",
                     getattr(group, 'display_name', None), self._max_depth,
                 )
+                # Not read in full: the owner expansion falls back, as for a failure
+                failures.append(member_id)
                 continue
             try:
                 child = ws.groups.get(member_id)
@@ -415,6 +447,25 @@ class GroupDirectory:
             self._collect(
                 ws, child, depth + 1, visited, user_names, identities, nested, failures, deadline,
             )
+
+    @staticmethod
+    def _add_service_principal(
+        ws: Any, member_id: str, identities: set, group: Any, failures: List[str],
+    ) -> None:
+        """A service principal member counts by its application id (what an M2M
+        caller's identity is). It is no user name: it gets no owner approvals."""
+        try:
+            principal = ws.service_principals.get(member_id)
+        except Exception:
+            logger.warning(
+                "Failed to read a service principal in group %s",
+                getattr(group, 'display_name', None), exc_info=True,
+            )
+            failures.append(member_id)
+            return
+        application_id = getattr(principal, 'application_id', None) if principal else None
+        if isinstance(application_id, str) and application_id.strip():
+            identities.add(application_id.strip().lower())
 
     @staticmethod
     def _add_user(

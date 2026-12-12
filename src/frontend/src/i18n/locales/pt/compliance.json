@@ -15,7 +15,8 @@
     "criticalIssues": "Problemas críticos",
     "requireAttention": "Requerem atenção",
     "lastUpdated": "Última atualização",
-    "today": "Hoje"
+    "today": "Hoje",
+    "basedOn": "Com base em {{scored}} políticas ativas com pontuação; {{notYetRun}} ainda não executadas, não contam."
   },
   "form": {
     "name": "Nome",
@@ -293,5 +294,19 @@
     "usage": "LLM_CHECK: {{calls}} chamadas ao modelo, {{cached}} veredictos do cache.",
     "notEvaluated": "Não avaliado",
     "notEvaluatedCount": "Não avaliados: {{count}} (um LLM_CHECK não pôde ser executado; não contam como reprovados nem na pontuação)."
+  },
+  "kinds": {
+    "label": "Tipo de política",
+    "general": "Geral",
+    "maturity": "Maturidade",
+    "all": "Todas",
+    "help": "O que significa cada tipo",
+    "helpGeneral": "Geral: políticas de qualidade de dados, segurança e governança. As execuções as pontuam e formam a pontuação geral de conformidade.",
+    "helpMaturity": "Maturidade: os gates dos níveis de maturidade. São verificados por entidade e nunca entram na pontuação de conformidade.",
+    "notScored": "Sem pontuação",
+    "notScoredHint": "As verificações de maturidade alimentam os níveis de maturidade, não a pontuação de conformidade.",
+    "kindLabel": "Tipo",
+    "maturityManaged": "As verificações de maturidade são geridas pelos níveis de maturidade.",
+    "maturityLevelsLink": "Abrir níveis de maturidade"
   }
 }

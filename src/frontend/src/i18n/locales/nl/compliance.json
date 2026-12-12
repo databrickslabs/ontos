@@ -15,7 +15,8 @@
     "criticalIssues": "Kritieke Problemen",
     "requireAttention": "Vereisen aandacht",
     "lastUpdated": "Laatst Bijgewerkt",
-    "today": "Vandaag"
+    "today": "Vandaag",
+    "basedOn": "Gebaseerd op {{scored}} actieve beleidsregels met een score; {{notYetRun}} nog niet uitgevoerd, telt niet mee."
   },
   "form": {
     "name": "Naam",
@@ -293,5 +294,19 @@
     "usage": "LLM_CHECK: {{calls}} modelaanroepen, {{cached}} oordelen uit de cache.",
     "notEvaluated": "Niet geëvalueerd",
     "notEvaluatedCount": "Niet geëvalueerd: {{count}} (een LLM_CHECK kon niet worden uitgevoerd; telt niet als mislukt en niet mee in de score)."
+  },
+  "kinds": {
+    "label": "Soort beleidsregel",
+    "general": "Algemeen",
+    "maturity": "Volwassenheid",
+    "all": "Alle",
+    "help": "Wat de soorten betekenen",
+    "helpGeneral": "Algemeen: beleidsregels voor datakwaliteit, beveiliging en governance. Runs scoren ze en ze vormen samen de totale compliancescore.",
+    "helpMaturity": "Volwassenheid: de gates van de volwassenheidsniveaus. Ze worden per entiteit gecontroleerd en tellen nooit mee in de compliancescore.",
+    "notScored": "Geen score",
+    "notScoredHint": "Volwassenheidscontroles voeden de volwassenheidsniveaus, niet de compliancescore.",
+    "kindLabel": "Soort",
+    "maturityManaged": "Volwassenheidscontroles worden beheerd via de volwassenheidsniveaus.",
+    "maturityLevelsLink": "Volwassenheidsniveaus openen"
   }
 }

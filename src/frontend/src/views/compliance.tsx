@@ -13,8 +13,11 @@ import {
   Plus, 
   Scale, 
   MoreHorizontal, 
+  HelpCircle,
 } from 'lucide-react';
-import { useNavigate, useLocation } from 'react-router-dom';
+import { useNavigate, useLocation, useSearchParams, Link } from 'react-router-dom';
+import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -36,6 +39,16 @@ import { formatRuleWarning, type RuleWarning } from '@/lib/compliance-rule-warni
 import { complianceSaveErrorText } from '@/lib/compliance-save-error';
 import { LlmCheckTester } from '@/components/compliance/llm-check-tester';
 
+// general: scored by runs. maturity: the gates of Maturity Levels, never scored here.
+type PolicyKind = 'general' | 'maturity';
+// The page's tab: one kind, or all of them (?kind=)
+type KindTab = PolicyKind | 'all';
+const KIND_TABS: KindTab[] = ['general', 'maturity', 'all'];
+
+function kindFromUrl(raw: string | null): KindTab {
+  return KIND_TABS.includes(raw as KindTab) ? (raw as KindTab) : 'general';
+}
+
 interface CompliancePolicy {
   id: string; // UUID
   name: string;
@@ -49,6 +62,7 @@ interface CompliancePolicy {
   is_active: boolean;
   severity: 'low' | 'medium' | 'high' | 'critical';
   category: string;
+  kind: PolicyKind;
   warnings?: RuleWarning[]; // returned by create/update when the rule cannot work as written
 }
 
@@ -56,11 +70,14 @@ interface ComplianceStats {
   overall_compliance: number | null; // null: no policy has a score
   active_policies: number;
   critical_issues: number;
+  scored_policies?: number; // active policies the overall score averages
+  not_yet_run?: number; // active policies without any run (not in the score)
 }
 
 interface ComplianceApiResponse {
   policies: CompliancePolicy[];
   stats: ComplianceStats;
+  kind_counts?: Partial<Record<PolicyKind, number>>;
 }
 
 export default function Compliance() {
@@ -71,11 +88,16 @@ export default function Compliance() {
   const { get: apiGet, post: apiPost, put: apiPut, delete: apiDeleteApi, loading: apiIsLoading } = useApi();
   const setStaticSegments = useBreadcrumbStore((state) => state.setStaticSegments);
   const setDynamicTitle = useBreadcrumbStore((state) => state.setDynamicTitle);
+  const [searchParams, setSearchParams] = useSearchParams();
+  const kindTab = kindFromUrl(searchParams.get('kind'));
   const [policies, setPolicies] = useState<CompliancePolicy[]>([]);
+  const [kindCounts, setKindCounts] = useState<Record<PolicyKind, number>>({ general: 0, maturity: 0 });
   const [stats, setStats] = useState<ComplianceStats>({
     overall_compliance: 0,
     active_policies: 0,
-    critical_issues: 0
+    critical_issues: 0,
+    scored_policies: 0,
+    not_yet_run: 0,
   });
   const [selectedPolicy, setSelectedPolicy] = useState<CompliancePolicy | null>(null);
   const [isDialogOpen, setIsDialogOpen] = useState(false);
@@ -84,21 +106,28 @@ export default function Compliance() {
 
   const loadPolicies = useCallback(async () => {
     setComponentError(null);
+    const emptyStats: ComplianceStats = {
+      overall_compliance: 0,
+      active_policies: 0,
+      critical_issues: 0,
+      scored_policies: 0,
+      not_yet_run: 0,
+    };
     try {
-      const response = await apiGet<ComplianceApiResponse>('/api/compliance/policies');
+      const response = await apiGet<ComplianceApiResponse>(`/api/compliance/policies?kind=${kindTab}`);
       if (response.error) {
         throw new Error(response.error);
       }
       if (response.data) {
         setPolicies(response.data.policies || []);
-        setStats(response.data.stats || {
-          overall_compliance: 0,
-          active_policies: 0,
-          critical_issues: 0
+        setStats(response.data.stats || emptyStats);
+        setKindCounts({
+          general: response.data.kind_counts?.general ?? 0,
+          maturity: response.data.kind_counts?.maturity ?? 0,
         });
       } else {
         setPolicies([]);
-        setStats({ overall_compliance: 0, active_policies: 0, critical_issues: 0 });
+        setStats(emptyStats);
         throw new Error(t('compliance:errors.noDataReceived'));
       }
     } catch (error) {
@@ -111,9 +140,26 @@ export default function Compliance() {
         variant: "destructive"
       });
       setPolicies([]);
-      setStats({ overall_compliance: 0, active_policies: 0, critical_issues: 0 });
+      setStats(emptyStats);
     }
-  }, [apiGet, toast, t]);
+  }, [apiGet, toast, t, kindTab]);
+
+  // Radix can report the same tab twice for one click: one history entry per change only
+  const kindRef = useRef(kindTab);
+  useEffect(() => {
+    kindRef.current = kindTab;
+  }, [kindTab]);
+  const setKindTab = (next: KindTab) => {
+    if (kindRef.current === next) return;
+    kindRef.current = next;
+    setSearchParams((prev) => {
+      const params = new URLSearchParams(prev);
+      params.set('kind', next);
+      return params;
+    });
+  };
+  const countFor = (tab: KindTab): number =>
+    tab === 'all' ? kindCounts.general + kindCounts.maturity : kindCounts[tab];
 
   useEffect(() => {
     loadPolicies();
@@ -131,7 +177,7 @@ export default function Compliance() {
     setComponentError(null);
     try {
       const form = event.target as HTMLFormElement;
-      const policyData: Omit<CompliancePolicy, 'id' | 'created_at' | 'updated_at' | 'compliance' | 'history'> & Partial<Pick<CompliancePolicy, 'id' | 'compliance' | 'history' | 'created_at' | 'updated_at'>> = {
+      const policyData: Omit<CompliancePolicy, 'id' | 'created_at' | 'updated_at' | 'compliance' | 'history' | 'kind'> & Partial<Pick<CompliancePolicy, 'id' | 'compliance' | 'history' | 'created_at' | 'updated_at' | 'kind'>> = {
         name: (form.querySelector('#name') as HTMLInputElement).value,
         description: (form.querySelector('#description') as HTMLTextAreaElement).value,
         failure_message: (form.querySelector('#failure_message') as HTMLTextAreaElement)?.value || undefined,
@@ -152,6 +198,7 @@ export default function Compliance() {
       } else {
         const createPayload: Omit<CompliancePolicy, 'id'> = {
           ...policyData,
+          kind: 'general', // the API creates general policies only
           compliance: 0,
           history: [],
           created_at: new Date().toISOString(),
@@ -219,6 +266,8 @@ export default function Compliance() {
   const overallCompliance = stats.overall_compliance;
   const activePolicies = stats.active_policies;
   const criticalIssues = stats.critical_issues;
+  // Maturity checks are never scored: their tab says so instead of a 0 % or "No score"
+  const showScore = kindTab !== 'maturity';
 
   const handleCreateRule = () => {
     setSelectedPolicy(null);
@@ -288,7 +337,9 @@ export default function Compliance() {
       enableHiding: false,
       cell: ({ row }) => {
         const policy = row.original;
+        // The menu is in the row: without this, Edit also opens the row's details page
         return (
+          <div onClick={(e) => e.stopPropagation()}>
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <Button variant="ghost" className="h-8 w-8 p-0">
@@ -310,6 +361,7 @@ export default function Compliance() {
               </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
+          </div>
         );
       },
     },
@@ -328,6 +380,7 @@ export default function Compliance() {
         </Button>
       </div>
 
+
       {apiIsLoading && !isDialogOpen && (
         <div className="space-y-4">
           <StatCardsSkeleton count={4} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4" />
@@ -344,18 +397,62 @@ export default function Compliance() {
 
       {!apiIsLoading && !componentError && (
         <>
+          <div className="flex items-center gap-3 mb-4">
+            <Tabs value={kindTab} onValueChange={(v) => setKindTab(v as KindTab)}>
+              <TabsList className="h-auto p-1" aria-label={t('compliance:kinds.label')}>
+                {KIND_TABS.map((tab) => (
+                  <TabsTrigger key={tab} value={tab} className="px-4 py-2" data-testid={`kind-tab-${tab}`}>
+                    <span>{t(`compliance:kinds.${tab}`)}</span>
+                    <span className="ml-2 text-xs text-muted-foreground" data-testid={`kind-count-${tab}`}>
+                      {countFor(tab)}
+                    </span>
+                  </TabsTrigger>
+                ))}
+              </TabsList>
+            </Tabs>
+            <TooltipProvider>
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <HelpCircle className="h-4 w-4 text-muted-foreground cursor-help" aria-label={t('compliance:kinds.help')} />
+                </TooltipTrigger>
+                <TooltipContent side="right" className="max-w-xs">
+                  <ul className="text-xs space-y-1 list-disc pl-3">
+                    <li>{t('compliance:kinds.helpGeneral')}</li>
+                    <li>{t('compliance:kinds.helpMaturity')}</li>
+                  </ul>
+                </TooltipContent>
+              </Tooltip>
+            </TooltipProvider>
+          </div>
+
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 mb-8">
             <Card>
               <CardHeader>
                 <CardTitle className="text-lg">{t('compliance:stats.overallCompliance')}</CardTitle>
               </CardHeader>
               <CardContent>
-                <div className={`text-3xl font-bold ${complianceScoreColor(overallCompliance)}`}>
-                  {complianceRunScoreText(t, {
-                    score: overallCompliance === null ? null : Math.round(overallCompliance),
-                  })}
-                </div>
-                <p className="text-sm text-muted-foreground mt-2">{t('compliance:stats.acrossAllRules')}</p>
+                {showScore ? (
+                  <>
+                    <div className={`text-3xl font-bold ${complianceScoreColor(overallCompliance)}`} data-testid="overall-score">
+                      {complianceRunScoreText(t, {
+                        score: overallCompliance === null ? null : Math.round(overallCompliance),
+                      })}
+                    </div>
+                    <p className="text-sm text-muted-foreground mt-2" data-testid="score-basis">
+                      {t('compliance:stats.basedOn', {
+                        scored: stats.scored_policies ?? 0,
+                        notYetRun: stats.not_yet_run ?? 0,
+                      })}
+                    </p>
+                  </>
+                ) : (
+                  <>
+                    <div className="text-3xl font-bold text-muted-foreground" data-testid="overall-score">
+                      {t('compliance:kinds.notScored')}
+                    </div>
+                    <p className="text-sm text-muted-foreground mt-2">{t('compliance:kinds.notScoredHint')}</p>
+                  </>
+                )}
               </CardContent>
             </Card>
             <Card>
@@ -403,6 +500,15 @@ export default function Compliance() {
                 </DialogTitle>
               </DialogHeader>
               <form onSubmit={handleSave} className="space-y-4">
+                {selectedPolicy?.kind === 'maturity' && (
+                  <div className="rounded-md border p-3 text-sm space-y-1" data-testid="maturity-kind-note">
+                    <p className="font-medium">{t('compliance:kinds.kindLabel')}: {t('compliance:kinds.maturity')}</p>
+                    <p className="text-muted-foreground">{t('compliance:kinds.maturityManaged')}</p>
+                    <Link to="/settings/maturity-levels" className="text-primary hover:underline">
+                      {t('compliance:kinds.maturityLevelsLink')}
+                    </Link>
+                  </div>
+                )}
                 <div className="space-y-2">
                   <Label htmlFor="name">{t('common:labels.name')}</Label>
                   <Input

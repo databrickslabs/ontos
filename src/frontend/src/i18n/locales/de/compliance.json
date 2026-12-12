@@ -15,7 +15,8 @@
     "criticalIssues": "Kritische Probleme",
     "requireAttention": "Erfordern Aufmerksamkeit",
     "lastUpdated": "Zuletzt aktualisiert",
-    "today": "Heute"
+    "today": "Heute",
+    "basedOn": "Basis: {{scored}} aktive Richtlinien mit Ergebnis; {{notYetRun}} noch nicht ausgeführt, fließen nicht ein."
   },
   "form": {
     "name": "Name",
@@ -293,5 +294,19 @@
     "usage": "LLM_CHECK: {{calls}} Modellaufrufe, {{cached}} Urteile aus dem Cache.",
     "notEvaluated": "Nicht ausgewertet",
     "notEvaluatedCount": "Nicht ausgewertet: {{count}} (ein LLM_CHECK konnte nicht ausgeführt werden; zählt weder als fehlgeschlagen noch für die Bewertung)."
+  },
+  "kinds": {
+    "label": "Richtlinientyp",
+    "general": "Allgemein",
+    "maturity": "Reifegrad",
+    "all": "Alle",
+    "help": "Was die Typen bedeuten",
+    "helpGeneral": "Allgemein: Richtlinien zu Datenqualität, Sicherheit und Governance. Läufe bewerten sie, und sie bilden den Gesamtwert der Compliance.",
+    "helpMaturity": "Reifegrad: die Gates der Reifegradstufen. Sie werden je Entität geprüft und fließen nie in den Compliance-Wert ein.",
+    "notScored": "Nicht bewertet",
+    "notScoredHint": "Reifegrad-Prüfungen fließen in die Reifegradstufen ein, nicht in den Compliance-Wert.",
+    "kindLabel": "Typ",
+    "maturityManaged": "Reifegrad-Prüfungen werden über die Reifegradstufen verwaltet.",
+    "maturityLevelsLink": "Reifegradstufen öffnen"
   }
 }

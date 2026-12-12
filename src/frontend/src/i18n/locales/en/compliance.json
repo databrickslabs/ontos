@@ -15,7 +15,8 @@
     "criticalIssues": "Critical Issues",
     "requireAttention": "Require attention",
     "lastUpdated": "Last Updated",
-    "today": "Today"
+    "today": "Today",
+    "basedOn": "Based on {{scored}} active policies with a score; {{notYetRun}} not yet run are not counted."
   },
   "form": {
     "name": "Name",
@@ -293,5 +294,19 @@
     "usage": "LLM_CHECK: {{calls}} model calls, {{cached}} verdicts from the cache.",
     "notEvaluated": "Not evaluated",
     "notEvaluatedCount": "Not evaluated: {{count}} (an LLM_CHECK could not run; not counted as failed or in the score)."
+  },
+  "kinds": {
+    "label": "Policy kind",
+    "general": "General",
+    "maturity": "Maturity",
+    "all": "All",
+    "help": "What the kinds mean",
+    "helpGeneral": "General: data quality, security and governance policies. Runs score them, and they make up the Overall Compliance score.",
+    "helpMaturity": "Maturity: the gates of Maturity Levels. They are checked per entity and never add to the compliance score.",
+    "notScored": "Not scored",
+    "notScoredHint": "Maturity checks feed Maturity Levels, not the compliance score.",
+    "kindLabel": "Kind",
+    "maturityManaged": "Maturity checks are managed by Maturity Levels.",
+    "maturityLevelsLink": "Open Maturity Levels"
   }
 }

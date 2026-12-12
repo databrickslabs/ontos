@@ -786,6 +786,8 @@
     },
     "errors": {
       "inUse": "Die Referenz wird zitiert von {{names}}. Entfernen Sie zuerst diese Zitate.",
+      "conflict": "Diese Richtlinienreferenz kollidiert mit einer bestehenden ({{field}}).",
+      "invalid": "Die Richtlinienreferenz hat einen ungültigen Wert ({{field}}).",
       "notFound": "Richtlinien-Referenz nicht gefunden."
     }
   },

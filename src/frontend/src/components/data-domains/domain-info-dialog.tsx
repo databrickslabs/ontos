@@ -74,12 +74,13 @@ export default function DomainInfoDialog({ domainId, open, onOpenChange, onShowP
     if (!open || !domainId) return;
     let cancelled = false;
     (async () => {
-      const [detail, teams, published, contracts, assets, links] = await Promise.all([
+      const [detail, teams, published, contracts, assetPage, links] = await Promise.all([
         readOne<DataDomain>(`/api/data-domains/${domainId}`),
         readList<TeamLite>(`/api/teams?domain_id=${domainId}`),
         readList<Record<string, unknown>>('/api/data-products/published', ['products', 'items']),
         readList<Record<string, unknown>>(`/api/data-contracts?domain_id=${domainId}`, ['contracts', 'items']),
-        readList<Record<string, unknown>>(`/api/assets?domain_id=${domainId}&limit=1000`, ['assets', 'items']),
+        // One row is enough: the page envelope carries the total, so no cap at the page size
+        readOne<{ total?: number }>(`/api/assets?domain_id=${domainId}&limit=1`),
         canReadConcepts
           ? readList<EntitySemanticLink>(`/api/semantic-links/entity/data_domain/${domainId}`)
           : Promise.resolve([] as EntitySemanticLink[]),
@@ -100,7 +101,7 @@ export default function DomainInfoDialog({ domainId, open, onOpenChange, onShowP
         counts: {
           products: countProductsInDomain(domainId, published as never[]),
           contracts: countActiveContractsInDomain(domainId, contracts as never[]),
-          assets: assets.length,
+          assets: assetPage?.total ?? 0,
         },
       }) : null);
       setLoadedFor(domainId);

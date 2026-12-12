@@ -63,11 +63,12 @@ describe('entity counts', () => {
   });
 
   it('counts only active contracts in the domain', () => {
+    // Contract summaries are camelCase (DataContractSummary)
     const contracts = [
-      { id: 'c1', status: 'active', primary_domain_id: 'd-analytics' },
-      { id: 'c2', status: 'draft', primary_domain_id: 'd-analytics' },
-      { id: 'c3', status: 'ACTIVE', domain_ids: ['d-analytics'] },
-      { id: 'c4', status: 'active', primary_domain_id: 'd-finance' },
+      { id: 'c1', status: 'active', primaryDomainId: 'd-analytics' },
+      { id: 'c2', status: 'draft', primaryDomainId: 'd-analytics' },
+      { id: 'c3', status: 'ACTIVE', domainIds: ['d-analytics'] },
+      { id: 'c4', status: 'active', primaryDomainId: 'd-finance' },
     ];
     expect(countActiveContractsInDomain('d-analytics', contracts)).toBe(2);
   });

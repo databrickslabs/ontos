@@ -20,6 +20,17 @@ interface DomainAssignable {
   status?: string | null;
 }
 
+/** Contract summaries use camelCase keys (DataContractSummary). */
+interface ContractAssignable {
+  primaryDomainId?: string | null;
+  domainIds?: string[] | null;
+  status?: string | null;
+}
+
+function contractInDomain(domainId: string, c: ContractAssignable): boolean {
+  return c.primaryDomainId === domainId || !!c.domainIds?.includes(domainId);
+}
+
 /**
  * Products assigned to a domain, as primary or additional domain. The caller passes
  * the published list (the Marketplace's read rule), so unpublished products never count.
@@ -33,11 +44,8 @@ export function countProductsInDomain(domainId: string, products: DomainAssignab
 }
 
 /** Active contracts assigned to the domain (primary or additional). */
-export function countActiveContractsInDomain(domainId: string, contracts: DomainAssignable[]): number {
-  return contracts.filter((c) => {
-    const inDomain = c.primary_domain_id === domainId || !!c.domain_ids?.includes(domainId);
-    return inDomain && (c.status ?? '').toLowerCase() === 'active';
-  }).length;
+export function countActiveContractsInDomain(domainId: string, contracts: ContractAssignable[]): number {
+  return contracts.filter((c) => contractInDomain(domainId, c) && (c.status ?? '').toLowerCase() === 'active').length;
 }
 
 export function buildDomainHeaderModel(

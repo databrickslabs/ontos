@@ -14,9 +14,19 @@ class CostCenter(str):
     OTHER = "OTHER"
 
 
+# Entity kinds that carry cost items (not assets, #1577), each mapped to the
+# feature that authorizes them.
+COST_ENTITY_FEATURES = {
+    "data_domain": "data-domains",
+    "data_product": "data-products",
+    "data_contract": "data-contracts",
+}
+COST_ENTITY_TYPE_PATTERN = rf"^({'|'.join(COST_ENTITY_FEATURES)})$"
+
+
 class CostItemBase(BaseModel):
     entity_id: str
-    entity_type: str = Field(..., pattern=r"^(data_domain|data_product|data_contract)$")
+    entity_type: str = Field(..., pattern=COST_ENTITY_TYPE_PATTERN)
     title: str | None = Field(None, max_length=255)
     description: str | None = Field(None, max_length=2000)
     cost_center: str = Field(..., pattern=r"^(INFRASTRUCTURE|HR|STORAGE|MAINTENANCE|OTHER)$")

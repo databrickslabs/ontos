@@ -27,6 +27,7 @@ from src.controller.authority_resolution_manager import (
     VERDICT_NO_AUTHORITY,
 )
 from src.models.authority_resolution import (
+
     AffirmationInput,
     AuthorityRelationCreate,
     EvidenceSlice,

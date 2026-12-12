@@ -121,3 +121,41 @@ def test_notification_uses_the_stored_email_case(policies, db_session: Session):
 def test_a_failing_notification_does_not_hide_the_agreement(policies, db_session: Session, monkeypatch):
     monkeypatch.setattr(access_agreements, "duty_status", lambda *a, **k: (_ for _ in ()).throw(TypeError("bad body")))
     access_agreements._notify_open_duties(db_session, AccessPolicyDb(name="A", body={}))  # must not raise
+
+
+# ------------------------------------------------------------ #1777: consumer-side duties
+
+@pytest.mark.parametrize("action", ["attribute", "inform"])
+def test_consumer_side_duties_are_fulfilled_by_the_grantee_not_an_admin(policies, db_session: Session, action):
+    agreement = _agreement_with_duties(policies, db_session, [{"action": action}])
+    status = {d["action"]: d for d in access_agreements.duty_status(agreement, GRANTEE, False)}
+    assert status[action]["can_fulfill"], "the grantee must be able to fulfil a consumer-side duty"
+    admin = {d["action"]: d for d in access_agreements.duty_status(agreement, APPROVER, True)}
+    assert not admin[action]["can_fulfill"], "an admin must not fulfil a consumer-side duty for the grantee"
+    access_agreements.fulfill_duty(db_session, agreement, action, GRANTEE, False, "done")
+
+
+# ------------------------------------------------------------ #1778: business-readable access terms header
+
+@pytest.mark.asyncio
+async def test_agreement_for_party_carries_the_grant_facts_for_the_header(policies, db_session: Session, monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock, MagicMock
+
+    from src.routes import access_policies_routes as routes
+
+    agreement = _agreement_with_duties(policies, db_session, [{"action": "ontos:acknowledgeTerms"}])
+    monkeypatch.setattr(routes, "_is_admin", AsyncMock(return_value=False))
+    monkeypatch.setattr(routes, "_agreement_for_party", AsyncMock(return_value=agreement))
+    out = await routes.agreement_for_party(str(agreement.id), MagicMock(), db_session,
+                                           SimpleNamespace(email=GRANTEE))
+    assert out["access"]["entity_name"] == "Sales"
+    assert out["access"]["permission_level"] == "READ"
+    assert out["access"]["expires_at"], "the expiry is needed to show 'until <date>'"
+
+
+def test_attribute_duty_is_fulfilled_by_the_grantee_and_then_access_compiles(policies, db_session: Session):
+    agreement = _agreement_with_duties(policies, db_session, [{"action": "attribute"}])
+    assert _select(policies, db_session) == []
+    access_agreements.fulfill_duty(db_session, agreement, "attribute", GRANTEE, False, "credited")
+    assert [g["principal"] for g in _select(policies, db_session)] == [GRANTEE]

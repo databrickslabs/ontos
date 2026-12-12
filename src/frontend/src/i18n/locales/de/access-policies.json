@@ -416,7 +416,16 @@
     "notFound": "Vereinbarung nicht gefunden oder Sie sind nicht deren Partei.",
     "grants": "Ihr Zugriff",
     "prohibitions": "Nicht erlaubt",
-    "obligations": "Verpflichtungen"
+    "obligations": "Verpflichtungen",
+    "summary": "{{level}}-Zugriff auf {{product}}",
+    "summaryUntil": "{{level}}-Zugriff auf {{product}} bis {{until}}",
+    "levels": {
+      "READ": "Lesen",
+      "WRITE": "Lesen & Schreiben",
+      "MANAGE": "Verwalten"
+    },
+    "technicalDetails": "Technische Details",
+    "grantReference": "Zugriffsfreigabe"
   },
   "targets": {
     "target": "Ziel",

@@ -416,7 +416,16 @@
     "notFound": "Accord introuvable, ou vous n'en êtes pas partie.",
     "grants": "Votre accès",
     "prohibitions": "Non autorisé",
-    "obligations": "Obligations"
+    "obligations": "Obligations",
+    "summary": "Accès {{level}} à {{product}}",
+    "summaryUntil": "Accès {{level}} à {{product}} jusqu'au {{until}}",
+    "levels": {
+      "READ": "Lecture",
+      "WRITE": "Lecture et écriture",
+      "MANAGE": "Gestion"
+    },
+    "technicalDetails": "Détails techniques",
+    "grantReference": "Octroi d'accès"
   },
   "targets": {
     "target": "Cible",

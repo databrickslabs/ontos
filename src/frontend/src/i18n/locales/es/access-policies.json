@@ -496,6 +496,7 @@
     "duty_fulfilled": "'{{action}}' ya está cumplido",
     "duty_not_agreement": "Los deberes se cumplen en los Acuerdos (el trato de una parte concreta)",
     "duty_not_on_permission": "Solo los permisos pueden llevar deberes (usa 'remedy' en las prohibiciones)",
+    "party_duty_needs_user": "Solo un usuario puede cumplir '{{action}}', pero el permiso está asignado a {{assignee}}: asígnalo a un usuario o elimina el deber",
     "expired": "{{rule}} caducó a las {{at}}; no se concede",
     "expires_at_prohibition": "{{principal}} {{action}} {{securable}} caduca a las {{at}}, cuando entra en vigor {{rule}}",
     "expiring_outside_scope": "{{count}} concesión(es) con plazo quedan fuera del alcance del destino; siguen rastreadas aquí hasta que caduquen y se revoquen",

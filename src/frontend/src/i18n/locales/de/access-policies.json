@@ -496,6 +496,7 @@
     "duty_fulfilled": "'{{action}}' ist bereits erfüllt",
     "duty_not_agreement": "Pflichten werden in Vereinbarungen erfüllt (dem Abkommen einer konkreten Partei)",
     "duty_not_on_permission": "Nur Erlaubnisse dürfen Pflichten enthalten (bei Verboten 'remedy' verwenden)",
+    "party_duty_needs_user": "'{{action}}' kann nur ein Benutzer erfüllen, die Erlaubnis ist aber {{assignee}} zugewiesen — weisen Sie sie einem Benutzer zu oder entfernen Sie die Pflicht",
     "expired": "{{rule}} ist am {{at}} abgelaufen — nicht gewährt",
     "expires_at_prohibition": "{{principal}} {{action}} {{securable}} läuft am {{at}} ab, wenn {{rule}} in Kraft tritt",
     "expiring_outside_scope": "{{count}} zeitlich begrenzte Berechtigung(en) liegen außerhalb des Ziel-Umfangs; sie bleiben hier verfolgt, bis sie ablaufen und widerrufen werden",

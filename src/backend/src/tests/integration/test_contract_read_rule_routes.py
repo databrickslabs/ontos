@@ -322,17 +322,19 @@ def test_product_quality_summary_rolls_up_the_product_and_its_contracts(as_perso
     assert body["overall_score_percent"] == 70.0
 
 
-def test_product_quality_summary_answers_404_when_the_product_goes_away(
-        as_persona, db_session, team, monkeypatch):
-    """A product deleted after the read check answers 404, not 500 (#2004)."""
+def test_product_quality_summary_reads_the_product_once(as_persona, db_session, team, monkeypatch):
+    """The roll-up runs on the product the read check loaded, not a second fetch (#2004)."""
     from src.controller.data_products_manager import DataProductsManager
 
     pid = _product(db_session, team, "active", "team")
+    real_get_product = DataProductsManager.get_product
+    fetched = []
 
-    def _gone(self, product_id):
-        raise ValueError(f"Product with ID {product_id} not found")
+    def _counting_get_product(self, product_id):
+        fetched.append(product_id)
+        return real_get_product(self, product_id)
 
-    monkeypatch.setattr(DataProductsManager, "get_contracts_for_product", _gone)
+    monkeypatch.setattr(DataProductsManager, "get_product", _counting_get_product)
     response = as_persona("consumer").get(f"/api/data-products/{pid}/quality-summary")
-    assert response.status_code == 404
-    assert response.json() == PRODUCT_NOT_FOUND
+    assert response.status_code == 200
+    assert fetched == [pid]

@@ -4290,6 +4290,15 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
             logger.error(f"Error fetching ODPS products by contract {contract_id}: {e}")
             raise
 
+    @staticmethod
+    def contract_ids_of(product) -> List[str]:
+        """The distinct contract IDs on ``product``'s output ports, in port order."""
+        contract_ids: List[str] = []
+        for port in product.outputPorts or []:
+            if port.contractId and port.contractId not in contract_ids:
+                contract_ids.append(port.contractId)
+        return contract_ids
+
     def get_contracts_for_product(self, product_id: str) -> List[str]:
         """
         Get all Data Contract IDs associated with an ODPS Data Product's output ports.
@@ -4307,11 +4316,7 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
             if not product:
                 raise ValueError(f"Product with ID {product_id} not found")
 
-            contract_ids = []
-            if product.outputPorts:
-                for port in product.outputPorts:
-                    if port.contractId and port.contractId not in contract_ids:
-                        contract_ids.append(port.contractId)
+            contract_ids = self.contract_ids_of(product)
 
             logger.info(f"Found {len(contract_ids)} contracts for ODPS product {product_id}")
             return contract_ids

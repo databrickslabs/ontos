@@ -136,6 +136,12 @@ class AuthorityHasHistoryError(CodedValueError):
     http_status = 409
 
 
+class AuthorityEvidenceSourceError(AuthorityPermissionError):
+    """An evidence table outside the catalogs an admin allow-lists (#859 review)."""
+
+    code = "authority_evidence_source_refused"
+
+
 class AuthorityActivationAuthorError(AuthorityPermissionError):
     """The author of an Authority Relation version can't activate it (#1776 rule, #859 review)."""
 
@@ -590,6 +596,7 @@ class AuthorityResolutionManager(SearchableAsset):
         if evidence is not None and hasattr(evidence, "dict"):
             evidence = evidence.dict()
         _validate_evidence(evidence, data.get("evidence_sources"))
+        self.refuse_unlisted_evidence_sources(db, evidence, data.get("evidence_sources"))
         self._validate_scoping(db, data)
 
         fields = {
@@ -930,6 +937,7 @@ class AuthorityResolutionManager(SearchableAsset):
         if evidence is not None and hasattr(evidence, "dict"):
             data["evidence_binding"] = evidence.dict()
         _validate_evidence(data.get("evidence_binding"), data.get("evidence_sources"))
+        self.refuse_unlisted_evidence_sources(db, data.get("evidence_binding"), data.get("evidence_sources"))
 
         self._validate_scoping(db, data)
         if "resolver_auth" in data:
@@ -2340,7 +2348,7 @@ class AuthorityResolutionManager(SearchableAsset):
                 # Read + normalise across all bound evidence sources (falls back to
                 # the legacy single ``evidence_binding``); rows are keyed by the
                 # canonical request fields the criteria rules reference.
-                rows = self._collect_evidence(relation)
+                rows = self._collect_evidence(relation, db)
             if not rows:
                 raise AuthorityInvalidError("No evidence rows were read; the DNA-Coefficient cannot be measured.")
             criteria = self._load_criteria(relation)
@@ -2496,7 +2504,7 @@ class AuthorityResolutionManager(SearchableAsset):
                 out.append({"table_fqn": b["source_table_fqn"], "column_map": b.get("column_map") or {}, "row_filter": b.get("row_filter")})
         return out
 
-    def _collect_evidence(self, relation: AuthorityRelationDb) -> List[Dict[str, Any]]:
+    def _collect_evidence(self, relation: AuthorityRelationDb, db: Optional[Session] = None) -> List[Dict[str, Any]]:
         """Read rows from every resolvable evidence source and normalise them to the
         canonical request fields (with types coerced), so an author's criterion
         rules evaluate against evidence rows exactly as against a live request.
@@ -2505,7 +2513,8 @@ class AuthorityResolutionManager(SearchableAsset):
         combined: List[Dict[str, Any]] = []
         for src in sources:
             cm = src.get("column_map") or {}
-            raw = self._read_evidence_rows({"source_table_fqn": src["table_fqn"], "row_filter": src.get("row_filter")})
+            raw = self._read_evidence_rows(
+                {"source_table_fqn": src["table_fqn"], "row_filter": src.get("row_filter")}, db=db)
             for r in raw:
                 # Keep the source's own columns (rules may reference them directly)
                 # and overlay each column_map alias -> source column.
@@ -2515,7 +2524,67 @@ class AuthorityResolutionManager(SearchableAsset):
                 combined.append(authority_dna.normalize_row(row))
         return combined
 
-    def _read_evidence_rows(self, binding: Dict[str, Any], limit: int = 500) -> List[Dict[str, Any]]:
+    # --------------------------------------------- evidence sources (allow-list, #859 review)
+
+    EVIDENCE_CATALOGS_SETTING = "authority_evidence_catalogs"
+
+    @staticmethod
+    def evidence_allowed_catalogs(db: Session) -> List[str]:
+        """The catalogs an admin allow-lists for evidence reads (comma-separated; empty by default)."""
+        from src.repositories.app_settings_repository import app_settings_repo
+        raw = app_settings_repo.get_by_key(db, AuthorityResolutionManager.EVIDENCE_CATALOGS_SETTING) or ""
+        return [c.strip().casefold() for c in raw.split(",") if c.strip()]
+
+    @staticmethod
+    def set_evidence_allowed_catalogs(db: Session, catalogs: List[str], caller_is_admin: bool) -> List[str]:
+        """Replace the allow-list. Admin-only."""
+        if not caller_is_admin:
+            raise AuthorityPermissionError(
+                "Only an Admin can change the evidence catalogs.", required_level="Admin",
+            )
+        cleaned = sorted({c.strip().casefold() for c in catalogs if c and c.strip()})
+        for catalog in cleaned:
+            if not re.fullmatch(_FQN_PART, catalog):
+                raise AuthorityInvalidError(f"'{catalog}' is not a catalog name.")
+        from src.repositories.app_settings_repository import app_settings_repo
+        app_settings_repo.set(db, AuthorityResolutionManager.EVIDENCE_CATALOGS_SETTING, ",".join(cleaned))
+        return cleaned
+
+    def refuse_unlisted_evidence(self, db: Session, table: str) -> None:
+        """Evidence reads only come from an allow-listed catalog; anything else is refused (#859 review).
+
+        The default is an empty list, so no catalog is readable until an admin lists it. The shared
+        ADM schema, when it exists (#1659), is read through the same list.
+        """
+        fqn = validate_table_fqn(table)
+        catalog = fqn.split(".", 1)[0].casefold()
+        if catalog in self.evidence_allowed_catalogs(db):
+            return
+        raise AuthorityEvidenceSourceError(
+            f"Evidence table '{fqn}' is not in an allow-listed catalog. An Admin lists the catalog in "
+            "the ARF settings to read evidence from it.",
+            table=fqn,
+        )
+
+    @staticmethod
+    def _evidence_tables(binding: Optional[Dict[str, Any]], sources: Optional[List[Any]]) -> List[str]:
+        tables: List[str] = []
+        if binding and binding.get("source_table_fqn"):
+            tables.append(binding["source_table_fqn"])
+        for s in sources or []:
+            ref = s.get("ref") if isinstance(s, dict) else getattr(s, "ref", None)
+            if ref:
+                tables.append(ref)
+        return tables
+
+    def refuse_unlisted_evidence_sources(
+        self, db: Session, binding: Optional[Dict[str, Any]], sources: Optional[List[Any]],
+    ) -> None:
+        for table in self._evidence_tables(binding, sources):
+            self.refuse_unlisted_evidence(db, table)
+
+    def _read_evidence_rows(self, binding: Dict[str, Any], limit: int = 500,
+                            db: Optional[Session] = None) -> List[Dict[str, Any]]:
         """Read the bound UC Delta table via the SQL warehouse.
 
         Raises on any failure (no warehouse, missing table, permission denied,
@@ -2526,6 +2595,8 @@ class AuthorityResolutionManager(SearchableAsset):
         if not table:
             return []
         table = validate_table_fqn(table)
+        if db is not None:
+            self.refuse_unlisted_evidence(db, table)
         row_filter = validate_row_filter((binding or {}).get("row_filter"))
         from src.common.config import get_settings
         from src.common.workspace_client import get_workspace_client

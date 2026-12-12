@@ -27,6 +27,7 @@ from src.controller.authority_resolution_manager import (
     VERDICT_NO_AUTHORITY,
 )
 from src.models.authority_resolution import (
+
     AffirmationInput,
     AuthorityRelationCreate,
     EvidenceSource,
@@ -403,3 +404,10 @@ def test_ak7_backfill_marks_only_versions_that_were_activated():
     assert got["review-dry"] is None and got["review-evidence"] is None
     assert got["active"] == got["retired"] == got["review-mcp"] == "2026-02-01"
     assert got["kept"] == "2026-01-15"  # an existing value is never overwritten
+
+
+@pytest.fixture(autouse=True)
+def _allow_the_test_evidence_catalog(monkeypatch):
+    """The evidence fixtures read the table c.s.t; the catalog allow-list (empty by default) is set here."""
+    from src.controller.authority_resolution_manager import AuthorityResolutionManager as _M
+    monkeypatch.setattr(_M, "evidence_allowed_catalogs", staticmethod(lambda db: ["c"]))

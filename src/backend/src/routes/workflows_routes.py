@@ -939,7 +939,11 @@ async def create_workflow(
     if conflicts and not confirm_overlap:
         raise HTTPException(status_code=409, detail=_activation_overlap_detail(conflicts))
     
-    result = manager.create_workflow(workflow, created_by=user_email)
+    try:
+        result = manager.create_workflow(workflow, created_by=user_email)
+    except CodedValueError as e:
+        # A step's business role was deleted meanwhile: refused, the save is not written
+        raise HTTPException(status_code=409, detail=str(e)) from e
     
     audit_manager.log_action(
         db=db,
@@ -1041,7 +1045,11 @@ async def update_workflow(
     if conflicts and not confirm_overlap:
         raise HTTPException(status_code=409, detail=_activation_overlap_detail(conflicts))
     
-    result = manager.update_workflow(workflow_id, workflow, updated_by=user_email)
+    try:
+        result = manager.update_workflow(workflow_id, workflow, updated_by=user_email)
+    except CodedValueError as e:
+        # A step's business role was deleted meanwhile: refused, the save is not written
+        raise HTTPException(status_code=409, detail=str(e)) from e
     if not result:
         raise HTTPException(status_code=404, detail="Workflow not found")
     

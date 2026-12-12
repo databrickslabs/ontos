@@ -2,7 +2,7 @@ import json
 import uuid
 from sqlalchemy import Boolean, Column, String, Text, func, UniqueConstraint, TIMESTAMP, ForeignKey
 from sqlalchemy.dialects.postgresql import JSONB # Use JSONB if available, falls back for others
-from sqlalchemy.orm import relationship
+from sqlalchemy.orm import backref, relationship
 
 from src.common.database import Base
 
@@ -74,8 +74,14 @@ class RoleRequestPermissionDb(Base):
         comment='Role that can request (use __NO_ROLE__ for users without any role)'
     )
     
-    # Relationship to the role being requested
-    role = relationship("AppRoleDb", foreign_keys=[role_id], backref="request_permissions")
+    # Relationship to the role being requested. The rows are owned by the role:
+    # deleting the role deletes them (DB CASCADE), instead of the ORM trying to
+    # null out role_id, which is part of the primary key (#1787).
+    role = relationship(
+        "AppRoleDb",
+        foreign_keys=[role_id],
+        backref=backref("request_permissions", cascade="all, delete-orphan", passive_deletes=True),
+    )
     
     def __repr__(self):
         return f"<RoleRequestPermissionDb(role_id='{self.role_id}', requestable_by='{self.requestable_by_role_id}')>"
@@ -98,8 +104,12 @@ class RoleApprovalPermissionDb(Base):
         comment='Role that can approve the request'
     )
     
-    # Relationships
-    role = relationship("AppRoleDb", foreign_keys=[role_id], backref="approval_permissions")
+    # Relationships (see RoleRequestPermissionDb.role for the cascade rationale)
+    role = relationship(
+        "AppRoleDb",
+        foreign_keys=[role_id],
+        backref=backref("approval_permissions", cascade="all, delete-orphan", passive_deletes=True),
+    )
     approver_role = relationship("AppRoleDb", foreign_keys=[approver_role_id])
     
     def __repr__(self):

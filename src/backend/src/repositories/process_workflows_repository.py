@@ -5,12 +5,16 @@ Provides CRUD operations for workflow definitions, steps, and executions.
 """
 
 import json
+import re
 from datetime import timedelta
-from typing import Dict, List, Optional
+from typing import Dict, Iterable, List, Optional, Set, Union
+from uuid import UUID
 from sqlalchemy.orm import Session, joinedload
 from sqlalchemy import and_, func, or_
 
+from src.common.api_errors import CodedValueError
 from src.common.timestamps import utc_now
+from src.db_models.business_roles import BusinessRoleDb
 from src.db_models.process_workflows import (
     ProcessWorkflowDb,
     WorkflowStepDb,
@@ -30,6 +34,26 @@ from src.models.process_workflows import (
 from src.common.logging import get_logger
 
 logger = get_logger(__name__)
+
+# A step's reference to a business role: ``business:<role id>`` anywhere in its config
+_BUSINESS_ROLE_REF = re.compile(r"business:([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})")
+
+
+class WorkflowBusinessRoleMissingError(CodedValueError):
+    """A step references a business role that no longer exists (it was deleted meanwhile)."""
+
+    code = 'business_role_not_found'
+
+
+def _business_role_refs(configs: Iterable[Union[None, str, dict]]) -> Set[UUID]:
+    """The business role ids that the step configs (dicts, or their stored JSON) reference."""
+    refs: Set[UUID] = set()
+    for config in configs:
+        if not config:
+            continue
+        text = config if isinstance(config, str) else json.dumps(config)
+        refs.update(UUID(m.group(1)) for m in _BUSINESS_ROLE_REF.finditer(text))
+    return refs
 
 
 class ProcessWorkflowRepository:
@@ -168,6 +192,7 @@ class ProcessWorkflowRepository:
         created_by: Optional[str] = None,
     ) -> ProcessWorkflowDb:
         """Create a new workflow with its steps."""
+        self._lock_business_roles(db, _business_role_refs(s.config for s in workflow.steps))
         # Create workflow
         db_workflow = ProcessWorkflowDb(
             name=workflow.name,
@@ -221,6 +246,11 @@ class ProcessWorkflowRepository:
         db_workflow = self.get(db, workflow_id)
         if not db_workflow:
             return None
+
+        # Lock the business roles before any field changes: a refusal then leaves nothing half-applied
+        if workflow.steps is not None:
+            already = _business_role_refs(s.config for s in db_workflow.steps)
+            self._lock_business_roles(db, _business_role_refs(s.config for s in workflow.steps), already=already)
         
         # Update fields
         if workflow.name is not None:
@@ -248,6 +278,34 @@ class ProcessWorkflowRepository:
         db.commit()
         db.refresh(db_workflow)
         return db_workflow
+
+    def _lock_business_roles(
+        self, db: Session, referenced: Set[UUID], *, already: Set[UUID] = frozenset(),
+    ) -> None:
+        """Lock the business roles a save references, until its transaction commits.
+
+        FOR KEY SHARE conflicts with the FOR UPDATE that a role delete takes, so a save
+        racing a delete waits for it, then sees the role gone. A reference that is new
+        in this save and whose role is gone is refused. ``already`` holds the roles the
+        stored steps reference: a missing one there was already dangling, and the save
+        may keep it. Rows are locked in id order, so two saves can't deadlock.
+        """
+        if not referenced:
+            return
+        found = {
+            row.id
+            for row in db.query(BusinessRoleDb.id)
+            .filter(BusinessRoleDb.id.in_(referenced))
+            .order_by(BusinessRoleDb.id)
+            .with_for_update(key_share=True)
+            .all()
+        }
+        missing = referenced - found - set(already)
+        if missing:
+            raise WorkflowBusinessRoleMissingError(
+                "A step references a business role that no longer exists. Pick another role.",
+                role_ids=sorted(str(r) for r in missing),
+            )
 
     def _replace_steps(
         self, db: Session, db_workflow: ProcessWorkflowDb, steps: List[WorkflowStepCreate],

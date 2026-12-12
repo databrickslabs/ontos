@@ -71,10 +71,22 @@ export default function BusinessRolesView() {
     setIsDeleteDialogOpen(true);
   };
 
+  // The 409 of a role still used by owner assignments or workflows, with its counts
+  const inUseText = (params: Record<string, unknown> | null | undefined): string => {
+    const owners = Number(params?.owner_assignments ?? 0);
+    const workflows = Array.isArray(params?.workflows) ? params.workflows.length : 0;
+    const usage = [
+      owners > 0 ? t('deleteInUseOwners', { count: owners }) : null,
+      workflows > 0 ? t('deleteInUseWorkflows', { count: workflows }) : null,
+    ].filter(Boolean).join(t('deleteInUseAnd'));
+    return t('deleteInUse', { usage, status: t('statuses.deprecated') });
+  };
+
   const handleDeleteConfirm = async () => {
     if (!deletingId || !canAdmin) return;
     try {
       const response = await apiDelete(`/api/business-roles/${deletingId}`);
+      if (response.errorCode === 'business_role_in_use') throw new Error(inUseText(response.errorParams));
       if (response.error) throw new Error(response.error);
       toast({ title: t('messages.deleted'), description: t('messages.deletedSuccess') });
       fetchRoles();
@@ -216,7 +228,7 @@ export default function BusinessRolesView() {
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>{t('deleteDialog.title')}</AlertDialogTitle>
-            <AlertDialogDescription>{t('deleteDialog.description')}</AlertDialogDescription>
+            <AlertDialogDescription>{t('deleteDialog.description', { status: t('statuses.deprecated') })}</AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel onClick={() => setDeletingId(null)}>{t('deleteDialog.cancel')}</AlertDialogCancel>

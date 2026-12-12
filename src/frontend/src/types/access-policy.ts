@@ -356,6 +356,8 @@ export interface AccessRelease {
   notes?: string | null;
   allowed_transitions: ReleaseStatus[];
   deliverable: boolean;
+  /** The caller compiled or submitted this release and isn't a workspace admin (#1775). */
+  delivery_blocked_by_sod?: boolean;
   confirmable: boolean;
   counts: {
     add: number;

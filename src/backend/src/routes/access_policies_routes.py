@@ -90,6 +90,23 @@ async def _is_admin(request: Request, user: Any) -> bool:
         return False
 
 
+async def _is_sod_waiver(request: Request, user: Any) -> bool:
+    """May the caller waive separation of duties (approve or deliver their own release, on the record)?
+    Yes for a workspace admin, or for someone who holds an Ontos Admin app role directly. Never through a
+    team or applied-role override: those must not waive it (#1776)."""
+    email = _email(user)
+    if not email:
+        return False
+    try:
+        groups = await get_user_groups(email, request)
+        if is_user_admin(groups, get_settings()):
+            return True
+        manager = getattr(request.app.state, "authorization_manager", None)
+        return bool(manager is not None and manager.is_direct_ontos_admin(email, groups))
+    except Exception:  # pragma: no cover - auth backends vary per env
+        return False
+
+
 async def _subject_guard(request: Request, db: Any, user: Any) -> Any:
     """Who may make an Offer the terms of a Data Product: an Access Policies admin, or the
     product's owners — a member of its owner team or of its project (membership-based, no
@@ -343,22 +360,32 @@ def create_release(db: DBSessionDep, current_user: AuditCurrentUserDep,
     return releases.to_read_dict(row)
 
 
+async def _release_for_caller(request: Request, current_user: Any, row: Any) -> Dict[str, Any]:
+    """A release as the caller sees it. The author or submitter can't deliver it by hand unless they are a
+    workspace admin (#1775), so every route that returns a release carries that flag, not just the detail view."""
+    out = releases.to_read_dict(row)
+    out["delivery_blocked_by_sod"] = (releases.is_author_or_submitter(row, _email(current_user))
+                                      and not await _is_sod_waiver(request, current_user))
+    return out
+
+
 @router.get("/releases/{release_id}")
-async def get_release(release_id: str, db: DBSessionDep, _: bool = _READ):
+async def get_release(release_id: str, request: Request, db: DBSessionDep, current_user: AuditCurrentUserDep,
+                      _: bool = _READ):
     try:
-        return releases.to_read_dict(releases.require(db, release_id))
+        return await _release_for_caller(request, current_user, releases.require(db, release_id))
     except AccessPolicyError as e:
         raise _http(e)
 
 
 @router.post("/releases/{release_id}/recompile")
-def recompile_release(release_id: str, db: DBSessionDep, current_user: AuditCurrentUserDep,
+async def recompile_release(release_id: str, request: Request, db: DBSessionDep, current_user: AuditCurrentUserDep,
                             delivery_service: Any = Depends(get_delivery_service), _: bool = _WRITE):
     try:
         row = releases.recompile(db, release_id, _email(current_user), resolve_object_kind=_kind_resolver(delivery_service))
     except AccessPolicyError as e:
         raise _http(e)
-    return releases.to_read_dict(row)
+    return await _release_for_caller(request, current_user, row)
 
 
 @router.post("/releases/{release_id}/status")
@@ -369,20 +396,29 @@ async def change_release_status(release_id: str, request: Request, db: DBSession
                                      is_admin=await _is_sod_waiver(request, current_user))
     except AccessPolicyError as e:
         raise _http(e)
-    return releases.to_read_dict(row)
+    return await _release_for_caller(request, current_user, row)
 
 
 @router.post("/releases/{release_id}/deliver")
-def deliver_release(release_id: str, db: DBSessionDep, current_user: AuditCurrentUserDep,
+async def deliver_release(release_id: str, request: Request, db: DBSessionDep, current_user: AuditCurrentUserDep,
                           payload: ReleaseDeliverRequest = Body(default_factory=ReleaseDeliverRequest),
-                          delivery_service: Any = Depends(get_delivery_service), _: bool = _ADMIN):
-    """Ship an approved release through the chosen Delivery Modes."""
+                          delivery_service: Any = Depends(get_delivery_service), _: bool = _WRITE):
+    """Ship an approved release through the chosen Delivery Modes. Any Read/Write user may deliver, except the
+    author or submitter (separation of duties, #1775); a workspace admin may break the glass, on the record."""
+    user = _email(current_user)
     try:
-        row = releases.deliver(db, release_id, _email(current_user), delivery_service, payload.modes)
+        row = releases.require(db, release_id)
+        if releases.is_author_or_submitter(row, user):
+            if not await _is_sod_waiver(request, current_user):
+                raise AccessPolicyError("Separation of duties: the author or submitter can't deliver this release", 403,
+                                        code="release_deliver_separation_of_duties")
+            releases._log_timeline(db, row, "Separation of duties waived: delivered by a workspace admin (break-glass) "
+                                            "as author or submitter", user)
+        row = releases.deliver(db, release_id, user, delivery_service, payload.modes)
     except (AccessPolicyError, ValueError) as e:
         raise _http(e if isinstance(e, AccessPolicyError) else AccessPolicyError(
             str(e), code="delivery_failed", params={"reason": str(e)}))
-    return releases.to_read_dict(row)
+    return await _release_for_caller(request, current_user, row)
 
 
 @router.post("/releases/{release_id}/confirm-applied")

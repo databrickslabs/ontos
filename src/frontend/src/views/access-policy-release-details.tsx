@@ -238,10 +238,19 @@ export default function AccessPolicyReleaseDetails() {
               {t(`access-policies:releases.transition.${s}`)}
             </Button>
           ))}
-        {canAdmin && release.deliverable && (
-          <Button size="sm" disabled={busy} onClick={openDeliver}>
-            <Truck className="mr-1 h-4 w-4" /> {t('access-policies:releases.deliver')}
-          </Button>
+        {canWrite && release.deliverable && (
+          release.delivery_blocked_by_sod ? (
+            // Separation of duties: the author or submitter can't deliver it (#1775). Explain, don't hide.
+            <span title={t('access-policies:releases.deliverBlockedSod')} className="inline-flex">
+              <Button size="sm" disabled>
+                <Truck className="mr-1 h-4 w-4" /> {t('access-policies:releases.deliver')}
+              </Button>
+            </span>
+          ) : (
+            <Button size="sm" disabled={busy} onClick={openDeliver}>
+              <Truck className="mr-1 h-4 w-4" /> {t('access-policies:releases.deliver')}
+            </Button>
+          )
         )}
         {canAdmin && release.confirmable && (
           <Button size="sm" disabled={busy} onClick={() => setConfirmOpen(true)}>

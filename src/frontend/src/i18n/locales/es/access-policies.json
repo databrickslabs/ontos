@@ -371,7 +371,8 @@
     "abacKind": {
       "column_mask": "Máscara de columna",
       "row_filter": "Filtro de fila"
-    }
+    },
+    "deliverBlockedSod": "Segregación de funciones: usted compiló o envió esta versión, así que un aprobador debe entregarla."
   },
   "ledger": {
     "hint": "Concesiones que Ontos aplicó mediante releases y rastrea: base para la revocación con plazo (GDPR). Las concesiones creadas fuera de Ontos no aparecen.",
@@ -567,7 +568,8 @@
     "unsupported_policy_type": "Tipo de política no admitido '{{type}}'",
     "untracked_outside_scope": "{{count}} concesión(es) rastreada(s) quedan fuera del alcance del destino y dejarán de rastrearse (permanecen en la plataforma)",
     "used_by_active": "Aún utilizado por políticas activas (márcalas como obsoletas o redirígelas primero): {{names}}",
-    "version_exists": "La versión {{version}} ya existe en esta familia"
+    "version_exists": "La versión {{version}} ya existe en esta familia",
+    "release_deliver_separation_of_duties": "Segregación de funciones: el autor o quien la envió no puede entregar esta versión"
   },
   "profile": {
     "actions": {

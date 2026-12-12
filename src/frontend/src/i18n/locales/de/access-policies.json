@@ -371,7 +371,8 @@
     "abacKind": {
       "column_mask": "Spaltenmaske",
       "row_filter": "Zeilenfilter"
-    }
+    },
+    "deliverBlockedSod": "Aufgabentrennung: Sie haben diese Freigabe erstellt oder eingereicht, daher muss eine prüfende Person sie ausliefern."
   },
   "ledger": {
     "hint": "Über Releases angewendete und verfolgte Berechtigungen von Ontos — Grundlage für zeitlich begrenzte (DSGVO-)Widerrufe. Außerhalb von Ontos erstellte Berechtigungen werden nicht aufgeführt.",
@@ -567,7 +568,8 @@
     "unsupported_policy_type": "Nicht unterstützter Richtlinientyp '{{type}}'",
     "untracked_outside_scope": "{{count}} verfolgte Berechtigung(en) liegen außerhalb des Ziel-Umfangs und werden nicht mehr verfolgt (sie bleiben auf der Plattform)",
     "used_by_active": "Wird noch von aktiven Richtlinien verwendet (zuerst als veraltet markieren oder umstellen): {{names}}",
-    "version_exists": "Version {{version}} existiert in dieser Familie bereits"
+    "version_exists": "Version {{version}} existiert in dieser Familie bereits",
+    "release_deliver_separation_of_duties": "Aufgabentrennung: Der Autor oder Einreicher kann diese Freigabe nicht ausliefern"
   },
   "profile": {
     "actions": {

@@ -679,34 +679,66 @@ class PolicyReleaseManager:
         return [r for r in self.active_ledger(db, target)
                 if (exp := uc.parse_iso(r.expires_at)) is not None and exp <= now]
 
+    @staticmethod
+    def _revokes_only(row: AccessPolicyReleaseDb) -> bool:
+        """A release that only takes access away (a revocation, or an agreement release ending a grant)."""
+        ch = row.changes or {}
+        return bool(ch.get("remove") or ch.get("untrack")) and not ch.get("add")
+
+    def _deliver_isolated(self, db: Session, release_id: str, user: Optional[str],
+                          delivery_service: Any) -> Optional[AccessPolicyReleaseDb]:
+        """Deliver one revocation in its own savepoint: if it raises, it's recorded as ``failed`` (its grants stay
+        active in the ledger, so the next sweep retries them) and the sweep carries on with the others."""
+        try:
+            with db.begin_nested():
+                return self.deliver(db, release_id, user, delivery_service)
+        except Exception as e:
+            logger.error("Revocation release %s failed: %s", release_id, e, exc_info=True)
+            row = db.get(AccessPolicyReleaseDb, release_id)
+            if row is not None:
+                row.status = R_FAILED
+                self._log_timeline(db, row, "Revocation failed — its grants stay tracked as active and the next "
+                                            "expiry sweep retries it", user)
+                db.flush()
+            return row
+
     def revoke_expired(self, db: Session, target: str, user: Optional[str], delivery_service: Any,
                        now: Optional[datetime] = None) -> Optional[AccessPolicyReleaseDb]:
-        """Ship a revocation release for every expired ledger grant (auto-approved: revocation is mandatory)."""
+        """The expiry (GDPR) sweep: revoke every expired ledger grant (auto-approved: revocation is mandatory).
+
+        A revocation that fails never blocks the others (#1085, #1193 review):
+
+        * every open revocation that isn't delivered yet or failed — agreement revocations included — is
+          retried, each on its own, even when nothing new has expired;
+        * newly expired grants that no open revocation covers get a release of their own;
+        * a failure is recorded on the release (``failed``) and its grants stay active in the ledger, so the
+          next sweep retries them. Nothing is dropped from tracking until the platform confirms the revoke.
+
+        Returns the new revocation release, else the first one retried (or awaiting confirmation)."""
         resolved = self.resolve(db, target, include_deprecated=True)
         expired = self.expired_grants(db, target, now)
-        if not expired:
+        open_revocations = [r for r in (db.query(AccessPolicyReleaseDb)
+                                        .filter(AccessPolicyReleaseDb.target == target,
+                                                AccessPolicyReleaseDb.release_kind.in_((KIND_REVOCATION, KIND_AGREEMENT)),
+                                                AccessPolicyReleaseDb.status.in_((R_APPROVED, R_DELIVERED, R_FAILED)))
+                                        .order_by(AccessPolicyReleaseDb.sequence.desc()).all())
+                            if self._revokes_only(r)]
+        retry = [r for r in open_revocations if r.status in (R_APPROVED, R_FAILED)]
+        if not expired and not retry:
             return None
         # Validate delivery before writing anything, so a misconfiguration leaves no orphaned release.
         self._delivery_modes(delivery_service, None, resolved.delivery_modes, resolved.adapter)
-        open_revocations = (db.query(AccessPolicyReleaseDb)
-                            .filter(AccessPolicyReleaseDb.target == target,
-                                    # Agreement revocations awaiting confirmation cover grants too.
-                                    AccessPolicyReleaseDb.release_kind.in_((KIND_REVOCATION, KIND_AGREEMENT)),
-                                    AccessPolicyReleaseDb.status.in_((R_APPROVED, R_DELIVERED, R_FAILED)))
-                            .order_by(AccessPolicyReleaseDb.sequence.desc()).all())
-        retry = next((r for r in open_revocations
-                      if r.release_kind == KIND_REVOCATION and r.status in (R_APPROVED, R_FAILED)), None)
-        if retry is not None:
-            # Finish the undelivered / failed one first; the next sweep covers anything newer.
-            return self.deliver(db, retry.id, user, delivery_service)
-        # Grants already in a delivered revocation awaiting confirmation aren't shipped twice,
-        # but grants that expired since get a release of their own.
+        retried = [self._deliver_isolated(db, r.id, user, delivery_service) for r in retry]
+        # Grants still in an open revocation (failed again, or delivered and awaiting confirmation) are
+        # tracked there and retried with it; grants that expired since get a release of their own.
+        active = {_key(r) for r in self.active_ledger(db, target)}
         pending = {(g["principal"], g["securable_type"], g["securable_name"], g["privilege"])
-                   for r in open_revocations
+                   for r in open_revocations if r.status in (R_APPROVED, R_DELIVERED, R_FAILED)
                    for g in (r.changes or {}).get("remove", []) + (r.changes or {}).get("untrack", [])}
-        expired = [r for r in expired if _key(r) not in pending]
+        expired = [r for r in self.expired_grants(db, target, now) if _key(r) not in pending and _key(r) in active]
         if not expired:
-            return open_revocations[0] if open_revocations else None
+            done = [r for r in retried if r is not None]
+            return done[0] if done else (open_revocations[0] if open_revocations else None)
         expired_keys = {_key(r) for r in expired}
         remaining = [_ledger_grant(r) for r in self.active_ledger(db, target) if _key(r) not in expired_keys]
         gone = sorted((_ledger_grant(r) for r in expired), key=lambda g: g.key)
@@ -722,7 +754,7 @@ class PolicyReleaseManager:
         )
         self._insert(db, row)
         self._log_timeline(db, row, f"Revocation release #{row.sequence} created for {len(expired)} expired grant(s)", user)
-        return self.deliver(db, row.id, user, delivery_service)
+        return self._deliver_isolated(db, row.id, user, delivery_service)
 
     # ------------------------------------------------------------ live state
 

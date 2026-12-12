@@ -373,3 +373,65 @@ def test_a_failed_release_is_rebased_before_redelivery_so_a_retired_policy_is_no
         pass  # nothing left to ship is also acceptable
     assert not [c for c in grants.calls if c[0] == "grant" and "main.sales.orders" in c[2]]
 
+
+
+# ------------------------------------------------------------ GDPR expiry never blocked by a failing revoke
+
+class FailingRevokes(FakeGrants):
+    """REVOKE fails for the securables in ``revoke_fail_on`` (e.g. the platform refuses it)."""
+
+    def __init__(self, revoke_fail_on=()):
+        super().__init__()
+        self.revoke_fail_on = set(revoke_fail_on)
+
+    def apply_revoke(self, data, dry_run=False):
+        self.calls.append(("revoke", data["principal"], data["securable_name"], tuple(data["privileges"])))
+        if data["securable_name"] in self.revoke_fail_on:
+            return {"success": False, "error": "PERMISSION_DENIED"}
+        return {"success": True}
+
+
+def _timed(policies, db):
+    return _active_policy(policies, db, {"permission": [
+        {"target": "uc:main.a.t", "action": "read", "assignee": "group:t",
+         "constraint": [{"leftOperand": "dateTime", "operator": "lteq", "rightOperand": "2098-01-01T00:00:00Z"}]},
+        {"target": "uc:other.b.t", "action": "read", "assignee": "group:t",
+         "constraint": [{"leftOperand": "dateTime", "operator": "lteq", "rightOperand": "2099-01-01T00:00:00Z"}]}]})
+
+
+def _active_selects(rm, db):
+    return sorted(x["securable_name"] for x in rm.ledger(db, "uc") if x["privilege"] == "SELECT")
+
+
+def test_a_revoke_that_keeps_failing_never_blocks_later_expiries(policies, rm, db_session: Session):
+    """#1085 review: one revoke that always fails held back every later expiry on the target."""
+    _timed(policies, db_session)
+    rm.deliver(db_session, _approved_release(rm, db_session).id, ADMIN, Delivery([DeliveryMode.DIRECT], FakeGrants()))
+    broken = Delivery([DeliveryMode.DIRECT], FailingRevokes({"main.a.t"}))
+    first = rm.revoke_expired(db_session, "uc", "system", broken, now=datetime(2098, 1, 2, tzinfo=timezone.utc))
+    assert first.status == "failed"
+    assert _active_selects(rm, db_session) == ["main.a.t", "other.b.t"]  # still tracked: it's retried
+    for day in (2, 3, 4):  # three more sweeps after other.b.t expired, the revoke of main.a.t still failing
+        rm.revoke_expired(db_session, "uc", "system", broken, now=datetime(2099, 1, day, tzinfo=timezone.utc))
+    assert _active_selects(rm, db_session) == ["main.a.t"]  # other.b.t revoked in a release of its own
+    assert db_session.get(type(first), first.id).status == "failed"
+    fixed = rm.revoke_expired(db_session, "uc", "system", Delivery([DeliveryMode.DIRECT], FakeGrants()),
+                              now=datetime(2099, 1, 5, tzinfo=timezone.utc))
+    assert fixed.id == first.id and fixed.status == "applied"
+    assert _active_selects(rm, db_session) == []
+
+
+def test_a_revocation_that_raises_is_recorded_and_the_sweep_returns(policies, rm, db_session: Session, monkeypatch):
+    _timed(policies, db_session)
+    rm.deliver(db_session, _approved_release(rm, db_session).id, ADMIN, Delivery([DeliveryMode.DIRECT], FakeGrants()))
+    original = PolicyReleaseManager.deliver
+    monkeypatch.setattr(PolicyReleaseManager, "deliver",
+                        lambda self, *a, **k: (_ for _ in ()).throw(RuntimeError("platform unreachable")))
+    row = rm.revoke_expired(db_session, "uc", "system", Delivery([DeliveryMode.DIRECT], FakeGrants()),
+                            now=datetime(2099, 1, 2, tzinfo=timezone.utc))
+    assert row.status == "failed"
+    assert _active_selects(rm, db_session) == ["main.a.t", "other.b.t"]  # never dropped from tracking
+    monkeypatch.setattr(PolicyReleaseManager, "deliver", original)
+    again = rm.revoke_expired(db_session, "uc", "system", Delivery([DeliveryMode.DIRECT], FakeGrants()),
+                              now=datetime(2099, 1, 3, tzinfo=timezone.utc))
+    assert again.id == row.id and again.status == "applied" and _active_selects(rm, db_session) == []

@@ -248,3 +248,26 @@ def test_failed_auto_delivery_keeps_the_release_as_failed(product, db_session: S
     from src.db_models.access_policies import AccessPolicyReleaseDb
     rows = db_session.query(AccessPolicyReleaseDb).filter(AccessPolicyReleaseDb.release_kind == "agreement").all()
     assert [r.status for r in rows] == ["failed"]
+
+
+def test_a_failed_agreement_revocation_is_retried_by_the_sweep(product, db_session: Session):
+    """#1193 review: a failed agreement revocation was never retried, and the sweep skipped its grants.
+    It's retried even when nothing has expired (the grant was revoked early)."""
+    policies = AccessPoliciesManager(attribute_sources=[])
+    rm = PolicyReleaseManager(policies)
+    _, grant = _approve(db_session, product)
+    agreement = _agreement(db_session, grant)
+    AgreementService(policies).deliver(db_session, [agreement], ADMIN, _delivery(FakeGrants()))
+    AgreementService(policies).retire_for_grant(db_session, grant.id, ADMIN, "revoked")
+
+    class Refuses(FakeGrants):
+        def apply_revoke(self, data, dry_run=False):
+            super().apply_revoke(data, dry_run)
+            return {"success": False, "error": "PERMISSION_DENIED"}
+
+    failed = AgreementService(policies).deliver(db_session, [agreement], ADMIN, _delivery(Refuses()), revoke=True)
+    assert failed.status == "failed"
+    assert any(x["securable_name"] == "main.sales.orders" for x in rm.ledger(db_session, "uc"))
+    retried = rm.revoke_expired(db_session, "uc", "system", _delivery(FakeGrants()))
+    assert retried.id == failed.id and retried.status == "applied"
+    assert not any(x["securable_name"] == "main.sales.orders" for x in rm.ledger(db_session, "uc"))

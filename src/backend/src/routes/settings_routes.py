@@ -1429,7 +1429,9 @@ async def push_git_repository(
     try:
         from ..common.git import get_git_service
         git_service = get_git_service()
-        result = git_service.commit_and_push(commit_message)
+        from starlette.concurrency import run_in_threadpool
+        # Network round trips (ls-remote, pull, push): off the event loop
+        result = await run_in_threadpool(git_service.commit_and_push, commit_message)
         
         if result.error_message and "No changes to commit" not in result.error_message:
             details["error"] = result.error_message

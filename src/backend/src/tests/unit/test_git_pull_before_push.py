@@ -197,3 +197,66 @@ def test_the_pull_runs_before_the_push():
         service.commit_and_push('m')
 
     assert order == [('pull', '--rebase', 'origin', 'main'), ('push', 'main')]
+
+
+def test_a_push_refused_after_a_rebase_keeps_only_the_apps_change_pending(tmp_path, run):
+    bare = _remote(tmp_path, run)
+    run('config', 'core.hooksPath', str(bare / 'hooks'), cwd=bare)
+    service = _service(tmp_path, bare, run)
+    _push_from_elsewhere(tmp_path, bare, run, 'products/sales.yaml', 'name: sales\n')
+    hook = bare / 'hooks' / 'pre-receive'
+    hook.write_text('#!/bin/sh\nexit 1\n')
+    hook.chmod(0o755)
+    service.save_text('orders.yaml', 'version: 2\n', subdir='contracts')
+
+    status = service.commit_and_push('Ontos change')
+
+    assert status.error_code == GIT_PUSH_REJECTED
+    # Rebased onto the remote's commit, then undone: the remote's file isn't a local change
+    pending = service.get_status()
+    assert [(f.path, f.change_type) for f in pending.changed_files] == [('contracts/orders.yaml', 'modified')]
+    assert run('log', '--format=%s', cwd=service.repo_dir).split('\n')[0] == 'edit products/sales.yaml'
+
+
+def test_a_remote_that_moves_between_the_pull_and_the_push_is_rebased_onto_again(tmp_path, run, monkeypatch):
+    bare = _remote(tmp_path, run)
+    service = _service(tmp_path, bare, run)
+    real_rebase = service._rebase_onto_remote
+    calls = []
+
+    def rebase_then_someone_pushes(branch):
+        real_rebase(branch)
+        calls.append(branch)
+        if len(calls) == 1:
+            _push_from_elsewhere(tmp_path, bare, run, 'products/late.yaml', 'name: late\n')
+
+    monkeypatch.setattr(service, '_rebase_onto_remote', rebase_then_someone_pushes)
+    service.save_text('orders.yaml', 'version: 2\n', subdir='contracts')
+
+    status = service.commit_and_push('Ontos change')
+
+    assert status.error_message is None
+    assert len(calls) == 2
+    assert _remote_log(bare, run) == ['Ontos change', 'edit products/late.yaml', 'init']
+
+
+def test_a_rebase_left_by_an_earlier_run_is_aborted_not_reported_as_a_conflict(tmp_path, run, monkeypatch):
+    bare = _remote(tmp_path, run)
+    service = _service(tmp_path, bare, run)
+    leftover = service.repo_dir / '.git' / 'rebase-merge'
+    leftover.mkdir()
+    (leftover / 'head-name').write_text('refs/heads/main\n')
+    service.save_text('orders.yaml', 'version: 2\n', subdir='contracts')
+    aborted = []
+
+    def rebase(self, *args):
+        aborted.append(args)
+        __import__('shutil').rmtree(leftover)
+
+    monkeypatch.setattr(gitpython.Git, 'rebase', rebase, raising=False)
+
+    status = service.commit_and_push('Ontos change')
+
+    assert aborted == [('--abort',)]
+    assert status.error_message is None
+    assert _remote_log(bare, run)[0] == 'Ontos change'

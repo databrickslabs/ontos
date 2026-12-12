@@ -46,6 +46,10 @@ GIT_PUSH_CONFLICT = 'git_push_conflict'
 GIT_PUSH_REJECTED = 'git_push_rejected'
 
 
+class GitPushRejectedError(Exception):
+    """The remote refused the update of the branch (a hook, a protected branch)."""
+
+
 class GitPushConflictError(Exception):
     """``git pull --rebase`` before a push stopped on a conflict (and was aborted)."""
 
@@ -576,8 +580,7 @@ class GitService:
             )
         
         branch = self._settings.GIT_BRANCH
-        before: Optional[str] = None
-        committed = False
+        ours: Optional[git.Commit] = None
         try:
             # Stage all changes
             self._repo.git.add(A=True)
@@ -593,10 +596,8 @@ class GitService:
             if not commit_message:
                 commit_message = f"Ontos export at {datetime.utcnow().strftime('%Y-%m-%d %H:%M:%S UTC')}"
             
-            before = self._head_sha()
             # Commit
-            self._repo.index.commit(commit_message)
-            committed = True
+            ours = self._repo.index.commit(commit_message)
             
             # Push
             auth_url = self._get_auth_url()
@@ -605,19 +606,18 @@ class GitService:
                 cw.set("url", auth_url)
 
             self._rebase_onto_remote(branch)
-            pushed = origin.push(branch)
-            pushed.raise_if_error()
-            refused = git.PushInfo.ERROR | git.PushInfo.REJECTED | git.PushInfo.REMOTE_REJECTED
-            if any(info.flags & refused for info in pushed):
-                raise git.GitCommandError(['git', 'push', 'origin', branch], 1,
-                                          'the remote refused the update')
+            if not self._push(origin, branch):
+                # Someone pushed between the pull and the push: once more
+                self._rebase_onto_remote(branch)
+                if not self._push(origin, branch):
+                    raise GitPushRejectedError("the remote branch moved on again")
             self._last_sync = datetime.utcnow()
             
             logger.info(f"Successfully committed and pushed changes: {commit_message}")
             return self.get_status()
 
         except GitPushConflictError as e:
-            self._undo_commit(before, committed)
+            self._undo_commit(ours)
             message = (
                 f"The remote branch '{branch}' has changes that conflict with the local "
                 f"changes to {', '.join(e.files) or 'the exported files'}. The rebase was "
@@ -632,10 +632,9 @@ class GitService:
                 error_code=GIT_PUSH_CONFLICT, error_params=params,
             )
         except Exception as e:
-            self._undo_commit(before, committed)
-            rejected = isinstance(e, git.GitCommandError) and 'push' in str(getattr(e, 'command', ''))
+            self._undo_commit(ours)
             logger.error(f"Error committing/pushing changes: {e}")
-            if rejected:
+            if isinstance(e, GitPushRejectedError):
                 message = (f"The remote refused the push to '{branch}'; the changes are still "
                            "pending. Check that the branch accepts pushes from the app.")
                 self._set_error(message, GIT_PUSH_REJECTED, {"branch": branch})
@@ -656,19 +655,36 @@ class GitService:
             # No commit yet (an empty remote): everything staged is new
             return bool(self._repo.index.entries)
 
-    def _head_sha(self) -> Optional[str]:
-        try:
-            return self._repo.head.commit.hexsha
-        except ValueError:
-            return None
+    def _push(self, origin: Any, branch: str) -> bool:
+        """Push ``branch``: True when it went through, False when the remote moved on
+        (not a fast-forward). A refused update raises GitPushRejectedError; any other
+        failure (auth, network) the GitCommandError."""
+        pushed = origin.push(branch)
+        if any(info.flags & git.PushInfo.REMOTE_REJECTED for info in pushed):
+            raise GitPushRejectedError("the remote refused the update")
+        if any(info.flags & git.PushInfo.REJECTED for info in pushed):
+            return False
+        pushed.raise_if_error()
+        if any(info.flags & git.PushInfo.ERROR for info in pushed):
+            raise GitPushRejectedError("the update failed")
+        return True
 
-    def _undo_commit(self, before: Optional[str], committed: bool) -> None:
-        """Take back the commit of a failed push, keeping its changes staged."""
-        if not committed:
+    def _undo_commit(self, ours: Optional[git.Commit]) -> None:
+        """Take back the commit of a failed push, keeping its changes staged.
+
+        Only when HEAD is that commit, rebased or not (a rebase keeps its message
+        and author date): a rebase may have dropped it (the remote had the same
+        change), and HEAD is then a commit of the remote's.
+        """
+        if ours is None:
             return
         try:
-            if before:
-                self._repo.git.reset('--soft', before)
+            head = self._repo.head.commit
+            if (head.message, head.authored_date, head.author.email) != (
+                    ours.message, ours.authored_date, ours.author.email):
+                return
+            if head.parents:
+                self._repo.git.reset('--soft', 'HEAD~1')
             else:
                 # It was the first commit: back to an unborn branch, the files staged
                 self._repo.git.update_ref('-d', 'HEAD')
@@ -679,6 +695,10 @@ class GitService:
         """``git pull --rebase origin <branch>``; on a conflict, abort the rebase and
         raise GitPushConflictError. Nothing to do while the remote has no such
         branch (an empty repository: the push creates it)."""
+        if self._rebase_in_progress():
+            # Left by a run that stopped half way: not a conflict of this push
+            logger.warning("Aborting a rebase left in the Git working copy")
+            self._repo.git.rebase('--abort')
         if not self._repo.git.ls_remote('--heads', 'origin', branch).strip():
             return
         # The rebase writes commits: with the committer of the app's commits

@@ -530,23 +530,26 @@ class TagsManager(DeliveryMixin, SearchableAsset):
         if search_manager is None:
             return
         for entity_id, entity_type in affected:
+            # A savepoint per entity: on PostgreSQL a failed read would otherwise abort
+            # the request transaction, and the audit write after this delete with it.
             try:
-                if entity_type == 'data_product':
-                    if db.get(DataProductDb, entity_id) is None:
-                        continue
-                    manager = DataProductsManager(
-                        db=db,
-                        notifications_manager=get_app_state_manager('notifications_manager'),
-                        tags_manager=self,
-                    )
-                    manager.set_search_manager(search_manager)
-                    product = manager.get_product(str(entity_id))
-                    if product is not None:
-                        manager._update_search_index(product)
-                elif entity_type == 'data_contract':
-                    row = db.get(DataContractDb, entity_id)
-                    if row is not None:
-                        reindex_contract_in_search_index(row, db)
+                with db.begin_nested():
+                    if entity_type == 'data_product':
+                        if db.get(DataProductDb, entity_id) is None:
+                            continue
+                        manager = DataProductsManager(
+                            db=db,
+                            notifications_manager=get_app_state_manager('notifications_manager'),
+                            tags_manager=self,
+                        )
+                        manager.set_search_manager(search_manager)
+                        product = manager.get_product(str(entity_id))
+                        if product is not None:
+                            manager._update_search_index(product)
+                    elif entity_type == 'data_contract':
+                        row = db.get(DataContractDb, entity_id)
+                        if row is not None:
+                            reindex_contract_in_search_index(row, db)
             except Exception as e:
                 logger.warning(f"Search entry of {entity_type} {entity_id} not refreshed after tag delete: {e}")
 

@@ -1,6 +1,8 @@
 """UC ABAC strategy: column masks and row filters compiled from ODRL constraints (Phase 3)."""
 from datetime import datetime, timezone
 
+import pytest
+
 from src.common import uc_policy_adapter as uc
 from src.common.odrl_compiler import AbacConfig, PolicyInput, compile_policies
 
@@ -73,7 +75,89 @@ def test_policy_info_for_the_sdk():
     spec = uc.build_abac(_plan(REGION), ABAC)[0].spec
     info = _abac_policy_info(spec)
     assert info.policy_type.value == "POLICY_TYPE_ROW_FILTER" and info.row_filter.function_name == "gov.abac.region_eq"
-    assert info.match_columns[0].condition == "has_tag('region')" and info.row_filter.using[1].constant == "EU"
+    assert info.match_columns[0].condition == "has_tag('region')" and info.row_filter.using[1].constant == "'EU'"
+
+
+# ------------------------------------------------------------ USING constants are SQL literals (#1196 live check)
+# UC (POST /api/2.1/unity-catalog/policies) rejected {"constant": "EU"}: "Invalid constant literal 'EU'. Constants
+# must be quoted strings, numeric literals, boolean values (TRUE/FALSE), or NULL." It accepted "'EU'".
+
+def test_row_filter_sends_the_same_sql_literal_through_the_sdk_and_the_sql_text():
+    from databricks.sdk.service.catalog import FunctionArgument
+    from src.controller.grant_manager import _abac_policy_info
+
+    spec = uc.build_abac(_plan(REGION), ABAC)[0].spec
+    assert spec["using"] == [{"alias": "c"}, {"constant": "EU"}]  # the spec (and the policy name) stay raw
+    info = _abac_policy_info(spec)
+    assert info.row_filter.using == [FunctionArgument(alias="c"), FunctionArgument(constant="'EU'")]
+    assert info.row_filter.as_dict()["using"] == [{"alias": "c"}, {"constant": "'EU'"}]
+    assert uc.abac_create_sql(spec) == (
+        f"CREATE POLICY `{spec['name']}` ON TABLE `main`.`sales`.`orders` COMMENT '{spec['comment']}' "
+        "ROW FILTER `gov`.`abac`.`region_eq` TO `eu_analysts` FOR TABLES "
+        "MATCH COLUMNS has_tag('region') AS c USING COLUMNS (c, 'EU');")
+
+
+@pytest.mark.parametrize("value, literal", [
+    ("EU", "'EU'"),
+    ("5", "'5'"),  # a string stays a string, even when it looks like a number
+    ("it's", "'it\\'s'"),
+    ("x\\') OR has_tag('y", "'x\\\\\\') OR has_tag(\\'y'"),
+    (5, "5"),
+    (-2.5, "-2.5"),
+    (True, "TRUE"),
+    (False, "FALSE"),
+    (None, "NULL"),
+    (float("nan"), "'nan'"),  # not a SQL number: quoted, never a bare word
+])
+def test_constants_follow_the_sql_literal_rules_on_both_paths(value, literal):
+    from databricks.sdk.service.catalog import FunctionArgument
+    from src.controller.grant_manager import _abac_policy_info
+
+    spec = {"kind": "row_filter", "name": "ontos_row_filter_x", "comment": "c", "on_securable_type": "TABLE",
+            "on_securable_fullname": "m.s.t", "to_principals": ["g"], "function_name": "f.g.h",
+            "match_condition": "has_tag('region')", "alias": "c",
+            "using": [{"alias": "c"}, {"constant": value}]}
+    assert uc.sql_literal(value) == literal
+    assert _abac_policy_info(spec).row_filter.using[1] == FunctionArgument(constant=literal)
+    assert uc.abac_create_sql(spec).endswith(f"USING COLUMNS (c, {literal});")
+    assert spec["using"][1]["constant"] is value  # not rewritten in place
+
+
+def test_the_policies_api_posts_the_quoted_constant():
+    """What goes over the wire: GrantManager → SDK PoliciesAPI → POST /api/2.1/unity-catalog/policies."""
+    from types import SimpleNamespace
+
+    from databricks.sdk.service.catalog import PoliciesAPI
+    from src.controller.grant_manager import GrantManager
+
+    calls = []
+
+    class _Api:
+        _cfg = SimpleNamespace(workspace_id=None)
+
+        def do(self, method, path, body=None, headers=None, **_):
+            calls.append((method, path, body))
+            return body
+
+    gm = GrantManager.__new__(GrantManager)
+    gm._ws = SimpleNamespace(policies=PoliciesAPI(_Api()))
+    spec = uc.build_abac(_plan(REGION), ABAC)[0].spec
+    assert gm.apply_abac_policy(spec)["success"] is True
+    [(method, path, body)] = calls
+    assert (method, path) == ("POST", "/api/2.1/unity-catalog/policies")
+    assert body["row_filter"] == {"function_name": "gov.abac.region_eq",
+                                  "using": [{"alias": "c"}, {"constant": "'EU'"}]}
+
+
+def test_mask_constants_are_literals_and_aliases_send_no_constant():
+    from databricks.sdk.service.catalog import FunctionArgument
+    from src.controller.grant_manager import _abac_policy_info
+
+    spec = {"kind": "column_mask", "name": "ontos_column_mask_x", "on_securable_type": "SCHEMA",
+            "on_securable_fullname": "m.s", "to_principals": ["g"], "function_name": "f.g.h",
+            "match_condition": "has_tag('pii')", "alias": "col", "using": [{"alias": "col"}, {"constant": "x"}]}
+    assert _abac_policy_info(spec).column_mask.using == [FunctionArgument(alias="col"),
+                                                         FunctionArgument(constant="'x'")]
 
 
 

@@ -25,7 +25,7 @@ from typing import Any, List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Body, Query, Request
 from fastapi.responses import PlainTextResponse
 
-from src.common.api_errors import client_failure, coded_http_error
+from src.common.api_errors import CodedValueError, client_failure, coded_http_error
 from src.common.authorization import (
     PermissionChecker, get_user_details_from_sdk, is_user_admin, user_has_feature_level,
 )
@@ -374,28 +374,8 @@ def clear_basis_exception(
     return {"relation_id": relation.id, "basis_exception": None}
 
 
-@router.post("/authority/relations/{relation_id}/status")
-def change_status(
-    relation_id: str,
-    request: Request,
-    db: DBSessionDep,
-    user: UserInfo = Depends(get_user_details_from_sdk),
-    auth_manager: AuthorizationManager = Depends(get_auth_manager),
-    payload: StatusChangeRequest = Body(...),
-    _: bool = Depends(PermissionChecker(FEATURE_ID, READ_WRITE)),
-):
-    is_admin = _may(request, user, auth_manager, FEATURE_ID, ADMIN)
-    try:
-        relation = manager.set_status(db, relation_id, payload.status, caller_is_admin=is_admin)
-    except Exception as e:
-        raise _failure("set_status", e, coded_status=400)
-    if relation is None:
-        raise HTTPException(status_code=404, detail="Authority Relation not found")
-    return manager.to_read_dict(db, relation)
-
-
 def is_sod_waiver(request: Request, user: Any) -> bool:
-    """May the caller break the separation of duties on the record (#1294, ported from #1776)?
+    """May the caller break the separation of duties on the record (#1776 rule, #859 review)?
 
     Yes for a workspace admin, or for someone who holds an Ontos Admin app role directly.
     Never through a team or applied-role override: those don't waive it.
@@ -411,6 +391,29 @@ def is_sod_waiver(request: Request, user: Any) -> bool:
         return bool(manager_ is not None and manager_.is_direct_ontos_admin(email, groups))
     except Exception:  # pragma: no cover - auth backends vary per env
         return False
+
+
+@router.post("/authority/relations/{relation_id}/status")
+def change_status(
+    relation_id: str,
+    request: Request,
+    db: DBSessionDep,
+    user: UserInfo = Depends(get_user_details_from_sdk),
+    auth_manager: AuthorizationManager = Depends(get_auth_manager),
+    payload: StatusChangeRequest = Body(...),
+    _: bool = Depends(PermissionChecker(FEATURE_ID, READ_WRITE)),
+):
+    is_admin = _may(request, user, auth_manager, FEATURE_ID, ADMIN)
+    try:
+        relation = manager.set_status(
+            db, relation_id, payload.status, caller_is_admin=is_admin,
+            caller=getattr(user, "email", None), sod_waiver=is_sod_waiver(request, user),
+        )
+    except Exception as e:
+        raise _failure("set_status", e, coded_status=400)
+    if relation is None:
+        raise HTTPException(status_code=404, detail="Authority Relation not found")
+    return manager.to_read_dict(db, relation)
 
 
 @router.post("/authority/affirmations/{affirmation_id}/affirm")
@@ -440,6 +443,8 @@ def resolve_by_concept(
     db: DBSessionDep,
     request: Request,
     payload: FindAuthorityForConceptRequest = Body(...),
+    user: UserInfo = Depends(get_user_details_from_sdk),
+    auth_manager: AuthorizationManager = Depends(get_auth_manager),
     _: bool = Depends(PermissionChecker(FEATURE_ID, READ_ONLY)),
 ):
     """Find the AR governing a Business Concept in a given context. Returns ranked
@@ -450,6 +455,7 @@ def resolve_by_concept(
         db, payload.concept_iri, payload.context, payload.domains, payload.request,
         semantic_models_manager=_semantic_models_manager(request),
         obo_ws_factory=obo, app_ws_factory=app_sp,
+        caller_is_admin=_may(request, user, auth_manager, FEATURE_ID, ADMIN),
     )
 
 
@@ -479,6 +485,11 @@ def resolve(
         record = can_write
     elif record and not can_write:
         raise _denied(READ_WRITE)
+    try:
+        manager.require_admin_for_app_sp(
+            db, relation_id, caller_is_admin=_may(request, user, auth_manager, FEATURE_ID, ADMIN))
+    except AuthorityPermissionError as e:
+        raise _failure("resolve", e)
     obo, app_sp = _ws_factories(request)
     return manager.resolve(
         db, relation_id, _resolve_req_dict(payload), record=record,

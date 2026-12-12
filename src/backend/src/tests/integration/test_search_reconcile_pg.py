@@ -16,6 +16,7 @@ import pytest
 from sqlalchemy import create_engine, text
 from sqlalchemy.orm import sessionmaker
 
+from src.common.features import FeatureAccessLevel
 from src.common.search_config_loader import SearchConfigLoader
 from src.common.search_interfaces import SearchableAsset, SearchIndexItem
 from src.controller import search_manager as search_manager_module
@@ -360,18 +361,30 @@ def test_incremental_lifecycle_without_restart(pg, pg_manager_factory):
 
 class _AllowAll:
     def get_user_effective_permissions(self, groups, override=None):
-        return {}
+        # Every feature of the fixture at ADMIN (the feature pushdown reads these).
+        return {i.feature_id: FeatureAccessLevel.ADMIN for i in ITEMS}
 
     def has_permission(self, perms, feature_id, level):
         return True
+
+
+def _rest_lookups_offline(monkeypatch, factory):
+    """REST search reads the caller's teams, projects and the product tables (the
+    read rules, #1093); this file creates only search_documents. The session
+    factory is the test schema's, and the team and project lookups are empty."""
+    from src.common import database, product_read_rule
+    monkeypatch.setattr(database, "get_session_factory", lambda: factory)
+    monkeypatch.setattr(product_read_rule, "lookup_team_ids", lambda *a, **k: set())
+    monkeypatch.setattr(product_read_rule, "lookup_member_project_ids", lambda *a, **k: set())
 
 
 _USER = UserInfo(email="a@x", username="a", user="a", ip="127.0.0.1", groups=["users"])
 
 
 @pytest.mark.parametrize("query", ["customer", "sales orders", "churn", "*", "zzz-no-match"])
-def test_memory_and_postgres_return_the_same_shapes(pg, pg_manager_factory, query):
+def test_memory_and_postgres_return_the_same_shapes(pg, pg_manager_factory, query, monkeypatch):
     """Contract test: MCP (query_index) and REST (search) answer identically on both backends."""
+    _rest_lookups_offline(monkeypatch, pg)
     mem = pg_manager_factory("memory", [_Source(ITEMS)])
     db = pg_manager_factory("postgres", [_Source(ITEMS)])
     db.wait_for_reconcile(timeout=30)

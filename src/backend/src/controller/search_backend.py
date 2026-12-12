@@ -285,11 +285,15 @@ class PostgresBackend(SearchBackend):
                 engine=self.engine, trgm_threshold=self._trgm_threshold,
             )
 
-    def search_items(self, query, *, limit=200, types=None) -> List[SearchIndexItem]:
+    def search_items(self, query, *, limit=200, types=None, allowed_features=None,
+                     allowed_ids_by_type=None) -> List[SearchIndexItem]:
+        """Ranked items for REST. The permission rules are applied in SQL, before
+        ``limit``: ``allowed_features`` (feature ids) and ``allowed_ids_by_type``."""
         from src.repositories import search_repository
         with self._session_factory() as db:
             return search_repository.search_index_items(
-                db, query, limit=limit, types=types, config=self._config(),
+                db, query, limit=limit, types=types, allowed_features=allowed_features,
+                allowed_ids_by_type=allowed_ids_by_type, config=self._config(),
                 engine=self.engine, trgm_threshold=self._trgm_threshold,
             )
 
@@ -427,7 +431,8 @@ class PostgresBackend(SearchBackend):
         from src.repositories import search_repository as repo
         started = time.monotonic()
         stats: Dict[str, Any] = {
-            "status": "done", "upserted": 0, "inserted": 0, "removed": 0, "failed_sources": [],
+            "status": "done", "upserted": 0, "inserted": 0, "removed": 0, "backfilled": 0,
+            "failed_sources": [],
         }
         with PostgresBackend._reconcile_lock:
             try:
@@ -444,10 +449,15 @@ class PostgresBackend(SearchBackend):
                         )
                         # BM25 corpus statistics are fixed at index build time; refresh them after
                         # loading rows (no-op off the lakebase engine).
-                        # BM25 statistics follow the corpus: refresh when documents were added or
-                        # removed. Edits of existing rows wait for the scheduled reindex job, so a
-                        # restart with no new documents doesn't rebuild.
-                        if self._bm25_enabled and (stats["inserted"] or stats["removed"]):
+                        # Rows written before the per-field tsvectors existed get them here,
+                        # in batches (n2_search_field_tsv). Under the reconcile lock.
+                        stats["backfilled"] = self._backfill_field_tsv(repo)
+                        # BM25 statistics follow the corpus: refresh when documents were added,
+                        # removed or backfilled. Edits of existing rows wait for the scheduled
+                        # reindex job, so a restart with no new documents doesn't rebuild.
+                        if self._bm25_enabled and (
+                            stats["inserted"] or stats["removed"] or stats["backfilled"]
+                        ):
                             try:
                                 stats["bm25_refresh"] = self.refresh_bm25_statistics()
                             except Exception as e:
@@ -465,6 +475,26 @@ class PostgresBackend(SearchBackend):
             f"{stats['removed']} stale removed in {stats['seconds']}s."
         )
         return stats
+
+    def _backfill_field_tsv(self, repo) -> int:
+        """Fill the per-field tsvectors of the rows that lack them, one short
+        transaction per batch. Failure is logged, not raised: the rows stay NULL and
+        BM25 skips them (bm25_rank), so the next reconcile retries."""
+        total = 0
+        try:
+            while True:
+                with self._session_factory() as db:
+                    n = repo.backfill_field_tsv(db, repo.FIELD_TSV_BACKFILL_BATCH)
+                total += n
+                if n < repo.FIELD_TSV_BACKFILL_BATCH:
+                    break
+        except Exception as e:
+            logger.warning(
+                f"Search reconcile: per-field tsvector backfill stopped after {total} rows: {e}"
+            )
+        if total:
+            logger.info(f"Search reconcile: backfilled per-field tsvectors for {total} rows.")
+        return total
 
     def _reconcile_sources(self, repo, sources, is_indexable, batch_size, stats) -> None:
         seen_types, seen_ids = set(), set()

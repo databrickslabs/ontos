@@ -465,6 +465,9 @@ class _Prohibition:
     conflict: str
     # A prohibition that only takes effect later: overlapping grants get it as their expiry.
     starts_at: Optional[datetime] = None
+    # An unbound term of a product's Offer: it binds every Agreement (whatever it snapshotted), not the
+    # grants of other Set policies (#1194 review).
+    agreements_only: bool = False
 
 
 def compile_policies(
@@ -489,11 +492,13 @@ def compile_policies(
     candidates: List[Entitlement] = []
     prohibitions: List[_Prohibition] = []
     invalid_policies: Set[str] = set()
+    policy_types: Dict[str, str] = {}
 
     for p in policies:
         norm = odrl.normalize_policy(p.doc)
         uid = norm.get("uid") or p.id or "?"
         conflict = norm.get("conflict") or odrl.SPEC_DEFAULT_CONFLICT
+        policy_types[uid] = norm.get("type") or "Set"
 
         is_offer = norm.get("type") == "Offer"
         for i, rule in enumerate(norm.get("permission") or []):
@@ -510,12 +515,17 @@ def compile_policies(
             src = _rule_ref(p, uid, "prohibition", i, rule)
             if owns is not None and assets.only_elsewhere(rule.get("target"), plan):
                 continue
-            if is_offer and rule.get("assignee") is None:
-                # A product's terms bind its consumers through their Agreements (snapshotted there).
+            scoped = is_offer and rule.get("assignee") is None and bool(p.doc.get(odrl.SUBJECT_KEY))
+            if scoped:
+                # A product's terms bind its consumers: every Agreement — also one concluded before this Offer
+                # version, or on one of the product's tables directly — but not other Set policies' grants.
+                # An Offer without a subject binds everyone (#1194 review).
                 plan.issue(SEVERITY_INFO, "offer_term", f"{src.label()} binds consumers via their Agreements", src, params={"rule": src.label()})
-                continue
+            if is_offer and rule.get("assignee") is None:
+                rule = {**rule, "assignee": EVERYONE}  # An Offer's unbound term: everyone the Offer binds.
             pro = _compile_prohibition(rule, src, conflict, parties, assets, now, plan, abac)
             if pro:
+                pro.agreements_only = scoped
                 prohibitions.append(pro)
         for i, rule in enumerate(norm.get("obligation") or []):
             src = _rule_ref(p, uid, "obligation", i, rule)
@@ -543,6 +553,8 @@ def compile_policies(
         for pro in prohibitions:
             verdict = _overlap(e, pro)
             if verdict is None:
+                continue
+            if pro.agreements_only and e.source is not None and policy_types.get(e.source.policy_uid) != "Agreement":
                 continue
             same_policy = e.source is not None and e.source.policy_uid == pro.source.policy_uid
             if same_policy and pro.conflict == "perm":
@@ -587,14 +599,16 @@ def _apply_abac_semantics(plan: EntitlementPlan, kept: List[Entitlement], candid
     for rule in plan.abac:
         if rule.kind != "column_mask" or (rule.source and rule.source.policy_uid in invalid):
             continue
-        if rule.conflict == "perm" and rule.source and any(
-                e.source and e.source.policy_uid == rule.source.policy_uid
-                and principal_key(e.principal) in {principal_key(p) for p in rule.principals}
-                and any(securable_covers(s, e.securable) or securable_covers(e.securable, s) for s in rule.securables)
-                for e in candidates):
-            plan.issue(SEVERITY_INFO, "mask_overridden",
-                       f"{rule.source.label()}: the policy's own permission overrides the mask (conflict=perm)", rule.source, params={"rule": rule.source.label()})
-            continue
+        if rule.conflict == "perm" and rule.source:
+            own = [e for e in candidates if e.source and e.source.policy_uid == rule.source.policy_uid]
+            # The policy's own permissions override its mask only where they reach: every principal on every securable
+            # of the mask. A mask on main.sales also covers tables other policies grant (any deny wins across
+            # policies), so a permission on one table never drops it (#1196 review).
+            if own and all(any(principal_key(e.principal) == principal_key(p) and securable_covers(e.securable, s)
+                               for e in own) for p in rule.principals for s in rule.securables):
+                plan.issue(SEVERITY_INFO, "mask_overridden",
+                           f"{rule.source.label()}: the policy's own permission overrides the mask (conflict=perm)", rule.source, params={"rule": rule.source.label()})
+                continue
         masks.append(rule)
 
     unconditional = [e for e in kept if e.row_filter is None]
@@ -608,8 +622,11 @@ def _apply_abac_semantics(plan: EntitlementPlan, kept: List[Entitlement], candid
         # Decided per action: an unconditional grant of 'read' moots the filter for read only, never for 'modify'
         # in the same cell (Isaac review). Only the rest of the cell keeps the filter.
         def covered(e: Entitlement) -> bool:
+            # The unconditional grant must also last as long: one that expires first doesn't make the filter moot,
+            # or the merged grant would outlive it with no filter at all (#1196 review).
             return any(principal_key(u.principal) == pkey and securable_covers(u.securable, securable) and
-                       odrl.action_covers(u.action, e.action) for u in unconditional)
+                       odrl.action_covers(u.action, e.action) and _lasts_as_long(u.expires_at, e.expires_at)
+                       for u in unconditional)
         for e in cell:
             if covered(e):
                 out.append(Entitlement(e.principal, e.action, e.securable, e.expires_at, e.advisories, e.source))
@@ -628,6 +645,16 @@ def _apply_abac_semantics(plan: EntitlementPlan, kept: List[Entitlement], candid
         filters.append(AbacRule("row_filter", [first.principal], [securable], "", None, regions[0], first.source))
     plan.abac = masks + filters
     return out
+
+
+def _lasts_as_long(cover: Optional[str], filtered: Optional[str]) -> bool:
+    """Does a grant expiring at ``cover`` last at least as long as one expiring at ``filtered`` (None = never)?"""
+    if cover is None:
+        return True
+    if filtered is None:
+        return False
+    a, b = odrl._to_comparable(cover), odrl._to_comparable(filtered)
+    return isinstance(a, datetime) and isinstance(b, datetime) and a >= b
 
 
 def _rule_ref(p: PolicyInput, uid: str, kind: str, i: int, rule: Dict[str, Any]) -> RuleRef:
@@ -659,7 +686,10 @@ def _compile_permission(rule: Dict[str, Any], src: RuleRef, parties: _Parties, a
         plan.gated.append(GatedRule(src, GATE_ABAC, "action refinement can't be expressed as a static grant"))
         return []
     start, end, rest = _time_window(rule.get("constraint") or [])
-    region = _single_eq(rest, "spatial") if abac and abac.row_filter_function else None
+    # A row filter only filters what a query reads: it can't check what an INSERT / UPDATE writes. Only 'read' takes
+    # this path; any other action with a region stays gated (#1196 review).
+    region = (_single_eq(rest, "spatial") if abac and abac.row_filter_function and odrl.term_key(action) == "read"
+              else None)
     if region is not None:
         problem = _row_filter_problem(assets.resolve(rule.get("target")), abac)
         if problem:
@@ -742,6 +772,9 @@ def _compile_prohibition(rule: Dict[str, Any], src: RuleRef, conflict: str, part
         plan.issue(SEVERITY_INFO, "prohibition_scheduled",
                    f"{src.label()} takes effect at {_iso(scheduled)} — overlapping grants expire then", src, params={"rule": src.label(), "at": _iso(scheduled)})
     column_tag = _single_eq(rest, "ontos:columnTag") if abac and abac.mask_function else None
+    if column_tag is not None and not str(column_tag).partition("=")[0].strip():
+        # "=ssn" names no tag: no mask can match it. Keep the deny (fail closed, #1196 review).
+        column_tag = None
     # Only an exact read prohibition becomes a mask: a broader one (``use``) still denies the other
     # actions it covers, so it keeps the fail-closed treatment below.
     if column_tag is not None and not rule.get("action_refinement") and action == "read":
@@ -766,6 +799,14 @@ def _compile_prohibition(rule: Dict[str, Any], src: RuleRef, conflict: str, part
                    f"{src.label()}: its constraints can't be enforced statically — applied unconditionally", src, params={"rule": src.label()})
     party = parties.resolve(rule.get("assignee"))
     asset = assets.resolve(rule.get("target"))
+    # A target the platform can't match exactly (a wildcard left in the name, a non-UC reference) would deny
+    # nothing: refuse it, never let it lapse silently (#1085 review).
+    loose = sorted(asset.foreign) + sorted(x for x in asset.securables if "*" in x)
+    if loose:
+        plan.issue(SEVERITY_ERROR, "prohibition_target_unenforceable",
+                   f"{src.label()}: {', '.join(loose)} can't be matched exactly — name the catalog, schema or object",
+                   src, params={"rule": src.label(), "targets": ", ".join(loose)})
+        return None
     for what, reason in (("assignee", party.inexact), ("target", asset.inexact)):
         if reason:
             plan.issue(SEVERITY_ERROR, "prohibition_inexact_assignee" if what == "assignee" else "prohibition_inexact_target",

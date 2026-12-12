@@ -437,18 +437,38 @@ export interface DutyStatus {
   note?: string | null;
   can_fulfill: boolean;
   fulfilled_by_assignee_only: boolean;
+  /** Per party, for a duty each assignee fulfils themself (accepting the terms). */
+  parties?: DutyParty[];
+}
+
+export interface DutyParty {
+  /** `user:<email>`, or the raw assignee (e.g. a group) that can't fulfil it. */
+  party: string;
+  fulfilled: boolean;
+  can_be_fulfilled: boolean;
+  fulfilled_by?: string | null;
+  fulfilled_at?: string | null;
+}
+
+/** A rule of an Agreement as its party sees it; ``label`` is the profile label (server-side fallback). */
+export interface AgreementRule {
+  action: string;
+  label?: string;
+  target: OdrlRef;
+  constraint: OdrlConstraint[];
 }
 
 export interface AgreementForParty {
   id: string;
   name: string;
   description?: string | null;
+  version?: string;
   status: AccessStatus;
   policy_type: OdrlPolicyType;
   access_grant_id?: string | null;
-  permissions: { action: string; target: OdrlRef; constraint: OdrlConstraint[] }[];
-  prohibitions: { action: string; target: OdrlRef; constraint: OdrlConstraint[] }[];
-  obligations: { action: string; target: OdrlRef; constraint: OdrlConstraint[] }[];
+  permissions: AgreementRule[];
+  prohibitions: AgreementRule[];
+  obligations: AgreementRule[];
   duties: DutyStatus[];
 }
 

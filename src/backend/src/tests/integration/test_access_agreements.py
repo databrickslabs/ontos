@@ -248,3 +248,212 @@ def test_failed_auto_delivery_keeps_the_release_as_failed(product, db_session: S
     from src.db_models.access_policies import AccessPolicyReleaseDb
     rows = db_session.query(AccessPolicyReleaseDb).filter(AccessPolicyReleaseDb.release_kind == "agreement").all()
     assert [r.status for r in rows] == ["failed"]
+
+
+def test_a_failed_agreement_revocation_is_retried_by_the_sweep(product, db_session: Session):
+    """#1193 review: a failed agreement revocation was never retried, and the sweep skipped its grants.
+    It's retried even when nothing has expired (the grant was revoked early)."""
+    policies = AccessPoliciesManager(attribute_sources=[])
+    rm = PolicyReleaseManager(policies)
+    _, grant = _approve(db_session, product)
+    agreement = _agreement(db_session, grant)
+    AgreementService(policies).deliver(db_session, [agreement], ADMIN, _delivery(FakeGrants()))
+    AgreementService(policies).retire_for_grant(db_session, grant.id, ADMIN, "revoked")
+
+    class Refuses(FakeGrants):
+        def apply_revoke(self, data, dry_run=False):
+            super().apply_revoke(data, dry_run)
+            return {"success": False, "error": "PERMISSION_DENIED"}
+
+    failed = AgreementService(policies).deliver(db_session, [agreement], ADMIN, _delivery(Refuses()), revoke=True)
+    assert failed.status == "failed"
+    assert any(x["securable_name"] == "main.sales.orders" for x in rm.ledger(db_session, "uc"))
+    retried = rm.revoke_expired(db_session, "uc", "system", _delivery(FakeGrants()))
+    assert retried.id == failed.id and retried.status == "applied"
+    assert not any(x["securable_name"] == "main.sales.orders" for x in rm.ledger(db_session, "uc"))
+
+
+def test_a_requester_never_approves_their_own_grant_without_a_waiver_on_record(product, db_session: Session):
+    """#1193 review (#1776 rule): ana requests MANAGE and approves it herself. Refused unless she is an Ontos Admin;
+    the admin waiver is recorded on the Agreement's timeline."""
+    from src.controller.access_grants_manager import OwnAccessRequestError
+    from src.db_models.comments import CommentDb
+    req = AccessGrantRequestDb(requester_email=REQUESTER, entity_type="catalog", entity_id="main",
+                               entity_name="main", requested_duration_days=30, permission_level="MANAGE", status="pending")
+    db_session.add(req)
+    db_session.flush()
+    payload = AccessGrantHandlePayload(request_id=req.id, approved=True)
+    with pytest.raises(OwnAccessRequestError):
+        AccessGrantsManager().handle_request(db_session, REQUESTER.lower(), payload)
+    assert db_session.query(AccessPolicyDb).filter(AccessPolicyDb.policy_type == "Agreement").count() == 0
+    _, grant = AccessGrantsManager().handle_request(db_session, REQUESTER.lower(), payload, admin=True)
+    agreement = _agreement(db_session, grant)
+    notes = [c.comment for c in db_session.query(CommentDb).filter(CommentDb.entity_id == agreement.id).all()]
+    assert any("Separation of duties waived" in n for n in notes)
+
+
+def test_revoking_one_of_two_overlapping_grants_hands_the_grant_to_the_other(product, db_session: Session):
+    """#1193 review: grant A (product, 300 days) and B (table, 1 day) for ana. Revoking A shipped nothing and the
+    ledger kept A's expiry and provenance, so B's expiry never revoked SELECT. Now the ledger moves to B."""
+    from datetime import datetime, timedelta, timezone
+    policies = AccessPoliciesManager(attribute_sources=[])
+    rm = PolicyReleaseManager(policies)
+    svc = AgreementService(policies)
+    _, a = _approve(db_session, product, duration=300)
+    req = AccessGrantRequestDb(requester_email=REQUESTER, entity_type="table", entity_id="main.sales.orders",
+                               entity_name="orders", requested_duration_days=1, permission_level="READ", status="pending")
+    db_session.add(req)
+    db_session.flush()
+    _, b = AccessGrantsManager().handle_request(db_session, ADMIN, AccessGrantHandlePayload(request_id=req.id, approved=True))
+    svc.deliver(db_session, [_agreement(db_session, a), _agreement(db_session, b)], ADMIN, _delivery(FakeGrants()))
+
+    def select():
+        return [x for x in rm.ledger(db_session, "uc") if x["securable_name"] == "main.sales.orders" and x["privilege"] == "SELECT"]
+    assert select()[0]["expires_at"][:10] == a.expires_at.date().isoformat()
+
+    agreement_a = _agreement(db_session, a)
+    svc.retire_for_grant(db_session, a.id, ADMIN, "revoked")
+    rel = svc.deliver(db_session, [agreement_a], ADMIN, _delivery(FakeGrants()), revoke=True)
+    assert rel is not None and rel.status == "applied"
+    row = select()[0]
+    assert row["expires_at"][:10] == b.expires_at.date().isoformat()  # B's expiry now
+    assert {x["policy_uid"] for x in row["sources"]} == {_agreement(db_session, b).uid}
+    grants = FakeGrants()
+    rm.revoke_expired(db_session, "uc", "system", _delivery(grants), now=datetime.now(timezone.utc) + timedelta(days=2))
+    assert ("revoke", "Ana@Example.com".lower(), "main.sales.orders", ("SELECT",)) in [
+        (c[0], c[1].lower(), c[2], c[3]) for c in grants.calls]
+    assert select() == []
+
+
+def test_a_failed_provisioning_is_discarded_when_the_grant_ends(product, db_session: Session):
+    """#1193 review (Direct): provisioning failed on SELECT, the grant was revoked, and re-delivering the failed
+    release granted USE + SELECT for a retired Agreement."""
+    from src.controller.access_policies_manager import AccessPolicyError
+    policies = AccessPoliciesManager(attribute_sources=[])
+    rm = PolicyReleaseManager(policies)
+    svc = AgreementService(policies)
+
+    class FailsSelect(FakeGrants):
+        def apply_grant(self, data, dry_run=False):
+            super().apply_grant(data, dry_run)
+            return {"success": "SELECT" not in data["privileges"]}
+
+    _, grant = _approve(db_session, product)
+    agreement = _agreement(db_session, grant)
+    failed = svc.deliver(db_session, [agreement], ADMIN, _delivery(FailsSelect()))
+    assert failed.status == "failed"
+    svc.retire_for_grant(db_session, grant.id, ADMIN, "revoked")
+    assert rm.require(db_session, failed.id).status == "discarded"
+    grants = FakeGrants()
+    with pytest.raises(AccessPolicyError):
+        rm.deliver(db_session, failed.id, ADMIN, _delivery(grants))
+    failed.status = "failed"  # even if it were still open: an ended Agreement is never provisioned
+    db_session.flush()
+    with pytest.raises(AccessPolicyError) as e:
+        rm.deliver(db_session, failed.id, ADMIN, _delivery(grants))
+    assert e.value.code == "agreement_not_active" and grants.calls == []
+
+
+def test_a_runbook_confirmed_after_the_grant_ended_is_revoked(product, db_session: Session):
+    """#1193 review (Manual / Indirect): confirming a provisioning runbook after the grant was revoked recorded
+    active grants for a retired Agreement, and no revocation followed."""
+    policies = AccessPoliciesManager(attribute_sources=[])
+    rm = PolicyReleaseManager(policies)
+    svc = AgreementService(policies)
+    git = SimpleNamespace(is_cloned=True, save_yaml=lambda *a, **k: True)
+    indirect = DeliveryService(settings=SimpleNamespace(DELIVERY_DIRECT_DRY_RUN=False), git_service=git)
+    indirect.get_active_modes = lambda: [DeliveryMode.INDIRECT]
+    _, grant = _approve(db_session, product)
+    agreement = _agreement(db_session, grant)
+    delivered = svc.deliver(db_session, [agreement], ADMIN, indirect)
+    assert delivered.status == "delivered"
+    svc.retire_for_grant(db_session, grant.id, ADMIN, "revoked")
+    assert svc.deliver(db_session, [agreement], ADMIN, indirect, revoke=True) is None  # nothing tracked yet
+    rm.confirm_applied(db_session, delivered.id, ADMIN, "CI ran it")
+    assert any(x["securable_name"] == "main.sales.orders" for x in rm.ledger(db_session, "uc"))
+    grants = FakeGrants()
+    out = rm.revoke_expired(db_session, "uc", "system", _delivery(grants))  # the queued revocation ships
+    assert out is not None and out.status == "applied"
+    assert not any(x["securable_name"] == "main.sales.orders" for x in rm.ledger(db_session, "uc"))
+
+
+def test_an_agreement_release_ships_pending_masks_on_what_it_grants(product, db_session: Session, monkeypatch):
+    """#1196 review: a Set policy masks pii for contractors on main.sales, not delivered yet. An Agreement for
+    contractors on main.sales.orders shipped its grant auto-approved, and the mask waited for a policy release."""
+    from src.common.odrl_compiler import AbacConfig
+    from src.common import uc_policy_adapter as uc
+    from src.controller import access_policy_releases_manager as arm
+    from src.controller.access_policies_manager import KIND_POLICY
+    from src.models.access_policies import AccessPolicyCreate
+    monkeypatch.setattr(arm, "abac_config", lambda: AbacConfig(mask_function="gov.abac.mask"))
+    policies = AccessPoliciesManager(attribute_sources=[])
+
+    def active(name, policy_type, rules):
+        row = policies.create(db_session, KIND_POLICY, AccessPolicyCreate(name=name, policy_type=policy_type, rules=rules), ADMIN)
+        for st, who in (("under_review", ADMIN), ("approved", "steward@example.com"), ("active", "steward@example.com")):
+            policies.change_status(db_session, KIND_POLICY, row.id, st, who)
+        return row
+    active("Mask pii", "Set", {"prohibition": [{"target": "uc:main.sales", "action": "read", "assignee": "group:contractors",
+                                                "constraint": [{"leftOperand": "ontos:columnTag", "operator": "eq",
+                                                                "rightOperand": "pii=ssn"}]}]})
+    deal = active("Contractors deal", "Agreement", {"permission": [
+        {"target": "uc:main.sales.orders", "action": "read", "assignee": "group:contractors", "assigner": f"user:{ADMIN}"}]})
+    rel = AgreementService(policies).prepare_release(db_session, [deal], ADMIN)
+    kinds = {(g["securable_type"], g["privilege"]) for g in rel.changes["add"]}
+    assert ("table", "SELECT") in kinds and (uc.ABAC_POLICY, "COLUMN_MASK") in kinds
+    assert rel.changes["sql"][0].startswith("CREATE POLICY")  # the restriction goes first
+
+
+def test_an_agreement_release_grants_a_volume_port_as_a_volume(db_session: Session):
+    """#1193 review: the agreement compile had no object-kind resolver, so a volume port shipped GRANT SELECT ON TABLE."""
+    dp = DataProductDb(id=str(uuid.uuid4()), name="Files", version="1.0.0", status="active")
+    db_session.add(dp)
+    db_session.flush()
+    db_session.add(OutputPortDb(product_id=dp.id, name="raw", version="1.0.0", asset_type="volume",
+                                asset_identifier="main.files.raw", status="active"))
+    db_session.flush()
+    _, grant = _approve(db_session, dp)
+    rel = AgreementService(AccessPoliciesManager(attribute_sources=[])).prepare_release(db_session, [_agreement(db_session, grant)], ADMIN)
+    raw = {(g["securable_type"], g["privilege"]) for g in rel.changes["add"] if g["securable_name"] == "main.files.raw"}
+    assert raw == {("volume", "READ_VOLUME")}
+    assert any("ON VOLUME" in line for line in rel.changes["sql"])
+
+
+def test_the_expiry_batch_retires_agreements_and_ships_their_revocation(product, db_session: Session, monkeypatch):
+    from datetime import datetime, timedelta, timezone
+    _, grant = _approve(db_session, product)
+    agreement = _agreement(db_session, grant)
+    from src.db_models.access_grants import AccessGrantDb
+    row = db_session.get(AccessGrantDb, grant.id)
+    row.expires_at = datetime.now(timezone.utc) - timedelta(minutes=1)
+    db_session.flush()
+    shipped = []
+    monkeypatch.setattr(access_agreements, "auto_deliver",
+                        lambda db, rows, user, revoke: shipped.append(([r.id for r in rows], user, revoke)))
+    monkeypatch.setattr(db_session, "commit", db_session.flush)
+    AccessGrantsManager().check_and_process_expirations(db_session)
+    db_session.refresh(agreement)
+    assert agreement.status == "retired"
+    assert shipped == [([agreement.id], "system", True)]
+
+
+def test_auto_delivery_ships_or_notes_that_no_delivery_mode_is_enabled(product, db_session: Session, monkeypatch):
+    from src.common.config import get_settings
+    from src.db_models.comments import CommentDb
+    monkeypatch.setattr(get_settings(), "ACCESS_AGREEMENTS_AUTO_DELIVER", True, raising=False)
+    monkeypatch.setattr(db_session, "commit", db_session.flush)
+    monkeypatch.setattr(db_session, "rollback", db_session.expire_all)
+    _, grant = _approve(db_session, product)
+    agreement = _agreement(db_session, grant)
+    none = _delivery(FakeGrants())
+    none.get_active_modes = lambda: []
+    monkeypatch.setattr(access_agreements, "_delivery_service", lambda: none)
+    access_agreements.auto_deliver(db_session, [agreement], ADMIN, revoke=False)
+    notes = [c.comment for c in db_session.query(CommentDb).filter(CommentDb.entity_id == agreement.id).all()]
+    assert any("No Delivery Mode is enabled" in n for n in notes)
+    grants = FakeGrants()
+    monkeypatch.setattr(access_agreements, "_delivery_service", lambda: _delivery(grants))
+    access_agreements.auto_deliver(db_session, [agreement], ADMIN, revoke=False)
+    from src.db_models.access_policies import AccessPolicyReleaseDb
+    rows = db_session.query(AccessPolicyReleaseDb).filter(AccessPolicyReleaseDb.release_kind == "agreement").all()
+    assert [r.status for r in rows] == ["applied"] and any(c[0] == "grant" for c in grants.calls)

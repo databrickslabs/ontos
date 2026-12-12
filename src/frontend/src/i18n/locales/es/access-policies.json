@@ -134,7 +134,7 @@
     "incompleteRules": "Algunas reglas están incompletas",
     "offerFor": "Condiciones del producto de datos",
     "offerForNone": "No vinculada a un producto",
-    "offerForHint": "Cada acuerdo celebrado para este producto (solicitud de acceso aprobada) hereda las prohibiciones y obligaciones de esta oferta. Una oferta por sí misma no concede acceso a nadie.",
+    "offerForHint": "Cada acuerdo celebrado para este producto (solicitud de acceso aprobada) hereda las prohibiciones y obligaciones de esta oferta. Una oferta por sí misma no concede acceso a nadie. Sus prohibiciones también vinculan los acuerdos celebrados antes y las concesiones sobre las tablas del producto; sin producto, vinculan a todos.",
     "groups": "Grupos",
     "groupsPlaceholder": "Añade grupos (búsqueda en el directorio si está configurada)…",
     "users": "Usuarios",
@@ -407,7 +407,10 @@
     "open": "Abierto",
     "note": "Nota (opcional)",
     "failed": "No se pudo cumplir el deber",
-    "done": "{{duty}} cumplido"
+    "done": "{{duty}} cumplido",
+    "partyAccepted": "{{party}}: aceptado",
+    "partyWaiting": "{{party}}: aún no aceptado",
+    "partyCannot": "{{party}}: un grupo no puede aceptar — solo un usuario con nombre"
   },
   "terms": {
     "title": "Condiciones de uso",
@@ -495,7 +498,7 @@
     "expiring_outside_scope": "{{count}} concesión(es) con plazo quedan fuera del alcance del destino; siguen rastreadas aquí hasta que caduquen y se revoquen",
     "foreign_target": "{{rule}}: {{target}} no es un objeto protegible de Unity Catalog ni de Snowflake; se omite",
     "inheritance": "Herencia: {{detail}}",
-    "ledger_changed": "El registro de concesiones cambió desde que se compiló este release y el release enviaría ahora cambios sin revisar; devuélvelo a borrador y vuelve a compilarlo",
+    "ledger_changed": "Las políticas o el registro de concesiones cambiaron desde que se aprobó esta versión, que ahora entregaría cambios no aprobados — devuélvala a borrador y vuelva a compilarla",
     "live_grants_unreadable": "Las concesiones actuales aún no se pueden leer desde {{system}}",
     "logical_empty": "La restricción lógica '{{operator}}' necesita al menos un operando",
     "mask_overridden": "{{rule}}: el propio permiso de la política prevalece sobre la máscara (conflict=perm)",
@@ -569,7 +572,12 @@
     "used_by_active": "Aún utilizado por políticas activas (márcalas como obsoletas o redirígelas primero): {{names}}",
     "version_exists": "La versión {{version}} ya existe en esta familia",
     "parent_not_active": "La política padre {{parent}} no tiene una versión activa: actívela primero o deje de heredar de ella",
-    "connection_user_names_collide": "user_names tiene principals que solo difieren en mayúsculas, o dos principals en un mismo NAME de Snowflake: asigne a cada principal su propio NAME"
+    "connection_user_names_collide": "user_names tiene principals que solo difieren en mayúsculas, o dos principals en un mismo NAME de Snowflake: asigne a cada principal su propio NAME",
+    "release_changed": "Esta versión cambió después de aprobarse — devuélvala a borrador, vuelva a compilarla y revísela de nuevo",
+    "release_not_approved": "Esta versión no tiene constancia de lo que se aprobó — devuélvala a borrador, vuelva a compilarla y revísela de nuevo",
+    "agreement_not_active": "Esta versión aprovisiona un acuerdo que ya no está activo ({{names}}) — descártela",
+    "manage_grant": "{{rule}}: 'ontos:manage' se compila como MANAGE — el beneficiario puede conceder y revocar privilegios sobre él",
+    "prohibition_target_unenforceable": "{{rule}}: {{targets}} no se puede asociar con exactitud — indique el catálogo, el esquema o el objeto"
   },
   "profile": {
     "actions": {

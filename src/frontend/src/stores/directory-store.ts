@@ -84,7 +84,30 @@ export function usersOfTeams(teams: TeamRow[]): Principal[] {
   return Array.from(byId.values()).sort((a, b) => a.display_name.localeCompare(b.display_name));
 }
 
+/**
+ * The users to suggest without a directory: the reviewer-picker's source
+ * (`/api/knowledge/principals/suggest`, read-only on semantic-models, #1783).
+ * Teams are read only when that is refused, so their read access isn't widened.
+ */
 async function loadKnownUsers(): Promise<Principal[]> {
+  try {
+    const res = await fetch('/api/knowledge/principals/suggest?limit=200');
+    if (res.ok) {
+      const users = await res.json();
+      if (Array.isArray(users)) {
+        return users.map((u: { email?: string; display_name?: string }): Principal => {
+          const email = (u.email ?? '').trim();
+          const name = (u.display_name ?? '').trim();
+          return {
+            type: 'user', id: email, display_name: name || email,
+            sub_label: name && name !== email ? email : null,
+          };
+        }).filter((p) => p.id);
+      }
+    }
+  } catch {
+    // fall through to the teams
+  }
   try {
     const res = await fetch('/api/teams');
     if (!res.ok) return [];

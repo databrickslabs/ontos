@@ -531,15 +531,19 @@ export default function ConceptDetailView() {
       setReviewerEmail(null);
       setReviewNotes('');
       let workflowId: string | null = null;
-      try {
-        const res = await get<{ id?: string }>(
-          '/api/workflows/for-trigger/for_request_status_change?entity_type=ontology_concept',
-        );
-        // Mirror the hook's null-on-error contract: 404 (no workflow) and any
-        // other error both mean "no wizard, go direct".
-        workflowId = res.data?.id ?? null;
-      } catch {
-        workflowId = null;
+      // The wizard lookup needs semantic-models write. A read-only author (#1783)
+      // skips it and gets the plain submit dialog, which has the same banner and reviewer.
+      if (canWrite) {
+        try {
+          const res = await get<{ id?: string }>(
+            '/api/workflows/for-trigger/for_request_status_change?entity_type=ontology_concept',
+          );
+          // Mirror the hook's null-on-error contract: 404 (no workflow) and any
+          // other error both mean "no wizard, go direct".
+          workflowId = res.data?.id ?? null;
+        } catch {
+          workflowId = null;
+        }
       }
       if (workflowId) {
         setWizardWorkflowId(workflowId);
@@ -814,8 +818,11 @@ export default function ConceptDetailView() {
   // shortcuts were removed: they let users skip the review decision (and now
   // hit the approval-bypass gate anyway). Full lifecycle visibility is provided
   // by the StatusProgressBar below instead.
+  // The author of a draft (its owners, or its creator when it has none) may
+  // submit it for review without write access (#1783). Nothing else changes.
+  const isConceptAuthor = concept.viewer_is_author === true;
   const nextStepStatuses =
-    canWrite && collection?.is_editable
+    (canWrite || (isConceptAuthor && currentStatus === 'draft')) && collection?.is_editable
       ? reachableStatuses(currentStatus).filter((s) => s.isNextStep)
       : [];
   const requestTransitions: ConceptTransitionItem[] = nextStepStatuses;

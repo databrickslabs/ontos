@@ -115,6 +115,8 @@ export interface OntologyConcept {
   // Lifecycle timestamps
   created_at?: string;
   created_by?: string;
+  /** Set by the server: the caller authored this concept (a Business Owner, or its creator when it has none). */
+  viewer_is_author?: boolean;
   updated_at?: string;
   updated_by?: string;
   published_at?: string;

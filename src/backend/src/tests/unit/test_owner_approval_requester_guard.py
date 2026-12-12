@@ -142,3 +142,37 @@ def test_other_approvals_keep_their_rules(db_session):
     execution = _paused_execution(db_session, 'DataSteward')
 
     assert _authorize(db_session, execution, 'rita@example.com')
+
+
+def _reviewed_execution(db, reviewer_email, requester='rita@example.com'):
+    """A concept review paused at the 'reviewer' step (#1783)."""
+    execution = _paused_execution(db, 'reviewer', requester=requester)
+    execution.trigger_context = json.dumps({
+        'user_email': requester,
+        'entity_type': 'ontology_concept',
+        'entity_data': {'reviewer_email': reviewer_email} if reviewer_email else {},
+    })
+    db.flush()
+    return execution
+
+
+def test_the_requester_cannot_decide_a_reviewer_step_nobody_was_picked_for(db_session):
+    """No reviewer picked: the approval is the stewards' and admins' (an owner
+    approval), so the requester who holds those roles can't decide it."""
+    execution = _reviewed_execution(db_session, reviewer_email=None)
+
+    with pytest.raises(HTTPException) as e:
+        _authorize(db_session, execution, 'Rita@example.com')
+
+    assert e.value.detail['code'] == 'own_owner_approval'
+
+
+def test_the_requester_can_decide_a_reviewer_step_with_a_picked_reviewer(db_session):
+    """A reviewer picked by the requester is not an owner approval (unchanged)."""
+    execution = _reviewed_execution(db_session, reviewer_email='steward@example.com')
+
+    try:
+        _authorize(db_session, execution, 'Rita@example.com')
+    except HTTPException as e:
+        # other refusals may apply to a non-approver; this one must not
+        assert not (isinstance(e.detail, dict) and e.detail.get('code') == 'own_owner_approval')

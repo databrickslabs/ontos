@@ -168,3 +168,46 @@ def resolve_domain_owner_emails(db: Session, entity_type: str, entity_id: str) -
         logger.warning("No owners for the domain(s) of %s %s: %s",
                        kind, entity_id, ', '.join(domain_ids))
     return emails
+
+
+def suggest_user_principals(db: Session, query: str, limit: int) -> list[dict]:
+    """Users a reviewer can be picked from: team members, then active business owners (#1783).
+
+    Matches ``query`` case-insensitively on the e-mail or the display name,
+    de-duplicated by e-mail, at most ``limit``. Returns ``{email, display_name}``.
+    """
+    from src.db_models.business_owners import BusinessOwnerDb
+    from src.db_models.teams import TeamMemberDb
+
+    needle = (query or '').strip().lower()
+    found: dict[str, dict] = {}
+
+    def _offer(email: str | None, name: str | None) -> None:
+        email = (email or '').strip()
+        if not email or len(found) >= limit:
+            return
+        key = email.lower()
+        if key in found:
+            if name and found[key]['display_name'] == found[key]['email']:
+                found[key]['display_name'] = name
+            return
+        if needle and needle not in key and needle not in (name or '').lower():
+            return
+        found[key] = {'email': email, 'display_name': name or email}
+
+    for (identifier,) in (
+        db.query(TeamMemberDb.member_identifier)
+        .filter(TeamMemberDb.member_type == 'user')
+        .order_by(TeamMemberDb.member_identifier)
+        .all()
+    ):
+        _offer(identifier, None)
+    for email, name in (
+        db.query(BusinessOwnerDb.user_email, BusinessOwnerDb.user_name)
+        .filter(BusinessOwnerDb.is_active.is_(True))
+        .order_by(BusinessOwnerDb.user_email)
+        .all()
+    ):
+        _offer(email, name)
+    return list(found.values())
+

@@ -1637,12 +1637,18 @@ def _is_own_owner_approval(
     if execution is None or not step_id or not execution.trigger_context:
         return False
     try:
-        requester = (json.loads(execution.trigger_context) or {}).get('user_email')
+        trigger = json.loads(execution.trigger_context) or {}
     except (TypeError, ValueError):
         return False
+    requester = trigger.get('user_email') if isinstance(trigger, dict) else None
     caller = {(user_info.email or '').lower(), (user_info.username or '').lower()} - {''}
     if not requester or requester.lower() not in caller:
         return False
+    # A 'reviewer' step with no reviewer picked falls back to the domain owners,
+    # else the stewards and admins (#1783): an owner approval, so the requester
+    # can't decide it
+    entity_data = trigger.get('entity_data') if isinstance(trigger.get('entity_data'), dict) else {}
+    reviewer_picked = bool((entity_data or {}).get('reviewer_email'))
     step = db.query(WorkflowStepDb).filter(
         WorkflowStepDb.workflow_id == execution.workflow_id,
         WorkflowStepDb.step_id == step_id,
@@ -1654,7 +1660,8 @@ def _is_own_owner_approval(
     approvers = config.get('approvers') if isinstance(config, dict) else None
     tokens = str(approvers or '').split(',')
     return any(
-        t.strip().lower().replace(' ', '').replace('_', '') in _OWNER_APPROVER_TOKENS
+        (norm := t.strip().lower().replace(' ', '').replace('_', '')) in _OWNER_APPROVER_TOKENS
+        or (norm == 'reviewer' and not reviewer_picked)
         for t in tokens
     )
 

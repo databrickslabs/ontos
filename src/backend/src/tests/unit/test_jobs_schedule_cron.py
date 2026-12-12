@@ -49,7 +49,13 @@ def _wf_def(mgr):
     return mgr._get_workflow_definition(WF, job_cluster_id=None)
 
 
-@pytest.mark.parametrize("expr", ["0 30 2 * * ?", "0 0 */6 * * ? *", "  0 15 3 ? * MON  "])
+@pytest.mark.parametrize("expr", [
+    "0 30 2 * * ?", "0 0 */6 * * ? *", "  0 15 3 ? * MON  ",
+    "0 0 * * * ?",         # hourly: the minimum interval
+    "0 30 * * * ?",        # hourly at :30
+    "0 0 9-17 ? * MON-FRI",
+    "0 0 0/2 * * ?",       # every 2 hours
+])
 def test_valid_quartz_expressions(expr):
     assert validate_quartz_cron(expr) == " ".join(expr.split())
 
@@ -58,6 +64,38 @@ def test_valid_quartz_expressions(expr):
 def test_invalid_expressions_are_rejected(expr):
     with pytest.raises(ValueError, match="Quartz"):
         validate_quartz_cron(expr)
+
+
+@pytest.mark.parametrize("expr", [
+    "0 0 25 * * ?",        # hour out of range
+    "0 0 12 * * *",        # neither day-of-month nor day-of-week is '?'
+    "0 0 12 ? * ?",        # both are '?'
+    "0 0 12 ? 13 ?",       # month out of range (6-field with a bad token)
+    "abc 0 12 * * ?",      # not a number
+    "0 0 12 L * ?",        # L/W/# not accepted
+])
+def test_unschedulable_fields_are_rejected_without_echoing_them(expr):
+    with pytest.raises(jm.ScheduleCronError) as exc:
+        validate_quartz_cron(expr)
+    assert exc.value.code == "jobs_schedule_cron_invalid"
+    assert "invalid" in str(exc.value) or "must set" in str(exc.value)
+    assert expr not in str(exc.value)
+
+
+@pytest.mark.parametrize("expr", [
+    "* * * * * ?",         # every second (six fields, the every-second example)
+    "0 * * * * ?",         # every minute
+    "0 */30 * * * ?",      # every 30 minutes
+    "0 0,30 * * * ?",      # twice an hour
+    "0 5-10 * * * ?",      # several minutes per hour
+    "0/30 0 * * * ?",      # seconds not fixed: fires every 30 seconds
+])
+def test_more_often_than_hourly_is_rejected_with_its_own_code(expr):
+    with pytest.raises(jm.ScheduleCronError) as exc:
+        validate_quartz_cron(expr)
+    assert exc.value.code == "jobs_schedule_cron_too_frequent"
+    assert "hourly" in str(exc.value)
+    assert expr not in str(exc.value)
 
 
 def test_invalid_schedule_error_has_a_code_and_does_not_echo_the_input():
@@ -96,6 +134,33 @@ def test_route_maps_an_invalid_schedule_to_a_coded_400():
     assert exc.value.status_code == 400
     assert exc.value.detail["code"] == "jobs_schedule_cron_invalid"
     assert "secret-token" not in str(exc.value.detail)
+
+
+def test_route_maps_a_too_frequent_schedule_to_a_400_with_its_code():
+    import asyncio
+
+    from fastapi import HTTPException
+
+    from src.models.workflow_configurations import WorkflowConfigurationUpdate
+    from src.routes import jobs_routes
+
+    manager = MagicMock()
+    manager.update_workflow_configuration.side_effect = jm.ScheduleCronError(
+        "schedule_cron fires more often than hourly; the minimum interval is 1 hour",
+        code="jobs_schedule_cron_too_frequent")
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(jobs_routes.update_workflow_configuration(
+            workflow_id=WF,
+            config_update=WorkflowConfigurationUpdate(configuration={"schedule_cron": "0 * * * * ?"}),
+            request=MagicMock(), db=MagicMock(), audit_manager=MagicMock(),
+            current_user=MagicMock(), jobs_manager=manager, _=True,
+        ))
+    assert exc.value.status_code == 400
+    assert exc.value.detail == {
+        "code": "jobs_schedule_cron_too_frequent",
+        "message": "schedule_cron fires more often than hourly; the minimum interval is 1 hour",
+        "params": {},
+    }
 
 
 def test_yaml_schedule_is_the_default(mgr, saved):

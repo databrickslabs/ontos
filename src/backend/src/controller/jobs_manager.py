@@ -44,17 +44,91 @@ class ScheduleCronError(ValueError):
     never echoes the submitted value."""
     code = "jobs_schedule_cron_invalid"
 
+    def __init__(self, message: str, code: Optional[str] = None):
+        super().__init__(message)
+        if code:
+            self.code = code
+
+
+# Local validator (kept in this module; not shared with any other stack).
+# Quartz syntax per field: "*", "N", "N-M", "N/S", "*/S", and comma lists of those,
+# with month and day-of-week names. L, W and # are not accepted (stricter than Quartz).
+# A schedule must fire at most once an hour: seconds and minutes are single values.
+_QUARTZ_RANGES = {
+    "second": (0, 59), "minute": (0, 59), "hour": (0, 23),
+    "day_of_month": (1, 31), "month": (1, 12), "day_of_week": (1, 7), "year": (1970, 2099),
+}
+_QUARTZ_NAMES = {
+    "month": {m: i for i, m in enumerate(
+        ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"], 1)},
+    "day_of_week": {d: i for i, d in enumerate(["SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"], 1)},
+}
+_QUARTZ_SHAPE_MESSAGE = (
+    "schedule_cron must be a Quartz cron expression with 6 or 7 fields "
+    "(e.g. '0 30 2 * * ?')"
+)
+_CRON_TOO_FREQUENT = "jobs_schedule_cron_too_frequent"
+_NUMBER = re.compile(r"[0-9]+")
+
+
+def _quartz_value(token: str, lo: int, hi: int, names: Dict[str, int]) -> Optional[int]:
+    if token.upper() in names:
+        return names[token.upper()]
+    if _NUMBER.fullmatch(token) and lo <= int(token) <= hi:
+        return int(token)
+    return None
+
+
+def _quartz_field_ok(field: str, lo: int, hi: int, names: Dict[str, int]) -> bool:
+    for item in field.split(","):
+        base, _, step = item.partition("/")
+        if step and (not _NUMBER.fullmatch(step) or int(step) < 1):
+            return False
+        if base == "*":
+            continue
+        start, dash, end = base.partition("-")
+        bounds = [start, end] if dash else [start]
+        values = [_quartz_value(b, lo, hi, names) for b in bounds]
+        if any(v is None for v in values):
+            return False
+        if dash and values[0] > values[1]:
+            return False
+    return True
+
 
 def validate_quartz_cron(expr: str) -> str:
-    """Light shape check (Databricks validates the expression itself): 6 or 7
-    whitespace-separated Quartz fields (seconds first, optional year)."""
+    """Validate a Quartz cron expression (6 or 7 fields, seconds first, optional year)
+    and check that it fires at most once an hour. Returns the normalised expression.
+
+    Rejects: wrong field count, unknown or out-of-range values, both or neither of
+    day-of-month and day-of-week set to '?', and any seconds or minutes field that
+    is not a single value (for example '* * * * * ?' or '0 */30 * * * ?'). Messages
+    name the field, never the submitted value.
+    """
     if not isinstance(expr, str):
         raise ScheduleCronError("schedule_cron must be a string")
     fields = expr.split()
     if len(fields) not in (6, 7):
+        raise ScheduleCronError(_QUARTZ_SHAPE_MESSAGE)
+    second, minute, hour, dom, month, dow, *rest = fields
+    values = {
+        "second": second, "minute": minute, "hour": hour, "day_of_month": dom,
+        "month": month, "day_of_week": dow, "year": rest[0] if rest else "*",
+    }
+    for name, field in values.items():
+        if field == "?" and name in ("day_of_month", "day_of_week"):
+            continue
+        lo, hi = _QUARTZ_RANGES[name]
+        if field == "?" or not _quartz_field_ok(field, lo, hi, _QUARTZ_NAMES.get(name, {})):
+            raise ScheduleCronError(f"schedule_cron has an invalid {name.replace('_', '-')} field")
+    if (dom == "?") == (dow == "?"):
         raise ScheduleCronError(
-            "schedule_cron must be a Quartz cron expression with 6 or 7 fields "
-            "(e.g. '0 30 2 * * ?')"
+            "schedule_cron must set exactly one of day-of-month and day-of-week to '?'"
+        )
+    if not (_NUMBER.fullmatch(second) and _NUMBER.fullmatch(minute)):
+        raise ScheduleCronError(
+            "schedule_cron fires more often than hourly; the minimum interval is 1 hour",
+            code=_CRON_TOO_FREQUENT,
         )
     return " ".join(fields)
 

@@ -1,4 +1,5 @@
 """UC ABAC strategy: column masks and row filters compiled from ODRL constraints (Phase 3)."""
+import enum
 from datetime import datetime, timezone
 
 import pytest
@@ -97,6 +98,10 @@ def test_row_filter_sends_the_same_sql_literal_through_the_sdk_and_the_sql_text(
         "MATCH COLUMNS has_tag('region') AS c USING COLUMNS (c, 'EU');")
 
 
+class _Region(enum.IntEnum):
+    EU = 1
+
+
 @pytest.mark.parametrize("value, literal", [
     ("EU", "'EU'"),
     ("5", "'5'"),  # a string stays a string, even when it looks like a number
@@ -106,8 +111,9 @@ def test_row_filter_sends_the_same_sql_literal_through_the_sdk_and_the_sql_text(
     (-2.5, "-2.5"),
     (True, "TRUE"),
     (False, "FALSE"),
-    (None, "NULL"),
+    (_Region.EU, "1"),  # an int subclass: its number, not its repr
     (float("nan"), "'nan'"),  # not a SQL number: quoted, never a bare word
+    (float("inf"), "'inf'"),
 ])
 def test_constants_follow_the_sql_literal_rules_on_both_paths(value, literal):
     from databricks.sdk.service.catalog import FunctionArgument
@@ -121,6 +127,24 @@ def test_constants_follow_the_sql_literal_rules_on_both_paths(value, literal):
     assert _abac_policy_info(spec).row_filter.using[1] == FunctionArgument(constant=literal)
     assert uc.abac_create_sql(spec).endswith(f"USING COLUMNS (c, {literal});")
     assert spec["using"][1]["constant"] is value  # not rewritten in place
+
+
+def test_a_row_filter_without_a_value_is_refused_not_sent_as_null():
+    """NULL is a literal (sql_literal(None)), but a NULL row filter hides every row without an error."""
+    from src.controller.grant_manager import GrantManager, _abac_policy_info
+    from types import SimpleNamespace
+
+    assert uc.sql_literal(None) == "NULL"
+    spec = {**uc.build_abac(_plan(REGION), ABAC)[0].spec}
+    spec["using"] = [{"alias": "c"}, {"constant": None}]
+    with pytest.raises(ValueError):
+        uc.abac_create_sql(spec)
+    with pytest.raises(ValueError):
+        _abac_policy_info(spec)
+    created = []
+    gm = GrantManager.__new__(GrantManager)
+    gm._ws = SimpleNamespace(policies=SimpleNamespace(create_policy=created.append))
+    assert gm.apply_abac_policy(spec)["success"] is False and created == []
 
 
 def test_the_policies_api_posts_the_quoted_constant():

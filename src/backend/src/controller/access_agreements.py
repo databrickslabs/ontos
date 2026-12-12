@@ -69,20 +69,82 @@ def discard_provisioning(db: Session, agreements: List[AccessPolicyDb], user: Op
     ids = {a.id for a in agreements}
     if not ids:
         return []
+    rm = PolicyReleaseManager()
     out = []
     for rel in (db.query(AccessPolicyReleaseDb)
                 .filter(AccessPolicyReleaseDb.release_kind == KIND_AGREEMENT_RELEASE,
                         AccessPolicyReleaseDb.status.in_((R_APPROVED, R_FAILED))).all()):
-        if is_provisioning(rel) and ids & {a.id for a in release_agreements(db, rel)}:
-            rel.status = R_DISCARDED
-            PolicyReleaseManager()._log_timeline(db, rel, "Discarded: the Agreement ended before it was delivered", user)
-            out.append(rel)
+        ended = [a for a in release_agreements(db, rel) if a.id in ids]
+        if not (is_provisioning(rel) and ended):
+            continue
+        # A failed delivery may have reached the platform part-way. Ontos doesn't revoke what it doesn't track
+        # (a grant might have existed before), so the cleanup is left to an admin, on the record (#1193).
+        untracked = _untracked_grants(db, rm, rel) if rel.status == R_FAILED else []
+        rel.status = R_DISCARDED
+        rm._log_timeline(db, rel, "Discarded: the Agreement ended before it was delivered", user)
+        if untracked:
+            _flag_cleanup(db, rel, ended, untracked, user)
+        out.append(rel)
     db.flush()
     return out
+
+
+def _untracked_grants(db: Session, rm: Any, rel: AccessPolicyReleaseDb) -> List[uc.UCGrant]:
+    """The release's grants Ontos doesn't track (not in the Grant Ledger) and didn't find on the platform before
+    delivering: what a failed delivery may have left behind."""
+    adds, _, _ = rm._remaining(db, rel)
+    preexisting = {p for r in rel.delivery_results or [] for p in r.get("preexisting") or []}
+    return [g for g in adds if "|".join(g.key) not in preexisting]
+
+
+def _grant_line(g: uc.UCGrant) -> str:
+    if g.securable_type == uc.ABAC_POLICY:
+        return f"ABAC policy {g.securable_name} ({g.privilege}) for {g.principal}"
+    return f"{g.privilege} on {g.securable_type} {g.securable_name} to {g.principal}"
+
+
+def _flag_cleanup(db: Session, rel: AccessPolicyReleaseDb, agreements: List[AccessPolicyDb],
+                  grants: List[uc.UCGrant], user: Optional[str]) -> None:
+    """Put the grants a failed provisioning may have applied on each ended Agreement's timeline, and tell the
+    admins: they check the platform and revoke what's there (#1193 decision: no automatic revoke)."""
+    import uuid
+    from datetime import datetime, timezone
+
+    from src.models.notifications import Notification, NotificationType
+    from src.repositories.notification_repository import notification_repo
+
+    lines = sorted({_grant_line(g) for g in grants})
+    detail = "; ".join(lines)
+    policies = AccessPoliciesManager(attribute_sources=[])
+    for a in agreements:
+        policies._log_timeline(
+            db, KIND_POLICY, a.id,
+            f"Cleanup needed: release #{rel.sequence} ({rel.target}) failed part-way and was discarded when the "
+            f"Agreement ended. These grants may have been applied and are not tracked by Ontos, so they were not "
+            f"revoked — check {rel.target} and revoke any that are there: {detail}", user)
+        try:
+            with db.begin_nested():
+                notification_repo.create(db, obj_in=Notification(
+                    id=str(uuid.uuid4()), type=NotificationType.ACTION_REQUIRED,
+                    title=f"Access cleanup needed: {a.name}",
+                    description=(f"A failed delivery for this ended Agreement may have left {len(lines)} grant(s) on "
+                                 f"{rel.target}. Ontos didn't revoke them; see the Agreement's timeline for the list."),
+                    link=f"/access-policies/policies/{a.id}", recipient="Admin",
+                    created_at=datetime.now(timezone.utc).replace(tzinfo=None), read=False, can_delete=True,
+                ))
+        except Exception as e:  # pragma: no cover - notification is best-effort
+            logger.warning("Could not notify about the cleanup for %s: %s", a.name, e)
 
 # Access Grant permission level → profile actions. Levels are cumulative: write implies read.
 PERMISSION_ACTIONS = {"READ": ("read",), "WRITE": ("read", "modify"), "MANAGE": ("read", "modify", "ontos:manage")}
 _INACTIVE_PORT_STATUSES = {"deprecated", "retired", "inactive"}
+# Only a live port is a grant target (#1193 decision, fail closed): a draft or proposed port, or one without a
+# status, gets no grants until it's published (see resource_product_agreements).
+GRANTABLE_PORT_STATUSES = {"active", "published"}
+
+
+def port_is_grantable(port: Any) -> bool:
+    return (getattr(port, "status", None) or "").strip().lower() in GRANTABLE_PORT_STATUSES
 # Output-port asset types that are UC objects (catalog.schema.object).
 _UC_OBJECT_TYPES = {"table", "view", "materialized_view", "streaming_table", "volume", "function", "model",
                     "uc_table", "uc_view", "uc_volume", "uc_function", "uc_model"}
@@ -110,7 +172,7 @@ def entity_targets(db: Session, entity_type: str, entity_id: str) -> List[str]:
 
         refs: List[str] = []
         for port in db.query(OutputPortDb).filter(OutputPortDb.product_id == entity_id).all():
-            if (port.status or "").lower() in _INACTIVE_PORT_STATUSES:
+            if not port_is_grantable(port):
                 continue
             if port.asset_type and port.asset_type.lower() not in _UC_OBJECT_TYPES:
                 continue
@@ -124,8 +186,9 @@ def entity_targets(db: Session, entity_type: str, entity_id: str) -> List[str]:
 
 
 def products_with_assets_in(db: Session, refs: List[str]) -> List[str]:
-    """Data Products with an active UC output port inside one of ``refs`` (a direct grant on a catalog,
-    schema or table of a product): their terms bind that grant too (#1194 review)."""
+    """Data Products with a UC output port inside one of ``refs`` (a direct grant on a catalog, schema or table
+    of a product): their terms bind that grant too (#1194 review). Draft and proposed ports count here: binding
+    more terms is the safe side, unlike granting."""
     from src.db_models.data_products import OutputPortDb
 
     uc_refs = [r for r in refs if odrl.securable_prefix(r)]
@@ -263,6 +326,47 @@ class AgreementService:
         db.flush()
         discard_provisioning(db, retired, user)
         return retired
+
+    def resource_product_agreements(self, db: Session, product_id: str, user: Optional[str]) -> List[AccessPolicyDb]:
+        """A product's grantable ports changed (a draft port was published, a live port added): each active
+        Agreement on the product gets the same permissions on the new targets, so the next release grants them
+        (#1193 decision). The deal is the same, so fulfilled duties stay fulfilled: their records move to the
+        extended terms. Ports that stop being live are left alone here. Returns the Agreements it extended."""
+        from src.db_models.access_grants import AccessGrantDb
+
+        targets = entity_targets(db, "data_product", product_id)
+        if not targets:
+            return []
+        grant_ids = [str(g.id) for g in db.query(AccessGrantDb.id).filter(
+            AccessGrantDb.entity_type == "data_product", AccessGrantDb.entity_id == str(product_id)).all()]
+        if not grant_ids:
+            return []
+        placeholder = f"urn:ontos:data_product:{product_id}"
+        out = []
+        for row in (db.query(AccessPolicyDb).filter(AccessPolicyDb.policy_type == "Agreement",
+                                                    AccessPolicyDb.access_grant_id.in_(grant_ids),
+                                                    AccessPolicyDb.status == STATUS_ACTIVE).all()):
+            perms = [p for p in (row.body or {}).get("permission") or [] if isinstance(p, dict)]
+            have = [p.get("target") for p in perms]
+            new = [t for t in targets if t not in have]
+            if not perms or not new:
+                continue
+            # The grant's own permissions for one target (one per action, with its duties) are the template.
+            first = next((t for t in have if t != placeholder), have[0])
+            template = [p for p in perms if p.get("target") == first]
+            old_hash = odrl.terms_hash(_terms(db, row))
+            kept = [p for p in perms if p.get("target") != placeholder]  # the "no UC asset yet" stand-in goes
+            row.body = {**(row.body or {}), "permission": kept + [{**p, "target": t} for t in new for p in template]}
+            new_hash = odrl.terms_hash(_terms(db, row))
+            row.fulfilled_duties = [{**d, "terms_hash": new_hash} if d.get("terms_hash") == old_hash else d
+                                    for d in row.fulfilled_duties or []]
+            row.updated_by = user
+            self.policies._log_timeline(
+                db, KIND_POLICY, row.id, "Agreement extended to the product's newly published output port(s): "
+                + ", ".join(new) + " — the next release grants them", user)
+            out.append(row)
+        db.flush()
+        return out
 
     # ------------------------------------------------------------ delivery
 
@@ -595,6 +699,16 @@ def on_grant_ended(db: Session, grant_id: Any, user: Optional[str], reason: str)
             return AgreementService().retire_for_grant(db, grant_id, user, reason)
     except Exception as e:
         logger.error("Could not retire Agreement for Access Grant %s: %s", grant_id, e, exc_info=True)
+        return []
+
+
+def on_product_ports_changed(db: Session, product_id: Any, user: Optional[str]) -> List[AccessPolicyDb]:
+    """Called inside a product update. Never raises: a failure leaves the Agreements as they were (fail closed)."""
+    try:
+        with db.begin_nested():
+            return AgreementService().resource_product_agreements(db, str(product_id), user)
+    except Exception as e:
+        logger.error("Could not extend the Agreements of data product %s: %s", product_id, e, exc_info=True)
         return []
 
 

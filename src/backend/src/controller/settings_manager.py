@@ -158,7 +158,8 @@ DEFAULT_ROLE_PERMISSIONS = {
         'teams': FeatureAccessLevel.READ_ONLY,
         'projects': FeatureAccessLevel.READ_ONLY,
         'business-glossary': FeatureAccessLevel.READ_ONLY,
-        # Consumers browse concepts read-only.
+        # Consumers browse concepts read-only, incl. those linked to products and
+        # contracts (#1957; data/settings.yaml seeds the same).
         'semantic-models': FeatureAccessLevel.READ_ONLY,
         'process-workflows': FeatureAccessLevel.READ_ONLY,  # View workflows, Admin manages
         'catalog-commander': FeatureAccessLevel.READ_ONLY,

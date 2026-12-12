@@ -118,6 +118,7 @@ roles:
       teams: Read-only
       projects: Read-only
       business-glossary: Read-only
+      semantic-models: Read-only  # Concepts linked to products and contracts (#1957)
       catalog-commander: Read-only
       comments: Read/Write
       process-workflows: Read-only  # View workflows that affect own requests

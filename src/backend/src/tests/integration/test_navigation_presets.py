@@ -74,8 +74,8 @@ class TestPreview:
         consumer = presets['essentials']['Data Consumer']
         assert consumer['found'] and consumer['changed']
         assert consumer['shown'] == ['data-catalog', 'assets', 'semantic-models']
-        # The default consumer has no access to assets or concepts.
-        assert consumer['no_access'] == ['assets', 'semantic-models']
+        # The default consumer has no access to assets; it reads concepts (#1957).
+        assert consumer['no_access'] == ['assets']
         assert 'data-products' in consumer['hidden'] and 'assets' not in consumer['hidden']
         assert consumer['home_sections'] == ['JOURNEY']
         assert presets['data-consumer']['Data Consumer']['home_sections'] == ['MARKETPLACE']

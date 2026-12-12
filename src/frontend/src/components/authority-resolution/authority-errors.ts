@@ -72,6 +72,10 @@ export function authorityErrorMessage(
       return t('policy.errors.inUse', { names: Array.isArray(params?.cited_by) ? params.cited_by.join(', ') : '' });
     case 'authority_policy_not_found':
       return t('policy.errors.notFound');
+    case 'authority_policy_conflict':
+      return t('policy.errors.conflict', { field: typeof params?.field === 'string' ? params.field : 'key or version' });
+    case 'authority_policy_invalid':
+      return t('policy.errors.invalid', { field: typeof params?.field === 'string' ? params.field : 'a field' });
     case 'authority_status_conflict': {
       const reason = typeof params?.reason === 'string' ? params.reason : '';
       if (reason === 'functions_missing') {

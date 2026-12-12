@@ -21,8 +21,8 @@ What each table gets on delete:
   properties too) and entity relationships with the entity at either end (a
   product's output ports too) are removed as well (#1483).
 - ended, never deleted (#1483): access grants are revoked and pending access
-  requests cancelled (their approval workflows closed); after the commit each
-  revocation runs as a manual revoke does (``end_entity_access``). The rows stay
+  requests cancelled (their approval workflows closed); after the commit the
+  grantee is told as on a manual revoke (``end_entity_access``). The rows stay
   as the audit. Signed agreements (``agreements``) stay too.
 - kept on purpose: the change log (the history). Domain assignments are removed
   by the managers with ``remove_all_for_entity``. MDM source links point at
@@ -208,7 +208,8 @@ def _remove_semantic_links(db: Session, entity_type: str, ids: List[str]) -> Lis
                 or_(*[EntitySemanticLinkDb.entity_id.like(_like_prefix(i) + "%", escape="\\") for i in chunk]),
             ).all()
             for row in found:
-                owner = next(i for i in chunk if row.entity_id.startswith(i + "#"))
+                # The longest deleted id it falls under (A and A#x deleted together: A#x#orders is A#x's).
+                owner = max((i for i in chunk if row.entity_id.startswith(i + "#")), key=len)
                 # Not the deleted contract's when a longer contract id owns it.
                 if not any(row.entity_id.startswith(o + "#") for o in owners.get(owner, [])):
                     rows.append(row)
@@ -242,7 +243,7 @@ def _child_ids(db: Session, model, type_column, id_column, child_types: Tuple[st
             type_column.in_(child_types),
             or_(*[id_column.like(_like_prefix(i) + "%", escape="\\") for i in chunk]),
         ).all():
-            owner = next(i for i in chunk if child_id.startswith(i + "#"))
+            owner = max((i for i in chunk if child_id.startswith(i + "#")), key=len)
             if not any(child_id.startswith(o + "#") for o in owners.get(owner, [])):
                 out.append(pk)
     return out
@@ -272,7 +273,7 @@ def _relationship_endpoints(db: Session, entity_type: str, ids: List[str]) -> Li
     """(types, ids) pairs naming these entities as relationship endpoints; ``None`` types = an asset type.
     A product's output ports go with it, so their relationships do too."""
     if entity_type == "asset":
-        return [(None, ids)]
+        return _asset_endpoints(db, ids)
     types = _RELATIONSHIP_TYPES.get(entity_type)
     if not types:
         return []
@@ -282,6 +283,33 @@ def _relationship_endpoints(db: Session, entity_type: str, ids: List[str]) -> Li
         ports = [str(pid) for (pid,) in db.query(OutputPortDb.id).filter(OutputPortDb.product_id.in_(ids)).all()]
         if ports:
             out.append((("OutputPort",), ports))
+    return out
+
+
+def _asset_endpoints(db: Session, ids: List[str]) -> List[Tuple[Optional[Tuple[str, ...]], List[str]]]:
+    """An asset is a relationship endpoint under its asset type's name (as stored, without spaces). The
+    cleanup runs before the asset row goes, so its type is known; one that isn't (no row) matches any
+    type other than the dedicated kinds."""
+    from uuid import UUID
+
+    from src.common.ontology_type_names import canonical_type_name
+    from src.db_models.assets import AssetDb, AssetTypeDb
+
+    keys = []
+    for i in ids:
+        try:
+            keys.append(UUID(i))
+        except ValueError:
+            pass
+    typed: Dict[str, List[str]] = {}
+    for asset_id, type_name in (db.query(AssetDb.id, AssetTypeDb.name).join(
+            AssetTypeDb, AssetDb.asset_type_id == AssetTypeDb.id).filter(AssetDb.id.in_(keys)).all() if keys else []):
+        typed.setdefault(canonical_type_name(type_name) or "", []).append(str(asset_id))
+    known = {i for group in typed.values() for i in group}
+    out: List[Tuple[Optional[Tuple[str, ...]], List[str]]] = [((t,), group) for t, group in typed.items() if t]
+    rest = [i for i in ids if i not in known]
+    if rest:
+        out.append((None, rest))
     return out
 
 
@@ -309,8 +337,9 @@ def end_entity_access(db: Session, *, entity_type: str, entity_ids: Iterable,
     and requests are the audit (#1483).
 
     Active grants are revoked (``revoked_by`` = ``user`` or ``system``, the reason names the delete); once the
-    transaction commits, each one goes through ``AccessGrantsManager.revoke_grant``, as a manual revoke does
-    (the ``on_revoke`` workflows or a notification to the grantee, and whatever else a revoke ends). Pending requests are cancelled and their approval workflows closed; their
+    transaction commits, the grantee is told as on a manual revoke (``_notify_grant_revoked``: the
+    ``on_revoke`` workflows, or a notification). Anything else that ends with a grant (on the Access Policies
+    stack: its ODRL Agreement, ``access_agreements.on_grant_ended`` + ``auto_deliver``) hooks in here. Pending requests are cancelled and their approval workflows closed; their
     admin notifications are marked handled after the commit."""
     from src.controller.access_grants_manager import AccessGrantsManager
     from src.db_models.access_grants import (
@@ -352,37 +381,43 @@ def end_entity_access(db: Session, *, entity_type: str, entity_ids: Iterable,
         manager.close_request_workflows(db, request.id, closed_by=by)
     db.flush()
 
+    bind = db.get_bind()
+    grant_ids = [g.id for g in grants]
+    request_ids = [r.id for r in requests]
+
     def after() -> None:
-        # The manual revoke (it commits): notifies or runs the on_revoke workflows, and wherever revoke_grant
-        # ends more (an ODRL Agreement and its revocation release on the Access Policies stack), that too.
-        for grant in grants:
+        # In a session of its own: a commit on ``db`` inside an after-commit callback would re-enter the
+        # callback runner. The grants were revoked in the delete's transaction; this tells the grantees
+        # (the on_revoke workflows, or a notification) as a manual revoke does.
+        with Session(bind=bind, expire_on_commit=False) as session:
+            for grant_id in grant_ids:
+                try:
+                    grant = session.get(AccessGrantDb, grant_id)
+                    if grant is not None and grant.status == AccessGrantStatus.REVOKED.value:
+                        manager._notify_grant_revoked(session, grant, reason)
+                except Exception:
+                    logger.warning("Revocation of access grant %s after a delete failed", grant_id, exc_info=True)
+            for request_id in request_ids:
+                try:
+                    request = session.get(AccessGrantRequestDb, request_id)
+                    if request is not None:
+                        manager._mark_request_notifications_handled(session, request)
+                except Exception:
+                    logger.warning("Could not mark access request %s handled", request_id, exc_info=True)
             try:
-                manager.revoke_grant(db, grant.id, by, reason)
+                session.commit()
             except Exception:
-                if not db.is_active:  # a failed flush; a failure after its commit leaves nothing to undo
-                    db.rollback()
-                logger.warning("Revocation of access grant %s after a delete failed", grant.id, exc_info=True)
-        for request in requests:
-            try:
-                manager._mark_request_notifications_handled(db, request)
-            except Exception:
-                logger.warning("Could not mark access request %s handled", request.id, exc_info=True)
-        try:
-            db.commit()
-        except Exception:
-            if not db.is_active:
-                db.rollback()
-            logger.warning("Could not record the revocations after a delete", exc_info=True)
+                session.rollback()
+                logger.warning("Could not record the revocations after a delete", exc_info=True)
     run_after_commit(db, after)
     return {ACCESS_GRANTS_ENDED: len(grants), ACCESS_REQUESTS_CANCELLED: len(requests)}
 
 
 def _access_grants_manager(cls):
-    """The app's notifications and workflows managers, when registered (else the workflow path only)."""
+    """With the app's notifications manager when registered (the fallback when no on_revoke workflow runs)."""
     try:
         from src.common.app_state import get_app_state_manager
-        return cls(notifications_manager=get_app_state_manager("notifications_manager"),
-                   process_workflows_manager=get_app_state_manager("process_workflows_manager"))
+        return cls(notifications_manager=get_app_state_manager("notifications_manager"))
     except Exception:
         return cls()
 

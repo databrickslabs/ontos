@@ -488,19 +488,46 @@ class TestIssue1483Decisions:
         assert removed["term_mappings"] == 3
         assert [s.source_entity_id for s in db_session.query(MappingSuggestionDb).all()] == ["A#x#orders"]
 
-    def test_an_asset_takes_its_relationships_whatever_its_type(self, db_session, no_file_deletes):
+    def test_an_asset_takes_its_relationships_under_its_own_type(self, db_session, no_file_deletes):
         from src.controller.entity_data_cleanup import remove_entity_data
+        from src.db_models.assets import AssetDb, AssetTypeDb
         from src.db_models.entity_relationships import EntityRelationshipDb
 
-        aid = str(uuid.uuid4())
-        _relationship(db_session, ("DataProduct", "p1"), ("Table", aid), kind="hasDataset")
-        _relationship(db_session, ("Metric View", aid), ("Table", str(uuid.uuid4())))
-        kept = _relationship(db_session, ("DataProduct", aid), ("DataDomain", "d1"))  # a product's, same id
+        asset_type = AssetTypeDb(name=f"Metric View {uuid.uuid4().hex[:4]}", category="data")
+        db_session.add(asset_type)
+        db_session.flush()
+        asset = AssetDb(name="mv", asset_type_id=asset_type.id, platform="databricks")
+        db_session.add(asset)
+        db_session.flush()
+        aid, typed = str(asset.id), asset_type.name.replace(" ", "")
+        _relationship(db_session, ("DataProduct", "p1"), (typed, aid), kind="hasDataset")
+        _relationship(db_session, (asset_type.name, aid), ("Table", str(uuid.uuid4())))  # stored without spaces
+        kept = [_relationship(db_session, ("DataProduct", aid), ("DataDomain", "d1")),  # a product's, same id
+                _relationship(db_session, ("System", aid), ("DataDomain", "d1"))]  # another type, same id
+        gone = str(uuid.uuid4())  # an asset already gone: any non-dedicated type
+        _relationship(db_session, ("Table", gone), ("DataDomain", "d1"))
         db_session.commit()
 
         assert remove_entity_data(db_session, entity_type="asset", entity_id=aid)["relationships"] == 2
+        assert remove_entity_data(db_session, entity_type="asset", entity_id=gone)["relationships"] == 1
         db_session.commit()
-        assert [r.id for r in db_session.query(EntityRelationshipDb).all()] == [kept.id]
+        assert sorted(str(r.id) for r in db_session.query(EntityRelationshipDb).all()) == sorted(str(k.id) for k in kept)
+
+    def test_nested_contract_ids_deleted_together_take_all_their_children(self, db_session, no_file_deletes):
+        from src.controller.entity_data_cleanup import remove_entities_data
+        from src.db_models.term_mappings import MappingSuggestionDb
+
+        for cid in ("N", "N#x"):
+            db_session.add(DataContractDb(id=cid, name=cid, version="1", status="draft"))
+        for entity_id in ("N#orders", "N#x#orders"):
+            _suggestion(db_session, "data_contract_schema", entity_id)
+            db_session.add(EntitySemanticLinkDb(entity_type="data_contract_schema", entity_id=entity_id, iri=LINK_IRI))
+        db_session.commit()
+
+        removed = remove_entities_data(db_session, entity_type="data_contract", entity_ids=["N", "N#x"])
+        db_session.commit()
+        assert removed["term_mappings"] == 2 and removed["semantic_links"] == 2
+        assert db_session.query(MappingSuggestionDb).count() == 0
 
     def test_access_is_ended_not_deleted_and_revoked_after_the_commit(self, db_session, no_file_deletes, monkeypatch):
         from datetime import datetime, timedelta, timezone

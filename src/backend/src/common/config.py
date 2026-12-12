@@ -111,6 +111,16 @@ class Settings(BaseSettings):
     GIT_AUTO_COMMIT: bool = Field(False, env='GIT_AUTO_COMMIT')
     GIT_AUTO_COMMIT_INTERVAL: int = Field(60, env='GIT_AUTO_COMMIT_INTERVAL')
 
+    @field_validator('GIT_AUTO_COMMIT_INTERVAL', mode='before')
+    @classmethod
+    def _auto_commit_interval_in_range(cls, value: Any) -> int:
+        """An interval out of 10..86400 (or not a number) is brought into it, so a
+        bad environment value can't block a settings save."""
+        try:
+            return min(max(int(value), 10), 86400)
+        except (TypeError, ValueError):
+            return 60
+
     # Job settings
     # Track the Databricks job cluster ID (string). Do not scan clusters.
     # If not set (None), jobs will use Databricks serverless compute.

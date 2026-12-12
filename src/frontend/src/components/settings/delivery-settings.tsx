@@ -85,7 +85,8 @@ export default function DeliverySettings() {
           delivery_mode_manual: settings.deliveryModeManual,
           delivery_direct_dry_run: settings.deliveryDirectDryRun,
           git_auto_commit: settings.gitAutoCommit,
-          git_auto_commit_interval: settings.gitAutoCommitInterval,
+          // The interval is only edited (and checked) while auto-commit is on
+          ...(settings.gitAutoCommit ? { git_auto_commit_interval: settings.gitAutoCommitInterval } : {}),
         }),
       });
       if (response.ok) {

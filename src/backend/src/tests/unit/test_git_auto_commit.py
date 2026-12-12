@@ -108,7 +108,7 @@ def test_a_tick_while_files_are_written_commits_nothing():
     git.commit_and_push.assert_not_called()
 
 
-def test_a_sync_all_holds_the_lock_a_commit_needs(tmp_path):
+def test_a_sync_all_holds_the_lock_a_commit_needs(monkeypatch):
     from src.controller.delivery_service import DeliveryService
 
     git = MagicMock(is_cloned=True)
@@ -126,6 +126,8 @@ def test_a_sync_all_holds_the_lock_a_commit_needs(tmp_path):
         thread.join(5)
 
     service._sync_all = lambda db: sync_type()
+    # Not stopped by is_syncing: by the working-copy lock the sync holds
+    monkeypatch.setattr(type(service), 'is_syncing', property(lambda self: False))
     service.sync_all(MagicMock())
 
     assert seen == [None]
@@ -203,11 +205,34 @@ def test_the_settings_save_persists_validates_and_applies(db_session, monkeypatc
     manager._db = db_session
     manager._settings = settings
 
-    with pytest.raises(ValueError):
-        manager._update_settings({'git_auto_commit_interval': 5}, [])
+    settings.DELIVERY_MODE_INDIRECT = False
+    for bad in ({'git_auto_commit_interval': 5}, {'git_auto_commit_interval': 10.9},
+                {'git_auto_commit_interval': 'soon'}, {'git_auto_commit': 'maybe'}):
+        with pytest.raises(ValueError):
+            # Refused before anything is saved: the delivery mode isn't changed either
+            manager._update_settings({'delivery_mode_indirect': True, **bad}, [])
+    assert settings.DELIVERY_MODE_INDIRECT is False
+    assert 'DELIVERY_MODE_INDIRECT' not in app_settings_repo.get_all(db_session)
+    manager._update_settings({'git_auto_commit': 'false'}, [])
+    assert settings.GIT_AUTO_COMMIT is False
     manager._update_settings({'git_auto_commit': True, 'git_auto_commit_interval': 120}, [])
 
     assert (settings.GIT_AUTO_COMMIT, settings.GIT_AUTO_COMMIT_INTERVAL) == (True, 120)
     assert app_settings_repo.get_all(db_session)['GIT_AUTO_COMMIT'] == 'true'
     assert app_settings_repo.get_all(db_session)['GIT_AUTO_COMMIT_INTERVAL'] == '120'
     assert applied == [1]
+
+
+def test_a_status_that_failed_commits_nothing():
+    git = _git(['contracts/a.yaml'])
+    git.get_status.return_value = SimpleNamespace(changed_files=[], error_message='bad object HEAD')
+
+    assert _worker(git).commit_pending() is None
+    git.commit_and_push.assert_not_called()
+
+
+@pytest.mark.parametrize('value, seconds', [('5', 10), ('100000', 86400), ('abc', 60), ('120', 120)])
+def test_an_interval_from_the_environment_is_brought_into_range(value, seconds):
+    from src.common.config import Settings
+
+    assert Settings._auto_commit_interval_in_range(value) == seconds

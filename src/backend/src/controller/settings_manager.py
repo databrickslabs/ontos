@@ -416,7 +416,9 @@ class SettingsManager(DeliveryMixin, ThreadBoundDb):
                 self._settings.GIT_AUTO_COMMIT = all_settings['GIT_AUTO_COMMIT'].lower() == 'true'
             if all_settings.get('GIT_AUTO_COMMIT_INTERVAL') is not None:
                 try:
-                    self._settings.GIT_AUTO_COMMIT_INTERVAL = int(all_settings['GIT_AUTO_COMMIT_INTERVAL'])
+                    from src.controller.git_auto_commit import MAX_INTERVAL, MIN_INTERVAL
+                    self._settings.GIT_AUTO_COMMIT_INTERVAL = min(
+                        max(int(all_settings['GIT_AUTO_COMMIT_INTERVAL']), MIN_INTERVAL), MAX_INTERVAL)
                 except (ValueError, TypeError):
                     logger.warning("Invalid GIT_AUTO_COMMIT_INTERVAL in database: %s",
                                    all_settings['GIT_AUTO_COMMIT_INTERVAL'])
@@ -1859,10 +1861,36 @@ class SettingsManager(DeliveryMixin, ThreadBoundDb):
         with self._save_lock, thread_session(get_session_factory()):
             return self.update_settings_with_warnings(settings)
 
+    @staticmethod
+    def _validate_auto_commit_settings(settings: dict) -> Tuple[Optional[int], Optional[bool]]:
+        """The auto-commit interval and switch of a save, checked (#259): an interval
+        must be a whole number of seconds in range, the switch a boolean (or
+        ``"true"``/``"false"``). ``None`` for what the save doesn't set."""
+        from src.controller.git_auto_commit import MAX_INTERVAL, MIN_INTERVAL
+
+        interval = settings.get('git_auto_commit_interval')
+        if interval is not None:
+            if isinstance(interval, bool) or not (
+                isinstance(interval, int) or (isinstance(interval, str) and interval.strip().isdigit())
+            ) or not (MIN_INTERVAL <= int(interval) <= MAX_INTERVAL):
+                raise ValueError(
+                    f"git_auto_commit_interval must be a whole number of seconds from "
+                    f"{MIN_INTERVAL} to {MAX_INTERVAL}")
+            interval = int(interval)
+        value = settings.get('git_auto_commit')
+        if isinstance(value, str):
+            if value.strip().lower() not in ('true', 'false'):
+                raise ValueError("git_auto_commit must be true or false")
+            value = value.strip().lower() == 'true'
+        elif value is not None and not isinstance(value, bool):
+            raise ValueError("git_auto_commit must be true or false")
+        return interval, value
+
     def _update_settings(self, settings: dict, warnings: List[Dict[str, Any]]) -> Settings:
         # Validate every UI customization value first, so a 400 leaves nothing changed.
         ui = self._validate_ui_settings(settings)
         self._validate_volume_settings(settings)
+        auto_commit = self._validate_auto_commit_settings(settings)
         git_values_before = self._git_setting_values()
         # Persist configured cluster ID string; do not scan clusters
         cluster_in_payload = 'job_cluster_id' in settings
@@ -2060,22 +2088,14 @@ class SettingsManager(DeliveryMixin, ThreadBoundDb):
             self._settings.DELIVERY_DIRECT_DRY_RUN = bool(value) if value is not None else self._settings.DELIVERY_DIRECT_DRY_RUN
             logger.info(f"Updated DELIVERY_DIRECT_DRY_RUN to: {value}")
         
-        # Auto-commit of the Git working copy (#259)
+        # Auto-commit of the Git working copy (#259), validated before anything changed
         auto_commit_changed = False
-        if settings.get('git_auto_commit_interval') is not None:
-            from src.controller.git_auto_commit import MAX_INTERVAL, MIN_INTERVAL
-            try:
-                interval = int(settings.get('git_auto_commit_interval'))
-            except (ValueError, TypeError):
-                interval = None
-            if interval is None or not (MIN_INTERVAL <= interval <= MAX_INTERVAL):
-                raise ValueError(
-                    f"git_auto_commit_interval must be between {MIN_INTERVAL} and {MAX_INTERVAL} seconds")
+        interval, value = auto_commit
+        if interval is not None:
             app_settings_repo.set(self._db, 'GIT_AUTO_COMMIT_INTERVAL', str(interval))
             auto_commit_changed |= interval != self._settings.GIT_AUTO_COMMIT_INTERVAL
             self._settings.GIT_AUTO_COMMIT_INTERVAL = interval
-        if settings.get('git_auto_commit') is not None:
-            value = bool(settings.get('git_auto_commit'))
+        if value is not None:
             app_settings_repo.set(self._db, 'GIT_AUTO_COMMIT', str(value).lower())
             auto_commit_changed |= value != self._settings.GIT_AUTO_COMMIT
             self._settings.GIT_AUTO_COMMIT = value

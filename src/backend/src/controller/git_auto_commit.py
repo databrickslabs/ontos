@@ -146,7 +146,12 @@ class GitAutoCommitWorker:
     async def _run(self) -> None:
         while True:
             try:
-                await asyncio.wait_for(self._rescheduled.wait(), timeout=interval_seconds(self._settings()))
+                interval = interval_seconds(self._settings())
+            except Exception:
+                logger.error("Git auto-commit: settings not readable, using 60s", exc_info=True)
+                interval = 60
+            try:
+                await asyncio.wait_for(self._rescheduled.wait(), timeout=interval)
                 # The interval changed: wait the new one from now
                 self._rescheduled.clear()
                 continue
@@ -182,16 +187,20 @@ class GitAutoCommitWorker:
             return None
         try:
             status = git.get_status()
+            if getattr(status, 'error_message', None):
+                logger.warning("Git auto-commit: no status of the working copy: %s", status.error_message)
+                return None
             paths: List[str] = [change.path for change in (status.changed_files or [])]
             if not paths:
                 return None
             message = auto_commit_message(paths)
             result = git.commit_and_push(message)
-            if result.error_message and 'No changes to commit' not in result.error_message:
+            if not result.error_message:
+                logger.info("%s", message)
+            elif 'No changes to commit' not in result.error_message:
+                # The changes stay pending (#257 undoes the commit of a failed push): next tick
                 logger.warning("Git auto-commit failed (%s): %s",
                                getattr(result, 'error_code', None) or 'error', result.error_message)
-            else:
-                logger.info("%s", message)
             return result
         finally:
             if hasattr(lock, 'release'):

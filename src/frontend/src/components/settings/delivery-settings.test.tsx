@@ -68,4 +68,16 @@ describe('DeliverySettings auto-commit', () => {
     expect(await screen.findByText('Enter a whole number of seconds from 10 to 86400.')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: SAVE })).toBeDisabled();
   });
+
+  it('does not send an interval while auto-commit is off', async () => {
+    respond({ delivery_mode_indirect: true, git_auto_commit: true, git_auto_commit_interval: 60 });
+    render(<DeliverySettings />);
+
+    fireEvent.change(await screen.findByLabelText('Interval (seconds)'), { target: { value: '5' } });
+    fireEvent.click(screen.getByRole('switch', { name: 'Auto-commit' }));
+    fireEvent.click(screen.getByRole('button', { name: SAVE }));
+
+    await waitFor(() => expect(saved).toMatchObject({ git_auto_commit: false }));
+    expect(saved).not.toHaveProperty('git_auto_commit_interval');
+  });
 });

@@ -36,6 +36,7 @@ Environment variables take the highest priority and override both files:
 | `DATABRICKS_HOST`     | Databricks workspace URL (for token generation)     |
 | `DATABRICKS_PROFILE`  | Databricks CLI profile name (default: `DEFAULT`)    |
 | `E2E_DATABRICKS_TOKEN`| Skip CLI auth and use this token directly (for CI)  |
+| `E2E_SKIP_VOLUME_DOWNLOADS` | `1` skips reading uploaded files back from the volume (`test_37_same_name_documents.py`). For a local backend with `MOCK_WORKSPACE_CLIENT=true`, whose volume stores nothing; leave unset against a deployed app |
 
 **Precedence:** env vars > `config.local.yaml` > `config.yaml`
 

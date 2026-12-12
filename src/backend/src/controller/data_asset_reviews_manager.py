@@ -1,3 +1,4 @@
+import base64
 import uuid
 from pathlib import Path
 from typing import Dict, List, Optional, Any
@@ -8,8 +9,9 @@ from sqlalchemy.exc import SQLAlchemyError
 
 # Import Databricks SDK components
 from databricks.sdk import WorkspaceClient
-from databricks.sdk.service.catalog import TableInfo, FunctionInfo, SchemaInfo, CatalogInfo, TableType
+from databricks.sdk.service.catalog import TableInfo, FunctionInfo, FunctionInfoRoutineBody, SchemaInfo, CatalogInfo, TableType
 from databricks.sdk.errors import NotFound, PermissionDenied, DatabricksError
+from databricks.sdk.service.workspace import ExportFormat, ObjectType
 import os
 # from openai import OpenAI # Removed OpenAI client
 # NOTE: Avoid importing MLflow at module import time to prevent optional
@@ -29,6 +31,7 @@ from src.models.data_asset_reviews import (
 )
 # Import Repository
 from src.repositories.data_asset_reviews_repository import data_asset_review_repo
+from src.repositories.notification_repository import notification_repo
 
 # Import Notification Manager (Assuming NotificationsManager is in this path)
 from src.controller.notifications_manager import NotificationsManager
@@ -94,6 +97,62 @@ def derive_review_title(review: Any) -> str:
     return "Review request"
 
 
+def build_review_search_index_item(review: DataAssetReviewRequestApi) -> Optional[SearchIndexItem]:
+    """Build a SearchIndexItem from a DataAssetReviewRequestApi model."""
+    if not review.id:
+        logger.warning(f"Skipping review due to missing id: {review}")
+        return None
+    title = derive_review_title(review)
+    tags = [review.status.value]
+    tags.append(f"reviewer:{review.reviewer_email}")
+    tags.append(f"requester:{review.requester_email}")
+    if review.assets:
+        tags.extend([asset.status.value for asset in review.assets])
+        tags.extend([asset.asset_fqn for asset in review.assets])
+        tags.extend([asset.asset_type.value for asset in review.assets])
+    extra_data = {
+        "requester": review.requester_email or "",
+        "reviewer": review.reviewer_email or "",
+        "status": review.status.value if review.status else "",
+    }
+    return SearchIndexItem(
+        id=f"review::{review.id}",
+        type="data-asset-review",
+        feature_id="data-asset-reviews",
+        title=title,
+        description=review.notes or f"Review request by {review.requester_email}",
+        link=f"/data-asset-reviews/{review.id}",
+        tags=list(set(tags)),
+        extra_data=extra_data,
+    )
+
+
+def index_stored_review(review_db: Any, search_manager: Any) -> None:
+    """Add a review request stored outside the manager (e.g. by a workflow step)
+    to the search index. Best effort: the review is already stored, so a failure
+    here is logged and never raised."""
+    if search_manager is None:
+        return
+    try:
+        review = DataAssetReviewRequestApi.from_orm(review_db)
+        if not (review.title and review.title.strip()):
+            review.title = derive_review_title(review)
+        item = build_review_search_index_item(review)
+        if item:
+            search_manager.upsert_item(item)
+    except Exception as e:
+        logger.warning(f"Could not add review request {getattr(review_db, 'id', None)} to search: {e}")
+
+
+# A notebook source export's file type, by the language its source is in
+_NOTEBOOK_FILE_LANGUAGES = {'py': 'python', 'sql': 'sql', 'scala': 'scala', 'r': 'r'}
+
+
+def _is_workspace_path(fqn: str) -> bool:
+    """A workspace path (``/Users/…``, ``/Workspace/…``), not a Unity Catalog volume path."""
+    return fqn.startswith('/') and not fqn.startswith('/Volumes/')
+
+
 @searchable_asset # Register this manager with the search system
 class DataAssetReviewManager(SearchableAsset): # Inherit from SearchableAsset
     def __init__(self, db: Session, ws_client: WorkspaceClient, notifications_manager: NotificationsManager):
@@ -128,10 +187,23 @@ class DataAssetReviewManager(SearchableAsset): # Inherit from SearchableAsset
         return app_entity_asset_type(fqn)
 
     def reads_catalog(self, fqns: List[str]) -> bool:
-        """Whether typing these FQNs reads Unity Catalog (some is ``catalog.schema.name``)."""
+        """Whether typing these FQNs reads Unity Catalog or the workspace (some is
+        ``catalog.schema.name`` or a workspace path), so the user's client is needed."""
         return any(
-            self._app_asset_type(fqn) is None and len(fqn.split('.')) == 3 for fqn in fqns
+            self._app_asset_type(fqn) is None
+            and (len(fqn.split('.')) == 3 or _is_workspace_path(fqn))
+            for fqn in fqns
         )
+
+    def _create_fallback_notification(self, notification: Notification, db: Session) -> None:
+        """Store a notification sent when no workflow handles a review, in a savepoint:
+        the review in the same session is only flushed, and a failed notification
+        (whose manager rolls back the whole session) must not take it with it."""
+        try:
+            with db.begin_nested():
+                notification_repo.create(db=db, obj_in=notification)
+        except Exception as e:
+            logger.warning(f"Could not store notification for review: {e}")
 
     def _determine_asset_type(
         self, fqn: str, ws_client: Optional[WorkspaceClient] = None
@@ -146,6 +218,20 @@ class DataAssetReviewManager(SearchableAsset): # Inherit from SearchableAsset
             return app_type
 
         client = self._ws_client if ws_client is None else ws_client
+
+        # A workspace path (``/Users/…``, ``/Workspace/…``) is reviewed as a notebook,
+        # unless the workspace says it is another kind of object
+        if _is_workspace_path(fqn):
+            if not client:
+                return AssetType.NOTEBOOK
+            try:
+                status = client.workspace.get_status(fqn)
+            except Exception as e:
+                # Missing, forbidden or unreachable alike, so the type reveals nothing
+                logger.warning(f"Could not look up workspace path {fqn}, taking it for a notebook: {e}")
+                return AssetType.NOTEBOOK
+            return AssetType.NOTEBOOK if status.object_type == ObjectType.NOTEBOOK else AssetType.OTHER
+
         if not client:
             logger.warning(f"Cannot determine asset type for {fqn}: WorkspaceClient not available.")
             # Default or raise error? For now, default to TABLE as a fallback.
@@ -318,7 +404,7 @@ class DataAssetReviewManager(SearchableAsset): # Inherit from SearchableAsset
                         link=f"/data-asset-reviews/{created_api_obj.id}",
                         created_at=utc_now(),
                     )
-                    self._notifications_manager.create_notification(notification)
+                    self._create_fallback_notification(notification, db_session)
                     logger.info(f"No workflow configured; sent direct notification to {created_api_obj.reviewer_email}")
             except Exception as workflow_err:
                 # Log error but don't fail the request creation
@@ -440,13 +526,14 @@ class DataAssetReviewManager(SearchableAsset): # Inherit from SearchableAsset
 
                         notification = Notification(
                             id=str(uuid.uuid4()),
-                            user_email=updated_db_obj.requester_email,
+                            recipient=updated_db_obj.requester_email,
                             title=f"Review {to_status.capitalize()}: {display_title}",
                             description=notification_message,
                             type=notification_type,
-                            link=f"/data-asset-reviews/{updated_db_obj.id}"
+                            link=f"/data-asset-reviews/{updated_db_obj.id}",
+                            created_at=utc_now(),
                         )
-                        self._notifications_manager.create_notification(notification)
+                        self._create_fallback_notification(notification, self._db)
                         logger.info(f"No workflow configured; sent direct notification to {updated_db_obj.requester_email}")
                 except Exception as workflow_err:
                     logger.error(f"Failed to trigger workflow for review status update {updated_db_obj.id}: {workflow_err}", exc_info=True)
@@ -810,6 +897,16 @@ class DataAssetReviewManager(SearchableAsset): # Inherit from SearchableAsset
         ``ws_client`` is the requesting user's client (routes pass it, so Unity
         Catalog decides what they may read); without it the manager's own is used.
         """
+        definition, _ = await self.get_asset_definition_with_language(asset_fqn, asset_type, ws_client)
+        return definition
+
+    async def get_asset_definition_with_language(
+        self, asset_fqn: str, asset_type: AssetType, ws_client: Optional[WorkspaceClient] = None
+    ) -> tuple[Optional[str], Optional[str]]:
+        """The definition of a view, metric view, function or notebook and the
+        language it is written in (``sql``, ``python``, ``scala``, ``r``), or
+        ``(None, None)`` when it can't be fetched. ``ws_client`` as for
+        :meth:`get_asset_definition`."""
         client = self._ws_client if ws_client is None else ws_client
         settings: Settings = get_settings()
         is_demo_mode = settings.APP_DEMO_MODE
@@ -827,7 +924,7 @@ class DataAssetReviewManager(SearchableAsset): # Inherit from SearchableAsset
                 logger.error(f"Error loading sample data file {sample_filename}: {e}", exc_info=True)
                 return None
 
-        def _try_load_sample_for_demo(current_asset_type: AssetType, current_asset_fqn: str, reason_for_fallback: str) -> Optional[str]:
+        def _try_load_sample_for_demo(current_asset_type: AssetType, current_asset_fqn: str, reason_for_fallback: str) -> tuple[Optional[str], Optional[str]]:
             """Attempts to load sample content if in demo mode, logs appropriately."""
             if is_demo_mode:
                 logger.info(f"{reason_for_fallback} for asset {current_asset_fqn} (type: {current_asset_type.value}). In demo mode, attempting to load sample content.")
@@ -843,14 +940,14 @@ class DataAssetReviewManager(SearchableAsset): # Inherit from SearchableAsset
                     sample_content = _load_sample_from_file(sample_filename)
                     if sample_content:
                         logger.info(f"Returning sample content for {current_asset_type.value} {current_asset_fqn}.")
-                        return sample_content
+                        return sample_content, ('sql' if sample_filename.endswith('.sql') else 'python')
                     else:
                         logger.warning(f"Failed to load sample content from {sample_filename} for {current_asset_type.value} {current_asset_fqn} after {reason_for_fallback}.")
                 else:
                     logger.warning(f"No sample file defined for asset type {current_asset_type.value} during fallback for {current_asset_fqn}.")
             else:
                 logger.info(f"{reason_for_fallback} for asset {current_asset_fqn} (type: {current_asset_type.value}). Not in demo mode, so no sample will be loaded.")
-            return None
+            return None, None
 
         if not client:
             logger.warning(f"Cannot fetch definition for {asset_fqn}: WorkspaceClient not available.")
@@ -858,23 +955,31 @@ class DataAssetReviewManager(SearchableAsset): # Inherit from SearchableAsset
             
         if asset_type not in [AssetType.VIEW, AssetType.METRIC, AssetType.FUNCTION, AssetType.NOTEBOOK]:
             logger.info(f"Definition fetch only supported for VIEW/METRIC/FUNCTION/NOTEBOOK, not {asset_type} ({asset_fqn})")
-            return None # No sample data for unsupported types in this context
+            return None, None # No sample data for unsupported types in this context
             
         try:
             definition = None
+            language = None
             if asset_type in (AssetType.VIEW, AssetType.METRIC):
                  # A metric view's view_definition is its YAML spec
                  table_info = client.tables.get(full_name=asset_fqn)
                  definition = table_info.view_definition
+                 language = 'yaml' if asset_type == AssetType.METRIC else 'sql'
             elif asset_type == AssetType.FUNCTION:
                  func_info = client.functions.get(name=asset_fqn)
-                 definition = func_info.definition
+                 definition = func_info.routine_definition
+                 # SQL functions have a SQL body; external ones name their language (e.g. Python)
+                 if func_info.routine_body == FunctionInfoRoutineBody.EXTERNAL and func_info.external_language:
+                     language = func_info.external_language.lower()
+                 else:
+                     language = 'sql'
             elif asset_type == AssetType.NOTEBOOK:
                 try:
-                    notebook_path = asset_fqn # This might need adjustment
-                    logger.info(f"Attempting to export notebook from workspace path: {notebook_path}")
-                    exported_content = client.workspace.export_notebook(notebook_path)
-                    definition = exported_content
+                    logger.info(f"Attempting to export notebook from workspace path: {asset_fqn}")
+                    exported = client.workspace.export(asset_fqn, format=ExportFormat.SOURCE)
+                    if exported.content is not None:
+                        definition = base64.b64decode(exported.content).decode('utf-8', errors='replace')
+                        language = _NOTEBOOK_FILE_LANGUAGES.get((exported.file_type or '').lower())
                     logger.info(f"Successfully exported notebook {asset_fqn}.")
                 except Exception as nb_export_error:
                     logger.error(f"SDK error exporting notebook {asset_fqn}: {nb_export_error}", exc_info=True)
@@ -882,7 +987,7 @@ class DataAssetReviewManager(SearchableAsset): # Inherit from SearchableAsset
 
             if definition is not None:
                 logger.info(f"Successfully fetched live definition for {asset_type.value} {asset_fqn}.")
-                return definition
+                return definition, language
             else:
                 # SDK call returned None or notebook export failed
                 logger.warning(f"Live definition for {asset_type.value} {asset_fqn} was None or an SDK export/get operation returned None.")
@@ -988,32 +1093,7 @@ class DataAssetReviewManager(SearchableAsset): # Inherit from SearchableAsset
     # --- Implementation of SearchableAsset ---
     def _build_search_index_item(self, review: DataAssetReviewRequestApi) -> Optional[SearchIndexItem]:
         """Build a SearchIndexItem from a DataAssetReviewRequestApi model."""
-        if not review.id:
-            logger.warning(f"Skipping review due to missing id: {review}")
-            return None
-        title = derive_review_title(review)
-        tags = [review.status.value]
-        tags.append(f"reviewer:{review.reviewer_email}")
-        tags.append(f"requester:{review.requester_email}")
-        if review.assets:
-            tags.extend([asset.status.value for asset in review.assets])
-            tags.extend([asset.asset_fqn for asset in review.assets])
-            tags.extend([asset.asset_type.value for asset in review.assets])
-        extra_data = {
-            "requester": review.requester_email or "",
-            "reviewer": review.reviewer_email or "",
-            "status": review.status.value if review.status else "",
-        }
-        return SearchIndexItem(
-            id=f"review::{review.id}",
-            type="data-asset-review",
-            feature_id="data-asset-reviews",
-            title=title,
-            description=review.notes or f"Review request by {review.requester_email}",
-            link=f"/data-asset-reviews/{review.id}",
-            tags=list(set(tags)),
-            extra_data=extra_data,
-        )
+        return build_review_search_index_item(review)
 
     def _update_search_index(self, review: DataAssetReviewRequestApi) -> None:
         """Upsert a single review request into the search index."""

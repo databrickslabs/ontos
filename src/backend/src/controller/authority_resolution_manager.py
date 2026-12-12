@@ -148,6 +148,18 @@ class AuthorityHasHistoryError(CodedValueError):
     http_status = 409
 
 
+class AuthorityEvidenceSourceError(AuthorityPermissionError):
+    """An evidence table outside the catalogs an admin allow-lists (#859 review)."""
+
+    code = "authority_evidence_source_refused"
+
+
+class AuthorityActivationAuthorError(AuthorityPermissionError):
+    """The author of an Authority Relation version can't activate it (#1776 rule, #859 review)."""
+
+    code = "authority_author_activation_sod"
+
+
 class AuthoritySelfAffirmationError(AuthorityPermissionError):
     """The signed-in user created, or last changed, the definition they would affirm (B4)."""
 
@@ -1362,6 +1374,21 @@ class AuthorityResolutionManager(SearchableAsset):
                 primary_domain_id=next((d.domain_id for d in domains if d.is_primary), None),
                 assigned_by=current_user,
             )
+
+        # Carry the source's tags onto the new version (#859 review: they were dropped). The tag
+        # repository takes AssignedTagCreate objects, by tag id, so the values are kept as assigned.
+        try:
+            from src.controller.tags_manager import TagsManager
+            from src.models.tags import AssignedTagCreate
+            assigned = TagsManager().list_assigned_tags(db, entity_id=source.id, entity_type=ENTITY_TYPE)
+            if assigned:
+                TagsManager().set_tags_for_entity(
+                    db, entity_id=new_id, entity_type=ENTITY_TYPE,
+                    tags=[AssignedTagCreate(tag_id=t.tag_id, assigned_value=t.assigned_value) for t in assigned],
+                    user_email=current_user, commit=False,
+                )
+        except Exception as e:  # pragma: no cover - tag copy is best-effort, like the read
+            logger.warning(f"Could not copy tags from AR {source.id} to {new_id}: {e}")
 
         # Clone the version's own decision checks (each version owns its copy).
         for c in authority_criterion_repo.list_for_relation(db, relation_id=source.id):
@@ -2887,7 +2914,9 @@ class AuthorityResolutionManager(SearchableAsset):
                 results.append({"relation_id": r.id, "status": "skipped", "reason": "not_due"})
                 continue
             try:
-                run = self.compute_dnaco(db, r.id, requested_by="scheduled")
+                # A savepoint per AR: a failed compute rolls back its own writes only (#859 review).
+                with db.begin_nested():
+                    run = self.compute_dnaco(db, r.id, requested_by="scheduled")
                 results.append({
                     "relation_id": r.id,
                     "run_id": run.id if run else None,
@@ -3300,22 +3329,33 @@ class AuthorityResolutionManager(SearchableAsset):
 
     def set_status(
         self, db: Session, relation_id: str, status: str, caller_is_admin: bool = False,
+        caller: Optional[str] = None, sod_waiver: bool = False,
     ) -> Optional[AuthorityRelationDb]:
         """Move an AR to another status. Returns None when the AR does not exist.
 
-        Taking an AR into or out of service (active or retired, either side) is
-        Admin-only; a Read-write author moves it between draft and needs_review.
-        Refusals raise ``AuthorityStatusError`` with the failed gate as ``reason``.
+        Activating a version is open to a Read-write user who didn't author it (#1776 rule):
+        the author can't activate it, unless a workspace admin or a direct Ontos Admin waives it
+        on the record (``sod_waiver``). Retiring, taking an active version out of service and
+        bringing a retired one back stay Admin-only. Refusals raise ``AuthorityStatusError`` with the failed gate as ``reason``.
         """
         relation = authority_relation_repo.get(db, relation_id)
         if not relation:
             return None
-        in_service = (STATUS_ACTIVE, STATUS_RETIRED)
-        if (status in in_service or relation.status in in_service) and not caller_is_admin:
+        if (status == STATUS_RETIRED or relation.status in (STATUS_ACTIVE, STATUS_RETIRED)) and not caller_is_admin:
             raise AuthorityPermissionError(
                 f"Only an Admin can change an Authority Relation from '{relation.status}' "
                 f"to '{status}'.",
                 **{"from": relation.status, "to": status, "required_level": "Admin"},
+            )
+        if status == STATUS_ACTIVE and relation.status != STATUS_ACTIVE and self._is_definition_author(relation, caller):
+            if not sod_waiver:
+                raise AuthorityActivationAuthorError(
+                    "Separation of duties: you authored this version, so you can't activate it. "
+                    "Another Read-write user can, or a workspace admin or an Ontos Admin can waive this.",
+                )
+            self._log_timeline(
+                db, relation_id,
+                f"Separation of duties waived: {caller} activated the version they authored (break-glass).",
             )
         if status not in _ALLOWED_STATUSES:
             raise AuthorityInvalidError(f"Unknown status '{status}' — expected one of {_ALLOWED_STATUSES}.")
@@ -3863,6 +3903,23 @@ class AuthorityResolutionManager(SearchableAsset):
         scoped["actor_identity"] = caller_identity
         return scoped
 
+    def require_admin_for_app_sp(self, db: Session, relation_id: str, caller_is_admin: bool) -> None:
+        """A chain that resolves as the app service principal runs only for an Admin (#859 review).
+
+        The app SP's MCP references are remote calls made with the app's own identity, so a
+        Read-only caller can't trigger them through resolve or test.
+        """
+        relation = self.resolve_relation_ref(db, relation_id)
+        if relation is None or caller_is_admin:
+            return
+        sp_slug = self._app_sp_in_prerequisite_walk(db, relation)
+        if sp_slug is not None:
+            raise AuthorityPermissionError(
+                "Only an Admin can resolve an Authority Relation whose chain resolves as the app "
+                "service principal.",
+                required_level="Admin", ar=sp_slug,
+            )
+
     def _app_sp_in_prerequisite_walk(self, db: Session, relation: AuthorityRelationDb) -> Optional[str]:
         """The slug (or id) of the first app_sp AR in this AR's prerequisite walk, itself included.
 
@@ -4316,8 +4373,12 @@ class AuthorityResolutionManager(SearchableAsset):
         obo_ws_factory: Optional[Callable[[], Any]] = None,
         app_ws_factory: Optional[Callable[[], Any]] = None,
         mcp_client_factory: Optional[Callable[..., Any]] = None,
+        caller_is_admin: bool = True,
     ) -> Dict[str, Any]:
         """Which active AR governs ``concept_iri`` in this context?
+
+        ``caller_is_admin``: a chain that resolves as the app SP is a candidate only for an
+        Admin; for anyone else it's left out, as its MCP references would run as the app (#859 review).
 
         Candidates are active ARs whose version family is semantically linked
         (``entity_semantic_links``, entity_type ``authority_relation``, entity_id
@@ -4361,6 +4422,8 @@ class AuthorityResolutionManager(SearchableAsset):
             anchor = authority_relation_repo.get(db, family_id)
             relation = self._family_active_version(db, anchor) if anchor else None
             if relation is None:
+                continue
+            if not caller_is_admin and self._app_sp_in_prerequisite_walk(db, relation) is not None:
                 continue
             slug = self._family_slug_of(db, relation)
 

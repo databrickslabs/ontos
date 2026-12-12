@@ -1333,13 +1333,13 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
                                 logical_type_options = None
                         if not isinstance(logical_type_options, dict):
                             logical_type_options = {}
-                        if nests_type_options(db_obj.api_version):
+                        if nests_type_options(api_version):
                             # ODCS v3.x: logicalTypeOptions, items.logicalType and
                             # ontos.* custom properties (utils/odcs_type_options)
                             if prop.items_logical_type:
                                 logical_type_options['itemType'] = prop.items_logical_type
                             nested, item_type, option_props = split_type_options(
-                                prop.logical_type, logical_type_options, db_obj.api_version)
+                                prop.logical_type, logical_type_options, api_version)
                             if nested:
                                 prop_dict['logicalTypeOptions'] = nested
                             if item_type:
@@ -3127,6 +3127,10 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
                 for i, tag in enumerate(tags_data):
                     if not isinstance(tag, (str, dict)):
                         raise InvalidTagEntryError(i)
+            if tags_data and self._tags_manager:
+                self._tags_manager.check_assigned_values(
+                    db, tags_data, entity_id=str(contract_id), entity_type="data_contract",
+                )
             semantic_manager = None  # set when the update replaces the contract's links
             
             # Determine whether the caller supplied a domain assignment (multi-domain).

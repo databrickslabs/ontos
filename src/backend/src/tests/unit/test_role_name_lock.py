@@ -228,59 +228,78 @@ class TestAppRoleNameLock:
 
         assert "allow_rename" not in role.model_dump()
 
-    def _team_with_overrides(self, db_session, overrides):
+    # Team overrides store the role's id (#1453): a rename moves nothing, and the override
+    # reads the new name through the role.
+
+    def _app_role_db(self, db_session, name):
+        role = AppRoleDb(id=str(uuid.uuid4()), name=name, assigned_groups="[]", feature_permissions="{}")
+        db_session.add(role)
+        db_session.flush()
+        return role
+
+    def _team_with_overrides(self, db_session, roles):
         team = TeamDb(id=str(uuid.uuid4()), name=f"team-{uuid.uuid4().hex[:6]}", created_by="x", updated_by="x")
         db_session.add(team)
         db_session.flush()
-        for override in overrides:
+        for role in roles:
             db_session.add(TeamMemberDb(
                 id=str(uuid.uuid4()), team_id=team.id, member_type="user",
-                member_identifier=f"{uuid.uuid4().hex[:6]}@example.com", app_role_override=override, added_by="x",
+                member_identifier=f"{uuid.uuid4().hex[:6]}@example.com",
+                app_role_override_id=role.id if role is not None else None, added_by="x",
             ))
         db_session.flush()
         return team
 
-    def test_rename_moves_the_team_overrides_that_named_the_role(self, db_session, tmp_path):
-        team = self._team_with_overrides(db_session, ["Steward", "Steward", "Other"])
+    def _members(self, db_session, team):
+        db_session.expire_all()
+        return db_session.query(TeamMemberDb).filter(TeamMemberDb.team_id == team.id).all()
+
+    def test_rename_rewrites_no_override_stored_by_role_id(self, db_session, tmp_path):
+        steward = self._app_role_db(db_session, "Steward Ids")
+        other = self._app_role_db(db_session, "Other Ids")
+        team = self._team_with_overrides(db_session, [steward, steward, other])
         manager = SettingsManager(db=db_session, settings=make_settings(tmp_path), workspace_client=None)
 
-        moved = manager.rename_team_role_overrides("Steward", "Curator")
+        moved = manager.rename_team_role_overrides("Steward Ids", "Curator Ids")
         db_session.flush()
 
-        overrides = sorted(m.app_role_override for m in db_session.query(TeamMemberDb).filter(TeamMemberDb.team_id == team.id))
-        assert moved == 2
-        assert overrides == ["Curator", "Curator", "Other"]
+        assert moved == 0
+        assert sorted(m.app_role_override_id for m in self._members(db_session, team)) == sorted(
+            [steward.id, steward.id, other.id]
+        )
 
-    def test_app_role_rename_cascades_to_team_overrides_in_one_update(self, db_session, tmp_path):
+    def test_app_role_rename_keeps_the_team_overrides_on_the_role(self, db_session, tmp_path):
         from src.models.settings import AppRoleUpdate
 
         manager = SettingsManager(db=db_session, settings=make_settings(tmp_path), workspace_client=None)
-        role = AppRoleDb(id=str(uuid.uuid4()), name="Steward Cascade", assigned_groups="[]", feature_permissions="{}")
-        db_session.add(role)
-        db_session.flush()
-        team = self._team_with_overrides(db_session, ["Steward Cascade"])
+        role = self._app_role_db(db_session, "Steward Cascade")
+        other = self._app_role_db(db_session, "Other Cascade")
+        team = self._team_with_overrides(db_session, [role, other])
 
         manager.update_app_role(str(role.id), AppRoleUpdate(name="Curator Cascade"))
 
-        overrides = [m.app_role_override for m in db_session.query(TeamMemberDb).filter(TeamMemberDb.team_id == team.id)]
-        assert overrides == ["Curator Cascade"]
+        members = self._members(db_session, team)
+        assert sorted(m.app_role_override_id for m in members) == sorted([role.id, other.id])
+        assert sorted(m.app_role_override for m in members) == ["Curator Cascade", "Other Cascade"]
 
-    def test_usage_counts_team_overrides_that_name_the_role(self, db_session):
-        role = self._role(name="Steward")
-        team = TeamDb(id=str(uuid.uuid4()), name=f"team-{uuid.uuid4().hex[:6]}", created_by="x", updated_by="x")
-        db_session.add(team)
-        db_session.flush()
-        for override in ("Steward", "Steward", "Other"):
-            db_session.add(TeamMemberDb(
-                id=str(uuid.uuid4()), team_id=team.id, member_type="user",
-                member_identifier=f"{uuid.uuid4().hex[:6]}@example.com", app_role_override=override, added_by="x",
-            ))
-        db_session.flush()
-        manager = MagicMock()
-        manager.get_app_role.return_value = role
+    def test_usage_counts_team_overrides_of_the_role_by_id(self, db_session, tmp_path):
+        steward = self._app_role_db(db_session, "Steward Usage")
+        other = self._app_role_db(db_session, "Other Usage")
+        self._team_with_overrides(db_session, [steward, steward, other, None])
+        manager = SettingsManager(db=db_session, settings=make_settings(tmp_path), workspace_client=None)
 
-        usage = asyncio.run(settings_routes.get_role_usage(
-            role_id=str(role.id), db=db_session, manager=manager, _=True,
+        usage = asyncio.run(settings_routes.get_role_usage(role_id=str(steward.id), manager=manager, _=True))
+        unused = asyncio.run(settings_routes.get_role_usage(
+            role_id=str(self._app_role_db(db_session, "Unused Usage").id), manager=manager, _=True,
         ))
 
         assert usage == {"team_overrides": 2}
+        assert unused == {"team_overrides": 0}
+
+    def test_usage_of_an_unknown_role_is_404(self, db_session, tmp_path):
+        manager = SettingsManager(db=db_session, settings=make_settings(tmp_path), workspace_client=None)
+
+        with pytest.raises(HTTPException) as exc_info:
+            asyncio.run(settings_routes.get_role_usage(role_id=str(uuid.uuid4()), manager=manager, _=True))
+
+        assert exc_info.value.status_code == 404

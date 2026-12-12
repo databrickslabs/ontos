@@ -413,7 +413,7 @@ const RoleFormDialog: React.FC<RoleFormDialogProps> = ({
     };
 
     // What a rename touches: the groups and users assigned to the role, and the team
-    // overrides that name it (they store the role's name, so they stop resolving after a rename)
+    // overrides of the role (they keep its id, #1453, and show the new name after a rename)
     useEffect(() => {
         if (!pendingRename || !initialRole) return;
         get<{ team_overrides: number }>(`/api/settings/roles/${initialRole.id}/usage`)

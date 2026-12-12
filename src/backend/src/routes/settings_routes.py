@@ -44,7 +44,6 @@ from ..common.api_errors import CodedValueError
 # Configure logging
 from src.common.logging import get_logger, redact_sensitive_keys
 from src.common.role_name_lock import RoleNameLockedError, check_role_rename
-from src.db_models.teams import TeamMemberDb
 from src.common.llm_client import resolve_llm_target
 logger = get_logger(__name__)
 
@@ -418,16 +417,14 @@ async def create_role(
 @router.get("/settings/roles/{role_id}/usage")
 async def get_role_usage(
     role_id: str,
-    db: DBSessionDep,
     manager: SettingsManager = Depends(get_settings_manager),
     _: bool = Depends(PermissionChecker('settings-roles', FeatureAccessLevel.READ_ONLY)),
 ):
-    """What refers to the role by its name, shown before a rename (#1872): team member overrides."""
+    """What refers to the role, shown before a rename (#1872): team member overrides."""
     role = manager.get_app_role(role_id)
     if role is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=ROLE_NOT_FOUND)
-    team_overrides = db.query(TeamMemberDb).filter(TeamMemberDb.app_role_override == role.name).count()
-    return {"team_overrides": team_overrides}
+    return {"team_overrides": manager.count_team_role_overrides(str(role.id))}
 
 
 @router.get("/settings/roles/{role_id}", response_model=AppRole)

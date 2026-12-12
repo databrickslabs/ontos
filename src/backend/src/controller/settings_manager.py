@@ -11,7 +11,7 @@ from databricks.sdk import WorkspaceClient
 from pydantic import ValidationError
 from sqlalchemy.orm import Session
 from sqlalchemy.exc import DBAPIError, SQLAlchemyError
-from sqlalchemy import func
+from sqlalchemy import func, inspect as sa_inspect
 
 from src.common.timestamps import utc_now
 from src.common.instance_identity import (
@@ -2662,12 +2662,39 @@ class SettingsManager(ThreadBoundDb):
             logger.warning(f"Failed to queue delivery for AppRole: {e}")
             return False
 
+    @staticmethod
+    def _team_overrides_store_role_name() -> bool:
+        """True while ``team_members`` keeps an override as the role's name (a mapped
+        ``app_role_override`` column); False once it keeps the role's id (#1453), where
+        ``app_role_override`` is only a read-only property."""
+        return "app_role_override" in sa_inspect(TeamMemberDb).columns
+
     def rename_team_role_overrides(self, old_name: str, new_name: str) -> int:
-        """Point the team member overrides that name ``old_name`` at ``new_name``. Not committed:
-        the caller's transaction does it. Returns the number of overrides updated."""
+        """Make the team member overrides of a renamed role follow it. Not committed: the
+        caller's transaction does it. Returns the number of overrides updated.
+
+        Overrides stored by role id need no update (the id doesn't change), so this
+        answers 0 then. Only overrides stored by name are rewritten."""
+        if not self._team_overrides_store_role_name():
+            return 0
+        column = TeamMemberDb.__table__.c.app_role_override
+        return self._db.query(TeamMemberDb).filter(column == old_name).update(
+            {column: new_name}, synchronize_session=False,
+        )
+
+    def count_team_role_overrides(self, role_id: str) -> int:
+        """How many team member overrides refer to the role: by its id, or by its name
+        where overrides still store names. 0 for an unknown role."""
+        if not self._team_overrides_store_role_name():
+            return self._db.query(TeamMemberDb).filter(
+                TeamMemberDb.app_role_override_id == str(role_id),
+            ).count()
+        role_db = self.app_role_repo.get(db=self._db, id=role_id)
+        if role_db is None:
+            return 0
         return self._db.query(TeamMemberDb).filter(
-            TeamMemberDb.app_role_override == old_name,
-        ).update({TeamMemberDb.app_role_override: new_name}, synchronize_session=False)
+            TeamMemberDb.__table__.c.app_role_override == role_db.name,
+        ).count()
 
     def update_app_role(
         self,
@@ -2717,11 +2744,11 @@ class SettingsManager(ThreadBoundDb):
                     self._db, role_id, role_update.approver_roles
                 )
             
-            # A rename: the team overrides that name the role follow it, in this same
-            # transaction (they store the role's name, #1872)
+            # A rename: the team overrides of the role follow it, in this same transaction
+            # (#1872). Overrides stored by role id (#1453) follow without an update.
             if role_update.name is not None and role_update.name != old_name:
                 followed = self.rename_team_role_overrides(old_name, role_update.name)
-                logger.info(f"Renamed role {role_id}: {followed} team override(s) follow the new name")
+                logger.info(f"Renamed role {role_id}: {followed} team override(s) rewritten to the new name")
             self._db.commit()
             logger.info(f"Successfully updated role (ID: {role_id})")
             result = self._map_db_to_api(updated_role_db)

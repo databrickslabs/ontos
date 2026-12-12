@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Loader2, ShieldCheck, ShieldAlert, ShieldQuestion, ShieldX } from 'lucide-react';
+import { ShieldCheck, ShieldAlert, ShieldQuestion, ShieldX } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
+import { ActionSpinner } from '@/components/ui/action-spinner';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
@@ -152,7 +153,7 @@ export default function CheckAccessPanel({ policyId, defaultAsset }: Props) {
             </label>
           )}
           <Button onClick={run} disabled={loading || !principal.trim() || !asset.trim()} size="sm">
-            {loading && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+            {loading && <ActionSpinner className="mr-2" />}
             {t('access-policies:check.run')}
           </Button>
         </div>

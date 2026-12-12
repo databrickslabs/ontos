@@ -35,6 +35,9 @@ export interface CatalogSchemaResult {
     required: boolean;
     description: string;
     partitioned: boolean;
+    // ODCS: a Unity Catalog primary key column, at its position in the key (-1: not a key)
+    primaryKey: boolean;
+    primaryKeyPosition: number;
   }>;
 }
 
@@ -117,6 +120,8 @@ export default function InferFromCatalogDialog({
             required: c.nullable === undefined ? false : !c.nullable,
             description: c.description || '',
             partitioned: c.is_partition_key || false,
+            primaryKey: c.is_primary_key || false,
+            primaryKeyPosition: c.is_primary_key && c.primary_key_position ? c.primary_key_position : -1,
           })),
         });
       }

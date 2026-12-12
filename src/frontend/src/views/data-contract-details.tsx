@@ -1479,6 +1479,8 @@ export default function DataContractDetails() {
             required: p.required,
             description: p.description,
             partitioned: p.partitioned,
+            primaryKey: p.primaryKey,
+            primaryKeyPosition: p.primaryKeyPosition,
           })),
         }
         await handleAddSchema(newSchema)

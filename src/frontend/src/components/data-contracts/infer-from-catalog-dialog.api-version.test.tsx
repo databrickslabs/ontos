@@ -59,4 +59,28 @@ describe('InferFromCatalogDialog logical types', () => {
     expect((fetchMock.mock.calls[0] as unknown as [string])[0]).toBe(url)
     expect(onInfer.mock.calls[0][0][0].properties[0].logicalType).toBe('integer')
   })
+
+  it('maps a Unity Catalog primary key to ODCS primaryKey and its position', async () => {
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({
+      name: 'events',
+      path: 'c.s.events',
+      schema_info: {
+        columns: [
+          { name: 'region', data_type: 'string', is_primary_key: true, primary_key_position: 2 },
+          { name: 'event_id', data_type: 'bigint', is_primary_key: true, primary_key_position: 1 },
+          { name: 'payload', data_type: 'string', is_primary_key: false, primary_key_position: null },
+        ],
+      },
+    }), { status: 200 }))
+    const onInfer = vi.fn()
+    render(<InferFromCatalogDialog isOpen onOpenChange={vi.fn()} onInfer={onInfer} />)
+
+    fireEvent.click(await screen.findByText('select'))
+    fireEvent.click(await screen.findByRole('button', { name: /inferSchemasButton/ }))
+
+    await waitFor(() => expect(onInfer).toHaveBeenCalled())
+    const properties = onInfer.mock.calls[0][0][0].properties
+    expect(properties.map((p: { primaryKey: boolean }) => p.primaryKey)).toEqual([true, true, false])
+    expect(properties.map((p: { primaryKeyPosition: number }) => p.primaryKeyPosition)).toEqual([2, 1, -1])
+  })
 })

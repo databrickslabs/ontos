@@ -230,8 +230,9 @@ async def agreement_for_party(entity_id: str, request: Request, db: DBSessionDep
     body, _ = manager._terms_doc(db, row)
 
     def brief(rules: List[Any]) -> List[Any]:
-        return [{"action": r.get("action"), "target": r.get("target"),
-                 "constraint": r.get("constraint") or []} for r in rules or [] if isinstance(r, dict)]
+        return [{"action": r.get("action"), "label": access_agreements._duty_label(r.get("action")),
+                 "target": r.get("target"), "constraint": r.get("constraint") or []}
+                for r in rules or [] if isinstance(r, dict)]
     return {
         "id": row.id, "name": row.name, "description": row.description, "status": row.status,
         "policy_type": row.policy_type, "access_grant_id": row.access_grant_id, "version": row.version,

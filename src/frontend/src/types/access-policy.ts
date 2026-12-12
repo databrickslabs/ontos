@@ -450,6 +450,14 @@ export interface DutyParty {
   fulfilled_at?: string | null;
 }
 
+/** A rule of an Agreement as its party sees it; ``label`` is the profile label (server-side fallback). */
+export interface AgreementRule {
+  action: string;
+  label?: string;
+  target: OdrlRef;
+  constraint: OdrlConstraint[];
+}
+
 export interface AgreementForParty {
   id: string;
   name: string;
@@ -458,9 +466,9 @@ export interface AgreementForParty {
   status: AccessStatus;
   policy_type: OdrlPolicyType;
   access_grant_id?: string | null;
-  permissions: { action: string; target: OdrlRef; constraint: OdrlConstraint[] }[];
-  prohibitions: { action: string; target: OdrlRef; constraint: OdrlConstraint[] }[];
-  obligations: { action: string; target: OdrlRef; constraint: OdrlConstraint[] }[];
+  permissions: AgreementRule[];
+  prohibitions: AgreementRule[];
+  obligations: AgreementRule[];
   duties: DutyStatus[];
 }
 

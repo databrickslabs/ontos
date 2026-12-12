@@ -105,3 +105,23 @@ def test_one_partys_acceptance_delivers_its_own_grant(as_persona, policies, db_s
     # Bob's view: still open for him, and he may accept.
     bob = as_persona("bob").get(f"/api/access-policies/policies/{row.id}/duties").json()[0]
     assert bob["fulfilled"] is False and bob["can_fulfill"] is True
+
+
+def test_fulfil_route_refusals(as_persona, policies, db_session):
+    row = _agreement(policies, db_session)
+    other = policies.create(db_session, KIND_POLICY, AccessPolicyCreate(
+        name="Set", rules={"permission": [{"target": "uc:main.sales.orders", "action": "read",
+                                           "assignee": f"user:{GRANTEE}"}]}), OWNER)
+    db_session.flush()
+    ana = as_persona("ana")
+    # A non-Agreement id is not a party route, and the consumer has no Access Policies access.
+    assert ana.get(f"/api/access-policies/policies/{other.id}/duties").status_code == 404
+    res = ana.post(f"/api/access-policies/policies/{row.id}/duties/fulfill", json={"action": "ontos:recertify"})
+    assert res.status_code == 404 and res.json()["detail"]["code"] == "not_a_duty"
+    # Only an active Agreement takes fulfilments.
+    for st in ("deprecated", "retired"):
+        policies.change_status(db_session, KIND_POLICY, row.id, st, STEWARD)
+    db_session.flush()
+    res = ana.post(f"/api/access-policies/policies/{row.id}/duties/fulfill", json={"action": "ontos:acknowledgeTerms"})
+    assert res.status_code == 403 and res.json()["detail"]["code"] == "duty_assignee_only"
+    assert ana.get(f"/api/access-policies/agreements/{row.id}").status_code == 200  # a past deal stays readable

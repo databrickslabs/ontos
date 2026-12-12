@@ -169,7 +169,7 @@ On a workspace with two metric views over the same source: one "Revenue" gross a
 
 - Algebraic equivalence of expressions (`SUM(a) - SUM(b)` vs `SUM(a - b)`).
 - Automatic resolution of any kind.
-- BI tool semantic layers other than Unity Catalog metric views, and Genie space SQL expressions.
+- BI tool semantic layers other than Unity Catalog metric views, and Genie Agent SQL expressions.
 - Authoring metric views in Ontos (see #1124).
 
 ## Further Notes

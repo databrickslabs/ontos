@@ -3127,6 +3127,10 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
                 for i, tag in enumerate(tags_data):
                     if not isinstance(tag, (str, dict)):
                         raise InvalidTagEntryError(i)
+            if tags_data and self._tags_manager:
+                self._tags_manager.check_assigned_values(
+                    db, tags_data, entity_id=str(contract_id), entity_type="data_contract",
+                )
             semantic_manager = None  # set when the update replaces the contract's links
             
             # Determine whether the caller supplied a domain assignment (multi-domain).

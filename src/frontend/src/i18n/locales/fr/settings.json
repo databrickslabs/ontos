@@ -1711,7 +1711,8 @@
       "notification_recipient_name_taken": "Un destinataire portant ce nom existe déjà",
       "notification_recipient_name_invalid": "Le nom ne doit pas être vide ni contenir de virgules, de guillemets ou de caractères de contrôle",
       "notification_recipient_target_invalid": "'{{target}}' ne peut pas être une cible : les cibles sont des e-mails, groupes ou rôles fixes",
-      "notification_recipient_role_unknown": "Le rôle d'application '{{role}}' n'existe pas"
+      "notification_recipient_role_unknown": "Le rôle d'application '{{role}}' n'existe pas",
+      "notification_recipient_in_use": "'{{recipient}}' est nommé par des politiques de conformité ({{policyNames}}), il ne peut donc pas être supprimé. Modifiez d'abord ces politiques."
     }
   }
 }

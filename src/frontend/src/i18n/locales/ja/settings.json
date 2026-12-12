@@ -1709,7 +1709,8 @@
       "notification_recipient_name_taken": "同じ名前の通知先が既にあります",
       "notification_recipient_name_invalid": "名前は空にできず、カンマ、引用符、制御文字を含めることはできません",
       "notification_recipient_target_invalid": "'{{target}}' は指定できません。対象は固定のメール、グループ、ロールです",
-      "notification_recipient_role_unknown": "アプリロール '{{role}}' は存在しません"
+      "notification_recipient_role_unknown": "アプリロール '{{role}}' は存在しません",
+      "notification_recipient_in_use": "'{{recipient}}' はコンプライアンスポリシー（{{policyNames}}）で指定されているため、削除できません。先にこれらのポリシーを変更してください。"
     }
   }
 }

@@ -9,7 +9,9 @@ from src.common.logging import get_logger
 from src.common.manager_dependencies import get_auth_manager
 from src.common.notification_audience import audience_for_request
 from src.controller.authorization_manager import AuthorizationManager
-from src.controller.notification_recipients_manager import NotificationRecipientError, notification_recipients_manager
+from src.controller.notification_recipients_manager import (
+    NotificationRecipientError, NotificationRecipientInUseError, notification_recipients_manager,
+)
 from src.db_models.notification_recipients import NotificationRecipientDb
 from src.models.notification_recipients import (
     NotificationRecipient,
@@ -116,7 +118,11 @@ async def delete_notification_recipient(
     if existing is None:
         raise HTTPException(status_code=404, detail="Notification recipient not found")
     name = existing.name
-    notification_recipients_manager.delete(db, recipient_id)
+    try:
+        notification_recipients_manager.delete(db, recipient_id)
+    except NotificationRecipientInUseError as e:
+        # 409 with the policies that name it (the code and list reach the UI as params)
+        raise HTTPException(status_code=409, detail=str(e)) from e
     _audit(audit_manager, request, db, current_user, 'DELETE_NOTIFICATION_RECIPIENT', recipient_id, name)
 
 

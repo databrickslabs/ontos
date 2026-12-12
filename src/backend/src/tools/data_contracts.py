@@ -563,6 +563,7 @@ class SearchDataContractsTool(BaseTool):
     """Search for data contracts via the shared, tokenized search index."""
 
     name = "search_data_contracts"
+    alternative_scopes = ("search:read",)  # #1871
     category = "data_contracts"
     description = (
         "Search data contracts by name, domain, description or tags. Use FEW BROAD "

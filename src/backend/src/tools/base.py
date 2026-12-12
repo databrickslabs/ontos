@@ -316,6 +316,9 @@ class BaseTool(ABC):
     parameters: Dict[str, Any] = {}
     required_params: List[str] = []
     required_scope: str = "*"  # Default: admin-only, subclasses should override
+    # Other MCP scopes that also allow this tool. The search_* tools of the searchable
+    # features accept search:read (#1871); their read levels come from the same scope.
+    alternative_scopes: tuple = ()
     category: str = "general"  # Tool category for query-based filtering
     # (feature_id, level) the caller needs, the same as the matching REST
     # route's PermissionChecker, or ``ANY_CALLER``. Every tool declares one:

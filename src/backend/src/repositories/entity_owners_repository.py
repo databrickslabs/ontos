@@ -1,5 +1,6 @@
 """Who owns a data product or data contract, as notification recipients."""
 from datetime import date
+from typing import Optional
 
 from sqlalchemy import func
 from sqlalchemy.orm import Session
@@ -23,6 +24,16 @@ _OWNER_TEAM_ROLES = (
 # Business roles merged into the team as "owner" (see
 # DataProductsManager.BUSINESS_ROLE_TO_TEAM_ROLE).
 _OWNER_BUSINESS_ROLES = ('owner', 'data owner')
+
+
+def is_owner_business_role(role_name: Optional[str]) -> bool:
+    """Whether a Business Owner with this role counts as an owner of the entity.
+
+    The rule ``resolve_owner_emails`` applies in SQL (the role name lowercased is
+    one of ``_OWNER_BUSINESS_ROLES``): only such owners get owner-routed approvals
+    and owner notifications.
+    """
+    return (role_name or '').lower() in _OWNER_BUSINESS_ROLES
 
 
 def _as_date(value):

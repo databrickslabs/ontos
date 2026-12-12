@@ -12,10 +12,29 @@ from src.models.business_owners import (
     BusinessOwnerRemove, BusinessOwnerHistory,
 )
 from src.db_models.business_owners import BusinessOwnerDb
+from src.common.api_errors import CodedValueError
 from src.common.errors import ConflictError, NotFoundError
 from src.common.logging import get_logger
+from src.models.business_roles import BusinessRoleStatus
+from src.repositories.entity_owners_repository import is_owner_business_role
 
 logger = get_logger(__name__)
+
+
+class BusinessRoleInactiveError(CodedValueError):
+    """An owner assignment with a business role that isn't active (e.g. deprecated)."""
+
+    code = 'business_role_inactive'
+
+
+def _check_role_active(db_role) -> None:
+    """Refuse a role that isn't active (``BusinessRoleInactiveError``, params ``role``)."""
+    if db_role.status != BusinessRoleStatus.ACTIVE.value:
+        raise BusinessRoleInactiveError(
+            f"Business role '{db_role.name}' is {db_role.status}: only an active role "
+            "can be assigned.",
+            role=db_role.name,
+        )
 
 
 class BusinessOwnersManager:
@@ -28,16 +47,24 @@ class BusinessOwnersManager:
         read = BusinessOwnerRead.model_validate(db_owner)
         if db_owner.role:
             read.role_name = db_owner.role.name
+            read.is_owner_role = is_owner_business_role(db_owner.role.name)
         return read
 
     # --- Owner CRUD ---
 
     def assign_owner(self, db: Session, *, owner_in: BusinessOwnerCreate, current_user_id: str) -> BusinessOwnerRead:
-        """Assigns an owner to an object with a specific role."""
-        # Validate role exists
+        """Assigns an owner to an object with a specific role.
+
+        Raises:
+            NotFoundError: The role doesn't exist
+            BusinessRoleInactiveError: The role isn't active (e.g. deprecated)
+            ConflictError: The user already holds the role on the object
+        """
+        # Validate role exists and is active
         db_role = self._role_repo.get(db, owner_in.role_id)
         if not db_role:
             raise NotFoundError(f"Business role '{owner_in.role_id}' not found.")
+        _check_role_active(db_role)
 
         # Check for duplicate active assignment
         existing = self._owner_repo.find_existing_active(
@@ -96,15 +123,31 @@ class BusinessOwnersManager:
     def update_owner(
         self, db: Session, *, owner_id: UUID, owner_in: BusinessOwnerUpdate, current_user_id: str
     ) -> BusinessOwnerRead:
-        """Updates an existing owner assignment."""
+        """Updates an existing owner assignment.
+
+        An update that amounts to a new assignment needs an active role, as on assign:
+        a new role, another user, or bringing a removed assignment back. Other edits
+        (e.g. the display name, or resending the current role) of an assignment whose
+        role was deprecated meanwhile are accepted.
+
+        Raises:
+            NotFoundError: The assignment or the role doesn't exist
+            BusinessRoleInactiveError: The update assigns a role that isn't active
+        """
         db_owner = self._owner_repo.get_with_role(db, owner_id)
         if not db_owner:
             raise NotFoundError(f"Owner assignment '{owner_id}' not found.")
 
+        db_role = db_owner.role
         if owner_in.role_id:
             db_role = self._role_repo.get(db, owner_in.role_id)
             if not db_role:
                 raise NotFoundError(f"Business role '{owner_in.role_id}' not found.")
+        new_role = bool(owner_in.role_id) and str(owner_in.role_id) != str(db_owner.role_id)
+        new_user = owner_in.user_email is not None and owner_in.user_email != db_owner.user_email
+        reactivated = owner_in.is_active is True and not db_owner.is_active
+        if db_role is not None and (new_role or new_user or reactivated):
+            _check_role_active(db_role)
 
         update_data = owner_in.model_dump(exclude_unset=True)
 

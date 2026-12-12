@@ -403,7 +403,10 @@
     "rolePlaceholder": "ロールを選択...",
     "assignedSuccess": "オーナーを正常に割り当てました。",
     "errorAssigning": "オーナーの割り当てエラー",
-    "ownerUserAria": "オーナーユーザー"
+    "ownerUserAria": "オーナーユーザー",
+    "errors": {
+      "business_role_inactive": "ビジネスロール「{{role}}」は非推奨です。有効なロールを選択してください。"
+    }
   },
   "assignOwnerRole": {
     "noRoles": "ビジネスロールが設定されていません。管理者に追加を依頼してください。",

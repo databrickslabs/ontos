@@ -403,7 +403,10 @@
     "rolePlaceholder": "Seleziona un ruolo...",
     "assignedSuccess": "Proprietario assegnato con successo.",
     "errorAssigning": "Errore nell'assegnazione del proprietario",
-    "ownerUserAria": "Utente proprietario"
+    "ownerUserAria": "Utente proprietario",
+    "errors": {
+      "business_role_inactive": "Il ruolo di business '{{role}}' è deprecato. Scegli un ruolo attivo."
+    }
   },
   "assignOwnerRole": {
     "noRoles": "Nessun ruolo di business configurato. Chiedi a un amministratore di crearne uno.",

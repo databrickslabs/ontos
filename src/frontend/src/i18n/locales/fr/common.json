@@ -403,7 +403,10 @@
     "rolePlaceholder": "Sélectionner un rôle...",
     "assignedSuccess": "Propriétaire attribué avec succès.",
     "errorAssigning": "Erreur lors de l'attribution du propriétaire",
-    "ownerUserAria": "Utilisateur propriétaire"
+    "ownerUserAria": "Utilisateur propriétaire",
+    "errors": {
+      "business_role_inactive": "Le rôle métier « {{role}} » est obsolète. Choisissez un rôle actif."
+    }
   },
   "assignOwnerRole": {
     "noRoles": "Aucun rôle métier n'est configuré. Demandez à un administrateur d'en créer un.",

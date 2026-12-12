@@ -403,7 +403,10 @@
     "rolePlaceholder": "Rolle auswählen...",
     "assignedSuccess": "Owner erfolgreich zugewiesen.",
     "errorAssigning": "Fehler beim Zuweisen des Owners",
-    "ownerUserAria": "Owner-Benutzer"
+    "ownerUserAria": "Owner-Benutzer",
+    "errors": {
+      "business_role_inactive": "Die Geschäftsrolle „{{role}}“ ist veraltet. Wählen Sie eine aktive Rolle."
+    }
   },
   "assignOwnerRole": {
     "noRoles": "Es sind keine Geschäftsrollen konfiguriert. Bitten Sie einen Administrator, eine anzulegen.",

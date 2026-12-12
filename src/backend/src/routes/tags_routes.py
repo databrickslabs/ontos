@@ -360,7 +360,7 @@ async def delete_tag(
 
     try:
         logger.info(f"User '{current_user.email}' deleting tag ID: {tag_id}")
-        if not manager.delete_tag(db, tag_id=tag_id):
+        if not manager.delete_tag(db, tag_id=tag_id, user_email=current_user.email):
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Tag not found or could not be deleted")
         success = True
         return

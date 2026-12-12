@@ -1284,7 +1284,8 @@
     "contractSuffix": ", Vertrag {{id}}",
     "working": "Wird bearbeitet…",
     "errors": {
-      "createFailed": "Erstellung fehlgeschlagen"
+      "createFailed": "Erstellung fehlgeschlagen",
+      "bootstrapFailed": "Standard-Katalog und -Schema konnten nicht geladen werden"
     }
   },
   "versioning": {

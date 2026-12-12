@@ -20,7 +20,7 @@ from src.common.group_membership import GroupDirectory
 from src.common.mock_directory import MockDirectory
 from src.db_models.audit_log import AuditLogDb
 from src.db_models.notifications import NotificationDb
-from src.db_models.process_workflows import ProcessWorkflowDb, WorkflowStepDb
+from src.db_models.process_workflows import ProcessWorkflowDb, WorkflowExecutionDb, WorkflowStepDb
 from src.db_models.settings import AppRoleDb
 
 GONE = '1001'
@@ -52,12 +52,19 @@ def _workflow(db, name='Product review', steps=(('approve', 'Approve', {'approve
     return workflow
 
 
-def _approval(db, workflow, step_id='approve', recipient=f'group:approvers;id={GONE}', **extra):
+def _approval(db, workflow, step_id='approve', recipient=f'group:approvers;id={GONE}',
+              status='paused', waiting_at=None, **extra):
+    """An approval of a new execution of ``workflow`` (paused at ``step_id`` by default)."""
+    execution = WorkflowExecutionDb(
+        id=str(uuid.uuid4()), workflow_id=workflow.id, status=status,
+        current_step_id=waiting_at or step_id, trigger_context='{}',
+    )
+    db.add(execution)
     db.add(NotificationDb(
         id=str(uuid.uuid4()), type='action_required', title='Approval Required',
         recipient=recipient, action_type='workflow_approval', read=False, can_delete=False,
         action_payload=json.dumps({
-            'execution_id': str(uuid.uuid4()), 'step_id': step_id,
+            'execution_id': execution.id, 'step_id': step_id,
             'workflow_id': workflow.id, 'workflow_name': workflow.name, **extra,
         }),
     ))
@@ -153,6 +160,43 @@ class TestTheAlert:
 
         assert (item.step_name, item.pending_approvals, item.sources) == ('Approve', 1, ['approvals'])
 
+    def test_only_approvals_still_waiting_count(self, db_session, alerts):
+        """A cancelled or finished execution, or one waiting at another step (an
+        earlier round), has nothing waiting at this step."""
+        workflow = _workflow(db_session)
+        _approval(db_session, workflow)
+        _approval(db_session, workflow, status='cancelled')
+        _approval(db_session, workflow, status='failed')
+        _approval(db_session, workflow, waiting_at='second-approval')
+
+        [item] = alerts.report(GONE)
+
+        assert item.pending_approvals == 1
+
+    def test_a_step_with_only_dead_approvals_is_not_alerted(self, db_session, alerts):
+        workflow = _workflow(db_session, steps=(('approve', 'Approve', {'approvers': 'requester'}),))
+        _approval(db_session, workflow, status='cancelled')
+
+        assert alerts.report(GONE) == []
+
+    def test_a_list_of_principals(self, db_session, alerts):
+        _workflow(db_session, steps=(('approve', 'Approve', {'approvers': ['requester', f'group:approvers;id={GONE}']}),))
+
+        [item] = alerts.report(GONE)
+
+        assert item.group_name == 'approvers'
+
+    def test_the_admin_role_of_another_name(self, db_session, alerts):
+        """No role is named Admin: the role flagged as the admins' gets it."""
+        role = AppRoleDb(id=str(uuid.uuid4()), name='Platform Admins', is_admin=True, assigned_groups='["ops"]')
+        db_session.add(role)
+        _workflow(db_session)
+
+        alerts.report(GONE)
+
+        [row] = _alert_rows(db_session)
+        assert (row.recipient, row.recipient_role_id) == ('Platform Admins', role.id)
+
     def test_a_name_with_an_escaped_comma_is_shown_decoded(self, db_session, alerts):
         _workflow(db_session, steps=(('approve', 'Approve', {'approvers': f'group:emea%2C north;id={GONE}'}),))
 
@@ -216,15 +260,38 @@ class TestOncePerStepAndGroup:
         assert len(alerts.report('3003')) == 1
         assert len(alerts.report(GONE)) == 0
 
+    def test_another_process_alerting_first_wins(self, db_session, sessions, monkeypatch):
+        """Two processes saw the NotFound at once: the alert's id is derived from the step
+        and the group, so the second insert fails and is skipped."""
+        from src.common import gone_group_alerts
+
+        _workflow(db_session)
+        GoneGroupAlerts(session_factory=sessions).report(GONE)
+        # The second process checked before the first one committed
+        monkeypatch.setattr(gone_group_alerts, '_audited_keys', lambda db, gid: set())
+        monkeypatch.setattr(gone_group_alerts, '_alert_exists', lambda db, item: False)
+
+        assert GoneGroupAlerts(session_factory=sessions).report(GONE) == []
+        assert len(_alert_rows(db_session)) == 1
+        assert len(_audit_rows(db_session)) == 1
+
+    def test_a_group_no_step_uses_yet_is_looked_up_again(self, db_session, alerts):
+        assert alerts.report(GONE) == []
+        _workflow(db_session)
+
+        assert len(alerts.report(GONE)) == 1
+
     def test_a_group_reported_again_soon_is_not_looked_up(self, db_session, sessions):
         alerts = GoneGroupAlerts(session_factory=sessions)
         factory = MagicMock(side_effect=sessions)
         alerts._session_factory = factory
+        _workflow(db_session)
 
         alerts.report(GONE)
+        calls = factory.call_count
         alerts.report(GONE)
 
-        assert factory.call_count == 1
+        assert factory.call_count == calls
 
     def test_a_failure_is_tried_again_and_never_raises(self, db_session, sessions):
         calls = []
@@ -293,16 +360,23 @@ class TestTheDirectoryReportsIt:
         finally:
             group_membership.set_group_directory(None)
 
-    def test_the_hook_alerts_off_the_callers_thread(self, db_session, sessions):
+    def test_the_hook_alerts_on_a_daemon_thread(self, db_session, sessions):
+        import threading
+
         from src.common import gone_group_alerts
 
         _workflow(db_session)
-        gone_group_alerts.set_gone_group_alerts(GoneGroupAlerts(session_factory=sessions))
+        alerts = GoneGroupAlerts(session_factory=sessions)
+        ran_on = []
+        report = alerts.report
+        alerts.report = lambda gid: (ran_on.append(threading.current_thread()), report(gid))[1]
+        gone_group_alerts.set_gone_group_alerts(alerts)
         try:
-            gone_group_alerts.report_gone_group(GONE)
-            # Wait for the worker: the alert was queued to it
-            gone_group_alerts._executor.submit(lambda: None).result(timeout=10)
+            thread = gone_group_alerts.report_gone_group(GONE)
+            thread.join(timeout=10)
         finally:
             gone_group_alerts.set_gone_group_alerts(None)
 
+        assert ran_on == [thread]
+        assert thread is not threading.current_thread() and thread.daemon
         assert len(_alert_rows(db_session)) == 1

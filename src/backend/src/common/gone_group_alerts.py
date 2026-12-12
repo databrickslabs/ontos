@@ -14,24 +14,26 @@ approvals addressed to it:
 - an audit entry (``process-workflows`` / ``APPROVER_GROUP_GONE``) saying the step's
   group is gone and its pending approvals need reassigning.
 
-Each (workflow, step, group id) is alerted once: an existing alert notification (in
-any state) or audit entry for it means it was alerted, so neither repeats on every
-request that checks the group, nor after a restart.
+Each (workflow, step, group id) is alerted once: the alert notification's id is
+derived from it (so two processes can't both insert it), and an existing alert (in any
+state) or audit entry for it means it was alerted. Neither repeats on every request
+that checks the group, nor after a restart.
 
 ``GroupDirectory`` calls ``report_gone_group`` when it reads a NotFound for an id (at
 most once per ``FAILURE_TTL_SECONDS`` and group per process, as it caches the
 answer). The alert is written in its own session, so a request that is refused (and
-rolled back) doesn't take it along, and off the request's thread, so the request
-doesn't wait for it.
+rolled back) doesn't take it along, and on a daemon thread, so the request doesn't
+wait for it (nor does the app's shutdown).
 """
 
 import json
 import threading
 import time
 import uuid
-from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional, Tuple
+
+from sqlalchemy.exc import IntegrityError
 
 from src.common.group_principals import (
     GROUP_PRINCIPAL_PREFIX, PRINCIPAL_CONFIG_KEYS, parse_group_principal,
@@ -44,6 +46,8 @@ ALERT_ACTION_TYPE = 'workflow_group_gone'
 AUDIT_FEATURE = 'process-workflows'
 AUDIT_ACTION = 'APPROVER_GROUP_GONE'
 AUDIT_USERNAME = 'system'
+# The alert notification's id is uuid5(<this>, '<workflow id>|<step id>|<group id>')
+_ALERT_ID_NAMESPACE = uuid.UUID('6f1d5a0e-9b4c-4e8f-a1d2-19900000a1e7')
 
 TITLE_KEY = 'notifications:workflowGroupGone.title'
 DESCRIPTION_KEY = 'notifications:workflowGroupGone.description'
@@ -78,6 +82,10 @@ class GoneStepGroup:
     def key(self) -> Tuple[str, str, str]:
         return (self.workflow_id, self.step_id, self.group_id)
 
+    @property
+    def alert_id(self) -> str:
+        return str(uuid.uuid5(_ALERT_ID_NAMESPACE, '|'.join(self.key)))
+
 
 def _decode_group_name(name: str) -> str:
     # The designer escapes a group name's ``,`` as ``%2C`` (see workflow_executor)
@@ -87,7 +95,11 @@ def _decode_group_name(name: str) -> str:
 
 
 def _refs_with_id(spec: Any, group_id: str) -> List[str]:
-    """Names (decoded) of the ``group:`` principals in ``spec`` that carry ``group_id``."""
+    """Names (decoded) of the ``group:`` principals in ``spec`` that carry ``group_id``.
+
+    ``spec`` is the comma-separated text the designer writes, or a list of such."""
+    if isinstance(spec, (list, tuple)):
+        return [name for part in spec for name in _refs_with_id(part, group_id)]
     if not isinstance(spec, str) or GROUP_PRINCIPAL_PREFIX not in spec:
         return []
     out = []
@@ -153,21 +165,28 @@ class GoneGroupAlerts:
         gid = str(group_id or '').strip()
         if not gid:
             return []
-        # One report per group at a time, and none while it was checked recently
+        # One report per group at a time, and none while its steps were all alerted
+        # recently. A group no step uses yet is looked up again on its next report.
         with self._lock:
             if self._checked_until.get(gid, 0.0) > self._clock():
                 return []
-            self._checked_until[gid] = self._clock() + self._recheck_seconds
+            self._checked_until[gid] = float('inf')
+        found = False
         try:
-            return self._report(gid)
+            alerted, found = self._report(gid)
+            return alerted
         except Exception:
             logger.error("Could not alert the admins about gone group id %s", gid, exc_info=True)
-            with self._lock:
-                # Tried again when the directory next reports it
-                self._checked_until.pop(gid, None)
             return []
+        finally:
+            with self._lock:
+                if found:
+                    self._checked_until[gid] = self._clock() + self._recheck_seconds
+                else:
+                    # Tried again when the directory next reports it
+                    self._checked_until.pop(gid, None)
 
-    def _report(self, group_id: str) -> List[GoneStepGroup]:
+    def _report(self, group_id: str) -> Tuple[List[GoneStepGroup], bool]:
         factory = self._sessions()
         if factory is None:
             logger.error("Gone group id %s not alerted: no database session", group_id)
@@ -177,13 +196,18 @@ class GoneGroupAlerts:
             items = find_gone_step_groups(db, group_id)
             if not items:
                 logger.info("Gone group id %s: no workflow step uses it", group_id)
-                return []
-            done = _alerted_keys(db, group_id)
+                return [], False
+            done = _audited_keys(db, group_id)
             for item in items:
-                if item.key in done:
+                if item.key in done or _alert_exists(db, item):
                     continue
-                _create_alert_notification(db, item)
-                db.commit()
+                try:
+                    _create_alert_notification(db, item)
+                    db.commit()
+                except IntegrityError:
+                    # Another process inserted the same alert first
+                    db.rollback()
+                    continue
                 alerted.append(item)
         for item in alerted:
             _write_audit(item, factory)
@@ -193,7 +217,7 @@ class GoneGroupAlerts:
                 item.workflow_id, item.step_id, item.group_name, item.group_id,
                 item.pending_approvals,
             )
-        return alerted
+        return alerted, True
 
 
 def find_gone_step_groups(db: Any, group_id: str) -> List[GoneStepGroup]:
@@ -202,13 +226,16 @@ def find_gone_step_groups(db: Any, group_id: str) -> List[GoneStepGroup]:
     from src.db_models.notifications import NotificationDb
     from src.db_models.process_workflows import ProcessWorkflowDb, WorkflowStepDb
 
+    from src.db_models.process_workflows import WorkflowExecutionDb
+
+    # A prefilter (``1001`` also matches ``10011``): the principals are parsed below
     marker = f';id={group_id}'
     found: Dict[Tuple[str, str], GoneStepGroup] = {}
 
     rows = (
         db.query(WorkflowStepDb, ProcessWorkflowDb.name)
         .join(ProcessWorkflowDb, ProcessWorkflowDb.id == WorkflowStepDb.workflow_id)
-        .filter(WorkflowStepDb.config.contains(marker))
+        .filter(WorkflowStepDb.config.contains(marker, autoescape=True))
         .all()
     )
     for step, workflow_name in rows:
@@ -218,19 +245,34 @@ def find_gone_step_groups(db: Any, group_id: str) -> List[GoneStepGroup]:
             names.extend(_refs_with_id(config.get(key), group_id))
         if not names:
             continue
-        found[(step.workflow_id, step.step_id)] = GoneStepGroup(
-            workflow_id=step.workflow_id, step_id=step.step_id, group_id=group_id,
+        found[(str(step.workflow_id), str(step.step_id))] = GoneStepGroup(
+            workflow_id=str(step.workflow_id), step_id=str(step.step_id), group_id=group_id,
             group_name=names[0], workflow_name=workflow_name, step_name=step.name,
             sources=['config'],
         )
 
-    # Pending approvals addressed to the group (also of a step changed since)
+    # Pending approvals addressed to the group (also of a step changed since): not
+    # decided, and their execution still waits at that step
     approvals = (
         db.query(NotificationDb)
         .filter(NotificationDb.action_type == 'workflow_approval')
-        .filter(NotificationDb.recipient.contains(marker))
+        .filter(NotificationDb.recipient.contains(marker, autoescape=True))
         .all()
     )
+    waiting: Dict[str, Optional[str]] = {}
+    execution_ids = {
+        str(_json(row.action_payload).get('execution_id') or '') for row in approvals
+    } - {''}
+    if execution_ids:
+        waiting = {
+            str(execution_id): current_step_id
+            for execution_id, current_step_id in db.query(
+                WorkflowExecutionDb.id, WorkflowExecutionDb.current_step_id,
+            ).filter(
+                WorkflowExecutionDb.id.in_(execution_ids),
+                WorkflowExecutionDb.status == 'paused',
+            ).all()
+        }
     for row in approvals:
         ref = parse_group_principal(row.recipient)
         if ref is None or ref.group_id != group_id:
@@ -238,13 +280,18 @@ def find_gone_step_groups(db: Any, group_id: str) -> List[GoneStepGroup]:
         payload = _json(row.action_payload)
         if payload.get('handled') is True or payload.get('completed') is True:
             continue
-        workflow_id, step_id = payload.get('workflow_id'), payload.get('step_id')
-        if not workflow_id or not step_id:
+        workflow_id = str(payload.get('workflow_id') or '')
+        step_id = str(payload.get('step_id') or '')
+        execution_id = str(payload.get('execution_id') or '')
+        if not workflow_id or not step_id or execution_id not in waiting:
+            continue
+        if waiting[execution_id] not in (None, step_id):
+            # An earlier round: the execution waits at another step now
             continue
         item = found.get((workflow_id, step_id))
         if item is None:
             item = GoneStepGroup(
-                workflow_id=str(workflow_id), step_id=str(step_id), group_id=group_id,
+                workflow_id=workflow_id, step_id=step_id, group_id=group_id,
                 group_name=_decode_group_name(ref.name).strip(),
                 workflow_name=payload.get('workflow_name'),
             )
@@ -266,34 +313,50 @@ def find_gone_step_groups(db: Any, group_id: str) -> List[GoneStepGroup]:
     return sorted(found.values(), key=lambda i: (i.workflow_name or '', i.step_id))
 
 
-def _alerted_keys(db: Any, group_id: str) -> set:
-    """(workflow, step, group id) already alerted: by an alert notification (in any
-    state, deleted ones aside) or by an audit entry."""
+def _alert_exists(db: Any, item: GoneStepGroup) -> bool:
+    """Whether the step's alert notification exists (in any state)."""
+    from src.db_models.notifications import NotificationDb
+
+    return db.query(NotificationDb.id).filter(NotificationDb.id == item.alert_id).first() is not None
+
+
+def _audited_keys(db: Any, group_id: str) -> set:
+    """(workflow, step, group id) with an audit entry for the gone group: alerted
+    before, even when the admins deleted the notification since."""
+    from sqlalchemy import String, cast
+
     from src.db_models.audit_log import AuditLogDb
-    from src.repositories.notification_repository import notification_repo
 
     done = set()
-    for row in notification_repo.get_by_action_type(db, ALERT_ACTION_TYPE):
-        payload = _json(row.action_payload)
-        if payload.get('group_id') == group_id:
-            done.add((payload.get('workflow_id'), payload.get('step_id'), group_id))
     entries = (
         db.query(AuditLogDb.details)
         .filter(AuditLogDb.feature == AUDIT_FEATURE, AuditLogDb.action == AUDIT_ACTION)
+        # A prefilter on the id; the details are read below
+        .filter(cast(AuditLogDb.details, String).contains(group_id, autoescape=True))
         .all()
     )
     for (details,) in entries:
         details = _json(details)
         if details.get('group_id') == group_id:
-            done.add((details.get('workflow_id'), details.get('step_id'), group_id))
+            done.add((str(details.get('workflow_id')), str(details.get('step_id')), group_id))
     return done
 
 
-def _admin_role_id(db: Any) -> Optional[str]:
+def _admin_role(db: Any) -> Tuple[str, Optional[str]]:
+    """The admins' app role: (name, id). The role named ``Admin``, else a role flagged
+    ``is_admin``; without either, the name ``Admin`` (as the other admin notifications
+    address it)."""
     from src.db_models.settings import AppRoleDb
 
     role = db.query(AppRoleDb).filter(AppRoleDb.name == 'Admin').first()
-    return str(role.id) if role is not None else None
+    if role is None:
+        role = (
+            db.query(AppRoleDb).filter(AppRoleDb.is_admin == True)  # noqa: E712
+            .order_by(AppRoleDb.name).first()
+        )
+    if role is None:
+        return 'Admin', None
+    return role.name, str(role.id)
 
 
 def _create_alert_notification(db: Any, item: GoneStepGroup) -> None:
@@ -302,17 +365,17 @@ def _create_alert_notification(db: Any, item: GoneStepGroup) -> None:
     from src.repositories.notification_repository import notification_repo
 
     title, description, data = alert_texts(item)
+    role_name, role_id = _admin_role(db)
     notification_repo.create(db=db, obj_in=Notification(
-        id=str(uuid.uuid4()),
+        id=item.alert_id,
         created_at=utc_now(),
         type=NotificationType.WARNING,
         title=title,
         description=description,
         link=f'/workflows/{item.workflow_id}',
-        # The admins (the role, by id when it exists; by name as the other admin
-        # notifications address it)
-        recipient='Admin',
-        recipient_role_id=_admin_role_id(db),
+        # The admins' role, by id when it exists
+        recipient=role_name,
+        recipient_role_id=role_id,
         action_type=ALERT_ACTION_TYPE,
         action_payload={
             'workflow_id': item.workflow_id,
@@ -364,7 +427,6 @@ def _write_audit(item: GoneStepGroup, session_factory: Callable[[], Any]) -> Non
 
 _alerts: Optional[GoneGroupAlerts] = None
 _alerts_lock = threading.Lock()
-_executor: Optional[ThreadPoolExecutor] = None
 
 
 def get_gone_group_alerts() -> GoneGroupAlerts:
@@ -382,12 +444,12 @@ def set_gone_group_alerts(alerts: Optional[GoneGroupAlerts]) -> None:
         _alerts = alerts
 
 
-def report_gone_group(group_id: str) -> None:
-    """``GroupDirectory``'s hook: alert about ``group_id`` in the background."""
-    global _executor
-    alerts = get_gone_group_alerts()
-    with _alerts_lock:
-        if _executor is None:
-            _executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix='gone-group-alerts')
-        executor = _executor
-    executor.submit(alerts.report, group_id)
+def report_gone_group(group_id: str) -> threading.Thread:
+    """``GroupDirectory``'s hook: alert about ``group_id`` on a daemon thread (the
+    directory reports an id at most once per cached answer)."""
+    thread = threading.Thread(
+        target=get_gone_group_alerts().report, args=(group_id,),
+        name='gone-group-alert', daemon=True,
+    )
+    thread.start()
+    return thread

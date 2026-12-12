@@ -1,4 +1,4 @@
-from typing import List, Dict, Any, Optional
+from typing import Any, Callable, Dict, List, Optional
 import uuid
 from datetime import datetime
 
@@ -1244,6 +1244,28 @@ def _field_config_to_dict(field) -> dict:
 
 # --- Git Repository Management ---
 
+def _working_copy_locked(operation: Callable[..., Any], *args: Any) -> Any:
+    """``operation(*args)`` holding the delivery service's working-copy lock: a
+    clone, pull or push waits for a running Sync All (and a delivery writing
+    files) instead of committing half of it or changing files under it. Called
+    in a worker thread."""
+    try:
+        from ..controller.delivery_service import get_delivery_service
+        lock = get_delivery_service().git_lock
+    except RuntimeError:
+        return operation(*args)
+    with lock:
+        return operation(*args)
+
+
+def _clone_or_pull_and_migrate(git_service: Any, db: Session, operation: Callable[[], Any]) -> Any:
+    """Clone or pull, then the legacy migration when it went through (#255)."""
+    result = operation()
+    if result.clone_status.value == "cloned" and not result.error_message:
+        return result, _with_legacy_migration(git_service, db, result.to_dict())
+    return result, None
+
+
 def _with_legacy_migration(git_service: Any, db: Session, status_dict: Dict[str, Any]) -> Dict[str, Any]:
     """A cloned or pulled repository may still have the shared domain, role and tag
     files of before #255: they are split into per-record files (see
@@ -1306,12 +1328,14 @@ async def clone_git_repository(
     try:
         from ..common.git import get_git_service
         git_service = get_git_service()
-        result = git_service.clone()
+        from starlette.concurrency import run_in_threadpool
+        result, migrated = await run_in_threadpool(
+            _working_copy_locked, _clone_or_pull_and_migrate, git_service, db, git_service.clone)
         
         if result.clone_status.value == "cloned":
             success = True
             details["volume_path"] = result.volume_path
-            return _with_legacy_migration(git_service, db, result.to_dict())
+            return migrated if migrated is not None else result.to_dict()
         else:
             details["error"] = result.error_message
             message = result.error_message or "Failed to clone repository"
@@ -1361,14 +1385,16 @@ async def pull_git_repository(
     try:
         from ..common.git import get_git_service
         git_service = get_git_service()
-        result = git_service.pull()
+        from starlette.concurrency import run_in_threadpool
+        result, migrated = await run_in_threadpool(
+            _working_copy_locked, _clone_or_pull_and_migrate, git_service, db, git_service.pull)
         
         if result.error_message:
             details["error"] = result.error_message
             raise HTTPException(status_code=400, detail=result.error_message)
         
         success = True
-        return _with_legacy_migration(git_service, db, result.to_dict())
+        return migrated if migrated is not None else result.to_dict()
     except RuntimeError as e:
         details["exception"] = str(e)
         raise HTTPException(status_code=400, detail=str(e))
@@ -1400,13 +1426,16 @@ async def get_git_diff(
         from ..common.git import get_git_service
         git_service = get_git_service()
         status = git_service.get_status(include_diffs=True)
+        orphans = _last_sync_orphans()
         return {
             "pending_changes_count": status.pending_changes_count,
             "changed_files": [
                 {
                     "path": f.path,
                     "change_type": f.change_type,
-                    "diff": f.diff
+                    "diff": f.diff,
+                    # Deleted by Sync All: a file of a record type with no record (#258)
+                    "orphaned": f.change_type == "deleted" and f.path in orphans,
                 }
                 for f in status.changed_files
             ]
@@ -1440,7 +1469,9 @@ async def push_git_repository(
     try:
         from ..common.git import get_git_service
         git_service = get_git_service()
-        result = git_service.commit_and_push(commit_message)
+        from starlette.concurrency import run_in_threadpool
+        # Not half way through a Sync All, nor while a delivery writes files
+        result = await run_in_threadpool(_working_copy_locked, git_service.commit_and_push, commit_message)
         
         if result.error_message and "No changes to commit" not in result.error_message:
             details["error"] = result.error_message
@@ -1467,6 +1498,71 @@ async def push_git_repository(
             action="GIT_PUSH",
             success=success,
             details=details
+        )
+
+
+def _last_sync_orphans() -> set:
+    try:
+        from ..controller.delivery_service import get_delivery_service
+        return get_delivery_service().last_sync_orphans
+    except RuntimeError:
+        return set()
+
+
+@router.post('/settings/git/sync', status_code=status.HTTP_200_OK)
+async def sync_all_to_git(
+    request: Request,
+    background_tasks: BackgroundTasks,
+    db: DBSessionDep,
+    audit_manager: AuditManagerDep,
+    current_user: AuditCurrentUserDep,
+    manager: SettingsManager = Depends(get_settings_manager),
+    _: bool = Depends(PermissionChecker('settings-git', FeatureAccessLevel.READ_WRITE)),
+):
+    """Sync All (#258): write every governance record to the Git working copy and
+    delete the orphaned files; nothing is committed. Returns the counts and files."""
+    from starlette.concurrency import run_in_threadpool
+    from ..controller.delivery_service import (
+        SyncInProgressError, SyncUnavailableError, get_delivery_service,
+    )
+
+    success = False
+    details: Dict[str, Any] = {"action": "git_sync_all"}
+    try:
+        try:
+            delivery_service = get_delivery_service()
+        except RuntimeError:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail={
+                "code": SyncUnavailableError.code, "message": "Delivery service not available",
+                "params": {}})
+        try:
+            result = await run_in_threadpool(delivery_service.sync_all, db)
+        except SyncInProgressError as e:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT,
+                                detail={"code": e.code, "message": str(e), "params": {}})
+        except SyncUnavailableError as e:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
+                                detail={"code": e.code, "message": str(e), "params": {}})
+        body = result.to_dict()
+        details.update({k: body[k] for k in ("written", "unchanged", "deleted", "errors")})
+        success = True
+        return body
+    except HTTPException as e:
+        details["exception"] = {"status_code": e.status_code}
+        raise
+    except Exception:
+        logger.error("Sync All failed", exc_info=True)
+        details["exception"] = {"status_code": 500}
+        raise HTTPException(status_code=500, detail="Sync All failed")
+    finally:
+        background_tasks.add_task(
+            audit_manager.log_action_background,
+            username=current_user.username,
+            ip_address=request.client.host if request.client else None,
+            feature=SETTINGS_FEATURE_ID,
+            action="GIT_SYNC_ALL",
+            success=success,
+            details=details,
         )
 
 

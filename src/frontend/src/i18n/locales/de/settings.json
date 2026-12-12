@@ -255,6 +255,8 @@
       "newFile": "Neue Datei",
       "noChanges": "Keine ausstehenden Änderungen",
       "noDiff": "Kein Diff verfügbar",
+      "orphaned": "Verwaist",
+      "orphanedHint": "Zu dieser Datei gibt es keinen Datensatz mehr: Alles synchronisieren hat sie gelöscht",
       "title": "Ausstehende Änderungen"
     },
     "errorTitle": "Fehler",
@@ -264,6 +266,10 @@
       "cloneSuccess": "Repository erfolgreich geklont",
       "pullError": "Änderungen konnten nicht abgerufen werden",
       "pullSuccess": "Repository aktualisiert",
+      "syncSuccess": "Synchronisierung abgeschlossen",
+      "syncPartial": "Synchronisierung mit Fehlern abgeschlossen",
+      "syncSummary": "{{written}} geschrieben, {{unchanged}} unverändert, {{deleted}} verwaiste gelöscht, {{errors}} fehlgeschlagen",
+      "syncError": "Synchronisierung fehlgeschlagen",
       "pushError": "Änderungen konnten nicht übertragen werden",
       "pushSuccess": "Änderungen erfolgreich übertragen",
       "saveError": "Git-Einstellungen konnten nicht gespeichert werden",
@@ -272,6 +278,8 @@
     },
     "pendingChanges": "Ausstehende Änderungen",
     "pullButton": "Pull",
+    "syncAllButton": "Alles synchronisieren",
+    "syncAllHint": "Alle Governance-Datensätze in die Arbeitskopie schreiben und verwaiste Dateien löschen",
     "pushButton": "Push",
     "repoStatus": "Repository-Status",
     "saveButton": "Einstellungen speichern",
@@ -289,7 +297,9 @@
     "volumeSyncWarningTitle": "Export nicht in das Volume geschrieben",
     "errors": {
       "git_volume_invalid": "Die Volume-Einstellung „{{value}}“ bezeichnet kein Unity-Catalog-Volume. Verwenden Sie /Volumes/<catalog>/<schema>/<volume>, <catalog>.<schema>.<volume> oder einen Volume-Namen mit Katalog und Schema aus den allgemeinen Einstellungen.",
-      "git_volume_sync_failed": "{{path}} konnte nicht in das Volume geschrieben werden. Die Änderung ist im Repository und wird wie gewohnt gepusht; prüfen Sie, ob die App in das Volume schreiben darf (WRITE VOLUME)."
+      "git_volume_sync_failed": "{{path}} konnte nicht in das Volume geschrieben werden. Die Änderung ist im Repository und wird wie gewohnt gepusht; prüfen Sie, ob die App in das Volume schreiben darf (WRITE VOLUME).",
+      "git_sync_in_progress": "Eine Synchronisierung läuft bereits. Warten Sie, bis sie abgeschlossen ist, und versuchen Sie es erneut.",
+      "git_sync_unavailable": "Klonen Sie das Git-Repository vor dem Synchronisieren."
     },
     "removeTokenButton": "Gespeichertes Token entfernen"
   },

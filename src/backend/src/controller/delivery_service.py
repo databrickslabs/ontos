@@ -6,7 +6,10 @@ multiple modes: Direct, Indirect, and Manual.
 Updated: 2026-01-24 14:47
 """
 
+import asyncio
 import re
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -15,7 +18,9 @@ from typing import Any, Dict, Iterator, List, Optional, TYPE_CHECKING
 
 import yaml
 from sqlalchemy import inspect as sa_inspect
+from sqlalchemy.exc import SQLAlchemyError
 
+from src.common.api_errors import CodedValueError
 from src.common.config import Settings, get_settings
 from src.common.logging import get_logger
 
@@ -104,6 +109,26 @@ def _readable_record(entity: Any) -> Iterator[Any]:
         yield record
     finally:
         own.close()
+
+
+def _on_event_loop() -> bool:
+    """Is this the thread of a running asyncio event loop?"""
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return False
+    return True
+
+
+def _rollback_after(db: Any, error: Exception) -> None:
+    """After a database error, roll ``db`` back: on Postgres its transaction is
+    aborted, and every later read of the sync would fail too. Sync All only reads."""
+    if not isinstance(error, SQLAlchemyError) or db is None:
+        return
+    try:
+        db.rollback()
+    except Exception:
+        logger.warning("Could not roll back after a failed Sync All read", exc_info=True)
 
 
 def is_delete_change(change_type: 'DeliveryChangeType') -> bool:
@@ -196,6 +221,39 @@ class DeliveryResults:
         }
 
 
+class SyncInProgressError(CodedValueError):
+    """A Sync All is already running."""
+    code = 'git_sync_in_progress'
+
+
+class SyncUnavailableError(CodedValueError):
+    """No cloned Git repository to sync to."""
+    code = 'git_sync_unavailable'
+
+
+@dataclass
+class SyncResult:
+    """The outcome of a Sync All: files written (new or changed), left as they were,
+    and deleted (orphans: files of a record type with no record), and what failed."""
+    written: List[str] = field(default_factory=list)
+    unchanged: int = 0
+    deleted: List[str] = field(default_factory=list)
+    errors: List[Dict[str, Any]] = field(default_factory=list)
+    by_type: Dict[str, Dict[str, int]] = field(default_factory=dict)
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "written": len(self.written),
+            "unchanged": self.unchanged,
+            "deleted": len(self.deleted),
+            "errors": len(self.errors),
+            "written_files": self.written,
+            "deleted_files": self.deleted,
+            "error_details": self.errors,
+            "by_type": self.by_type,
+        }
+
+
 class DeliveryService:
     """Service for orchestrating delivery of governance changes.
     
@@ -224,7 +282,34 @@ class DeliveryService:
         self._git_service = git_service
         self._grant_manager = grant_manager
         self._notifications_manager = notifications_manager
+        # Sync All runs one at a time
+        self._sync_lock = threading.Lock()
+        # Held while files of the working copy are written: by a Sync All for its
+        # whole run, so a delivery waits for it and applies on top of it
+        self._git_lock = threading.RLock()
+        # Deliveries that came in on the event loop while the lock was held, in
+        # order, by one thread (made when first needed)
+        self._deferred: Optional[ThreadPoolExecutor] = None
+        self._deferred_guard = threading.Lock()
     
+    @property
+    def is_syncing(self) -> bool:
+        return self._sync_lock.locked()
+
+    @property
+    def git_lock(self) -> Any:
+        """The working-copy lock: held by a Sync All for its whole run and while a
+        delivery writes files; a push or pull takes it so it never runs half way
+        through a sync."""
+        return self._git_lock
+
+    @property
+    def last_sync_orphans(self) -> set:
+        """The files Sync All deleted as orphans since the last push."""
+        if not self._git_service or not self._git_service.is_cloned:
+            return set()
+        return set(self._git_service.orphans())
+
     def set_git_service(self, git_service: 'GitService') -> None:
         """Set the Git service for indirect mode."""
         self._git_service = git_service
@@ -299,6 +384,133 @@ class DeliveryService:
         
         return results
     
+    def sync_all(self, db: Any) -> SyncResult:
+        """Write every record of every type with a file model and a fetcher to the
+        Git working copy, and delete the orphans (not committed).
+
+        An orphan is a file in a type's directory that holds a record of that
+        type (its ``kind``) that isn't one of the records written, or the type's
+        legacy shared file (``LEGACY_SHARED_FILENAME``). Files of other kinds
+        (a README, what CI adds) are left alone. A record that can't be
+        written, or whose file name another record has, is an error; the others
+        are still written.
+
+        Raises:
+            SyncInProgressError: A Sync All is running
+            SyncUnavailableError: No cloned repository
+        """
+        if not self._git_service or not self._git_service.is_cloned:
+            raise SyncUnavailableError("The Git repository is not cloned")
+        if not self._sync_lock.acquire(blocking=False):
+            raise SyncInProgressError("A Sync All is already running")
+        try:
+            with self._git_lock:
+                return self._sync_all(db)
+        finally:
+            self._sync_lock.release()
+
+    def _sync_all(self, db: Any) -> SyncResult:
+        from src.file_models import FileModelRegistry
+
+        result = SyncResult()
+        for entity_type, fetcher in sorted(FileModelRegistry.fetchers().items()):
+            file_model = FileModelRegistry.get(entity_type)
+            if not file_model.ONE_FILE_PER_RECORD:
+                continue
+            self._sync_type(db, file_model, fetcher, result)
+        self._git_service.record_orphans(result.deleted)
+        logger.info("Sync All: %d written, %d unchanged, %d deleted, %d errors",
+                    len(result.written), result.unchanged, len(result.deleted), len(result.errors))
+        return result
+
+    def _sync_type(self, db: Any, file_model: Any, fetcher: Any, result: SyncResult) -> None:
+        from src.file_models.legacy_migration import is_legacy_file
+
+        git = self._git_service
+        subdir = file_model.SUBDIRECTORY
+        kind = file_model.ENTITY_TYPE
+        counts = {"written": 0, "unchanged": 0, "deleted": 0, "errors": 0}
+        result.by_type[kind] = counts
+
+        def error(code: str, path: str, record_id: Optional[str] = None) -> None:
+            counts["errors"] += 1
+            result.errors.append({"code": code, "entity_type": kind, "file": path,
+                                  "entity_id": record_id})
+
+        try:
+            records = fetcher(db)
+        except Exception as e:
+            logger.error("Sync All could not read the %s records", kind, exc_info=True)
+            error("git_sync_read_failed", subdir)
+            _rollback_after(db, e)
+            return
+        # file name -> id of the record written to it
+        expected: Dict[str, str] = {}
+        # Records not written: their files stay, they aren't orphans
+        kept_ids = set()
+        for record in records:
+            record_id = str(getattr(record, 'id', '') or '')
+            try:
+                filename = file_model.get_filename(record)
+                document = file_model.wrap_as_resource(record, file_model.to_yaml_dict(record))
+            except Exception as e:
+                logger.error("Sync All could not serialize %s %s", kind, record_id, exc_info=True)
+                error("git_sync_serialize_failed", subdir, record_id)
+                _rollback_after(db, e)
+                kept_ids.add(record_id)
+                continue
+            record_id = _document_id(document) or record_id
+            path = f"{subdir}/{filename}"
+            if filename in expected and expected[filename] != record_id:
+                error("delivery_git_filename_taken", path, record_id)
+                kept_ids.add(record_id)
+                continue
+            expected[filename] = record_id
+            try:
+                current = git.load_text(filename, subdir=subdir)
+                if current is not None and yaml.safe_load(current) == document:
+                    counts["unchanged"] += 1
+                    result.unchanged += 1
+                    continue
+            except Exception:
+                pass  # not readable: written again
+            if git.save_yaml(filename, document, subdir=subdir):
+                counts["written"] += 1
+                result.written.append(path)
+            else:
+                error("delivery_git_write_failed", path, record_id)
+                kept_ids.add(record_id)
+
+        for filename in sorted(git.list_files("*.yaml", subdir=subdir)):
+            if filename in expected:
+                continue
+            if filename == file_model.LEGACY_SHARED_FILENAME:
+                if kept_ids:
+                    continue  # it may still hold a record that wasn't written
+                if not is_legacy_file(git, filename, subdir):
+                    continue  # a file of that name the delivery didn't write
+            else:
+                holder = self._file_holder(filename, subdir, kind)
+                if holder is None and not self._holds_kind(filename, subdir, kind):
+                    continue  # not a record of this type
+                if holder in kept_ids:
+                    continue
+            path = f"{subdir}/{filename}"
+            if git.delete_file(filename, subdir=subdir):
+                counts["deleted"] += 1
+                result.deleted.append(path)
+            else:
+                error("delivery_git_delete_failed", path)
+
+    def _holds_kind(self, filename: str, subdir: str, kind: str) -> bool:
+        """Does ``filename`` hold a record of ``kind``?"""
+        try:
+            text = self._git_service.load_text(filename, subdir=subdir)
+            document = yaml.safe_load(text) if text else None
+        except Exception:
+            return False
+        return isinstance(document, dict) and document.get('kind') == kind
+
     def _deliver_via_mode(
         self,
         mode: DeliveryMode,
@@ -388,6 +600,51 @@ class DeliveryService:
             )
     
     def _deliver_indirect(self, payload: DeliveryPayload) -> DeliveryResult:
+        """Deliver a change to the Git working copy; waits while a Sync All runs.
+
+        On the event loop (a delivery after the commit of an ``async`` route) it
+        doesn't wait, which would hold up every request until the sync is done:
+        the delivery is handed to a thread that applies it after the sync, and
+        the result says ``deferred``.
+        """
+        if self._git_lock.acquire(blocking=False):
+            try:
+                return self._deliver_indirect_locked(payload)
+            finally:
+                self._git_lock.release()
+        if not _on_event_loop():
+            with self._git_lock:
+                return self._deliver_indirect_locked(payload)
+        logger.info("Git working copy busy (Sync All): %s for %s %s applied after it",
+                    payload.change_type.value, payload.entity_type, payload.entity_id)
+        self._deferred_executor().submit(self._deliver_deferred, payload)
+        return DeliveryResult(
+            success=True, mode=DeliveryMode.INDIRECT, change_type=payload.change_type,
+            entity_type=payload.entity_type, entity_id=payload.entity_id,
+            message="Applied to the Git working copy once the running Sync All is done",
+            details={"deferred": True},
+        )
+
+    def _deferred_executor(self) -> ThreadPoolExecutor:
+        with self._deferred_guard:
+            if self._deferred is None:
+                self._deferred = ThreadPoolExecutor(max_workers=1, thread_name_prefix='git-delivery')
+            return self._deferred
+
+    def _deliver_deferred(self, payload: DeliveryPayload) -> None:
+        try:
+            with self._git_lock:
+                result = self._deliver_indirect_locked(payload)
+        except Exception:
+            logger.error("Deferred Git delivery of %s %s failed", payload.entity_type,
+                         payload.entity_id, exc_info=True)
+            return
+        if not result.success:
+            logger.error("Deferred Git delivery of %s %s failed: %s (%s)", payload.entity_type,
+                         payload.entity_id, result.error,
+                         (result.details or {}).get('error_code'))
+
+    def _deliver_indirect_locked(self, payload: DeliveryPayload) -> DeliveryResult:
         """Deliver change to Git repository as YAML.
         
         Args:

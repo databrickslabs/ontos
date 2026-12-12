@@ -17,39 +17,16 @@ import re
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional
 
-from sqlalchemy.orm import Session, selectinload
+from sqlalchemy.orm import Session
 
 from src.common.logging import get_logger
 from src.file_models.base import FileModel, FileModelRegistry
+from src.file_models import fetchers as _fetchers  # noqa: F401  (registers the fetchers)
 
 logger = get_logger(__name__)
 
 # What the delivery wrote to a shared file: ``{'entity': <record>}``, dumped
 _LEGACY_SHAPE = re.compile(r'^entity:', re.MULTILINE)
-
-
-def _domains(db: Session) -> List[Any]:
-    from src.db_models.data_domains import DataDomain
-    return db.query(DataDomain).order_by(DataDomain.name).all()
-
-
-def _roles(db: Session) -> List[Any]:
-    from src.db_models.settings import AppRoleDb
-    return db.query(AppRoleDb).order_by(AppRoleDb.name).all()
-
-
-def _tag_namespaces(db: Session) -> List[Any]:
-    from src.db_models.tags import TagNamespaceDb
-    return (db.query(TagNamespaceDb).options(selectinload(TagNamespaceDb.tags))
-            .order_by(TagNamespaceDb.name).all())
-
-
-# The records of each entity type that had a shared file
-_RECORDS: Dict[str, Callable[[Session], List[Any]]] = {
-    'DataDomain': _domains,
-    'AppRole': _roles,
-    'TagNamespace': _tag_namespaces,
-}
 
 
 @dataclass
@@ -75,13 +52,13 @@ def migrate_legacy_shared_files(git_service: Any, db: Session) -> LegacyMigratio
         return result
     for file_model in FileModelRegistry.all().values():
         legacy = file_model.LEGACY_SHARED_FILENAME
-        records = _RECORDS.get(file_model.ENTITY_TYPE)
+        records = FileModelRegistry.get_fetcher(file_model.ENTITY_TYPE)
         if not legacy or records is None:
             continue
         subdir = file_model.SUBDIRECTORY
         if not git_service.has_file(legacy, subdir=subdir):
             continue
-        if not _is_legacy_file(git_service, legacy, subdir):
+        if not is_legacy_file(git_service, legacy, subdir):
             logger.info("Leaving %s/%s alone: not a shared file the delivery wrote", subdir, legacy)
             continue
         written = _write_records(git_service, db, file_model, records, result)
@@ -98,7 +75,7 @@ def migrate_legacy_shared_files(git_service: Any, db: Session) -> LegacyMigratio
     return result
 
 
-def _is_legacy_file(git_service: Any, filename: str, subdir: str) -> bool:
+def is_legacy_file(git_service: Any, filename: str, subdir: str) -> bool:
     """Does ``filename`` look like a shared file the delivery wrote before #255?"""
     try:
         text = git_service.load_text(filename, subdir=subdir)

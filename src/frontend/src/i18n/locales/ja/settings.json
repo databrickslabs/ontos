@@ -255,6 +255,8 @@
       "newFile": "新規ファイル",
       "noChanges": "保留中の変更はありません",
       "noDiff": "差分がありません",
+      "orphaned": "孤立",
+      "orphanedHint": "このファイルに対応するレコードはもうありません。「すべて同期」で削除されました",
       "title": "保留中の変更"
     },
     "errorTitle": "エラー",
@@ -264,6 +266,10 @@
       "cloneSuccess": "リポジトリを正常にクローンしました",
       "pullError": "変更のプルに失敗しました",
       "pullSuccess": "リポジトリを更新しました",
+      "syncSuccess": "同期が完了しました",
+      "syncPartial": "同期はエラーありで終了しました",
+      "syncSummary": "書き込み {{written}} 件、変更なし {{unchanged}} 件、孤立ファイル削除 {{deleted}} 件、失敗 {{errors}} 件",
+      "syncError": "同期に失敗しました",
       "pushError": "変更のプッシュに失敗しました",
       "pushSuccess": "変更を正常にプッシュしました",
       "saveError": "Git 設定の保存に失敗しました",
@@ -272,6 +278,8 @@
     },
     "pendingChanges": "保留中の変更",
     "pullButton": "プル",
+    "syncAllButton": "すべて同期",
+    "syncAllHint": "すべてのガバナンスレコードを作業コピーに書き込み、孤立したファイルを削除します",
     "pushButton": "プッシュ",
     "repoStatus": "リポジトリのステータス",
     "saveButton": "設定を保存",
@@ -289,7 +297,9 @@
     "volumeSyncWarningTitle": "ボリュームに書き込まれなかったエクスポート",
     "errors": {
       "git_volume_invalid": "ボリューム設定「{{value}}」は Unity Catalog のボリュームを指していません。/Volumes/<catalog>/<schema>/<volume>、<catalog>.<schema>.<volume>、または一般設定でカタログとスキーマを指定したうえでボリューム名を使用してください。",
-      "git_volume_sync_failed": "{{path}} をボリュームに書き込めませんでした。変更はリポジトリにあり、通常どおりプッシュされます。アプリがボリュームに書き込めること（WRITE VOLUME）を確認してください。"
+      "git_volume_sync_failed": "{{path}} をボリュームに書き込めませんでした。変更はリポジトリにあり、通常どおりプッシュされます。アプリがボリュームに書き込めること（WRITE VOLUME）を確認してください。",
+      "git_sync_in_progress": "同期はすでに実行中です。完了してから、もう一度お試しください。",
+      "git_sync_unavailable": "同期する前に Git リポジトリをクローンしてください。"
     },
     "removeTokenButton": "保存済みのトークンを削除"
   },

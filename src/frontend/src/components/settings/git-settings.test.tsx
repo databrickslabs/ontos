@@ -85,6 +85,78 @@ describe('GitSettings', () => {
     })));
   });
 
+  it('syncs all records and shows the counts', async () => {
+    respond({
+      '/api/settings': settings,
+      '/api/settings/git/status': {
+        body: { clone_status: 'cloned', pending_changes_count: 0, changed_files: [] },
+      },
+      '/api/settings/git/sync': {
+        body: { written: 5, unchanged: 2, deleted: 1, errors: 0 },
+      },
+    });
+
+    render(<GitSettings />);
+    fireEvent.click(await screen.findByRole('button', { name: /Sincronizar tudo/ }));
+
+    await waitFor(() => expect(toast).toHaveBeenCalledWith(expect.objectContaining({
+      title: 'Sincronização concluída',
+      description: '5 gravados, 2 inalterados, 1 órfãos excluídos, 0 com falha',
+    })));
+    expect(globalThis.fetch).toHaveBeenCalledWith('/api/settings/git/sync', { method: 'POST' });
+  });
+
+  it('says a sync with failed records finished with errors', async () => {
+    respond({
+      '/api/settings': settings,
+      '/api/settings/git/status': {
+        body: { clone_status: 'cloned', pending_changes_count: 0, changed_files: [] },
+      },
+      '/api/settings/git/sync': { body: { written: 1, unchanged: 0, deleted: 0, errors: 2 } },
+    });
+
+    render(<GitSettings />);
+    fireEvent.click(await screen.findByRole('button', { name: /Sincronizar tudo/ }));
+
+    await waitFor(() => expect(toast).toHaveBeenCalledWith(expect.objectContaining({
+      title: 'Sincronização concluída com erros', variant: 'destructive',
+    })));
+  });
+
+  it('disables Sync All until the repository is cloned', async () => {
+    respond({
+      '/api/settings': settings,
+      '/api/settings/git/status': {
+        body: { clone_status: 'not_cloned', pending_changes_count: 0, changed_files: [] },
+      },
+    });
+
+    render(<GitSettings />);
+
+    expect(await screen.findByRole('button', { name: /Sincronizar tudo/ })).toBeDisabled();
+  });
+
+  it('translates a sync refused while another runs', async () => {
+    respond({
+      '/api/settings': settings,
+      '/api/settings/git/status': {
+        body: { clone_status: 'cloned', pending_changes_count: 0, changed_files: [] },
+      },
+      '/api/settings/git/sync': {
+        ok: false,
+        body: { detail: { code: 'git_sync_in_progress', message: 'A Sync All is already running', params: {} } },
+      },
+    });
+
+    render(<GitSettings />);
+    fireEvent.click(await screen.findByRole('button', { name: /Sincronizar tudo/ }));
+
+    await waitFor(() => expect(toast).toHaveBeenCalledWith(expect.objectContaining({
+      variant: 'destructive',
+      description: expect.stringContaining('Já há uma sincronização em andamento'),
+    })));
+  });
+
   it('shows the local working copy and a failed volume write', async () => {
     respond({
       '/api/settings': settings,

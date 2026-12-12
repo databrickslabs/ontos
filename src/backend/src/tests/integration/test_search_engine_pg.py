@@ -176,7 +176,7 @@ def test_rest_path_uses_fallback(seeded, config):
 def test_auto_detects_lakebase_on_lakebase_search_branch():
     factory, teardown = _schema_env(_LAKEBASE_URL)
     try:
-        engine = prepare_engine(factory, "auto")
+        engine = prepare_engine(factory, "auto", bm25_enabled=True)
         assert engine.name == "lakebase"
         assert engine.has_trgm
     finally:

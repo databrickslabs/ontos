@@ -1186,12 +1186,15 @@
       "priorityLabel": "Prioriteit (1-100)",
       "priorityHelp": "Lager = hoger belang",
       "boostLabel": "Boost (0-10)",
-      "boostHelp": "Scorevermenigvuldiger voor rangschikking"
+      "boostHelp": "Scorevermenigvuldiger voor rangschikking",
+      "stemming": "Stamvorming"
     },
     "tabs": {
       "defaultFields": "Standaardvelden",
       "assetTypes": "Asset-types",
-      "ranking": "Rangschikking"
+      "ranking": "Rangschikking",
+      "hybrid": "Hybride",
+      "stemming": "Stamvorming"
     },
     "defaults": {
       "description": "Deze instellingen zijn standaard van toepassing op alle asset-types. Individuele asset-types kunnen deze instellingen overschrijven."
@@ -1202,7 +1205,8 @@
       "inheritDefaults": "Standaard veldinstellingen overnemen",
       "extraFieldsTitle": "Extra Velden",
       "extraFieldsDescription": "Aanvullende velden specifiek voor dit asset-type.",
-      "extraFieldsBadge": "+{{count}} extra velden"
+      "extraFieldsBadge": "+{{count}} extra velden",
+      "stemming": "Stamvorming"
     },
     "ranking": {
       "description": "Configureer hoe zoekresultaten worden gesorteerd. Resultaten die overeenkomen met velden met hogere prioriteit verschijnen eerst.",
@@ -1282,6 +1286,18 @@
         "candidate_limit": "Resultaten die uit elk van de BM25- en semantische rangschikkingen worden overgenomen.",
         "min_vector_similarity": "Cosinusovereenkomst die een resultaat nodig heeft om alleen via semantisch zoeken mee te komen. Hangt af van het embeddingmodel."
       }
+    },
+    "stemmingOption": {
+      "inherit": "Overnemen",
+      "on": "Aan",
+      "off": "Uit"
+    },
+    "stemming": {
+      "description": "Met stamvorming komt een zoekterm ook overeen met zijn enkelvoud of meervoud: \"customers\" vindt \"Customer\", \"policy\" vindt \"Policies\". Het vindt meer, maar minder precies: \"polic\" komt ook overeen met \"police\", en de extra treffers kunnen het beste resultaat omlaag duwen. In de ingebouwde evaluatie verlaagt het de recall licht, daarom staat het standaard uit. Geldt vanaf de volgende zoekopdracht; opnieuw indexeren is niet nodig.",
+      "enabled": "Zoektermen standaard tot hun stam terugbrengen",
+      "enabledHelp": "Asset-types en velden op \"Overnemen\" gebruiken deze instelling. Stel het per type in onder Asset-types, en per veld onder Standaardvelden en Asset-types.",
+      "weight": "Gewicht van een treffer alleen via de stam",
+      "weightHelp": "Scorefactor (0-1) voor een treffer die alleen via de stam ontstaat, zodat de exacte vorm eerst blijft."
     }
   },
   "ontologyLibrary": {

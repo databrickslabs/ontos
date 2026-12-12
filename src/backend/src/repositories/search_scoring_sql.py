@@ -8,6 +8,7 @@ in SQL:
 - per-type effective field configs (``SearchConfig.get_all_field_configs``),
 - the four match types with the same quality values,
 - per-term best field (first field wins ties) × boost, summed, × term coverage,
+- optional stemming: a field that stems scores ``GREATEST(term, weight × stem)``,
 - ranking by the configured primary/secondary/tertiary sort.
 
 Arithmetic is ``float8`` in the same operation order as Python, so scores are
@@ -25,6 +26,7 @@ from dataclasses import dataclass, field
 from collections.abc import Sequence
 from typing import Any, Union
 
+from src.common.search_stemming import stem_variant
 from src.models.search_config import FieldConfig, MatchType, SearchConfig, SortField
 
 # Fields resolved from base columns; anything else comes from extra_data
@@ -160,6 +162,15 @@ def _branches(config: SearchConfig) -> list[tuple[str, dict[str, FieldConfig]]]:
     return out
 
 
+def _branch_types(config: SearchConfig) -> list[str]:
+    """The type name each ``_branches`` entry resolves its settings from (same order)."""
+    names = list(config.asset_types)
+    if "asset" in config.asset_types:
+        names.append("asset")
+    names.append("__default__")
+    return names
+
+
 def disabled_types_sql(config: SearchConfig, b: _Binder) -> str:
     """Predicate keeping only enabled types (mirrors SearchManager._is_item_enabled)."""
     disabled = [n for n, a in config.asset_types.items() if not a.enabled]
@@ -237,12 +248,20 @@ def build_scoring_sql(config: SearchConfig, tokens: list[str]) -> ScoringSql:
     base_select = ", ".join([f"{branch_case} AS br"] + value_cols)
 
     toks = [_bind_token(t, b) for t in tokens]
+    # Stemming (#1851): mirrors search_scoring.stem_variants / score_item.
+    stem_words = [stem_variant(t) for t in tokens] if config.uses_stemming() else [None] * len(tokens)
+    stems = [_bind_token(w, b) if w is not None else None for w in stem_words]
+    stemmed = [config.get_stemmed_fields(n) for n in _branch_types(config)] if any(stems) else []
+    stem_w = _f8(config.stemming.weight)
     laterals: list[str] = []
     for i, tok in enumerate(toks):
         rows: list[str] = []
         for bi, (_, fcs) in enumerate(branches):
             for ord_, (fname, fc) in enumerate(fcs.items()):
-                q = _quality(f"b.{value_alias[fname]}", tok, fc.match_type)
+                v = f"b.{value_alias[fname]}"
+                q = _quality(v, tok, fc.match_type)
+                if stems[i] is not None and fname in stemmed[bi]:
+                    q = f"GREATEST({q}, {stem_w} * ({_quality(v, stems[i], fc.match_type)}))"
                 rows.append(f"({bi}, {ord_}, {_f8(fc.boost)} * ({q}), {int(fc.priority)})")
         if not rows:
             laterals.append(f"LEFT JOIN LATERAL (SELECT CAST(NULL AS float8) AS s{i}, CAST(NULL AS int) AS p{i}) t{i} ON TRUE")
@@ -264,7 +283,8 @@ def build_scoring_sql(config: SearchConfig, tokens: list[str]) -> ScoringSql:
     prefilter = ""
     if toks and not _has_fuzzy(config):
         hay = "lower(concat_ws(' ', title, description, id, type, tags::text, extra_data::text))"
-        prefilter = "(" + " OR ".join(f"strpos({hay}, {tok.t}) > 0" for tok in toks) + ")"
+        terms = toks + [st for st in stems if st is not None]
+        prefilter = "(" + " OR ".join(f"strpos({hay}, {tok.t}) > 0" for tok in terms) + ")"
 
     n = len(toks)
     raw = " + ".join([_Q0] + [f"coalesce(s{i}, {_Q0})" for i in range(n)])

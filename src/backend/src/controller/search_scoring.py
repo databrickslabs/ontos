@@ -27,6 +27,7 @@ from dataclasses import dataclass
 from typing import Any, Dict, Iterable, List, Optional
 
 from src.common.search_interfaces import TYPE_PREFIX_WILDCARD, SearchIndexItem
+from src.common.search_stemming import stem_variant
 from src.models.search_config import (
     FieldConfig,
     MatchType,
@@ -177,21 +178,37 @@ class ScoredItem:
         return self.matched_tokens / self.total_tokens if self.total_tokens else 0.0
 
 
+def stem_variants(tokens: List[str], config: SearchConfig) -> List[Optional[str]]:
+    """Per token, the stem to match as well (None: no stem, or stemming is off)."""
+    if not config.uses_stemming():
+        return [None] * len(tokens)
+    return [stem_variant(t) for t in tokens]
+
+
 def score_item(
     item: SearchIndexItem,
     tokens: List[str],
     config: SearchConfig,
+    stems: Optional[List[Optional[str]]] = None,
 ) -> Optional[ScoredItem]:
-    """Score one item against pre-tokenized query terms. Returns None if no term matched."""
+    """Score one item against pre-tokenized query terms. Returns None if no term matched.
+
+    ``stems`` (from :func:`stem_variants`) are matched in the fields that stem,
+    scaled by ``stemming.weight``; a field scores the better of term and stem.
+    """
     field_configs = config.get_all_field_configs(item.type)
     if not field_configs:
         return None
+    if stems is None:
+        stems = stem_variants(tokens, config)
+    stemmed = config.get_stemmed_fields(item.type) if any(stems) else frozenset()
+    stem_weight = config.stemming.weight
 
     total_score = 0.0
     best_priority = 10_000
     matched = 0
 
-    for token in tokens:
+    for token, stem in zip(tokens, stems):
         token_best = 0.0
         token_best_priority = 10_000
         for field_name, field_config in field_configs.items():
@@ -201,6 +218,8 @@ def score_item(
             if value is None:
                 continue
             quality = check_match(value, token, field_config.match_type)
+            if stem is not None and field_name in stemmed:
+                quality = max(quality, stem_weight * check_match(value, stem, field_config.match_type))
             if quality <= 0:
                 continue
             field_score = field_config.boost * quality
@@ -253,7 +272,8 @@ def score_and_rank(
     tokens = tokenize(query)
     if not tokens:
         return []
-    scored = [s for s in (score_item(item, tokens, config) for item in items) if s is not None]
+    stems = stem_variants(tokens, config)
+    scored = [s for s in (score_item(item, tokens, config, stems) for item in items) if s is not None]
     scored.sort(key=lambda s: _sort_key(s, config.ranking))
     return scored
 

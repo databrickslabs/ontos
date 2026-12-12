@@ -243,3 +243,12 @@ hybrid:
   rrf_k: 20                    # defaults tuned on the labeled evaluation (tests/eval)
   candidate_limit: 50          # documents taken from the BM25 and semantic lists
   min_vector_similarity: 0.55  # model-specific; calibrated for databricks-gte-large-en
+
+# Stemming: a query term also matches through its stem ("customers" -> "customer",
+# "policies"/"policy" -> "polic"), in that field's own match_type. Query-side only, no
+# reindex. Off by default: it finds plural/singular forms, but the extra matches are looser
+# ("polic" also finds "police") and on the labeled evaluation it lowers recall@5 a little.
+# Per type or per field, `stemming: true|false` overrides `enabled` (field > type > default).
+stemming:
+  enabled: false               # global default for types and fields that don't set it
+  weight: 0.5                  # score factor of a stem-only match, so exact forms rank first

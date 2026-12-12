@@ -1168,12 +1168,15 @@
       "priorityLabel": "Priorité (1-100)",
       "priorityHelp": "Plus faible = plus important",
       "boostLabel": "Pondération (0-10)",
-      "boostHelp": "Multiplicateur de score pour le classement"
+      "boostHelp": "Multiplicateur de score pour le classement",
+      "stemming": "Racinisation"
     },
     "tabs": {
       "defaultFields": "Champs par défaut",
       "assetTypes": "Types d'actifs",
-      "ranking": "Classement"
+      "ranking": "Classement",
+      "hybrid": "Hybride",
+      "stemming": "Racinisation"
     },
     "defaults": {
       "description": "Ces paramètres s'appliquent par défaut à tous les types d'actifs. Chaque type d'actif peut remplacer ces paramètres."
@@ -1184,7 +1187,8 @@
       "inheritDefaults": "Hériter des paramètres de champs par défaut",
       "extraFieldsTitle": "Champs supplémentaires",
       "extraFieldsDescription": "Champs supplémentaires spécifiques à ce type d'actif.",
-      "extraFieldsBadge": "+{{count}} champs supplémentaires"
+      "extraFieldsBadge": "+{{count}} champs supplémentaires",
+      "stemming": "Racinisation"
     },
     "ranking": {
       "description": "Configurez la manière dont les résultats de recherche sont triés. Les résultats correspondant aux champs de priorité plus élevée apparaissent en premier.",
@@ -1264,6 +1268,18 @@
         "candidate_limit": "Résultats repris de chacun des classements BM25 et sémantique.",
         "min_vector_similarity": "Similarité cosinus qu'un résultat doit atteindre pour entrer par la seule recherche sémantique. Dépend du modèle d'embeddings."
       }
+    },
+    "stemmingOption": {
+      "inherit": "Hériter",
+      "on": "Activée",
+      "off": "Désactivée"
+    },
+    "stemming": {
+      "description": "La racinisation permet à un terme de recherche de correspondre aussi à sa forme au singulier ou au pluriel : \"customers\" trouve \"Customer\", \"policy\" trouve \"Policies\". Elle trouve davantage, mais de façon moins précise : \"polic\" correspond aussi à \"police\", et les correspondances supplémentaires peuvent faire reculer le meilleur résultat. Sur l'évaluation intégrée, elle réduit légèrement le rappel ; elle est donc désactivée par défaut. S'applique à la recherche suivante, sans réindexation.",
+      "enabled": "Raciniser les termes de recherche par défaut",
+      "enabledHelp": "Les types d'actifs et les champs réglés sur \"Hériter\" utilisent ce réglage. Réglez-la par type dans Types d'actifs, et par champ dans Champs par défaut et Types d'actifs.",
+      "weight": "Poids d'une correspondance par la racine seule",
+      "weightHelp": "Facteur de score (0-1) d'une correspondance obtenue uniquement par la racine, pour que la forme exacte reste en tête."
     }
   },
   "ontologyLibrary": {

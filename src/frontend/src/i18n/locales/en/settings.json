@@ -976,7 +976,13 @@
     "saveSuccess": "Workflow configuration saved successfully",
     "selectOption": "Select an option",
     "noParameters": "No configurable parameters for this workflow.",
-    "saveButton": "Save Configuration"
+    "saveButton": "Save Configuration",
+    "noTeam": "No team",
+    "teamsUnavailable": "Teams could not be loaded",
+    "unknownTeam": "Unknown team ({{teamId}})",
+    "errors": {
+      "teamNotFound": "Team {{teamId}} does not exist. Choose an existing team or no team."
+    }
   },
   "tags": {
     "enable": "Enable",

@@ -958,7 +958,13 @@
     "saveSuccess": "ワークフロー設定を正常に保存しました",
     "selectOption": "オプションを選択",
     "noParameters": "このワークフローには設定可能なパラメータがありません。",
-    "saveButton": "設定を保存"
+    "saveButton": "設定を保存",
+    "noTeam": "チームなし",
+    "teamsUnavailable": "チームを読み込めませんでした",
+    "unknownTeam": "不明なチーム ({{teamId}})",
+    "errors": {
+      "teamNotFound": "チーム {{teamId}} は存在しません。既存のチームを選択するか、チームなしにしてください。"
+    }
   },
   "tags": {
     "enable": "有効化",

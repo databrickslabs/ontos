@@ -66,6 +66,20 @@ def add_missing_mapped_entries(
 LLM_TASK_ARGUMENTS = ['--llm_enabled', '--llm_endpoint', '--llm_check_max_calls_per_run']
 # sync_installed_workflow: the installed job's tasks don't match its definition
 JOB_SHAPE_UNEXPECTED = 'job_shape_unexpected'
+# Task arguments a workflow's definition added after jobs were installed with it.
+# Saving its configuration gives an installed job these (see sync_installed_workflow).
+CONFIGURATION_TASK_ARGUMENTS: Dict[str, List[str]] = {
+    'uc_bulk_import': ['--owner_team_id'],
+}
+
+
+class WorkflowConfigurationError(ValueError):
+    """A saved workflow configuration value is invalid (coded, answered with 400)."""
+
+    def __init__(self, code: str, message: str, params: Dict[str, Any]):
+        super().__init__(message)
+        self.code = code
+        self.params = params
 
 
 def _task_arguments(wf_def: Dict[str, Any], flags: List[str]) -> Dict[str, List[tuple]]:
@@ -525,7 +539,12 @@ class JobsManager(ThreadBoundDb):
             
         Returns:
             Updated configuration
+
+        Raises:
+            WorkflowConfigurationError: a ``team`` parameter names no existing team
+            (``team_not_found``). Nothing is saved then.
         """
+        configuration = self._checked_configuration(workflow_id, configuration)
         db_obj = workflow_configuration_repo.upsert(
             self._db,
             workflow_id=workflow_id,
@@ -533,11 +552,54 @@ class JobsManager(ThreadBoundDb):
         )
         self._db.commit()
 
-        self.refresh_installed_job_parameters(workflow_id)
+        required_arguments = CONFIGURATION_TASK_ARGUMENTS.get(workflow_id)
+        if required_arguments:
+            # A job installed before these arguments wouldn't pass the new values
+            if self.sync_installed_workflow(
+                workflow_id, required_arguments=required_arguments,
+            ) == JOB_SHAPE_UNEXPECTED:
+                logger.warning(
+                    "Installed job of workflow '%s' was not given the arguments %s",
+                    workflow_id, required_arguments,
+                )
+        else:
+            self.refresh_installed_job_parameters(workflow_id)
         
         # Return as Pydantic model
         config_dict = workflow_configuration_repo.get_configuration_dict(self._db, workflow_id=workflow_id)
         return WorkflowConfiguration(workflow_id=workflow_id, configuration=config_dict or {})
+
+    def _checked_configuration(
+        self, workflow_id: str, configuration: Dict[str, Any]
+    ) -> Dict[str, Any]:
+        """``configuration`` with each ``team`` parameter checked and trimmed.
+
+        A blank team is stored as None (no team); any other value must be the id
+        of an existing team.
+        """
+        team_params = {
+            d.name for d in self.get_workflow_parameter_definitions(workflow_id)
+            if d.type == 'team'
+        }
+        if not team_params:
+            return configuration
+        from src.db_models.teams import TeamDb
+
+        checked = dict(configuration)
+        for name in team_params & checked.keys():
+            value = checked[name]
+            team_id = str(value).strip() if value is not None else ''
+            if not team_id:
+                checked[name] = None
+                continue
+            if self._db.query(TeamDb.id).filter(TeamDb.id == team_id).first() is None:
+                raise WorkflowConfigurationError(
+                    'team_not_found',
+                    f"Team '{team_id}' of parameter '{name}' does not exist",
+                    {'parameter': name, 'team_id': team_id},
+                )
+            checked[name] = team_id
+        return checked
 
     def refresh_installed_job_parameters(self, workflow_id: str) -> bool:
         """Write the effective parameters into the installed job's defaults.

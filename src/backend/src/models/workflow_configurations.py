@@ -11,7 +11,7 @@ from pydantic import BaseModel, Field
 class WorkflowParameterDefinition(BaseModel):
     """Definition of a configurable parameter in a workflow YAML"""
     name: str = Field(..., description="Parameter name")
-    type: str = Field(..., description="Parameter type: string, integer, boolean, select, entity_patterns")
+    type: str = Field(..., description="Parameter type: string, integer, boolean, select, team (a team id), entity_patterns, tag_sync_configs")
     default: Optional[Any] = Field(None, description="Default value for the parameter")
     description: str = Field("", description="Human-readable description")
     required: bool = Field(False, description="Whether parameter is required")

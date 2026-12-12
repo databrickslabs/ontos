@@ -72,6 +72,24 @@ How to handle entities that already exist with the same name:
   unchanged and keep their `updated_at`.
 - **error**: Fail the job if a conflict is detected
 
+#### Owner Team
+
+The team that owns the drafts the import creates (data products, with their
+output ports, and data contracts). Its members see and edit the drafts like any
+draft their team owns.
+
+- **No team** (default): imported drafts have no owner, so only admins see and
+  edit them until an owner is assigned in the app.
+- The configuration accepts only an existing team. If the team is deleted
+  later, the next run stops before it imports anything and logs the missing
+  team: choose another team, or no team.
+- The **update** strategy doesn't change the owner of a draft that already
+  exists, and domains have no owner team.
+
+A job installed before this setting existed gets it when the configuration is
+saved: the app adds the argument to the installed job's task and redeploys the
+job's script.
+
 > **Note**: Database connection parameters (host, database name, OAuth instance) are automatically provided by the system from application settings. You don't need to configure these.
 
 ## Pattern Syntax

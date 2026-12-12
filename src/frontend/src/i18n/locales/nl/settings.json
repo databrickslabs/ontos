@@ -976,7 +976,13 @@
     "saveSuccess": "Workflowconfiguratie succesvol opgeslagen",
     "selectOption": "Selecteer een optie",
     "noParameters": "Geen configureerbare parameters voor deze workflow.",
-    "saveButton": "Configuratie Opslaan"
+    "saveButton": "Configuratie Opslaan",
+    "noTeam": "Geen team",
+    "teamsUnavailable": "Teams konden niet worden geladen",
+    "unknownTeam": "Onbekend team ({{teamId}})",
+    "errors": {
+      "teamNotFound": "Team {{teamId}} bestaat niet. Kies een bestaand team of geen team."
+    }
   },
   "tags": {
     "enable": "Inschakelen",

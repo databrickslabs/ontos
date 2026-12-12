@@ -958,7 +958,13 @@
     "saveSuccess": "Configurazione del workflow salvata correttamente",
     "selectOption": "Seleziona un'opzione",
     "noParameters": "Nessun parametro configurabile per questo workflow.",
-    "saveButton": "Salva configurazione"
+    "saveButton": "Salva configurazione",
+    "noTeam": "Nessun team",
+    "teamsUnavailable": "Impossibile caricare i team",
+    "unknownTeam": "Team sconosciuto ({{teamId}})",
+    "errors": {
+      "teamNotFound": "Il team {{teamId}} non esiste. Scegli un team esistente o nessun team."
+    }
   },
   "tags": {
     "enable": "Abilita",

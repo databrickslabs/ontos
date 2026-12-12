@@ -976,7 +976,13 @@
     "saveSuccess": "Configuração do fluxo de trabalho salva com sucesso",
     "selectOption": "Selecione uma opção",
     "noParameters": "Nenhum parâmetro configurável para este fluxo de trabalho.",
-    "saveButton": "Salvar configuração"
+    "saveButton": "Salvar configuração",
+    "noTeam": "Nenhuma equipe",
+    "teamsUnavailable": "Não foi possível carregar as equipes",
+    "unknownTeam": "Equipe desconhecida ({{teamId}})",
+    "errors": {
+      "teamNotFound": "A equipe {{teamId}} não existe. Escolha uma equipe existente ou nenhuma equipe."
+    }
   },
   "tags": {
     "enable": "Ativar",

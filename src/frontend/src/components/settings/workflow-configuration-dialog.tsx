@@ -13,6 +13,15 @@ import EntityPatternsField from './entity-patterns-field';
 import TagSyncConfigsField from './tag-sync-configs-field';
 import { WorkflowParameterDefinition, EntityPatternConfig, TagSyncConfig } from '@/types/workflow-configurations';
 
+// Radix Select cannot use '' as an item value
+const NO_TEAM = '__no_team__';
+
+interface TeamOption {
+  id: string;
+  name: string;
+  title?: string | null;
+}
+
 interface WorkflowConfigurationDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -34,12 +43,25 @@ export default function WorkflowConfigurationDialog({
   const [configuration, setConfiguration] = useState<Record<string, any>>({});
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
+  // Teams for `team` parameters: null until loaded, 'failed' when the list is denied
+  const [teams, setTeams] = useState<TeamOption[] | 'failed' | null>(null);
+  const hasTeamParameter = parameterDefs.some(def => def.type === 'team');
 
   useEffect(() => {
     if (open && workflowId) {
       loadConfiguration();
     }
   }, [open, workflowId]);
+
+  useEffect(() => {
+    if (!open || !hasTeamParameter) return;
+    let cancelled = false;
+    get<TeamOption[]>('/api/teams').then(response => {
+      if (cancelled) return;
+      setTeams(response.error || !Array.isArray(response.data) ? 'failed' : response.data);
+    });
+    return () => { cancelled = true; };
+  }, [open, hasTeamParameter, get]);
 
   const loadConfiguration = async () => {
     setLoading(true);
@@ -86,11 +108,22 @@ export default function WorkflowConfigurationDialog({
   const handleSave = async () => {
     setSaving(true);
     try {
-      await put(
+      const response = await put(
         `/api/jobs/workflows/${encodeURIComponent(workflowId)}/configuration`,
         { configuration }
       );
-      
+      if (response.error) {
+        // Stay open: the user fixes the value and saves again
+        toast({
+          title: t('common:status.error'),
+          description: response.errorCode === 'team_not_found'
+            ? t('settings:workflowConfig.errors.teamNotFound', { teamId: response.errorParams?.team_id ?? '' })
+            : response.error || t('settings:workflowConfig.saveError'),
+          variant: 'destructive'
+        });
+        return;
+      }
+
       toast({
         title: t('common:status.success'),
         description: t('settings:workflowConfig.saveSuccess')
@@ -197,6 +230,47 @@ export default function WorkflowConfigurationDialog({
           </div>
         );
       
+      case 'team': {
+        const teamList = Array.isArray(teams) ? teams : [];
+        const selected = typeof value === 'string' && value ? value : '';
+        // A saved team that no longer exists stays visible, so it can be cleared
+        const missing = selected && teams !== null && !teamList.some(team => team.id === selected);
+        return (
+          <div key={paramDef.name} className="space-y-2">
+            <Label htmlFor={paramDef.name}>
+              {paramDef.name}
+              {paramDef.required && <span className="text-red-500 ml-1">*</span>}
+            </Label>
+            {paramDef.description && (
+              <p className="text-sm text-muted-foreground">{paramDef.description}</p>
+            )}
+            <Select
+              value={selected || NO_TEAM}
+              onValueChange={(val) => setConfiguration({ ...configuration, [paramDef.name]: val === NO_TEAM ? null : val })}
+              disabled={teams === 'failed'}
+            >
+              <SelectTrigger id={paramDef.name}>
+                <SelectValue placeholder={t('settings:workflowConfig.noTeam')} />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value={NO_TEAM}>{t('settings:workflowConfig.noTeam')}</SelectItem>
+                {missing && (
+                  <SelectItem value={selected}>{t('settings:workflowConfig.unknownTeam', { teamId: selected })}</SelectItem>
+                )}
+                {teamList.map(team => (
+                  <SelectItem key={team.id} value={team.id}>
+                    {team.title || team.name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            {teams === 'failed' && (
+              <p className="text-sm text-destructive">{t('settings:workflowConfig.teamsUnavailable')}</p>
+            )}
+          </div>
+        );
+      }
+
       case 'entity_patterns':
         return (
           <div key={paramDef.name} className="space-y-2">

@@ -1,4 +1,9 @@
 {
+  "duties": {
+    "confirm_basis_exception": "Eine Ausnahme zur Richtlinienbasis erfassen oder eine aktuelle Richtlinienreferenz angeben.",
+    "cite_or_confirm_basis": "Eine aktuelle Richtlinienreferenz angeben oder eine Ausnahme zur Richtlinienbasis erfassen.",
+    "remeasure_dna": "Den DNA-Koeffizienten auf der aktuellen Definition neu messen."
+  },
   "title": {
     "main": "Authority Resolution"
   },

@@ -1,4 +1,9 @@
 {
+  "duties": {
+    "confirm_basis_exception": "Registra una excepción a la base de la política, o cita una referencia de política vigente.",
+    "cite_or_confirm_basis": "Cita una referencia de política vigente, o registra una excepción a la base de la política.",
+    "remeasure_dna": "Vuelve a medir el coeficiente DNA sobre la definición vigente."
+  },
   "title": {
     "main": "Resolución de autoridad"
   },

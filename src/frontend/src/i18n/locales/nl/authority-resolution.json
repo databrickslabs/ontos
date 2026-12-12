@@ -1,4 +1,9 @@
 {
+  "duties": {
+    "confirm_basis_exception": "Leg een uitzondering op de beleidsbasis vast, of citeer een actuele beleidsreferentie.",
+    "cite_or_confirm_basis": "Citeer een actuele beleidsreferentie, of leg een uitzondering op de beleidsbasis vast.",
+    "remeasure_dna": "Meet de DNA-coëfficiënt opnieuw op de actuele definitie."
+  },
   "title": {
     "main": "Autoriteitsresolutie"
   },

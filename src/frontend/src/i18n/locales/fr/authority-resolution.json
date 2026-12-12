@@ -1,4 +1,9 @@
 {
+  "duties": {
+    "confirm_basis_exception": "Enregistrer une exception à la base de la politique, ou citer une référence de politique en vigueur.",
+    "cite_or_confirm_basis": "Citer une référence de politique en vigueur, ou enregistrer une exception à la base de la politique.",
+    "remeasure_dna": "Recalculer le coefficient DNA sur la définition en vigueur."
+  },
   "title": {
     "main": "Résolution d'autorité"
   },

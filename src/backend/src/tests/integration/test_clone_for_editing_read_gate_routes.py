@@ -6,6 +6,8 @@ now answers the 404 of ``GET /api/data-contracts/{id}`` when the caller can't re
 the parent, and creates nothing. The product routes ``clone-for-editing`` and
 ``diff-from-parent`` answered 400 for an unknown id; they now use the product
 page's read gate: 404 for an unknown product and for one the caller can't read.
+The contract routes ``POST /clone`` and ``POST /versions`` had the same hole and get
+the same gate.
 """
 import uuid
 
@@ -230,3 +232,72 @@ def test_the_diff_needs_the_parent_to_be_readable_too(as_persona, db_session, te
     assert as_persona("owner").get(f"/api/data-products/{draft}").status_code == 200
     resp = as_persona("owner").get(f"/api/data-products/{draft}/diff-from-parent")
     assert (resp.status_code, resp.json()) == (404, PRODUCT_NOT_FOUND)
+
+
+# --- contract /clone and /versions ---------------------------------------------------
+
+NEW_VERSION_ROUTES = {"clone": 201, "versions": 200}
+
+
+def _new_version(client, cid, route):
+    return client.post(f"/api/data-contracts/{cid}/{route}", json={"new_version": "2.0.0"})
+
+
+@pytest.mark.parametrize("route", sorted(NEW_VERSION_ROUTES))
+@pytest.mark.parametrize("kind,persona", [
+    ("personal_draft", "stranger"),
+    ("personal_draft", "teammate"),
+    ("under_review", "stranger"),
+])
+def test_a_new_version_of_an_unreadable_contract_is_not_created(
+        as_persona, db_session, team, route, kind, persona):
+    if kind == "personal_draft":
+        cid = _contract(db_session, team, status="draft", draft_owner=OWNER)
+    else:
+        cid = _contract(db_session, team, status=kind)
+    assert as_persona(persona).get(f"/api/data-contracts/{cid}").status_code == 404
+    resp = _new_version(as_persona(persona), cid, route)
+    assert (resp.status_code, resp.json()) == (404, CONTRACT_NOT_FOUND)
+    assert _clones_of_contract(db_session, cid) == 0
+
+
+@pytest.mark.parametrize("route", sorted(NEW_VERSION_ROUTES))
+@pytest.mark.parametrize("status,persona", [
+    ("active", "stranger"),
+    ("under_review", "teammate"),
+])
+def test_a_new_version_of_a_readable_contract_is_created(
+        as_persona, db_session, team, route, status, persona):
+    cid = _contract(db_session, team, status=status)
+    resp = _new_version(as_persona(persona), cid, route)
+    assert resp.status_code == NEW_VERSION_ROUTES[route], resp.text
+    assert resp.json()["version"] == "2.0.0"
+    assert _clones_of_contract(db_session, cid) == 1
+
+
+@pytest.mark.parametrize("route", sorted(NEW_VERSION_ROUTES))
+def test_a_new_version_of_an_unknown_contract_answers_404(as_persona, route):
+    resp = _new_version(as_persona("stranger"), str(uuid.uuid4()), route)
+    assert (resp.status_code, resp.json()) == (404, CONTRACT_NOT_FOUND)
+
+
+@pytest.mark.parametrize("route", sorted(NEW_VERSION_ROUTES))
+def test_a_consumer_cannot_create_a_new_version(as_persona, db_session, team, route):
+    cid = _contract(db_session, team, status="active")
+    assert _new_version(as_persona("consumer"), cid, route).status_code == 403
+    assert _clones_of_contract(db_session, cid) == 0
+
+
+def test_a_refused_new_version_is_audited_as_a_failure(as_persona, db_session, team):
+    from src.common.manager_dependencies import get_audit_manager
+
+    entries = []
+    audit = type("Audit", (), {"log_action": lambda self, **kw: entries.append(kw)})()
+    app.dependency_overrides[get_audit_manager] = lambda: audit
+    try:
+        cid = _contract(db_session, team, status="draft", draft_owner=OWNER)
+        assert _new_version(as_persona("stranger"), cid, "versions").status_code == 404
+    finally:
+        app.dependency_overrides.pop(get_audit_manager, None)
+    assert [(e["action"], e["success"], e["details"]["response_status_code"])
+            for e in entries] == [("VERSION", False, 404)]

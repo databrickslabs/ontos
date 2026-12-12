@@ -2336,14 +2336,24 @@ async def create_version(
     current_user: AuditCurrentUserDep,
     payload: dict = Body(...),
     manager: DataContractsManager = Depends(get_data_contracts_manager),
-    _: bool = Depends(PermissionChecker('data-contracts', FeatureAccessLevel.READ_WRITE))
+    _: bool = Depends(PermissionChecker('data-contracts', FeatureAccessLevel.READ_WRITE)),
+    scope: dict = Depends(contract_read_scope),
 ):
-    """Create a new version of a contract (lightweight, metadata only)."""
+    """Create a new version of a contract (lightweight, metadata only).
+
+    The parent passes the read gate of ``GET /data-contracts/{id}``: one the caller
+    can't read answers the same 404 as a missing one, and nothing is created (#2003).
+    """
     success = False
     response_status_code = 500
     details_for_audit = {"params": {"contract_id": contract_id}}
     
     try:
+        parent = data_contract_repo.get(db, id=contract_id)
+        if parent is None or not manager.can_read_contract(db, parent, **scope):
+            response_status_code = 404
+            raise HTTPException(status_code=404, detail="Contract not found")
+
         new_version = payload.get('new_version')
         if not new_version:
             response_status_code = 400
@@ -4084,9 +4094,18 @@ async def clone_contract_for_new_version(
     current_user: AuditCurrentUserDep,
     body: dict = Body(...),
     manager: DataContractsManager = Depends(get_data_contracts_manager),
-    _: bool = Depends(PermissionChecker('data-contracts', FeatureAccessLevel.READ_WRITE))
+    _: bool = Depends(PermissionChecker('data-contracts', FeatureAccessLevel.READ_WRITE)),
+    scope: dict = Depends(contract_read_scope),
 ):
-    """Clone a contract to create a new version with all nested entities."""
+    """Clone a contract to create a new version with all nested entities.
+
+    The parent passes the read gate of ``GET /data-contracts/{id}``: one the caller
+    can't read answers the same 404 as a missing one, and nothing is cloned (#2003).
+    """
+    parent = data_contract_repo.get(db, id=contract_id)
+    if parent is None or not manager.can_read_contract(db, parent, **scope):
+        raise HTTPException(status_code=404, detail="Contract not found")
+
     new_version = body.get('new_version')
     change_summary = body.get('change_summary')
 

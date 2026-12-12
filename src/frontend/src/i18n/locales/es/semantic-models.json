@@ -565,7 +565,14 @@
   },
   "linkedConcepts": {
     "empty": "No hay conceptos de negocio vinculados",
-    "removeAria": "Eliminar vínculo de concepto"
+    "removeAria": "Eliminar vínculo de concepto",
+    "kinds": {
+      "class": "Clase",
+      "term": "Término",
+      "concept": "Concepto",
+      "individual": "Individuo",
+      "property": "Propiedad"
+    }
   },
   "ontologyGenerator": {
     "title": "Generador de ontologías",

@@ -494,18 +494,61 @@ class TagsManager(DeliveryMixin, SearchableAsset):
         if children_count > 0:
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, 
                                 detail=f"Tag ID '{tag_id}' is a parent to {children_count} other tag(s). Delete children first or reassign parent.")
-        
-        # Check if tag is associated with any entities (future enhancement)
-        # assoc_count = db.query(func.count(EntityTagAssociationDb.id)).filter(EntityTagAssociationDb.tag_id == tag_id).scalar()
-        # if assoc_count > 0:
-        #     raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=f"Tag is associated with {assoc_count} entities. Remove associations first.")
+
+        # The assignments go with the tag, in this transaction (#1539): the foreign key
+        # on entity_tag_associations.tag_id has no ON DELETE, so PostgreSQL refuses the
+        # tag delete while any assignment exists. The entities that lose the tag get
+        # their search entries rebuilt after the commit.
+        affected = self._entity_assoc_repo.get_entities_for_tag(db, tag_id=tag_id)
+        db.query(EntityTagAssociationDb).filter(EntityTagAssociationDb.tag_id == tag_id).delete(
+            synchronize_session=False,
+        )
 
         deleted_count = self._tag_repo.remove(db, id=tag_id)
         if deleted_count:
             self._notify_index_remove(f"tag::{tag_id}")
             db.commit()
+            self._refresh_tagged_search_entries(db, affected)
             return True
         return False
+
+    def _refresh_tagged_search_entries(self, db: Session, affected: List[tuple]) -> None:
+        """Rebuild the search entries of the entities that lost a tag (#1539).
+
+        Only products and contracts index their assigned tags; assets index their own
+        JSON tags column. Best effort: a failure is logged and never fails the delete.
+        Products are built with this TagsManager, so the rebuilt entry keeps the tags
+        the product still has (a manager without it indexes no tags at all).
+        """
+        from src.common.app_state import get_app_state_manager
+        from src.controller.data_contracts_manager import reindex_contract_in_search_index
+        from src.controller.data_products_manager import DataProductsManager
+        from src.db_models.data_contracts import DataContractDb
+        from src.db_models.data_products import DataProductDb
+
+        search_manager = get_app_state_manager('search_manager')
+        if search_manager is None:
+            return
+        for entity_id, entity_type in affected:
+            try:
+                if entity_type == 'data_product':
+                    if db.get(DataProductDb, entity_id) is None:
+                        continue
+                    manager = DataProductsManager(
+                        db=db,
+                        notifications_manager=get_app_state_manager('notifications_manager'),
+                        tags_manager=self,
+                    )
+                    manager.set_search_manager(search_manager)
+                    product = manager.get_product(str(entity_id))
+                    if product is not None:
+                        manager._update_search_index(product)
+                elif entity_type == 'data_contract':
+                    row = db.get(DataContractDb, entity_id)
+                    if row is not None:
+                        reindex_contract_in_search_index(row, db)
+            except Exception as e:
+                logger.warning(f"Search entry of {entity_type} {entity_id} not refreshed after tag delete: {e}")
 
     # --- Namespace Permission Methods ---
     def add_permission_to_namespace(self, db: Session, *, namespace_id: UUID, perm_in: TagNamespacePermissionCreate, user_email: Optional[str]) -> TagNamespacePermission:

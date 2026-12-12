@@ -99,9 +99,30 @@ class TestResolve:
         assert resolve_entity_scopes(db_session, EntityType.DATA_PRODUCT, "not-stored", data) == {
             "domain": {"d1", "d2"}, "project": {"p"}, "catalog": {"c"}}
 
-    def test_other_kinds_are_in_no_scope(self, db_session):
-        assert resolve_entity_scopes(db_session, EntityType.ACCESS_GRANT, "x") == {}
-        assert resolve_entity_scopes(db_session, EntityType.DATA_PRODUCT, "") == {}
+    def test_unknown_scopes_are_none(self, db_session):
+        """Kinds without a scope, and an entity that isn't stored with no payload hint: unknown, not 'none'."""
+        assert resolve_entity_scopes(db_session, EntityType.ACCESS_GRANT, "x", {"domain_id": "d1"}) is None
+        assert resolve_entity_scopes(db_session, EntityType.ONTOLOGY_CONCEPT, "urn:c") is None
+        assert resolve_entity_scopes(db_session, EntityType.DATA_PRODUCT, "") is None
+        assert resolve_entity_scopes(db_session, EntityType.DATA_PRODUCT, "deleted-product") is None
+        assert resolve_entity_scopes(db_session, EntityType.DATA_PRODUCT, _product(db_session)) == {}
+
+    def test_payload_ids_as_a_string_or_objects(self, db_session):
+        assert resolve_entity_scopes(db_session, EntityType.DATA_PRODUCT, "new", {"domain_ids": "d1"}) == {"domain": {"d1"}}
+        assert resolve_entity_scopes(db_session, EntityType.DATA_PRODUCT, "new",
+                                     {"domain_ids": [{"id": "d2", "name": "Sales"}]}) == {"domain": {"d2"}}
+
+    def test_a_table_by_uc_name_finds_its_asset_whatever_the_case(self, db_session):
+        at = AssetTypeDb(name=f"T {uuid.uuid4().hex[:6]}", category="data")
+        db_session.add(at)
+        db_session.flush()
+        asset = AssetDb(name="t", asset_type_id=at.id, platform="databricks", location="Fin.Gold.Orders")
+        db_session.add(asset)
+        db_session.flush()
+        db_session.add(EntityDomainAssociationDb(domain_id="dfin", entity_type="asset", entity_id=str(asset.id),
+                                                 is_primary=True))
+        db_session.commit()
+        assert resolve_entity_scopes(db_session, EntityType.TABLE, "`fin`.`gold`.`orders`")["domain"] == {"dfin"}
 
 
 def test_workflow_in_scope():
@@ -111,6 +132,7 @@ def test_workflow_in_scope():
     assert not workflow_in_scope({"type": "domain", "ids": ["d1"]}, {})
     assert not workflow_in_scope({"type": "domain", "ids": []}, {"domain": {"d1"}})
     assert workflow_in_scope({"type": "catalog", "ids": ["Sales"]}, {"catalog": {"sales"}})
+    assert workflow_in_scope(["not", "a", "dict"], {})  # unreadable: not restricted
 
 
 class TestGetForTrigger:
@@ -147,7 +169,46 @@ class TestFire:
 
         assert registry.on_create(entity_type=EntityType.DATA_PRODUCT, entity_id=outside, entity_name="P") == []
         [execution] = registry.on_create(entity_type=EntityType.DATA_PRODUCT, entity_id=inside, entity_name="P")
-        assert execution.workflow_name == "only d-x" or execution.workflow_id
+        wf = db_session.query(ProcessWorkflowDb).filter(ProcessWorkflowDb.name == "only d-x").one()
+        assert execution.workflow_id == wf.id
+
+    def test_kinds_without_a_scope_and_deletes_after_the_fact_still_run_scoped_workflows(self, db_session):
+        """Isaac review: an unknown scope isn't 'no scope' — a concept workflow or an on_delete fired after the
+        row is gone keeps running its scoped workflows, as before, and agrees with the existence checks."""
+        _workflow(db_session, "concept d1", {"type": "domain", "ids": ["d1"]}, trigger_type="on_create",
+                  entity_types=("ontology_concept",))
+        _workflow(db_session, "delete d1", {"type": "domain", "ids": ["d1"]}, trigger_type="on_delete")
+        registry = TriggerRegistry(db_session)
+        assert len(registry.on_create(entity_type=EntityType.ONTOLOGY_CONCEPT, entity_id="urn:c", entity_name="C")) == 1
+        assert len(registry.on_delete(entity_type=EntityType.DATA_PRODUCT, entity_id="gone", entity_name="P")) == 1
+
+    def test_no_scope_lookup_when_no_candidate_is_scoped(self, db_session, monkeypatch):
+        from src.common import workflow_scope
+        _workflow(db_session, "everywhere", {"type": "all"})
+        calls = []
+        monkeypatch.setattr(workflow_scope, "resolve_entity_scopes", lambda *a, **k: calls.append(a) or {})
+        assert len(TriggerRegistry(db_session).on_create(entity_type=EntityType.DATA_PRODUCT, entity_id="p",
+                                                          entity_name="P")) == 1
+        assert calls == []
+
+    def test_the_fail_closed_fallback_leaves_out_gates_the_entity_is_outside(self, db_session):
+        from src.common.workflow_triggers import _fail_closed_gate_names
+
+        def gate(name, scope):
+            now = datetime.utcnow()
+            db_session.add(ProcessWorkflowDb(
+                id=str(uuid.uuid4()), name=name, description="", is_active=True, is_default=False,
+                workflow_type="process", scope_config=json.dumps(scope), created_at=now, updated_at=now,
+                trigger_config=json.dumps({"type": "before_update", "entity_types": ["data_product"],
+                                           "on_error": "fail_closed"})))
+        gate("in d1", {"type": "domain", "ids": ["d1"]})
+        gate("in d2", {"type": "domain", "ids": ["d2"]})
+        gate("all", {"type": "all"})
+        db_session.commit()
+        pid = _product(db_session, domains=("d1",))
+        event = TriggerEvent(trigger_type=TriggerType.BEFORE_UPDATE, entity_type=EntityType.DATA_PRODUCT,
+                             entity_id=pid)
+        assert sorted(_fail_closed_gate_names(db_session, event)) == ["all", "in d1"]
 
     def test_a_before_create_gate_sees_the_scope_of_the_payload(self, db_session):
         _workflow(db_session, "gate d-y", {"type": "domain", "ids": ["d-y"]}, trigger_type="before_create")

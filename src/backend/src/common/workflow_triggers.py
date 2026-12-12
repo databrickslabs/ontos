@@ -49,6 +49,13 @@ _MATURITY_ASSET_ENTITY_TYPES = frozenset({
 })
 
 
+def _is_scoped(workflow: Any) -> bool:
+    """Is the workflow limited to some domains, projects or catalogs (not ``all``)?"""
+    scope = getattr(workflow, "scope", None)
+    scope_type = getattr(scope, "type", None)
+    return scope is not None and str(getattr(scope_type, "value", scope_type) or "all").lower() != "all"
+
+
 class TriggerRegistry:
     """Registry for workflow triggers.
     
@@ -116,17 +123,17 @@ class TriggerRegistry:
             f"'{event.entity_id}'"
         )
         
-        # Get matching workflows: only those whose scope the entity is in (#1118)
+        # Get matching workflows: only those whose scope the entity is in (#1118). The entity's scope is
+        # looked up only when one of the candidates is scoped.
         workflows_manager = self._get_workflows_manager()
-        matching_workflows = workflows_manager.get_workflows_for_trigger(
-            trigger_type=event.trigger_type,
-            entity_type=event.entity_type,
-            scope_type=event.scope_type,
-            scope_id=event.scope_id,
-            scopes=self._event_scopes(event),
-            from_status=event.from_status,
-            to_status=event.to_status,
-        )
+        query = dict(trigger_type=event.trigger_type, entity_type=event.entity_type,
+                     scope_type=event.scope_type, scope_id=event.scope_id,
+                     from_status=event.from_status, to_status=event.to_status)
+        matching_workflows = workflows_manager.get_workflows_for_trigger(scopes=event.scopes, **query)
+        if event.scopes is None and any(_is_scoped(wf) for wf in matching_workflows):
+            scopes = self._event_scopes(event)
+            if scopes is not None:
+                matching_workflows = workflows_manager.get_workflows_for_trigger(scopes=scopes, **query)
         
         if not matching_workflows:
             logger.debug(f"No workflows match trigger: {event.trigger_type.value}")
@@ -1494,6 +1501,25 @@ def _is_open(db: Session, savepoint: Any) -> bool:
     return False
 
 
+def _gate_in_scope(db: Session, event: TriggerEvent, scope_config: Optional[str]) -> bool:
+    """For the fail-closed fallback: leave out a gate whose scope the entity is known to be outside (#1118).
+    When the scope can't be read or told, the gate stays (fail closed)."""
+    import json
+    from src.common.workflow_scope import resolve_entity_scopes, workflow_in_scope
+
+    try:
+        config = json.loads(scope_config) if scope_config else None
+        if not isinstance(config, dict) or str(config.get('type') or 'all').lower() == 'all':
+            return True
+        scopes = event.scopes
+        if scopes is None:
+            with db.begin_nested():
+                scopes = resolve_entity_scopes(db, event.entity_type, event.entity_id, event.entity_data)
+        return scopes is None or workflow_in_scope(config, scopes)
+    except Exception:
+        return True
+
+
 def _fail_closed_gate_names(db: Session, event: TriggerEvent) -> List[str]:
     """Active ``fail_closed`` gates that would match ``event``, read directly from the table.
 
@@ -1516,6 +1542,8 @@ def _fail_closed_gate_names(db: Session, event: TriggerEvent) -> List[str]:
             continue
         entity_types = trigger.get('entity_types') or []
         if entity_types and event.entity_type.value not in entity_types:
+            continue
+        if not _gate_in_scope(db, event, row.scope_config):
             continue
         if event.trigger_type != TriggerType.BEFORE_STATUS_CHANGE:
             # Statuses and exemptions are before_status_change settings

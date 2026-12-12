@@ -236,7 +236,7 @@ When a trigger fires, the registry resolves the scopes the entity is in (`common
 - `project`: the project of a data product or data contract; a project is in itself.
 - `catalog`: the first part of a catalog, schema, table or view name, or the catalog of a metric view's asset (compared case-insensitively).
 
-The event payload counts too (`domain_ids`, `primary_domain_id`, `project_id`, `catalog_name`), so a `before_create` gate sees the scope of an entity that isn't stored yet. An entity in no scope of that type runs only the `all` workflows. Other entity kinds (access grants, roles, jobs, users, concepts) are in no scope. If the scope can't be resolved (an error), scoped workflows are not filtered and the error is logged. Callers may also pass `scope_type` / `scope_id` explicitly.
+The event payload counts too (`domain_ids`, `primary_domain_id`, `project_id`, `catalog_name`), so a `before_create` gate sees the scope of an entity that isn't stored yet. An entity in no scope of that type runs only the `all` workflows. For other entity kinds (access grants, roles, jobs, users, concepts), and for a product, contract or asset that isn't stored (e.g. an `on_delete` fired after the delete) whose payload names no scope, the scope is unknown: it isn't checked and scoped workflows run, as before. The same holds when the lookup fails (logged). Callers may also pass `scope_type` / `scope_id` explicitly.
 
 ### Pydantic Models
 

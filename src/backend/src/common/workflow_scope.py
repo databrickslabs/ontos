@@ -15,12 +15,18 @@ What each entity kind is in:
 - ``catalog``: the first part of a catalog, schema, table or view name; for a metric view (fired
   by its asset id), the catalog of the asset's location.
 
-The event's ``entity_data`` counts too (``domain_ids``, ``primary_domain_id``, ``domain_id``,
-``project_id``, ``catalog_name``), so a ``before_create`` gate sees the scope of an entity that
-isn't stored yet. Other kinds (access grants, roles, jobs, users, concepts, ...) are in no scope.
+For those kinds the event's ``entity_data`` counts too (``domain_ids``, ``primary_domain_id``,
+``domain_id``, ``project_id``, ``catalog_name``), so a ``before_create`` gate sees the scope of an
+entity that isn't stored yet.
+
+``None`` means the scope is unknown and isn't checked (scoped workflows run, as before #1118): for
+kinds that have no scope here (access grants, roles, jobs, users, concepts, ...), and for a product,
+contract or asset that isn't stored (any more, e.g. an ``on_delete`` fired after the delete) and whose
+payload names no scope.
 """
 from typing import Any, Dict, Iterable, Optional, Set
 
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from src.common.logging import get_logger
@@ -37,10 +43,29 @@ _DOMAIN_ENTITY_TYPES = {
 }
 _UC_NAMED = {EntityType.CATALOG, EntityType.SCHEMA, EntityType.TABLE, EntityType.VIEW}
 _ASSET_BACKED = {EntityType.TABLE, EntityType.VIEW, EntityType.METRIC_VIEW}
+# The kinds that have a scope; the others' is unknown (None).
+SCOPED_ENTITY_TYPES = frozenset(set(_DOMAIN_ENTITY_TYPES) | _UC_NAMED | _ASSET_BACKED
+                                | {EntityType.DOMAIN, EntityType.PROJECT})
 
 
 def _strings(values: Iterable[Any]) -> Set[str]:
     return {str(v).strip() for v in values if v is not None and str(v).strip()}
+
+
+def _ids(value: Any) -> list:
+    """A payload id list: a string is one id; a domain object or dict gives its ``id``."""
+    if value is None:
+        return []
+    items = value if isinstance(value, (list, tuple, set)) else [value]
+    out = []
+    for item in items:
+        if isinstance(item, dict):
+            item = item.get("id")
+        elif not isinstance(item, (str, int)):
+            item = getattr(item, "id", None)
+        if item is not None:
+            out.append(item)
+    return out
 
 
 def _from_entity_data(data: Optional[Dict[str, Any]]) -> Dict[str, Set[str]]:
@@ -48,8 +73,9 @@ def _from_entity_data(data: Optional[Dict[str, Any]]) -> Dict[str, Set[str]]:
     out: Dict[str, Set[str]] = {}
     if not isinstance(data, dict):
         return out
-    domains = list(data.get("domain_ids") or data.get("domainIds") or [])
-    domains += [data.get(k) for k in ("primary_domain_id", "primaryDomainId", "domain_id", "domainId")]
+    domains = _ids(data.get("domain_ids") or data.get("domainIds"))
+    for key in ("primary_domain_id", "primaryDomainId", "domain_id", "domainId"):
+        domains += _ids(data.get(key))
     if _strings(domains):
         out[SCOPE_DOMAIN] = _strings(domains)
     project = data.get("project_id") or data.get("projectId")
@@ -68,7 +94,8 @@ def _asset_by_id_or_location(db: Session, entity_id: str):
         import uuid
         return db.get(AssetDb, uuid.UUID(entity_id))
     except (ValueError, TypeError):
-        return db.query(AssetDb).filter(AssetDb.location == entity_id).first()
+        name = entity_id.replace("`", "").strip().lower()
+        return db.query(AssetDb).filter(func.lower(AssetDb.location) == name).first()
 
 
 def resolve_entity_scopes(
@@ -76,11 +103,15 @@ def resolve_entity_scopes(
     entity_type: EntityType,
     entity_id: Optional[str],
     entity_data: Optional[Dict[str, Any]] = None,
-) -> Dict[str, Set[str]]:
-    """The scopes (type -> ids) the entity is in. Empty when it's in none."""
+) -> Optional[Dict[str, Set[str]]]:
+    """The scopes (type -> ids) the entity is in; empty when it's in none; None when unknown."""
     from src.repositories.entity_domain_association_repository import entity_domain_repo
 
+    if entity_type not in SCOPED_ENTITY_TYPES:
+        return None
     scopes = _from_entity_data(entity_data)
+    hinted = bool(scopes)
+    stored = True
 
     def add(scope: str, values: Iterable[Any]) -> None:
         values = _strings(values)
@@ -89,7 +120,7 @@ def resolve_entity_scopes(
 
     entity_id = str(entity_id or "").strip()
     if not entity_id:
-        return scopes
+        return scopes if hinted else None
     if entity_type == EntityType.DOMAIN:
         add(SCOPE_DOMAIN, [entity_id])
     elif entity_type == EntityType.PROJECT:
@@ -105,6 +136,8 @@ def resolve_entity_scopes(
         row = db.get(Model, entity_id)
         if row is not None:
             add(SCOPE_PROJECT, [getattr(row, "project_id", None)])
+        else:
+            stored = False
     if entity_type == EntityType.CATALOG or (entity_type in _UC_NAMED and "." in entity_id):
         add(SCOPE_CATALOG, [entity_id.split(".", 1)[0]])
     if entity_type in _ASSET_BACKED:
@@ -114,12 +147,17 @@ def resolve_entity_scopes(
                 db, entity_type="asset", entity_id=str(asset.id))])
             if asset.location and "." in asset.location:
                 add(SCOPE_CATALOG, [asset.location.split(".", 1)[0]])
+        elif entity_type == EntityType.METRIC_VIEW:
+            stored = False
+    if not stored and not hinted:
+        return None  # e.g. an on_delete after the delete: the scope can't be told
     return scopes
 
 
 def workflow_in_scope(scope_config: Optional[Dict[str, Any]], scopes: Dict[str, Set[str]]) -> bool:
     """Does a workflow with this ``scope_config`` apply to an entity in ``scopes``?"""
-    scope_config = scope_config or {}
+    if not isinstance(scope_config, dict):
+        return True  # nothing readable to restrict it
     scope_type = str(scope_config.get("type") or "all").lower()
     if scope_type == "all":
         return True

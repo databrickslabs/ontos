@@ -567,7 +567,9 @@
     "unsupported_policy_type": "Nicht unterstützter Richtlinientyp '{{type}}'",
     "untracked_outside_scope": "{{count}} verfolgte Berechtigung(en) liegen außerhalb des Ziel-Umfangs und werden nicht mehr verfolgt (sie bleiben auf der Plattform)",
     "used_by_active": "Wird noch von aktiven Richtlinien verwendet (zuerst als veraltet markieren oder umstellen): {{names}}",
-    "version_exists": "Version {{version}} existiert in dieser Familie bereits"
+    "version_exists": "Version {{version}} existiert in dieser Familie bereits",
+    "parent_not_active": "Die Elternrichtlinie {{parent}} hat keine aktive Version — aktivieren Sie sie zuerst oder erben Sie nicht mehr von ihr",
+    "connection_user_names_collide": "user_names enthält Principals, die sich nur in der Groß-/Kleinschreibung unterscheiden, oder zwei Principals auf einem Snowflake-NAME — ordnen Sie jedem Principal einen eigenen NAME zu"
   },
   "profile": {
     "actions": {

@@ -209,7 +209,8 @@ class LiveGrants(FakeGrants):
 
 
 def test_grants_that_existed_before_ontos_are_never_revoked(policies, rm, db_session: Session):
-    p = _active_policy(policies, db_session, {"permission": [{"target": "uc:main.sales.orders", "action": "read"}]})
+    p = _active_policy(policies, db_session, {"permission": [
+        {"target": "uc:main.sales.orders", "action": "read", "assignee": "everyone"}]})
     grants = LiveGrants({("catalog", "main"): [{"principal": "account users", "privileges": ["USE_CATALOG"]}],
                          ("schema", "main.sales"): [], ("table", "main.sales.orders"): []})
     rm.deliver(db_session, _approved_release(rm, db_session).id, ADMIN, Delivery([DeliveryMode.DIRECT], grants))

@@ -40,6 +40,7 @@
     "allowed"
   ],
   "connection_user_names": [],
+  "connection_user_names_collide": [],
   "connection_views": [],
   "constraint_no_left_operand": [],
   "constraint_no_operator": [],
@@ -163,6 +164,9 @@
   "outside_scope": [
     "count",
     "scope"
+  ],
+  "parent_not_active": [
+    "parent"
   ],
   "parent_not_found": [
     "parent"

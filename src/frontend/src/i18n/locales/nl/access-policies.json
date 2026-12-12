@@ -567,7 +567,9 @@
     "unsupported_policy_type": "Niet-ondersteund beleidstype '{{type}}'",
     "untracked_outside_scope": "{{count}} gevolgd(e) recht(en) vallen buiten het bereik van het doel en worden niet meer gevolgd (ze blijven op het platform)",
     "used_by_active": "Nog in gebruik door actief beleid (verouder of herkoppel het eerst): {{names}}",
-    "version_exists": "Versie {{version}} bestaat al in deze familie"
+    "version_exists": "Versie {{version}} bestaat al in deze familie",
+    "parent_not_active": "Het bovenliggende beleid {{parent}} heeft geen actieve versie — activeer het eerst of erf er niet meer van",
+    "connection_user_names_collide": "user_names bevat principals die alleen in hoofdletters verschillen, of twee principals op dezelfde Snowflake-NAME — koppel elk principal aan zijn eigen NAME"
   },
   "profile": {
     "actions": {

@@ -54,10 +54,17 @@ def test_group_refinement_compiles_to_groups_without_directory():
 def test_everyone_maps_to_account_users_and_empty_audience_grants_nothing():
     audiences = {AUD: odrl.CollectionDef(AUD, "Empty")}
     plan = _compile(_policy({"permission": [
-        {"target": "uc:main", "action": "ontos:browse"},
+        {"target": "uc:main", "action": "ontos:browse", "assignee": "everyone"},
         {"target": "uc:hr", "action": "read", "assignee": AUD}]}), audiences=audiences)
     grants = uc.build_grants(plan)
     assert _keys(grants) == {("account users", "catalog", "main", "BROWSE")}
+
+
+def test_a_permission_with_no_assignee_grants_nothing_not_everyone():
+    """#1085 review: no assignee is not 'account users'. Naming everyone is the only way to grant to everyone."""
+    plan = _compile(_policy({"permission": [{"target": "uc:main", "action": "ontos:browse"}]}))
+    assert uc.build_grants(plan) == []
+    assert not plan.entitlements and (plan.gated or plan.issues)
 
 
 def test_full_prohibition_removes_grant_across_policies():

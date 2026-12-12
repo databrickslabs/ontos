@@ -567,7 +567,9 @@
     "unsupported_policy_type": "Tipo di policy '{{type}}' non supportato",
     "untracked_outside_scope": "{{count}} autorizzazioni tracciate sono al di fuori dell'ambito della destinazione e non verranno più tracciate (restano sulla piattaforma)",
     "used_by_active": "Ancora usato da policy attive (deprecale o reindirizzale prima): {{names}}",
-    "version_exists": "La versione {{version}} esiste già in questa famiglia"
+    "version_exists": "La versione {{version}} esiste già in questa famiglia",
+    "parent_not_active": "La policy padre {{parent}} non ha una versione attiva — attivala prima o smetti di ereditarne",
+    "connection_user_names_collide": "user_names contiene principal che differiscono solo per maiuscole, o due principal sullo stesso NAME Snowflake — assegna a ogni principal il suo NAME"
   },
   "profile": {
     "actions": {

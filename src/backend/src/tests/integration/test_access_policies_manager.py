@@ -240,3 +240,16 @@ def test_the_author_cannot_activate_or_approve_their_own_version_unless_waived(m
     assert mgr.change_status(db_session, KIND_POLICY, p.id, "active", USER, is_admin=True).status == "active"
     timeline = [c.comment for c in db_session.query(CommentDb).filter(CommentDb.entity_id == p.id).all()]
     assert any("break-glass" in (c or "") and "active" in (c or "") for c in timeline), timeline
+
+
+def test_activation_refuses_an_inherited_parent_that_is_not_active(mgr, db_session: Session):
+    """#1084 review: a parent that exists but isn't active is never applied, so activation refuses it."""
+    parent = _policy(mgr, db_session, {"permission": [{"target": "uc:main.sales", "action": "read"}]}, name="Parent")
+    child = _policy(mgr, db_session, {"permission": [{"target": "uc:main.sales.orders", "action": "read"}]},
+                    name="Child", inherit_from=[parent.uid])
+    mgr.change_status(db_session, KIND_POLICY, child.id, "under_review", USER)
+    mgr.change_status(db_session, KIND_POLICY, child.id, "approved", APPROVER)
+    with pytest.raises(AccessPolicyError) as e:
+        mgr.change_status(db_session, KIND_POLICY, child.id, "active", APPROVER)
+    assert e.value.status_code == 409 and "parent_not_active" in [p.code for p in e.value.details]
+

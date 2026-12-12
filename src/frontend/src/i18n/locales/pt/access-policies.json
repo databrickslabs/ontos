@@ -567,7 +567,9 @@
     "unsupported_policy_type": "Tipo de política não suportado '{{type}}'",
     "untracked_outside_scope": "{{count}} concessão(ões) rastreada(s) estão fora do escopo do alvo e deixarão de ser rastreadas (elas permanecem na plataforma)",
     "used_by_active": "Ainda usado por políticas ativas (descontinue-as ou aponte-as para outro primeiro): {{names}}",
-    "version_exists": "A versão {{version}} já existe nesta família"
+    "version_exists": "A versão {{version}} já existe nesta família",
+    "parent_not_active": "A política pai {{parent}} não tem versão ativa — ative-a primeiro ou deixe de herdar dela",
+    "connection_user_names_collide": "user_names tem principals que diferem só em maiúsculas, ou dois principals no mesmo NAME Snowflake — associe a cada principal o seu próprio NAME"
   },
   "profile": {
     "actions": {

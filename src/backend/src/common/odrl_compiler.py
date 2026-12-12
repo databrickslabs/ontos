@@ -258,7 +258,8 @@ class _Parties:
 
     def resolve(self, ref: Any, depth: int = 0) -> PartySet:
         if ref is None:
-            return PartySet(everyone=True)
+            # No assignee is not "everyone": name the party, or say everyone explicitly (#1085 review).
+            return PartySet(inexact="no assignee — name the party, or write 'everyone' explicitly")
         if depth > 8:
             return PartySet(inexact="collection nesting too deep")
         if isinstance(ref, dict):
@@ -269,6 +270,8 @@ class _Parties:
             return self._collection(list(ref.get("members") or []), list(ref.get("refinement") or []), "inline collection")
         if not isinstance(ref, str):
             return PartySet(inexact=f"unsupported party reference {ref!r}")
+        if ref.strip().lower() == EVERYONE:
+            return PartySet(everyone=True)  # Explicit everyone: the only way to grant to everyone (#1085 review).
         if ref in self.audiences:
             aud = self.audiences[ref]
             return self._collection(list(aud.members), list(aud.refinement), f"audience '{aud.name}'")

@@ -664,6 +664,11 @@ class AccessPoliciesManager:
             return []
         problems = [odrl.Problem(i["message"], i.get("code") or "message", i.get("params")) for i in self.validate_body(
             db, row.policy_type, row.conflict, row.inherit_from or [], row.body or {}) if i["severity"] == "error"]
+        # An inherited parent counts only while it is active: a draft or retired parent is never applied (#1084 review).
+        for parent in row.inherit_from or []:
+            if not repo_for(KIND_POLICY).get_active_by_uid(db, parent):
+                problems.append(odrl.Problem(f"Parent policy {parent} has no active version", "parent_not_active",
+                                             {"parent": parent}))
         for ref_kind, prefix in ((KIND_AUDIENCE, odrl.AUDIENCE_IRI_PREFIX),
                                  (KIND_ASSET_COLLECTION, odrl.ASSET_COLLECTION_IRI_PREFIX)):
             for value in {v for _, _, v in odrl.index_terms(row.body or {}) if v.startswith(prefix)}:

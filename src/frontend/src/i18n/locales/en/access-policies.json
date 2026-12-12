@@ -567,7 +567,9 @@
     "unsupported_policy_type": "Unsupported policy type '{{type}}'",
     "untracked_outside_scope": "{{count}} tracked grant(s) are outside the target's scope and will no longer be tracked (they stay on the platform)",
     "used_by_active": "Still used by active policies (deprecate or re-point them first): {{names}}",
-    "version_exists": "Version {{version}} already exists in this family"
+    "version_exists": "Version {{version}} already exists in this family",
+    "parent_not_active": "Parent policy {{parent}} has no active version — activate it first, or stop inheriting from it",
+    "connection_user_names_collide": "user_names has principals that differ only in case, or two principals on one Snowflake NAME — map each principal to its own NAME"
   },
   "profile": {
     "actions": {

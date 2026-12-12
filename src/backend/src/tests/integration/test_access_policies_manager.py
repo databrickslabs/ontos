@@ -270,3 +270,20 @@ def test_a_new_version_keeps_the_recorded_fulfilments_and_an_editor_cannot_appro
         mgr.change_status(db_session, KIND_POLICY, p.id, "approved", APPROVER)
     assert e.value.status_code == 403 and e.value.code == "separation_of_duties"
 
+
+
+def test_deleting_a_draft_removes_its_notes_and_links(mgr, db_session: Session):
+    """The Access Policies pages show the metadata panel (access-policies feature): a deleted version's notes
+    and links go with it, another version's stay (#1431)."""
+    from src.db_models.metadata import LinkMetadataDb, RichTextMetadataDb
+
+    keep = _policy(mgr, db_session, {"permission": [{"target": "uc:main", "action": "read"}]})
+    gone = _policy(mgr, db_session, {"permission": [{"target": "uc:main.x", "action": "read"}]})
+    for row in (keep, gone):
+        db_session.add(RichTextMetadataDb(entity_id=row.id, entity_type="access_policy", title="Note", content_markdown="n"))
+        db_session.add(LinkMetadataDb(entity_id=row.id, entity_type="access_policy", title="Wiki", url="https://example.com"))
+    db_session.flush()
+    mgr.delete(db_session, KIND_POLICY, gone.id, USER)
+    db_session.flush()
+    for model in (RichTextMetadataDb, LinkMetadataDb):
+        assert [r.entity_id for r in db_session.query(model).filter(model.entity_type == "access_policy").all()] == [keep.id]

@@ -343,6 +343,27 @@ The role override does not affect the workspace-admin shortcut — a
 workspace admin remains a workspace admin even while impersonating a
 non-admin role for the rest of Ontos's permission evaluation.
 
+#### Team role overrides {#team-role-overrides}
+
+A team member entry (a user, or a group) can carry an app role override,
+stored by role id. Every entry that applies to the user adds its role's
+**feature permissions** to the user's other roles, per feature by the
+highest level; it never lowers a level.
+
+A team override grants feature permissions only. These come only from
+roles held directly (the role's `assigned_groups` or `assigned_users`)
+or from an applied role override, never from a team override:
+
+- the Ontos-admin check (`is_admin`), including the menus: an admin role
+  reached through a team doesn't show the menus the user's roles hide;
+- approval privileges;
+- `can_adopt_entity_ids` (and its fallback, Admin on the feature, which
+  also ignores team roles);
+- the deployment policy.
+
+The same rule keeps a team override from waiving separation of duties on
+release approvals (#1776).
+
 ## Under the hood
 
 ### Identity resolution {#identity-resolution}

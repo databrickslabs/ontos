@@ -1,4 +1,12 @@
-"""Team role override resolution, shared by request authorization and the teams self-lockout guard."""
+"""Team role override resolution, shared by request authorization and the teams self-lockout guard.
+
+A team role override grants its role's FEATURE PERMISSIONS only (combined with the
+user's other roles by highest level, #1245). It never makes the user an Ontos admin
+(``is_admin``), and grants no approval privileges, no ``can_adopt_entity_ids`` and no
+deployment policy: those come only from roles held directly, by ``assigned_groups``
+or ``assigned_users``, or from an applied role override ("act as role"). Same rule as
+separation of duties on release approvals (#1776).
+"""
 from typing import Iterable, List
 
 

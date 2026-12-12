@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { useParams, useNavigate } from 'react-router-dom';
+import { useParams, useNavigate, Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -30,6 +30,7 @@ import {
 } from '@/lib/compliance-run-warning';
 import { complianceSaveErrorText } from '@/lib/compliance-save-error';
 import { llmCheckErrorText, llmUsageText } from '@/lib/compliance-llm-checks';
+import { ComplianceObjectName, ComplianceObjectType } from '@/components/compliance/result-object';
 
 type Policy = {
   id: string; // UUID
@@ -99,9 +100,15 @@ export default function CompliancePolicyDetails() {
   const [isSaving, setIsSaving] = useState(false);
 
   const resultsColumns: ColumnDef<Result>[] = useMemo(() => [
-    { accessorKey: 'object_type', header: t('common:labels.type') },
+    { accessorKey: 'object_type', header: t('common:labels.type'), cell: ({ row }) => (
+      <ComplianceObjectType objectType={row.original.object_type} />
+    ) },
     { accessorKey: 'object_name', header: t('common:labels.name'), cell: ({ row }) => (
-      <code className="text-xs bg-muted px-2 py-1 rounded">{row.original.object_name || row.original.object_id}</code>
+      <ComplianceObjectName
+        objectType={row.original.object_type}
+        objectId={row.original.object_id}
+        objectName={row.original.object_name}
+      />
     ) },
     { accessorKey: 'passed', header: t('common:labels.status'), cell: ({ row }) => (
       <ResultStatusBadge
@@ -415,7 +422,7 @@ export default function CompliancePolicyDetails() {
                 <ul className="list-disc pl-5 space-y-1">
                   {results.filter(r => r.passed).slice(0, 5).map((r) => (
                     <li key={`pass-prev-${r.id}`} className="text-sm text-muted-foreground break-words">
-                      <code className="text-xs bg-muted px-1 py-0.5 rounded">{r.object_name || r.object_id}</code>
+                      <ComplianceObjectName objectType={r.object_type} objectId={r.object_id} objectName={r.object_name} />
                     </li>
                   ))}
                   {results.filter(r => r.passed).length === 0 && (
@@ -430,7 +437,7 @@ export default function CompliancePolicyDetails() {
                 <ul className="list-disc pl-5 space-y-1">
                   {results.filter(r => !r.passed).slice(0, 5).map((r) => (
                     <li key={`fail-prev-${r.id}`} className="text-sm text-muted-foreground break-words">
-                      <code className="text-xs bg-muted px-1 py-0.5 rounded">{r.object_name || r.object_id}</code>
+                      <ComplianceObjectName objectType={r.object_type} objectId={r.object_id} objectName={r.object_name} />
                       {r.message ? (
                         <span className="ml-2">— {complianceResultMessageText(t, r)}</span>
                       ) : null}
@@ -472,7 +479,7 @@ export default function CompliancePolicyDetails() {
                     </div>
                   </div>
                   <div className="mt-2 text-xs">
-                    <a href={`/compliance/runs/${r.id}`} className="text-primary hover:underline">{t('compliance:policyDetails.runsList.openRunDetails')}</a>
+                    <Link to={`/compliance/runs/${r.id}`} className="text-primary hover:underline">{t('compliance:policyDetails.runsList.openRunDetails')}</Link>
                   </div>
                 </button>
               ))}

@@ -293,5 +293,18 @@
     "usage": "LLM_CHECK: {{calls}} Modellaufrufe, {{cached}} Urteile aus dem Cache.",
     "notEvaluated": "Nicht ausgewertet",
     "notEvaluatedCount": "Nicht ausgewertet: {{count}} (ein LLM_CHECK konnte nicht ausgeführt werden; zählt weder als fehlgeschlagen noch für die Bewertung)."
+  },
+  "objectTypes": {
+    "data_product": "Datenprodukt",
+    "data_contract": "Datenvertrag",
+    "domain": "Domäne",
+    "review": "Asset-Prüfung",
+    "catalog": "Katalog",
+    "schema": "Schema",
+    "function": "Funktion",
+    "volume": "Volume",
+    "unknown": "Sonstiges",
+    "table": "Tabelle",
+    "view": "Ansicht"
   }
 }

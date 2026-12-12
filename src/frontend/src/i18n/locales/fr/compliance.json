@@ -293,5 +293,18 @@
     "usage": "LLM_CHECK : {{calls}} appels au modèle, {{cached}} verdicts issus du cache.",
     "notEvaluated": "Non évalué",
     "notEvaluatedCount": "Non évalués : {{count}} (un LLM_CHECK n’a pas pu s’exécuter ; ni comptés comme échecs ni dans le score)."
+  },
+  "objectTypes": {
+    "data_product": "Produit de données",
+    "data_contract": "Contrat de données",
+    "domain": "Domaine",
+    "review": "Revue d'actif",
+    "catalog": "Catalogue",
+    "schema": "Schéma",
+    "function": "Fonction",
+    "volume": "Volume",
+    "unknown": "Autre",
+    "table": "Table",
+    "view": "Vue"
   }
 }

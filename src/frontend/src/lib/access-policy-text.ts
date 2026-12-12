@@ -62,10 +62,12 @@ export function issueText(t: TFunction, item: Coded | string | null | undefined)
   if (typeof item === 'string') return item;
   const message = item.message ?? '';
   if (!item.code || item.code === 'message') return message;
-  return t(`access-policies:issues.${item.code}`, {
+  const text = t(`access-policies:issues.${item.code}`, {
     ...translatedParams(t, item.code, item.params ?? {}),
     defaultValue: message,
   });
+  // A saved issue from before a parameter existed leaves its placeholder unfilled: show the server's text.
+  return /\{\{\s*\w+\s*\}\}/.test(text) ? message : text;
 }
 
 /** The translated error of an API response (`useApi`), or `fallback` when it has none. */

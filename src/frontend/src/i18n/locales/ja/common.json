@@ -846,5 +846,42 @@
       "retired": "廃止",
       "noReason": "理由は記録されていません"
     }
+  },
+  "people": {
+    "panelTitle": "チームとオーナー",
+    "owners": "オーナー",
+    "owner": "オーナー",
+    "noOwners": "オーナーが割り当てられていません",
+    "moreOwners": "他 {{count}} 名",
+    "previousOwners": "以前のオーナー ({{count}})",
+    "ownerSince": "{{date}} からオーナー",
+    "team": "チーム",
+    "noTeam": "チームが割り当てられていません",
+    "noTeamMembers": "このチームにはメンバーがいません",
+    "membersUnavailable": "チームメンバーを読み込めませんでした",
+    "assignTeamHint": "編集ダイアログでチームを割り当てると、担当者が表示されます。",
+    "teamFallback": "チーム: {{name}}",
+    "group": "グループ",
+    "importedTitle": "インポートされた {{source}} チーム ({{count}})",
+    "importedHint": "インポートされた {{source}} ファイルの読み取り専用データです。オーナーとして採用しても変更されません。",
+    "adoptAll": "全員をオーナーとして採用",
+    "adopted": "{{count}} 名のオーナーを追加しました",
+    "adoptFailed": "オーナーを追加できませんでした",
+    "noOwnerRole": "オーナーに割り当てる有効なビジネスロールがありません",
+    "makeOwner": "オーナーにする",
+    "removeOwner": "オーナーを解除",
+    "sendMessage": "メッセージを送信",
+    "email": "メール",
+    "copyEmail": "メールをコピー",
+    "emailCopied": "メールをコピーしました",
+    "copyFailed": "コピーできませんでした",
+    "showDetails": "{{name}} の詳細を表示",
+    "showInPanel": "チームとオーナーで表示",
+    "showMetadata": "メタデータを表示",
+    "membership": {
+      "in_team": "チームメンバー",
+      "external": "外部",
+      "imported": "インポート"
+    }
   }
 }

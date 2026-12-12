@@ -38,6 +38,11 @@ import { ColumnDef } from '@tanstack/react-table';
 import { useDomains } from '@/hooks/use-domains';
 import { TeamFormDialog } from '@/components/teams/team-form-dialog';
 import { Team, TeamSummary } from '@/types/team';
+import { InfoCardLayout } from '@/components/common/info-card-layout';
+import { EntityMetadataInfoButton } from '@/components/metadata/entity-metadata-info-button';
+import { EntityOwnersColumn } from '@/components/people/entity-owners-column';
+import { TEAMS_OWNERS_ANCHOR_ID } from '@/components/people/teams-owners-panel';
+import { useSendMessage } from '@/hooks/use-send-message';
 
 // Helper to check API response (can be moved to a shared util if used in many places)
 const checkApiResponse = <T,>(response: { data?: T | { detail?: string }, error?: string | null | undefined }, name: string): T => {
@@ -247,6 +252,8 @@ export default function DataDomainDetailsView() {
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [isCommentSidebarOpen, setIsCommentSidebarOpen] = useState(false);
+  const openCommentSidebar = useCallback(() => setIsCommentSidebarOpen(true), []);
+  const { commentDraft, sendMessage } = useSendMessage(openCommentSidebar);
   const [iriDialogOpen, setIriDialogOpen] = useState(false);
   const [semanticLinks, setSemanticLinks] = useState<EntitySemanticLink[]>([]);
   const [_parentSemanticLinks, setParentSemanticLinks] = useState<EntitySemanticLink[]>([]);
@@ -638,6 +645,7 @@ export default function DataDomainDetailsView() {
             isOpen={isCommentSidebarOpen}
             onToggle={() => setIsCommentSidebarOpen(!isCommentSidebarOpen)}
             className="h-8"
+            initialDraft={commentDraft}
           />
           <Button variant="outline" size="sm" onClick={() => setIsEditDialogOpen(true)}>
               <Edit3 className="mr-2 h-4 w-4" /> {t('details.edit')}
@@ -649,10 +657,22 @@ export default function DataDomainDetailsView() {
         <CardHeader>
             <CardTitle className="text-2xl font-bold flex items-center">
                 <ListTree className="mr-3 h-7 w-7 text-primary" />{domain.name}
+                <EntityMetadataInfoButton className="ml-2" entityType="data_domain" entityId={domainId!} title={domain.name} />
             </CardTitle>
             {domain.description && <CardDescription className="pt-1">{domain.description}</CardDescription>}
         </CardHeader>
-        <CardContent className="pt-4 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-x-6 gap-y-2">
+        <CardContent className="pt-4">
+          <InfoCardLayout
+            aside={
+              <EntityOwnersColumn
+                objectType="data_domain"
+                objectId={domainId!}
+                panelAnchorId={TEAMS_OWNERS_ANCHOR_ID}
+                onSendMessage={sendMessage}
+              />
+            }
+          >
+          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-x-6 gap-y-2">
             <InfoItem label={t('details.info.id')} value={domain.id} icon={<Hash />} className="lg:col-span-1 md:col-span-2" />
 
             {domain.parent_info && (
@@ -687,6 +707,8 @@ export default function DataDomainDetailsView() {
                 trailing={<Button size="sm" variant="outline" onClick={() => setIriDialogOpen(true)}>{t('details.addConcept')}</Button>}
               />
             </InfoItem>
+          </div>
+          </InfoCardLayout>
         </CardContent>
       </Card>
 
@@ -846,8 +868,10 @@ export default function DataDomainDetailsView() {
         </CardContent>
       </Card>
 
-      {/* Ownership Panel */}
-      <OwnershipPanel objectType="data_domain" objectId={domainId!} canAssign className="mb-6" />
+      {/* Ownership Panel (Teams & Owners follows in #1830) */}
+      <div id={TEAMS_OWNERS_ANCHOR_ID} className="scroll-mt-20">
+        <OwnershipPanel objectType="data_domain" objectId={domainId!} canAssign className="mb-6" />
+      </div>
 
       {/* Entity Relationships Panel */}
       <EntityTreePanel

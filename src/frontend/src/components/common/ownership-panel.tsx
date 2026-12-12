@@ -26,6 +26,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { useApi } from '@/hooks/use-api';
 import { useToast } from '@/hooks/use-toast';
+import { notifyOwnersChanged } from '@/hooks/use-entity-people';
 import { useTranslation } from 'react-i18next';
 import type { BusinessOwnerRead, OwnerObjectType } from '@/types/business-owner';
 
@@ -144,6 +145,7 @@ export function OwnershipPanel({
       setRemoveTarget(null);
       setRemoveReason('');
       fetchOwners();
+      notifyOwnersChanged(objectType, objectId);
     } catch (err: any) {
       toast({ variant: 'destructive', title: t('messages.errorRemoving'), description: err.message });
     } finally {
@@ -316,7 +318,7 @@ export function OwnershipPanel({
         onOpenChange={(open) => { setAssignDialogOpen(open); if (!open) setPendingMember(null); }}
         objectType={objectType}
         objectId={objectId}
-        onSuccess={fetchOwners}
+        onSuccess={() => { fetchOwners(); notifyOwnersChanged(objectType, objectId); }}
         initialEmail={pendingMember?.member_identifier}
         initialName={pendingMember?.member_name ?? ''}
       />

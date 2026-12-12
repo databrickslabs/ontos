@@ -846,5 +846,42 @@
       "retired": "Retiré",
       "noReason": "Aucune raison enregistrée"
     }
+  },
+  "people": {
+    "panelTitle": "Équipes et responsables",
+    "owners": "Responsables",
+    "owner": "Responsable",
+    "noOwners": "Aucun responsable attribué",
+    "moreOwners": "+{{count}} de plus",
+    "previousOwners": "Précédents ({{count}})",
+    "ownerSince": "Responsable depuis le {{date}}",
+    "team": "Équipe",
+    "noTeam": "Aucune équipe attribuée",
+    "noTeamMembers": "Cette équipe n'a aucun membre",
+    "membersUnavailable": "Impossible de charger les membres de l'équipe",
+    "assignTeamHint": "Attribuez une équipe dans la boîte de dialogue de modification pour voir qui y travaille.",
+    "teamFallback": "Équipe : {{name}}",
+    "group": "Groupe",
+    "importedTitle": "Équipe {{source}} importée ({{count}})",
+    "importedHint": "Lecture seule, issu du fichier {{source}} importé. Adopter des personnes comme responsables ne le modifie pas.",
+    "adoptAll": "Adopter tous comme responsables",
+    "adopted": "{{count}} responsable(s) ajouté(s)",
+    "adoptFailed": "Impossible d'ajouter les responsables",
+    "noOwnerRole": "Aucun rôle métier actif pour attribuer des responsables",
+    "makeOwner": "Désigner comme responsable",
+    "removeOwner": "Retirer le responsable",
+    "sendMessage": "Envoyer un message",
+    "email": "E-mail",
+    "copyEmail": "Copier l'e-mail",
+    "emailCopied": "E-mail copié",
+    "copyFailed": "Copie impossible",
+    "showDetails": "Afficher les détails de {{name}}",
+    "showInPanel": "Afficher dans Équipes et responsables",
+    "showMetadata": "Afficher les métadonnées",
+    "membership": {
+      "in_team": "Dans l'équipe",
+      "external": "Externe",
+      "imported": "Importé"
+    }
   }
 }

@@ -41,6 +41,11 @@ import { RatingPanel } from '@/components/ratings';
 import EntityMetadataPanel from '@/components/metadata/entity-metadata-panel';
 import EntityQualityPanel from '@/components/quality/entity-quality-panel';
 import { SectionGate } from '@/components/common/section-gate';
+import { InfoCardLayout } from '@/components/common/info-card-layout';
+import { EntityMetadataInfoButton } from '@/components/metadata/entity-metadata-info-button';
+import { EntityOwnersColumn } from '@/components/people/entity-owners-column';
+import { TEAMS_OWNERS_ANCHOR_ID } from '@/components/people/teams-owners-panel';
+import { useSendMessage } from '@/hooks/use-send-message';
 import ConceptSelectDialog from '@/components/semantic/concept-select-dialog';
 import LinkedConceptChips from '@/components/semantic/linked-concept-chips';
 import AssetMetricViewCard, { mayBeMetricView } from '@/components/assets/asset-metric-view-card';
@@ -117,6 +122,8 @@ export default function AssetDetailView() {
   const [isDeleteDialogOpen, setIsDeleteDialogOpen] = useState(false);
   const [isEditOpen, setIsEditOpen] = useState(false);
   const [isCommentSidebarOpen, setIsCommentSidebarOpen] = useState(false);
+  const openCommentSidebar = useCallback(() => setIsCommentSidebarOpen(true), []);
+  const { commentDraft, sendMessage } = useSendMessage(openCommentSidebar);
   const [ontologyIri, setOntologyIri] = useState<string | null>(null);
   const [isLineageEditorOpen, setIsLineageEditorOpen] = useState(false);
   const [relViewMode, setRelViewMode] = useState<'table' | 'graph'>('table');
@@ -284,6 +291,7 @@ export default function AssetDetailView() {
             isOpen={isCommentSidebarOpen}
             onToggle={() => setIsCommentSidebarOpen(!isCommentSidebarOpen)}
             className="h-8"
+            initialDraft={commentDraft}
           />
           <Button
             variant="outline"
@@ -376,9 +384,22 @@ export default function AssetDetailView() {
           {/* Core metadata card */}
           <Card>
             <CardHeader className="pb-3">
-              <CardTitle className="text-base">{t('common:labels.details')}</CardTitle>
+              <CardTitle className="flex items-center text-base">
+                {t('common:labels.details')}
+                <EntityMetadataInfoButton className="ml-1" entityType="asset" entityId={assetId!} title={asset.name} />
+              </CardTitle>
             </CardHeader>
             <CardContent>
+              <InfoCardLayout
+                aside={
+                  <EntityOwnersColumn
+                    objectType="asset"
+                    objectId={assetId!}
+                    panelAnchorId={TEAMS_OWNERS_ANCHOR_ID}
+                    onSendMessage={sendMessage}
+                  />
+                }
+              >
               <div className="grid grid-cols-2 md:grid-cols-3 gap-4">
                 {asset.location && (
                   <div>
@@ -470,6 +491,7 @@ export default function AssetDetailView() {
                   </div>
                 </>
               )}
+              </InfoCardLayout>
             </CardContent>
           </Card>
 
@@ -651,8 +673,10 @@ export default function AssetDetailView() {
         )}
       </Tabs>
 
-      {/* Ownership Panel */}
-      <OwnershipPanel objectType="asset" objectId={assetId!} canAssign={canWrite} className="mb-6" />
+      {/* Ownership Panel (Teams & Owners follows in #1830) */}
+      <div id={TEAMS_OWNERS_ANCHOR_ID} className="scroll-mt-20">
+        <OwnershipPanel objectType="asset" objectId={assetId!} canAssign={canWrite} className="mb-6" />
+      </div>
 
       {/* Quality Panel (hidden when empty for users who can't add measurements) */}
       <SectionGate section="quality" resetKey={assetId} render={canWrite ? 'show' : 'showIfContent'}>

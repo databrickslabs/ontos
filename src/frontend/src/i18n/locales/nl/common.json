@@ -846,5 +846,42 @@
       "retired": "Buiten Gebruik",
       "noReason": "Geen reden vastgelegd"
     }
+  },
+  "people": {
+    "panelTitle": "Teams & eigenaren",
+    "owners": "Eigenaren",
+    "owner": "Eigenaar",
+    "noOwners": "Geen eigenaren toegewezen",
+    "moreOwners": "+{{count}} meer",
+    "previousOwners": "Vorige ({{count}})",
+    "ownerSince": "Eigenaar sinds {{date}}",
+    "team": "Team",
+    "noTeam": "Geen team toegewezen",
+    "noTeamMembers": "Dit team heeft geen leden",
+    "membersUnavailable": "Teamleden konden niet worden geladen",
+    "assignTeamHint": "Wijs een team toe in het bewerkingsvenster om te zien wie hieraan werkt.",
+    "teamFallback": "Team: {{name}}",
+    "group": "Groep",
+    "importedTitle": "Geïmporteerd {{source}}-team ({{count}})",
+    "importedHint": "Alleen-lezen, uit het geïmporteerde {{source}}-bestand. Mensen als eigenaar overnemen verandert het niet.",
+    "adoptAll": "Allen als eigenaar overnemen",
+    "adopted": "{{count}} eigena(a)r(en) toegevoegd",
+    "adoptFailed": "Kon de eigenaren niet toevoegen",
+    "noOwnerRole": "Geen actieve bedrijfsrol om eigenaren mee toe te wijzen",
+    "makeOwner": "Eigenaar maken",
+    "removeOwner": "Eigenaar verwijderen",
+    "sendMessage": "Bericht sturen",
+    "email": "E-mail",
+    "copyEmail": "E-mail kopiëren",
+    "emailCopied": "E-mail gekopieerd",
+    "copyFailed": "Kopiëren mislukt",
+    "showDetails": "Details van {{name}} tonen",
+    "showInPanel": "Tonen in Teams & eigenaren",
+    "showMetadata": "Metadata tonen",
+    "membership": {
+      "in_team": "In team",
+      "external": "Extern",
+      "imported": "Geïmporteerd"
+    }
   }
 }

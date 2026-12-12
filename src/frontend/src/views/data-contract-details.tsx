@@ -30,7 +30,11 @@ import EntityCostsPanel from '@/components/costs/entity-costs-panel'
 import { RatingPanel } from '@/components/ratings'
 import { DATA_CONTRACT_SECTIONS, VIEW_MODES, getSectionRender, type ViewMode } from '@/lib/detail-sections'
 import { SectionGate } from '@/components/common/section-gate'
-import { OwnershipPanel } from '@/components/common/ownership-panel'
+import { InfoCardLayout } from '@/components/common/info-card-layout'
+import { EntityMetadataInfoButton } from '@/components/metadata/entity-metadata-info-button'
+import { EntityOwnersColumn } from '@/components/people/entity-owners-column'
+import { TeamsOwnersPanel, TEAMS_OWNERS_ANCHOR_ID, type ImportedPerson } from '@/components/people/teams-owners-panel'
+import { useSendMessage } from '@/hooks/use-send-message'
 import { EntityTreePanel } from '@/components/common/entity-tree-panel'
 import { MaturityInline } from '@/components/common/maturity-inline'
 import { CommentSidebar } from '@/components/comments'
@@ -260,6 +264,8 @@ export default function DataContractDetails() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [isCommentSidebarOpen, setIsCommentSidebarOpen] = useState(false)
+  const openCommentSidebar = useCallback(() => setIsCommentSidebarOpen(true), [])
+  const { commentDraft, sendMessage } = useSendMessage(openCommentSidebar)
   const [iriDialogOpen, setIriDialogOpen] = useState(false)
   const [isRequestDialogOpen, setIsRequestDialogOpen] = useState(false)
   const [isVersionDialogOpen, setIsVersionDialogOpen] = useState(false)
@@ -1713,6 +1719,15 @@ export default function DataContractDetails() {
     )
   }
 
+  // The imported ODCS team, as people for the owners column and Teams & Owners (#1829).
+  const importedPeople: ImportedPerson[] = (contract.team ?? []).map((m) => ({
+    name: m.name || null,
+    email: m.email || m.username || null,
+    role: m.role || null,
+    description: m.description || null,
+    dateIn: m.dateIn || null,
+    dateOut: m.dateOut || null,
+  }))
   return (
     <div className="py-6 space-y-6">
       <div className="flex items-center justify-between">
@@ -1802,6 +1817,7 @@ export default function DataContractDetails() {
             isOpen={isCommentSidebarOpen}
             onToggle={() => setIsCommentSidebarOpen(!isCommentSidebarOpen)}
             className="h-8"
+            initialDraft={commentDraft}
           />
           {/* Personal draft actions */}
           {isPersonalDraft && (
@@ -1875,6 +1891,7 @@ export default function DataContractDetails() {
               <CardTitle className="text-2xl font-bold flex items-center">
                 <FileText className="mr-3 h-7 w-7 text-primary shrink-0" />
                 <span className="truncate">{contract.name}</span>
+                {contract.id && <EntityMetadataInfoButton className="ml-2" entityType="data_contract" entityId={contract.id} title={contract.name} />}
               </CardTitle>
               <CardDescription className="pt-1">
                 {contract.description?.purpose || t('data-contracts:details.noDescription', 'No description provided')}
@@ -1893,7 +1910,23 @@ export default function DataContractDetails() {
             </div>
           </div>
         </CardHeader>
-        <CardContent className="space-y-3">
+        <CardContent>
+          <InfoCardLayout
+            aside={
+              contract.id ? (
+                <EntityOwnersColumn
+                  objectType="data_contract"
+                  objectId={contract.id}
+                  importedContacts={importedPeople}
+                  ownerTeamId={contract.owner_team_id}
+                  ownerTeamName={contract.owner_team_name}
+                  panelAnchorId={TEAMS_OWNERS_ANCHOR_ID}
+                  onSendMessage={sendMessage}
+                />
+              ) : undefined
+            }
+          >
+          <div className="space-y-3">
           <DeprecationNotice
             entityType="data_contract"
             status={contract.status}
@@ -1966,20 +1999,6 @@ export default function DataContractDetails() {
                 </span>
               ) : contract.dataProduct ? (
                 <span className="text-xs text-muted-foreground truncate">{contract.dataProduct}</span>
-              ) : (
-                <span className="text-xs text-muted-foreground">—</span>
-              )}
-            </div>
-            <div className="flex items-center gap-2">
-              <Label className="text-xs text-muted-foreground min-w-[4rem]">{t('data-contracts:detailsView.metadata.team', 'Team')}:</Label>
-              {contract.owner_team_id && contract.owner_team_name ? (
-                <span
-                  className="text-xs cursor-pointer text-primary hover:underline truncate"
-                  onClick={() => navigate(`/teams/${contract.owner_team_id}`)}
-                  title={t('data-contracts:detailsView.metadata.teamIdTitle', 'Team ID: {{id}}', { id: contract.owner_team_id })}
-                >
-                  {contract.owner_team_name}
-                </span>
               ) : (
                 <span className="text-xs text-muted-foreground">—</span>
               )}
@@ -2062,6 +2081,8 @@ export default function DataContractDetails() {
               </div>
             </div>
           </div>
+          </div>
+          </InfoCardLayout>
         </CardContent>
       </Card>
 
@@ -2108,27 +2129,23 @@ export default function DataContractDetails() {
         )}
       </SectionGate>
 
-      {/* Ownership Panel (with imported ODCS contacts) */}
-      <SectionGate section="ownership" resetKey={contract.id} render={sectionRender('ownership')}>
+      {/* Teams & Owners: owners, Ontos team, imported ODCS team (#1829) */}
+      <SectionGate section="teams-owners" resetKey={contract.id} render={sectionRender('teams-owners')}>
         {() => (
           contract.id && (
-            <OwnershipPanel
+            <TeamsOwnersPanel
               objectType="data_contract"
               objectId={contract.id}
+              viewMode={viewMode}
               canAssign={canEditInPlace}
-              className="mb-6"
-              importedContacts={contract.team?.map((m) => ({
-                username: m.username,
-                name: m.name,
-                email: m.email,
-                role: m.role,
-                description: m.description,
-                dateIn: m.dateIn,
-                dateOut: m.dateOut,
-              }))}
-              importedContactsLabel={t('data-contracts:detailsView.panels.importedContacts', 'Imported Contacts')}
+              canWrite={canWriteContracts}
               ownerTeamId={contract.owner_team_id}
               ownerTeamName={contract.owner_team_name}
+              importedContacts={importedPeople}
+              importedSource="ODCS"
+              importedTeamName={teamMetaName || null}
+              importedTeamDescription={teamMetaDesc || null}
+              onSendMessage={sendMessage}
             />
           )
         )}
@@ -2826,55 +2843,6 @@ export default function DataContractDetails() {
                 </div>
               ) : (
                 <p className="text-sm text-muted-foreground text-center py-8">{t('data-contracts:detailsView.qualityRules.empty', 'No quality rules defined. Click "Add Rule" to create one.')}</p>
-              )}
-            </CardContent>
-          </Card>
-          )
-        )}
-      </SectionGate>
-
-      {/* ODCS Team Metadata (read-only provenance) */}
-      <SectionGate section="team" resetKey={contract.id} render={sectionRender('team')}>
-        {() => (
-          (contract.team?.length || teamMetaName || teamMetaDesc) && (
-            <Card>
-              <CardHeader>
-              <div className="flex items-center justify-between">
-                <div>
-                  <CardTitle className="text-xl">{t('data-contracts:detailsView.teamMetadata.title', 'ODCS Team Metadata')}</CardTitle>
-                  <CardDescription>{t('data-contracts:detailsView.teamMetadata.subtitle', 'Read-only provenance from imported contract YAML. Manage ownership via the Owners panel above.')}</CardDescription>
-                </div>
-              </div>
-            </CardHeader>
-            <CardContent className="space-y-4">
-              {/* Team metadata (ODCS v3.1.0) */}
-              {(teamMetaName || teamMetaDesc) && (
-                <div className="grid grid-cols-2 gap-4 border rounded-lg p-4 bg-muted/30">
-                  <div className="space-y-1">
-                    <Label className="text-xs text-muted-foreground">{t('data-contracts:detailsView.teamMetadata.teamName', 'Team Name')}</Label>
-                    <p className="text-sm">{teamMetaName || '—'}</p>
-                  </div>
-                  <div className="space-y-1">
-                    <Label className="text-xs text-muted-foreground">{t('data-contracts:detailsView.teamMetadata.teamDescription', 'Team Description')}</Label>
-                    <p className="text-sm">{teamMetaDesc || '—'}</p>
-                  </div>
-                </div>
-              )}
-
-              {/* Team members list (read-only) */}
-              {contract.team && contract.team.length > 0 ? (
-                <div className="space-y-2">
-                  {contract.team.map((member, idx) => (
-                    <div key={idx} className="flex items-center justify-between p-3 border rounded-lg">
-                      <div className="flex items-center gap-3">
-                        <Badge variant="outline">{member.role}</Badge>
-                        <span className="text-sm">{member.name || member.username || member.email}</span>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              ) : (
-                <p className="text-sm text-muted-foreground text-center py-4">{t('data-contracts:detailsView.teamMetadata.noMembers', 'No imported team members.')}</p>
               )}
             </CardContent>
           </Card>

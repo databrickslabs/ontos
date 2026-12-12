@@ -1,3 +1,4 @@
+import { ListItemSkeleton, LoadingSkeleton } from '@/components/common/list-view-skeleton';
 import React, { useState, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Check, ChevronsUpDown, Plus } from 'lucide-react';
@@ -354,7 +355,9 @@ const TagSelector: React.FC<TagSelectorProps> = ({
               onWheel={(e) => e.stopPropagation()}
             >
                 {loading ? (
-                  <CommandEmpty>{t('common:states.loadingTags')}</CommandEmpty>
+                  <LoadingSkeleton label={t('common:states.loadingTags')} className="p-2">
+                    <ListItemSkeleton count={3} height="h-6" className="space-y-1.5" />
+                  </LoadingSkeleton>
                 ) : (
                   <>
                     {filteredTags.length === 0 && !effectiveAllowCreate && (

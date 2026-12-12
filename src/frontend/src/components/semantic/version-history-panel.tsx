@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { History, Loader2 } from 'lucide-react';
+import { History } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { cn } from '@/lib/utils';
 import { useApi } from '@/hooks/use-api';
@@ -275,9 +275,11 @@ export function VersionHistoryPanel({
                     {isExpanded && (
                       <span className="mt-1 block rounded-md border bg-muted/30 p-2 text-xs">
                         {detailLoading === entry.version ? (
-                          <span className="flex items-center gap-2 text-muted-foreground">
-                            <Loader2 className="h-3 w-3 animate-spin" />
-                            {t('common:loading', 'Loading…')}
+                          // Inside the toggle button: span bones only (no block elements)
+                          <span className="block space-y-1.5" aria-busy="true">
+                            <span className="sr-only">{t('common:loading', 'Loading…')}</span>
+                            <span aria-hidden="true" className="block h-3 w-2/3 animate-pulse rounded-md bg-muted" />
+                            <span aria-hidden="true" className="block h-3 w-full animate-pulse rounded-md bg-muted" />
                           </span>
                         ) : frozen ? (
                           <>

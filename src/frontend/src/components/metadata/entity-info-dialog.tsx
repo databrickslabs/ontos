@@ -292,11 +292,9 @@ export default function EntityInfoDialog({
                   {t('metadata:info.ratingsAndReviews')}
                 </div>
 
-                {ratingsLoading ? (
-                  <div className="flex items-center gap-2 text-sm text-muted-foreground">
-                    <Loader2 className="h-4 w-4 animate-spin" /> {t('metadata:info.loadingRatings')}
-                  </div>
-                ) : (
+                {/* The first load only: a refetch (e.g. after a rating is submitted)
+                    keeps the form live and focused */}
+                <ContentSkeleton loading={ratingsLoading && ratingAggregation === null}>
                   <div className="space-y-4">
                     {/* Rating Summary */}
                     <RatingSummary 
@@ -348,7 +346,7 @@ export default function EntityInfoDialog({
                       </Button>
                     </div>
                   </div>
-                )}
+                </ContentSkeleton>
               </div>
             </div>
             </ContentSkeleton>

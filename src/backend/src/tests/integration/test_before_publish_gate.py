@@ -7,6 +7,7 @@ to published runs the gates before it writes.
 """
 import json
 import uuid
+from datetime import timedelta
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -347,8 +348,13 @@ def test_a_succeeded_run_wins_over_a_newer_failed_or_paused_one(db_session, prod
     with pytest.raises(PublishBlockedError):
         _publish(products, db_session, product)
     _decide(db_session, _runs(db_session, gate.id)[0].id, True)
-    # Rows with the same start time and the same version: the approval decides
+    # Same version: a newer paused run (read for reuse) and a failed one (not read)
+    # don't hide the approval
     (approved,) = _runs(db_session, gate.id)
+    db_session.add(WorkflowExecutionDb(
+        id=str(uuid.uuid4()), workflow_id=gate.id, trigger_context=approved.trigger_context,
+        status=ExecutionStatus.PAUSED.value, started_at=approved.started_at + timedelta(minutes=5),
+    ))
     db_session.add(WorkflowExecutionDb(
         id=str(uuid.uuid4()), workflow_id=gate.id, trigger_context=approved.trigger_context,
         status=ExecutionStatus.FAILED.value, started_at=approved.started_at,

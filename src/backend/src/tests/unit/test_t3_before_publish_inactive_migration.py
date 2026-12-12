@@ -87,3 +87,22 @@ def test_upgrade_runs_online_after_another_alembic_environment_has_ended():
             _migration().upgrade()
 
         assert _active(conn) == {'gate': False}
+
+
+def test_the_offline_sql_switches_off_both_json_spacings(monkeypatch):
+    # --sql mode reads no rows; its UPDATE must match what the online path matches,
+    # including a compact trigger_config. Run that SQL here by patching offline mode on.
+    from alembic import context
+
+    monkeypatch.setattr(context, 'is_offline_mode', lambda: True, raising=False)
+    engine = sa.create_engine('sqlite://')
+    with engine.begin() as conn:
+        _workflows(conn, [
+            ('gate', json.dumps({'type': 'before_publish'}), True),
+            ('gate-compact', '{"type":"before_publish"}', True),
+            ('status-gate', json.dumps({'type': 'before_status_change'}), True),
+        ])
+        with Operations.context(MigrationContext.configure(conn)):
+            _migration().upgrade()
+
+        assert _active(conn) == {'gate': False, 'gate-compact': False, 'status-gate': True}

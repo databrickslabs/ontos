@@ -45,10 +45,12 @@ def upgrade() -> None:
         # e.g. another migration test earlier on the same worker.
         offline = False
     if offline:
-        # No rows to read: match the trigger as the app stores it (json.dumps)
+        # No rows to read: match the trigger as the app stores it (json.dumps) and in
+        # its compact form, as the online path does
         op.execute(
             "UPDATE process_workflows SET is_active = false WHERE is_active = true "
-            "AND trigger_config LIKE '%\"type\": \"before_publish\"%'"
+            "AND (trigger_config LIKE '%\"type\": \"before_publish\"%' "
+            "OR trigger_config LIKE '%\"type\":\"before_publish\"%')"
         )
         return
     bind = op.get_bind()

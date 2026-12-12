@@ -687,9 +687,19 @@ def ensure_catalog_schema_exists(settings: Settings):
 
 
 def get_current_db_revision(engine_connection: Connection, alembic_cfg: AlembicConfig) -> str | None:
-    """Gets the current revision of the database."""
+    """Gets the current revision of the database.
+
+    A database part way through an upgrade across a merge revision (the v1.1.x
+    twins branch off ``c5_merge_cv2_b8``) has one version row per branch.
+    ``get_current_revision()`` raises on that; the joined rows instead differ
+    from the head, so startup runs ``alembic upgrade head``, which continues
+    from both rows.
+    """
     context = MigrationContext.configure(engine_connection)
-    return context.get_current_revision()
+    heads = context.get_current_heads()
+    if not heads:
+        return None
+    return ",".join(sorted(heads))
 
 
 def _install_connection_hooks(target_engine, settings: Settings) -> None:

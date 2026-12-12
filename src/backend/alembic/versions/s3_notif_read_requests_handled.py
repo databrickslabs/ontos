@@ -31,6 +31,37 @@ down_revision: Union[str, None] = 's2_document_markdown_import'
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
+
+# Twin revision. The v1.1.x release line carries this change as its own revision
+# (a ``v111_*`` copy in a chain off ``c5_merge_cv2_b8``); development carries both twins,
+# joined by ``v111_merge_t2_outbox``. A database applies the change once, from whichever twin
+# it reaches first, and skips the other one.
+_TWIN = 'v111_s3_notif_requests_handled'
+_IS_COPY = False
+
+
+def _twin_applied() -> bool:
+    """Whether ``_TWIN`` is applied: a current version or an ancestor of one.
+
+    Offline (``--sql``) there is no database to ask, so the original runs, and a copy
+    runs only where its twin doesn't exist (the release line). Outside an Alembic run
+    (a test calling ``upgrade()`` directly) the twin isn't applied.
+    """
+    from alembic import context
+
+    try:
+        script = context.script
+    except (AttributeError, NameError):
+        return False
+    if context.is_offline_mode():
+        return _IS_COPY and any(rev.revision == _TWIN for rev in script.walk_revisions())
+    return any(
+        rev.revision == _TWIN
+        for head in context.get_context().get_current_heads()
+        for rev in script.iterate_revisions(head, 'base')
+    )
+
+
 APPROVAL_ACTION_TYPE = 'workflow_approval'
 _MARKERS = ('"handled":true', '"completed":true')
 _BATCH = 500
@@ -61,6 +92,8 @@ def _handled(payload):
 
 def upgrade() -> None:
     """Keyset batches by id: at most ``_BATCH`` rows are held at a time."""
+    if _twin_applied():
+        return
     conn = op.get_bind()
     select = sa.text(
         "SELECT id, action_payload FROM notifications "

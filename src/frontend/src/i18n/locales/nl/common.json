@@ -851,5 +851,35 @@
       "retired": "Buiten Gebruik",
       "noReason": "Geen reden vastgelegd"
     }
+  },
+  "roleName": {
+    "locked": "De naam ligt vast zodra de rol is aangemaakt. Alleen een Ontos-beheerder kan hem wijzigen.",
+    "adminHint": "Als Ontos-beheerder kunt u deze rol hernoemen. De wijziging wordt eerst bevestigd.",
+    "edit": "Naam bewerken",
+    "lockedError": "De naam van deze rol is vergrendeld. Alleen een Ontos-beheerder kan hem hernoemen.",
+    "fixedAdmin": "De naam van de rol Admin is vast: andere functies vinden de rol op deze naam."
+  },
+  "roleRename": {
+    "title": "Rol hernoemen?",
+    "description": "Toewijzingen en verwijzingen tonen de nieuwe naam. Code die rollen op naam zoekt (meldingen aan eigenaren, de ODCS/ODPS-import) vindt deze rol onder de oude naam niet meer.",
+    "from": "Van",
+    "to": "Naar",
+    "affected": "Getroffen",
+    "nothingUses": "Niets in deze lijst verwijst nog naar de rol.",
+    "usageUnavailable": "Het gebruik kon niet worden geladen.",
+    "confirm": "Hernoemen",
+    "cancel": "Annuleren",
+    "activeOwnerAssignments_one": "{{count}} actieve eigenaartoewijzing",
+    "activeOwnerAssignments_other": "{{count}} actieve eigenaartoewijzingen",
+    "pastOwnerAssignments_one": "{{count}} eerdere eigenaartoewijzing (inactief of verwijderd)",
+    "pastOwnerAssignments_other": "{{count}} eerdere eigenaartoewijzingen (inactief of verwijderd)",
+    "workflows_one": "{{count}} workflow: {{names}}",
+    "workflows_other": "{{count}} workflows: {{names}}",
+    "groups_one": "{{count}} groep",
+    "groups_other": "{{count}} groepen",
+    "users_one": "{{count}} gebruiker",
+    "users_other": "{{count}} gebruikers",
+    "teamOverrides_one": "{{count}} rolvervanging in team wordt bijgewerkt",
+    "teamOverrides_other": "{{count}} rolvervangingen in team worden bijgewerkt"
   }
 }

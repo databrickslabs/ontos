@@ -851,5 +851,35 @@
       "retired": "廃止",
       "noReason": "理由は記録されていません"
     }
+  },
+  "roleName": {
+    "locked": "役割は作成後に名前を変更できません。名前を変更できるのは Ontos 管理者のみです。",
+    "adminHint": "Ontos 管理者はこの役割の名前を変更できます。変更は事前に確認されます。",
+    "edit": "名前を編集",
+    "lockedError": "この役割の名前はロックされています。名前を変更できるのは Ontos 管理者のみです。",
+    "fixedAdmin": "Admin 役割の名前は固定です。ほかの機能はこの名前で役割を見つけます。"
+  },
+  "roleRename": {
+    "title": "役割の名前を変更しますか？",
+    "description": "割り当てや参照には新しい名前が表示されます。名前で役割を検索する処理（オーナー通知、ODCS/ODPS インポートなど）は、旧名ではこの役割を見つけられなくなります。",
+    "from": "変更前",
+    "to": "変更後",
+    "affected": "影響範囲",
+    "nothingUses": "この一覧には、まだこの役割を参照するものはありません。",
+    "usageUnavailable": "使用状況を読み込めませんでした。",
+    "confirm": "名前を変更",
+    "cancel": "キャンセル",
+    "activeOwnerAssignments_one": "有効なオーナー割り当て {{count}} 件",
+    "activeOwnerAssignments_other": "有効なオーナー割り当て {{count}} 件",
+    "pastOwnerAssignments_one": "過去のオーナー割り当て {{count}} 件（無効または削除済み）",
+    "pastOwnerAssignments_other": "過去のオーナー割り当て {{count}} 件（無効または削除済み）",
+    "workflows_one": "ワークフロー {{count}} 件: {{names}}",
+    "workflows_other": "ワークフロー {{count}} 件: {{names}}",
+    "groups_one": "グループ {{count}} 件",
+    "groups_other": "グループ {{count}} 件",
+    "users_one": "ユーザー {{count}} 名",
+    "users_other": "ユーザー {{count}} 名",
+    "teamOverrides_one": "チームの役割上書き {{count}} 件が更新されます",
+    "teamOverrides_other": "チームの役割上書き {{count}} 件が更新されます"
   }
 }

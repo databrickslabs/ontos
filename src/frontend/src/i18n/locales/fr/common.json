@@ -851,5 +851,35 @@
       "retired": "Retiré",
       "noReason": "Aucune raison enregistrée"
     }
+  },
+  "roleName": {
+    "locked": "Le nom est figé une fois le rôle créé. Seul un administrateur Ontos peut le modifier.",
+    "adminHint": "En tant qu'administrateur Ontos, vous pouvez renommer ce rôle. Le changement est confirmé avant.",
+    "edit": "Modifier le nom",
+    "lockedError": "Le nom de ce rôle est verrouillé. Seul un administrateur Ontos peut le renommer.",
+    "fixedAdmin": "Le nom du rôle Admin est figé : d'autres fonctions retrouvent le rôle par ce nom."
+  },
+  "roleRename": {
+    "title": "Renommer le rôle ?",
+    "description": "Les attributions et références afficheront le nouveau nom. Le code qui retrouve les rôles par leur nom (notifications aux propriétaires, import ODCS/ODPS) ne retrouvera plus ce rôle sous son ancien nom.",
+    "from": "De",
+    "to": "À",
+    "affected": "Concernés",
+    "nothingUses": "Rien dans cette liste ne renvoie encore à ce rôle.",
+    "usageUnavailable": "L'utilisation n'a pas pu être chargée.",
+    "confirm": "Renommer",
+    "cancel": "Annuler",
+    "activeOwnerAssignments_one": "{{count}} attribution de propriétaire active",
+    "activeOwnerAssignments_other": "{{count}} attributions de propriétaire actives",
+    "pastOwnerAssignments_one": "{{count}} attribution de propriétaire passée (inactive ou supprimée)",
+    "pastOwnerAssignments_other": "{{count}} attributions de propriétaire passées (inactives ou supprimées)",
+    "workflows_one": "{{count}} workflow : {{names}}",
+    "workflows_other": "{{count}} workflows : {{names}}",
+    "groups_one": "{{count}} groupe",
+    "groups_other": "{{count}} groupes",
+    "users_one": "{{count}} utilisateur",
+    "users_other": "{{count}} utilisateurs",
+    "teamOverrides_one": "{{count}} surcharge de rôle d'équipe sera mise à jour",
+    "teamOverrides_other": "{{count}} surcharges de rôle d'équipe seront mises à jour"
   }
 }

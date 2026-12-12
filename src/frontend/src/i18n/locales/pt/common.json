@@ -851,5 +851,35 @@
       "retired": "Aposentado",
       "noReason": "Nenhum motivo registrado"
     }
+  },
+  "roleName": {
+    "locked": "O nome fica fixo depois de criado o papel. Só um administrador do Ontos pode alterá-lo.",
+    "adminHint": "Como administrador do Ontos, você pode renomear este papel. A alteração é confirmada antes.",
+    "edit": "Editar nome",
+    "lockedError": "O nome deste papel está bloqueado. Só um administrador do Ontos pode renomeá-lo.",
+    "fixedAdmin": "O nome do papel Admin é fixo: outras funções encontram o papel por este nome."
+  },
+  "roleRename": {
+    "title": "Renomear o papel?",
+    "description": "Atribuições e referências mostrarão o novo nome. Código que busca papéis pelo nome (notificações a responsáveis, importação ODCS/ODPS) não encontrará mais este papel pelo nome antigo.",
+    "from": "De",
+    "to": "Para",
+    "affected": "Afetados",
+    "nothingUses": "Nada nesta lista se refere ao papel ainda.",
+    "usageUnavailable": "Não foi possível carregar o uso.",
+    "confirm": "Renomear",
+    "cancel": "Cancelar",
+    "activeOwnerAssignments_one": "{{count}} atribuição de responsável ativa",
+    "activeOwnerAssignments_other": "{{count}} atribuições de responsável ativas",
+    "pastOwnerAssignments_one": "{{count}} atribuição de responsável passada (inativa ou removida)",
+    "pastOwnerAssignments_other": "{{count}} atribuições de responsável passadas (inativas ou removidas)",
+    "workflows_one": "{{count}} workflow: {{names}}",
+    "workflows_other": "{{count}} workflows: {{names}}",
+    "groups_one": "{{count}} grupo",
+    "groups_other": "{{count}} grupos",
+    "users_one": "{{count}} usuário",
+    "users_other": "{{count}} usuários",
+    "teamOverrides_one": "{{count}} substituição de papel em equipe será atualizada",
+    "teamOverrides_other": "{{count}} substituições de papel em equipes serão atualizadas"
   }
 }

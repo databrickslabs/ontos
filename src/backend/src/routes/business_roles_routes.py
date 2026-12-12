@@ -13,6 +13,7 @@ from src.common.dependencies import (
     AuditCurrentUserDep,
 )
 from src.common.errors import NotFoundError, ConflictError
+from src.common.role_name_lock import RoleNameLockedError, check_role_rename
 from src.common.logging import get_logger
 
 logger = get_logger(__name__)
@@ -113,13 +114,23 @@ def update_role(
     current_user: AuditCurrentUserDep,
     manager=Depends(get_business_roles_manager),
 ):
-    """Updates an existing business role."""
+    """Updates an existing business role. The name is locked: an Ontos admin renames with ``allow_rename``."""
     success = False
     details = {"params": {"role_id": str(role_id)}}
+    renamed_from = None
     try:
+        before = manager.get_role(db=db, role_id=role_id)
+        if before is not None and check_role_rename(
+            request, current_user, current_name=before.name,
+            new_name=role_in.name, allow_rename=role_in.allow_rename,
+        ):
+            renamed_from = before.name
         result = manager.update_role(db=db, role_id=role_id, role_in=role_in, current_user_id=current_user.email)
         success = True
         return result
+    except RoleNameLockedError as e:
+        details["exception"] = {"type": "RoleNameLockedError", "code": e.code, "status_code": 403}
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(e)) from e
     except NotFoundError as e:
         details["exception"] = {"type": "NotFoundError", "message": str(e)}
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
@@ -133,6 +144,8 @@ def update_role(
     finally:
         if success:
             details["updated_resource_id"] = str(role_id)
+            if renamed_from is not None:
+                details["rename"] = {"from": renamed_from, "to": role_in.name}
         audit_manager.log_action(
             db=db, username=current_user.username,
             ip_address=request.client.host if request.client else None,
@@ -175,6 +188,27 @@ def delete_role(
             ip_address=request.client.host if request.client else None,
             feature=FEATURE_ID, action="DELETE", success=success, details=details,
         )
+
+
+@router.get(
+    "/{role_id}/usage",
+    dependencies=[Depends(PermissionChecker(FEATURE_ID, FeatureAccessLevel.READ_ONLY))],
+)
+def get_role_usage(
+    role_id: UUID,
+    db: DBSessionDep,
+    manager=Depends(get_business_roles_manager),
+):
+    """What uses the role: active owner assignments and workflows, shown before a rename (#1872)."""
+    if manager.get_role(db, role_id) is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Business role '{role_id}' not found")
+    workflows = get_role_workflow_usage(role_id=role_id, db=db)["used_in_workflows"]
+    owners = manager.count_owner_assignments(db, role_id=role_id)
+    return {
+        "owner_assignments": owners["current"],
+        "past_owner_assignments": owners["past"],
+        "workflows": workflows,
+    }
 
 
 @router.get(

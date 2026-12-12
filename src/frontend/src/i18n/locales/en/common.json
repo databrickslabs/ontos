@@ -851,5 +851,35 @@
       "retired": "Retired",
       "noReason": "No reason recorded"
     }
+  },
+  "roleName": {
+    "locked": "The name is fixed once the role is created. Only an Ontos admin can change it.",
+    "adminHint": "As an Ontos admin you can rename this role. The change is confirmed first.",
+    "edit": "Edit name",
+    "lockedError": "This role's name is locked. Only an Ontos admin can rename it.",
+    "fixedAdmin": "The Admin role's name is fixed: other features find the role by this name."
+  },
+  "roleRename": {
+    "title": "Rename role?",
+    "description": "Assignments and references will show the new name. Code that finds roles by name (owner notifications, the ODCS/ODPS import) will not find this role under its old name.",
+    "from": "From",
+    "to": "To",
+    "affected": "Affected",
+    "nothingUses": "Nothing in this list refers to the role yet.",
+    "usageUnavailable": "Usage could not be loaded.",
+    "confirm": "Rename",
+    "cancel": "Cancel",
+    "activeOwnerAssignments_one": "{{count}} active owner assignment",
+    "activeOwnerAssignments_other": "{{count}} active owner assignments",
+    "pastOwnerAssignments_one": "{{count}} past owner assignment (inactive or removed)",
+    "pastOwnerAssignments_other": "{{count}} past owner assignments (inactive or removed)",
+    "workflows_one": "{{count}} workflow: {{names}}",
+    "workflows_other": "{{count}} workflows: {{names}}",
+    "groups_one": "{{count}} group",
+    "groups_other": "{{count}} groups",
+    "users_one": "{{count}} user",
+    "users_other": "{{count}} users",
+    "teamOverrides_one": "{{count}} team override will be updated",
+    "teamOverrides_other": "{{count}} team overrides will be updated"
   }
 }

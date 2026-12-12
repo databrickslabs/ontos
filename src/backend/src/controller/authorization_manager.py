@@ -1,5 +1,5 @@
 import json
-from typing import Dict, List, Optional, Sequence, Set, Union
+from typing import Any, Dict, List, Optional, Sequence, Set
 from collections import defaultdict
 
 from src.controller.settings_manager import SettingsManager
@@ -41,15 +41,18 @@ class AuthorizationManager:
     def get_user_effective_permissions(
         self,
         user_groups: Optional[List[str]],
-        team_role_override: Optional[Union[str, Sequence[str]]] = None,
+        team_role_ids: Optional[Sequence[str]] = None,
         user_email: Optional[str] = None,
     ) -> Dict[str, FeatureAccessLevel]:
         """
         Calculates the effective permission level for each feature based on the user's groups,
         their direct user-by-email assignment, and team role overrides.
         Permissions are merged by taking the highest level granted by any matching role.
-        Team role overrides are roles like any other: they add to the group and email
-        roles, per feature by the highest level, and never lower a level (#1245). An
+        Team role overrides add their roles' feature permissions to the group and email
+        roles, per feature by the highest level, and never lower a level (#1245). They
+        grant feature permissions only: the role flags (``is_admin``, approval
+        privileges, ``can_adopt_entity_ids``, deployment policy) come only from roles
+        held directly (``role_matches``) or an applied role override. An
         applied role override ("act as role") is resolved by the caller and replaces
         everything; see ``common.authorization.resolve_effective_permissions``.
 
@@ -59,8 +62,8 @@ class AuthorizationManager:
 
         Args:
             user_groups: A list of group names the user belongs to.
-            team_role_override: Optional team role name, or names, granted to the user by
-                        team membership. Unknown names are ignored.
+            team_role_ids: Optional app role ids granted to the user by team membership
+                        (team role overrides). Unknown ids are ignored.
             user_email: Optional user email for direct-assignment matching against
                         `role.assigned_users`. When provided, OR-combined with group matching.
 
@@ -89,11 +92,6 @@ class AuthorizationManager:
 
         feature_config = get_feature_config()
 
-        if isinstance(team_role_override, str):
-            team_role_names = [team_role_override] if team_role_override.strip() else []
-        else:
-            team_role_names = [n for n in (team_role_override or []) if n]
-
         matching_roles = []
         logger.debug("Identifying matching roles based on group intersection OR email assignment...")
         for role in all_roles:
@@ -105,14 +103,14 @@ class AuthorizationManager:
                 reason = "groups+email" if (group_match and email_match) else ("groups" if group_match else "email")
                 logger.debug(f"  MATCH FOUND ({reason}): role '{role.name}'")
 
-        roles_by_name = {role.name: role for role in all_roles}
-        for name in team_role_names:
-            team_role = roles_by_name.get(name)
+        roles_by_id = {str(role.id): role for role in all_roles}
+        for role_id in [i for i in (team_role_ids or []) if i]:
+            team_role = roles_by_id.get(role_id)
             if team_role is None:
-                logger.warning("Team role override '%s' not found in available roles. Ignoring it.", name)
+                logger.warning("Team role override '%s' not found in available roles. Ignoring it.", role_id)
             elif team_role not in matching_roles:
                 matching_roles.append(team_role)
-                logger.debug("  MATCH FOUND (team): role '%s'", name)
+                logger.debug("  MATCH FOUND (team): role '%s'", team_role.name)
 
         if not matching_roles:
             logger.warning(f"No matching roles for groups={user_groups}, email={user_email_norm}. Returning NONE access for all features.")
@@ -245,7 +243,8 @@ class AuthorizationManager:
         user_groups: Optional[List[str]],
         applied_role_override_id: Optional[str] = None,
         user_email: Optional[str] = None,
-        team_role_names: Optional[Sequence[str]] = None,
+        team_role_ids: Optional[Sequence[str]] = None,
+        roles: Optional[Sequence[Any]] = None,
     ) -> Set[str]:
         """Return the set of AppRole UUIDs the viewer currently holds.
 
@@ -255,18 +254,19 @@ class AuthorizationManager:
         2. Otherwise, every AppRole whose ``assigned_groups`` intersects the
            viewer's *user_groups* OR whose ``assigned_users`` contains the
            viewer's *user_email* is included (case-insensitive) (#196/#760),
-           plus the roles named in *team_role_names* (team overrides, #1245).
+           plus the roles of *team_role_ids* (team role overrides, #1245, #1453).
 
         Args:
             user_groups: Workspace/IdP groups for the viewing user.
             applied_role_override_id: Optional role-ID override (from
                 ``SettingsManager.get_applied_role_override_for_user``).
             user_email: Optional email for direct-assignment matching.
+            roles: The app roles, when the caller already loaded them.
 
         Returns:
             A (possibly empty) set of role-ID strings.
         """
-        all_roles = self._settings_manager.list_app_roles()
+        all_roles = list(roles) if roles is not None else self._settings_manager.list_app_roles()
 
         if applied_role_override_id:
             # Pin to the overridden role only
@@ -280,11 +280,11 @@ class AuthorizationManager:
 
         user_group_set = set(g.lower() for g in (user_groups or []))
         user_email_norm = normalize_email(user_email)
-        team_names = {n for n in (team_role_names or []) if n}
-        if not user_group_set and not user_email_norm and not team_names:
+        team_ids = {i for i in (team_role_ids or []) if i}
+        if not user_group_set and not user_email_norm and not team_ids:
             return set()
 
-        role_ids: Set[str] = {str(r.id) for r in all_roles if r.name in team_names}
+        role_ids: Set[str] = {str(r.id) for r in all_roles if str(r.id) in team_ids}
         for role in all_roles:
             if role_matches(role, user_group_set, user_email_norm):
                 role_ids.add(str(role.id))
@@ -295,27 +295,38 @@ class AuthorizationManager:
         user_groups: Optional[List[str]],
         applied_role_override_id: Optional[str] = None,
         user_email: Optional[str] = None,
-        team_role_names: Optional[Sequence[str]] = None,
+        team_role_ids: Optional[Sequence[str]] = None,
     ) -> List[str]:
         """Feature and menu entry ids the viewer's menus hide (#1325).
 
         Roles are resolved like the permissions (``get_user_effective_role_ids``: the
         applied role override pins one role, otherwise group or email matches). A
         feature is hidden only when every resolved role that grants it at least
-        Read-only hides it, so one role that shows it is enough. A resolved
-        ``is_admin`` role hides nothing. Visibility only: access is unchanged. Marketplace
-        and My Products have their own ids and follow the roles that grant Products.
+        Read-only hides it, so one role that shows it is enough. An ``is_admin`` role
+        held directly (group or email) or applied hides nothing; one reached only
+        through a team role override counts for its feature grants alone (team
+        overrides grant feature permissions only, see ``team_role_override``).
+        Visibility only: access is unchanged. Marketplace and My Products have their
+        own ids and follow the roles that grant Products.
         """
+        all_roles = self._settings_manager.list_app_roles()
         role_ids = self.get_user_effective_role_ids(
             user_groups,
             applied_role_override_id=applied_role_override_id,
             user_email=user_email,
-            team_role_names=team_role_names,
+            team_role_ids=team_role_ids,
+            roles=all_roles,
         )
         if not role_ids:
             return []
-        roles = [r for r in self._settings_manager.list_app_roles() if str(r.id) in role_ids]
-        if not roles or any(getattr(r, 'is_admin', False) for r in roles):
+        roles = [r for r in all_roles if str(r.id) in role_ids]
+        if not roles:
+            return []
+        direct_ids = self.get_user_effective_role_ids(
+            user_groups, applied_role_override_id=applied_role_override_id, user_email=user_email,
+            roles=all_roles,
+        )
+        if any(getattr(r, 'is_admin', False) and str(r.id) in direct_ids for r in roles):
             return []
 
         read_only = ACCESS_LEVEL_ORDER[FeatureAccessLevel.READ_ONLY]

@@ -106,6 +106,9 @@ function getEdgeStyle(relType: string, isDark: boolean): Partial<Edge> {
   }
 }
 
+/** How long the view waits for the user before loading without remembered choices. */
+const USER_LOOKUP_TIMEOUT_MS = 3000;
+
 // ─── Props ──────────────────────────────────────────────────────────────
 
 export interface BusinessLineageViewProps {
@@ -153,18 +156,28 @@ function BusinessLineageViewInner({
   const fetchUserInfo = useUserStore((s) => s.fetchUserInfo);
   // Wait for the user before the first fetch, so a remembered depth doesn't
   // load the graph twice (once at the default, once at the user's depth).
-  // Latched: once the user is known (or the lookup failed) it stays resolved,
-  // so a later retry of the user lookup doesn't cancel a loaded graph.
-  const [userResolved, setUserResolved] = useState(
-    () => !persistent || userInfo !== null || userError !== null,
+  // Latched together with the user key: once the user is known, the lookup
+  // failed, or it took too long, the key stays fixed for this view, so a later
+  // lookup (a retry elsewhere) neither cancels a loaded graph nor switches the
+  // depth under the user. Only the persistent view waits.
+  const [latchedKey, setLatchedKey] = useState<{ key: string | null } | null>(() =>
+    userInfo !== null || userError !== null ? { key: lineageUserKey(userInfo) } : null,
   );
   useEffect(() => {
-    if (!userResolved && (userInfo !== null || userError !== null)) setUserResolved(true);
-  }, [userResolved, userInfo, userError]);
+    if (latchedKey) return;
+    if (userInfo !== null || userError !== null) {
+      setLatchedKey({ key: lineageUserKey(userInfo) });
+      return;
+    }
+    // A lookup that never settles must not block the graph: go on without the user.
+    const timer = window.setTimeout(() => setLatchedKey({ key: null }), USER_LOOKUP_TIMEOUT_MS);
+    return () => window.clearTimeout(timer);
+  }, [latchedKey, userInfo, userError]);
+  const userResolved = !persistent || latchedKey !== null;
   useEffect(() => {
-    if (!userResolved && !userLoading) void fetchUserInfo();
-  }, [userResolved, userLoading, fetchUserInfo]);
-  const userKey = lineageUserKey(userInfo);
+    if (persistent && latchedKey === null && !userLoading) void fetchUserInfo();
+  }, [persistent, latchedKey, userLoading, fetchUserInfo]);
+  const userKey = latchedKey?.key ?? null;
   // Remembered per user AND entity type: a depth picked on a Table doesn't
   // apply to a Data Product.
   const userChoice = userKey ? prefs.byUser[userKey]?.[entityType] : undefined;

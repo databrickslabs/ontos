@@ -61,6 +61,12 @@ describe('lineage preferences (#1623)', () => {
       2,
       { direction: 'upstream', focusMode: false, byUser: { 'ann@example.com': { maxDepth: 1, detail: 'fields' } } },
     ],
+    [
+      // Shaped like v3 on purpose: only the migration (not the shape check) can drop it.
+      'v2 whatever its shape',
+      2,
+      { direction: 'upstream', focusMode: false, byUser: { 'ann@example.com': { Table: { maxDepth: 1 } } } },
+    ],
   ])('drops %s depth/detail and keeps the other preferences', async (_label, version, state) => {
     localStorage.setItem('lineage-preferences', JSON.stringify({ state, version }));
     await useLineagePreferencesStore.persist.rehydrate();
@@ -81,7 +87,7 @@ describe('lineage preferences (#1623)', () => {
           byUser: {
             'ok@example.com': { Table: { maxDepth: 3, detail: 'fields' }, Junk: 'x' },
             'bad@example.com': { Table: { maxDepth: 'x', detail: 'nope' } },
-            'half@example.com': { DataProduct: { maxDepth: 42, detail: 'structure' } },
+            'half@example.com': { DataProduct: { maxDepth: 42, detail: 'structure' }, View: { maxDepth: 7 } },
             'flat@example.com': { maxDepth: 3 },
           },
         },

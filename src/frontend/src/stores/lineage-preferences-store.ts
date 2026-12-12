@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import { persist, createJSONStorage } from 'zustand/middleware';
 
 import type { LineageDirection } from '@/components/lineage/lineage-toolbar';
+import { LINEAGE_DEPTHS } from '@/components/lineage/lineage-toolbar';
 import type { LineageDetail } from '@/components/lineage/layout';
 import { DEFAULT_VIEW_OPTIONS } from '@/components/lineage/highlight';
 import type { ViewOptions } from '@/components/lineage/highlight';
@@ -76,7 +77,7 @@ function isPlainObject(v: unknown): v is Record<string, unknown> {
 function sanitizeChoice(raw: unknown): LineageUserChoice | null {
   if (!isPlainObject(raw)) return null;
   const choice: LineageUserChoice = {};
-  if (typeof raw.maxDepth === 'number' && Number.isInteger(raw.maxDepth) && raw.maxDepth >= 1 && raw.maxDepth <= 10) {
+  if (typeof raw.maxDepth === 'number' && LINEAGE_DEPTHS.includes(raw.maxDepth)) {
     choice.maxDepth = raw.maxDepth;
   }
   if (typeof raw.detail === 'string' && DETAILS.includes(raw.detail)) choice.detail = raw.detail as LineageDetail;

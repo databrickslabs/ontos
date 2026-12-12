@@ -344,3 +344,58 @@ def test_restart_without_corpus_changes_skips_the_bm25_rebuild(lakebase):
     backend.engine = engine
     stats = backend.reconcile([("All", lambda: ITEMS)], is_indexable=lambda it: bool(it.feature_id))
     assert stats["inserted"] == 0 and "bm25_refresh" not in stats
+
+
+def test_field_tsv_columns_are_plain_nullable_not_generated(pg):
+    """The per-field columns are written by the upsert, not generated: a generated
+    column would make ADD COLUMN rewrite the table (n2_search_field_tsv)."""
+    with pg() as db:
+        rows = db.execute(text(
+            "SELECT column_name, is_nullable, column_default, is_generated "
+            "FROM information_schema.columns WHERE table_name = 'search_documents' "
+            "AND table_schema = current_schema() AND column_name IN "
+            "('title_tsv', 'description_tsv', 'aux_tsv') ORDER BY column_name"
+        )).all()
+    assert [r[0] for r in rows] == ["aux_tsv", "description_tsv", "title_tsv"]
+    for _name, nullable, default, generated in rows:
+        assert nullable == "YES" and default is None and generated == "NEVER"
+
+
+def test_backfill_fills_rows_written_before_the_columns_existed(pg):
+    """Rows with NULL tsvectors (the state after ADD COLUMN) are filled in batches,
+    to the same values the upsert writes; a second run finds nothing to do."""
+    with pg() as db:
+        repo.upsert_documents(db, ITEMS)
+        expected = {r[0]: r[1] for r in db.execute(text(
+            "SELECT id, title_tsv::text FROM search_documents"))}
+        db.execute(text("UPDATE search_documents SET title_tsv = NULL, "
+                        "description_tsv = NULL, aux_tsv = NULL"))
+        assert db.execute(text(
+            "SELECT count(*) FROM search_documents WHERE title_tsv IS NULL")).scalar() == len(ITEMS)
+    total, calls = 0, 0
+    while True:
+        with pg() as db:
+            n = repo.backfill_field_tsv(db, batch_size=2)  # several batches, one tx each
+        calls += 1
+        total += n
+        if n < 2:
+            break
+    assert total == len(ITEMS) and calls > 1
+    with pg() as db:
+        got = {r[0]: r[1] for r in db.execute(text(
+            "SELECT id, title_tsv::text FROM search_documents"))}
+        assert got == expected
+        assert repo.backfill_field_tsv(db, batch_size=2) == 0
+
+
+def test_reconcile_runs_the_backfill(pg):
+    """The reconcile fills NULL tsvectors under its lock, and reports the count."""
+    with pg() as db:
+        repo.upsert_documents(db, ITEMS)
+        db.execute(text("UPDATE search_documents SET aux_tsv = NULL"))
+    backend = PostgresBackend(pg, config_provider=_config)
+    stats = backend.reconcile([], is_indexable=lambda it: True, batch_size=500)
+    assert stats["backfilled"] == len(ITEMS)
+    with pg() as db:
+        assert db.execute(text(
+            "SELECT count(*) FROM search_documents WHERE aux_tsv IS NULL")).scalar() == 0

@@ -11,6 +11,28 @@ from src.db_models.compliance import CompliancePolicyDb, ComplianceResultDb, Com
 from src.repositories.compliance_repository import compliance_result_repo
 
 
+# A compliance reader who reads domains (Data Steward by default)
+_READER = SimpleNamespace(email='steward@example.com', username='steward@example.com', groups=[])
+
+
+def _reader_auth():
+    """An auth manager whose reader has compliance and data-domains read."""
+    from src.common.features import FeatureAccessLevel
+
+    auth = MagicMock()
+    auth.has_permission.side_effect = lambda perms, feature, level: (
+        feature in ('compliance', 'data-domains') and level == FeatureAccessLevel.READ_ONLY
+    )
+    return auth
+
+
+def _as_reader():
+    return patch(
+        'src.common.authorization.effective_permissions_for_request',
+        return_value={'compliance': 'READ_ONLY'},
+    )
+
+
 def _run_with_results(db):
     policy = CompliancePolicyDb(id=str(uuid.uuid4()), name='p', is_active=True, rule='x')
     run = ComplianceRunDb(id=str(uuid.uuid4()), policy_id=policy.id, status='succeeded',
@@ -52,10 +74,12 @@ def test_results_and_reasons_of_tables_the_viewer_cannot_read_are_not_returned(d
         [SimpleNamespace(name='orders'), SimpleNamespace(name='raw')]
         if (catalog_name, schema_name) == ('main', 'sales') else []
     )
-    with patch('src.common.workspace_client.get_obo_workspace_client', return_value=viewer):
+    with patch('src.common.workspace_client.get_obo_workspace_client', return_value=viewer), \
+            _as_reader():
         body = asyncio.run(compliance_routes.get_run_results(
             run.id, request=SimpleNamespace(headers={'x-forwarded-access-token': 't'}),
-            db=db_session, only_failed=False, offset=0, limit=500, _=True,
+            db=db_session, current_user=_READER, only_failed=False, offset=0, limit=500,
+            auth_manager=_reader_auth(), _=True,
         ))
 
     assert sorted(r['object_id'] for r in body['results']) == [
@@ -95,10 +119,10 @@ def _results_as(db, run, viewer=None, obo_error=None):
 
     obo = ({'side_effect': lambda *a, **k: wc.raise_user_token_required()} if obo_error
            else {'return_value': viewer})
-    with patch('src.common.workspace_client.get_obo_workspace_client', **obo):
+    with patch('src.common.workspace_client.get_obo_workspace_client', **obo), _as_reader():
         return asyncio.run(compliance_routes.get_run_results(
-            run.id, request=SimpleNamespace(headers={}), db=db, only_failed=False,
-            offset=0, limit=500, _=True,
+            run.id, request=SimpleNamespace(headers={}), db=db, current_user=_READER,
+            only_failed=False, offset=0, limit=500, auth_manager=_reader_auth(), _=True,
         ))
 
 

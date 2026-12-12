@@ -210,7 +210,7 @@
   "runScoreCoverage": {
     "noScore": "No score",
     "coverage": "{{evaluated}} of {{total}} objects evaluated; the others are not in the score.",
-    "hiddenResults": "{{count}} results are on Unity Catalog objects you can't read, so they are not listed."
+    "hiddenResults": "{{count}} results are on objects you can't read, so they are not listed."
   },
   "saveErrors": {
     "rule_trailing_input": "The rule has input that is not valid, starting at line {{line}}, column {{column}} ('{{text}}'). Everything from there on would be ignored, so the rule would check less than it says. Remove it or fix the syntax.",

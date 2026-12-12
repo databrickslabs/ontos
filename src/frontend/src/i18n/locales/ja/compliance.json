@@ -210,7 +210,7 @@
   "runScoreCoverage": {
     "noScore": "スコアなし",
     "coverage": "{{total}} 件中 {{evaluated}} 件のオブジェクトを評価しました。残りはスコアに含まれません。",
-    "hiddenResults": "{{count}} 件の結果は読み取り権限のない Unity Catalog オブジェクトのものなので、表示されません。"
+    "hiddenResults": "{{count}} 件の結果は読み取り権限のないオブジェクトのものなので、表示されません。"
   },
   "saveErrors": {
     "rule_trailing_input": "ルールに無効な入力があります（{{line}} 行 {{column}} 列、'{{text}}' から）。それ以降は無視されるため、ルールは記述より少ない内容しか検査しません。削除するか、構文を修正してください。",

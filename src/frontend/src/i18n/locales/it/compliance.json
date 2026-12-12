@@ -210,7 +210,7 @@
   "runScoreCoverage": {
     "noScore": "Nessun punteggio",
     "coverage": "{{evaluated}} oggetti valutati su {{total}}; gli altri non rientrano nel punteggio.",
-    "hiddenResults": "{{count}} risultati riguardano oggetti di Unity Catalog che non puoi leggere, quindi non sono elencati."
+    "hiddenResults": "{{count}} risultati riguardano oggetti che non puoi leggere, quindi non sono elencati."
   },
   "saveErrors": {
     "rule_trailing_input": "La regola contiene una parte non valida, a partire dalla riga {{line}}, colonna {{column}} ('{{text}}'). Tutto ciò che segue verrebbe ignorato e la regola verificherebbe meno di quanto dichiara. Rimuovila o correggi la sintassi.",

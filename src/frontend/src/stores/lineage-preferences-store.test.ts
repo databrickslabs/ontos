@@ -8,6 +8,8 @@ import {
   DEFAULT_LINEAGE_PREFERENCES,
 } from './lineage-preferences-store';
 
+const stored = () => JSON.parse(localStorage.getItem('lineage-preferences') || '{}');
+
 describe('lineage preferences (#1623)', () => {
   beforeEach(() => {
     localStorage.clear();
@@ -18,6 +20,7 @@ describe('lineage preferences (#1623)', () => {
     expect(DEFAULT_LINEAGE_DETAIL).toBe('entities');
     expect(defaultLineageDepth('DataProduct')).toBe(4);
     expect(defaultLineageDepth('Table')).toBe(DEFAULT_LINEAGE_DEPTH);
+    expect(DEFAULT_LINEAGE_DEPTH).toBe(2);
   });
 
   it('keys choices by email, then username, case-insensitively', () => {
@@ -27,29 +30,39 @@ describe('lineage preferences (#1623)', () => {
     expect(lineageUserKey({ email: '', username: null })).toBeNull();
   });
 
-  it('remembers depth and detail per user', () => {
+  it('remembers depth and detail per user and entity type', () => {
     const s = useLineagePreferencesStore.getState();
-    s.setUserMaxDepth('ann@example.com', 3);
-    s.setUserDetail('ann@example.com', 'fields');
-    s.setUserDetail('bob@example.com', 'structure');
+    s.setUserMaxDepth('ann@example.com', 'Table', 1);
+    s.setUserDetail('ann@example.com', 'Table', 'fields');
+    s.setUserMaxDepth('ann@example.com', 'DataProduct', 3);
+    s.setUserDetail('bob@example.com', 'Table', 'structure');
 
     const { byUser } = useLineagePreferencesStore.getState();
-    expect(byUser['ann@example.com']).toEqual({ maxDepth: 3, detail: 'fields' });
-    expect(byUser['bob@example.com']).toEqual({ detail: 'structure' });
+    expect(byUser['ann@example.com']).toEqual({
+      Table: { maxDepth: 1, detail: 'fields' },
+      DataProduct: { maxDepth: 3 },
+    });
+    expect(byUser['bob@example.com']).toEqual({ Table: { detail: 'structure' } });
 
-    const stored = JSON.parse(localStorage.getItem('lineage-preferences') || '{}');
-    expect(stored.version).toBe(2);
-    expect(stored.state.byUser['ann@example.com']).toEqual({ maxDepth: 3, detail: 'fields' });
+    expect(stored().version).toBe(3);
+    expect(stored().state.byUser['ann@example.com'].Table).toEqual({ maxDepth: 1, detail: 'fields' });
   });
 
-  it('drops the shared v1 depth/detail and keeps the other preferences', async () => {
-    localStorage.setItem(
-      'lineage-preferences',
-      JSON.stringify({
-        state: { direction: 'upstream', maxDepth: 2, detail: 'structure', focusMode: false },
-        version: 1,
-      }),
-    );
+  it('a depth picked on one type leaves the other types at their defaults', () => {
+    useLineagePreferencesStore.getState().setUserMaxDepth('ann@example.com', 'Table', 1);
+    const { byUser } = useLineagePreferencesStore.getState();
+    expect(byUser['ann@example.com'].DataProduct).toBeUndefined();
+  });
+
+  it.each([
+    ['v1 (shared)', 1, { direction: 'upstream', maxDepth: 2, detail: 'structure', focusMode: false }],
+    [
+      'v2 (per user, all types)',
+      2,
+      { direction: 'upstream', focusMode: false, byUser: { 'ann@example.com': { maxDepth: 1, detail: 'fields' } } },
+    ],
+  ])('drops %s depth/detail and keeps the other preferences', async (_label, version, state) => {
+    localStorage.setItem('lineage-preferences', JSON.stringify({ state, version }));
     await useLineagePreferencesStore.persist.rehydrate();
 
     const s = useLineagePreferencesStore.getState() as unknown as Record<string, unknown>;
@@ -66,18 +79,19 @@ describe('lineage preferences (#1623)', () => {
       JSON.stringify({
         state: {
           byUser: {
-            'ok@example.com': { maxDepth: 3, detail: 'fields' },
-            'bad@example.com': { maxDepth: 'x', detail: 'nope' },
-            'half@example.com': { maxDepth: 42, detail: 'structure' },
+            'ok@example.com': { Table: { maxDepth: 3, detail: 'fields' }, Junk: 'x' },
+            'bad@example.com': { Table: { maxDepth: 'x', detail: 'nope' } },
+            'half@example.com': { DataProduct: { maxDepth: 42, detail: 'structure' } },
+            'flat@example.com': { maxDepth: 3 },
           },
         },
-        version: 2,
+        version: 3,
       }),
     );
     await useLineagePreferencesStore.persist.rehydrate();
     expect(useLineagePreferencesStore.getState().byUser).toEqual({
-      'ok@example.com': { maxDepth: 3, detail: 'fields' },
-      'half@example.com': { detail: 'structure' },
+      'ok@example.com': { Table: { maxDepth: 3, detail: 'fields' } },
+      'half@example.com': { DataProduct: { detail: 'structure' } },
     });
   });
 });

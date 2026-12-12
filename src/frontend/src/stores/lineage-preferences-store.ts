@@ -8,30 +8,34 @@ import type { ViewOptions } from '@/components/lineage/highlight';
 
 /**
  * Business lineage view preferences, persisted per browser. Depth and detail
- * (the toolbar's Entities / Structure / Fields mode) are remembered per user:
- * until a user picks one, the view uses the defaults below. Per-graph state
+ * (the toolbar's Entities / Structure / Fields mode) are remembered per user and
+ * entity type, so a depth picked on a Table doesn't apply to a Data Product:
+ * until a user picks one for a type, the view uses the defaults below. Per-graph state
  * (selection, zoom/pan, dragged positions) is not stored. Embedded views that
  * pin direction/depth (e.g. impact analysis) keep local state and never read or
  * write this store.
  */
 
-/** A user's last depth and detail choice; unset fields fall back to the defaults. */
+/** A user's last depth and detail choice for one entity type; unset fields fall back to the defaults. */
 export interface LineageUserChoice {
   maxDepth?: number;
   detail?: LineageDetail;
 }
+
+/** Choices per user key, then per entity type. */
+export type LineageChoicesByUser = Record<string, Record<string, LineageUserChoice>>;
 
 interface LineagePreferencesState {
   direction: LineageDirection;
   viewOptions: ViewOptions;
   /** With a selection: only the path (true) or everything, rest dimmed (false) */
   focusMode: boolean;
-  /** Last depth / detail per user key (see `lineageUserKey`) */
-  byUser: Record<string, LineageUserChoice>;
+  /** Last depth / detail per user key (see `lineageUserKey`) and entity type */
+  byUser: LineageChoicesByUser;
 
   setDirection: (direction: LineageDirection) => void;
-  setUserMaxDepth: (userKey: string, maxDepth: number) => void;
-  setUserDetail: (userKey: string, detail: LineageDetail) => void;
+  setUserMaxDepth: (userKey: string, entityType: string, maxDepth: number) => void;
+  setUserDetail: (userKey: string, entityType: string, detail: LineageDetail) => void;
   setViewOptions: (viewOptions: ViewOptions) => void;
   setFocusMode: (focusMode: boolean) => void;
 }
@@ -65,28 +69,51 @@ export function lineageUserKey(user: { email?: string | null; username?: string 
 
 const DETAILS: readonly string[] = ['entities', 'structure', 'fields'];
 
-/** Keep only well-formed stored choices. */
-function sanitizeByUser(raw: unknown): Record<string, LineageUserChoice> {
-  const out: Record<string, LineageUserChoice> = {};
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
-  for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
-    if (!value || typeof value !== 'object') continue;
-    const v = value as Record<string, unknown>;
-    const choice: LineageUserChoice = {};
-    if (typeof v.maxDepth === 'number' && Number.isInteger(v.maxDepth) && v.maxDepth >= 1 && v.maxDepth <= 10) {
-      choice.maxDepth = v.maxDepth;
+function isPlainObject(v: unknown): v is Record<string, unknown> {
+  return !!v && typeof v === 'object' && !Array.isArray(v);
+}
+
+function sanitizeChoice(raw: unknown): LineageUserChoice | null {
+  if (!isPlainObject(raw)) return null;
+  const choice: LineageUserChoice = {};
+  if (typeof raw.maxDepth === 'number' && Number.isInteger(raw.maxDepth) && raw.maxDepth >= 1 && raw.maxDepth <= 10) {
+    choice.maxDepth = raw.maxDepth;
+  }
+  if (typeof raw.detail === 'string' && DETAILS.includes(raw.detail)) choice.detail = raw.detail as LineageDetail;
+  return choice.maxDepth !== undefined || choice.detail !== undefined ? choice : null;
+}
+
+/** Keep only well-formed stored choices (user → entity type → choice). */
+function sanitizeByUser(raw: unknown): LineageChoicesByUser {
+  const out: LineageChoicesByUser = {};
+  if (!isPlainObject(raw)) return out;
+  for (const [user, types] of Object.entries(raw)) {
+    if (!isPlainObject(types)) continue;
+    const perType: Record<string, LineageUserChoice> = {};
+    for (const [entityType, value] of Object.entries(types)) {
+      const choice = sanitizeChoice(value);
+      if (choice) perType[entityType] = choice;
     }
-    if (typeof v.detail === 'string' && DETAILS.includes(v.detail)) choice.detail = v.detail as LineageDetail;
-    if (choice.maxDepth !== undefined || choice.detail !== undefined) out[key] = choice;
+    if (Object.keys(perType).length) out[user] = perType;
   }
   return out;
+}
+
+function withChoice(
+  byUser: LineageChoicesByUser,
+  userKey: string,
+  entityType: string,
+  patch: LineageUserChoice,
+): LineageChoicesByUser {
+  const types = byUser[userKey] ?? {};
+  return { ...byUser, [userKey]: { ...types, [entityType]: { ...types[entityType], ...patch } } };
 }
 
 export const DEFAULT_LINEAGE_PREFERENCES = {
   direction: 'both' as LineageDirection,
   viewOptions: DEFAULT_VIEW_OPTIONS,
   focusMode: true,
-  byUser: {} as Record<string, LineageUserChoice>,
+  byUser: {} as LineageChoicesByUser,
 };
 
 export const useLineagePreferencesStore = create<LineagePreferencesState>()(
@@ -95,24 +122,28 @@ export const useLineagePreferencesStore = create<LineagePreferencesState>()(
       ...DEFAULT_LINEAGE_PREFERENCES,
 
       setDirection: (direction) => set({ direction }),
-      setUserMaxDepth: (userKey, maxDepth) =>
-        set((s) => ({ byUser: { ...s.byUser, [userKey]: { ...s.byUser[userKey], maxDepth } } })),
-      setUserDetail: (userKey, detail) =>
-        set((s) => ({ byUser: { ...s.byUser, [userKey]: { ...s.byUser[userKey], detail } } })),
+      setUserMaxDepth: (userKey, entityType, maxDepth) =>
+        set((s) => ({ byUser: withChoice(s.byUser, userKey, entityType, { maxDepth }) })),
+      setUserDetail: (userKey, entityType, detail) =>
+        set((s) => ({ byUser: withChoice(s.byUser, userKey, entityType, { detail }) })),
       setViewOptions: (viewOptions) => set({ viewOptions }),
       setFocusMode: (focusMode) => set({ focusMode }),
     }),
     {
       name: 'lineage-preferences',
       storage: createJSONStorage(() => localStorage),
-      // v2: depth and detail moved into byUser. The v1 values were shared by
-      // everyone on the browser and can't be told apart from the old defaults
-      // (depth 2, Structure), so they are dropped and the new defaults apply.
-      version: 2,
-      migrate: (persisted) => {
+      // v3: byUser[user][entityType]. Older depth/detail are dropped and the
+      // defaults apply: v1 kept one value shared by everyone on the browser,
+      // v2 one value per user for all entity types, and neither says which
+      // type it was picked on. Direction, view options and focus mode are kept.
+      version: 3,
+      migrate: (persisted, version) => {
         const p = { ...((persisted || {}) as Record<string, unknown>) };
-        delete p.maxDepth;
-        delete p.detail;
+        if (version < 3) {
+          delete p.maxDepth;
+          delete p.detail;
+          delete p.byUser;
+        }
         return p as unknown as LineagePreferencesState;
       },
       partialize: (state) => ({

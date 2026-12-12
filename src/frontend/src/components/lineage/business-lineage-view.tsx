@@ -165,19 +165,21 @@ function BusinessLineageViewInner({
     if (!userResolved && !userLoading) void fetchUserInfo();
   }, [userResolved, userLoading, fetchUserInfo]);
   const userKey = lineageUserKey(userInfo);
-  const userChoice = userKey ? prefs.byUser[userKey] : undefined;
-  // Unknown user: session-only choices (never a shared key).
-  const [sessionChoice, setSessionChoice] = useState<{ maxDepth?: number; detail?: LineageDetail }>({});
+  // Remembered per user AND entity type: a depth picked on a Table doesn't
+  // apply to a Data Product.
+  const userChoice = userKey ? prefs.byUser[userKey]?.[entityType] : undefined;
+  // Unknown user: session-only choices per type (never a shared key).
+  const [sessionChoices, setSessionChoices] = useState<Record<string, { maxDepth?: number; detail?: LineageDetail }>>({});
   const { setUserMaxDepth, setUserDetail } = prefs;
   const setPersistedMaxDepth = useCallback((d: number) => {
-    if (userKey) setUserMaxDepth(userKey, d);
-    else setSessionChoice((c) => ({ ...c, maxDepth: d }));
-  }, [setUserMaxDepth, userKey]);
+    if (userKey) setUserMaxDepth(userKey, entityType, d);
+    else setSessionChoices((c) => ({ ...c, [entityType]: { ...c[entityType], maxDepth: d } }));
+  }, [setUserMaxDepth, userKey, entityType]);
   const setPersistedDetail = useCallback((d: LineageDetail) => {
-    if (userKey) setUserDetail(userKey, d);
-    else setSessionChoice((c) => ({ ...c, detail: d }));
-  }, [setUserDetail, userKey]);
-  const choice = userKey ? userChoice : sessionChoice;
+    if (userKey) setUserDetail(userKey, entityType, d);
+    else setSessionChoices((c) => ({ ...c, [entityType]: { ...c[entityType], detail: d } }));
+  }, [setUserDetail, userKey, entityType]);
+  const choice = userKey ? userChoice : sessionChoices[entityType];
   const direction = persistent ? prefs.direction : localDirection;
   const setDirection = persistent ? prefs.setDirection : setLocalDirection;
   const maxDepth = persistent ? choice?.maxDepth ?? defaultLineageDepth(entityType) : localMaxDepth;

@@ -104,6 +104,14 @@ def _files(repo: Path):
     return sorted(str(p.relative_to(repo)) for p in repo.rglob('*.yaml') if '.git' not in p.parts)
 
 
+def _expected_files(db) -> set:
+    files = set()
+    for entity_type, fetcher in FileModelRegistry.fetchers().items():
+        model = FileModelRegistry.get(entity_type)
+        files |= {f"{model.SUBDIRECTORY}/{model.get_filename(record)}" for record in fetcher(db)}
+    return files
+
+
 def _doc(repo: Path, path: str):
     return yaml.safe_load((repo / path).read_text())
 
@@ -112,21 +120,23 @@ def test_sync_all_writes_every_record_and_deletes_the_orphans(service, cloned, r
     result = service.sync_all(db_session)
 
     repo = cloned.repo_dir
-    assert _files(repo) == [
+    ours = {
         'config/classification-namespace.yaml',
         'config/online-sales-domain.yaml',
         'config/sales-domain.yaml',
         'config/steward-role.yaml',
-        'contracts/README.yaml',
         'contracts/orders-v1-0-0.yaml',
         'contracts/orders-v2-0-0.yaml',
         'products/sales-orders-v1-0-0.yaml',
-    ]
+    }
+    # One file per record in the database (other tests may have left records),
+    # and the file that isn't a record
+    assert set(_files(repo)) == _expected_files(db_session) | {'contracts/README.yaml'}
+    assert ours <= set(result.written)
     assert sorted(result.deleted) == [
         'config/domains.yaml', 'config/old-steward-role.yaml', 'contracts/retired-v1-0-0.yaml']
     assert result.errors == []
-    assert len(result.written) == 7 and result.unchanged == 0
-    assert result.by_type['DataContract'] == {'written': 2, 'unchanged': 0, 'deleted': 1, 'errors': 0}
+    assert result.unchanged == 0
 
     assert _doc(repo, 'contracts/orders-v2-0-0.yaml')['metadata'] == {
         **_doc(repo, 'contracts/orders-v2-0-0.yaml')['metadata'], 'id': 'c2', 'version': '2.0.0'}
@@ -145,12 +155,12 @@ def test_sync_all_writes_every_record_and_deletes_the_orphans(service, cloned, r
 
 
 def test_a_second_sync_finds_everything_unchanged(service, records, db_session):
-    service.sync_all(db_session)
+    first = service.sync_all(db_session)
 
     again = service.sync_all(db_session)
 
     assert again.written == [] and again.deleted == [] and again.errors == []
-    assert again.unchanged == 7
+    assert again.unchanged == len(first.written) >= 7
 
 
 def test_a_record_that_cant_be_serialized_keeps_its_file(service, cloned, records, db_session, monkeypatch):

@@ -879,7 +879,7 @@
     "groups_other": "{{count}} groups",
     "users_one": "{{count}} user",
     "users_other": "{{count}} users",
-    "teamOverrides_one": "{{count}} team override will be updated",
-    "teamOverrides_other": "{{count}} team overrides will be updated"
+    "teamOverrides_one": "{{count}} team override uses this role and will show the new name",
+    "teamOverrides_other": "{{count}} team overrides use this role and will show the new name"
   }
 }

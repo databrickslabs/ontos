@@ -879,7 +879,7 @@
     "groups_other": "{{count}} grupos",
     "users_one": "{{count}} usuario",
     "users_other": "{{count}} usuarios",
-    "teamOverrides_one": "{{count}} sustitución de rol en equipo se actualizará",
-    "teamOverrides_other": "{{count}} sustituciones de rol en equipos se actualizarán"
+    "teamOverrides_one": "{{count}} sustitución de rol en equipo usa este rol y mostrará el nuevo nombre",
+    "teamOverrides_other": "{{count}} sustituciones de rol en equipos usan este rol y mostrarán el nuevo nombre"
   }
 }

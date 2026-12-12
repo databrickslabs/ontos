@@ -879,7 +879,7 @@
     "groups_other": "{{count}} grupos",
     "users_one": "{{count}} usuário",
     "users_other": "{{count}} usuários",
-    "teamOverrides_one": "{{count}} substituição de papel em equipe será atualizada",
-    "teamOverrides_other": "{{count}} substituições de papel em equipes serão atualizadas"
+    "teamOverrides_one": "{{count}} substituição de papel em equipe usa este papel e mostrará o novo nome",
+    "teamOverrides_other": "{{count}} substituições de papel em equipes usam este papel e mostrarão o novo nome"
   }
 }

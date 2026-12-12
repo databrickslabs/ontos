@@ -879,7 +879,7 @@
     "groups_other": "{{count}} groupes",
     "users_one": "{{count}} utilisateur",
     "users_other": "{{count}} utilisateurs",
-    "teamOverrides_one": "{{count}} surcharge de rôle d'équipe sera mise à jour",
-    "teamOverrides_other": "{{count}} surcharges de rôle d'équipe seront mises à jour"
+    "teamOverrides_one": "{{count}} surcharge de rôle d'équipe utilise ce rôle et affichera le nouveau nom",
+    "teamOverrides_other": "{{count}} surcharges de rôle d'équipe utilisent ce rôle et afficheront le nouveau nom"
   }
 }

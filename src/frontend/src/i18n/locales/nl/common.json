@@ -879,7 +879,7 @@
     "groups_other": "{{count}} groepen",
     "users_one": "{{count}} gebruiker",
     "users_other": "{{count}} gebruikers",
-    "teamOverrides_one": "{{count}} rolvervanging in team wordt bijgewerkt",
-    "teamOverrides_other": "{{count}} rolvervangingen in team worden bijgewerkt"
+    "teamOverrides_one": "{{count}} rolvervanging in team gebruikt deze rol en toont de nieuwe naam",
+    "teamOverrides_other": "{{count}} rolvervangingen in team gebruiken deze rol en tonen de nieuwe naam"
   }
 }

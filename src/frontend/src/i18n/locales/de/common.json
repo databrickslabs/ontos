@@ -879,7 +879,7 @@
     "groups_other": "{{count}} Gruppen",
     "users_one": "{{count}} Benutzer",
     "users_other": "{{count}} Benutzer",
-    "teamOverrides_one": "{{count}} Team-Überschreibung wird aktualisiert",
-    "teamOverrides_other": "{{count}} Team-Überschreibungen werden aktualisiert"
+    "teamOverrides_one": "{{count}} Team-Überschreibung verwendet diese Rolle und zeigt den neuen Namen",
+    "teamOverrides_other": "{{count}} Team-Überschreibungen verwenden diese Rolle und zeigen den neuen Namen"
   }
 }

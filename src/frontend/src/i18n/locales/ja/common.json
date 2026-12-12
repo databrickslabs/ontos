@@ -879,7 +879,7 @@
     "groups_other": "グループ {{count}} 件",
     "users_one": "ユーザー {{count}} 名",
     "users_other": "ユーザー {{count}} 名",
-    "teamOverrides_one": "チームの役割上書き {{count}} 件が更新されます",
-    "teamOverrides_other": "チームの役割上書き {{count}} 件が更新されます"
+    "teamOverrides_one": "チームの役割上書き {{count}} 件がこの役割を使用しており、新しい名前で表示されます",
+    "teamOverrides_other": "チームの役割上書き {{count}} 件がこの役割を使用しており、新しい名前で表示されます"
   }
 }

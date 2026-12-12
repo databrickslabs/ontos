@@ -879,7 +879,7 @@
     "groups_other": "{{count}} gruppi",
     "users_one": "{{count}} utente",
     "users_other": "{{count}} utenti",
-    "teamOverrides_one": "{{count}} sostituzione di ruolo in team verrà aggiornata",
-    "teamOverrides_other": "{{count}} sostituzioni di ruolo in team verranno aggiornate"
+    "teamOverrides_one": "{{count}} sostituzione di ruolo in team usa questo ruolo e mostrerà il nuovo nome",
+    "teamOverrides_other": "{{count}} sostituzioni di ruolo in team usano questo ruolo e mostreranno il nuovo nome"
   }
 }

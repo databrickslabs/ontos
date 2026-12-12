@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { usePermissions } from '@/stores/permissions-store';
+import { FeatureAccessLevel } from '@/types/settings';
 
 // Note: entity-metadata-panel.tsx and costs.ts also define EntityKind - keep in sync
 export type EntityKind = 'data_domain' | 'data_product' | 'data_contract' | 'asset' | 'concept' | 'collection' | 'compliance_policy';
@@ -241,8 +243,18 @@ export function useSharedAssets(entityType?: EntityKind): UseSharedAssetsResult 
   const [documents, setDocuments] = useState<DocumentItem[]>([]);
   const [loading, setLoading] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
+  // The shared library is data-domains (#1887): without READ it isn't fetched, so a
+  // compliance-only user doesn't get a 403 on every panel. Attaching needs it too.
+  const { hasPermission, isLoading: permissionsLoading } = usePermissions();
+  const canReadLibrary = !permissionsLoading && hasPermission('data-domains', FeatureAccessLevel.READ_ONLY);
 
   const refresh = useCallback(async () => {
+    if (!canReadLibrary) {
+      setRichTexts([]);
+      setLinks([]);
+      setDocuments([]);
+      return;
+    }
     try {
       setLoading(true);
       setError(null);
@@ -263,7 +275,7 @@ export function useSharedAssets(entityType?: EntityKind): UseSharedAssetsResult 
     } finally {
       setLoading(false);
     }
-  }, [entityType]);
+  }, [entityType, canReadLibrary]);
 
   useEffect(() => { refresh(); }, [refresh]);
 

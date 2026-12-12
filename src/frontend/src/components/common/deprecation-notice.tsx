@@ -34,23 +34,29 @@ export default function DeprecationNotice({
 }: DeprecationNoticeProps) {
   const { t } = useTranslation(['common']);
   const { get } = useApi();
-  const [replacement, setReplacement] = useState<{ id: string; name?: string } | null>(null);
+  const [replacement, setReplacement] = useState<{ key: string; name?: string } | null>(null);
   const lifecycle = (status || '').toLowerCase();
   const shown = lifecycle === 'deprecated' || lifecycle === 'retired';
 
   useEffect(() => {
     if (!shown || !replacementId) return;
     let cancelled = false;
-    get<{ name?: string }>(`${PATHS[entityType].api}/${replacementId}`).then((res) => {
-      if (!cancelled) setReplacement({ id: replacementId, name: res.data?.name });
-    });
+    const key = `${entityType}:${replacementId}`;
+    get<{ name?: string }>(`${PATHS[entityType].api}/${replacementId}`)
+      .then((res) => {
+        if (!cancelled) setReplacement({ key, name: res.data?.name });
+      })
+      .catch(() => {
+        // Without a name the link shows the id
+        if (!cancelled) setReplacement({ key });
+      });
     return () => {
       cancelled = true;
     };
   }, [shown, replacementId, entityType, get]);
 
-  // Until the replacement's name is fetched for this id, a line skeleton stands in for the link
-  const replacementLoading = !!replacementId && replacement?.id !== replacementId;
+  // Until the replacement's name is fetched for this type and id, a line skeleton stands in for the link
+  const replacementLoading = !!replacementId && replacement?.key !== `${entityType}:${replacementId}`;
   const replacementName = replacementLoading ? undefined : replacement?.name;
 
   if (!shown) return null;

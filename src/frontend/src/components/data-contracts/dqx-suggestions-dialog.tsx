@@ -66,6 +66,8 @@ export default function DqxSuggestionsDialog({
 
   useEffect(() => {
     if (isOpen && profileRunId) {
+      // Each opening starts on the first schema, as the remounted tabs did
+      setPickedSchema(null)
       fetchSuggestions()
     }
   }, [isOpen, profileRunId])

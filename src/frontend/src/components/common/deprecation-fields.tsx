@@ -99,6 +99,8 @@ export default function DeprecationFields({
       entityType === 'data_product'
         ? ['/api/data-products', '/api/data-products/published']
         : ['/api/data-contracts'];
+    // Loading again for another entity, so the old candidates aren't offered meanwhile
+    setCandidatesLoading(true);
     Promise.all(endpoints.map((endpoint) => get<Candidate[]>(endpoint))).then((responses) => {
       if (cancelled) return;
       const byId = new Map<string, Candidate>();
@@ -113,7 +115,11 @@ export default function DeprecationFields({
         }
       }
       setCandidates([...byId.values()]);
-      setCandidatesLoading(false);
+    }).catch(() => {
+      // A failed list still lets the user pick "No replacement"
+      if (!cancelled) setCandidates([]);
+    }).finally(() => {
+      if (!cancelled) setCandidatesLoading(false);
     });
     return () => {
       cancelled = true;

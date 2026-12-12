@@ -347,8 +347,13 @@ export function LineageFlowGraph({
 
   if (isLoading) {
     return (
-      <LoadingSkeleton label={t('common:lineageFlow.loadingLineage')}>
-        <GraphCanvasSkeleton showToolbar={false} height={className || 'h-[500px]'} />
+      // The loaded graph's container size (className, else h-[500px]); the skeleton fills it
+      <LoadingSkeleton
+        label={t('common:lineageFlow.loadingLineage')}
+        className={`overflow-hidden ${className || 'h-[500px]'}`}
+        contentClassName="h-full"
+      >
+        <GraphCanvasSkeleton showToolbar={false} fill />
       </LoadingSkeleton>
     );
   }

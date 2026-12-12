@@ -280,7 +280,7 @@ def update_reviewed_asset_status(
 
     try:
         logger.info(f"Updating status for asset ID: {asset_id} in request {request_id} to {asset_update.status}")
-        updated_asset = manager.update_reviewed_asset_status(request_id=request_id, asset_id=asset_id, asset_update=asset_update)
+        updated_asset = manager.update_reviewed_asset_status(request_id=request_id, asset_id=asset_id, update_data=asset_update)
         if updated_asset is None:
             # Distinguish between request not found and asset not found in request
             request_exists = manager.get_review_request(request_id=request_id)
@@ -377,7 +377,7 @@ async def get_asset_definition(
         if reviewed_asset.asset_type not in [AssetType.VIEW, AssetType.METRIC, AssetType.FUNCTION, AssetType.NOTEBOOK]:
              raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Asset definition can only be fetched for VIEW, METRIC, FUNCTION, or NOTEBOOK types, not {reviewed_asset.asset_type.value}")
 
-        definition = await manager.get_asset_definition(
+        definition, language = await manager.get_asset_definition_with_language(
             asset_fqn=reviewed_asset.asset_fqn,
             asset_type=reviewed_asset.asset_type,
             ws_client=user_client,
@@ -388,7 +388,9 @@ async def get_asset_definition(
              raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Asset definition not found by the workspace client, or access denied.")
                  
         from fastapi.responses import PlainTextResponse
-        return PlainTextResponse(content=definition)
+        # The definition's language (sql, python, …) so the editor highlights it right
+        headers = {"X-Definition-Language": language} if language else None
+        return PlainTextResponse(content=definition, headers=headers)
         
     except HTTPException as e:
         raise e # Re-raise specific HTTP exceptions

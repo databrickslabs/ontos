@@ -183,9 +183,11 @@
         "label": "Habilitar funciones de IA"
       },
       "endpoint": {
-        "label": "Endpoint LLM",
-        "placeholder": "databricks-claude-sonnet-4-5",
-        "help": "Nombre del endpoint de serving de Databricks para el LLM."
+        "label": "Model service del LLM",
+        "placeholder": "system.ai.claude-sonnet-4-5",
+        "help": "Model service de Unity Gateway, por su nombre de tres partes (p. ej., system.ai.claude-sonnet-4-5). La app necesita EXECUTE sobre él.",
+        "legacy": "Este es un serving endpoint heredado; los endpoints pay-per-token heredados llegan al final de su vida útil. Use un model service de Unity Gateway (catalog.schema.service).",
+        "legacyWithSuggestion": "Este es un serving endpoint heredado; los endpoints pay-per-token heredados llegan al final de su vida útil. Use el model service {{suggestion}}."
       },
       "systemPrompt": {
         "label": "Prompt del sistema",

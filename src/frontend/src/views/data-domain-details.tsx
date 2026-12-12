@@ -15,7 +15,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Badge } from '@/components/ui/badge';
 import TagChip from '@/components/ui/tag-chip';
 import { Separator } from '@/components/ui/separator';
-import { ArrowLeft, Edit3, Users, Tag, Hash, CalendarDays, UserCircle, ListTree, ChevronsUpDown, Plus, Star } from 'lucide-react';
+import { ArrowLeft, Edit3, Users, Tag, Hash, CalendarDays, UserCircle, ListTree, ChevronsUpDown, Plus, Star, Package, FileText, Box } from 'lucide-react';
 import ConceptSelectDialog from '@/components/semantic/concept-select-dialog';
 import LinkedConceptChips from '@/components/semantic/linked-concept-chips';
 import type { EntitySemanticLink } from '@/types/semantic-link';
@@ -144,94 +144,6 @@ const createTeamsColumns = (_navigate: (path: string) => void, onEdit: (teamId: 
   },
 ];
 
-// Define the linked asset type
-type LinkedAsset = {
-  id: string;
-  name: string;
-  type?: string;
-  path?: string;
-  domainId?: string;
-  version?: string;
-  status?: string;
-};
-
-// Component for displaying linked assets
-interface LinkedAssetsViewProps {
-  assets: LinkedAsset[];
-}
-
-const LinkedAssetsView: React.FC<LinkedAssetsViewProps> = ({ assets }) => {
-  const { t } = useTranslation(['data-domains', 'common']);
-  const { getDomainName } = useDomains();
-  // Define columns for the linked assets table
-  const columns: ColumnDef<LinkedAsset>[] = [
-    {
-      accessorKey: "name",
-      header: t('details.linkedAssets.columns.name'),
-      cell: ({ row }) => (
-        <div className="font-medium">{row.getValue("name")}</div>
-      ),
-    },
-    {
-      accessorKey: "type",
-      header: t('details.linkedAssets.columns.type'),
-      cell: ({ row }) => {
-        const type = row.getValue("type") as string;
-        return (
-          <Badge variant="outline" className="text-xs">
-            {type?.replace('_', ' ').replace(/\b\w/g, l => l.toUpperCase()) || t('details.linkedAssets.columns.unknownType')}
-          </Badge>
-        );
-      },
-    },
-    {
-      accessorKey: "path",
-      header: t('details.linkedAssets.columns.path'),
-      cell: ({ row }) => {
-        const path = row.getValue("path") as string;
-        return path ? (
-          <code className="text-sm text-muted-foreground bg-muted px-2 py-1 rounded">
-            {path}
-          </code>
-        ) : null;
-      },
-    },
-    {
-      accessorKey: "domainId",
-      header: t('details.linkedAssets.columns.domain'),
-      cell: ({ row }) => {
-        const asset = row.original;
-        const domainName = asset.domainId ? getDomainName(asset.domainId) : null;
-        return domainName || t('common:states.notAssigned');
-      },
-    },
-  ];
-
-  if (assets.length === 0) {
-    return (
-      <div className="text-center py-8 text-muted-foreground">
-        {t('details.linkedAssets.empty')}
-      </div>
-    );
-  }
-
-  return (
-    <div className="space-y-4">
-      <div className="flex justify-between items-center">
-        <h3 className="text-lg font-semibold">{t('details.linkedAssets.title')}</h3>
-        <Badge variant="secondary" className="text-xs">
-          {t('details.linkedAssets.countBadge', { count: assets.length })}
-        </Badge>
-      </div>
-      <DataTable
-        columns={columns}
-        data={assets}
-        searchColumn="name"
-      />
-    </div>
-  );
-};
-
 export default function DataDomainDetailsView() {
   const { t } = useTranslation(['data-domains', 'common']);
   const { domainId } = useParams<{ domainId: string }>();
@@ -251,7 +163,6 @@ export default function DataDomainDetailsView() {
   const [semanticLinks, setSemanticLinks] = useState<EntitySemanticLink[]>([]);
   const [_parentSemanticLinks, setParentSemanticLinks] = useState<EntitySemanticLink[]>([]);
   const [hierarchyConceptIris, setHierarchyConceptIris] = useState<string[]>([]);
-  const [linkedAssets, setLinkedAssets] = useState<any[]>([]);
   const [domainTeams, setDomainTeams] = useState<TeamSummary[]>([]);
   // Entities (products/contracts/assets) assigned to this domain — primary OR additional (#520 story 9/29).
   const [domainProducts, setDomainProducts] = useState<any[]>([]);
@@ -336,46 +247,7 @@ export default function DataDomainDetailsView() {
       setDomain(data);
       setDynamicTitle(data.name);
       
-      if (linksRes.data && !linksRes.error) {
-        const links = Array.isArray(linksRes.data) ? linksRes.data : [];
-        setSemanticLinks(links);
-
-        // Transform semantic links to linked assets for the LinkedAssetsView
-        const semanticAssets = links.map(link => ({
-          id: link.entity_id,
-          name: link.label || link.entity_id,
-          type: link.entity_type,
-          path: link.entity_id,
-        }));
-
-        // Fetch data contracts that reference this domain
-        try {
-          const contractsRes = await get(`/api/data-contracts?domain_id=${domainId}`);
-          if (contractsRes.data && !contractsRes.error) {
-            const contracts = Array.isArray(contractsRes.data) ? contractsRes.data : [];
-            const contractAssets = contracts.map(contract => ({
-              id: contract.id,
-              name: contract.name,
-              type: 'data_contract',
-              path: contract.id,
-              domainId: contract.domainId, // For domain name resolution
-              version: contract.version,
-              status: contract.status,
-            }));
-
-            // Combine semantic assets and contract assets
-            setLinkedAssets([...semanticAssets, ...contractAssets]);
-          } else {
-            setLinkedAssets(semanticAssets);
-          }
-        } catch (error) {
-          console.error('Error fetching contracts for domain:', error);
-          setLinkedAssets(semanticAssets);
-        }
-      } else {
-        setSemanticLinks([]);
-        setLinkedAssets([]);
-      }
+      setSemanticLinks(!linksRes.error && Array.isArray(linksRes.data) ? linksRes.data : []);
 
       // Fetch hierarchy concept IRIs (starts from parent, then walks up)
       if (data.parent_id) {
@@ -798,26 +670,27 @@ export default function DataDomainDetailsView() {
         </CardHeader>
         <CardContent className="space-y-6">
           {([
-            { labelKey: 'details.assignedEntities.dataProducts', items: domainProducts, path: (i: any) => `/data-products/${i.id}`, primaryKey: 'primary_domain_id' },
-            { labelKey: 'details.assignedEntities.dataContracts', items: domainContracts, path: (i: any) => `/data-contracts/${i.id}`, primaryKey: 'primaryDomainId' },
-            { labelKey: 'details.assignedEntities.assets', items: domainAssets, path: (i: any) => `/assets/${i.id}`, primaryKey: 'primary_domain_id' },
-          ] as const).map(({ labelKey, items, path, primaryKey }) => (
+            { labelKey: 'details.assignedEntities.dataProducts', items: domainProducts, path: '/data-products', primaryKey: 'primary_domain_id', icon: Package },
+            { labelKey: 'details.assignedEntities.dataContracts', items: domainContracts, path: '/data-contracts', primaryKey: 'primaryDomainId', icon: FileText },
+            { labelKey: 'details.assignedEntities.assets', items: domainAssets, path: '/assets', primaryKey: 'primary_domain_id', icon: Box },
+          ] as const).map(({ labelKey, items, path, primaryKey, icon: TypeIcon }) => (
             <div key={labelKey}>
               <h4 className="text-sm font-semibold text-muted-foreground mb-2">{t(labelKey)} ({items.length})</h4>
               {items.length > 0 ? (
                 <div className="flex flex-wrap gap-2">
-                  {items.map((it: any) => {
-                    const isPrimary = (it as any)[primaryKey] === domainId;
+                  {items.map((item) => {
+                    const isPrimary = item[primaryKey] === domainId;
                     return (
                       <Badge
-                        key={it.id}
+                        key={item.id}
                         variant={isPrimary ? 'default' : 'secondary'}
                         className="cursor-pointer hover:opacity-80 gap-1"
-                        onClick={() => navigate(path(it))}
+                        onClick={() => navigate(`${path}/${item.id}`)}
                         title={isPrimary ? t('details.assignedEntities.primaryDomain') : t('details.assignedEntities.additionalDomain')}
                       >
+                        <TypeIcon className="h-3 w-3" aria-hidden="true" />
                         {isPrimary && <Star className="h-3 w-3 fill-current" />}
-                        {it.name || it.id}
+                        {item.name || item.id}
                       </Badge>
                     );
                   })}
@@ -827,22 +700,6 @@ export default function DataDomainDetailsView() {
               )}
             </div>
           ))}
-        </CardContent>
-      </Card>
-
-      {/* Linked Assets Section */}
-      <Card className="mb-6">
-        <CardHeader>
-          <CardTitle className="text-xl flex items-center">
-            <Tag className="mr-2 h-5 w-5 text-primary"/>
-            {t('details.linkedAssets.title')}
-          </CardTitle>
-          <CardDescription>
-            {t('details.linkedAssets.description')}
-          </CardDescription>
-        </CardHeader>
-        <CardContent>
-          <LinkedAssetsView assets={linkedAssets} />
         </CardContent>
       </Card>
 
@@ -885,4 +742,4 @@ export default function DataDomainDetailsView() {
       />
     </div>
   );
-} 
+}

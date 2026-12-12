@@ -28,7 +28,7 @@
     "noEdit": "データ製品を編集する権限がありません。",
     "noDelete": "データ製品を削除する権限がありません。",
     "noBulkDelete": "一括削除の権限がありません。",
-    "noGenieSpace": "Genie Spaceを作成する権限がありません。",
+    "noGenieSpace": "Genie Agentを作成する権限がありません。",
     "noUpload": "データ製品をアップロードする権限がありません。"
   },
   "bulk": {
@@ -39,8 +39,8 @@
     "deleteErrorCount": "{{count}}個の製品を削除できませんでした。最初のエラー: {{error}}",
     "requestAccessTitle": "選択項目のアクセスをリクエスト",
     "requestAccess": "アクセスをリクエスト ({{count}})",
-    "createGenieSpaceTitle": "選択項目からGenie Spaceを作成",
-    "createGenieSpace": "Genie Spaceを作成 ({{count}})",
+    "createGenieSpaceTitle": "選択項目からGenie Agentを作成",
+    "createGenieSpace": "Genie Agentを作成 ({{count}})",
     "deleteTitle": "選択項目を削除",
     "deleteSelected": "選択項目を削除 ({{count}})"
   },
@@ -83,12 +83,12 @@
   "genie": {
     "noSelection": "選択なし",
     "selectAtLeastOne": "少なくとも1つのデータ製品を選択してください。",
-    "createConfirm": "選択した{{count}}個の製品にGenie Spaceを作成しますか？",
-    "initiating": "Genie Space開始中",
-    "requestingCreation": "{{count}}個の製品のGenie Space作成をリクエスト中...",
+    "createConfirm": "選択した{{count}}個の製品にGenie Agentを作成しますか？",
+    "initiating": "Genie Agent開始中",
+    "requestingCreation": "{{count}}個の製品のGenie Agent作成をリクエスト中...",
     "requestSubmitted": "リクエスト送信完了",
-    "willBeNotified": "Genie Space作成が開始されました。通知されます。",
-    "creationError": "Genie Space作成の開始に失敗しました。"
+    "willBeNotified": "Genie Agent作成が開始されました。通知されます。",
+    "creationError": "Genie Agent作成の開始に失敗しました。"
   },
   "navigation": {
     "error": "ナビゲーションエラー",
@@ -236,7 +236,7 @@
     "actions": {
       "requestAccess": "リクエスト...",
       "certify": "認定",
-      "createGenieSpace": "Genie Spaceを作成",
+      "createGenieSpace": "Genie Agentを作成",
       "cloneForEditing": "編集用に複製",
       "commitChanges": "変更をコミット",
       "discardDraft": "下書きを破棄",
@@ -364,8 +364,8 @@
       "iriLinkedMessage": "IRI をデータ製品にリンクしました。",
       "iriRemovedTitle": "削除しました",
       "iriRemovedMessage": "IRI リンクを削除しました。",
-      "genieSpaceRequesting": "Genie Space の作成をリクエスト中...",
-      "genieSpaceInitiated": "Genie Space の作成が開始されました。"
+      "genieSpaceRequesting": "Genie Agent の作成をリクエスト中...",
+      "genieSpaceInitiated": "Genie Agent の作成が開始されました。"
     },
     "confirms": {
       "deleteProduct": "データ製品 \"{{name}}\" を削除しますか？",
@@ -375,7 +375,7 @@
       "deleteManagementPort": "この管理ポートを削除しますか？",
       "deleteSupportChannel": "このサポートチャネルを削除しますか？",
       "unlinkContract": "このデリバラブルから契約のリンクを解除しますか？",
-      "createGenieSpace": "\"{{name}}\" の Genie Space を作成しますか？"
+      "createGenieSpace": "\"{{name}}\" の Genie Agent を作成しますか？"
     },
     "contractDangling": "契約はもう存在しません"
   },

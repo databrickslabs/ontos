@@ -137,19 +137,6 @@
       "primaryDomain": "プライマリドメイン",
       "additionalDomain": "追加ドメイン",
       "noneAssigned": "割り当てはありません。"
-    },
-    "linkedAssets": {
-      "title": "リンクされたアセット",
-      "description": "セマンティックな関係を通じてこのデータドメインにリンクされたアセット（データプロダクト、コントラクトなど）です。",
-      "empty": "リンクされたアセットが見つかりません",
-      "countBadge": "合計 {{count}}",
-      "columns": {
-        "name": "アセット名",
-        "type": "種別",
-        "unknownType": "不明",
-        "path": "パス",
-        "domain": "ドメイン"
-      }
     }
   },
   "toasts": {

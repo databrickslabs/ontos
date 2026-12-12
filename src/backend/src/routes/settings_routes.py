@@ -43,6 +43,7 @@ from ..common.api_errors import CodedValueError
 
 # Configure logging
 from src.common.logging import get_logger, redact_sensitive_keys
+from src.common.llm_client import resolve_llm_target
 logger = get_logger(__name__)
 
 
@@ -212,6 +213,8 @@ async def get_llm_config(_current_user: CurrentUserDep):
         return {
             "enabled": app_settings.LLM_ENABLED,
             "endpoint": app_settings.LLM_ENDPOINT,
+            # model_service (Unity Gateway) or serving_endpoint (legacy, deprecated)
+            "target_kind": resolve_llm_target(app_settings).kind,
             "disclaimer_text": sanitize_markdown_input(app_settings.LLM_DISCLAIMER_TEXT) if app_settings.LLM_DISCLAIMER_TEXT else None,
             # Do not expose system_prompt or injection_check_prompt to frontend
         }

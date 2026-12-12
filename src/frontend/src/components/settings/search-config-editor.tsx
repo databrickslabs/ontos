@@ -194,7 +194,7 @@ function FieldConfigEditor({
       </div>
 
       {config.indexed && (
-        <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
           <div className="space-y-2">
             <Label className="text-sm">{t('settings:search.fieldEditor.matchType')}</Label>
             <Select
@@ -508,7 +508,7 @@ export default function SearchConfigEditor() {
         )}
 
         <Tabs defaultValue="defaults" className="space-y-4">
-          <TabsList className="grid w-full grid-cols-5">
+          <TabsList className="flex h-auto w-full flex-wrap justify-start">
             <TabsTrigger value="defaults" className="flex items-center gap-2">
               <Settings2 className="h-4 w-4" />
               {t('settings:search.tabs.defaultFields')}
@@ -807,7 +807,7 @@ export default function SearchConfigEditor() {
                   <Label htmlFor="stemming-enabled">{t('settings:search.stemming.enabled')}</Label>
                 </div>
                 <p className="text-xs text-muted-foreground">{t('settings:search.stemming.enabledHelp')}</p>
-                <div className="space-y-2 md:w-1/3">
+                <div className="space-y-2 max-w-xs">
                   <Label htmlFor="stemming-weight">{t('settings:search.stemming.weight')}</Label>
                   <HybridNumberInput
                     id="stemming-weight"

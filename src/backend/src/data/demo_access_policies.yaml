@@ -72,14 +72,14 @@ policies:
         - {action: "ontos:browse", target: "uc:demo_enterprise", assignee: "@data_stewards"}
   hr_read:
     name: HR records read
-    description: HR partners read employee records after accepting the HR data terms.
+    description: HR partners read employee records once the HR data owner approves.
     rules:
       permission:
         - action: read
           target: "@hr_records"
           assignee: "@hr_partners"
           duty:
-            - {action: "ontos:acknowledgeTerms"}
+            - {action: "ontos:obtainApproval"}
   sales_offer:
     name: Prepared sales — terms of use
     description: Terms every consumer of the Prepared Sales Transactions product agrees to.

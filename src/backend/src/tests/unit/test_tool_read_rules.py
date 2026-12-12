@@ -764,18 +764,26 @@ class TestReadLevel:
         from src.tools.caller import scope_read_levels
 
         ro = FeatureAccessLevel.READ_ONLY
-        assert scope_read_levels(['data-products:read', 'contracts:write', 'search:read']) == {
+        assert scope_read_levels(['data-products:read', 'contracts:write']) == {
             'data-products': ro, 'data-contracts': ro}
+        # search:read adds the searchable features on top (#1871).
+        assert set(scope_read_levels(['data-products:read', 'contracts:write', 'search:read'])) == {
+            'data-products', 'data-contracts', 'data-domains', 'tags', 'semantic-models'}
         assert set(scope_read_levels(['*'])) == {
             'data-products', 'data-contracts', 'data-domains', 'teams', 'projects',
             'semantic-models', 'tags'}
-        assert scope_read_levels(['search:read', 'analytics:read']) == {}
+        # search:read reads the searchable features (#1871); analytics:read names none.
+        assert scope_read_levels(['search:read', 'analytics:read']) == {
+            'data-products': ro, 'data-contracts': ro, 'data-domains': ro,
+            'tags': ro, 'semantic-models': ro}
 
-    def test_an_api_key_without_product_scopes_reads_no_products(self, world):
+    def test_a_search_read_key_reads_only_the_published_products_and_contracts(self, world):
         caller = mcp_api_key_caller(SimpleNamespace(scopes=['search:read']))
         res = _run(create_default_registry().execute(
             'global_search', _ctx(world, caller), {'query': '*'}))
-        assert res.data['total_count'] == 0
+        assert {r['title'] for r in res.data['results']} <= {'Pub product', 'Pub contract'}
+        assert all(r['title'] not in {'Other draft product', 'Own draft product',
+                                      'Team draft product'} for r in res.data['results'])
 
 
 class TestReadLevelThroughMcp:
@@ -1083,3 +1091,46 @@ class TestReadableIdLookupsInASavepoint:
         with postgres_aborts(db_session):
             assert read_access.readable_asset_ids(ctx) == set()
             assert db_session.execute(text('SELECT 1')).scalar() == 1
+
+
+class TestSearchReadScope:
+    """``search:read`` reads the searchable features (products, contracts, domains,
+    tags, semantic models), read-only; per-item rules still apply (#1871)."""
+
+    SEARCHABLE = {'data-products', 'data-contracts', 'data-domains', 'tags', 'semantic-models'}
+
+    def test_search_read_grants_read_only_on_the_searchable_features(self):
+        from src.tools.caller import scope_read_levels
+
+        levels = scope_read_levels(['search:read'])
+        assert set(levels) == self.SEARCHABLE
+        assert set(levels.values()) == {FeatureAccessLevel.READ_ONLY}
+
+    def test_search_read_grants_no_other_feature_and_no_write(self):
+        from src.tools.caller import scope_read_levels
+
+        levels = scope_read_levels(['search:read', 'analytics:read', 'costs:read', 'sparql:query'])
+        assert set(levels).isdisjoint({'teams', 'projects'})
+        assert set(levels.values()) == {FeatureAccessLevel.READ_ONLY}
+
+    def test_a_search_read_only_key_gets_published_items_and_nothing_else(self, world):
+        # Published means: active status and a publication scope other than none.
+        world.p['published'].publication_scope = 'organization'
+        world.c['published'].publication_scope = 'organization'
+        world.db.commit()
+        caller = mcp_api_key_caller(SimpleNamespace(scopes=['search:read']))
+
+        everything = _run(create_default_registry().execute(
+            'global_search', _ctx(world, caller), {'query': '*', 'limit': 100}))
+        titles = {r['title'] for r in everything.data['results']}
+        assert titles == {'Pub product', 'Pub contract'}      # no drafts, no unpublished rows
+
+        by_name = _run(create_default_registry().execute(
+            'global_search', _ctx(world, caller), {'query': 'draft'}))
+        assert by_name.data['total_count'] == 0                # drafts never match
+
+    def test_a_search_read_only_key_cannot_write(self, world):
+        caller = mcp_api_key_caller(SimpleNamespace(scopes=['search:read']))
+        res = _run(create_default_registry().execute(
+            'create_data_product', _ctx(world, caller), {'name': 'Written by search:read'}))
+        assert res.success is False

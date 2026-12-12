@@ -340,6 +340,17 @@ def _set_product_type(db: Session, db_obj: Any, value: Any, *, create_missing: b
     db.flush()
 
 
+def _dataset_tag_string(tag) -> str:
+    """A dataset's tag as one string, as the asset CSV writes it: a default-namespace tag
+    by name, another by its FQN (so same-named tags of two namespaces stay apart), and
+    ``=value`` when it has one."""
+    bare = (getattr(tag, 'namespace_name', DEFAULT_NAMESPACE_NAME) == DEFAULT_NAMESPACE_NAME
+            and '/' not in tag.tag_name)
+    name = tag.tag_name if bare else (getattr(tag, 'fully_qualified_name', None) or tag.tag_name)
+    value = getattr(tag, 'assigned_value', None)
+    return name if value is None else f"{name}={value}"
+
+
 @searchable_asset
 class DataProductsManager(DeliveryMixin, SearchableAsset):
     """Manager for ODPS v1.0.0 Data Products.
@@ -4358,7 +4369,7 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
                 "description": asset.description,
                 "status": asset.status,
                 "properties": public_properties(asset.properties) or {},
-                "tags": [t.tag_name for t in tags_by_asset.get(str(asset.id), [])],
+                "tags": [_dataset_tag_string(t) for t in tags_by_asset.get(str(asset.id), [])],
                 "created_at": asset.created_at.isoformat() if asset.created_at else None,
             })
         return results

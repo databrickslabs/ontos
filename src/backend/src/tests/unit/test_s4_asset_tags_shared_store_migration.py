@@ -275,3 +275,33 @@ def test_a_moved_tag_the_asset_already_has_keeps_the_asset_row(tmp_path, migrati
 
         assert _rows(conn, 't-pii') == [('asset', asset, 'asset-value')]
 
+
+
+def test_an_asset_tag_stored_under_another_case_is_not_assigned_twice(tmp_path, migration):
+    asset = str(uuid.uuid4())
+    engine = create_engine(f"sqlite:///{tmp_path / 's4p.db'}")
+    with engine.begin() as conn:
+        _create_schema(conn)
+        conn.execute(text("INSERT INTO tag_namespaces VALUES ('ns-default', 'default', '', 'system')"))
+        conn.execute(text("INSERT INTO tags VALUES ('t-pii', 'pii', 'active', 'ns-default', 'system')"))
+        conn.execute(text("INSERT INTO assets VALUES (:a, :tags)"), {'a': asset, 'tags': json.dumps(['pii'])})
+        conn.execute(text(
+            "INSERT INTO entity_tag_associations VALUES ('e1', 't-pii', :upper, 'asset', NULL, 'alice')"
+        ), {'upper': asset.upper()})
+
+        _apply(conn, migration.upgrade)
+
+        assert _rows(conn, 't-pii') == [('asset', asset.upper(), None)]
+
+
+def test_downgrade_leaves_a_column_that_is_still_there_alone(tmp_path, migration):
+    """The upgrade had nothing to do (no tag tables) and kept the column: its entries stay."""
+    engine = create_engine(f"sqlite:///{tmp_path / 's4q.db'}")
+    with engine.begin() as conn:
+        _create_schema(conn)
+        conn.execute(text("INSERT INTO assets VALUES ('a1', :tags)"), {'tags': json.dumps(['kept'])})
+
+        _apply(conn, migration.downgrade)
+
+        (raw,) = conn.execute(text("SELECT tags FROM assets WHERE id = 'a1'")).one()
+        assert json.loads(raw) == ['kept']

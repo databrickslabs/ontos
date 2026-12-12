@@ -391,32 +391,39 @@ _ASSET_ENTITY_ALIASES = frozenset({'asset', 'Asset', 'dataset', 'Dataset'})
 _ASSET_EVENT_ENTITY_TYPES = frozenset({'table', 'view', 'metric_view'})
 
 
-def _payload_asset_id(context: 'StepContext') -> Optional[str]:
-    """The asset id the event's payload carries (``asset_id``), None without a UUID."""
+def _payload_asset_id(db: Session, context: 'StepContext') -> Optional[str]:
+    """The id of the stored asset the event's payload names (``asset_id``, from the
+    trigger's payload, else the step context's), None without one."""
+    from src.db_models.assets import AssetDb
+
     trigger_data = getattr(getattr(context, 'trigger_context', None), 'entity_data', None)
     for data in (trigger_data, context.entity):
         raw = data.get('asset_id') if isinstance(data, dict) else None
-        if raw:
-            try:
-                return str(uuid.UUID(str(raw)))
-            except (TypeError, ValueError, AttributeError):
-                return None
+        if not raw:
+            continue
+        try:
+            asset_uuid = uuid.UUID(str(raw))
+        except (TypeError, ValueError, AttributeError):
+            continue
+        # A deleted asset (a request decided later) gets no tag nobody can read
+        if db.query(AssetDb.id).filter(AssetDb.id == asset_uuid).first() is not None:
+            return str(asset_uuid)
     return None
 
 
-def _tag_target(context: 'StepContext') -> Tuple[str, str]:
+def _tag_target(db: Session, context: 'StepContext') -> Tuple[str, str]:
     """The (entity type, entity id) a tag step stores the step's tags under.
 
     ``asset`` for an asset under a legacy name (as ``_get_db_entity`` reads it), and
     for a table, view or metric view event whose payload carries the asset id: the
     asset page and its search entry read the tags there (a maturity event's id is
-    the table's UC name). Otherwise the context's own type and id.
+    the table's UC name). Otherwise (no such asset either) the context's own type and id.
     """
     entity_type = context.entity_type
     if entity_type in _ASSET_ENTITY_ALIASES:
         return 'asset', str(context.entity_id)
     if entity_type in _ASSET_EVENT_ENTITY_TYPES:
-        asset_id = _payload_asset_id(context)
+        asset_id = _payload_asset_id(db, context)
         if asset_id:
             return 'asset', asset_id
     return entity_type, str(context.entity_id)
@@ -540,6 +547,8 @@ def apply_deferred_tag_writes(
                 exc_info=True,
             )
             raise UpdateGateTagWriteError(str(write.get('entity_id'))) from e
+        # An asset's search entry follows its tags once the update commits
+        tags_mgr.refresh_asset_search_after_commit(db, write['entity_type'], str(write['entity_id']))
     return len(writes)
 
 
@@ -2157,7 +2166,6 @@ class AssignTagStepHandler(StepHandler):
             deferred = None
             effective_value = resolved_value
             tag = None
-            tag_entity_type, tag_entity_id = _tag_target(context)
             try:
                 from src.controller.tags_manager import TagsManager
                 tags_mgr = TagsManager()
@@ -2165,6 +2173,7 @@ class AssignTagStepHandler(StepHandler):
                 # only the tag operation. On PostgreSQL a failed statement aborts the
                 # whole transaction, and the run could not record this failed step.
                 with self._db.begin_nested():
+                    tag_entity_type, tag_entity_id = _tag_target(self._db, context)
                     tag = tags_mgr.get_tag_by_fqn(db=self._db, fqn=key)
                     if tag:
                         existing = None
@@ -2278,13 +2287,13 @@ class RemoveTagStepHandler(StepHandler):
             persisted = False
             deferred = None
             tag = None
-            tag_entity_type, tag_entity_id = _tag_target(context)
             try:
                 from src.controller.tags_manager import TagsManager
                 tags_mgr = TagsManager()
                 # Savepoint as in AssignTagStepHandler: a database error here must
                 # not leave the run unable to record the step
                 with self._db.begin_nested():
+                    tag_entity_type, tag_entity_id = _tag_target(self._db, context)
                     tag = tags_mgr.get_tag_by_fqn(db=self._db, fqn=key)
                     if tag and _trigger_type(context) == 'before_update':
                         deferred = {

@@ -89,3 +89,32 @@ def test_a_failed_tag_check_fails_only_its_row(session):
     assert result.errors == 1, result.error_messages
     assert result.created == 1, result.error_messages
     assert [a.name for a in session.query(AssetDb).filter(AssetDb.asset_type_id == asset_type.id)] == ['fine']
+
+
+def test_a_failed_namespace_check_fails_only_its_row(session):
+    """The namespace and name checks read the database too: in the same savepoint."""
+    asset_type = AssetTypeDb(name=f'Type {uuid.uuid4().hex[:8]}', category='data')
+    session.add_all([asset_type, TagNamespaceDb(name='default', description='Default system namespace')])
+    session.flush()
+    csv_bytes = (
+        "name,asset_type,status\n"
+        f"broken,{asset_type.name},draft\n"
+        f"fine,{asset_type.name},draft\n"
+    ).encode('utf-8')
+    real_check = TagsManager.unknown_tag_namespaces
+    calls = {'n': 0}
+
+    def check(self, db, tags):
+        calls['n'] += 1
+        if calls['n'] == 1:
+            db.execute(text('SELECT * FROM no_such_table'))
+        return real_check(self, db, tags)
+
+    with patch.object(TagsManager, 'unknown_tag_namespaces', check):
+        result = AssetBulkManager().execute_import(
+            session, file_bytes=csv_bytes, filename='assets.csv', current_user_id='alice@example.com',
+        )
+
+    assert result.errors == 1, result.error_messages
+    assert result.created == 1, result.error_messages
+    assert [a.name for a in session.query(AssetDb).filter(AssetDb.asset_type_id == asset_type.id)] == ['fine']

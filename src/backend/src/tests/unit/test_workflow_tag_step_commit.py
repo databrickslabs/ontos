@@ -268,3 +268,45 @@ def test_other_entity_types_keep_their_own_entity_with_an_asset_id(db_session, a
 
     rows = db_session.query(EntityTagAssociationDb).filter_by(tag_id=pii.id).all()
     assert [(r.entity_type, r.entity_id) for r in rows] == [('data_contract', contract_id)]
+
+
+def test_an_invalid_trigger_asset_id_falls_back_to_the_context_one(db_session, asset, pii):
+    context = _asset_event_context(asset, 'table', 'main.sales.orders', {'asset_id': str(asset.id)})
+    context.trigger_context.entity_data = {'asset_id': 'not-a-uuid'}
+
+    result = AssignTagStepHandler(db_session, {'key': pii.name, 'value': None}).execute(context)
+    assert result.passed, result.error
+
+    rows = db_session.query(EntityTagAssociationDb).filter_by(tag_id=pii.id).all()
+    assert [(r.entity_type, r.entity_id) for r in rows] == [('asset', str(asset.id))]
+
+
+def test_an_asset_id_of_no_stored_asset_keeps_the_event_entity(db_session, asset, pii, refreshed):
+    """The asset was deleted before the step ran (a request decided later): no tag on
+    an asset nobody can open; it stays under the event's entity."""
+    gone = str(uuid.uuid4())
+    context = _asset_event_context(asset, 'metric_view', gone, {'asset_id': gone})
+
+    result = AssignTagStepHandler(db_session, {'key': pii.name, 'value': None}).execute(context)
+    assert result.passed, result.error
+    db_session.commit()
+
+    rows = db_session.query(EntityTagAssociationDb).filter_by(tag_id=pii.id).all()
+    assert [(r.entity_type, r.entity_id) for r in rows] == [('metric_view', gone)]
+    assert refreshed == []
+
+
+def test_a_deferred_asset_tag_write_refreshes_the_asset_entry_on_commit(db_session, asset, pii, refreshed):
+    from src.common.workflow_executor import apply_deferred_tag_writes
+
+    step = SimpleNamespace(passed=True, result_data={'deferred_tag_write': {
+        'action': 'assign', 'seq': 0, 'entity_type': 'asset', 'entity_id': str(asset.id),
+        'tag_id': str(pii.id), 'assigned_value': None,
+    }})
+    execution = SimpleNamespace(step_executions=[step])
+
+    assert apply_deferred_tag_writes(db_session, [execution], 'alice@example.com') == 1
+    assert refreshed == []
+    db_session.commit()
+
+    assert refreshed == [[str(asset.id)]]

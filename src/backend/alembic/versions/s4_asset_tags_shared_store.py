@@ -125,7 +125,7 @@ def upgrade() -> None:
         return
     uuid_param = 'CAST(:{} AS UUID)' if bind.dialect.name == 'postgresql' else ':{}'
 
-    rows =bind.execute(sa.text("SELECT id, tags FROM assets WHERE tags IS NOT NULL")).all()
+    rows = bind.execute(sa.text("SELECT id, tags FROM assets WHERE tags IS NOT NULL")).all()
 
     namespaces = {name: str(ns_id) for ns_id, name in bind.execute(sa.text(
         "SELECT id, name FROM tag_namespaces"
@@ -133,7 +133,9 @@ def upgrade() -> None:
     tags = {(str(ns_id), name): str(tag_id) for tag_id, name, ns_id in bind.execute(sa.text(
         "SELECT id, name, namespace_id FROM tags"
     )).all()}
-    assigned = {(str(eid), str(tid)) for eid, tid in bind.execute(sa.text(
+    # By the canonical id (as the move compares it): an asset row stored in another
+    # case isn't assigned a second time
+    assigned = {(_asset_key(eid), str(tid)) for eid, tid in bind.execute(sa.text(
         "SELECT entity_id, tag_id FROM entity_tag_associations WHERE entity_type = :entity_type"
     ), {'entity_type': _ENTITY_TYPE}).all()}
 
@@ -193,13 +195,13 @@ def upgrade() -> None:
             if not isinstance(entry, str) or not entry.strip():
                 continue
             tag_id = tag_id_for(entry.strip())
-            if tag_id is None or (str(asset_id), tag_id) in assigned:
+            if tag_id is None or (_asset_key(asset_id), tag_id) in assigned:
                 continue
             bind.execute(sa.text(
                 f"INSERT INTO entity_tag_associations (id, tag_id, entity_id, entity_type, assigned_by) "
                 f"VALUES ({uuid_param.format('id')}, {uuid_param.format('tag')}, :entity, :entity_type, 'system')"
             ), {'id': str(uuid.uuid4()), 'tag': tag_id, 'entity': str(asset_id), 'entity_type': _ENTITY_TYPE})
-            assigned.add((str(asset_id), tag_id))
+            assigned.add((_asset_key(asset_id), tag_id))
 
     with op.batch_alter_table('assets') as batch:
         batch.drop_column('tags')
@@ -211,9 +213,11 @@ def downgrade() -> None:
     tables = set(inspector.get_table_names())
     if 'assets' not in tables:
         return
-    if 'tags' not in {c['name'] for c in inspector.get_columns('assets')}:
-        with op.batch_alter_table('assets') as batch:
-            batch.add_column(sa.Column('tags', sa.JSON(), nullable=True))
+    if 'tags' in {c['name'] for c in inspector.get_columns('assets')}:
+        # Not dropped (the upgrade had nothing to do): its contents stay as they are
+        return
+    with op.batch_alter_table('assets') as batch:
+        batch.add_column(sa.Column('tags', sa.JSON(), nullable=True))
     if not {'tag_namespaces', 'tags', 'entity_tag_associations'} <= tables:
         return
 
@@ -226,8 +230,8 @@ def downgrade() -> None:
         "ORDER BY ns.name, t.name"
     ), {'entity_type': _ENTITY_TYPE}).all():
         entry = tag_name if ns_name == _DEFAULT_NAMESPACE else f"{ns_name}{_SEPARATOR}{tag_name}"
-        entries.setdefault(str(entity_id), []).append(entry)
+        entries.setdefault(_asset_key(entity_id), []).append(entry)
 
     for (asset_id,) in bind.execute(sa.text("SELECT id FROM assets")).all():
         bind.execute(sa.text("UPDATE assets SET tags = :tags WHERE id = :id"),
-                     {'tags': json.dumps(entries.get(str(asset_id), [])), 'id': asset_id})
+                     {'tags': json.dumps(entries.get(_asset_key(asset_id), [])), 'id': asset_id})

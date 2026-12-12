@@ -303,3 +303,29 @@ def test_batch_tag_read_goes_in_chunks_of_500(db_session, asset_type, default_na
     assert sizes == [500, 500, 101]
     assert [t.tag_name for t in tags[str(asset.id)]] == ['chunky']
     assert len(tags) == 1101
+
+
+def test_search_entry_lists_names_and_domains_before_the_fqns(db_session, asset_type, default_namespace):
+    """A result shows the entry's first five terms: one per tag and domain, as before the
+    shared store. The FQNs (for a search by FQN) come after them."""
+    from src.common.asset_search_item import build_asset_search_item
+    from types import SimpleNamespace
+
+    for name in ('a', 'b', 'c'):
+        _tag(db_session, default_namespace, name)
+    manager = AssetsManager()
+    read = manager.create_asset(
+        db_session,
+        asset_in=AssetCreate(name='ordered', asset_type_id=asset_type.id,
+                             tags=[{'tag_fqn': n} for n in ('a', 'b', 'c')]),
+        current_user_id='alice@example.com',
+    )
+    db_asset = db_session.get(AssetDb, read.id)
+    domains = [SimpleNamespace(domain_id='d1', domain_name='Sales', is_primary=True),
+               SimpleNamespace(domain_id='d2', domain_name='Finance', is_primary=False)]
+
+    item = build_asset_search_item(db_asset, manager._tags_manager, preloaded_domains=domains)
+
+    assert sorted(item.tags[:3]) == ['a', 'b', 'c']
+    assert item.tags[3:5] == ['Sales', 'Finance']
+    assert sorted(item.tags[5:]) == ['default/a', 'default/b', 'default/c']

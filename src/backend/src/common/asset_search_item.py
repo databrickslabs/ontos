@@ -38,10 +38,11 @@ def build_asset_search_item(
         assigned_tags = tags_manager.list_assigned_tags(
             _tag_session, entity_id=str(asset_db_obj.id), entity_type="asset"
         ) if _tag_session is not None else []
-    # Tag names (as before the shared store) and their FQNs, so a search by either finds it
-    tags = list(dict.fromkeys(
-        term for t in assigned_tags for term in (t.tag_name, t.fully_qualified_name) if term
-    ))
+    # Tag names (as before the shared store), then the domain names, then the tags'
+    # FQNs, so a search by either finds it. The FQNs go last: a result shows the first
+    # few terms (search_scoring's ``tags[:5]``), one per tag and domain as before.
+    tags = [t.tag_name for t in assigned_tags if t.tag_name]
+    fqns = [t.fully_qualified_name for t in assigned_tags if t.fully_qualified_name]
     primary_domain_id = None
     assigned = preloaded_domains
     if assigned is None:
@@ -54,6 +55,7 @@ def build_asset_search_item(
         # an entity's domains (primary or additional) — issue #520 story 14.
         primary_domain_id = next((d.domain_id for d in assigned if d.is_primary), None)
         tags = tags + [d.domain_name for d in assigned if d.domain_name]
+    tags = list(dict.fromkeys(tags + fqns))
     return SearchIndexItem(
         id=f"asset::{asset_db_obj.id}",
         type=f"asset-{type_name.lower().replace(' ', '-')}",

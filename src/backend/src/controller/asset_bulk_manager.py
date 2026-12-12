@@ -628,6 +628,46 @@ class AssetBulkManager:
 
         return cycles
 
+    def _check_row_tags(
+        self, db: Session, row: Dict[str, str], name: str, type_id: Any,
+    ) -> Tuple[List[str], Optional[str]]:
+        """The row's tags, and why the import refuses them (None when it doesn't).
+
+        Refused: a cell that doesn't parse, an unknown namespace, a new tag's name the
+        tag model refuses, a value outside the tag's possible values (a value the row's
+        asset already stores is not checked again, #1421). Checked before the row writes
+        anything, in a savepoint: on PostgreSQL a failed query aborts the transaction,
+        and the following rows would fail with it.
+        """
+        try:
+            tags = _parse_tags(row.get("tags", ""))
+        except ValueError as e:
+            return [], str(e)
+        try:
+            with db.begin_nested():
+                unknown_namespaces = self._tags_manager.unknown_tag_namespaces(db, tags)
+                if unknown_namespaces:
+                    return tags, f"Unknown tag namespace: '{unknown_namespaces[0]}'"
+                invalid_names = self._tags_manager.invalid_new_tag_names(db, tags)
+                if invalid_names:
+                    return tags, (
+                        f"Invalid tag name in '{invalid_names[0]}': use letters, numbers, underscores or hyphens"
+                    )
+                stored_asset = self._stored_asset_for_row(db, row, name, type_id)
+                self._tags_manager.check_assigned_values(
+                    db, tags,
+                    entity_id=str(stored_asset.id) if stored_asset else None,
+                    entity_type='asset' if stored_asset else None,
+                )
+        except HTTPException as e:
+            detail = e.detail
+            message = detail.get('message') if isinstance(detail, dict) else None
+            return tags, f"Invalid tag value: {message or detail}"
+        except Exception as e:
+            logger.warning(f"Checking the tags of import row '{name}' failed: {e}")
+            return tags, "Could not check the tags"
+        return tags, None
+
     def preview_import(
         self, db: Session, *, file_bytes: bytes, filename: str, write_to_uc: bool = False,
         read_uc_comment: Optional[
@@ -741,6 +781,14 @@ class AssetBulkManager:
                 self._validate_row_properties(db, type_id, preview_props)
             except ValidationError as e:
                 item.message = str(e.detail)
+                result.errors += 1
+                result.items.append(item)
+                continue
+
+            # The import refuses a row with a tag it can't assign: the preview says so too
+            _, tag_error = self._check_row_tags(db, row, name, type_id)
+            if tag_error:
+                item.message = tag_error
                 result.errors += 1
                 result.items.append(item)
                 continue
@@ -895,49 +943,9 @@ class AssetBulkManager:
                 result.items.append(item)
                 continue
 
-            try:
-                tags = _parse_tags(row.get("tags", ""))
-            except ValueError as e:
-                item.message = str(e)
-                result.errors += 1
-                result.items.append(item)
-                continue
-            unknown_namespaces = self._tags_manager.unknown_tag_namespaces(db, tags)
-            if unknown_namespaces:
-                item.message = f"Unknown tag namespace: '{unknown_namespaces[0]}'"
-                result.errors += 1
-                result.items.append(item)
-                continue
-            invalid_names = self._tags_manager.invalid_new_tag_names(db, tags)
-            if invalid_names:
-                item.message = (
-                    f"Invalid tag name in '{invalid_names[0]}': use letters, numbers, underscores or hyphens"
-                )
-                result.errors += 1
-                result.items.append(item)
-                continue
-            # Refuse a value outside the tag's possible values before this row writes anything.
-            # A value the row's asset already stores is not checked again (#1421). In a
-            # savepoint: on PostgreSQL a failed query aborts the transaction, and the
-            # following rows would fail with it.
-            try:
-                with db.begin_nested():
-                    stored_asset = self._stored_asset_for_row(db, row, name, type_id)
-                    self._tags_manager.check_assigned_values(
-                        db, tags,
-                        entity_id=str(stored_asset.id) if stored_asset else None,
-                        entity_type='asset' if stored_asset else None,
-                    )
-            except HTTPException as e:
-                detail = e.detail
-                message = detail.get('message') if isinstance(detail, dict) else None
-                item.message = f"Invalid tag value: {message or detail}"
-                result.errors += 1
-                result.items.append(item)
-                continue
-            except Exception as e:
-                logger.warning(f"Checking the tag values of import row '{name}' failed: {e}")
-                item.message = "Could not check the tag values"
+            tags, tag_error = self._check_row_tags(db, row, name, type_id)
+            if tag_error:
+                item.message = tag_error
                 result.errors += 1
                 result.items.append(item)
                 continue

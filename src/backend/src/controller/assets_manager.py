@@ -106,9 +106,14 @@ class AssetsManager(SearchableAsset):
             )
         return read
 
-    def _check_tag_namespaces(self, db: Session, tags: Optional[List[AssignedTagCreate]]) -> None:
-        """Refuse tags whose namespace doesn't exist, whose name is empty, or that would be
-        created with a name a tag can't have (422), before anything is written."""
+    def _check_tags(
+        self, db: Session, tags: Optional[List[AssignedTagCreate]], asset_id: Optional[UUID] = None,
+    ) -> None:
+        """Refuse tags whose namespace doesn't exist, whose name is empty, that would be
+        created with a name a tag can't have, or whose value is outside the tag's possible
+        values (422), before anything is written: the asset row is flushed before its tags,
+        so a refusal there would leave it written in a transaction the caller commits.
+        ``asset_id``: the stored asset, whose stored values are not checked again (#1421)."""
         for tag in tags or []:
             fqn = tag.tag_fqn or ""
             if fqn.startswith(TAG_NAMESPACE_SEPARATOR) or fqn.endswith(TAG_NAMESPACE_SEPARATOR):
@@ -120,6 +125,12 @@ class AssetsManager(SearchableAsset):
         if invalid:
             raise ValidationError(
                 f"Invalid tag name in '{invalid[0]}': use letters, numbers, underscores or hyphens."
+            )
+        if tags:
+            self._tags_manager.check_assigned_values(
+                db, tags,
+                entity_id=str(asset_id) if asset_id else None,
+                entity_type="asset" if asset_id else None,
             )
 
     # Hierarchical relationship types where source = parent, target = child
@@ -269,7 +280,7 @@ class AssetsManager(SearchableAsset):
 
         self._validate_properties(db, asset_in.asset_type_id, asset_in.properties)
 
-        self._check_tag_namespaces(db, asset_in.tags)
+        self._check_tags(db, asset_in.tags)
         data = asset_in.model_dump(exclude={"tags"})
         domain_ids = data.pop("domain_ids", None) or []
         primary_domain_id = data.pop("primary_domain_id", None)
@@ -577,7 +588,7 @@ class AssetsManager(SearchableAsset):
             self._validate_properties(
                 db, effective_type_id, public_properties(db_asset.properties))
 
-        self._check_tag_namespaces(db, asset_in.tags)
+        self._check_tags(db, asset_in.tags, asset_id)
 
         update_data = asset_in.model_dump(exclude_unset=True, exclude={"tags"})
         # A status change is a move its lifecycle stage group must allow

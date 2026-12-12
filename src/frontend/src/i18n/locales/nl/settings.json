@@ -183,9 +183,11 @@
         "label": "AI Functies Inschakelen"
       },
       "endpoint": {
-        "label": "LLM Endpoint",
-        "placeholder": "databricks-claude-sonnet-4-5",
-        "help": "Databricks serving endpoint naam voor de LLM."
+        "label": "LLM-modelservice",
+        "placeholder": "system.ai.claude-sonnet-4-5",
+        "help": "Unity Gateway-modelservice, met de driedelige naam (bijv. system.ai.claude-sonnet-4-5). De app heeft EXECUTE erop nodig.",
+        "legacy": "Dit is een verouderd serving endpoint; verouderde pay-per-token-endpoints bereiken het einde van hun levensduur. Gebruik in plaats daarvan een Unity Gateway-modelservice (catalog.schema.service).",
+        "legacyWithSuggestion": "Dit is een verouderd serving endpoint; verouderde pay-per-token-endpoints bereiken het einde van hun levensduur. Gebruik in plaats daarvan de modelservice {{suggestion}}."
       },
       "systemPrompt": {
         "label": "Systeem Prompt",

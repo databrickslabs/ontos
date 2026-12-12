@@ -192,6 +192,7 @@ def create_openai_client(
     settings: Settings,
     *,
     user_token: str | None = None,
+    base_url: str | None = None,
 ):
     """Create an OpenAI client authenticated against the configured LLM target.
 
@@ -254,8 +255,9 @@ def create_openai_client(
             "Pass a user_token, set DATABRICKS_TOKEN, or configure the Databricks SDK."
         )
 
-    target = resolve_llm_target(settings)
-    base_url = target.base_url
+    if base_url is None:
+        target = resolve_llm_target(settings)
+        base_url = target.base_url
     if not base_url:
         raise RuntimeError(
             "LLM_BASE_URL not configured and cannot be derived from DATABRICKS_HOST."

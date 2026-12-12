@@ -10,7 +10,7 @@ import { Badge } from '@/components/ui/badge';
 import { Separator } from '@/components/ui/separator';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { Loader2, Save, RefreshCw, Search, Settings2, Layers, ArrowUpDown, Check, AlertCircle } from 'lucide-react';
+import { Loader2, Save, RefreshCw, Search, Settings2, Layers, ArrowUpDown, Check, AlertCircle, Sparkles } from 'lucide-react';
 import {
   CardSkeleton,
   SkeletonLine,
@@ -19,13 +19,16 @@ import { useToast } from '@/hooks/use-toast';
 import { usePermissions } from '@/stores/permissions-store';
 import { 
   FeatureAccessLevel, 
-  SearchConfig, 
-  FieldConfig, 
+  SearchConfig,
+  SearchEngineStatus,
+  FieldConfig,
   AssetTypeConfig, 
   MatchType, 
   SortField,
   // DefaultsConfig - unused
   RankingConfig,
+  HybridConfig,
+  SearchMode,
 } from '@/types/settings';
 
 
@@ -52,6 +55,61 @@ const ASSET_TYPE_DISPLAY_NAME_KEYS: Record<string, string> = {
   'tag': 'search.assetType.tag',
   'data-domain': 'search.assetType.dataDomain',
 };
+
+const HYBRID_NUMBER_FIELDS: {
+  key: keyof HybridConfig; min: number; max: number; step: number; integer: boolean;
+}[] = [
+  { key: 'lexical_weight', min: 0, max: 10, step: 0.1, integer: false },
+  { key: 'bm25_weight', min: 0, max: 10, step: 0.1, integer: false },
+  { key: 'vector_weight', min: 0, max: 10, step: 0.1, integer: false },
+  { key: 'rrf_k', min: 1, max: 1000, step: 1, integer: true },
+  { key: 'candidate_limit', min: 1, max: 500, step: 1, integer: true },
+  { key: 'min_vector_similarity', min: -1, max: 1, step: 0.01, integer: false },
+];
+
+interface HybridNumberInputProps {
+  id: string;
+  value: number;
+  min: number;
+  max: number;
+  step: number;
+  integer: boolean;
+  disabled?: boolean;
+  onCommit: (value: number) => void;
+}
+
+/** Number field that keeps the typed text while editing and validates on
+ *  blur/Enter: empty or invalid input reverts, values are clamped, and integer
+ *  settings are rounded (the API rejects fractions for them). */
+function HybridNumberInput({ id, value, min, max, step, integer, disabled, onCommit }: HybridNumberInputProps) {
+  const [draft, setDraft] = useState(String(value));
+  useEffect(() => setDraft(String(value)), [value]);
+  const commit = () => {
+    const parsed = Number(draft);
+    if (draft.trim() === '' || Number.isNaN(parsed)) {
+      setDraft(String(value));
+      return;
+    }
+    const clamped = Math.min(max, Math.max(min, integer ? Math.round(parsed) : parsed));
+    setDraft(String(clamped));
+    if (clamped !== value) onCommit(clamped);
+  };
+  return (
+    <Input
+      id={id}
+      type="number"
+      inputMode={integer ? 'numeric' : 'decimal'}
+      min={min}
+      max={max}
+      step={step}
+      value={draft}
+      onChange={(e) => setDraft(e.target.value)}
+      onBlur={commit}
+      onKeyDown={(e) => { if (e.key === 'Enter') commit(); }}
+      disabled={disabled}
+    />
+  );
+}
 
 interface FieldConfigEditorProps {
   fieldName: string;
@@ -163,6 +221,7 @@ export default function SearchConfigEditor() {
   const [isRebuilding, setIsRebuilding] = useState(false);
   const [hasChanges, setHasChanges] = useState(false);
   const [originalConfig, setOriginalConfig] = useState<SearchConfig | null>(null);
+  const [searchStatus, setSearchStatus] = useState<SearchEngineStatus | null>(null);
 
   // Load config on mount
   useEffect(() => {
@@ -176,7 +235,9 @@ export default function SearchConfigEditor() {
       if (!response.ok) {
         throw new Error('Failed to load search configuration');
       }
-      const data: SearchConfig = await response.json();
+      const { search_status, ...data }: SearchConfig & { search_status?: SearchEngineStatus | null } =
+        await response.json();
+      setSearchStatus(search_status ?? null);
       setConfig(data);
       setOriginalConfig(JSON.parse(JSON.stringify(data)));
       setHasChanges(false);
@@ -204,6 +265,7 @@ export default function SearchConfigEditor() {
           defaults: config.defaults,
           asset_types: config.asset_types,
           ranking: config.ranking,
+          hybrid: config.hybrid,
         }),
       });
       
@@ -247,7 +309,9 @@ export default function SearchConfigEditor() {
       
       toast({
         title: t('settings:search.messages.rebuildSuccessTitle'),
-        description: t('settings:search.messages.rebuildSuccessDescription', { count: result.index_size }),
+        description: result.index_size === null
+          ? t('settings:search.messages.rebuildStartedDescription')
+          : t('settings:search.messages.rebuildSuccessDescription', { count: result.index_size }),
       });
     } catch (error) {
       console.error('Error rebuilding index:', error);
@@ -297,6 +361,11 @@ export default function SearchConfigEditor() {
     updateConfig({ ranking });
   }, [updateConfig]);
 
+  const updateHybrid = useCallback((patch: Partial<HybridConfig>) => {
+    if (!config) return;
+    updateConfig({ hybrid: { ...config.hybrid, ...patch } });
+  }, [config, updateConfig]);
+
   if (isLoading) {
     // Tab strip + 2 config sections
     return (
@@ -339,6 +408,36 @@ export default function SearchConfigEditor() {
       </div>
 
       <div className="space-y-6">
+        {searchStatus && (
+          <Alert variant={searchStatus.reason ? 'destructive' : 'default'} data-testid="search-engine-status">
+            <Layers className="h-4 w-4" />
+            <AlertDescription>
+              <div className="font-medium">{t('settings:search.engine.title')}</div>
+              <dl className="mt-1 grid grid-cols-[max-content_1fr] gap-x-4 text-sm">
+                <dt className="text-muted-foreground">{t('settings:search.engine.backend')}</dt>
+                <dd>
+                  {searchStatus.backend_requested ?? '-'} / {searchStatus.backend_active ?? '-'}
+                </dd>
+                <dt className="text-muted-foreground">{t('settings:search.engine.engine')}</dt>
+                <dd>
+                  {searchStatus.engine_requested ?? '-'} / {searchStatus.engine_active ?? '-'}
+                </dd>
+                {searchStatus.reason && (
+                  <>
+                    <dt className="text-muted-foreground">{t('settings:search.engine.reason')}</dt>
+                    <dd>{searchStatus.reason}</dd>
+                  </>
+                )}
+                <dt className="text-muted-foreground">{t('settings:search.engine.lastProbe')}</dt>
+                <dd>
+                  {searchStatus.probe_last_at
+                    ? `${searchStatus.probe_last_at} (${searchStatus.probe_last_outcome ?? '-'})`
+                    : '-'}
+                </dd>
+              </dl>
+            </AlertDescription>
+          </Alert>
+        )}
         {hasChanges && (
           <Alert>
             <AlertCircle className="h-4 w-4" />
@@ -361,6 +460,10 @@ export default function SearchConfigEditor() {
             <TabsTrigger value="ranking" className="flex items-center gap-2">
               <ArrowUpDown className="h-4 w-4" />
               {t('settings:search.tabs.ranking')}
+            </TabsTrigger>
+            <TabsTrigger value="hybrid" className="flex items-center gap-2">
+              <Sparkles className="h-4 w-4" />
+              {t('settings:search.tabs.hybrid')}
             </TabsTrigger>
           </TabsList>
 
@@ -560,6 +663,55 @@ export default function SearchConfigEditor() {
                 </p>
               </div>
             </div>
+          </TabsContent>
+
+          {/* Hybrid (keyword + semantic) Tab */}
+          <TabsContent value="hybrid" className="space-y-4">
+            <p className="text-sm text-muted-foreground">
+              {t('settings:search.hybrid.description')}
+            </p>
+            {config.hybrid && (
+              <div className="grid gap-4">
+                <div className="space-y-2">
+                  <Label>{t('settings:search.hybrid.mode')}</Label>
+                  <Select
+                    value={config.hybrid.mode}
+                    onValueChange={(value) => updateHybrid({ mode: value as SearchMode })}
+                    disabled={!hasWriteAccess}
+                  >
+                    <SelectTrigger>
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {(['auto', 'hybrid', 'lexical', 'semantic'] as SearchMode[]).map((mode) => (
+                        <SelectItem key={mode} value={mode}>
+                          {t(`settings:search.hybrid.modes.${mode}`)}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  <p className="text-xs text-muted-foreground">{t('settings:search.hybrid.modeHelp')}</p>
+                </div>
+                <div className="grid gap-4 md:grid-cols-3">
+                  {HYBRID_NUMBER_FIELDS.map(({ key, min, max, step, integer }) => (
+                    <div key={key} className="space-y-2">
+                      <Label htmlFor={`hybrid-${key}`}>{t(`settings:search.hybrid.fields.${key}`)}</Label>
+                      <HybridNumberInput
+                        id={`hybrid-${key}`}
+                        value={config.hybrid[key] as number}
+                        min={min}
+                        max={max}
+                        step={step}
+                        integer={integer}
+                        disabled={!hasWriteAccess}
+                        onCommit={(v) => updateHybrid({ [key]: v } as Partial<HybridConfig>)}
+                      />
+                      <p className="text-xs text-muted-foreground">{t(`settings:search.hybrid.help.${key}`)}</p>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
           </TabsContent>
         </Tabs>
         <div className="flex justify-between pt-4">

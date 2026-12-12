@@ -4,6 +4,7 @@ Search tools for LLM.
 Tools for global search across all indexed features.
 """
 
+import asyncio
 from typing import Any, Dict, List, Optional
 
 from src.common.logging import get_logger
@@ -51,6 +52,8 @@ class GlobalSearchTool(BaseTool):
         "'offset' over broadening the query. Leave 'query' empty (or '*') to list everything; "
         "the response is always paginated and includes 'total_count' and 'facets' (available "
         "types/domains/statuses/tags) so you can refine instead of fetching all results. "
+        "Typo tolerance (e.g. 'custmer' finds 'customer') runs only on the Postgres search backend "
+        "with pg_trgm; the in-memory backend returns nothing for a misspelled term. "
         "For data products and contracts: " + vis.VISIBILITY_DESCRIPTION
     )
     parameters = {
@@ -105,7 +108,9 @@ class GlobalSearchTool(BaseTool):
             # visibility, and projects the project list hides (as /api/search),
             # are dropped before pagination and facets (the REST read rules,
             # src.tools.read_access).
-            data = ctx.search_manager.query_index(
+            # Off the event loop: the query may be embedded by a remote endpoint (#1061).
+            data = await asyncio.to_thread(
+                ctx.search_manager.query_index,
                 query,
                 type_filter=type,
                 limit=limit,

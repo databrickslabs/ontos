@@ -147,15 +147,42 @@ export interface RankingConfig {
     tertiary_sort: SortField;
 }
 
+/** Live search backend/engine state: requested vs active, and why they differ. */
+export interface SearchEngineStatus {
+    backend_requested?: string;
+    backend_active?: string;
+    engine_requested?: string | null;
+    engine_active?: string | null;
+    trgm?: boolean;
+    lakebase_installed?: string[];
+    reason?: string | null;
+    probe_last_at?: string | null;
+    probe_last_outcome?: string | null;
+    status?: string;
+export type SearchMode = 'auto' | 'lexical' | 'semantic' | 'hybrid';
+
+/** Keyword + semantic fusion (Reciprocal Rank Fusion) on the Postgres backend. */
+export interface HybridConfig {
+    mode: SearchMode;
+    lexical_weight: number;
+    bm25_weight: number;
+    vector_weight: number;
+    rrf_k: number;
+    candidate_limit: number;
+    min_vector_similarity: number;
+}
+
 export interface SearchConfig {
     version: string;
     defaults: DefaultsConfig;
     asset_types: Record<string, AssetTypeConfig>;
     ranking: RankingConfig;
+    hybrid: HybridConfig;
 }
 
 export interface SearchConfigUpdate {
     defaults?: DefaultsConfig;
     asset_types?: Record<string, AssetTypeConfig>;
     ranking?: RankingConfig;
+    hybrid?: HybridConfig;
 }

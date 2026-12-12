@@ -18,6 +18,7 @@ import pytest
 from sqlalchemy import create_engine, text
 from sqlalchemy.orm import sessionmaker
 
+from src.tests.integration.search_pg_support import preinstall_search_extensions
 from src.common.search_interfaces import SearchIndexItem
 from src.db_models.search_documents import SearchDocumentDb
 from src.repositories import search_repository as repo
@@ -50,6 +51,7 @@ def pg_session():
     schema = f"search_it_{uuid.uuid4().hex[:8]}"
     admin = create_engine(_PG_URL, future=True)
     with admin.begin() as conn:
+        preinstall_search_extensions(conn)
         conn.execute(text(f'CREATE SCHEMA "{schema}"'))
     # Every connection from this engine uses the temp schema as its search_path.
     engine = create_engine(_PG_URL, future=True, connect_args={"options": f"-csearch_path={schema}"})
@@ -117,7 +119,23 @@ def test_status_filter_exact(seeded):
 def test_permission_filter_by_feature(seeded):
     out = repo.search(seeded, "*", allowed_features=["data-products"])
     assert out["total_count"] == 2
-    assert all(r["feature_id"] == "data-products" for r in out["results"])
+    # feature_id isn't part of the MCP result row (#954); the seeded products
+    # are the only data-products documents.
+    assert all(r["type"] == "data-product" for r in out["results"])
+
+
+def test_search_never_uses_the_bm25_path(seeded, monkeypatch):
+    """BM25 is a hybrid-fusion input only (#1061): keyword search doesn't call it, so
+    with SEARCH_BM25_ENABLED off the results are the same with or without it."""
+    from unittest.mock import MagicMock
+
+    before = repo.search(seeded, "customer churn")
+    blocked = MagicMock(side_effect=AssertionError("BM25 path must not run"))
+    monkeypatch.setattr(repo, "bm25_rank", blocked)
+    after = repo.search(seeded, "customer churn")
+    assert blocked.call_count == 0
+    assert after["results"] == before["results"]
+    assert after["total_count"] == before["total_count"]
 
 
 def test_facets(seeded):
@@ -138,8 +156,10 @@ def test_search_index_items_reconstructs_full_item(seeded):
 
 
 def test_search_index_items_permission_filter(seeded):
-    items = repo.search_index_items(seeded, "*", allowed_features=["data-contracts"])
+    # REST search needs a real term (like the in-memory SearchManager, "*" lists nothing).
+    items = repo.search_index_items(seeded, "contract", allowed_features=["data-contracts"])
     assert [i.id for i in items] == ["contract::3"]
+    assert repo.search_index_items(seeded, "*", allowed_features=["data-contracts"]) == []
 
 
 def test_replace_all_rebuild_removes_stale(seeded):
@@ -195,6 +215,19 @@ def test_match_ids_uses_the_search_where(seeded):
                           filters={"status": "draft"}) == ["product::2"]
 
 
+def test_allowed_ids_never_return_for_a_scored_query(seeded):
+    """An id outside the allow-list never comes back, even when it matches the
+    query best; the scoring CTE sees only the listed documents."""
+    # "sales" matches product::2 (title) and contract::3 (domain); product::2 is
+    # not allowed, so only the unrestricted contract may come back.
+    out = repo.search(seeded, "sales", allowed_ids_by_type={"data-product": ["product::1"]})
+    assert "2" not in [r["id"] for r in out["results"]]
+    assert [r["id"] for r in out["results"]] == ["3"]
+    assert out["total_count"] == 1
+
+    ids = repo.match_ids(seeded, "sales", allowed_ids_by_type={"data-product": ["product::1"]})
+    assert ids == ["contract::3"]
+    assert "product::2" not in ids
 def test_search_index_items_types_filter_applies_before_limit(pg_session):
     """250 better-ranked glossary terms must not crowd the product out of the limit."""
     repo.upsert_documents(pg_session, [
@@ -211,3 +244,27 @@ def test_search_index_items_types_filter_applies_before_limit(pg_session):
     tagged = repo.search_index_items(pg_session, "tag:x", types=["data-product"])
     assert tagged == []
     assert set(repo.indexed_types(pg_session)) == {"glossary-term", "data-product"}
+
+
+def test_search_scores_once_per_request(seeded):
+    """The scored match set is materialized once; the page, count and every facet
+    query read it. Counting scoring statements pins the single-scoring contract."""
+    from sqlalchemy import event
+
+    statements = []
+
+    def _record(conn, cursor, statement, parameters, context, executemany):
+        statements.append(statement)
+
+    engine = seeded.get_bind()
+    event.listen(engine, "before_cursor_execute", _record)
+    try:
+        out = repo.search(seeded, "customer")
+    finally:
+        event.remove(engine, "before_cursor_execute", _record)
+
+    assert out["results"]
+    assert out["facets"].get("type")
+    scoring = [s for s in statements if "WITH b AS" in s]
+    assert len(scoring) == 1, scoring
+    assert sum("search_matches_" in s for s in statements) >= 2

@@ -2,6 +2,15 @@
 # Defines which fields are indexed per asset type, match strategies, and ranking behavior
 version: "1.0"
 
+# Performance note (Postgres backend): when no field uses match_type "fuzzy", the
+# query first keeps only rows containing a query term as a substring, then scores
+# those rows. With any fuzzy field, every row is scored (no pre-filter), which is
+# much slower on large catalogs. Typo tolerance is the usual reason to use fuzzy.
+# Broad terms are slow as well, even without fuzzy: the pre-filter only helps when
+# few rows contain the term, so a term that matches most rows is scored over most
+# of the table. Order of magnitude on 10k synthetic rows (busy machine): about 1 s
+# for a term in 500 rows, about 17 s for a term in 8.6k rows.
+
 # Global defaults applied to all asset types unless overridden
 defaults:
   fields:
@@ -224,3 +233,13 @@ ranking:
   secondary_sort: boost_score    # Then by accumulated boost score
   tertiary_sort: title_asc       # Finally alphabetical by title
 
+# Keyword + semantic fusion (Postgres backend; semantic needs SEARCH_EMBEDDING_ENDPOINT).
+# Each document scores sum(weight / (rrf_k + rank)) over the ranked lists it is in.
+hybrid:
+  mode: lexical                # lexical = keyword ranking unchanged (default); auto = hybrid when semantic search is on
+  lexical_weight: 0.7          # Settings-driven keyword ranking above
+  bm25_weight: 0.0             # BM25 (Lakebase Search only); off: it lowered recall on the evaluation
+  vector_weight: 1.0           # semantic similarity
+  rrf_k: 20                    # defaults tuned on the labeled evaluation (tests/eval)
+  candidate_limit: 50          # documents taken from the BM25 and semantic lists
+  min_vector_similarity: 0.55  # model-specific; calibrated for databricks-gte-large-en

@@ -1230,6 +1230,40 @@
       "dataAssetReview": "Asset-Überprüfungen",
       "tag": "Tags",
       "dataDomain": "Datendomänen"
+    },
+    "engine": {
+      "title": "Suchmaschine",
+      "backend": "Backend (angefordert / aktiv)",
+      "engine": "Engine (angefordert / aktiv)",
+      "reason": "Grund für den Fallback",
+      "lastProbe": "Letzte Prüfung"
+    },
+    "hybrid": {
+      "description": "Kombiniert Stichwort- und semantische (Embedding-)Suche mit Reciprocal Rank Fusion. Gilt ab der nächsten Suche; erfordert das Postgres-Such-Backend, die semantische Suche zusätzlich einen Embedding-Endpunkt.",
+      "mode": "Suchmodus",
+      "modeHelp": "Auto nutzt die hybride Suche, wenn die semantische Suche verfügbar ist, sonst die Stichwortsuche.",
+      "modes": {
+        "auto": "Auto",
+        "hybrid": "Hybrid (Stichwort + semantisch)",
+        "lexical": "Nur Stichwort",
+        "semantic": "Nur semantisch"
+      },
+      "fields": {
+        "lexical_weight": "Gewicht Stichwortsuche",
+        "bm25_weight": "BM25-Gewicht",
+        "vector_weight": "Gewicht semantische Suche",
+        "rrf_k": "RRF k",
+        "candidate_limit": "Kandidaten pro Liste",
+        "min_vector_similarity": "Minimale semantische Ähnlichkeit"
+      },
+      "help": {
+        "lexical_weight": "Gewicht des in den anderen Tabs konfigurierten Stichwort-Rankings.",
+        "bm25_weight": "Gewicht des BM25-Rankings (nur Lakebase Search).",
+        "vector_weight": "Gewicht des semantischen Rankings. 0 schaltet es ab.",
+        "rrf_k": "Größere Werte verringern den Vorsprung der bestplatzierten Ergebnisse.",
+        "candidate_limit": "Ergebnisse, die aus dem BM25- und dem semantischen Ranking übernommen werden.",
+        "min_vector_similarity": "Kosinus-Ähnlichkeit, die ein Ergebnis braucht, um allein über die semantische Suche aufgenommen zu werden. Hängt vom Embedding-Modell ab."
+      }
     }
   },
   "ontologyLibrary": {

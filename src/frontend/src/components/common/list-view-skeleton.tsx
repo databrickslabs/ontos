@@ -1140,3 +1140,31 @@ export function FilterBarSkeleton({
     </div>
   );
 }
+
+interface PersonListSkeletonProps {
+  /** Number of person rows */
+  rows?: number;
+  /** Show a second, shorter line under the name (email or role) */
+  subline?: boolean;
+  className?: string;
+}
+
+/**
+ * Skeleton for a list of people: round avatar, name and an optional subline.
+ * Matches the rows of the owners column and the Teams & Owners panel.
+ */
+export function PersonListSkeleton({ rows = 2, subline = true, className = 'space-y-2' }: PersonListSkeletonProps) {
+  return (
+    <div className={className} aria-hidden>
+      {[...Array(rows)].map((_, i) => (
+        <div key={i} className="flex items-center gap-2">
+          <Skeleton className="h-7 w-7 shrink-0 rounded-full" />
+          <div className="flex-1 space-y-1">
+            <Skeleton className="h-3.5 w-28" />
+            {subline && <Skeleton className="h-3 w-20" />}
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}

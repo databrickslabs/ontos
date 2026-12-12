@@ -1,6 +1,7 @@
 import { useTranslation } from 'react-i18next';
-import { ArrowDown, Loader2 } from 'lucide-react';
+import { ArrowDown } from 'lucide-react';
 
+import { PersonListSkeleton } from '@/components/common/list-view-skeleton';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { useEntityOwners, useTeamMembers } from '@/hooks/use-entity-people';
@@ -65,7 +66,7 @@ export function EntityOwnersColumn({
         {glance.kind === 'imported' && <Badge variant="secondary" className="text-xs">{t('common:people.membership.imported')}</Badge>}
       </div>
       {loading ? (
-        <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />
+        <PersonListSkeleton rows={2} className="space-y-1.5" />
       ) : glance.kind === 'owners' || glance.kind === 'imported' ? (
         <ul className="space-y-1.5">
           {glance.people.slice(0, OWNERS_COLUMN_LIMIT).map((p, i) => (

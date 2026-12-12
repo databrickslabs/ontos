@@ -95,7 +95,9 @@ def test_bad_engine_on_postgres_keeps_postgres_and_reports_the_reason(monkeypatc
     monkeypatch.setattr("src.common.config.get_settings", lambda: _settings("postgres", "lakebase"))
     monkeypatch.setattr(
         search_engine, "prepare_engine",
-        lambda session_factory, requested, **kwargs: choose_engine(requested, {"pg_trgm"}, bm25_enabled=kwargs.get("bm25_enabled", True)),
+        lambda session_factory, requested, **kwargs: choose_engine(
+            requested, {"pg_trgm"}, bm25_enabled=kwargs.get("bm25_enabled", True),
+        ),
     )
     monkeypatch.setattr(SearchManager, "build_index", lambda self: None)
     manager = SearchManager(**_no_sleep())

@@ -315,5 +315,6 @@ def field_boost_sql(
     whens: list[str] = []
     for cond, fcs in _branches(config):
         boosts = [fcs[n].boost for n in names if n in fcs and fcs[n].indexed]
-        whens.append(f"WHEN {_fill_types(cond, config, b, ty_names)} THEN {_f8(max(boosts, default=0.0))}")
+        when_sql = f"WHEN {_fill_types(cond, config, b, ty_names)}"
+        whens.append(f"{when_sql} THEN {_f8(max(boosts, default=0.0))}")
     return "CASE " + " ".join(whens) + " END", b.params

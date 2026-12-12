@@ -268,3 +268,10 @@ def test_the_arf_demo_pack_matches_the_authority_models():
     gate_policies = set(re.findall(r"'(0110[0-9a-f-]{32})', true", pack))
     defined = set(re.findall(r"^\('(0110[0-9a-f-]{32})'", pack, re.M))
     assert gate_policies and gate_policies <= defined
+
+
+@pytest.fixture(autouse=True)
+def _allow_the_test_evidence_catalog(monkeypatch):
+    """The evidence fixtures read the table c.s.t; the catalog allow-list (empty by default) is set here."""
+    from src.controller.authority_resolution_manager import AuthorityResolutionManager as _M
+    monkeypatch.setattr(_M, "evidence_allowed_catalogs", staticmethod(lambda db: ["c"]))

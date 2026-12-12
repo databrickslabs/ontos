@@ -183,9 +183,11 @@
         "label": "KI-Funktionen aktivieren"
       },
       "endpoint": {
-        "label": "LLM-Endpunkt",
-        "placeholder": "databricks-claude-sonnet-4-5",
-        "help": "Name des Databricks-Serving-Endpunkts für das LLM."
+        "label": "LLM-Model-Service",
+        "placeholder": "system.ai.claude-sonnet-4-5",
+        "help": "Unity-Gateway-Model-Service mit dreiteiligem Namen (z. B. system.ai.claude-sonnet-4-5). Die App benötigt EXECUTE darauf.",
+        "legacy": "Dies ist ein veralteter Serving-Endpunkt; veraltete Pay-per-Token-Endpunkte erreichen ihr Lebensende. Verwenden Sie stattdessen einen Unity-Gateway-Model-Service (catalog.schema.service).",
+        "legacyWithSuggestion": "Dies ist ein veralteter Serving-Endpunkt; veraltete Pay-per-Token-Endpunkte erreichen ihr Lebensende. Verwenden Sie stattdessen den Model Service {{suggestion}}."
       },
       "systemPrompt": {
         "label": "System-Prompt",

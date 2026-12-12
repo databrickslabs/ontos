@@ -11,6 +11,8 @@ from datetime import datetime
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 from src.common.group_membership import GroupDirectory, scim_quote, set_group_directory
 from src.common.workflow_executor import _resolve_role_to_users
 from src.controller.notifications_manager import NotificationsManager
@@ -194,3 +196,79 @@ class TestGroupOwnersAreExpanded:
 def test_group_names_are_quoted_for_the_scim_filter():
     assert scim_quote('Product Owners') == '"Product Owners"'
     assert scim_quote('a"b\\c') == '"a\\"b\\\\c"'
+
+
+class TestDirectoryLookupClient:
+    """``get_directory_lookup_client``: the app's auth, short timeouts, no connectivity check."""
+
+    @pytest.fixture(autouse=True)
+    def _real_mode(self, monkeypatch):
+        from src.common import workspace_client
+
+        monkeypatch.delenv('MOCK_WORKSPACE_CLIENT', raising=False)
+        monkeypatch.setattr(workspace_client, '_CLIENT_CACHE', {})
+        yield
+
+    @staticmethod
+    def _settings(token='dapi-test', profile=None, host='https://example.cloud.databricks.com'):
+        return SimpleNamespace(
+            DATABRICKS_TOKEN=token, DATABRICKS_CONFIG_PROFILE=profile, DATABRICKS_HOST=host,
+        )
+
+    def test_short_timeouts_and_no_connectivity_check(self):
+        from src.common import workspace_client
+
+        with patch('databricks.sdk.config.Config') as config_cls, \
+                patch.object(workspace_client, 'WorkspaceClient') as client_cls, \
+                patch.object(workspace_client, '_verify_workspace_client') as verify:
+            client = workspace_client.get_directory_lookup_client(self._settings())
+
+        kwargs = config_cls.call_args.kwargs
+        assert kwargs['http_timeout_seconds'] == workspace_client.DIRECTORY_LOOKUP_HTTP_TIMEOUT_SECONDS
+        assert kwargs['retry_timeout_seconds'] == workspace_client.DIRECTORY_LOOKUP_RETRY_TIMEOUT_SECONDS
+        assert workspace_client.DIRECTORY_LOOKUP_RETRY_TIMEOUT_SECONDS <= 10
+        assert kwargs['token'] == 'dapi-test' and kwargs['auth_type'] == 'pat'
+        client_cls.assert_called_once_with(config=config_cls.return_value)
+        assert client is client_cls.return_value
+        verify.assert_not_called()
+
+    def test_the_client_is_cached_per_credential(self):
+        from src.common import workspace_client
+
+        with patch('databricks.sdk.config.Config'), \
+                patch.object(workspace_client, 'WorkspaceClient', side_effect=lambda **_: object()) as client_cls:
+            first = workspace_client.get_directory_lookup_client(self._settings())
+            assert workspace_client.get_directory_lookup_client(self._settings()) is first
+            other = workspace_client.get_directory_lookup_client(self._settings(token='dapi-other'))
+        assert other is not first
+        assert client_cls.call_count == 2
+
+    def test_the_implicit_auth_client_is_cached_per_host(self):
+        from src.common import workspace_client
+
+        implicit = dict(token=None, profile=None)
+        with patch('databricks.sdk.config.Config'), \
+                patch.object(workspace_client, 'WorkspaceClient', side_effect=lambda **_: object()):
+            first = workspace_client.get_directory_lookup_client(self._settings(**implicit, host='https://a'))
+            same = workspace_client.get_directory_lookup_client(self._settings(**implicit, host='https://a'))
+            other = workspace_client.get_directory_lookup_client(self._settings(**implicit, host='https://b'))
+        assert same is first
+        assert other is not first
+
+    def test_a_real_config_carries_the_timeouts_into_the_api_client(self):
+        """Not only the kwargs: the SDK's ApiClient reads them from the config."""
+        from src.common import workspace_client
+
+        with patch('databricks.sdk.config.Config._resolve_host_metadata', create=True):
+            client = workspace_client.get_directory_lookup_client(self._settings())
+        assert client.config.retry_timeout_seconds == workspace_client.DIRECTORY_LOOKUP_RETRY_TIMEOUT_SECONDS
+        assert client.config.http_timeout_seconds == workspace_client.DIRECTORY_LOOKUP_HTTP_TIMEOUT_SECONDS
+        assert client.api_client._api_client._retry_timeout_seconds == (
+            workspace_client.DIRECTORY_LOOKUP_RETRY_TIMEOUT_SECONDS
+        )
+
+    def test_mock_mode_returns_the_mock_client(self, monkeypatch):
+        from src.common import workspace_client
+
+        monkeypatch.setenv('MOCK_WORKSPACE_CLIENT', 'true')
+        assert workspace_client.get_directory_lookup_client() is workspace_client.get_workspace_client()

@@ -804,6 +804,7 @@
     "duplicateVersion": "Version {{version}} existiert in dieser Familie bereits. Wählen Sie eine andere Version.",
     "invalidVersion": "Die Version muss im Format X.Y.Z vorliegen, z. B. 2.0.0.",
     "selfAffirmation": "Sie haben diese Definition zuletzt erstellt oder bearbeitet und können sie daher nicht bestätigen.",
+    "policyAuthorSoD": "Sie haben die Authority Policy erstellt, die diese Relation zitiert, daher können Sie sie nicht bestätigen. Ein Workspace-Admin oder ein Ontos-Admin kann dies protokolliert aufheben.",
     "permissionDenied": "Sie haben keine Berechtigung für diese Aktion.",
     "dnaMaxRange": "Geben Sie einen Wert zwischen 0 und 1 ein.",
     "statusConflict": {

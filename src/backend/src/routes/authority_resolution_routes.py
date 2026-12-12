@@ -419,6 +419,7 @@ def change_status(
 @router.post("/authority/affirmations/{affirmation_id}/affirm")
 async def affirm(
     affirmation_id: str,
+    request: Request,
     db: DBSessionDep,
     current_user: AuditCurrentUserDep,
     payload: AffirmRequest = Body(default=AffirmRequest()),
@@ -426,7 +427,10 @@ async def affirm(
 ):
     username = current_user.username if current_user else "unknown"
     try:
-        aff = manager.affirm(db, affirmation_id, affirmed_by=username, notes=payload.notes, user=current_user)
+        aff = manager.affirm(
+            db, affirmation_id, affirmed_by=username, notes=payload.notes, user=current_user,
+            sod_waiver=is_sod_waiver(request, current_user),
+        )
     except PermissionError as e:
         raise _failure("affirm", e)
     if not aff:

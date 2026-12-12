@@ -804,6 +804,7 @@
     "duplicateVersion": "Versie {{version}} bestaat al in deze familie. Kies een andere versie.",
     "invalidVersion": "De versie moet in de vorm X.Y.Z zijn, bijvoorbeeld 2.0.0.",
     "selfAffirmation": "Jij hebt deze definitie als laatste aangemaakt of bewerkt, dus je kunt hem niet bevestigen.",
+    "policyAuthorSoD": "Jij hebt de Authority Policy aangemaakt die deze relatie citeert, dus je kunt haar niet bevestigen. Een werkruimtebeheerder of Ontos-beheerder kan dit vastgelegd opheffen.",
     "permissionDenied": "Je hebt geen toestemming voor deze actie.",
     "dnaMaxRange": "Voer een waarde tussen 0 en 1 in.",
     "statusConflict": {

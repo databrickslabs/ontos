@@ -804,6 +804,7 @@
     "duplicateVersion": "A versão {{version}} já existe nesta família. Escolha outra versão.",
     "invalidVersion": "A versão deve estar no formato X.Y.Z, por exemplo 2.0.0.",
     "selfAffirmation": "Você criou ou editou por último esta definição, por isso não pode confirmá-la.",
+    "policyAuthorSoD": "Você criou a Authority Policy que esta relação cita, por isso não pode confirmá-la. Um administrador do workspace ou um administrador do Ontos pode dispensar isso no registro.",
     "permissionDenied": "Você não tem permissão para esta ação.",
     "dnaMaxRange": "Insira um valor entre 0 e 1.",
     "statusConflict": {

@@ -304,7 +304,8 @@ export default function EssentialsHome({ renderAssetBadge }: EssentialsHomeProps
                     {t('home:essentials.notices.reviewsTruncated', { count: REVIEWS_LIMIT })}
                   </p>
                 )}
-                {reviewList.loading ? <LinesSkeleton /> : reviewList.error ? null : latest.length === 0 ? (
+                {/* A retry after an error keeps only the error banner, no skeleton below it */}
+                {reviewList.loading && !reviewList.error ? <LinesSkeleton /> : reviewList.error ? null : latest.length === 0 ? (
                   <Empty>{t('home:essentials.trust.empty')}</Empty>
                 ) : (
                   <ul className="space-y-1 text-sm">
@@ -347,7 +348,7 @@ export default function EssentialsHome({ renderAssetBadge }: EssentialsHomeProps
                 description={t('home:essentials.publish.description')}
               >
                 {owned.error && <LoadError onRetry={owned.retry} />}
-                {owned.loading ? <LinesSkeleton /> : (owned.error && owned.data.length === 0) ? null
+                {owned.loading && !owned.error ? <LinesSkeleton /> : (owned.error && owned.data.length === 0) ? null
                   : owned.data.length === 0 ? (
                   <Empty>{t('home:essentials.publish.noAssets')}</Empty>
                 ) : gaps.length === 0 ? (

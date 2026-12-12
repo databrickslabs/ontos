@@ -74,3 +74,32 @@ describe('DqxSuggestionsDialog schema tabs', () => {
     expect(screen.getByText('customers_not_null')).toBeInTheDocument();
   });
 });
+
+describe('DqxSuggestionsDialog schema tab on reopen', () => {
+  const realFetch = window.fetch;
+
+  afterEach(() => {
+    window.fetch = realFetch;
+  });
+
+  it('starts on the first schema each time it opens', async () => {
+    window.fetch = vi.fn(() =>
+      Promise.resolve(new Response(JSON.stringify(SUGGESTIONS), { status: 200 })),
+    ) as unknown as typeof window.fetch;
+    const props = {
+      onOpenChange: vi.fn(), contractId: 'c-1', contract: null, profileRunId: 'run-1', onSuccess: vi.fn(),
+    };
+    const { rerender } = renderWithProviders(<DqxSuggestionsDialog isOpen {...props} />);
+    fireEvent.mouseDown(await screen.findByRole('tab', { name: /customers/ }), { button: 0 });
+    await waitFor(() =>
+      expect(screen.getByRole('tab', { name: /customers/ })).toHaveAttribute('aria-selected', 'true'),
+    );
+
+    rerender(<DqxSuggestionsDialog isOpen={false} {...props} />);
+    rerender(<DqxSuggestionsDialog isOpen {...props} />);
+
+    await waitFor(() =>
+      expect(screen.getByRole('tab', { name: /orders/ })).toHaveAttribute('aria-selected', 'true'),
+    );
+  });
+});

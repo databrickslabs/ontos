@@ -38,12 +38,16 @@ export default function VersionNavigator({
 
   useEffect(() => {
     let cancelled = false
-    fetchEntityVersions(entityKind, currentEntityId).then((rows) => {
-      if (!cancelled) {
-        setVersions(rows)
-        setLoaded(true)
-      }
-    })
+    // Another entity: show the skeleton, not the previous entity's versions
+    setLoaded(false)
+    fetchEntityVersions(entityKind, currentEntityId)
+      .catch(() => [] as EntityVersionRow[]) // a failed fetch hides the nav, as a family of one
+      .then((rows) => {
+        if (!cancelled) {
+          setVersions(rows)
+          setLoaded(true)
+        }
+      })
     return () => {
       cancelled = true
     }
@@ -98,6 +102,7 @@ export default function VersionNavigator({
           currentEntityId={currentEntityId}
           currentVersion={currentVersion}
           onVersionChange={onVersionChange}
+          knownVersions={versions}
         />
 
         <Tooltip>

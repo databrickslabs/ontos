@@ -471,8 +471,13 @@ export function BusinessLineageGraph({
 
   if (isLoading) {
     return (
-      <LoadingSkeleton label={t('common:businessLineage.loadingRelationships')}>
-        <GraphCanvasSkeleton height={className || 'h-[500px]'} />
+      // The loaded graph's container size (className, else h-[500px]); the skeleton fills it
+      <LoadingSkeleton
+        label={t('common:businessLineage.loadingRelationships')}
+        className={`overflow-hidden ${className || 'h-[500px]'}`}
+        contentClassName="h-full"
+      >
+        <GraphCanvasSkeleton fill />
       </LoadingSkeleton>
     );
   }

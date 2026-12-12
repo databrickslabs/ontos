@@ -5,6 +5,11 @@ lineage. This module adds, for the tables of one catalog at a time:
 
 - ``tags`` (``{tag_name: value}``, True for a tag without a value), from
   ``system.information_schema.table_tags``, in one statement per catalog;
+- the tags of each column: ``tags`` on every entry of ``columns``, and
+  ``column_tags`` (``{column: {tag_name: value}}``), from
+  ``system.information_schema.column_tags``, in one statement per catalog. The
+  DSL can't iterate ``columns``; rules count them with
+  ``COLUMNS_WITHOUT_TAG_COUNT('<key>')`` and ``TAGGED_COLUMN_COUNT('<key>')``;
 - ``upstream_count`` / ``downstream_count``: distinct source / target tables in
   ``system.access.table_lineage`` over the last ``LINEAGE_WINDOW_DAYS`` days,
   in one statement per catalog.
@@ -16,7 +21,7 @@ lineage. This module adds, for the tables of one catalog at a time:
   ``MAX_TABLE_READ_SECONDS`` per policy run, counted from the first read (the
   table listing and the LLM checks before it spend none of it).
 
-The two statements run on the SQL warehouse and are filtered by the catalog and
+The three statements run on the SQL warehouse and are filtered by the catalog and
 the schemas in scope, so a run reads only what its rule can see. A source that
 can't be read (no warehouse, no grant, a query error) leaves its fields out and
 records why in ``entity[UNAVAILABLE_KEY]``; the caller decides what a rule that
@@ -37,6 +42,7 @@ from src.common.uc_table_columns import KEY_FIELDS, key_column_fields
 logger = get_logger(__name__)
 
 TABLE_TAGS_SOURCE = 'system.information_schema.table_tags'
+COLUMN_TAGS_SOURCE = 'system.information_schema.column_tags'
 LINEAGE_SOURCE = 'system.access.table_lineage'
 
 # Lineage events older than this are not counted. system.access.table_lineage
@@ -46,16 +52,22 @@ LINEAGE_WINDOW_DAYS = 90
 
 # Field groups, each read by one statement, and the entity fields they give
 TAGS = 'tags'
+COLUMN_TAGS = 'column_tags'
 LINEAGE = 'lineage'
 KEYS = 'keys'
+# The functions that count tagged columns read ``column_tags``, set only when
+# this group is loaded
+COLUMN_TAG_FUNCTIONS = ('COLUMNS_WITHOUT_TAG_COUNT', 'TAGGED_COLUMN_COUNT')
 GROUP_FIELDS = {
     TAGS: ('tags',),
+    COLUMN_TAGS: ('column_tags',),
     LINEAGE: ('upstream_count', 'downstream_count'),
     KEYS: KEY_FIELDS,
 }
 TABLE_GET_SOURCE = 'unity_catalog.tables.get'
 GROUP_SOURCE = {
     TAGS: TABLE_TAGS_SOURCE,
+    COLUMN_TAGS: COLUMN_TAGS_SOURCE,
     LINEAGE: LINEAGE_SOURCE,
     KEYS: TABLE_GET_SOURCE,
 }
@@ -133,7 +145,8 @@ class SqlRunner(Protocol):
 def fields_read(*nodes: Any) -> Set[str]:
     """Entity fields the given DSL AST nodes read.
 
-    ``HAS_TAG`` / ``TAG`` read ``tags``; ``x.field`` reads ``field``.
+    ``HAS_TAG`` / ``TAG`` read ``tags``, the column tag counts read
+    ``column_tags``; ``x.field`` reads ``field``.
     """
     found: Set[str] = set()
     stack = [n for n in nodes if n is not None]
@@ -144,6 +157,8 @@ def fields_read(*nodes: Any) -> Set[str]:
         elif isinstance(node, FunctionCall):
             if node.name in ('HAS_TAG', 'TAG'):
                 found.add('tags')
+            elif node.name in COLUMN_TAG_FUNCTIONS:
+                found.add('column_tags')
             stack.extend(node.args)
         elif isinstance(node, BinaryOp):
             stack.extend((node.left, node.right))
@@ -177,7 +192,7 @@ def conditions_without(node: Any, fields: Iterable[str]) -> List[Any]:
 
 
 def groups_for_fields(fields: Iterable[str]) -> Set[str]:
-    """Field groups (TAGS / LINEAGE / KEYS) to load for the given fields."""
+    """Field groups (TAGS / COLUMN_TAGS / LINEAGE / KEYS) to load for the given fields."""
     return {FIELD_GROUP[f] for f in fields if f in FIELD_GROUP}
 
 
@@ -198,11 +213,7 @@ def _scope(catalog: str, schemas: Iterable[str]) -> Tuple[str, Dict[str, str]]:
 
 
 def tags_statement(catalog: str, schemas: Iterable[str]) -> Tuple[str, Dict[str, str]]:
-    """Table tags of the given schemas of one catalog.
-
-    Column tags are not read: no rule can reach them (the DSL has no
-    quantifier over ``columns``).
-    """
+    """Table tags of the given schemas of one catalog."""
     placeholders, params = _scope(catalog, schemas)
     # Both sides lowered, as in the lineage statement: the parameters are
     # lowercase and the system table may keep the names' case
@@ -210,6 +221,17 @@ def tags_statement(catalog: str, schemas: Iterable[str]) -> Tuple[str, Dict[str,
     statement = (
         f"SELECT schema_name, table_name, tag_name, tag_value "
         f"FROM {TABLE_TAGS_SOURCE} WHERE {where}"
+    )
+    return statement, params
+
+
+def column_tags_statement(catalog: str, schemas: Iterable[str]) -> Tuple[str, Dict[str, str]]:
+    """Column tags of the given schemas of one catalog."""
+    placeholders, params = _scope(catalog, schemas)
+    where = f"lower(catalog_name) = :catalog AND lower(schema_name) IN ({placeholders})"
+    statement = (
+        f"SELECT schema_name, table_name, column_name, tag_name, tag_value "
+        f"FROM {COLUMN_TAGS_SOURCE} WHERE {where}"
     )
     return statement, params
 
@@ -265,6 +287,30 @@ def apply_tag_rows(entities: List[Dict[str, Any]], rows: Iterable[Dict[str, Any]
         entity['tags'][row['tag_name']] = _tag_value(row.get('tag_value'))
 
 
+def apply_column_tag_rows(entities: List[Dict[str, Any]], rows: Iterable[Dict[str, Any]]) -> None:
+    """Set ``tags`` on every entry of each entity's ``columns`` (empty when it has
+    none), and ``column_tags`` on the entity: ``{column name: those tags}``.
+
+    Column names are matched without case, as Unity Catalog compares them.
+    """
+    by_column: Dict[Tuple[str, str, str], Dict[str, Any]] = {}
+    for entity in entities:
+        schema, table = _table_key(entity)
+        entity['column_tags'] = {}
+        for column in entity.get('columns') or []:
+            column['tags'] = {}
+            entity['column_tags'][column.get('name')] = column['tags']
+            by_column[(schema, table, str(column.get('name') or '').lower())] = column
+    for row in rows:
+        key = (str(row.get('schema_name') or '').lower(),
+               str(row.get('table_name') or '').lower(),
+               str(row.get('column_name') or '').lower())
+        column = by_column.get(key)
+        if column is None or not row.get('tag_name'):
+            continue
+        column['tags'][row['tag_name']] = _tag_value(row.get('tag_value'))
+
+
 def apply_lineage_rows(entities: List[Dict[str, Any]], rows: Iterable[Dict[str, Any]]) -> None:
     """Set ``upstream_count`` / ``downstream_count`` (0 for a table with no event)."""
     counts: Dict[Tuple[str, str], int] = {}
@@ -286,15 +332,16 @@ def mark_unavailable(entities: List[Dict[str, Any]], group: str, reason: str) ->
 
 
 def mark_tags_not_loaded(entity: Dict[str, Any]) -> Dict[str, Any]:
-    """Mark ``tags`` unavailable (``not_loaded``) on a UC object whose tags aren't read.
+    """Mark ``tags`` and ``column_tags`` unavailable (``not_loaded``) on a UC
+    object whose tags aren't read.
 
     Only tables and views get their governed tags. Without the marker, a
     catalog or schema would have no ``tags`` and ``NOT HAS_TAG('x')`` would pass
     it; with it, a rule reading tags reports it as not evaluated.
     """
-    entity.setdefault(UNAVAILABLE_KEY, {})['tags'] = {
-        'source': NOT_LOADED_SOURCE, 'reason': REASON_NOT_LOADED,
-    }
+    missing = entity.setdefault(UNAVAILABLE_KEY, {})
+    for field in ('tags', 'column_tags'):
+        missing[field] = {'source': NOT_LOADED_SOURCE, 'reason': REASON_NOT_LOADED}
     return entity
 
 
@@ -537,7 +584,7 @@ def enrich_catalog_tables(
 ) -> None:
     """Add the fields of ``groups`` to the table entities of one catalog, in place.
 
-    One statement per SQL group (tags, lineage), scoped to the schemas of
+    One statement per SQL group (tags, column tags, lineage), scoped to the schemas of
     ``entities``; without a runner, or when a statement fails, the group's
     fields are left out and marked unavailable with the reason. The key
     columns (KEYS) are read per table with ``table_reader`` (see
@@ -550,6 +597,7 @@ def enrich_catalog_tables(
     schemas = {str(e.get('schema') or '') for e in entities}
     steps = (
         (TAGS, tags_statement, apply_tag_rows),
+        (COLUMN_TAGS, column_tags_statement, apply_column_tag_rows),
         (LINEAGE, lineage_statement, apply_lineage_rows),
     )
     for group, build, apply in steps:

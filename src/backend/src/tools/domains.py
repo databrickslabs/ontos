@@ -30,6 +30,7 @@ class SearchDomainsTool(BaseTool):
     """Search for data domains via the shared, tokenized search index."""
 
     name = "search_domains"
+    alternative_scopes = ("search:read",)  # #1871
     category = "organization"
     description = (
         "Search data domains by name or description. Use FEW BROAD terms, not full "

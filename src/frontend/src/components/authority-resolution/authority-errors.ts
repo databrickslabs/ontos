@@ -12,6 +12,8 @@ export const STATUS_CONFLICT_REASONS = [
   'ceiling_exceeded',
   'affirmations_missing',
   'affirmations_stale',
+  'functions_missing',
+  'policy_changed',
   'transition_not_allowed',
 ] as const;
 
@@ -76,6 +78,11 @@ export function authorityErrorMessage(
       return t('policy.errors.invalid', { field: typeof params?.field === 'string' ? params.field : 'a field' });
     case 'authority_status_conflict': {
       const reason = typeof params?.reason === 'string' ? params.reason : '';
+      if (reason === 'functions_missing') {
+        const missing = Array.isArray(params?.missing_functions) ? params.missing_functions : [];
+        const functions = missing.map((f) => t(`details.functionNames.${String(f)}`)).join(', ');
+        return t('errors.statusConflict.functions_missing', { functions });
+      }
       return (STATUS_CONFLICT_REASONS as readonly string[]).includes(reason)
         ? t(`errors.statusConflict.${reason}`)
         : fallback;

@@ -82,6 +82,10 @@ export default function CreateAuthorityRelationDialog({ open, onOpenChange, onCr
   const [paramRows, setParamRows] = useState<ParamRow[]>([]);
   const [ruleItems, setRuleItems] = useState<ItemDraft[]>([]);
   const [dnaMax, setDnaMax] = useState('0.3');
+  // Admin-only maximum age of the measurement in days; blank = the app setting.
+  const [dnaMaxAge, setDnaMaxAge] = useState('');
+  // Admin-only policy-basis override; '' = the app setting.
+  const [basisMode, setBasisMode] = useState<string>('');
   const [criteriaRows, setCriteriaRows] = useState<CriterionRow[]>([]);
   const [evidenceDraft, setEvidenceDraft] = useState<EvidenceSliceDraft>(newEvidenceSliceDraft());
   // The per-AR ADM schema override (Admin-only to change), and the shared schema it falls back to.
@@ -114,6 +118,8 @@ export default function CreateAuthorityRelationDialog({ open, onOpenChange, onCr
   const dnaMaxNumber = dnaMax.trim() === '' ? 0.3 : Number(dnaMax);
   const dnaMaxValid = Number.isFinite(dnaMaxNumber) && dnaMaxNumber >= 0 && dnaMaxNumber <= 1;
   const dnaMaxError = !dnaMaxValid || dnaServerError;
+  const dnaMaxAgeNumber = dnaMaxAge.trim() === '' ? null : Number(dnaMaxAge);
+  const dnaMaxAgeValid = dnaMaxAgeNumber === null || (Number.isInteger(dnaMaxAgeNumber) && dnaMaxAgeNumber >= 1 && dnaMaxAgeNumber <= 3650);
   // Picker catalog, keyed by (entity_type, search-term). The dialog debounces
   // searches per row so the picker stays cheap even with 100s of concepts.
   const [refCandidates, setRefCandidates] = useState<Record<string, EntityRefCandidate[]>>({});
@@ -204,6 +210,8 @@ export default function CreateAuthorityRelationDialog({ open, onOpenChange, onCr
       setParamRows(paramRowsFrom(relation.domain_context));
       setRuleItems(itemsFromRule(relation.rule));
       setDnaMax(relation.dna_max_threshold != null ? String(relation.dna_max_threshold) : '0.3');
+      setDnaMaxAge(relation.dna_max_age_days != null ? String(relation.dna_max_age_days) : '');
+      setBasisMode(relation.authority_basis_enforcement ?? '');
       setCriteriaRows(rowsFromCriteria(relation.criteria));
       setEvidenceDraft(relation.evidence_slice
         ? draftFromEvidenceSlice(relation.evidence_slice)
@@ -319,6 +327,10 @@ export default function CreateAuthorityRelationDialog({ open, onOpenChange, onCr
       toast({ title: t('criteria.errors.weightInvalid'), variant: 'destructive' });
       return;
     }
+    if (isAdmin && !dnaMaxAgeValid) {
+      toast({ title: t('errors.dnaMaxAgeRange'), variant: 'destructive' });
+      return;
+    }
     if (!dnaMaxValid) {
       toast({ title: t('errors.dnaMaxRange'), variant: 'destructive' });
       return;
@@ -366,6 +378,8 @@ export default function CreateAuthorityRelationDialog({ open, onOpenChange, onCr
       evidence_slice: evidenceSliceFromDraft(evidenceDraft),
       adm_schema_override: admOverridePayload,
       dna_max_threshold: dnaMaxNumber,
+      dna_max_age_days: isAdmin ? dnaMaxAgeNumber : (relation?.dna_max_age_days ?? null),
+      authority_basis_enforcement: isAdmin ? (basisMode || null) : (relation?.authority_basis_enforcement ?? null),
       domain_ids: domainIds,
       primary_domain_id: primaryDomainId,
       owner_team_id: ownerTeamId,
@@ -924,6 +938,41 @@ export default function CreateAuthorityRelationDialog({ open, onOpenChange, onCr
               className="max-w-[200px]"
             />
             {dnaMaxError && <p className="text-xs text-destructive">{t('errors.dnaMaxRange')}</p>}
+          </div>
+
+          <div className="space-y-1 pt-2">
+            <Label htmlFor="ar-dna-max-age">{t('editor.labels.dnaMaxAge')}</Label>
+            <Input
+              id="ar-dna-max-age"
+              type="number"
+              min={1}
+              max={3650}
+              value={dnaMaxAge}
+              onChange={(e) => setDnaMaxAge(e.target.value)}
+              disabled={!isAdmin || locked}
+              aria-invalid={!dnaMaxAgeValid || undefined}
+              placeholder={t('editor.fields.dnaMaxAge.placeholder')}
+              className="max-w-[200px]"
+            />
+            <p className="text-xs text-muted-foreground">{t('editor.hints.dnaMaxAge')}</p>
+            {!dnaMaxAgeValid && <p className="text-xs text-destructive">{t('errors.dnaMaxAgeRange')}</p>}
+          </div>
+
+          <div className="space-y-1 pt-2">
+            <Label htmlFor="ar-basis-enforcement">{t('editor.labels.basisEnforcement')}</Label>
+            <select
+              id="ar-basis-enforcement"
+              className="flex h-9 w-full max-w-[320px] rounded-md border border-input bg-background px-3 py-1 text-sm disabled:opacity-50"
+              value={basisMode}
+              disabled={!isAdmin || locked}
+              onChange={(e) => setBasisMode(e.target.value)}
+            >
+              <option value="">{t('editor.basisEnforcement.appSetting')}</option>
+              <option value="off">{t('appSettings.basis.options.off')}</option>
+              <option value="conditional">{t('appSettings.basis.options.conditional')}</option>
+              <option value="strict">{t('appSettings.basis.options.strict')}</option>
+            </select>
+            <p className="text-xs text-muted-foreground">{t('editor.hints.basisEnforcement')}</p>
           </div>
         </div>
 

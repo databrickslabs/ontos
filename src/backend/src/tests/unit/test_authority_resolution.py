@@ -29,6 +29,7 @@ from src.controller.authority_resolution_manager import (
     AuthorityResolutionManager,
     VERDICT_APPROVED,
     VERDICT_DENIED,
+    VERDICT_INDETERMINATE,
 )
 from src.db_models.authority_resolution import AuthorityRelationDb, AuthorityCriterionDb
 from src.db_models.compliance import CompliancePolicyDb
@@ -1322,7 +1323,7 @@ def test_request_cannot_spoof_ref_namespace(db_session):
     out = mgr.resolve(db_session, "spoof-gate",
                       {"actor_identity": "me", "ref_actor_identity": "me"},
                       record=False, require_active=False)
-    assert out["verdict"] == VERDICT_DENIED
+    assert out["verdict"] == VERDICT_INDETERMINATE
 
 
 def test_app_sp_auth_bypasses_caller_identity(db_session):
@@ -2121,3 +2122,12 @@ def test_mcp_tools_never_pass_the_callers_client_as_the_app_sp(monkeypatch):
     asyncio.run(tools_mod.ResolveAuthorityTool().execute(ctx, ar_id="x"))
     asyncio.run(tools_mod.FindAuthorityForConceptTool().execute(ctx, concept_iri="urn:c"))
     assert seen == {"resolve": app_sp, "find": app_sp}
+
+
+@pytest.fixture(autouse=True)
+def _basis_gate_off(db_session):
+    """These tests check rules and the lifecycle, not the policy basis. The gate is off here; its own
+    tests (test_authority_basis_gate.py) set the mode they need."""
+    from src.db_models.app_settings import AppSettingDb as _AppSettingDb
+    db_session.add(_AppSettingDb(key="authority_basis_enforcement", value="off"))
+    db_session.commit()

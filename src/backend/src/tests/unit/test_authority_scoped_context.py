@@ -499,3 +499,12 @@ def test_rule_errors_are_coded_so_routes_answer_400():
         authority_rule.compile_rule({"permission": {"constraint": [
             {"leftOperand": "arf:market", "operator": "noSuchOperator", "rightOperand": "DE"}]}})
     assert e.value.code == "authority_invalid"
+
+
+@pytest.fixture(autouse=True)
+def _basis_gate_off(db_session):
+    """These tests check rules and the lifecycle, not the policy basis. The gate is off here; its own
+    tests (test_authority_basis_gate.py) set the mode they need."""
+    from src.db_models.app_settings import AppSettingDb as _AppSettingDb
+    db_session.add(_AppSettingDb(key="authority_basis_enforcement", value="off"))
+    db_session.commit()

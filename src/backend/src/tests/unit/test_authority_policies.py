@@ -22,6 +22,7 @@ from src.controller.authority_policy_manager import AuthorityPolicyManager, Auth
 from src.controller.authority_resolution_manager import (
     AuthorityResolutionManager,
     VERDICT_APPROVED,
+    VERDICT_CONDITIONAL,
     VERDICT_DENIED,
 )
 from src.models.authority_policy import AuthorityPolicyCreate, AuthorityPolicyUpdate, PolicyClause
@@ -210,25 +211,36 @@ def test_dropping_the_reference_drops_its_clause_labels(db_session, mgrs):
 # ------------------------------------------------------------ no enforcement
 
 @pytest.mark.parametrize("state", ["expired", "not_yet", "open"])
-def test_a_reference_outside_its_window_does_not_change_resolve(db_session, mgrs, state):
+def test_a_reference_outside_its_window_is_gated_by_the_basis_setting(db_session, mgrs, state):
+    """The reference is still metadata, but the basis gate (app setting ``conditional`` by default)
+    makes an approval on an expired or not-yet-valid reference conditional. An Admin's ``off``
+    override restores the approval (the pre-gate behaviour)."""
     rm, pm = mgrs
     start = NOW + timedelta(days=5) if state == "not_yet" else NOW - timedelta(days=10)
     end = NOW - timedelta(days=1) if state == "expired" else None
     ar = _ar(rm, db_session, _policy(pm, db_session, start=start, end=end))
     out = _resolve(rm, db_session, ar, {"value": 1})
-    assert out["verdict"] == VERDICT_APPROVED
     assert out["policy"]["authority_policy_id"] == ar.authority_policy_id
+    if state == "open":
+        assert out["verdict"] == VERDICT_APPROVED
+    else:
+        assert out["verdict"] == VERDICT_CONDITIONAL
+        assert [d["duty"] for d in out["pending_duties"]] == ["confirm_basis_exception"]
+    rm.update_relation(db_session, ar.id, AuthorityRelationUpdate(authority_basis_enforcement="off"),
+                       caller_is_admin=True)
+    assert _resolve(rm, db_session, ar, {"value": 1})["verdict"] == VERDICT_APPROVED
 
 
 def test_an_ar_citing_an_expired_reference_still_activates_and_stays_active(db_session, mgrs):
     """Nothing gates on the reference: no policy_not_in_force, no needs_review on expiry."""
     rm, pm = mgrs
-    p = _policy(pm, db_session, start=NOW - timedelta(days=10), end=NOW + timedelta(days=1))
+    p = _policy(pm, db_session, start=NOW - timedelta(days=10), end=NOW - timedelta(days=1))
     ar = _ar(rm, db_session, p)
     ar.status = "active"
     db_session.flush()
-    # The expiry has passed; nothing flags the AR, and resolve still approves.
-    assert _resolve(rm, db_session, ar, {"value": 1})["verdict"] == VERDICT_APPROVED
+    # The expiry has passed; nothing flags the AR. Resolve asks for a basis exception (the default
+    # conditional mode) rather than approving outright.
+    assert _resolve(rm, db_session, ar, {"value": 1})["verdict"] == VERDICT_CONDITIONAL
     db_session.refresh(ar)
     assert ar.status == "active"
 

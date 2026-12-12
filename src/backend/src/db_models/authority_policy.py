@@ -51,3 +51,6 @@ class AuthorityPolicyDb(Base):
     created_by = Column(String, nullable=True)
     created_at = Column(DateTime(timezone=True), default=datetime.utcnow, nullable=False)
     updated_at = Column(DateTime(timezone=True), default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+    # When a definition-relevant part of the reference last changed (its window, or a new version):
+    # the measurement of an AR citing it must postdate this (A5). Backfilled from updated_at/created_at.
+    definition_changed_at = Column(DateTime(timezone=True), nullable=True)

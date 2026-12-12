@@ -167,6 +167,35 @@ describe('AuthorityRelationDetails', () => {
     expect(await screen.findByText(tr('dna.legacyNote'))).toBeInTheDocument();
   });
 
+  it('shows the sample by observation status, what was left out and the structural score for a DNA run', async () => {
+    mockGet.mockImplementation(async (url: string) => {
+      if (url.endsWith(`/relations/${RELATION_ID}`)) return { data: { ...relation, editable: true } };
+      if (url.includes('dna-runs')) return { data: [{
+        id: 'run-1', status: 'succeeded', magnitude: 0.2, direction: 'positive', sampled_count: 4, divergent_count: 1,
+        instruments: ['decision_log'],
+        disclosure: {
+          sampled: 4,
+          observation_status: { REPORTED: 2, CORROBORATED: 1, DISPUTED: 1, UNRECORDED: 0 },
+          excluded: { not_contributing: 7, out_of_scope: 0 },
+          skipped_by_checks: { missing_operand: 1, unknown_actor_rows: 1, fact_gap_rows: 0 },
+        },
+        structural: { score: 0.4, missing: ['object', 'evidence_slice'], items: [] },
+      }] };
+      if (url.includes('review-tracking')) return { data: { relation_id: RELATION_ID, reviews: [], workflows: [] } };
+      return { data: [] };
+    });
+    renderDetails();
+
+    expect(await screen.findByText(i18n.t('authority-resolution:details.dnaDisclosure.sample',
+      { statuses: 'REPORTED 2, CORROBORATED 1, DISPUTED 1, UNRECORDED 0' }))).toBeInTheDocument();
+    expect(await screen.findByText(i18n.t('authority-resolution:details.dnaDisclosure.excluded',
+      { notContributing: 7, outOfScope: 0 }))).toBeInTheDocument();
+    expect(await screen.findByText(i18n.t('authority-resolution:details.dnaDisclosure.skipped',
+      { missingOperand: 1, unknownActor: 1, factGaps: 0 }))).toBeInTheDocument();
+    expect(await screen.findByText(i18n.t('authority-resolution:details.dnaStructural',
+      { score: '0.40', missing: 'a governed object, an evidence slice' }))).toBeInTheDocument();
+  });
+
   it('maps a coded status conflict on activate to the translated reason', async () => {
     mockPost.mockResolvedValue({
       data: {}, error: 'Affirmations are stale', errorCode: 'authority_status_conflict',

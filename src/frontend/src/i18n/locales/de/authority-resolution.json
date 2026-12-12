@@ -1,9 +1,14 @@
 {
+  "duties": {
+    "confirm_basis_exception": "Eine Ausnahme zur Richtlinienbasis erfassen oder eine aktuelle Richtlinienreferenz angeben.",
+    "cite_or_confirm_basis": "Eine aktuelle Richtlinienreferenz angeben oder eine Ausnahme zur Richtlinienbasis erfassen.",
+    "remeasure_dna": "Den DNA-Koeffizienten auf der aktuellen Definition neu messen."
+  },
   "title": {
     "main": "Authority Resolution"
   },
   "list": {
-    "description": "Erstellen Sie Authority Relations (ARF), die weiche Entscheidungsbefugnis explizit und für Agenten aufrufbar machen. Jede Relation trägt einen DNA-Coefficient — ein Divergenzmaß, bei dem 0,0 der beste Wert ist — berechnet aus gebundener Evidenz. Sie wird erst aktiv, wenn sie innerhalb ihres Schwellenwerts liegt und vollständig bestätigt ist.",
+    "description": "Erstellen Sie Authority Relations (ARF), die weiche Entscheidungsbefugnis explizit und für Agenten aufrufbar machen. Jede Relation trägt einen DNA-Coefficient (nur Entscheidungsprotokoll) – ein Abweichungsmaß, bei dem 0,0 am besten ist –, der aus den gebundenen Evidenzen berechnet wird, und wird erst aktiv, wenn er innerhalb seiner Schwelle liegt und vollständig bestätigt ist.",
     "buttonNew": "Neue Authority Relation",
     "buttonDeleteSelected": "Ausgewählte löschen ({{count}})",
     "columnDnaco": "DNAco",
@@ -38,9 +43,9 @@
     "tileUsage": "Nutzung",
     "tileApproved": "Genehmigt",
     "tileDenied": "Abgelehnt",
-    "tileDnaco": "DNA-Coefficient",
+    "tileDnaco": "DNA-Coefficient (nur Entscheidungsprotokoll)",
     "tileDnacoHint": "0,0 ist der beste Wert",
-    "activationRequires": "Die Aktivierung erfordert, dass der DNA-Coefficient gemessen wurde und innerhalb seiner Obergrenze ({{threshold}}) liegt und dass alle erforderlichen Bestätigungen abgeschlossen sind{{affirmed}}.",
+    "activationRequires": "Die Aktivierung erfordert, dass der DNA-Coefficient (nur Entscheidungsprotokoll) gemessen wurde und innerhalb seiner Obergrenze ({{threshold}}) liegt und alle erforderlichen Bestätigungen abgeschlossen sind{{affirmed}}.",
     "notYetFullyAffirmed": "(noch nicht vollständig bestätigt)",
     "cardApprovers": "Genehmiger (N-funktionales Gate)",
     "noApprovers": "Keine Genehmiger definiert.",
@@ -57,7 +62,7 @@
     "linkOpenReview": "Überprüfung öffnen",
     "notStarted": "nicht gestartet",
     "cardHistory": "Verlauf",
-    "dnaRunsSection": "DNA-Coefficient-Läufe",
+    "dnaRunsSection": "DNA-Coefficient-Läufe (nur Entscheidungsprotokoll)",
     "dnaRunResult": "{{divergent}}/{{total}} divergent",
     "decisionsSection": "Letzte Entscheidungen",
     "cardRelation": "Authority Relation",
@@ -107,11 +112,12 @@
     "testContextValuePlaceholder": "Wert",
     "testContextAdd": "Kontextschlüssel hinzufügen",
     "testPendingDuties": "Offene Pflichten",
+    "testMissingFields": "Fehlende Anfragefelder:",
     "testScopeCheck": "Prüfung des Geltungsbereichs",
     "testScopeMissing": "fehlt",
     "affirmedEarlierDraft": "Für einen älteren Entwurf bestätigt",
     "dnaStale": "Für einen älteren Entwurf gemessen; neu berechnen",
-    "cardDnaco": "DNA-Coefficient",
+    "cardDnaco": "DNA-Coefficient (nur Entscheidungsprotokoll)",
     "dnaMeasuredAt": "Gemessen",
     "labelEvidenceSlice": "Evidenz-Auswahl",
     "noEvidenceSlice": "Keine Evidenz-Auswahl festgelegt.",
@@ -128,6 +134,22 @@
       "business": "fachlich",
       "technical": "technisch",
       "governance": "Governance"
+    },
+    "dnaDisclosure": {
+      "sample": "Stichprobe nach Beobachtungsstatus: {{statuses}}.",
+      "excluded": "Aus der Messung ausgeschlossen: {{notContributing}} ohne DNA-Beitrag, {{outOfScope}} außerhalb des Geltungsbereichs.",
+      "unknown": "unbekannt",
+      "skipped": "Von Prüfungen übersprungen: {{missingOperand}} Zeilen ohne Operanden ({{unknownActor}} mit unbekanntem Akteur, {{factGaps}} mit Faktenlücken; diese können sich überschneiden).",
+      "none": "keine"
+    },
+    "dnaStructural": "Strukturelle Vollständigkeit (nur Anzeige): Wert {{score}}; fehlend: {{missing}}.",
+    "structuralNone": "nichts",
+    "structuralItems": {
+      "justification": "eine dokumentierte Grundlage",
+      "object": "ein gesteuertes Objekt",
+      "evidence_slice": "eine Evidenz-Auswahl",
+      "decision_check": "eine aktivierte Prüfung oder Regel",
+      "approver": "ein Genehmiger"
     }
   },
   "conceptLinks": {
@@ -145,6 +167,7 @@
   "verdict": {
     "approved": "Genehmigt",
     "denied": "Abgelehnt",
+    "indeterminate": "Unbestimmt",
     "conflict": "Konflikt",
     "no_authority": "Keine Befugnis",
     "error": "Fehler",
@@ -208,15 +231,19 @@
       "dayOfWeek": "Wochentag",
       "minuteOfHour": "Minute der Stunde",
       "recomputeFrequency": "Häufigkeit der Neuberechnung",
-      "dnaMaxThreshold": "Maximaler DNA-Coefficient für die Aktivierung",
-      "admSchemaOverride": "Schema-Überschreibung (catalog.schema)"
+      "dnaMaxThreshold": "Maximaler DNA-Coefficient (nur Entscheidungsprotokoll) für die Aktivierung",
+      "admSchemaOverride": "Schema-Überschreibung (catalog.schema)",
+      "basisEnforcement": "Durchsetzung der Richtlinien-Grundlage",
+      "dnaMaxAge": "Maximales Alter der Messung des DNA-Coefficient (nur Entscheidungsprotokoll) (Tage)"
     },
     "hints": {
       "slug": "Stabiler Schlüssel, mit dem Agenten dieses AR aufrufen. Wird von allen Versionen der Familie geteilt.",
       "authorityRelation": "Das ARF-Tupel: <strong>Wer</strong> (Akteursrolle + Signaturidentität) darf welche <strong>Aktion</strong> auf welchem <strong>Objekt</strong> ausführen.",
-      "dnaMaxThreshold": "Die Divergenz-Obergrenze. Der DNA-Coefficient misst, wie stark vergangene Entscheidungen von dieser Regel <strong>abweichen</strong> (0,0 = perfekte Übereinstimmung, höher = schlechter). Das AR kann nur aktiviert werden, solange der gemessene Wert höchstens dieser Obergrenze entspricht; ein aktives AR, das später darüber driftet, wird automatisch als <strong>Überprüfung erforderlich</strong> markiert.",
+      "dnaMaxThreshold": "Die Divergenz-Obergrenze. Der DNA-Coefficient (nur Entscheidungsprotokoll) misst, wie stark vergangene Entscheidungen von dieser Regel <strong>abweichen</strong> (0,0 = perfekte Übereinstimmung, höher = schlechter). Die AR kann nur aktiviert werden, solange ihr gemessener Wert bei oder unter dieser Obergrenze liegt; eine aktive AR, die später darüber driftet, wird automatisch als <strong>Überprüfung erforderlich</strong> markiert.",
       "mcpResolverCredentials": "<strong>OBO:</strong> MCP-Tools laufen mit den eigenen Berechtigungen des Aufrufers; ein Aufrufer ohne weitergeleitetes Token erhält no_authority. <strong>Service Principal der App:</strong> Tools laufen für jeden Aufrufer als die Ontos-App, sodass das Ergebnis nicht mehr davon abhängt, wer fragt. Verwenden Sie dies nur, wenn das Tool Daten sehen muss, die Aufrufer nicht sehen können.",
-      "mcpNoCallerToken": "Es wurde kein Aufrufer-Token weitergeleitet, daher wurde diese Liste als Service Principal der Ontos-App abgerufen. Aufrufer eines OBO-authentifizierten AR haben möglicherweise keinen Zugriff auf diese Dienste."
+      "mcpNoCallerToken": "Es wurde kein Aufrufer-Token weitergeleitet, daher wurde diese Liste als Service Principal der Ontos-App abgerufen. Aufrufer eines OBO-authentifizierten AR haben möglicherweise keinen Zugriff auf diese Dienste.",
+      "basisEnforcement": "Nur Administratoren. Überschreibt die Anwendungseinstellung für diese Authority Relation: was eine abgelaufene, noch nicht gültige oder ersetzte Richtlinien-Referenz mit einer Entscheidung macht.",
+      "dnaMaxAge": "Nur Administratoren. Leer verwendet die Anwendungseinstellung. Eine Genehmigung auf einer älteren Messung wird an eine erneute Messung gebunden und ist damit bedingt."
     },
     "sections": {
       "authorityRelation": "Authority Relation",
@@ -227,7 +254,7 @@
       "requires": "Erfordert",
       "resourceRefs": "Ressourcenreferenzen",
       "mcpResolverCredentials": "MCP-Resolver-Zugangsdaten",
-      "dnaSchedule": "DNA-Coefficient-Zeitplan",
+      "dnaSchedule": "Zeitplan des DNA-Coefficient (nur Entscheidungsprotokoll)",
       "tags": "Tags",
       "ownership": "Verantwortung & Projekt",
       "rule": "Regel (ODRL)",
@@ -236,15 +263,15 @@
       "admSchema": "ADM-Schema"
     },
     "sectionDescriptions": {
-      "decisionCriteria": "Prüfungen, die das Gate nach der Regel durchsetzt (und gegen die der DNA-Coefficient Abweichungen misst). Jede ist ein wiederverwendbarer <strong>Compliance Check</strong>.",
+      "decisionCriteria": "Prüfungen, die das Gate nach der Regel durchsetzt (und gegen die der DNA-Coefficient (nur Entscheidungsprotokoll) Abweichungen misst). Jede ist eine wiederverwendbare <strong>Compliance Check</strong>.",
       "participants": "Das N-funktionale Gate und die Überprüfung. <strong>Genehmiger</strong> zählen zum Bestätigungs-Gate. <strong>Prüfer</strong> werden im Überprüfungsprozess befragt, um zu bestätigen, dass die Relation die Realität abbildet. Ein Principal kann beides sein.",
       "requires": "Vorausgesetzte ARs: Jedes muss <strong>genehmigt</strong> aufgelöst werden, bevor dieses entscheidet. Schlüssel ist der Familien-Slug (nicht die Version), damit dieses AR weiterhin funktioniert, wenn eine Voraussetzung eine neue Version erhält. Zum Speichern muss dieses AR einen eigenen Slug haben.",
       "resourceRefs": "Woher Feldwerte stammen. Statt eines einfachen Literals hinterlegen Sie ein kanonisches Feld (<code>actor_identity</code>, <code>object_id</code>, <code>domain_context.{{keyPlaceholder}}</code>) mit einem typisierten Verweis. Eine <strong>Ontos-Entität</strong>-Referenz wird zur Auswertungszeit erneut gegen den Wissensgraphen aufgelöst, sodass der Wert aktuell bleibt, wenn sich das zugrunde liegende Konzept, Produkt oder die Domäne ändert. <strong>MCP-Tool</strong>-Referenzen rufen zur Entscheidungszeit einen Unity Catalog MCP-Dienst auf; Kriterien können mit dem aufgelösten Wert als <code>obj.ref_{{fieldPlaceholder}}</code> vergleichen (Punkte werden zu Unterstrichen, z. B. <code>obj.ref_actor_identity</code>).",
-      "dnaSchedule": "Wie oft der DNA-Coefficient gegen die Evidenzquellen neu berechnet wird.",
+      "dnaSchedule": "Wie oft der DNA-Coefficient (nur Entscheidungsprotokoll) gegen die Evidenzquellen neu berechnet wird.",
       "domainContext": "Der begrenzte Geltungsbereich dieser Befugnis und ihre Parameter. Eine Anfrage außerhalb des Geltungsbereichs erhält no_authority; Regel und Prüfungen lesen die Parameter als ctx.<key>.",
       "rule": "Was die Befugnis erlaubt, als ODRL: <strong>Bedingungen</strong>, die gelten müssen, noch zu erfüllende <strong>Pflichten</strong> (bis dahin ist die Entscheidung <strong>bedingt</strong>, z. B. eine Mitgenehmigung) und <strong>Verbote</strong>. Mit Werten oder Variablen vergleichen (<code>ctx.threshold</code>, <code>req.market</code>).",
       "justification": "Die Richtlinien-Referenz, auf die sich diese Authority Relation stützt. Die Gültigkeit wird angezeigt, nicht erzwungen. Klauselbezeichnungen sind Freitext; Regel und Prüfungen können sie zitieren.",
-      "evidenceSlice": "Die vergangenen Entscheidungen, gegen die der DNA-Coefficient gemessen wird: die ADM-Beobachtungen für diese <strong>Aktionscodes</strong> im Zeitfenster. Jede Beobachtung wird aus dem gemeinsamen ADM-Schema gelesen (oder aus der Überschreibung dieser AR).",
+      "evidenceSlice": "Die vergangenen Entscheidungen, gegen die der DNA-Coefficient (nur Entscheidungsprotokoll) gemessen wird: die ADM-Beobachtungen für diese <strong>Aktionscodes</strong> im Zeitfenster. Jede Beobachtung wird aus dem gemeinsamen ADM-Schema gelesen (oder aus der Überschreibung dieser AR).",
       "admSchema": "Das gemeinsame ADM-Schema ist der Standard für jede Authority Relation. Ein Administrator kann es für diese AR überschreiben. Die Überschreibung wird beim Speichern auf Konformität geprüft."
     },
     "fields": {
@@ -272,7 +299,10 @@
       "ownerTeam": "Verantwortliches Team",
       "project": "Projekt",
       "noTeam": "Kein Team",
-      "noProject": "Kein Projekt"
+      "noProject": "Kein Projekt",
+      "dnaMaxAge": {
+        "placeholder": "Anwendungseinstellung"
+      }
     },
     "affirmations": {
       "selectRoleLabel": "Rolle auswählen…",
@@ -361,10 +391,13 @@
         "windowDaysRange": "Geben Sie eine ganze Anzahl von Tagen von {{min}} bis {{max}} ein.",
         "sampleSizeRange": "Geben Sie eine ganze Zahl von {{min}} bis {{max}} ein."
       }
+    },
+    "basisEnforcement": {
+      "appSetting": "Anwendungseinstellung verwenden"
     }
   },
   "criteria": {
-    "description": "Abgeleitete und aggregierte Prädikate, die die Regel nicht ausdrückt. Das Gate genehmigt nur, wenn jede Prüfung besteht; eine Prüfung, die bei einer früheren Entscheidung fehlschlägt, zählt als Abweichung im DNA-Coefficient, gewichtet und vorzeichenbehaftet nach ihrer Richtung. Regeln lesen die Anfrage als obj.<field> / req.<key> und die Parameter als ctx.<param>.",
+    "description": "Abgeleitete und aggregierte Prädikate, die die Regel nicht ausdrückt. Das Gate genehmigt nur, wenn jede Prüfung besteht; eine Prüfung, die bei einer vergangenen Entscheidung fehlschlägt, zählt als Abweichung im DNA-Coefficient (nur Entscheidungsprotokoll), gewichtet und mit Vorzeichen gemäß ihrer Richtung. Regeln lesen die Anfrage als obj.<field> / req.<key> und die Parameter als ctx.<param>.",
     "mode": {
       "raw": "Rohes ASSERT"
     },
@@ -460,7 +493,7 @@
       "saturday": "Samstag"
     },
     "descriptions": {
-      "off": "Keine automatische Neuberechnung. Der DNA-Coefficient wird nur aktualisiert, wenn Sie auf Berechnen klicken oder die AR bearbeiten.",
+      "off": "Keine automatische Neuberechnung. Der DNA-Coefficient (nur Entscheidungsprotokoll) wird nur aktualisiert, wenn Sie auf Berechnen klicken oder die AR bearbeiten.",
       "custom": "Benutzerdefinierter Zeitplan: <code>{{cron}}</code>",
       "scheduled": "Der geplante Neuberechnungsjob führt sie in diesem Takt aus (gespeichert als <code>{{cron}}</code>)."
     },
@@ -520,7 +553,7 @@
       },
       "statusChange": {
         "title": "Status ändern",
-        "description": "Führt diese Authority Relation durch ihren Lebenszyklus. Die Aktivierung erfordert, dass der DNA-Coefficient innerhalb seiner Obergrenze gemessen wurde und alle erforderlichen Bestätigungen abgeschlossen sind."
+        "description": "Führt diese Authority Relation durch ihren Lebenszyklus. Die Aktivierung erfordert, dass der DNA-Coefficient (nur Entscheidungsprotokoll) innerhalb seiner Obergrenze gemessen wurde und alle erforderlichen Bestätigungen abgeschlossen sind."
       }
     },
     "dialog": {
@@ -774,13 +807,16 @@
     "dnaMaxRange": "Geben Sie einen Wert zwischen 0 und 1 ein.",
     "statusConflict": {
       "no_enabled_checks": "Füge vor einer Statusänderung mindestens ein aktives Kriterium hinzu.",
-      "not_measured": "Messen Sie den DNA-Coefficient, bevor Sie den Status ändern.",
-      "dna_stale": "Der DNA-Coefficient wurde für einen älteren Entwurf gemessen. Berechnen Sie ihn zuerst neu.",
-      "ceiling_exceeded": "Der DNA-Coefficient liegt über der Obergrenze. Erhöhen Sie die Obergrenze oder verringern Sie die Abweichung.",
+      "not_measured": "Messen Sie den DNA-Coefficient (nur Entscheidungsprotokoll), bevor Sie den Status ändern.",
+      "dna_stale": "Der DNA-Coefficient (nur Entscheidungsprotokoll) wurde für einen älteren Entwurf gemessen. Berechnen Sie ihn zuerst neu.",
+      "ceiling_exceeded": "Der DNA-Coefficient (nur Entscheidungsprotokoll) liegt über der Obergrenze. Erhöhen Sie die Obergrenze oder verringern Sie die Abweichung.",
       "affirmations_missing": "Jeder erforderliche Teilnehmer muss bestätigen, bevor sich der Status ändert.",
       "affirmations_stale": "Die Bestätigungen beziehen sich auf einen älteren Entwurf. Bestätigen Sie die aktuelle Definition erneut.",
-      "transition_not_allowed": "Diese Statusänderung ist vom aktuellen Status aus nicht erlaubt."
-    }
+      "transition_not_allowed": "Diese Statusänderung ist vom aktuellen Status aus nicht erlaubt.",
+      "functions_missing": "Die Aktivierung braucht eine Bestätigung aus jeder Funktion. Fehlend: {{functions}}.",
+      "policy_changed": "Eine zitierte Richtlinien-Referenz wurde nach der Messung geändert. Messen Sie diese Definition erneut."
+    },
+    "dnaMaxAgeRange": "Geben Sie eine ganze Anzahl von Tagen zwischen 1 und 3650 ein."
   },
   "adm": {
     "errors": {
@@ -829,8 +865,8 @@
     }
   },
   "dna": {
-    "empty": "Noch nicht gemessen. Berechnen Sie den DNA-Coefficient, um Position und Betrag zu sehen.",
-    "loading": "DNA-Coefficient wird berechnet",
+    "empty": "Noch nicht gemessen. Berechnen Sie den DNA-Coefficient (nur Entscheidungsprotokoll), um Position und Betrag zu sehen.",
+    "loading": "DNA-Coefficient (nur Entscheidungsprotokoll) wird berechnet",
     "magnitudeOfCeiling": "Betrag {{magnitude}} von Obergrenze {{ceiling}}",
     "overCeiling": "Über der Obergrenze",
     "withinCeiling": "Innerhalb der Obergrenze",
@@ -838,5 +874,52 @@
     "dimensionMagnitude": "Betrag {{value}}",
     "definitionNote": "Vollständigkeit der Definition. Nur zur Information angezeigt; sie steuert die Aktivierung nicht.",
     "legacyNote": "Vor der ADM-Evidenz gemessen (Altlauf). Nur der Betrag je Dimension ist bekannt; keine vorzeichenbehaftete Position."
+  },
+  "appSettings": {
+    "title": "Authority-Resolution-Einstellungen",
+    "description": "Anwendungsweite Einstellungen für das Authority-Resolution-Framework. Nur ein Administrator kann sie ändern.",
+    "saved": "Authority-Resolution-Einstellungen gespeichert.",
+    "adminOnly": "Nur ein Administrator kann diese Einstellungen ändern.",
+    "basis": {
+      "label": "Durchsetzung der Richtlinien-Grundlage",
+      "options": {
+        "off": "Aus",
+        "conditional": "Bedingt (empfohlen)",
+        "strict": "Streng"
+      },
+      "hint": {
+        "off": "Die Gültigkeit der Richtlinien-Referenz wird bei der Entscheidung ignoriert.",
+        "conditional": "Eine Genehmigung auf Basis einer abgelaufenen, noch nicht gültigen oder ersetzten Richtlinien-Referenz wird an eine erfasste Ausnahme der Grundlage gebunden und ist damit bedingt. Eine AR, die keine Referenz zitiert, bleibt genehmigt.",
+        "strict": "Eine abgelaufene, noch nicht gültige oder ersetzte Richtlinien-Referenz oder gar keine Referenz lehnt die Entscheidung ab. Eine erfasste Ausnahme hebt die Ablehnung nicht auf."
+      }
+    },
+    "threeFunctions": {
+      "label": "Vor der Aktivierung alle drei Funktionen verlangen",
+      "hint": "Ein: Für die Aktivierung ist neben jedem erforderlichen Genehmiger eine Bestätigung aus jeder der Funktionen fachlich, technisch und Governance nötig. Aus: Die Genehmigungen allein genügen."
+    },
+    "dnaMaxAge": {
+      "label": "Maximales Alter einer Messung des DNA-Coefficient (nur Entscheidungsprotokoll) (Tage)",
+      "hint": "Eine Genehmigung auf einer älteren Messung wird an eine erneute Messung gebunden und ist damit bedingt. Eine Authority Relation kann ein eigenes Maximum festlegen. Eine Änderung einer zitierten Richtlinien-Referenz fordert immer eine erneute Messung.",
+      "invalid": "Geben Sie eine ganze Anzahl von Tagen zwischen 1 und 3650 ein."
+    }
+  },
+  "basisException": {
+    "title": "Richtlinien-Grundlage",
+    "holds": "Die zitierte Richtlinien-Referenz gilt derzeit.",
+    "problems": {
+      "uncited": "Es ist keine Richtlinien-Referenz zitiert. Zitieren Sie eine, oder erfassen Sie eine Ausnahme mit Begründung.",
+      "expired": "Die zitierte Richtlinien-Referenz ist abgelaufen.",
+      "not_yet_valid": "Die zitierte Richtlinien-Referenz ist noch nicht gültig.",
+      "superseded": "Eine neuere Version der zitierten Richtlinien-Referenz ist in Kraft."
+    },
+    "recordedBy": "Ausnahme erfasst von {{who}}",
+    "unknownUser": "ein Administrator",
+    "withdraw": "Ausnahme zurückziehen",
+    "record": "Ausnahme erfassen",
+    "reasonLabel": "Begründung (erforderlich)",
+    "reasonPlaceholder": "Warum wird diese Grundlage akzeptiert? Die Begründung wird in der Zeitleiste festgehalten.",
+    "adminOnly": "Ein Administrator kann eine Ausnahme zur Richtlinien-Grundlage erfassen.",
+    "recorded": "Ausnahme zur Grundlage erfasst.",
+    "withdrawn": "Ausnahme zur Grundlage zurückgezogen."
   }
 }

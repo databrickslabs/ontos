@@ -2,7 +2,7 @@
 
 Authority Resolution reads its evidence and its resolve-time facts from one **shared schema** in Unity Catalog. This page explains what that schema is, how to create it, which grants the Ontos app needs, and how to check it.
 
-For the concepts (DNA-Coefficient, checks, verdicts), read the [Authority Resolution Guide](/user-docs/authority-resolution-guide). For calling the tools, read the [MCP how-to](/user-docs/authority-resolution-mcp).
+For the concepts (DNA-Coefficient (decision-log only), checks, verdicts), read the [Authority Resolution Guide](/user-docs/authority-resolution-guide). For calling the tools, read the [MCP how-to](/user-docs/authority-resolution-mcp).
 
 > **Beta.** Ontos 1.2.0 removes the earlier per-AR table path. An AR can no longer name an arbitrary table as its evidence. Every AR reads the shared schema, or an Admin-approved override that passes the same check.
 
@@ -16,7 +16,7 @@ The schema follows the **ADM v0.4 subset** of the Authority Decision Model: the 
 | `entitlements` | Who holds which role, with validity and revocation. Read as resolve-time facts. |
 | `delegation_chains` | Delegations of a role to another entity, with validity. Read as resolve-time facts. |
 | `source_identity_map` | Links from a source identity (for example an email) to a canonical entity, with a status. Only **VERIFIED** links are used. |
-| `observed_decision_provenance` | The decisions that were actually taken: action, object, actor, role, times and evidence. This is the table the DNA-Coefficient measures against. |
+| `observed_decision_provenance` | The decisions that were actually taken: action, object, actor, role, times and evidence. This is the table the DNA-Coefficient (decision-log only) measures against. |
 
 The exact column list is in the DDL (below), which is pinned to the ADM v0.4 spec by a test.
 

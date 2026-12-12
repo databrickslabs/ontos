@@ -13,7 +13,7 @@ This guide covers the beta in Ontos 1.2.0: the concepts, the lifecycle of an Aut
 3. [Review and affirmations](#review-and-affirmations)
 4. [Separation of duties](#separation-of-duties)
 5. [Decision checks](#decision-checks)
-6. [The DNA-Coefficient](#the-dna-coefficient)
+6. [The DNA-Coefficient (decision-log only)](#the-dna-coefficient-decision-log-only)
 7. [Maturity levels](#maturity-levels)
 8. [Policy references](#policy-references)
 9. [Resolving a decision](#resolving-a-decision)
@@ -35,7 +35,7 @@ An **Authority Relation (AR)** is a versioned statement of authority. It has the
 | **Domain context** | The scope the authority holds within, and its parameters. The scope is matched against the decision context at resolve time. The parameters (for example `threshold`) are read by checks as `ctx.<name>`. |
 | **Justification** | A **policy reference**: the source document the authority rests on. It is metadata. Ontos does not enforce it (see [Policy references](#policy-references)). |
 | **Checks** | The decision checks the AR owns. They run at every resolve. See [Decision checks](#decision-checks). |
-| **DNA-Coefficient** | A measurement of how far lived decisions diverge from the documented authority. See [The DNA-Coefficient](#the-dna-coefficient). |
+| **DNA-Coefficient (decision-log only)** | A measurement of how far lived decisions diverge from the documented authority. See [The DNA-Coefficient (decision-log only)](#the-dna-coefficient-decision-log-only). |
 
 A relation can name prerequisite relations. A resolve walks them first.
 
@@ -64,7 +64,7 @@ Rules that apply across the lifecycle:
 
 ## Review and affirmations
 
-Before an admin can activate a version, the named reviewers must affirm it.
+Before an admin can activate a version, the named reviewers must affirm it. By default the affirmations must also cover all three functions: an affirmer whose function (the affirmation's role category) is business, one whose function is technical, and one whose function is governance. An admin can relax this in the Authority Resolution settings (`authority_require_three_functions`), and then the approvals alone are enough. A resolve reports `tri_functional`: whether every function has affirmed the current definition. Activation refused for missing functions names them (`functions_missing`).
 
 1. The author starts a **review** from the AR detail view. Each named reviewer receives a notification.
 2. A reviewer opens the review, reads the definition and the DNA result, and submits an outcome. Submitting approves the reviewer's **Asset Review** (the review runs on the `authority-relation-review-request` workflow). The request completes once every reviewer has submitted.
@@ -111,19 +111,21 @@ A **co-sign** is not a check. It is a **duty** (the decision is *conditional* un
 
 The justification-window template is the one to run on a schedule. Scheduled Compliance runs do not cover ARs, so a Maturity gate using that rule is how you see which ARs cite an expired policy reference, without blocking any decision. Maturity evaluation then lists those ARs; no decision changes.
 
-## The DNA-Coefficient
+## The DNA-Coefficient (decision-log only)
 
-The DNA-Coefficient measures whether the documented authority matches lived practice. It is computed from the **observed decisions** in the AR's evidence slice, read from the shared ADM schema (see [ADM schema setup](/user-docs/authority-resolution-adm-setup)).
+The DNA-Coefficient (decision-log only) measures whether the documented authority matches lived practice. It is computed from the **observed decisions** in the AR's evidence slice, read from the shared ADM schema (see [ADM schema setup](/user-docs/authority-resolution-adm-setup)). It measures the **decision log only**: every DNA run and the API report `instruments: ["decision_log"]`. Verifiable (signed) decisions are 1.3.0, so the coefficient is not evidence of what was signed.
 
 - **Position** (signed, −1 to +1). A weighted signed mean per dimension, and a combined position. The sign says which way decisions diverge: positive or negative.
 - **Magnitude** (0 to 1). The share of sampled decisions that diverge on **any** weighted check, counted per decision row. Divergences do not cancel out.
 - **Ceiling.** The activation ceiling is an Admin-set limit on the **magnitude**. An AR above its ceiling cannot be activated. The default ceiling is 0.3.
-- **Structural score.** Shown for information. It does not gate anything.
+- **Maximum age.** A measurement older than the AR's maximum age (the AR's own `dna_max_age_days`, else the app setting `authority_dna_max_age_days`, 90 days by default) no longer supports an approval. The resolve becomes `conditional` with the pending duty `remeasure_dna`; measuring again fulfils it. The resolve records the measurement's age and the maximum in its provenance (`dna_freshness`). Only an Admin can set the AR's maximum.
+- **Policy references re-measure.** A change to a cited reference's validity window, or a newer version of it coming into effect (its window has started), means the AR's measurement is stale: the resolve becomes conditional on `remeasure_dna`, and activation is refused (`policy_changed`) until the next measurement. Creating a draft version changes nothing for the ARs that cite the current one. Each affected active AR gets a timeline entry.
+- **Structural score.** Shown for information. It does not gate anything. It checks five essentials of the definition (a documented basis, a governed object, a declared evidence slice, an enabled check or rule, an approver). Each DNA run keeps the score with the items missing, and each recorded decision keeps the same breakdown in its provenance (`structural`).
 - **Display.** Two dimensions are one −1..+1 line with a marker per dimension and the combined marker. Three or more dimensions are shown as bars.
 
 Checks with weight 0 are informational: they are reported but do not affect the position or the magnitude.
 
-Sampling is deterministic. The same evidence snapshot, AR id, version and window produce the same sample. A DNA run records how many decisions were sampled and whether the read was truncated.
+Sampling is deterministic. The same evidence snapshot, AR id, version and window produce the same sample. A DNA run records how many decisions were sampled and whether the read was truncated. Each run also discloses what the sample holds: the sampled observations by observation status (every status, REPORTED, CORROBORATED, DISPUTED and any other, counted as they are), the observations left out of the measurement (not DNA-contributing, including those with no flag, and out of scope), and the rows a check could not read (missing an operand, with the unknown-actor and fact-gap rows as context that may overlap it). Disputed evidence is counted, not hidden; the disclosure does not change which rows are sampled.
 
 DNA reads `fact.*` names and identity links as of each event's time, so a historical decision is measured against the entitlements, roles and identity links that held then.
 
@@ -137,8 +139,8 @@ Maturity is a level the AR reaches by meeting the gates of each level. The seede
 |-------|------|-------|
 | L1 | Documented | The AR has a name. |
 | L2 | Object-Resolved | The relation names the object it governs. |
-| L3 | DNA-Measured | Evidence is bound and the DNA-Coefficient is measured. |
-| L4 | N-Functionally-Affirmed | The DNA-Coefficient is within its ceiling, **every required approver** has affirmed the current definition (fully affirmed), and **each function** (business, technical, governance) has an affirmer (affirmed by each function). |
+| L3 | DNA-Measured | Evidence is bound and the DNA-Coefficient (decision-log only) is measured. |
+| L4 | N-Functionally-Affirmed | The DNA-Coefficient (decision-log only) is within its ceiling, **every required approver** has affirmed the current definition (fully affirmed), and **each function** (business, technical, governance) has an affirmer (affirmed by each function). |
 
 Affirmations count only against the current definition hash, so an affirmation of an older definition does not count. An affirmation's function is its role category. Without the L4 gates, the AR stays at L3.
 
@@ -149,10 +151,15 @@ Maturity gates are Compliance-style checks. They report whether an AR meets a le
 A policy reference points at the source document an authority rests on: the name, an external id, a description, a version, valid-from and valid-to dates, an optional URL and an owner team.
 
 - **References are shared.** One reference, one record per source-document version, can be cited by many ARs. The **cited-by** list shows which ARs cite it.
-- **References are not enforced.** Nothing is approved, nothing is blocked, and there is no approve or withdraw step. An expired reference does not stop a resolve on its own.
+- **References are metadata, with one configurable gate.** Nothing is approved or blocked by a reference's status, and there is no approve or withdraw step. What an expired, not-yet-valid or superseded reference does to a decision is the **policy-basis enforcement** setting (Settings › Maturity Levels, Authority Resolution settings; the default is `conditional`):
+  - `off`: the reference's validity is ignored when deciding.
+  - `conditional` (default): an approval on a bad basis becomes `conditional`. An AR that cites no reference gets the duty `cite_or_confirm_basis`; an expired, not-yet-valid or superseded reference gets `confirm_basis_exception`. An Admin accepts the basis problems with a recorded exception, which fulfils the duty. A new problem (for example a newer version of the reference coming into effect) needs a new exception. The exception needs a reason, and the Admin records it from the AR details view. An AR that cites no reference needs a citation or a recorded exception too.
+  - `strict`: a bad basis, or no reference at all, refuses the decision with `no_authority` and a coded `reason_code` (`basis_expired`, `basis_not_yet_valid`, `basis_superseded` or `basis_uncited`). A recorded exception does not lift the refusal.
+
+  An Admin can set a different mode on one AR. The decision records the basis check in its provenance (`basis`: the mode, the problems and what the gate did).
 - **Editing and deleting.** Create, edit and delete need Read-write. A reference cited by any AR version cannot be deleted (409, `authority_policy_in_use`); remove the citations first.
 - **Clause labels are free text.** Decision reasons cite the clause as `[ref version §x]`. Ontos does not validate the label against the source document.
-- **Expiry is exposed to checks.** `policy_ref.cited`, `policy_ref.valid_from`, `policy_ref.valid_to` and `policy_ref.expired` are readable by checks. Enforcing expiry is the author's choice per AR: add the window template as a decision check (enforced at resolve) or as a Maturity gate (reported).
+- **Expiry is exposed to checks.** `policy_ref.cited`, `policy_ref.valid_from`, `policy_ref.valid_to` and `policy_ref.expired` are readable by checks. A check can also enforce the window per AR: add the window template as a decision check (enforced at resolve) or as a Maturity gate (reported).
 - **The approvers verify the reference themselves** by reading the document and checking it against the AR's values.
 
 ## Resolving a decision
@@ -164,6 +171,7 @@ A resolve takes the AR (id or slug), the decision parameters and a **context**, 
 | `approved` | Every check and the scope passed; no duty is pending. |
 | `conditional` | Permitted once the listed `pending_duties` are fulfilled (for example, a co-approval). |
 | `denied` | A check failed. The response gives the reason. |
+| `indeterminate` | Not approved and not refused. A request field a rule reads was absent, so the rule could not be decided. `missing_fields` names the fields. Supply them and resolve again, or escalate. An unanswered prohibition or constraint lands here, not in `denied`. |
 | `no_authority` | No active AR matches, or the context is outside the AR's scope. A missing context key counts as outside scope. Defer to a human. |
 | `conflict` | The AR is misconfigured: a parameter the AR needs is missing (for example `ctx.threshold`), a rule is malformed, the prerequisite chain has a cycle, or a prerequisite itself resolves to a conflict. The caller cannot fix it by sending more context. Escalate to the AR owner: fix the AR, do not retry with more context. |
 
@@ -182,7 +190,7 @@ The feature is `authority-resolution` in Settings › Roles. Four levels:
 | **None** | No access. |
 | **Read-only** | View ARs, policy references, decisions and DNA runs. Resolve. A resolve is not recorded. |
 | **Read-write** | Everything in Read-only, plus: author drafts, run DNA, re-evaluate maturity, start and submit reviews and affirmations, record resolves, use the MCP write tools. |
-| **Admin** | Everything in Read-write, plus: activate and retire, set the DNA ceiling, set `app_sp` references, set the shared ADM schema and per-AR overrides, delete ARs, recompute all. |
+| **Admin** | Everything in Read-write, plus: activate and retire, set the DNA ceiling, set `app_sp` references, set the shared ADM schema and per-AR overrides, set the policy-basis enforcement (app-wide and per AR), record or withdraw a basis exception, delete ARs, recompute all. |
 
 Separation of duties applies on top of these levels (see above).
 
@@ -207,9 +215,14 @@ The `actor_identity` an agent passes is a **claim**. Ontos checks it against `so
 
 ## Beta limits
 
-- **Single DNA instrument.** The DNA-Coefficient is measured from the decision log only. Verifiable (signed) decisions are 1.3.0.
+- **Single DNA instrument.** The DNA-Coefficient (decision-log only) is measured from the decision log only. Verifiable (signed) decisions are 1.3.0.
+- **Cross-domain object resolution is not validated.** `arf:resolvesTo` across process, system and real-world identifiers is not checked. The object binds to an Ontos catalog object or a business concept only. Validate the binding before production use.
+- **Delegations match at role level only.** There is no sub-delegation depth and no walk up the parent chain yet. A delegated authority matches on the role named, not on who delegated it.
+- **One instrument gates activation.** The decision log is the only instrument, and it alone gates activation. Recommend the beta only for restricted, risk-assessed use, with the three-function affirmation in place.
+- **No historical DNA reproduction.** A past DNA run cannot be reproduced yet; the run records its basis, but it is not re-executed.
 - **No AR chains yet.** Chains of relations, document extraction and signed decision tokens are 1.3.0.
-- **Policy references are not enforced.** They are metadata. Enforcing them (approval, lifecycle gates) is 1.3.0.
+- **Policy references are metadata.** Only the policy-basis gate reads their validity (see [Policy references](#policy-references)). Enforcing them through approval and lifecycle gates is 1.3.0.
+- **Maximum age is not triggered by roles or entitlements.** A change to an ADM role or entitlement does not re-measure an AR; only the maximum age and a policy-reference change do. Role and entitlement events are 1.3.0.
 - **Fact gaps fail closed.** Facts that are absent or fail to read are UNKNOWN at resolve time, and a rule that reads one does not pass. Gap codes are returned as `fact_gaps` in the resolve result and in MCP output (see the [ADM schema setup](/user-docs/authority-resolution-adm-setup#facts-available-to-checks)).
 - **Three or more dimensions are bars, not a radar chart.**
 - **Translations are pending** for non-English locales. Strings without a translation show the English text.

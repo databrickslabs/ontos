@@ -2,7 +2,7 @@
 
 This page is for an agent or workflow outside Ontos that asks Ontos whether a decision is authorized. It covers the four Authority Resolution tools, the scopes they need, what a recorded decision requires, and example calls.
 
-For what the verdicts mean and how ARs are authored, read the [Authority Resolution Guide](/user-docs/authority-resolution-guide). For the evidence schema behind the DNA-Coefficient, read the [ADM schema setup](/user-docs/authority-resolution-adm-setup).
+For what the verdicts mean and how ARs are authored, read the [Authority Resolution Guide](/user-docs/authority-resolution-guide). For the evidence schema behind the DNA-Coefficient (decision-log only), read the [ADM schema setup](/user-docs/authority-resolution-adm-setup).
 
 > **Beta.** The tool names and arguments are stable for 1.2.0. Verdicts and their meanings are described in the guide.
 
@@ -12,8 +12,8 @@ For what the verdicts mean and how ARs are authored, read the [Authority Resolut
 |------|-------|---------------|---------|
 | `resolve_authority` | `authority:read` | Read-only | Resolve a decision against one AR. |
 | `find_authority_for_concept` | `authority:read` | Read-only | Find which AR governs a decision about a business concept. |
-| `get_authority_relation` | `authority:read` | Read-only | Fetch one AR: status, maturity, DNA-Coefficient, affirmations. |
-| `compute_dna_coefficient` | `authority:write` | Read-write | Recompute the DNA-Coefficient of an AR from its evidence. |
+| `get_authority_relation` | `authority:read` | Read-only | Fetch one AR: status, maturity, DNA-Coefficient (decision-log only), affirmations. |
+| `compute_dna_coefficient` | `authority:write` | Read-write | Recompute the DNA-Coefficient (decision-log only) of an AR from its evidence. |
 
 ### `resolve_authority`
 
@@ -79,10 +79,11 @@ The `verdict` is one of:
 | `approved` | Proceed. |
 | `conditional` | Proceed only after every item in `pending_duties` is done. |
 | `denied` | Stop. `reason` says which check failed. |
+| `indeterminate` | Not approved, and not refused: a request field the rule reads was missing. `missing_fields` names them. Supply them and resolve again, or escalate. |
 | `no_authority` | No active AR matches, or the context is outside its scope. Defer to a human. |
 | `conflict` | The AR is misconfigured. Causes: a parameter the AR needs is missing, a rule is malformed, the prerequisite chain has a cycle, or a prerequisite resolves to a conflict. Do not retry with more context; escalate to the AR owner. |
 
-`reason` is set for `denied`, `no_authority` and `conflict`. Clauses that were applied are cited in the reason as `[ref version §x]`.
+`reason` is set for `denied`, `indeterminate`, `no_authority` and `conflict`. Clauses that were applied are cited in the reason as `[ref version §x]`.
 
 ### `find_authority_for_concept`
 
@@ -105,7 +106,7 @@ The response ranks candidates with match scores, domain overlap and unmet prereq
 { "ar_id": "trade-promotion-budget-approval" }
 ```
 
-Returns the AR with its status, maturity level, DNA-Coefficient fields and affirmations.
+Returns the AR with its status, maturity level, DNA-Coefficient (decision-log only) fields and affirmations.
 
 ### `compute_dna_coefficient`
 

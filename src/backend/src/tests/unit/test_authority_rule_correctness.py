@@ -23,6 +23,7 @@ from src.controller.authority_resolution_manager import (
     VERDICT_CONDITIONAL,
     VERDICT_CONFLICT,
     VERDICT_DENIED,
+    VERDICT_INDETERMINATE,
     VERDICT_NO_AUTHORITY,
 )
 from src.models.authority_resolution import (
@@ -48,7 +49,7 @@ def _resolve(mgr, db, slug, req):
 
 # ------------------------------------------------------------- 1491-1: missing operands
 
-def test_no_self_grant_prohibition_denies_when_the_grantee_is_absent(db_session):
+def test_no_self_grant_prohibition_is_indeterminate_when_the_grantee_is_absent(db_session):
     """Probe: the demo "No self-grant" prohibition approved a request with no grantee."""
     mgr = AuthorityResolutionManager()
     _ar(mgr, db_session, slug="grant", rule={"prohibition": [{
@@ -57,7 +58,7 @@ def test_no_self_grant_prohibition_denies_when_the_grantee_is_absent(db_session)
                         "rightOperandReference": "req.actor_identity"}],
     }]})
     out = _resolve(mgr, db_session, "grant", {"actor_identity": "a@x"})
-    assert out["verdict"] == VERDICT_DENIED
+    assert out["verdict"] == VERDICT_INDETERMINATE
     assert out["reason_code"] == REASON_MISSING_OPERAND
     assert "'grantee'" in out["reason"]
     assert _resolve(mgr, db_session, "grant", {"actor_identity": "a@x", "grantee": "b@x"})["verdict"] == VERDICT_APPROVED
@@ -91,7 +92,7 @@ def test_not_in_a_list_holds_only_when_the_market_is_present(db_session):
         {"leftOperand": "arf:market", "operator": "isNoneOf", "rightOperand": ["RU"]},
     ]}})
     out = _resolve(mgr, db_session, "market", {"value": 1})
-    assert out["verdict"] == VERDICT_DENIED
+    assert out["verdict"] == VERDICT_INDETERMINATE
     assert out["reason_code"] == REASON_MISSING_OPERAND
     assert _resolve(mgr, db_session, "market", {"market": "RU"})["verdict"] == VERDICT_DENIED
     assert _resolve(mgr, db_session, "market", {"market": "DE"})["verdict"] == VERDICT_APPROVED
@@ -100,7 +101,7 @@ def test_not_in_a_list_holds_only_when_the_market_is_present(db_session):
 def test_no_self_grant_template_fails_without_a_grantee(db_session):
     mgr = AuthorityResolutionManager()
     _ar(mgr, db_session, slug="tpl-grant", criteria=[{"template_key": "no_self_grant"}])
-    assert _resolve(mgr, db_session, "tpl-grant", {"actor_identity": "a@x"})["verdict"] == VERDICT_DENIED
+    assert _resolve(mgr, db_session, "tpl-grant", {"actor_identity": "a@x"})["verdict"] == VERDICT_INDETERMINATE
     assert _resolve(mgr, db_session, "tpl-grant", {"actor_identity": "a@x", "grantee": "b@x"})["verdict"] == VERDICT_APPROVED
 
 
@@ -137,19 +138,22 @@ def test_an_or_with_a_present_true_side_passes_without_the_absent_operand(db_ses
     ]}]}})
     assert _resolve(mgr, db_session, "or-region", {"cosign_present": True})["verdict"] == VERDICT_APPROVED
     out = _resolve(mgr, db_session, "or-region", {"cosign_present": False})
-    assert (out["verdict"], out["reason_code"]) == (VERDICT_DENIED, REASON_MISSING_OPERAND)
+    assert (out["verdict"], out["reason_code"]) == (VERDICT_INDETERMINATE, REASON_MISSING_OPERAND)
     assert "'region'" in out["reason"]
 
 
-def test_a_prohibition_on_an_absent_operand_denies_and_names_the_field(db_session):
-    """Deliberate deviation from ODRL (documented in authority_rule): an undecidable prohibition denies."""
+def test_a_prohibition_on_an_absent_operand_is_indeterminate_and_names_the_field(db_session):
+    """Deliberate deviation from ODRL (documented in authority_rule): an undecidable prohibition is not approved.
+
+    It is ``indeterminate`` (not a denial): the caller supplies the field and asks again.
+    """
     mgr = AuthorityResolutionManager()
     _ar(mgr, db_session, slug="no-ru", rule={"prohibition": [{
         "message": "No sales into RU.",
         "constraint": [{"leftOperand": "arf:market", "operator": "eq", "rightOperand": "RU"}],
     }]})
     out = _resolve(mgr, db_session, "no-ru", {"value": 1})
-    assert (out["verdict"], out["reason_code"]) == (VERDICT_DENIED, REASON_MISSING_OPERAND)
+    assert (out["verdict"], out["reason_code"]) == (VERDICT_INDETERMINATE, REASON_MISSING_OPERAND)
     assert "'market'" in out["reason"]
     assert _resolve(mgr, db_session, "no-ru", {"market": "DE"})["verdict"] == VERDICT_APPROVED
 
@@ -400,3 +404,12 @@ def test_rule_validate_answers_the_coded_shape_not_english():
     assert body["detail"]["code"] == "authority_invalid"
     assert "weight" in body["detail"]["message"]
     assert body["detail"]["params"] == {}
+
+
+@pytest.fixture(autouse=True)
+def _basis_gate_off(db_session):
+    """These tests check rules and the lifecycle, not the policy basis. The gate is off here; its own
+    tests (test_authority_basis_gate.py) set the mode they need."""
+    from src.db_models.app_settings import AppSettingDb as _AppSettingDb
+    db_session.add(_AppSettingDb(key="authority_basis_enforcement", value="off"))
+    db_session.commit()

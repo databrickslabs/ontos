@@ -43,7 +43,9 @@ from src.common.adm_sql import ADM_RESULT_TRUNCATED, AdmQueryError, run_query
 from src.controller import authority_adm_manager as adm_manager
 from src.controller.authority_adm_manager import AuthorityAdmManager, AdmNonconformantError, workspace_and_warehouse
 from src.controller import authority_policy_manager as apol
+from src.controller import authority_settings as asettings
 from src.common.mcp_resolver import Deadline, McpHttpClient, McpResolverError
+from src.db_models.authority_policy import AuthorityPolicyDb
 from src.db_models.authority_resolution import (
     AuthorityRelationDb,
     AuthorityAffirmationDb,
@@ -194,6 +196,31 @@ VERDICT_NO_AUTHORITY = "no_authority"
 VERDICT_CONFLICT = "conflict"
 # Permitted, with duties still to fulfil (e.g. a pending co-approval).
 VERDICT_CONDITIONAL = "conditional"
+# Not approved, and not refused either: a request field the rule reads is absent, so the
+# rule can't be decided yet. The caller supplies the fields (or escalates) and asks again.
+VERDICT_INDETERMINATE = "indeterminate"
+
+# The policy-basis gate (ARF 1.2.0 beta, #1294 author feedback A1). What an expired,
+# not-yet-valid or superseded policy reference, or no reference at all, does to a decision
+# is the app setting ``authority_basis_enforcement`` (or the AR's own override).
+BASIS_UNCITED = "uncited"
+BASIS_NOT_YET_VALID = "not_yet_valid"
+BASIS_EXPIRED = "expired"
+BASIS_SUPERSEDED = "superseded"
+BASIS_PROBLEM_TEXT = {
+    BASIS_UNCITED: "the Authority Relation cites no policy reference",
+    BASIS_NOT_YET_VALID: "the cited policy reference is not valid yet",
+    BASIS_EXPIRED: "the cited policy reference has expired",
+    BASIS_SUPERSEDED: "the cited policy reference has been superseded by a newer version",
+}
+# Coded reasons for a refusal from the basis gate (``reason_code``): ``basis_<problem>``.
+REASON_BASIS_PREFIX = "basis_"
+# The duty an approval on a bad basis becomes under ``conditional``; a recorded exception fulfils it.
+DUTY_CONFIRM_BASIS_EXCEPTION = "confirm_basis_exception"
+# The duty an approval on an AR that cites no reference becomes under ``conditional``.
+DUTY_CITE_OR_CONFIRM_BASIS = "cite_or_confirm_basis"
+# The duty an approval on a stale DNA-Coefficient becomes: a re-measurement fulfils it (A5).
+DUTY_REMEASURE_DNA = "remeasure_dna"
 
 # AR lifecycle statuses.
 STATUS_DRAFT = "draft"
@@ -353,6 +380,10 @@ class _ResolveCtx:
     deadline: Optional[Deadline] = None
     # Only recorded (production) resolves refresh cached_label.
     write_cache: bool = False
+    # Read once per resolve: the clock, the app settings and each cited reference's state.
+    now: Optional[datetime] = None
+    settings: Optional[Dict[str, Any]] = None
+    policies: Dict[str, Any] = field(default_factory=dict)
     # Concept-label equivalents per context value, shared by every hop of one
     # resolve (each lookup reads the semantic graph).
     equivalents: Dict[str, set] = field(default_factory=dict)
@@ -608,19 +639,28 @@ class AuthorityResolutionManager(SearchableAsset):
 
     # Essential elements an AR definition should carry; each missing one raises the
     # 'structural' DNAco dimension. Extensible — add checks here.
+    def structural_breakdown(self, relation: AuthorityRelationDb) -> Dict[str, Any]:
+        """The AR *definition's* completeness, item by item (A7). ``score`` is 0.0 when complete and
+        rises with each essential missing. It is display-only: it never gates a decision or an
+        activation. The ``structural`` DNAco dimension is this score, evaluated on the AR itself,
+        not on evidence rows."""
+        checks = {
+            "justification": self._has_justification(relation),                        # documented basis
+            "object": bool(relation.object_id),                                        # governs a concrete object
+            "evidence_slice": bool((relation.evidence_slice or {}).get("action_codes")),  # evidence slice declared
+            "decision_check": any(getattr(c, "enabled", True) for c in (relation.criteria or [])) or arule.has_rule(getattr(relation, "rule", None)),  # an enabled check or rule
+            "approver": any(getattr(a, "is_approver", True) for a in (relation.affirmations or [])),  # has an approver
+        }
+        missing = [key for key, ok in checks.items() if not ok]
+        return {
+            "score": round(len(missing) / len(checks), 4),
+            "items": [{"key": key, "present": ok} for key, ok in checks.items()],
+            "missing": missing,
+            "display_only": True,
+        }
+
     def _structural_score(self, relation: AuthorityRelationDb) -> float:
-        """Score the AR *definition's* completeness (0.0 = complete, higher = more
-        essentials missing). This is the ``structural`` DNAco dimension — evaluated
-        on the AR itself, not on evidence rows."""
-        checks = [
-            self._has_justification(relation),                        # documented basis
-            bool(relation.object_id),                                 # governs a concrete object
-            bool((relation.evidence_slice or {}).get("action_codes")),  # evidence slice declared
-            any(getattr(c, "enabled", True) for c in (relation.criteria or [])) or arule.has_rule(getattr(relation, "rule", None)),  # has an enabled decision check or rule
-            any(getattr(a, "is_approver", True) for a in (relation.affirmations or [])),  # has an approver
-        ]
-        missing = sum(1 for ok in checks if not ok)
-        return round(missing / len(checks), 4)
+        return self.structural_breakdown(relation)["score"]
 
     @staticmethod
     def _has_justification(relation: AuthorityRelationDb) -> bool:
@@ -707,6 +747,8 @@ class AuthorityResolutionManager(SearchableAsset):
             "evidence_slice": evidence_slice,
             "adm_schema_override": schema_override,
             "dna_max_threshold": data.get("dna_max_threshold", 0.3),
+            "authority_basis_enforcement": data.get("authority_basis_enforcement") or None,
+            "dna_max_age_days": data.get("dna_max_age_days") or None,
             "dna_scoring_config": data.get("dna_scoring_config"),
             "schedule_cron": self._validate_schedule(data.get("schedule_cron")),
             "decision_logic": data.get("decision_logic"),
@@ -819,7 +861,8 @@ class AuthorityResolutionManager(SearchableAsset):
 
     # Settings only an Admin may set or change (permission matrix, ARF 1.2.0):
     # the MCP identity, the DNA ceiling and the recompute schedule.
-    _ADMIN_ONLY_FIELDS = ("resolver_auth", "dna_max_threshold", "schedule_cron", "adm_schema_override")
+    _ADMIN_ONLY_FIELDS = ("resolver_auth", "dna_max_threshold", "schedule_cron", "adm_schema_override",
+                          "authority_basis_enforcement", "dna_max_age_days")
 
     @staticmethod
     def _refuse_admin_only_changes(
@@ -841,15 +884,15 @@ class AuthorityResolutionManager(SearchableAsset):
                 return DEFAULT_DNA_CEILING if value is None else float(value)
             return value or None
 
-        for field in AuthorityResolutionManager._ADMIN_ONLY_FIELDS:
-            if field not in data:
+        for admin_field in AuthorityResolutionManager._ADMIN_ONLY_FIELDS:
+            if admin_field not in data:
                 continue
-            old = getattr(current, field, None) if current is not None else None
-            if normal(field, data[field]) == normal(field, old):
+            old = getattr(current, admin_field, None) if current is not None else None
+            if normal(admin_field, data[admin_field]) == normal(admin_field, old):
                 continue
             raise AuthorityPermissionError(
-                f"Only an Admin can change '{field}' on an Authority Relation.",
-                field=field, required_level="Admin",
+                f"Only an Admin can change '{admin_field}' on an Authority Relation.",
+                field=admin_field, required_level="Admin",
             )
 
     @staticmethod
@@ -869,10 +912,10 @@ class AuthorityResolutionManager(SearchableAsset):
         try:
             number = float(value)
         except (TypeError, ValueError):
-            raise AuthorityInvalidError("The DNA-Coefficient ceiling must be a number between 0 and 1.")
+            raise AuthorityInvalidError("The DNA-Coefficient (decision-log only) ceiling must be a number between 0 and 1.")
         if not math.isfinite(number) or number < 0 or number > 1:
             raise AuthorityInvalidError(
-                "The DNA-Coefficient ceiling must be between 0 and 1.", value=number,
+                "The DNA-Coefficient (decision-log only) ceiling must be between 0 and 1.", value=number,
             )
 
     @staticmethod
@@ -1128,7 +1171,7 @@ class AuthorityResolutionManager(SearchableAsset):
                 })
                 self._log_timeline(
                     db, relation_id,
-                    "Definition changed: the DNA-Coefficient and the affirmations of the earlier "
+                    "Definition changed: the DNA-Coefficient (decision-log only) and the affirmations of the earlier "
                     "definition no longer count. Measure and affirm this draft again.",
                 )
         self._reindex(db, relation)
@@ -1220,6 +1263,7 @@ class AuthorityResolutionManager(SearchableAsset):
         "decision_logic",
         "evidence_slice", "adm_schema_override",
         "dna_max_threshold", "dna_scoring_config", "schedule_cron",
+        "authority_basis_enforcement", "dna_max_age_days",
         "resolver_auth", "owner_team_id", "project_id",
     )
 
@@ -2122,8 +2166,38 @@ class AuthorityResolutionManager(SearchableAsset):
         current = current_hash if current_hash is not None else self.definition_hash(db, relation)
         affirmed = [a for a in approvers if a.affirmed and a.definition_hash == current]
         fully = bool(approvers) and len(affirmed) == len(approvers)
-        covered = {a.role_category for a in affirmed}
-        return fully, [f for f in authority_dna.AFFIRMATION_FUNCTIONS if f in covered]
+        return fully, self._distinct_functions(affirmed)
+
+    @staticmethod
+    def _distinct_functions(affirmed: List[AuthorityAffirmationDb]) -> List[str]:
+        """The functions the affirmers cover, each by a different person (#1827 review).
+
+        One principal covers one function, however many rows they hold: a maximum matching
+        between the functions and the principals who affirmed as them (augmenting paths).
+        Tri-functional needs three different people.
+        """
+        functions = list(authority_dna.AFFIRMATION_FUNCTIONS)
+        options: Dict[str, List[str]] = {
+            f: sorted({(a.principal or "").strip().casefold() for a in affirmed
+                       if a.role_category == f and (a.principal or "").strip()})
+            for f in functions
+        }
+        function_of: Dict[str, str] = {}
+
+        def place(function: str, tried: set) -> bool:
+            for person in options[function]:
+                if person in tried:
+                    continue
+                tried.add(person)
+                if person not in function_of or place(function_of[person], tried):
+                    function_of[person] = function
+                    return True
+            return False
+
+        for function in functions:
+            place(function, set())
+        matched = set(function_of.values())
+        return [f for f in functions if f in matched]
 
     def affirmed_functions(self, db: Session, relation_id: str, current_hash: Optional[str] = None) -> List[str]:
         return self.approval_state(db, relation_id, current_hash=current_hash)[1]
@@ -2140,6 +2214,13 @@ class AuthorityResolutionManager(SearchableAsset):
         # A caller that already has the hash passes it in, so it is computed once per read.
         current = current_hash if current_hash is not None else self.definition_hash(db, relation)
         return bool(approvers) and all(a.affirmed and a.definition_hash == current for a in approvers)
+
+    def tri_functional(self, db: Session, relation_id: str, current_hash: Optional[str] = None) -> bool:
+        """An affirmer of each function (business, technical, governance) has affirmed the current
+        definition. Reported on every resolve; activation requires it unless the app setting
+        ``authority_require_three_functions`` is relaxed (A3)."""
+        covered = set(self.affirmed_functions(db, relation_id, current_hash=current_hash))
+        return set(authority_dna.AFFIRMATION_FUNCTIONS) <= covered
 
     # ------------------------------------------------------- review process
 
@@ -2536,7 +2617,7 @@ class AuthorityResolutionManager(SearchableAsset):
         self, db: Session, relation_id: str, rows: Optional[List[Dict[str, Any]]] = None,
         *, requested_by: Optional[str] = None,
     ) -> Optional[AuthorityDnaRunDb]:
-        """Compute the DNA-Coefficient over the AR's ADM evidence (ARF 1.2.0, #1294 slice 4).
+        """Compute the DNA-Coefficient (decision-log only) over the AR's ADM evidence (ARF 1.2.0, #1294 slice 4).
 
         ``rows`` may be supplied directly (tests); otherwise the sample is read from the
         shared ADM schema (or the AR's override) as the app service principal. The run
@@ -2569,7 +2650,7 @@ class AuthorityResolutionManager(SearchableAsset):
             else:
                 basis["source"] = "supplied"
             if not rows:
-                raise AuthorityInvalidError("No evidence rows were read; the DNA-Coefficient cannot be measured.")
+                raise AuthorityInvalidError("No evidence rows were read; the DNA-Coefficient (decision-log only) cannot be measured.")
             # The ODRL rule and the checks, evaluated per row: every failure
             # (a constraint, a prohibition, an unfulfilled duty, a check) diverges.
             criteria = self._rule_criteria(relation) + self._load_criteria(relation)
@@ -2592,13 +2673,13 @@ class AuthorityResolutionManager(SearchableAsset):
             if not rows:
                 raise AuthorityInvalidError(
                     f"All {out_of_scope} evidence rows are outside the Authority Relation's scope; "
-                    "the DNA-Coefficient cannot be measured."
+                    "the DNA-Coefficient (decision-log only) cannot be measured."
                 )
             result = authority_dna.compute_dnaco(criteria, rows)
             if result.sampled_count == 0:
                 raise AuthorityInvalidError(
                     f"No evidence row carries the operands the rule and checks read ({result.skipped_count} skipped); "
-                    "the DNA-Coefficient cannot be measured."
+                    "the DNA-Coefficient (decision-log only) cannot be measured."
                 )
 
             # Per-dimension {position, magnitude, weight}, and the definition-based 'structural'
@@ -2607,7 +2688,8 @@ class AuthorityResolutionManager(SearchableAsset):
                 d: {"position": s.position, "magnitude": s.magnitude, "weight": s.weight}
                 for d, s in result.dimensions.items()
             }
-            dimensions["structural"] = {"position": 0.0, "magnitude": self._structural_score(relation), "weight": 0.0, "kind": "definition"}
+            structural = self.structural_breakdown(relation)
+            dimensions["structural"] = {"position": 0.0, "magnitude": structural["score"], "weight": 0.0, "kind": "definition"}
 
             # One decision row per sampled observation (ARF 1.2.0 S5/N3): divergent or not.
             for rd in result.rows:
@@ -2633,6 +2715,25 @@ class AuthorityResolutionManager(SearchableAsset):
                 "skipped": result.skipped_count,
                 "out_of_scope": out_of_scope,
             })
+            # The structural score and its breakdown, kept with the run (A7). Display only.
+            basis["structural"] = structural
+            # Disclosure (A6): what the sample holds and what was left out, by reason. Behaviour is unchanged.
+            # ``excluded`` holds only the rows that were not measured. ``skipped_by_checks`` holds the rows
+            # a check could not read: ``missing_operand`` is the skip count (not added to anything);
+            # the unknown-actor and fact-gap rows are context for it and may overlap it.
+            basis["disclosure"] = {
+                "sampled": result.sampled_count,
+                "observation_status": basis.get("observation_status"),
+                "excluded": {
+                    "not_contributing": basis.get("not_contributing"),
+                    "out_of_scope": out_of_scope,
+                },
+                "skipped_by_checks": {
+                    "missing_operand": result.skipped_count,
+                    "unknown_actor_rows": basis.get("identity_unknown", 0),
+                    "fact_gap_rows": sum((basis.get("fact_gaps") or {}).values()),
+                },
+            }
             run = authority_dna_run_repo.update(db, db_obj=run, obj_in={
                 "status": "succeeded",
                 "finished_at": self._now(),
@@ -2652,6 +2753,7 @@ class AuthorityResolutionManager(SearchableAsset):
                 "dna_direction": result.direction,
                 "dna_dimensions": dimensions,
                 "dna_measured_at": self._now(),
+                "dna_stale": False,
             }
             # An active AR whose magnitude exceeded its ceiling is auto-flagged.
             auto_flagged = False
@@ -2667,7 +2769,7 @@ class AuthorityResolutionManager(SearchableAsset):
                 f"{k} {v['position']:+.2f}" for k, v in sorted(dimensions.items()) if v.get("kind") != "definition"
             )
             msg = (
-                f"DNA-Coefficient computed: magnitude {result.magnitude:.2f} "
+                f"DNA-Coefficient (decision-log only) computed: magnitude {result.magnitude:.2f} "
                 f"({result.divergent_count}/{result.sampled_count} sampled decisions diverge), "
                 f"position {result.position:+.2f} ({dims_str})."
             )
@@ -2683,7 +2785,7 @@ class AuthorityResolutionManager(SearchableAsset):
         except Exception as e:
             authority_dna_run_repo.update(db, db_obj=run, obj_in={
                 "status": "failed", "finished_at": self._now(),
-                "error_message": client_failure_text("DNA-Coefficient computation", e),
+                "error_message": client_failure_text("DNA-Coefficient (decision-log only) computation", e),
             })
             raise
 
@@ -2725,7 +2827,7 @@ class AuthorityResolutionManager(SearchableAsset):
         return kept, skipped
 
     def recompute_scheduled(self, db: Session) -> Dict[str, Any]:
-        """Recompute the DNA-Coefficient for every AR whose own ``schedule_cron`` is due.
+        """Recompute the DNA-Coefficient (decision-log only) for every AR whose own ``schedule_cron`` is due.
 
         Invoked by the scheduled ``authority_dna_recompute`` Databricks workflow (which
         runs on its own cadence) and by the Admin trigger endpoint. An AR is due when its
@@ -2764,7 +2866,7 @@ class AuthorityResolutionManager(SearchableAsset):
             except Exception as e:
                 results.append({
                     "relation_id": r.id, "status": "failed",
-                    "error": client_failure_text("scheduled DNA-Coefficient recompute", e),
+                    "error": client_failure_text("scheduled DNA-Coefficient (decision-log only) recompute", e),
                 })
         return {"scheduled": len(scheduled), "results": results}
 
@@ -2874,7 +2976,7 @@ class AuthorityResolutionManager(SearchableAsset):
         if not codes:
             raise adm.AdmError(
                 "evidence_slice_empty",
-                "This Authority Relation declares no valid action codes to read, so its DNA-Coefficient cannot be measured.",
+                "This Authority Relation declares no valid action codes to read, so its DNA-Coefficient (decision-log only) cannot be measured.",
             )
         snapshot = (run.started_at if run is not None and run.started_at else self._now())
         snapshot = snapshot if snapshot.tzinfo else snapshot.replace(tzinfo=timezone.utc)
@@ -2892,6 +2994,14 @@ class AuthorityResolutionManager(SearchableAsset):
         observed = self._adm_query(sql, allow_truncated=True)
         links_by_entity, _ = self._identity_links(
             schema, snapshot, [obs.get("actor_entity_id") for obs in observed])
+        # Disclosure (A6): the sampled observations by status, and the slice's non-contributing count.
+        status_counts: Dict[str, int] = {}
+        for obs in observed:
+            status = obs.get("observation_status") or "UNRECORDED"
+            status_counts[status] = status_counts.get(status, 0) + 1
+        # The slice's non-contributing count rides on the sample statement (no extra round trip).
+        total = observed[0].get("not_contributing_total") if len(observed) else None
+        not_contributing = int(total) if total is not None else None
 
         rows: List[Dict[str, Any]] = []
         unknown = 0
@@ -2921,6 +3031,8 @@ class AuthorityResolutionManager(SearchableAsset):
             "truncated": bool(getattr(observed, "truncated", False)),
             "invalid_action_codes": invalid_codes,
             "identity_unknown": unknown,
+            "observation_status": status_counts,
+            "not_contributing": not_contributing,
         }
         return _AdmSample(rows=rows, basis=basis)
 
@@ -3091,18 +3203,27 @@ class AuthorityResolutionManager(SearchableAsset):
                 reason="no_enabled_checks",
             )
         if relation.dna_magnitude is None:
-            raise AuthorityStatusError("The DNA-Coefficient has not been measured yet.", reason="not_measured")
+            raise AuthorityStatusError("The DNA-Coefficient (decision-log only) has not been measured yet.", reason="not_measured")
         current = self.definition_hash(db, relation)
         latest_ok = self._latest_succeeded_run(db, relation.id)
         if latest_ok is None or latest_ok.definition_hash != current:
             raise AuthorityStatusError(
-                "The DNA-Coefficient was measured on an earlier draft. Measure this definition again.",
+                "The DNA-Coefficient (decision-log only) was measured on an earlier draft. Measure this definition again.",
                 reason="dna_stale",
+            )
+        # A cited reference changed after the measurement (A5): measure again. Computed from the
+        # reference's own record, so the cached dna_stale flag is not the only guard.
+        changed = self.policy_changed_at(db, relation)
+        measured = apol._aware(relation.dna_measured_at)
+        if relation.dna_stale or (changed is not None and measured is not None and measured < changed):
+            raise AuthorityStatusError(
+                "A cited policy reference changed after the DNA-Coefficient (decision-log only) was measured. Measure this definition again.",
+                reason="policy_changed",
             )
         ceiling = self._ceiling(relation)
         if relation.dna_magnitude > ceiling:
             raise AuthorityStatusError(
-                f"DNA-Coefficient {relation.dna_magnitude} exceeds the maximum {ceiling}.",
+                f"DNA-Coefficient (decision-log only) {relation.dna_magnitude} exceeds the maximum {ceiling}.",
                 reason="ceiling_exceeded", magnitude=relation.dna_magnitude, ceiling=ceiling,
             )
         # Upstream versions may have changed since this version's edges were saved (review #7):
@@ -3131,6 +3252,16 @@ class AuthorityResolutionManager(SearchableAsset):
                 "All required affirmations must be completed before activation.",
                 reason="affirmations_missing",
             )
+        # Three functions (A3): an affirmer of each of business, technical and governance, on top of
+        # the required approvers. The app setting relaxes it to the approvals alone.
+        if asettings.require_three_functions(db):
+            covered = self.affirmed_functions(db, relation.id, current_hash=current)
+            missing = [f for f in authority_dna.AFFIRMATION_FUNCTIONS if f not in covered]
+            if missing:
+                raise AuthorityStatusError(
+                    "Activation needs an affirmation from each function. Missing: " + ", ".join(missing) + ".",
+                    reason="functions_missing", missing_functions=missing,
+                )
 
     def set_status(
         self, db: Session, relation_id: str, status: str, caller_is_admin: bool = False,
@@ -3261,17 +3392,21 @@ class AuthorityResolutionManager(SearchableAsset):
         policy_ref: Dict[str, Any],
     ) -> Tuple[str, str, List[Dict[str, Any]]]:
         """``(verdict, reason, pending_duties)`` of :meth:`_decide`, without its reason code."""
-        verdict, reason, pending, _ = self._decide(relation, req, resolved_refs, policy_label, policy_ref)
+        verdict, reason, pending, *_ = self._decide(relation, req, resolved_refs, policy_label, policy_ref)
         return verdict, reason, pending
 
     @staticmethod
-    def _unknown_outcome(c: Criterion, missing: Tuple[Tuple[str, str], ...]) -> Tuple[str, str, List[Dict[str, Any]], str]:
+    def _unknown_outcome(
+        c: Criterion, missing: Tuple[Tuple[str, str], ...],
+    ) -> Tuple[str, str, List[Dict[str, Any]], str, List[str]]:
         """A criterion that can't be decided, because an operand it reads is absent (#1491-1).
 
         A missing ``ctx.<param>`` is the AR's own configuration, so it is a conflict (the
         answer to a malformed rule). Otherwise the request lacks a value the rule needs:
-        a denial naming the fields to send. Kleene evaluation already made the unknown
-        decide the rule (see ``compliance_dsl.evaluate_rule_strict``).
+        ``indeterminate`` (not approved, not refused), naming the fields to supply. Kleene
+        evaluation already made the unknown decide the rule (see
+        ``compliance_dsl.evaluate_rule_strict``). Returns ``(verdict, reason, pending,
+        reason_code, missing_fields)``.
         """
         params = list(dict.fromkeys(k for ns, k in missing if ns == arule.NS_CTX))
         fields = list(dict.fromkeys(k for ns, k in missing if ns != arule.NS_CTX))
@@ -3279,11 +3414,12 @@ class AuthorityResolutionManager(SearchableAsset):
             names = ", ".join(f"'{k}'" for k in params)
             return (VERDICT_CONFLICT,
                     f"The Authority Relation's parameter {names} is missing, so '{c.code}' cannot be decided.",
-                    [], REASON_MISSING_PARAMETER)
+                    [], REASON_MISSING_PARAMETER, [])
         names = ", ".join(f"'{k}'" for k in fields)
-        return (VERDICT_DENIED,
-                f"The request has no value for {names}, so '{c.code}' cannot be decided.",
-                [], REASON_MISSING_OPERAND)
+        return (VERDICT_INDETERMINATE,
+                f"The request has no value for {names}, so '{c.code}' cannot be decided. "
+                "Supply the missing fields and ask again, or escalate.",
+                [], REASON_MISSING_OPERAND, fields)
 
     def _decide(
         self,
@@ -3293,7 +3429,7 @@ class AuthorityResolutionManager(SearchableAsset):
         policy_label: Optional[str],
         policy_ref: Dict[str, Any],
         facts: Optional[Dict[str, Any]] = None,
-    ) -> Tuple[str, str, List[Dict[str, Any]], Optional[str]]:
+    ) -> Tuple[str, str, List[Dict[str, Any]], Optional[str], List[str]]:
         """Deterministic evaluation of the request against the AR's rule and checks.
 
         Order: prohibitions and permission constraints (ODRL rule), then the
@@ -3307,36 +3443,36 @@ class AuthorityResolutionManager(SearchableAsset):
         ``compliance_dsl.evaluate_rule_strict``). An UNKNOWN criterion fails closed:
         a constraint, check or prohibition denies with a reason naming the absent
         fields, a missing parameter is a conflict. An UNKNOWN duty stays unfulfilled.
-        Returns ``(verdict, reason, pending_duties, reason_code)``.
+        Returns ``(verdict, reason, pending_duties, reason_code, missing_fields)``.
         """
         obj = self._evaluation_object(relation, req, resolved_refs, policy_ref, facts=facts)
         try:
             rule_criteria = self._rule_criteria(relation)
         except ValueError as e:
-            return VERDICT_CONFLICT, f"The Authority Relation's rule is malformed: {e}", [], None
+            return VERDICT_CONFLICT, f"The Authority Relation's rule is malformed: {e}", [], None, []
         if not rule_criteria and not self._load_criteria(relation):
             # B5: a version with no rule and no enabled check approves nothing.
-            return VERDICT_NO_AUTHORITY, NO_ENABLED_CHECKS_MESSAGE, [], None
+            return VERDICT_NO_AUTHORITY, NO_ENABLED_CHECKS_MESSAGE, [], None, []
         duties = [c for c in rule_criteria if c.kind == arule.KIND_DUTY]
         gating = [c for c in rule_criteria if c.kind != arule.KIND_DUTY] + self._load_criteria(relation)
         for c in gating:
             parse_error = authority_dna.rule_parse_error(c.rule)
             if parse_error:
                 # Fail closed, and say it's the AR's configuration, not the request.
-                return VERDICT_CONFLICT, f"Criterion '{c.code}' has a malformed rule: {parse_error}", [], None
+                return VERDICT_CONFLICT, f"Criterion '{c.code}' has a malformed rule: {parse_error}", [], None, []
             outcome = evaluate_rule_strict(c.rule, obj)
             if outcome.passed is None:
-                verdict, reason, pending, code = self._unknown_outcome(c, outcome.missing)
-                return verdict, _cite(reason, c.clause, policy_label), pending, code
+                verdict, reason, pending, code, missing = self._unknown_outcome(c, outcome.missing)
+                return verdict, _cite(reason, c.clause, policy_label), pending, code, missing
             if not outcome.passed:
                 return VERDICT_DENIED, _cite(c.message or outcome.message or f"Criterion '{c.code}' failed",
-                                             c.clause, policy_label), [], None
+                                             c.clause, policy_label), [], None, []
         pending: List[Dict[str, Any]] = []
         for c in duties:
             outcome = evaluate_rule_strict(c.rule, obj)
             if outcome.passed is None and any(ns == arule.NS_CTX for ns, _ in outcome.missing):
-                verdict, reason, pending_, code = self._unknown_outcome(c, outcome.missing)
-                return verdict, _cite(reason, c.clause, policy_label), pending_, code
+                verdict, reason, pending_, code, missing = self._unknown_outcome(c, outcome.missing)
+                return verdict, _cite(reason, c.clause, policy_label), pending_, code, missing
             if outcome.passed is not True:
                 duty = {"duty": c.code, "message": c.message}
                 if c.clause:
@@ -3344,8 +3480,225 @@ class AuthorityResolutionManager(SearchableAsset):
                 pending.append(duty)
         if pending:
             return VERDICT_CONDITIONAL, "permitted once duties are fulfilled: " + ", ".join(
-                d["message"] or d["duty"] for d in pending), pending, None
-        return VERDICT_APPROVED, "all checks passed", [], None
+                d["message"] or d["duty"] for d in pending), pending, None, []
+        return VERDICT_APPROVED, "all checks passed", [], None, []
+
+    # ------------------------------------------------- policy-basis gate (A1)
+
+    @staticmethod
+    def _policy_state(db: Session, rctx: Optional["_ResolveCtx"], policy_id: Optional[str]) -> Optional[Dict[str, Any]]:
+        """The cited reference and its family, loaded once per resolve (``rctx``) and read by every
+        check that needs it: the basis gate, the freshness check and the citation."""
+        if not policy_id:
+            return None
+        if rctx is not None and policy_id in rctx.policies:
+            return rctx.policies[policy_id]
+        policy = authority_policy_repo.get(db, policy_id)
+        state = None
+        if policy is not None:
+            family = authority_policy_repo.get_family_versions(db, family_id=policy.version_family_id or policy.id)
+            state = {"policy": policy, "family": list(family)}
+        if rctx is not None:
+            rctx.policies[policy_id] = state
+        return state
+
+    @staticmethod
+    def _newer_in_effect(state: Dict[str, Any], at: datetime) -> List[AuthorityPolicyDb]:
+        """Versions of the family created after the cited one whose window has started by ``at``.
+        Only these supersede it: a draft successor (no valid_from) changes nothing for its citers."""
+        policy = state["policy"]
+        mine = apol._aware(policy.created_at)
+        out: List[AuthorityPolicyDb] = []
+        for v in state["family"]:
+            if v.id == policy.id or apol._aware(v.created_at) <= mine:
+                continue
+            if v.valid_from is not None and apol._aware(v.valid_from) <= at:
+                out.append(v)
+        return out
+
+    def basis_problems(
+        self, db: Session, relation: AuthorityRelationDb, at: Optional[datetime] = None,
+        rctx: Optional["_ResolveCtx"] = None,
+    ) -> List[str]:
+        """The basis problems of the AR's cited reference at ``at`` (default now), in order.
+
+        ``uncited`` when no reference is cited. ``expired`` and ``not_yet_valid`` from the window,
+        through the same view the checks read. ``superseded`` when a newer version of the family is
+        in effect (its window has started). The reference's own status plays no part.
+        """
+        at = apol._aware(at) or apol._aware(self._now())
+        state = self._policy_state(db, rctx, relation.authority_policy_id)
+        if state is None:
+            return [BASIS_UNCITED]
+        policy = state["policy"]
+        problems: List[str] = []
+        if apol.policy_ref_view(policy, at)["expired"]:
+            problems.append(BASIS_EXPIRED)
+        start = apol._aware(policy.valid_from)
+        if start is not None and at < start:
+            problems.append(BASIS_NOT_YET_VALID)
+        if self._newer_in_effect(state, at):
+            problems.append(BASIS_SUPERSEDED)
+        return problems
+
+    def dna_freshness(
+        self, db: Session, relation: AuthorityRelationDb, rctx: Optional["_ResolveCtx"] = None,
+    ) -> Dict[str, Any]:
+        """Whether the AR's DNA-Coefficient measurement is too old, or predates a change to a cited
+        reference (A5). Stale by age when older than the AR's maximum (its own ``dna_max_age_days``,
+        else the app setting). Stale by policy when a cited reference changed after it was taken, or
+        the ``dna_stale`` flag says so. A never-measured AR is not stale: activation refuses it."""
+        settings = rctx.settings if rctx is not None and rctx.settings else asettings.effective(db)
+        limit = getattr(relation, "dna_max_age_days", None) or settings["dna_max_age_days"]
+        now = apol._aware((rctx.now if rctx is not None else None) or self._now())
+        measured = apol._aware(relation.dna_measured_at)
+        age_days = None
+        by_age = False
+        by_policy = False
+        if measured is not None:
+            age = now - measured
+            age_days = age.days
+            by_age = age > timedelta(days=limit)
+            changed = self.policy_changed_at(db, relation, rctx=rctx, at=now)
+            by_policy = bool(getattr(relation, "dna_stale", False)) or (changed is not None and measured < changed)
+        if by_policy:
+            message = "Re-measure the DNA-Coefficient: a cited policy reference changed after the last measurement."
+        elif by_age:
+            message = (f"Re-measure the DNA-Coefficient: the last measurement is {age_days} days old "
+                       f"(the maximum is {limit}).")
+        else:
+            message = None
+        return {
+            "max_age_days": limit,
+            "measured_at": measured.isoformat() if measured is not None else None,
+            "age_days": age_days,
+            "stale_by_age": by_age,
+            "stale_by_policy_change": by_policy,
+            "stale": message is not None,
+            "message": message,
+        }
+
+    def policy_changed_at(
+        self, db: Session, relation: AuthorityRelationDb,
+        rctx: Optional["_ResolveCtx"] = None, at: Optional[datetime] = None,
+    ) -> Optional[datetime]:
+        """When the cited reference last changed in a way that counts for a measurement (A5): its own
+        definition-relevant change, or the start of a newer version now in effect. None without one."""
+        at = apol._aware(at) or apol._aware(self._now())
+        state = self._policy_state(db, rctx, relation.authority_policy_id)
+        if state is None:
+            return None
+        times = [apol._aware(state["policy"].definition_changed_at or state["policy"].created_at)]
+        times += [apol._aware(v.valid_from) for v in self._newer_in_effect(state, at)]
+        return max(times)
+
+    @staticmethod
+    def _basis_exception_covers(relation: AuthorityRelationDb, gating: List[str]) -> Optional[Dict[str, Any]]:
+        """The recorded exception when it covers every gating problem of the cited reference now."""
+        exc = getattr(relation, "basis_exception", None)
+        if not isinstance(exc, dict) or exc.get("policy_id") != relation.authority_policy_id:
+            return None
+        return exc if set(gating) <= set(exc.get("problems") or []) else None
+
+    def _basis_gate(
+        self, db: Session, relation: AuthorityRelationDb,
+        verdict: str, reason: str, own_pending: List[Dict[str, Any]],
+        rctx: Optional["_ResolveCtx"] = None,
+    ) -> Tuple[str, str, List[Dict[str, Any]], Dict[str, Any], Optional[str]]:
+        """Apply the policy-basis setting to an approval or a conditional. Returns
+        ``(verdict, reason, own_pending, basis, reason_code)``; ``basis`` is the record for provenance.
+
+        ``off``: nothing gated. ``conditional``: every basis problem, a missing reference included,
+        makes an approval conditional on a duty (``cite_or_confirm_basis`` without a reference,
+        ``confirm_basis_exception`` otherwise); a recorded exception fulfils it. ``strict``: the same
+        problems refuse the decision (``no_authority``, coded ``basis_<problem>``); an exception does not
+        lift it. A verdict that is already a refusal is left as it is.
+        """
+        settings = rctx.settings if rctx is not None and rctx.settings else asettings.effective(db)
+        own = getattr(relation, "authority_basis_enforcement", None)
+        mode = own if own in asettings.BASIS_MODES else settings["basis_mode"]
+        problems = self.basis_problems(db, relation, rctx=rctx)
+        basis: Dict[str, Any] = {"mode": mode, "problems": problems, "outcome": "clear"}
+        if not problems:
+            return verdict, reason, own_pending, basis, None
+        if mode == asettings.BASIS_OFF:
+            basis["outcome"] = "not_gated"
+            return verdict, reason, own_pending, basis, None
+        gating = list(problems)
+        if verdict not in (VERDICT_APPROVED, VERDICT_CONDITIONAL):
+            basis["outcome"] = "not_needed"
+            return verdict, reason, own_pending, basis, None
+        text = "; ".join(BASIS_PROBLEM_TEXT[p] for p in gating)
+        if mode == asettings.BASIS_STRICT:
+            basis["outcome"] = "refused"
+            return (VERDICT_NO_AUTHORITY, f"The policy basis does not hold: {text}.", [], basis,
+                    REASON_BASIS_PREFIX + gating[0])
+        exc = self._basis_exception_covers(relation, gating)
+        if exc is not None:
+            basis.update({"outcome": "excepted", "exception": {
+                "recorded_by": exc.get("recorded_by"), "recorded_at": exc.get("recorded_at")}})
+            return verdict, reason, own_pending, basis, None
+        basis["outcome"] = "conditional"
+        if BASIS_UNCITED in gating:
+            duty = {"duty": DUTY_CITE_OR_CONFIRM_BASIS,
+                    "message": "Cite a policy reference, or record a basis exception: the Authority Relation cites no policy reference",
+                    "basis": gating}
+        else:
+            duty = {"duty": DUTY_CONFIRM_BASIS_EXCEPTION,
+                    "message": f"Confirm an exception to the policy basis: {text}",
+                    "basis": gating}
+        return VERDICT_CONDITIONAL, reason, own_pending + [duty], basis, None
+
+    def record_basis_exception(
+        self, db: Session, relation_id: str, *, caller_is_admin: bool,
+        recorded_by: Optional[str], notes: str,
+    ) -> Optional[AuthorityRelationDb]:
+        """Record an exception to the policy-basis gate for the problems the AR has now (Admin only).
+
+        A reason is required. It binds to the cited reference (none, when uncited) and the problems it
+        has now: a new problem, or another reference, needs a new exception. None when the AR is missing.
+        """
+        if not caller_is_admin:
+            raise AuthorityPermissionError(
+                "Only an Admin can record a policy-basis exception.",
+                field="basis_exception", required_level="Admin",
+            )
+        text = (notes or "").strip()
+        if not text:
+            raise AuthorityInvalidError("Say why the basis exception is accepted.", field="notes", reason="notes_required")
+        relation = authority_relation_repo.get(db, relation_id)
+        if relation is None:
+            return None
+        problems = self.basis_problems(db, relation)
+        if not problems:
+            raise AuthorityInvalidError(
+                "The cited policy reference holds now, so there is no basis exception to record.",
+                reason="basis_holds",
+            )
+        exception = {
+            "policy_id": relation.authority_policy_id,
+            "problems": problems,
+            "recorded_by": recorded_by,
+            "recorded_at": self._now().isoformat(),
+            "notes": text,
+        }
+        relation = authority_relation_repo.update(db, db_obj=relation, obj_in={"basis_exception": exception})
+        self._log_timeline(db, relation_id, f"Policy-basis exception recorded ({', '.join(problems)}) by {recorded_by or 'an Admin'}: {text}")
+        return relation
+
+    def clear_basis_exception(self, db: Session, relation_id: str, *, caller_is_admin: bool) -> Optional[AuthorityRelationDb]:
+        """Withdraw a recorded basis exception. Admin only."""
+        if not caller_is_admin:
+            raise AuthorityPermissionError(
+                "Only an Admin can withdraw a policy-basis exception.",
+                field="basis_exception", required_level="Admin",
+            )
+        relation = authority_relation_repo.get(db, relation_id)
+        if relation is None:
+            return None
+        relation = authority_relation_repo.update(db, db_obj=relation, obj_in={"basis_exception": None})
+        self._log_timeline(db, relation_id, "Policy-basis exception withdrawn.")
+        return relation
 
     def _check_scope(
         self, relation: AuthorityRelationDb, req: Dict[str, Any], rctx: "_ResolveCtx",
@@ -3409,11 +3762,16 @@ class AuthorityResolutionManager(SearchableAsset):
             deadline=Deadline(RESOLVE_BUDGET_S),
             write_cache=record,
         )
+        rctx.now = self._now()
+        rctx.settings = asettings.effective(db)
         out = self._resolve_internal(
             db, ar_ref, req, visited=set(),
             record=record, require_active=require_active, rctx=rctx,
         )
         out.pop("own_pending_duties", None)
+        # Top-level only: the verdict's three-function status (one definition hash, read once).
+        if out.get("relation_id"):
+            out["tri_functional"] = self.tri_functional(db, out["relation_id"])
         return out
 
     def test_relation(
@@ -3545,7 +3903,7 @@ class AuthorityResolutionManager(SearchableAsset):
             )
         visited.add(head_key)
         try:
-            outer_verdict, blocker_reason, chain = self._walk_prerequisites(
+            outer_verdict, blocker_reason, chain, blocker = self._walk_prerequisites(
                 db, relation.id, head_key, req, visited,
                 require_active=require_active, rctx=rctx,
             )
@@ -3560,7 +3918,17 @@ class AuthorityResolutionManager(SearchableAsset):
                 db, relation, req, outer_verdict, blocker_reason,
                 chain, resolved_refs, record, scope_check=scope_results, policy=citation,
             )
-            if outer_verdict == VERDICT_NO_AUTHORITY:
+            if blocker is not None:
+                # Attributed to the prerequisite that blocked: the caller supplies the same request
+                # fields, and the parent says which upstream AR needs them, and why.
+                out["blocked_by"] = {k: blocker[k] for k in ("slug", "verdict", "reason")}
+                if blocker["missing_fields"]:
+                    out["missing_fields"] = blocker["missing_fields"]
+                if blocker["reason_code"]:
+                    out["reason_code"] = blocker["reason_code"]
+                if blocker["fact_gaps"]:
+                    out["fact_gaps"] = blocker["fact_gaps"]
+            if outer_verdict == VERDICT_NO_AUTHORITY and not (blocker and blocker["reason_code"]):
                 out["resolver_failure"] = True
             return out
 
@@ -3582,20 +3950,41 @@ class AuthorityResolutionManager(SearchableAsset):
             return out
         facts_read = self._facts_for(db, relation, req)
         facts = facts_read.values if facts_read is not None else None
-        verdict, reason, own_pending, decision_code = self._decide(
+        verdict, reason, own_pending, decision_code, missing_fields = self._decide(
             relation, req, resolved_refs, policy_label, policy_ref, facts=facts)
+        # The policy-basis gate (A1) may make an approval conditional, or refuse it.
+        verdict, reason, own_pending, basis, basis_code = self._basis_gate(db, relation, verdict, reason, own_pending, rctx)
+        # A stale DNA-Coefficient asks for a re-measurement before an approval (A5).
+        freshness = self.dna_freshness(db, relation, rctx)
+        if freshness["stale"] and verdict in (VERDICT_APPROVED, VERDICT_CONDITIONAL):
+            own_pending = own_pending + [{
+                "duty": DUTY_REMEASURE_DNA, "message": freshness["message"],
+                "max_age_days": freshness["max_age_days"], "measured_at": freshness["measured_at"],
+            }]
         # A conditional prerequisite's duties are this decision's duties too.
         pending = [d for e in chain for d in (e.get("pending_duties") or [])] + own_pending
         if verdict == VERDICT_APPROVED and pending:
             verdict = VERDICT_CONDITIONAL
+        if verdict == VERDICT_CONDITIONAL:
+            # The reason lists every pending duty: this AR's own, its basis and freshness duties, and
+            # the ones inherited from prerequisites (not only the duties the rule itself raised).
             reason = "permitted once duties are fulfilled: " + ", ".join(
                 d.get("message") or d["duty"] for d in pending)
+        if verdict == VERDICT_NO_AUTHORITY and basis.get("outcome") == "refused":
+            pending = []
         out = self._finalize_resolve(
             db, relation, req, verdict, reason, chain, resolved_refs, record,
             scope_check=scope_results, pending_duties=pending, own_pending_duties=own_pending,
-            policy=citation, facts=facts_read,
+            policy=citation, facts=facts_read, missing_fields=missing_fields, basis=basis,
+            dna_freshness=freshness,
         )
-        if decision_code:
+        out["basis"] = basis
+        out["dna_freshness"] = freshness
+        if missing_fields:
+            out["missing_fields"] = missing_fields
+        if basis_code:
+            out["reason_code"] = basis_code
+        elif decision_code:
             out["reason_code"] = decision_code
         if verdict == VERDICT_NO_AUTHORITY and reason == NO_ENABLED_CHECKS_MESSAGE:
             out["reason_code"] = REASON_NO_ENABLED_CHECKS
@@ -3611,7 +4000,7 @@ class AuthorityResolutionManager(SearchableAsset):
         *,
         require_active: bool,
         rctx: _ResolveCtx,
-    ) -> Tuple[Optional[str], Optional[str], List[Dict[str, Any]]]:
+    ) -> Tuple[Optional[str], Optional[str], List[Dict[str, Any]], Optional[Dict[str, Any]]]:
         """Depth-first walk over the AR's declared prerequisite edges.
 
         Each edge is recursed through :meth:`_resolve_internal` with
@@ -3625,7 +4014,8 @@ class AuthorityResolutionManager(SearchableAsset):
         is ``None`` when every required edge approved, ``conflict`` when the
         blocking edge hit a cycle, ``no_authority`` when it hit an MCP resolver
         failure, else ``denied``. ``chain`` is the full walk
-        order (always populated for the caller to persist).
+        order (always populated for the caller to persist). The fourth element is the blocking
+        prerequisite's own outcome (its missing fields, reason code and fact gaps), or None.
         """
         chain: List[Dict[str, Any]] = []
         # The version being resolved owns the edges: another version's edges never apply.
@@ -3644,6 +4034,10 @@ class AuthorityResolutionManager(SearchableAsset):
                 "reason": inner.get("reason"),
                 "required": e.required,
             }
+            if inner.get("missing_fields"):
+                hop["missing_fields"] = list(inner["missing_fields"])
+            if inner.get("reason_code"):
+                hop["reason_code"] = inner["reason_code"]
             # Only the prerequisite's own duties: its chain entries below carry theirs.
             own_duties = inner.get("own_pending_duties") or []
             if own_duties and e.required:
@@ -3658,15 +4052,29 @@ class AuthorityResolutionManager(SearchableAsset):
                     f"blocked by prerequisite ar:{pre_slug} — "
                     f"{inner.get('reason') or inner['verdict']}"
                 )
-                # A resolver (MCP) failure upstream is "can't decide", not a denial.
+                # A resolver (MCP) failure upstream is "can't decide", not a denial; neither is an
+                # indeterminate prerequisite (a missing input), nor a basis refusal (the upstream's
+                # policy basis does not hold): the parent is not approved, and is not denied either.
+                basis_refused = (inner["verdict"] == VERDICT_NO_AUTHORITY
+                                 and str(inner.get("reason_code") or "").startswith(REASON_BASIS_PREFIX))
                 if inner["verdict"] == VERDICT_CONFLICT:
                     blocked = VERDICT_CONFLICT
-                elif inner.get("resolver_failure"):
+                elif inner["verdict"] == VERDICT_INDETERMINATE:
+                    blocked = VERDICT_INDETERMINATE
+                elif inner.get("resolver_failure") or basis_refused:
                     blocked = VERDICT_NO_AUTHORITY
                 else:
                     blocked = VERDICT_DENIED
-                return blocked, reason, chain
-        return None, None, chain
+                blocker = {
+                    "slug": pre_slug,
+                    "verdict": inner["verdict"],
+                    "reason": inner.get("reason"),
+                    "missing_fields": list(inner.get("missing_fields") or []),
+                    "reason_code": inner.get("reason_code"),
+                    "fact_gaps": list(inner.get("fact_gaps") or []),
+                }
+                return blocked, reason, chain, blocker
+        return None, None, chain, None
 
     @staticmethod
     def _bump_usage_counters(db: Session, relation: AuthorityRelationDb, verdict: str) -> None:
@@ -3701,6 +4109,9 @@ class AuthorityResolutionManager(SearchableAsset):
         own_pending_duties: Optional[List[Dict[str, Any]]] = None,
         policy: Any = _UNSET,
         facts: Optional[FactsRead] = None,
+        missing_fields: Optional[List[str]] = None,
+        basis: Optional[Dict[str, Any]] = None,
+        dna_freshness: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         pending_duties = pending_duties or []
         # The cited reference and its clause labels: what the decision was grounded in,
@@ -3708,7 +4119,7 @@ class AuthorityResolutionManager(SearchableAsset):
         if policy is _UNSET:
             policy = self._policy_citation(db, relation)
         provenance: Optional[Dict[str, Any]] = None
-        if chain or resolved_refs or scope_check or pending_duties or policy or facts is not None:
+        if chain or resolved_refs or scope_check or pending_duties or policy or facts is not None or missing_fields or basis is not None or dna_freshness is not None:
             provenance = {}
             if policy:
                 provenance["policy"] = policy
@@ -3720,6 +4131,17 @@ class AuthorityResolutionManager(SearchableAsset):
                 provenance["scope_check"] = scope_check
             if pending_duties:
                 provenance["pending_duties"] = pending_duties
+            if missing_fields:
+                # The request fields the verdict was indeterminate for (the caller supplies them).
+                provenance["missing_fields"] = list(missing_fields)
+            if basis is not None:
+                # The policy-basis check at decision time: the mode, the problems, what the gate did.
+                provenance["basis"] = basis
+            if dna_freshness is not None:
+                # The measurement's age against its maximum, at decision time (A5).
+                provenance["dna_freshness"] = dna_freshness
+            # The definition's structural breakdown at decision time (A7). Display only.
+            provenance["structural"] = self.structural_breakdown(relation)
             if facts is not None:
                 # The facts the verdict read, as they stood at the resolve (ADM section 4.2).
                 # Only the names, the gaps and a digest of the values: the values are a person's
@@ -3934,7 +4356,7 @@ class AuthorityResolutionManager(SearchableAsset):
 
             unmet: List[str] = []
             head_key = slug or relation.id
-            _, _, chain = self._walk_prerequisites(
+            _, _, chain, _ = self._walk_prerequisites(
                 db, relation.id, head_key, req, {head_key}, require_active=True, rctx=rctx,
             )
             # A conditional prerequisite passes (its duties carry over), as in resolve.
@@ -4074,6 +4496,11 @@ class AuthorityResolutionManager(SearchableAsset):
             "evidence_slice": relation.evidence_slice,
             "adm_schema_override": relation.adm_schema_override,
             "adm_schema": self.effective_schema(db, relation),
+            "authority_basis_enforcement": getattr(relation, "authority_basis_enforcement", None),
+            "basis_exception": getattr(relation, "basis_exception", None),
+            "basis_problems": self.basis_problems(db, relation) if include_state else None,
+            "dna_max_age_days": getattr(relation, "dna_max_age_days", None),
+            "dna_stale": bool(getattr(relation, "dna_stale", False)),
             "dna_magnitude": relation.dna_magnitude,
             "dna_position": relation.dna_position,
             "dna_direction": relation.dna_direction,

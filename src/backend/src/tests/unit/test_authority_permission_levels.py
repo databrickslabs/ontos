@@ -751,3 +751,12 @@ def test_grant_migration_downgrade_removes_only_its_own_levels():
 def _user(email, groups=None):
     from types import SimpleNamespace
     return SimpleNamespace(email=email, username=email, user=email, groups=groups or [])
+
+
+@pytest.fixture(autouse=True)
+def _basis_gate_off(db_session):
+    """These tests check rules and the lifecycle, not the policy basis. The gate is off here; its own
+    tests (test_authority_basis_gate.py) set the mode they need."""
+    from src.db_models.app_settings import AppSettingDb as _AppSettingDb
+    db_session.add(_AppSettingDb(key="authority_basis_enforcement", value="off"))
+    db_session.commit()

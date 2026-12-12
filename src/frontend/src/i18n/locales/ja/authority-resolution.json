@@ -1,9 +1,14 @@
 {
+  "duties": {
+    "confirm_basis_exception": "ポリシー基盤の例外を記録するか、有効なポリシー参照を引用してください。",
+    "cite_or_confirm_basis": "有効なポリシー参照を引用するか、ポリシー基盤の例外を記録してください。",
+    "remeasure_dna": "現在の定義で DNA 係数を再測定してください。"
+  },
   "title": {
     "main": "権限解決"
   },
   "list": {
-    "description": "意思決定の権限を明示し、エージェントから呼び出せるようにする Authority Relation（ARF）を作成します。各リレーションは、紐付けられたエビデンスから算出される DNA-Coefficient（乖離度を表す指標で、0.0 が最良）を持ち、しきい値内に収まり、かつ完全に承認された場合にのみ有効になります。",
+    "description": "意思決定の権限を明示し、エージェントから呼び出せるようにする Authority Relation（ARF）を作成します。各リレーションは、紐付けられたエビデンスから算出される DNA-Coefficient（決定ログのみ。0.0 が最良の乖離度）を持ち、しきい値以内かつすべての承認が完了した場合にのみ有効になります。",
     "buttonNew": "新規 Authority Relation",
     "buttonDeleteSelected": "選択したものを削除（{{count}}）",
     "columnDnaco": "DNAco",
@@ -38,9 +43,9 @@
     "tileUsage": "使用状況",
     "tileApproved": "承認",
     "tileDenied": "拒否",
-    "tileDnaco": "DNA-Coefficient",
+    "tileDnaco": "DNA-Coefficient（決定ログのみ）",
     "tileDnacoHint": "0.0 が最良",
-    "activationRequires": "有効化するには、DNA-Coefficient が測定済みで上限（{{threshold}}）以内であり、必要なすべての承認が完了している必要があります{{affirmed}}。",
+    "activationRequires": "有効化するには、DNA-Coefficient（決定ログのみ）が測定済みで上限（{{threshold}}）以内であり、必要なすべての承認が完了している必要があります{{affirmed}}。",
     "notYetFullyAffirmed": "（まだ完全には承認されていません）",
     "cardApprovers": "承認者（N 機能ゲート）",
     "noApprovers": "承認者が定義されていません。",
@@ -57,7 +62,7 @@
     "linkOpenReview": "レビューを開く",
     "notStarted": "未開始",
     "cardHistory": "履歴",
-    "dnaRunsSection": "DNA-Coefficient の実行",
+    "dnaRunsSection": "DNA-Coefficient（決定ログのみ）の実行",
     "dnaRunResult": "{{divergent}}/{{total}} 件が乖離",
     "decisionsSection": "最近の決定",
     "cardRelation": "Authority Relation",
@@ -107,11 +112,12 @@
     "testContextValuePlaceholder": "値",
     "testContextAdd": "コンテキストキーを追加",
     "testPendingDuties": "未履行の義務",
+    "testMissingFields": "不足しているリクエストフィールド:",
     "testScopeCheck": "スコープチェック",
     "testScopeMissing": "なし",
     "affirmedEarlierDraft": "以前のドラフトで承認済み",
     "dnaStale": "以前のドラフトで測定済み。再計算してください",
-    "cardDnaco": "DNA-Coefficient",
+    "cardDnaco": "DNA-Coefficient（決定ログのみ）",
     "dnaMeasuredAt": "測定",
     "labelEvidenceSlice": "エビデンスの対象範囲",
     "noEvidenceSlice": "エビデンスの対象範囲が設定されていません。",
@@ -128,6 +134,22 @@
       "business": "ビジネス",
       "technical": "テクニカル",
       "governance": "ガバナンス"
+    },
+    "dnaDisclosure": {
+      "sample": "観測ステータス別のサンプル: {{statuses}}。",
+      "excluded": "測定から除外: DNA への寄与なし {{notContributing}} 件、適用範囲外 {{outOfScope}} 件。",
+      "unknown": "不明",
+      "skipped": "チェックによりスキップ: オペランドが欠けている行 {{missingOperand}} 件（不明なアクター {{unknownActor}} 件、ファクトの欠落 {{factGaps}} 件。重複する場合があります）。",
+      "none": "なし"
+    },
+    "dnaStructural": "構造上の完全性（表示のみ）: スコア {{score}}、不足: {{missing}}。",
+    "structuralNone": "なし",
+    "structuralItems": {
+      "justification": "文書化された根拠",
+      "object": "管理対象のオブジェクト",
+      "evidence_slice": "エビデンスの対象範囲",
+      "decision_check": "有効なチェックまたはルール",
+      "approver": "承認者"
     }
   },
   "conceptLinks": {
@@ -145,6 +167,7 @@
   "verdict": {
     "approved": "承認",
     "denied": "拒否",
+    "indeterminate": "判定不能",
     "conflict": "競合",
     "no_authority": "権限なし",
     "error": "エラー",
@@ -208,15 +231,19 @@
       "dayOfWeek": "曜日",
       "minuteOfHour": "分",
       "recomputeFrequency": "再計算の頻度",
-      "dnaMaxThreshold": "有効化に必要な DNA-Coefficient の上限",
-      "admSchemaOverride": "スキーマの上書き（catalog.schema）"
+      "dnaMaxThreshold": "有効化に必要な DNA-Coefficient（決定ログのみ）の上限",
+      "admSchemaOverride": "スキーマの上書き（catalog.schema）",
+      "basisEnforcement": "ポリシー根拠の適用",
+      "dnaMaxAge": "DNA-Coefficient（決定ログのみ）測定値の最大経過日数"
     },
     "hints": {
       "slug": "エージェントがこの AR を呼び出すための固定キー。ファミリー内のすべてのバージョンで共通です。",
       "authorityRelation": "ARF タプル: <strong>誰が</strong>（アクターのロール + 署名 ID）、どの<strong>オブジェクト</strong>に対して、どの<strong>アクション</strong>を実行できるか。",
-      "dnaMaxThreshold": "乖離の上限。DNA-Coefficient は、過去の決定がこのルールからどれだけ<strong>乖離</strong>しているかを測定します（0.0 = 完全一致、値が大きいほど悪い）。AR は、測定値がこの上限以下の間のみ有効化できます。有効な AR の値が後から上限を超えた場合は、自動的に<strong>要レビュー</strong>としてフラグが付きます。",
+      "dnaMaxThreshold": "乖離の上限。DNA-Coefficient（決定ログのみ）は、過去の決定がこのルールからどれだけ<strong>乖離</strong>しているかを測定します（0.0 = 完全一致、値が大きいほど悪い）。AR は、測定値がこの上限以下の場合にのみ有効化できます。有効な AR が後にこの上限を超えると、自動的に<strong>要レビュー</strong>とマークされます。",
       "mcpResolverCredentials": "<strong>OBO:</strong> MCP ツールは呼び出し元自身の権限で実行されます。トークンが転送されない呼び出し元には no_authority が返されます。<strong>アプリのサービスプリンシパル:</strong> ツールはすべての呼び出し元に対して Ontos アプリとして実行されるため、結果は問い合わせ元に依存しなくなります。呼び出し元が参照できないデータをツールが参照する必要がある場合にのみ使用してください。",
-      "mcpNoCallerToken": "呼び出し元のトークンが転送されなかったため、この一覧は Ontos アプリのサービスプリンシパルとして取得されました。OBO 認証の AR の呼び出し元は、これらのサービスにアクセスできない可能性があります。"
+      "mcpNoCallerToken": "呼び出し元のトークンが転送されなかったため、この一覧は Ontos アプリのサービスプリンシパルとして取得されました。OBO 認証の AR の呼び出し元は、これらのサービスにアクセスできない可能性があります。",
+      "basisEnforcement": "管理者のみ。この Authority Relation のアプリ設定を上書きします。期限切れ、まだ有効ではない、または置き換えられたポリシー参照が判定に与える影響を指定します。",
+      "dnaMaxAge": "管理者のみ。空欄の場合はアプリの設定を使用します。古い測定値に基づく承認は、再測定が完了するまで条件付きになります。"
     },
     "sections": {
       "authorityRelation": "Authority Relation",
@@ -227,7 +254,7 @@
       "requires": "前提条件",
       "resourceRefs": "リソース参照",
       "mcpResolverCredentials": "MCP リゾルバーの認証情報",
-      "dnaSchedule": "DNA-Coefficient のスケジュール",
+      "dnaSchedule": "DNA-Coefficient（決定ログのみ）のスケジュール",
       "tags": "タグ",
       "ownership": "所有者とプロジェクト",
       "rule": "ルール (ODRL)",
@@ -236,15 +263,15 @@
       "admSchema": "ADM スキーマ"
     },
     "sectionDescriptions": {
-      "decisionCriteria": "ルールの後にゲートが適用するチェックです(DNA 係数はこれに対する乖離を測定します)。それぞれ再利用可能な <strong>Compliance Check</strong> です。",
+      "decisionCriteria": "ルールの後にゲートが適用するチェックです（DNA-Coefficient（決定ログのみ）はこれに対する乖離を測定します）。それぞれ再利用可能な <strong>Compliance Check</strong> です。",
       "participants": "N 機能ゲートとレビュー。<strong>承認者</strong>は承認ゲートの集計対象になります。<strong> レビュアー</strong>は、リレーションが実態を反映していることを確認するため、レビュープロセス中にヒアリングされます。1 人のプリンシパルが両方を兼ねることもできます。",
       "requires": "前提となる AR: この AR が判定する前に、それぞれが<strong>承認</strong>に解決される必要があります。バージョンではなくファミリーのスラッグで指定するため、前提条件のバージョンが更新されてもこの AR は引き続き機能します。保存するには、この AR 自身のスラッグが必要です。",
       "resourceRefs": "フィールド値の取得元。単純なリテラルの代わりに、標準フィールド（<code>actor_identity</code>、<code>object_id</code>、<code>domain_context.{{keyPlaceholder}}</code>）を型付きポインタで裏付けます。<strong> Ontos エンティティ</strong>参照は評価時にナレッジグラフに対して再解決されるため、基になるコンセプト、プロダクト、ドメインが変更されても値は最新に保たれます。<strong> MCP ツール</strong>参照は決定時に Unity Catalog の MCP サービスを呼び出します。基準では解決された値を <code>obj.ref_{{fieldPlaceholder}}</code>（ドットはアンダースコアになります。例: <code>obj.ref_actor_identity</code>）として比較できます。",
-      "dnaSchedule": "エビデンスソースに対して DNA-Coefficient を再計算する頻度。",
+      "dnaSchedule": "DNA-Coefficient（決定ログのみ）をエビデンスソースに対して再計算する頻度。",
       "domainContext": "この権限が有効な限定されたスコープとそのパラメーターです。スコープ外のリクエストには no_authority が返り、ルールとチェックはパラメーターを ctx.<key> として読みます。",
       "rule": "権限が許可する内容を ODRL で表します: 満たすべき<strong>制約</strong>、まだ履行が必要な<strong>義務</strong>(それまで決定は<strong>条件付き</strong>、例: 共同承認)、そして<strong>禁止</strong>です。値または変数 (<code>ctx.threshold</code>, <code>req.market</code>) と比較します。",
       "justification": "この Authority Relation が根拠とするポリシー参照です。有効期間は表示されるだけで、強制はされません。条項ラベルはフリーテキストで、ルールとチェックから引用できます。",
-      "evidenceSlice": "DNA-Coefficient の測定基準となる過去の決定です。対象期間内にこの<strong>アクションコード</strong>に該当する ADM の観測値を使用します。各観測値は共有の ADM スキーマ（またはこの AR の上書き設定）から読み取られます。",
+      "evidenceSlice": "DNA-Coefficient（決定ログのみ）の測定基準となる過去の決定です。対象期間内にこの<strong>アクションコード</strong>に該当する ADM の観測値を使用します。各観測値は共有の ADM スキーマ（またはこの AR の上書き設定）から読み取られます。",
       "admSchema": "共有の ADM スキーマは、すべての Authority Relation の既定値です。管理者はこの AR に限って上書きできます。上書きは保存時に適合性を確認されます。"
     },
     "fields": {
@@ -272,7 +299,10 @@
       "ownerTeam": "オーナーチーム",
       "project": "プロジェクト",
       "noTeam": "チームなし",
-      "noProject": "プロジェクトなし"
+      "noProject": "プロジェクトなし",
+      "dnaMaxAge": {
+        "placeholder": "アプリの設定"
+      }
     },
     "affirmations": {
       "selectRoleLabel": "ロールを選択…",
@@ -361,10 +391,13 @@
         "windowDaysRange": "{{min}} から {{max}} までの整数（日数）を入力してください。",
         "sampleSizeRange": "{{min}} から {{max}} までの整数を入力してください。"
       }
+    },
+    "basisEnforcement": {
+      "appSetting": "アプリの設定を使用"
     }
   },
   "criteria": {
-    "description": "ルールでは表現しない派生・集計の述語です。すべてのチェックに合格した場合にのみゲートは承認します。過去の決定で失敗したチェックは DNA 係数の乖離として、方向に応じた符号と重みで計上されます。ルールはリクエストを obj.<field> / req.<key>、パラメーターを ctx.<param> として読みます。",
+    "description": "ルールでは表現できない派生・集計の述語です。ゲートは、すべてのチェックに合格した場合にのみ承認します。過去の決定で失敗したチェックは、DNA-Coefficient（決定ログのみ）の乖離として、方向に応じた符号と重みで計上されます。ルールはリクエストを obj.<field> / req.<key>、パラメーターを ctx.<param> として読みます。",
     "mode": {
       "raw": "Raw ASSERT"
     },
@@ -460,7 +493,7 @@
       "saturday": "土曜日"
     },
     "descriptions": {
-      "off": "自動再計算は行われません。DNA-Coefficient は、計算をクリックするか AR を編集した場合にのみ更新されます。",
+      "off": "自動再計算は行われません。DNA-Coefficient（決定ログのみ）は、計算をクリックするか AR を編集した場合にのみ更新されます。",
       "custom": "カスタムスケジュール: <code>{{cron}}</code>",
       "scheduled": "スケジュールされた再計算ジョブがこの間隔で実行されます（<code>{{cron}}</code> として保存）。"
     },
@@ -520,7 +553,7 @@
       },
       "statusChange": {
         "title": "ステータスを変更",
-        "description": "この Authority Relation をライフサイクルに沿って移行します。有効化するには、DNA-Coefficient が測定済みで上限以内であり、必要なすべての承認が完了している必要があります。"
+        "description": "この Authority Relation をライフサイクルに沿って移行します。有効化するには、DNA-Coefficient（決定ログのみ）が測定済みで上限以内であり、必要なすべての承認が完了している必要があります。"
       }
     },
     "dialog": {
@@ -774,13 +807,16 @@
     "dnaMaxRange": "0 から 1 の間の値を入力してください。",
     "statusConflict": {
       "no_enabled_checks": "ステータスを変更する前に、有効な基準を 1 つ以上追加してください。",
-      "not_measured": "ステータスを変更する前に DNA 係数を測定してください。",
-      "dna_stale": "DNA 係数は以前のドラフトで測定されています。先に再計算してください。",
-      "ceiling_exceeded": "DNA 係数が上限を超えています。上限を上げるか、乖離を減らしてください。",
+      "not_measured": "ステータスを変更する前に、DNA-Coefficient（決定ログのみ）を測定してください。",
+      "dna_stale": "DNA-Coefficient（決定ログのみ）は以前のドラフトで測定されています。先に再計算してください。",
+      "ceiling_exceeded": "DNA-Coefficient（決定ログのみ）が上限を超えています。上限を引き上げるか、乖離を減らしてください。",
       "affirmations_missing": "ステータスを変更する前に、必須の参加者全員が承認する必要があります。",
       "affirmations_stale": "承認は以前のドラフトに対するものです。現在の定義を再度承認してください。",
-      "transition_not_allowed": "現在のステータスからこのステータス変更は許可されていません。"
-    }
+      "transition_not_allowed": "現在のステータスからこのステータス変更は許可されていません。",
+      "functions_missing": "有効化には、各機能からの承認が必要です。不足している機能: {{functions}}。",
+      "policy_changed": "測定後に、引用されたポリシー参照が変更されました。この定義を再度測定してください。"
+    },
+    "dnaMaxAgeRange": "1 から 3650 までの整数（日数）を入力してください。"
   },
   "adm": {
     "errors": {
@@ -829,8 +865,8 @@
     }
   },
   "dna": {
-    "empty": "まだ測定されていません。DNA-Coefficient を計算すると、位置と大きさが表示されます。",
-    "loading": "DNA-Coefficient を計算中",
+    "empty": "まだ測定されていません。DNA-Coefficient（決定ログのみ）を計算すると、位置と大きさが表示されます。",
+    "loading": "DNA-Coefficient（決定ログのみ）を計算中",
     "magnitudeOfCeiling": "上限 {{ceiling}} に対する大きさ {{magnitude}}",
     "overCeiling": "上限を超過",
     "withinCeiling": "上限以内",
@@ -838,5 +874,52 @@
     "dimensionMagnitude": "大きさ {{value}}",
     "definitionNote": "定義の完全性。参考情報として表示され、有効化の条件にはなりません。",
     "legacyNote": "ADM エビデンス導入前に測定された結果（レガシー実行）です。次元ごとの大きさのみが分かっており、符号付きの位置はありません。"
+  },
+  "appSettings": {
+    "title": "権限解決の設定",
+    "description": "権限解決フレームワーク全体の設定です。変更できるのは管理者のみです。",
+    "saved": "権限解決の設定を保存しました。",
+    "adminOnly": "これらの設定を変更できるのは管理者のみです。",
+    "basis": {
+      "label": "ポリシー根拠の適用",
+      "options": {
+        "off": "オフ",
+        "conditional": "条件付き（推奨）",
+        "strict": "厳格"
+      },
+      "hint": {
+        "off": "判定時に、ポリシー参照の有効性は無視されます。",
+        "conditional": "期限切れ、まだ有効ではない、または置き換えられたポリシー参照に基づく承認は、記録された根拠の例外が付くまで条件付きになります。参照を引用していない AR は引き続き承認されます。",
+        "strict": "期限切れ、まだ有効ではない、置き換えられたポリシー参照、またはポリシー参照がない場合、判定は拒否されます。記録された例外があっても拒否は解除されません。"
+      }
+    },
+    "threeFunctions": {
+      "label": "有効化の前に 3 つのすべての機能を必須にする",
+      "hint": "オン: 有効化には、必要なすべての承認者に加えて、ビジネス・テクニカル・ガバナンスの各機能からの承認が必要です。オフ: 承認者の承認だけで十分です。"
+    },
+    "dnaMaxAge": {
+      "label": "DNA-Coefficient（決定ログのみ）の測定値の最大経過日数",
+      "hint": "これより古い測定値に基づく承認は、再測定が完了するまで条件付きになります。Authority Relation では独自の上限を設定できます。引用しているポリシー参照を変更すると、常に再測定が必要になります。",
+      "invalid": "1 から 3650 までの整数（日数）を入力してください。"
+    }
+  },
+  "basisException": {
+    "title": "ポリシーの根拠",
+    "holds": "引用されたポリシー参照は現在有効です。",
+    "problems": {
+      "uncited": "ポリシー参照が引用されていません。参照を引用するか、理由を添えて例外を記録してください。",
+      "expired": "引用されたポリシー参照は期限切れです。",
+      "not_yet_valid": "引用されたポリシー参照はまだ有効ではありません。",
+      "superseded": "引用されたポリシー参照のより新しいバージョンが有効になっています。"
+    },
+    "recordedBy": "例外を記録したユーザー: {{who}}",
+    "unknownUser": "管理者",
+    "withdraw": "例外を取り消す",
+    "record": "例外を記録",
+    "reasonLabel": "理由（必須）",
+    "reasonPlaceholder": "この根拠を認める理由は何ですか？ 理由はタイムラインに保存されます。",
+    "adminOnly": "管理者のみ、ポリシーの根拠に対する例外を記録できます。",
+    "recorded": "根拠の例外を記録しました。",
+    "withdrawn": "根拠の例外を取り消しました。"
   }
 }

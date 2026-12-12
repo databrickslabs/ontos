@@ -145,3 +145,12 @@ def test_the_cited_policy_and_its_clauses_are_part_of_the_hash():
     assert d.definition_hash(view(refs=("§7.2",))) != base
     assert d.definition_hash(view(clause="§9.9")) != base
     assert d.definition_hash(view()) == base
+
+
+@pytest.fixture(autouse=True)
+def _basis_gate_off(db_session):
+    """These tests check rules and the lifecycle, not the policy basis. The gate is off here; its own
+    tests (test_authority_basis_gate.py) set the mode they need."""
+    from src.db_models.app_settings import AppSettingDb as _AppSettingDb
+    db_session.add(_AppSettingDb(key="authority_basis_enforcement", value="off"))
+    db_session.commit()

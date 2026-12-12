@@ -5,7 +5,7 @@ ORM-mode across Pydantic versions; these models are primarily for request
 validation and typed response shapes.
 """
 from datetime import datetime
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Literal, Optional
 
 from pydantic import BaseModel, Field, field_validator
 
@@ -138,6 +138,10 @@ class AuthorityRelationCreate(BaseModel):
     evidence_slice: Optional[EvidenceSlice] = None
     # Admin-only: another ADM v0.4 conformant schema ("catalog.schema") for this AR.
     adm_schema_override: Optional[str] = Field(None, max_length=255)
+    # Admin-only: this AR's policy-basis gate. None = the app setting (authority_basis_enforcement).
+    authority_basis_enforcement: Optional[Literal["off", "conditional", "strict"]] = None
+    # Admin-only: the longest a DNA-Coefficient measurement may stand before approvals need a re-measure (A5).
+    dna_max_age_days: Optional[int] = Field(None, ge=1, le=3650)
     dna_max_threshold: float = Field(0.3, ge=0, le=1, allow_inf_nan=False)
     dna_scoring_config: Optional[Dict[str, Any]] = None
     schedule_cron: Optional[str] = None
@@ -184,6 +188,8 @@ class AuthorityRelationUpdate(BaseModel):
     decision_logic: Optional[Dict[str, Any]] = None
     evidence_slice: Optional[EvidenceSlice] = None
     adm_schema_override: Optional[str] = Field(None, max_length=255)
+    authority_basis_enforcement: Optional[Literal["off", "conditional", "strict"]] = None
+    dna_max_age_days: Optional[int] = Field(None, ge=1, le=3650)
     dna_max_threshold: Optional[float] = Field(None, ge=0, le=1, allow_inf_nan=False)
     dna_scoring_config: Optional[Dict[str, Any]] = None
     schedule_cron: Optional[str] = None
@@ -207,6 +213,18 @@ class NewVersionRequest(BaseModel):
 
 class StatusChangeRequest(BaseModel):
     status: str                                 # active|draft|needs_review|retired
+
+
+class AuthoritySettingsUpdate(BaseModel):
+    """The app-wide Authority Resolution settings. A field left out is not changed."""
+    authority_basis_enforcement: Optional[Literal["off", "conditional", "strict"]] = None
+    authority_require_three_functions: Optional[bool] = None
+    authority_dna_max_age_days: Optional[int] = Field(None, ge=1, le=3650)
+
+
+class BasisExceptionInput(BaseModel):
+    """Why an Admin accepts the policy-basis problems of an AR's cited reference. The reason is required."""
+    notes: str = Field(..., min_length=1, max_length=2000)
 
 
 class AdmSchemaUpdate(BaseModel):
@@ -245,7 +263,7 @@ class FindAuthorityForConceptRequest(BaseModel):
 
 
 class ResolveResponse(BaseModel):
-    verdict: str                                # approved|conditional|denied|no_authority|conflict
+    verdict: str                                # approved|conditional|denied|indeterminate|no_authority|conflict
     reason: str
     relation_id: Optional[str] = None
     relation_slug: Optional[str] = None
@@ -269,6 +287,9 @@ class ResolveResponse(BaseModel):
     # The cited Authority Policy: ``{authority_policy_id, policy_key, version, status,
     # clause_refs, problem}`` (``problem`` set when it is no valid root).
     policy: Optional[Dict[str, Any]] = None
+    # The request fields a rule read that were absent, when the verdict is ``indeterminate``
+    # (not approved, not refused): supply them and resolve again. Empty otherwise.
+    missing_fields: List[str] = Field(default_factory=list)
     # Why the facts a rule read were missing (codes): no_schema, no_identity, identity_unverified,
     # no_entitlement, no_role, read_failed. Empty when every fact was read. No personal data.
     fact_gaps: List[str] = Field(default_factory=list)

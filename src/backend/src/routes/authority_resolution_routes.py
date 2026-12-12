@@ -35,7 +35,10 @@ from src.common.features import FeatureAccessLevel
 from src.common.manager_dependencies import get_auth_manager
 from src.common.authority_rule import UNCITED_POLICY_REF
 from src.common import adm
+from src.common import authority_resolution_dna as authority_dna
 from src.controller.authority_adm_manager import AdmNonconformantError, AuthorityAdmManager
+from src.controller import authority_settings as asettings
+from src.models.authority_resolution import AuthoritySettingsUpdate, BasisExceptionInput
 from src.controller.authority_resolution_manager import (
     AR_REVIEW_APPROVE,
     AuthorityPermissionError,
@@ -294,7 +297,79 @@ def compute_dnaco(
         "run_id": run.id, "status": run.status, "sampled_count": run.sampled_count,
         "divergent_count": run.divergent_count, "magnitude": run.magnitude,
         "position": run.position, "direction": run.direction,
+        "instruments": list(authority_dna.DNA_INSTRUMENTS),
     }
+
+
+@router.get("/authority/settings")
+def get_authority_settings(
+    db: DBSessionDep,
+    _: bool = Depends(PermissionChecker(FEATURE_ID, READ_ONLY)),
+):
+    """The app-wide Authority Resolution settings in effect, with their defaults."""
+    return asettings.snapshot(db)
+
+
+@router.put("/authority/settings")
+def put_authority_settings(
+    db: DBSessionDep,
+    payload: AuthoritySettingsUpdate = Body(...),
+    _: bool = Depends(PermissionChecker(FEATURE_ID, ADMIN)),
+):
+    """Set the app-wide settings: the policy-basis gate, the three-function rule, the DNA maximum age. Admin only."""
+    try:
+        return asettings.update(
+            db, caller_is_admin=True,
+            basis_mode_value=payload.authority_basis_enforcement,
+            three_functions=payload.authority_require_three_functions,
+            dna_max_age=payload.authority_dna_max_age_days,
+        )
+    except Exception as e:
+        raise _failure("put_authority_settings", e, coded_status=400)
+
+
+@router.post("/authority/relations/{relation_id}/basis-exception")
+def record_basis_exception(
+    relation_id: str,
+    db: DBSessionDep,
+    current_user: AuditCurrentUserDep,
+    payload: BasisExceptionInput = Body(...),
+    _: bool = Depends(PermissionChecker(FEATURE_ID, ADMIN)),
+):
+    """Accept the policy-basis problems of the AR's cited reference (fulfils ``confirm_basis_exception``). Admin only."""
+    failure: Optional[HTTPException] = None
+    recorder = current_user.username if current_user else None
+    try:
+        relation = manager.record_basis_exception(
+            db, relation_id, caller_is_admin=True, recorded_by=recorder,
+            notes=payload.notes,
+        )
+    except Exception as e:
+        failure = _failure("record_basis_exception", e, coded_status=400)
+    if failure is not None:
+        raise failure
+    if relation is None:
+        raise HTTPException(status_code=404, detail="Authority Relation not found")
+    return {"relation_id": relation.id, "basis_exception": relation.basis_exception}
+
+
+@router.delete("/authority/relations/{relation_id}/basis-exception")
+def clear_basis_exception(
+    relation_id: str,
+    db: DBSessionDep,
+    _: bool = Depends(PermissionChecker(FEATURE_ID, ADMIN)),
+):
+    """Withdraw a recorded policy-basis exception. Admin only."""
+    failure: Optional[HTTPException] = None
+    try:
+        relation = manager.clear_basis_exception(db, relation_id, caller_is_admin=True)
+    except Exception as e:
+        failure = _failure("clear_basis_exception", e, coded_status=400)
+    if failure is not None:
+        raise failure
+    if relation is None:
+        raise HTTPException(status_code=404, detail="Authority Relation not found")
+    return {"relation_id": relation.id, "basis_exception": None}
 
 
 def is_sod_waiver(request: Request, user: Any) -> bool:
@@ -481,6 +556,9 @@ async def list_dna_runs(
             "id": r.id, "status": r.status, "started_at": r.started_at, "finished_at": r.finished_at,
             "sampled_count": r.sampled_count, "divergent_count": r.divergent_count,
             "magnitude": r.magnitude, "direction": r.direction, "error_message": r.error_message,
+            "instruments": list(authority_dna.DNA_INSTRUMENTS),
+            "disclosure": (r.sample_basis or {}).get("disclosure") if isinstance(r.sample_basis, dict) else None,
+            "structural": (r.sample_basis or {}).get("structural") if isinstance(r.sample_basis, dict) else None,
         }
         for r in runs
     ]

@@ -2,7 +2,7 @@
 
 ``ResolveAuthorityTool`` is the differentiated agentic gate: an agent passes an
 explicit Authority Relation id (or slug) plus the decision parameters and gets a
-deterministic ``approved`` / ``denied`` / ``no_authority`` verdict with a
+deterministic ``approved`` / ``denied`` / ``indeterminate`` / ``no_authority`` verdict with a
 machine-readable reason — evaluated against the AR's compiled decision logic. It
 never (re)computes the DNA-Coefficient; the DNAco gates *activation*, not the
 per-decision verdict.
@@ -18,6 +18,7 @@ from typing import Any
 from starlette.concurrency import run_in_threadpool
 
 from src.common.features import FeatureAccessLevel
+from src.common import authority_resolution_dna as authority_dna
 from src.tools.base import BaseTool, ToolContext, ToolResult, tool_failure
 from src.controller.authority_resolution_manager import AuthorityResolutionManager
 
@@ -63,7 +64,9 @@ class ResolveAuthorityTool(BaseTool):
         "(e.g. {\"market\": \"DE\"}) the AR's scope is checked against. Returns a "
         "deterministic verdict: 'approved', 'conditional' (permitted once the "
         "listed pending_duties, e.g. a co-approval, are fulfilled), 'denied' (with "
-        "a reason), or 'no_authority' when no active Authority Relation matches or "
+        "a reason), 'indeterminate' (not approved, not refused: a request field the "
+        "rule reads is missing; the response's missing_fields names them, so supply "
+        "them and ask again, or escalate), or 'no_authority' when no active Authority Relation matches or "
         "the context is outside its scope (a missing context key included) — in "
         "which case defer to a human. A denial that comes from a fact the AR's rule "
         "reads (e.g. the entitlement) names the reason in fact_gaps: no_schema, "
@@ -72,7 +75,9 @@ class ResolveAuthorityTool(BaseTool):
         "missing, a rule is malformed, or its prerequisites cycle or conflict): escalate "
         "to the AR owner, do not retry with more context. The response lists the scope checks "
         "(scope_check), the prerequisite ARs walked (prerequisite_chain) and where "
-        "each AR field value came from (resolved_refs). The decision is recorded "
+        "each AR field value came from (resolved_refs). tri_functional is true when an "
+        "affirmer of each function (business, technical, governance) has affirmed the current "
+        "definition; activation requires it by default. The decision is recorded "
         "only for a caller with write access (authority:write); a read-only caller "
         "gets the verdict without a record."
     )
@@ -178,7 +183,7 @@ class GetAuthorityRelationTool(BaseTool):
     name = "get_authority_relation"
     description = (
         "Fetch a single Authority Relation (ARF) by id or slug, including its "
-        "current DNA-Coefficient, status, maturity level, and affirmations."
+        "current DNA-Coefficient (decision-log only), status, maturity level, and affirmations."
     )
     parameters = {
         "ar_id": {"type": "string", "description": "Authority Relation id or slug."},
@@ -201,7 +206,7 @@ class GetAuthorityRelationTool(BaseTool):
 class ComputeDnaCoefficientTool(BaseTool):
     name = "compute_dna_coefficient"
     description = (
-        "Recompute the DNA-Coefficient for an Authority Relation (ARF) by re-"
+        "Recompute the DNA-Coefficient (decision-log only) for an Authority Relation (ARF) by re-"
         "evaluating its authored criteria against the observed decisions in its "
         "evidence slice, read from the shared ADM schema. The magnitude is the "
         "share of sampled decisions that diverge (0.0 = documented authority "
@@ -243,4 +248,5 @@ class ComputeDnaCoefficientTool(BaseTool):
             "direction": run.direction,
             "per_dimension_scores": run.per_dimension_scores,
             "error_message": run.error_message,
+            "instruments": list(authority_dna.DNA_INSTRUMENTS),
         })

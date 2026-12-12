@@ -1,9 +1,14 @@
 {
+  "duties": {
+    "confirm_basis_exception": "Registre uma exceção à base da política, ou cite uma referência de política vigente.",
+    "cite_or_confirm_basis": "Cite uma referência de política vigente, ou registre uma exceção à base da política.",
+    "remeasure_dna": "Meça novamente o coeficiente DNA sobre a definição atual."
+  },
   "title": {
     "main": "Resolução de Autoridade"
   },
   "list": {
-    "description": "Crie relações de autoridade (ARF) que tornam explícita e invocável por agentes a autoridade de decisão flexível. Cada relação possui um DNA-Coefficient — uma medida de divergência em que 0,0 é o melhor valor — calculado a partir das evidências vinculadas, e só se torna ativa quando está dentro do seu limite e totalmente afirmada.",
+    "description": "Crie relações de autoridade (ARF) que tornam explícita e chamável por agentes a autoridade de decisão flexível. Cada relação tem um DNA-Coefficient (somente registro de decisões), uma medida de divergência em que 0.0 é o melhor, calculada a partir das evidências vinculadas, e só fica ativa quando está dentro do limite e totalmente confirmada.",
     "buttonNew": "Nova Relação de Autoridade",
     "buttonDeleteSelected": "Excluir selecionadas ({{count}})",
     "columnDnaco": "DNAco",
@@ -38,9 +43,9 @@
     "tileUsage": "Uso",
     "tileApproved": "Aprovadas",
     "tileDenied": "Negadas",
-    "tileDnaco": "DNA-Coefficient",
+    "tileDnaco": "DNA-Coefficient (somente registro de decisões)",
     "tileDnacoHint": "0,0 é o melhor",
-    "activationRequires": "A ativação exige que o DNA-Coefficient tenha sido medido e esteja dentro do seu limite ({{threshold}}), e que todas as afirmações obrigatórias estejam concluídas{{affirmed}}.",
+    "activationRequires": "A ativação exige que o DNA-Coefficient (somente registro de decisões) esteja medido e dentro do seu teto ({{threshold}}), e que todas as confirmações exigidas estejam concluídas{{affirmed}}.",
     "notYetFullyAffirmed": "(ainda não totalmente afirmada)",
     "cardApprovers": "Aprovadores (gate N-funcional)",
     "noApprovers": "Nenhum aprovador definido.",
@@ -57,7 +62,7 @@
     "linkOpenReview": "Abrir revisão",
     "notStarted": "não iniciada",
     "cardHistory": "Histórico",
-    "dnaRunsSection": "Execuções do DNA-Coefficient",
+    "dnaRunsSection": "Execuções do DNA-Coefficient (somente registro de decisões)",
     "dnaRunResult": "{{divergent}}/{{total}} divergentes",
     "decisionsSection": "Decisões recentes",
     "cardRelation": "Relação de Autoridade",
@@ -107,11 +112,12 @@
     "testContextValuePlaceholder": "valor",
     "testContextAdd": "Adicionar chave de contexto",
     "testPendingDuties": "Obrigações pendentes",
+    "testMissingFields": "Campos da solicitação ausentes:",
     "testScopeCheck": "Verificação do âmbito",
     "testScopeMissing": "em falta",
     "affirmedEarlierDraft": "Confirmado em um rascunho anterior",
     "dnaStale": "Medido em um rascunho anterior; recalcular",
-    "cardDnaco": "DNA-Coefficient",
+    "cardDnaco": "DNA-Coefficient (somente registro de decisões)",
     "dnaMeasuredAt": "Medido",
     "labelEvidenceSlice": "Subconjunto de evidências",
     "noEvidenceSlice": "Nenhum subconjunto de evidências definido.",
@@ -128,6 +134,22 @@
       "business": "negócio",
       "technical": "técnica",
       "governance": "governança"
+    },
+    "dnaDisclosure": {
+      "sample": "Amostra por status de observação: {{statuses}}.",
+      "excluded": "Excluídos da medição: {{notContributing}} sem contribuição ao DNA, {{outOfScope}} fora do escopo.",
+      "unknown": "desconhecido",
+      "skipped": "Ignorados pelas verificações: {{missingOperand}} linhas sem operando ({{unknownActor}} com ator desconhecido, {{factGaps}} com lacunas de fatos; podem se sobrepor).",
+      "none": "nenhum"
+    },
+    "dnaStructural": "Completude estrutural (apenas exibição): pontuação {{score}}; faltando: {{missing}}.",
+    "structuralNone": "nada",
+    "structuralItems": {
+      "justification": "uma base documentada",
+      "object": "um objeto governado",
+      "evidence_slice": "um subconjunto de evidências",
+      "decision_check": "uma verificação ou regra habilitada",
+      "approver": "um aprovador"
     }
   },
   "conceptLinks": {
@@ -145,6 +167,7 @@
   "verdict": {
     "approved": "Aprovada",
     "denied": "Negada",
+    "indeterminate": "Indeterminado",
     "conflict": "Conflito",
     "no_authority": "Sem autoridade",
     "error": "Erro",
@@ -208,15 +231,19 @@
       "dayOfWeek": "Dia da semana",
       "minuteOfHour": "Minuto da hora",
       "recomputeFrequency": "Frequência de recálculo",
-      "dnaMaxThreshold": "DNA-Coefficient máximo para ativar",
-      "admSchemaOverride": "Substituição de esquema (catalog.schema)"
+      "dnaMaxThreshold": "DNA-Coefficient máximo (somente registro de decisões) para ativar",
+      "admSchemaOverride": "Substituição de esquema (catalog.schema)",
+      "basisEnforcement": "Aplicação da base de política",
+      "dnaMaxAge": "Idade máxima da medição do DNA-Coefficient (somente registro de decisões) (dias)"
     },
     "hints": {
       "slug": "Chave estável que os agentes usam para chamar esta AR. Compartilhada por todas as versões da família.",
       "authorityRelation": "A tupla ARF: <strong>quem</strong> (papel do ator + identidade de assinatura) pode executar qual <strong>ação</strong> sobre qual <strong>objeto</strong>.",
-      "dnaMaxThreshold": "O teto de divergência. O DNA-Coefficient mede o quanto as decisões passadas <strong>divergem</strong> desta regra (0,0 = correspondência perfeita, maior = pior). A AR só pode ser ativada enquanto o valor medido permanecer igual ou inferior a este teto; uma AR ativa que depois ultrapasse o teto é automaticamente marcada como <strong>Requer revisão</strong>.",
+      "dnaMaxThreshold": "O teto de divergência. O DNA-Coefficient (somente registro de decisões) mede o quanto as decisões passadas <strong>divergem</strong> desta regra (0,0 = correspondência perfeita, maior = pior). A AR só pode ser ativada enquanto seu valor medido permanecer igual ou abaixo deste teto; uma AR ativa que depois ultrapassar o teto é marcada automaticamente como <strong>Requer revisão</strong>.",
       "mcpResolverCredentials": "<strong>OBO:</strong> as ferramentas MCP são executadas com as permissões do próprio chamador; um chamador sem token encaminhado recebe no_authority. <strong>Service principal do app:</strong> as ferramentas são executadas como o app Ontos para qualquer chamador, de modo que o resultado não depende de quem pergunta. Use somente quando a ferramenta precisar ver dados que os chamadores não conseguem ver.",
-      "mcpNoCallerToken": "Nenhum token do chamador foi encaminhado, portanto esta lista foi obtida como o service principal do app Ontos. Os chamadores de uma AR autenticada por OBO podem não ter acesso a estes serviços."
+      "mcpNoCallerToken": "Nenhum token do chamador foi encaminhado, portanto esta lista foi obtida como o service principal do app Ontos. Os chamadores de uma AR autenticada por OBO podem não ter acesso a estes serviços.",
+      "basisEnforcement": "Somente administradores. Substitui a configuração do aplicativo para esta relação de autoridade: o efeito de uma referência de política expirada, ainda não válida ou substituída sobre uma decisão.",
+      "dnaMaxAge": "Somente administradores. Vazio usa a configuração do aplicativo. Uma aprovação com base em uma medição mais antiga torna-se condicional a uma nova medição."
     },
     "sections": {
       "authorityRelation": "Relação de Autoridade",
@@ -227,7 +254,7 @@
       "requires": "Requer",
       "resourceRefs": "Referências de recursos",
       "mcpResolverCredentials": "Credenciais do resolvedor MCP",
-      "dnaSchedule": "Agendamento do DNA-Coefficient",
+      "dnaSchedule": "Agendamento do DNA-Coefficient (somente registro de decisões)",
       "tags": "Tags",
       "ownership": "Propriedade e projeto",
       "rule": "Regra (ODRL)",
@@ -236,15 +263,15 @@
       "admSchema": "Esquema ADM"
     },
     "sectionDescriptions": {
-      "decisionCriteria": "Verificações que o gate aplica após a regra (e face às quais o coeficiente DNA mede a divergência). Cada uma é uma <strong>Compliance Check</strong> reutilizável.",
+      "decisionCriteria": "Verificações que o gate aplica após a regra (e contra as quais o DNA-Coefficient (somente registro de decisões) mede a divergência). Cada uma é uma <strong>Compliance Check</strong> reutilizável.",
       "participants": "O gate N-funcional e a revisão. Os <strong>Aprovadores</strong> contam para o gate de afirmação. Os <strong>Revisores</strong> são entrevistados durante o processo de revisão para confirmar que a relação reflete a realidade. Um principal pode ter ambos os papéis.",
       "requires": "ARs pré-requisito: cada uma deve ser resolvida como <strong>aprovada</strong> antes que esta decida. Identificadas pelo slug da família (não pela versão), para que esta AR continue funcionando quando um pré-requisito mudar de versão. Para salvar, esta AR precisa ter um slug próprio.",
       "resourceRefs": "De onde vêm os valores dos campos. Em vez de um literal simples, associe um campo canônico (<code>actor_identity</code>, <code>object_id</code>, <code>domain_context.{{keyPlaceholder}}</code>) a um ponteiro tipado. Uma referência a <strong>entidade Ontos</strong> é resolvida novamente no grafo de conhecimento no momento da avaliação, para que o valor permaneça atualizado quando o conceito, produto ou domínio subjacente mudar. As referências a <strong>ferramenta MCP</strong> chamam um serviço MCP do Unity Catalog no momento da decisão; os critérios podem comparar com o valor resolvido como <code>obj.ref_{{fieldPlaceholder}}</code> (pontos viram sublinhados, p. ex. <code>obj.ref_actor_identity</code>).",
-      "dnaSchedule": "Com que frequência o DNA-Coefficient é recalculado em relação às fontes de evidência.",
+      "dnaSchedule": "Com que frequência o DNA-Coefficient (somente registro de decisões) é recalculado em relação às fontes de evidências.",
       "domainContext": "O âmbito delimitado em que esta autoridade vale e os seus parâmetros. Uma solicitação fora do âmbito recebe no_authority; a regra e as verificações leem os parâmetros como ctx.<key>.",
       "rule": "O que a autoridade permite, em ODRL: <strong>restrições</strong> que devem valer, <strong>obrigações</strong> ainda por cumprir (até lá a decisão é <strong>condicional</strong>, p. ex. uma coaprovação) e <strong>proibições</strong>. Compare com valores ou variáveis (<code>ctx.threshold</code>, <code>req.market</code>).",
       "justification": "A referência de política em que esta Authority Relation assenta. A validade é mostrada, não aplicada. As etiquetas de cláusula são texto livre; a regra e as verificações podem citá-las.",
-      "evidenceSlice": "As decisões passadas contra as quais o DNA-Coefficient é medido: as observações ADM para estes <strong>códigos de ação</strong> dentro da janela. Cada observação é lida do esquema ADM compartilhado (ou da substituição desta AR).",
+      "evidenceSlice": "As decisões passadas contra as quais o DNA-Coefficient (somente registro de decisões) é medido: as observações ADM para estes <strong>códigos de ação</strong> dentro da janela. Cada observação é lida do esquema ADM compartilhado (ou da substituição desta AR).",
       "admSchema": "O esquema ADM compartilhado é o padrão para toda relação de autoridade. Um administrador pode substituí-lo para esta AR. A substituição é verificada quanto à conformidade ao salvar."
     },
     "fields": {
@@ -272,7 +299,10 @@
       "ownerTeam": "Equipe responsável",
       "project": "Projeto",
       "noTeam": "Nenhuma equipe",
-      "noProject": "Nenhum projeto"
+      "noProject": "Nenhum projeto",
+      "dnaMaxAge": {
+        "placeholder": "Configuração do aplicativo"
+      }
     },
     "affirmations": {
       "selectRoleLabel": "Selecione um papel…",
@@ -361,10 +391,13 @@
         "windowDaysRange": "Informe um número inteiro de dias de {{min}} a {{max}}.",
         "sampleSizeRange": "Informe um número inteiro de {{min}} a {{max}}."
       }
+    },
+    "basisEnforcement": {
+      "appSetting": "Usar a configuração do aplicativo"
     }
   },
   "criteria": {
-    "description": "Predicados derivados e agregados que a regra não expressa. A porta aprova apenas se todas as verificações passarem; uma verificação que falha numa decisão passada conta como divergência no coeficiente DNA, ponderada e com o sinal da sua direção. As regras leem a solicitação como obj.<field> / req.<key> e os parâmetros como ctx.<param>.",
+    "description": "Predicados derivados e agregados que a regra não expressa. O gate só aprova se todas as verificações passarem; uma verificação que falha em uma decisão passada conta como divergência no DNA-Coefficient (somente registro de decisões), ponderada e com sinal conforme sua direção. As regras leem a solicitação como obj.<field> / req.<key> e os parâmetros como ctx.<param>.",
     "mode": {
       "raw": "ASSERT bruto"
     },
@@ -460,7 +493,7 @@
       "saturday": "Sábado"
     },
     "descriptions": {
-      "off": "Sem recálculo automático. O DNA-Coefficient só é atualizado quando você clica em Calcular ou edita a AR.",
+      "off": "Sem recálculo automático. O DNA-Coefficient (somente registro de decisões) só é atualizado quando você clica em Calcular ou edita a AR.",
       "custom": "Agendamento personalizado: <code>{{cron}}</code>",
       "scheduled": "O job de recálculo agendado o executa nesta cadência (armazenado como <code>{{cron}}</code>)."
     },
@@ -520,7 +553,7 @@
       },
       "statusChange": {
         "title": "Alterar status",
-        "description": "Move esta relação de autoridade pelo seu ciclo de vida. A ativação exige que o DNA-Coefficient tenha sido medido dentro do seu limite e que todas as afirmações obrigatórias estejam concluídas."
+        "description": "Avance esta relação de autoridade pelo seu ciclo de vida. A ativação exige que o DNA-Coefficient (somente registro de decisões) seja medido dentro do teto e que todas as confirmações exigidas estejam concluídas."
       }
     },
     "dialog": {
@@ -774,13 +807,16 @@
     "dnaMaxRange": "Insira um valor entre 0 e 1.",
     "statusConflict": {
       "no_enabled_checks": "Adicione pelo menos um critério habilitado antes de mudar o status.",
-      "not_measured": "Meça o coeficiente DNA antes de mudar o status.",
-      "dna_stale": "O coeficiente DNA foi medido em um rascunho anterior. Recalcule-o primeiro.",
-      "ceiling_exceeded": "O coeficiente DNA está acima do limite. Aumente o limite ou reduza a divergência.",
+      "not_measured": "Meça o DNA-Coefficient (somente registro de decisões) antes de mudar o status.",
+      "dna_stale": "O DNA-Coefficient (somente registro de decisões) foi medido em um rascunho anterior. Recalcule-o primeiro.",
+      "ceiling_exceeded": "O DNA-Coefficient (somente registro de decisões) está acima do teto. Aumente o teto ou reduza a divergência.",
       "affirmations_missing": "Todos os participantes obrigatórios devem confirmar antes da mudança de status.",
       "affirmations_stale": "As confirmações foram dadas em um rascunho anterior. Confirme novamente a definição atual.",
-      "transition_not_allowed": "Esta mudança de status não é permitida a partir do status atual."
-    }
+      "transition_not_allowed": "Esta mudança de status não é permitida a partir do status atual.",
+      "functions_missing": "A ativação exige uma confirmação de cada função. Faltando: {{functions}}.",
+      "policy_changed": "Uma referência de política citada foi alterada após a medição. Meça esta definição novamente."
+    },
+    "dnaMaxAgeRange": "Informe um número inteiro de dias entre 1 e 3650."
   },
   "adm": {
     "errors": {
@@ -829,8 +865,8 @@
     }
   },
   "dna": {
-    "empty": "Ainda não medido. Calcule o DNA-Coefficient para ver a posição e a magnitude.",
-    "loading": "Calculando o DNA-Coefficient",
+    "empty": "Ainda não medido. Calcule o DNA-Coefficient (somente registro de decisões) para ver a posição e a magnitude.",
+    "loading": "Calculando o DNA-Coefficient (somente registro de decisões)",
     "magnitudeOfCeiling": "Magnitude {{magnitude}} do teto {{ceiling}}",
     "overCeiling": "Acima do teto",
     "withinCeiling": "Dentro do teto",
@@ -838,5 +874,52 @@
     "dimensionMagnitude": "magnitude {{value}}",
     "definitionNote": "Completude da definição. Exibido apenas como informação; não condiciona a ativação.",
     "legacyNote": "Medido antes das evidências ADM (execução legada). Só a magnitude por dimensão é conhecida; sem posição com sinal."
+  },
+  "appSettings": {
+    "title": "Configurações de Resolução de Autoridade",
+    "description": "Configurações globais do aplicativo para o framework de Resolução de Autoridade. Somente um administrador pode alterá-las.",
+    "saved": "Configurações de Resolução de Autoridade salvas.",
+    "adminOnly": "Somente um administrador pode alterar estas configurações.",
+    "basis": {
+      "label": "Aplicação da base de política",
+      "options": {
+        "off": "Desativado",
+        "conditional": "Condicional (recomendado)",
+        "strict": "Estrito"
+      },
+      "hint": {
+        "off": "A validade da referência de política é ignorada ao decidir.",
+        "conditional": "Uma aprovação com base em uma referência de política expirada, ainda não válida ou substituída torna-se condicional a uma exceção de base registrada. Uma AR que não cita nenhuma referência continua aprovada.",
+        "strict": "Uma referência de política expirada, ainda não válida ou substituída, ou a ausência de referência, recusa a decisão. Uma exceção registrada não suspende a recusa."
+      }
+    },
+    "threeFunctions": {
+      "label": "Exigir as três funções antes da ativação",
+      "hint": "Ativado: a ativação exige uma confirmação de cada função (negócio, técnica e governança), além de todos os aprovadores exigidos. Desativado: as aprovações bastam."
+    },
+    "dnaMaxAge": {
+      "label": "Idade máxima de uma medição do DNA-Coefficient (somente registro de decisões) (dias)",
+      "hint": "Uma aprovação com base em uma medição mais antiga que isto torna-se condicional a uma nova medição. Uma relação de autoridade pode definir seu próprio máximo. Alterar uma referência de política citada sempre exige uma nova medição.",
+      "invalid": "Informe um número inteiro de dias entre 1 e 3650."
+    }
+  },
+  "basisException": {
+    "title": "Base de política",
+    "holds": "A referência de política citada está válida agora.",
+    "problems": {
+      "uncited": "Nenhuma referência de política está citada. Cite uma ou registre uma exceção com um motivo.",
+      "expired": "A referência de política citada expirou.",
+      "not_yet_valid": "A referência de política citada ainda não está válida.",
+      "superseded": "Uma versão mais recente da referência de política citada está em vigor."
+    },
+    "recordedBy": "Exceção registrada por {{who}}",
+    "unknownUser": "um administrador",
+    "withdraw": "Retirar exceção",
+    "record": "Registrar exceção",
+    "reasonLabel": "Motivo (obrigatório)",
+    "reasonPlaceholder": "Por que esta base é aceita? O motivo é mantido na linha do tempo.",
+    "adminOnly": "Um administrador pode registrar uma exceção à base de política.",
+    "recorded": "Exceção à base registrada.",
+    "withdrawn": "Exceção à base retirada."
   }
 }

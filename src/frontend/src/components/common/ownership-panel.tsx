@@ -13,7 +13,7 @@
  *   />
  */
 import { useState, useEffect, useCallback } from 'react';
-import { Users2, History, UserPlus, Loader2, Trash2, ChevronDown, ChevronRight, Import, Copy } from 'lucide-react';
+import { Users2, History, UserPlus, Loader2, Trash2, ChevronDown, ChevronRight, Import, Copy, AlertTriangle } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -180,6 +180,17 @@ export function OwnershipPanel({
                 <span className="font-medium">{owner.user_name || owner.user_email}</span>
                 {owner.role_name && (
                   <Badge variant="outline" className="text-xs">{owner.role_name}</Badge>
+                )}
+                {/* The role doesn't make them an owner for approvals (as the Assign Owner dialog warns) */}
+                {owner.is_owner_role === false && objectType !== 'data_domain' && (
+                  <span
+                    role="img"
+                    aria-label={t('common:assignOwnerRole.notOwnerHint')}
+                    title={t('common:assignOwnerRole.notOwnerHint')}
+                    data-testid="owner-not-owner-role"
+                  >
+                    <AlertTriangle className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400" />
+                  </span>
                 )}
               </div>
               <div className="flex items-center gap-2">

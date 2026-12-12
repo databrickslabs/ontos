@@ -403,7 +403,10 @@
     "rolePlaceholder": "Seleccione un rol...",
     "assignedSuccess": "Propietario asignado correctamente.",
     "errorAssigning": "Error al asignar el propietario",
-    "ownerUserAria": "Usuario propietario"
+    "ownerUserAria": "Usuario propietario",
+    "errors": {
+      "business_role_inactive": "El rol de negocio «{{role}}» está obsoleto. Elige un rol activo."
+    }
   },
   "assignOwnerRole": {
     "noRoles": "No hay roles de negocio configurados. Pide a un administrador que cree uno.",

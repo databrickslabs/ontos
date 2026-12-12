@@ -403,7 +403,10 @@
     "rolePlaceholder": "Selecione um papel...",
     "assignedSuccess": "Proprietário atribuído com sucesso.",
     "errorAssigning": "Erro ao atribuir proprietário",
-    "ownerUserAria": "Usuário proprietário"
+    "ownerUserAria": "Usuário proprietário",
+    "errors": {
+      "business_role_inactive": "A função de negócio '{{role}}' está obsoleta. Escolha uma função ativa."
+    }
   },
   "assignOwnerRole": {
     "noRoles": "Nenhum papel de negócio configurado. Peça a um administrador para criar um.",

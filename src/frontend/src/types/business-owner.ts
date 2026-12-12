@@ -14,6 +14,8 @@ export interface BusinessOwnerRead {
   user_name?: string | null;
   role_id: string;
   role_name?: string | null;
+  /** Whether the role makes the user an owner for owner-routed approvals (Data Owner, Owner) */
+  is_owner_role?: boolean;
   is_active: boolean;
   assigned_at: string;
   removed_at?: string | null;

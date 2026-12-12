@@ -11,13 +11,14 @@ import type { BusinessRoleRead } from '@/types/business-role';
 
 const get = vi.fn();
 const post = vi.fn();
+const toast = vi.fn();
 
 vi.mock('@/hooks/use-api', () => ({
   useApi: () => ({ get, post }),
 }));
 
 vi.mock('@/hooks/use-toast', () => ({
-  useToast: () => ({ toast: vi.fn() }),
+  useToast: () => ({ toast }),
 }));
 
 vi.mock('@/components/common/principal-picker', () => ({
@@ -59,6 +60,7 @@ describe('AssignOwnerDialog role (#1580)', () => {
   beforeEach(() => {
     get.mockReset();
     post.mockReset();
+    toast.mockReset();
     get.mockResolvedValue({ data: ROLES });
     post.mockResolvedValue({ data: { id: 'bo-1' } });
   });
@@ -98,6 +100,35 @@ describe('AssignOwnerDialog role (#1580)', () => {
     renderDialog('data_domain');
     await screen.findByRole('combobox', { name: 'Role' });
     expect(screen.queryByRole('note')).not.toBeInTheDocument();
+  });
+
+  it('shows the refusal of a deprecated role in the user\'s language (#1700)', async () => {
+    post.mockResolvedValue({
+      data: {}, error: "Business role 'Data Owner' is deprecated: only an active role can be assigned.",
+      errorCode: 'business_role_inactive', errorParams: { role: 'Data Owner' }, status: 400,
+    });
+    const { onSuccess } = renderDialog();
+    await screen.findByRole('combobox', { name: 'Role' });
+    await userEvent.type(screen.getByLabelText('owner user'), 'ana@example.com');
+    await userEvent.click(screen.getByRole('button', { name: 'Assign Owner' }));
+
+    await waitFor(() => expect(toast).toHaveBeenCalledWith(expect.objectContaining({
+      variant: 'destructive',
+      description: "Business role 'Data Owner' is deprecated. Pick an active role.",
+    })));
+    expect(onSuccess).not.toHaveBeenCalled();
+  });
+
+  it('shows the server text for an error without a translation', async () => {
+    post.mockResolvedValue({ data: {}, error: 'Something else', errorCode: 'unknown_code', status: 400 });
+    renderDialog();
+    await screen.findByRole('combobox', { name: 'Role' });
+    await userEvent.type(screen.getByLabelText('owner user'), 'ana@example.com');
+    await userEvent.click(screen.getByRole('button', { name: 'Assign Owner' }));
+
+    await waitFor(() => expect(toast).toHaveBeenCalledWith(expect.objectContaining({
+      variant: 'destructive', description: 'Something else',
+    })));
   });
 
   it('explains when no business role exists', async () => {

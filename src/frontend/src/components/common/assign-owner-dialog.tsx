@@ -109,7 +109,12 @@ export function AssignOwnerDialog({ open, onOpenChange, objectType, objectId, on
         user_name: userName.trim() || null,
         role_id: roleId,
       });
-      if (res.error) throw new Error(res.error);
+      if (res.error) {
+        // A coded refusal (e.g. business_role_inactive) in the user's language
+        throw new Error(res.errorCode
+          ? t(`common:assignOwner.errors.${res.errorCode}`, { ...(res.errorParams ?? {}), defaultValue: res.error })
+          : res.error);
+      }
       toast({ title: t('common:assignOwner.title'), description: t('common:assignOwner.assignedSuccess') });
       onOpenChange(false);
       onSuccess();

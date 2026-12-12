@@ -84,7 +84,7 @@ def test_missing_table_is_a_clear_error():
 def test_lakebase_job_rebuilds_bm25_and_fixes_stale_scores():
     factory, schema, engine, teardown = _env(_LAKEBASE_URL)
     try:
-        search_engine = prepare_engine(factory, "auto")
+        search_engine = prepare_engine(factory, "auto", bm25_enabled=True)
         config = SearchConfigLoader(config_path=_YAML).load(force_reload=True)
         with factory() as db:
             repo.upsert_documents(db, ITEMS)

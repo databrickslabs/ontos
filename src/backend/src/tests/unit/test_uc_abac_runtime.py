@@ -223,6 +223,6 @@ def test_column_mask_policy_info_passes_using_arguments_and_alias():
             "match_condition": "has_tag('pii')", "alias": "col", "using": [{"constant": "x"}]}
     info = _abac_policy_info(spec)
     assert info.column_mask.on_column == "col"
-    assert [u.constant for u in info.column_mask.using] == ["x"]
+    assert [u.constant for u in info.column_mask.using] == ["'x'"]  # a SQL literal, as UC requires (#1196)
     assert info.on_securable_type == SecurableType.TABLE
     assert info.match_columns[0].alias == "col"

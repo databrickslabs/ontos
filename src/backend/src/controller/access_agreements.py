@@ -32,6 +32,7 @@ from src.common import uc_policy_adapter as uc
 from src.common.config import get_settings
 from src.common.logging import get_logger
 from src.controller.access_policies_manager import (
+    KIND_ASSET_COLLECTION,
     KIND_POLICY,
     STATUS_ACTIVE,
     STATUS_RETIRED,
@@ -42,10 +43,108 @@ from src.db_models.access_policies import AccessPolicyDb, AccessPolicyReleaseDb
 logger = get_logger(__name__)
 
 KIND_AGREEMENT_RELEASE = "agreement"
+PURPOSE_PROVISION, PURPOSE_REVOKE = "provisioning", "revocation"
+
+
+def is_provisioning(release: Any) -> bool:
+    """An agreement release that grants access (not one that ends it). Rows from before the purpose was stored:
+    any grant to add makes it provisioning."""
+    if getattr(release, "release_kind", None) != KIND_AGREEMENT_RELEASE:
+        return False
+    purpose = (release.plan or {}).get("purpose")
+    return purpose == PURPOSE_PROVISION if purpose else bool((release.changes or {}).get("add"))
+
+
+def release_agreements(db: Session, release: Any) -> List[AccessPolicyDb]:
+    ids = [s.get("id") for s in release.source_policies or [] if isinstance(s, dict) and s.get("id")]
+    return db.query(AccessPolicyDb).filter(AccessPolicyDb.id.in_(ids)).all() if ids else []
+
+
+def discard_provisioning(db: Session, agreements: List[AccessPolicyDb], user: Optional[str]) -> List[Any]:
+    """The Agreements ended: their provisioning releases that never went out (approved, failed) are discarded, so
+    nothing grants access for an ended deal (#1193 review). One awaiting confirmation (delivered) stays: if it was
+    applied, confirming it records the grants and queues their revocation (see ``after_confirm``)."""
+    from src.controller.access_policy_releases_manager import R_APPROVED, R_DISCARDED, R_FAILED, PolicyReleaseManager
+
+    ids = {a.id for a in agreements}
+    if not ids:
+        return []
+    rm = PolicyReleaseManager()
+    out = []
+    for rel in (db.query(AccessPolicyReleaseDb)
+                .filter(AccessPolicyReleaseDb.release_kind == KIND_AGREEMENT_RELEASE,
+                        AccessPolicyReleaseDb.status.in_((R_APPROVED, R_FAILED))).all()):
+        ended = [a for a in release_agreements(db, rel) if a.id in ids]
+        if not (is_provisioning(rel) and ended):
+            continue
+        # A failed delivery may have reached the platform part-way. Ontos doesn't revoke what it doesn't track
+        # (a grant might have existed before), so the cleanup is left to an admin, on the record (#1193).
+        untracked = _untracked_grants(db, rm, rel) if rel.status == R_FAILED else []
+        rel.status = R_DISCARDED
+        rm._log_timeline(db, rel, "Discarded: the Agreement ended before it was delivered", user)
+        if untracked:
+            _flag_cleanup(db, rel, ended, untracked, user)
+        out.append(rel)
+    db.flush()
+    return out
+
+
+def _untracked_grants(db: Session, rm: Any, rel: AccessPolicyReleaseDb) -> List[uc.UCGrant]:
+    """The release's grants Ontos doesn't track (not in the Grant Ledger) and didn't find on the platform before
+    delivering: what a failed delivery may have left behind."""
+    adds, _, _ = rm._remaining(db, rel)
+    preexisting = {p for r in rel.delivery_results or [] for p in r.get("preexisting") or []}
+    return [g for g in adds if "|".join(g.key) not in preexisting]
+
+
+def _grant_line(g: uc.UCGrant) -> str:
+    if g.securable_type == uc.ABAC_POLICY:
+        return f"ABAC policy {g.securable_name} ({g.privilege}) for {g.principal}"
+    return f"{g.privilege} on {g.securable_type} {g.securable_name} to {g.principal}"
+
+
+def _flag_cleanup(db: Session, rel: AccessPolicyReleaseDb, agreements: List[AccessPolicyDb],
+                  grants: List[uc.UCGrant], user: Optional[str]) -> None:
+    """Put the grants a failed provisioning may have applied on each ended Agreement's timeline, and tell the
+    admins: they check the platform and revoke what's there (#1193 decision: no automatic revoke)."""
+    import uuid
+    from datetime import datetime, timezone
+
+    from src.models.notifications import Notification, NotificationType
+    from src.repositories.notification_repository import notification_repo
+
+    lines = sorted({_grant_line(g) for g in grants})
+    detail = "; ".join(lines)
+    policies = AccessPoliciesManager(attribute_sources=[])
+    for a in agreements:
+        policies._log_timeline(
+            db, KIND_POLICY, a.id,
+            f"Cleanup needed: release #{rel.sequence} ({rel.target}) failed part-way and was discarded when the "
+            f"Agreement ended. These grants may have been applied and are not tracked by Ontos, so they were not "
+            f"revoked — check {rel.target} and revoke any that are there: {detail}", user)
+        try:
+            with db.begin_nested():
+                notification_repo.create(db, obj_in=Notification(
+                    id=str(uuid.uuid4()), type=NotificationType.ACTION_REQUIRED,
+                    title=f"Access cleanup needed: {a.name}",
+                    description=(f"A failed delivery for this ended Agreement may have left {len(lines)} grant(s) on "
+                                 f"{rel.target}. Ontos didn't revoke them; see the Agreement's timeline for the list."),
+                    link=f"/access-policies/policies/{a.id}", recipient="Admin",
+                    created_at=datetime.now(timezone.utc).replace(tzinfo=None), read=False, can_delete=True,
+                ))
+        except Exception as e:  # pragma: no cover - notification is best-effort
+            logger.warning("Could not notify about the cleanup for %s: %s", a.name, e)
 
 # Access Grant permission level → profile actions. Levels are cumulative: write implies read.
 PERMISSION_ACTIONS = {"READ": ("read",), "WRITE": ("read", "modify"), "MANAGE": ("read", "modify", "ontos:manage")}
 _INACTIVE_PORT_STATUSES = {"deprecated", "retired", "inactive"}
+# Only a live port is a grant target (#1193 decision, fail closed): a draft or proposed port, or one without a
+# status, gets no grants until it's published (see resource_product_agreements).
+GRANTABLE_PORT_STATUSES = {"active", "published"}
+
+
+def port_is_grantable(port: Any) -> bool:
+    return (getattr(port, "status", None) or "").strip().lower() in GRANTABLE_PORT_STATUSES
 # Output-port asset types that are UC objects (catalog.schema.object).
 _UC_OBJECT_TYPES = {"table", "view", "materialized_view", "streaming_table", "volume", "function", "model",
                     "uc_table", "uc_view", "uc_volume", "uc_function", "uc_model"}
@@ -73,7 +172,7 @@ def entity_targets(db: Session, entity_type: str, entity_id: str) -> List[str]:
 
         refs: List[str] = []
         for port in db.query(OutputPortDb).filter(OutputPortDb.product_id == entity_id).all():
-            if (port.status or "").lower() in _INACTIVE_PORT_STATUSES:
+            if not port_is_grantable(port):
                 continue
             if port.asset_type and port.asset_type.lower() not in _UC_OBJECT_TYPES:
                 continue
@@ -84,6 +183,52 @@ def entity_targets(db: Session, entity_type: str, entity_id: str) -> List[str]:
     depth = _DIRECT_ENTITY_DEPTH.get(entity_type)
     name = _uc_name(str(entity_id), depth) if depth else None
     return [odrl.UC_PREFIX + name] if name else []
+
+
+def products_with_assets_in(db: Session, refs: List[str]) -> List[str]:
+    """Data Products with a UC output port inside one of ``refs`` (a direct grant on a catalog, schema or table
+    of a product): their terms bind that grant too (#1194 review). Draft and proposed ports count here: binding
+    more terms is the safe side, unlike granting."""
+    from src.db_models.data_products import OutputPortDb
+
+    uc_refs = [r for r in refs if odrl.securable_prefix(r)]
+    if not uc_refs:
+        return []
+    out: List[str] = []
+    for port in db.query(OutputPortDb).all():
+        if (port.status or "").lower() in _INACTIVE_PORT_STATUSES:
+            continue
+        if port.asset_type and port.asset_type.lower() not in _UC_OBJECT_TYPES:
+            continue
+        name = _uc_name(port.asset_identifier, 3)
+        if name and port.product_id not in out and any(
+                odrl._asset_ref_matches(r.lower(), (odrl.UC_PREFIX + name).lower()) for r in uc_refs):
+            out.append(port.product_id)
+    return out
+
+
+_PORT_KINDS = {"volume": uc.KIND_VOLUME, "uc_volume": uc.KIND_VOLUME, "function": uc.KIND_FUNCTION,
+               "uc_function": uc.KIND_FUNCTION, "model": uc.KIND_MODEL, "uc_model": uc.KIND_MODEL}
+
+
+def object_kind_resolver(db: Session, delivery_service: Any = None) -> Any:
+    """What a 3-part UC name is (table / volume / function / model) for an agreement release (#1193 review):
+    the product's output port says it (``asset_type``); otherwise Unity Catalog, through the delivery service's
+    workspace client when there is one. Unknown stays a table, as in every compile."""
+    from src.controller.access_policy_releases_manager import uc_object_kind_resolver
+    from src.db_models.data_products import OutputPortDb
+
+    ports: Dict[str, str] = {}
+    for ident, kind in db.query(OutputPortDb.asset_identifier, OutputPortDb.asset_type).all():
+        name = _uc_name(ident, 3)
+        if name and (kind or "").lower() in _PORT_KINDS:
+            ports[name.lower()] = _PORT_KINDS[(kind or "").lower()]
+    ws = getattr(getattr(delivery_service, "grant_manager", None), "workspace_client", None)
+    live = uc_object_kind_resolver(ws) if ws is not None else None
+
+    def resolve(name: str) -> Optional[str]:
+        return ports.get(name.lower()) or (live(name) if live else None)
+    return resolve
 
 
 class AgreementService:
@@ -115,7 +260,12 @@ class AgreementService:
         # concluded, so the terms are snapshotted (ODRL inheritance resolved once, Offer-aware: the
         # Offers' prohibitions / obligations bound to the grantee, never their permissions) — a later
         # Offer change or retirement doesn't silently rewrite existing Agreements.
-        offers = self.policies.offers_for(db, grant.entity_type, grant.entity_id)
+        if (grant.entity_type or "").lower() == "data_product":
+            offers = self.policies.offers_for(db, grant.entity_type, grant.entity_id)
+        else:
+            # A grant on a product's table (schema, catalog) directly is bound by that product's terms.
+            offers = list({o.id: o for pid in products_with_assets_in(db, targets)
+                           for o in self.policies.offers_for(db, "data_product", pid)}.values())
         body = self.policies._normalize_rules("Agreement", odrl.DEFAULT_AUTHORED_CONFLICT, [], rules)
         conflict = odrl.DEFAULT_AUTHORED_CONFLICT
         notes: List[str] = []
@@ -128,7 +278,8 @@ class AgreementService:
                 by_uid[o.uid] = {**doc, "type": "Offer", "inheritFrom": []}
             merged, errors = odrl.resolve_inheritance(
                 {"uid": "urn:ontos:policy:new", "type": "Agreement", "conflict": None,
-                 "profile": [odrl.ONTOS_PROFILE], "inheritFrom": list(by_uid), **body}, by_uid.get)
+                 "profile": [odrl.ONTOS_PROFILE], "inheritFrom": list(by_uid), **body}, by_uid.get,
+                self.policies._collection_defs(db, KIND_ASSET_COLLECTION))
             notes.extend(errors)
             # Keep the terms' meaning: the Offers' conflict strategy (spec rules for differing ones).
             conflict = merged.get("conflict") or odrl.DEFAULT_AUTHORED_CONFLICT
@@ -156,6 +307,11 @@ class AgreementService:
         self.policies._log_timeline(db, KIND_POLICY, row.id,
                                     f"Agreement recorded from approved Access Grant {grant.id}"
                                     + (" — " + "; ".join(dict.fromkeys(notes)) if notes else ""), approved_by)
+        if requested_by and approved_by and requested_by.strip().lower() == approved_by.strip().lower():
+            # Only an Ontos Admin gets past the Access Grants self-decision check (#1776 rule): on the record.
+            self.policies._log_timeline(db, KIND_POLICY, row.id,
+                                        "Separation of duties waived: the requester approved their own Access Grant "
+                                        "(Ontos Admin, break-glass)", approved_by)
         return row
 
     def retire_for_grant(self, db: Session, grant_id: Any, user: Optional[str], reason: str) -> List[AccessPolicyDb]:
@@ -168,12 +324,54 @@ class AgreementService:
             self.policies._log_timeline(db, KIND_POLICY, row.id, f"Agreement retired: {reason}", user)
             retired.append(row)
         db.flush()
+        discard_provisioning(db, retired, user)
         return retired
+
+    def resource_product_agreements(self, db: Session, product_id: str, user: Optional[str]) -> List[AccessPolicyDb]:
+        """A product's grantable ports changed (a draft port was published, a live port added): each active
+        Agreement on the product gets the same permissions on the new targets, so the next release grants them
+        (#1193 decision). The deal is the same, so fulfilled duties stay fulfilled: their records move to the
+        extended terms. Ports that stop being live are left alone here. Returns the Agreements it extended."""
+        from src.db_models.access_grants import AccessGrantDb
+
+        targets = entity_targets(db, "data_product", product_id)
+        if not targets:
+            return []
+        grant_ids = [str(g.id) for g in db.query(AccessGrantDb.id).filter(
+            AccessGrantDb.entity_type == "data_product", AccessGrantDb.entity_id == str(product_id)).all()]
+        if not grant_ids:
+            return []
+        placeholder = f"urn:ontos:data_product:{product_id}"
+        out = []
+        for row in (db.query(AccessPolicyDb).filter(AccessPolicyDb.policy_type == "Agreement",
+                                                    AccessPolicyDb.access_grant_id.in_(grant_ids),
+                                                    AccessPolicyDb.status == STATUS_ACTIVE).all()):
+            perms = [p for p in (row.body or {}).get("permission") or [] if isinstance(p, dict)]
+            have = [p.get("target") for p in perms]
+            new = [t for t in targets if t not in have]
+            if not perms or not new:
+                continue
+            # The grant's own permissions for one target (one per action, with its duties) are the template.
+            first = next((t for t in have if t != placeholder), have[0])
+            template = [p for p in perms if p.get("target") == first]
+            old_hash = odrl.terms_hash(_terms(db, row))
+            kept = [p for p in perms if p.get("target") != placeholder]  # the "no UC asset yet" stand-in goes
+            row.body = {**(row.body or {}), "permission": kept + [{**p, "target": t} for t in new for p in template]}
+            new_hash = odrl.terms_hash(_terms(db, row))
+            row.fulfilled_duties = [{**d, "terms_hash": new_hash} if d.get("terms_hash") == old_hash else d
+                                    for d in row.fulfilled_duties or []]
+            row.updated_by = user
+            self.policies._log_timeline(
+                db, KIND_POLICY, row.id, "Agreement extended to the product's newly published output port(s): "
+                + ", ".join(new) + " — the next release grants them", user)
+            out.append(row)
+        db.flush()
+        return out
 
     # ------------------------------------------------------------ delivery
 
     def prepare_releases(self, db: Session, agreements: List[AccessPolicyDb], user: Optional[str], *,
-                         revoke: bool = False) -> List[AccessPolicyReleaseDb]:
+                         revoke: bool = False, delivery_service: Any = None) -> List[AccessPolicyReleaseDb]:
         """Auto-approved releases with only these Agreements' changes — one per target their assets fall in.
 
         Uses the regular compile-vs-ledger diff and keeps the entries whose provenance includes one
@@ -202,9 +400,10 @@ class AgreementService:
                 targets.setdefault(target.key, target)
         if uncovered:
             logger.warning("No target covers %s — not delivered", ", ".join(uncovered))
+        kinds = object_kind_resolver(db, delivery_service)
         rows = []
         for target in targets.values():
-            row = self._prepare_for(db, rm, target, agreements, uids, user, revoke)
+            row = self._prepare_for(db, rm, target, agreements, uids, user, revoke, kinds)
             if row is not None:
                 rows.append(row)
         return rows
@@ -216,10 +415,10 @@ class AgreementService:
         return rows[0] if rows else None
 
     def _prepare_for(self, db: Session, rm: Any, target: Any, agreements: List[AccessPolicyDb], uids: set,
-                     user: Optional[str], revoke: bool) -> Optional[AccessPolicyReleaseDb]:
+                     user: Optional[str], revoke: bool, kinds: Any = None) -> Optional[AccessPolicyReleaseDb]:
         from src.controller.access_policy_releases_manager import R_APPROVED
 
-        compiled = rm.compile(db, target.key, include_deprecated=revoke)
+        compiled = rm.compile(db, target.key, include_deprecated=revoke, resolve_object_kind=kinds)
         changes = compiled["changes"]
 
         def mine(cat: str) -> List[uc.UCGrant]:
@@ -228,10 +427,39 @@ class AgreementService:
 
         if revoke:
             # Removed grants no longer carry the (retired) Agreement in the compile: match on the ledger's provenance.
-            scoped = uc.GrantDiff(remove=mine("remove"), untrack=mine("untrack"))
+            # A grant another policy or Agreement still wants stays, but the ledger must stop crediting the ended
+            # Agreement: its expiry and provenance move to what still wants it (#1193 review) — otherwise the
+            # other side's expiry or revocation would never find it, and the ended Agreement's longer expiry lived on.
+            from src.controller.access_policy_releases_manager import _key
+
+            ledger = {_key(r): r for r in rm.active_ledger(db, target.key)}
+            removed = {g.key for g in mine("remove") + mine("untrack")}
+
+            def credited(g: uc.UCGrant) -> bool:
+                r = ledger.get(g.key)
+                return r is not None and any(isinstance(x, dict) and x.get("policy_uid") in uids for x in r.sources or [])
+
+            resourced = [g for g in (uc.UCGrant.from_dict(d) for d in compiled["plan"].get("grants") or [])
+                         if g.key not in removed and credited(g)
+                         and not any(x.get("policy_uid") in uids for x in g.sources or [])]
+            scoped = uc.GrantDiff(remove=mine("remove"), untrack=mine("untrack"), update=resourced)
         else:
-            scoped = uc.GrantDiff(add=mine("add"), update=mine("update"))
-        if scoped.empty:
+            adds = mine("add")
+            # Pending restrictions (masks, row filters) of other policies on the securables this Agreement grants ship
+            # with it — first, and a failed create withholds the grants — never after it (#1196 review). Creating a
+            # restriction early is the safe direction; dropping one still needs a reviewed policy release.
+            granted = {g.securable_name.lower() for g in adds if g.securable_type != uc.ABAC_POLICY}
+            have = {g.key for g in adds}
+
+            def restricts(g: uc.UCGrant) -> bool:
+                on = str((g.spec or {}).get("on_securable_fullname") or "").lower()
+                return g.securable_type == uc.ABAC_POLICY and bool(on) and any(
+                    n == on or n.startswith(on + ".") or on.startswith(n + ".") for n in granted)
+            pending = [g for g in (uc.UCGrant.from_dict(d) for d in changes.get("add") or [])
+                       if g.key not in have and restricts(g)]
+            scoped = uc.GrantDiff(add=sorted(adds + pending, key=lambda g: g.key), update=mine("update"))
+        if scoped.empty or (not revoke and not any(g.securable_type != uc.ABAC_POLICY for g in scoped.add)
+                            and not scoped.update):
             return None
         out = scoped.to_dict()
         out["sql"] = target.adapter.render_sql(scoped, target)
@@ -239,7 +467,7 @@ class AgreementService:
         row = rm._insert(db, AccessPolicyReleaseDb(
             target=target.key, release_kind=KIND_AGREEMENT_RELEASE, status=R_APPROVED,
             notes=f"{'Revocation of' if revoke else 'Provisioning'} {names}",
-            plan={"compiled_at": compiled["plan"]["compiled_at"]},
+            plan={"compiled_at": compiled["plan"]["compiled_at"], "purpose": PURPOSE_REVOKE if revoke else PURPOSE_PROVISION},
             changes=out, issues=[], ledger_fingerprint=compiled["ledger_fingerprint"],
             source_policies=[{"id": a.id, "uid": a.uid, "name": a.name, "version": a.version} for a in agreements],
             created_by=user, submitted_by=agreements[0].submitted_by, approved_by=agreements[0].approved_by,
@@ -254,7 +482,8 @@ class AgreementService:
 
         rm = PolicyReleaseManager(self.policies)
         delivered = [rm.deliver(db, row.id, user, delivery_service)
-                     for row in self.prepare_releases(db, agreements, user, revoke=revoke)]
+                     for row in self.prepare_releases(db, agreements, user, revoke=revoke,
+                                                      delivery_service=delivery_service)]
         return delivered[0] if delivered else None
 
 
@@ -286,41 +515,95 @@ def _duty_label(action: str) -> str:
     return spec.label if spec else action
 
 
-def duty_status(agreement: AccessPolicyDb, viewer: Optional[str], is_admin: bool) -> List[Dict[str, Any]]:
-    """Every duty action on the Agreement's permissions, whether it's fulfilled, and if ``viewer`` may fulfil it."""
-    # Assignee-only duties count only when fulfilled by one of this Agreement's assignees (#1195); admin
-    # duties count per Agreement.
-    parties = {f"user:{e}" for e in _assignee_emails(agreement)}
-    done: Dict[str, Dict[str, Any]] = {}
-    for d in agreement.fulfilled_duties or []:
-        a = odrl.term_key(d.get("action")) or d.get("action")
-        if a in ASSIGNEE_DUTIES:
-            party = d.get("party") or (f"user:{str(d.get('fulfilled_by') or '').lower()}" if d.get("fulfilled_by") else "")
-            if party in parties:
-                done.setdefault(a, d)
-        else:
-            done.setdefault(a, d)
+def _terms(db: Session, agreement: AccessPolicyDb) -> Dict[str, Any]:
+    """The Agreement's terms as compiled: inheritance resolved (inherited duties count too)."""
+    doc, _ = AccessPoliciesManager(attribute_sources=[])._terms_doc(db, agreement)
+    return doc
+
+
+def _party_label(assignee: Any) -> str:
+    return assignee if isinstance(assignee, str) and assignee else "?"
+
+
+def duty_status(db: Session, agreement: AccessPolicyDb, viewer: Optional[str], is_admin: bool) -> List[Dict[str, Any]]:
+    """Every duty action on the Agreement's permissions (inherited ones included), whether it's fulfilled,
+    and if ``viewer`` may fulfil it.
+
+    Party-keyed duties (the consumer's acceptance) are tracked per party: ``parties`` lists each assignee
+    that has to fulfil it, and ``fulfilled`` is the viewer's own state when the viewer is one of them,
+    otherwise whether every party has. A group or other non-user assignee can never fulfil one, so it
+    stays open. Only fulfilments recorded against the current terms count (#1195)."""
+    doc = _terms(db, agreement)
+    records = odrl.valid_fulfilments(agreement.fulfilled_duties, odrl.terms_hash(doc))
+    perms = [r for r in doc.get("permission") or [] if isinstance(r, dict)]
     actions: List[str] = []
-    for r in (agreement.body or {}).get("permission") or []:
+    for r in perms:
         for d in r.get("duty") or []:
-            if d.get("action") and d["action"] not in actions:
+            if isinstance(d, dict) and d.get("action") and d["action"] not in actions:
                 actions.append(d["action"])
-    is_assignee = bool(viewer) and viewer.lower() in _assignee_emails(agreement)
+    me = (viewer or "").strip().lower()
+    my_party = f"user:{me}" if me else ""
+    user_assignees = {odrl.duty_party(r.get("assignee")) for r in perms} - {None}
+    is_assignee = bool(me) and (my_party in user_assignees or me in _assignee_emails(agreement))
+    active = agreement.status == STATUS_ACTIVE
     out = []
     for a in actions:
-        rec = done.get(a)
-        # Separation of duties: an admin can't fulfil the admin-only duties of their own Agreement.
-        can = rec is None and agreement.status == STATUS_ACTIVE and (
-            is_assignee if _assignee_only(a) else (is_admin and not is_assignee))
-        out.append({"action": a, "label": _duty_label(a), "fulfilled": rec is not None, "fulfilled_by": (rec or {}).get("fulfilled_by"),
+        mine = [r for r in perms if any(isinstance(d, dict) and d.get("action") == a for d in r.get("duty") or [])]
+        recs = [rec for rec in records if (odrl.term_key(rec["action"]) or rec["action"]) == a]
+        parties: List[Dict[str, Any]] = []
+        if _assignee_only(a):
+            by_party = {}
+            for rec in recs:
+                by_party.setdefault(odrl.fulfilment_party(rec), rec)
+            seen: List[str] = []
+            for r in mine:
+                party = odrl.duty_party(r.get("assignee"))
+                key = party or _party_label(r.get("assignee"))
+                if key in seen:
+                    continue
+                seen.append(key)
+                rec = by_party.get(party) if party else None
+                parties.append({"party": key, "fulfilled": rec is not None, "can_be_fulfilled": party is not None,
+                                "fulfilled_by": (rec or {}).get("fulfilled_by"),
+                                "fulfilled_at": (rec or {}).get("fulfilled_at")})
+            own = next((p for p in parties if p["party"] == my_party), None)
+            if own is not None:
+                rec = by_party.get(my_party)
+                fulfilled = rec is not None
+            else:
+                fulfilled = bool(parties) and all(p["fulfilled"] for p in parties)
+                rec = recs[0] if fulfilled and len(parties) == 1 else None
+            can = active and own is not None and not own["fulfilled"]
+        else:
+            rec = recs[0] if recs else None
+            fulfilled = rec is not None
+            # Separation of duties: an admin can't fulfil the admin-only duties of their own Agreement.
+            can = not fulfilled and active and is_admin and not is_assignee
+        out.append({"action": a, "label": _duty_label(a), "fulfilled": fulfilled,
+                    "fulfilled_by": (rec or {}).get("fulfilled_by"),
                     "fulfilled_at": (rec or {}).get("fulfilled_at"), "note": (rec or {}).get("note"),
-                    "can_fulfill": can, "fulfilled_by_assignee_only": _assignee_only(a)})
+                    "can_fulfill": can, "fulfilled_by_assignee_only": _assignee_only(a), "parties": parties})
     return out
+
+
+def unlocked_permissions(db: Session, agreement: AccessPolicyDb) -> int:
+    """How many of the Agreement's permissions have every duty fulfilled — for their own party (the
+    compiler's and the evaluator's rule)."""
+    doc, _ = AccessPoliciesManager(attribute_sources=[])._policy_doc(db, agreement)
+    n = 0
+    for r in doc.get("permission") or []:
+        duties = {d.get("action") for d in r.get("duty") or [] if isinstance(d, dict) and d.get("action")}
+        if duties and duties <= odrl._duties_done_for(r, doc):
+            n += 1
+    return n
 
 
 def fulfill_duty(db: Session, agreement: AccessPolicyDb, action: str, user: Optional[str], is_admin: bool,
                  note: Optional[str] = None) -> AccessPolicyDb:
-    """Record a fulfilled duty: terms are accepted by the grantee themself; other duties by an admin."""
+    """Record a fulfilled duty: terms are accepted by the grantee themself; other duties by an admin.
+
+    The record carries the digest of the terms it was made against: an edit to the rules or duties
+    (here or in an inherited policy) voids it, and the party has to fulfil it again (#1195)."""
     from datetime import datetime, timezone
 
     from src.controller.access_policies_manager import AccessPolicyError
@@ -333,7 +616,7 @@ def fulfill_duty(db: Session, agreement: AccessPolicyDb, action: str, user: Opti
     # Lock the row: concurrent fulfilments must not overwrite each other's JSON list.
     agreement = (db.query(AccessPolicyDb).filter(AccessPolicyDb.id == agreement.id)
                  .with_for_update().populate_existing().one())
-    status = {d["action"]: d for d in duty_status(agreement, user, is_admin)}
+    status = {d["action"]: d for d in duty_status(db, agreement, user, is_admin)}
     if action not in status:
         raise AccessPolicyError(f"'{action}' is not a duty of this Agreement", 404, code="not_a_duty", params={"action": action})
     if status[action]["fulfilled"]:
@@ -349,6 +632,7 @@ def fulfill_duty(db: Session, agreement: AccessPolicyDb, action: str, user: Opti
     agreement.fulfilled_duties = list(agreement.fulfilled_duties or []) + [{
         "action": action, "fulfilled_by": user, "party": party, "note": note,
         "fulfilled_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
+        "terms_hash": odrl.terms_hash(_terms(db, agreement)), "terms_version": agreement.version,
     }]
     db.flush()
     AgreementService().policies._log_timeline(db, KIND_POLICY, agreement.id,
@@ -359,9 +643,10 @@ def fulfill_duty(db: Session, agreement: AccessPolicyDb, action: str, user: Opti
 def _notify_open_duties(db: Session, agreement: AccessPolicyDb) -> None:
     """Tell the grantee which terms to accept before the access becomes live. Best-effort."""
     try:
-        open_assignee = [d["action"] for d in duty_status(agreement, None, False)
-                         if not d["fulfilled"] and d["fulfilled_by_assignee_only"]]
-        if not open_assignee:
+        # The parties that still have to accept (per party: one who accepted isn't asked again).
+        waiting = {p["party"] for d in duty_status(db, agreement, None, False) if d["fulfilled_by_assignee_only"]
+                   for p in d["parties"] if not p["fulfilled"] and p["can_be_fulfilled"]}
+        if not waiting:
             return
         import uuid
         from datetime import datetime, timezone
@@ -370,6 +655,8 @@ def _notify_open_duties(db: Session, agreement: AccessPolicyDb) -> None:
         from src.repositories.notification_repository import notification_repo
         # As stored: the bell matches the recipient against the login email exactly.
         for email in _assignee_emails(agreement, as_stored=True):
+            if f"user:{email.lower()}" not in waiting:
+                continue
             with db.begin_nested():
                 notification_repo.create(db, obj_in=Notification(
                     id=str(uuid.uuid4()), type=NotificationType.ACTION_REQUIRED,
@@ -415,6 +702,16 @@ def on_grant_ended(db: Session, grant_id: Any, user: Optional[str], reason: str)
         return []
 
 
+def on_product_ports_changed(db: Session, product_id: Any, user: Optional[str]) -> List[AccessPolicyDb]:
+    """Called inside a product update. Never raises: a failure leaves the Agreements as they were (fail closed)."""
+    try:
+        with db.begin_nested():
+            return AgreementService().resource_product_agreements(db, str(product_id), user)
+    except Exception as e:
+        logger.error("Could not extend the Agreements of data product %s: %s", product_id, e, exc_info=True)
+        return []
+
+
 def auto_deliver(db: Session, agreements: List[AccessPolicyDb], user: Optional[str], *, revoke: bool) -> None:
     """After the grant transaction committed: ship one agreement-scoped release if enabled. Never raises.
 
@@ -436,7 +733,8 @@ def auto_deliver(db: Session, agreements: List[AccessPolicyDb], user: Optional[s
         logger.warning("Agreement %s not delivered: no Delivery Mode available — a policy release is needed", what)
         return
     try:
-        release_ids = [r.id for r in AgreementService().prepare_releases(db, agreements, user, revoke=revoke)]
+        release_ids = [r.id for r in AgreementService().prepare_releases(db, agreements, user, revoke=revoke,
+                                                                          delivery_service=service)]
         db.commit()
     except Exception as e:
         db.rollback()
@@ -466,5 +764,6 @@ def _deliver_one(db: Session, release_id: str, user: Optional[str], service: Any
             db.rollback()
 
 
-def open_duties(agreement: AccessPolicyDb) -> List[str]:
-    return [d["action"] for d in duty_status(agreement, None, False) if not d["fulfilled"]]
+def open_duties(db: Session, agreement: AccessPolicyDb) -> List[str]:
+    """Duty actions some party (or the admin side) still has to fulfil."""
+    return [d["action"] for d in duty_status(db, agreement, None, False) if not d["fulfilled"]]

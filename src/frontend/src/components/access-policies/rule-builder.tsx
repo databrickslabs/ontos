@@ -9,7 +9,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import type { AccessCollection, OdrlProfile, RuleKind } from '@/types/access-policy';
 import ConstraintEditor from './constraint-editor';
 import { actionLabel } from '@/lib/access-policy-text';
-import { DUTY_ACTIONS, REMEDY_ACTIONS, RULE_KINDS, emptyRule, type FormRule } from './odrl-helpers';
+import { DUTY_ACTIONS, PERMISSION_DUTY_ACTIONS, REMEDY_ACTIONS, RULE_KINDS, emptyRule, type FormRule } from './odrl-helpers';
 
 interface RuleBuilderProps {
   profile: OdrlProfile | null;
@@ -41,7 +41,7 @@ export default function RuleBuilder({ profile, audiences, assetCollections, valu
       {value.length === 0 && <p className="text-sm text-muted-foreground">{t('access-policies:rules.empty')}</p>}
       {value.map((r, idx) => {
         const actionChoices = r.kind === 'obligation' ? actions.filter((a) => DUTY_ACTIONS.includes(a.key)) : dataActions;
-        const subChoices = r.kind === 'prohibition' ? REMEDY_ACTIONS : r.kind === 'permission' ? DUTY_ACTIONS.slice(0, 3) : [];
+        const subChoices = r.kind === 'prohibition' ? REMEDY_ACTIONS : r.kind === 'permission' ? PERMISSION_DUTY_ACTIONS : [];
         return (
           <Card key={r.key} className={KIND_STYLE[r.kind]} data-testid={`rule-${idx}`}>
             <CardContent className="space-y-3 p-4">

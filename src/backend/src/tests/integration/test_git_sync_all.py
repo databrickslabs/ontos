@@ -257,3 +257,48 @@ def test_the_orphans_are_kept_across_restarts_and_syncs_until_a_push(service, cl
     subprocess.run(['git', 'config', 'user.name', 'o'], cwd=cloned.repo_dir, check=True)
     assert cloned.commit_and_push('sync').error_message is None
     assert restarted.last_sync_orphans == set()
+
+
+def test_a_record_whose_file_cant_be_written_keeps_its_old_file_and_the_shared_file(
+    service, cloned, db_session, monkeypatch,
+):
+    db_session.add(DataDomain(id='d1', name='HR', created_by='t'))
+    db_session.flush()
+    # Its file under an earlier name
+    (cloned.repo_dir / 'config' / 'people-domain.yaml').write_text(
+        'apiVersion: ontos/v1\nkind: DataDomain\nmetadata:\n  id: d1\n')
+    real_save = cloned.save_yaml
+    monkeypatch.setattr(cloned, 'save_yaml', lambda name, data, subdir=None: (
+        False if name == 'hr-domain.yaml' else real_save(name, data, subdir=subdir)))
+
+    result = service.sync_all(db_session)
+
+    assert ('delivery_git_write_failed', 'config/hr-domain.yaml') in [
+        (e['code'], e['file']) for e in result.errors]
+    assert (cloned.repo_dir / 'config' / 'people-domain.yaml').exists()
+    # The shared file of before #255 may still be the record's only copy
+    assert (cloned.repo_dir / 'config' / 'domains.yaml').exists()
+    assert 'config/domains.yaml' not in result.deleted
+
+
+def test_a_delivery_during_a_sync_waits_for_it(service, cloned):
+    import threading
+
+    from src.controller.delivery_service import DeliveryChangeType, DeliveryMode, DeliveryPayload
+
+    done = threading.Event()
+    payload = DeliveryPayload(change_type=DeliveryChangeType.DOMAIN_CREATE, entity_type='DataDomain',
+                              entity_id='d9', data={'entity': DataDomain(id='d9', name='Late', created_by='t')})
+
+    def deliver():
+        service.deliver(payload, modes=[DeliveryMode.INDIRECT])
+        done.set()
+
+    with service._git_lock:  # what a running Sync All holds
+        worker = threading.Thread(target=deliver)
+        worker.start()
+        assert not done.wait(0.3)
+        assert not (cloned.repo_dir / 'config' / 'late-domain.yaml').exists()
+    worker.join(5)
+    assert done.is_set()
+    assert (cloned.repo_dir / 'config' / 'late-domain.yaml').exists()

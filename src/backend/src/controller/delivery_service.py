@@ -259,8 +259,11 @@ class DeliveryService:
         self._git_service = git_service
         self._grant_manager = grant_manager
         self._notifications_manager = notifications_manager
-        # Sync All runs one at a time; auto-commit waits while one runs (#259)
+        # Sync All runs one at a time
         self._sync_lock = threading.Lock()
+        # Held while files of the working copy are written: by a Sync All for its
+        # whole run, so a delivery waits for it and applies on top of it
+        self._git_lock = threading.RLock()
     
     @property
     def is_syncing(self) -> bool:
@@ -367,20 +370,24 @@ class DeliveryService:
         if not self._sync_lock.acquire(blocking=False):
             raise SyncInProgressError("A Sync All is already running")
         try:
-            from src.file_models import FileModelRegistry
-
-            result = SyncResult()
-            for entity_type, fetcher in sorted(FileModelRegistry.fetchers().items()):
-                file_model = FileModelRegistry.get(entity_type)
-                if not file_model.ONE_FILE_PER_RECORD:
-                    continue
-                self._sync_type(db, file_model, fetcher, result)
-            self._git_service.record_orphans(result.deleted)
-            logger.info("Sync All: %d written, %d unchanged, %d deleted, %d errors",
-                        len(result.written), result.unchanged, len(result.deleted), len(result.errors))
-            return result
+            with self._git_lock:
+                return self._sync_all(db)
         finally:
             self._sync_lock.release()
+
+    def _sync_all(self, db: Any) -> SyncResult:
+        from src.file_models import FileModelRegistry
+
+        result = SyncResult()
+        for entity_type, fetcher in sorted(FileModelRegistry.fetchers().items()):
+            file_model = FileModelRegistry.get(entity_type)
+            if not file_model.ONE_FILE_PER_RECORD:
+                continue
+            self._sync_type(db, file_model, fetcher, result)
+        self._git_service.record_orphans(result.deleted)
+        logger.info("Sync All: %d written, %d unchanged, %d deleted, %d errors",
+                    len(result.written), result.unchanged, len(result.deleted), len(result.errors))
+        return result
 
     def _sync_type(self, db: Any, file_model: Any, fetcher: Any, result: SyncResult) -> None:
         git = self._git_service
@@ -434,11 +441,15 @@ class DeliveryService:
                 result.written.append(path)
             else:
                 error("delivery_git_write_failed", path, record_id)
+                kept_ids.add(record_id)
 
         for filename in sorted(git.list_files("*.yaml", subdir=subdir)):
             if filename in expected:
                 continue
-            if filename != file_model.LEGACY_SHARED_FILENAME:
+            if filename == file_model.LEGACY_SHARED_FILENAME:
+                if kept_ids:
+                    continue  # it may still hold a record that wasn't written
+            else:
                 holder = self._file_holder(filename, subdir, kind)
                 if holder is None and not self._holds_kind(filename, subdir, kind):
                     continue  # not a record of this type
@@ -549,6 +560,11 @@ class DeliveryService:
             )
     
     def _deliver_indirect(self, payload: DeliveryPayload) -> DeliveryResult:
+        """Deliver a change to the Git working copy; waits while a Sync All runs."""
+        with self._git_lock:
+            return self._deliver_indirect_locked(payload)
+
+    def _deliver_indirect_locked(self, payload: DeliveryPayload) -> DeliveryResult:
         """Deliver change to Git repository as YAML.
         
         Args:

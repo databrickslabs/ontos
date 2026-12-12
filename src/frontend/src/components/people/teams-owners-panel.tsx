@@ -4,6 +4,7 @@ import { Link } from 'react-router-dom';
 import { ChevronDown, ChevronRight, History, Import, Loader2, UserMinus, UserPlus, Users2 } from 'lucide-react';
 
 import { AssignOwnerDialog, defaultOwnerRole } from '@/components/common/assign-owner-dialog';
+import { PersonListSkeleton } from '@/components/common/list-view-skeleton';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -193,7 +194,7 @@ export function TeamsOwnersPanel({
             )}
           </div>
           {loading ? (
-            <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />
+            <PersonListSkeleton rows={2} />
           ) : current.length === 0 ? (
             <p className="text-sm text-muted-foreground">{t('common:people.noOwners')}</p>
           ) : (
@@ -218,7 +219,7 @@ export function TeamsOwnersPanel({
           </div>
           {showTeamMembers && ownerTeamId && (
             membersLoading ? (
-              <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />
+              <PersonListSkeleton rows={3} subline={false} />
             ) : membersFailed || !members ? (
               <p className="text-sm text-muted-foreground">{t('common:people.membersUnavailable')}</p>
             ) : members.length === 0 ? (

@@ -488,7 +488,7 @@ class TagsManager(DeliveryMixin, SearchableAsset):
         self._update_search_index(updated_db_tag)
         return Tag.from_orm(updated_db_tag)
 
-    def delete_tag(self, db: Session, *, tag_id: UUID) -> bool:
+    def delete_tag(self, db: Session, *, tag_id: UUID, user_email: Optional[str] = None) -> bool:
         # Check if tag is a parent to any other tags
         children_count = db.query(func.count(TagDb.id)).filter(TagDb.parent_id == tag_id).scalar()
         if children_count > 0:
@@ -500,6 +500,11 @@ class TagsManager(DeliveryMixin, SearchableAsset):
         # tag delete while any assignment exists. The entities that lose the tag get
         # their search entries rebuilt after the commit.
         affected = self._entity_assoc_repo.get_entities_for_tag(db, tag_id=tag_id)
+        tag_db = self._tag_repo.get(db, id=tag_id)
+        tag_fqn = None
+        if tag_db:
+            ns = self._namespace_repo.get(db, id=tag_db.namespace_id) if tag_db.namespace_id else None
+            tag_fqn = f"{(ns.name if ns else DEFAULT_NAMESPACE_NAME)}{TAG_NAMESPACE_SEPARATOR}{tag_db.name}"
         db.query(EntityTagAssociationDb).filter(EntityTagAssociationDb.tag_id == tag_id).delete(
             synchronize_session=False,
         )
@@ -507,6 +512,19 @@ class TagsManager(DeliveryMixin, SearchableAsset):
         deleted_count = self._tag_repo.remove(db, id=tag_id)
         if deleted_count:
             self._notify_index_remove(f"tag::{tag_id}")
+            # One TAG_REMOVE per entity that loses the tag, as a tag removal logs it,
+            # in this transaction (#1539).
+            for entity_id, entity_type in affected:
+                self._log_tag_change(
+                    db, False, entity_type=entity_type, entity_id=str(entity_id),
+                    action="TAG_REMOVE", username=user_email,
+                    details={
+                        "tag": tag_fqn or str(tag_id),
+                        "summary": f"Tag '{tag_fqn or str(tag_id)}' removed"
+                        + (f" by {user_email}" if user_email else "")
+                        + " (tag deleted)",
+                    },
+                )
             db.commit()
             self._refresh_tagged_search_entries(db, affected)
             return True

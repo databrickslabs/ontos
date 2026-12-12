@@ -23,6 +23,7 @@ from sqlalchemy.orm import sessionmaker
 
 from src.common.database import Base
 from src.controller.tags_manager import TagsManager
+from src.db_models.change_log import ChangeLogDb
 from src.db_models.tags import EntityTagAssociationDb, TagDb
 from src.repositories.tags_repository import seed_default_tags
 from src.tests.unit.test_assign_tag_step_transaction import pg_session  # noqa: F401 (fixture)
@@ -53,12 +54,19 @@ def _delete_case(db, monkeypatch):
         lambda _self, _db, affected: refreshed.extend(affected),
     )
 
-    assert TagsManager().delete_tag(db, tag_id=tag.id) is True
+    assert TagsManager().delete_tag(db, tag_id=tag.id, user_email=USER) is True
 
     assert db.query(TagDb).filter_by(id=tag.id).count() == 0
     assert db.query(EntityTagAssociationDb).filter_by(tag_id=tag.id).count() == 0
     # (entity_id, entity_type) rows of the assignments the delete removed
     assert sorted(refreshed) == sorted((e, 'data_product') for e in entity_ids)
+
+    # Each entity that lost the tag gets a TAG_REMOVE, attributed to the deleting user,
+    # committed with the delete (#1539).
+    removed = db.query(ChangeLogDb).filter(ChangeLogDb.action == 'TAG_REMOVE').all()
+    assert sorted((r.entity_id, r.entity_type, r.username) for r in removed) == sorted(
+        (e, 'data_product', USER) for e in entity_ids
+    )
 
 
 def test_delete_tag_with_assignments_removes_them_sqlite(db_session, monkeypatch):

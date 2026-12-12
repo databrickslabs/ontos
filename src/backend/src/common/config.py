@@ -106,6 +106,10 @@ class Settings(BaseSettings):
     # Catalog volume that isn't mounted on this machine (Databricks Apps). The
     # exported files are also written to {volume}/git-export/ through the Files API.
     GIT_WORK_DIR: Optional[str] = Field(None, env='GIT_WORK_DIR')
+    # Auto-commit (#259): commit and push the working copy's changes every
+    # GIT_AUTO_COMMIT_INTERVAL seconds (10..86400). Off by default.
+    GIT_AUTO_COMMIT: bool = Field(False, env='GIT_AUTO_COMMIT')
+    GIT_AUTO_COMMIT_INTERVAL: int = Field(60, env='GIT_AUTO_COMMIT_INTERVAL')
 
     # Job settings
     # Track the Databricks job cluster ID (string). Do not scan clusters.

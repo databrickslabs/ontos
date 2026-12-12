@@ -1429,6 +1429,12 @@
     "indirect": {
       "description": "CI/CD 連携のために、変更を Git リポジトリの YAML ファイルとして保存します。",
       "gitInfo": "Git タブで Git リポジトリを設定してください。変更は設定された UC ボリュームの /git-export/ 配下にエクスポートされます。",
+      "autoCommit": {
+        "label": "自動コミット",
+        "description": "エクスポートされた変更を一定間隔でコミットしてプッシュします。オフの場合は、管理者が Git タブで確認してプッシュします。",
+        "interval": "間隔（秒）",
+        "intervalInvalid": "{{min}} から {{max}} までの整数の秒数を入力してください。"
+      },
       "label": "インダイレクトモード"
     },
     "manual": {

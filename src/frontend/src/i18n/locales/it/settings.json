@@ -1431,6 +1431,12 @@
     "indirect": {
       "description": "Rendi persistenti le modifiche come file YAML in un repository Git per l'integrazione CI/CD.",
       "gitInfo": "Configura il repository Git nella scheda Git. Le modifiche verranno esportate nel volume UC configurato in /git-export/.",
+      "autoCommit": {
+        "label": "Commit automatico",
+        "description": "Esegui commit e push delle modifiche esportate a intervalli regolari. Disattivato: un amministratore le controlla e ne esegue il push dalla scheda Git.",
+        "interval": "Intervallo (secondi)",
+        "intervalInvalid": "Inserisci un numero intero di secondi tra {{min}} e {{max}}."
+      },
       "label": "Modalità indiretta"
     },
     "manual": {

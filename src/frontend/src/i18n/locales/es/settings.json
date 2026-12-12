@@ -1431,6 +1431,12 @@
     "indirect": {
       "description": "Conserva los cambios como archivos YAML en un repositorio de Git para la integración de CI/CD.",
       "gitInfo": "Configura el repositorio de Git en la pestaña Git. Los cambios se exportarán al volumen de UC configurado en /git-export/.",
+      "autoCommit": {
+        "label": "Confirmación automática",
+        "description": "Confirmar y enviar los cambios exportados periódicamente. Desactivado: un administrador los revisa y envía desde la pestaña Git.",
+        "interval": "Intervalo (segundos)",
+        "intervalInvalid": "Introduzca un número entero de segundos entre {{min}} y {{max}}."
+      },
       "label": "Modo indirecto"
     },
     "manual": {

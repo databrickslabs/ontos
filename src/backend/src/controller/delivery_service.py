@@ -270,6 +270,12 @@ class DeliveryService:
         return self._sync_lock.locked()
 
     @property
+    def git_lock(self) -> Any:
+        """The working-copy lock: held by a Sync All for its whole run and while a
+        delivery writes files; a commit takes it so it never commits half a sync."""
+        return self._git_lock
+
+    @property
     def last_sync_orphans(self) -> set:
         """The files Sync All deleted as orphans since the last push."""
         if not self._git_service or not self._git_service.is_cloned:

@@ -412,6 +412,15 @@ class SettingsManager(DeliveryMixin, ThreadBoundDb):
                 self._settings.DELIVERY_MODE_MANUAL = all_settings['DELIVERY_MODE_MANUAL'].lower() == 'true'
                 logger.debug(f"Loaded DELIVERY_MODE_MANUAL from database: {self._settings.DELIVERY_MODE_MANUAL}")
             
+            if all_settings.get('GIT_AUTO_COMMIT') is not None:
+                self._settings.GIT_AUTO_COMMIT = all_settings['GIT_AUTO_COMMIT'].lower() == 'true'
+            if all_settings.get('GIT_AUTO_COMMIT_INTERVAL') is not None:
+                try:
+                    self._settings.GIT_AUTO_COMMIT_INTERVAL = int(all_settings['GIT_AUTO_COMMIT_INTERVAL'])
+                except (ValueError, TypeError):
+                    logger.warning("Invalid GIT_AUTO_COMMIT_INTERVAL in database: %s",
+                                   all_settings['GIT_AUTO_COMMIT_INTERVAL'])
+
             if 'DELIVERY_DIRECT_DRY_RUN' in all_settings and all_settings['DELIVERY_DIRECT_DRY_RUN'] is not None:
                 self._settings.DELIVERY_DIRECT_DRY_RUN = all_settings['DELIVERY_DIRECT_DRY_RUN'].lower() == 'true'
                 logger.debug(f"Loaded DELIVERY_DIRECT_DRY_RUN from database: {self._settings.DELIVERY_DIRECT_DRY_RUN}")
@@ -1462,6 +1471,8 @@ class SettingsManager(DeliveryMixin, ThreadBoundDb):
             'delivery_mode_indirect': self._settings.DELIVERY_MODE_INDIRECT,
             'delivery_mode_manual': self._settings.DELIVERY_MODE_MANUAL,
             'delivery_direct_dry_run': self._settings.DELIVERY_DIRECT_DRY_RUN,
+            'git_auto_commit': self._settings.GIT_AUTO_COMMIT,
+            'git_auto_commit_interval': self._settings.GIT_AUTO_COMMIT_INTERVAL,
             # Git settings for indirect mode
             'git_repo_url': self._settings.GIT_REPO_URL,
             'git_branch': self._settings.GIT_BRANCH,
@@ -2049,6 +2060,30 @@ class SettingsManager(DeliveryMixin, ThreadBoundDb):
             self._settings.DELIVERY_DIRECT_DRY_RUN = bool(value) if value is not None else self._settings.DELIVERY_DIRECT_DRY_RUN
             logger.info(f"Updated DELIVERY_DIRECT_DRY_RUN to: {value}")
         
+        # Auto-commit of the Git working copy (#259)
+        auto_commit_changed = False
+        if settings.get('git_auto_commit_interval') is not None:
+            from src.controller.git_auto_commit import MAX_INTERVAL, MIN_INTERVAL
+            try:
+                interval = int(settings.get('git_auto_commit_interval'))
+            except (ValueError, TypeError):
+                interval = None
+            if interval is None or not (MIN_INTERVAL <= interval <= MAX_INTERVAL):
+                raise ValueError(
+                    f"git_auto_commit_interval must be between {MIN_INTERVAL} and {MAX_INTERVAL} seconds")
+            app_settings_repo.set(self._db, 'GIT_AUTO_COMMIT_INTERVAL', str(interval))
+            auto_commit_changed |= interval != self._settings.GIT_AUTO_COMMIT_INTERVAL
+            self._settings.GIT_AUTO_COMMIT_INTERVAL = interval
+        if settings.get('git_auto_commit') is not None:
+            value = bool(settings.get('git_auto_commit'))
+            app_settings_repo.set(self._db, 'GIT_AUTO_COMMIT', str(value).lower())
+            auto_commit_changed |= value != self._settings.GIT_AUTO_COMMIT
+            self._settings.GIT_AUTO_COMMIT = value
+            logger.info("Updated GIT_AUTO_COMMIT to: %s", value)
+        if auto_commit_changed:
+            from src.controller.git_auto_commit import get_auto_commit_worker
+            get_auto_commit_worker().apply_settings()
+
         # Handle Git settings for indirect mode
         if 'git_repo_url' in settings:
             value = settings.get('git_repo_url') or None

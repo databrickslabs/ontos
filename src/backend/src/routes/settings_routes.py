@@ -1443,7 +1443,9 @@ async def push_git_repository(
     try:
         from ..common.git import get_git_service
         git_service = get_git_service()
-        result = git_service.commit_and_push(commit_message)
+        from starlette.concurrency import run_in_threadpool
+        # Not while a Sync All or a delivery writes files (it waits for them)
+        result = await run_in_threadpool(_commit_and_push_locked, git_service, commit_message)
         
         if result.error_message and "No changes to commit" not in result.error_message:
             details["error"] = result.error_message
@@ -1471,6 +1473,16 @@ async def push_git_repository(
             success=success,
             details=details
         )
+
+
+def _commit_and_push_locked(git_service: Any, commit_message: Optional[str]) -> Any:
+    try:
+        from ..controller.delivery_service import get_delivery_service
+        lock = get_delivery_service().git_lock
+    except RuntimeError:
+        return git_service.commit_and_push(commit_message)
+    with lock:
+        return git_service.commit_and_push(commit_message)
 
 
 def _last_sync_orphans() -> set:

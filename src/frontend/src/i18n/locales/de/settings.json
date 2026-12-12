@@ -1431,6 +1431,12 @@
     "indirect": {
       "description": "Änderungen als YAML-Dateien in einem Git-Repository für die CI/CD-Integration speichern.",
       "gitInfo": "Konfigurieren Sie das Git-Repository im Git-Tab. Änderungen werden in das konfigurierte UC-Volume unter /git-export/ exportiert.",
+      "autoCommit": {
+        "label": "Automatisch committen",
+        "description": "Exportierte Änderungen in einem festen Intervall committen und pushen. Aus: Ein Admin prüft und pusht sie im Git-Tab.",
+        "interval": "Intervall (Sekunden)",
+        "intervalInvalid": "Geben Sie eine ganze Zahl von {{min}} bis {{max}} Sekunden ein."
+      },
       "label": "Indirekter Modus"
     },
     "manual": {

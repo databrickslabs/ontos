@@ -323,6 +323,13 @@ async def startup_event():
     # A working copy of before #255 has one shared file of domains, roles and tags
     from src.file_models.legacy_migration import run_legacy_migration
     run_legacy_migration(getattr(app.state, 'git_service', None))
+
+    # Auto-commit of the Git working copy (#259): runs while GIT_AUTO_COMMIT is on
+    try:
+        from src.controller.git_auto_commit import get_auto_commit_worker
+        get_auto_commit_worker().attach(asyncio.get_running_loop())
+    except Exception as e:
+        logger.warning(f"Failed starting Git auto-commit: {e}", exc_info=True)
     
     # Demo data is loaded on-demand via POST /api/settings/demo-data/load?preset=<retail|hls|fsi|mfg|auto>
     # Each preset is a fully self-contained vertical demo (no implicit content from other packs).
@@ -365,6 +372,8 @@ async def shutdown_event():
     logger.info("Running application shutdown event...")
     # stop() joins the scheduler thread and drains the runs: not on the event loop.
     await asyncio.to_thread(_stop_workflow_scheduler)
+    from src.controller.git_auto_commit import get_auto_commit_worker
+    await get_auto_commit_worker().shutdown()
     logger.info("Application shutdown complete.")
 
 # --- FastAPI App Instantiation (AFTER defining lifecycle functions) ---

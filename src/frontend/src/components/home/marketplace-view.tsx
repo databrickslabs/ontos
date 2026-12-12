@@ -3,8 +3,9 @@ import { useTranslation } from 'react-i18next';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
+import { SkeletonBlock, SkeletonLine, TileGridSkeleton, skeletonWidth } from '@/components/common/list-view-skeleton';
 import {
-  Loader2, Database, Search, Bell, X, LayoutList, Network, Package, Grid2X2, ExternalLink,
+  Database, Search, Bell, X, LayoutList, Network, Package, Grid2X2, ExternalLink,
   ChevronDown, ChevronRight, AlertTriangle,
 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
@@ -35,6 +36,8 @@ import {
 } from '@/lib/marketplace-utils';
 
 const SEARCH_DEBOUNCE_MS = 300;
+// Domain pills drawn while the domains load: about three rows at the usual widths
+const PILL_SKELETON_COUNT = 12;
 
 interface MarketplaceViewProps {
   className?: string;
@@ -706,10 +709,25 @@ export default function MarketplaceView({ className }: MarketplaceViewProps) {
           </div>
         </div>
 
-        {domainsLoading || domainDetailsLoading ? (
-          <div className="flex items-center gap-2 text-muted-foreground h-[220px] justify-center border rounded-lg bg-muted/20">
-            <Loader2 className="h-4 w-4 animate-spin" />
-            <span className="text-sm">{t('marketplace.loadingDomains')}</span>
+        {(domainsLoading || domainDetailsLoading) && domainBrowserStyle === 'pills' ? (
+          // Pill bones that wrap like the domain pills (the count is a guess, the shape is not)
+          <div className="flex flex-wrap gap-2" aria-busy="true">
+            <span className="sr-only" role="status">{t('marketplace.loadingDomains')}</span>
+            {Array.from({ length: PILL_SKELETON_COUNT }, (_, i) => (
+              <SkeletonLine
+                key={i}
+                height="h-8"
+                width=""
+                className="rounded-full"
+                style={{ width: `${skeletonWidth(i, 72, 96)}px` }}
+              />
+            ))}
+          </div>
+        ) : domainsLoading || domainDetailsLoading ? (
+          // Same height as the domain graph
+          <div className="h-[220px] border rounded-lg bg-muted/20 p-4" aria-busy="true">
+            <span className="sr-only" role="status">{t('marketplace.loadingDomains')}</span>
+            <SkeletonBlock height="h-full" />
           </div>
         ) : domainBrowserStyle === 'pills' ? (
           /* Pills View */
@@ -892,8 +910,11 @@ export default function MarketplaceView({ className }: MarketplaceViewProps) {
         {/* Products */}
         <div className="mt-4">
           {productsLoading || matchesLoading || searchPending ? (
-            <div className="flex items-center justify-center h-48">
-              <Loader2 className="h-8 w-8 animate-spin text-primary" />
+            <div aria-busy="true">
+              <span className="sr-only" role="status">{t('common:states.loading')}</span>
+              {/* The "N products available" line, then tiles about as tall as the cards */}
+              <div className="h-5 mb-4 flex items-center"><SkeletonLine height="h-4" width="w-36" /></div>
+              <TileGridSkeleton count={6} columns={tilesPerRow} tileHeight="h-[220px]" />
             </div>
           ) : productsError ? (
             <Alert variant="destructive">

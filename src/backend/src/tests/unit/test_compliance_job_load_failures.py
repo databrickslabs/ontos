@@ -174,8 +174,11 @@ def test_without_the_scripts_the_check_is_skipped(tmp_path, capsys):
 
 
 def test_the_deployed_archive_carries_the_scripts(tmp_path):
+    from src.tests.helpers import private_backend_copy
+
     archive = tmp_path / 'backend_src.zip'
-    archive.write_bytes(WorkspaceDeployer._build_python_package_archive(_BACKEND_DIR / 'src'))
+    package_dir = private_backend_copy(tmp_path / 'backend')
+    archive.write_bytes(WorkspaceDeployer._build_python_package_archive(package_dir))
     extracted = tmp_path / 'extracted'
     with ZipFile(archive) as zf:
         zf.extractall(extracted)

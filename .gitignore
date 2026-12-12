@@ -36,6 +36,7 @@ __pycache__
 
 # Backend cache directory
 src/backend/src/data/cache/
+src/backend/src/data/cache_building/
 
 .databricks
 .env

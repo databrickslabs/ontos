@@ -3,7 +3,7 @@
 The l1 migration (entity_domain_associations) uses Postgres-only SQL — gen_random_uuid(),
 information_schema guards, ON CONFLICT ON CONSTRAINT, a partial-unique index, and a
 uuid->varchar cast — so it cannot run on the SQLite unit suite. This test drives the REAL
-migration via `alembic upgrade head` against a throwaway schema on a live Postgres, and is
+migration via `alembic upgrade l1_entity_domain_associations` against a throwaway schema on a live Postgres, and is
 SKIPPED unless a DSN is provided.
 
 To run it, set ONTOS_TEST_PG_DSN to a psycopg2 SQLAlchemy Postgres URL for a THROWAWAY
@@ -26,6 +26,7 @@ from sqlalchemy import create_engine, text
 
 DSN = os.environ.get("ONTOS_TEST_PG_DSN")
 BACKEND_DIR = Path(__file__).resolve().parents[3]  # .../src/backend
+L1_REVISION = "l1_entity_domain_associations"
 
 pytestmark = pytest.mark.skipif(
     not DSN, reason="ONTOS_TEST_PG_DSN not set; l1 migration backfill test needs a live Postgres."
@@ -69,10 +70,12 @@ def test_l1_backfills_primary_then_drops_legacy_columns(schema_name):
                 if stmt.strip():
                     conn.execute(text(stmt))
 
-        # Drive the REAL migration in that schema (stamped at k1 -> runs only l1).
+        # Drive the REAL migration in that schema: stamped at k1, upgraded to l1
+        # only. "head" would also run every later migration, and those need
+        # tables this hand-made pre-l1 schema does not have.
         env = {**os.environ, "PGSCHEMA": schema_name, "DB_USE_PASSWORD_AUTH": "true"}
         proc = subprocess.run(
-            ["hatch", "-e", "dev", "run", "alembic", "upgrade", "head"],
+            ["hatch", "-e", "dev", "run", "alembic", "upgrade", L1_REVISION],
             cwd=str(BACKEND_DIR), env=env, capture_output=True, text=True, timeout=300,
         )
         assert proc.returncode == 0, f"alembic upgrade failed:\n{proc.stdout}\n{proc.stderr}"

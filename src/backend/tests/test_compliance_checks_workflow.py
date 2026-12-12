@@ -12,6 +12,7 @@ import pytest
 from databricks.sdk.service import workspace
 
 from src.controller.jobs_manager import JobsManager
+from src.tests.helpers import private_backend_copy
 from src.utils.workspace_deployer import WorkspaceDeployer
 
 _MODULE_PATH = (
@@ -109,8 +110,9 @@ def test_serverless_main_imports_backend_modules_from_deployed_archive(
 ):
     archive_path = tmp_path / "backend_src.zip"
     extracted_path = tmp_path / "extracted_backend"
+    package_dir = private_backend_copy(tmp_path / "backend")
     archive_path.write_bytes(
-        WorkspaceDeployer._build_python_package_archive(_BACKEND_PACKAGE_DIR)
+        WorkspaceDeployer._build_python_package_archive(package_dir)
     )
 
     for name in list(sys.modules):

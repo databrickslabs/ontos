@@ -554,6 +554,14 @@ class TestAllowList:
 
 
 class TestAppState:
+    @pytest.fixture(autouse=True)
+    def _no_other_items(self, db_session):
+        """The totals count the whole tables: only the world's rows may be in
+        them. (Autouse, so it runs before ``world`` adds them.)"""
+        from src.tests.helpers import start_from_empty_tables
+
+        start_from_empty_tables(db_session, DataProductDb, DataContractDb)
+
     def test_totals_count_only_readable_items(self, world):
         for persona, readable in READABLE.items():
             res = _call(world, persona, 'get_app_state')

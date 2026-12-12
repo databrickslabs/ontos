@@ -381,3 +381,52 @@ class FakeLlm:
             return self.answer(kwargs)
         reply = self.replies.pop(0) if len(self.replies) > 1 else self.replies[0]
         return self._raise_or_return(reply)
+
+
+def private_backend_copy(dest):
+    """Copy the backend package and its Alembic scripts into ``dest``.
+
+    Returns the copied package directory (``dest / 'src'``), with
+    ``dest / 'alembic'`` next to it, as ``WorkspaceDeployer`` expects. Tests
+    that archive the package read this copy, not the checkout: other tests on
+    parallel workers write into the checkout's ``src/data`` meanwhile (the
+    semantic models manager rebuilds ``data/cache`` through
+    ``data/cache_building``), and a file that goes away between listing and
+    reading broke the archive.
+    """
+    import shutil
+    from pathlib import Path
+
+    backend_dir = Path(__file__).resolve().parent.parent.parent
+    package_dir = backend_dir / 'src'
+    runtime_dirs = {package_dir / 'data' / 'cache', package_dir / 'data' / 'cache_building'}
+
+    def _ignore(directory, names):
+        skipped = {'__pycache__'} | {n for n in names if n.endswith(('.pyc', '.pyo'))}
+        return skipped | {n for n in names if Path(directory) / n in runtime_dirs}
+
+    def _copy(src, dst):
+        # Another directory a test rewrites meanwhile: a file listed but gone
+        # by the time it is read is not part of the package either.
+        try:
+            shutil.copy2(src, dst)
+        except FileNotFoundError:
+            pass
+
+    dest = Path(dest)
+    shutil.copytree(package_dir, dest / 'src', ignore=_ignore, copy_function=_copy)
+    shutil.copytree(backend_dir / 'alembic', dest / 'alembic', ignore=_ignore, copy_function=_copy)
+    return dest / 'src'
+
+
+def start_from_empty_tables(db, *models):
+    """Delete every row of ``models`` inside the test's own transaction.
+
+    For tests of code that reads a whole table (a full listing, a count, an
+    import matching by name): rows another test on the same worker left behind
+    must not change what they see. The test's transaction is rolled back at
+    teardown, so the rows come back for nobody else to miss.
+    """
+    for model in models:
+        db.query(model).delete(synchronize_session=False)
+    db.flush()

@@ -164,12 +164,39 @@ def db_session(setup_test_database): # Depends on the session-scoped setup
     yield db
 
     # Cleanup
-    db.close()
-    transaction.rollback()
-    connection.close()
-    
-    # Remove the override after the test
-    app.dependency_overrides.pop(get_db, None)
+    try:
+        db.close()
+        transaction.rollback()
+        connection.close()
+        _remove_rows_that_escaped_the_rollback()
+    finally:
+        # Remove the override after the test
+        app.dependency_overrides.pop(get_db, None)
+
+
+def _remove_rows_that_escaped_the_rollback():
+    """Leave the database as empty as the test found it.
+
+    Every test starts on empty tables, and the rollback above is meant to keep
+    it so. Some rows get past it: code under test that rolls back on an error
+    path also rolls back this fixture's outer transaction (the session joins it
+    in SQLAlchemy's default ``conservative_savepoint`` mode), so whatever it
+    writes afterwards, an audit or change log row, is committed; and a session
+    of its own (``get_db_session``) shares the one in-memory connection and
+    commits it. Such rows then broke whole-table assertions of whichever test
+    ran next on the same xdist worker. Checking each table costs a few
+    milliseconds per test.
+    """
+    from sqlalchemy import delete, select
+
+    with test_engine.connect() as conn:
+        leftovers = [
+            table for table in reversed(Base.metadata.sorted_tables)
+            if conn.execute(select(1).select_from(table).limit(1)).first() is not None
+        ]
+        for table in leftovers:
+            conn.execute(delete(table))
+        conn.commit()
 
 
 @pytest.fixture(scope="function")

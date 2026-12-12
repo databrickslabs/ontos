@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Skeleton } from '@/components/ui/skeleton';
 
@@ -46,9 +46,13 @@ interface LoadingSkeletonProps {
  */
 export function LoadingSkeleton({ children, label, className }: LoadingSkeletonProps) {
   const { t } = useTranslation('common');
+  // The status mounts empty and gets its text after mount: many screen readers
+  // announce a live region when its content changes, not when it appears
+  const [mounted, setMounted] = useState(false);
+  useEffect(() => setMounted(true), []);
   return (
     <div className={className} aria-busy="true">
-      <span className="sr-only" role="status">{label ?? t('states.loading')}</span>
+      <span className="sr-only" role="status">{mounted ? label ?? t('states.loading') : ''}</span>
       <div aria-hidden="true">{children}</div>
     </div>
   );

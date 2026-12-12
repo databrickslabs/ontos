@@ -164,6 +164,7 @@
     "coreMetadata": {
       "status": "Statut",
       "version": "Version",
+      "type": "Type",
       "owner": "Propriétaire",
       "domain": "Domaine",
       "created": "Créé",
@@ -266,6 +267,7 @@
       "noDeliverables": "Aucun livrable défini.",
       "noDeliverablesWithEdit": "Aucun livrable défini. Ajoutez des livrables et liez des actifs lorsque vous êtes prêt.",
       "contractLabel": "Contrat : {{name}}",
+      "portTypeLabel": "Type de port : {{type}}",
       "editTitle": "Modifier le livrable",
       "deleteTitle": "Supprimer le livrable",
       "linkAsset": "Lier un actif",

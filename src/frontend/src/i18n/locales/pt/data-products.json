@@ -164,6 +164,7 @@
     "coreMetadata": {
       "status": "Status",
       "version": "Versão",
+      "type": "Tipo",
       "owner": "Proprietário",
       "domain": "Domínio",
       "created": "Criado em",
@@ -266,6 +267,7 @@
       "noDeliverables": "Nenhum entregável definido.",
       "noDeliverablesWithEdit": "Nenhum entregável definido. Adicione entregáveis e vincule ativos quando estiver pronto.",
       "contractLabel": "Contrato: {{name}}",
+      "portTypeLabel": "Tipo de porta: {{type}}",
       "editTitle": "Editar entregável",
       "deleteTitle": "Excluir entregável",
       "linkAsset": "Vincular ativo",

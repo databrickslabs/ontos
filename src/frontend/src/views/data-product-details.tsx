@@ -62,6 +62,9 @@ import { useCopilotContext } from '@/hooks/use-copilot-context';
 import { Avatar, AvatarFallback } from '@/components/ui/avatar';
 import type { QualitySummary } from '@/types/quality';
 import CertificationBadge from '@/components/common/certification-badge';
+import { DataProductTypeBadge } from '@/components/data-products/data-product-type-badge';
+import { useDataProductTypes } from '@/hooks/use-data-product-types';
+import { productTypeKeyOf } from '@/lib/data-product-types';
 import PublicationScopeBadge from '@/components/common/publication-scope-badge';
 import { DirectCertifyDialog, DirectPublishDialog } from '@/components/common/direct-lifecycle-dialogs';
 import type { CertificationLevel, PublicationScope } from '@/types/lifecycle';
@@ -488,6 +491,7 @@ export default function DataProductDetails() {
   const { get, post, delete: deleteApi } = api;
   const { lookupWorkflowId } = useApprovalWizardTrigger();
   const { toast } = useToast();
+  const { types: productTypes } = useDataProductTypes();
   const setDynamicTitle = useBreadcrumbStore((state) => state.setDynamicTitle);
   const setStaticSegments = useBreadcrumbStore((state) => state.setStaticSegments);
   const {
@@ -1665,6 +1669,14 @@ export default function DataProductDetails() {
             />
             <div className="grid md:grid-cols-3 gap-x-6 gap-y-2">
               <div className="flex items-center gap-2">
+                <Label className="text-xs text-muted-foreground min-w-[4rem]">{t('data-products:details.coreMetadata.type')}:</Label>
+                {productTypeKeyOf(product) ? (
+                  <DataProductTypeBadge typeKey={productTypeKeyOf(product)} types={productTypes} className="text-xs" />
+                ) : (
+                  <span className="text-xs text-muted-foreground">—</span>
+                )}
+              </div>
+              <div className="flex items-center gap-2">
                 <Label className="text-xs text-muted-foreground min-w-[4rem]">{t('data-products:details.coreMetadata.version')}:</Label>
                 {product.version ? (
                   <Badge variant="outline" className="text-xs">{product.version}</Badge>
@@ -1901,6 +1913,11 @@ export default function DataProductDetails() {
                       <div className="flex items-center gap-2 flex-wrap">
                         <span className="font-medium">{port.name}</span>
                         <Badge variant="outline" className="text-xs">v{port.version}</Badge>
+                        {port.type && (
+                          <Badge variant="outline" className="text-xs">
+                            {t('data-products:details.deliverables.portTypeLabel', { type: port.type })}
+                          </Badge>
+                        )}
                         {port.deliveryMethodName && (
                           <Badge variant="secondary" className="text-xs">{port.deliveryMethodName}</Badge>
                         )}

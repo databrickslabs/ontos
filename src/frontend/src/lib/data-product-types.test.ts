@@ -5,6 +5,7 @@ import {
   dataProductTypeLabel,
   defaultDataProductTypeKey,
   pickableDataProductTypes,
+  productTypeKeyOf,
 } from './data-product-types';
 
 const type = (key: string, overrides: Partial<DataProductType> = {}): DataProductType => ({
@@ -70,5 +71,24 @@ describe('defaultDataProductTypeKey', () => {
   it('is undefined when the default is inactive or none is set', () => {
     expect(defaultDataProductTypeKey([type('a', { is_default: true, is_active: false })])).toBeUndefined();
     expect(defaultDataProductTypeKey([type('a')])).toBeUndefined();
+  });
+});
+
+describe('productTypeKeyOf', () => {
+  it('reads the type key from customProperties, not from the output ports', () => {
+    expect(
+      productTypeKeyOf({
+        customProperties: [
+          { property: 'team', value: 'x' },
+          { property: 'productType', value: 'aggregate' },
+        ],
+      }),
+    ).toBe('aggregate');
+  });
+
+  it('is undefined without a productType property or with an empty value', () => {
+    expect(productTypeKeyOf({})).toBeUndefined();
+    expect(productTypeKeyOf({ customProperties: null })).toBeUndefined();
+    expect(productTypeKeyOf({ customProperties: [{ property: 'productType', value: '' }] })).toBeUndefined();
   });
 });

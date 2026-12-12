@@ -541,7 +541,13 @@ def _abac_policy_info(spec: Dict[str, Any]) -> Any:
         RowFilterOptions,
     )
 
-    using = [FunctionArgument(alias=u.get("alias"), constant=u.get("constant")) for u in spec.get("using") or []]
+    from src.common.uc_policy_adapter import sql_literal
+
+    # UC wants each constant as a SQL literal ('EU', 5, TRUE, NULL), the same one abac_create_sql writes;
+    # a bare EU is rejected ("Invalid constant literal", #1196 live check). The spec keeps the raw value.
+    using = [FunctionArgument(alias=u.get("alias"),
+                              constant=sql_literal(u["constant"]) if "constant" in u else None)
+             for u in spec.get("using") or []]
     alias = spec.get("alias", "c")
     kwargs: Dict[str, Any] = {}
     if spec["kind"] == "column_mask":

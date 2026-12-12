@@ -26,10 +26,12 @@ class TestSearch:
 #
 # The Marketplace searches /api/search?types=data-product (the server ranks and
 # applies the caller's permissions), keeps the hits that are in
-# /api/data-products/published, and filters those by the selected domains: a
-# product matches when any of its domain_ids is a selected domain or, by default,
-# a descendant of one. These tests set, change and clear that filter on
-# products and domains they create, and follow each hit's link.
+# /api/data-products/published, and filters those by the selected domains in the
+# browser: a product matches when any of its domain_ids is a selected domain or,
+# by default, a descendant of one. The filtering itself runs in the frontend and
+# is covered by the CUJ cuj-marketplace-domain-filter.spec.ts. These tests check
+# what it relies on, on products and domains they create: the search hits, the
+# published products' domain_ids, the domains' parent links, and each hit's link.
 
 E2E_PREFIX = "e2e-search-dom-"
 INDEX_WAIT_S = 20
@@ -39,10 +41,14 @@ def _uid() -> str:
     return uuid.uuid4().hex[:8]
 
 
-def _product_ids(hits: list) -> list:
-    """The product ids of the data-product hits, in rank order (as the Marketplace reads them)."""
-    return [h["id"][len("product::"):] for h in hits
+def _product_hits(hits: list) -> list:
+    """(product id, hit) of the data-product hits, in rank order (as the Marketplace reads them)."""
+    return [(h["id"][len("product::"):], h) for h in hits
             if h.get("type") == "data-product" and h.get("id", "").startswith("product::")]
+
+
+def _product_ids(hits: list) -> list:
+    return [pid for pid, _ in _product_hits(hits)]
 
 
 def _domain_match_ids(domains: dict, selected: list, include_children: bool = True) -> set:
@@ -120,12 +126,20 @@ class TestSearchDomainFilter:
             resp = api.get(url("/api/search"), params={"search_term": term, "types": "data-product"})
             assert resp.status_code == 200, f"Search failed: {resp.status_code} {resp.text[:300]}"
             hits = resp.json()
-            if expected <= set(_product_ids(hits)) or time.monotonic() > deadline:
+            missing = expected - set(_product_ids(hits))
+            if not missing:
                 return hits
+            assert time.monotonic() < deadline, (
+                f"{term!r}: products {sorted(missing)} not in the search results after {INDEX_WAIT_S}s"
+            )
             time.sleep(1)
 
     def _marketplace(self, api, url, term: str, selected: list, include_children: bool = True) -> set:
-        """What the Marketplace shows for ``term`` with ``selected`` domains (empty = no filter)."""
+        """What the Marketplace would show for ``term`` with ``selected`` domains (empty = no filter).
+
+        Applies the Marketplace's matching (any-of, with descendants by default) to the
+        app's data: the search hits, the published products and the domains.
+        """
         hits = self._search(api, url, term, {self.p_retail, self.p_stores, self.p_finance})
         published = api.get(url("/api/data-products/published"))
         assert published.status_code == 200, published.text[:300]
@@ -133,7 +147,10 @@ class TestSearchDomainFilter:
         shown = [pid for pid in _product_ids(hits) if pid in by_id]
         if not selected:
             return set(shown)
-        domains = {d["id"]: d for d in api.get(url("/api/data-domains")).json()}
+        resp = api.get(url("/api/data-domains"))
+        assert resp.status_code == 200, f"List domains: {resp.status_code} {resp.text[:300]}"
+        domains = {d["id"]: d for d in resp.json()}
+        assert domains[self.d_stores["id"]].get("parent_id") == self.d_retail["id"], domains[self.d_stores["id"]]
         matched = _domain_match_ids(domains, selected, include_children)
         return {pid for pid in shown if set(by_id[pid].get("domain_ids") or []) & matched}
 
@@ -170,9 +187,8 @@ class TestSearchDomainFilter:
     @pytest.mark.crud
     def test_search_hits_link_to_their_products(self, api, url):
         hits = self._search(api, url, self.token, {self.p_retail, self.p_stores, self.p_finance})
-        ours = {pid: h for h, pid in zip(
-            [h for h in hits if h.get("type") == "data-product"], _product_ids(hits))
-            if pid in (self.p_retail, self.p_stores, self.p_finance)}
+        ours = {pid: h for pid, h in _product_hits(hits)
+                if pid in (self.p_retail, self.p_stores, self.p_finance)}
         assert set(ours) == {self.p_retail, self.p_stores, self.p_finance}, hits
         for pid, hit in ours.items():
             assert hit.get("link", "").rstrip("/").endswith(f"/data-products/{pid}"), hit

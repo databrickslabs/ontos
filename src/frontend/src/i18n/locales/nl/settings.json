@@ -982,6 +982,9 @@
     "unknownTeam": "Onbekend team ({{teamId}})",
     "errors": {
       "teamNotFound": "Team {{teamId}} bestaat niet. Kies een bestaand team of geen team."
+    },
+    "warnings": {
+      "jobArgumentsNotUpdated": "Opgeslagen, maar de geïnstalleerde job kon niet worden bijgewerkt en geeft {{arguments}} dus nog niet door. Installeer de job opnieuw."
     }
   },
   "tags": {

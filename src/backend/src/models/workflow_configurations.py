@@ -88,6 +88,15 @@ class WorkflowConfiguration(BaseModel):
         }
 
 
+class WorkflowConfigurationSaved(WorkflowConfiguration):
+    """A saved workflow configuration, with the coded warnings of the save."""
+    warnings: List[Dict[str, Any]] = Field(
+        default_factory=list,
+        description="Coded warnings ({code, params, message}), e.g. the installed job could "
+                    "not be given new task arguments; the configuration is saved either way",
+    )
+
+
 class TagSyncConfig(BaseModel):
     """Configuration for a single tag sync entity type (used in tag_sync_configs parameter type)"""
     entity_type: str = Field(

@@ -23,7 +23,9 @@ from sqlalchemy.orm import Session
 from src.common.database import Base
 from src.controller.data_contracts_manager import DataContractsManager
 from src.controller.data_products_manager import DataProductsManager
-from src.controller.jobs_manager import JobsManager, WorkflowConfigurationError
+from src.controller.jobs_manager import (
+    JOB_ARGUMENTS_NOT_UPDATED, JOB_SHAPE_UNEXPECTED, JobsManager, WorkflowConfigurationError,
+)
 from src.db_models.teams import TeamDb
 from src.repositories.workflow_configurations_repository import workflow_configuration_repo
 
@@ -237,3 +239,26 @@ def test_the_saved_team_is_passed_to_the_job(db_session):
     manager.update_workflow_configuration('uc_bulk_import', {'owner_team_id': TEAM_ID})
 
     assert manager.get_merged_job_parameters('uc_bulk_import')['owner_team_id'] == TEAM_ID
+
+
+@pytest.mark.parametrize('sync', [
+    MagicMock(side_effect=RuntimeError('PERMISSION_DENIED: no CAN_MANAGE on the job')),
+    MagicMock(return_value=JOB_SHAPE_UNEXPECTED),
+])
+def test_a_job_that_cannot_be_updated_is_a_warning_and_the_save_stands(db_session, sync):
+    manager = _manager(db_session)
+    manager.sync_installed_workflow = sync
+
+    saved = manager.update_workflow_configuration('uc_bulk_import', {'conflict_strategy': 'update'})
+
+    assert [w['code'] for w in saved.warnings] == [JOB_ARGUMENTS_NOT_UPDATED]
+    assert saved.warnings[0]['params'] == {
+        'workflow_id': 'uc_bulk_import', 'arguments': ['--owner_team_id']}
+    assert _saved(db_session)['conflict_strategy'] == 'update'
+
+
+def test_an_updated_job_is_no_warning(db_session):
+    saved = _manager(db_session).update_workflow_configuration(
+        'uc_bulk_import', {'conflict_strategy': 'skip'})
+
+    assert saved.warnings == []

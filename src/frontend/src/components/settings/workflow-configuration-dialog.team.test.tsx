@@ -8,7 +8,8 @@ const putMock = vi.fn();
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
     t: (key: string, opts?: Record<string, unknown>) =>
-      opts && 'teamId' in opts ? `${key}:${opts.teamId}` : key,
+      opts && 'teamId' in opts ? `${key}:${opts.teamId}`
+        : opts && 'arguments' in opts ? `${key}:${opts.arguments}` : key,
     i18n: { language: 'en' },
   }),
 }));
@@ -69,11 +70,42 @@ describe('WorkflowConfigurationDialog team parameter (#1640)', () => {
     expect(await screen.findByText('settings:workflowConfig.unknownTeam:gone')).toBeInTheDocument();
   });
 
-  it('says when the teams cannot be loaded', async () => {
-    serverHas({ owner_team_id: null }, 'denied');
+  it('says when the teams cannot be loaded, without calling the saved team unknown', async () => {
+    serverHas({ owner_team_id: 't-1' }, 'denied');
     renderDialog();
 
     expect(await screen.findByText('settings:workflowConfig.teamsUnavailable')).toBeInTheDocument();
+    expect(screen.getByText('t-1')).toBeInTheDocument();
+    expect(screen.queryByText(/unknownTeam/)).not.toBeInTheDocument();
+  });
+
+  it('loads the teams again when it is opened again', async () => {
+    serverHas({ owner_team_id: null });
+    const { rerender } = render(
+      <WorkflowConfigurationDialog open onOpenChange={vi.fn()} workflowId="uc_bulk_import" workflowName="UC Bulk Import" />,
+    );
+    await screen.findByText('settings:workflowConfig.noTeam');
+    rerender(<WorkflowConfigurationDialog open={false} onOpenChange={vi.fn()} workflowId="uc_bulk_import" workflowName="UC Bulk Import" />);
+    rerender(<WorkflowConfigurationDialog open onOpenChange={vi.fn()} workflowId="uc_bulk_import" workflowName="UC Bulk Import" />);
+
+    await waitFor(() => expect(getMock.mock.calls.filter(([url]) => url === '/api/teams').length).toBe(2));
+  });
+
+  it('shows a warning of the save', async () => {
+    serverHas({ owner_team_id: 't-1' });
+    putMock.mockResolvedValue({ data: {
+      workflow_id: 'uc_bulk_import', configuration: {},
+      warnings: [{ code: 'job_arguments_not_updated', params: { arguments: ['--owner_team_id'] } }],
+    } });
+    const onOpenChange = renderDialog();
+
+    await screen.findByText('Sales');
+    fireEvent.click(screen.getByText('settings:workflowConfig.saveButton'));
+
+    await waitFor(() => expect(toast).toHaveBeenCalledWith(expect.objectContaining({
+      description: 'settings:workflowConfig.warnings.jobArgumentsNotUpdated:--owner_team_id',
+    })));
+    expect(onOpenChange).toHaveBeenCalledWith(false);
   });
 
   it('saves and closes', async () => {

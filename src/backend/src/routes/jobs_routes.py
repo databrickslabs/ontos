@@ -24,6 +24,7 @@ from src.repositories.workflow_installations_repository import workflow_installa
 from src.models.workflow_configurations import (
     WorkflowParameterDefinition,
     WorkflowConfiguration,
+    WorkflowConfigurationSaved,
     WorkflowConfigurationUpdate,
     WorkflowConfigurationResponse
 )
@@ -650,7 +651,7 @@ async def update_workflow_configuration(
     current_user: AuditCurrentUserDep,
     jobs_manager: JobsManager = Depends(get_jobs_manager),
     _: bool = Depends(PermissionChecker('jobs', FeatureAccessLevel.ADMIN))
-) -> WorkflowConfiguration:
+) -> WorkflowConfigurationSaved:
     """Update workflow configuration.
 
     Saves parameter values for a workflow. These will be merged with runtime parameters

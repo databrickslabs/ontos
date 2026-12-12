@@ -964,6 +964,9 @@
     "unknownTeam": "Team sconosciuto ({{teamId}})",
     "errors": {
       "teamNotFound": "Il team {{teamId}} non esiste. Scegli un team esistente o nessun team."
+    },
+    "warnings": {
+      "jobArgumentsNotUpdated": "Salvato, ma il job installato non è stato aggiornato, quindi non passa ancora {{arguments}}. Reinstalla il job."
     }
   },
   "tags": {

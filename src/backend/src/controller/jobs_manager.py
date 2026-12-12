@@ -22,7 +22,7 @@ from src.repositories.workflow_installations_repository import workflow_installa
 from src.repositories.workflow_job_runs_repository import workflow_job_run_repo
 from src.repositories.workflow_configurations_repository import workflow_configuration_repo
 from src.models.workflow_installations import WorkflowInstallation
-from src.models.workflow_configurations import WorkflowParameterDefinition, WorkflowConfiguration, WorkflowConfigurationUpdate
+from src.models.workflow_configurations import WorkflowParameterDefinition, WorkflowConfiguration, WorkflowConfigurationSaved, WorkflowConfigurationUpdate
 
 logger = get_logger(__name__)
 
@@ -66,6 +66,8 @@ def add_missing_mapped_entries(
 LLM_TASK_ARGUMENTS = ['--llm_enabled', '--llm_endpoint', '--llm_check_max_calls_per_run']
 # sync_installed_workflow: the installed job's tasks don't match its definition
 JOB_SHAPE_UNEXPECTED = 'job_shape_unexpected'
+# Warning of a configuration save: the installed job didn't get the new task arguments
+JOB_ARGUMENTS_NOT_UPDATED = 'job_arguments_not_updated'
 # Task arguments a workflow's definition added after jobs were installed with it.
 # Saving its configuration gives an installed job these (see sync_installed_workflow).
 CONFIGURATION_TASK_ARGUMENTS: Dict[str, List[str]] = {
@@ -530,7 +532,7 @@ class JobsManager(ThreadBoundDb):
             saved, self.get_workflow_parameter_definitions(workflow_id)
         )
     
-    def update_workflow_configuration(self, workflow_id: str, configuration: Dict[str, Any]) -> WorkflowConfiguration:
+    def update_workflow_configuration(self, workflow_id: str, configuration: Dict[str, Any]) -> WorkflowConfigurationSaved:
         """Update workflow configuration in database.
         
         Args:
@@ -552,22 +554,49 @@ class JobsManager(ThreadBoundDb):
         )
         self._db.commit()
 
+        warnings = []
         required_arguments = CONFIGURATION_TASK_ARGUMENTS.get(workflow_id)
         if required_arguments:
-            # A job installed before these arguments wouldn't pass the new values
-            if self.sync_installed_workflow(
-                workflow_id, required_arguments=required_arguments,
-            ) == JOB_SHAPE_UNEXPECTED:
-                logger.warning(
-                    "Installed job of workflow '%s' was not given the arguments %s",
-                    workflow_id, required_arguments,
-                )
+            warning = self._give_installed_job_arguments(workflow_id, required_arguments)
+            if warning:
+                warnings.append(warning)
         else:
             self.refresh_installed_job_parameters(workflow_id)
         
         # Return as Pydantic model
         config_dict = workflow_configuration_repo.get_configuration_dict(self._db, workflow_id=workflow_id)
-        return WorkflowConfiguration(workflow_id=workflow_id, configuration=config_dict or {})
+        return WorkflowConfigurationSaved(
+            workflow_id=workflow_id, configuration=config_dict or {}, warnings=warnings,
+        )
+
+    def _give_installed_job_arguments(
+        self, workflow_id: str, required_arguments: List[str]
+    ) -> Optional[Dict[str, Any]]:
+        """Give a job installed before ``required_arguments`` those arguments.
+
+        The configuration is saved already: a job that can't be updated (the app
+        lacks permission, or the job was changed in Databricks) is a coded
+        warning, not an error. The job then doesn't pass the new values until
+        it is reinstalled.
+        """
+        params = {'workflow_id': workflow_id, 'arguments': required_arguments}
+        try:
+            outcome = self.sync_installed_workflow(
+                workflow_id, required_arguments=required_arguments,
+            )
+        except Exception as e:
+            logger.warning(
+                "Could not give the installed job of workflow '%s' the arguments %s: %s",
+                workflow_id, required_arguments, e,
+            )
+            outcome = JOB_SHAPE_UNEXPECTED
+        if outcome != JOB_SHAPE_UNEXPECTED:
+            return None
+        return {
+            'code': JOB_ARGUMENTS_NOT_UPDATED, 'params': params,
+            'message': f"The installed job of '{workflow_id}' could not be updated, so it "
+                       f"doesn't pass {', '.join(required_arguments)} yet. Reinstall the job.",
+        }
 
     def _checked_configuration(
         self, workflow_id: str, configuration: Dict[str, Any]

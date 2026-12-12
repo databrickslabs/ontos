@@ -65,6 +65,8 @@ export default function WorkflowConfigurationDialog({
 
   const loadConfiguration = async () => {
     setLoading(true);
+    // Each open loads the teams again: an earlier list or failure isn't shown
+    setTeams(null);
     try {
       // Load parameter definitions
       const defsResponse = await get<WorkflowParameterDefinition[]>(
@@ -108,7 +110,7 @@ export default function WorkflowConfigurationDialog({
   const handleSave = async () => {
     setSaving(true);
     try {
-      const response = await put(
+      const response = await put<{ warnings?: { code: string; params?: Record<string, unknown>; message?: string }[] }>(
         `/api/jobs/workflows/${encodeURIComponent(workflowId)}/configuration`,
         { configuration }
       );
@@ -128,6 +130,17 @@ export default function WorkflowConfigurationDialog({
         title: t('common:status.success'),
         description: t('settings:workflowConfig.saveSuccess')
       });
+      // Saved, but the installed job couldn't be given new arguments
+      for (const warning of response.data?.warnings ?? []) {
+        toast({
+          title: t('common:status.warning'),
+          description: warning.code === 'job_arguments_not_updated'
+            ? t('settings:workflowConfig.warnings.jobArgumentsNotUpdated', {
+              arguments: ((warning.params?.arguments as string[] | undefined) ?? []).join(', '),
+            })
+            : warning.message ?? warning.code,
+        });
+      }
       
       onOpenChange(false);
     } catch (error: any) {
@@ -233,8 +246,10 @@ export default function WorkflowConfigurationDialog({
       case 'team': {
         const teamList = Array.isArray(teams) ? teams : [];
         const selected = typeof value === 'string' && value ? value : '';
-        // A saved team that no longer exists stays visible, so it can be cleared
-        const missing = selected && teams !== null && !teamList.some(team => team.id === selected);
+        // A saved team that no longer exists stays visible, so it can be cleared.
+        // Until the list loads (or when it can't), the saved id is shown as it is.
+        const loaded = Array.isArray(teams);
+        const missing = selected && loaded && !teamList.some(team => team.id === selected);
         return (
           <div key={paramDef.name} className="space-y-2">
             <Label htmlFor={paramDef.name}>
@@ -257,6 +272,7 @@ export default function WorkflowConfigurationDialog({
                 {missing && (
                   <SelectItem value={selected}>{t('settings:workflowConfig.unknownTeam', { teamId: selected })}</SelectItem>
                 )}
+                {selected && !loaded && <SelectItem value={selected}>{selected}</SelectItem>}
                 {teamList.map(team => (
                   <SelectItem key={team.id} value={team.id}>
                     {team.title || team.name}

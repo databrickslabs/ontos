@@ -964,6 +964,9 @@
     "unknownTeam": "不明なチーム ({{teamId}})",
     "errors": {
       "teamNotFound": "チーム {{teamId}} は存在しません。既存のチームを選択するか、チームなしにしてください。"
+    },
+    "warnings": {
+      "jobArgumentsNotUpdated": "保存しましたが、インストール済みのジョブを更新できなかったため、{{arguments}} はまだ渡されません。ジョブを再インストールしてください。"
     }
   },
   "tags": {

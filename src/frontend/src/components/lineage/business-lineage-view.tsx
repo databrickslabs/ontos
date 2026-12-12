@@ -153,20 +153,36 @@ function BusinessLineageViewInner({
   const fetchUserInfo = useUserStore((s) => s.fetchUserInfo);
   // Wait for the user before the first fetch, so a remembered depth doesn't
   // load the graph twice (once at the default, once at the user's depth).
-  const userResolved = !persistent || userInfo !== null || userError !== null;
+  // Latched: once the user is known (or the lookup failed) it stays resolved,
+  // so a later retry of the user lookup doesn't cancel a loaded graph.
+  const [userResolved, setUserResolved] = useState(
+    () => !persistent || userInfo !== null || userError !== null,
+  );
+  useEffect(() => {
+    if (!userResolved && (userInfo !== null || userError !== null)) setUserResolved(true);
+  }, [userResolved, userInfo, userError]);
   useEffect(() => {
     if (!userResolved && !userLoading) void fetchUserInfo();
   }, [userResolved, userLoading, fetchUserInfo]);
   const userKey = lineageUserKey(userInfo);
-  const userChoice = prefs.byUser[userKey];
+  const userChoice = userKey ? prefs.byUser[userKey] : undefined;
+  // Unknown user: session-only choices (never a shared key).
+  const [sessionChoice, setSessionChoice] = useState<{ maxDepth?: number; detail?: LineageDetail }>({});
   const { setUserMaxDepth, setUserDetail } = prefs;
-  const setPersistedMaxDepth = useCallback((d: number) => setUserMaxDepth(userKey, d), [setUserMaxDepth, userKey]);
-  const setPersistedDetail = useCallback((d: LineageDetail) => setUserDetail(userKey, d), [setUserDetail, userKey]);
+  const setPersistedMaxDepth = useCallback((d: number) => {
+    if (userKey) setUserMaxDepth(userKey, d);
+    else setSessionChoice((c) => ({ ...c, maxDepth: d }));
+  }, [setUserMaxDepth, userKey]);
+  const setPersistedDetail = useCallback((d: LineageDetail) => {
+    if (userKey) setUserDetail(userKey, d);
+    else setSessionChoice((c) => ({ ...c, detail: d }));
+  }, [setUserDetail, userKey]);
+  const choice = userKey ? userChoice : sessionChoice;
   const direction = persistent ? prefs.direction : localDirection;
   const setDirection = persistent ? prefs.setDirection : setLocalDirection;
-  const maxDepth = persistent ? userChoice?.maxDepth ?? defaultLineageDepth(entityType) : localMaxDepth;
+  const maxDepth = persistent ? choice?.maxDepth ?? defaultLineageDepth(entityType) : localMaxDepth;
   const setMaxDepth = persistent ? setPersistedMaxDepth : setLocalMaxDepth;
-  const detail = persistent ? userChoice?.detail ?? DEFAULT_LINEAGE_DETAIL : localDetail;
+  const detail = persistent ? choice?.detail ?? DEFAULT_LINEAGE_DETAIL : localDetail;
   const setDetail = persistent ? setPersistedDetail : setLocalDetail;
   const viewOptions = persistent ? prefs.viewOptions : localViewOptions;
   const setViewOptions = persistent ? prefs.setViewOptions : setLocalViewOptions;

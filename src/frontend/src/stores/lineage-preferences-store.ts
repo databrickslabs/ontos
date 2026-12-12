@@ -55,9 +55,31 @@ export function defaultLineageDepth(entityType: string): number {
   return SOURCE_REACHING_DEPTH[entityType] ?? DEFAULT_LINEAGE_DEPTH;
 }
 
-/** Key a user's choices by email (then username); one shared key when unknown. */
-export function lineageUserKey(user: { email?: string | null; username?: string | null } | null | undefined): string {
-  return (user?.email || user?.username || '').toLowerCase() || '_anonymous';
+/**
+ * Key a user's choices by email (then username). Null when the user is not
+ * known: choices are then kept for the session only, never under a shared key.
+ */
+export function lineageUserKey(user: { email?: string | null; username?: string | null } | null | undefined): string | null {
+  return (user?.email || user?.username || '').toLowerCase() || null;
+}
+
+const DETAILS: readonly string[] = ['entities', 'structure', 'fields'];
+
+/** Keep only well-formed stored choices. */
+function sanitizeByUser(raw: unknown): Record<string, LineageUserChoice> {
+  const out: Record<string, LineageUserChoice> = {};
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
+  for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (!value || typeof value !== 'object') continue;
+    const v = value as Record<string, unknown>;
+    const choice: LineageUserChoice = {};
+    if (typeof v.maxDepth === 'number' && Number.isInteger(v.maxDepth) && v.maxDepth >= 1 && v.maxDepth <= 10) {
+      choice.maxDepth = v.maxDepth;
+    }
+    if (typeof v.detail === 'string' && DETAILS.includes(v.detail)) choice.detail = v.detail as LineageDetail;
+    if (choice.maxDepth !== undefined || choice.detail !== undefined) out[key] = choice;
+  }
+  return out;
 }
 
 export const DEFAULT_LINEAGE_PREFERENCES = {
@@ -105,7 +127,7 @@ export const useLineagePreferencesStore = create<LineagePreferencesState>()(
         return {
           ...current,
           ...p,
-          byUser: { ...(p.byUser || {}) },
+          byUser: sanitizeByUser(p.byUser),
           viewOptions: {
             ...DEFAULT_VIEW_OPTIONS,
             ...p.viewOptions,

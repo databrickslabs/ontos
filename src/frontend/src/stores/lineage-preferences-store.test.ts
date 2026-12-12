@@ -23,7 +23,8 @@ describe('lineage preferences (#1623)', () => {
   it('keys choices by email, then username, case-insensitively', () => {
     expect(lineageUserKey({ email: 'Ann@Example.com', username: 'ann' })).toBe('ann@example.com');
     expect(lineageUserKey({ email: null, username: 'Bob' })).toBe('bob');
-    expect(lineageUserKey(null)).toBe('_anonymous');
+    expect(lineageUserKey(null)).toBeNull();
+    expect(lineageUserKey({ email: '', username: null })).toBeNull();
   });
 
   it('remembers depth and detail per user', () => {
@@ -57,5 +58,26 @@ describe('lineage preferences (#1623)', () => {
     expect(s.maxDepth).toBeUndefined();
     expect(s.detail).toBeUndefined();
     expect(s.byUser).toEqual({});
+  });
+
+  it('ignores malformed stored choices', async () => {
+    localStorage.setItem(
+      'lineage-preferences',
+      JSON.stringify({
+        state: {
+          byUser: {
+            'ok@example.com': { maxDepth: 3, detail: 'fields' },
+            'bad@example.com': { maxDepth: 'x', detail: 'nope' },
+            'half@example.com': { maxDepth: 42, detail: 'structure' },
+          },
+        },
+        version: 2,
+      }),
+    );
+    await useLineagePreferencesStore.persist.rehydrate();
+    expect(useLineagePreferencesStore.getState().byUser).toEqual({
+      'ok@example.com': { maxDepth: 3, detail: 'fields' },
+      'half@example.com': { detail: 'structure' },
+    });
   });
 });

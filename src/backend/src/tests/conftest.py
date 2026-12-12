@@ -140,6 +140,17 @@ def _fresh_lifecycle_cache():
     lifecycle_service.invalidate()
 
 
+@pytest.fixture(autouse=True)
+def _fresh_group_lookup_backoff():
+    """After a failed owner-group lookup the workspace isn't asked for a minute
+    (#1784, per process): one test's failure must not skip the next test's lookup."""
+    from src.common.workflow_executor import _reset_group_lookup_backoff
+
+    _reset_group_lookup_backoff()
+    yield
+    _reset_group_lookup_backoff()
+
+
 @pytest.fixture(scope="function", autouse=True)
 def db_session(setup_test_database): # Depends on the session-scoped setup
     """

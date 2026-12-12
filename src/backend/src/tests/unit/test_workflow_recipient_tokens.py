@@ -26,7 +26,7 @@ def _no_workspace():
     Without this, a group in an owner team builds a real workspace client and
     waits for it to time out. test_approval_bells_1733_1784 covers the expansion.
     """
-    with patch('src.common.workspace_client.get_workspace_client',
+    with patch('src.common.workspace_client.get_directory_lookup_client',
                side_effect=RuntimeError('no workspace in unit tests')):
         yield
 

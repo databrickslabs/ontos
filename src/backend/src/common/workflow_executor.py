@@ -1158,18 +1158,50 @@ def _scim_quote(value: str) -> str:
     return '"' + value.replace('\\', '\\\\').replace('"', '\\"') + '"'
 
 
+# After a failed owner-group lookup, the workspace isn't asked again for this long
+_GROUP_LOOKUP_BACKOFF_SECONDS = 60.0
+# time.monotonic() until which owner-group lookups are skipped
+_group_lookup_down_until = 0.0
+
+
+def _reset_group_lookup_backoff() -> None:
+    """Forget an earlier failed lookup (tests)."""
+    global _group_lookup_down_until
+    _group_lookup_down_until = 0.0
+
+
+def _group_lookup_failed(reason: str, group_names: List[str]) -> None:
+    global _group_lookup_down_until
+    _group_lookup_down_until = time.monotonic() + _GROUP_LOOKUP_BACKOFF_SECONDS
+    logger.warning(
+        "Owner groups %s not expanded: %s (not asked again for %ss)",
+        group_names, reason, _GROUP_LOOKUP_BACKOFF_SECONDS, exc_info=True,
+    )
+
+
 def _group_member_user_names(group_names: List[str]) -> List[str]:
     """User names of the direct members of the groups, looked up in the workspace.
 
     The same lookup as the reviewer of a role (``ws.groups`` then ``ws.users``).
     A group that can't be read adds nobody: the caller then falls back.
-    """
-    from src.common.workspace_client import get_workspace_client
 
+    This runs while recipients resolve, holding the step's DB session, so it must
+    not wait for long: the client gives up after a few seconds
+    (``get_directory_lookup_client``), and after a failure the lookup is skipped for
+    ``_GROUP_LOOKUP_BACKOFF_SECONDS`` instead of waiting for the workspace again on
+    every step. A member the workspace doesn't have (``NotFound``) is only skipped.
+    """
+    from databricks.sdk.errors import NotFound
+
+    from src.common.workspace_client import get_directory_lookup_client
+
+    if time.monotonic() < _group_lookup_down_until:
+        logger.info("Owner groups %s not expanded: an earlier lookup failed", group_names)
+        return []
     try:
-        ws = get_workspace_client()
+        ws = get_directory_lookup_client()
     except Exception:
-        logger.warning("Owner groups %s not expanded: no workspace client", group_names, exc_info=True)
+        _group_lookup_failed('no workspace client', group_names)
         return []
     user_names: List[str] = []
     for group_name in group_names:
@@ -1178,8 +1210,8 @@ def _group_member_user_names(group_names: List[str]) -> List[str]:
                 filter=f'displayName eq {_scim_quote(group_name)}', attributes='members',
             ))
         except Exception:
-            logger.warning("Failed to look up owner group %s", group_name, exc_info=True)
-            continue
+            _group_lookup_failed('the group lookup failed', group_names)
+            return user_names
         for group in groups[:1]:
             for member in getattr(group, 'members', None) or []:
                 member_id = getattr(member, 'value', None)
@@ -1187,9 +1219,12 @@ def _group_member_user_names(group_names: List[str]) -> List[str]:
                     continue
                 try:
                     user = ws.users.get(member_id)
-                except Exception:
-                    logger.warning("Failed to resolve member of owner group %s", group_name, exc_info=True)
+                except NotFound:
+                    logger.warning("A member of owner group %s was not found", group_name)
                     continue
+                except Exception:
+                    _group_lookup_failed('a member lookup failed', group_names)
+                    return user_names
                 if user and user.user_name:
                     user_names.append(user.user_name)
     return user_names

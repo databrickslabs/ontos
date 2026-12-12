@@ -11,6 +11,10 @@ from datetime import datetime
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
+import pytest
+from databricks.sdk.errors import NotFound
+
+from src.common import workflow_executor
 from src.common.workflow_executor import _resolve_role_to_users, _scim_quote
 from src.controller.notifications_manager import NotificationsManager
 from src.models.notifications import Notification, NotificationType
@@ -125,7 +129,7 @@ class TestGroupOwnersAreExpanded:
     approval only when nobody resolves (the existing fallback)."""
 
     REPO = 'src.repositories.entity_owners_repository'
-    WS = 'src.common.workspace_client.get_workspace_client'
+    WS = 'src.common.workspace_client.get_directory_lookup_client'
 
     def _resolve(self, db_session, role, *, owner_emails=(), groups=('Product Owners',), ws=None):
         with patch(f'{self.REPO}.resolve_owner_emails', return_value=list(owner_emails)), \
@@ -192,3 +196,138 @@ class TestGroupOwnersAreExpanded:
 def test_group_names_are_quoted_for_the_scim_filter():
     assert _scim_quote('Product Owners') == '"Product Owners"'
     assert _scim_quote('a"b\\c') == '"a\\"b\\\\c"'
+
+
+class TestOwnerGroupLookupDoesNotStall:
+    """The lookup runs while recipients resolve, with the step's DB session open. An
+    unreachable workspace must not hold it for the SDK's 300 s retry budget on every step
+    (Isaac review of #1865): short-timeout client, then a minute without lookups."""
+
+    WS = 'src.common.workspace_client.get_directory_lookup_client'
+
+    def test_a_failed_lookup_stops_and_the_next_steps_skip_the_workspace(self):
+        ws = MagicMock()
+        ws.groups.list.side_effect = RuntimeError('workspace unreachable')
+
+        with patch(self.WS, return_value=ws) as factory:
+            assert workflow_executor._group_member_user_names(['A', 'B']) == []
+            # The second group isn't tried after the first failed
+            assert ws.groups.list.call_count == 1
+            # The next step, within the back-off, doesn't ask the workspace at all
+            assert workflow_executor._group_member_user_names(['A']) == []
+            assert factory.call_count == 1
+            assert ws.groups.list.call_count == 1
+
+    def test_the_workspace_is_asked_again_after_the_back_off(self):
+        ws = MagicMock()
+        ws.groups.list.side_effect = RuntimeError('workspace unreachable')
+        with patch(self.WS, return_value=ws), \
+                patch.object(workflow_executor.time, 'monotonic', return_value=1000.0):
+            workflow_executor._group_member_user_names(['A'])
+
+        later = 1000.0 + workflow_executor._GROUP_LOOKUP_BACKOFF_SECONDS + 1
+        with patch(self.WS, return_value=_workspace({'1': 'ana@x.com'})), \
+                patch.object(workflow_executor.time, 'monotonic', return_value=later):
+            assert workflow_executor._group_member_user_names(['A']) == ['ana@x.com']
+
+    def test_no_client_backs_off_too(self):
+        with patch(self.WS, side_effect=RuntimeError('no client')) as factory:
+            assert workflow_executor._group_member_user_names(['A']) == []
+            assert workflow_executor._group_member_user_names(['A']) == []
+        assert factory.call_count == 1
+
+    def test_a_member_lookup_failure_keeps_the_members_found_and_backs_off(self):
+        ws = MagicMock()
+        ws.groups.list.return_value = [
+            SimpleNamespace(members=[SimpleNamespace(value='1'), SimpleNamespace(value='2')]),
+        ]
+        ws.users.get.side_effect = [SimpleNamespace(user_name='ana@x.com'), RuntimeError('timeout')]
+
+        with patch(self.WS, return_value=ws):
+            assert workflow_executor._group_member_user_names(['A', 'B']) == ['ana@x.com']
+            assert ws.groups.list.call_count == 1
+            assert workflow_executor._group_member_user_names(['A']) == []
+            assert ws.groups.list.call_count == 1
+
+    def test_a_member_the_workspace_does_not_have_is_skipped_without_backing_off(self):
+        ws = MagicMock()
+        ws.groups.list.return_value = [
+            SimpleNamespace(members=[SimpleNamespace(value='gone'), SimpleNamespace(value='1')]),
+        ]
+        users = {'1': SimpleNamespace(user_name='ana@x.com')}
+
+        def get(uid):
+            if uid not in users:
+                raise NotFound('no such user')
+            return users[uid]
+
+        ws.users.get.side_effect = get
+
+        with patch(self.WS, return_value=ws):
+            assert workflow_executor._group_member_user_names(['A']) == ['ana@x.com']
+            assert workflow_executor._group_member_user_names(['A']) == ['ana@x.com']
+        assert ws.groups.list.call_count == 2
+
+
+class TestDirectoryLookupClient:
+    """``get_directory_lookup_client``: the app's auth, short timeouts, no connectivity check."""
+
+    @pytest.fixture(autouse=True)
+    def _real_mode(self, monkeypatch):
+        from src.common import workspace_client
+
+        monkeypatch.delenv('MOCK_WORKSPACE_CLIENT', raising=False)
+        monkeypatch.setattr(workspace_client, '_CLIENT_CACHE', {})
+        yield
+
+    @staticmethod
+    def _settings(token='dapi-test', profile=None, host='https://example.cloud.databricks.com'):
+        return SimpleNamespace(
+            DATABRICKS_TOKEN=token, DATABRICKS_CONFIG_PROFILE=profile, DATABRICKS_HOST=host,
+        )
+
+    def test_short_timeouts_and_no_connectivity_check(self):
+        from src.common import workspace_client
+
+        with patch('databricks.sdk.config.Config') as config_cls, \
+                patch.object(workspace_client, 'WorkspaceClient') as client_cls, \
+                patch.object(workspace_client, '_verify_workspace_client') as verify:
+            client = workspace_client.get_directory_lookup_client(self._settings())
+
+        kwargs = config_cls.call_args.kwargs
+        assert kwargs['http_timeout_seconds'] == workspace_client.DIRECTORY_LOOKUP_HTTP_TIMEOUT_SECONDS
+        assert kwargs['retry_timeout_seconds'] == workspace_client.DIRECTORY_LOOKUP_RETRY_TIMEOUT_SECONDS
+        assert workspace_client.DIRECTORY_LOOKUP_RETRY_TIMEOUT_SECONDS <= 10
+        assert kwargs['token'] == 'dapi-test' and kwargs['auth_type'] == 'pat'
+        client_cls.assert_called_once_with(config=config_cls.return_value)
+        assert client is client_cls.return_value
+        verify.assert_not_called()
+
+    def test_the_client_is_cached_per_credential(self):
+        from src.common import workspace_client
+
+        with patch('databricks.sdk.config.Config'), \
+                patch.object(workspace_client, 'WorkspaceClient', side_effect=lambda **_: object()) as client_cls:
+            first = workspace_client.get_directory_lookup_client(self._settings())
+            assert workspace_client.get_directory_lookup_client(self._settings()) is first
+            other = workspace_client.get_directory_lookup_client(self._settings(token='dapi-other'))
+        assert other is not first
+        assert client_cls.call_count == 2
+
+    def test_a_real_config_carries_the_timeouts_into_the_api_client(self):
+        """Not only the kwargs: the SDK's ApiClient reads them from the config."""
+        from src.common import workspace_client
+
+        with patch('databricks.sdk.config.Config._resolve_host_metadata', create=True):
+            client = workspace_client.get_directory_lookup_client(self._settings())
+        assert client.config.retry_timeout_seconds == workspace_client.DIRECTORY_LOOKUP_RETRY_TIMEOUT_SECONDS
+        assert client.config.http_timeout_seconds == workspace_client.DIRECTORY_LOOKUP_HTTP_TIMEOUT_SECONDS
+        assert client.api_client._api_client._retry_timeout_seconds == (
+            workspace_client.DIRECTORY_LOOKUP_RETRY_TIMEOUT_SECONDS
+        )
+
+    def test_mock_mode_returns_the_mock_client(self, monkeypatch):
+        from src.common import workspace_client
+
+        monkeypatch.setenv('MOCK_WORKSPACE_CLIENT', 'true')
+        assert workspace_client.get_directory_lookup_client() is workspace_client.get_workspace_client()

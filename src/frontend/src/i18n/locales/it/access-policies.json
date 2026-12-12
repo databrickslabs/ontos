@@ -494,6 +494,7 @@
     "duty_fulfilled": "'{{action}}' è già adempiuto",
     "duty_not_agreement": "I doveri vengono adempiuti sugli Accordi (l'intesa di una parte concreta)",
     "duty_not_on_permission": "Solo i permessi possono prevedere doveri (usa 'remedy' sui divieti)",
+    "party_duty_needs_user": "Solo un utente può adempiere '{{action}}', ma il permesso è assegnato a {{assignee}}: assegnalo a un utente o rimuovi il dovere",
     "expired": "{{rule}} è scaduta alle {{at}} — non concessa",
     "expires_at_prohibition": "{{principal}} {{action}} {{securable}} scade alle {{at}}, quando {{rule}} entra in vigore",
     "expiring_outside_scope": "{{count}} autorizzazioni a tempo sono al di fuori dell'ambito della destinazione; restano tracciate qui finché non scadono e vengono revocate",

@@ -19,6 +19,7 @@ Design notes:
 """
 import re
 from dataclasses import dataclass
+from types import SimpleNamespace
 from typing import Any, Callable, Dict, List, Optional, Tuple, Type
 
 from sqlalchemy.orm import Session
@@ -331,6 +332,10 @@ class AccessPoliciesManager:
         else:
             fields.update({"members": clean_members(data.get("members")),
                            "refinement": [odrl.normalize_constraint(c) for c in data.get("refinement") or []]})
+        if kind == KIND_POLICY:
+            self._refuse_party_duties(db, SimpleNamespace(uid=None, name=fields["name"], version=fields["version"],
+                                                          subject_entity_id=None, **{k: fields[k] for k in (
+                                                              "policy_type", "conflict", "inherit_from", "body")}))
         row = repo_for(kind).create(db, obj_in=fields)
         if kind == KIND_POLICY:
             self._rebuild_index(db, row)
@@ -446,6 +451,7 @@ class AccessPoliciesManager:
                 row.subject_entity_type, row.subject_entity_id = subj["subject_entity_type"], subj["subject_entity_id"]
             if "rules" in data and data["rules"] is not None:
                 row.body = self._normalize_rules(row.policy_type, row.conflict, row.inherit_from or [], data["rules"])
+            self._refuse_party_duties(db, row)
             if terms_before and odrl.terms_hash(self._terms_doc(db, row)[0]) != terms_before:
                 # Fulfilments are recorded against the terms: edited terms or duties have to be accepted again.
                 self._log_timeline(db, kind, row.id, "The terms changed: earlier duty fulfilments and acceptances "
@@ -779,6 +785,17 @@ class AccessPoliciesManager:
             out[uid] = odrl.CollectionDef(uid=uid, name=r.name, members=list(r.members or []),
                                           refinement=list(r.refinement or []))
         return out
+
+    def _refuse_party_duties(self, db: Session, policy: Any) -> None:
+        """Refuse a policy whose consumer-side duty falls to a group or service principal (#1777): it could
+        never be fulfilled. Checked on the resolved terms, so duties inherited from a parent count too."""
+        doc, _ = self._terms_doc(db, policy)
+        issues = odrl.party_duty_issues(doc)
+        if issues:
+            first = issues[0]
+            raise AccessPolicyError(first.message, 400,
+                                    code="party_duty_needs_user",
+                                    params={"action": first.params["action"], "assignee": first.params["assignee"]})
 
     def _terms_doc(self, db: Session, policy: AccessPolicyDb) -> Tuple[Dict[str, Any], List[str]]:
         """The policy as ODRL with inheritance resolved, without its recorded fulfilments."""

@@ -163,3 +163,14 @@ def test_platform_scoped_compile_skips_other_platforms_issues():
                             asset_collections={}, directory=lambda: [], owns=SF.owns)
     assert not plan.has_errors and [e.securable for e in plan.entitlements] == ["snowflake:db.s.t"]
     assert plan.elsewhere == {"uc:main.s.t", "uc:main.s"}
+
+
+def test_user_names_that_collide_are_refused_not_silently_merged():
+    """#1247 review: keys differing only in case would drop one mapping; two principals on one NAME is a grant
+    of one user's memberships to another. Both are refused."""
+    assert [p.code for p in SF.validate_connection({"user_names": {"Ana@x.com": "A", "ana@x.com": "B"}})] == [
+        "connection_user_names_collide"]
+    assert [p.code for p in SF.validate_connection({"user_names": {"a@x.com": "SAME", "b@x.com": "SAME"}})] == [
+        "connection_user_names_collide"]
+    assert SF.validate_connection({"user_names": {"a@x.com": "A", "b@x.com": "B"}}) == []
+

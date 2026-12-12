@@ -209,6 +209,16 @@ class SnowflakeAdapter(TargetAdapter):
                 isinstance(k, str) and isinstance(v, str) and v.strip() for k, v in names.items())):
             problems.append(odrl.Problem("user_names must map each principal to its Snowflake user NAME (text)",
                                          "connection_user_names"))
+        if isinstance(names, dict) and not problems:
+            # Two keys that differ only in case would silently drop one mapping; two principals on one NAME
+            # would grant one user another's memberships (#1247 review). Both are refused.
+            folded = [k.lower() for k in names]
+            if len(set(folded)) != len(folded):
+                problems.append(odrl.Problem("user_names has principals that differ only in case",
+                                             "connection_user_names_collide"))
+            elif len(set(names.values())) != len(names.values()):
+                problems.append(odrl.Problem("user_names maps two principals to the same Snowflake user NAME",
+                                             "connection_user_names_collide"))
         case = connection.get("user_name_case")
         if case is not None and str(case).lower() not in USER_NAME_CASES:
             problems.append(odrl.Problem(f"user_name_case must be one of: {', '.join(USER_NAME_CASES)}",

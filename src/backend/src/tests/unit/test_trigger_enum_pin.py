@@ -27,6 +27,7 @@ _EXPECTED_TRIGGER_VALUES = [
     ("BEFORE_CREATE", "before_create"),
     ("BEFORE_UPDATE", "before_update"),
     ("BEFORE_STATUS_CHANGE", "before_status_change"),
+    ("BEFORE_PUBLISH", "before_publish"),
     ("ON_REQUEST_REVIEW", "on_request_review"),
     ("ON_REQUEST_ACCESS", "on_request_access"),
     ("ON_REQUEST_PUBLISH", "on_request_publish"),

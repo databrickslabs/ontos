@@ -131,6 +131,10 @@
         "failClosed": "Aktualisierung ablehnen, wenn dieses Gate nicht ausgewertet werden kann",
         "failClosedHint": "Fail closed: Wenn bei der Auswertung dieses Gates ein Fehler auftritt (kein normales Fehlschlagen), wird die Aktualisierung abgelehnt. Aus (fail open) wird die Aktualisierung durchgeführt und der Fehler protokolliert und auditiert."
       },
+      "publishGate": {
+        "failClosed": "Veröffentlichung ablehnen, wenn dieses Gate nicht ausgewertet werden kann",
+        "failClosedHint": "Fail closed: Wenn bei der Auswertung dieses Gates ein Fehler auftritt (kein normales Fehlschlagen), wird die Veröffentlichung abgelehnt. Aus (fail open) wird veröffentlicht und der Fehler protokolliert und auditiert. Das Gate blockiert die Veröffentlichung, bis es für die aktuelle Version erfolgreich war; ein Genehmigungsschritt wartet auf seine Genehmiger."
+      },
       "disabledFor": {
         "title": "Deaktiviert für",
         "hint": "Dieses Gate läuft nicht für die hier aufgeführten Domänen, Datenprodukte und Datenverträge (eine Domäne umfasst ihre Produkte und Verträge). Jedes Überspringen wird protokolliert und auditiert.",
@@ -352,6 +356,9 @@
       "policyCheckPolicyMissing": "Der Schritt \"{{step}}\" benötigt eine vorhandene Compliance-Richtlinie. Wählen Sie in den Schritteinstellungen eine aus.",
       "updateGate": {
         "stepNotAllowed": "Schritt \"{{step}}\" ({{type}}) kann nicht in einem before-update-Gate laufen: Was er tut, bliebe bestehen, wenn die Aktualisierung abgelehnt wird. Entfernen Sie den Schritt oder verschieben Sie ihn in einen on-update-Workflow."
+      },
+      "publishGate": {
+        "stepNotAllowed": "Schritt \"{{step}}\": Ein Gate vor der Veröffentlichung kann nicht veröffentlichen oder zurückziehen, da die Veröffentlichung auf den eigenen Lauf des Gates warten würde. Entfernen Sie den Schritt oder verschieben Sie ihn in einen Workflow bei Veröffentlichung."
       },
       "branch": {
         "on_pass": "Erfolgs",
@@ -595,6 +602,7 @@
       "rule_where_evaluation_failed": "Die WHERE-Klausel der Richtlinie '{{policyName}}' konnte für {{entityType}} {{entityId}} nicht ausgewertet werden",
       "tag_not_found": "Die Tag '{{tag}}' wurde im Tag-Katalog nicht gefunden und daher nicht zugewiesen",
       "update_gate_step_not_allowed": "Ein {{stepType}}-Schritt kann nicht in einem before-update-Gate laufen: Was er tut, bliebe bestehen, wenn die Aktualisierung abgelehnt wird. Entfernen Sie den Schritt oder verschieben Sie ihn in einen on-update-Workflow.",
+      "publish_gate_step_not_allowed": "Ein Gate vor der Veröffentlichung kann nicht veröffentlichen oder zurückziehen: Die Veröffentlichung würde auf den eigenen Lauf des Gates warten. Entfernen Sie den Schritt aus dem Gate.",
       "approval_rejected": "Anfrage abgelehnt",
       "maturity_bulk_run_in_progress": "Es läuft bereits eine Massenbewertung des Asset-Reifegrads, daher wurde dieser Lauf nicht gestartet",
       "maturity_bulk_scope_invalid": "Der Katalog oder das Schema des Schritts ist ungültig",

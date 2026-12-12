@@ -18,6 +18,9 @@
   "invalidStatus": "{{status}} ist kein Lebenszyklus-Status. Verwenden Sie einen von: {{allowed}}.",
   "gateError": "Die Statusänderung von {{fromStatus}} zu {{toStatus}} wurde abgelehnt: Das Workflow-Gate {{workflows}} konnte nicht ausgewertet werden. Bitten Sie einen Administrator, den Workflow zu prüfen.",
   "gateErrorUnnamed": "Die Statusänderung von {{fromStatus}} zu {{toStatus}} wurde abgelehnt: Ein Workflow-Gate konnte nicht ausgewertet werden. Bitten Sie einen Administrator, den Workflow zu prüfen.",
+  "publishBlocked": "Die Veröffentlichung wurde durch einen Workflow blockiert: {{reasons}}",
+  "publishGateError": "Die Veröffentlichung wurde abgelehnt: Das Workflow-Gate {{workflows}} konnte nicht ausgewertet werden. Bitten Sie einen Administrator, den Workflow zu prüfen.",
+  "publishGateErrorUnnamed": "Die Veröffentlichung wurde abgelehnt: Ein Workflow-Gate konnte nicht ausgewertet werden. Bitten Sie einen Administrator, den Workflow zu prüfen.",
   "updateGate": {
     "error": "Die Aktualisierung wurde abgelehnt: Das Workflow-Gate {{workflows}} konnte nicht ausgewertet werden. Bitten Sie einen Administrator, den Workflow zu prüfen.",
     "errorUnnamed": "Die Aktualisierung wurde abgelehnt: Ein Workflow-Gate konnte nicht ausgewertet werden. Bitten Sie einen Administrator, den Workflow zu prüfen.",

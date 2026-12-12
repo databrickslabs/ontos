@@ -1,8 +1,9 @@
 """The demo pre-publish gates ship inactive, marked as examples (#996).
 
-Their ``before_publish`` trigger isn't a ``TriggerType`` (the API loads them as
-``manual``), so they never run. Until a blocking pre-publish trigger exists
-(#997), the packs say so instead of presenting them as active gates.
+Their ``before_publish`` trigger blocks a publication until the gate succeeded
+for the entity's current version. Loading a pack must not start blocking
+publications, so the gates ship inactive, with a note saying how to use them;
+their steps end the run (no links to steps that don't exist).
 """
 import json
 import re
@@ -54,8 +55,8 @@ def test_no_pack_ships_an_active_before_publish_workflow(db_session, pack):
     assert {r.id for r in gates} <= GATE_IDS
     for row in gates:
         assert row.is_active is False, row.name
-        assert 'Example only, inactive' in row.description, row.name
-        assert '#997' in row.description, row.name
+        assert 'Example only, inactive: activate it' in row.description, row.name
+        assert 'does not exist' not in row.description, row.name
 
 
 def test_all_four_gates_are_still_shipped(db_session):
@@ -156,7 +157,117 @@ def test_an_earlier_shipped_gate_is_deactivated_and_noted(db_session, gate_id):
     row = db_session.get(ProcessWorkflowDb, gate_id)
     assert row.is_active is False
     assert row.description.startswith(EARLIER[gate_id][3])
-    assert 'Example only, inactive' in row.description
+    assert 'Example only, inactive: activate it' in row.description
+
+
+EARLIER_NOTE = (' Example only, inactive: the before_publish trigger it is written for does not '
+                'exist yet (a blocking pre-publish gate is planned after signed manifests, issue '
+                '#997), so the workflow never runs.')
+
+
+@pytest.mark.parametrize('gate_id', sorted(EARLIER))
+def test_the_earlier_note_is_replaced(db_session, gate_id):
+    """A gate loaded with #1319's note (that the trigger doesn't exist) gets the current one."""
+    _earlier_gate(db_session, gate_id, description=EARLIER[gate_id][3] + EARLIER_NOTE,
+                  active=False)
+
+    _reload_upgrades(db_session, EARLIER[gate_id][0])
+
+    row = db_session.get(ProcessWorkflowDb, gate_id)
+    assert row.is_active is False
+    assert row.description.startswith(EARLIER[gate_id][3])
+    assert 'Example only, inactive: activate it' in row.description
+    assert 'does not exist' not in row.description
+
+
+@pytest.mark.parametrize('gate_id', sorted(EARLIER))
+def test_an_active_gate_keeps_its_text(db_session, gate_id):
+    """An admin switched it on: its text isn't changed to say it's inactive."""
+    text = EARLIER[gate_id][3] + EARLIER_NOTE
+    _earlier_gate(db_session, gate_id, description=text, active=True)
+
+    _reload_upgrades(db_session, EARLIER[gate_id][0])
+
+    row = db_session.get(ProcessWorkflowDb, gate_id)
+    assert row.is_active is True and row.description == text
+
+
+def _step_rows(pack):
+    """The pack's workflow_steps INSERT rows: (id, workflow_id, step_id, on_pass, on_fail)."""
+    sql = (DATA_DIR / f'demo_data_{pack}.sql').read_text(encoding='utf-8')
+    rows = re.findall(
+        r"\('(?P<id>[^']+)', '(?P<wf>[^']+)', '(?P<step>[^']+)',[^\n]*\n[^\n]*\n[^\n]*\n"
+        r" (?P<on_pass>NULL|'[^']*'),\s+(?P<on_fail>NULL|'[^']*'), \d",
+        sql,
+    )
+    return [(i, wf, step, None if a == 'NULL' else a.strip("'"), None if b == 'NULL' else b.strip("'"))
+            for i, wf, step, a, b in rows]
+
+
+@pytest.mark.parametrize('pack', ['fsi', 'auto', 'hls'])
+def test_the_gates_steps_link_only_to_their_own_steps(pack):
+    rows = [r for r in _step_rows(pack) if r[1] in GATE_IDS]
+    assert rows
+    for gate in {r[1] for r in rows}:
+        steps = {r[2] for r in rows if r[1] == gate}
+        for _, _, step, on_pass, on_fail in (r for r in rows if r[1] == gate):
+            assert on_pass in steps | {None}, (gate, step, on_pass)
+            assert on_fail in steps | {None}, (gate, step, on_fail)
+
+
+STEP_LINKS = re.compile(r"^UPDATE workflow_steps SET on_(?:pass|fail) = NULL WHERE .*?;$", re.M | re.S)
+
+
+@pytest.mark.parametrize('pack', ['fsi', 'auto', 'hls'])
+def test_an_install_s_shipped_links_are_cleared_and_edited_ones_kept(db_session, pack):
+    from src.db_models.process_workflows import WorkflowStepDb
+
+    rows = [r for r in _step_rows(pack) if r[1] in GATE_IDS]
+    for gate in {r[1] for r in rows}:
+        _earlier_gate(db_session, gate)
+    shipped = {'approve', 'reject', 'block'}
+    for i, (row_id, wf, step, on_pass, on_fail) in enumerate(rows):
+        # The earlier pack's links; the first step's on_fail an admin pointed elsewhere
+        db_session.add(WorkflowStepDb(
+            id=row_id, workflow_id=wf, step_id=step, name=step, step_type='approval',
+            on_pass=on_pass or 'approve', on_fail='admin_step' if i == 0 else (on_fail or 'reject'),
+            order=i,
+        ))
+    db_session.flush()
+    sql = (DATA_DIR / f'demo_data_{pack}.sql').read_text(encoding='utf-8')
+    for statement in STEP_LINKS.findall(sql):
+        db_session.execute(text(statement))
+    db_session.expire_all()
+
+    for i, (row_id, _wf, _step, on_pass, on_fail) in enumerate(rows):
+        row = db_session.get(WorkflowStepDb, row_id)
+        assert row.on_pass == on_pass
+        assert row.on_fail == ('admin_step' if i == 0 else on_fail)
+        assert row.on_pass not in shipped and row.on_fail not in shipped
+
+
+def test_a_link_to_a_step_an_admin_added_under_that_id_is_kept(db_session):
+    from src.db_models.process_workflows import WorkflowStepDb
+
+    gate = '02a00101-0002-4000-8000-000000000001'  # FSI BCBS 239
+    _earlier_gate(db_session, gate)
+    db_session.add_all([
+        WorkflowStepDb(id='02b00102-0002-4000-8000-000000000002', workflow_id=gate,
+                       step_id='cro_attest', name='CRO', step_type='approval',
+                       on_pass='approve', on_fail='reject', order=1),
+        # The admin added the step the shipped links point to
+        WorkflowStepDb(id=str(__import__('uuid').uuid4()), workflow_id=gate,
+                       step_id='approve', name='Publish note', step_type='notification', order=2),
+    ])
+    db_session.flush()
+    sql = (DATA_DIR / 'demo_data_fsi.sql').read_text(encoding='utf-8')
+    for statement in STEP_LINKS.findall(sql):
+        db_session.execute(text(statement))
+    db_session.expire_all()
+
+    row = db_session.get(WorkflowStepDb, '02b00102-0002-4000-8000-000000000002')
+    assert row.on_pass == 'approve'   # a real step now
+    assert row.on_fail is None        # still pointed nowhere
 
 
 def test_the_oldest_hipaa_text_is_upgraded_too(db_session):
@@ -168,7 +279,7 @@ def test_the_oldest_hipaa_text_is_upgraded_too(db_session):
     row = db_session.get(ProcessWorkflowDb, gate_id)
     assert row.is_active is False
     assert row.description.startswith(EARLIER[gate_id][3])
-    assert 'Example only, inactive' in row.description
+    assert 'Example only, inactive: activate it' in row.description
 
 
 @pytest.mark.parametrize('gate_id', sorted(EARLIER))

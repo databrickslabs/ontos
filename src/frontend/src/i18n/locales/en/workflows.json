@@ -131,6 +131,10 @@
         "failClosed": "Refuse the update if this gate can't be evaluated",
         "failClosedHint": "Fail closed: when evaluating this gate raises an error (not a normal failure), the update is refused. Off (fail open), the update proceeds and the error is logged and audited."
       },
+      "publishGate": {
+        "failClosed": "Refuse the publication if this gate can't be evaluated",
+        "failClosedHint": "Fail closed: when evaluating this gate raises an error (not a normal failure), the publication is refused. Off (fail open), the publication proceeds and the error is logged and audited. The gate blocks publishing until it has succeeded for the entity's current version; an approval step waits for its approvers."
+      },
       "disabledFor": {
         "title": "Switched off for",
         "hint": "This gate doesn't run for the domains, data products and data contracts listed here (a domain covers its products and contracts). Each skip is logged and audited.",
@@ -352,6 +356,9 @@
       "policyCheckPolicyMissing": "Step \"{{step}}\" needs an existing compliance policy. Select one in the step's settings.",
       "updateGate": {
         "stepNotAllowed": "Step \"{{step}}\" ({{type}}) can't run in a before update gate: what it does would stay done when the update is refused. Remove the step, or move it to an on update workflow."
+      },
+      "publishGate": {
+        "stepNotAllowed": "Step \"{{step}}\": a before publish gate can't publish or unpublish, since the publication would wait for the gate's own run. Remove the step, or move it to an on publish workflow."
       },
       "branch": {
         "on_pass": "pass",
@@ -595,6 +602,7 @@
       "rule_where_evaluation_failed": "The WHERE clause of policy '{{policyName}}' could not be evaluated on {{entityType}} {{entityId}}",
       "tag_not_found": "Tag '{{tag}}' was not found in the tag catalog, so it was not assigned",
       "update_gate_step_not_allowed": "A {{stepType}} step can't run in a before update gate: what it does would stay done when the update is refused. Remove the step, or move it to an on update workflow.",
+      "publish_gate_step_not_allowed": "A before publish gate can't publish or unpublish: the publication would wait for the gate's own run. Remove the step from the gate.",
       "approval_rejected": "Request denied",
       "maturity_bulk_run_in_progress": "A bulk asset maturity evaluation is already running, so this run did not start",
       "maturity_bulk_scope_invalid": "The catalog or schema of the step is not valid",

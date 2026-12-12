@@ -158,6 +158,31 @@ def _update_gate_step_errors(workflow: ProcessWorkflowCreate) -> List[str]:
     return errors
 
 
+def _publish_gate_step_errors(workflow: ProcessWorkflowCreate) -> List[CodedMessage]:
+    """A ``before_publish`` gate can't publish or unpublish (#996).
+
+    Its publish step would run the gates of the same publication, find the
+    gate's own run still running, and never let it succeed.
+    """
+    from src.common.workflow_executor import (
+        PUBLICATION_ENTITY_ACTIONS, PUBLISH_GATE_STEP_NOT_ALLOWED,
+    )
+
+    if workflow.trigger is None or workflow.trigger.type != TriggerType.BEFORE_PUBLISH:
+        return []
+    errors = []
+    for step in workflow.steps:
+        step_type = getattr(step.step_type, 'value', step.step_type)
+        action = (step.config or {}).get('action')
+        if step_type == 'entity_action' and action in PUBLICATION_ENTITY_ACTIONS:
+            errors.append(CodedMessage(
+                f"Step '{step.step_id}': a before_publish gate can't {action}, "
+                "since that would wait for the gate's own run",
+                PUBLISH_GATE_STEP_NOT_ALLOWED, step=step.step_id, action=action,
+            ))
+    return errors
+
+
 def _missing(step: WorkflowStepCreate, text: str, fields: List[str]) -> CodedMessage:
     """A step config error for required settings, with the step and fields as params."""
     return CodedMessage(f"Step '{step.step_id}': {text}", 'step_config_missing',
@@ -815,6 +840,7 @@ class WorkflowsManager:
         if len(step_ids) != len(set(step_ids)):
             errors.append(CodedMessage("Duplicate step IDs found", 'duplicate_step_ids'))
         errors.extend(_update_gate_step_errors(workflow))
+        errors.extend(_publish_gate_step_errors(workflow))
 
         # Check step references
         step_id_set = set(step_ids)

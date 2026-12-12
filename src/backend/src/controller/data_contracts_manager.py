@@ -6476,6 +6476,11 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
                     "Contract must be active or approved to publish. "
                     f"Current status: {contract_db.status}"
                 )
+            if not was_published:
+                # The before_publish gates (#996), before anything is written
+                from src.common.workflow_triggers import publish_gate_inputs, run_publish_gates
+                run_publish_gates(db, entity_type=WFEntityType.DATA_CONTRACT,
+                                  user_email=current_user, **publish_gate_inputs(contract_db))
             contract_db.publication_scope = scope
             if not was_published:
                 # A scope change keeps who published it and when
@@ -6977,6 +6982,14 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
             if not lifecycle_service.contract_publishable(db, contract):
                 raise ValueError("Contract must be approved or active to publish")
             was_effectively_published = (contract.publication_scope or "none").lower() != "none"
+            if not was_effectively_published:
+                # The before_publish gates (#996), before anything is written
+                from src.common.workflow_triggers import publish_gate_inputs, run_publish_gates
+                from src.models.process_workflows import EntityType as WFEntityType
+                # For the requester, as if they published it themselves
+                run_publish_gates(db, entity_type=WFEntityType.DATA_CONTRACT,
+                                  user_email=requester_email or approver_email,
+                                  **publish_gate_inputs(contract))
             contract.publication_scope = requested_scope
             if not was_effectively_published:
                 # Approving a scope change keeps who published it and when

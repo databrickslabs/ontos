@@ -131,6 +131,10 @@
         "failClosed": "Refuser la mise à jour si cette porte ne peut pas être évaluée",
         "failClosedHint": "Fail closed : si l'évaluation de cette porte lève une erreur (et non un échec normal), la mise à jour est refusée. Désactivé (fail open), la mise à jour a lieu et l'erreur est journalisée et auditée."
       },
+      "publishGate": {
+        "failClosed": "Refuser la publication si cette porte ne peut pas être évaluée",
+        "failClosedHint": "Fail closed : si l'évaluation de cette porte lève une erreur (pas un échec normal), la publication est refusée. Désactivé (fail open), la publication a lieu et l'erreur est journalisée et auditée. La porte bloque la publication tant qu'elle n'a pas réussi pour la version actuelle ; une étape d'approbation attend ses approbateurs."
+      },
       "disabledFor": {
         "title": "Désactivé pour",
         "hint": "Cette porte ne s'exécute pas pour les domaines, produits de données et contrats de données listés ici (un domaine couvre ses produits et contrats). Chaque contournement est journalisé et audité.",
@@ -352,6 +356,9 @@
       "policyCheckPolicyMissing": "L'étape « {{step}} » nécessite une politique de conformité existante. Sélectionnez-en une dans les paramètres de l'étape.",
       "updateGate": {
         "stepNotAllowed": "L'étape « {{step}} » ({{type}}) ne peut pas s'exécuter dans un gate before update : ce qu'elle fait resterait effectué si la mise à jour est refusée. Supprimez l'étape ou déplacez-la dans un workflow on update."
+      },
+      "publishGate": {
+        "stepNotAllowed": "Étape \"{{step}}\" : une porte avant publication ne peut pas publier ni dépublier, car la publication attendrait la propre exécution de la porte. Supprimez l'étape ou déplacez-la dans un workflow à la publication."
       },
       "branch": {
         "on_pass": "de réussite",
@@ -595,6 +602,7 @@
       "rule_where_evaluation_failed": "La clause WHERE de la politique '{{policyName}}' n'a pas pu être évaluée sur {{entityType}} {{entityId}}",
       "tag_not_found": "L'étiquette '{{tag}}' est introuvable dans le catalogue, elle n'a donc pas été attribuée",
       "update_gate_step_not_allowed": "Une étape {{stepType}} ne peut pas s'exécuter dans un gate before update : ce qu'elle fait resterait effectué si la mise à jour est refusée. Supprimez l'étape ou déplacez-la dans un workflow on update.",
+      "publish_gate_step_not_allowed": "Une porte avant publication ne peut pas publier ni dépublier : la publication attendrait la propre exécution de la porte. Supprimez l'étape de la porte.",
       "approval_rejected": "Demande refusée",
       "maturity_bulk_run_in_progress": "Une évaluation groupée de la maturité des actifs est déjà en cours, cette exécution n'a donc pas démarré",
       "maturity_bulk_scope_invalid": "Le catalogue ou le schéma de l'étape n'est pas valide",

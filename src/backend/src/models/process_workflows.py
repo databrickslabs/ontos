@@ -27,6 +27,9 @@ class TriggerType(str, Enum):
     BEFORE_CREATE = "before_create"  # Pre-creation validation (inline/blocking)
     BEFORE_UPDATE = "before_update"  # Pre-update validation (inline/blocking)
     BEFORE_STATUS_CHANGE = "before_status_change"  # Pre-status-change validation (inline/blocking)
+    # Pre-publish gate (inline/blocking, #996): passes once the entity's current
+    # version has a succeeded run of the workflow, else starts (or waits for) one
+    BEFORE_PUBLISH = "before_publish"
     
     # Request triggers - fire when a request action is initiated
     ON_REQUEST_REVIEW = "on_request_review"  # When review is requested (datasets, contracts, products)
@@ -238,13 +241,14 @@ class WorkflowTrigger(BaseModel):
         None, description="scheduled only: IANA timezone of the schedule; empty means UTC",
     )
 
-    # For before_status_change and before_update
+    # For before_status_change, before_update and before_publish
     on_error: GateErrorMode = Field(
         GateErrorMode.FAIL_OPEN,
         description=(
-            "before_status_change and before_update: what happens when evaluating this "
-            "gate raises. fail_open lets the transition or update proceed, fail_closed "
-            "refuses it. A gate that fails normally blocks in both modes."
+            "before_status_change, before_update and before_publish: what happens when "
+            "evaluating this gate raises. fail_open lets the transition, update or "
+            "publication proceed, fail_closed refuses it. A gate that fails normally "
+            "blocks in every mode."
         ),
     )
     disabled_for: GateExemptions = Field(
@@ -737,6 +741,9 @@ class TriggerContext(BaseModel):
     # For status change triggers
     from_status: Optional[str] = None
     to_status: Optional[str] = None
+
+    # before_publish: the version the gate run is for; a run approves that version only
+    entity_version: Optional[str] = None
 
     # before_update: the entity's tags and the pending tag removals after the
     # gates that already ran, so the next gate starts from them (not stored)

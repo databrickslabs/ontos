@@ -326,6 +326,7 @@
       "on_certify": "認定時",
       "on_decertify": "認定解除時",
       "before_status_change": "ステータス変更前",
+      "before_publish": "公開前",
       "on_publish": "公開時",
       "on_unpublish": "公開取り消し時",
       "on_job_success": "ジョブ成功",

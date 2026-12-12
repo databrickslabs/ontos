@@ -18,6 +18,9 @@
   "invalidStatus": "{{status}} is geen levenscyclusstatus. Gebruik een van: {{allowed}}.",
   "gateError": "De statuswijziging van {{fromStatus}} naar {{toStatus}} is geweigerd: de workflowpoort {{workflows}} kon niet worden geëvalueerd. Vraag een beheerder de workflow te controleren.",
   "gateErrorUnnamed": "De statuswijziging van {{fromStatus}} naar {{toStatus}} is geweigerd: een workflowpoort kon niet worden geëvalueerd. Vraag een beheerder de workflow te controleren.",
+  "publishBlocked": "De publicatie is geblokkeerd door een workflow: {{reasons}}",
+  "publishGateError": "De publicatie is geweigerd: de workflowgate {{workflows}} kon niet worden geëvalueerd. Vraag een beheerder de workflow te controleren.",
+  "publishGateErrorUnnamed": "De publicatie is geweigerd: een workflowgate kon niet worden geëvalueerd. Vraag een beheerder de workflow te controleren.",
   "updateGate": {
     "error": "De update is geweigerd: de workflow-gate {{workflows}} kon niet worden geëvalueerd. Vraag een beheerder de workflow te controleren.",
     "errorUnnamed": "De update is geweigerd: een workflow-gate kon niet worden geëvalueerd. Vraag een beheerder de workflow te controleren.",

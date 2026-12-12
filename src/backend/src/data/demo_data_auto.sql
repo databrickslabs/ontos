@@ -698,7 +698,7 @@ ON CONFLICT (tag_id, entity_id, entity_type) DO NOTHING;
 
 INSERT INTO process_workflows (id, name, description, trigger_config, scope_config, is_active, is_default, version, created_by, updated_by, created_at, updated_at) VALUES
 ('02a00101-0004-4000-8000-000000000001', 'OTA / Connected Services Release Gate',
- 'Multi-stage approval gate before any connected-vehicle release: cybersecurity review, functional safety sign-off, program manager approval. Example only, inactive: the before_publish trigger it is written for does not exist yet (a blocking pre-publish gate is planned after signed manifests, issue #997), so the workflow never runs.',
+ 'Multi-stage approval gate before any connected-vehicle release: cybersecurity review, functional safety sign-off, program manager approval. Example only, inactive: activate it to make publishing wait until this workflow has succeeded for the current version of the product (issue #996).',
  '{"type": "before_publish", "entity_types": ["data_product"]}',
  '{"type": "domain", "ids": ["00000002-0004-4000-8000-000000000002"]}',
  false, true, 1, 'system@demo', 'system@demo', NOW(), NOW())
@@ -708,21 +708,21 @@ INSERT INTO workflow_steps (id, workflow_id, step_id, name, step_type, config, o
 ('02b00101-0004-4000-8000-000000000001', '02a00101-0004-4000-8000-000000000001', 'cybersec_review', 'Cybersecurity Officer Review',
  'approval',
  '{"approvers": "business:0f000003-0004-4000-8000-000000000003"}',
- 'safety_review', 'reject', 1, '{"x": 100, "y": 100}', NOW(), NOW()),
+ 'safety_review', NULL, 1, '{"x": 100, "y": 100}', NOW(), NOW()),
 ('02b00102-0004-4000-8000-000000000002', '02a00101-0004-4000-8000-000000000001', 'safety_review',   'Functional Safety Sign-off',
  'approval',
  '{"approvers": "business:0f000002-0004-4000-8000-000000000002"}',
- 'pgm_approval',  'reject', 2, '{"x": 300, "y": 100}', NOW(), NOW()),
+ 'pgm_approval', NULL, 2, '{"x": 300, "y": 100}', NOW(), NOW()),
 ('02b00103-0004-4000-8000-000000000003', '02a00101-0004-4000-8000-000000000001', 'pgm_approval',    'Program Manager Approval',
  'approval',
  '{"approvers": "business:0f000001-0004-4000-8000-000000000001"}',
- 'approve',       'reject', 3, '{"x": 500, "y": 100}', NOW(), NOW())
+ NULL, NULL, 3, '{"x": 500, "y": 100}', NOW(), NOW())
 ON CONFLICT (id) DO NOTHING;
 
--- The pre-publish gates ship inactive (#996): their before_publish trigger does not
--- exist yet, so they never run. In installs that still hold a shipped gate (its shipped
--- name, trigger and description, still active), deactivate it, then add the note to the
--- description of a shipped gate that is inactive. A gate an admin renamed, re-triggered,
+-- The pre-publish gates ship inactive (#996), so loading a pack blocks no publication.
+-- In installs that still hold a shipped gate (its shipped name, trigger and description,
+-- still active), deactivate it, then add the note to the description of a shipped gate
+-- that is inactive. A gate an admin renamed, re-triggered,
 -- re-described, or re-activated after this change is left alone.
 UPDATE process_workflows SET is_active = false
 WHERE id = '02a00101-0004-4000-8000-000000000001'
@@ -731,11 +731,28 @@ WHERE id = '02a00101-0004-4000-8000-000000000001'
   AND description = 'Multi-stage approval gate before any connected-vehicle release: cybersecurity review, functional safety sign-off, program manager approval.'
   AND is_active = true;
 
-UPDATE process_workflows SET description = 'Multi-stage approval gate before any connected-vehicle release: cybersecurity review, functional safety sign-off, program manager approval. Example only, inactive: the before_publish trigger it is written for does not exist yet (a blocking pre-publish gate is planned after signed manifests, issue #997), so the workflow never runs.'
+UPDATE process_workflows SET description = 'Multi-stage approval gate before any connected-vehicle release: cybersecurity review, functional safety sign-off, program manager approval. Example only, inactive: activate it to make publishing wait until this workflow has succeeded for the current version of the product (issue #996).'
 WHERE id = '02a00101-0004-4000-8000-000000000001'
   AND description = 'Multi-stage approval gate before any connected-vehicle release: cybersecurity review, functional safety sign-off, program manager approval.'
   AND is_active = false;
 
+
+-- The before_publish trigger exists now (#996). Installs that hold a shipped gate with the
+-- earlier note get the current one, and the shipped steps' links to steps that don't
+-- exist ('approve', 'reject', 'block') are cleared, so an approval or a failed check ends
+-- the run. A text or link an admin changed is left alone (a link to a step an admin
+-- added under that id too), and so is an active gate's text. The gates stay inactive.
+UPDATE process_workflows SET description = 'Multi-stage approval gate before any connected-vehicle release: cybersecurity review, functional safety sign-off, program manager approval. Example only, inactive: activate it to make publishing wait until this workflow has succeeded for the current version of the product (issue #996).'
+WHERE id = '02a00101-0004-4000-8000-000000000001'
+  AND description = 'Multi-stage approval gate before any connected-vehicle release: cybersecurity review, functional safety sign-off, program manager approval. Example only, inactive: the before_publish trigger it is written for does not exist yet (a blocking pre-publish gate is planned after signed manifests, issue #997), so the workflow never runs.'
+  AND is_active = false;
+
+UPDATE workflow_steps SET on_pass = NULL WHERE id IN ('02b00101-0004-4000-8000-000000000001', '02b00102-0004-4000-8000-000000000002', '02b00103-0004-4000-8000-000000000003') AND on_pass = 'approve'
+  AND NOT EXISTS (SELECT 1 FROM workflow_steps AS target
+    WHERE target.workflow_id = workflow_steps.workflow_id AND target.step_id = workflow_steps.on_pass);
+UPDATE workflow_steps SET on_fail = NULL WHERE id IN ('02b00101-0004-4000-8000-000000000001', '02b00102-0004-4000-8000-000000000002', '02b00103-0004-4000-8000-000000000003') AND on_fail IN ('reject', 'block')
+  AND NOT EXISTS (SELECT 1 FROM workflow_steps AS target
+    WHERE target.workflow_id = workflow_steps.workflow_id AND target.step_id = workflow_steps.on_fail);
 
 -- ============================================================================
 -- 19. COMPLIANCE RUNS + RESULTS (AUTO)

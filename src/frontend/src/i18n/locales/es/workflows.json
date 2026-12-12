@@ -131,6 +131,10 @@
         "failClosed": "Rechazar la actualización si esta compuerta no se puede evaluar",
         "failClosedHint": "Fail closed: cuando evaluar esta compuerta produce un error (no un fallo normal), la actualización se rechaza. Desactivado (fail open), la actualización se aplica y el error se registra y se audita."
       },
+      "publishGate": {
+        "failClosed": "Rechazar la publicación si no se puede evaluar esta puerta",
+        "failClosedHint": "Fail closed: si al evaluar esta puerta se produce un error (no un fallo normal), se rechaza la publicación. Desactivado (fail open), se publica y el error se registra y audita. La puerta bloquea la publicación hasta que haya tenido éxito para la versión actual; un paso de aprobación espera a sus aprobadores."
+      },
       "disabledFor": {
         "title": "Desactivado para",
         "hint": "Esta compuerta no se ejecuta para los dominios, productos de datos y contratos de datos indicados aquí (un dominio cubre sus productos y contratos). Cada omisión se registra y se audita.",
@@ -352,6 +356,9 @@
       "policyCheckPolicyMissing": "El paso \"{{step}}\" necesita una política de cumplimiento existente. Seleccione una en la configuración del paso.",
       "updateGate": {
         "stepNotAllowed": "El paso \"{{step}}\" ({{type}}) no puede ejecutarse en un gate before update: lo que hace quedaría hecho cuando se rechace la actualización. Elimine el paso o muévalo a un flujo on update."
+      },
+      "publishGate": {
+        "stepNotAllowed": "Paso \"{{step}}\": una puerta antes de publicar no puede publicar ni retirar, porque la publicación esperaría a la propia ejecución de la puerta. Quite el paso o muévalo a un flujo al publicar."
       },
       "branch": {
         "on_pass": "éxito",
@@ -595,6 +602,7 @@
       "rule_where_evaluation_failed": "No se pudo evaluar la cláusula WHERE de la política '{{policyName}}' en {{entityType}} {{entityId}}",
       "tag_not_found": "No se encontró la etiqueta '{{tag}}' en el catálogo, así que no se asignó",
       "update_gate_step_not_allowed": "Un paso {{stepType}} no puede ejecutarse en un gate before update: lo que hace quedaría hecho cuando se rechace la actualización. Elimine el paso o muévalo a un flujo on update.",
+      "publish_gate_step_not_allowed": "Una puerta antes de publicar no puede publicar ni retirar: la publicación esperaría a la propia ejecución de la puerta. Quite el paso de la puerta.",
       "approval_rejected": "Solicitud denegada",
       "maturity_bulk_run_in_progress": "Ya hay una evaluación masiva de madurez de activos en curso, por lo que esta ejecución no se inició",
       "maturity_bulk_scope_invalid": "El catálogo o el esquema del paso no es válido",

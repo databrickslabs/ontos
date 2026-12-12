@@ -38,8 +38,10 @@ def test_the_gates_are_listed_inactive_with_the_example_note(client: TestClient,
     for name in GATES[pack]:
         workflow = by_name[name]
         assert workflow['is_active'] is False
-        assert 'Example only, inactive' in workflow['description']
+        assert 'Example only, inactive: activate it' in workflow['description']
         assert workflow['steps'], name
+        # The trigger is a real one now (#996), no longer read as manual
+        assert workflow['trigger']['type'] == 'before_publish', name
 
 
 @pytest.mark.parametrize('pack', sorted(GATES))

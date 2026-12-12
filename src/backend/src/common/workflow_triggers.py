@@ -443,6 +443,96 @@ class TriggerRegistry:
 
         return all_passed, executions
 
+    def before_publish(
+        self,
+        entity_type: EntityType,
+        entity_id: str,
+        *,
+        entity_version: Optional[str],
+        entity_name: Optional[str] = None,
+        entity_data: Optional[Dict[str, Any]] = None,
+        user_email: Optional[str] = None,
+        project_id: Optional[str] = None,
+    ) -> Tuple[bool, List[WorkflowExecution]]:
+        """Run the ``before_publish`` gates of a publication (#996).
+
+        A gate passes when the entity's current version (``entity_version``)
+        already has a succeeded run of it. A run of that version waiting for an
+        approval is reused, not started again, and blocks. Otherwise (no run
+        yet, or only failed, cancelled or stale ones, e.g. a rejected approval)
+        a new run starts: it passes when it succeeds at once, else it blocks
+        until it is approved and the entity is published again.
+
+        A gate applies to the entity when its scope does (``_publish_gate_applies``).
+        Returns ``(all_passed, executions)``, one execution per gate that applies.
+        A gate whose evaluation raises has no execution: the error is reported,
+        and a ``fail_closed`` gate raises ``PublishGateEvaluationError``.
+        """
+        event = TriggerEvent(
+            trigger_type=TriggerType.BEFORE_PUBLISH,
+            entity_type=entity_type,
+            entity_id=entity_id,
+            entity_name=entity_name,
+            entity_data=entity_data,
+            user_email=user_email,
+        )
+        gates = [
+            wf for wf in self._get_workflows_manager().get_workflows_for_trigger(
+                trigger_type=TriggerType.BEFORE_PUBLISH, entity_type=entity_type,
+            )
+            if _publish_gate_applies(self._db, wf, event, project_id)
+        ]
+        if not gates:
+            return True, []
+        trigger_context = TriggerContext(
+            entity_type=entity_type.value,
+            entity_id=entity_id,
+            entity_name=entity_name,
+            trigger_type=TriggerType.BEFORE_PUBLISH,
+            user_email=user_email,
+            entity_data=entity_data,
+            entity_version=entity_version,
+        )
+        executor = self._get_workflow_executor()
+        executions: List[WorkflowExecution] = []
+        gate_errors: List[Tuple[ProcessWorkflow, Exception]] = []
+        for workflow in gates:
+            try:
+                with _workflow_savepoint(self._db):
+                    earlier = _reusable_publish_gate_run(
+                        self._db, workflow.id, entity_type.value, str(entity_id), entity_version,
+                    )
+                    if earlier is not None:
+                        executions.append(executor._db_to_model(earlier, workflow.name))
+                        continue
+                    execution = executor.execute_workflow(
+                        workflow=workflow,
+                        entity=entity_data or {},
+                        entity_type=entity_type.value,
+                        entity_id=entity_id,
+                        entity_name=entity_name,
+                        user_email=user_email,
+                        trigger_context=trigger_context,
+                        blocking=True,
+                    )
+                executions.append(execution)
+                logger.info(
+                    f"before_publish gate '{workflow.name}' for {entity_type.value} "
+                    f"'{entity_id}' version {entity_version!r}: {execution.status.value}"
+                )
+            except Exception as e:
+                gate_errors.append((workflow, e))
+                # A database error may have aborted the transaction: the next
+                # gate and the publication's own write must still run
+                _recover_session_after_gate_error(self._db)
+        for workflow, error in gate_errors:
+            report_gate_error(event, error, workflow=workflow)
+        closed = [wf.name for wf, _ in gate_errors if wf.trigger.on_error == GateErrorMode.FAIL_CLOSED]
+        if closed:
+            raise PublishGateEvaluationError(closed)
+        all_passed = all(exe.status == ExecutionStatus.SUCCEEDED for exe in executions)
+        return all_passed, executions
+
     # =========================================================================
     # Publication Triggers
     # =========================================================================
@@ -1199,6 +1289,46 @@ class StatusChangeBlockedError(CodedValueError):
         return blocked
 
 
+class PublishBlockedError(CodedValueError):
+    """A ``before_publish`` gate blocked a publication (#996).
+
+    ``str()`` is the English message; ``params.reasons`` are those of
+    ``failed_execution_reasons`` ("waiting for approval" while a gate's
+    approval is open), so the UI can show them in the user's language.
+    """
+
+    code = 'publish_blocked'
+
+    def __init__(self, executions: List[WorkflowExecution]):
+        super().__init__(
+            f"Publishing blocked by workflow: {describe_failed_executions(executions)}",
+            reasons=failed_execution_reasons(executions),
+        )
+
+    @classmethod
+    def without_reasons(cls) -> 'PublishBlockedError':
+        """The error with a generic reason, built without reading the executions."""
+        blocked = cls.__new__(cls)
+        CodedValueError.__init__(
+            blocked, "Publishing blocked by workflow: Workflow validation failed", reasons=[],
+        )
+        return blocked
+
+
+class PublishGateEvaluationError(CodedValueError):
+    """A ``before_publish`` gate marked ``fail_closed`` could not be evaluated."""
+
+    code = 'publish_gate_error'
+
+    def __init__(self, workflows: List[str]):
+        names = f" ({', '.join(workflows)})" if workflows else ""
+        super().__init__(
+            f"Publishing refused: a workflow gate{names} could not be evaluated. "
+            f"Ask an administrator to check the workflow.",
+            workflows=workflows,
+        )
+
+
 class GateEvaluationError(CodedValueError):
     """A ``before_status_change`` gate marked ``fail_closed`` could not be evaluated.
 
@@ -1472,11 +1602,15 @@ def _is_open(db: Session, savepoint: Any) -> bool:
     return False
 
 
-def _fail_closed_gate_names(db: Session, event: TriggerEvent) -> List[str]:
+def _fail_closed_gate_names(
+    db: Session, event: TriggerEvent, project_id: Optional[str] = None,
+) -> List[str]:
     """Active ``fail_closed`` gates that would match ``event``, read directly from the table.
 
     Used when listing the gates through the workflows manager raised, so the
     mode of each gate is still honoured. Kept independent of that code path.
+    A ``before_publish`` gate counts only where its scope covers the entity
+    (``project_id`` is the entity's project); when that can't be told, it counts.
     """
     import json
     from src.db_models.process_workflows import ProcessWorkflowDb
@@ -1494,6 +1628,17 @@ def _fail_closed_gate_names(db: Session, event: TriggerEvent) -> List[str]:
             continue
         entity_types = trigger.get('entity_types') or []
         if entity_types and event.entity_type.value not in entity_types:
+            continue
+        if event.trigger_type == TriggerType.BEFORE_PUBLISH:
+            try:
+                scope = json.loads(row.scope_config) if row.scope_config else {}
+                covered = _publish_scope_covers(
+                    db, (scope or {}).get('type'), (scope or {}).get('ids'), event, project_id,
+                )
+            except Exception:  # Can't tell: the gate counts
+                covered = True
+            if covered:
+                names.append(row.name)
             continue
         if event.trigger_type != TriggerType.BEFORE_STATUS_CHANGE:
             # Statuses and exemptions are before_status_change settings
@@ -1670,6 +1815,161 @@ def run_status_gates(
             blocked = StatusChangeBlockedError.without_reasons(from_status, to_status)
         raise blocked
     proceed()
+
+
+# The gate runs of the current version that are reused rather than started
+# again, in this order: a succeeded one lets the publication through, one waiting
+# for its approval blocks it. A run left pending or running (it runs inline, so
+# only a crash leaves it so) is stale: a new run starts.
+_REUSED_GATE_RUN_STATUSES = (ExecutionStatus.SUCCEEDED.value, ExecutionStatus.PAUSED.value)
+
+
+def _reusable_publish_gate_run(
+    db: Session, workflow_id: str, entity_type: str, entity_id: str, version: Optional[str],
+) -> Optional[Any]:
+    """The ``before_publish`` run of ``workflow_id`` to reuse for this entity and version.
+
+    A succeeded run first, else a paused one (the newest of either); None when
+    there is neither. The run's entity, trigger and version are in its stored
+    trigger context (JSON); version ``None`` matches runs stored without one.
+    Only succeeded and paused runs are read, so failed runs piling up don't
+    slow a publication down.
+    """
+    import json
+    from src.db_models.process_workflows import WorkflowExecutionDb
+
+    rows = (
+        db.query(WorkflowExecutionDb)
+        .filter(
+            WorkflowExecutionDb.workflow_id == workflow_id,
+            WorkflowExecutionDb.status.in_(_REUSED_GATE_RUN_STATUSES),
+            # Narrows the rows to parse; the JSON decides
+            WorkflowExecutionDb.trigger_context.contains(entity_id),
+        )
+        .order_by(WorkflowExecutionDb.started_at.desc())
+        .all()
+    )
+    rows.sort(key=lambda r: _REUSED_GATE_RUN_STATUSES.index(r.status))  # stable: newest first
+    for row in rows:
+        try:
+            context = json.loads(row.trigger_context or '{}')
+        except (TypeError, ValueError):
+            continue
+        if not isinstance(context, dict):
+            continue
+        if (
+            context.get('trigger_type') == TriggerType.BEFORE_PUBLISH.value
+            and context.get('entity_type') == entity_type
+            and str(context.get('entity_id')) == entity_id
+            and context.get('entity_version') == version
+        ):
+            return row
+    return None
+
+
+def _publish_gate_applies(
+    db: Session, workflow: ProcessWorkflow, event: TriggerEvent, project_id: Optional[str],
+) -> bool:
+    """Whether a ``before_publish`` gate's scope covers the event's entity.
+
+    ``all`` covers every entity; ``domain`` an entity assigned to one of its
+    domains (primary or additional); ``project`` an entity of one of its projects.
+    A ``catalog`` scope has no product or contract to match, so it covers every
+    entity: a gate errs on the side of blocking.
+    """
+    scope = workflow.scope
+    scope_type = getattr(getattr(scope, 'type', None), 'value', getattr(scope, 'type', None))
+    return _publish_scope_covers(db, scope_type, getattr(scope, 'ids', None), event, project_id)
+
+
+def _publish_scope_covers(
+    db: Session, scope_type: Optional[str], ids: Optional[List[Any]],
+    event: TriggerEvent, project_id: Optional[str],
+) -> bool:
+    """``_publish_gate_applies`` for a scope given as its type and ids."""
+    if scope_type in (None, 'all', 'catalog'):
+        return True
+    wanted = {str(i) for i in (ids or [])}
+    if scope_type == 'domain':
+        return bool(wanted & {str(d) for d in _entity_domain_ids(db, event)})
+    if scope_type == 'project':
+        return project_id is not None and str(project_id) in wanted
+    return True
+
+
+def run_publish_gates(
+    db: Session,
+    *,
+    entity_type: EntityType,
+    entity_id: str,
+    entity_version: Optional[str],
+    entity_name: Optional[str] = None,
+    entity_data: Optional[Dict[str, Any]] = None,
+    user_email: Optional[str] = None,
+    project_id: Optional[str] = None,
+) -> None:
+    """Run the ``before_publish`` gates of a publication; raise when it must not proceed.
+
+    Every path that takes an entity from unpublished to published calls this
+    before it writes (#996). A gate that fails, or waits for its approval, blocks:
+    ``PublishBlockedError``. A gate that raises is reported; a ``fail_closed``
+    one refuses the publication (``PublishGateEvaluationError``), a ``fail_open``
+    one lets it proceed. When the gates can't even be listed, the ``fail_closed``
+    ones are read straight from the workflows table, as for status gates.
+    """
+    event = TriggerEvent(
+        trigger_type=TriggerType.BEFORE_PUBLISH,
+        entity_type=entity_type,
+        entity_id=entity_id,
+        entity_name=entity_name,
+        entity_data=entity_data,
+        user_email=user_email,
+    )
+    try:
+        passed, executions = get_trigger_registry(db).before_publish(
+            entity_type, entity_id, entity_version=entity_version, entity_name=entity_name,
+            entity_data=entity_data, user_email=user_email, project_id=project_id,
+        )
+    except PublishGateEvaluationError:
+        raise
+    except Exception as e:
+        # Listing the gates or checking their scope raised (a ValueError too)
+        report_gate_error(event, e)
+        _recover_session_after_gate_error(db)
+        try:
+            closed = _fail_closed_gate_names(db, event, project_id)
+        except Exception as lookup_err:
+            logger.error(
+                f"Could not read the gates' on_error mode after the gate error, "
+                f"so the publication proceeds: {lookup_err}",
+                exc_info=True,
+            )
+            return
+        if closed:
+            raise PublishGateEvaluationError(closed) from e
+        return
+    if not passed:
+        try:
+            blocked = PublishBlockedError(executions)
+        except Exception as e:
+            logger.error(f"Could not describe the blocking gates: {e}", exc_info=True)
+            blocked = PublishBlockedError.without_reasons()
+        raise blocked
+
+
+def publish_gate_inputs(row: Any) -> Dict[str, Any]:
+    """The ``run_publish_gates`` arguments taken from a product or contract row."""
+    return {
+        'entity_id': str(getattr(row, 'id', '')),
+        'entity_version': getattr(row, 'version', None),
+        'entity_name': getattr(row, 'name', None),
+        'entity_data': {
+            'name': getattr(row, 'name', None),
+            'version': getattr(row, 'version', None),
+            'status': getattr(row, 'status', None),
+        },
+        'project_id': getattr(row, 'project_id', None),
+    }
 
 
 def get_trigger_registry(db: Session) -> TriggerRegistry:

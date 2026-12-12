@@ -18,6 +18,9 @@
   "invalidStatus": "{{status}} no es un estado del ciclo de vida. Usa uno de: {{allowed}}.",
   "gateError": "Se rechazó el cambio de estado de {{fromStatus}} a {{toStatus}}: no se pudo evaluar la compuerta del flujo de trabajo {{workflows}}. Pida a un administrador que revise el flujo de trabajo.",
   "gateErrorUnnamed": "Se rechazó el cambio de estado de {{fromStatus}} a {{toStatus}}: no se pudo evaluar una compuerta del flujo de trabajo. Pida a un administrador que revise el flujo de trabajo.",
+  "publishBlocked": "Un flujo de trabajo bloqueó la publicación: {{reasons}}",
+  "publishGateError": "Se rechazó la publicación: no se pudo evaluar la puerta de flujo de trabajo {{workflows}}. Pida a un administrador que revise el flujo de trabajo.",
+  "publishGateErrorUnnamed": "Se rechazó la publicación: no se pudo evaluar una puerta de flujo de trabajo. Pida a un administrador que revise el flujo de trabajo.",
   "updateGate": {
     "error": "Se rechazó la actualización: no se pudo evaluar el gate de workflow {{workflows}}. Pida a un administrador que revise el workflow.",
     "errorUnnamed": "Se rechazó la actualización: no se pudo evaluar un gate de workflow. Pida a un administrador que revise el workflow.",

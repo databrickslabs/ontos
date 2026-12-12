@@ -1,8 +1,13 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import i18n from '@/i18n/config';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render as rtlRender, screen, waitFor, type RenderOptions } from '@testing-library/react';
+import type { ReactElement } from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import AssetMetricViewCard, { mayBeMetricView } from './asset-metric-view-card';
+
+// LinkedConceptChips renders router links, so the panel needs a router.
+const render = (ui: ReactElement, options?: RenderOptions) =>
+    rtlRender(ui, { wrapper: MemoryRouter, ...options });
 
 const getMock = vi.fn();
 vi.mock('@/hooks/use-api', () => ({
@@ -94,9 +99,7 @@ describe('AssetMetricViewCard', () => {
         getMock.mockImplementation(async (url: string) => (
             url === '/api/assets/a1/metric-view' ? { data: metricView } : { data: consistency }
         ));
-        render(
-            <MemoryRouter><AssetMetricViewCard assetId="a1" assetTypeName={MV} /></MemoryRouter>,
-        );
+        render(<AssetMetricViewCard assetId="a1" assetTypeName={MV} />);
 
         expect(await screen.findByText('Same or similar definitions')).toBeInTheDocument();
         expect(getMock.mock.calls.map(([url]) => url)).toEqual([

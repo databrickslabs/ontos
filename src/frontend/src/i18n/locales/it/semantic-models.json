@@ -150,6 +150,7 @@
   },
   "details": {
     "backToList": "Torna ai Concetti",
+    "breadcrumbTitle": "Concetto: {{label}}",
     "edit": "Modifica",
     "delete": "Elimina",
     "notFound": "Concetto non trovato",

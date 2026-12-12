@@ -1,3 +1,5 @@
+import { conceptDetailPath } from './concept-path';
+
 /**
  * Resolve the in-app detail route for a notification / workflow payload that
  * references an entity. Centralised here so the notification bell, approval
@@ -41,7 +43,7 @@ export function getEntityDetailPathFromPayload(
   if (entityType === 'ontology_concept' || entityType === 'concept') {
     // The concept IRI is carried as the entity_id; the concept browser route
     // takes the encoded IRI as a path segment (see concept-detail.tsx).
-    return `/concepts/browser/${encodeURIComponent(entityId)}`;
+    return conceptDetailPath(entityId);
   }
   return null;
 }

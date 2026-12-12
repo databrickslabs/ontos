@@ -55,7 +55,7 @@ describe('DataDomainDetailsView assigned entities', () => {
     );
 
     expect(await screen.findByRole('link', { name: 'Reporting concept' })).toHaveAttribute(
-      'href', `/concepts/search?tab=kg&path=${encodeURIComponent(conceptIri)}`,
+      'href', `/concepts/browser/${encodeURIComponent(conceptIri)}`,
     );
     expect(screen.getByText('Linked Business Concepts')).toBeInTheDocument();
     expect(screen.getByText('Assigned Entities')).toBeInTheDocument();

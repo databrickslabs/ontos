@@ -52,6 +52,10 @@ from src.models.metadata import METADATA_ENTITY_FEATURES
 
 # The shared library's feature (and the check for a row id that matches no row).
 METADATA_FEATURE_ID = "data-domains"
+# An Authority Relation's notes, links and documents follow its own feature (#1773): reading needs
+# READ_ONLY, changing needs READ_WRITE. Scoped to that entity type; the other kinds keep their features.
+AUTHORITY_ENTITY_TYPE = "authority_relation"
+AUTHORITY_FEATURE_ID = "authority-resolution"
 ASSET_ENTITY_TYPE = "asset"
 _ASSETS_WRITE_CHECKER = PermissionChecker(ASSETS_FEATURE_ID, FeatureAccessLevel.READ_WRITE)
 # The entity types the notes, links, documents and costs routes serve: the request
@@ -318,6 +322,11 @@ class EntityMetadataPermission:
             await PermissionChecker(self.features[entity_type], self.level)(
                 request, user_details, auth_manager,
             )
+            # Merged metadata of a relation also returns its contracts' inheritable metadata (#1773).
+            contract_ids = (request.query_params.get('contract_ids') or '').split(',')
+            if (self.contract_ids_need_domains and entity_type == AUTHORITY_ENTITY_TYPE
+                    and any(cid.strip() for cid in contract_ids)):
+                await self._domain_checker(request, user_details, auth_manager)
             if self.attaching:
                 await _ensure_attached_row_readable(request, db, user_details, auth_manager)
             return
@@ -348,6 +357,11 @@ def _document_owner(request: Request, db):
     return get_metadata_manager(request).get_row_owner(
         db, kind='document', id=request.path_params['id'],
     )
+
+
+def _is_authority_relation_row(owner) -> bool:
+    """A stored row of an Authority Relation (not the shared library's)."""
+    return owner is not None and owner[0] == AUTHORITY_ENTITY_TYPE and owner[1] != SHARED_ENTITY_ID
 
 
 class RowMetadataPermission:
@@ -383,6 +397,22 @@ class RowMetadataPermission:
     async def _check(self, request: Request, db, user_details, auth_manager, owner) -> None:
         if owner is None:
             await self._domain_checker(request, user_details, auth_manager)
+            return
+        if _is_authority_relation_row(owner):
+            # An unreadable relation's row answers as an unknown row (404), so the id doesn't
+            # say whether the row exists (#1773). A read-only user is refused the change (403).
+            try:
+                await PermissionChecker(AUTHORITY_FEATURE_ID, FeatureAccessLevel.READ_ONLY)(
+                    request, user_details, auth_manager,
+                )
+            except HTTPException as denied:
+                if denied.status_code != status.HTTP_403_FORBIDDEN:
+                    raise
+                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=self.not_found)
+            if self.level != FeatureAccessLevel.READ_ONLY:
+                await PermissionChecker(AUTHORITY_FEATURE_ID, self.level)(
+                    request, user_details, auth_manager,
+                )
             return
         if not _is_asset_row(owner):
             await PermissionChecker(_row_feature(owner), self.level)(

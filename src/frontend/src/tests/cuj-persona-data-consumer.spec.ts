@@ -29,10 +29,12 @@ test.beforeAll(async ({ request }) => {
 
 // Reads the app makes for every user that the Data Consumer role may not do, so
 // they answer 403 (and useApi logs them). Known and tolerated here, nothing else:
-// - the semantic links of a product / contract (and its schemas and properties)
-//   need 'semantic-models' read, which the default Data Consumer role doesn't have;
-// - GET /api/settings needs settings read.
-const KNOWN_CONSUMER_403 = [/^\/api\/semantic-links\//, /^\/api\/settings$/]
+// - the semantic links and concepts the product / contract pages load (for the
+//   entity, its schemas and properties) need 'semantic-models' read, which the
+//   default Data Consumer role doesn't have;
+// - GET /api/settings needs settings read;
+// - the home page's recent-changes feed (GET /api/change-log) needs audit read.
+const KNOWN_CONSUMER_403 = [/^\/api\/semantic-links\//, /^\/api\/semantic-models\//, /^\/api\/settings$/, /^\/api\/change-log$/]
 const isKnownConsumer403 = (path: string) => KNOWN_CONSUMER_403.some((re) => re.test(path))
 
 /** Console errors and 4xx/5xx API responses, except the known and the expected ones. */
@@ -66,7 +68,9 @@ async function switchToConsumer(page: Page, persona: Persona) {
   await page.reload()
   await page.locator('header').getByRole('button').filter({ has: page.locator('span[class*="rounded-full"]') }).last().click()
   const item = page.locator(`[role="menuitemradio"][title^="${persona.email}"]`)
-  await expect(item).toBeEnabled()
+  await expect(item).toBeVisible()
+  // The picker is disabled when the frontend has no VITE_TEST_USER_TOKEN
+  test.skip(await item.isDisabled(), 'The frontend has no test token (VITE_TEST_USER_TOKEN)')
   await Promise.all([page.waitForEvent('load'), item.click()])
   // The header chip says who is acting
   await expect(page.locator(`[data-persona-id="${persona.id}"]`)).toBeVisible()
@@ -98,7 +102,9 @@ test.describe('CUJ — Persona switch to Data Consumer', () => {
     // Read: the Marketplace lists the published products, and one opens in details.
     // (The Data Products management list shows a consumer only what they own: none.)
     await page.goto('/marketplace')
-    const openDetails = page.getByTitle(/open in details/i)
+    // (not a product another spec creates and deletes while this one runs)
+    const openDetails = page.locator('[class*="cursor-pointer"]')
+      .filter({ hasNotText: /^PW / }).getByTitle(/open in details/i)
     await expect(openDetails.first()).toBeVisible()
     await openDetails.first().click()
     await expect(page).toHaveURL(/\/my-products\/[^/]+$/)

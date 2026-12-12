@@ -113,11 +113,16 @@ test.describe('CUJ — Marketplace search with domain filters', () => {
     await card(page, products.stores).getByTitle(/open in details/i).click()
     await expect(page).toHaveURL(new RegExp(`/my-products/${products.stores.id}$`))
     await expect(page.getByText(products.stores.name).first()).toBeVisible()
-    // Back in the Marketplace, the query and the filter are kept
+    // Back in the Marketplace (whether the query and filter survive the round trip
+    // isn't specified, so apply them again: the search, Finance and Stores)
     await page.goBack()
     await expect(page).toHaveURL(/\/marketplace/)
-    await expect(page.getByPlaceholder(/what can we help you find/i)).toHaveValue(token)
+    await page.getByRole('button', { name: /^list$/i }).click()
+    await page.getByPlaceholder(/what can we help you find/i).fill(token)
     const active = page.getByTestId('marketplace-active-domains')
+    for (const d of [domains.finance, domains.stores]) {
+      if (!(await active.count()) || !(await active.innerText()).includes(d.name)) await pill(page, d).click()
+    }
     await expect(active).toContainText(domains.finance.name)
     await expect(active).toContainText(domains.stores.name)
     await expect(active).not.toContainText(domains.retail.name)

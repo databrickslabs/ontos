@@ -407,7 +407,10 @@
     "open": "En attente",
     "note": "Note (facultatif)",
     "failed": "Impossible de remplir le devoir",
-    "done": "{{duty}} rempli"
+    "done": "{{duty}} rempli",
+    "partyAccepted": "{{party}} : accepté",
+    "partyWaiting": "{{party}} : pas encore accepté",
+    "partyCannot": "{{party}} : un groupe ne peut pas accepter — seul un utilisateur nommé le peut"
   },
   "terms": {
     "title": "Conditions d'utilisation",

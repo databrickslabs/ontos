@@ -407,7 +407,10 @@
     "open": "Abierto",
     "note": "Nota (opcional)",
     "failed": "No se pudo cumplir el deber",
-    "done": "{{duty}} cumplido"
+    "done": "{{duty}} cumplido",
+    "partyAccepted": "{{party}}: aceptado",
+    "partyWaiting": "{{party}}: aún no aceptado",
+    "partyCannot": "{{party}}: un grupo no puede aceptar — solo un usuario con nombre"
   },
   "terms": {
     "title": "Condiciones de uso",

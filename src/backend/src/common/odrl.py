@@ -658,27 +658,51 @@ def duty_party(assignee: Any) -> Optional[str]:
     return None
 
 
-def fulfilment_split(records: Any) -> Tuple[Set[str], Set[Tuple[str, str]]]:
-    """Recorded duty fulfilments as (policy-level action names, (action, party) pairs).
+def terms_hash(doc: Dict[str, Any]) -> str:
+    """A digest of what a party agrees to: the rules (inheritance resolved) and the conflict strategy.
 
-    A record carries ``action``, ``fulfilled_by`` and, for a party-keyed duty, ``party``. Records from before the
-    party was stored have none: an assignee-only duty was fulfilled by its assignee, so the party is the one who
-    fulfilled it. Anything unclear stays unfulfilled (fail closed)."""
+    Duty fulfilments are recorded against it, so editing the terms or the duties voids earlier
+    acceptances (#1195). Identity fields (uid, name, version) are left out: a new version with the
+    same terms keeps them."""
+    import hashlib
+    import json
+
+    terms = {"conflict": doc.get("conflict"), **{k: doc.get(k) or [] for k in RULE_KINDS}}
+    return hashlib.sha256(json.dumps(terms, sort_keys=True, default=str, separators=(",", ":")).encode()).hexdigest()
+
+
+def fulfilment_party(rec: Dict[str, Any]) -> str:
+    """The party a party-keyed fulfilment record unlocks (``user:<email>``), or "" when unclear."""
+    party = rec.get("party") or (("user:" + str(rec.get("fulfilled_by") or "").strip().lower())
+                                 if rec.get("fulfilled_by") else "")
+    return party if party and party != "user:" else ""
+
+
+def valid_fulfilments(records: Any, current_terms: Optional[str]) -> List[Dict[str, Any]]:
+    """The recorded fulfilments that still count: those made against the current terms.
+
+    A record made against other terms (the rules or duties were edited since), or with no terms
+    digest at all, no longer counts: the party has to fulfil it again (fail closed, #1195)."""
+    if not current_terms:
+        return []
+    return [rec for rec in records or []
+            if isinstance(rec, dict) and rec.get("action") and rec.get("terms_hash") == current_terms]
+
+
+def fulfilment_split(records: Any, current_terms: Optional[str]) -> Tuple[Set[str], Set[Tuple[str, str]]]:
+    """Recorded duty fulfilments that still count, as (policy-level action names, (action, party) pairs).
+
+    A record carries ``action``, ``fulfilled_by``, ``terms_hash`` and, for a party-keyed duty, ``party``.
+    Only records made against ``current_terms`` count (:func:`valid_fulfilments`). A record without a
+    stored party was made by its assignee, so the party is the one who fulfilled it. Anything unclear
+    stays unfulfilled (fail closed)."""
     policy: Set[str] = set()
     parties: Set[Tuple[str, str]] = set()
-    for rec in records or []:
-        if isinstance(rec, str):
-            action = term_key(rec) or rec
-            if action not in ASSIGNEE_DUTIES:  # a bare name can't say who fulfilled it: policy-level only
-                policy.add(action)
-            continue
-        if not isinstance(rec, dict) or not rec.get("action"):
-            continue
+    for rec in valid_fulfilments(records, current_terms):
         action = term_key(rec["action"]) or rec["action"]
         if action in ASSIGNEE_DUTIES:
-            party = rec.get("party") or (("user:" + str(rec.get("fulfilled_by") or "").strip().lower())
-                                         if rec.get("fulfilled_by") else "")
-            if party and party != "user:":
+            party = fulfilment_party(rec)
+            if party:
                 parties.add((action, party))
         else:
             policy.add(action)

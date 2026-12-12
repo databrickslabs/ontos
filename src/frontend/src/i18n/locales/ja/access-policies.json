@@ -407,7 +407,10 @@
     "open": "未完了",
     "note": "メモ（任意）",
     "failed": "履行義務を果たせませんでした",
-    "done": "{{duty}} を履行しました"
+    "done": "{{duty}} を履行しました",
+    "partyAccepted": "{{party}}: 承諾済み",
+    "partyWaiting": "{{party}}: 未承諾",
+    "partyCannot": "{{party}}: グループは承諾できません — 承諾できるのは個々のユーザーのみです"
   },
   "terms": {
     "title": "利用規約",

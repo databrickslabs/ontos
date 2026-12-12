@@ -95,6 +95,15 @@ export default function DutiesPanel({
                       ? t('access-policies:duties.byGrantee')
                       : t('access-policies:duties.byAdmin')}
                 </div>
+                {(d.parties?.length ?? 0) > 1 && (
+                  <ul className="mt-1 space-y-0.5 text-xs text-muted-foreground" data-testid="duty-parties">
+                    {(d.parties ?? []).map((p) => {
+                      const party = p.party.replace(/^user:/, '');
+                      const key = p.fulfilled ? 'partyAccepted' : p.can_be_fulfilled ? 'partyWaiting' : 'partyCannot';
+                      return <li key={p.party}>{t(`access-policies:duties.${key}`, { party })}</li>;
+                    })}
+                  </ul>
+                )}
               </div>
             </div>
             {!d.fulfilled && d.can_fulfill && (

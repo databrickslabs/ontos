@@ -478,14 +478,35 @@ def test_issues_and_problems_carry_codes_for_translation():
         {"code": "message", "params": {}, "message": "plain"}]
 
 
-def test_legacy_fulfilments_are_attributed_to_their_fulfiller_and_admin_duties_stay_policy_wide():
+def test_fulfilments_are_attributed_to_their_fulfiller_and_admin_duties_stay_policy_wide():
     from src.common import odrl
+    h = "terms-1"
     policy, parties = odrl.fulfilment_split([
-        {"action": "ontos:acknowledgeTerms", "fulfilled_by": "Ana@Example.com"},   # legacy: no party stored
-        {"action": "ontos:recertify", "fulfilled_by": "approver@example.com", "party": ""},
-        {"action": "ontos:acknowledgeTerms", "fulfilled_by": "", "party": ""},     # unclear: stays unfulfilled
-        "ontos:acknowledgeTerms",                                                  # bare name: unclear
-    ])
+        {"action": "ontos:acknowledgeTerms", "fulfilled_by": "Ana@Example.com", "terms_hash": h},  # no party: the fulfiller
+        {"action": "ontos:recertify", "fulfilled_by": "approver@example.com", "party": "", "terms_hash": h},
+        {"action": "ontos:acknowledgeTerms", "fulfilled_by": "", "party": "", "terms_hash": h},  # unclear: stays open
+        "ontos:acknowledgeTerms",                                                              # bare name: unclear
+    ], h)
     assert parties == {("ontos:acknowledgeTerms", "user:ana@example.com")}
     assert policy == {"ontos:recertify"}
+
+
+def test_fulfilments_count_only_against_the_terms_they_were_made_for():
+    """#1195: an acceptance is keyed to the terms; edited terms or duties void it (fail closed)."""
+    from src.common import odrl
+    v1 = {"conflict": "prohibit", "permission": [{"target": "uc:a.b.c", "action": "read", "assignee": "user:ana@x.com",
+                                                  "duty": [{"action": "ontos:acknowledgeTerms"}]}]}
+    v2 = {**v1, "permission": v1["permission"] + [{"target": "uc:a.b.d", "action": "read", "assignee": "user:ana@x.com",
+                                                   "duty": [{"action": "ontos:acknowledgeTerms"}]}]}
+    # Identity fields don't count: a new version with the same terms keeps its fulfilments.
+    assert odrl.terms_hash({**v1, "uid": "u", "name": "A v1", "version": "1"}) == odrl.terms_hash({**v1, "uid": "w"})
+    assert odrl.terms_hash(v1) != odrl.terms_hash(v2)
+    assert odrl.terms_hash(v1) != odrl.terms_hash({**v1, "permission": [{**v1["permission"][0], "duty": []}]})
+    rec = [{"action": "ontos:acknowledgeTerms", "fulfilled_by": "ana@x.com", "party": "user:ana@x.com",
+            "terms_hash": odrl.terms_hash(v1)}]
+    assert odrl.fulfilment_split(rec, odrl.terms_hash(v1))[1] == {("ontos:acknowledgeTerms", "user:ana@x.com")}
+    assert odrl.fulfilment_split(rec, odrl.terms_hash(v2)) == (set(), set())
+    # Records without a terms digest, or no current terms, never count.
+    assert odrl.fulfilment_split([{k: v for k, v in rec[0].items() if k != "terms_hash"}], odrl.terms_hash(v1)) == (set(), set())
+    assert odrl.fulfilment_split(rec, None) == (set(), set())
 

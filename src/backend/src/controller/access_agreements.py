@@ -282,41 +282,95 @@ def _duty_label(action: str) -> str:
     return spec.label if spec else action
 
 
-def duty_status(agreement: AccessPolicyDb, viewer: Optional[str], is_admin: bool) -> List[Dict[str, Any]]:
-    """Every duty action on the Agreement's permissions, whether it's fulfilled, and if ``viewer`` may fulfil it."""
-    # Assignee-only duties count only when fulfilled by one of this Agreement's assignees (#1195); admin
-    # duties count per Agreement.
-    parties = {f"user:{e}" for e in _assignee_emails(agreement)}
-    done: Dict[str, Dict[str, Any]] = {}
-    for d in agreement.fulfilled_duties or []:
-        a = odrl.term_key(d.get("action")) or d.get("action")
-        if a in ASSIGNEE_DUTIES:
-            party = d.get("party") or (f"user:{str(d.get('fulfilled_by') or '').lower()}" if d.get("fulfilled_by") else "")
-            if party in parties:
-                done.setdefault(a, d)
-        else:
-            done.setdefault(a, d)
+def _terms(db: Session, agreement: AccessPolicyDb) -> Dict[str, Any]:
+    """The Agreement's terms as compiled: inheritance resolved (inherited duties count too)."""
+    doc, _ = AccessPoliciesManager(attribute_sources=[])._terms_doc(db, agreement)
+    return doc
+
+
+def _party_label(assignee: Any) -> str:
+    return assignee if isinstance(assignee, str) and assignee else "?"
+
+
+def duty_status(db: Session, agreement: AccessPolicyDb, viewer: Optional[str], is_admin: bool) -> List[Dict[str, Any]]:
+    """Every duty action on the Agreement's permissions (inherited ones included), whether it's fulfilled,
+    and if ``viewer`` may fulfil it.
+
+    Party-keyed duties (the consumer's acceptance) are tracked per party: ``parties`` lists each assignee
+    that has to fulfil it, and ``fulfilled`` is the viewer's own state when the viewer is one of them,
+    otherwise whether every party has. A group or other non-user assignee can never fulfil one, so it
+    stays open. Only fulfilments recorded against the current terms count (#1195)."""
+    doc = _terms(db, agreement)
+    records = odrl.valid_fulfilments(agreement.fulfilled_duties, odrl.terms_hash(doc))
+    perms = [r for r in doc.get("permission") or [] if isinstance(r, dict)]
     actions: List[str] = []
-    for r in (agreement.body or {}).get("permission") or []:
+    for r in perms:
         for d in r.get("duty") or []:
-            if d.get("action") and d["action"] not in actions:
+            if isinstance(d, dict) and d.get("action") and d["action"] not in actions:
                 actions.append(d["action"])
-    is_assignee = bool(viewer) and viewer.lower() in _assignee_emails(agreement)
+    me = (viewer or "").strip().lower()
+    my_party = f"user:{me}" if me else ""
+    user_assignees = {odrl.duty_party(r.get("assignee")) for r in perms} - {None}
+    is_assignee = bool(me) and (my_party in user_assignees or me in _assignee_emails(agreement))
+    active = agreement.status == STATUS_ACTIVE
     out = []
     for a in actions:
-        rec = done.get(a)
-        # Separation of duties: an admin can't fulfil the admin-only duties of their own Agreement.
-        can = rec is None and agreement.status == STATUS_ACTIVE and (
-            is_assignee if a in ASSIGNEE_DUTIES else (is_admin and not is_assignee))
-        out.append({"action": a, "label": _duty_label(a), "fulfilled": rec is not None, "fulfilled_by": (rec or {}).get("fulfilled_by"),
+        mine = [r for r in perms if any(isinstance(d, dict) and d.get("action") == a for d in r.get("duty") or [])]
+        recs = [rec for rec in records if (odrl.term_key(rec["action"]) or rec["action"]) == a]
+        parties: List[Dict[str, Any]] = []
+        if a in ASSIGNEE_DUTIES:
+            by_party = {}
+            for rec in recs:
+                by_party.setdefault(odrl.fulfilment_party(rec), rec)
+            seen: List[str] = []
+            for r in mine:
+                party = odrl.duty_party(r.get("assignee"))
+                key = party or _party_label(r.get("assignee"))
+                if key in seen:
+                    continue
+                seen.append(key)
+                rec = by_party.get(party) if party else None
+                parties.append({"party": key, "fulfilled": rec is not None, "can_be_fulfilled": party is not None,
+                                "fulfilled_by": (rec or {}).get("fulfilled_by"),
+                                "fulfilled_at": (rec or {}).get("fulfilled_at")})
+            own = next((p for p in parties if p["party"] == my_party), None)
+            if own is not None:
+                rec = by_party.get(my_party)
+                fulfilled = rec is not None
+            else:
+                fulfilled = bool(parties) and all(p["fulfilled"] for p in parties)
+                rec = recs[0] if fulfilled and len(parties) == 1 else None
+            can = active and own is not None and not own["fulfilled"]
+        else:
+            rec = recs[0] if recs else None
+            fulfilled = rec is not None
+            # Separation of duties: an admin can't fulfil the admin-only duties of their own Agreement.
+            can = not fulfilled and active and is_admin and not is_assignee
+        out.append({"action": a, "label": _duty_label(a), "fulfilled": fulfilled,
+                    "fulfilled_by": (rec or {}).get("fulfilled_by"),
                     "fulfilled_at": (rec or {}).get("fulfilled_at"), "note": (rec or {}).get("note"),
-                    "can_fulfill": can, "fulfilled_by_assignee_only": a in ASSIGNEE_DUTIES})
+                    "can_fulfill": can, "fulfilled_by_assignee_only": a in ASSIGNEE_DUTIES, "parties": parties})
     return out
+
+
+def unlocked_permissions(db: Session, agreement: AccessPolicyDb) -> int:
+    """How many of the Agreement's permissions have every duty fulfilled — for their own party (the
+    compiler's and the evaluator's rule)."""
+    doc, _ = AccessPoliciesManager(attribute_sources=[])._policy_doc(db, agreement)
+    n = 0
+    for r in doc.get("permission") or []:
+        duties = {d.get("action") for d in r.get("duty") or [] if isinstance(d, dict) and d.get("action")}
+        if duties and duties <= odrl._duties_done_for(r, doc):
+            n += 1
+    return n
 
 
 def fulfill_duty(db: Session, agreement: AccessPolicyDb, action: str, user: Optional[str], is_admin: bool,
                  note: Optional[str] = None) -> AccessPolicyDb:
-    """Record a fulfilled duty: terms are accepted by the grantee themself; other duties by an admin."""
+    """Record a fulfilled duty: terms are accepted by the grantee themself; other duties by an admin.
+
+    The record carries the digest of the terms it was made against: an edit to the rules or duties
+    (here or in an inherited policy) voids it, and the party has to fulfil it again (#1195)."""
     from datetime import datetime, timezone
 
     from src.controller.access_policies_manager import AccessPolicyError
@@ -329,7 +383,7 @@ def fulfill_duty(db: Session, agreement: AccessPolicyDb, action: str, user: Opti
     # Lock the row: concurrent fulfilments must not overwrite each other's JSON list.
     agreement = (db.query(AccessPolicyDb).filter(AccessPolicyDb.id == agreement.id)
                  .with_for_update().populate_existing().one())
-    status = {d["action"]: d for d in duty_status(agreement, user, is_admin)}
+    status = {d["action"]: d for d in duty_status(db, agreement, user, is_admin)}
     if action not in status:
         raise AccessPolicyError(f"'{action}' is not a duty of this Agreement", 404, code="not_a_duty", params={"action": action})
     if status[action]["fulfilled"]:
@@ -345,6 +399,7 @@ def fulfill_duty(db: Session, agreement: AccessPolicyDb, action: str, user: Opti
     agreement.fulfilled_duties = list(agreement.fulfilled_duties or []) + [{
         "action": action, "fulfilled_by": user, "party": party, "note": note,
         "fulfilled_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
+        "terms_hash": odrl.terms_hash(_terms(db, agreement)), "terms_version": agreement.version,
     }]
     db.flush()
     AgreementService().policies._log_timeline(db, KIND_POLICY, agreement.id,
@@ -355,9 +410,10 @@ def fulfill_duty(db: Session, agreement: AccessPolicyDb, action: str, user: Opti
 def _notify_open_duties(db: Session, agreement: AccessPolicyDb) -> None:
     """Tell the grantee which terms to accept before the access becomes live. Best-effort."""
     try:
-        open_assignee = [d["action"] for d in duty_status(agreement, None, False)
-                         if not d["fulfilled"] and d["fulfilled_by_assignee_only"]]
-        if not open_assignee:
+        # The parties that still have to accept (per party: one who accepted isn't asked again).
+        waiting = {p["party"] for d in duty_status(db, agreement, None, False) if d["fulfilled_by_assignee_only"]
+                   for p in d["parties"] if not p["fulfilled"] and p["can_be_fulfilled"]}
+        if not waiting:
             return
         import uuid
         from datetime import datetime, timezone
@@ -366,6 +422,8 @@ def _notify_open_duties(db: Session, agreement: AccessPolicyDb) -> None:
         from src.repositories.notification_repository import notification_repo
         # As stored: the bell matches the recipient against the login email exactly.
         for email in _assignee_emails(agreement, as_stored=True):
+            if f"user:{email.lower()}" not in waiting:
+                continue
             with db.begin_nested():
                 notification_repo.create(db, obj_in=Notification(
                     id=str(uuid.uuid4()), type=NotificationType.ACTION_REQUIRED,
@@ -462,5 +520,6 @@ def _deliver_one(db: Session, release_id: str, user: Optional[str], service: Any
             db.rollback()
 
 
-def open_duties(agreement: AccessPolicyDb) -> List[str]:
-    return [d["action"] for d in duty_status(agreement, None, False) if not d["fulfilled"]]
+def open_duties(db: Session, agreement: AccessPolicyDb) -> List[str]:
+    """Duty actions some party (or the admin side) still has to fulfil."""
+    return [d["action"] for d in duty_status(db, agreement, None, False) if not d["fulfilled"]]

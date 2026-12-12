@@ -407,7 +407,10 @@
     "open": "Open",
     "note": "Opmerking (optioneel)",
     "failed": "Kon de plicht niet vervullen",
-    "done": "{{duty}} vervuld"
+    "done": "{{duty}} vervuld",
+    "partyAccepted": "{{party}}: geaccepteerd",
+    "partyWaiting": "{{party}}: nog niet geaccepteerd",
+    "partyCannot": "{{party}}: een groep kan niet accepteren — alleen een benoemde gebruiker"
   },
   "terms": {
     "title": "Gebruiksvoorwaarden",

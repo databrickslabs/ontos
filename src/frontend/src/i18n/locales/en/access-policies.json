@@ -407,7 +407,10 @@
     "open": "Open",
     "note": "Note (optional)",
     "failed": "Could not fulfil the duty",
-    "done": "{{duty}} fulfilled"
+    "done": "{{duty}} fulfilled",
+    "partyAccepted": "{{party}}: accepted",
+    "partyWaiting": "{{party}}: not accepted yet",
+    "partyCannot": "{{party}}: a group can't accept — only a named user can"
   },
   "terms": {
     "title": "Terms of use",

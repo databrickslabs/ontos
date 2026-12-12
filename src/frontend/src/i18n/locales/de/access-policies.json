@@ -407,7 +407,10 @@
     "open": "Offen",
     "note": "Notiz (optional)",
     "failed": "Pflicht konnte nicht erfüllt werden",
-    "done": "{{duty}} erfüllt"
+    "done": "{{duty}} erfüllt",
+    "partyAccepted": "{{party}}: akzeptiert",
+    "partyWaiting": "{{party}}: noch nicht akzeptiert",
+    "partyCannot": "{{party}}: eine Gruppe kann nicht akzeptieren — nur ein benannter Benutzer"
   },
   "terms": {
     "title": "Nutzungsbedingungen",

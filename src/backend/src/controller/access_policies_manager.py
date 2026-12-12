@@ -210,9 +210,10 @@ def log_timeline(db: Session, entity_type: str, entity_id: str, message: str, us
 
 # ------------------------------------------------------------------- the manager
 
-def _fulfilment_doc(records: List[Any]) -> Dict[str, Any]:
-    """The fulfilment keys of a policy doc: policy-level names (admin duties) and party-keyed pairs (#1195)."""
-    policy_actions, parties = odrl.fulfilment_split(records)
+def _fulfilment_doc(records: List[Any], current_terms: str) -> Dict[str, Any]:
+    """The fulfilment keys of a policy doc: policy-level names (admin duties) and party-keyed pairs (#1195),
+    counting only the records made against ``current_terms``."""
+    policy_actions, parties = odrl.fulfilment_split(records, current_terms)
     return {"fulfilledDuties": sorted(policy_actions),
             "fulfilledParties": [{"action": a, "party": p} for a, p in sorted(parties)]}
 
@@ -411,6 +412,7 @@ class AccessPoliciesManager:
             if f in data:
                 setattr(row, f, data[f])
         if kind == KIND_POLICY:
+            terms_before = odrl.terms_hash(self._terms_doc(db, row)[0]) if row.fulfilled_duties else None
             if "policy_type" in data and data["policy_type"]:
                 if data["policy_type"] not in odrl.POLICY_TYPES:
                     raise AccessPolicyError(f"Unsupported policy type '{data['policy_type']}'",
@@ -433,6 +435,10 @@ class AccessPoliciesManager:
                 row.subject_entity_type, row.subject_entity_id = subj["subject_entity_type"], subj["subject_entity_id"]
             if "rules" in data and data["rules"] is not None:
                 row.body = self._normalize_rules(row.policy_type, row.conflict, row.inherit_from or [], data["rules"])
+            if terms_before and odrl.terms_hash(self._terms_doc(db, row)[0]) != terms_before:
+                # Fulfilments are recorded against the terms: edited terms or duties have to be accepted again.
+                self._log_timeline(db, kind, row.id, "The terms changed: earlier duty fulfilments and acceptances "
+                                                     "no longer count — the parties have to fulfil them again", current_user)
             self._rebuild_index(db, row)
         elif kind == KIND_TARGET:
             changes = target_fields(data, partial=True)
@@ -594,6 +600,10 @@ class AccessPoliciesManager:
         self._log_timeline(db, kind, row.id, msg, current_user)
         if new_status == STATUS_UNDER_REVIEW:
             self._fire_review_requested(db, kind, row, current_user, comment)
+        if new_status == STATUS_ACTIVE and kind == KIND_POLICY and row.policy_type == "Agreement":
+            # Parties whose acceptance doesn't cover these terms (new, or edited since) are asked again.
+            from src.controller.access_agreements import _notify_open_duties
+            _notify_open_duties(db, row)
         return row
 
     def _other_active_version(self, db: Session, kind: str, row: Any) -> bool:
@@ -756,11 +766,11 @@ class AccessPoliciesManager:
                                           refinement=list(r.refinement or []))
         return out
 
-    def _policy_doc(self, db: Session, policy: AccessPolicyDb) -> Tuple[Dict[str, Any], List[str]]:
+    def _terms_doc(self, db: Session, policy: AccessPolicyDb) -> Tuple[Dict[str, Any], List[str]]:
+        """The policy as ODRL with inheritance resolved, without its recorded fulfilments."""
         doc = {"uid": policy.uid, "name": f"{policy.name} v{policy.version}", "type": policy.policy_type,
                "conflict": policy.conflict, "profile": [odrl.ONTOS_PROFILE],
-               "inheritFrom": policy.inherit_from or [], **(policy.body or {}),
-               **_fulfilment_doc(policy.fulfilled_duties or [])}
+               "inheritFrom": policy.inherit_from or [], **(policy.body or {})}
         if not doc["inheritFrom"]:
             return doc, []
 
@@ -771,6 +781,13 @@ class AccessPoliciesManager:
             return {"uid": parent.uid, "type": parent.policy_type, "conflict": parent.conflict,
                     "profile": [odrl.ONTOS_PROFILE], "inheritFrom": parent.inherit_from or [], **(parent.body or {})}
         return odrl.resolve_inheritance(doc, lookup)
+
+    def _policy_doc(self, db: Session, policy: AccessPolicyDb) -> Tuple[Dict[str, Any], List[str]]:
+        """The policy as compiled and evaluated: the resolved terms plus the fulfilments that still count —
+        only those recorded against these exact terms (an edit, here or in an inherited policy, voids them)."""
+        doc, errors = self._terms_doc(db, policy)
+        doc.update(_fulfilment_doc(policy.fulfilled_duties or [], odrl.terms_hash(doc)))
+        return doc, errors
 
     def principal_attributes(self, db: Session, principal: str) -> Dict[str, List[str]]:
         attrs: Dict[str, List[str]] = {}

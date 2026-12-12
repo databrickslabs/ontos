@@ -875,8 +875,8 @@ async def test_whoever_delivered_a_manual_release_may_confirm_it(policies, rm, d
     ("revocation", {"remove": [{"p": 1}]}, True),
     ("revocation", {"untrack": [{"p": 1}]}, True),
     ("agreement", {"remove": [{"p": 1}], "update": [{"p": 2}]}, True),  # ledger moves to what still wants a grant
-    ("policy", {"remove": [{"p": 1}]}, True),
-    ("policy", {"remove": [{"p": 1}], "update": [{"p": 2}]}, False),  # policy expiry changes may extend access
+    ("policy", {"remove": [{"p": 1}]}, False),  # policy releases are re-based on delivery: never exempt
+    ("policy", {"untrack": [{"p": 1}]}, False),
     ("agreement", {"add": [{"p": 1}]}, False),
     ("revocation", {"remove": [{"p": 1}], "add": [{"p": 2}]}, False),
     ("policy", {}, False),
@@ -885,3 +885,26 @@ async def test_whoever_delivered_a_manual_release_may_confirm_it(policies, rm, d
 def test_what_counts_as_revocation_only(kind, changes, expected):
     row = SimpleNamespace(release_kind=kind, changes=changes)
     assert PolicyReleaseManager.is_revocation_only(row) is expected
+
+
+@pytest.mark.asyncio
+async def test_a_remove_only_policy_release_keeps_separation_of_duties(policies, rm, db_session: Session, monkeypatch):
+    """Isaac review: a policy release is re-based on delivery and refreshes the ledger from its plan, so even one
+    that only removes grants keeps separation of duties; the author can't deliver it."""
+    from fastapi import HTTPException
+
+    from src.models.access_policies import ReleaseDeliverRequest
+    from src.routes import access_policies_routes as routes
+
+    p = _active_policy(policies, db_session, SALES)
+    rm.deliver(db_session, _approved_release(rm, db_session).id, ADMIN, Delivery([DeliveryMode.DIRECT], FakeGrants()))
+    policies.change_status(db_session, KIND_POLICY, p.id, "deprecated", AUTHOR)
+    r = _approved_release(rm, db_session)
+    assert r.changes.get("remove") and not r.changes.get("add") and not rm.is_revocation_only(r)
+    plain = _sod_request(monkeypatch, groups=["data-stewards"], feature_admin=False)
+    author = SimpleNamespace(email=AUTHOR, groups=["data-stewards"])
+    assert (await routes.get_release(r.id, plain, db_session, author, True))["delivery_blocked_by_sod"] is True
+    with pytest.raises(HTTPException) as e:
+        await routes.deliver_release(r.id, plain, db_session, author, ReleaseDeliverRequest(),
+                                     delivery_service=Delivery([DeliveryMode.DIRECT], FakeGrants()), _=True)
+    assert e.value.status_code == 403 and e.value.detail["code"] == "release_deliver_separation_of_duties"

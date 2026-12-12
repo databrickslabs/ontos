@@ -387,16 +387,19 @@ def create_release(db: DBSessionDep, current_user: AuditCurrentUserDep,
 async def _release_for_caller(request: Request, current_user: Any, row: Any) -> Dict[str, Any]:
     """A release as the caller sees it. The author or submitter can't deliver it by hand unless they are a
     workspace admin (#1775), so every route that returns a release carries that flag, not just the detail view."""
-    out = await run_in_threadpool(releases.to_read_dict, row)  # sync ORM work: off the event loop
     me = _email(current_user)
     may_waive = await _is_sod_waiver(request, current_user)
-    # A revocation-only release (it only takes access away) is exempt: whoever ran the expiry sweep may
-    # re-deliver or confirm it (#1775).
-    exempt = releases.is_revocation_only(row)
-    out["delivery_blocked_by_sod"] = releases.is_author_or_submitter(row, me) and not may_waive and not exempt
-    # Whoever approved or submitted it can't confirm it applied either, unless they may waive (#1775).
-    out["confirm_blocked_by_sod"] = releases.is_approver_or_submitter(row, me) and not may_waive and not exempt
-    return out
+
+    def view() -> Dict[str, Any]:  # sync ORM work: off the event loop
+        out = releases.to_read_dict(row)
+        # A revocation-only release (it only takes access away) is exempt: whoever ran the expiry sweep may
+        # re-deliver or confirm it (#1775).
+        exempt = releases.is_revocation_only(row)
+        out["delivery_blocked_by_sod"] = releases.is_author_or_submitter(row, me) and not may_waive and not exempt
+        # Whoever approved or submitted it can't confirm it applied either, unless they may waive (#1775).
+        out["confirm_blocked_by_sod"] = releases.is_approver_or_submitter(row, me) and not may_waive and not exempt
+        return out
+    return await run_in_threadpool(view)
 
 
 def _revocation_sod_exempt(db: Any, row: Any, user: Optional[str], authors: Any) -> bool:

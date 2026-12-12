@@ -269,7 +269,7 @@ async def create_relation_version(
 
 
 @router.post("/authority/relations/{relation_id}/compute-dnaco")
-async def compute_dnaco(
+def compute_dnaco(
     relation_id: str,
     db: DBSessionDep,
     current_user: AuditCurrentUserDep,
@@ -295,7 +295,7 @@ async def compute_dnaco(
 
 
 @router.post("/authority/relations/{relation_id}/status")
-async def change_status(
+def change_status(
     relation_id: str,
     request: Request,
     db: DBSessionDep,
@@ -896,7 +896,7 @@ def get_adm_schema_demo_seed(
 
 
 @router.post("/authority/recompute-scheduled")
-async def recompute_scheduled(
+def recompute_scheduled(
     db: DBSessionDep,
     _: bool = Depends(PermissionChecker(FEATURE_ID, ADMIN)),
 ):

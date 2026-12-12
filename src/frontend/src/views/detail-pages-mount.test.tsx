@@ -4,8 +4,8 @@
  * shows the not-found state, with no error toasts from the panels.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
-import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter, Route, Routes, useNavigate } from 'react-router-dom';
 import { TooltipProvider } from '@/components/ui/tooltip';
 
 import DataProductDetails from './data-product-details';
@@ -192,6 +192,46 @@ describe('DataContractDetails (#1661)', () => {
 
     resolveEntity({ id: 'c-1', name: 'Orders contract', version: '1.0.0', status: 'draft', apiVersion: 'v3.0.2', kind: 'DataContract', schema: [] });
     expect(await screen.findByText('Orders contract')).toBeInTheDocument();
+  });
+
+  it('switches to another version while a later schema is selected', async () => {
+    requested = [];
+    const v2 = deferred<Response>();
+    const schemas = ['orders', 'customers', 'returns'].map((name) => ({ name, physicalName: name, properties: [] }));
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url === '/api/data-contracts/c-1') {
+          return jsonResponse({ id: 'c-1', name: 'Orders contract', version: '1.0.0', status: 'draft', apiVersion: 'v3.0.2', kind: 'DataContract', schema: schemas });
+        }
+        if (url === '/api/data-contracts/c-2') return v2.promise;
+        return jsonResponse([]);
+      }),
+    );
+    mocks.get.mockImplementation(async () => ({ data: null }));
+    function Switch() {
+      const navigate = useNavigate();
+      return <button onClick={() => navigate('/data-contracts/c-2')}>to-v2</button>;
+    }
+    render(
+      <TooltipProvider>
+        <MemoryRouter initialEntries={['/data-contracts/c-1']}>
+          <Switch />
+          <Routes>
+            <Route path="/data-contracts/:contractId" element={<DataContractDetails />} />
+          </Routes>
+        </MemoryRouter>
+      </TooltipProvider>,
+    );
+    fireEvent.click(await screen.findByRole('button', { name: /^returns/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'to-v2' }));
+    // The sample (two schemas) renders while version 2 loads, without crashing
+    await waitFor(() => expect(document.querySelector('[data-skeleton]')).not.toBeNull());
+    v2.resolve(jsonResponse({ id: 'c-2', name: 'Orders contract v2', version: '2.0.0', status: 'draft', apiVersion: 'v3.0.2', kind: 'DataContract', schema: schemas }));
+    expect(await screen.findByText('Orders contract v2')).toBeInTheDocument();
+    // Version 2 opens on its first schema
+    expect(screen.getByRole('button', { name: /^orders/ }).className).toContain('border-primary');
   });
 
   it('shows not found for a missing contract, with no toasts from the panels', async () => {

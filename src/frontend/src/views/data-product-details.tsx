@@ -709,12 +709,14 @@ export default function DataProductDetails() {
       // Fetch subscription status for current user
       try {
         const subscriptionResp = await get<SubscriptionResponse>(`/api/data-products/${productId}/subscription`);
+        if (requestedIdRef.current !== requestedId) return;
         if (subscriptionResp.data) {
           setSubscriptionStatus(subscriptionResp.data);
         }
       } catch (subErr) {
         console.warn('Failed to fetch subscription status:', subErr);
       }
+      if (requestedIdRef.current !== requestedId) return;
 
       // ODPS v1.0.0: name is at root level
       setDynamicTitle(productData.name || t('data-products:details.unnamedProduct'));
@@ -785,7 +787,10 @@ export default function DataProductDetails() {
   // Permissions that turn out to deny reading replace the page (see render)
   const readDenied = !!productId && !permissionsLoading && !canRead;
   useEffect(() => {
-    if (readDenied) setDynamicTitle(t('data-products:permissions.denied'));
+    if (!readDenied) return;
+    // A product request still in flight no longer applies (its title, its toast)
+    requestedIdRef.current = undefined;
+    setDynamicTitle(t('data-products:permissions.denied'));
   }, [readDenied]);
 
   // Subscribers, for owners and admins
@@ -1449,7 +1454,7 @@ export default function DataProductDetails() {
   const sectionsPending = actionsPending;
 
   return (
-    <EntityLoadProvider status={pending ? 'loading' : 'loaded'}>
+    <EntityLoadProvider status={pending ? 'loading' : 'loaded'} entityId={productId}>
     <div className="py-6 space-y-6">
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-2">

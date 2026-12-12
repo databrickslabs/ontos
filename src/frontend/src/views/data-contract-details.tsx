@@ -595,7 +595,9 @@ export default function DataContractDetails() {
     requestedIdRef.current = requestedId
     setLoading(true)
     setError(null)
-    // Another contract (e.g. after a version switch) shows the sample until it loads
+    // Another contract (e.g. after a version switch) shows the sample until it
+    // loads, from its first schema (the sample has fewer schemas than the last one)
+    if (contract?.id !== requestedId) setSelectedSchemaIndex(0)
     setContract((prev) => (prev?.id === requestedId ? prev : null))
     setDynamicTitle(t('common:actions.loading', 'Loading...'))
     try {
@@ -630,6 +632,7 @@ export default function DataContractDetails() {
         const tmRes = await fetch(`/api/data-contracts/${contractId}/team-metadata`)
         if (tmRes.ok) {
           const tm = await tmRes.json()
+          if (requestedIdRef.current !== requestedId) return
           setTeamMetadata(tm || {})
           setTeamMetaName(tm?.name || '')
           setTeamMetaDesc(tm?.description || '')
@@ -638,6 +641,7 @@ export default function DataContractDetails() {
 
       if (linksRes.ok) {
         const linksData = await linksRes.json()
+        if (requestedIdRef.current !== requestedId) return
         setLinks(Array.isArray(linksData) ? linksData : [])
       } else {
         setLinks([])
@@ -1772,7 +1776,7 @@ export default function DataContractDetails() {
   }
 
   return (
-    <EntityLoadProvider status={pending ? 'loading' : 'loaded'}>
+    <EntityLoadProvider status={pending ? 'loading' : 'loaded'} entityId={contractId}>
     <div className="py-6 space-y-6">
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-4">

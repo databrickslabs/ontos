@@ -274,11 +274,13 @@ export default function DataDomainDetailsView() {
       if (data.parent_id) {
         try {
           const conceptIris = await fetchDomainHierarchyConceptIris(data.parent_id);
+          if (requestedIdRef.current !== id) return;
           setHierarchyConceptIris(conceptIris);
           
           // Also set parent semantic links for backward compatibility
           if (conceptIris.length > 0) {
             const parentLinksRes = await get<EntitySemanticLink[]>(`/api/semantic-links/entity/data_domain/${data.parent_id}`);
+            if (requestedIdRef.current !== id) return;
             if (parentLinksRes.data && !parentLinksRes.error) {
               setParentSemanticLinks(Array.isArray(parentLinksRes.data) ? parentLinksRes.data : []);
             } else {
@@ -354,10 +356,15 @@ export default function DataDomainDetailsView() {
   // const [previewDoc, setPreviewDoc] = useState<DocumentItem | null>(null);
   // const [docPreviewUrl, setDocPreviewUrl] = useState<string | undefined>(undefined);
 
+  // Teams and assigned entities of a domain the page has since left are dropped
+  // (the domain id of the latest details request, see fetchDomainDetails)
+  const isCurrentDomain = (id: string) => requestedIdRef.current === undefined || requestedIdRef.current === id;
+
   const fetchDomainTeams = useCallback(async (domainId: string) => {
     setTeamsLoading(true);
     try {
       const response = await get<TeamSummary[]>(`/api/teams?domain_id=${domainId}`);
+      if (!isCurrentDomain(domainId)) return;
       if (response.data && !response.error) {
         const teams = Array.isArray(response.data) ? response.data : [];
         setDomainTeams(teams);
@@ -365,10 +372,11 @@ export default function DataDomainDetailsView() {
         setDomainTeams([]);
       }
     } catch (error) {
+      if (!isCurrentDomain(domainId)) return;
       console.error('Error fetching domain teams:', error);
       setDomainTeams([]);
     } finally {
-      setTeamsLoading(false);
+      if (isCurrentDomain(domainId)) setTeamsLoading(false);
     }
   }, [get]);
 
@@ -377,11 +385,12 @@ export default function DataDomainDetailsView() {
     const load = async (url: string, set: (v: any[]) => void) => {
       try {
         const resp = await get<any>(url);
+        if (!isCurrentDomain(domainId)) return;
         const data = resp.data;
         const items = Array.isArray(data) ? data : (data?.items ?? []);
         set(!resp.error && Array.isArray(items) ? items : []);
       } catch {
-        set([]);
+        if (isCurrentDomain(domainId)) set([]);
       }
     };
     setEntitiesLoading(true);
@@ -390,7 +399,7 @@ export default function DataDomainDetailsView() {
       load(`/api/data-contracts?domain_id=${domainId}`, setDomainContracts),
       load(`/api/assets?domain_id=${domainId}&limit=1000`, setDomainAssets),
     ]);
-    setEntitiesLoading(false);
+    if (isCurrentDomain(domainId)) setEntitiesLoading(false);
   }, [get]);
 
   const handleTeamDialogSuccess = (_team: Team) => {
@@ -489,7 +498,7 @@ export default function DataDomainDetailsView() {
   const shown = domain ?? SAMPLE_DOMAIN;
 
   return (
-    <EntityLoadProvider status={pending ? 'loading' : 'loaded'}>
+    <EntityLoadProvider status={pending ? 'loading' : 'loaded'} entityId={domainId}>
     <div className="py-6 space-y-6">
       <div className="flex items-center justify-between">
         <Button variant="outline" onClick={() => navigate(listPath)} size="sm">

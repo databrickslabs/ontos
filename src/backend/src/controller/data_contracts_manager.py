@@ -8360,6 +8360,13 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
             qualityRules=quality_rules,
             created=db_contract.created_at.isoformat() if db_contract.created_at else None,
             updated=db_contract.updated_at.isoformat() if db_contract.updated_at else None,
+            # Version lineage and the personal draft's owner (#2002): the details
+            # page shows Commit / Discard and the parent link from these
+            parentContractId=getattr(db_contract, "parent_contract_id", None),
+            versionFamilyId=getattr(db_contract, "version_family_id", None),
+            baseName=getattr(db_contract, "base_name", None),
+            changeSummary=getattr(db_contract, "change_summary", None),
+            draftOwnerId=getattr(db_contract, "draft_owner_id", None),
             publication_scope=getattr(db_contract, "publication_scope", None) or "none",
             published_at=db_contract.published_at.isoformat() if getattr(db_contract, "published_at", None) else None,
             published_by=db_contract.published_by,

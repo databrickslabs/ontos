@@ -73,7 +73,7 @@ import PublicationScopeBadge from '@/components/common/publication-scope-badge'
 import { DirectCertifyDialog, DirectPublishDialog } from '@/components/common/direct-lifecycle-dialogs'
 import type { CertificationLevel, PublicationScope } from '@/types/lifecycle'
 import { userHasApprovalPrivilege } from '@/lib/permissions'
-import { contractActionVisibility } from '@/lib/action-visibility'
+import { contractActionVisibility, isDraftOwner } from '@/lib/action-visibility'
 import { ApprovalEntity } from '@/types/settings'
 import { apiErrorOf, statusChangeErrorText } from '@/lib/status-change-error'
 import { odcsApiVersionErrorText } from '@/lib/odcs-api-version-error'
@@ -335,6 +335,7 @@ export default function DataContractDetails() {
     canApprove: canApproveContractLifecycle,
     canEditInPlace,
     isPersonalDraft,
+    isDraftOwner: isDraftOwner(contract?.draftOwnerId, userInfo),
   })
 
   // View mode state for filtering sections - initialize from localStorage
@@ -1826,8 +1827,8 @@ export default function DataContractDetails() {
             onToggle={() => setIsCommentSidebarOpen(!isCommentSidebarOpen)}
             className="h-8"
           />
-          {/* Personal draft actions */}
-          {isPersonalDraft && (
+          {/* Personal draft actions (the owner's) */}
+          {contractActions.commitDiscard && (
             <>
               <Button variant="default" onClick={() => setIsCommitDraftDialogOpen(true)} size="sm">
                 <CopyPlus className="mr-2 h-4 w-4" /> {t('data-contracts:detailsView.header.commitChanges', 'Commit Changes')}

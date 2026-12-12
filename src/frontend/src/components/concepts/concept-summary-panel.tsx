@@ -50,8 +50,8 @@ export interface ConceptSummaryPanelProps {
   schemeLabel?: string;
   /** Right-hand column of the card, e.g. the owners column (#1829). */
   aside?: React.ReactNode;
-  /** Extra controls next to the status, e.g. the ⓘ metadata button. */
-  headerExtra?: React.ReactNode;
+  /** Extra controls right after the title, e.g. the ⓘ metadata button. */
+  titleExtra?: React.ReactNode;
 }
 
 export function ConceptSummaryPanel({
@@ -60,7 +60,7 @@ export function ConceptSummaryPanel({
   currentVersion,
   schemeLabel,
   aside,
-  headerExtra,
+  titleExtra,
 }: ConceptSummaryPanelProps) {
   const { t } = useTranslation(['semantic-models', 'common']);
   const { toast } = useToast();
@@ -99,6 +99,7 @@ export function ConceptSummaryPanel({
               <span className="truncate" title={title}>
                 {title}
               </span>
+              {titleExtra}
             </CardTitle>
             {concept.source_context && (
               <CardDescription className="pt-1">
@@ -106,7 +107,6 @@ export function ConceptSummaryPanel({
               </CardDescription>
             )}
           </div>
-          {headerExtra}
           {showStatus && (
             <div className="flex flex-col items-center gap-1 shrink-0">
               <Badge variant="outline">

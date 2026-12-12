@@ -920,7 +920,7 @@ export default function ConceptDetailView() {
           title={conceptTitle}
           currentVersion={currentVersion}
           schemeLabel={schemeLabel}
-          headerExtra={<EntityMetadataInfoButton entityType="concept" entityId={concept.iri} title={conceptTitle} />}
+          titleExtra={<EntityMetadataInfoButton className="-ml-1" entityType="concept" entityId={concept.iri} title={conceptTitle} />}
           aside={
             <EntityOwnersColumn
               objectType="business_term"

@@ -192,6 +192,8 @@ async def get_approvals_queue(
     """
     from src.common.authorization import has_feature_permission
     from src.routes.data_contracts_routes import contract_read_scope, get_data_contracts_manager
+    from src.common.product_read_rule import is_product_read_admin
+    from src.common.search_entity_visibility import readable_products
     from src.routes.data_product_routes import _caller_can_read_product
 
     # A failing check (5xx) propagates: it must not read as "no access" (403).
@@ -217,11 +219,36 @@ async def get_approvals_queue(
     def can_see_contract(contract) -> bool:
         return reads_contracts and contracts_manager.can_read_contract(db, contract, **contract_scope)
 
+    # The same rules for all the rows at once, the caller's facts resolved once
+    # per request (#1341): admin, teams and projects, the reviews and approvals
+    # they can decide, and the app roles.
+    try:
+        products_admin = reads_products and is_product_read_admin(request, current_user)
+    except Exception:
+        # As the per-product gate: an admin check that fails denies (fail closed)
+        logger.exception("Approvals queue: admin check failed; checking each product")
+        products_admin = False
+    notifications_manager = getattr(request.app.state, 'notifications_manager', None)
+
+    def visible_products(rows) -> set:
+        if not reads_products:
+            return set()
+        if products_admin:
+            return {str(p.id) for p in rows}
+        return readable_products(db, rows, current_user, notifications_manager)
+
+    def visible_contracts(rows) -> set:
+        if not reads_contracts:
+            return set()
+        return {str(c.id) for c in contracts_manager.readable_contracts(db, rows, **contract_scope)}
+
     try:
         return manager.get_approvals_queue(
             db,
             can_see_contract=can_see_contract,
             can_see_product=can_see_product,
+            visible_contracts=visible_contracts,
+            visible_products=visible_products,
         )
     except Exception:
         logger.exception("Failed to build approvals queue")

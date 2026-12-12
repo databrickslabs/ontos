@@ -57,15 +57,26 @@ def _team_ids(db, user) -> Set[str]:
 def readable_product_ids(db, ids: List[str], user, notifications_manager=None) -> Set[str]:
     """The ids of ``ids`` a caller who is not a data-products admin may read.
 
-    One query for the products, one each for the caller's teams and projects
-    (only when an unpublished product is among them), and one batch reviewer
-    check (``pending_reviewer_ids``) for the unpublished ones they don't own.
+    One query for the products, then ``readable_products``.
     """
-    from src.common import product_read_rule as rule
-    from src.common import review_access
     from src.db_models.data_products import DataProductDb
 
     rows = db.query(DataProductDb).filter(DataProductDb.id.in_(ids)).all()
+    return readable_products(db, rows, user, notifications_manager)
+
+
+def readable_products(db, rows: List[Any], user, notifications_manager=None) -> Set[str]:
+    """The ids of the product ``rows`` a caller who is not a data-products admin may read.
+
+    ``GET /api/data-products/{id}``'s rule for many products, the caller's facts
+    resolved once: one query each for the caller's teams and projects (only when
+    an unpublished product is among them), and one batch reviewer check
+    (``pending_reviewer_ids``) for the unpublished ones they don't own. Used by
+    search and by the approvals queue (#1341).
+    """
+    from src.common import product_read_rule as rule
+    from src.common import review_access
+
     readable: Set[str] = set()
     unpublished = []
     for row in rows:
@@ -76,13 +87,20 @@ def readable_product_ids(db, ids: List[str], user, notifications_manager=None) -
     if not unpublished:
         return readable
 
-    team_ids = _team_ids(db, user)
-    try:
-        with db.begin_nested():
-            project_ids: Any = rule.lookup_member_project_ids(db, user.email, user.groups or [])
-    except Exception:
-        logger.exception("Project lookup failed in search for %s", user.email)
-        project_ids = set()
+    # The caller's teams and projects, read only when a product they don't
+    # draft-own has an owning team or a project (the only rows that use them)
+    email = str(user.email or '').lower()
+    others = [r for r in unpublished if str(getattr(r, "draft_owner_id", None) or '').lower() != email]
+    team_ids = (_team_ids(db, user)
+                if any(getattr(r, "owner_team_id", None) for r in others) else set())
+    project_ids: Any = set()
+    if any(getattr(r, "project_id", None) for r in others):
+        try:
+            with db.begin_nested():
+                project_ids = rule.lookup_member_project_ids(db, user.email, user.groups or [])
+        except Exception:
+            logger.exception("Project lookup failed in search for %s", user.email)
+            project_ids = set()
     not_owned = []
     for row in unpublished:
         if rule.caller_owns_product(

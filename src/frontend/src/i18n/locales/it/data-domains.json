@@ -137,19 +137,6 @@
       "primaryDomain": "Dominio primario",
       "additionalDomain": "Dominio aggiuntivo",
       "noneAssigned": "Nessuna assegnazione."
-    },
-    "linkedAssets": {
-      "title": "Asset collegati",
-      "description": "Asset (prodotti dati, contratti, ecc.) collegati a questo dominio dati tramite relazioni semantiche.",
-      "empty": "Nessun asset collegato trovato",
-      "countBadge": "{{count}} totali",
-      "columns": {
-        "name": "Nome asset",
-        "type": "Tipo",
-        "unknownType": "Sconosciuto",
-        "path": "Percorso",
-        "domain": "Dominio"
-      }
     }
   },
   "toasts": {

@@ -35,7 +35,7 @@ To configure a new Lakebase instance that Ontos will use, refer to the process d
 | -------- | -------- | -------- |
 | SQL Warehouse    | DBSQL instance resource from the workspace. The value is mapped to the environment variable *DATABRICKS_WAREHOUSE_ID* | sql-warehouse   |
 | Database    | Lakebase PostgreSQL instance resource. The value is mapped to the environment variable *POSTGRES_HOST*   | database   |
-| Serving endpoint    | Foundation model serving endpoint. The value is mapped to the environment variable *LLM_ENDPOINT*   | serving-endpoint  |
+| Unity Gateway model service    | Model service for the AI features, *Can execute* (e.g. `system.ai.claude-sonnet-4-5`). The value is mapped to the environment variable *LLM_ENDPOINT*   | model-service  |
 
 :::warning
 
@@ -43,7 +43,8 @@ Make sure the parameter **PGSCHEMA** on the `app.yml` file corresponds to your L
 
 :::
 
-   6. Click on _Create App_ and review deployment in the app main page
+   6. Under *User authorization*, add the scopes listed in `src/manifest.yaml` (including `ai-gateway`, used to call the model service as the signed-in user, e.g. for ontology generation). See [AI Features (Unity Gateway)](https://github.com/databrickslabs/ontos/blob/development/CONFIGURING.md#ai-features-unity-gateway) for grants and for migrating an app that uses a serving endpoint.
+   7. Click on _Create App_ and review deployment in the app main page
 
 ![Create app](../assets/create_app.gif)
 

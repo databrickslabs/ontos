@@ -1,3 +1,4 @@
+import hashlib
 from typing import Annotated, Any, Callable, List, Optional
 
 from src.common.api_errors import CodedValueError
@@ -19,7 +20,9 @@ from src.common.entity_metadata_access import (
 from src.models.users import UserInfo
 from src.common.logging import get_logger
 from src.common.file_security import sanitize_filename, sanitize_filename_for_header, is_safe_path_component
-from src.controller.metadata_manager import ENTITY_FEATURES, MetadataManager, SHARED_ENTITY_ID
+from src.controller.metadata_manager import (
+    ENTITY_FEATURES, MetadataManager, SHARED_ENTITY_ID, SharedScopeNotAllowedError,
+)
 from src.common.manager_dependencies import get_metadata_manager
 from src.routes.business_lineage_routes import contracts_feature_admin
 from src.models.metadata import (
@@ -42,7 +45,17 @@ logger = get_logger(__name__)
 
 router = APIRouter(prefix="/api", tags=["Metadata"])
 
-FEATURE_ID = "data-domains"  # Use domain feature for now; can widen later
+# The shared library's feature (/metadata/shared..., the Markdown import), also
+# the feature audit entries are logged under. Routes on one entity's metadata
+# check the feature of that entity's kind (entity_metadata_access).
+FEATURE_ID = "data-domains"
+
+
+def _storage_segment(entity_id: str) -> str:
+    """Volume path segment for an entity id. IRIs (concepts, collections) contain '/', so they're hashed."""
+    if is_safe_path_component(entity_id):
+        return entity_id
+    return "iri-" + hashlib.sha256(entity_id.encode("utf-8")).hexdigest()[:32]
 
 
 # --- Rich Text ---
@@ -267,8 +280,9 @@ async def upload_document(
     _: None = Depends(EntityMetadataPermission(FeatureAccessLevel.READ_WRITE)),
 ):
     try:
-        # Validate path components to prevent directory traversal
-        if not is_safe_path_component(entity_type) or not is_safe_path_component(entity_id):
+        # Validate path components to prevent directory traversal. The entity id
+        # isn't a path component as such: _storage_segment hashes ids that can't be.
+        if not is_safe_path_component(entity_type):
             raise HTTPException(status_code=400, detail="Invalid entity_type or entity_id")
 
         # Validate the request before touching the volume, so a rejected
@@ -284,7 +298,7 @@ async def upload_document(
             raise HTTPException(status_code=422, detail=e.errors(include_url=False, include_context=False))
         
         # Ensure volume/path
-        base_dir = f"uploads/{entity_type}/{entity_id}"
+        base_dir = f"uploads/{entity_type}/{_storage_segment(entity_id)}"
         volume_fs_base = manager.ensure_volume_path(ws, settings, base_dir)
 
         # Read file content
@@ -313,8 +327,8 @@ async def upload_document(
                 user_email=current_user.email if current_user else None,
             )
         except Exception:
-            # No row points to the file: don't leave it in the volume
-            manager.delete_document_files(ws, [dest_path])
+            # Don't leave the file in the volume, unless its row was stored before the failure
+            manager.delete_unreferenced_upload(db, ws, dest_path)
             raise
 
         audit_manager.log_action(
@@ -522,8 +536,8 @@ async def upload_shared_document(
                 user_email=current_user.email if current_user else None,
             )
         except Exception:
-            # No row points to the file: don't leave it in the volume
-            manager.delete_document_files(ws, [dest_path])
+            # Don't leave the file in the volume, unless its row was stored before the failure
+            manager.delete_unreferenced_upload(db, ws, dest_path)
             raise
         
         audit_manager.log_action(
@@ -710,7 +724,11 @@ async def get_merged_metadata(
     Only metadata with level <= max_level and inheritable=True will be inherited,
     and only from sources the caller may read (retired sources never count).
     """
-    contract_id_list = [cid.strip() for cid in contract_ids.split(",")] if contract_ids else None
+    contract_id_list = [cid.strip() for cid in contract_ids.split(",") if cid.strip()] if contract_ids else None
+    if SHARED_ENTITY_ID in (contract_id_list or []):
+        # The library's rows are stored under this id: they aren't a contract's.
+        err = SharedScopeNotAllowedError("Shared library records are served by the shared metadata routes.")
+        raise HTTPException(status_code=400, detail=str(err)) from err
     return manager.get_merged_metadata(
         db, entity_type=entity_type, entity_id=entity_id,
         contract_ids=contract_id_list, max_level_inheritance=max_level,

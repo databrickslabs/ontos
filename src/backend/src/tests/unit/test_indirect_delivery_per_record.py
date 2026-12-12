@@ -141,6 +141,10 @@ class FakeGit:
     def list_files(self, pattern='*.yaml', subdir=None):
         return [name for (directory, name) in self.files if directory == subdir]
 
+    def load_text(self, filename, subdir=None):
+        data = self.files.get((subdir, filename))
+        return None if data is None else yaml.safe_dump(data)
+
 
 @pytest.fixture
 def git():
@@ -180,6 +184,77 @@ def test_an_update_overwrites_the_record_file(service, git):
     assert result.success and result.details['filename'] == 'admin-role.yaml'
     assert list(git.files) == [('config', 'admin-role.yaml')]
     assert git.files[('config', 'admin-role.yaml')]['spec']['description'] == 'after'
+
+
+def test_a_renamed_record_replaces_its_file_under_the_old_name(service, git):
+    domain = DataDomain(id='d1', name='HR')
+    _deliver(service, DeliveryChangeType.DOMAIN_CREATE, 'DataDomain', 'd1', entity=domain)
+    _deliver(service, DeliveryChangeType.DOMAIN_CREATE, 'DataDomain', 'd2', entity=DataDomain(id='d2', name='Sales'))
+    domain.name = 'People'
+
+    result = _deliver(service, DeliveryChangeType.DOMAIN_UPDATE, 'DataDomain', 'd1', entity=domain)
+
+    assert result.success and result.details['replaced'] == ['hr-domain.yaml']
+    assert set(git.files) == {('config', 'people-domain.yaml'), ('config', 'sales-domain.yaml')}
+
+
+def test_a_record_whose_file_name_is_taken_by_another_is_not_written(service, git):
+    _deliver(service, DeliveryChangeType.DOMAIN_CREATE, 'DataDomain', 'd1', entity=DataDomain(id='d1', name='HR'))
+
+    result = _deliver(service, DeliveryChangeType.DOMAIN_CREATE, 'DataDomain', 'd2', entity=DataDomain(id='d2', name='hr'))
+
+    assert not result.success
+    assert result.details['error_code'] == 'delivery_git_filename_taken'
+    assert result.details['error_params'] == {'file': 'config/hr-domain.yaml'}
+    assert git.files[('config', 'hr-domain.yaml')]['metadata']['id'] == 'd1'
+
+
+def test_a_file_of_another_kind_under_the_same_name_is_not_a_record_of_this_one(service, git):
+    git.files[('config', 'hr-domain.yaml')] = {'kind': 'Note', 'metadata': {'id': 'n1'}}
+
+    result = _deliver(service, DeliveryChangeType.DOMAIN_CREATE, 'DataDomain', 'd1', entity=DataDomain(id='d1', name='HR'))
+
+    assert result.success
+    assert git.files[('config', 'hr-domain.yaml')]['kind'] == 'DataDomain'
+
+
+def test_a_delete_also_removes_the_files_the_record_had_under_other_names(service, git):
+    git.files[('config', 'hr-domain.yaml')] = {'kind': 'DataDomain', 'metadata': {'id': 'd1'}}
+    git.files[('config', 'old-hr-domain.yaml')] = {'kind': 'DataDomain', 'metadata': {'id': 'd1'}}
+    git.files[('config', 'sales-domain.yaml')] = {'kind': 'DataDomain', 'metadata': {'id': 'd2'}}
+    git.files[('config', 'd1-role.yaml')] = {'kind': 'AppRole', 'metadata': {'id': 'd1'}}
+
+    # No file name: it couldn't be made when the delete was queued
+    result = _deliver(service, DeliveryChangeType.DOMAIN_DELETE, 'DataDomain', 'd1', filename=None)
+
+    assert result.success
+    assert sorted(result.details['deleted']) == ['hr-domain.yaml', 'old-hr-domain.yaml']
+    assert set(git.files) == {('config', 'sales-domain.yaml'), ('config', 'd1-role.yaml')}
+
+
+def test_a_product_file_is_found_by_its_odps_id(service, git):
+    git.files[('products', 'sales-v1-0-0.yaml')] = {'apiVersion': 'v1.0.0', 'kind': 'DataProduct', 'id': 'p1'}
+
+    result = _deliver(service, DeliveryChangeType.PRODUCT_DELETE, 'DataProduct', 'p1', filename='renamed-v1-0-0.yaml')
+
+    assert result.success and result.details['deleted'] == ['sales-v1-0-0.yaml']
+
+
+def test_a_record_whose_session_is_gone_is_read_again(service, git, db_session):
+    namespace = TagNamespaceDb(id=uuid.uuid4(), name='Classification')
+    namespace.tags = [TagDb(id=uuid.uuid4(), name='pii', status='active')]
+    db_session.add(namespace)
+    db_session.flush()
+    db_session.expire(namespace)
+    db_session.expunge(namespace)  # detached, its columns and tags not loaded
+    with pytest.raises(Exception):
+        namespace.name  # what a delivery after the request ran into
+
+    result = _deliver(service, DeliveryChangeType.TAG_UPDATE, 'TagNamespace', 'ns-1', entity=namespace)
+
+    assert result.success, result.error
+    spec = git.files[('config', 'classification-namespace.yaml')]['spec']
+    assert [tag['name'] for tag in spec['tags']] == ['pii']
 
 
 @pytest.mark.parametrize('change_type, entity_type, subdir, filename', [
@@ -407,6 +482,42 @@ def test_a_deleted_product_has_its_file_deleted(committing_session, delivered):
     assert _deletes(delivered) == [(DeliveryChangeType.PRODUCT_DELETE, 'p1', 'sales-orders-v1-0-0.yaml')]
 
 
+def test_a_product_delete_that_removes_nothing_leaves_no_delivery_behind(committing_session, delivered, monkeypatch):
+    from src.controller.data_products_manager import DataProductsManager
+
+    db = committing_session
+    db.add(DataProductDb(id='p1', name='Sales Orders', version='1.0.0', status='draft',
+                         version_family_id='p1'))
+    db.commit()
+    manager = DataProductsManager(db=db, tags_manager=MagicMock())
+    monkeypatch.setattr(manager._repo, 'remove', lambda db, id: None)
+
+    assert manager.delete_product('p1', user='a@x.io') is False
+    db.commit()  # a later, unrelated commit
+
+    assert delivered == []
+
+
+def test_a_tag_change_delivers_its_namespace_again(committing_session, delivered):
+    from src.controller.tags_manager import TagsManager
+    from src.models.tags import TagCreate
+
+    db = committing_session
+    namespace = TagNamespaceDb(id=uuid.uuid4(), name='Classification')
+    db.add(namespace)
+    db.commit()
+    manager = TagsManager()
+
+    tag = manager.create_tag(db, tag_in=TagCreate(name='pii', namespace_id=namespace.id), user_email='a@x.io')
+    manager.delete_tag(db, tag_id=tag.id)
+
+    assert [(p.change_type, p.entity_id) for p in delivered] == [
+        (DeliveryChangeType.TAG_UPDATE, str(namespace.id)),
+        (DeliveryChangeType.TAG_UPDATE, str(namespace.id)),
+    ]
+    assert delivered[0].user == 'a@x.io'
+
+
 def test_no_delivery_is_queued_when_no_mode_is_active(monkeypatch):
     service = SimpleNamespace(get_active_modes=lambda: [], deliver=MagicMock())
     monkeypatch.setattr('src.controller.delivery_service.get_delivery_service', lambda: service)
@@ -502,6 +613,21 @@ def test_a_shared_file_stays_when_a_record_file_cant_be_written(cloned, db_sessi
     assert 'config/hr-domain.yaml' in result.errors
     assert 'config/domains.yaml' not in result.migrated
     assert (cloned.repo_dir / 'config' / 'domains.yaml').exists()
+
+
+def test_a_shared_file_removed_by_another_run_counts_as_migrated(cloned, db_session, monkeypatch):
+    real_delete = cloned.delete_file
+
+    def removed_meanwhile(name, subdir=None):
+        real_delete(name, subdir=subdir)
+        return False  # the other run removed it first
+
+    monkeypatch.setattr(cloned, 'delete_file', removed_meanwhile)
+
+    result = migrate_legacy_shared_files(cloned, db_session)
+
+    assert sorted(result.migrated) == ['config/domains.yaml', 'config/roles.yaml']
+    assert result.errors == []
 
 
 def test_every_file_model_with_a_shared_file_can_be_migrated():

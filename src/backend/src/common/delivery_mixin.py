@@ -19,7 +19,7 @@ Usage:
             return updated_product
 """
 
-from typing import Any, Callable, Optional, TYPE_CHECKING
+from typing import Any, Callable, Dict, Optional, TYPE_CHECKING
 
 from sqlalchemy.orm import Session
 
@@ -52,10 +52,11 @@ class DeliveryMixin:
     ) -> bool:
         """Queue a delivery operation for a changed entity.
         
-        A delete (``*_DELETE``) is queued with the name of the entity's file,
-        taken now: call it before the entity is removed. With ``db`` it is
-        delivered once ``db``'s transaction commits (dropped on a rollback), so
-        nothing is removed from Git for a delete that doesn't happen.
+        A delete (``*_DELETE``) is queued with the name of the entity's file:
+        pass the ``_delivery_snapshot`` taken before the entity was removed, once
+        the remove went through. With ``db`` it is delivered once ``db``'s
+        transaction commits (dropped on a rollback), so nothing is removed from
+        Git for a delete that doesn't happen.
 
         Args:
             entity: The entity that was changed (DB model or dict)
@@ -131,6 +132,15 @@ class DeliveryMixin:
         except Exception as e:
             logger.warning("Failed to queue delivery for %s: %s", self.DELIVERY_ENTITY_TYPE, e)
             return False
+
+    def _delivery_snapshot(self, entity: Any) -> Dict[str, Any]:
+        """What the delivery of ``entity``'s delete needs, read while it still can be:
+        its id, name and file name."""
+        return {
+            "id": self._get_entity_id(entity),
+            "name": getattr(entity, 'name', None),
+            "filename": self._delivery_filename(entity),
+        }
 
     def _delivery_filename(self, entity: Any) -> Optional[str]:
         """The name of ``entity``'s file in the Git repository, or None when its

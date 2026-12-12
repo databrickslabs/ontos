@@ -487,14 +487,12 @@ class DataDomainManager(DeliveryMixin, SearchableAsset):
         read_model_of_deleted = self._convert_db_to_read_model(db_domain_to_delete, db)
 
         try:
-            # The Git files of the domain and of the descendants deleted with it go
-            # once the caller commits the delete (their names are read now)
-            from src.controller.delivery_service import DeliveryChangeType
-            for domain in self._collect_domain_and_descendants(db_domain_to_delete):
-                self._queue_delivery(
-                    entity=domain, change_type=DeliveryChangeType.DOMAIN_DELETE,
-                    user=current_user_id, db=db,
-                )
+            # The Git file names of the domain and of the descendants deleted with
+            # it, read while they are there
+            delivery_snapshots = [
+                self._delivery_snapshot(domain)
+                for domain in self._collect_domain_and_descendants(db_domain_to_delete)
+            ]
 
             # Clean up any additional-only association rows first (FK to data_domains has
             # no ON DELETE CASCADE), across the domain and its cascade-deleted descendants.
@@ -507,6 +505,13 @@ class DataDomainManager(DeliveryMixin, SearchableAsset):
             # The actual object `db_domain_to_delete` will become stale after deletion from session.
             self.repository.remove(db=db, id=domain_id)
             self._notify_index_remove(f"domain::{domain_id}")
+            # Their files go once the delete is committed
+            from src.controller.delivery_service import DeliveryChangeType
+            for snapshot in delivery_snapshots:
+                self._queue_delivery(
+                    entity=snapshot, change_type=DeliveryChangeType.DOMAIN_DELETE,
+                    user=current_user_id, db=db,
+                )
             
             # Log the change before commit
             try:

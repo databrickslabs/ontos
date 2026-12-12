@@ -78,7 +78,8 @@ def migrate_legacy_shared_files(git_service: Any, db: Session) -> LegacyMigratio
         if written is None:
             continue
         path = f"{subdir}/{legacy}"
-        if git_service.delete_file(legacy, subdir=subdir):
+        # Gone already counts: another run (a second worker) may have removed it
+        if git_service.delete_file(legacy, subdir=subdir) or not git_service.has_file(legacy, subdir=subdir):
             result.migrated.append(path)
             result.written.extend(written)
             logger.info("Migrated %s to %d per-record file(s)", path, len(written))

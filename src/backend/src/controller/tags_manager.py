@@ -158,14 +158,16 @@ class TagsManager(DeliveryMixin, SearchableAsset):
         # if tags_in_namespace:
         #     raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Namespace not empty. Delete tags first.")
         
-        if db_namespace:
-            # Its Git file goes once the delete is committed (its name is read now)
-            from src.controller.delivery_service import DeliveryChangeType
-            self._queue_delivery(
-                entity=db_namespace, change_type=DeliveryChangeType.TAG_DELETE, db=db,
-            )
+        # Its Git file name, read while the namespace is there
+        delivery_snapshot = self._delivery_snapshot(db_namespace) if db_namespace else None
         deleted_count = self._namespace_repo.remove(db, id=namespace_id)
         if deleted_count:
+            if delivery_snapshot:
+                # The file goes once the delete is committed
+                from src.controller.delivery_service import DeliveryChangeType
+                self._queue_delivery(
+                    entity=delivery_snapshot, change_type=DeliveryChangeType.TAG_DELETE, db=db,
+                )
             db.commit()
             return True
         return False
@@ -432,6 +434,7 @@ class TagsManager(DeliveryMixin, SearchableAsset):
 
         db_tag = self._tag_repo.create_with_namespace(db, obj_in=tag_in, namespace_id=namespace_id_to_use, user_email=user_email)
         db.commit()
+        self._deliver_namespace_of_tag(db, namespace_id_to_use, user_email)
         db.refresh(db_tag)
         # Eager load namespace for the response model
         db.refresh(db_tag, attribute_names=['namespace'])
@@ -489,6 +492,7 @@ class TagsManager(DeliveryMixin, SearchableAsset):
 
         updated_db_tag = self._tag_repo.update(db, db_obj=db_tag, obj_in=tag_in, user_email=user_email)
         db.commit()
+        self._deliver_namespace_of_tag(db, updated_db_tag.namespace_id, user_email)
         db.refresh(updated_db_tag)
         db.refresh(updated_db_tag, attribute_names=['namespace']) # Ensure namespace is loaded for FQN
         self._update_search_index(updated_db_tag)
@@ -506,12 +510,25 @@ class TagsManager(DeliveryMixin, SearchableAsset):
         # if assoc_count > 0:
         #     raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=f"Tag is associated with {assoc_count} entities. Remove associations first.")
 
+        namespace_id = db.query(TagDb.namespace_id).filter(TagDb.id == tag_id).scalar()
         deleted_count = self._tag_repo.remove(db, id=tag_id)
         if deleted_count:
             self._notify_index_remove(f"tag::{tag_id}")
             db.commit()
+            self._deliver_namespace_of_tag(db, namespace_id, None)
             return True
         return False
+
+    def _deliver_namespace_of_tag(self, db: Session, namespace_id: Optional[UUID], user_email: Optional[str]) -> None:
+        """A tag changed: its namespace's file, which lists the tags, is delivered again."""
+        if namespace_id is None:
+            return
+        from src.controller.delivery_service import DeliveryChangeType
+        db_namespace = self._namespace_repo.get(db, id=namespace_id)
+        if db_namespace is not None:
+            self._queue_delivery(
+                entity=db_namespace, change_type=DeliveryChangeType.TAG_UPDATE, user=user_email,
+            )
 
     # --- Namespace Permission Methods ---
     def add_permission_to_namespace(self, db: Session, *, namespace_id: UUID, perm_in: TagNamespacePermissionCreate, user_email: Optional[str]) -> TagNamespacePermission:

@@ -3514,17 +3514,20 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
         
         contract_name = db_obj.name
 
-        # Its Git file goes once the caller commits the delete (its name is read now)
-        from src.controller.delivery_service import DeliveryChangeType
-        self._queue_delivery(
-            entity=db_obj, change_type=DeliveryChangeType.CONTRACT_DELETE,
-            user=current_user, db=db,
-        )
+        # Its Git file name, read while the contract is there
+        delivery_snapshot = self._delivery_snapshot(db_obj)
 
         # Remove domain assignments, then perform deletion
         entity_domain_repo.remove_all_for_entity(db, entity_type="data_contract", entity_id=contract_id)
         remove_entity_data(db, entity_type="data_contract", entity_id=contract_id)
         data_contract_repo.remove(db=db, id=contract_id)
+
+        # The file goes once the delete is committed
+        from src.controller.delivery_service import DeliveryChangeType
+        self._queue_delivery(
+            entity=delivery_snapshot, change_type=DeliveryChangeType.CONTRACT_DELETE,
+            user=current_user, db=db,
+        )
         
         # Log to change log for timeline
         try:

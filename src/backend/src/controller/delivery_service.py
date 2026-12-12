@@ -7,10 +7,14 @@ Updated: 2026-01-24 14:47
 """
 
 import re
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
-from typing import Any, Dict, List, Optional, TYPE_CHECKING
+from typing import Any, Dict, Iterator, List, Optional, TYPE_CHECKING
+
+import yaml
+from sqlalchemy import inspect as sa_inspect
 
 from src.common.config import Settings, get_settings
 from src.common.logging import get_logger
@@ -72,6 +76,34 @@ DELETE_CHANGE_TYPES = frozenset({
 # Where a change of an entity type without a file model is written as is
 RAW_CHANGES_SUBDIR = "changes"
 _RAW_CHANGE_TIMESTAMP = re.compile(r'\d{14}\.yaml')
+
+
+def _document_id(document: Dict[str, Any]) -> Optional[str]:
+    """The record id of a written file: ``metadata.id``, or ``id`` (an ODPS document)."""
+    metadata = document.get('metadata')
+    value = (metadata.get('id') if isinstance(metadata, dict) else None) or document.get('id')
+    return str(value) if value else None
+
+
+@contextmanager
+def _readable_record(entity: Any) -> Iterator[Any]:
+    """``entity``, or for a stored ORM object whose session is gone (a delivery that
+    runs after the request) the same record read again in a short-lived session, so
+    its expired columns and lazy relationships can be read."""
+    state = sa_inspect(entity, raiseerr=False)
+    if state is None or state.session is not None or not state.identity:
+        yield entity
+        return
+    from src.common.database import get_session_factory
+
+    own = get_session_factory()()
+    try:
+        record = own.get(type(entity), state.identity[0] if len(state.identity) == 1 else state.identity)
+        if record is None:
+            raise ValueError(f"{type(entity).__name__} {state.identity} not found")
+        yield record
+    finally:
+        own.close()
 
 
 def is_delete_change(change_type: 'DeliveryChangeType') -> bool:
@@ -417,10 +449,7 @@ class DeliveryService:
                 # The payload.data should contain the entity object or dict
                 entity = payload.data.get('entity')
                 if entity:
-                    filename = file_model.get_filename(entity)
-                    yaml_dict = file_model.to_yaml_dict(entity)
-                    wrapped = file_model.wrap_as_resource(entity, yaml_dict)
-                    success = self._git_service.save_yaml(filename, wrapped, subdir=subdir)
+                    return self._write_record(payload, file_model, entity)
                 else:
                     # Fallback: save raw data
                     filename = f"{payload.entity_id}.yaml"
@@ -471,6 +500,80 @@ class DeliveryService:
                 error=str(e)
             )
     
+    def _write_record(self, payload: DeliveryPayload, file_model: Any, entity: Any) -> DeliveryResult:
+        """Write the record's file; remove the files it had under an earlier name.
+
+        A file of the same name that holds another record (two names that make the
+        same file name) is left as it is: the delivery fails, coded, rather than
+        replace that record.
+        """
+        def result(success: bool, **kwargs: Any) -> DeliveryResult:
+            return DeliveryResult(
+                success=success, mode=DeliveryMode.INDIRECT,
+                change_type=payload.change_type, entity_type=payload.entity_type,
+                entity_id=payload.entity_id, **kwargs,
+            )
+
+        subdir = file_model.SUBDIRECTORY
+        with _readable_record(entity) as record:
+            filename = file_model.get_filename(record)
+            document = file_model.wrap_as_resource(record, file_model.to_yaml_dict(record))
+        record_id = _document_id(document) or payload.entity_id
+        kind = document.get('kind') or file_model.ENTITY_TYPE
+        holder = self._file_holder(filename, subdir, kind)
+        if holder is not None and holder != record_id:
+            return result(
+                False, error="The file name is taken by another record",
+                details={"error_code": "delivery_git_filename_taken",
+                         "error_params": {"file": f"{subdir}/{filename}"}},
+            )
+        if not self._git_service.save_yaml(filename, document, subdir=subdir):
+            return result(False, error="Failed to save YAML file",
+                          details={"error_code": "delivery_git_write_failed"})
+        replaced = [name for name in self._record_files(subdir, kind, record_id) if name != filename]
+        for name in replaced:
+            if not self._git_service.delete_file(name, subdir=subdir):
+                logger.warning("Could not remove %s/%s, an earlier file of %s %s",
+                               subdir, name, payload.entity_type, record_id)
+        details: Dict[str, Any] = {"filename": filename, "subdir": subdir}
+        if replaced:
+            details["replaced"] = replaced
+        return result(True, message="Saved to Git repository", details=details)
+
+    def _file_holder(self, filename: str, subdir: str, kind: str) -> Optional[str]:
+        """The id of the record of ``kind`` in ``filename``, or None (no such file,
+        another kind, or not one we can read)."""
+        try:
+            text = self._git_service.load_text(filename, subdir=subdir)
+            document = yaml.safe_load(text) if text else None
+        except Exception:
+            return None
+        if not isinstance(document, dict) or document.get('kind') != kind:
+            return None
+        return _document_id(document)
+
+    def _record_files(self, subdir: str, kind: str, record_id: str) -> List[str]:
+        """The files in ``subdir`` that hold the record ``record_id`` of ``kind``."""
+        if not record_id:
+            return []
+        found = []
+        for name in self._git_service.list_files("*.yaml", subdir=subdir):
+            try:
+                text = self._git_service.load_text(name, subdir=subdir)
+            except Exception:
+                continue
+            # The id is in the file of the record: most files are passed over unparsed
+            if not text or record_id not in text:
+                continue
+            try:
+                document = yaml.safe_load(text)
+            except yaml.YAMLError:
+                continue
+            if (isinstance(document, dict) and document.get('kind') == kind
+                    and _document_id(document) == record_id):
+                found.append(name)
+        return found
+
     def _delete_indirect(self, payload: DeliveryPayload, file_model: Any) -> DeliveryResult:
         """Remove a deleted entity's file from the Git working copy (not committed).
 
@@ -495,7 +598,11 @@ class DeliveryService:
                 entity = payload.data.get('entity')
                 filename = (file_model.get_filename(entity) if entity is not None
                             else f"{payload.entity_id}.yaml")
-            filenames = [filename]
+            # And any other file of the record (written under a name it had before)
+            filenames = [filename] + [
+                name for name in self._record_files(subdir, file_model.ENTITY_TYPE, payload.entity_id)
+                if name != filename
+            ]
         else:
             subdir = RAW_CHANGES_SUBDIR
             filenames = [

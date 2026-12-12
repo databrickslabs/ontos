@@ -2686,12 +2686,15 @@ class SettingsManager(DeliveryMixin, ThreadBoundDb):
             #    logger.warning("Attempted to delete the default Admin role.")
             #    raise ValueError("Cannot delete the default Admin role.")
 
+            # Its Git file name, read while the role is there
+            delivery_snapshot = self._delivery_snapshot(role_db)
+            self.app_role_repo.remove(db=self._db, id=role_id)
+            # The file goes once the delete is committed
             from src.controller.delivery_service import DeliveryChangeType
             self._queue_delivery(
-                entity=role_db, change_type=DeliveryChangeType.ROLE_DELETE,
+                entity=delivery_snapshot, change_type=DeliveryChangeType.ROLE_DELETE,
                 user=user, db=self._db,
             )
-            self.app_role_repo.remove(db=self._db, id=role_id)
             self._db.commit()
             logger.info(f"Successfully deleted role with ID: {role_id}")
             return True

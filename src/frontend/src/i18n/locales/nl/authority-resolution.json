@@ -734,6 +734,8 @@
     },
     "errors": {
       "inUse": "De verwijzing wordt geciteerd door {{names}}. Verwijder eerst die citaten.",
+      "conflict": "Deze beleidsreferentie conflicteert met een bestaande ({{field}}).",
+      "invalid": "De beleidsreferentie heeft een ongeldige waarde ({{field}}).",
       "notFound": "Beleidsverwijzing niet gevonden."
     }
   },

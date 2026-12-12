@@ -734,6 +734,8 @@
     },
     "errors": {
       "inUse": "La référence est citée par {{names}}. Retirez d'abord ces citations.",
+      "conflict": "Cette référence de politique entre en conflit avec une référence existante ({{field}}).",
+      "invalid": "La référence de politique contient une valeur invalide ({{field}}).",
       "notFound": "Référence de politique introuvable."
     }
   },

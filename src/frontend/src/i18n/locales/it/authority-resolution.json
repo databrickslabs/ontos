@@ -734,6 +734,8 @@
     },
     "errors": {
       "inUse": "Il riferimento è citato da {{names}}. Rimuovi prima queste citazioni.",
+      "conflict": "Questo riferimento di policy è in conflitto con uno esistente ({{field}}).",
+      "invalid": "Il riferimento di policy ha un valore non valido ({{field}}).",
       "notFound": "Riferimento di policy non trovato."
     }
   },

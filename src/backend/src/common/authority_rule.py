@@ -73,7 +73,9 @@ NS_REQ = "req"
 NS_POLICY_REF = "policy_ref"
 RESERVED_KEYS = (NS_CTX, NS_REQ, NS_POLICY_REF)
 # What the checks see when no reference is cited, or none is known (a dry-run sample).
-UNCITED_POLICY_REF: Dict[str, Any] = {"cited": False, "valid_from": None, "valid_to": None, "expired": False}
+UNCITED_POLICY_REF: Dict[str, Any] = {
+    "cited": False, "valid_from": None, "valid_to": None, "expired": False, "not_yet_valid": False,
+}
 
 OPERATORS = ("eq", "neq", "lt", "lteq", "gt", "gteq", "isAnyOf", "isNoneOf")
 _DSL_OPS = {"eq": "=", "neq": "!=", "lt": "<", "lteq": "<=", "gt": ">", "gteq": ">="}

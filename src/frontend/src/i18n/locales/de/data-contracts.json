@@ -1408,7 +1408,11 @@
     "summaryPlaceholder": "Beschreiben Sie, was sich in dieser Version geändert hat...",
     "summaryHint": "Diese Zusammenfassung hilft Ihrem Team zu verstehen, was sich geändert hat.",
     "committing": "Wird übernommen...",
-    "commitVersionButton": "Version {{version}} übernehmen"
+    "commitVersionButton": "Version {{version}} übernehmen",
+    "errors": {
+      "newVersionRequired": "Zum Committen des Entwurfs ist eine Version erforderlich.",
+      "changeSummaryRequired": "Zum Committen des Entwurfs ist eine Änderungszusammenfassung erforderlich."
+    }
   },
   "diff": {
     "analyzeError": "Vertragsänderungen konnten nicht analysiert werden",

@@ -1408,7 +1408,11 @@
     "summaryPlaceholder": "Décrivez ce qui a changé dans cette version...",
     "summaryHint": "Ce résumé aidera votre équipe à comprendre ce qui a changé.",
     "committing": "Validation...",
-    "commitVersionButton": "Valider la version {{version}}"
+    "commitVersionButton": "Valider la version {{version}}",
+    "errors": {
+      "newVersionRequired": "Une version est requise pour valider le brouillon.",
+      "changeSummaryRequired": "Un résumé des modifications est requis pour valider le brouillon."
+    }
   },
   "diff": {
     "analyzeError": "Échec de l'analyse des modifications du contrat",

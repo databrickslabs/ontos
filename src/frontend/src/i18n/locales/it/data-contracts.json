@@ -1408,7 +1408,11 @@
     "summaryPlaceholder": "Descrivi cosa è cambiato in questa versione...",
     "summaryHint": "Questo riepilogo aiuterà il tuo team a capire cosa è cambiato.",
     "committing": "Applicazione...",
-    "commitVersionButton": "Applica Versione {{version}}"
+    "commitVersionButton": "Applica Versione {{version}}",
+    "errors": {
+      "newVersionRequired": "È necessaria una versione per confermare la bozza.",
+      "changeSummaryRequired": "È necessario un riepilogo delle modifiche per confermare la bozza."
+    }
   },
   "diff": {
     "analyzeError": "Impossibile analizzare le modifiche del contratto",

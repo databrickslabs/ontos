@@ -1408,7 +1408,11 @@
     "summaryPlaceholder": "Beschrijf wat er in deze versie is veranderd...",
     "summaryHint": "Deze samenvatting helpt uw team te begrijpen wat er is veranderd.",
     "committing": "Vastleggen...",
-    "commitVersionButton": "Versie {{version}} vastleggen"
+    "commitVersionButton": "Versie {{version}} vastleggen",
+    "errors": {
+      "newVersionRequired": "Er is een versie vereist om het concept te committen.",
+      "changeSummaryRequired": "Er is een samenvatting van de wijzigingen vereist om het concept te committen."
+    }
   },
   "diff": {
     "analyzeError": "Analyseren van contractwijzigingen mislukt",

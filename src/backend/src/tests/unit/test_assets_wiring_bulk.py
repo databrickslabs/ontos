@@ -51,7 +51,7 @@ def _create_manager():
 
 
 def _run_create(wired, manager, created, csv_bytes=b"name,asset_type\nfoo,table\n"):
-    with patch.object(manager, "_resolve_asset_types", return_value={"table": created.id}), \
+    with patch.object(manager, "_resolve_asset_types", return_value=({"table": created.id}, {})), \
          patch.object(manager, "_set_asset_domains"), \
          patch.object(manager._asset_repo, "get_by_identity", return_value=None), \
          patch("src.controller.asset_bulk_manager.AssetDb", return_value=created):
@@ -120,7 +120,7 @@ def _run_update(csv_bytes, get_return, identity_return):
     updated = MagicMock()
     updated.id = ASSET_ID
 
-    with patch.object(manager, "_resolve_asset_types", return_value={"table": updated.id}), \
+    with patch.object(manager, "_resolve_asset_types", return_value=({"table": updated.id}, {})), \
          patch.object(manager, "_set_asset_domains"), \
          patch.object(manager._asset_repo, "get", return_value=get_return), \
          patch.object(manager._asset_repo, "get_by_identity", return_value=identity_return), \
@@ -162,7 +162,7 @@ def test_bulk_preview_flags_row_that_violates_the_type_schema():
     manager = AssetBulkManager(assets_manager=wired)
     db = MagicMock()
 
-    with patch.object(manager, "_resolve_asset_types", return_value={"table": ASSET_ID}), \
+    with patch.object(manager, "_resolve_asset_types", return_value=({"table": ASSET_ID}, {})), \
          patch.object(manager._asset_repo, "get_by_identity", return_value=None):
         preview = manager.preview_import(
             db, file_bytes=BAD_PROPERTIES_CSV, filename="a.csv",

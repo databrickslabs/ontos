@@ -320,14 +320,22 @@ class TestOwnDeployRequest:
         self, client, db_session, as_user,
     ):
         """The Admin role from a team's role override is not a direct assignment."""
+        from src.db_models.settings import AppRoleDb
         from src.db_models.teams import TeamDb, TeamMemberDb
 
         team = TeamDb(name=f'Team {uuid.uuid4().hex[:8]}', created_by='seed', updated_by='seed')
         db_session.add(team)
         db_session.flush()
+        # Once overrides are stored by role id (#1453), app_role_override is a read-only
+        # name; set the override through the id when that column exists.
+        if hasattr(TeamMemberDb, 'app_role_override_id'):
+            admin = db_session.query(AppRoleDb).filter(AppRoleDb.name == 'Admin').one()
+            override = {'app_role_override_id': admin.id}
+        else:
+            override = {'app_role_override': 'Admin'}
         db_session.add(TeamMemberDb(
             team_id=team.id, member_type='user', member_identifier=EDITOR[0],
-            app_role_override='Admin', added_by='seed',
+            added_by='seed', **override,
         ))
         db_session.commit()
         role = _data_producer_role(db_session)

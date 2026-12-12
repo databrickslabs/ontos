@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import { conceptKindsUrl, fetchConceptKinds, MAX_CONCEPT_KIND_IRIS } from './concept-kinds';
+import {
+  conceptKindsUrl, fetchConceptKinds, MAX_CONCEPT_KIND_IRIS, MAX_CONCEPT_KIND_URL_LENGTH,
+} from './concept-kinds';
 
 const ok = (kinds: Record<string, string | null>) =>
   ({ ok: true, json: async () => ({ kinds }) }) as unknown as Response;
@@ -29,6 +31,24 @@ describe('fetchConceptKinds', () => {
     await fetchConceptKinds(iris, fetchImpl);
 
     expect(fetchImpl).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps every request URL within the length limit', async () => {
+    const iris = Array.from({ length: 150 }, (_, i) => `http://example.org/ontology/a-rather-long-concept-name#c${i}`);
+    const urls: string[] = [];
+    const fetchImpl = vi.fn(async (url: string) => { urls.push(url); return ok({}); });
+
+    await fetchConceptKinds(iris, fetchImpl as unknown as typeof fetch);
+
+    expect(urls.length).toBeGreaterThan(1);
+    expect(Math.max(...urls.map((u) => u.length))).toBeLessThanOrEqual(MAX_CONCEPT_KIND_URL_LENGTH);
+    expect(urls.flatMap((u) => new URL(u, 'http://x').searchParams.getAll('iri'))).toEqual(iris);
+  });
+
+  it('leaves out an IRI the answer lacks, even one named like an object key', async () => {
+    const kinds = await fetchConceptKinds(['constructor', 'urn:a'], vi.fn(async () => ok({ 'urn:a': 'class' })));
+
+    expect(kinds).toEqual({ 'urn:a': 'class' });
   });
 
   it('leaves IRIs out when the read fails or is refused', async () => {

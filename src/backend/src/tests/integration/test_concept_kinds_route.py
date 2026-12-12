@@ -112,6 +112,13 @@ def test_more_iris_than_the_limit_are_refused(client: TestClient, semantic_model
     assert client.get("/api/knowledge/concepts/kinds", params=params).status_code == 422
 
 
+def test_the_limit_counts_distinct_iris(client: TestClient, semantic_models_manager):
+    params = [("iri", f"urn:x:{i}") for i in range(MAX_CONCEPT_KIND_IRIS)] + [("iri", "urn:x:0"), ("iri", " ")]
+    r = client.get("/api/knowledge/concepts/kinds", params=params)
+    assert r.status_code == 200, r.text
+    assert len(r.json()["kinds"]) == MAX_CONCEPT_KIND_IRIS
+
+
 def test_the_route_is_not_taken_by_the_deprecated_path_form(client: TestClient, semantic_models_manager):
     """``/knowledge/concepts/{concept_iri:path}`` would read ``kinds`` as an IRI (404)."""
     r = client.get("/api/knowledge/concepts/kinds", params={"iri": "urn:x:b"})

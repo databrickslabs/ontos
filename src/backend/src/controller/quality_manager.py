@@ -1,16 +1,15 @@
 from __future__ import annotations
-from typing import Dict, List, Optional, TYPE_CHECKING
+from typing import Dict, List, Optional
 
 from sqlalchemy.orm import Session
 
 from src.common.logging import get_logger
+from src.controller.data_products_manager import DataProductsManager
 from src.repositories.quality_repository import quality_items_repo, QualityItemsRepository
+from src.models.data_products import DataProduct
 from src.models.quality import QualityItem, QualityItemCreate, QualityItemUpdate, QualitySummary
 from src.repositories.change_log_repository import change_log_repo
 from src.db_models.change_log import ChangeLogDb
-
-if TYPE_CHECKING:
-    from src.controller.data_products_manager import DataProductsManager
 
 logger = get_logger(__name__)
 
@@ -84,11 +83,15 @@ class QualityManager:
         self,
         db: Session,
         *,
-        product_id: str,
-        data_products_manager: "DataProductsManager",
+        product: DataProduct,
     ) -> QualitySummary:
-        """Roll up quality from direct product items + child contract items."""
-        contract_ids = data_products_manager.get_contracts_for_product(product_id)
+        """Roll up quality from direct product items + child contract items.
+
+        ``product`` is the already-loaded product (the caller has checked it may
+        be read), so the roll-up runs on the same snapshot as that check.
+        """
+        product_id = str(product.id)
+        contract_ids = DataProductsManager.contract_ids_of(product)
 
         # Gather all relevant quality items
         direct_items = self._repo.list_for_entity(db, entity_type="data_product", entity_id=product_id)

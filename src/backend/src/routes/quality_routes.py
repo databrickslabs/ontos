@@ -3,12 +3,14 @@ from typing import List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 
-from src.common.dependencies import DBSessionDep, CurrentUserDep, AuditManagerDep, AuditCurrentUserDep, DataProductsManagerDep
+from src.common.dependencies import DBSessionDep, CurrentUserDep, AuditManagerDep, AuditCurrentUserDep
 from src.common.features import FeatureAccessLevel
 from src.common.authorization import PermissionChecker
 from src.common.logging import get_logger
 from src.controller.quality_manager import QualityManager
+from src.models.data_products import DataProduct
 from src.models.quality import QualityItem, QualityItemCreate, QualityItemUpdate, QualitySummary
+from src.routes.data_product_routes import readable_product
 
 logger = get_logger(__name__)
 
@@ -186,17 +188,19 @@ async def delete_quality_item(
 @router.get(
     "/data-products/{product_id}/quality-summary",
     response_model=QualitySummary,
+    dependencies=[Depends(PermissionChecker("data-products", FeatureAccessLevel.READ_ONLY))],
 )
 async def product_quality_summary(
     product_id: str,
     db: DBSessionDep,
-    dp_manager: DataProductsManagerDep,
+    # The same read rule, and 404, as the product page. The roll-up uses this
+    # product, so the check and the aggregation see the same snapshot.
+    product: DataProduct = Depends(readable_product),
     manager: QualityManager = Depends(get_quality_manager),
-    _: bool = Depends(PermissionChecker("data-products", FeatureAccessLevel.READ_ONLY)),
 ):
     """Aggregate quality scores from the product itself and its child contracts."""
     try:
-        return manager.aggregate_for_product(db, product_id=product_id, data_products_manager=dp_manager)
+        return manager.aggregate_for_product(db, product=product)
     except Exception as e:
         logger.exception("Failed aggregating quality for product %s", product_id)
         raise HTTPException(status_code=500, detail="Failed to aggregate quality summary")

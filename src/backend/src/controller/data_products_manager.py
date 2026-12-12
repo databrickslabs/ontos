@@ -2530,6 +2530,8 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
             raise UnparseableImportFile(f"Invalid YAML format: {e}")
         except json.JSONDecodeError as e:
             raise UnparseableImportFile(f"Invalid JSON format: {e}")
+        except UnicodeDecodeError as e:  # json.loads of bytes that aren't UTF-8
+            raise UnparseableImportFile(f"Invalid text encoding: {e}")
 
         if isinstance(data, dict):
             return [data]

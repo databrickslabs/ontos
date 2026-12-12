@@ -63,9 +63,10 @@ function itemCodeKey(item: ImportItemResult): string | null {
   return null;
 }
 
-/** What an import report line names: the entity, else its id, else its file. */
+/** What an import report line names: the entity, else its id, else its file and position. */
 function itemName(item: ImportItemResult): string {
-  return item.name || item.source_id || item.source_file || `#${item.index}`;
+  if (item.name || item.source_id) return (item.name || item.source_id) as string;
+  return item.source_file ? `${item.source_file} (#${item.index})` : `#${item.index}`;
 }
 
 /** An item's English message, else its status, translated when it's a known one. */

@@ -43,7 +43,10 @@ describe('batch import item reasons', () => {
       .toBe('• Orders: Nicht importiert: Der Eintrag ist kein Objekt.');
     expect(line({ name: undefined, source_file: 'broken.yaml', status: 'failed',
       message: 'Could not parse file.', code: 'file_unparseable' }))
-      .toBe('• broken.yaml: Die Datei konnte nicht gelesen werden. Details stehen in den Server-Logs.');
+      .toBe('• broken.yaml (#0): Die Datei konnte nicht gelesen werden. Details stehen in den Server-Logs.');
+    expect(line({ name: undefined, source_file: 'p.json', index: 4, status: 'failed',
+      message: 'Entity is not an object/mapping', code: 'entity_not_mapping' }))
+      .toBe('• p.json (#4): Nicht importiert: Der Eintrag ist kein Objekt.');
     expect(line({ status: 'failed', message: 'File is not valid UTF-8 text ...', code: 'file_not_utf8' }))
       .toBe('• Orders: Die Datei ist kein gültiger UTF-8-Text '
         + '(erwartet wird eine ODCS-Datei .yaml, .yml oder .json).');

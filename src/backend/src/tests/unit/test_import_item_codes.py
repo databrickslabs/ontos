@@ -90,6 +90,10 @@ class TestProductItemCodes:
         assert item.source_file == 'broken.json'
         assert 'Invalid JSON format' in caplog.text
 
+    def test_a_json_file_that_is_not_utf8_is_unparseable(self, products):
+        result = _import_products(products, [('bad.json', b'\xff\xfe{}')])
+        assert _coded(result.items[0]) == ('failed', 'file_unparseable', None)
+
     def test_an_unsupported_file_type_keeps_its_message(self, products):
         result = _import_products(products, [('bad.txt', b'whatever')])
         item = result.items[0]
@@ -139,17 +143,22 @@ class TestContractItemCodes:
         assert _coded(result.items[1]) == ('failed', 'entity_not_mapping', None)
 
     def test_an_unparseable_file_keeps_the_parser_text_in_the_log(
-            self, contracts, db_session, monkeypatch, caplog):
-        def fail(*args, **kwargs):
-            raise ValueError('parser detail')
-
-        monkeypatch.setattr(contracts, 'parse_uploaded_entities', fail)
+            self, contracts, db_session, caplog):
         with caplog.at_level(logging.WARNING):
-            result = _import_contracts(contracts, db_session, [('c.yaml', 'x')])
+            result = _import_contracts(contracts, db_session, [('broken.json', '{not json')])
         item = result.items[0]
         assert _coded(item) == ('failed', 'file_unparseable', None)
         assert item.message == 'Could not parse file.'
-        assert 'parser detail' in caplog.text
+        assert 'Invalid JSON' in caplog.text
+
+    def test_a_file_type_or_shape_it_refuses_keeps_its_message(self, contracts, db_session):
+        result = contracts.create_contracts_from_files(
+            db=db_session, current_user='alice@example.com',
+            files=[('notes.txt', 'text', 'text/plain'), ('scalar.yaml', '42', 'application/x-yaml')],
+        )
+        assert [(i.status, i.code) for i in result.items] == [('failed', None), ('failed', None)]
+        assert 'Unsupported file type' in result.items[0].message
+        assert 'must contain an ODCS object' in result.items[1].message
 
     def test_a_duplicate_id(self, contracts, db_session):
         text = json.dumps(_odcs('Dup'))

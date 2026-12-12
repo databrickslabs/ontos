@@ -65,7 +65,7 @@ from sqlalchemy.orm import Session
 from src.controller.entity_data_cleanup import remove_entity_data
 from src.common.timestamps import utc_now
 from src.common.ontology_type_names import canonical_type_name
-from src.models.import_results import BatchImportResult, ImportItemResult
+from src.models.import_results import BatchImportResult, ImportItemResult, UnparseableImportFile
 from src.models.tags import DEFAULT_NAMESPACE_NAME, TAG_NAMESPACE_SEPARATOR
 from src.common.entity_kind import classify_import_entity, describe_import_entity
 from src.common.api_errors import CodedValueError
@@ -3982,9 +3982,9 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
         try:
             parsed = yaml.safe_load(file_content) if fmt == 'yaml' else json.loads(file_content)
         except yaml.YAMLError as e:
-            raise ValueError(f"Invalid YAML: {e}")
+            raise UnparseableImportFile(f"Invalid YAML: {e}")
         except json.JSONDecodeError as e:
-            raise ValueError(f"Invalid JSON: {e}")
+            raise UnparseableImportFile(f"Invalid JSON: {e}")
 
         if isinstance(parsed, list):
             return [item for item in parsed]
@@ -4051,13 +4051,13 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
                     self.parse_uploaded_entities(content_text, filename, content_type),
                     None,
                 ))
-            except Exception as e:  # pragma: no cover - defensive; parse falls back to text
+            except Exception as e:  # a parser error, or a file type or shape the import refuses
                 parsed_files.append((filename, None, e))
         links = ImportLinks('data_contract')
         links.plan(self._import_replacement_entries(parsed_files))
         index = 0
         for filename, entities, parse_error in parsed_files:
-            if parse_error is not None:  # pragma: no cover - see above
+            if isinstance(parse_error, UnparseableImportFile):
                 # The parser's text stays in the log: it can't be translated
                 logger.warning(
                     "Could not parse uploaded contract file %s: %s", filename, parse_error,
@@ -4065,6 +4065,14 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
                 result.add(ImportItemResult(
                     index=index, source_file=filename, status="failed",
                     message="Could not parse file.", code="file_unparseable",
+                ))
+                index += 1
+                continue
+            if parse_error is not None:
+                # The app's own refusal (file type, top-level shape)
+                result.add(ImportItemResult(
+                    index=index, source_file=filename, status="failed",
+                    message=f"Could not parse file: {parse_error}",
                 ))
                 index += 1
                 continue

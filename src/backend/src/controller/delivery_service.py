@@ -6,6 +6,7 @@ multiple modes: Direct, Indirect, and Manual.
 Updated: 2026-01-24 14:47
 """
 
+import hashlib
 import re
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -67,8 +68,16 @@ DESCRIPTION_SUBDIR = 'descriptions'
 
 
 def description_filename(table_fqn: str) -> str:
-    """The file a table's descriptions are delivered to: one per table, named by its FQN."""
-    safe = re.sub(r'[^A-Za-z0-9._-]', '_', table_fqn.lower()).strip('.') or 'table'
+    """The file a table's descriptions are delivered to: one per table, named by its FQN.
+
+    Unity Catalog names are case-insensitive, so the name is lowercased. A name
+    with characters a file name can't keep gets a digest of the name, so two
+    tables never share a file (``a b`` and ``a_b``).
+    """
+    lowered = table_fqn.lower()
+    safe = re.sub(r'[^a-z0-9._-]', '_', lowered).strip('.') or 'table'
+    if safe != lowered:
+        safe += '-' + hashlib.sha256(lowered.encode('utf-8')).hexdigest()[:10]
     return f"{safe}.yaml"
 
 
@@ -84,24 +93,34 @@ def description_payload(
 ) -> 'DeliveryPayload':
     """A ``DESCRIPTION_UPDATE`` payload: set the comment of ``table_fqn`` (or of its column).
 
-    ``description`` is the new text; an empty one removes the comment. ``previous``
-    is what Ontos had before, for the record (Indirect and Manual show it).
-    Raises ``ValueError`` for a name that isn't ``catalog.schema.table``.
+    ``description`` is the new text, normalised as Unity Catalog stores it
+    (``uc_comments.normalize_comment``): an empty or blank one removes the comment.
+    ``previous`` is what Ontos had before, for the record (Manual shows it).
+    Raises ``ValueError`` for a name that isn't ``catalog.schema.table`` (blanks
+    around a part are dropped), an empty column name, or a text with a NUL
+    character (Unity Catalog stores none, and the statement wouldn't be valid).
     """
-    parts = (table_fqn or '').split('.')
-    if len(parts) != 3 or not all(p.strip() for p in parts):
+    from src.common.uc_comments import normalize_comment
+
+    parts = [p.strip() for p in (table_fqn or '').split('.')]
+    if len(parts) != 3 or not all(parts):
         raise ValueError(f"Not a catalog.schema.table name: {table_fqn!r}")
-    if column_name is not None and not column_name.strip():
-        raise ValueError("The column name is empty")
+    if column_name is not None:
+        column_name = column_name.strip()
+        if not column_name:
+            raise ValueError("The column name is empty")
+    text = normalize_comment(description)
+    if text and '\x00' in text:
+        raise ValueError("The description contains a NUL character")
     return DeliveryPayload(
         change_type=DeliveryChangeType.DESCRIPTION_UPDATE,
         entity_type=entity_type,
         entity_id=entity_id,
         data={
-            'table_fqn': table_fqn,
+            'table_fqn': '.'.join(parts),
             'column_name': column_name,
-            'description': description or None,
-            'previous': previous or None,
+            'description': text,
+            'previous': normalize_comment(previous),
         },
         user=user,
     )
@@ -585,8 +604,9 @@ class DeliveryService:
 
         statement = self._description_statement(payload)
         target = self._description_target(payload)
-        settings = get_settings()
-        if settings.DELIVERY_DIRECT_DRY_RUN:
+        # The service's settings, as the grant path reads them
+        settings = self._settings
+        if getattr(settings, 'DELIVERY_DIRECT_DRY_RUN', False):
             return DeliveryResult(
                 success=True, mode=DeliveryMode.DIRECT, change_type=payload.change_type,
                 entity_type=payload.entity_type, entity_id=payload.entity_id,
@@ -597,7 +617,7 @@ class DeliveryService:
             return self._description_failed(
                 payload, DeliveryMode.DIRECT, 'description_delivery_direct_unavailable',
                 'Workspace client not available', target=target)
-        warehouse_id = settings.DATABRICKS_WAREHOUSE_ID
+        warehouse_id = getattr(settings, 'DATABRICKS_WAREHOUSE_ID', None)
         if not warehouse_id:
             return self._description_failed(
                 payload, DeliveryMode.DIRECT, 'description_delivery_direct_no_warehouse',
@@ -623,9 +643,10 @@ class DeliveryService:
         One file per table or view (``descriptions/<fqn>.yaml``), holding its
         comment and its columns' comments, so the repository's history is the
         table's. An empty description removes the entry. Nothing is committed or
-        pushed, as for metric views. A file whose ``table`` names another table
-        (two names that map to one file name) is left alone:
-        ``description_delivery_file_conflict``.
+        pushed, as for metric views. Names compare case-insensitively, as in Unity
+        Catalog: the file keeps one entry per column, under the latest spelling. A
+        file that isn't this table's (another ``table``, or no mapping where one
+        is expected) is left alone: ``description_delivery_file_conflict``.
         """
         import yaml
 
@@ -649,18 +670,22 @@ class DeliveryService:
                 payload, mode, 'description_delivery_write_failed', 'Failed to read the file')
         if doc is None:
             doc = {}
-        if not isinstance(doc, dict) or doc.get('table', fqn) != fqn:
+        columns = doc.get('columns', {}) if isinstance(doc, dict) else None
+        if (
+            not isinstance(doc, dict)
+            or str(doc.get('table', fqn)).lower() != fqn.lower()
+            or not isinstance(columns, dict)
+        ):
             return self._description_failed(
                 payload, mode, 'description_delivery_file_conflict',
-                'The file holds another table', file=f"{DESCRIPTION_SUBDIR}/{filename}")
+                "The file is not this table's description file",
+                file=f"{DESCRIPTION_SUBDIR}/{filename}")
         doc['table'] = fqn
         if column:
-            columns = doc.get('columns')
-            columns = dict(columns) if isinstance(columns, dict) else {}
+            # One entry per column whatever its spelling
+            columns = {k: v for k, v in columns.items() if str(k).lower() != column.lower()}
             if text:
                 columns[column] = text
-            else:
-                columns.pop(column, None)
             if columns:
                 doc['columns'] = columns
             else:
@@ -792,6 +817,8 @@ class DeliveryService:
             verb = "Set" if payload.data.get('description') else "Remove"
             base += f"{verb} the Unity Catalog comment of {target}. Run:\n\n"
             base += self._description_statement(payload)
+            if payload.data.get('previous'):
+                base += f"\n\nPrevious description: {payload.data['previous']}"
         else:
             base += f"Change type: {payload.change_type.value}\n"
             base += f"Data: {payload.data}"

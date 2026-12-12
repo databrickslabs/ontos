@@ -42,7 +42,7 @@ import { Badge } from '@/components/ui/badge'
 import { ChevronsUpDown, Check, GitBranch, Pin, History } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import VersionSelector, { type EntityVersionRow } from '@/components/common/version-selector'
-import { ListItemSkeleton } from '@/components/common/list-view-skeleton'
+import { ListItemSkeleton, LoadingSkeleton } from '@/components/common/list-view-skeleton'
 
 // ---------------------------------------------------------------------------
 // Types
@@ -308,7 +308,9 @@ export function EntityVersionPicker({
             <CommandInput placeholder={t(`common:entityVersionPickerKinds.${entityKind}.search`)} />
             <CommandList>
               {loading ? (
-                <ListItemSkeleton count={3} height="h-9" className="space-y-1 p-1" />
+                <LoadingSkeleton label={t('common:entityVersionPicker.loading')}>
+                  <ListItemSkeleton count={3} height="h-9" className="space-y-1 p-1" />
+                </LoadingSkeleton>
               ) : (
                 <>
                   <CommandEmpty>

@@ -19,7 +19,7 @@ import { useToast } from '@/hooks/use-toast';
 import { useFormatLabel } from '@/lib/format-label';
 import { getOtherTypeName } from '@/lib/relationship-type';
 import type { RelationshipDefinition, EntityRelationships } from '@/types/ontology-schema';
-import { ListItemSkeleton, SkeletonLine } from '@/components/common/list-view-skeleton';
+import { ListItemSkeleton, LoadingSkeleton, SkeletonLine } from '@/components/common/list-view-skeleton';
 
 interface LinkCandidate {
   id: string;
@@ -408,7 +408,9 @@ function CandidateSearchStep({
 
       <div className="space-y-1.5">
         {isSearching ? (
-          <ListItemSkeleton count={3} height="h-14" className="space-y-1.5" />
+          <LoadingSkeleton label={t('common:lineageEditor.searching')}>
+            <ListItemSkeleton count={3} height="h-14" className="space-y-1.5" />
+          </LoadingSkeleton>
         ) : candidates.length === 0 ? (
           <div className="text-sm text-muted-foreground p-3">
             {t('common:lineageEditor.noCandidates')}

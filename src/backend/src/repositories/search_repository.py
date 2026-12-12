@@ -920,6 +920,16 @@ def _rrf(lists: Sequence[tuple[float, Dict[str, int]]], k: int) -> Dict[str, flo
     return scores
 
 
+def _feature_filter(db: Session, allowed_features: Optional[Iterable[str]]) -> List[str]:
+    """The feature list for the BM25 and semantic lists. A caller that applies no feature
+    filter (None, as keyword search allows) gets every feature in the index, so the
+    fused ranking is unrestricted like the keyword one; the lists themselves refuse None."""
+    if allowed_features is not None:
+        return list(allowed_features)
+    return [r[0] for r in db.execute(text(
+        "SELECT DISTINCT feature_id FROM search_documents WHERE feature_id IS NOT NULL"))]
+
+
 def _optional_list(db: Session, what: str, fn) -> List[tuple[str, float]]:
     """Run an optional ranked list (semantic, BM25) in a savepoint: if its SQL
     fails (an index or operator missing, a vector of the wrong size), the
@@ -988,14 +998,15 @@ def _fuse(
         if engine is not None and engine.has_bm25 and h.bm25_weight > 0:
             bm = _optional_list(db, "BM25", lambda: bm25_rank(
                 db, query, config=config, engine=engine, type_filter=type_filter, filters=filters,
-                allowed_features=allowed_features, allowed_ids_by_type=allowed_ids_by_type,
+                allowed_features=_feature_filter(db, allowed_features),
+                allowed_ids_by_type=allowed_ids_by_type,
                 types=types, limit=h.candidate_limit))
             lists.append((h.bm25_weight, {i: r for r, (i, _) in enumerate(bm, 1)}))
     if query_vector and h.vector_weight > 0:
         vec = _optional_list(db, "semantic", lambda: vector_rank(
             db, query_vector, config=config, engine=engine, type_filter=type_filter,
-            filters=filters, allowed_features=allowed_features, allowed_ids_by_type=allowed_ids_by_type,
-            types=types, limit=h.candidate_limit))
+            filters=filters, allowed_features=_feature_filter(db, allowed_features),
+            allowed_ids_by_type=allowed_ids_by_type, types=types, limit=h.candidate_limit))
         lists.append((h.vector_weight, {
             i: r for r, (i, _) in enumerate((x for x in vec if x[1] >= h.min_vector_similarity), 1)
         }))

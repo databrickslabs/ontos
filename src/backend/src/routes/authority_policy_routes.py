@@ -61,7 +61,9 @@ async def list_policies(
     include_history: bool = Query(False, description="Return every version instead of one row per family"),
     _: bool = Depends(PermissionChecker(FEATURE_ID, FeatureAccessLevel.READ_ONLY)),
 ):
-    return [manager.to_read_dict(db, p) for p in manager.list_policies(db, include_history=include_history)]
+    policies = manager.list_policies(db, include_history=include_history)
+    prefetch = manager.prefetch_policies(db, policies)
+    return [manager.to_read_dict(db, p, prefetch=prefetch) for p in policies]
 
 
 @router.post("/authority/policies", status_code=201)

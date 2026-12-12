@@ -20,6 +20,19 @@ class AuthorityRelationRepository(CRUDBase[AuthorityRelationDb, Dict[str, Any], 
     def __init__(self):
         super().__init__(AuthorityRelationDb)
 
+    def family_slugs(self, db: Session, *, family_ids: List[str]) -> Dict[str, str]:
+        """``{family id: slug}`` for the families in ``family_ids``, one query (the list view)."""
+        if not family_ids:
+            return {}
+        rows = db.execute(
+            select(AuthorityRelationDb.version_family_id, AuthorityRelationDb.slug)
+            .where(AuthorityRelationDb.version_family_id.in_(list(family_ids)), AuthorityRelationDb.slug.isnot(None))
+        ).all()
+        found: Dict[str, str] = {}
+        for family_id, slug in rows:
+            found.setdefault(family_id, slug)
+        return found
+
     def list_all(self, db: Session) -> List[AuthorityRelationDb]:
         stmt = select(AuthorityRelationDb).order_by(AuthorityRelationDb.updated_at.desc())
         return list(db.execute(stmt).scalars().all())
@@ -52,6 +65,17 @@ class AuthorityAffirmationRepository(CRUDBase[AuthorityAffirmationDb, Dict[str, 
     def __init__(self):
         super().__init__(AuthorityAffirmationDb)
 
+    def list_for_relations(self, db: Session, *, relation_ids: List[str]) -> List[AuthorityAffirmationDb]:
+        """The rows of several versions in one query (list views, #1294); ordered as ``list_for_relation``."""
+        if not relation_ids:
+            return []
+        stmt = (
+            select(AuthorityAffirmationDb)
+            .where(AuthorityAffirmationDb.relation_id.in_(list(relation_ids)))
+            .order_by(AuthorityAffirmationDb.sort_order.asc())
+        )
+        return list(db.execute(stmt).scalars().all())
+
     def list_for_relation(self, db: Session, *, relation_id: str) -> List[AuthorityAffirmationDb]:
         stmt = (
             select(AuthorityAffirmationDb)
@@ -73,6 +97,17 @@ class AuthorityCriterionRepository(CRUDBase[AuthorityCriterionDb, Dict[str, Any]
     def __init__(self):
         super().__init__(AuthorityCriterionDb)
 
+    def list_for_relations(self, db: Session, *, relation_ids: List[str]) -> List[AuthorityCriterionDb]:
+        """The rows of several versions in one query (list views, #1294); ordered as ``list_for_relation``."""
+        if not relation_ids:
+            return []
+        stmt = (
+            select(AuthorityCriterionDb)
+            .where(AuthorityCriterionDb.relation_id.in_(list(relation_ids)))
+            .order_by(AuthorityCriterionDb.display_order.asc())
+        )
+        return list(db.execute(stmt).scalars().all())
+
     def list_for_relation(self, db: Session, *, relation_id: str) -> List[AuthorityCriterionDb]:
         stmt = (
             select(AuthorityCriterionDb)
@@ -92,6 +127,17 @@ class AuthorityCriterionRepository(CRUDBase[AuthorityCriterionDb, Dict[str, Any]
 class AuthorityDnaRunRepository(CRUDBase[AuthorityDnaRunDb, Dict[str, Any], Dict[str, Any]]):
     def __init__(self):
         super().__init__(AuthorityDnaRunDb)
+
+    def list_for_relations(self, db: Session, *, relation_ids: List[str]) -> List[AuthorityDnaRunDb]:
+        """The rows of several versions in one query (list views, #1294); ordered as ``list_for_relation``."""
+        if not relation_ids:
+            return []
+        stmt = (
+            select(AuthorityDnaRunDb)
+            .where(AuthorityDnaRunDb.relation_id.in_(list(relation_ids)))
+            .order_by(AuthorityDnaRunDb.started_at.desc())
+        )
+        return list(db.execute(stmt).scalars().all())
 
     def list_for_relation(self, db: Session, *, relation_id: str, limit: int = 50) -> List[AuthorityDnaRunDb]:
         stmt = (
@@ -120,6 +166,17 @@ class AuthorityDecisionRepository(CRUDBase[AuthorityDecisionDb, Dict[str, Any], 
 class AuthorityResourceRefRepository(CRUDBase[AuthorityResourceRefDb, Dict[str, Any], Dict[str, Any]]):
     def __init__(self):
         super().__init__(AuthorityResourceRefDb)
+
+    def list_for_relations(self, db: Session, *, relation_ids: List[str]) -> List[AuthorityResourceRefDb]:
+        """The rows of several versions in one query (list views, #1294); ordered as ``list_for_relation``."""
+        if not relation_ids:
+            return []
+        stmt = (
+            select(AuthorityResourceRefDb)
+            .where(AuthorityResourceRefDb.relation_id.in_(list(relation_ids)))
+            .order_by(AuthorityResourceRefDb.field_path)
+        )
+        return list(db.execute(stmt).scalars().all())
 
     def list_for_relation(self, db: Session, *, relation_id: str) -> List[AuthorityResourceRefDb]:
         stmt = (
@@ -155,6 +212,17 @@ class AuthorityResourceRefRepository(CRUDBase[AuthorityResourceRefDb, Dict[str, 
 class AuthorityPrerequisiteRepository(CRUDBase[AuthorityPrerequisiteDb, Dict[str, Any], Dict[str, Any]]):
     def __init__(self):
         super().__init__(AuthorityPrerequisiteDb)
+
+    def list_for_relations(self, db: Session, *, relation_ids: List[str]) -> List[AuthorityPrerequisiteDb]:
+        """The rows of several versions in one query (list views, #1294); ordered as ``list_for_relation``."""
+        if not relation_ids:
+            return []
+        stmt = (
+            select(AuthorityPrerequisiteDb)
+            .where(AuthorityPrerequisiteDb.relation_id.in_(list(relation_ids)))
+            .order_by(AuthorityPrerequisiteDb.display_order, AuthorityPrerequisiteDb.prerequisite_family_slug)
+        )
+        return list(db.execute(stmt).scalars().all())
 
     def list_for_relation(self, db: Session, *, relation_id: str) -> List[AuthorityPrerequisiteDb]:
         """The edges this AR version requires, in the author's display order (the resolver walks them in that sequence)."""

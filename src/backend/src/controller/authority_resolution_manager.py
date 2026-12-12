@@ -375,6 +375,30 @@ class _ResolveCtx:
     equivalents: Dict[str, set] = field(default_factory=dict)
 
 
+class _ListPrefetch:
+    """What ``to_read_dict`` reads per row of a list, loaded once for the list (#1294).
+
+    Each table maps a relation id (or a team, project or policy id) to what the row reads.
+    ``prefetch_relations`` gives every listed row an entry, so the reads it covers don't run
+    per row. Absent entries fall back to the per-row read.
+    """
+
+    def __init__(self) -> None:
+        self.affs: Dict[str, list] = {}
+        self.criteria: Dict[str, list] = {}
+        self.prerequisites: Dict[str, list] = {}
+        self.refs: Dict[str, list] = {}
+        self.domains: Dict[str, list] = {}
+        self.tags: Dict[str, list] = {}
+        self.family_slugs: Dict[str, Optional[str]] = {}
+        self.teams: Dict[str, Optional[str]] = {}
+        self.projects: Dict[str, Optional[str]] = {}
+        self.runs: Dict[str, Any] = {}
+        self.policies: Dict[str, Any] = {}
+        self.prereq_targets: Dict[str, Any] = {}
+        self.shared_schema: Any = _UNSET
+
+
 class AuthorityResolutionManager(SearchableAsset):
     _adm = AuthorityAdmManager()
 
@@ -508,30 +532,45 @@ class AuthorityResolutionManager(SearchableAsset):
             "policy_clause_ref": getattr(c, "policy_clause_ref", None),
         }
 
-    def _stored_view(self, db: Session, relation: AuthorityRelationDb) -> Dict[str, Any]:
+    @staticmethod
+    def _rows(prefetch: Optional["_ListPrefetch"], attr: str, key: str, load: Callable[[], Any]) -> Any:
+        """The rows ``load`` reads, or the list prefetch's entry for ``key`` when it has one."""
+        if prefetch is not None:
+            table = getattr(prefetch, attr)
+            if key in table:
+                return table[key]
+        return load()
+
+    def _stored_view(self, db: Session, relation: AuthorityRelationDb,
+                     prefetch: Optional["_ListPrefetch"] = None) -> Dict[str, Any]:
         """The definition as it is stored (see ``authority_definition`` for what it covers)."""
-        criteria = [self._criterion_dict(c) for c in authority_criterion_repo.list_for_relation(
-            db, relation_id=relation.id)]
+        criteria = [self._criterion_dict(c) for c in self._rows(
+            prefetch, "criteria", relation.id,
+            lambda: authority_criterion_repo.list_for_relation(db, relation_id=relation.id))]
         prerequisites = [
             {"prerequisite_family_slug": e.prerequisite_family_slug,
              "required": e.required, "display_order": e.display_order}
-            for e in authority_prerequisite_repo.list_for_relation(db, relation_id=relation.id)
+            for e in self._rows(prefetch, "prerequisites", relation.id,
+                                lambda: authority_prerequisite_repo.list_for_relation(db, relation_id=relation.id))
         ]
         refs = [
             {**{k: getattr(r, k) for k in definition.RESOURCE_REF_KEYS},
              "mcp_result_pointer": r.mcp_result_pointer or "$"}
-            for r in authority_resource_ref_repo.list_for_relation(db, relation_id=relation.id)
+            for r in self._rows(prefetch, "refs", relation.id,
+                                lambda: authority_resource_ref_repo.list_for_relation(db, relation_id=relation.id))
         ]
         participants = [
             {k: getattr(a, k, None) for k in definition.PARTICIPANT_KEYS}
-            for a in authority_affirmation_repo.list_for_relation(db, relation_id=relation.id)
+            for a in self._rows(prefetch, "affs", relation.id,
+                                lambda: authority_affirmation_repo.list_for_relation(db, relation_id=relation.id))
         ]
         scalars = self._normal_scalars({k: getattr(relation, k, None) for k in ("name", *definition.DEFINITION_FIELDS)})
         return definition.definition_view(scalars, criteria, prerequisites, refs, participants)
 
-    def definition_hash(self, db: Session, relation: AuthorityRelationDb) -> str:
+    def definition_hash(self, db: Session, relation: AuthorityRelationDb,
+                        prefetch: Optional["_ListPrefetch"] = None) -> str:
         """The hash of the AR's current definition. Runs and affirmations store it."""
-        return definition.definition_hash(self._stored_view(db, relation))
+        return definition.definition_hash(self._stored_view(db, relation, prefetch=prefetch))
 
     def _incoming_view(
         self, db: Session, relation: AuthorityRelationDb, data: Dict[str, Any],
@@ -1750,14 +1789,18 @@ class AuthorityResolutionManager(SearchableAsset):
             })
 
     def list_prerequisites(
-        self, db: Session, relation: AuthorityRelationDb,
+        self, db: Session, relation: AuthorityRelationDb, prefetch: Optional["_ListPrefetch"] = None,
     ) -> List[Dict[str, Any]]:
         """The AR's declared prerequisites with each upstream slug resolved
         for display (name + status of the active family version)."""
-        edges = authority_prerequisite_repo.list_for_relation(db, relation_id=relation.id)
+        edges = self._rows(prefetch, "prerequisites", relation.id,
+                           lambda: authority_prerequisite_repo.list_for_relation(db, relation_id=relation.id))
         out: List[Dict[str, Any]] = []
         for e in edges:
-            target = self.resolve_relation_ref(db, e.prerequisite_family_slug)
+            if prefetch is not None and e.prerequisite_family_slug in prefetch.prereq_targets:
+                target = prefetch.prereq_targets[e.prerequisite_family_slug]
+            else:
+                target = self.resolve_relation_ref(db, e.prerequisite_family_slug)
             out.append({
                 "prerequisite_family_slug": e.prerequisite_family_slug,
                 "required": e.required,
@@ -2040,7 +2083,7 @@ class AuthorityResolutionManager(SearchableAsset):
         )
 
     def list_resource_refs(
-        self, db: Session, relation: AuthorityRelationDb,
+        self, db: Session, relation: AuthorityRelationDb, prefetch: Optional["_ListPrefetch"] = None,
     ) -> List[Dict[str, Any]]:
         """Flat read of the AR's declared refs for ``to_read_dict``.
 
@@ -2048,7 +2091,8 @@ class AuthorityResolutionManager(SearchableAsset):
         plus the last cached label. A live re-materialise happens inside
         :meth:`_resolve_internal` on every ``resolve`` call.
         """
-        rows = authority_resource_ref_repo.list_for_relation(db, relation_id=relation.id)
+        rows = self._rows(prefetch, "refs", relation.id,
+                          lambda: authority_resource_ref_repo.list_for_relation(db, relation_id=relation.id))
         return [
             {
                 "id": r.id,
@@ -2103,11 +2147,14 @@ class AuthorityResolutionManager(SearchableAsset):
         }
 
     @staticmethod
-    def _approvers(db: Session, relation_id: str) -> List[AuthorityAffirmationDb]:
+    def _approvers(db: Session, relation_id: str,
+                   prefetch: Optional["_ListPrefetch"] = None) -> List[AuthorityAffirmationDb]:
         """Only APPROVER participants count toward the affirmation gate; pure
         reviewers/interviewees do not. (is_approver defaults True for rows
         created before the reviewer/approver split.)"""
-        affs = authority_affirmation_repo.list_for_relation(db, relation_id=relation_id)
+        affs = AuthorityResolutionManager._rows(
+            prefetch, "affs", relation_id,
+            lambda: authority_affirmation_repo.list_for_relation(db, relation_id=relation_id))
         return [a for a in affs if a.required and getattr(a, "is_approver", True)]
 
     @staticmethod
@@ -2119,15 +2166,21 @@ class AuthorityResolutionManager(SearchableAsset):
             None,
         )
 
-    def _dna_is_current(self, db: Session, relation: AuthorityRelationDb, current_hash: Optional[str] = None) -> bool:
+    def _dna_is_current(self, db: Session, relation: AuthorityRelationDb, current_hash: Optional[str] = None,
+                        prefetch: Optional["_ListPrefetch"] = None) -> bool:
         """True when the version is measured and its latest successful run is on the current definition."""
         if relation.dna_magnitude is None:
             return False
-        run = self._latest_succeeded_run(db, relation.id)
-        expected = current_hash if current_hash is not None else self.definition_hash(db, relation)
+        if prefetch is not None and relation.id in prefetch.runs:
+            run = prefetch.runs[relation.id]
+        else:
+            run = self._latest_succeeded_run(db, relation.id)
+        expected = current_hash if current_hash is not None else self.definition_hash(db, relation, prefetch=prefetch)
         return run is not None and run.definition_hash == expected
 
-    def approval_state(self, db: Session, relation_id: str, current_hash: Optional[str] = None) -> Tuple[bool, List[str]]:
+    def approval_state(self, db: Session, relation_id: str, current_hash: Optional[str] = None,
+                       prefetch: Optional["_ListPrefetch"] = None,
+                       relation: Optional[AuthorityRelationDb] = None) -> Tuple[bool, List[str]]:
         """``(fully_affirmed, affirmation_functions)`` from one read of the affirmations.
 
         ``fully_affirmed``: every required approver has affirmed the current definition (the
@@ -2135,11 +2188,12 @@ class AuthorityResolutionManager(SearchableAsset):
         (business, technical, governance) with an affirmer of the current definition, each
         affirmer's function being their affirmation's ``role_category``.
         """
-        relation = authority_relation_repo.get(db, relation_id)
+        if relation is None:
+            relation = authority_relation_repo.get(db, relation_id)
         if relation is None:
             return False, []
-        approvers = self._approvers(db, relation_id)
-        current = current_hash if current_hash is not None else self.definition_hash(db, relation)
+        approvers = self._approvers(db, relation_id, prefetch=prefetch)
+        current = current_hash if current_hash is not None else self.definition_hash(db, relation, prefetch=prefetch)
         affirmed = [a for a in approvers if a.affirmed and a.definition_hash == current]
         fully = bool(approvers) and len(affirmed) == len(approvers)
         covered = {a.role_category for a in affirmed}
@@ -2843,9 +2897,13 @@ class AuthorityResolutionManager(SearchableAsset):
 
     # --------------------------------------------------- the shared ADM schema
 
-    def effective_schema(self, db: Session, relation: AuthorityRelationDb) -> Optional[str]:
-        """The ADM schema an AR reads: its own override, else the shared app setting."""
-        return relation.adm_schema_override or self._adm.shared_schema(db)
+    def effective_schema(self, db: Session, relation: AuthorityRelationDb,
+                         shared_schema: Any = _UNSET) -> Optional[str]:
+        """The ADM schema an AR reads: its own override, else the shared app setting (``shared_schema``
+        when the caller has it, the list view's prefetch)."""
+        if relation.adm_schema_override:
+            return relation.adm_schema_override
+        return self._adm.shared_schema(db) if shared_schema is _UNSET else shared_schema
 
     def _adm_query(self, sql: str, *, allow_truncated: bool = False) -> List[Dict[str, Any]]:
         """Run one ADM statement as the app service principal (polled, see ``adm_sql``).
@@ -3261,8 +3319,10 @@ class AuthorityResolutionManager(SearchableAsset):
 
     # --------------------------------------------------------- runtime gate
 
-    def _policy_citation(self, db: Session, relation: AuthorityRelationDb) -> Optional[Dict[str, Any]]:
-        return apol.AuthorityPolicyManager().citation(db, relation)
+    def _policy_citation(self, db: Session, relation: AuthorityRelationDb,
+                         prefetch: Optional["_ListPrefetch"] = None) -> Optional[Dict[str, Any]]:
+        policies = prefetch.policies if prefetch is not None else None
+        return apol.AuthorityPolicyManager().citation(db, relation, policies=policies)
 
     @staticmethod
     def _flat_domain_context(relation: AuthorityRelationDb) -> Dict[str, Any]:
@@ -4357,38 +4417,134 @@ class AuthorityResolutionManager(SearchableAsset):
 
     # --------------------------------------------------------- read assembly
 
-    def to_read_dict(self, db: Session, relation: AuthorityRelationDb, include_state: bool = True) -> Dict[str, Any]:
+    def _read_tags(self, db: Session, entity_id: str,
+                   prefetch: Optional["_ListPrefetch"] = None) -> List[Dict[str, Any]]:
+        """An AR's tags for its read (best-effort: a failed read is logged, never raised)."""
+        if prefetch is not None and entity_id in prefetch.tags:
+            return prefetch.tags[entity_id]
+        tags: List[Dict[str, Any]] = []
+        try:
+            from src.controller.tags_manager import TagsManager
+            for t in TagsManager().list_assigned_tags(db, entity_id=entity_id, entity_type=ENTITY_TYPE):
+                tags.append({
+                    "fully_qualified_name": getattr(t, "fully_qualified_name", None),
+                    "assigned_value": getattr(t, "assigned_value", None),
+                })
+        except Exception as e:  # pragma: no cover - tag read is best-effort
+            logger.warning(f"Could not read tags for AR {entity_id}: {e}")
+        return tags
+
+    def _named(self, db: Session, prefetch: Optional["_ListPrefetch"], table: str, model,
+               entity_id: Optional[str]) -> Optional[str]:
+        if prefetch is not None and entity_id and entity_id in getattr(prefetch, table):
+            return getattr(prefetch, table)[entity_id]
+        return self._name_of(db, model, entity_id)
+
+    @staticmethod
+    def _names_bulk(db: Session, model, ids) -> Dict[str, Optional[str]]:
+        ids = [i for i in ids if i]
+        if not ids:
+            return {}
+        return {row[0]: row[1] for row in db.query(model.id, model.name).filter(model.id.in_(ids)).all()}
+
+    def _tags_bulk(self, db: Session, ids: List[str]) -> Dict[str, List[Dict[str, Any]]]:
+        """The tags of several ARs in one query; best-effort like ``_read_tags``."""
+        try:
+            from src.controller.tags_manager import TagsManager
+            by_entity = TagsManager().list_assigned_tags_for_entities(
+                db, entity_ids=list(ids), entity_type=ENTITY_TYPE)
+        except Exception as e:  # pragma: no cover - tag read is best-effort
+            logger.warning(f"Could not read tags for {len(ids)} ARs: {e}")
+            return {}
+        return {
+            i: [{"fully_qualified_name": getattr(t, "fully_qualified_name", None),
+                 "assigned_value": getattr(t, "assigned_value", None)} for t in by_entity.get(i, [])]
+            for i in ids
+        }
+
+    def prefetch_relations(self, db: Session, relations: List[AuthorityRelationDb]) -> "_ListPrefetch":
+        """Load what ``to_read_dict`` reads per row, once for the whole list (#1294).
+
+        Every listed row gets an entry, so ``to_read_dict(..., prefetch=...)`` doesn't query
+        for it. The query count doesn't grow with the rows. Upstream prerequisites are
+        resolved once per distinct reference, so it grows with those, not with the rows.
+        """
+        pf = _ListPrefetch()
+        ids = [r.id for r in relations]
+        if not ids:
+            return pf
+
+        def grouped(rows, attr: str = "relation_id") -> Dict[str, list]:
+            table: Dict[str, list] = {i: [] for i in ids}
+            for row in rows:
+                table.setdefault(getattr(row, attr), []).append(row)
+            return table
+
+        pf.affs = grouped(authority_affirmation_repo.list_for_relations(db, relation_ids=ids))
+        pf.criteria = grouped(authority_criterion_repo.list_for_relations(db, relation_ids=ids))
+        pf.prerequisites = grouped(authority_prerequisite_repo.list_for_relations(db, relation_ids=ids))
+        pf.refs = grouped(authority_resource_ref_repo.list_for_relations(db, relation_ids=ids))
+        pf.prereq_targets = {
+            ref: self.resolve_relation_ref(db, ref)
+            for ref in {e.prerequisite_family_slug for rows in pf.prerequisites.values() for e in rows}
+        }
+        domains = entity_domain_repo.get_domains_for_entities(db, entity_type=ENTITY_TYPE, entity_ids=ids)
+        pf.domains = {i: domains.get(i, []) for i in ids}
+        pf.tags = self._tags_bulk(db, ids)
+        families = {(r.version_family_id or r.id) for r in relations if not r.slug}
+        if families:
+            found = authority_relation_repo.family_slugs(db, family_ids=list(families))
+            pf.family_slugs = {fam: found.get(fam) for fam in families}
+        pf.teams = self._names_bulk(db, TeamDb, {r.owner_team_id for r in relations if r.owner_team_id})
+        pf.projects = self._names_bulk(
+            db, ProjectDb, {r.project_id for r in relations if getattr(r, "project_id", None)})
+        measured = [r.id for r in relations if r.dna_magnitude is not None]
+        latest: Dict[str, Any] = {}
+        if measured:
+            for run in authority_dna_run_repo.list_for_relations(db, relation_ids=measured):
+                if run.status == "succeeded":
+                    latest.setdefault(run.relation_id, run)
+        pf.runs = {rid: latest.get(rid) for rid in measured}
+        pf.shared_schema = self._adm.shared_schema(db)
+        cited = {r.authority_policy_id for r in relations if getattr(r, "authority_policy_id", None)}
+        pf.policies = {p.id: p for p in authority_policy_repo.list_by_ids(db, ids=list(cited))} if cited else {}
+        return pf
+
+    def to_read_dict(self, db: Session, relation: AuthorityRelationDb, include_state: bool = True,
+                     prefetch: Optional["_ListPrefetch"] = None) -> Dict[str, Any]:
         """The AR as the API returns it. ``include_state=False`` (the list view) skips the
-        per-row lookups for ``editable`` (a family scan) and ``dna_current`` (the runs)."""
-        affs = authority_affirmation_repo.list_for_relation(db, relation_id=relation.id)
+        per-row lookups for ``editable`` (a family scan), ``dna_current`` (the runs) and the
+        basis problems. ``prefetch`` (see ``prefetch_relations``) answers a list's rows from
+        one load per table instead of one per row (#1294).
+        """
+        affs = self._rows(prefetch, "affs", relation.id,
+                          lambda: authority_affirmation_repo.list_for_relation(db, relation_id=relation.id))
         # Load criteria via the repo (not relation.criteria) so a create/update
         # response reflects rows just written in the same transaction.
-        criteria = authority_criterion_repo.list_for_relation(db, relation_id=relation.id)
-        domains = entity_domain_repo.get_domains_for_entity(db, entity_type=ENTITY_TYPE, entity_id=relation.id)
-        current_hash = self.definition_hash(db, relation)
-        fully_affirmed, functions = self.approval_state(db, relation.id, current_hash=current_hash)
-        dna_current = self._dna_is_current(db, relation, current_hash) if include_state else None
+        criteria = self._rows(prefetch, "criteria", relation.id,
+                              lambda: authority_criterion_repo.list_for_relation(db, relation_id=relation.id))
+        domains = self._rows(prefetch, "domains", relation.id,
+                             lambda: entity_domain_repo.get_domains_for_entity(
+                                 db, entity_type=ENTITY_TYPE, entity_id=relation.id))
+        current_hash = self.definition_hash(db, relation, prefetch=prefetch)
+        fully_affirmed, functions = self.approval_state(
+            db, relation.id, current_hash=current_hash, prefetch=prefetch, relation=relation)
+        dna_current = self._dna_is_current(db, relation, current_hash, prefetch=prefetch) if include_state else None
         # The slug is the family-level agent @id but physically lives on one
         # version row (new versions have none). Surface the family's slug on
         # every version so it stays visible as the stable identifier.
         family_slug = relation.slug
         if not family_slug:
             fam_id = getattr(relation, "version_family_id", None) or relation.id
-            for v in authority_relation_repo.get_family_versions(db, family_id=fam_id):
-                if v.slug:
-                    family_slug = v.slug
-                    break
+            if prefetch is not None and fam_id in prefetch.family_slugs:
+                family_slug = prefetch.family_slugs[fam_id]
+            else:
+                for v in authority_relation_repo.get_family_versions(db, family_id=fam_id):
+                    if v.slug:
+                        family_slug = v.slug
+                        break
         # Polymorphic tags (best-effort — never break the read).
-        tags: List[Dict[str, Any]] = []
-        try:
-            from src.controller.tags_manager import TagsManager
-            for t in TagsManager().list_assigned_tags(db, entity_id=relation.id, entity_type=ENTITY_TYPE):
-                tags.append({
-                    "fully_qualified_name": getattr(t, "fully_qualified_name", None),
-                    "assigned_value": getattr(t, "assigned_value", None),
-                })
-        except Exception as e:  # pragma: no cover - tag read is best-effort
-            logger.warning(f"Could not read tags for AR {relation.id}: {e}")
+        tags = self._read_tags(db, relation.id, prefetch)
         return {
             "id": relation.id,
             "slug": relation.slug,
@@ -4407,9 +4563,9 @@ class AuthorityResolutionManager(SearchableAsset):
             "change_summary": getattr(relation, "change_summary", None),
             "draft_owner_id": getattr(relation, "draft_owner_id", None),
             "owner_team_id": getattr(relation, "owner_team_id", None),
-            "owner_team_name": self._name_of(db, TeamDb, getattr(relation, "owner_team_id", None)),
+            "owner_team_name": self._named(db, prefetch, "teams", TeamDb, getattr(relation, "owner_team_id", None)),
             "project_id": getattr(relation, "project_id", None),
-            "project_name": self._name_of(db, ProjectDb, getattr(relation, "project_id", None)),
+            "project_name": self._named(db, prefetch, "projects", ProjectDb, getattr(relation, "project_id", None)),
             # Transient family size set by list_relations; absent on single reads.
             "version_count": getattr(relation, "_version_count", None),
             "actor_role": relation.actor_role,
@@ -4424,11 +4580,12 @@ class AuthorityResolutionManager(SearchableAsset):
             "justification_chain": relation.justification_chain,
             "authority_policy_id": getattr(relation, "authority_policy_id", None),
             "policy_clause_refs": getattr(relation, "policy_clause_refs", None) or [],
-            "policy": self._policy_citation(db, relation),
+            "policy": self._policy_citation(db, relation, prefetch=prefetch),
             "decision_logic": relation.decision_logic,
             "evidence_slice": relation.evidence_slice,
             "adm_schema_override": relation.adm_schema_override,
-            "adm_schema": self.effective_schema(db, relation),
+            "adm_schema": self.effective_schema(
+                db, relation, shared_schema=prefetch.shared_schema if prefetch is not None else _UNSET),
             "authority_basis_enforcement": getattr(relation, "authority_basis_enforcement", None),
             "basis_exception": getattr(relation, "basis_exception", None),
             "basis_problems": self.basis_problems(db, relation) if include_state else None,
@@ -4489,8 +4646,8 @@ class AuthorityResolutionManager(SearchableAsset):
                 }
                 for c in criteria
             ],
-            "prerequisites": self.list_prerequisites(db, relation),
-            "resource_refs": self.list_resource_refs(db, relation),
+            "prerequisites": self.list_prerequisites(db, relation, prefetch=prefetch),
+            "resource_refs": self.list_resource_refs(db, relation, prefetch=prefetch),
             "tags": tags,
             "created_at": relation.created_at,
             "updated_at": relation.updated_at,

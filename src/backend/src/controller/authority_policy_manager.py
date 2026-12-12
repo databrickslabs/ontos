@@ -37,6 +37,16 @@ logger = get_logger(__name__)
 ENTITY_TYPE = "authority_policy"
 FEATURE_ID = "authority-resolution"
 
+
+class PolicyListPrefetch:
+    """The rows ``AuthorityPolicyManager.to_read_dict`` reads per policy, for a whole list (#1294)."""
+
+    def __init__(self) -> None:
+        self.policies: Dict[str, Any] = {}
+        self.teams: Dict[str, Optional[str]] = {}
+        self.tags: Dict[str, List[Dict[str, Any]]] = {}
+        self.dependents: Dict[str, int] = {}
+
 # A new version starts with its own validity window; the rest is carried over.
 _COPY_FIELDS = ("policy_key", "title", "summary", "owner_team_id", "url", "clauses")
 _EDITABLE = ("title", "summary", "owner_team_id", "url", "valid_from", "valid_to", "clauses")
@@ -458,11 +468,18 @@ class AuthorityPolicyManager(SearchableAsset):
         policy = authority_policy_repo.get(db, policy_id) if policy_id else None
         return policy_ref_view(policy, at)
 
-    def citation(self, db: Session, relation: AuthorityRelationDb) -> Optional[Dict[str, Any]]:
-        """What an AR cites, for its read view and decision provenance (no documents)."""
+    def citation(self, db: Session, relation: AuthorityRelationDb,
+                 policies: Optional[Dict[str, Any]] = None) -> Optional[Dict[str, Any]]:
+        """What an AR cites, for its read view and decision provenance (no documents).
+
+        ``policies``: the cited policies by id, when a list has loaded them (#1294).
+        """
         if not getattr(relation, "authority_policy_id", None):
             return None
-        policy = authority_policy_repo.get(db, relation.authority_policy_id)
+        if policies is not None:
+            policy = policies.get(relation.authority_policy_id)
+        else:
+            policy = authority_policy_repo.get(db, relation.authority_policy_id)
         out: Dict[str, Any] = {
             "authority_policy_id": relation.authority_policy_id,
             "clause_refs": list(relation.policy_clause_refs or []),
@@ -478,16 +495,60 @@ class AuthorityPolicyManager(SearchableAsset):
         })
         return out
 
-    def to_read_dict(self, db: Session, policy: AuthorityPolicyDb) -> Dict[str, Any]:
-        parent = authority_policy_repo.get(db, policy.parent_policy_id) if policy.parent_policy_id else None
-        tags = []
+    def prefetch_policies(self, db: Session, policies: List[AuthorityPolicyDb]) -> "PolicyListPrefetch":
+        """Load what ``to_read_dict`` reads per policy, once for the list (#1294): the parent
+        versions, the owner teams, the tags and the dependent ARs. The query count doesn't
+        grow with the rows."""
+        pf = PolicyListPrefetch()
+        if not policies:
+            return pf
+        ids = [p.id for p in policies]
+        parent_ids = {p.parent_policy_id for p in policies if p.parent_policy_id}
+        loaded = {p.id: p for p in authority_policy_repo.list_by_ids(db, ids=list(parent_ids))} if parent_ids else {}
+        loaded.update({p.id: p for p in policies})
+        pf.policies = loaded
+        team_ids = {p.owner_team_id for p in policies if p.owner_team_id}
+        if team_ids:
+            pf.teams = {row[0]: row[1] for row in db.query(TeamDb.id, TeamDb.name).filter(TeamDb.id.in_(list(team_ids))).all()}
         try:
             from src.controller.tags_manager import TagsManager
-            tags = [{"fully_qualified_name": getattr(t, "fully_qualified_name", None),
-                     "assigned_value": getattr(t, "assigned_value", None)}
-                    for t in TagsManager().list_assigned_tags(db, entity_id=policy.id, entity_type=ENTITY_TYPE)]
+            by_entity = TagsManager().list_assigned_tags_for_entities(db, entity_ids=ids, entity_type=ENTITY_TYPE)
+            pf.tags = {i: [{"fully_qualified_name": getattr(t, "fully_qualified_name", None),
+                            "assigned_value": getattr(t, "assigned_value", None)} for t in by_entity.get(i, [])]
+                       for i in ids}
         except Exception:  # pragma: no cover - tags are best-effort
-            pass
+            pf.tags = {}
+        counted = authority_policy_repo.count_citing_relations(db, policy_ids=ids)
+        pf.dependents = {i: counted.get(i, 0) for i in ids}
+        return pf
+
+    def to_read_dict(self, db: Session, policy: AuthorityPolicyDb,
+                     prefetch: Optional["PolicyListPrefetch"] = None) -> Dict[str, Any]:
+        if not policy.parent_policy_id:
+            parent = None
+        elif prefetch is not None and policy.parent_policy_id in prefetch.policies:
+            parent = prefetch.policies[policy.parent_policy_id]
+        else:
+            parent = authority_policy_repo.get(db, policy.parent_policy_id)
+        if prefetch is not None and policy.id in prefetch.tags:
+            tags = prefetch.tags[policy.id]
+        else:
+            tags = []
+            try:
+                from src.controller.tags_manager import TagsManager
+                tags = [{"fully_qualified_name": getattr(t, "fully_qualified_name", None),
+                         "assigned_value": getattr(t, "assigned_value", None)}
+                        for t in TagsManager().list_assigned_tags(db, entity_id=policy.id, entity_type=ENTITY_TYPE)]
+            except Exception:  # pragma: no cover - tags are best-effort
+                pass
+        if prefetch is not None and policy.owner_team_id in prefetch.teams:
+            owner_team_name = prefetch.teams[policy.owner_team_id]
+        else:
+            owner_team_name = self._team_name(db, policy.owner_team_id)
+        if prefetch is not None and policy.id in prefetch.dependents:
+            dependent_count = prefetch.dependents[policy.id]
+        else:
+            dependent_count = len(authority_policy_repo.list_citing_relations(db, policy_ids=[policy.id]))
         view = policy_ref_view(policy)
         return {
             "id": policy.id,
@@ -501,13 +562,13 @@ class AuthorityPolicyManager(SearchableAsset):
             "title": policy.title,
             "summary": policy.summary,
             "owner_team_id": policy.owner_team_id,
-            "owner_team_name": self._team_name(db, policy.owner_team_id),
+            "owner_team_name": owner_team_name,
             "url": policy.url,
             "valid_from": _utc(policy.valid_from),
             "valid_to": _utc(policy.valid_to),
             "expired": view["expired"],
             "clauses": policy.clauses or [],
-            "dependent_count": len(authority_policy_repo.list_citing_relations(db, policy_ids=[policy.id])),
+            "dependent_count": dependent_count,
             "tags": tags,
             "created_by": policy.created_by,
             "created_at": policy.created_at,

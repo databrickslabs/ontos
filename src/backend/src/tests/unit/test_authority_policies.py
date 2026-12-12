@@ -78,7 +78,7 @@ TEMPLATE_CHECK = {
 
 def test_policy_ref_view_covers_every_state():
     none = apm.policy_ref_view(None)
-    assert none == {"cited": False, "valid_from": None, "valid_to": None, "expired": False}
+    assert none == {"cited": False, "valid_from": None, "valid_to": None, "expired": False, "not_yet_valid": False}
     open_ended = SimpleNamespace(valid_from=NOW - timedelta(days=2), valid_to=None)
     assert apm.policy_ref_view(open_ended)["expired"] is False
     current = SimpleNamespace(valid_from=NOW - timedelta(days=2), valid_to=NOW + timedelta(days=1))

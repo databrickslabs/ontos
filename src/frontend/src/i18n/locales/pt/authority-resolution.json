@@ -758,6 +758,8 @@
     },
     "errors": {
       "inUse": "A referência é citada por {{names}}. Remova primeiro essas citações.",
+      "conflict": "Esta referência de política conflita com uma existente ({{field}}).",
+      "invalid": "A referência de política tem um valor inválido ({{field}}).",
       "notFound": "Referência de política não encontrada."
     }
   },

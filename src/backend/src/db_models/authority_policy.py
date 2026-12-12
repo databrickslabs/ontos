@@ -8,7 +8,7 @@ The document itself stays where it is, and the AR's approvers check it there.
 
 References are **not enforced** (ARF 1.2.0, #1294 decision): an expired or
 superseded reference does not change what an AR decides. Validity is exposed to
-Compliance Checks as ``justification.*`` (see ``controller/authority_policy_manager``).
+Compliance Checks as ``policy_ref.*`` (see ``controller/authority_policy_manager``).
 
 Versions: each source-document version is its own row in a version family
 (``version_family_id``); ``parent_policy_id`` links a new version to the one it

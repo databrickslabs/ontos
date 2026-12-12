@@ -6,11 +6,15 @@ Provides CRUD operations for workflow definitions and execution management.
 
 import json
 from typing import Any, Callable, Collection, Dict, List, Optional, Union
+from concurrent.futures import ThreadPoolExecutor
+
 from fastapi import APIRouter, Body, Depends, HTTPException, Request, Query
+from fastapi.encoders import jsonable_encoder
+from fastapi.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
 from sqlalchemy.orm import Session
 
-from src.common.database import get_db
+from src.common.database import create_dedicated_session_factory, get_db, get_session_factory
 from src.common.dependencies import DBSessionDep, AuditManagerDep, AuditCurrentUserDep, get_notifications_manager
 from src.common.api_errors import CodedValueError
 from src.common.authorization import (
@@ -42,6 +46,7 @@ from src.db_models.compliance import CompliancePolicyDb
 from src.db_models.notifications import NotificationDb
 from src.db_models.process_workflows import WorkflowStepDb
 from src.models.process_workflows import (
+    ExecutionStatus,
     ProcessWorkflow,
     ProcessWorkflowCreate,
     ProcessWorkflowUpdate,
@@ -1187,6 +1192,121 @@ async def duplicate_workflow(
     return result
 
 
+# Manual runs started with wait=false (#1716): a few at a time, each on a
+# connection of a small engine of its own, so a long run neither waits for nor
+# holds the request pool (as the workflow scheduler, #941)
+_MANUAL_RUN_WORKERS = 4
+_manual_runs = ThreadPoolExecutor(max_workers=_MANUAL_RUN_WORKERS, thread_name_prefix='manual-run')
+_manual_run_factory = None
+
+
+def _submit_manual_run(fn, *args) -> None:
+    """Start ``fn`` on the manual-run workers; the caller has already answered."""
+    _manual_runs.submit(fn, *args)
+
+
+def _manual_run_session_factory():
+    """The session factory of the manual runs: a dedicated engine, or the app's in tests."""
+    global _manual_run_factory
+    if _manual_run_factory is None:
+        created = create_dedicated_session_factory(_MANUAL_RUN_WORKERS + 1, 'manual_workflow_runs')
+        if created is None:
+            return get_session_factory()
+        _manual_run_factory = created[0]
+    return _manual_run_factory
+
+
+def _accepted(content: Dict[str, Any], execution_id: str) -> JSONResponse:
+    """202 Accepted: the run carries on in the background; poll its execution (#1716)."""
+    return JSONResponse(
+        status_code=202,
+        content=jsonable_encoder(content),
+        headers={'Location': f'/api/workflows/executions/{execution_id}'},
+    )
+
+
+def _fail_stranded_execution(session: Session, execution_id: str) -> None:
+    """A background run that raised before it finished: mark its record failed, not running for ever."""
+    try:
+        session.rollback()
+        stored = workflow_execution_repo.get(session, execution_id)
+        if stored and stored.status in (ExecutionStatus.PENDING.value, ExecutionStatus.RUNNING.value):
+            stored.status = ExecutionStatus.FAILED.value
+            stored.error_message = "The run stopped unexpectedly. See the server log."
+            stored.finished_at = utc_now()
+            session.commit()
+    except Exception:
+        logger.exception("Could not mark background execution %s failed", execution_id)
+
+
+def _run_manual_execution_in_background(
+    workflow, execution_id: str, entity: Dict[str, Any], entity_type: str, entity_id: str,
+    entity_name: Optional[str], user_email: Optional[str], trigger_context: Optional[TriggerContext],
+) -> None:
+    """Run the steps of a manual execution recorded by the 202 answer, on its own session (#1716)."""
+    session = _manual_run_session_factory()()
+    try:
+        WorkflowExecutor(session).execute_workflow(
+            workflow=workflow, entity=entity, entity_type=entity_type, entity_id=entity_id,
+            entity_name=entity_name, user_email=user_email, trigger_context=trigger_context,
+            execution_id=execution_id,
+        )
+    except Exception:
+        logger.exception("Background execution %s failed", execution_id)
+        _fail_stranded_execution(session, execution_id)
+    finally:
+        session.close()
+
+
+def _run_retry_in_background(
+    workflow_id: str, execution_id: str, entity: Dict[str, Any], entity_type: str, entity_id: str,
+    entity_name: Optional[str], user_email: Optional[str], trigger_context: Optional[TriggerContext],
+) -> None:
+    """Re-run a reset execution's steps on its own session (#1716)."""
+    session = _manual_run_session_factory()()
+    try:
+        workflow = process_workflow_repo.get(session, workflow_id)
+        WorkflowExecutor(session).execute_workflow(
+            workflow, entity, entity_type=entity_type, entity_id=entity_id,
+            entity_name=entity_name, user_email=user_email, trigger_context=trigger_context,
+            execution_id=execution_id,
+        )
+    except Exception:
+        logger.exception("Background retry of execution %s failed", execution_id)
+        _fail_stranded_execution(session, execution_id)
+    finally:
+        session.close()
+
+
+def _resume_in_background(
+    execution_id: str, approved: bool, message: Optional[str], reason: Optional[str],
+    user_email: Optional[str], decided_step: Optional[str], open_before: Any,
+) -> None:
+    """Resume a paused execution and close its approval notices, on its own session (#1716)."""
+    session = _manual_run_session_factory()()
+    try:
+        result = WorkflowExecutor(session).resume_workflow(
+            execution_id=execution_id,
+            step_result=approved,
+            result_data={
+                'message': message,
+                'reason': reason,
+                'decision': 'approved' if approved else 'rejected',
+            },
+            user_email=user_email,
+        )
+        if result:
+            _mark_step_notifications_handled(
+                session, execution_id, decided_step, approved, user_email, only_ids=open_before,
+            )
+            session.commit()
+    except Exception:
+        logger.exception("Background resume of execution %s failed", execution_id)
+        _fail_stranded_execution(session, execution_id)
+    finally:
+        session.close()
+
+
 @router.post("/{workflow_id}/execute", response_model=WorkflowExecution)
 async def execute_workflow(
     request: Request,
@@ -1201,8 +1321,15 @@ async def execute_workflow(
     executor: WorkflowExecutor = Depends(get_workflow_executor),
     auth_manager: AuthorizationManager = Depends(get_auth_manager),
     _: bool = Depends(PermissionChecker('settings-workflows', FeatureAccessLevel.READ_WRITE)),
+    wait: bool = Query(True, description="False: start the run in the background and answer 202 Accepted with the execution (poll GET /executions/{id})"),
 ) -> WorkflowExecution:
-    """Manually execute a workflow."""
+    """Manually execute a workflow.
+
+    ``wait=true`` (the default) runs it and answers with the finished execution.
+    ``wait=false`` records the run and answers ``202 Accepted`` with the
+    execution as it is then (``running``); its steps carry on in the background,
+    so a long run doesn't hold the request open (#1716).
+    """
     workflow = manager.get_workflow(workflow_id)
     if not workflow:
         raise HTTPException(status_code=404, detail="Workflow not found")
@@ -1218,6 +1345,27 @@ async def execute_workflow(
         trigger_type=TriggerType.MANUAL,
         user_email=user_email,
     )
+
+    if not wait:
+        pending = executor.start_execution_record(
+            workflow, trigger_context=trigger_context, triggered_by=user_email,
+        )
+        _submit_manual_run(
+            _run_manual_execution_in_background,
+            workflow, pending.id,
+            {'id': entity_id, 'name': entity_name, 'type': entity_type.value},
+            entity_type.value, entity_id, entity_name, user_email, trigger_context,
+        )
+        audit_manager.log_action(
+            db=db,
+            username=current_user.username if current_user else 'unknown',
+            ip_address=request.client.host if request.client else None,
+            feature='process-workflows',
+            action='EXECUTE',
+            success=True,
+            details={'workflow_id': workflow_id, 'execution_id': pending.id, 'entity_type': entity_type.value, 'entity_id': entity_id, 'background': True}
+        )
+        return _accepted(pending.model_dump(mode='json'), pending.id)
     
     # Off the event loop: a step can run for minutes (an evaluate_asset_maturity
     # step waits for its bulk run), and other requests must not wait for it
@@ -1415,6 +1563,7 @@ async def resume_workflow_execution(
     current_user: AuditCurrentUserDep,
     executor: WorkflowExecutor = Depends(get_workflow_executor),
     _: bool = Depends(PermissionChecker('settings-workflows', FeatureAccessLevel.READ_WRITE)),
+    wait: bool = Query(True, description="False: resume in the background and answer 202 Accepted (poll GET /executions/{id})"),
 ) -> Dict[str, Any]:
     """Resume a paused workflow execution after approval decision.
     
@@ -1463,6 +1612,32 @@ async def resume_workflow_execution(
         decided_step = _pending_step_id(db, execution_id)
         # Open before the resume: a loop-back into this step opens a new round
         open_before = open_approval_ids(db, execution_id)
+
+        if not wait:
+            stored = workflow_execution_repo.get(db, execution_id)
+            if stored is None or stored.status != ExecutionStatus.PAUSED.value:
+                raise HTTPException(
+                    status_code=404,
+                    detail="Execution not found or not in paused state"
+                )
+            _submit_manual_run(
+                _resume_in_background, execution_id, approved, message, reason,
+                user_email, decided_step, open_before,
+            )
+            audit_manager.log_action(
+                db=db,
+                username=current_user.username if current_user else 'unknown',
+                ip_address=request.client.host if request.client else None,
+                feature='process-workflows',
+                action='RESUME_EXECUTION',
+                success=True,
+                details={'execution_id': execution_id, 'approved': approved, 'background': True}
+            )
+            return _accepted({
+                'execution_id': execution_id,
+                'status': ExecutionStatus.RUNNING.value,
+                'message': 'Execution resume started',
+            }, execution_id)
 
         # Resume the workflow, off the event loop (the steps after it can be long)
         result = await run_in_threadpool(
@@ -2645,6 +2820,7 @@ async def retry_execution(
     executor: WorkflowExecutor = Depends(get_workflow_executor),
     auth_manager: AuthorizationManager = Depends(get_auth_manager),
     _: bool = Depends(PermissionChecker('process-workflows', FeatureAccessLevel.ADMIN)),
+    wait: bool = Query(True, description="False: re-run in the background and answer 202 Accepted (poll GET /executions/{id})"),
 ) -> Dict[str, Any]:
     """Retry a failed workflow execution from the beginning.
     
@@ -2685,6 +2861,27 @@ async def retry_execution(
 
         # Get entity data from trigger context
         entity_data = trigger_data.get('entity_data', {}) or {}
+
+        if not wait:
+            _submit_manual_run(
+                _run_retry_in_background, workflow.id, execution_id, entity_data,
+                trigger_data.get('entity_type', 'unknown'), trigger_data.get('entity_id', ''),
+                trigger_data.get('entity_name'), trigger_data.get('user_email'), trigger_context,
+            )
+            audit_manager.log_action(
+                db=db,
+                username=current_user.username if current_user else 'unknown',
+                ip_address=request.client.host if request.client else None,
+                feature='process-workflows',
+                action='RETRY_EXECUTION',
+                success=True,
+                details={'execution_id': execution_id, 'background': True}
+            )
+            return _accepted({
+                'execution_id': execution_id,
+                'status': ExecutionStatus.RUNNING.value,
+                'message': 'Execution retry started',
+            }, execution_id)
 
         # Off the event loop, as a manual run (execute_workflow route)
         result = await run_in_threadpool(

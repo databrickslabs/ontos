@@ -559,7 +559,7 @@ export default function Workflows() {
     
     setIsActionInProgress(true);
     try {
-      const response = await apiPost<{ message: string }>(`/api/workflows/executions/${execution.id}/retry`, {});
+      const response = await apiPost<{ message: string }>(`/api/workflows/executions/${execution.id}/retry?wait=false`, {});
       if (response.data) {
         toast({
           title: t('common:toast.success'),
@@ -621,7 +621,7 @@ export default function Workflows() {
     setIsActionInProgress(true);
     try {
       const response = await apiPost<{ message: string }>(
-        `/api/workflows/executions/${execution.id}/resume`,
+        `/api/workflows/executions/${execution.id}/resume?wait=false`,
         { approved: true, message: t('workflows:view.messages.forceApprovedByAdmin') }
       );
       if (response.error) {
@@ -663,7 +663,7 @@ export default function Workflows() {
     setIsActionInProgress(true);
     try {
       const response = await apiPost<{ message: string }>(
-        `/api/workflows/executions/${execution.id}/resume`,
+        `/api/workflows/executions/${execution.id}/resume?wait=false`,
         { approved: false, message: t('workflows:view.messages.forceRejectedByAdmin') }
       );
       if (response.error) {
@@ -891,7 +891,7 @@ export default function Workflows() {
 
     try {
       const results = await Promise.allSettled(
-        retriable.map(e => apiPost<{ message: string }>(`/api/workflows/executions/${e.id}/retry`, {}))
+        retriable.map(e => apiPost<{ message: string }>(`/api/workflows/executions/${e.id}/retry?wait=false`, {}))
       );
       const successes = results.filter(r => r.status === 'fulfilled').length;
       const failures = results.filter(r => r.status === 'rejected').length;

@@ -4215,6 +4215,28 @@ class WorkflowExecutor:
                 require_all = False
         return require_all is True or str(require_all).strip().lower() == 'true'
 
+    def start_execution_record(
+        self,
+        workflow: ProcessWorkflow,
+        *,
+        trigger_context: Optional[TriggerContext],
+        triggered_by: Optional[str],
+    ) -> WorkflowExecution:
+        """Record a manual run before its steps run, so the caller has its id (#1716).
+
+        The steps run later through ``execute_workflow(..., execution_id=...)``,
+        which reuses the record (as a retry does).
+        """
+        db_execution = workflow_execution_repo.create(
+            self._db,
+            WorkflowExecutionCreate(
+                workflow_id=workflow.id,
+                trigger_context=trigger_context,
+                triggered_by=triggered_by,
+            ),
+        )
+        return self._db_to_model(db_execution, workflow.name)
+
     def paused_at_required_approval(self, execution_id: str) -> bool:
         """Whether the execution waits at a ``require_all`` approval step,
         which only its approvers decide (#1119)."""

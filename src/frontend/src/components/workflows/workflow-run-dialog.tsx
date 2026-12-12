@@ -6,7 +6,7 @@
  * the resulting execution. Types that have a list endpoint get a picker; the
  * rest take the entity id as text.
  */
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Loader2, Play } from 'lucide-react';
 
@@ -72,6 +72,15 @@ function toOptions(raw: unknown): EntityOption[] {
     .filter((o): o is EntityOption => o !== null);
 }
 
+/** How often the run dialog asks for the execution while it runs (#1716). */
+const RUN_POLL_MS = 1500;
+
+/** Failed polls in a row before the dialog stops following the run. */
+const RUN_POLL_FAILURES = 5;
+
+/** A run in progress; a paused one waits for an approver, so it isn't followed. */
+const isRunningStatus = (status?: string) => status === 'pending' || status === 'running';
+
 export interface WorkflowRunDialogProps {
   workflow: ProcessWorkflow | null;
   open: boolean;
@@ -91,6 +100,9 @@ export function WorkflowRunDialog({
 }: WorkflowRunDialogProps) {
   const { t } = useTranslation(['workflows', 'common']);
   const { get, post } = useApi();
+  // The latest onExecuted, so the follow-up poll doesn't restart when the parent re-renders
+  const onExecutedRef = useRef(onExecuted);
+  onExecutedRef.current = onExecuted;
   const { toast } = useToast();
   const defaultWorkflowText = useDefaultWorkflowText();
 
@@ -108,6 +120,8 @@ export function WorkflowRunDialog({
   const [isRunning, setIsRunning] = useState(false);
   const [runError, setRunError] = useState<string | null>(null);
   const [result, setResult] = useState<WorkflowExecution | null>(null);
+  // Failed polls of the running execution in a row (#1716)
+  const [pollFailures, setPollFailures] = useState(0);
 
   // Reset whenever the dialog opens for a workflow.
   useEffect(() => {
@@ -167,6 +181,8 @@ export function WorkflowRunDialog({
     setRunError(null);
     const params = new URLSearchParams({ entity_type: entityType, entity_id: entityId.trim() });
     if (entityName.trim()) params.set('entity_name', entityName.trim());
+    // wait=false: the run is recorded and answered 202 at once; it's followed below
+    params.set('wait', 'false');
     const res = await post<WorkflowExecution>(
       `/api/workflows/${encodeURIComponent(workflow.id)}/execute?${params.toString()}`,
       {},
@@ -188,8 +204,33 @@ export function WorkflowRunDialog({
       return;
     }
     setResult(res.data);
-    onExecuted?.(res.data);
+    onExecutedRef.current?.(res.data);
   };
+
+  // Follow the run until it finishes (or waits for an approver): poll its execution.
+  // A failed poll is tried again; after RUN_POLL_FAILURES in a row the follow stops.
+  useEffect(() => {
+    if (!result || !isRunningStatus(result.status)) return;
+    if (pollFailures >= RUN_POLL_FAILURES) return;
+    let cancelled = false;
+    const timer = setTimeout(async () => {
+      const res = await get<WorkflowExecution>(
+        `/api/workflows/executions/${encodeURIComponent(result.id)}`,
+      );
+      if (cancelled) return;
+      if (res.error || !res.data) {
+        setPollFailures((n) => n + 1);
+        return;
+      }
+      setPollFailures(0);
+      setResult(res.data);
+      if (!isRunningStatus(res.data.status)) onExecutedRef.current?.(res.data);
+    }, RUN_POLL_MS);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [result, get, pollFailures]);
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -201,6 +242,9 @@ export function WorkflowRunDialog({
 
         {result ? (
           <div className="space-y-3 py-2" data-testid="run-result">
+            {pollFailures >= RUN_POLL_FAILURES && (
+              <p className="text-sm text-destructive" role="alert">{t('workflows:runDialog.failed')}</p>
+            )}
             <div className="flex items-center gap-2">
               <span className="text-sm font-medium">{t('workflows:runDialog.resultStatus')}</span>
               <Badge variant={result.status === 'failed' ? 'destructive' : 'default'}>

@@ -397,3 +397,12 @@ def test_a_push_waits_for_a_running_sync(client, service, cloned, monkeypatch):
 
     assert pushing.is_set()
     assert responses[0].status_code == 200, responses[0].text
+
+
+def test_a_shared_file_name_the_delivery_did_not_write_is_left_alone(service, cloned, records, db_session):
+    (cloned.repo_dir / 'config' / 'domains.yaml').write_text('- name: our own list\n')
+
+    result = service.sync_all(db_session)
+
+    assert 'config/domains.yaml' not in result.deleted
+    assert (cloned.repo_dir / 'config' / 'domains.yaml').exists()

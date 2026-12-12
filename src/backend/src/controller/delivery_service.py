@@ -424,6 +424,8 @@ class DeliveryService:
         return result
 
     def _sync_type(self, db: Any, file_model: Any, fetcher: Any, result: SyncResult) -> None:
+        from src.file_models.legacy_migration import is_legacy_file
+
         git = self._git_service
         subdir = file_model.SUBDIRECTORY
         kind = file_model.ENTITY_TYPE
@@ -485,6 +487,8 @@ class DeliveryService:
             if filename == file_model.LEGACY_SHARED_FILENAME:
                 if kept_ids:
                     continue  # it may still hold a record that wasn't written
+                if not is_legacy_file(git, filename, subdir):
+                    continue  # a file of that name the delivery didn't write
             else:
                 holder = self._file_holder(filename, subdir, kind)
                 if holder is None and not self._holds_kind(filename, subdir, kind):

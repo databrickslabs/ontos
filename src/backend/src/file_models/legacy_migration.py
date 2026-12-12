@@ -58,7 +58,7 @@ def migrate_legacy_shared_files(git_service: Any, db: Session) -> LegacyMigratio
         subdir = file_model.SUBDIRECTORY
         if not git_service.has_file(legacy, subdir=subdir):
             continue
-        if not _is_legacy_file(git_service, legacy, subdir):
+        if not is_legacy_file(git_service, legacy, subdir):
             logger.info("Leaving %s/%s alone: not a shared file the delivery wrote", subdir, legacy)
             continue
         written = _write_records(git_service, db, file_model, records, result)
@@ -75,7 +75,7 @@ def migrate_legacy_shared_files(git_service: Any, db: Session) -> LegacyMigratio
     return result
 
 
-def _is_legacy_file(git_service: Any, filename: str, subdir: str) -> bool:
+def is_legacy_file(git_service: Any, filename: str, subdir: str) -> bool:
     """Does ``filename`` look like a shared file the delivery wrote before #255?"""
     try:
         text = git_service.load_text(filename, subdir=subdir)

@@ -165,17 +165,24 @@ class NotificationRepository(CRUDBase[NotificationDb, NotificationCreate, Notifi
         ).order_by(*newest_first).limit(history_limit).all()
         return pending + history
 
-    def group_recipient_names(self, db: Session) -> List[str]:
-        """The groups notifications are addressed to (``group:<name>``), each once.
+    def group_recipient_names(self, db: Session, *, history_limit: int) -> List[str]:
+        """The groups the bell's rows may be addressed to (``group:<name>``), each once.
 
         The bell asks the workspace whether the user is in them (#1789): the token's
-        groups name only the user's direct groups.
+        groups name only the user's direct groups. Only the groups of rows the bell can
+        list: every pending actionable row, and the newest ``history_limit`` of the
+        group-addressed rest, so the history doesn't grow the lookups (or the scan).
         """
-        rows = db.query(NotificationDb.recipient).filter(
-            func.lower(NotificationDb.recipient).like('group:%'),
+        is_group = func.lower(NotificationDb.recipient).like('group:%')
+        pending = db.query(NotificationDb.recipient).filter(
+            is_group, _is_pending_actionable(),
         ).distinct().all()
+        recent = db.query(NotificationDb.recipient).filter(
+            is_group, not_(_is_pending_actionable()), not_(_is_decided_approval()),
+        ).order_by(NotificationDb.created_at.desc()).limit(history_limit).all()
         names = {
-            row[0][len('group:'):].strip() for row in rows if row[0] and row[0][len('group:'):].strip()
+            row[0][len('group:'):].strip() for row in [*pending, *recent]
+            if row[0] and row[0][len('group:'):].strip()
         }
         return sorted(names, key=str.lower)
 

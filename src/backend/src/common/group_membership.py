@@ -12,9 +12,11 @@ of a group are read from the workspace, with the app's own client:
 - a user member is read with ``ws.users.get(id)`` for its user name and emails.
 
 Results are cached (``MEMBERS_TTL_SECONDS``), so the bell and the approval check
-don't read the workspace on every call. A group that can't be read is "unknown"
-(``None``), cached for a shorter time (``FAILURE_TTL_SECONDS``): it grants nothing,
-and the workspace isn't asked again on every check while it is unreachable.
+don't read the workspace on every call: a change of membership in the workspace counts
+within ``MEMBERS_TTL_SECONDS``. A group that can't be read is "unknown" (``None``),
+cached for a shorter time (``FAILURE_TTL_SECONDS``): it grants nothing, and the
+workspace isn't asked again on every check while it is unreachable. A group read in
+part (a member or nested group failed) keeps the members found, for the shorter time.
 """
 
 import threading
@@ -46,6 +48,9 @@ class GroupMembers:
     identities: FrozenSet[str]
     # Display names of the groups nested in it (any depth)
     nested_groups: Tuple[str, ...] = ()
+    # False when a member or a nested group couldn't be read: the members found
+    # count, and the group is read again after FAILURE_TTL_SECONDS
+    complete: bool = True
 
 
 def scim_quote(value: str) -> str:
@@ -115,7 +120,7 @@ class GroupDirectory:
                 return None
         result = self._load(name)
         with self._lock:
-            ttl = self._ttl if result is not None else self._failure_ttl
+            ttl = self._ttl if result is not None and result.complete else self._failure_ttl
             self._cache[key] = (self._clock() + ttl, result)
         return result
 
@@ -167,9 +172,10 @@ class GroupDirectory:
         except Exception:
             logger.warning("Failed to look up group %s", group_name, exc_info=True)
             return None
+        # Only the group of that exact name (ignoring case): never another one
         group = next(
             (g for g in found if str(getattr(g, 'display_name', '') or '').lower() == group_name.lower()),
-            found[0] if found else None,
+            None,
         )
         if group is None or not getattr(group, 'id', None):
             logger.info("Group %s not found in the workspace", group_name)
@@ -178,18 +184,20 @@ class GroupDirectory:
         identities = set()
         nested: List[str] = []
         visited = {str(group.id)}
-        self._collect(ws, group, 0, visited, user_names, identities, nested)
+        failures: List[str] = []
+        self._collect(ws, group, 0, visited, user_names, identities, nested, failures)
         return GroupMembers(
             display_name=str(getattr(group, 'display_name', None) or group_name),
             group_id=str(group.id),
             user_names=tuple(user_names),
             identities=frozenset(identities),
             nested_groups=tuple(nested),
+            complete=not failures,
         )
 
     def _collect(
         self, ws: Any, group: Any, depth: int, visited: set,
-        user_names: List[str], identities: set, nested: List[str],
+        user_names: List[str], identities: set, nested: List[str], failures: List[str],
     ) -> None:
         for member in getattr(group, 'members', None) or []:
             member_id = str(getattr(member, 'value', None) or '').strip()
@@ -198,7 +206,9 @@ class GroupDirectory:
             kind = _ref_kind(member)
             if kind == 'serviceprincipals':
                 continue
-            if kind != 'groups' and self._add_user(ws, member_id, user_names, identities, group, kind):
+            if kind != 'groups' and self._add_user(
+                ws, member_id, user_names, identities, group, kind, failures,
+            ):
                 continue
             if kind not in (None, 'groups'):
                 continue
@@ -219,18 +229,19 @@ class GroupDirectory:
                     "Failed to read a group nested in %s", getattr(group, 'display_name', None),
                     exc_info=True,
                 )
+                failures.append(member_id)
                 continue
             if child is None:
                 continue
             child_name = getattr(child, 'display_name', None)
             if child_name:
                 nested.append(str(child_name))
-            self._collect(ws, child, depth + 1, visited, user_names, identities, nested)
+            self._collect(ws, child, depth + 1, visited, user_names, identities, nested, failures)
 
     @staticmethod
     def _add_user(
         ws: Any, member_id: str, user_names: List[str], identities: set,
-        group: Any, kind: Optional[str],
+        group: Any, kind: Optional[str], failures: List[str],
     ) -> bool:
         """Add the user ``member_id``; ``False`` when it isn't a user that could be read."""
         try:
@@ -241,6 +252,7 @@ class GroupDirectory:
                     "Failed to resolve a member of group %s", getattr(group, 'display_name', None),
                     exc_info=True,
                 )
+                failures.append(member_id)
                 return True
             return False
         user_name = str(getattr(user, 'user_name', None) or '').strip() if user else ''

@@ -37,6 +37,15 @@ def _unquote(value: str) -> str:
     return re.sub(r'\\(.)', r'\1', value)
 
 
+def _member(value: str) -> str:
+    """A member as ``user:<name>`` / ``group:<name>``; anything else is an error."""
+    kind, sep, name = str(value).strip().partition(':')
+    kind = kind.strip().lower()
+    if not sep or kind not in ('user', 'group') or not name.strip():
+        raise ValueError(f'Mock directory: a member is user:<name> or group:<name>, not {value!r}')
+    return f'{kind}:{name.strip()}'
+
+
 class MockDirectory:
     """Users and groups for the mock client, from a JSON document."""
 
@@ -54,7 +63,7 @@ class MockDirectory:
             name = str(raw['displayName']).strip()
             self._groups[str(raw.get('id') or f'g-{name.lower()}')] = {
                 'displayName': name,
-                'members': list(raw.get('members') or []),
+                'members': [_member(m) for m in raw.get('members') or []],
             }
         # Users named only as members exist too
         for group in self._groups.values():

@@ -85,6 +85,7 @@ class _RecipientMembership:
         self._identities = {
             str(v).strip().lower() for v in (user_info.email, user_info.username) if v
         }
+        self._email = str(user_info.email or '').strip().lower()
         # Role ids are UUIDs, notifications store the text form
         self.role_by_id: Dict[str, Any] = {str(role.id): role for role in roles}
         self._role_by_name: Dict[str, Any] = {}
@@ -100,9 +101,12 @@ class _RecipientMembership:
         if self._groups.intersection(role.assigned_groups or []):
             return True
         users = {str(u).strip().lower() for u in (getattr(role, 'assigned_users', None) or [])}
-        # An email in ``assigned_groups`` names that user (see ``role_matches``)
-        users |= {str(g).strip().lower() for g in (role.assigned_groups or []) if g and '@' in str(g)}
-        return bool(self._identities.intersection(users))
+        if self._identities.intersection(users):
+            return True
+        # The user's email in ``assigned_groups`` names that user (see ``role_matches``)
+        return bool(self._email) and self._email in {
+            str(g).strip().lower() for g in (role.assigned_groups or []) if g
+        }
 
     def member_of(self, role: Any) -> bool:
         """Assigned to the role; a role nobody is assigned to: the admins."""
@@ -115,16 +119,16 @@ class _RecipientMembership:
         as ``user:<x>``)."""
         return bool(recipient) and principal_identity(recipient) in self._identities
 
-    def in_group(self, name: Optional[str]) -> bool:
+    def in_group(self, name: Optional[str], *, directory: bool = True) -> bool:
         """Whether the user is a member of the group ``name`` (ignoring case): by the
-        token groups, else by the workspace's members of the group (any depth)."""
+        token groups, else (``directory``) by the workspace's members of the group,
+        at any depth."""
         if not name or not name.strip():
             return False
         key = name.strip().lower()
         if key in self._group_names:
             return True
-        # An email is a user, not a group: a bare recipient is tried as a group name
-        if self._directory is None or '@' in key:
+        if self._directory is None or not directory:
             return False
         if key not in self._directory_checked:
             self._directory_checked[key] = self._directory.is_member(self._identities, key)
@@ -181,8 +185,9 @@ class _RecipientMembership:
         role = self.role_of(recipient, recipient_role_id)
         if role is not None:
             return self.member_of(role)
-        # A bare group name (stored before the designer sent ``group:``)
-        return bool(not recipient_role_id and self.in_group(recipient))
+        # A bare group name (stored before the designer sent ``group:``); an email
+        # is a user's, not looked up as a group in the workspace
+        return bool(not recipient_role_id and self.in_group(recipient, directory='@' not in recipient))
 
 
 class NotificationNotDeletableError(CodedValueError):
@@ -241,7 +246,13 @@ class NotificationsManager:
         if membership is not None:
             # Groups addressed by a notification that the user is in by the workspace,
             # not by the token (nested groups, a failed SCIM read; #1789)
-            membership.add_directory_groups(self._repo.group_recipient_names(db))
+            try:
+                membership.add_directory_groups(
+                    self._repo.group_recipient_names(db, history_limit=BELL_HISTORY_LIMIT)
+                )
+            except Exception:
+                # The bell still lists what the token's groups reach
+                logger.warning("Group recipients not resolved for the bell", exc_info=True)
         all_notifications_db = self._repo.get_addressed_to(
             db=db,
             keys=membership.recipient_keys() if membership else None,

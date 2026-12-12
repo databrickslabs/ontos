@@ -125,6 +125,38 @@ class TestGroupDirectory:
         assert directory.members('emea') is None
         assert len(calls) == 1
 
+    def test_a_group_read_in_part_keeps_its_members_for_the_short_time(self):
+        """A member that can't be read: the others count, and the group is read again
+        after the failure time, not the full time."""
+        ws, clock = _ws(), _Clock()
+        real_get = ws.users.get.side_effect
+
+        def _flaky(uid):
+            if uid == 'u-ben@x.com':
+                raise RuntimeError('timeout')
+            return real_get(uid)
+
+        ws.users.get.side_effect = _flaky
+        directory = GroupDirectory(client_factory=lambda: ws, ttl=300, failure_ttl=60, clock=clock)
+
+        group = directory.members('emea')
+        assert group.user_names == ('cy@x.com', 'ana@x.com')
+        assert not group.complete
+
+        clock.now += 61
+        ws.users.get.side_effect = real_get
+        assert directory.members('emea').user_names == ('ben@x.com', 'cy@x.com', 'ana@x.com')
+
+    def test_a_group_of_another_name_is_never_used(self):
+        """The workspace answers with another group: not the approver group's members."""
+        ws = MagicMock()
+        ws.groups.list.return_value = [SimpleNamespace(id='g', display_name='approvers-old', members=[
+            SimpleNamespace(value='u', ref='Users/u'),
+        ])]
+        ws.users.get.return_value = SimpleNamespace(user_name='eve@x.com', emails=[])
+
+        assert GroupDirectory(client_factory=lambda: ws).members('approvers') is None
+
     def test_member_user_names_lists_each_user_once(self):
         directory = GroupDirectory(client_factory=_ws)
 
@@ -168,6 +200,16 @@ class TestMockDirectory:
             ws.users.get('u-nobody')
         with pytest.raises(ValueError):
             list(ws.groups.list(filter='id eq "x"'))
+
+    def test_member_prefixes_ignore_case_and_spaces_and_others_are_refused(self):
+        ws = _ws({'groups': [{'displayName': 'g', 'members': [' User:ann@x.com ', 'GROUP: h']},
+                             {'displayName': 'h', 'members': []}]})
+
+        assert [m.display for m in next(ws.groups.list(filter='displayName eq "g"')).members] == [
+            'ann@x.com', 'h',
+        ]
+        with pytest.raises(ValueError):
+            MockDirectory({'groups': [{'displayName': 'g', 'members': ['ann@x.com']}]})
 
     def test_the_mock_client_reads_the_directory_file(self, tmp_path, monkeypatch):
         from src.common import workspace_client as module
@@ -244,6 +286,14 @@ class TestRecipientMembership:
 
         assert not membership.is_recipient('eve@x.com', None)
         ws.groups.list.assert_not_called()
+
+    def test_an_explicit_group_with_an_at_sign_is_resolved(self):
+        ws = _ws({'groups': [{'displayName': 'ops@corp', 'members': ['user:ben@x.com']}]})
+        membership = _RecipientMembership(
+            _user('ben@x.com'), [], directory=GroupDirectory(lambda: ws),
+        )
+
+        assert membership.is_recipient('group:ops@corp', None)
 
     def test_the_token_is_enough_without_a_directory(self):
         membership = _RecipientMembership(_user('ben@x.com', ['emea']), [])
@@ -331,6 +381,14 @@ class TestEmailInRoleGroups:
 
         assert role_matches(role, set(), 'ana@x.com')
         assert not role_matches(role, set(), 'ben@x.com')
+
+    def test_a_service_principals_id_in_assigned_groups_matches_it(self):
+        """Before, a principal's id (its ``email`` when it has none) stood in as its group."""
+        app_id = '11111111-2222-3333-4444-555555555555'
+        role = self._role([app_id])
+
+        assert role_matches(role, set(), app_id)
+        assert _RecipientMembership(_user(app_id), [role]).member_of(role)
 
     def test_the_notification_role_membership_matches_it_too(self):
         role = self._role(['ana@x.com'])

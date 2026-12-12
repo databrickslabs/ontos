@@ -134,7 +134,7 @@
     "incompleteRules": "Some rules are incomplete",
     "offerFor": "Terms for data product",
     "offerForNone": "Not linked to a product",
-    "offerForHint": "Every Agreement concluded for this product (approved access request) inherits this Offer's prohibitions and obligations. An Offer itself grants nobody access.",
+    "offerForHint": "Every Agreement concluded for this product (approved access request) inherits this Offer's prohibitions and obligations. An Offer itself grants nobody access. Its prohibitions also bind Agreements concluded before it and grants on the product's tables; without a product, they bind everyone.",
     "groups": "Groups",
     "groupsPlaceholder": "Add groups (directory search when configured)…",
     "users": "Users",

@@ -134,7 +134,7 @@
     "incompleteRules": "Algunas reglas están incompletas",
     "offerFor": "Condiciones del producto de datos",
     "offerForNone": "No vinculada a un producto",
-    "offerForHint": "Cada acuerdo celebrado para este producto (solicitud de acceso aprobada) hereda las prohibiciones y obligaciones de esta oferta. Una oferta por sí misma no concede acceso a nadie.",
+    "offerForHint": "Cada acuerdo celebrado para este producto (solicitud de acceso aprobada) hereda las prohibiciones y obligaciones de esta oferta. Una oferta por sí misma no concede acceso a nadie. Sus prohibiciones también vinculan los acuerdos celebrados antes y las concesiones sobre las tablas del producto; sin producto, vinculan a todos.",
     "groups": "Grupos",
     "groupsPlaceholder": "Añade grupos (búsqueda en el directorio si está configurada)…",
     "users": "Usuarios",

@@ -362,6 +362,13 @@ class AccessPoliciesManager:
                                     "terms of use", 403, code="subject_forbidden")
         return {"subject_entity_type": entity_type, "subject_entity_id": entity_id}
 
+    def _require_subject_owner(self, db: Session, row: Any, can_manage: Optional[Callable[[Any], bool]]) -> None:
+        """An Offer that states a product's terms: only the product's owners (or an admin) may change them.
+        ``can_manage`` omitted = not re-checked (internal callers)."""
+        if can_manage is None or getattr(row, "policy_type", None) != "Offer" or not row.subject_entity_id:
+            return
+        self._subject(db, "Offer", row.subject_entity_type, row.subject_entity_id, can_manage)
+
     def offers_for(self, db: Session, entity_type: str, entity_id: str, *, active_only: bool = True) -> List[AccessPolicyDb]:
         """Offers (terms of use) stated for an entity; with inactive ones, one row per version family."""
         rows = repo_for(KIND_POLICY).list_offers_for(db, entity_type, entity_id, active_only=active_only)
@@ -412,6 +419,10 @@ class AccessPoliciesManager:
             if f in data:
                 setattr(row, f, data[f])
         if kind == KIND_POLICY:
+            if content_keys & set(data):
+                # A product's terms are its owners' to change (#1194 review): the guard covers every content
+                # edit of an Offer with a subject, not only a change of the subject.
+                self._require_subject_owner(db, row, can_manage_subject)
             terms_before = odrl.terms_hash(self._terms_doc(db, row)[0]) if row.fulfilled_duties else None
             if "policy_type" in data and data["policy_type"]:
                 if data["policy_type"] not in odrl.POLICY_TYPES:
@@ -490,8 +501,11 @@ class AccessPoliciesManager:
         return repo_for(kind).get_family_versions(db, family_id=row.version_family_id or row.id)
 
     def create_new_version(self, db: Session, kind: str, entity_id: str, new_version: str,
-                           change_summary: Optional[str], current_user: Optional[str]) -> Any:
+                           change_summary: Optional[str], current_user: Optional[str],
+                           can_manage_subject: Optional[Callable[[Any], bool]] = None) -> Any:
         src = self.require(db, kind, entity_id)
+        if kind == KIND_POLICY:
+            self._require_subject_owner(db, src, can_manage_subject)  # a new version of a product's terms
         family = repo_for(kind).get_family_versions(db, family_id=src.version_family_id or src.id)
         if any(v.version == new_version for v in family):
             raise AccessPolicyError(f"Version {new_version} already exists in this family", 409,
@@ -771,6 +785,8 @@ class AccessPoliciesManager:
         doc = {"uid": policy.uid, "name": f"{policy.name} v{policy.version}", "type": policy.policy_type,
                "conflict": policy.conflict, "profile": [odrl.ONTOS_PROFILE],
                "inheritFrom": policy.inherit_from or [], **(policy.body or {})}
+        if policy.policy_type == "Offer" and policy.subject_entity_id:
+            doc[odrl.SUBJECT_KEY] = f"{policy.subject_entity_type}:{policy.subject_entity_id}"
         if not doc["inheritFrom"]:
             return doc, []
 
@@ -780,7 +796,7 @@ class AccessPoliciesManager:
                 return None
             return {"uid": parent.uid, "type": parent.policy_type, "conflict": parent.conflict,
                     "profile": [odrl.ONTOS_PROFILE], "inheritFrom": parent.inherit_from or [], **(parent.body or {})}
-        return odrl.resolve_inheritance(doc, lookup)
+        return odrl.resolve_inheritance(doc, lookup, self._collection_defs(db, KIND_ASSET_COLLECTION))
 
     def _policy_doc(self, db: Session, policy: AccessPolicyDb) -> Tuple[Dict[str, Any], List[str]]:
         """The policy as compiled and evaluated: the resolved terms plus the fulfilments that still count —

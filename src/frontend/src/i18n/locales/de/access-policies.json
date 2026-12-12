@@ -134,7 +134,7 @@
     "incompleteRules": "Einige Regeln sind unvollständig",
     "offerFor": "Bedingungen für Datenprodukt",
     "offerForNone": "Mit keinem Datenprodukt verknüpft",
-    "offerForHint": "Jede für dieses Datenprodukt geschlossene Vereinbarung (genehmigte Zugriffsanfrage) übernimmt die Verbote und Pflichten dieses Angebots. Ein Angebot selbst gewährt niemandem Zugriff.",
+    "offerForHint": "Jede für dieses Datenprodukt geschlossene Vereinbarung (genehmigte Zugriffsanfrage) übernimmt die Verbote und Pflichten dieses Angebots. Ein Angebot selbst gewährt niemandem Zugriff. Seine Verbote gelten auch für zuvor geschlossene Vereinbarungen und für Freigaben auf den Tabellen des Produkts; ohne Produkt gelten sie für alle.",
     "groups": "Gruppen",
     "groupsPlaceholder": "Gruppen hinzufügen (Verzeichnissuche, sofern konfiguriert)…",
     "users": "Benutzer",

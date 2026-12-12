@@ -134,7 +134,7 @@
     "incompleteRules": "Alcune regole sono incomplete",
     "offerFor": "Condizioni per il prodotto dati",
     "offerForNone": "Non collegata a un prodotto",
-    "offerForHint": "Ogni Accordo stipulato per questo prodotto (richiesta di accesso approvata) eredita i divieti e gli obblighi di questa Offerta. Un'Offerta di per sé non concede accesso a nessuno.",
+    "offerForHint": "Ogni Accordo stipulato per questo prodotto (richiesta di accesso approvata) eredita i divieti e gli obblighi di questa Offerta. Un'Offerta di per sé non concede accesso a nessuno. I suoi divieti valgono anche per gli Accordi stipulati prima e per le concessioni sulle tabelle del prodotto; senza prodotto, valgono per tutti.",
     "groups": "Gruppi",
     "groupsPlaceholder": "Aggiungi gruppi (ricerca nella directory se configurata)…",
     "users": "Utenti",

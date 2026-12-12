@@ -134,7 +134,7 @@
     "incompleteRules": "Sommige regels zijn onvolledig",
     "offerFor": "Voorwaarden voor dataproduct",
     "offerForNone": "Niet gekoppeld aan een product",
-    "offerForHint": "Elke overeenkomst die voor dit product is gesloten (goedgekeurd toegangsverzoek) erft de verboden en verplichtingen van dit aanbod. Een aanbod zelf verleent niemand toegang.",
+    "offerForHint": "Elke overeenkomst die voor dit product is gesloten (goedgekeurd toegangsverzoek) erft de verboden en verplichtingen van dit aanbod. Een aanbod zelf verleent niemand toegang. De verboden gelden ook voor eerder gesloten overeenkomsten en voor toekenningen op de tabellen van het product; zonder product gelden ze voor iedereen.",
     "groups": "Groepen",
     "groupsPlaceholder": "Groepen toevoegen (directory-zoekopdracht indien geconfigureerd)…",
     "users": "Gebruikers",

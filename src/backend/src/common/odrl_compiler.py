@@ -465,6 +465,9 @@ class _Prohibition:
     conflict: str
     # A prohibition that only takes effect later: overlapping grants get it as their expiry.
     starts_at: Optional[datetime] = None
+    # An unbound term of a product's Offer: it binds every Agreement (whatever it snapshotted), not the
+    # grants of other Set policies (#1194 review).
+    agreements_only: bool = False
 
 
 def compile_policies(
@@ -489,11 +492,13 @@ def compile_policies(
     candidates: List[Entitlement] = []
     prohibitions: List[_Prohibition] = []
     invalid_policies: Set[str] = set()
+    policy_types: Dict[str, str] = {}
 
     for p in policies:
         norm = odrl.normalize_policy(p.doc)
         uid = norm.get("uid") or p.id or "?"
         conflict = norm.get("conflict") or odrl.SPEC_DEFAULT_CONFLICT
+        policy_types[uid] = norm.get("type") or "Set"
 
         is_offer = norm.get("type") == "Offer"
         for i, rule in enumerate(norm.get("permission") or []):
@@ -510,12 +515,17 @@ def compile_policies(
             src = _rule_ref(p, uid, "prohibition", i, rule)
             if owns is not None and assets.only_elsewhere(rule.get("target"), plan):
                 continue
-            if is_offer and rule.get("assignee") is None:
-                # A product's terms bind its consumers through their Agreements (snapshotted there).
+            scoped = is_offer and rule.get("assignee") is None and bool(p.doc.get(odrl.SUBJECT_KEY))
+            if scoped:
+                # A product's terms bind its consumers: every Agreement — also one concluded before this Offer
+                # version, or on one of the product's tables directly — but not other Set policies' grants.
+                # An Offer without a subject binds everyone (#1194 review).
                 plan.issue(SEVERITY_INFO, "offer_term", f"{src.label()} binds consumers via their Agreements", src, params={"rule": src.label()})
-                continue
+            if is_offer and rule.get("assignee") is None:
+                rule = {**rule, "assignee": EVERYONE}  # An Offer's unbound term: everyone the Offer binds.
             pro = _compile_prohibition(rule, src, conflict, parties, assets, now, plan, abac)
             if pro:
+                pro.agreements_only = scoped
                 prohibitions.append(pro)
         for i, rule in enumerate(norm.get("obligation") or []):
             src = _rule_ref(p, uid, "obligation", i, rule)
@@ -543,6 +553,8 @@ def compile_policies(
         for pro in prohibitions:
             verdict = _overlap(e, pro)
             if verdict is None:
+                continue
+            if pro.agreements_only and e.source is not None and policy_types.get(e.source.policy_uid) != "Agreement":
                 continue
             same_policy = e.source is not None and e.source.policy_uid == pro.source.policy_uid
             if same_policy and pro.conflict == "perm":

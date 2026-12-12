@@ -32,6 +32,7 @@ from src.common import uc_policy_adapter as uc
 from src.common.config import get_settings
 from src.common.logging import get_logger
 from src.controller.access_policies_manager import (
+    KIND_ASSET_COLLECTION,
     KIND_POLICY,
     STATUS_ACTIVE,
     STATUS_RETIRED,
@@ -86,6 +87,27 @@ def entity_targets(db: Session, entity_type: str, entity_id: str) -> List[str]:
     return [odrl.UC_PREFIX + name] if name else []
 
 
+def products_with_assets_in(db: Session, refs: List[str]) -> List[str]:
+    """Data Products with an active UC output port inside one of ``refs`` (a direct grant on a catalog,
+    schema or table of a product): their terms bind that grant too (#1194 review)."""
+    from src.db_models.data_products import OutputPortDb
+
+    uc_refs = [r for r in refs if odrl.securable_prefix(r)]
+    if not uc_refs:
+        return []
+    out: List[str] = []
+    for port in db.query(OutputPortDb).all():
+        if (port.status or "").lower() in _INACTIVE_PORT_STATUSES:
+            continue
+        if port.asset_type and port.asset_type.lower() not in _UC_OBJECT_TYPES:
+            continue
+        name = _uc_name(port.asset_identifier, 3)
+        if name and port.product_id not in out and any(
+                odrl._asset_ref_matches(r.lower(), (odrl.UC_PREFIX + name).lower()) for r in uc_refs):
+            out.append(port.product_id)
+    return out
+
+
 class AgreementService:
     def __init__(self, policies: Optional[AccessPoliciesManager] = None):
         self.policies = policies or AccessPoliciesManager()
@@ -115,7 +137,12 @@ class AgreementService:
         # concluded, so the terms are snapshotted (ODRL inheritance resolved once, Offer-aware: the
         # Offers' prohibitions / obligations bound to the grantee, never their permissions) — a later
         # Offer change or retirement doesn't silently rewrite existing Agreements.
-        offers = self.policies.offers_for(db, grant.entity_type, grant.entity_id)
+        if (grant.entity_type or "").lower() == "data_product":
+            offers = self.policies.offers_for(db, grant.entity_type, grant.entity_id)
+        else:
+            # A grant on a product's table (schema, catalog) directly is bound by that product's terms.
+            offers = list({o.id: o for pid in products_with_assets_in(db, targets)
+                           for o in self.policies.offers_for(db, "data_product", pid)}.values())
         body = self.policies._normalize_rules("Agreement", odrl.DEFAULT_AUTHORED_CONFLICT, [], rules)
         conflict = odrl.DEFAULT_AUTHORED_CONFLICT
         notes: List[str] = []
@@ -128,7 +155,8 @@ class AgreementService:
                 by_uid[o.uid] = {**doc, "type": "Offer", "inheritFrom": []}
             merged, errors = odrl.resolve_inheritance(
                 {"uid": "urn:ontos:policy:new", "type": "Agreement", "conflict": None,
-                 "profile": [odrl.ONTOS_PROFILE], "inheritFrom": list(by_uid), **body}, by_uid.get)
+                 "profile": [odrl.ONTOS_PROFILE], "inheritFrom": list(by_uid), **body}, by_uid.get,
+                self.policies._collection_defs(db, KIND_ASSET_COLLECTION))
             notes.extend(errors)
             # Keep the terms' meaning: the Offers' conflict strategy (spec rules for differing ones).
             conflict = merged.get("conflict") or odrl.DEFAULT_AUTHORED_CONFLICT

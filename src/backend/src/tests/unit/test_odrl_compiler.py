@@ -253,20 +253,44 @@ def test_live_diff_ignores_principal_case():
 
 
 
-def test_offer_permissions_are_gated_and_only_assigned_offer_prohibitions_apply():
-    offer = PolicyInput(doc={"uid": "urn:ontos:policy:o", "type": "Offer", "conflict": "prohibit",
-                             "permission": [{"target": "uc:main.sales", "action": "read", "assigner": "user:o@x.com"}],
-                             "prohibition": [
-                                 # Unbound product term: binds consumers via their Agreements, not everyone.
-                                 {"target": "uc:main.sales.pii", "action": "use", "assigner": "user:o@x.com"},
-                                 {"target": "uc:main.sales.pii", "action": "use", "assigner": "user:o@x.com",
-                                  "assignee": "user:banned@x.com"}]},
-                        id="o", name="Offer", version="1.0.0")
+def _product_offer(subject=True):
+    doc = {"uid": "urn:ontos:policy:o", "type": "Offer", "conflict": "prohibit",
+           "permission": [{"target": "uc:main.sales", "action": "read", "assigner": "user:o@x.com"}],
+           "prohibition": [
+               # Unbound product term: binds every Agreement (a subject's Offer) or everyone (no subject).
+               {"target": "uc:main.sales.pii", "action": "use", "assigner": "user:o@x.com"},
+               {"target": "uc:main.sales.pii", "action": "use", "assigner": "user:o@x.com",
+                "assignee": "user:banned@x.com"}]}
+    if subject:
+        doc[odrl.SUBJECT_KEY] = "data_product:p1"
+    return PolicyInput(doc=doc, id="o", name="Offer", version="1.0.0")
+
+
+def test_offer_permissions_are_gated_and_a_products_unbound_terms_skip_set_grants():
     other = _policy({"permission": [{"target": "uc:main.sales.pii", "action": "read", "assignee": "user:ok@x.com"},
                                     {"target": "uc:main.sales.pii", "action": "read", "assignee": "user:banned@x.com"}]})
-    plan = _compile(offer, other)
+    plan = _compile(_product_offer(), other)
     assert [e.principal for e in plan.entitlements] == ["user:ok@x.com"]
     assert [g.gate for g in plan.gated] == ["workflow"]
+
+
+def test_a_products_unbound_offer_terms_bind_every_agreement():
+    """#1194 review: an Agreement that didn't snapshot the terms (concluded before the Offer version, a direct
+    table grant, hand-made) is still bound; a Set grant isn't."""
+    agreement = PolicyInput(doc={"uid": "urn:ontos:policy:a", "type": "Agreement", "conflict": "prohibit",
+                                 "permission": [{"target": "uc:main.sales.pii", "action": "read",
+                                                 "assignee": "user:early@x.com", "assigner": "user:o@x.com"}]},
+                            id="a", name="Agreement", version="1.0.0")
+    plan = _compile(_product_offer(), agreement)
+    assert plan.entitlements == []
+    assert any(i.code == "denied_by_prohibition" for i in plan.issues)
+
+
+def test_an_offer_without_a_subject_binds_everyone():
+    """#1194 review: unbound terms of an Offer with no subject bind every grant, as before the Offer change."""
+    other = _policy({"permission": [{"target": "uc:main.sales.pii", "action": "read", "assignee": "group:analysts"}]})
+    plan = _compile(_product_offer(subject=False), other)
+    assert plan.entitlements == []
 
 
 def test_a_set_inheriting_an_active_offer_gets_no_grant_from_the_offer():

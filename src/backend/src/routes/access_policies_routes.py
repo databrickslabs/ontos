@@ -575,8 +575,9 @@ def _register_kind(segment: str, kind: str, create_model: Any, update_model: Any
                           payload: NewVersionRequest = Body(...), _: bool = write):
         try:
             await _visible_row(request, db, current_user, entity_id)
+            guard = await _subject_guard(request, db, current_user) if kind == KIND_POLICY else None
             row = manager.create_new_version(db, kind, entity_id, payload.new_version,
-                                             payload.change_summary, _email(current_user))
+                                             payload.change_summary, _email(current_user), can_manage_subject=guard)
         except AccessPolicyError as e:
             raise _http(e)
         return manager.to_read_dict(db, kind, row)

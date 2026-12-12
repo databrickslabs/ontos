@@ -510,3 +510,23 @@ def test_fulfilments_count_only_against_the_terms_they_were_made_for():
     assert odrl.fulfilment_split([{k: v for k, v in rec[0].items() if k != "terms_hash"}], odrl.terms_hash(v1)) == (set(), set())
     assert odrl.fulfilment_split(rec, None) == (set(), set())
 
+
+
+def test_check_access_a_products_unbound_offer_terms_bind_agreements_not_set_grants():
+    """#1194 review: Check Access matches the compiler — a subject's Offer binds every Agreement, an Offer
+    without a subject binds everyone."""
+    def offer(subject):
+        o = odrl.normalize_policy({"@type": "Offer", "uid": "urn:ontos:policy:o", "conflict": "prohibit",
+                                   "permission": [{"target": "uc:main.sales", "action": "read", "assigner": "user:o@x.com"}],
+                                   "prohibition": [{"target": "uc:main.sales.orders", "action": "read",
+                                                    "assigner": "user:o@x.com"}]})
+        return {**o, odrl.SUBJECT_KEY: "data_product:p"} if subject else o
+
+    def grant(kind):
+        return odrl.normalize_policy({"@type": kind, "uid": f"urn:ontos:policy:{kind}", "conflict": "prohibit",
+                                      "permission": [{"target": "uc:main.sales.orders", "action": "read",
+                                                      "assignee": "user:ana@x.com", "assigner": "user:o@x.com"}]})
+    req = odrl.AccessRequest(principal="ana@x.com", action="read", asset="uc:main.sales.orders")
+    assert odrl.evaluate([offer(True), grant("Set")], req).verdict == odrl.VERDICT_ALLOW
+    assert odrl.evaluate([offer(True), grant("Agreement")], req).verdict == odrl.VERDICT_DENY
+    assert odrl.evaluate([offer(False), grant("Set")], req).verdict == odrl.VERDICT_DENY

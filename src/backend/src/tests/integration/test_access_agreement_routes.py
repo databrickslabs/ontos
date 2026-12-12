@@ -21,6 +21,8 @@ PERSONAS = {
     "bob": (BOB, ["data-consumers"]),
     "ana_steward": (GRANTEE, ["data-stewards"]),  # assignee with Access Policies Read/Write
     "stranger": ("eve@example.com", ["data-consumers"]),
+    "steward": (STEWARD, ["data-stewards"]),                         # Access Policies Read/Write, not an owner
+    "officer": ("officer@example.com", ["data-governance-officers"]),  # Access Policies Admin
 }
 
 
@@ -125,3 +127,34 @@ def test_fulfil_route_refusals(as_persona, policies, db_session):
     res = ana.post(f"/api/access-policies/policies/{row.id}/duties/fulfill", json={"action": "ontos:acknowledgeTerms"})
     assert res.status_code == 403 and res.json()["detail"]["code"] == "duty_assignee_only"
     assert ana.get(f"/api/access-policies/agreements/{row.id}").status_code == 200  # a past deal stays readable
+
+
+# ------------------------------------------------------------ #1194 review: the product-terms guard on the routes
+
+@pytest.fixture
+def product(db_session):
+    import uuid
+    from src.db_models.data_products import DataProductDb
+    dp = DataProductDb(id=str(uuid.uuid4()), name="Sales", version="1.0.0", status="active")
+    db_session.add(dp)
+    db_session.flush()
+    return dp
+
+
+def test_only_owners_or_admins_version_a_products_terms(as_persona, policies, product, db_session):
+    offer = policies.create(db_session, KIND_POLICY, AccessPolicyCreate(
+        name="Sales terms", policy_type="Offer", subject_entity_type="data_product", subject_entity_id=product.id,
+        rules={"permission": [{"target": "uc:main.sales", "action": "read", "assigner": f"user:{OWNER}"}]}), OWNER)
+    for st, who in (("under_review", OWNER), ("approved", "approver@example.com"), ("active", "approver@example.com")):
+        policies.change_status(db_session, KIND_POLICY, offer.id, st, who)
+    db_session.flush()
+    path = f"/api/access-policies/policies/{offer.id}/versions"
+    res = as_persona("steward").post(path, json={"new_version": "2.0.0"})
+    assert res.status_code == 403 and res.json()["detail"]["code"] == "subject_forbidden"
+    res = as_persona("officer").post(path, json={"new_version": "2.0.0"})
+    assert res.status_code == 201, res.text
+    v2 = res.json()["id"]
+    res = as_persona("steward").put(f"/api/access-policies/policies/{v2}", json={"rules": {"permission": []}})
+    assert res.status_code == 403
+    listed = as_persona("steward").get(f"/api/access-policies/offers?entity_type=data_product&entity_id={product.id}")
+    assert listed.status_code == 200 and [o["id"] for o in listed.json()] == [offer.id]

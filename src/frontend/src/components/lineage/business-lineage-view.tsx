@@ -34,7 +34,13 @@ import { layoutLineageGraph, DEFAULT_CONFIG } from './layout';
 import type { LayoutConfig, LayoutResult, LineageDetail } from './layout';
 import { computeHighlight, filterGraph, focusGraph, DEFAULT_VIEW_OPTIONS } from './highlight';
 import type { Highlight, ViewOptions } from './highlight';
-import { useLineagePreferencesStore } from '@/stores/lineage-preferences-store';
+import {
+  useLineagePreferencesStore,
+  DEFAULT_LINEAGE_DETAIL,
+  defaultLineageDepth,
+  lineageUserKey,
+} from '@/stores/lineage-preferences-store';
+import { useUserStore } from '@/stores/user-store';
 import { TYPE_COLOR, DEFAULT_HEX, getEntityRoute, categorizeEdge } from './constants';
 import type { LineageDirection } from './lineage-toolbar';
 import LineageToolbar from './lineage-toolbar';
@@ -138,12 +144,30 @@ function BusinessLineageViewInner({
   const [localViewOptions, setLocalViewOptions] = useState<ViewOptions>(DEFAULT_VIEW_OPTIONS);
   const [localFocusMode, setLocalFocusMode] = useState(true);
 
+  // Depth and detail are remembered per user; until the user picks one the
+  // view opens in Entities mode at a depth that reaches the entity type's
+  // source systems.
+  const userInfo = useUserStore((s) => s.userInfo);
+  const userLoading = useUserStore((s) => s.isLoading);
+  const userError = useUserStore((s) => s.error);
+  const fetchUserInfo = useUserStore((s) => s.fetchUserInfo);
+  // Wait for the user before the first fetch, so a remembered depth doesn't
+  // load the graph twice (once at the default, once at the user's depth).
+  const userResolved = !persistent || userInfo !== null || userError !== null;
+  useEffect(() => {
+    if (!userResolved && !userLoading) void fetchUserInfo();
+  }, [userResolved, userLoading, fetchUserInfo]);
+  const userKey = lineageUserKey(userInfo);
+  const userChoice = prefs.byUser[userKey];
+  const { setUserMaxDepth, setUserDetail } = prefs;
+  const setPersistedMaxDepth = useCallback((d: number) => setUserMaxDepth(userKey, d), [setUserMaxDepth, userKey]);
+  const setPersistedDetail = useCallback((d: LineageDetail) => setUserDetail(userKey, d), [setUserDetail, userKey]);
   const direction = persistent ? prefs.direction : localDirection;
   const setDirection = persistent ? prefs.setDirection : setLocalDirection;
-  const maxDepth = persistent ? prefs.maxDepth : localMaxDepth;
-  const setMaxDepth = persistent ? prefs.setMaxDepth : setLocalMaxDepth;
-  const detail = persistent ? prefs.detail : localDetail;
-  const setDetail = persistent ? prefs.setDetail : setLocalDetail;
+  const maxDepth = persistent ? userChoice?.maxDepth ?? defaultLineageDepth(entityType) : localMaxDepth;
+  const setMaxDepth = persistent ? setPersistedMaxDepth : setLocalMaxDepth;
+  const detail = persistent ? userChoice?.detail ?? DEFAULT_LINEAGE_DETAIL : localDetail;
+  const setDetail = persistent ? setPersistedDetail : setLocalDetail;
   const viewOptions = persistent ? prefs.viewOptions : localViewOptions;
   const setViewOptions = persistent ? prefs.setViewOptions : setLocalViewOptions;
   const focusMode = persistent ? prefs.focusMode : localFocusMode;
@@ -180,6 +204,7 @@ function BusinessLineageViewInner({
     let cancelled = false;
     setLoading(true);
     setError(null);
+    if (!userResolved) return () => { cancelled = true; };
 
     const params = new URLSearchParams({ max_depth: String(maxDepth) });
     if (direction !== 'both') params.set('direction', direction);
@@ -200,7 +225,7 @@ function BusinessLineageViewInner({
       });
 
     return () => { cancelled = true; };
-  }, [entityType, entityId, direction, maxDepth]);
+  }, [entityType, entityId, direction, maxDepth, userResolved]);
 
   // Filter → layout (pure); selection only re-styles, it never re-lays out
   const filteredGraph = useMemo(() => (graph ? filterGraph(graph, viewOptions) : null), [graph, viewOptions]);

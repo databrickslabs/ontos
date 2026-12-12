@@ -9,7 +9,7 @@ from contextlib import contextmanager
 from typing import Any, Dict, Optional
 
 from src.common.logging import get_logger
-from src.tools.base import ToolContext
+from src.tools.base import ToolContext, ToolResult
 
 logger = get_logger(__name__)
 
@@ -71,3 +71,37 @@ def next_step_hint(ctx: ToolContext, entity_type: str, entity_id: str, status: s
     except Exception:
         logger.exception("Next-step hint for %s %s failed", entity_type, entity_id)
         return ""
+
+
+AGENT_STATUS_REFUSED_CODE = "agent_status_change_requires_ui"
+
+
+def agent_status_refusal(
+    ctx: ToolContext, tool_name: str, feature: str, entity_type: str, entity: Any,
+    target: str, details: Dict[str, Any],
+) -> Optional[ToolResult]:
+    """The agent surface (MCP and Ask Ontos tools) doesn't approve or publish.
+
+    A move to an approved stage (the ``approve`` action) or to an active one (the
+    ``publish`` action) is refused with a coded error whatever the caller's levels;
+    the UI keeps those moves. The refusal names the review action an agent can use,
+    and is audited to the caller as a failed status change. None = not refused.
+    """
+    from src.common.lifecycle_defaults import ACTIVE
+    from src.controller.lifecycle_service import NAMED_ACTIONS, lifecycle_service
+
+    key = str(target or "").strip().lower()
+    group = lifecycle_service.group_for(ctx.db, entity_type, entity)
+    refused_keys = {NAMED_ACTIONS['approve'][0], NAMED_ACTIONS['publish'][0]}
+    if key not in refused_keys and group.category(key) != ACTIVE:
+        return None
+    review = NAMED_ACTIONS['submit_review'][0]
+    error = (
+        f"Approving and publishing ('{key}') are done in the Ontos UI, not by an agent. "
+        f"To request review, set status '{review}' (the submit_review action)."
+    )
+    from src.controller.lifecycle_fields import LIFECYCLE_AUDIT_ACTIONS
+
+    audit_change(ctx, feature, tool_name, LIFECYCLE_AUDIT_ACTIONS.get(key, "CHANGE_STATUS"),
+                 False, {**details, "to": key, "error_code": AGENT_STATUS_REFUSED_CODE})
+    return ToolResult(success=False, error=error, error_code=AGENT_STATUS_REFUSED_CODE)

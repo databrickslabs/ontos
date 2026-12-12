@@ -499,10 +499,11 @@ class TestAuditAndCaller:
         assert 'deprecation_reason' not in details
 
     def test_any_other_status_change_is_audited_as_change_status(self, world, run):
-        world.row.status = 'deprecated'
+        world.row.status = 'draft'
+        world.row.draft_owner_id = SUE.email
         world.db.commit()
         res = run(_ctx(world), 'update_data_contract',
-                  {'contract_id': world.row.id, 'status': 'active'})
+                  {'contract_id': world.row.id, 'status': 'proposed'})
         assert res.success is True, res.error
         assert _actions(world) == [('CHANGE_STATUS', True)]
 
@@ -543,13 +544,26 @@ class TestARefusedStatusChangeNamesTheNextMove:
         res = run(_ctx(world), 'update_data_contract',
                   {'contract_id': draft.id, 'status': 'active'})
         assert res.success is False
-        assert res.error_code == 'invalid_status_transition'
-        assert "first move to 'proposed' (the submit_review action)" in res.error
+        assert res.error_code == 'agent_status_change_requires_ui'
+        assert "set status 'proposed' (the submit_review action)" in res.error
         world.db.expire_all()
         assert world.db.get(DataContractDb, draft.id).status == 'draft'
         assert _actions(world) == [('CHANGE_STATUS', False)]
         assert world.audit[0]['username'] == SUE.email
         assert world.audit[0]['details']['contract_id'] == draft.id
+
+    def test_an_agent_cannot_approve_a_contract(self, world, run):
+        review = DataContractDb(id=str(uuid.uuid4()), name='Review contract', version='0.1.0',
+                                status='under_review', draft_owner_id=SUE.email)
+        world.db.add(review)
+        world.db.commit()
+        res = run(_ctx(world), 'update_data_contract',
+                  {'contract_id': review.id, 'status': 'approved'})
+        assert res.success is False
+        assert res.error_code == 'agent_status_change_requires_ui'
+        world.db.expire_all()
+        assert world.db.get(DataContractDb, review.id).status == 'under_review'
+        assert _actions(world) == [('CHANGE_STATUS', False)]
 
     def test_a_field_update_of_a_contract_leaves_its_status_alone(self, world, run):
         draft = DataContractDb(id=str(uuid.uuid4()), name='Draft contract', version='0.1.0',

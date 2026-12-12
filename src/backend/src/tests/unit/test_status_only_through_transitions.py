@@ -310,7 +310,7 @@ class TestMcpUpdateTools:
 
         pid = _product(db_session, status='draft')
         result = asyncio.run(UpdateDataProductTool().execute(
-            self._ctx(db_session, product_manager=product_manager), product_id=pid, status='active',
+            self._ctx(db_session, product_manager=product_manager), product_id=pid, status='retired',
         ))
         # draft -> active is not a lifecycle transition (draft -> proposed -> ...)
         assert result.success is False
@@ -336,11 +336,11 @@ class TestMcpUpdateTools:
         cid = _contract(db_session, status='draft')
         result = asyncio.run(UpdateDataContractTool().execute(
             self._ctx(db_session, contract_manager=contract_manager), contract_id=cid,
-            status='active',
+            status='retired',
         ))
         assert result.success is False
         assert result.error_code == 'invalid_status_transition'
-        assert "from 'draft' to 'active'" in result.error
+        assert "from 'draft' to 'retired'" in result.error
         db_session.expire_all()
         assert db_session.get(DataContractDb, cid).status == 'draft'
 

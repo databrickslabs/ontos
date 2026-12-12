@@ -7,7 +7,9 @@ Tools for searching, creating, updating, and deleting data contracts.
 import json
 from typing import Any, Dict, List, Optional, Tuple
 from src.common.features import FeatureAccessLevel
-from src.tools.write_audit import audit_change, audited, caller_email, next_step_hint
+from src.tools.write_audit import (
+    agent_status_refusal, audit_change, audited, caller_email, next_step_hint,
+)
 from src.tools import read_access
 from src.tools import visibility as vis
 
@@ -429,6 +431,12 @@ class UpdateDataContractTool(BaseTool):
                     )
                 current_status = (current.status or 'draft').lower()
                 if current_status != status.lower():
+                    agent_refusal = agent_status_refusal(
+                        ctx, self.name, DATA_CONTRACTS_FEATURE_ID, 'data_contract', current,
+                        status, {"contract_id": contract_id, "from": current_status},
+                    )
+                    if agent_refusal:
+                        return agent_refusal
                     # The contract's lifecycle stage group, as transition_status checks it
                     from src.controller.lifecycle_service import lifecycle_service
                     allowed = lifecycle_service.allowed_target_keys(

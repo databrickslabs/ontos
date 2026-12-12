@@ -134,14 +134,14 @@ def test_the_schema_lists_retired_as_a_status():
 
 # --- A status change the lifecycle refuses (#1121) ----------------------------------
 
-def test_a_draft_to_active_is_refused_and_names_the_next_move(world, run, audit):
-    """Publishing skips review: the lifecycle has no draft -> active move. The refusal
-    is coded and says which move starts review, and the attempt is audited to the caller."""
+def test_a_draft_to_active_is_refused_for_an_agent_and_names_the_review_move(world, run, audit):
+    """Publishing is the UI's: an agent gets a coded refusal that names the review
+    action, and the attempt is audited to the caller."""
     product = _product(world.db, 'draft')
     res = _update(world, run, product.id, status='active')
     assert res.success is False
-    assert res.error_code == 'invalid_status_transition'
-    assert "first move to 'proposed' (the submit_review action)" in res.error
+    assert res.error_code == 'agent_status_change_requires_ui'
+    assert "set status 'proposed' (the submit_review action)" in res.error
     world.db.refresh(product)
     assert product.status == 'draft'
     assert [(e['action'], e['success'], e['username']) for e in audit] == [
@@ -151,22 +151,37 @@ def test_a_draft_to_active_is_refused_and_names_the_next_move(world, run, audit)
 
 def test_a_refusal_with_no_legal_path_says_so(world, run, audit):
     product = _product(world.db, 'retired')
-    res = _update(world, run, product.id, status='active')
+    res = _update(world, run, product.id, status='proposed')
     assert res.success is False
     assert res.error_code == 'invalid_status_transition'
-    assert "No allowed path leads from 'retired' to 'active'." in res.error
+    assert "No allowed path leads from 'retired' to 'proposed'." in res.error
 
 
-def test_a_draft_reaches_active_through_each_review_step(world, run, audit):
+def test_an_agent_requests_review_but_does_not_approve(world, run, audit):
     product = _product(world.db, 'draft')
-    for status in ('proposed', 'under_review', 'approved', 'active'):
+    for status in ('proposed', 'under_review'):
         res = _update(world, run, product.id, status=status)
         assert res.success is True, res.error
+    res = _update(world, run, product.id, status='approved')
+    assert res.success is False
+    assert res.error_code == 'agent_status_change_requires_ui'
     world.db.refresh(product)
-    assert product.status == 'active'
+    assert product.status == 'under_review'
     assert [(e['action'], e['success'], e['username']) for e in audit] == [
         ('CHANGE_STATUS', True, CALLER.email),
-    ] * 4
+        ('CHANGE_STATUS', True, CALLER.email),
+        ('CHANGE_STATUS', False, CALLER.email),
+    ]
+
+
+def test_an_agent_cannot_publish_an_approved_product(world, run, audit):
+    product = _product(world.db, 'approved')
+    res = _update(world, run, product.id, status='active')
+    assert res.success is False
+    assert res.error_code == 'agent_status_change_requires_ui'
+    world.db.refresh(product)
+    assert product.status == 'approved'
+    assert [(e['action'], e['success']) for e in audit] == [('CHANGE_STATUS', False)]
 
 
 def test_a_field_update_leaves_the_status_alone(world, run, audit):

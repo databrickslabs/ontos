@@ -9,7 +9,7 @@ import uuid
 from typing import Any, Dict, List, Optional
 from src.common.features import FeatureAccessLevel
 from src.tools.write_audit import (
-    audit_change, audited, caller_email as _caller_email, next_step_hint,
+    agent_status_refusal, audit_change, audited, caller_email as _caller_email, next_step_hint,
 )
 from src.tools import read_access
 from src.tools import visibility as vis
@@ -604,6 +604,12 @@ class UpdateDataProductTool(BaseTool):
                 current_status = getattr(current.status, 'value', current.status) or 'draft'
                 current_status = str(current_status).lower()
                 if current_status != status.lower():
+                    agent_refusal = agent_status_refusal(
+                        ctx, self.name, DATA_PRODUCTS_FEATURE_ID, 'data_product', current,
+                        status, {"product_id": product_id, "from": current_status},
+                    )
+                    if agent_refusal:
+                        return agent_refusal
                     # transition_status checks the transition: a refused one is a
                     # coded InvalidStatusTransitionError (handled below)
                     try:

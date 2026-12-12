@@ -19,7 +19,6 @@ release through the same Delivery Modes.
 import hashlib
 import json
 from datetime import datetime, timezone
-from types import SimpleNamespace
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from sqlalchemy import func
@@ -50,6 +49,7 @@ from src.db_models.access_policies import (
     AccessGrantLedgerDb,
     AccessPolicyReleaseDb,
 )
+from src.file_models.access_policies import GIT_SNAPSHOT_KEY, git_snapshot_entry, release_snapshot
 from src.repositories.access_policies_repository import repo_for
 
 logger = get_logger(__name__)
@@ -560,12 +560,7 @@ class PolicyReleaseManager:
         changes = diff.to_dict()
         changes["sql"] = resolved.adapter.render_sql(diff, resolved)
         # Indirect mode serializes this snapshot, so the Git artifact matches what Direct/Manual ship.
-        entity = SimpleNamespace(
-            id=row.id, name=f"{row.target}-release-{row.sequence}", target=row.target, sequence=row.sequence,
-            release_kind=row.release_kind, approved_by=row.approved_by, notes=row.notes,
-            source_policies=row.source_policies, plan=row.plan, changes=changes,
-            created_at=row.created_at, updated_at=row.updated_at,
-        )
+        entity = release_snapshot(row, changes, row.updated_at)
         payload = DeliveryPayload(
             change_type=DeliveryChangeType.POLICY_RELEASE,
             entity_type="AccessPolicyRelease",
@@ -591,10 +586,12 @@ class PolicyReleaseManager:
         results = delivery_service.deliver(payload, chosen)
         result_dicts = [r.to_dict() for r in results.results]
         row.delivery_modes = [m.value for m in chosen]
-        row.delivery_results = (row.delivery_results or []) + [{"at": _now().isoformat(), "by": user,
-                                                                "results": result_dicts,
-                                                                "preexisting": preexisting,
-                                                                "live_checked": live_checked}]
+        entry = {"at": _now().isoformat(), "by": user, "results": result_dicts,
+                 "preexisting": preexisting, "live_checked": live_checked}
+        if any(r.mode == DeliveryMode.INDIRECT and r.success for r in results.results):
+            # What went to Git, so Git Sync All writes the same file again (releases are immutable)
+            entry[GIT_SNAPSHOT_KEY] = git_snapshot_entry(entity)
+        row.delivery_results = (row.delivery_results or []) + [entry]
         row.delivered_by, row.delivered_at = user, _now()
 
         direct = next((r for r in results.results if r.mode == DeliveryMode.DIRECT), None)

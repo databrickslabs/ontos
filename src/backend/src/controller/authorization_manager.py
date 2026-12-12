@@ -191,6 +191,28 @@ class AuthorizationManager:
                 return True
         return False
 
+    def is_direct_ontos_admin(self, user_email: Optional[str], user_groups: Optional[List[str]]) -> bool:
+        """Return True iff the user holds an ``is_admin=True`` AppRole *directly*: by group (``assigned_groups``)
+        or by name (``assigned_users``). Team role overrides and applied-role overrides never count here, so
+        this is the check for separation-of-duties waivers (#1776)."""
+        email = (user_email or "").strip().lower()
+        group_set = {(g or '').lower() for g in (user_groups or [])}
+        if not email and not group_set:
+            return False
+        try:
+            all_roles = self._settings_manager.list_app_roles()
+        except Exception:
+            logger.exception("is_direct_ontos_admin: failed to load app roles; denying admin")
+            return False
+        for role in all_roles:
+            if not getattr(role, 'is_admin', False):
+                continue
+            role_groups = {(g or '').lower() for g in (role.assigned_groups or [])}
+            role_users = {(u or '').strip().lower() for u in (getattr(role, 'assigned_users', None) or [])}
+            if (role_groups and role_groups & group_set) or (email and email in role_users):
+                return True
+        return False
+
     def user_can_adopt_entity_ids(self, user_groups: Optional[List[str]]) -> bool:
         """Return True iff the user holds any role flagged ``can_adopt_entity_ids=True``.
 

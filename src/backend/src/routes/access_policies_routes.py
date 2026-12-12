@@ -12,8 +12,10 @@ from src.common.authorization import (
     PermissionChecker,
     enforce_feature_permission,
     get_user_groups,
+    is_user_admin,
     is_user_feature_admin,
 )
+from src.common.config import get_settings
 from src.common.dependencies import AuditCurrentUserDep, DBSessionDep
 from src.common.features import FeatureAccessLevel
 from src.common.logging import get_logger
@@ -364,7 +366,7 @@ async def change_release_status(release_id: str, request: Request, db: DBSession
                                 payload: StatusChangeRequest = Body(...), _: bool = _WRITE):
     try:
         row = releases.change_status(db, release_id, payload.status, _email(current_user), payload.comment,
-                                     is_admin=await _is_admin(request, current_user))
+                                     is_admin=await _is_sod_waiver(request, current_user))
     except AccessPolicyError as e:
         raise _http(e)
     return releases.to_read_dict(row)

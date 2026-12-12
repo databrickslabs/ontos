@@ -264,10 +264,10 @@
     "codes": {
       "llm_check_not_available": "LLM_CHECK só é avaliado em execuções de compliance, no ASSERT.",
       "llm_check_disabled": "Os recursos de LLM estão desativados, então o LLM_CHECK falha.",
-      "llm_check_no_endpoint": "Nenhum endpoint de serving está configurado, então o LLM_CHECK falha.",
+      "llm_check_no_endpoint": "Nenhum model service ou endpoint de serving está configurado, então o LLM_CHECK falha.",
       "llm_check_budget_exceeded": "Não verificado: a execução atingiu seu limite de chamadas ao modelo.",
       "llm_check_text_too_long": "Não verificado: o texto é longo demais.",
-      "llm_check_call_failed": "Não foi possível chamar o endpoint de serving.",
+      "llm_check_call_failed": "Não foi possível chamar o modelo.",
       "llm_check_refused": "O modelo se recusou a avaliar o texto.",
       "llm_check_empty_reply": "O modelo não retornou resposta.",
       "llm_check_truncated": "A resposta do modelo não terminou.",
@@ -277,7 +277,7 @@
       "rule_evaluation_failed": "Não foi possível avaliar a regra nesta entidade.",
       "llm_check_text_rejected": "Não verificado: a verificação de segurança sinalizou o texto (por exemplo, instruções para o modelo).",
       "llm_check_daily_quota_exceeded": "Não verificado: você usou suas chamadas ao modelo de hoje.",
-      "llm_check_external_endpoint": "Não verificado: LLM_BASE_URL aponta para fora deste workspace do Databricks, e LLM_CHECK só envia texto de entidades aos serving endpoints do workspace."
+      "llm_check_external_endpoint": "Não verificado: LLM_BASE_URL aponta para fora deste workspace do Databricks, e LLM_CHECK só envia texto de entidades aos model services ou serving endpoints do workspace."
     },
     "errors": {
       "sample_entity_not_found": "Nenhuma entidade encontrada pela regra. Confira o nome ou deixe-o vazio para usar a primeira encontrada.",

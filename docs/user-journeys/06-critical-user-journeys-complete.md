@@ -414,8 +414,8 @@ These journeys establish the semantic foundation that everything else builds on.
    - Modify labels, relationships, or cardinality
 5. **Visualize the resulting graph** — navigate to `/concepts/home` → Graph tab to see nodes and edges rendered in Cytoscape
 6. **Save the graph** — persist as a semantic model (RDF/TTL) managed by Ontos
-7. **Optionally export as a Delta triplet table** — export the graph data to a UC Delta table for use by Genie Spaces or other consumers
-8. **Optionally connect to a Genie Space** — configure a Genie Space with the triplet table for graph-enhanced natural language Q&A (see Data Product detail → Genie integration)
+7. **Optionally export as a Delta triplet table** — export the graph data to a UC Delta table for use by Genie Agents or other consumers
+8. **Optionally connect to a Genie Agent** — configure a Genie Agent with the triplet table for graph-enhanced natural language Q&A (see Data Product detail → Genie integration)
 
 **Ontos Implementation:**
 - Backend: `SemanticModelsManager` — graph management (upload, refresh, SPARQL query, neighbors, statistics)

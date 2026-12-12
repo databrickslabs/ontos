@@ -208,7 +208,7 @@ ASSERT LOWER(obj.name) = obj.name  # Enforce lowercase
 ```
 
 ### LLM Check
-- `LLM_CHECK(text, 'criterion')` - Ask the configured serving endpoint (`LLM_ENDPOINT`)
+- `LLM_CHECK(text, 'criterion')` - Ask the configured model (`LLM_ENDPOINT`: a Unity Gateway model service, or a legacy serving endpoint)
   whether the text meets the criterion; true or false, with a short reason
 
 ```
@@ -262,7 +262,7 @@ daily quota is shared).
   types the rule matches (data products, contracts, domains, reviews) need read
   access to their feature (`llm_check_entity_read_required`). Scheduled runs use
   the app's identity.
-- The serving endpoint is called with the app's identity, also for runs and
+- The model is called with the app's identity, also for runs and
   tests a user starts: the user's token reads Unity Catalog, not the model. What
   bounds it is the admin gate above, the per-run budget and the user's daily quota.
 - Actions: a rule with `LLM_CHECK` can't have `ASSIGN_TAG` or `REMOVE_TAG`; saving
@@ -276,11 +276,14 @@ daily quota is shared).
   verdicts can be revisited once verdicts can go through Authority Resolution
   (#831) before anything is written.
 - Data leaves the compliance store: the text under test (descriptions, column
-  comments, owner text) goes to the serving endpoint, Foundation Model APIs or
-  the model behind `LLM_ENDPOINT`, with no redaction of personal data or
-  secrets. `LLM_CHECK` only calls the workspace's own serving endpoints
-  (`<DATABRICKS_HOST>/serving-endpoints`): with an `LLM_BASE_URL` on another
-  host it fails without a call (`llm_check_external_endpoint`).
+  comments, owner text) goes to the model behind `LLM_ENDPOINT` (a Unity
+  Gateway model service or a serving endpoint), with no redaction of personal
+  data or secrets. `LLM_CHECK` only calls the workspace's own routes
+  (`<DATABRICKS_HOST>/ai-gateway/mlflow/v1` for a model service,
+  `<DATABRICKS_HOST>/serving-endpoints` for a legacy endpoint): with an
+  `LLM_BASE_URL` on another host it fails without a call
+  (`llm_check_external_endpoint`). The app's service principal needs `EXECUTE`
+  on the model service.
 - There is no switch for `LLM_CHECK` alone: turning on the LLM features
   (`LLM_ENABLED`, used by Ask Ontos) also turns it on, for the compliance admins
   who may save and run such rules.

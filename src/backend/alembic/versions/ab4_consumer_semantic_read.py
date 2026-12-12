@@ -22,8 +22,9 @@ ab3_steward_compliance_rw's (#1537).
 Snapshots are kept here, not read from settings.yaml, so later edits to the seed
 don't move this migration. A feature a row doesn't have (the seeder writes only
 known features) is not compared, and a row seeded before 4849ee91 may hold 'None' for
-process-workflows and access-grants (see _HISTORIC_NONE). An empty row is never taken
-as seeded. A feature a row already has at the granted level or above is left alone,
+process-workflows and access-grants (see _HISTORIC_NONE). An empty or partial row (one
+missing a _CORE_FEATURES entry) is never taken as seeded, and a concept value that isn't
+an access level is reported as unrecognized, not granted over. A feature a row already has at the granted level or above is left alone,
 and a row with nothing left to grant is not reported.
 
 Downgrade is a no-op: a grant made here is indistinguishable from an admin's later one.
@@ -163,12 +164,29 @@ def _levels_equal(row: Dict[str, object], seed: Dict[str, str]) -> bool:
     return all(_level_matches(feature, level, seed.get(feature, 'None')) for feature, level in row.items())
 
 
+# Features every seeded row holds: they're in every seed of these roles and have been
+# features since 2025-09 (data-domains/-products/-contracts since ba10c7ab, teams and
+# projects since 2ba27b43), well before ac1. A row without one of them isn't what the
+# seeder wrote, even if the features it does hold agree with a seed.
+_CORE_FEATURES = ('data-domains', 'data-products', 'data-contracts', 'teams', 'projects')
+
+
 def matches_seeded_definition(role: str, row: Dict[str, object]) -> bool:
     """Whether a stored row of ``role`` equals one of its seeded definitions.
 
-    An empty row never does: the seeder writes every known feature.
+    The row must hold every core feature (so an empty or partial row never matches:
+    the seeder writes every known feature), and every feature it holds must match.
     """
-    return bool(row) and any(_levels_equal(row, seed) for seed in SEEDED_DEFINITIONS[role])
+    return (all(feature in row for feature in _CORE_FEATURES)
+            and any(_levels_equal(row, seed) for seed in SEEDED_DEFINITIONS[role]))
+
+
+def unrecognized(role: str, row: Dict[str, object]) -> Dict[str, object]:
+    """The role's granted features whose stored value isn't an access level at all."""
+    return {
+        feature: row[feature] for feature in GRANTS[role]
+        if feature in row and not (isinstance(row[feature], str) and row[feature] in _LEVEL_RANK)
+    }
 
 
 def _has(level: object, wanted: str) -> bool:
@@ -217,10 +235,19 @@ def upgrade() -> None:
                 continue
             if not pending(role, current):
                 continue
+            bad = unrecognized(role, current)
+            if bad:
+                logger.warning(
+                    "%s role %s holds an unrecognized value for %s, so its concept permissions "
+                    "were not added. To grant them, set %s for this role in Settings > Roles.",
+                    role, role_id, ', '.join(sorted(bad)), _describe(pending(role, current)),
+                )
+                continue
             if not matches_seeded_definition(role, current):
                 logger.warning(
-                    "%s role %s was changed by an admin, so its concept permissions were not "
-                    "added. To grant them, set %s for this role in Settings > Roles.",
+                    "%s role %s differs from its seeded definition (it was changed, e.g. by an "
+                    "admin), so its concept permissions were not added. To grant them, set %s "
+                    "for this role in Settings > Roles.",
                     role, role_id, _describe(pending(role, current)),
                 )
                 continue

@@ -280,7 +280,7 @@ def test_upgrade_skips_and_logs_a_changed_row(role, caplog):
     assert json.loads(stored['changed']) == changed
     [record] = caplog.records
     message = record.getMessage()
-    assert message.startswith(f"{role} role changed was changed by an admin")
+    assert message.startswith(f"{role} role changed differs from its seeded definition")
     assert 'Concept Browser to ' + EXPECTED_GRANTS[role]['semantic-models'] in message
     assert ('Term Mapping' in message) == ('term-mapping' in EXPECTED_GRANTS[role])
 
@@ -339,19 +339,65 @@ def test_upgrade_skips_a_row_an_admin_granted_one_concept_feature_of_two(role, c
     assert json.loads(stored['r']) == row
     [record] = caplog.records
     message = record.getMessage()
-    assert 'was changed by an admin' in message
+    assert 'differs from its seeded definition' in message
     assert 'Term Mapping to ' in message and 'Concept Browser' not in message
 
 
 @pytest.mark.parametrize('role', ROLES)
-@pytest.mark.parametrize('value', [['Read-only'], {'level': 'Read-only'}, 3, 'Bogus'])
-def test_upgrade_skips_and_logs_a_malformed_concept_value(role, caplog, value):
+@pytest.mark.parametrize('value', [['Read-only'], {'level': 'Read-only'}, 3, None, 'Bogus'])
+def test_upgrade_skips_and_logs_a_malformed_concept_value_as_unrecognized(role, caplog, value):
     row = {**_yaml_seeded_row(role), 'semantic-models': value}
     with caplog.at_level(logging.WARNING, logger='alembic.runtime.migration'):
         stored = _run_upgrade({'r': (role, row)})
 
     assert json.loads(stored['r']) == row
-    assert any('was changed by an admin' in r.getMessage() for r in caplog.records)
+    [record] = caplog.records
+    message = record.getMessage()
+    assert message.startswith(f"{role} role r holds an unrecognized value for semantic-models")
+    assert 'differs from its seeded definition' not in message
+
+
+def test_unrecognized_lists_only_granted_features_with_a_non_level_value():
+    mig = _migration()
+    row = {**_yaml_seeded_row(STEWARD), 'semantic-models': 'Bogus', 'term-mapping': 'None', 'teams': 7}
+
+    assert mig.unrecognized(STEWARD, row) == {'semantic-models': 'Bogus'}
+    assert mig.unrecognized(PRODUCER, {k: v for k, v in _yaml_seeded_row(PRODUCER).items()
+                                       if k != 'semantic-models'}) == {}
+
+
+@pytest.mark.parametrize('role', ROLES)
+@pytest.mark.parametrize('kept', [
+    ('semantic-models',),                                    # only the concept feature
+    ('semantic-models', 'comments', 'process-workflows'),    # a few, all agreeing with a seed
+])
+def test_a_partial_row_is_not_matched_and_is_skipped(role, kept, caplog):
+    # The features it holds agree with the seed, but the seeder writes every known feature
+    mig = _migration()
+    row = {k: v for k, v in _yaml_seeded_row(role).items() if k in kept}
+
+    assert not mig.matches_seeded_definition(role, row)
+    with caplog.at_level(logging.WARNING, logger='alembic.runtime.migration'):
+        stored = _run_upgrade({'r': (role, row)})
+    assert json.loads(stored['r']) == row
+    assert 'differs from its seeded definition' in caplog.records[0].getMessage()
+
+
+@pytest.mark.parametrize('role', ROLES)
+@pytest.mark.parametrize('missing', ['data-domains', 'data-products', 'data-contracts', 'teams', 'projects'])
+def test_a_row_without_a_core_feature_is_not_matched(role, missing):
+    row = {k: v for k, v in _yaml_seeded_row(role).items() if k != missing}
+
+    assert not _migration().matches_seeded_definition(role, row)
+
+
+def test_the_core_features_are_known_features_in_every_seed():
+    mig = _migration()
+    known = get_feature_config()
+    for feature in mig._CORE_FEATURES:
+        assert feature in known
+        for role in ROLES:
+            assert feature in mig._SEED_CODE[role] and feature in mig._SEED_YAML[role]
 
 
 def test_upgrade_handles_every_role_in_one_pass_and_leaves_others_alone(caplog):
@@ -366,7 +412,7 @@ def test_upgrade_handles_every_role_in_one_pass_and_leaves_others_alone(caplog):
         assert json.loads(stored[role]) == {**rows[role][1], **EXPECTED_GRANTS[role]}
     assert json.loads(stored['security']) == other
     assert json.loads(stored['changed-steward']) == rows['changed-steward'][1]
-    assert [r.getMessage().split(' was ')[0] for r in caplog.records] == ['Data Steward role changed-steward']
+    assert [r.getMessage().split(' differs ')[0] for r in caplog.records] == ['Data Steward role changed-steward']
 
 
 def test_upgrade_without_the_roles_table_does_nothing():

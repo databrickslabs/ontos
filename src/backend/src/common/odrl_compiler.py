@@ -604,11 +604,17 @@ def _apply_abac_semantics(plan: EntitlementPlan, kept: List[Entitlement], candid
             by_cell.setdefault((principal_key(e.principal), e.securable), []).append(e)
     out = list(unconditional)
     filters: List[AbacRule] = []
-    for (pkey, securable), items in sorted(by_cell.items()):
-        if any(principal_key(u.principal) == pkey and securable_covers(u.securable, securable) and
-               odrl.action_covers(u.action, items[0].action) for u in unconditional):
-            for e in items:
+    for (pkey, securable), cell in sorted(by_cell.items()):
+        # Decided per action: an unconditional grant of 'read' moots the filter for read only, never for 'modify'
+        # in the same cell (Isaac review). Only the rest of the cell keeps the filter.
+        def covered(e: Entitlement) -> bool:
+            return any(principal_key(u.principal) == pkey and securable_covers(u.securable, securable) and
+                       odrl.action_covers(u.action, e.action) for u in unconditional)
+        for e in cell:
+            if covered(e):
                 out.append(Entitlement(e.principal, e.action, e.securable, e.expires_at, e.advisories, e.source))
+        items = [e for e in cell if not covered(e)]
+        if not items:
             continue  # Unfiltered access already granted: no filter (permissions add up).
         regions = sorted({e.row_filter for e in items})
         if len(regions) > 1:

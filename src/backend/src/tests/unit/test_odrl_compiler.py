@@ -3,7 +3,7 @@ from datetime import datetime, timezone
 
 from src.common import odrl
 from src.common import uc_policy_adapter as uc
-from src.common.odrl_compiler import PolicyInput, compile_policies, typed_principal
+from src.common.odrl_compiler import AbacConfig, PolicyInput, compile_policies, typed_principal
 
 NOW = datetime(2026, 10, 17, tzinfo=timezone.utc)
 AUD = "urn:ontos:audience:analysts"
@@ -297,4 +297,18 @@ def test_a_group_assignee_is_never_unlocked_by_a_party_record():
                                       "duty": [{"action": "ontos:acknowledgeTerms"}]}]})
     policy.fulfilled_parties = {("ontos:acknowledgeTerms", "user:ana@x.com")}
     assert _compile(policy).entitlements == []
+
+
+def test_an_unconditional_read_does_not_drop_the_filter_on_a_filtered_modify():
+    """Isaac review: the moot-filter check is per action. An unconditional read moots the read filter only;
+    the filtered modify on the same table keeps its row filter (no unfiltered write)."""
+    plan = compile_policies([_policy({"permission": [
+        {"target": "uc:main.sales", "action": "read", "assignee": "user:ana@x.com"},
+        {"target": "uc:main.sales.orders", "action": "read", "assignee": "user:ana@x.com",
+         "constraint": [{"leftOperand": "spatial", "operator": "eq", "rightOperand": "EU"}]},
+        {"target": "uc:main.sales.orders", "action": "modify", "assignee": "user:ana@x.com",
+         "constraint": [{"leftOperand": "spatial", "operator": "eq", "rightOperand": "EU"}]}]})],
+        {}, {}, None, now=NOW, abac=AbacConfig(row_filter_function="main.sec.eu_filter"))
+    unfiltered_modify = [e for e in plan.entitlements if e.action == "modify" and e.row_filter is None]
+    assert unfiltered_modify == []  # the filtered modify is never shipped without its filter
 

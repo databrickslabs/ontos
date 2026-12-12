@@ -1008,6 +1008,11 @@ async def handle_contract_certification(
         db.commit()
         db.refresh(contract_db)
 
+        # As the direct certify route: entities downstream inherit the level
+        from src.controller.certification_propagator import propagate_certification
+        propagate_certification(db, "DataContract", contract_id)
+        db.commit()
+
         from src.common.workflow_triggers import fire_trigger_safe
         from src.models.process_workflows import EntityType
         fire_trigger_safe(

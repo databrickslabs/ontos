@@ -8,7 +8,7 @@ from unittest.mock import Mock, MagicMock, patch
 from uuid import UUID
 from src.controller.comments_manager import CommentsManager
 from src.models.comments import CommentCreate, CommentUpdate, Comment
-from src.db_models.comments import CommentDb, CommentStatus
+from src.db_models.comments import CommentDb, CommentStatus, CommentType as DbCommentType
 
 
 class TestCommentsManager:
@@ -27,19 +27,7 @@ class TestCommentsManager:
     @pytest.fixture
     def sample_comment_db(self):
         """Sample comment database object."""
-        comment = Mock(spec=CommentDb)
-        comment.id = "comment-123"
-        comment.entity_id = "entity-456"
-        comment.entity_type = "data_product"
-        comment.title = "Test Comment"
-        comment.comment = "This is a test comment"
-        comment.audience = None
-        comment.status = CommentStatus.ACTIVE
-        comment.created_by = "user@example.com"
-        comment.updated_by = "user@example.com"
-        comment.created_at = datetime(2024, 1, 1, 0, 0, 0)
-        comment.updated_at = datetime(2024, 1, 1, 0, 0, 0)
-        return comment
+        return _comment_row()
 
     @pytest.fixture
     def sample_comment_create(self):
@@ -83,7 +71,7 @@ class TestCommentsManager:
         """Test converting database model to API model."""
         result = manager._db_to_api_model(sample_comment_db)
         assert isinstance(result, Comment)
-        assert result.id == "comment-123"
+        assert result.id == SAMPLE_COMMENT_UUID
         assert result.title == "Test Comment"
 
     # Create Comment Tests
@@ -93,10 +81,12 @@ class TestCommentsManager:
         mock_repository.create_with_audience.return_value = sample_comment_db
 
         db_session = Mock()
-        result = manager.create_comment(db_session, data=sample_comment_create, user_email="user@example.com")
+        result = manager.create_comment(
+            db_session, data=sample_comment_create, user_email="user@example.com", is_admin=True,
+        )
 
         assert isinstance(result, Comment)
-        assert result.id == "comment-123"
+        assert result.id == SAMPLE_COMMENT_UUID
         mock_repository.create_with_audience.assert_called_once()
         db_session.commit.assert_called_once()
 
@@ -113,9 +103,11 @@ class TestCommentsManager:
         mock_repository.create_with_audience.return_value = sample_comment_db
 
         db_session = Mock()
-        result = manager.create_comment(db_session, data=comment_data, user_email="admin@example.com")
+        result = manager.create_comment(
+            db_session, data=comment_data, user_email="admin@example.com", is_admin=True,
+        )
 
-        assert result.id == "comment-123"
+        assert result.id == SAMPLE_COMMENT_UUID
         mock_repository.create_with_audience.assert_called_once_with(
             db_session, obj_in=comment_data, created_by="admin@example.com"
         )
@@ -147,22 +139,18 @@ class TestCommentsManager:
         assert result.total_count == 1
         assert result.visible_count == 1
         assert len(result.comments) == 1
-        assert result.comments[0].id == "comment-123"
+        assert result.comments[0].id == SAMPLE_COMMENT_UUID
 
     def test_list_comments_filtered_by_groups(self, manager, mock_repository, sample_comment_db):
         """Test listing comments filtered by user groups."""
-        comment2 = Mock(spec=CommentDb)
-        comment2.id = "comment-456"
-        comment2.entity_id = "entity-456"
-        comment2.entity_type = "data_product"
-        comment2.title = "Another Comment"
-        comment2.comment = "Another test"
-        comment2.audience = '["admins"]'
-        comment2.status = CommentStatus.ACTIVE
-        comment2.created_by = "admin@example.com"
-        comment2.updated_by = "admin@example.com"
-        comment2.created_at = datetime(2024, 1, 1, 0, 0, 0)
-        comment2.updated_at = datetime(2024, 1, 1, 0, 0, 0)
+        comment2 = _comment_row(
+            id=OTHER_COMMENT_UUID,
+            title="Another Comment",
+            comment="Another test",
+            audience='["admins"]',
+            created_by="admin@example.com",
+            updated_by="admin@example.com",
+        )
 
         # First call returns all comments, second call returns filtered
         mock_repository.list_for_entity.side_effect = [
@@ -201,8 +189,7 @@ class TestCommentsManager:
 
     def test_update_comment_success(self, manager, mock_repository, sample_comment_db):
         """Test updating a comment."""
-        updated_comment = Mock(spec=CommentDb)
-        updated_comment.__dict__.update(sample_comment_db.__dict__)
+        updated_comment = _comment_row()
         updated_comment.title = "Updated Title"
 
         mock_repository.get.return_value = sample_comment_db
@@ -213,7 +200,7 @@ class TestCommentsManager:
         update_data = CommentUpdate(title="Updated Title")
         result = manager.update_comment(
             db_session,
-            comment_id="comment-123",
+            comment_id="11111111-1111-4111-8111-111111111111",
             data=update_data,
             user_email="user@example.com",
         )
@@ -246,7 +233,7 @@ class TestCommentsManager:
         update_data = CommentUpdate(title="Updated Title")
         result = manager.update_comment(
             db_session,
-            comment_id="comment-123",
+            comment_id="11111111-1111-4111-8111-111111111111",
             data=update_data,
             user_email="other@example.com",
         )
@@ -255,8 +242,7 @@ class TestCommentsManager:
 
     def test_update_comment_as_admin(self, manager, mock_repository, sample_comment_db):
         """Test admin can update any comment."""
-        updated_comment = Mock(spec=CommentDb)
-        updated_comment.__dict__.update(sample_comment_db.__dict__)
+        updated_comment = _comment_row()
 
         mock_repository.get.return_value = sample_comment_db
         mock_repository.can_user_modify.return_value = True
@@ -266,7 +252,7 @@ class TestCommentsManager:
         update_data = CommentUpdate(title="Admin Update")
         result = manager.update_comment(
             db_session,
-            comment_id="comment-123",
+            comment_id="11111111-1111-4111-8111-111111111111",
             data=update_data,
             user_email="admin@example.com",
             is_admin=True,
@@ -285,7 +271,7 @@ class TestCommentsManager:
 
         db_session = Mock()
         result = manager.delete_comment(
-            db_session, comment_id="comment-123", user_email="user@example.com"
+            db_session, comment_id="11111111-1111-4111-8111-111111111111", user_email="user@example.com"
         )
 
         assert result is True
@@ -300,7 +286,7 @@ class TestCommentsManager:
 
         db_session = Mock()
         result = manager.delete_comment(
-            db_session, comment_id="comment-123", user_email="user@example.com", hard_delete=True
+            db_session, comment_id="11111111-1111-4111-8111-111111111111", user_email="user@example.com", hard_delete=True
         )
 
         assert result is True
@@ -325,7 +311,7 @@ class TestCommentsManager:
 
         db_session = Mock()
         result = manager.delete_comment(
-            db_session, comment_id="comment-123", user_email="other@example.com"
+            db_session, comment_id="11111111-1111-4111-8111-111111111111", user_email="other@example.com"
         )
 
         assert result is False
@@ -337,10 +323,10 @@ class TestCommentsManager:
         mock_repository.get.return_value = sample_comment_db
 
         db_session = Mock()
-        result = manager.get_comment(db_session, comment_id="comment-123")
+        result = manager.get_comment(db_session, comment_id="11111111-1111-4111-8111-111111111111")
 
         assert result is not None
-        assert result.id == "comment-123"
+        assert result.id == SAMPLE_COMMENT_UUID
 
     def test_get_comment_not_found(self, manager, mock_repository):
         """Test getting non-existent comment."""
@@ -360,7 +346,7 @@ class TestCommentsManager:
 
         db_session = Mock()
         result = manager.can_user_modify_comment(
-            db_session, comment_id="comment-123", user_email="user@example.com"
+            db_session, comment_id="11111111-1111-4111-8111-111111111111", user_email="user@example.com"
         )
 
         assert result is True
@@ -372,7 +358,7 @@ class TestCommentsManager:
 
         db_session = Mock()
         result = manager.can_user_modify_comment(
-            db_session, comment_id="comment-123", user_email="other@example.com"
+            db_session, comment_id="11111111-1111-4111-8111-111111111111", user_email="other@example.com"
         )
 
         assert result is False
@@ -393,6 +379,36 @@ class TestCommentsManager:
 # Issue #326 — role audience parity with workflows
 # =============================================================================
 
+SAMPLE_COMMENT_UUID = UUID("11111111-1111-4111-8111-111111111111")
+OTHER_COMMENT_UUID = UUID("22222222-2222-4222-8222-222222222222")
+
+
+def _comment_row(**fields) -> CommentDb:
+    """A real CommentDb row (not added to a session) with every column set.
+
+    A Mock(spec=CommentDb) answers unset columns (project_id, rating...) with Mock
+    objects, which the API model rejects, so the rows are real instances instead.
+    """
+    values = dict(
+        id=SAMPLE_COMMENT_UUID,
+        entity_id="entity-456",
+        entity_type="data_product",
+        title="Test Comment",
+        comment="This is a test comment",
+        audience=None,
+        status=CommentStatus.ACTIVE,
+        comment_type=DbCommentType.COMMENT,
+        rating=None,
+        project_id=None,
+        created_by="user@example.com",
+        updated_by="user@example.com",
+        created_at=datetime(2024, 1, 1, 0, 0, 0),
+        updated_at=datetime(2024, 1, 1, 0, 0, 0),
+    )
+    values.update(fields)
+    return CommentDb(**values)
+
+
 ROLE_UUID = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
 ROLE_UUID_2 = "11111111-2222-3333-4444-555555555555"
 COMMENT_UUID = "cccccccc-dddd-eeee-ffff-000000000001"
@@ -402,24 +418,17 @@ def _make_comment_db(
     comment_id: str = COMMENT_UUID,
     audience_json: str | None = None,
     project_id: str | None = None,
-) -> Mock:
-    """Build a minimal CommentDb mock."""
-    c = Mock(spec=CommentDb)
-    c.id = comment_id
-    c.entity_id = "e-1"
-    c.entity_type = "data_product"
-    c.title = "Test"
-    c.comment = "body"
-    c.audience = audience_json
-    c.project_id = project_id
-    c.status = CommentStatus.ACTIVE
-    c.comment_type = None
-    c.rating = None
-    c.created_by = "author@example.com"
-    c.updated_by = "author@example.com"
-    c.created_at = datetime(2024, 1, 1)
-    c.updated_at = datetime(2024, 1, 1)
-    return c
+) -> CommentDb:
+    """Build a CommentDb row for the given id, audience and project."""
+    return _comment_row(
+        id=UUID(comment_id),
+        title="Test",
+        comment="body",
+        audience=audience_json,
+        project_id=project_id,
+        created_by="author@example.com",
+        updated_by="author@example.com",
+    )
 
 
 class TestRoleAudienceParity:

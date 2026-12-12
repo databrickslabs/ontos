@@ -1,9 +1,8 @@
 """File model for App Roles YAML serialization."""
 
-import json
 from typing import Any, Dict
 
-from .base import FileModel, register_file_model
+from .base import FileModel, parse_json_text, register_file_model, safe_filename_stem
 from src.db_models.settings import AppRoleDb
 
 
@@ -11,43 +10,46 @@ from src.db_models.settings import AppRoleDb
 class RoleFileModel(FileModel[AppRoleDb]):
     """File model for Application Roles.
     
-    All roles are stored in a single YAML file.
+    Each role is stored in its own YAML file, e.g. ``config/admin-role.yaml``.
     """
     
     ENTITY_TYPE = "AppRole"
     SUBDIRECTORY = "config"
-    ONE_FILE_PER_RECORD = False  # All roles in one file
+    ONE_FILE_PER_RECORD = True
+    LEGACY_SHARED_FILENAME = "roles.yaml"
     
     @classmethod
-    def get_filename(cls, entity: AppRoleDb = None) -> str:
-        """Get the filename for roles."""
-        return "roles.yaml"
+    def get_filename(cls, entity: AppRoleDb) -> str:
+        """``<name>-role.yaml``: the files of several kinds share ``config/``."""
+        return f"{safe_filename_stem(entity.name, 'unnamed')}-role.yaml"
     
     @classmethod
     def to_yaml_dict(cls, entity: AppRoleDb) -> Dict[str, Any]:
-        """Convert AppRole to YAML-serializable dictionary."""
+        """Convert AppRole to YAML-serializable dictionary.
+
+        The list and map columns are stored as JSON text; they are written as
+        YAML lists and maps, each omitted when empty.
+        """
         result: Dict[str, Any] = {
             'name': entity.name,
         }
-        
         if entity.description:
             result['description'] = entity.description
-        
-        # Serialize permissions
-        if entity.permissions:
-            result['permissions'] = entity.permissions
-        
-        # Assigned groups
-        if entity.assigned_groups:
-            result['assignedGroups'] = entity.assigned_groups
-
-        # Features hidden from the role's navigation (#1325); omitted when none
-        try:
-            hidden = json.loads(getattr(entity, 'hidden_nav_features', None) or '[]')
-        except (TypeError, ValueError):
-            hidden = []
-        if hidden:
-            result['hiddenNavFeatures'] = hidden
-
+        if entity.is_admin:
+            result['isAdmin'] = True
+        for key, column, default in (
+            ('featurePermissions', 'feature_permissions', {}),
+            ('assignedGroups', 'assigned_groups', []),
+            ('assignedUsers', 'assigned_users', []),
+            ('homeSections', 'home_sections', []),
+            # Features hidden from the role's navigation (#1325)
+            ('hiddenNavFeatures', 'hidden_nav_features', []),
+            ('approvalPrivileges', 'approval_privileges', {}),
+            ('deploymentPolicy', 'deployment_policy', None),
+        ):
+            value = parse_json_text(getattr(entity, column, None), default)
+            if value:
+                result[key] = value
+        if entity.can_adopt_entity_ids:
+            result['canAdoptEntityIds'] = True
         return result
-

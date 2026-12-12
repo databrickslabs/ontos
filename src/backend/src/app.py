@@ -319,6 +319,10 @@ async def startup_event():
     except Exception as e:
         logger.warning(f"Failed initializing Delivery Service: {e}", exc_info=True)
         app.state.delivery_service = None
+
+    # A working copy of before #255 has one shared file of domains, roles and tags
+    from src.file_models.legacy_migration import run_legacy_migration
+    run_legacy_migration(getattr(app.state, 'git_service', None))
     
     # Demo data is loaded on-demand via POST /api/settings/demo-data/load?preset=<retail|hls|fsi|mfg|auto>
     # Each preset is a fully self-contained vertical demo (no implicit content from other packs).

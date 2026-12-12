@@ -379,7 +379,7 @@ async def create_role(
     success = False
     details = {"role_name": role_data.name}
     try:
-        # Delivery handled via _queue_role_delivery in manager
+        # Delivery handled via DeliveryMixin in manager
         created_role = manager.create_app_role(
             role=role_data,
             user=current_user.email if current_user else None,
@@ -445,7 +445,7 @@ async def update_role(
     success = False
     details = {"role_id": role_id, "role_name": role_data.name}
     try:
-        # Delivery handled via _queue_role_delivery in manager
+        # Delivery handled via DeliveryMixin in manager
         updated_role = manager.update_app_role(
             role_id,
             role_data,
@@ -497,7 +497,9 @@ async def delete_role(
     success = False
     details = {"deleted_role_id": role_id}
     try:
-        deleted = manager.delete_app_role(role_id)
+        deleted = manager.delete_app_role(
+            role_id, user=current_user.username if current_user else None,
+        )
         if not deleted:
             details["exception"] = ROLE_NOT_FOUND
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=ROLE_NOT_FOUND)
@@ -1242,6 +1244,16 @@ def _field_config_to_dict(field) -> dict:
 
 # --- Git Repository Management ---
 
+def _with_legacy_migration(git_service: Any, db: Session, status_dict: Dict[str, Any]) -> Dict[str, Any]:
+    """A cloned or pulled repository may still have the shared domain, role and tag
+    files of before #255: they are split into per-record files (see
+    ``legacy_migration``); the status then counts those changes."""
+    from ..file_models.legacy_migration import run_legacy_migration
+    migration = run_legacy_migration(git_service, db)
+    if migration is None or not (migration.migrated or migration.errors):
+        return status_dict
+    return {**git_service.get_status().to_dict(), "legacy_migration": migration.to_dict()}
+
 @router.get('/settings/git/status')
 async def get_git_status(
     include_diffs: bool = False,
@@ -1299,7 +1311,7 @@ async def clone_git_repository(
         if result.clone_status.value == "cloned":
             success = True
             details["volume_path"] = result.volume_path
-            return result.to_dict()
+            return _with_legacy_migration(git_service, db, result.to_dict())
         else:
             details["error"] = result.error_message
             message = result.error_message or "Failed to clone repository"
@@ -1356,7 +1368,7 @@ async def pull_git_repository(
             raise HTTPException(status_code=400, detail=result.error_message)
         
         success = True
-        return result.to_dict()
+        return _with_legacy_migration(git_service, db, result.to_dict())
     except RuntimeError as e:
         details["exception"] = str(e)
         raise HTTPException(status_code=400, detail=str(e))

@@ -1294,6 +1294,13 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
                 product_id=product_id, product_name=product_name, deleted_by=user
             )
 
+            # Its Git file goes once the delete is committed (its name is read now)
+            from src.controller.delivery_service import DeliveryChangeType
+            self._queue_delivery(
+                entity=product_db, change_type=DeliveryChangeType.PRODUCT_DELETE,
+                user=user, db=self._db,
+            )
+
             entity_domain_repo.remove_all_for_entity(self._db, entity_type="data_product", entity_id=product_id)
             remove_entity_data(self._db, entity_type="data_product", entity_id=product_id, ws=self._ws_client)
             deleted_obj = self._repo.remove(db=self._db, id=product_id)

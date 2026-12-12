@@ -2,7 +2,7 @@
 
 from typing import Any, Dict, List
 
-from .base import FileModel, register_file_model
+from .base import FileModel, register_file_model, safe_filename_stem
 from src.db_models.tags import TagNamespaceDb, TagDb
 
 
@@ -10,17 +10,19 @@ from src.db_models.tags import TagNamespaceDb, TagDb
 class TagFileModel(FileModel[TagNamespaceDb]):
     """File model for Tag Namespaces and their Tags.
     
-    All tag namespaces are stored in a single YAML file with their tags.
+    Each tag namespace is stored in its own YAML file with its tags, e.g.
+    ``config/classification-namespace.yaml``.
     """
     
     ENTITY_TYPE = "TagNamespace"
     SUBDIRECTORY = "config"
-    ONE_FILE_PER_RECORD = False  # All namespaces in one file
+    ONE_FILE_PER_RECORD = True
+    LEGACY_SHARED_FILENAME = "tags.yaml"
     
     @classmethod
-    def get_filename(cls, entity: TagNamespaceDb = None) -> str:
-        """Get the filename for tags."""
-        return "tags.yaml"
+    def get_filename(cls, entity: TagNamespaceDb) -> str:
+        """``<name>-namespace.yaml``: the files of several kinds share ``config/``."""
+        return f"{safe_filename_stem(entity.name, 'unnamed')}-namespace.yaml"
     
     @classmethod
     def to_yaml_dict(cls, entity: TagNamespaceDb) -> Dict[str, Any]:
@@ -28,36 +30,33 @@ class TagFileModel(FileModel[TagNamespaceDb]):
         result: Dict[str, Any] = {
             'name': entity.name,
         }
-        
-        if entity.display_name:
-            result['displayName'] = entity.display_name
         if entity.description:
             result['description'] = entity.description
-        if entity.owner:
-            result['owner'] = entity.owner
-        
-        result['allowFreeform'] = entity.allow_freeform
-        
-        # Serialize tags in this namespace
-        if hasattr(entity, 'tags') and entity.tags:
+        if entity.created_by:
+            result['createdBy'] = entity.created_by
+        if entity.tags:
             result['tags'] = cls._serialize_tags(entity.tags)
-        
         return result
-    
+
     @classmethod
     def _serialize_tags(cls, tags: List[TagDb]) -> List[Dict[str, Any]]:
-        """Serialize tags in a namespace."""
+        """Serialize the tags of a namespace, by name (a stable order for diffs)."""
+        by_id = {tag.id: tag for tag in tags}
         result = []
-        for tag in tags:
+        for tag in sorted(tags, key=lambda t: t.name or ''):
             t: Dict[str, Any] = {
                 'name': tag.name,
             }
-            if tag.display_name:
-                t['displayName'] = tag.display_name
             if tag.description:
                 t['description'] = tag.description
-            if tag.allowed_values:
-                t['allowedValues'] = tag.allowed_values
+            if tag.possible_values:
+                t['possibleValues'] = list(tag.possible_values)
+            if tag.status:
+                t['status'] = tag.status
+            if tag.version:
+                t['version'] = tag.version
+            parent = by_id.get(tag.parent_id) if tag.parent_id else None
+            if parent is not None:
+                t['parent'] = parent.name
             result.append(t)
         return result
-

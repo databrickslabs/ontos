@@ -2,7 +2,7 @@
 
 from typing import Any, Dict
 
-from .base import FileModel, register_file_model
+from .base import FileModel, register_file_model, safe_filename_stem
 from src.db_models.data_domains import DataDomain
 
 
@@ -10,17 +10,18 @@ from src.db_models.data_domains import DataDomain
 class DataDomainFileModel(FileModel[DataDomain]):
     """File model for Data Domains.
     
-    All domains are stored in a single YAML file.
+    Each domain is stored in its own YAML file, e.g. ``config/hr-domain.yaml``.
     """
     
     ENTITY_TYPE = "DataDomain"
     SUBDIRECTORY = "config"
-    ONE_FILE_PER_RECORD = False  # All domains in one file
+    ONE_FILE_PER_RECORD = True
+    LEGACY_SHARED_FILENAME = "domains.yaml"
     
     @classmethod
-    def get_filename(cls, entity: DataDomain = None) -> str:
-        """Get the filename for domains."""
-        return "domains.yaml"
+    def get_filename(cls, entity: DataDomain) -> str:
+        """``<name>-domain.yaml``: the files of several kinds share ``config/``."""
+        return f"{safe_filename_stem(entity.name, 'unnamed')}-domain.yaml"
     
     @classmethod
     def to_yaml_dict(cls, entity: DataDomain) -> Dict[str, Any]:
@@ -28,15 +29,10 @@ class DataDomainFileModel(FileModel[DataDomain]):
         result: Dict[str, Any] = {
             'name': entity.name,
         }
-        
         if entity.description:
             result['description'] = entity.description
         if entity.parent_id:
-            result['parentId'] = entity.parent_id
-        if entity.owner:
-            result['owner'] = entity.owner
-        if entity.status:
-            result['status'] = entity.status
-        
+            result['parentId'] = str(entity.parent_id)
+        if entity.created_by:
+            result['createdBy'] = entity.created_by
         return result
-

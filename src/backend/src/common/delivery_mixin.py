@@ -48,14 +48,21 @@ class DeliveryMixin:
         change_type: 'DeliveryChangeType',
         user: Optional[str] = None,
         background_tasks: Optional['BackgroundTasks'] = None,
+        db: Optional[Session] = None,
     ) -> bool:
         """Queue a delivery operation for a changed entity.
         
+        A delete (``*_DELETE``) is queued with the name of the entity's file,
+        taken now: call it before the entity is removed. With ``db`` it is
+        delivered once ``db``'s transaction commits (dropped on a rollback), so
+        nothing is removed from Git for a delete that doesn't happen.
+
         Args:
             entity: The entity that was changed (DB model or dict)
             change_type: Type of change (CREATE, UPDATE, DELETE)
             user: User who made the change
             background_tasks: FastAPI BackgroundTasks for async execution
+            db: Deliver after this session's transaction commits
             
         Returns:
             True if delivery was queued, False otherwise
@@ -64,41 +71,75 @@ class DeliveryMixin:
             from src.controller.delivery_service import (
                 get_delivery_service,
                 DeliveryPayload,
+                is_delete_change,
             )
             
             delivery_service = get_delivery_service()
             
             # Check if any delivery modes are active
             if not delivery_service or not delivery_service.get_active_modes():
-                logger.debug(f"No active delivery modes, skipping delivery for {self.DELIVERY_ENTITY_TYPE}")
+                logger.debug("No active delivery modes, skipping delivery for %s", self.DELIVERY_ENTITY_TYPE)
                 return False
             
             # Extract entity ID
             entity_id = self._get_entity_id(entity)
-            
-            # Build payload - wrap entity in 'entity' key for file model processing
+
+            if is_delete_change(change_type):
+                # The entity is gone (or detached) by the time the delivery runs
+                data = {
+                    "filename": self._delivery_filename(entity),
+                    "name": entity.get('name') if isinstance(entity, dict) else getattr(entity, 'name', None),
+                }
+            else:
+                # Wrap entity in 'entity' key for file model processing
+                data = {"entity": entity}
+
             payload = DeliveryPayload(
                 change_type=change_type,
                 entity_type=self.DELIVERY_ENTITY_TYPE,
                 entity_id=entity_id,
-                data={"entity": entity},  # Wrap for file model compatibility
+                data=data,
                 user=user,
             )
             
-            if background_tasks:
+            if db is not None:
+                from src.common.after_commit import run_after_commit
+
+                def deliver_committed() -> None:
+                    result = delivery_service.deliver(payload)
+                    logger.info("Delivered %s %s: %s", self.DELIVERY_ENTITY_TYPE, entity_id, result.all_success)
+
+                run_after_commit(db, deliver_committed)
+                logger.info("Queued delivery after commit for %s %s", self.DELIVERY_ENTITY_TYPE, entity_id)
+            elif background_tasks:
                 # Queue for async execution
                 background_tasks.add_task(delivery_service.deliver, payload)
-                logger.info(f"Queued delivery for {self.DELIVERY_ENTITY_TYPE} {entity_id}")
+                logger.info("Queued delivery for %s %s", self.DELIVERY_ENTITY_TYPE, entity_id)
             else:
                 # Execute synchronously (not ideal, but works for testing)
                 result = delivery_service.deliver(payload)
-                logger.info(f"Delivered {self.DELIVERY_ENTITY_TYPE} {entity_id}: {result.all_success}")
+                logger.info("Delivered %s %s: %s", self.DELIVERY_ENTITY_TYPE, entity_id, result.all_success)
                 
             return True
             
         except Exception as e:
-            logger.warning(f"Failed to queue delivery for {self.DELIVERY_ENTITY_TYPE}: {e}")
+            logger.warning("Failed to queue delivery for %s: %s", self.DELIVERY_ENTITY_TYPE, e)
             return False
+
+    def _delivery_filename(self, entity: Any) -> Optional[str]:
+        """The name of ``entity``'s file in the Git repository, or None when its
+        type has no file model (or the name can't be made)."""
+        from src.file_models import FileModelRegistry
+
+        file_model = FileModelRegistry.get(self.DELIVERY_ENTITY_TYPE)
+        if file_model is None or isinstance(entity, dict):
+            return entity.get('filename') if isinstance(entity, dict) else None
+        try:
+            return file_model.get_filename(entity)
+        except Exception:
+            logger.warning("No file name for %s %s", self.DELIVERY_ENTITY_TYPE,
+                           self._get_entity_id(entity), exc_info=True)
+            return None
     
     def _queue_delivery_after_commit(
         self,

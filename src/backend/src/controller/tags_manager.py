@@ -158,6 +158,12 @@ class TagsManager(DeliveryMixin, SearchableAsset):
         # if tags_in_namespace:
         #     raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Namespace not empty. Delete tags first.")
         
+        if db_namespace:
+            # Its Git file goes once the delete is committed (its name is read now)
+            from src.controller.delivery_service import DeliveryChangeType
+            self._queue_delivery(
+                entity=db_namespace, change_type=DeliveryChangeType.TAG_DELETE, db=db,
+            )
         deleted_count = self._namespace_repo.remove(db, id=namespace_id)
         if deleted_count:
             db.commit()

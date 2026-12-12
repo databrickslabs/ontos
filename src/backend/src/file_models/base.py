@@ -3,6 +3,8 @@
 from abc import ABC, abstractmethod
 from datetime import datetime
 from pathlib import Path
+import json
+import re
 from typing import Any, Dict, List, Optional, Type, TypeVar, Generic
 import yaml
 
@@ -11,6 +13,30 @@ from src.common.logging import get_logger
 logger = get_logger(__name__)
 
 T = TypeVar('T')
+
+_UNSAFE_FILENAME_CHARS = re.compile(r'[^a-z0-9._-]+')
+
+
+def safe_filename_stem(name: Optional[str], fallback: str) -> str:
+    """``name`` as a file name stem: lower case, every run of characters other
+    than letters, digits, ``.``, ``_`` and ``-`` one ``-``, without leading or
+    trailing ``-``/``.`` (so never ``..`` or a hidden file); ``fallback`` when
+    nothing is left."""
+    stem = _UNSAFE_FILENAME_CHARS.sub('-', (name or '').strip().lower()).strip('-.')
+    return stem or fallback
+
+
+def parse_json_text(value: Any, default: Any) -> Any:
+    """A column stored as JSON text (``'[]'``, ``'{}'``), parsed; ``default`` when
+    it is empty or not valid JSON."""
+    if value is None or value == '':
+        return default
+    if not isinstance(value, str):
+        return value
+    try:
+        return json.loads(value)
+    except (TypeError, ValueError):
+        return default
 
 
 class FileModel(ABC, Generic[T]):
@@ -29,6 +55,9 @@ class FileModel(ABC, Generic[T]):
     SUBDIRECTORY: str = ""
     ONE_FILE_PER_RECORD: bool = True  # True = one file per record, False = all records in one file
     API_VERSION: str = "ontos/v1"
+    # The file all records of the type shared before they had one each (#255), in
+    # SUBDIRECTORY; a working copy that still has it is migrated (legacy_migration).
+    LEGACY_SHARED_FILENAME: Optional[str] = None
     
     @classmethod
     @abstractmethod

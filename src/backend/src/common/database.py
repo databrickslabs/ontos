@@ -1122,13 +1122,16 @@ class ManagerSession:
         scope = _MANAGER_SCOPE.get()
         if scope is not None and not scope.closed:
             session = scope.sessions.get(self)
-            if session is None:
-                # A request's threads (threadpool) share its scope: open it once
-                with scope.lock:
+            if session is not None:
+                return session
+            # A request's threads (threadpool) share its scope: open it once, and
+            # not once the scope is ending (it would never be closed)
+            with scope.lock:
+                if not scope.closed:
                     session = scope.sessions.get(self)
                     if session is None:
                         session = scope.sessions[self] = self._open()
-            return session
+                    return session
         session = getattr(self._thread, "session", None)
         if getattr(self._thread, "generation", None) != _MANAGER_GENERATION:
             session = None
@@ -1154,7 +1157,8 @@ class ManagerSession:
             with self._unscoped_lock:
                 if session in self._unscoped:
                     self._unscoped.remove(session)
-            session.close()
+            if not session.info.get("kept_open"):  # a session its owner ends (tests)
+                session.close()
 
     def dispose(self) -> None:
         """Close every session opened outside a scope (in any thread), e.g. when the
@@ -1170,6 +1174,9 @@ class ManagerSession:
                 logger.warning("Could not close a manager session", exc_info=True)
 
     def __getattr__(self, name: str) -> Any:
+        if name in _OWN_ATTRIBUTES:
+            # Not set: an instance built without __init__ (copy, unpickling)
+            raise AttributeError(name)
         return getattr(self.current(), name)
 
     def __setattr__(self, name: str, value: Any) -> None:
@@ -1180,7 +1187,10 @@ class ManagerSession:
             setattr(self.current(), name, value)
 
     def __delattr__(self, name: str) -> None:
-        delattr(self.current(), name)
+        if name in _OWN_ATTRIBUTES:
+            object.__delattr__(self, name)
+        else:
+            delattr(self.current(), name)
 
     def __repr__(self) -> str:
         scope = _MANAGER_SCOPE.get()
@@ -1196,8 +1206,10 @@ def _has_uncommitted_work(session: SQLAlchemySession) -> bool:
 def _end_manager_sessions(scope: _ManagerScope, failed: bool) -> None:
     """Roll back and close the sessions of a scope (their connections go back to
     the pool). The managers commit their own writes; anything left is dropped."""
-    sessions = list(scope.sessions.values())
-    scope.sessions.clear()
+    with scope.lock:  # no session is opened in it from here on (see current())
+        scope.closed = True
+        sessions = list(scope.sessions.values())
+        scope.sessions.clear()
     for session in sessions:
         if session.info.get("kept_open"):
             continue  # a session its owner ends (the tests' session)
@@ -1218,9 +1230,15 @@ def _note_manager_flush(session, flush_context):
 
 
 @event.listens_for(SQLAlchemySession, "after_commit")
-@event.listens_for(SQLAlchemySession, "after_soft_rollback")
-def _clear_manager_flush(session, *args):
+def _clear_manager_flush(session):
     session.info.pop("_manager_flushed", None)
+
+
+@event.listens_for(SQLAlchemySession, "after_soft_rollback")
+def _clear_manager_flush_after_rollback(session, previous_transaction):
+    # A savepoint's rollback leaves the outer transaction's flushed work in place
+    if not previous_transaction.nested:
+        session.info.pop("_manager_flushed", None)
 
 
 def _open_manager_scope():
@@ -1281,7 +1299,10 @@ class ManagerSessionScopeMiddleware:
             _MANAGER_SCOPE.reset(token)
             if manager_scope.sessions:
                 import anyio
-                await anyio.to_thread.run_sync(_end_manager_sessions, manager_scope, failed)
+                # Shielded: a cancelled request (client disconnect) still ends its
+                # sessions, so their connections go back to the pool
+                with anyio.CancelScope(shield=True):
+                    await anyio.to_thread.run_sync(_end_manager_sessions, manager_scope, failed)
 
 
 @contextmanager

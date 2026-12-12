@@ -238,7 +238,9 @@ def _warn_team_role_overrides_to_review() -> None:
 # Application Startup Event
 async def startup_event():
     """Startup, in one session scope for the manager singletons (#1152): the
-    session they use while the app starts is committed and closed at the end."""
+    session they use while the app starts is ended (rolled back and closed) at the
+    end; the managers commit their own writes, and work left uncommitted is
+    logged and dropped."""
     with manager_session_scope():
         await _startup_event()
 

@@ -238,3 +238,73 @@ def test_dispose_closes_the_sessions_opened_outside_a_scope(engine, factory):
     assert engine.pool.checkedout() == 1
     db.dispose()
     assert engine.pool.checkedout() == 0
+
+
+def test_closing_the_thread_session_keeps_a_session_its_owner_ends(engine):
+    """The tests hand the managers their own session (``kept_open``): ending
+    startup's thread session must not close it under the test."""
+    own = sessionmaker(bind=engine, autoflush=False)()
+    own.info["kept_open"] = True
+    db = ManagerSession(lambda: own)
+    db.execute(text("SELECT 1"))
+    db.close_thread_session()
+    assert own.in_transaction()
+    own.close()
+
+
+def test_a_cancelled_request_still_ends_its_sessions(engine, factory):
+    import anyio
+
+    db = ManagerSession(factory)
+
+    async def app(scope, receive, send):
+        db.execute(text("SELECT 1"))
+        await anyio.sleep(10)
+
+    async def main():
+        with anyio.move_on_after(0.05):  # e.g. the client disconnects
+            await ManagerSessionScopeMiddleware(app)({"type": "http"}, None, None)
+
+    anyio.run(main)
+    assert engine.pool.checkedout() == 0
+
+
+def test_no_session_is_opened_in_a_scope_that_is_ending(factory):
+    import contextvars
+    import time
+    from src.common.database import _MANAGER_SCOPE, _end_manager_sessions
+
+    db = ManagerSession(factory)
+    with manager_session_scope():
+        scope = _MANAGER_SCOPE.get()
+        context = contextvars.copy_context()  # a thread of the request
+        got = []
+        with scope.lock:
+            worker = threading.Thread(target=lambda: got.append(context.run(db.current)))
+            worker.start()
+            time.sleep(0.05)  # the worker passed the closed check, waits for the lock
+            scope.closed = True
+        worker.join()
+        assert scope.sessions == {}  # nothing added that its ending would miss
+        _end_manager_sessions(scope, False)
+    assert got and got[0] is not None
+    db.dispose()
+
+
+def test_an_instance_without_its_own_attributes_raises_attribute_error(factory):
+    bare = ManagerSession.__new__(ManagerSession)  # as copy or unpickling build it
+    with pytest.raises(AttributeError):
+        bare.execute
+    db = ManagerSession(factory)
+    del db._unscoped
+    assert "_unscoped" not in vars(db)
+
+
+def test_a_savepoint_rollback_keeps_the_uncommitted_warning(factory, caplog):
+    db = ManagerSession(factory)
+    with manager_session_scope():
+        session = db.current()
+        session.execute(text("INSERT INTO t (v) VALUES (1)"))
+        session.info["_manager_flushed"] = True  # as after an ORM flush
+        session.begin_nested().rollback()
+    assert "uncommitted changes" in caplog.text

@@ -285,3 +285,20 @@ def test_separation_of_duties_is_one_rule_for_versions_and_releases():
     assert separation_of_duties(None, ("ana@x.com",), may_waive=False, **kw) is False  # releases: no user, no check
     with pytest.raises(AccessPolicyError):
         separation_of_duties("", ("ana@x.com",), may_waive=True, no_user_message="sign in", **kw)
+
+
+def test_deleting_a_draft_removes_its_notes_and_links(mgr, db_session: Session):
+    """The Access Policies pages show the metadata panel (access-policies feature): a deleted version's notes
+    and links go with it, another version's stay (#1431)."""
+    from src.db_models.metadata import LinkMetadataDb, RichTextMetadataDb
+
+    keep = _policy(mgr, db_session, {"permission": [{"target": "uc:main", "action": "read"}]})
+    gone = _policy(mgr, db_session, {"permission": [{"target": "uc:main.x", "action": "read"}]})
+    for row in (keep, gone):
+        db_session.add(RichTextMetadataDb(entity_id=row.id, entity_type="access_policy", title="Note", content_markdown="n"))
+        db_session.add(LinkMetadataDb(entity_id=row.id, entity_type="access_policy", title="Wiki", url="https://example.com"))
+    db_session.flush()
+    mgr.delete(db_session, KIND_POLICY, gone.id, USER)
+    db_session.flush()
+    for model in (RichTextMetadataDb, LinkMetadataDb):
+        assert [r.entity_id for r in db_session.query(model).filter(model.entity_type == "access_policy").all()] == [keep.id]

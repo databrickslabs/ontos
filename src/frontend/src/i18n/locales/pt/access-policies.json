@@ -373,6 +373,7 @@
       "row_filter": "Filtro de linha"
     },
     "deliverBlockedSod": "Segregação de funções: você compilou ou submeteu esta versão, por isso outro usuário com acesso de escrita deve entregá-la.",
+    "confirmBlockedSod": "Segregação de funções: você aprovou ou submeteu esta versão, por isso outro usuário com acesso de escrita deve confirmar que foi aplicada.",
     "partial": "Verificado em parte"
   },
   "ledger": {
@@ -504,6 +505,7 @@
     "duty_fulfilled": "'{{action}}' já foi cumprido",
     "duty_not_agreement": "Os deveres são cumpridos em Acordos (o negócio de uma parte concreta)",
     "duty_not_on_permission": "Somente permissões podem conter deveres (use 'remedy' em proibições)",
+    "party_duty_needs_user": "Somente um usuário pode cumprir '{{action}}', mas a permissão está atribuída a {{assignee}} — atribua-a a um usuário ou remova o dever",
     "expired": "{{rule}} expirou em {{at}} — não concedida",
     "expires_at_prohibition": "{{principal}} {{action}} {{securable}} expira em {{at}}, quando {{rule}} entra em vigor",
     "expiring_outside_scope": "{{count}} concessão(ões) com prazo estão fora do escopo do alvo; elas continuam rastreadas aqui até expirarem e serem revogadas",
@@ -585,6 +587,7 @@
     "parent_not_active": "A política pai {{parent}} não tem versão ativa — ative-a primeiro ou deixe de herdar dela",
     "connection_user_names_collide": "user_names tem principals que diferem só em maiúsculas, ou dois principals no mesmo NAME Snowflake — associe a cada principal o seu próprio NAME",
     "release_deliver_separation_of_duties": "Segregação de funções: o autor ou quem submeteu não pode entregar esta versão",
+    "release_confirm_separation_of_duties": "Segregação de funções: quem aprovou ou submeteu esta versão não pode confirmar que foi aplicada",
     "release_changed": "Esta versão mudou depois de aprovada — devolva-a para rascunho, recompile-a e revise-a novamente",
     "release_not_approved": "Esta versão não tem registro do que foi aprovado — devolva-a para rascunho, recompile-a e revise-a novamente",
     "agreement_not_active": "Esta versão provisiona um Acordo que não está mais ativo ({{names}}) — descarte-a",

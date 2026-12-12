@@ -373,6 +373,7 @@
       "row_filter": "Filtre de lignes"
     },
     "deliverBlockedSod": "Séparation des tâches : vous avez compilé ou soumis cette publication, un autre utilisateur disposant d'un accès en écriture doit donc la livrer.",
+    "confirmBlockedSod": "Séparation des tâches : vous avez approuvé ou soumis cette publication, un autre utilisateur disposant d'un accès en écriture doit donc confirmer son application.",
     "partial": "Vérifié en partie"
   },
   "ledger": {
@@ -504,6 +505,7 @@
     "duty_fulfilled": "'{{action}}' est déjà rempli",
     "duty_not_agreement": "Les devoirs sont remplis sur les Accords (la convention d'une partie concrète)",
     "duty_not_on_permission": "Seules les permissions peuvent porter des devoirs (utilisez 'remedy' sur les interdictions)",
+    "party_duty_needs_user": "Seul un utilisateur peut remplir '{{action}}', mais la permission est attribuée à {{assignee}} — attribuez-la à un utilisateur ou retirez le devoir",
     "expired": "{{rule}} a expiré le {{at}} — non octroyé",
     "expires_at_prohibition": "{{principal}} {{action}} {{securable}} expire le {{at}}, date d'entrée en vigueur de {{rule}}",
     "expiring_outside_scope": "{{count}} octroi(s) à durée limitée sont hors du périmètre de la cible ; ils restent suivis ici jusqu'à leur expiration, puis sont révoqués",
@@ -585,6 +587,7 @@
     "parent_not_active": "La politique parente {{parent}} n'a pas de version active — activez-la d'abord, ou cessez d'en hériter",
     "connection_user_names_collide": "user_names contient des principals qui ne diffèrent que par la casse, ou deux principals sur un même NAME Snowflake — associez à chaque principal son propre NAME",
     "release_deliver_separation_of_duties": "Séparation des tâches : l'auteur ou le soumetteur ne peut pas livrer cette publication",
+    "release_confirm_separation_of_duties": "Séparation des tâches : la personne qui a approuvé ou soumis cette publication ne peut pas confirmer son application",
     "release_changed": "Cette version a changé après son approbation — renvoyez-la en brouillon, recompilez-la et faites-la relire",
     "release_not_approved": "Cette version ne garde aucune trace de ce qui a été approuvé — renvoyez-la en brouillon, recompilez-la et faites-la relire",
     "agreement_not_active": "Cette version provisionne un Accord qui n'est plus actif ({{names}}) — abandonnez-la",

@@ -373,6 +373,7 @@
       "row_filter": "Rijfilter"
     },
     "deliverBlockedSod": "Functiescheiding: u heeft deze release samengesteld of ingediend, dus een andere gebruiker met schrijfrechten moet hem uitleveren.",
+    "confirmBlockedSod": "Functiescheiding: u heeft deze release goedgekeurd of ingediend, dus een andere gebruiker met schrijfrechten moet bevestigen dat hij is toegepast.",
     "partial": "Deels gecontroleerd"
   },
   "ledger": {
@@ -504,6 +505,7 @@
     "duty_fulfilled": "'{{action}}' is al vervuld",
     "duty_not_agreement": "Plichten worden vervuld op Overeenkomsten (de afspraak van een concrete partij)",
     "duty_not_on_permission": "Alleen machtigingen kunnen plichten hebben (gebruik 'remedy' bij verboden)",
+    "party_duty_needs_user": "Alleen een gebruiker kan '{{action}}' vervullen, maar de machtiging is toegewezen aan {{assignee}} — wijs haar toe aan een gebruiker of verwijder de plicht",
     "expired": "{{rule}} is verlopen op {{at}} — niet toegekend",
     "expires_at_prohibition": "{{principal}} {{action}} {{securable}} verloopt op {{at}} wanneer {{rule}} ingaat",
     "expiring_outside_scope": "{{count}} tijdgebonden recht(en) vallen buiten het bereik van het doel; ze blijven hier gevolgd totdat ze verlopen en worden ingetrokken",
@@ -585,6 +587,7 @@
     "parent_not_active": "Het bovenliggende beleid {{parent}} heeft geen actieve versie — activeer het eerst of erf er niet meer van",
     "connection_user_names_collide": "user_names bevat principals die alleen in hoofdletters verschillen, of twee principals op dezelfde Snowflake-NAME — koppel elk principal aan zijn eigen NAME",
     "release_deliver_separation_of_duties": "Functiescheiding: de auteur of indiener kan deze release niet uitleveren",
+    "release_confirm_separation_of_duties": "Functiescheiding: wie deze release heeft goedgekeurd of ingediend, kan niet bevestigen dat hij is toegepast",
     "release_changed": "Deze release is na de goedkeuring gewijzigd — zet hem terug naar concept, compileer opnieuw en laat hem opnieuw beoordelen",
     "release_not_approved": "Van deze release is niet vastgelegd wat er is goedgekeurd — zet hem terug naar concept, compileer opnieuw en laat hem opnieuw beoordelen",
     "agreement_not_active": "Deze release richt een overeenkomst in die niet meer actief is ({{names}}) — verwijder hem",

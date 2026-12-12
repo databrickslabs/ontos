@@ -16,7 +16,8 @@ def release_snapshot(row: AccessPolicyReleaseDb, changes: Dict[str, Any],
                      updated_at: Any) -> SimpleNamespace:
     """The release as one delivery ships it: the row with the ``changes`` that delivery sends.
 
-    Indirect delivery and Sync All serialize this, so both write the same file.
+    Indirect delivery serializes this; Sync All serializes the same snapshot, stored
+    by that delivery (``git_snapshot_entry``), so both write the same file.
     """
     return SimpleNamespace(
         id=row.id, name=f"{row.target}-release-{row.sequence}", target=row.target, sequence=row.sequence,
@@ -26,16 +27,21 @@ def release_snapshot(row: AccessPolicyReleaseDb, changes: Dict[str, Any],
     )
 
 
-def git_snapshot_entry(snapshot: SimpleNamespace) -> Dict[str, Any]:
-    """What a delivery stores so Sync All can write its Git file again, unchanged.
+# The snapshot fields a later step can change on the row (a re-base by a Direct-only
+# re-delivery rewrites plan and source policies; updated_at moves on every flush).
+# id, target, sequence, release kind and created_at never change.
+_SNAPSHOT_FIELDS = ("approved_by", "notes", "source_policies", "changes")
 
-    Only ``changes`` and ``updated_at`` differ from the row: the other fields
-    don't change once a release is delivered, except by a re-delivery, which
-    stores its own snapshot.
-    """
+
+def git_snapshot_entry(snapshot: SimpleNamespace) -> Dict[str, Any]:
+    """What an Indirect delivery stores so Sync All can write its Git file again, unchanged."""
     updated_at = snapshot.updated_at
-    return {"changes": snapshot.changes,
-            "updated_at": updated_at.isoformat() if isinstance(updated_at, datetime) else updated_at}
+    return {
+        **{f: getattr(snapshot, f) for f in _SNAPSHOT_FIELDS},
+        # Only the grants of the plan go into the file; its IR stays on the row
+        "plan": {"grants": (snapshot.plan or {}).get("grants") or []},
+        "updated_at": updated_at.isoformat() if isinstance(updated_at, datetime) else updated_at,
+    }
 
 
 def _git_delivered(entry: Dict[str, Any]) -> bool:
@@ -43,14 +49,23 @@ def _git_delivered(entry: Dict[str, Any]) -> bool:
 
 
 def _snapshot_from_results(row: AccessPolicyReleaseDb) -> Optional[SimpleNamespace]:
-    """The release as its last Indirect delivery wrote it to Git, or None (never written to Git)."""
+    """The release as its last successful Indirect delivery wrote it to Git, or None (never written).
+
+    A later failed Indirect write doesn't count: Git should hold the last release
+    file that was delivered.
+    """
     for entry in reversed(row.delivery_results or []):
         if not isinstance(entry, dict) or not _git_delivered(entry):
             continue
         stored = entry.get(GIT_SNAPSHOT_KEY)
         if isinstance(stored, dict):
-            return release_snapshot(row, stored.get("changes") or {}, stored.get("updated_at"))
-        # Delivered before the snapshot was stored: the closest record is the row itself
+            snapshot = release_snapshot(row, stored.get("changes") or {}, stored.get("updated_at"))
+            for f in _SNAPSHOT_FIELDS + ("plan",):
+                if f in stored:
+                    setattr(snapshot, f, stored[f])
+            return snapshot
+        # Git-delivered before deliveries stored their snapshot (pre-release data only):
+        # the row is the closest record, so the first Sync All rewrites that file once.
         return release_snapshot(row, row.changes or {}, row.updated_at)
     return None
 
@@ -58,10 +73,10 @@ def _snapshot_from_results(row: AccessPolicyReleaseDb) -> Optional[SimpleNamespa
 def releases_in_git(db: Any) -> List[SimpleNamespace]:
     """The Sync All fetcher (#258): every release an Indirect delivery wrote to Git, as it wrote it.
 
-    Releases are immutable deployment records, so Sync All writes each file again
-    byte for byte (nothing changes on a second run, nor on the first after a
-    delivery) and never creates a file for a release that wasn't delivered to
-    Git: a draft, an unapproved release or one shipped only Direct / Manual must
+    Releases are immutable deployment records, so Sync All writes each file with
+    the content its delivery wrote (nothing changes on a second run, nor on the
+    first after a delivery; a file removed from the working copy comes back as it
+    was) and never creates a file for a release that wasn't delivered to Git: a draft, an unapproved release or one shipped only Direct / Manual must
     not reach the CI that applies the repository. A discarded or superseded
     release keeps the file its delivery wrote.
     """

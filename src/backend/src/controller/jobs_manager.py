@@ -39,14 +39,22 @@ def _config_value(value: Any) -> Any:
     return value
 
 
+class ScheduleCronError(ValueError):
+    """An invalid ``schedule_cron``. ``code`` is the API error code; the message
+    never echoes the submitted value."""
+    code = "jobs_schedule_cron_invalid"
+
+
 def validate_quartz_cron(expr: str) -> str:
     """Light shape check (Databricks validates the expression itself): 6 or 7
     whitespace-separated Quartz fields (seconds first, optional year)."""
-    fields = (expr or "").split()
+    if not isinstance(expr, str):
+        raise ScheduleCronError("schedule_cron must be a string")
+    fields = expr.split()
     if len(fields) not in (6, 7):
-        raise ValueError(
-            f"schedule_cron must be a Quartz cron expression with 6 or 7 fields "
-            f"(e.g. '0 30 2 * * ?'), got {expr!r}"
+        raise ScheduleCronError(
+            "schedule_cron must be a Quartz cron expression with 6 or 7 fields "
+            "(e.g. '0 30 2 * * ?')"
         )
     return " ".join(fields)
 
@@ -433,7 +441,11 @@ class JobsManager(ThreadBoundDb):
         cron = saved.get(SCHEDULE_CRON_KEY)
         yaml_schedule = wf_def.get('schedule') if isinstance(wf_def.get('schedule'), dict) else None
         if isinstance(cron, str) and cron.strip():
-            timezone = saved.get(SCHEDULE_TIMEZONE_KEY) or (yaml_schedule or {}).get('timezone_id') or 'UTC'
+            timezone = (
+                saved.get(SCHEDULE_TIMEZONE_KEY)
+                or (yaml_schedule or {}).get('timezone_id')
+                or 'UTC'
+            )
             return jobs.CronSchedule(
                 quartz_cron_expression=validate_quartz_cron(cron),
                 timezone_id=str(timezone),
@@ -621,6 +633,9 @@ class JobsManager(ThreadBoundDb):
         """
         configuration = dict(configuration or {})
         cron = configuration.get(SCHEDULE_CRON_KEY)
+        if cron not in (None, "") and not isinstance(cron, str):
+            # A non-string would be saved but ignored by _resolve_schedule.
+            raise ScheduleCronError("schedule_cron must be a string")
         if isinstance(cron, str) and cron.strip():
             configuration[SCHEDULE_CRON_KEY] = validate_quartz_cron(cron)
 
@@ -633,7 +648,9 @@ class JobsManager(ThreadBoundDb):
         current = self.get_workflow_configuration(workflow_id) or {}
 
         def changed(keys) -> bool:
-            return any(_config_value(current.get(k)) != _config_value(configuration.get(k)) for k in keys)
+            return any(
+                _config_value(current.get(k)) != _config_value(configuration.get(k)) for k in keys
+            )
 
         self._push_job_settings(
             workflow_id, configuration,

@@ -25,7 +25,8 @@ def saved(monkeypatch):
     monkeypatch.setattr(jm.workflow_configuration_repo, "get_configuration_dict",
                         lambda db, workflow_id: store.get(workflow_id))
     monkeypatch.setattr(jm.workflow_configuration_repo, "upsert",
-                        lambda db, workflow_id, configuration: store.__setitem__(workflow_id, dict(configuration)))
+                        lambda db, workflow_id, configuration:
+                            store.__setitem__(workflow_id, dict(configuration)))
     return store
 
 
@@ -57,6 +58,44 @@ def test_valid_quartz_expressions(expr):
 def test_invalid_expressions_are_rejected(expr):
     with pytest.raises(ValueError, match="Quartz"):
         validate_quartz_cron(expr)
+
+
+def test_invalid_schedule_error_has_a_code_and_does_not_echo_the_input():
+    with pytest.raises(jm.ScheduleCronError) as exc:
+        validate_quartz_cron("secret-token junk")
+    assert exc.value.code == "jobs_schedule_cron_invalid"
+    assert "secret-token" not in str(exc.value)
+
+
+def test_non_string_schedule_is_rejected_before_anything_is_saved(mgr, saved):
+    with pytest.raises(jm.ScheduleCronError):
+        mgr.update_workflow_configuration(WF, {"schedule_cron": 5})
+    assert WF not in saved
+
+
+def test_route_maps_an_invalid_schedule_to_a_coded_400():
+    import asyncio
+
+    from fastapi import HTTPException
+
+    from src.models.workflow_configurations import WorkflowConfigurationUpdate
+    from src.routes import jobs_routes
+
+    manager = MagicMock()
+    manager.update_workflow_configuration.side_effect = jm.ScheduleCronError(
+        "schedule_cron must be a Quartz cron expression with 6 or 7 fields")
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(jobs_routes.update_workflow_configuration(
+            workflow_id=WF,
+            config_update=WorkflowConfigurationUpdate(
+                configuration={"schedule_cron": "secret-token"}),
+            request=MagicMock(), db=MagicMock(), audit_manager=MagicMock(),
+            current_user=MagicMock(),
+            jobs_manager=manager, _=True,
+        ))
+    assert exc.value.status_code == 400
+    assert exc.value.detail["code"] == "jobs_schedule_cron_invalid"
+    assert "secret-token" not in str(exc.value.detail)
 
 
 def test_yaml_schedule_is_the_default(mgr, saved):
@@ -105,14 +144,19 @@ def test_clearing_schedule_cron_restores_the_yaml_schedule(mgr, saved, installed
     installed[WF] = SimpleNamespace(job_id="99")
     saved[WF] = {"schedule_cron": "0 0 1 * * ?"}
     mgr.update_workflow_configuration(WF, {"schedule_cron": ""})
-    assert mgr._client.jobs.update.call_args.kwargs["new_settings"].schedule.quartz_cron_expression == "0 30 2 * * ?"
+    assert (
+        mgr._client.jobs.update.call_args.kwargs["new_settings"].schedule.quartz_cron_expression
+        == "0 30 2 * * ?"
+    )
 
 
 def test_no_schedule_at_all_removes_it_from_the_job(mgr, saved, installed, monkeypatch):
     installed[WF] = SimpleNamespace(job_id="99")
     real = mgr._get_workflow_definition
     monkeypatch.setattr(mgr, "_get_workflow_definition",
-                        lambda wid, job_cluster_id=None: {k: v for k, v in real(wid, job_cluster_id=None).items() if k != "schedule"})
+                        lambda wid, job_cluster_id=None: {
+                            k: v for k, v in real(wid, job_cluster_id=None).items()
+                            if k != "schedule"})
     saved[WF] = {"schedule_cron": "0 0 1 * * ?"}
     mgr.update_workflow_configuration(WF, {"schedule_cron": ""})
     assert mgr._client.jobs.update.call_args.kwargs["fields_to_remove"] == ["schedule"]
@@ -161,12 +205,16 @@ def test_a_failed_push_leaves_the_saved_configuration_alone(mgr, saved, installe
 def test_scheduled_runs_get_the_app_database_as_parameter_defaults(mgr, saved, monkeypatch):
     """Scheduled runs only see the job's parameter defaults, not the merged
     parameters a manual run passes, so install bakes those in."""
-    monkeypatch.setattr(mgr, "get_merged_job_parameters", lambda wid, ad_hoc_params=None, saved_config=None: {
-        "postgres_host": "ep-x.database.cloud", "postgres_schema": "app_schema", "reindex_all": "false",
+    monkeypatch.setattr(
+        mgr, "get_merged_job_parameters",
+        lambda wid, ad_hoc_params=None, saved_config=None: {
+        "postgres_host": "ep-x.database.cloud", "postgres_schema": "app_schema",
+        "reindex_all": "false",
     })
     mgr.install_workflow(WF)
     params = {p.name: p.default for p in mgr._client.jobs.create.call_args.kwargs["parameters"]}
-    assert params["postgres_host"] == "ep-x.database.cloud" and params["postgres_schema"] == "app_schema"
+    assert (params["postgres_host"] == "ep-x.database.cloud"
+            and params["postgres_schema"] == "app_schema")
     assert params["postgres_port"] == "5432"                # YAML default where nothing is resolved
 
 

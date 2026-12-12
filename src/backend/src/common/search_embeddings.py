@@ -29,7 +29,7 @@ MAX_EMBEDDING_CHARS = 8000
 
 def embedding_text(title: str | None, description: str | None, aux_text: str | None) -> str:
     """Text embedded for a search document: title, description, then aux text
-    (tags, domains, owner, linked concept labels), truncated to the model limit."""
+    (tags, domain(s), owner), truncated to the model limit."""
     parts = [p.strip() for p in (title, description, aux_text) if p and p.strip()]
     return "\n".join(parts)[:MAX_EMBEDDING_CHARS]
 
@@ -50,7 +50,8 @@ def is_input_rejection(error: BaseException) -> bool:
     if isinstance(error, EmbeddingInputRejected):
         return True
     status = getattr(error, "status_code", None)
-    return isinstance(status, int) and 400 <= status < 500 and status not in (401, 403, 404, 408, 429)
+    return (isinstance(status, int) and 400 <= status < 500
+        and status not in (401, 403, 404, 408, 429))
 
 
 @dataclass
@@ -70,7 +71,8 @@ class EmbeddingStats:
 
     def snapshot(self) -> dict[str, int]:
         with self.lock:
-            return {"calls": self.calls, "texts": self.texts, "tokens": self.tokens, "errors": self.errors}
+            return {"calls": self.calls, "texts": self.texts,
+                "tokens": self.tokens, "errors": self.errors}
 
 
 class Embedder(Protocol):
@@ -104,7 +106,9 @@ class DatabricksEmbedder:
         self._client_lock = threading.Lock()
 
     def _get_client(self) -> Any:
-        from src.common.llm_client import SERVING_ENDPOINTS_PATH, _workspace_url, create_openai_client
+        from src.common.llm_client import (
+            SERVING_ENDPOINTS_PATH, _workspace_url, create_openai_client,
+        )
 
         with self._client_lock:
             now = time.monotonic()
@@ -113,7 +117,9 @@ class DatabricksEmbedder:
                 # chat model) must not redirect embedding calls.
                 workspace = _workspace_url(self._settings)
                 if not workspace:
-                    raise RuntimeError("Semantic search needs a Databricks workspace host for embeddings")
+                    raise RuntimeError(
+                        "Semantic search needs a Databricks workspace host for embeddings"
+                    )
                 self._client = create_openai_client(
                     self._settings, base_url=f"{workspace}{SERVING_ENDPOINTS_PATH}",
                 ).with_options(
@@ -134,7 +140,10 @@ class DatabricksEmbedder:
             self.stats.add(calls=1, errors=1)
             raise
         usage = getattr(resp, "usage", None)
-        self.stats.add(calls=1, texts=len(texts), tokens=int(getattr(usage, "total_tokens", 0) or 0))
+        self.stats.add(
+            calls=1, texts=len(texts),
+            tokens=int(getattr(usage, "total_tokens", 0) or 0),
+        )
         vectors = [list(d.embedding) for d in sorted(resp.data, key=lambda d: d.index)]
         if vectors and len(vectors[0]) != self.dim:
             raise ValueError(
@@ -150,7 +159,9 @@ def create_embedder(settings: Any) -> DatabricksEmbedder | None:
     if not endpoint:
         logger.info("SEARCH_EMBEDDING_ENDPOINT not set: semantic search is off (lexical only).")
         return None
-    return DatabricksEmbedder(settings, endpoint, int(getattr(settings, "SEARCH_EMBEDDING_DIM", 1024)))
+    return DatabricksEmbedder(
+        settings, endpoint, int(getattr(settings, "SEARCH_EMBEDDING_DIM", 1024)),
+    )
 
 
 class QueryEmbeddingCache:

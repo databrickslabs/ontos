@@ -18,7 +18,7 @@ def test_bm25_rank_is_never_queried_when_the_setting_is_off(monkeypatch):
     monkeypatch.setattr(search_repository, "bm25_rank", called)
     backend = search_backend.PostgresBackend(MagicMock(), bm25_enabled=False)
 
-    assert backend.bm25_rank("customer churn") == []
+    assert backend.bm25_rank("customer churn", allowed_features=["data-products"]) == []
     assert called.call_count == 0
 
 
@@ -29,8 +29,19 @@ def test_bm25_rank_is_queried_when_the_setting_is_on(monkeypatch):
     backend = search_backend.PostgresBackend(MagicMock(return_value=_Ctx(session)),
                                              bm25_enabled=True)
 
-    assert backend.bm25_rank("customer churn") == [("product::1", 1.5)]
+    result = backend.bm25_rank("customer churn", allowed_features=["data-products"])
+    assert result == [("product::1", 1.5)]
     assert fake.call_count == 1
+
+
+def test_bm25_rank_refuses_a_missing_feature_filter():
+    # None would mean "no permission filter" in _where: the caller must say what it may see.
+    with pytest.raises(ValueError, match="allowed_features"):
+        search_repository.bm25_rank(MagicMock(), "customer churn",
+                                    engine=MagicMock(has_bm25=True), allowed_features=None)
+    backend = search_backend.PostgresBackend(MagicMock(), bm25_enabled=True)
+    with pytest.raises(TypeError):
+        backend.bm25_rank("customer churn")  # the argument is required
 
 
 def test_the_manager_passes_the_setting_to_the_postgres_backend(monkeypatch):
@@ -92,8 +103,10 @@ def test_prepare_engine_creates_no_lakebase_extensions_when_off(monkeypatch):
 
     created = []
     monkeypatch.setattr(search_engine, "_try_ddl", lambda factory, sql, what: created.append(sql))
-    monkeypatch.setattr(search_engine, "_available", lambda db: frozenset({"pg_trgm", "lakebase_text",
-                                                                           "lakebase_vector", "vector"}))
+    monkeypatch.setattr(
+        search_engine, "_available",
+        lambda db: frozenset({"pg_trgm", "lakebase_text", "lakebase_vector", "vector"}),
+    )
     monkeypatch.setattr(search_engine, "_installed", lambda db: {"pg_trgm": "public"})
     monkeypatch.setattr(search_engine, "ensure_search_indexes", lambda factory, engine: None)
 

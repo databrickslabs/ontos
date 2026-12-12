@@ -87,7 +87,7 @@ With the Postgres backend, search reads from the `search_documents` table; there
   - If any manager fails, the removal step is skipped.
   - An entity type that no manager returned is never removed.
   - Either way, a broken manager can't empty its part of the index.
-- Edits and deletions made while the reconcile runs win over its snapshot.
+- Edits and deletions made from when the snapshot is read until the reconcile finishes win over it. This is tracked per process: with several replicas, a change made on another replica during a reconcile can still be overwritten by it until the next reconcile.
 - Engine detection and index creation run in the startup connection probe. A failed probe is retried (after 1s and 3s), then search falls back to the in-memory backend.
   - The fallback is shown with its reason on `/api/health` (`search` section) and in Settings > Search, along with the last probe time and outcome.
   - A background re-probe runs with backoff (30s, doubling, up to 5 minutes). On success, the next search or write reconciles the table and switches back to Postgres.

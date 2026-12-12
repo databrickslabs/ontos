@@ -66,7 +66,9 @@ _UPSERT_COLS = (
 _CONTENT_COLS = _UPSERT_COLS[1:]
 
 
-def upsert_documents(db: Session, items: Iterable[SearchIndexItem], *, count_inserted: bool = False) -> int:
+def upsert_documents(
+    db: Session, items: Iterable[SearchIndexItem], *, count_inserted: bool = False,
+) -> int:
     """Insert or update search_documents rows for the given items, in one
     statement. Rows whose content is unchanged are left alone (no write, and
     ``updated_at`` keeps meaning "content last changed"), so a reconcile that
@@ -617,7 +619,7 @@ def bm25_rank(
     engine: Optional[SearchEngine] = None,
     type_filter: Optional[str] = None,
     filters: Optional[Dict[str, Optional[str]]] = None,
-    allowed_features: Optional[Iterable[str]] = None,
+    allowed_features: Iterable[str],
     allowed_ids_by_type: Optional[Dict[str, Iterable[str]]] = None,
     types: Optional[Iterable[str]] = None,
     limit: int = 100,
@@ -633,6 +635,10 @@ def bm25_rank(
     """
     from src.repositories.search_engine import BM25_INDEXES
 
+    if allowed_features is None:
+        # None means "no feature filter" in _where: refuse it, so a caller can't skip
+        # the permission check by leaving the argument out. Pass [] to match nothing.
+        raise ValueError("bm25_rank needs allowed_features (pass [] to match nothing)")
     if engine is None or not engine.has_bm25:
         return []
     q = (query or "").strip()
@@ -655,13 +661,17 @@ def bm25_rank(
     for i, (col, field_names) in enumerate(_BM25_FIELDS):
         boost_sql, bparams = search_scoring_sql.field_boost_sql(config, field_names, ns=f"bmb{i}")
         params.update(bparams)
-        dist = f"{col} {op} {to_query}(to_tsvector('english', :bm25_q), '{BM25_INDEXES[col]}'::regclass)"
+        dist = (
+            f"{col} {op} {to_query}(to_tsvector('english', :bm25_q), "
+            f"'{BM25_INDEXES[col]}'::regclass)"
+        )
         # Rows whose type doesn't weight this field (boost 0) are excluded inside
         # the top-K, so they can't take slots from rows that would score.
         cond = f"({boost_sql}) > 0 AND {nonempty}"
         field_where = f"{where} AND {cond}" if where else f" WHERE {cond}"
         ctes.append(
-            f"f{i} AS (SELECT id, ({boost_sql}) * -({dist}) AS s FROM search_documents{field_where} "
+            f"f{i} AS (SELECT id, ({boost_sql}) * -({dist}) AS s "
+            f"FROM search_documents{field_where} "
             f"ORDER BY {dist} LIMIT :bm25_k)"
         )
         terms.append(f"SELECT id, s FROM f{i}")
@@ -700,7 +710,9 @@ _PENDING_EMBEDDING = (
 REJECTED_HASH_PREFIX = "rejected:"
 
 
-def claim_pending_embeddings(db: Session, limit: int, lease_seconds: float = 300.0) -> List[Dict[str, Any]]:
+def claim_pending_embeddings(
+    db: Session, limit: int, lease_seconds: float = 300.0,
+) -> List[Dict[str, Any]]:
     """Lease up to ``limit`` pending rows, oldest first, and return them.
 
     The lease is a timestamp, not a row lock: the caller commits right away and
@@ -741,9 +753,13 @@ def store_embeddings(db: Session, results: Iterable[Dict[str, Any]], engine: Sea
                    f"embedded_at = clock_timestamp() {guard}")
             params["h"] = REJECTED_HASH_PREFIX + r["hash"]
         elif r.get("vector") is None:
-            sql = f"UPDATE search_documents SET embedded_at = clock_timestamp(), embedding_hash = :h {guard}"
+            sql = (
+                f"UPDATE search_documents SET embedded_at = clock_timestamp(), "
+                f"embedding_hash = :h {guard}"
+            )
         else:
-            sql = (f"UPDATE search_documents SET embedding = CAST(:v AS {vec_type}), embedding_hash = :h, "
+            sql = (f"UPDATE search_documents SET embedding = CAST(:v AS {vec_type}), "
+                f"embedding_hash = :h, "
                    f"embedded_at = clock_timestamp() {guard}")
             params["v"] = "[" + ",".join(repr(float(x)) for x in r["vector"]) + "]"
         n += int(db.execute(text(sql), params).rowcount or 0)
@@ -753,12 +769,16 @@ def store_embeddings(db: Session, results: Iterable[Dict[str, Any]], engine: Sea
 def release_embedding_claims(db: Session, ids: Iterable[str]) -> None:
     ids = list(ids)
     if ids:
-        db.execute(text("UPDATE search_documents SET embedding_claimed_at = NULL WHERE id = ANY(:ids)"),
+        db.execute(
+            text("UPDATE search_documents "
+                 "SET embedding_claimed_at = NULL WHERE id = ANY(:ids)"),
                    {"ids": ids})
 
 
 def count_pending_embeddings(db: Session) -> int:
-    return int(db.execute(text(f"SELECT count(*) FROM search_documents WHERE {_PENDING_EMBEDDING}")).scalar() or 0)
+    return int(db.execute(text(
+        f"SELECT count(*) FROM search_documents "
+        f"WHERE {_PENDING_EMBEDDING}")).scalar() or 0)
 
 
 def vector_rank(
@@ -769,7 +789,7 @@ def vector_rank(
     engine: Optional[SearchEngine] = None,
     type_filter: Optional[str] = None,
     filters: Optional[Dict[str, Optional[str]]] = None,
-    allowed_features: Optional[Iterable[str]] = None,
+    allowed_features: Iterable[str],
     allowed_ids_by_type: Optional[Dict[str, Iterable[str]]] = None,
     types: Optional[Iterable[str]] = None,
     limit: int = 100,
@@ -778,6 +798,10 @@ def vector_rank(
     that have an embedding. Uses the engine's ANN index (HNSW / lakebase_ann)
     via ``ORDER BY embedding <=> :q LIMIT``; same filters, permissions and
     disabled types as keyword search. A signal for hybrid fusion (#1061)."""
+    if allowed_features is None:
+        # None means "no feature filter" in _where: refuse it, so a caller can't skip
+        # the permission check by leaving the argument out. Pass [] to match nothing.
+        raise ValueError("vector_rank needs allowed_features (pass [] to match nothing)")
     if engine is None or not engine.embedding_dim or not query_vector:
         return []
     config = config or _default_config()
@@ -793,7 +817,8 @@ def vector_rank(
     }
     if engine.vector_index_method == "hnsw":
         _hnsw_filtered_scan(db, limit)
-    sql = f"SELECT id, 1 - ({dist}) AS sim FROM search_documents{where} ORDER BY {dist} LIMIT :vr_limit"
+    sql = (f"SELECT id, 1 - ({dist}) AS sim "
+        f"FROM search_documents{where} ORDER BY {dist} LIMIT :vr_limit")
     ranked = [(r._mapping["id"], float(r._mapping["sim"])) for r in db.execute(text(sql), params)]
     return sorted(ranked, key=lambda r: -r[1])  # relaxed_order may return near-ties out of order
 
@@ -806,7 +831,9 @@ def _hnsw_filtered_scan(db: Session, limit: int) -> None:
     larger ``ef_search`` also helps older versions. Transaction-local."""
     try:
         with db.begin_nested():
-            db.execute(text("SELECT set_config('hnsw.ef_search', :ef, true)"), {"ef": str(min(1000, max(40, limit)))})
+            db.execute(
+                text("SELECT set_config('hnsw.ef_search', :ef, true)"),
+                {"ef": str(min(1000, max(40, limit)))})
         with db.begin_nested():
             db.execute(text("SELECT set_config('hnsw.iterative_scan', 'relaxed_order', true)"))
     except Exception as e:  # pgvector < 0.8: no iterative scan
@@ -822,7 +849,9 @@ def replace_all(db: Session, items: Iterable[SearchIndexItem]) -> int:
     if db.get_bind().dialect.name == "postgresql":
         db.execute(text("SELECT pg_advisory_xact_lock(:k)"), {"k": SEARCH_REBUILD_LOCK_KEY})
     rows = list(items)
-    db.execute(text("DELETE FROM search_documents WHERE NOT (id = ANY(:ids))"), {"ids": [it.id for it in rows]})
+    db.execute(
+        text("DELETE FROM search_documents WHERE NOT (id = ANY(:ids))"),
+        {"ids": [it.id for it in rows]})
     return upsert_documents(db, rows)
 
 
@@ -889,6 +918,16 @@ def _rrf(lists: Sequence[tuple[float, Dict[str, int]]], k: int) -> Dict[str, flo
         for doc_id, rank in ranks.items():
             scores[doc_id] = scores.get(doc_id, 0.0) + weight / (k + rank)
     return scores
+
+
+def _feature_filter(db: Session, allowed_features: Optional[Iterable[str]]) -> List[str]:
+    """The feature list for the BM25 and semantic lists. A caller that applies no feature
+    filter (None, as keyword search allows) gets every feature in the index, so the
+    fused ranking is unrestricted like the keyword one; the lists themselves refuse None."""
+    if allowed_features is not None:
+        return list(allowed_features)
+    return [r[0] for r in db.execute(text(
+        "SELECT DISTINCT feature_id FROM search_documents WHERE feature_id IS NOT NULL"))]
 
 
 def _optional_list(db: Session, what: str, fn) -> List[tuple[str, float]]:
@@ -959,14 +998,15 @@ def _fuse(
         if engine is not None and engine.has_bm25 and h.bm25_weight > 0:
             bm = _optional_list(db, "BM25", lambda: bm25_rank(
                 db, query, config=config, engine=engine, type_filter=type_filter, filters=filters,
-                allowed_features=allowed_features, allowed_ids_by_type=allowed_ids_by_type,
+                allowed_features=_feature_filter(db, allowed_features),
+                allowed_ids_by_type=allowed_ids_by_type,
                 types=types, limit=h.candidate_limit))
             lists.append((h.bm25_weight, {i: r for r, (i, _) in enumerate(bm, 1)}))
     if query_vector and h.vector_weight > 0:
         vec = _optional_list(db, "semantic", lambda: vector_rank(
             db, query_vector, config=config, engine=engine, type_filter=type_filter,
-            filters=filters, allowed_features=allowed_features, allowed_ids_by_type=allowed_ids_by_type,
-            types=types, limit=h.candidate_limit))
+            filters=filters, allowed_features=_feature_filter(db, allowed_features),
+            allowed_ids_by_type=allowed_ids_by_type, types=types, limit=h.candidate_limit))
         lists.append((h.vector_weight, {
             i: r for r, (i, _) in enumerate((x for x in vec if x[1] >= h.min_vector_similarity), 1)
         }))

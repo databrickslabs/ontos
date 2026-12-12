@@ -122,8 +122,13 @@ def test_bm25_objects_are_schema_qualified():
     assert bare.bm25("to_bm25query") == "to_bm25query" and bare.bm25_op() == "<@>"
 
 
-@pytest.mark.parametrize("requested, creates_lakebase", [("auto", True), ("lakebase", True), ("pg", False)])
-def test_prepare_creates_lakebase_extensions_only_when_they_may_be_used(monkeypatch, requested, creates_lakebase):
+@pytest.mark.parametrize(
+    "requested, creates_lakebase",
+    [("auto", True), ("lakebase", True), ("pg", False)],
+)
+def test_prepare_creates_lakebase_extensions_only_when_they_may_be_used(
+    monkeypatch, requested, creates_lakebase,
+):
     from src.repositories import search_engine as se
 
     available = {"pg_trgm", "lakebase_text", "lakebase_vector"}
@@ -157,7 +162,8 @@ def test_ann_operator_class_comes_from_its_own_extension_schema():
     """pgvector preinstalled in public, lakebase_vector created in the app schema."""
     from src.repositories.search_engine import choose_engine
     installed = {"pg_trgm", "vector", "lakebase_text", "lakebase_vector"}
-    schemas = {"vector": "public", "lakebase_vector": "app", "lakebase_text": "app", "pg_trgm": "public"}
+    schemas = {"vector": "public", "lakebase_vector": "app",
+        "lakebase_text": "app", "pg_trgm": "public"}
     lakebase = choose_engine("auto", installed, schemas)
     assert lakebase.vector_index_method == "lakebase_ann"
     assert lakebase.vector_opclass() == '"app".vector_cosine_ops'

@@ -16,7 +16,8 @@ def test_embeddings_use_the_serving_endpoints_not_the_chat_base_url(monkeypatch)
 
     monkeypatch.setattr(llm_client, "create_openai_client", fake_create)
     monkeypatch.setattr(llm_client, "_workspace_url", lambda settings: "https://ws.example.com")
-    settings = SimpleNamespace(LLM_BASE_URL="https://gateway.example.com/unity", LLM_ENDPOINT="chat-model")
+    settings = SimpleNamespace(
+        LLM_BASE_URL="https://gateway.example.com/unity", LLM_ENDPOINT="chat-model")
 
     embedder = DatabricksEmbedder(settings, "databricks-gte-large-en", 1024)
     embedder._get_client()

@@ -37,7 +37,10 @@ VALID_ENGINES = ("auto", "pg", "lakebase")
 TITLE_TRGM_INDEX = "ix_search_documents_title_trgm"
 # Embedding ANN index (#1060): HNSW (pgvector) on pg, lakebase_ann on lakebase.
 # Separate names, so switching engine replaces one with the other.
-EMBEDDING_INDEXES = {"hnsw": "ix_search_documents_embedding_hnsw", "lakebase_ann": "ix_search_documents_embedding_ann"}
+EMBEDDING_INDEXES = {
+    "hnsw": "ix_search_documents_embedding_hnsw",
+    "lakebase_ann": "ix_search_documents_embedding_ann",
+}
 # lakebase engine: one lakebase_bm25 index per field tsvector (#1059).
 BM25_INDEXES = {
     col: f"ix_search_documents_{col}_bm25" for col in ("title_tsv", "description_tsv", "aux_tsv")
@@ -81,7 +84,8 @@ class SearchEngine:
     def vector_index_method(self) -> str:
         """lakebase_ann (storage-backed, survives scale-to-zero) where Lakebase
         Search is on, pgvector HNSW everywhere else."""
-        return "lakebase_ann" if self.name == "lakebase" and "lakebase_vector" in self.installed else "hnsw"
+        return ("lakebase_ann" if self.name == "lakebase" and "lakebase_vector" in self.installed
+                else "hnsw")
 
     def vec(self, obj: str) -> str:
         schema = self.ext_schemas.get("vector")
@@ -171,8 +175,10 @@ def _available(db) -> frozenset[str]:
     return frozenset(r[0] for r in db.execute(text("SELECT name FROM pg_available_extensions")))
 
 
-def prepare_engine(session_factory: Callable, requested: str, *, bm25_enabled: bool = False,
-                   embedding_dim: int = 0) -> SearchEngine:
+def prepare_engine(
+    session_factory: Callable, requested: str, *, bm25_enabled: bool = False,
+    embedding_dim: int = 0,
+) -> SearchEngine:
     """Create usable portable extensions, pick the engine, ensure its indexes.
 
     Idempotent; safe on every startup and across replicas. Missing privileges,
@@ -191,7 +197,9 @@ def prepare_engine(session_factory: Callable, requested: str, *, bm25_enabled: b
         if ext in installed or ext not in available:
             continue
         # CASCADE: lakebase_vector requires pgvector's ``vector`` extension.
-        _try_ddl(session_factory, f"CREATE EXTENSION IF NOT EXISTS {ext} CASCADE", f"extension {ext}")
+        _try_ddl(
+            session_factory, f"CREATE EXTENSION IF NOT EXISTS {ext} CASCADE", f"extension {ext}",
+        )
     with session_factory() as db:
         installed = _installed(db)
 
@@ -264,12 +272,16 @@ def ensure_embedding_columns(session_factory: Callable, engine: SearchEngine, di
                 db.commit()
                 cols["embedding"] = int(dim) if "embedding" in missing else cols["embedding"]
     except Exception as e:  # pragma: no cover - environment dependent
-        logger.warning(f"Could not add the embedding columns to search_documents; semantic search is off: {e}")
+        logger.warning(
+            f"Could not add the embedding columns to search_documents; "
+            f"semantic search is off: {e}"
+        )
         return False
     actual = cols.get("embedding")
     if int(actual) != int(dim):
         logger.error(
-            f"search_documents.embedding has {actual} dimensions but SEARCH_EMBEDDING_DIM is {dim}; "
+            f"search_documents.embedding has {actual} dimensions "
+            f"but SEARCH_EMBEDDING_DIM is {dim}; "
             "semantic search is off until they match. To switch models, drop the column "
             "(ALTER TABLE search_documents DROP COLUMN embedding) and restart: every document "
             "is embedded again."
@@ -298,7 +310,8 @@ def _ensure_search_indexes(session_factory: Callable, engine: SearchEngine) -> N
             # writes other replicas keep making to search_documents.
             _create_index_concurrently(
                 session_factory, name,
-                f"CREATE INDEX CONCURRENTLY IF NOT EXISTS {name} ON search_documents USING lakebase_bm25 ({col})",
+                f"CREATE INDEX CONCURRENTLY IF NOT EXISTS {name} "
+                f"ON search_documents USING lakebase_bm25 ({col})",
             )
     if engine.embedding_dim:
         method = engine.vector_index_method
@@ -325,7 +338,9 @@ def _ensure_search_indexes(session_factory: Callable, engine: SearchEngine) -> N
         )
 
 
-def refresh_bm25_statistics(session_factory: Callable, engine: Optional[SearchEngine]) -> Dict[str, Any]:
+def refresh_bm25_statistics(
+    session_factory: Callable, engine: Optional[SearchEngine],
+) -> Dict[str, Any]:
     """Rebuild the BM25 indexes so their corpus statistics (IDF, average length)
     reflect the current rows. BM25 statistics are computed at index build time,
     so run this after a bulk load (the startup reconcile) or on a schedule.
@@ -345,7 +360,7 @@ def refresh_bm25_statistics(session_factory: Callable, engine: Optional[SearchEn
                 out[name] = None
             # An interrupted REINDEX CONCURRENTLY leaves an INVALID <name>_ccnew copy
             # that still costs a write on every upsert; drop any such leftovers.
-            _drop_invalid_indexes(session_factory, f"{name}_ccnew%")
+            _drop_invalid_indexes(session_factory, f"{name}_ccnew")
     logger.info(f"BM25 statistics refreshed: {out}")
     return out
 
@@ -360,22 +375,24 @@ def _autocommit(session_factory: Callable):
         yield conn.execution_options(isolation_level="AUTOCOMMIT")
 
 
-def _drop_invalid_indexes(session_factory: Callable, name_pattern: str) -> List[str]:
+def _drop_invalid_indexes(session_factory: Callable, name_prefix: str) -> List[str]:
     """Drop INVALID indexes (failed/interrupted CONCURRENTLY builds) in the current
-    schema whose name matches ``name_pattern`` (LIKE). Returns the dropped names."""
+    schema whose name starts with ``name_prefix``. Returns the dropped names.
+    A prefix match, not LIKE: ``_`` in index names is a wildcard in LIKE."""
     dropped: List[str] = []
     try:
         with _autocommit(session_factory) as conn:
             names = [r[0] for r in conn.execute(text(
                 "SELECT c.relname FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid "
                 "JOIN pg_namespace n ON n.oid = c.relnamespace "
-                "WHERE n.nspname = current_schema() AND NOT i.indisvalid AND c.relname LIKE :p"
-            ), {"p": name_pattern})]
+                "WHERE n.nspname = current_schema() AND NOT i.indisvalid "
+                "AND left(c.relname, length(:p)) = :p"
+            ), {"p": name_prefix})]
             for name in names:
                 conn.execute(text(f"DROP INDEX CONCURRENTLY IF EXISTS {_qident(name)}"))
                 dropped.append(name)
     except Exception as e:  # pragma: no cover - environment dependent
-        logger.warning(f"Could not clean up invalid indexes matching {name_pattern}: {e}")
+        logger.warning(f"Could not clean up invalid indexes starting with {name_prefix}: {e}")
     if dropped:
         logger.warning(f"Dropped invalid search indexes: {dropped}")
     return dropped

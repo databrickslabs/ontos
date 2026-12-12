@@ -235,29 +235,23 @@ class AuditManager:
         feature: Optional[str] = None,
         action: Optional[str] = None,
         success: Optional[bool] = None,
+        action_type: Optional[str] = None,
+        include_reads: bool = True,
     ) -> tuple[int, List[AuditLogRead]]:
         """Retrieves audit logs from the database with filtering and pagination."""
         try:
-            total_count = self.repository.get_multi_count(
-                db,
+            filters = dict(
                 start_time=start_time,
                 end_time=end_time,
                 username=username,
                 feature=feature,
                 action=action,
                 success=success,
+                action_type=action_type,
+                include_reads=include_reads,
             )
-            db_logs = self.repository.get_multi(
-                db,
-                skip=skip,
-                limit=limit,
-                start_time=start_time,
-                end_time=end_time,
-                username=username,
-                feature=feature,
-                action=action,
-                success=success,
-            )
+            total_count = self.repository.get_multi_count(db, **filters)
+            db_logs = self.repository.get_multi(db, skip=skip, limit=limit, **filters)
             # Convert DB models to Pydantic models for response
             return total_count, [AuditLogRead.model_validate(log) for log in db_logs]
         except Exception as e:
@@ -265,3 +259,11 @@ class AuditManager:
             main_logger.error(f"Failed to retrieve audit logs from database: {e}", exc_info=True)
             # Return empty list or re-raise
             return 0, [] 
+
+    async def get_audit_features(self, db: Session) -> List[str]:
+        """Feature ids present in the audit trail (normalised, sorted)."""
+        try:
+            return self.repository.get_distinct_features(db)
+        except Exception as e:
+            get_logger(__name__).error(f"Failed to list audit features: {e}", exc_info=True)
+            return []

@@ -7,9 +7,8 @@
     "username": "Nombre de usuario",
     "usernamePlaceholder": "Filtrar por nombre de usuario",
     "feature": "Característica",
-    "featurePlaceholder": "Filtrar por característica",
+    "allFeatures": "Todas las funciones",
     "action": "Acción",
-    "actionPlaceholder": "Filtrar por acción",
     "success": "Éxito",
     "successOptions": {
       "all": "Todos",
@@ -18,7 +17,15 @@
     },
     "applyButton": "Aplicar filtros",
     "clearButton": "Limpiar filtros",
-    "exportButton": "Exportar CSV"
+    "exportButton": "Exportar CSV",
+    "includeReads": "Incluir lecturas",
+    "actionOptions": {
+      "all": "Todas las acciones",
+      "create": "Crear",
+      "update": "Actualizar",
+      "approve": "Aprobar",
+      "delete": "Eliminar"
+    }
   },
   "results": {
     "title": "Registros de auditoría",

@@ -7,9 +7,8 @@
     "username": "Username",
     "usernamePlaceholder": "Filter by username",
     "feature": "Feature",
-    "featurePlaceholder": "Filter by feature",
+    "allFeatures": "All features",
     "action": "Action",
-    "actionPlaceholder": "Filter by action",
     "success": "Success",
     "successOptions": {
       "all": "All",
@@ -18,7 +17,15 @@
     },
     "applyButton": "Apply Filters",
     "clearButton": "Clear Filters",
-    "exportButton": "Export CSV"
+    "exportButton": "Export CSV",
+    "includeReads": "Include reads",
+    "actionOptions": {
+      "all": "All actions",
+      "create": "Create",
+      "update": "Update",
+      "approve": "Approve",
+      "delete": "Delete"
+    }
   },
   "results": {
     "title": "Audit Logs",

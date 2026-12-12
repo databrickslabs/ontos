@@ -7,9 +7,8 @@
     "username": "Nome utente",
     "usernamePlaceholder": "Filtra per nome utente",
     "feature": "Funzionalità",
-    "featurePlaceholder": "Filtra per funzionalità",
+    "allFeatures": "Tutte le funzionalità",
     "action": "Azione",
-    "actionPlaceholder": "Filtra per azione",
     "success": "Successo",
     "successOptions": {
       "all": "Tutti",
@@ -18,7 +17,15 @@
     },
     "applyButton": "Applica filtri",
     "clearButton": "Cancella filtri",
-    "exportButton": "Esporta CSV"
+    "exportButton": "Esporta CSV",
+    "includeReads": "Includi le letture",
+    "actionOptions": {
+      "all": "Tutte le azioni",
+      "create": "Crea",
+      "update": "Aggiorna",
+      "approve": "Approva",
+      "delete": "Elimina"
+    }
   },
   "results": {
     "title": "Registri di controllo",

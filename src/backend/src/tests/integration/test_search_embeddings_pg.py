@@ -82,7 +82,8 @@ def _config():
 def _vector_env(url, requested="pg"):
     factory, teardown = _schema_env(url)
     with factory() as db:
-        has_vector = db.execute(text("SELECT 1 FROM pg_available_extensions WHERE name = 'vector'")).scalar()
+        has_vector = db.execute(
+            text("SELECT 1 FROM pg_available_extensions WHERE name = 'vector'")).scalar()
     if not has_vector:
         teardown()
         pytest.skip("pgvector not available on this Postgres")
@@ -111,9 +112,18 @@ def _ids(ranked):
     return [i for i, _ in ranked]
 
 
+# Every feature the seeds use: vector calls must name what the caller may see (#1096 review).
+ALL_FEATURES = [
+    "assets", "compliance", "data-contracts", "data-products", "glossary", "projects",
+    "semantic-models", "teams",
+]
+
+
 def _rank(factory, engine, embedder, query, **kw):
+    kw.setdefault("allowed_features", ALL_FEATURES)
     with factory() as db:
-        return repo.vector_rank(db, embedder.embed([query])[0], config=_config(), engine=engine, **kw)
+        return repo.vector_rank(
+            db, embedder.embed([query])[0], config=_config(), engine=engine, **kw)
 
 
 # ------------------------------------------------------------------ pgvector
@@ -134,7 +144,8 @@ def test_zero_lexical_overlap_query_finds_the_item_semantically(pgv):
     embedder = ConceptEmbedder()
     _worker(factory, engine, embedder).run_until_idle()
     with factory() as db:
-        assert repo.search(db, "client attrition", config=_config())["total_count"] == 0  # no lexical match
+        # no lexical match
+        assert repo.search(db, "client attrition", config=_config())["total_count"] == 0
     ranked = _rank(factory, engine, embedder, "client attrition")
     assert ranked[0][0] == "product::1"            # Customer Churn
     assert 0 < ranked[0][1] <= 1.0001
@@ -192,7 +203,8 @@ def test_vector_rank_applies_filters_permissions_and_disabled_types(pgv):
     config = _config()
     config.asset_types["data-product"].enabled = False
     with factory() as db:
-        no_products = repo.vector_rank(db, embedder.embed(["client attrition"])[0], config=config, engine=engine)
+        no_products = repo.vector_rank(db, embedder.embed(["client attrition"])[0], config=config,
+                                       engine=engine, allowed_features=ALL_FEATURES)
     assert not any(i.startswith("product::") for i in _ids(no_products))
 
 
@@ -205,7 +217,8 @@ def test_backend_embeds_in_the_background_and_degrades_when_the_endpoint_fails(p
     try:
         backend.embedding_worker._debounce = 0
         new = SearchIndexItem(id="product::77", type="data-product", feature_id="data-products",
-                              title="Consumer Attrition Signals", description="", link="/", tags=[], extra_data={})
+                              title="Consumer Attrition Signals", description="", link="/",
+                                  tags=[], extra_data={})
         backend.upsert([new])  # wakes the worker
         import time
         deadline = time.monotonic() + 20
@@ -214,11 +227,14 @@ def test_backend_embeds_in_the_background_and_degrades_when_the_endpoint_fails(p
                 if not repo.count_pending_embeddings(db):
                     break
             time.sleep(0.2)
-        assert "product::77" in _ids(backend.vector_rank("client churn"))[:2]
+        assert "product::77" in _ids(
+            backend.vector_rank("client churn", allowed_features=ALL_FEATURES)
+        )[:2]
 
         embedder.fail_after_calls = 0                     # endpoint goes down
         backend._query_vectors = QueryEmbeddingCache(embedder)  # no cached query vector
-        assert backend.vector_rank("client attrition") == []   # degrades, never raises
+        # degrades, never raises
+        assert backend.vector_rank("client attrition", allowed_features=ALL_FEATURES) == []
     finally:
         backend.embedding_worker.stop(timeout=5)
 
@@ -250,7 +266,9 @@ def test_a_document_the_endpoint_rejects_doesnt_stall_the_rest(pgv):
     factory, engine = pgv
     with factory() as db:
         repo.upsert_documents(db, [ITEMS[0].model_copy(update={"description": "POISON " * 50})])
-    stats = _worker(factory, engine, ConceptEmbedder(reject="POISON"), batch_size=len(ITEMS)).run_until_idle()
+    stats = _worker(
+        factory, engine, ConceptEmbedder(reject="POISON"), batch_size=len(ITEMS),
+    ).run_until_idle()
     assert stats["rejected"] == 1 and stats["embedded"] == len(ITEMS) - 1
     assert _pending(factory) == 0          # the rejected text isn't retried until it changes
     with factory() as db:
@@ -263,6 +281,18 @@ def test_an_outage_still_backs_off_instead_of_rejecting_documents(pgv):
     with pytest.raises(RuntimeError):
         _worker(factory, engine, ConceptEmbedder(fail_after_calls=0)).run_batch()
     assert _pending(factory) == len(ITEMS)  # claims released, nothing marked
+
+
+class _ShortReply(ConceptEmbedder):
+    def embed(self, texts):
+        return super().embed(texts)[:-1]  # the endpoint returns one vector too few
+
+
+def test_a_short_embedding_reply_fails_the_batch_instead_of_dropping_rows(pgv):
+    factory, engine = pgv
+    with pytest.raises(RuntimeError, match="vectors"):
+        _worker(factory, engine, _ShortReply()).run_batch()
+    assert _pending(factory) == len(ITEMS)  # nothing stored, claims released
 
 
 def test_a_re_created_embedding_column_is_re_embedded(pgv):
@@ -289,8 +319,10 @@ def test_filtered_semantic_query_isnt_starved_by_the_ann_candidate_limit(pgv):
     factory, engine = pgv
     with factory() as db:
         repo.upsert_documents(db, [
-            SearchIndexItem(id=f"product::churn{n}", type="data-product", feature_id="data-products",
-                            title=f"Customer Churn {n}", description="client attrition", link="/", tags=[],
+            SearchIndexItem(id=f"product::churn{n}", type="data-product",
+                feature_id="data-products",
+                            title=f"Customer Churn {n}", description="client attrition",
+                                link="/", tags=[],
                             extra_data={})
             for n in range(300)
         ])
@@ -307,11 +339,14 @@ def test_filtered_semantic_queries_widen_the_hnsw_scan(pgv):
     with factory() as db:
         repo._hnsw_filtered_scan(db, 200)
         assert db.execute(text("SELECT current_setting('hnsw.ef_search')")).scalar() == "200"
-        version = db.execute(text("SELECT extversion FROM pg_extension WHERE extname = 'vector'")).scalar()
+        version = db.execute(
+            text("SELECT extversion FROM pg_extension WHERE extname = 'vector'")).scalar()
         if tuple(int(x) for x in version.split(".")[:2]) >= (0, 8):
-            assert db.execute(text("SELECT current_setting('hnsw.iterative_scan')")).scalar() == "relaxed_order"
+            assert (db.execute(text("SELECT current_setting('hnsw.iterative_scan')")).scalar()
+                        == "relaxed_order")
     with factory() as db:  # transaction-local
-        assert db.execute(text("SELECT current_setting('hnsw.ef_search', true)")).scalar() in (None, "", "40")
+        assert (db.execute(text("SELECT current_setting('hnsw.ef_search', true)")).scalar()
+                    in (None, "", "40"))
 
 
 def test_full_rebuild_keeps_embeddings(pgv):
@@ -320,8 +355,9 @@ def test_full_rebuild_keeps_embeddings(pgv):
     with factory() as db:
         repo.replace_all(db, ITEMS[1:])
         assert repo.count_pending_embeddings(db) == 0
-        assert db.execute(text("SELECT count(*) FROM search_documents WHERE embedding IS NOT NULL")).scalar() \
-            == len(ITEMS) - 1
+        embedded = db.execute(text(
+            "SELECT count(*) FROM search_documents WHERE embedding IS NOT NULL")).scalar()
+        assert embedded == len(ITEMS) - 1
 
 
 def test_a_changed_embedding_size_turns_semantic_search_off(pgv):
@@ -331,7 +367,8 @@ def test_a_changed_embedding_size_turns_semantic_search_off(pgv):
 
 # ------------------------------------------------------------- lakebase_ann
 
-@pytest.mark.skipif(not _LAKEBASE_URL, reason="SEARCH_TEST_LAKEBASE_URL not set (Lakebase Search branch)")
+@pytest.mark.skipif(not _LAKEBASE_URL,
+                    reason="SEARCH_TEST_LAKEBASE_URL not set (Lakebase Search branch)")
 def test_lakebase_ann_index_and_semantic_query():
     factory, engine, teardown = _vector_env(_LAKEBASE_URL, requested="auto")
     try:
@@ -345,13 +382,17 @@ def test_lakebase_ann_index_and_semantic_query():
         assert _ids(_rank(factory, engine, embedder, "client attrition"))[0] == "product::1"
         with factory() as db:  # filtered query behind many closer neighbours
             repo.upsert_documents(db, [
-                SearchIndexItem(id=f"product::churn{n}", type="data-product", feature_id="data-products",
-                                title=f"Customer Churn {n}", description="client attrition", link="/",
+                SearchIndexItem(id=f"product::churn{n}", type="data-product",
+                    feature_id="data-products",
+                                title=f"Customer Churn {n}", description="client attrition",
+                                    link="/",
                                 tags=[], extra_data={})
                 for n in range(300)
             ])
         _worker(factory, engine, embedder, batch_size=100).run_until_idle()
-        assert "team::9" in _ids(_rank(factory, engine, embedder, "client attrition", type_filter="team"))
+        assert "team::9" in _ids(
+            _rank(factory, engine, embedder, "client attrition", type_filter="team")
+        )
     finally:
         teardown()
 
@@ -388,8 +429,10 @@ def test_databricks_embedding_endpoint_finds_paraphrases(monkeypatch):
         stats = EmbeddingWorker(factory, engine, embedder, batch_size=16).run_until_idle()
         assert stats["embedded"] == len(ITEMS) and stats["endpoint"]["tokens"] > 0
         with factory() as db:
-            ranked = repo.vector_rank(db, embedder.embed(["which clients are likely to leave us"])[0],
-                                      config=_config(), engine=engine, limit=3)
+            ranked = repo.vector_rank(
+                db, embedder.embed(["which clients are likely to leave us"])[0],
+                                      config=_config(), engine=engine, limit=3,
+                                      allowed_features=ALL_FEATURES)
         assert "product::1" in _ids(ranked)
     finally:
         teardown()

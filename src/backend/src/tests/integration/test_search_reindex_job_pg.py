@@ -21,8 +21,16 @@ from src.tests.integration.test_search_settings_parity_pg import _YAML, ITEMS
 
 _PG_URL = os.environ.get("SEARCH_TEST_PG_URL")
 _LAKEBASE_URL = os.environ.get("SEARCH_TEST_LAKEBASE_URL")
+# Every feature the seeds use: BM25 calls must name what the caller may see.
+ALL_FEATURES = [
+    "assets", "compliance", "data-contracts", "data-products", "glossary", "projects",
+    "semantic-models", "teams",
+]
 
-_JOB = Path(__file__).resolve().parents[2] / "workflows" / "search_index_reindex" / "search_index_reindex.py"
+_JOB = (
+    Path(__file__).resolve().parents[2] / "workflows" / "search_index_reindex"
+    / "search_index_reindex.py"
+)
 _spec = importlib.util.spec_from_file_location("search_index_reindex", _JOB)
 job = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(job)
@@ -56,7 +64,30 @@ def test_pg_engine_has_nothing_stale_by_default(pg):
     summary = job.run_reindex(engine, schema)
     assert summary["engine"] == "pg" and summary["rows"] == len(ITEMS)
     assert summary["reindexed"] == {} and summary["failed"] == []
-    assert summary["analyze_seconds"] >= 0 and summary["total_seconds"] >= summary["analyze_seconds"]
+    assert (summary["analyze_seconds"] >= 0
+            and summary["total_seconds"] >= summary["analyze_seconds"])
+
+
+def test_a_run_skips_while_another_index_maintenance_run_holds_the_lock(pg):
+    """Two REINDEX CONCURRENTLY runs on one index deadlock: the second one skips."""
+    schema, engine = pg
+    with engine.connect() as holder:
+        holder = holder.execution_options(isolation_level="AUTOCOMMIT")
+        assert holder.execute(text("SELECT pg_try_advisory_lock(:k)"),
+                              {"k": job.SEARCH_INDEX_LOCK_KEY}).scalar()
+        try:
+            summary = job.run_reindex(engine, schema, reindex_all=True)
+            assert summary["status"] == "skipped" and summary["failed"] == []
+        finally:
+            holder.execute(text("SELECT pg_advisory_unlock(:k)"), {"k": job.SEARCH_INDEX_LOCK_KEY})
+    # Released: the next run does the work and releases the lock again.
+    summary = job.run_reindex(engine, schema)
+    assert summary["engine"] == "pg" and "status" not in summary
+    with engine.connect() as probe:
+        assert probe.execute(text("SELECT pg_try_advisory_lock(:k)"),
+                             {"k": job.SEARCH_INDEX_LOCK_KEY}).scalar()
+        probe.execute(text("SELECT pg_advisory_unlock(:k)"), {"k": job.SEARCH_INDEX_LOCK_KEY})
+        probe.commit()
 
 
 def test_reindex_all_rebuilds_every_search_index_except_the_primary_key(pg):
@@ -80,7 +111,10 @@ def test_missing_table_is_a_clear_error():
         engine.dispose()
 
 
-@pytest.mark.skipif(not _LAKEBASE_URL, reason="SEARCH_TEST_LAKEBASE_URL not set (Lakebase Search branch)")
+@pytest.mark.skipif(
+    not _LAKEBASE_URL,
+    reason="SEARCH_TEST_LAKEBASE_URL not set (Lakebase Search branch)",
+)
 def test_lakebase_job_rebuilds_bm25_and_fixes_stale_scores():
     factory, schema, engine, teardown = _env(_LAKEBASE_URL)
     try:
@@ -92,13 +126,18 @@ def test_lakebase_job_rebuilds_bm25_and_fixes_stale_scores():
 
         def score():
             with factory() as db:
-                return dict(repo.bm25_rank(db, "churn", config=config, engine=search_engine, limit=1000))["product::1"]
+                return dict(
+                    repo.bm25_rank(db, "churn", config=config, engine=search_engine,
+                    allowed_features=ALL_FEATURES, limit=1000)
+                )["product::1"]
 
         before = score()
         with factory() as db:
             repo.upsert_documents(db, [
-                SearchIndexItem(id=f"product::bulk{n}", type="data-product", feature_id="data-products",
-                                title=f"Churn report {n}", description="churn", link="/", tags=[], extra_data={})
+                SearchIndexItem(id=f"product::bulk{n}", type="data-product",
+                    feature_id="data-products",
+                                title=f"Churn report {n}", description="churn",
+                                    link="/", tags=[], extra_data={})
                 for n in range(300)
             ])
         stale = score()

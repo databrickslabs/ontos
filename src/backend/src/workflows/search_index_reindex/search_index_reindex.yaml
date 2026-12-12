@@ -1,5 +1,6 @@
 name: "Search Index Reindex"
-description: "Rebuild the DB-backed search indexes on search_documents (BM25 statistics on Lakebase Search) and refresh planner statistics"
+description: "Rebuild the DB-backed search indexes on search_documents (BM25 statistics
+  on Lakebase Search) and refresh planner statistics"
 format: "MULTI_TASK"
 environments:
   - environment_key: "search-index-reindex-env"
@@ -53,13 +54,15 @@ parameters:
 configurable_parameters:
   - name: "schedule_cron"
     type: "string"
-    description: "Quartz cron for the job schedule, e.g. '0 30 2 * * ?' (daily 02:30). Empty = the default above."
+    description: "Quartz cron for the job schedule, e.g. '0 30 2 * * ?' (daily 02:30).
+      Empty = the default above."
     required: false
     default: null
 
   - name: "reindex_all"
     type: "boolean"
-    description: "Also rebuild the full-text and trigram indexes (by default only the BM25 indexes, whose corpus statistics go stale)"
+    description: "Also rebuild the full-text and trigram indexes (by default only the BM25
+      indexes, whose corpus statistics go stale)"
     required: false
     default: false
 

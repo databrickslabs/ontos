@@ -16,12 +16,14 @@ SEARCH_EXTENSIONS = ("pg_trgm", "vector", "lakebase_text", "lakebase_vector")
 def preinstall_search_extensions(conn) -> None:
     """Create every available search extension in ``public`` (best effort)."""
     available = {r[0] for r in conn.execute(text(
-        "SELECT name FROM pg_available_extensions WHERE name = ANY(:n)"), {"n": list(SEARCH_EXTENSIONS)})}
+        "SELECT name FROM pg_available_extensions "
+        "WHERE name = ANY(:n)"), {"n": list(SEARCH_EXTENSIONS)})}
     installed = {r[0] for r in conn.execute(text("SELECT extname FROM pg_extension"))}
     for ext in SEARCH_EXTENSIONS:
         if ext in available and ext not in installed:
             try:
                 with conn.begin_nested():
-                    conn.execute(text(f"CREATE EXTENSION IF NOT EXISTS {ext} SCHEMA public CASCADE"))
+                    conn.execute(text(
+                        f"CREATE EXTENSION IF NOT EXISTS {ext} SCHEMA public CASCADE"))
             except Exception:  # pragma: no cover - no privilege: the tests degrade like the app
                 pass

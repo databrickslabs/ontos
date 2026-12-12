@@ -1,0 +1,520 @@
+  <!-- retired-slide-ids: (none yet) — append ids here when a slide is deleted; they are never reused -->
+  <main class="deck">
+
+    <!-- 00 · Opening · layout: cover -->
+    <section class="slide title-slide active" data-slide-id="cover" aria-label="Title">
+      <div></div>
+      <div class="content">
+        <div class="cover-grid">
+          <div>
+            <div class="overline">Authority Resolution Framework · Ontos</div>
+            <h1>Authority decisions move from agent judgment into one deterministic, auditable gate</h1>
+            <div class="accent-bar" aria-hidden="true"></div>
+            <p class="subtitle">How an Authority Relation is defined, gated, justified, measured and audited, and how three demos run through the real resolver.</p>
+            <div class="meta"><span>Demo pack: trade promotion</span><span>Rule, gate, record, measure, and three demos</span></div>
+          </div>
+          <div class="cover-art" id="cover-art" aria-hidden="true"></div>
+        </div>
+      </div>
+      <div class="footer"><span class="brand">ARF in Ontos</span><span class="counter"></span></div>
+    </section>
+
+    <!-- 01 · Problem · layout: lanes -->
+    <section class="slide viz" data-slide-id="today" data-sample="illustrative" aria-label="Authority on paper and in practice">
+      <div class="eyebrow"><span class="num"></span> The problem today</div>
+      <div class="content fill">
+        <h2>Authority is written in one place and exercised in another, and agents fill the gap with statistics</h2>
+        <p class="lead">Illustrative. An agent reads what it can find from two places and returns a probability-weighted answer. Nothing records which source decided it, so a second agent can answer differently.</p>
+        <div class="fig lanes-fig">
+          <div class="controls" role="group" aria-label="Walk-through">
+            <button type="button" class="state-btn active" data-state="0" aria-pressed="true"><i>1</i>The question</button>
+            <button type="button" class="state-btn" data-state="1" aria-pressed="false"><i>2</i>On paper</button>
+            <button type="button" class="state-btn" data-state="2" aria-pressed="false"><i>3</i>In practice</button>
+            <button type="button" class="state-btn" data-state="3" aria-pressed="false"><i>4</i>The answer</button>
+            <span class="illus-tag">Illustrative</span>
+          </div>
+          <div class="stage" id="stage-lanes"></div>
+          <div class="caption-band" aria-live="polite"><div class="cb-what" id="lanes-what"></div><div class="cb-num" id="lanes-num"></div></div>
+        </div>
+      </div>
+      <div class="footer"><span class="brand">ARF in Ontos</span><span class="illus-tag">Illustrative demo data</span><span class="counter"></span></div>
+    </section>
+
+    <!-- 02 · Problem · layout: three panels -->
+    <section class="slide viz" data-slide-id="mcp-service" data-sample="illustrative" aria-label="Agents ask one MCP service instead of deciding from context">
+      <div class="eyebrow"><span class="num"></span> One service, not every agent</div>
+      <div class="content fill">
+        <h2>Agents stop deciding authority from context: they ask one MCP service, and every agent gets the same answer</h2>
+        <p class="lead">Reasoning over retrieved context is probabilistic, so two agents can read the same policy and answer differently. The Ontos MCP server moves the decision into one deterministic service: agents ask, and none of them has to decide.</p>
+        <div class="fig svc-fig">
+          <div class="controls" role="group" aria-label="Walk-through">
+            <button type="button" class="state-btn active" data-state="0" aria-pressed="true"><i>1</i>Context only</button>
+            <button type="button" class="state-btn" data-state="1" aria-pressed="false"><i>2</i>Answers diverge</button>
+            <button type="button" class="state-btn" data-state="2" aria-pressed="false"><i>3</i>One MCP call</button>
+            <button type="button" class="state-btn" data-state="3" aria-pressed="false"><i>4</i>Same answer, recorded</button>
+          </div>
+          <div class="svc-body">
+            <div class="panel svc-ctx"><div class="sp-kicker">Context only · each agent decides</div><div class="svc-agents" id="svc-agents"></div></div>
+            <div class="panel svc-jobs"><div class="sp-kicker">The work of deciding</div><div class="svc-list" id="svc-list"></div></div>
+            <div class="panel svc-mcp"><div class="sp-kicker">Ontos MCP server · one service decides</div><pre class="svc-call" id="svc-call"></pre><div class="svc-res" id="svc-res"></div></div>
+          </div>
+          <div class="caption-band" aria-live="polite"><div class="cb-what" id="svc-what"></div><div class="cb-num" id="svc-num"></div></div>
+        </div>
+      </div>
+      <div class="footer"><span class="brand">ARF in Ontos</span><span class="illus-tag">Illustrative demo data</span><span class="counter"></span></div>
+    </section>
+    <!-- 03 · Problem · layout: tiles -->
+    <section class="slide viz" data-slide-id="tuple" data-sample="illustrative" aria-label="The six elements of an Authority Relation">
+      <div class="eyebrow"><span class="num"></span> The Authority Relation</div>
+      <div class="content fill">
+        <h2>An Authority Relation binds six elements, and only the DNA-Coefficient is computed rather than asserted</h2>
+        <p class="lead">The worked example is the demo pack's Trade Promotion Budget Approval. Five elements are asserted from documents and data; the sixth measures how far practice has drifted from them.</p>
+        <div class="fig tuple-fig">
+          <div class="tiles" role="group" aria-label="Element">
+            <button type="button" class="tile active" data-state="0" aria-pressed="true"><i>1</i><b>Actor</b><span class="tv" data-tile="0"></span></button>
+            <button type="button" class="tile" data-state="1" aria-pressed="false"><i>2</i><b>Action</b><span class="tv" data-tile="1"></span></button>
+            <button type="button" class="tile" data-state="2" aria-pressed="false"><i>3</i><b>Object</b><span class="tv" data-tile="2"></span></button>
+            <button type="button" class="tile" data-state="3" aria-pressed="false"><i>4</i><b>Domain-Context</b><span class="tv" data-tile="3"></span></button>
+            <button type="button" class="tile" data-state="4" aria-pressed="false"><i>5</i><b>Justification-Chain</b><span class="tv" data-tile="4"></span></button>
+            <button type="button" class="tile" data-state="5" aria-pressed="false"><i>6</i><b>DNA-Coefficient</b><span class="tv" data-tile="5"></span></button>
+          </div>
+          <div class="panel tuple-panel" aria-live="polite">
+            <div class="sp-kicker" id="tp-kicker"></div>
+            <h3 id="tp-head"></h3>
+            <p id="tp-body"></p>
+            <div class="tfacts" id="tp-facts"></div>
+            <div class="sp-foot" id="tp-foot"></div>
+          </div>
+          <div class="caption-band tuple-cap"><div class="cb-what" id="tuple-what"></div><div class="cb-num" id="tuple-num"></div></div>
+        </div>
+      </div>
+      <div class="footer"><span class="brand">ARF in Ontos</span><span class="illus-tag">Illustrative demo data</span><span class="counter"></span></div>
+    </section>
+
+    <!-- 04 · Gate · layout: pipeline -->
+    <section class="slide viz" data-slide-id="gate" data-sample="illustrative" aria-label="One request through the deterministic gate">
+      <div class="eyebrow"><span class="num"></span> The deterministic gate</div>
+      <div class="content fill">
+        <h2>A request crosses six stations in a fixed order, and the verdict names the station that decided the outcome</h2>
+        <p class="lead">Each scenario is one request sent to the demo Trade Promotion Budget Approval. The token stops where the decision was made; the caption gives the numbers the station read.</p>
+        <div class="fig gate-fig">
+          <div class="controls" role="group" aria-label="Scenario">
+            <button type="button" class="state-btn active" data-scen="A" aria-pressed="true"><i>A</i>No VP sign-off</button>
+            <button type="button" class="state-btn" data-scen="B" aria-pressed="false"><i>B</i>VP signed off</button>
+            <button type="button" class="state-btn" data-scen="C" aria-pressed="false"><i>C</i>Margin 13%</button>
+            <button type="button" class="state-btn" data-scen="D" aria-pressed="false"><i>D</i>Market AT</button>
+            <button type="button" class="state-btn" data-scen="E" aria-pressed="false"><i>E</i>Budget 2.3M</button>
+            <button type="button" class="state-btn" data-scen="F" aria-pressed="false"><i>F</i>Policy withdrawn</button>
+            <button type="button" class="state-btn" data-scen="G" aria-pressed="false"><i>G</i>Below threshold</button>
+          </div>
+          <div class="controls" role="group" aria-label="Station">
+            <button type="button" class="state-btn active" data-stage="1" aria-pressed="true"><i>1</i>Request</button>
+            <button type="button" class="state-btn" data-stage="2" aria-pressed="false"><i>2</i>Scope</button>
+            <button type="button" class="state-btn" data-stage="3" aria-pressed="false"><i>3</i>Prerequisites</button>
+            <button type="button" class="state-btn" data-stage="4" aria-pressed="false"><i>4</i>Rule</button>
+            <button type="button" class="state-btn" data-stage="5" aria-pressed="false"><i>5</i>Checks</button>
+            <button type="button" class="state-btn" data-stage="6" aria-pressed="false"><i>6</i>Verdict</button>
+          </div>
+          <div class="stage" id="stage-gate"></div>
+          <div class="caption-band" aria-live="polite"><div class="cb-what" id="gate-what"></div><div class="cb-num" id="gate-num"></div></div>
+        </div>
+      </div>
+      <div class="footer"><span class="brand">ARF in Ontos</span><span class="illus-tag">Illustrative demo data</span><span class="counter"></span></div>
+    </section>
+
+    <!-- 05 · Gate · layout: twin -->
+    <section class="slide viz" data-slide-id="two-agents" data-sample="illustrative" aria-label="Two agents, the same request, the same answer">
+      <div class="eyebrow"><span class="num"></span> Same request, two agents</div>
+      <div class="content fill">
+        <h2>Two agents that send the same request get the same verdict and the same digest</h2>
+        <p class="lead">The caller is not an input: resolve_authority reads only the request fields. Change a field that the rule reads and the verdict changes, as the last step shows.</p>
+        <div class="fig twin-fig">
+          <div class="twin-row">
+            <div class="panel agent" id="agent-a">
+              <div class="sp-kicker">Agent A · procurement copilot</div>
+              <pre class="reqjson" id="req-a"></pre>
+              <div class="agent-out" id="out-a"></div>
+            </div>
+            <div class="twin-mid">
+              <div class="gate-box" id="gate-box">
+                <div class="sp-kicker">ARF gate · resolve_authority</div>
+                <div class="gate-verdict" id="gate-verdict">waiting</div>
+                <div class="gate-sub" id="gate-sub">same request, same rule, same evidence</div>
+              </div>
+            </div>
+            <div class="panel agent" id="agent-b">
+              <div class="sp-kicker">Agent B · finance assistant</div>
+              <pre class="reqjson" id="req-b"></pre>
+              <div class="agent-out" id="out-b"></div>
+            </div>
+          </div>
+          <div class="caption-band"><div class="cb-what" id="twin-what"></div><div class="cb-num" id="twin-num"></div></div>
+        </div>
+        <div class="controls twin-ctl" role="group" aria-label="Walk-through">
+          <button type="button" class="state-btn active" data-state="0" aria-pressed="true"><i>1</i>Agent A asks</button>
+          <button type="button" class="state-btn" data-state="1" aria-pressed="false"><i>2</i>Agent B asks</button>
+          <button type="button" class="state-btn" data-state="2" aria-pressed="false"><i>3</i>Compare digests</button>
+          <button type="button" class="state-btn" data-state="3" aria-pressed="false"><i>4</i>Change one field</button>
+        </div>
+      </div>
+      <div class="footer"><span class="brand">ARF in Ontos</span><span class="illus-tag">Illustrative demo data</span><span class="counter"></span></div>
+    </section>
+
+    <!-- 06 · Gate · layout: ledger -->
+    <section class="slide viz" data-slide-id="conditional" data-sample="illustrative" aria-label="A conditional verdict with a pending co-approval">
+      <div class="eyebrow"><span class="num"></span> Conditional, not yet approved</div>
+      <div class="content fill">
+        <h2>A conditional verdict is a permit with a co-approval still open, approved only once that duty is met</h2>
+        <p class="lead">Scenario A is above the USD 500,000 threshold with no VP sign-off. The rule's duty (clause 4.3) stays pending; every other check has passed.</p>
+        <div class="fig ledger-fig">
+          <div class="controls" role="group" aria-label="Scenario">
+            <button type="button" class="state-btn active" data-scen="A" aria-pressed="true"><i>A</i>Above threshold, no VP</button>
+            <button type="button" class="state-btn" data-scen="B" aria-pressed="false"><i>B</i>VP signed off</button>
+            <button type="button" class="state-btn" data-scen="G" aria-pressed="false"><i>G</i>Below threshold</button>
+          </div>
+          <div class="ledger" id="ledger"></div>
+          <div class="caption-band"><div class="cb-what" id="led-what"></div><div class="cb-num" id="led-num"></div></div>
+        </div>
+      </div>
+      <div class="footer"><span class="brand">ARF in Ontos</span><span class="illus-tag">Illustrative demo data</span><span class="counter"></span></div>
+    </section>
+
+    <!-- 07 · Rule · layout: code -->
+    <section class="slide viz" data-slide-id="odrl-rule" data-sample="illustrative" aria-label="The rule expressed as ODRL">
+      <div class="eyebrow"><span class="num"></span> The rule</div>
+      <div class="content fill">
+        <h2>The rule is ODRL, the W3C policy language, so permissions, duties and prohibitions travel as standard policy</h2>
+        <p class="lead">Taken from the demo relations as stored. Each part maps to an ODRL term, and the clauses of a policy export in the same form.</p>
+        <div class="fig odrl-fig">
+          <div class="controls" role="group" aria-label="ODRL part">
+            <button type="button" class="state-btn active" data-state="0" aria-pressed="true"><i>1</i>Permission</button>
+            <button type="button" class="state-btn" data-state="1" aria-pressed="false"><i>2</i>Constraint</button>
+            <button type="button" class="state-btn" data-state="2" aria-pressed="false"><i>3</i>Duty</button>
+            <button type="button" class="state-btn" data-state="3" aria-pressed="false"><i>4</i>Prohibition</button>
+          </div>
+          <div class="odrl-body">
+            <div class="stage code-stage"><pre class="code-pre" id="odrl-code"></pre></div>
+            <div class="panel odrl-side"><div class="sp-kicker" id="odrl-kick"></div><h3 id="odrl-head"></h3><p id="odrl-body"></p><div class="sp-foot" id="odrl-foot"></div></div>
+          </div>
+          <div class="caption-band"><div class="cb-what" id="odrl-what"></div><div class="cb-num" id="odrl-num"></div></div>
+        </div>
+      </div>
+      <div class="footer"><span class="brand">ARF in Ontos</span><span class="illus-tag">Illustrative demo data</span><span class="counter"></span></div>
+    </section>
+
+    <!-- 08 · Policy · layout: timeline -->
+    <section class="slide viz" data-slide-id="policy" data-sample="illustrative" aria-label="Authority Policy versions, lineage and clauses">
+      <div class="eyebrow"><span class="num"></span> The justification</div>
+      <div class="content fill">
+        <h2>Every decision cites a policy version and its clause, and a denial names the clause it enforces</h2>
+        <p class="lead">The Authority Policy is versioned, with clauses and approval evidence. Version 2 derives from version 1, which stays a valid root until version 2 takes effect.</p>
+        <div class="fig timeline-fig">
+          <div class="controls" role="group" aria-label="Walk-through">
+            <button type="button" class="state-btn active" data-state="0" aria-pressed="true"><i>1</i>Versions</button>
+            <button type="button" class="state-btn" data-state="1" aria-pressed="false"><i>2</i>Lineage</button>
+            <button type="button" class="state-btn" data-state="2" aria-pressed="false"><i>3</i>The cited clause</button>
+            <button type="button" class="state-btn" data-state="3" aria-pressed="false"><i>4</i>Hashed documents</button>
+            <span class="illus-tag">Demo policy pack</span>
+          </div>
+          <div class="stage" id="stage-policy"></div>
+          <div class="caption-band"><div class="cb-what" id="pol-what"></div><div class="cb-num" id="pol-num"></div></div>
+        </div>
+      </div>
+      <div class="footer"><span class="brand">ARF in Ontos</span><span class="illus-tag">Illustrative demo data</span><span class="counter"></span></div>
+    </section>
+
+    <!-- 09 · Policy · layout: flow -->
+    <section class="slide viz" data-slide-id="authoring" data-sample="illustrative" aria-label="Authoring from policy documents">
+      <div class="eyebrow"><span class="num"></span> Authoring from policy documents</div>
+      <div class="content fill">
+        <h2>Authoring starts from the policy document: rules are drafted from its clauses, reviewed, then approved</h2>
+        <p class="lead">The source of a relation is the document it derives from. Drafting turns clauses into rule terms, and only an approved version can ground a decision.</p>
+        <div class="fig flow-fig">
+          <div class="controls" role="group" aria-label="Step">
+            <button type="button" class="state-btn active" data-state="0" aria-pressed="true"><i>1</i>The document</button>
+            <button type="button" class="state-btn" data-state="1" aria-pressed="false"><i>2</i>Draft clauses</button>
+            <button type="button" class="state-btn" data-state="2" aria-pressed="false"><i>3</i>Draft the rule</button>
+            <button type="button" class="state-btn" data-state="3" aria-pressed="false"><i>4</i>Review and approve</button>
+          </div>
+          <div class="flow-row" id="flow-row"></div>
+          <div class="caption-band"><div class="cb-what" id="flow-what"></div><div class="cb-num" id="flow-num"></div></div>
+        </div>
+      </div>
+      <div class="footer"><span class="brand">ARF in Ontos</span><span class="illus-tag">Illustrative demo data</span><span class="counter"></span></div>
+    </section>
+
+    <!-- 10 · Affirm · layout: ladder -->
+    <section class="slide viz" data-slide-id="affirmation" data-sample="illustrative" aria-label="Affirmation by business, technical and governance signers, and maturity">
+      <div class="eyebrow"><span class="num"></span> Affirmation and maturity</div>
+      <div class="content fill">
+        <h2>Full affirmation comes from three signer functions; with fewer signers, maturity stays lower</h2>
+        <p class="lead">A relation can start with fewer signers and still be activated once they all affirm. Reaching L4 needs all three functions, and each level needs the one below it.</p>
+        <div class="fig ladder-fig">
+          <div class="controls" role="group" aria-label="Signers">
+            <button type="button" class="state-btn active" data-state="0" aria-pressed="true"><i>1</i>Three functions affirm</button>
+            <button type="button" class="state-btn" data-state="1" aria-pressed="false"><i>2</i>Two signers only</button>
+            <button type="button" class="state-btn" data-state="2" aria-pressed="false"><i>3</i>One signature missing</button>
+            <button type="button" class="state-btn" data-state="3" aria-pressed="false"><i>4</i>All affirm, no DNA yet</button>
+          </div>
+          <div class="ladder-body">
+            <div class="signers" id="signers"></div>
+            <div class="rungs" id="rungs"></div>
+          </div>
+          <div class="caption-band"><div class="cb-what" id="lad-what"></div><div class="cb-num" id="lad-num"></div></div>
+        </div>
+      </div>
+      <div class="footer"><span class="brand">ARF in Ontos</span><span class="illus-tag">Illustrative demo data</span><span class="counter"></span></div>
+    </section>
+
+    <!-- 11 · Lifecycle · layout: state-grid -->
+    <section class="slide viz" data-slide-id="lifecycle" data-sample="illustrative" aria-label="Policy events change the status of the relations that cite them">
+      <div class="eyebrow"><span class="num"></span> Lifecycle</div>
+      <div class="content fill">
+        <h2>Withdrawing a policy removes its authority at once, and the relations that cite it go to review</h2>
+        <p class="lead">The seeded statuses are on the left. The what-ifs on the right follow what the engine does when a policy changes; the withdrawn case is run through the resolver.</p>
+        <div class="fig life-fig">
+          <div class="controls" role="group" aria-label="Event">
+            <button type="button" class="state-btn active" data-state="0" aria-pressed="true"><i>1</i>As seeded</button>
+            <button type="button" class="state-btn" data-state="1" aria-pressed="false"><i>2</i>Policy withdrawn</button>
+            <button type="button" class="state-btn" data-state="2" aria-pressed="false"><i>3</i>Policy expires</button>
+            <button type="button" class="state-btn" data-state="3" aria-pressed="false"><i>4</i>Policy still draft</button>
+          </div>
+          <div class="life-body">
+            <div class="life-ars" id="life-ars"></div>
+            <div class="life-pols" id="life-pols"></div>
+          </div>
+          <div class="caption-band"><div class="cb-what" id="life-what"></div><div class="cb-num" id="life-num"></div></div>
+        </div>
+      </div>
+      <div class="footer"><span class="brand">ARF in Ontos</span><span class="illus-tag">Illustrative demo data</span><span class="counter"></span></div>
+    </section>
+
+    <!-- 12 · Measure · layout: meter -->
+    <section class="slide viz" data-slide-id="divergence" data-sample="illustrative" aria-label="The DNA-Coefficient as divergence between documented and lived authority">
+      <div class="eyebrow"><span class="num"></span> Measuring divergence</div>
+      <div class="content fill">
+        <h2>The DNA-Coefficient measures divergence: 0 means documented and lived authority match, with direction shown</h2>
+        <p class="lead">Seed values, with each dimension shown. Combined by the engine's rule, the same dimensions give 0.14 for Trade Promotion and 0.37 for the decommissioning relation.</p>
+        <div class="fig meter-fig">
+          <div class="controls" role="group" aria-label="Step">
+            <button type="button" class="state-btn active" data-state="0" aria-pressed="true"><i>1</i>The scale</button>
+            <button type="button" class="state-btn" data-state="1" aria-pressed="false"><i>2</i>Direction</button>
+            <button type="button" class="state-btn" data-state="2" aria-pressed="false"><i>3</i>Dimensions</button>
+            <button type="button" class="state-btn" data-state="3" aria-pressed="false"><i>4</i>Above the ceiling</button>
+            <span class="illus-tag">Demo values</span>
+          </div>
+          <div class="stage" id="stage-meter"></div>
+          <div class="caption-band"><div class="cb-what" id="met-what"></div><div class="cb-num" id="met-num"></div></div>
+        </div>
+      </div>
+      <div class="footer"><span class="brand">ARF in Ontos</span><span class="illus-tag">Illustrative demo data</span><span class="counter"></span></div>
+    </section>
+
+    <!-- 13 · Measure · layout: checklist -->
+    <section class="slide viz" data-slide-id="activation" data-sample="illustrative" aria-label="Activation gate applied to three relations">
+      <div class="eyebrow"><span class="num"></span> Activation</div>
+      <div class="content fill">
+        <h2>Activation needs a valid policy root, a measured divergence under the ceiling and all approvers affirmed</h2>
+        <p class="lead">The same gate, applied to three seeded relations. Activation needs a valid policy root, a measured divergence under the ceiling, and every required signer affirmed.</p>
+        <div class="fig check-fig">
+          <div class="controls" role="group" aria-label="Relation">
+            <button type="button" class="state-btn active" data-state="0" aria-pressed="true"><i>1</i>The gate</button>
+            <button type="button" class="state-btn" data-state="1" aria-pressed="false"><i>2</i>Trade Promotion</button>
+            <button type="button" class="state-btn" data-state="2" aria-pressed="false"><i>3</i>Decommissioning</button>
+            <button type="button" class="state-btn" data-state="3" aria-pressed="false"><i>4</i>Role Request</button>
+          </div>
+          <div class="checklist" id="checklist"></div>
+          <div class="caption-band"><div class="cb-what" id="chk-what"></div><div class="cb-num" id="chk-num"></div></div>
+        </div>
+      </div>
+      <div class="footer"><span class="brand">ARF in Ontos</span><span class="illus-tag">Illustrative demo data</span><span class="counter"></span></div>
+    </section>
+
+    <!-- 14 · Monitor · layout: record -->
+    <section class="slide viz" data-slide-id="audit" data-sample="illustrative" aria-label="One decision record with its provenance">
+      <div class="eyebrow"><span class="num"></span> Monitoring and audit</div>
+      <div class="content fill">
+        <h2>Each decision writes one record with its scope check, prerequisite chain, resolved references and cited policy</h2>
+        <p class="lead">Real output of scenario A, trimmed to the sections the record stores. Only production calls are written; the Test dry-run in the editor is not.</p>
+        <div class="fig audit-fig">
+          <div class="panel record"><pre id="record-json" class="record-pre"></pre></div>
+          <div class="panel audit-side">
+            <div class="sp-kicker">Sections</div>
+            <div class="audit-list" role="group" aria-label="Section">
+              <button type="button" class="sec-btn active" data-state="0" aria-pressed="true"><i>1</i>Request and verdict</button>
+              <button type="button" class="sec-btn" data-state="1" aria-pressed="false"><i>2</i>Scope check</button>
+              <button type="button" class="sec-btn" data-state="2" aria-pressed="false"><i>3</i>Prerequisite chain</button>
+              <button type="button" class="sec-btn" data-state="3" aria-pressed="false"><i>4</i>Resolved references</button>
+              <button type="button" class="sec-btn" data-state="4" aria-pressed="false"><i>5</i>Policy and clauses</button>
+            </div>
+            <div class="tfacts aud-facts" id="aud-facts"></div>
+          </div>
+          <div class="caption-band audit-cap"><div class="cb-what" id="aud-what"></div><div class="cb-num" id="aud-num"></div></div>
+        </div>
+      </div>
+      <div class="footer"><span class="brand">ARF in Ontos</span><span class="illus-tag">Illustrative demo data</span><span class="counter"></span></div>
+    </section>
+
+    <!-- 15 · Monitor · layout: hub -->
+    <section class="slide viz" data-slide-id="objects" data-sample="illustrative" aria-label="A business concept reaches the relation that governs it">
+      <div class="eyebrow"><span class="num"></span> Business objects</div>
+      <div class="content fill">
+        <h2>A business concept finds the Authority Relation that governs it, and prerequisites gate the answer</h2>
+        <p class="lead">Concept lookup follows the semantic links on each relation. Here one link leads to one candidate, so the lookup resolves it; two candidates would return the list instead.</p>
+        <div class="fig hub-fig">
+          <div class="controls" role="group" aria-label="Step">
+            <button type="button" class="state-btn active" data-state="0" aria-pressed="true"><i>1</i>The concept</button>
+            <button type="button" class="state-btn" data-state="1" aria-pressed="false"><i>2</i>The link</button>
+            <button type="button" class="state-btn" data-state="2" aria-pressed="false"><i>3</i>Prerequisites</button>
+            <button type="button" class="state-btn" data-state="3" aria-pressed="false"><i>4</i>Resolved</button>
+            <span class="illus-tag">Demo links</span>
+          </div>
+          <div class="stage" id="stage-hub"></div>
+          <div class="caption-band"><div class="cb-what" id="hub-what"></div><div class="cb-num" id="hub-num"></div></div>
+        </div>
+      </div>
+      <div class="footer"><span class="brand">ARF in Ontos</span><span class="illus-tag">Illustrative demo data</span><span class="counter"></span></div>
+    </section>
+
+    <!-- 16 · Automate · layout: lanes-automatic -->
+    <section class="slide viz" data-slide-id="triggers" data-sample="illustrative" aria-label="What triggers a decision and what acts automatically">
+      <div class="eyebrow"><span class="num"></span> Triggers</div>
+      <div class="content fill">
+        <h2>Requests and approvals ask the relation for a verdict; policy events and measures act on relations alone</h2>
+        <p class="lead">Two kinds of trigger. A request or an approval step calls the gate and gets the verdict and any open duties. Scheduled and policy events change the status of relations on their own.</p>
+        <div class="fig trig-fig">
+          <div class="controls" role="group" aria-label="Trigger">
+            <button type="button" class="state-btn active" data-state="0" aria-pressed="true"><i>1</i>Requests and approvals</button>
+            <button type="button" class="state-btn" data-state="1" aria-pressed="false"><i>2</i>Policy events</button>
+            <button type="button" class="state-btn" data-state="2" aria-pressed="false"><i>3</i>Measurements</button>
+            <button type="button" class="state-btn" data-state="3" aria-pressed="false"><i>4</i>Chains</button>
+          </div>
+          <div class="trig-lanes">
+            <div class="trig-col"><div class="sp-kicker">What calls the gate</div><div class="trig-cards" id="trig-cards"></div></div>
+            <div class="trig-col"><div class="sp-kicker">What acts without a person</div><div class="trig-cards" id="trig-pcards"></div></div>
+          </div>
+          <div class="caption-band"><div class="cb-what" id="trig-what"></div><div class="cb-num" id="trig-num"></div></div>
+        </div>
+      </div>
+      <div class="footer"><span class="brand">ARF in Ontos</span><span class="illus-tag">Illustrative demo data</span><span class="counter"></span></div>
+    </section>
+
+    <!-- 17 · Automate · layout: table -->
+    <section class="slide viz" data-slide-id="chains" data-sample="illustrative" aria-label="Relations chain through typed links and share one evidence schema">
+      <div class="eyebrow"><span class="num"></span> Chains and evidence</div>
+      <div class="content fill">
+        <h2>Relations chain through typed links, and their evidence lives in one Unity Catalog schema</h2>
+        <p class="lead">The ADM specification defines the link types, their direction and what each one propagates. Evidence sits in governed Delta tables that any system can read.</p>
+        <div class="fig chain-fig">
+          <div class="controls" role="group" aria-label="View">
+            <button type="button" class="state-btn active" data-state="0" aria-pressed="true"><i>1</i>Typed links</button>
+            <button type="button" class="state-btn" data-state="1" aria-pressed="false"><i>2</i>A composite action</button>
+            <button type="button" class="state-btn" data-state="2" aria-pressed="false"><i>3</i>Shared evidence</button>
+          </div>
+          <div class="chain-body" id="chain-body"></div>
+          <div class="caption-band"><div class="cb-what" id="chain-what"></div><div class="cb-num" id="chain-num"></div></div>
+        </div>
+      </div>
+      <div class="footer"><span class="brand">ARF in Ontos</span><span class="illus-tag">Illustrative demo data</span><span class="counter"></span></div>
+    </section>
+
+    <!-- 18 · Demos · layout: demo-board -->
+    <section class="slide viz" data-slide-id="demo-trade" data-sample="illustrative" aria-label="Demo: trade promotion budget approval">
+      <div class="eyebrow"><span class="num"></span> Demo 1 · Trade promotion budget</div>
+      <div class="content fill">
+        <h2>A promotion above threshold is conditional until the VP signs off, and a margin below the floor is refused</h2>
+        <p class="lead">Demo 1 of 3. Trade Promotion Budget Approval with its two prerequisites. Presets or any values; the resolver runs for every combination.</p>
+        <div class="fig demo-fig" data-demo="trade">
+          <div class="controls" role="group" aria-label="Preset"></div>
+          <div class="demo-body">
+            <div class="panel demo-req"><div class="sp-kicker">Request</div><div class="sel-grid"></div><div class="dreq-foot"></div></div>
+            <div class="panel demo-gate"><div class="sp-kicker">Gate</div><div class="dstations"></div></div>
+            <div class="panel demo-out"><div class="sp-kicker">Outcome</div><div class="dverdict"></div><div class="dreason"></div><div class="ddut"></div><div class="dcons"></div></div>
+          </div>
+          <pre class="dec-record"></pre>
+          <div class="controls step-ctl" role="group" aria-label="Step"></div>
+          <div class="caption-band"><div class="cb-what"></div><div class="cb-num"></div></div>
+        </div>
+      </div>
+      <div class="footer"><span class="brand">ARF in Ontos</span><span class="illus-tag">Illustrative demo data</span><span class="counter"></span></div>
+    </section>
+
+    <!-- 19 · Demos · layout: demo-rail -->
+    <section class="slide viz" data-slide-id="demo-access" data-sample="illustrative" aria-label="Demo: access grant to production platform assets">
+      <div class="eyebrow"><span class="num"></span> Demo 2 · Production access</div>
+      <div class="content fill">
+        <h2>An access request is decided by the grant relation: MFA, segregation and no self-grant are checked first</h2>
+        <p class="lead">Demo 2 of 3. Production Platform Access Grant. The access flow sends the request, and the verdict decides whether a grant is issued.</p>
+        <div class="fig demo-fig" data-demo="access">
+          <div class="controls" role="group" aria-label="Preset"></div>
+          <div class="demo-body">
+            <div class="panel demo-req"><div class="sp-kicker">Request</div><div class="sel-grid"></div><div class="dreq-foot"></div></div>
+            <div class="panel demo-gate"><div class="sp-kicker">Gate</div><div class="dstations"></div></div>
+            <div class="panel demo-out"><div class="sp-kicker">Outcome</div><div class="dverdict"></div><div class="dreason"></div><div class="ddut"></div><div class="dcons"></div></div>
+          </div>
+          <pre class="dec-record"></pre>
+          <div class="controls step-ctl" role="group" aria-label="Step"></div>
+          <div class="caption-band"><div class="cb-what"></div><div class="cb-num"></div></div>
+        </div>
+      </div>
+      <div class="footer"><span class="brand">ARF in Ontos</span><span class="illus-tag">Illustrative demo data</span><span class="counter"></span></div>
+    </section>
+
+    <!-- 20 · Demos · layout: demo-pair -->
+    <section class="slide viz" data-slide-id="demo-vendor" data-sample="illustrative" aria-label="Demo: vendor award as a composite of two relations">
+      <div class="eyebrow"><span class="num"></span> Demo 3 · Vendor award, composite</div>
+      <div class="content fill">
+        <h2>A vendor award needs the Head of Procurement band and the CFO co-approval, so two relations permit it</h2>
+        <p class="lead">Demo 3 of 3. A composite action from the procurement delegation worked example. The CPO relation routes the CFO duty to the CFO relation.</p>
+        <div class="fig demo-fig" data-demo="vendor">
+          <div class="controls" role="group" aria-label="Preset"></div>
+          <div class="demo-body">
+            <div class="panel demo-req"><div class="sp-kicker">Request</div><div class="sel-grid"></div><div class="dreq-foot"></div></div>
+            <div class="panel demo-gate"><div class="sp-kicker">Gate</div><div class="dstations"></div></div>
+            <div class="panel demo-out"><div class="sp-kicker">Outcome</div><div class="dverdict"></div><div class="dreason"></div><div class="ddut"></div><div class="dcons"></div></div>
+          </div>
+          <pre class="dec-record"></pre>
+          <div class="controls step-ctl" role="group" aria-label="Step"></div>
+          <div class="caption-band"><div class="cb-what"></div><div class="cb-num"></div></div>
+        </div>
+      </div>
+      <div class="footer"><span class="brand">ARF in Ontos</span><span class="illus-tag">Illustrative demo data</span><span class="counter"></span></div>
+    </section>
+
+    <!-- 21 · Close · layout: discussion -->
+    <section class="slide" data-slide-id="close" aria-label="What the gate gives an organisation">
+      <div class="eyebrow"><span class="num"></span> Close</div>
+      <div class="content fill">
+        <h2>One gate gives every agent and every approval the same answer, with the policy and the record behind it</h2>
+        <div class="discuss">
+          <div class="col">
+            <div class="kicker">What it gives</div>
+            <ol>
+              <li>The same request gets the same verdict from any caller, and the record can be replayed.</li>
+              <li>A denial names the clause it enforces; a conditional verdict names the duty still open.</li>
+              <li>Policy events and measurements change a relation's status without waiting for a review cycle.</li>
+              <li>Relations chain through typed links, and their evidence sits in one governed schema.</li>
+            </ol>
+          </div>
+          <div class="col q">
+            <div class="kicker">Questions to take away</div>
+            <ol>
+              <li>Which decision in your estate would you most want to replay next quarter?</li>
+              <li>Who signs for business, technical and governance, and how many signers is enough for each relation?</li>
+              <li>Which policy document would you draft first, and who would own its approval?</li>
+            </ol>
+          </div>
+        </div>
+      </div>
+      <div class="footer"><span class="brand">ARF in Ontos</span><span class="counter"></span></div>
+    </section>
+
+  </main>
+
+  <div class="progress" aria-hidden="true"></div>
+  <nav class="rail" aria-label="Where you are in the deck"></nav>
+  <div class="nav-hint">
+    <a class="notes-link home-link" href="../" aria-label="Back to all decks">← All decks</a>
+    <button type="button" class="notes-link" id="open-notes">Open speaker notes</button>
+    <span>← → slides · ↓ ↑ steps · 1–9 jump</span>
+  </div>

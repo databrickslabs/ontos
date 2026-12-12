@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Speaker notes · ARF in Ontos</title>
+  <style>
+    /* THEME:START — notes have their own small palette; nothing here depends on the deck's theme */
+    :root {
+      --font-display: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+      --font-body: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+      --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+      --bg: #F5F4F0; --panel: #FFFFFF; --line: #DEDBD3; --ink: #1C2330; --muted: #5B6472; --dim: #8A919C;
+      --accent: #2F6FDF; --accent-soft: rgba(47, 111, 223, .1); --hot: #E0663A; --hot-soft: rgba(224, 102, 58, .1); --focus: #2F6FDF;
+    }
+    /* THEME:END */
+    * { box-sizing: border-box; }
+    html, body { margin: 0; background: var(--bg); color: var(--ink); font: 400 15px/1.5 var(--font-body); }
+    button { font: inherit; }
+    button:focus { outline: none; }
+    button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+    .bar { position: sticky; top: 0; z-index: 2; background: var(--panel); border-bottom: 1px solid var(--line); padding: 10px 18px; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 12px; align-items: center; }
+    .crumb { color: var(--dim); font: 700 10.5px/1.2 var(--font-display); letter-spacing: .13em; text-transform: uppercase; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .crumb b { color: var(--accent); }
+    .count { font: 600 13px/1 var(--font-mono); color: var(--ink); text-align: right; }
+    .ctrls { grid-column: 1 / -1; display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+    .btn { appearance: none; border: 1px solid var(--line); background: var(--panel); color: var(--ink); border-radius: 8px; height: 30px; padding: 0 12px; cursor: pointer; font-weight: 600; font-size: 12.5px; }
+    .btn[aria-pressed="true"] { background: var(--ink); border-color: var(--ink); color: #fff; }
+    .modes { margin-left: auto; display: inline-flex; gap: 4px; }
+    .hint { color: var(--dim); font: 400 11.5px/1 var(--font-mono); }
+    main { padding: 18px 20px 40px; display: flex; flex-direction: column; gap: 14px; }
+    h1 { margin: 0; font: 700 21px/1.25 var(--font-display); letter-spacing: -.01em; }
+    .onscreen { color: var(--muted); font-size: 13.5px; }
+    .onscreen b { color: var(--dim); font: 700 10px/1 var(--font-display); letter-spacing: .13em; text-transform: uppercase; margin-right: 8px; }
+    .block { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; }
+    .label { color: var(--accent); font: 700 10.5px/1 var(--font-display); letter-spacing: .14em; text-transform: uppercase; margin-bottom: 8px; }
+    .cues { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px 18px; }
+    .cues h4 { margin: 0 0 4px; font: 700 12px/1.2 var(--font-display); color: var(--muted); }
+    .cues ul { margin: 0; padding-left: 18px; font-size: 14px; }
+    .say p { margin: 0; font-size: 17.5px; line-height: 1.55; }
+    .bullets { display: grid; gap: 10px; }
+    .bullets h4 { margin: 0 0 2px; font: 700 12px/1.2 var(--font-display); color: var(--muted); }
+    .bullets p { margin: 0; font-size: 14.5px; }
+    .transition { order: 99; color: var(--accent); font-weight: 600; font-size: 15px; border-left: 3px solid var(--accent); padding-left: 10px; }
+    .fact { background: var(--accent-soft); border-radius: 4px; padding: 0 3px; }
+    .fact.missing { background: var(--hot-soft); color: var(--hot); }
+    body[data-mode="cues"] .say, body[data-mode="cues"] .bullets { display: none; }
+    body[data-mode="full"] .cues-block { display: none; }
+    @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+  </style>
+</head>
+<body data-mode="both">
+  <header class="bar">
+    <div class="crumb" id="crumb"></div>
+    <div class="count" id="count"></div>
+    <div class="ctrls">
+      <button type="button" class="btn" id="prev">← Prev</button>
+      <button type="button" class="btn" id="next">Next →</button>
+      <span class="hint">← → · M mode</span>
+      <span class="modes" role="group" aria-label="Notes mode">
+        <button type="button" class="btn" data-mode="both" aria-pressed="true">Both</button>
+        <button type="button" class="btn" data-mode="cues" aria-pressed="false">Cues</button>
+        <button type="button" class="btn" data-mode="full" aria-pressed="false">Full</button>
+      </span>
+    </div>
+  </header>
+  <main class="notes-main" id="notes-main">
+    <h1 id="n-title"></h1>
+    <div class="onscreen" id="n-onscreen"></div>
+    <section class="block cues-block"><div class="label">Cues</div><div class="cues" id="n-cues"></div></section>
+    <section class="block say"><div class="label">Say this</div><p id="n-say"></p></section>
+    <section class="block bullets" id="n-bullets"></section>
+    <div class="transition" id="n-transition"></div>
+  </main>
+

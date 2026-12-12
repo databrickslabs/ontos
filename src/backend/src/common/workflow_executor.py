@@ -1153,15 +1153,18 @@ def _entity_owner_emails(db: Session, context: 'StepContext') -> List[str]:
     )
 
 
-def _group_member_user_names(group_names: List[str]) -> List[str]:
+def _group_member_user_names(groups: List[Any]) -> List[str]:
     """User names of the members of the groups, nested groups included (#1789).
 
-    Read from the workspace and cached (``GroupDirectory``). A group that can't be
-    read adds nobody: the caller then falls back.
+    ``groups`` are names or ``GroupRef``s (with their stored ids, read by id first).
+    Read from the workspace and cached (``GroupDirectory``). When a group can't be
+    read in full, the groups add nobody, not part of their members: the caller then
+    falls back to the stewards and admins (#1865 review). The reads have short
+    timeouts and a deadline, so the step (and its DB session) doesn't wait long.
     """
     from src.common.group_membership import get_group_directory
 
-    return get_group_directory().member_user_names(group_names)
+    return get_group_directory().member_user_names(groups, complete_only=True)
 
 
 def _with_group_owner_members(
@@ -1348,8 +1351,15 @@ def _resolve_role_to_users(
         return [(user if '@' in user else _USER_PREFIX + user, None)]
 
     if role_spec.startswith(_GROUP_PREFIX):
-        group = _decode_group_name(role_spec[len(_GROUP_PREFIX):]).strip()
-        return [(_GROUP_PREFIX + group, None)] if group else []
+        # The stored ids (``;id=..;ext=..``, #1789) stay with the group: the
+        # notification's recipient carries them, so membership is read by id
+        from src.common.group_principals import GroupRef, format_group_principal, split_group_ids
+
+        ref = split_group_ids(role_spec[len(_GROUP_PREFIX):])
+        group = _decode_group_name(ref.name).strip()
+        if not group:
+            return []
+        return [(format_group_principal(GroupRef(group, ref.group_id, ref.external_id)), None)]
 
     if '@' in role_spec:
         # Pre-comma-split single email -- treat as a direct recipient.

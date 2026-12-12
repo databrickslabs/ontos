@@ -10,7 +10,7 @@ can't be tried locally. With ``MOCK_WORKSPACE_DIRECTORY`` naming a JSON file, it
       "users": [{"userName": "ann@example.com", "displayName": "Ann"}],
       "groups": [
         {"displayName": "approvers", "members": ["user:ann@example.com", "group:emea"]},
-        {"displayName": "emea", "members": ["user:bob@example.com"]}
+        {"displayName": "emea", "externalId": "5f0c...", "members": ["user:bob@example.com"]}
       ]
     }
 
@@ -20,7 +20,8 @@ can't be tried locally. With ``MOCK_WORKSPACE_DIRECTORY`` naming a JSON file, it
 - ``users.list`` / ``groups.list`` take the ``userName eq "<x>"`` and
   ``displayName eq "<x>"`` filters, the only ones the app sends for these reads.
 
-Ids are derived from the names unless the file gives them (``id``).
+Ids are derived from the names unless the file gives them (``id``). A group may have
+an ``externalId`` (the IdP's id, as for a group provisioned from Entra ID).
 """
 
 import json
@@ -63,6 +64,7 @@ class MockDirectory:
             name = str(raw['displayName']).strip()
             self._groups[str(raw.get('id') or f'g-{name.lower()}')] = {
                 'displayName': name,
+                'externalId': raw.get('externalId'),
                 'members': [_member(m) for m in raw.get('members') or []],
             }
         # Users named only as members exist too
@@ -108,7 +110,10 @@ class MockDirectory:
 
     def _group(self, gid: str) -> Group:
         group = self._groups[gid]
-        return Group(id=gid, display_name=group['displayName'], members=self._member_refs(group))
+        return Group(
+            id=gid, display_name=group['displayName'], external_id=group.get('externalId'),
+            members=self._member_refs(group),
+        )
 
     def _user(self, uid: str) -> User:
         user = self._users[uid]

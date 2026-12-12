@@ -927,10 +927,10 @@ class TestAdminGroupsReadEveryProject:
         import src.common.authorization as authorization
         from src.common.product_read_rule import ALL_PROJECTS, lookup_member_project_ids
 
-        monkeypatch.setattr(authorization, 'is_user_admin', lambda groups, settings: True)
+        monkeypatch.setattr(authorization, 'is_user_admin', lambda groups, settings, **_: True)
         assert lookup_member_project_ids(db_session, 'ann@example.com', ['admins']) \
             is ALL_PROJECTS
-        monkeypatch.setattr(authorization, 'is_user_admin', lambda groups, settings: False)
+        monkeypatch.setattr(authorization, 'is_user_admin', lambda groups, settings, **_: False)
         assert lookup_member_project_ids(db_session, 'ann@example.com', ['admins']) == set()
 
     def test_all_projects_reads_and_edits_in_any_project(self, db_session):

@@ -1,6 +1,6 @@
 import json
 from types import SimpleNamespace
-from typing import List, Optional
+from typing import Any, List, Optional, Tuple
 from sqlalchemy.orm import Session
 from sqlalchemy.exc import IntegrityError
 
@@ -457,6 +457,9 @@ class TeamsManager(SearchableAsset):
         db_obj_data = member_in.model_dump()
         db_obj_data['team_id'] = team_id
         db_obj_data['added_by'] = current_user_id
+        db_obj_data['member_group_id'], db_obj_data['member_group_external_id'] = (
+            self._group_ids(member_in.member_type, member_in.member_identifier)
+        )
 
         db_member = TeamMemberDb(**db_obj_data)
 
@@ -470,6 +473,23 @@ class TeamsManager(SearchableAsset):
             db.rollback()
             logger.exception(f"Error adding member to team: {e}")
             raise
+
+    @staticmethod
+    def _group_ids(member_type: Any, identifier: Optional[str]) -> Tuple[Optional[str], Optional[str]]:
+        """A group member's workspace id and IdP id (#1789); ``(None, None)`` for a user,
+        or for a group the workspace can't resolve (it's stored by its name only)."""
+        kind = getattr(member_type, 'value', member_type)
+        if str(kind or '').lower() != 'group' or not (identifier or '').strip():
+            return None, None
+        from src.common.group_membership import get_group_directory
+
+        ref = get_group_directory().find(identifier)
+        if ref is None:
+            logger.warning(
+                "Team group %s not resolved in the workspace: stored by its name only", identifier,
+            )
+            return None, None
+        return ref.group_id, ref.external_id
 
     def update_team_member(self, db: Session, team_id: str, member_id: str, member_in: TeamMemberUpdate, current_user_id: str) -> Optional[TeamMemberRead]:
         """Updates a team member."""
@@ -574,14 +594,24 @@ class TeamsManager(SearchableAsset):
         for key, member in desired.items():
             db_member = existing.get(key)
             if db_member is None:
+                group_id, external_id = self._group_ids(member.member_type, member.member_identifier)
                 db.add(TeamMemberDb(
                     team_id=team_id,
                     member_type=member.member_type.value,
                     member_identifier=member.member_identifier,
+                    member_group_id=group_id,
+                    member_group_external_id=external_id,
                     app_role_override=member.app_role_override,
                     added_by=current_user_id,
                 ))
                 continue
+            if member.member_type.value != 'group':
+                db_member.member_group_id = db_member.member_group_external_id = None
+            elif db_member.member_type != 'group' or not db_member.member_group_id:
+                # A group that was a user, or stored by its name only: try its ids again
+                db_member.member_group_id, db_member.member_group_external_id = (
+                    self._group_ids(member.member_type, member.member_identifier)
+                )
             db_member.member_identifier = member.member_identifier
             db_member.member_type = member.member_type.value
             db_member.app_role_override = member.app_role_override

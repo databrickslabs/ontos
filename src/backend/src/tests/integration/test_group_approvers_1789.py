@@ -109,8 +109,10 @@ class TestGroupApprover:
     ):
         execution_id = _paused_execution(client, as_user, 'group:approvers')
 
-        assert _bell_approvals(client, as_user, ANA, execution_id) == ['group:approvers']
-        assert _bell_approvals(client, as_user, BEN, execution_id) == ['group:approvers']
+        # Stored with the group's workspace id (looked up when the workflow was saved)
+        stored = 'group:approvers;id=g-approvers'
+        assert _bell_approvals(client, as_user, ANA, execution_id) == [stored]
+        assert _bell_approvals(client, as_user, BEN, execution_id) == [stored]
         assert _bell_approvals(client, as_user, EVE, execution_id) == []
 
     def test_a_nested_member_approves_and_the_bell_clears_for_all_members(
@@ -179,3 +181,104 @@ class TestTokenMembershipStillWorks:
 
         assert response.status_code == 200, response.text
         assert response.json()['status'] == 'succeeded'
+
+
+def _use_directory(ws_data):
+    ws = MagicMock()
+    MockDirectory(ws_data).install(ws)
+    set_group_directory(GroupDirectory(client_factory=lambda: ws))
+    return ws
+
+
+class TestStableGroupIds:
+    """Lars's decision on #1990: a stored group carries its workspace id and its IdP id;
+    matching prefers the id and falls back to the name."""
+
+    WITH_EXTERNAL_ID = {
+        'groups': [
+            {'id': '1001', 'externalId': '5f0c1d2e-0000-4000-8000-000000000001',
+             'displayName': 'approvers', 'members': ['user:ana@example.com']},
+            {'displayName': 'data-consumers', 'members': ['user:eve@example.com']},
+        ],
+    }
+
+    def _workflow_approvers(self, client, workflow_id):
+        response = client.get(f'/api/workflows/{workflow_id}')
+        assert response.status_code == 200, response.text
+        return next(s for s in response.json()['steps'] if s['step_id'] == 'approve')['config']['approvers']
+
+    def test_the_workflow_stores_the_workspace_id_and_the_idp_id(self, client, as_user):
+        _use_directory(self.WITH_EXTERNAL_ID)
+        as_user(ADMIN)
+        response = client.post('/api/workflows', json={
+            'name': f'Stable ids {uuid.uuid4().hex[:8]}',
+            'trigger': {'type': 'manual', 'entity_types': ['data_product']},
+            'steps': [{
+                'step_id': 'approve', 'name': 'Approve', 'step_type': 'approval',
+                'config': {'approvers': 'requester,group:approvers,group:nobody'},
+                'on_pass': 'ok', 'on_fail': 'no',
+            }, {'step_id': 'ok', 'name': 'Ok', 'step_type': 'pass'},
+               {'step_id': 'no', 'name': 'No', 'step_type': 'fail'}],
+        })
+        assert response.status_code == 200, response.text
+
+        # A group the workspace doesn't have stays name-only
+        assert self._workflow_approvers(client, response.json()['id']) == (
+            'requester,group:approvers;id=1001;ext=5f0c1d2e-0000-4000-8000-000000000001,group:nobody'
+        )
+
+    def test_a_renamed_group_keeps_its_members_and_its_new_namesake_gets_nothing(
+        self, client, as_user,
+    ):
+        _use_directory(DIRECTORY)
+        execution_id = _paused_execution(client, as_user, 'group:approvers')
+
+        # The group is renamed; a new group takes the old name, with Eve in it
+        _use_directory({'groups': [
+            {'id': 'g-approvers', 'displayName': 'approvers-emea',
+             'members': ['user:ana@example.com', 'group:emea']},
+            {'displayName': 'emea', 'members': ['user:ben@example.com']},
+            {'id': 'g-new', 'displayName': 'approvers', 'members': ['user:eve@example.com']},
+        ]})
+
+        assert _bell_approvals(client, as_user, ANA, execution_id) == ['group:approvers;id=g-approvers']
+        # Eve's token even names the new group: the id decides, not the name
+        assert _bell_approvals(client, as_user, ('eve@example.com', ['approvers']), execution_id) == []
+        response = _decide(client, as_user, BEN, execution_id)
+        assert response.status_code == 200, response.text
+        assert response.json()['status'] == 'succeeded'
+
+    def test_the_namesake_is_refused_the_decision(self, client, as_user):
+        _use_directory(DIRECTORY)
+        execution_id = _paused_execution(client, as_user, 'group:approvers')
+        _use_directory({'groups': [
+            {'id': 'g-approvers', 'displayName': 'approvers-emea', 'members': ['user:ana@example.com']},
+            {'id': 'g-new', 'displayName': 'approvers', 'members': ['user:eve@example.com']},
+        ]})
+
+        response = _decide(client, as_user, ('eve@example.com', ['approvers']), execution_id)
+
+        assert response.status_code == 403, response.text
+
+    def test_an_id_the_workspace_cannot_read_falls_back_to_the_name(self, client, as_user):
+        _use_directory(DIRECTORY)
+        execution_id = _paused_execution(client, as_user, 'group:approvers')
+        # The workspace can't be read now: the token's group names decide
+        set_group_directory(GroupDirectory(client_factory=_no_client))
+
+        assert _bell_approvals(client, as_user, ('eve@example.com', ['approvers']), execution_id) == [
+            'group:approvers;id=g-approvers',
+        ]
+        assert _bell_approvals(client, as_user, ANA, execution_id) == []
+
+    def test_a_group_stored_by_its_name_only_still_matches_by_name(self, client, as_user):
+        """Saved while the workspace couldn't resolve it: name-only, as before."""
+        execution_id = _paused_execution(client, as_user, 'group:approvers')
+        _use_directory(DIRECTORY)
+
+        assert _bell_approvals(client, as_user, ANA, execution_id) == ['group:approvers']
+        assert _bell_approvals(client, as_user, BEN, execution_id) == ['group:approvers']
+
+
+def _no_client():
+    raise RuntimeError('workspace unreachable')

@@ -27,34 +27,44 @@ from src.common.workspace_client import get_obo_workspace_client
 logger = get_logger(__name__)
 
 
-def is_user_admin(user_groups: Optional[List[str]], settings: Settings) -> bool:
-    """
-    Check if user is an admin based on APP_ADMIN_DEFAULT_GROUPS configuration.
-    
+def is_user_admin(
+    user_groups: Optional[List[str]], settings: Settings, user_email: Optional[str] = None,
+) -> bool:
+    """Whether the user is a workspace admin by ``APP_ADMIN_DEFAULT_GROUPS``.
+
+    An entry is a group the user is in (by the token's groups), or the user's own
+    email (#1789): before, a user whose groups SCIM couldn't read had the email as
+    their only group, and an email entry matched through it. That fallback is gone,
+    so an email entry is matched here explicitly, whatever the groups. Both ignore
+    case.
+
     Args:
         user_groups: List of user's groups
         settings: Application settings containing APP_ADMIN_DEFAULT_GROUPS
-        
+        user_email: The user's email, matched against email entries
+
     Returns:
-        True if user belongs to any admin group, False otherwise
+        True if user belongs to any admin group, or is named by email, False otherwise
     """
-    if not user_groups:
+    email = str(user_email or '').strip().lower()
+    groups_lower = [str(g).strip().lower() for g in (user_groups or []) if g]
+    if not groups_lower and not email:
         return False
-    
+
     try:
         import json
         admin_groups_str = settings.APP_ADMIN_DEFAULT_GROUPS or '["admins"]'
         admin_groups = json.loads(admin_groups_str)
-        
-        # Check if any user group matches any admin group (case-insensitive)
-        user_groups_lower = [g.lower() for g in user_groups]
-        admin_groups_lower = [g.lower() for g in admin_groups]
-        
-        return any(ug in admin_groups_lower for ug in user_groups_lower)
+        admin_entries = {str(g).strip().lower() for g in admin_groups if g}
+
+        if any(group in admin_entries for group in groups_lower):
+            return True
+        # An email entry names that user, not a group (#1789)
+        return bool(email) and '@' in email and email in admin_entries
     except (json.JSONDecodeError, Exception) as e:
         logger.error("Error parsing APP_ADMIN_DEFAULT_GROUPS: %s", e)
         # Fallback to simple check
-        return "admins" in [g.lower() for g in user_groups]
+        return "admins" in groups_lower
 
 
 async def resolve_effective_permissions(
@@ -115,7 +125,7 @@ async def is_user_feature_admin(
     Returns:
         True if the user is admin via workspace group OR Ontos role.
     """
-    workspace_admin = is_user_admin(user_groups or [], get_settings())
+    workspace_admin = is_user_admin(user_groups or [], get_settings(), user_email=user_email)
     if workspace_admin:
         return True
     if not user_email:

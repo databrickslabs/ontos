@@ -116,6 +116,12 @@ describe('resolveRecipientDisplay', () => {
     expect(resolveRecipientDisplay('alice@example.com', {})).toBe('alice@example.com');
   });
 
+  it('leaves out the ids a group is stored with (#1789)', () => {
+    expect(resolveRecipientDisplay('group:approvers;id=1001;ext=abc-1', {})).toBe('group:approvers');
+    expect(resolveRecipientDisplay('requester, group:a%2Cb;id=7,group:c', {})).toBe('requester, group:a,b,group:c');
+    expect(resolveRecipientDisplay('group:plain', {})).toBe('group:plain');
+  });
+
   describe('business role resolution', () => {
     // Backend `/api/workflows/roles` prefixes business role IDs with
     // `business:<uuid>` already, so the unified rolesMap path covers most

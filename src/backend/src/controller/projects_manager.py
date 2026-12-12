@@ -344,7 +344,7 @@ class ProjectsManager(SearchableAsset):
         
         try:
             # Check if user is admin using configured admin groups
-            if is_user_admin(user_groups, settings):
+            if is_user_admin(user_groups, settings, user_email=user_identifier):
                 logger.debug(f"User {user_identifier} is admin, granting access")
                 return True
             

@@ -48,6 +48,12 @@ class TeamMemberRead(TeamMemberBase):
     id: str
     team_id: str
     member_name: Optional[str] = Field(None, description="Display name for the member")
+    member_group_id: Optional[str] = Field(
+        None, description="A group's workspace (SCIM) id, when it was resolved (#1789)",
+    )
+    member_group_external_id: Optional[str] = Field(
+        None, description="A group's IdP id (SCIM externalId, e.g. the Entra object id), when known",
+    )
     created_at: datetime
     updated_at: datetime
     added_by: str

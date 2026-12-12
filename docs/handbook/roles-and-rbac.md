@@ -366,7 +366,8 @@ in order:
 #### Workspace-admin shortcut {#workspace-admin-shortcut}
 
 The `is_user_admin` helper checks membership in
-`APP_ADMIN_DEFAULT_GROUPS` (default `["admins"]`). This bypass runs
+`APP_ADMIN_DEFAULT_GROUPS` (default `["admins"]`); an email entry in it
+names that user. This bypass runs
 **independently of the Ontos role system** — a workspace admin is
 treated as admin for cascade-bypass checks even if they hold no Ontos
 role.
@@ -389,18 +390,35 @@ is *not* a workspace admin can still be denied by code that hits the
 workspace-admin shortcut — audit both paths when verifying a
 permission change.
 
-#### Email-as-implicit-group fallback {#email-as-group-fallback}
+#### Email entries instead of the email-as-group fallback {#email-as-group-fallback}
 
-When SCIM returns an empty group list for a user, Ontos falls back to
-using the user's own email as a single implicit "group" name. This is
-a recovery mechanism for environments where SCIM is broken (local
-dev, certain sandbox setups, service principals that cannot read
-SCIM). It is **fallback only, never additive**: if the user has any
-resolvable real group, the email is not added.
+Ontos used to make the user's email their only "group" when SCIM returned
+none. That fallback is gone (#1789): a user whose groups can't be read with
+their token has them read with the app's own client, and otherwise has no
+groups (a warning is logged).
 
-Production deployments should not depend on the email fallback. It
-exists for bootstrapping the first admin when SCIM is unavailable.
-The Ontos Setup guide documents the DB update to fix this case.
+An email can still name a user where groups are expected, so the first admin
+can be bootstrapped when SCIM is unavailable:
+
+- an email in a role's `assigned_groups` (the Admin role's included) assigns
+  that user to the role;
+- an email in `APP_ADMIN_DEFAULT_GROUPS` makes that user a workspace admin
+  for the [workspace-admin shortcut](#workspace-admin-shortcut), whatever
+  their groups.
+
+Production deployments should assign roles to groups.
+
+#### Groups as approvers, recipients and team members {#group-principals}
+
+A group used as a workflow approver or recipient (`group:<name>`) or as an
+owner-team member is stored with its workspace (SCIM) id and, when the
+workspace has one, its IdP id (`externalId`, the Entra object id), next to its
+display name. The ids are looked up when the workflow or team is saved. A
+renamed group keeps its approvals and its members: matching uses the id first,
+and the name only when the group has no stored id or the workspace can't be
+read for it. Members of nested groups count. Rows stored before 1.2.0 are
+resolved by the upgrade; a group the workspace can't resolve stays stored by
+name and is resolved again the next time it is saved.
 
 ### Per-execution authorization {#per-execution-authz}
 

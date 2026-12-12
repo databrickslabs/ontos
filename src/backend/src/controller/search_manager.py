@@ -373,7 +373,7 @@ class SearchManager:
             # groups from APP_ADMIN_DEFAULT_GROUPS via is_user_admin — not a substring
             # match, which would misclassify e.g. a `billing-admin-viewers` group as
             # admin and skip the visibility filter entirely (#919 re-review).
-            is_admin = is_user_admin(user.groups or [], get_settings())
+            is_admin = is_user_admin(user.groups or [], get_settings(), user_email=user.email)
             with session_factory() as db:
                 visible = projects_manager.visible_project_ids(
                     db, project_ids,

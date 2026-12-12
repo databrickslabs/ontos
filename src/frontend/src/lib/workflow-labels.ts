@@ -6,6 +6,7 @@
  */
 
 import { TFunction } from 'i18next';
+import { GROUP_PRINCIPAL_PREFIX, workflowPrincipalLabel } from './workflow-principals';
 import {
   Shield,
   UserCheck,
@@ -554,7 +555,15 @@ export function resolveRecipientDisplay(
     return value;
   }
 
-  // Fallback: return raw value (might be email or legacy role name)
-  return value;
+  // Fallback: the raw value (an email, a legacy role name, a list), with the ids a
+  // group principal is stored with left out (``group:<name>;id=..``, #1789)
+  return value.includes(GROUP_PRINCIPAL_PREFIX)
+    ? value.split(',').map((segment) => {
+        const trimmed = segment.trim();
+        return trimmed.startsWith(GROUP_PRINCIPAL_PREFIX)
+          ? segment.replace(trimmed, workflowPrincipalLabel(trimmed))
+          : segment;
+      }).join(',')
+    : value;
 }
 

@@ -81,7 +81,11 @@ class _RecipientMembership:
         self._group_names = {str(g).strip().lower() for g in self._groups}
         # Server-side membership of groups the token doesn't name (#1789)
         self._directory = directory
-        self._directory_checked: Dict[str, bool] = {}
+        # 'id:<group id>' / lowercased name -> member? (None: the id couldn't be read)
+        self._directory_checked: Dict[str, Optional[bool]] = {}
+        # Group recipients as stored (ids included, lowercased) the user is in by the
+        # workspace: the bell's SQL prefilter selects their rows (``add_directory_groups``)
+        self._matched_groups: set = set()
         self._identities = {
             str(v).strip().lower() for v in (user_info.email, user_info.username) if v
         }
@@ -120,27 +124,50 @@ class _RecipientMembership:
         return bool(recipient) and principal_identity(recipient) in self._identities
 
     def in_group(self, name: Optional[str], *, directory: bool = True) -> bool:
-        """Whether the user is a member of the group ``name`` (ignoring case): by the
-        token groups, else (``directory``) by the workspace's members of the group,
-        at any depth."""
+        """Whether the user is a member of the group ``name`` (ignoring case).
+
+        ``name`` may carry the group's stored ids (``<name>;id=..;ext=..``, #1789):
+        then the workspace's group of that id decides, whatever its name now. Without
+        an id, or when the workspace doesn't have it or can't be read for it, the name
+        decides (the fallback): the token groups, else (``directory``) the workspace's
+        members of the group of that name, at any depth.
+        """
+        from src.common.group_principals import split_group_ids
+
         if not name or not name.strip():
             return False
         key = name.strip().lower()
-        if key in self._group_names:
+        if key in self._matched_groups:
+            return True
+        ref = split_group_ids(name)
+        if ref.group_id and self._directory is not None and directory:
+            id_key = 'id:' + ref.group_id
+            if id_key not in self._directory_checked:
+                group = self._directory.members_by_id(ref.group_id)
+                self._directory_checked[id_key] = (
+                    None if group is None else bool(self._identities & group.identities)
+                )
+            verdict = self._directory_checked[id_key]
+            if verdict is not None:
+                return verdict
+        name_key = ref.key
+        if name_key in self._group_names:
             return True
         if self._directory is None or not directory:
             return False
-        if key not in self._directory_checked:
-            self._directory_checked[key] = self._directory.is_member(self._identities, key)
-        return self._directory_checked[key]
+        if name_key not in self._directory_checked:
+            self._directory_checked[name_key] = self._directory.is_member(self._identities, name_key)
+        return bool(self._directory_checked[name_key])
 
     def add_directory_groups(self, names: Iterable[str]) -> None:
-        """Count the groups of ``names`` the user is a member of in the workspace as
-        the user's groups, so the bell's SQL prefilter selects their rows too."""
+        """Count the groups of ``names`` (as the rows store them, ids included) the user
+        is a member of in the workspace as the user's, so the bell's SQL prefilter
+        selects their rows too."""
         for name in names:
             key = (name or '').strip().lower()
-            if key and key not in self._group_names and self.in_group(key):
-                self._group_names.add(key)
+            if key and key not in self._group_names and key not in self._matched_groups \
+                    and self.in_group(name):
+                self._matched_groups.add(key)
 
     def role_of(self, recipient: Optional[str], recipient_role_id: Optional[str]) -> Optional[Any]:
         """The app role a recipient names: by id, else by name (legacy). An
@@ -160,9 +187,10 @@ class _RecipientMembership:
                 self._identities | {f'{USER_PRINCIPAL_PREFIX}{i}' for i in self._identities}
             ),
             names=frozenset(names),
-            # Groups are matched ignoring case, bare or as ``group:<name>``
+            # Groups are matched ignoring case, bare or as ``group:<name>``; a group
+            # stored with its ids (#1789) only once the user was found in it
             groups=frozenset(
-                value for name in self._group_names
+                value for name in self._group_names | self._matched_groups
                 for value in (name, f'{GROUP_PRINCIPAL_PREFIX}{name}')
             ),
             role_ids=frozenset(

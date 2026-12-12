@@ -164,6 +164,35 @@ def _missing(step: WorkflowStepCreate, text: str, fields: List[str]) -> CodedMes
                         step=step.step_id, fields=fields)
 
 
+def _with_group_ids(workflow: Any) -> Any:
+    """``workflow`` with the ids of the ``group:`` principals of its steps (#1789).
+
+    A group approver or recipient is stored with its workspace id and IdP id
+    (``group:<name>;id=..;ext=..``, see ``group_principals``), looked up by its name
+    when saved, so a later rename of the group doesn't cut it off. A principal that
+    has ids keeps them; a group the workspace can't resolve stays name-only (warned).
+    """
+    from src.common.group_principals import (
+        config_group_names,
+        resolve_group_names,
+        with_group_ids_in_config,
+    )
+    from src.common.workflow_executor import _decode_group_name
+
+    steps = getattr(workflow, 'steps', None)
+    if not steps:
+        return workflow
+    names = [name for step in steps for name in config_group_names(step.config)]
+    if not names:
+        return workflow
+    resolved = resolve_group_names(names, decode=_decode_group_name)
+    return workflow.model_copy(update={'steps': [
+        step.model_copy(update={'config': with_group_ids_in_config(step.config, resolved)})
+        if config_group_names(step.config) else step
+        for step in steps
+    ]})
+
+
 def _schedules_changed() -> None:
     """Tell the workflow scheduler to re-read the scheduled workflows (#941)."""
     from src.controller.workflow_scheduler import notify_schedules_changed
@@ -448,6 +477,7 @@ class WorkflowsManager:
         created_by: Optional[str] = None,
     ) -> ProcessWorkflow:
         """Create a new workflow."""
+        workflow = _with_group_ids(workflow)
         db_workflow = process_workflow_repo.create(
             self._db,
             workflow,
@@ -465,6 +495,7 @@ class WorkflowsManager:
         updated_by: Optional[str] = None,
     ) -> Optional[ProcessWorkflow]:
         """Update an existing workflow (a user's change: marks a default as customized)."""
+        workflow = _with_group_ids(workflow)
         db_workflow = process_workflow_repo.update(
             self._db,
             workflow_id,

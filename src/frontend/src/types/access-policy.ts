@@ -146,18 +146,36 @@ export interface ValidationIssue {
   severity: 'error' | 'warning';
   path: string;
   message: string;
+  /** Stable code + params for the translated text (`message` is the English fallback). */
+  code?: string;
+  params?: Record<string, unknown>;
+}
+
+export interface CodedProblem {
+  code: string;
+  params: Record<string, unknown>;
+  message: string;
 }
 
 export interface PolicyValidation {
   valid: boolean;
   issues: ValidationIssue[];
   activation_problems?: string[];
+  activation_problem_details?: CodedProblem[];
 }
 
 /** pySHACL report of the policy's JSON-LD export against the Ontos ODRL shapes. */
 export interface ShaclReport {
   conforms: boolean;
-  results: { severity: string; message: string | null; focus: string | null; path: string | null; shape: string | null }[];
+  results: {
+    severity: string;
+    message: string | null;
+    focus: string | null;
+    path: string | null;
+    shape: string | null;
+    /** Local name of the failed constraint component, e.g. `MinCountConstraintComponent`. */
+    constraint?: string | null;
+  }[];
 }
 
 export interface ProfileAction {
@@ -290,6 +308,7 @@ export interface CompileIssue {
   severity: 'error' | 'warning' | 'info';
   code: string;
   message: string;
+  params?: Record<string, unknown>;
   source?: RuleSource;
 }
 
@@ -324,6 +343,10 @@ export interface LiveDiffReport {
   securables_checked: number;
   truncated: boolean;
   errors: string[];
+  /** Not every securable could be read (errors, the cap, or ABAC policies): never "in sync". */
+  partial?: boolean;
+  error_count?: number;
+  abac_unchecked?: number;
 }
 
 export interface AccessRelease {
@@ -418,18 +441,38 @@ export interface DutyStatus {
   note?: string | null;
   can_fulfill: boolean;
   fulfilled_by_assignee_only: boolean;
+  /** Per party, for a duty each assignee fulfils themself (accepting the terms). */
+  parties?: DutyParty[];
+}
+
+export interface DutyParty {
+  /** `user:<email>`, or the raw assignee (e.g. a group) that can't fulfil it. */
+  party: string;
+  fulfilled: boolean;
+  can_be_fulfilled: boolean;
+  fulfilled_by?: string | null;
+  fulfilled_at?: string | null;
+}
+
+/** A rule of an Agreement as its party sees it; ``label`` is the profile label (server-side fallback). */
+export interface AgreementRule {
+  action: string;
+  label?: string;
+  target: OdrlRef;
+  constraint: OdrlConstraint[];
 }
 
 export interface AgreementForParty {
   id: string;
   name: string;
   description?: string | null;
+  version?: string;
   status: AccessStatus;
   policy_type: OdrlPolicyType;
   access_grant_id?: string | null;
-  permissions: { action: string; target: OdrlRef; constraint: OdrlConstraint[] }[];
-  prohibitions: { action: string; target: OdrlRef; constraint: OdrlConstraint[] }[];
-  obligations: { action: string; target: OdrlRef; constraint: OdrlConstraint[] }[];
+  permissions: AgreementRule[];
+  prohibitions: AgreementRule[];
+  obligations: AgreementRule[];
   duties: DutyStatus[];
 }
 

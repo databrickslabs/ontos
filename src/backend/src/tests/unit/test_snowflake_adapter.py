@@ -54,9 +54,9 @@ def test_user_names_follow_the_target_connection():
     plan = _plan({"permission": [{"target": "snowflake:db.s.t", "action": "read", "assignee": "user:jane@x.com"},
                                  {"target": "snowflake:db.s.t", "action": "read", "assignee": "user:bob@x.com"}]})
     SF.own_plan(plan)
-    diff = uc.diff_grants(SF.build(plan, None), [])
     target = pt.ResolvedTarget(key="sf", label="SF", adapter=SF, connection={
         "user_names": {"Jane@X.com": "Jane.Doe@X.com"}, "user_name_case": "upper"})
+    diff = uc.diff_grants(SF.build(plan, None, target=target), [])
     sql = SF.render_sql(diff, target)
     assert any(s.endswith('TO USER "Jane.Doe@X.com";') for s in sql)  # explicit map wins, case-insensitive key
     assert any(s.endswith('TO USER "BOB@X.COM";') for s in sql)
@@ -163,3 +163,40 @@ def test_platform_scoped_compile_skips_other_platforms_issues():
                             asset_collections={}, directory=lambda: [], owns=SF.owns)
     assert not plan.has_errors and [e.securable for e in plan.entitlements] == ["snowflake:db.s.t"]
     assert plan.elsewhere == {"uc:main.s.t", "uc:main.s"}
+
+
+def test_user_names_that_collide_are_refused_not_silently_merged():
+    """#1247 review: keys differing only in case would drop one mapping; two principals on one NAME is a grant
+    of one user's memberships to another. Both are refused."""
+    assert [p.code for p in SF.validate_connection({"user_names": {"Ana@x.com": "A", "ana@x.com": "B"}})] == [
+        "connection_user_names_collide"]
+    assert [p.code for p in SF.validate_connection({"user_names": {"a@x.com": "SAME", "b@x.com": "SAME"}})] == [
+        "connection_user_names_collide"]
+    assert SF.validate_connection({"user_names": {"a@x.com": "A", "b@x.com": "B"}}) == []
+
+
+
+def test_a_user_name_mapping_change_revokes_from_the_user_who_holds_the_role():
+    """#1247 review: granted to "alice@x.com", then the target mapped the user to "Alice@X.com". The next compile was
+    empty and deprecating produced REVOKE ... FROM USER "Alice@X.com", so alice@x.com kept the role."""
+    rules = {"permission": [{"target": "snowflake:db.s.t", "action": "read", "assignee": "user:alice@x.com"}]}
+
+    def build(connection):
+        plan = _plan(rules)
+        SF.own_plan(plan)
+        target = pt.ResolvedTarget(key="sf", label="SF", adapter=SF, connection=connection)
+        return SF.build(plan, None, target=target), target
+
+    granted, before = build({})
+    ledger = [g for g in granted]
+    after_grants, after = build({"user_names": {"alice@x.com": "Alice@X.com"}})
+    diff = uc.diff_grants(after_grants, ledger)
+    sql = SF.render_sql(diff, after)
+    role = next(g.securable_name for g in granted if g.securable_type == sf.KIND_ROLE)
+    assert f'REVOKE ROLE {sf.ident(role)} FROM USER "alice@x.com";' in sql
+    assert f'GRANT ROLE {sf.ident(role)} TO USER "Alice@X.com";' in sql
+    # Deprecating the policy later revokes from whoever holds it per the ledger, whatever the mapping says then.
+    ledger = [g for g in ledger if g.securable_type != sf.KIND_ROLE] + [g for g in after_grants if g.securable_type == sf.KIND_ROLE]
+    gone = SF.render_sql(uc.diff_grants([], ledger), pt.ResolvedTarget(key="sf", label="SF", adapter=SF, connection={
+        "user_names": {"alice@x.com": "ALICE@X.COM"}}))
+    assert f'REVOKE ROLE {sf.ident(role)} FROM USER "Alice@X.com";' in gone

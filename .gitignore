@@ -39,6 +39,7 @@ src/backend/src/data/cache/
 
 .databricks
 .env
+.env.aside
 .venv/
 venv/
 ENV/

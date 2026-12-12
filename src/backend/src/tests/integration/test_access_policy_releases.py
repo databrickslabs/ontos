@@ -69,7 +69,7 @@ def _active_policy(policies, db, rules, name="Sales read"):
     p = policies.create(db, KIND_POLICY, AccessPolicyCreate(name=name, rules=rules), AUTHOR)
     policies.change_status(db, KIND_POLICY, p.id, "under_review", AUTHOR)
     policies.change_status(db, KIND_POLICY, p.id, "approved", APPROVER)
-    return policies.change_status(db, KIND_POLICY, p.id, "active", AUTHOR)
+    return policies.change_status(db, KIND_POLICY, p.id, "active", APPROVER)
 
 
 def _approved_release(rm, db):
@@ -209,7 +209,8 @@ class LiveGrants(FakeGrants):
 
 
 def test_grants_that_existed_before_ontos_are_never_revoked(policies, rm, db_session: Session):
-    p = _active_policy(policies, db_session, {"permission": [{"target": "uc:main.sales.orders", "action": "read"}]})
+    p = _active_policy(policies, db_session, {"permission": [
+        {"target": "uc:main.sales.orders", "action": "read", "assignee": "everyone"}]})
     grants = LiveGrants({("catalog", "main"): [{"principal": "account users", "privileges": ["USE_CATALOG"]}],
                          ("schema", "main.sales"): [], ("table", "main.sales.orders"): []})
     rm.deliver(db_session, _approved_release(rm, db_session).id, ADMIN, Delivery([DeliveryMode.DIRECT], grants))
@@ -353,3 +354,178 @@ def test_abac_policies_are_delivered_tracked_and_dropped(policies, rm, db_sessio
     grants.calls.clear()
     rm.deliver(db_session, _approved_release(rm, db_session).id, ADMIN, Delivery([DeliveryMode.DIRECT], grants))
     assert grants.calls[-1][0] == "abac_drop" and rm.ledger(db_session, "uc") == []
+
+
+def test_a_failed_release_is_rebased_before_redelivery_so_a_retired_policy_is_not_shipped(policies, rm, db_session: Session):
+    """Isaac review: re-delivering a failed release pushed its stored adds again, even after their policy was
+    retired. The release is re-based first, so the retired policy's grants aren't shipped."""
+    p = _active_policy(policies, db_session, SALES)
+    r = _approved_release(rm, db_session)
+    grants = FakeGrants(fail_on={"main.sales.orders"})
+    rm.deliver(db_session, r.id, ADMIN, Delivery([DeliveryMode.DIRECT], grants))
+    assert rm.require(db_session, r.id).status == "failed"
+    policies.change_status(db_session, KIND_POLICY, p.id, "deprecated", AUTHOR)
+    grants.fail_on.clear()
+    grants.calls.clear()
+    try:
+        rm.deliver(db_session, r.id, ADMIN, Delivery([DeliveryMode.DIRECT], grants))
+    except AccessPolicyError:
+        pass  # nothing left to ship is also acceptable
+    assert not [c for c in grants.calls if c[0] == "grant" and "main.sales.orders" in c[2]]
+
+
+
+# ------------------------------------------------------------ GDPR expiry never blocked by a failing revoke
+
+class FailingRevokes(FakeGrants):
+    """REVOKE fails for the securables in ``revoke_fail_on`` (e.g. the platform refuses it)."""
+
+    def __init__(self, revoke_fail_on=()):
+        super().__init__()
+        self.revoke_fail_on = set(revoke_fail_on)
+
+    def apply_revoke(self, data, dry_run=False):
+        self.calls.append(("revoke", data["principal"], data["securable_name"], tuple(data["privileges"])))
+        if data["securable_name"] in self.revoke_fail_on:
+            return {"success": False, "error": "PERMISSION_DENIED"}
+        return {"success": True}
+
+
+def _timed(policies, db):
+    return _active_policy(policies, db, {"permission": [
+        {"target": "uc:main.a.t", "action": "read", "assignee": "group:t",
+         "constraint": [{"leftOperand": "dateTime", "operator": "lteq", "rightOperand": "2098-01-01T00:00:00Z"}]},
+        {"target": "uc:other.b.t", "action": "read", "assignee": "group:t",
+         "constraint": [{"leftOperand": "dateTime", "operator": "lteq", "rightOperand": "2099-01-01T00:00:00Z"}]}]})
+
+
+def _active_selects(rm, db):
+    return sorted(x["securable_name"] for x in rm.ledger(db, "uc") if x["privilege"] == "SELECT")
+
+
+def test_a_revoke_that_keeps_failing_never_blocks_later_expiries(policies, rm, db_session: Session):
+    """#1085 review: one revoke that always fails held back every later expiry on the target."""
+    _timed(policies, db_session)
+    rm.deliver(db_session, _approved_release(rm, db_session).id, ADMIN, Delivery([DeliveryMode.DIRECT], FakeGrants()))
+    broken = Delivery([DeliveryMode.DIRECT], FailingRevokes({"main.a.t"}))
+    first = rm.revoke_expired(db_session, "uc", "system", broken, now=datetime(2098, 1, 2, tzinfo=timezone.utc))
+    assert first.status == "failed"
+    assert _active_selects(rm, db_session) == ["main.a.t", "other.b.t"]  # still tracked: it's retried
+    for day in (2, 3, 4):  # three more sweeps after other.b.t expired, the revoke of main.a.t still failing
+        rm.revoke_expired(db_session, "uc", "system", broken, now=datetime(2099, 1, day, tzinfo=timezone.utc))
+    assert _active_selects(rm, db_session) == ["main.a.t"]  # other.b.t revoked in a release of its own
+    assert db_session.get(type(first), first.id).status == "failed"
+    fixed = rm.revoke_expired(db_session, "uc", "system", Delivery([DeliveryMode.DIRECT], FakeGrants()),
+                              now=datetime(2099, 1, 5, tzinfo=timezone.utc))
+    assert fixed.id == first.id and fixed.status == "applied"
+    assert _active_selects(rm, db_session) == []
+
+
+def test_a_revocation_that_raises_is_recorded_and_the_sweep_returns(policies, rm, db_session: Session, monkeypatch):
+    _timed(policies, db_session)
+    rm.deliver(db_session, _approved_release(rm, db_session).id, ADMIN, Delivery([DeliveryMode.DIRECT], FakeGrants()))
+    original = PolicyReleaseManager.deliver
+    monkeypatch.setattr(PolicyReleaseManager, "deliver",
+                        lambda self, *a, **k: (_ for _ in ()).throw(RuntimeError("platform unreachable")))
+    row = rm.revoke_expired(db_session, "uc", "system", Delivery([DeliveryMode.DIRECT], FakeGrants()),
+                            now=datetime(2099, 1, 2, tzinfo=timezone.utc))
+    assert row.status == "failed"
+    assert _active_selects(rm, db_session) == ["main.a.t", "other.b.t"]  # never dropped from tracking
+    monkeypatch.setattr(PolicyReleaseManager, "deliver", original)
+    again = rm.revoke_expired(db_session, "uc", "system", Delivery([DeliveryMode.DIRECT], FakeGrants()),
+                              now=datetime(2099, 1, 3, tzinfo=timezone.utc))
+    assert again.id == row.id and again.status == "applied" and _active_selects(rm, db_session) == []
+
+
+# ------------------------------------------------------------ deliver only what was approved (#1085 / #1193 review)
+
+class FailAll(FakeGrants):
+    def apply_grant(self, data, dry_run=False):
+        super().apply_grant(data, dry_run)
+        return {"success": False, "error": "PERMISSION_DENIED"}
+
+
+def test_redelivering_a_failed_release_of_a_deprecated_policy_ships_nothing(policies, rm, db_session: Session):
+    """#1085 probe: a failed release whose policy had been deprecated was re-delivered and its grants applied."""
+    p = _active_policy(policies, db_session, SALES)
+    r = _approved_release(rm, db_session)
+    rm.deliver(db_session, r.id, ADMIN, Delivery([DeliveryMode.DIRECT], FailAll()))
+    assert rm.require(db_session, r.id).status == "failed" and rm.ledger(db_session, "uc") == []
+    policies.change_status(db_session, KIND_POLICY, p.id, "deprecated", AUTHOR)
+    grants = FakeGrants()
+    out = rm.deliver(db_session, r.id, ADMIN, Delivery([DeliveryMode.DIRECT], grants))
+    assert [c for c in grants.calls if c[0] == "grant"] == [] and rm.ledger(db_session, "uc") == []
+    assert out.changes.get("add") == []  # re-based onto the current (empty) compile
+
+
+def test_a_policy_edited_after_approval_is_not_delivered(policies, rm, db_session: Session):
+    p = _active_policy(policies, db_session, SALES)
+    r = _approved_release(rm, db_session)
+    v2 = policies.create_new_version(db_session, KIND_POLICY, p.id, "2.0.0", "wider", AUTHOR)
+    from src.models.access_policies import AccessPolicyUpdate
+    policies.update(db_session, KIND_POLICY, v2.id, AccessPolicyUpdate(rules={"permission": [
+        {"target": "uc:main.sales", "action": "read", "assignee": "group:everyone-in-sales"}]}), AUTHOR)
+    for st, who in (("under_review", AUTHOR), ("approved", APPROVER), ("active", APPROVER)):
+        policies.change_status(db_session, KIND_POLICY, v2.id, st, who)
+    grants = FakeGrants()
+    with pytest.raises(AccessPolicyError) as e:
+        rm.deliver(db_session, r.id, ADMIN, Delivery([DeliveryMode.DIRECT], grants))
+    assert e.value.code == "ledger_changed" and grants.calls == []
+
+
+def test_a_rebase_never_drops_an_approved_expiry(policies, rm, db_session: Session):
+    """#1193 review: the subset check ignored the expiry of add rows, so a re-base shipped a grant with none."""
+    timed = {"permission": [{"target": "uc:main.sales.orders", "action": "read", "assignee": "group:hr",
+                             "constraint": [{"leftOperand": "dateTime", "operator": "lteq",
+                                             "rightOperand": "2099-12-01T00:00:00Z"}]}]}
+    p = _active_policy(policies, db_session, timed)
+    r = _approved_release(rm, db_session)
+    v2 = policies.create_new_version(db_session, KIND_POLICY, p.id, "2.0.0", "no expiry", AUTHOR)
+    from src.models.access_policies import AccessPolicyUpdate
+    policies.update(db_session, KIND_POLICY, v2.id, AccessPolicyUpdate(rules={"permission": [
+        {"target": "uc:main.sales.orders", "action": "read", "assignee": "group:hr"}]}), AUTHOR)
+    for st, who in (("under_review", AUTHOR), ("approved", APPROVER), ("active", APPROVER)):
+        policies.change_status(db_session, KIND_POLICY, v2.id, st, who)
+    with pytest.raises(AccessPolicyError) as e:
+        rm.deliver(db_session, r.id, ADMIN, Delivery([DeliveryMode.DIRECT], FakeGrants()))
+    assert e.value.code == "ledger_changed"
+    assert rm.ledger(db_session, "uc") == []
+
+
+def test_a_release_changed_after_approval_is_refused(policies, rm, db_session: Session):
+    _active_policy(policies, db_session, SALES)
+    r = _approved_release(rm, db_session)
+    extra = {**r.changes["add"][0], "principal": "mallory@example.com"}
+    r.changes = {**r.changes, "add": r.changes["add"] + [extra]}
+    db_session.flush()
+    grants = FakeGrants()
+    with pytest.raises(AccessPolicyError) as e:
+        rm.deliver(db_session, r.id, ADMIN, Delivery([DeliveryMode.DIRECT], grants))
+    assert e.value.code == "release_changed" and grants.calls == []
+
+
+def test_approval_and_delivery_resolve_object_kinds_like_the_compile(policies, rm, db_session: Session):
+    """#1193 review: the re-base compiled without the object-kind resolver, so a volume read as a table (409)."""
+    _active_policy(policies, db_session, {"permission": [
+        {"target": "uc:main.files.raw", "action": "read", "assignee": "group:hr"}]})
+    kinds = lambda name: "volume" if name == "main.files.raw" else None  # noqa: E731
+    r = rm.create_release(db_session, "uc", AUTHOR, resolve_object_kind=kinds)
+    assert {g["securable_type"] for g in r.changes["add"] if g["securable_name"] == "main.files.raw"} == {"volume"}
+    rm.change_status(db_session, r.id, "under_review", AUTHOR)
+    rm.change_status(db_session, r.id, "approved", APPROVER, resolve_object_kind=kinds)
+    out = rm.deliver(db_session, r.id, ADMIN, Delivery([DeliveryMode.DIRECT], FakeGrants()), resolve_object_kind=kinds)
+    assert out.status == "applied"
+    assert {x["securable_type"] for x in rm.ledger(db_session, "uc") if x["securable_name"] == "main.files.raw"} == {"volume"}
+
+
+def test_preexisting_grants_are_read_beyond_200_securables(policies, rm, db_session: Session):
+    """#1085 review: past 200 securables a grant that already existed was recorded as Ontos-made, so a later release
+    would revoke it."""
+    tables = [f"uc:main.s.t{i:03d}" for i in range(230)]
+    _active_policy(policies, db_session, {"permission": [{"target": t, "action": "read", "assignee": "group:analysts"}
+                                                         for t in tables]})
+    live = {("table", "main.s.t229"): [{"principal": "analysts", "privileges": ["SELECT"]}]}
+    grants = LiveGrants(live)
+    rm.deliver(db_session, _approved_release(rm, db_session).id, ADMIN, Delivery([DeliveryMode.DIRECT], grants))
+    rows = {x["securable_name"]: x["preexisting"] for x in rm.ledger(db_session, "uc") if x["privilege"] == "SELECT"}
+    assert rows["main.s.t229"] is True and rows["main.s.t000"] is False

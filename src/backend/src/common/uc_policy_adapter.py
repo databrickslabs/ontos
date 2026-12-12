@@ -192,7 +192,12 @@ def build_grants(plan: EntitlementPlan, resolve_object_kind: Optional[ObjectKind
         if e.action == "use" and e.source and e.source.policy_uid not in broad_warned:
             broad_warned.add(e.source.policy_uid)
             plan.issue(SEVERITY_WARNING, "broad_grant",
-                       f"{e.source.label()}: 'use' compiles to ALL PRIVILEGES", e.source)
+                       f"{e.source.label()}: 'use' compiles to ALL PRIVILEGES", e.source, params={"rule": e.source.label()})
+        if e.action == "ontos:manage" and e.source and ("manage", e.source.policy_uid) not in broad_warned:
+            broad_warned.add(("manage", e.source.policy_uid))
+            plan.issue(SEVERITY_WARNING, "manage_grant",
+                       f"{e.source.label()}: 'ontos:manage' compiles to MANAGE — the grantee can grant and revoke "
+                       "privileges on it", e.source, params={"rule": e.source.label()})
         principal = uc_principal(e.principal)
         src = e.source.to_dict() if e.source else None
         for priv in privileges:
@@ -347,9 +352,16 @@ ABAC_PRINCIPAL = "(abac)"
 _ABAC_ON = {KIND_CATALOG: "CATALOG", KIND_SCHEMA: "SCHEMA", KIND_TABLE: "TABLE"}
 
 
+def sql_string(value: Any) -> str:
+    """A Databricks SQL string literal. Its escape character is the backslash, so a backslash and a quote are
+    both escaped with one (doubling the quote isn't enough: ``x\\') OR has_tag('y`` would close the literal
+    early, #1196 review)."""
+    return "'" + str(value).replace("\\", "\\\\").replace("'", "\\'") + "'"
+
+
 def _column_condition(tag_key: str, tag_value: Optional[str]) -> str:
-    esc = lambda v: v.replace("'", "''")  # noqa: E731
-    return f"has_tag_value('{esc(tag_key)}', '{esc(tag_value)}')" if tag_value else f"has_tag('{esc(tag_key)}')"
+    return (f"has_tag_value({sql_string(tag_key)}, {sql_string(tag_value)})" if tag_value
+            else f"has_tag({sql_string(tag_key)})")
 
 
 def build_abac(plan: EntitlementPlan, abac: Any,
@@ -374,9 +386,10 @@ def build_abac(plan: EntitlementPlan, abac: Any,
             if kind not in _ABAC_ON:
                 # The rule relied on this restriction (a mask replaced a deny, a filter narrows a
                 # grant): not being able to build it must block the release, never fail open.
+                label = rule.source.label() if rule.source else rule.kind
                 plan.issue(SEVERITY_ERROR, "abac_unsupported_target",
-                           f"{rule.source.label() if rule.source else rule.kind}: ABAC policies apply to "
-                           f"tables, not to a {kind} ({name})", rule.source)
+                           f"{label}: ABAC policies apply to tables, not to a {kind} ({name})", rule.source,
+                           params={"rule": label, "kind": kind, "name": name})
                 continue
             on_type = _ABAC_ON[kind]
             spec: Dict[str, Any] = {
@@ -412,15 +425,15 @@ def abac_ref(g: UCGrant) -> Dict[str, str]:
 def abac_create_sql(spec: Dict[str, Any]) -> str:
     to = ", ".join(f"`{p.replace('`', '``')}`" for p in spec["to_principals"])
     on = f"{spec['on_securable_type']} {_quote_name(spec['on_securable_fullname'])}"
-    comment = spec.get("comment", "").replace("'", "''")
+    comment = sql_string(spec.get("comment", ""))
     if spec["kind"] == "column_mask":
         body = (f"COLUMN MASK {_quote_name(spec['function_name'])} TO {to} FOR TABLES "
                 f"MATCH COLUMNS {spec['match_condition']} AS c ON COLUMN c")
     else:
-        value = str(spec["using"][1]["constant"]).replace("'", "''")
+        value = sql_string(spec["using"][1]["constant"])
         body = (f"ROW FILTER {_quote_name(spec['function_name'])} TO {to} FOR TABLES "
-                f"MATCH COLUMNS {spec['match_condition']} AS c USING COLUMNS (c, '{value}')")
-    return f"CREATE POLICY `{spec['name']}` ON {on} COMMENT '{comment}' {body};"
+                f"MATCH COLUMNS {spec['match_condition']} AS c USING COLUMNS (c, {value})")
+    return f"CREATE POLICY `{spec['name']}` ON {on} COMMENT {comment} {body};"
 
 
 def abac_drop_sql(ref: Dict[str, str]) -> str:

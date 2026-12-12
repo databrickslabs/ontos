@@ -45,7 +45,7 @@ def _offer(policies, db, product, status="active"):
     if status == "active":
         policies.change_status(db, KIND_POLICY, o.id, "under_review", OWNER)
         policies.change_status(db, KIND_POLICY, o.id, "approved", APPROVER)
-        o = policies.change_status(db, KIND_POLICY, o.id, "active", OWNER)
+        o = policies.change_status(db, KIND_POLICY, o.id, "active", APPROVER)
     return o
 
 
@@ -108,7 +108,7 @@ def test_offer_permission_duties_reach_the_agreement_and_approval_counts_as_obta
         name="Terms", policy_type="Offer", subject_entity_type="data_product", subject_entity_id=product.id,
         rules={"permission": [{"target": "uc:main.sales", "action": "read", "assigner": f"user:{OWNER}",
                                "duty": [{"action": "ontos:acknowledgeTerms"}, {"action": "ontos:obtainApproval"}]}]}), OWNER)
-    for st, who in (("under_review", OWNER), ("approved", APPROVER), ("active", OWNER)):
+    for st, who in (("under_review", OWNER), ("approved", APPROVER), ("active", APPROVER)):
         policies.change_status(db_session, KIND_POLICY, o.id, st, who)
     agreement = _approve(db_session, product)
     assert [d["action"] for d in agreement.body["permission"][0]["duty"]] == ["ontos:acknowledgeTerms"]
@@ -120,13 +120,13 @@ def test_terms_the_offer_inherits_are_snapshotted_too(policies, product, db_sess
     base = policies.create(db_session, KIND_POLICY, AccessPolicyCreate(
         name="Baseline", policy_type="Set",
         rules={"prohibition": [{"target": "uc:main", "action": "distribute"}]}), OWNER)
-    for st, who in (("under_review", OWNER), ("approved", APPROVER), ("active", OWNER)):
+    for st, who in (("under_review", OWNER), ("approved", APPROVER), ("active", APPROVER)):
         policies.change_status(db_session, KIND_POLICY, base.id, st, who)
     o = policies.create(db_session, KIND_POLICY, AccessPolicyCreate(
         name="Terms", policy_type="Offer", subject_entity_type="data_product", subject_entity_id=product.id,
         inherit_from=[base.uid],
         rules={"permission": [{"target": "uc:main.sales", "action": "read", "assigner": f"user:{OWNER}"}]}), OWNER)
-    for st, who in (("under_review", OWNER), ("approved", APPROVER), ("active", OWNER)):
+    for st, who in (("under_review", OWNER), ("approved", APPROVER), ("active", APPROVER)):
         policies.change_status(db_session, KIND_POLICY, o.id, st, who)
     assert [r["action"] for r in _approve(db_session, product).body["prohibition"]] == ["distribute"]
 
@@ -135,7 +135,7 @@ def test_unbound_offer_prohibitions_bind_only_agreement_holders(policies, produc
     _offer(policies, db_session, product)
     s = policies.create(db_session, KIND_POLICY, AccessPolicyCreate(
         name="Team", rules={"permission": [{"target": "uc:main.sales", "action": "distribute", "assignee": "group:x"}]}), OWNER)
-    for st, who in (("under_review", OWNER), ("approved", APPROVER), ("active", OWNER)):
+    for st, who in (("under_review", OWNER), ("approved", APPROVER), ("active", APPROVER)):
         policies.change_status(db_session, KIND_POLICY, s.id, st, who)
     from src.common import odrl_compiler  # noqa: F401
     compiled = PolicyReleaseManager(policies).compile(db_session, "uc")
@@ -180,3 +180,142 @@ def test_assignee_binding_is_independent_of_parent_order():
         merged, _ = odrl.resolve_inheritance({**child, "inheritFrom": order}, look)
         bound.append(sorted(r["assignee"] for r in merged["prohibition"]))
     assert bound[0] == bound[1] == ["user:a@x"]
+
+
+# ------------------------------------------------------------ #1194 review
+
+def _activate(policies, db, row, author=OWNER, kind=KIND_POLICY):
+    for st, who in (("under_review", author), ("approved", APPROVER), ("active", APPROVER)):
+        policies.change_status(db, kind, row.id, st, who)
+    return row
+
+
+def _terms(policies, db, product, rules, subject=True):
+    o = policies.create(db, KIND_POLICY, AccessPolicyCreate(
+        name="Terms", policy_type="Offer", rules=rules,
+        **({"subject_entity_type": "data_product", "subject_entity_id": product.id} if subject else {})), OWNER)
+    return _activate(policies, db, o)
+
+
+def _grants(policies, db):
+    return {(g["principal"], g["securable_name"], g["privilege"])
+            for g in PolicyReleaseManager(policies).compile(db, "uc")["plan"]["grants"]}
+
+
+_NO_ORDERS = {"permission": [{"target": "uc:main.sales", "action": "read", "assigner": f"user:{OWNER}"}],
+              "prohibition": [{"target": "uc:main.sales.orders", "action": "read", "assigner": f"user:{OWNER}"}]}
+
+
+def test_an_agreement_concluded_before_the_offer_is_bound_by_it(policies, product, db_session: Session):
+    from src.models.access_policies import CheckAccessRequest
+    _approve(db_session, product, "early@example.com")
+    assert ("early@example.com", "main.sales.orders", "SELECT") in _grants(policies, db_session)
+    _terms(policies, db_session, product, _NO_ORDERS)
+    late = _approve(db_session, product, "late@example.com")
+    assert late.body["prohibition"]  # snapshotted
+    grants = _grants(policies, db_session)
+    assert not any(g[1] == "main.sales.orders" and g[2] == "SELECT" for g in grants)
+    req = CheckAccessRequest(principal="early@example.com", action="read", asset="uc:main.sales.orders",
+                             resolve_business_roles=False)
+    assert policies.check_access(db_session, req)["verdict"] == "deny"
+
+
+def test_a_direct_grant_on_a_products_table_takes_its_terms(policies, product, db_session: Session):
+    _terms(policies, db_session, product, {
+        "permission": [{"target": "uc:main.sales", "action": "read", "assigner": f"user:{OWNER}",
+                        "duty": [{"action": "ontos:acknowledgeTerms"}]}],
+        "prohibition": [{"target": "uc:main.sales.orders", "action": "distribute", "assigner": f"user:{OWNER}"}]})
+    req = AccessGrantRequestDb(requester_email="ana@example.com", entity_type="table", entity_id="main.sales.orders",
+                               entity_name="orders", requested_duration_days=30, permission_level="READ", status="pending")
+    db_session.add(req)
+    db_session.flush()
+    _, grant = AccessGrantsManager().handle_request(db_session, APPROVER, AccessGrantHandlePayload(request_id=req.id, approved=True))
+    a = db_session.query(AccessPolicyDb).filter(AccessPolicyDb.access_grant_id == str(grant.id)).one()
+    assert [d["action"] for d in a.body["permission"][0]["duty"]] == ["ontos:acknowledgeTerms"]
+    assert [r["action"] for r in a.body["prohibition"]] == ["distribute"]
+    assert not any(g[0] == "ana@example.com" for g in _grants(policies, db_session))  # gated until accepted
+
+
+def test_an_offer_without_a_subject_binds_every_grant(policies, product, db_session: Session):
+    _terms(policies, db_session, product, _NO_ORDERS, subject=False)
+    s = policies.create(db_session, KIND_POLICY, AccessPolicyCreate(
+        name="Team", rules={"permission": [{"target": "uc:main.sales.orders", "action": "read",
+                                            "assignee": "group:analysts"}]}), OWNER)
+    _activate(policies, db_session, s)
+    assert not any(g[0] == "analysts" for g in _grants(policies, db_session))
+
+
+@pytest.mark.parametrize("collection", ["named", "inline"])
+def test_offer_duties_attach_through_an_asset_collection_target(policies, product, db_session: Session, collection):
+    from src.controller.access_policies_manager import KIND_ASSET_COLLECTION
+    from src.models.access_policies import CollectionCreate
+    if collection == "named":
+        col = policies.create(db_session, KIND_ASSET_COLLECTION, CollectionCreate(name="Sales", members=["uc:main.sales"]), OWNER)
+        _activate(policies, db_session, col, kind=KIND_ASSET_COLLECTION)
+        target = col.uid
+    else:
+        target = {"members": ["uc:main.sales"]}
+    _terms(policies, db_session, product, {"permission": [{"target": target, "action": "read", "assigner": f"user:{OWNER}",
+                                                           "duty": [{"action": "ontos:acknowledgeTerms"}]}]})
+    a = _approve(db_session, product)
+    assert [d["action"] for d in a.body["permission"][0]["duty"]] == ["ontos:acknowledgeTerms"]
+    assert _grants(policies, db_session) == set()
+
+
+def test_an_undecidable_offer_target_attaches_its_duties(policies, product, db_session: Session):
+    """A collection defined by asset attributes can't be decided at snapshot time: the duty attaches (fail closed)."""
+    from src.controller.access_policies_manager import KIND_ASSET_COLLECTION
+    from src.models.access_policies import CollectionCreate
+    col = policies.create(db_session, KIND_ASSET_COLLECTION, CollectionCreate(
+        name="Sales domain", refinement=[{"leftOperand": "ontos:domain", "operator": "eq", "rightOperand": "Sales"}]), OWNER)
+    _activate(policies, db_session, col, kind=KIND_ASSET_COLLECTION)
+    _terms(policies, db_session, product, {"permission": [{"target": col.uid, "action": "read", "assigner": f"user:{OWNER}",
+                                                           "duty": [{"action": "ontos:acknowledgeTerms"}]}]})
+    a = _approve(db_session, product)
+    assert all(p.get("duty") for p in a.body["permission"])
+
+
+def test_offer_duties_bind_actions_the_offer_does_not_offer(policies, product, db_session: Session):
+    _terms(policies, db_session, product, {"permission": [{"target": "uc:main.sales", "action": "read", "assigner": f"user:{OWNER}",
+                                                           "duty": [{"action": "ontos:acknowledgeTerms"}]}]})
+    req = AccessGrantRequestDb(requester_email="ana@example.com", entity_type="data_product", entity_id=product.id,
+                               entity_name="Sales", requested_duration_days=30, permission_level="WRITE", status="pending")
+    db_session.add(req)
+    db_session.flush()
+    _, grant = AccessGrantsManager().handle_request(db_session, APPROVER, AccessGrantHandlePayload(request_id=req.id, approved=True))
+    a = db_session.query(AccessPolicyDb).filter(AccessPolicyDb.access_grant_id == str(grant.id)).one()
+    assert {p["action"]: [d["action"] for d in p.get("duty") or []] for p in a.body["permission"]} == {
+        "read": ["ontos:acknowledgeTerms"], "modify": ["ontos:acknowledgeTerms"]}
+    assert _grants(policies, db_session) == set()  # no MODIFY before the terms are accepted
+
+
+def test_only_product_owners_edit_or_version_its_terms(policies, product, db_session: Session):
+    from src.models.access_policies import AccessPolicyUpdate
+    offer = _terms(policies, db_session, product, _NO_ORDERS)
+    with pytest.raises(AccessPolicyError) as e:
+        policies.create_new_version(db_session, KIND_POLICY, offer.id, "2.0.0", None, "mallory@example.com",
+                                    can_manage_subject=lambda p: False)
+    assert e.value.status_code == 403 and e.value.code == "subject_forbidden"
+    v2 = policies.create_new_version(db_session, KIND_POLICY, offer.id, "2.0.0", None, OWNER,
+                                     can_manage_subject=lambda p: True)
+    with pytest.raises(AccessPolicyError) as e:
+        policies.update(db_session, KIND_POLICY, v2.id, AccessPolicyUpdate(rules={"permission": _NO_ORDERS["permission"]}),
+                        "mallory@example.com", can_manage_subject=lambda p: False)
+    assert e.value.status_code == 403
+    policies.update(db_session, KIND_POLICY, v2.id, AccessPolicyUpdate(description="typo fix"), "mallory@example.com",
+                    can_manage_subject=lambda p: False)  # metadata isn't the terms
+    policies.update(db_session, KIND_POLICY, v2.id, AccessPolicyUpdate(rules={"permission": _NO_ORDERS["permission"]}),
+                    OWNER, can_manage_subject=lambda p: True)
+
+
+def test_an_agreement_takes_the_offers_conflict_and_the_offer_still_binds_it(policies, product, db_session: Session):
+    """conflict=perm: the Agreement keeps the Offer's strategy for its own rules, but the product's unbound term
+    is also in force on its own (any deny wins across policies), so the Agreement gets no SELECT on orders."""
+    rules = {**_NO_ORDERS}
+    o = policies.create(db_session, KIND_POLICY, AccessPolicyCreate(
+        name="Terms", policy_type="Offer", conflict="perm", rules=rules,
+        subject_entity_type="data_product", subject_entity_id=product.id), OWNER)
+    _activate(policies, db_session, o)
+    a = _approve(db_session, product)
+    assert a.conflict == "perm"
+    assert not any(g[1] == "main.sales.orders" for g in _grants(policies, db_session))

@@ -11,8 +11,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Textarea } from '@/components/ui/textarea';
 import DomainMultiSelector from '@/components/ui/domain-multi-selector';
 import { PrincipalPicker } from '@/components/common/principal-picker';
-import TagSelector from '@/components/ui/tag-selector';
-import type { AssignedTag } from '@/components/ui/tag-chip';
+import TagSelector, { toTagSelections, type TagSelection } from '@/components/ui/tag-selector';
 import { useApi } from '@/hooks/use-api';
 import { useToast } from '@/hooks/use-toast';
 import { useTeams } from '@/hooks/use-teams';
@@ -35,6 +34,7 @@ import type {
 import { KIND_SEGMENT } from '@/types/access-policy';
 import ConstraintEditor from './constraint-editor';
 import RuleBuilder from './rule-builder';
+import { errorText, issueText } from '@/lib/access-policy-text';
 import { constraintToForm, formRuleProblems, formToConstraint, formToRules, rulesToForm, type FormConstraint, type FormRule } from './odrl-helpers';
 
 interface Props {
@@ -73,10 +73,9 @@ function typedPrincipal(type: 'group' | 'user', value: string) {
 }
 const DELIVERY_MODES: DeliveryModeKey[] = ['direct', 'indirect', 'manual'];
 
-function normalizeTags(tags: (string | AssignedTag)[]) {
-  return tags.map((tag) =>
-    typeof tag === 'string' ? tag : tag.fully_qualified_name || { tag_id: tag.tag_id, assigned_value: tag.assigned_value },
-  );
+// The payload keeps its shape: a tag FQN, or the FQN with the value it was given.
+function normalizeTags(tags: TagSelection[]) {
+  return tags.map((tag) => (tag.value === undefined ? tag.fqn : { fully_qualified_name: tag.fqn, assigned_value: tag.value }));
 }
 
 export default function AccessEntityFormDialog({ kind, open, onOpenChange, entity, onSaved }: Props) {
@@ -97,7 +96,7 @@ export default function AccessEntityFormDialog({ kind, open, onOpenChange, entit
   const [projectId, setProjectId] = useState('');
   const [domainIds, setDomainIds] = useState<string[]>([]);
   const [primaryDomainId, setPrimaryDomainId] = useState<string | null>(null);
-  const [tags, setTags] = useState<(string | AssignedTag)[]>([]);
+  const [tags, setTags] = useState<TagSelection[]>([]);
   const [personalDraft, setPersonalDraft] = useState(false);
   // Policy
   const [policyType, setPolicyType] = useState<OdrlPolicyType>('Set');
@@ -154,7 +153,7 @@ export default function AccessEntityFormDialog({ kind, open, onOpenChange, entit
     setProjectId(entity?.project_id || '');
     setDomainIds((entity?.domains || []).map((d) => String(d.domain_id)));
     setPrimaryDomainId(String((entity?.domains || []).find((d) => d.is_primary)?.domain_id ?? '') || null);
-    setTags(entity?.tags || []);
+    setTags(toTagSelections(entity?.tags || []));
     setPersonalDraft(false);
     if (kind === 'policy') {
       const p = entity as AccessPolicy | undefined;
@@ -304,7 +303,7 @@ export default function AccessEntityFormDialog({ kind, open, onOpenChange, entit
     try {
       const url = `/api/access-policies/${KIND_SEGMENT[kind]}${isEdit ? `/${entity!.id}` : ''}`;
       const res = isEdit ? await put<AccessEntity>(url, base) : await post<AccessEntity>(url, base);
-      if (res.error || !res.data) throw new Error(res.error || t('access-policies:form.saveFailed'));
+      if (res.error || !res.data) throw new Error(errorText(t, res, t('access-policies:form.saveFailed')));
       toast({ title: isEdit ? t('access-policies:form.updated') : t('access-policies:form.created') });
       onSaved(res.data);
       onOpenChange(false);
@@ -520,7 +519,7 @@ export default function AccessEntityFormDialog({ kind, open, onOpenChange, entit
                     validation.issues.map((i, idx) => (
                       <p key={idx} className={i.severity === 'error' ? 'text-destructive' : 'text-amber-700 dark:text-amber-400'}>
                         <AlertTriangle className="mr-1 inline h-3 w-3" />
-                        <code className="text-xs">{i.path || 'policy'}</code> — {i.message}
+                        <code className="text-xs">{i.path || 'policy'}</code> — {issueText(t, i)}
                       </p>
                     ))
                   )}

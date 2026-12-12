@@ -371,7 +371,8 @@
     "abacKind": {
       "column_mask": "Máscara de columna",
       "row_filter": "Filtro de fila"
-    }
+    },
+    "partial": "Comprobado en parte"
   },
   "ledger": {
     "hint": "Concesiones que Ontos aplicó mediante releases y rastrea: base para la revocación con plazo (GDPR). Las concesiones creadas fuera de Ontos no aparecen.",

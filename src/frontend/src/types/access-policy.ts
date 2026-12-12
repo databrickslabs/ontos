@@ -343,6 +343,10 @@ export interface LiveDiffReport {
   securables_checked: number;
   truncated: boolean;
   errors: string[];
+  /** Not every securable could be read (errors, the cap, or ABAC policies): never "in sync". */
+  partial?: boolean;
+  error_count?: number;
+  abac_unchecked?: number;
 }
 
 export interface AccessRelease {

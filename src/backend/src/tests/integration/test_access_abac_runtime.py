@@ -6,6 +6,7 @@ from sqlalchemy.orm import Session
 
 from src.common.config import get_settings
 from src.controller.access_policies_manager import KIND_POLICY, AccessPoliciesManager
+from src.controller import access_policy_releases_manager as arm
 from src.controller.access_policy_releases_manager import PolicyReleaseManager
 from src.controller.delivery_service import DeliveryMode, DeliveryService
 from src.models.access_policies import AccessPolicyCreate
@@ -117,7 +118,8 @@ def test_delivered_abac_policy_is_not_reported_as_drift(policies, rm, db_session
     nxt = rm.create_release(db_session, "uc", AUTHOR)
     report = rm.live_diff(db_session, nxt.id, AbacGrants(live).get_grants)
     assert report["missing"] == [] and report["unmanaged"] == [] and report["stale"] == []
-    assert report["in_sync"] is True
+    # The grants match; the ABAC policies themselves aren't visible in live grants, so the report is partial (no drift).
+    assert report["partial"] is True and report["in_sync"] is False
 
 
 def test_live_diff_is_never_in_sync_when_reads_failed(policies, rm, db_session):
@@ -128,3 +130,16 @@ def test_live_diff_is_never_in_sync_when_reads_failed(policies, rm, db_session):
     report = rm.live_diff(db_session, r.id, lambda t, n: {"success": False, "error": "PERMISSION_DENIED"})
     assert report["securables_checked"] == 0 and report["errors"]
     assert report["partial"] is True and report["in_sync"] is False
+
+
+def test_live_diff_of_a_release_with_abac_policies_is_partial(policies, rm, db_session, monkeypatch):
+    """Isaac review: ABAC policies aren't visible in live grants, so a release with them was 'in sync' unchecked."""
+    from src.tests.integration.test_access_policy_releases import _active_policy
+    from src.common.odrl_compiler import AbacConfig
+    monkeypatch.setattr(arm, "abac_config", lambda: AbacConfig(mask_function="gov.abac.mask"))
+    _active_policy(policies, db_session, {"prohibition": [{"target": "uc:main.sales", "action": "read",
+        "assignee": "group:contractors", "constraint": [{"leftOperand": "ontos:columnTag", "operator": "eq",
+                                                          "rightOperand": "pii=ssn"}]}]})
+    r = rm.create_release(db_session, "uc", "author@example.com")
+    report = rm.live_diff(db_session, r.id, lambda t, n: {"success": True, "grants": []})
+    assert report["abac_unchecked"] >= 1 and report["partial"] is True and report["in_sync"] is False

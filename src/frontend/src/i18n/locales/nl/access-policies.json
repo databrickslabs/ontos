@@ -371,7 +371,8 @@
     "abacKind": {
       "column_mask": "Kolommasker",
       "row_filter": "Rijfilter"
-    }
+    },
+    "partial": "Deels gecontroleerd"
   },
   "ledger": {
     "hint": "Rechten die Ontos via releases heeft toegepast en volgt — de basis voor tijdgebonden (GDPR) intrekking. Buiten Ontos aangemaakte rechten worden niet getoond.",

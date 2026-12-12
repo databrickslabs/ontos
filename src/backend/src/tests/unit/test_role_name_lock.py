@@ -178,6 +178,48 @@ class TestBusinessRoleUsage:
 
         assert exc_info.value.status_code == 404
 
+    def test_usage_over_http_lists_owners_and_workflows(self, db_session):
+        """Through the real router, so FastAPI resolves the dependencies as the app does. The
+        route used to call the workflow-usage route function directly and got its unresolved
+        ``Depends`` default for the manager: 500."""
+        from fastapi import FastAPI
+        from fastapi.testclient import TestClient
+
+        from src.common.authorization import PermissionChecker
+        from src.common.dependencies import get_db
+        from src.db_models.process_workflows import ProcessWorkflowDb, WorkflowStepDb
+
+        role = _role(db_session)
+        db_session.add(BusinessOwnerDb(
+            object_type="data_product", object_id=str(uuid.uuid4()), user_email="o@example.com",
+            role_id=role.id, is_active=False,
+        ))
+        wf = ProcessWorkflowDb(id=str(uuid.uuid4()), name="Approve products", trigger_config="{}")
+        db_session.add(wf)
+        db_session.flush()
+        db_session.add(WorkflowStepDb(
+            id=str(uuid.uuid4()), workflow_id=wf.id, step_id="approve", step_type="approval",
+            config=f'{{"approvers": ["business:{role.id}"]}}', order=0,
+        ))
+        db_session.flush()
+
+        app = FastAPI()
+        app.include_router(business_roles_routes.router)
+        app.dependency_overrides[get_db] = lambda: db_session
+
+        async def _allow(self):
+            return None
+
+        with patch.object(PermissionChecker, "__call__", _allow):
+            response = TestClient(app).get(f"/api/business-roles/{role.id}/usage")
+
+        assert response.status_code == 200, response.text
+        assert response.json() == {
+            "owner_assignments": 0,
+            "past_owner_assignments": 1,
+            "workflows": [{"id": wf.id, "name": "Approve products"}],
+        }
+
 
 class TestAppRoleNameLock:
 

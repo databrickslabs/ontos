@@ -48,6 +48,8 @@ _OTHER_PRS_ROLE_KEYS = {STEWARD: {'compliance'}}
 
 # What ARF's ak4 and #1937's ab3 write, for their stand-ins.
 _AK4_LEVELS = {DGO: 'Admin', STEWARD: 'Read/Write', CONSUMER: 'Read-only', PRODUCER: 'Read-only'}
+# ODRL's access-policies seed (none for the consumer and producer).
+_ODRL_LEVELS = {DGO: 'Admin', STEWARD: 'Read/Write', CONSUMER: 'None', PRODUCER: 'None'}
 _AB3_LEVELS = {STEWARD: 'Read/Write'}
 
 
@@ -461,10 +463,44 @@ def test_keys_other_migrations_add_still_match(role, extra):
     if extra in ('ak4', 'both'):
         added['authority-resolution'] = _AK4_LEVELS[role]
     if extra in ('odrl', 'both'):
-        added.update({'access-policies': 'Read/Write', 'entitlements': 'Admin', 'entitlements-sync': 'Admin'})
+        added['access-policies'] = _ODRL_LEVELS[role]
     for row in (_yaml_seeded_row(role), _code_seeded_row(role)):
+        if extra in ('odrl', 'both'):
+            # ODRL retires these: a row without them isn't compared on them
+            row = {k: v for k, v in row.items() if k not in ('entitlements', 'entitlements-sync')}
         assert mig.matches_seeded_definition(role, {**row, **added})
         assert mig.matches_seeded_definition(role, {**row, 'authority-resolution': 'None'})
+
+
+@pytest.mark.parametrize('role', (STEWARD, CONSUMER, PRODUCER))
+def test_entitlements_an_admin_granted_is_still_an_admins_change(role):
+    row = {**_yaml_seeded_row(role), 'entitlements': 'Admin'}
+
+    assert not _migration().matches_seeded_definition(role, row)
+
+
+@pytest.mark.parametrize('role', (CONSUMER, PRODUCER))
+def test_access_policies_above_odrls_seed_is_an_admins_change(role):
+    row = {**_yaml_seeded_row(role), 'access-policies': 'Read-only'}
+
+    assert not _migration().matches_seeded_definition(role, row)
+
+
+@pytest.mark.parametrize('value', [[], {'x': 1}, 3])
+def test_a_malformed_value_for_a_key_owned_elsewhere_is_not_matched(value):
+    row = {**_yaml_seeded_row(STEWARD), 'authority-resolution': value}
+
+    assert not _migration().matches_seeded_definition(STEWARD, row)
+
+
+def test_a_legacy_security_feature_id_is_compared_under_its_current_name():
+    mig = _migration()
+    row = _yaml_seeded_row(DGO)
+    legacy = {('security' if k == 'security-features' else k): v for k, v in row.items()}
+
+    assert 'security' in legacy and legacy['security'] == 'Admin'
+    assert mig.matches_seeded_definition(DGO, legacy)
+    assert not mig.matches_seeded_definition(DGO, {**legacy, 'security': 'Read-only'})
 
 
 def test_the_stewards_compliance_at_ab3s_level_still_matches():

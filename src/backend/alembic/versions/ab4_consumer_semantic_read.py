@@ -27,9 +27,12 @@ missing a _CORE_FEATURES entry) is never taken as seeded, and a concept value th
 an access level is reported as unrecognized, not granted over. The keys other 1.2
 migrations and seeds own (_OWNED_ELSEWHERE) aren't compared either: ARF's
 ak4_authority_resolution_grants adds authority-resolution, #1937's
-ab3_steward_compliance_rw raises the steward's compliance to Read/Write, and ODRL adds
-access-policies and retires entitlements and entitlements-sync. Alembic may apply those
-before or after this one, so the outcome doesn't depend on the order. A feature a row already has at the granted level or above is left alone,
+ab3_steward_compliance_rw raises the steward's compliance to Read/Write, and ODRL seeds
+access-policies; each only at the level it gives the role. Alembic may apply those before
+or after this one, so the outcome doesn't depend on the order. ODRL also retires
+entitlements and entitlements-sync: a row without them isn't compared on them, and one that
+still holds them must hold the seeded level. A legacy feature id the app renames on read
+(security -> security-features) is compared under its current name. A feature a row already has at the granted level or above is left alone,
 and a row with nothing left to grant is not reported.
 
 Downgrade is a no-op: a grant made here is indistinguishable from an admin's later one.
@@ -157,29 +160,32 @@ SEEDED_DEFINITIONS: Dict[str, Tuple[Dict[str, str], ...]] = {
 }
 
 
-# Keys that other 1.2 migrations write or drop, so a row holding them is still a seeded one:
-# role -> feature -> the levels they set (None: any level). authority-resolution only at
-# the level ak4_authority_resolution_grants gives the role (or 'None', no access), and the
-# steward's compliance only at ab3_steward_compliance_rw's Read/Write.
-_ANY_LEVEL = None
-_ODRL_KEYS = {'access-policies': _ANY_LEVEL, 'entitlements': _ANY_LEVEL, 'entitlements-sync': _ANY_LEVEL}
-_OWNED_ELSEWHERE: Dict[str, Dict[str, Optional[frozenset]]] = {
-    'Data Governance Officer': {**_ODRL_KEYS, 'authority-resolution': frozenset({'Admin', 'None'})},
+# Keys that other 1.2 migrations or seeds write, so a row holding them is still a seeded
+# one: role -> feature -> the levels they set ('None' is no access). authority-resolution at
+# the level ak4_authority_resolution_grants gives the role, access-policies at ODRL's seed
+# level, and the steward's compliance at ab3_steward_compliance_rw's Read/Write.
+_OWNED_ELSEWHERE: Dict[str, Dict[str, frozenset]] = {
+    'Data Governance Officer': {
+        'authority-resolution': frozenset({'Admin', 'None'}),
+        'access-policies': frozenset({'Admin', 'None'}),
+    },
     'Data Steward': {
-        **_ODRL_KEYS, 'authority-resolution': frozenset({'Read/Write', 'None'}),
+        'authority-resolution': frozenset({'Read/Write', 'None'}),
+        'access-policies': frozenset({'Read/Write', 'None'}),
         'compliance': frozenset({'Read/Write'}),
     },
-    'Data Consumer': {**_ODRL_KEYS, 'authority-resolution': frozenset({'Read-only', 'None'})},
-    'Data Producer': {**_ODRL_KEYS, 'authority-resolution': frozenset({'Read-only', 'None'})},
+    'Data Consumer': {'authority-resolution': frozenset({'Read-only', 'None'})},
+    'Data Producer': {'authority-resolution': frozenset({'Read-only', 'None'})},
 }
+
+# Feature ids the app renames when it reads a role (settings_manager FEATURE_ID_MIGRATIONS).
+# No migration rewrote the stored rows, so an older row may still hold the old id.
+_LEGACY_FEATURE_IDS = {'security': 'security-features'}
 
 
 def _owned_elsewhere(role: str, feature: str, level: object) -> bool:
-    owned = _OWNED_ELSEWHERE.get(role, {})
-    if feature not in owned:
-        return False
-    levels = owned[feature]
-    return levels is _ANY_LEVEL or level in levels
+    levels = _OWNED_ELSEWHERE.get(role, {}).get(feature)
+    return levels is not None and isinstance(level, str) and level in levels
 
 
 def _level_matches(feature: str, level: object, seeded: str) -> bool:
@@ -211,6 +217,7 @@ def matches_seeded_definition(role: str, row: Dict[str, object]) -> bool:
     The row must hold every core feature (so an empty or partial row never matches:
     the seeder writes every known feature), and every feature it holds must match.
     """
+    row = {_LEGACY_FEATURE_IDS.get(feature, feature): level for feature, level in row.items()}
     return (all(feature in row for feature in _CORE_FEATURES)
             and any(_levels_equal(role, row, seed) for seed in SEEDED_DEFINITIONS[role]))
 

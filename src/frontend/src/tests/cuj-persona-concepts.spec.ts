@@ -45,8 +45,12 @@ test.beforeAll(async ({ request }) => {
   await loadDemoData(request)
   const resp = await request.get(`${BACKEND_URL}/api/test/personas`)
   if (resp.ok()) personas = (await resp.json()).personas as Persona[]
-  productLinks = await (await request.get(`${BACKEND_URL}/api/semantic-links/entity/data_product/${PRODUCT_ID}`)).json()
-  contractLinks = await (await request.get(`${BACKEND_URL}/api/semantic-links/entity/data_contract/${CONTRACT_ID}`)).json()
+  const links = async (url: string): Promise<Link[]> => {
+    const r = await request.get(url)
+    return r.ok() ? ((await r.json()) as Link[]) : []
+  }
+  productLinks = await links(`${BACKEND_URL}/api/semantic-links/entity/data_product/${PRODUCT_ID}`)
+  contractLinks = await links(`${BACKEND_URL}/api/semantic-links/entity/data_contract/${CONTRACT_ID}`)
 })
 
 /** Console errors and 4xx/5xx API responses, except the known non-semantic 403s. */
@@ -96,11 +100,12 @@ test.describe('CUJ — default roles see linked concepts (#1957)', () => {
 
   for (const role of ROLES) {
     test(`${role.label}: product, contract and home show linked concepts with no failed call`, async ({ page }) => {
-      expect(productLinks.length).toBeGreaterThan(0)
-      expect(contractLinks.length).toBeGreaterThan(0)
       const { errors, semanticCalls } = watch(page)
 
+      // Sign in first, so a setup without test personas skips rather than fails
       await signInAs(page, role.label)
+      expect(productLinks.length).toBeGreaterThan(0)
+      expect(contractLinks.length).toBeGreaterThan(0)
       const perms = await page.evaluate(async () => (await fetch('/api/user/permissions')).json())
       expect(perms['semantic-models']).toBe(role.semanticModels)
       expect(perms['term-mapping']).toBe(role.termMapping)

@@ -359,6 +359,28 @@ def sql_string(value: Any) -> str:
     return "'" + str(value).replace("\\", "\\\\").replace("'", "\\'") + "'"
 
 
+def sql_literal(value: Any) -> str:
+    """A policy's USING constant as a Databricks SQL literal: NULL, TRUE/FALSE, a number, else a quoted string.
+
+    Both sinks send it: the SQL text (``USING COLUMNS (c, <literal>)``) and the SDK / REST path
+    (``FunctionArgument.constant``), which UC rejects unless it is a literal ("Constants must be quoted
+    strings, numeric literals, boolean values (TRUE/FALSE), or NULL", #1196 live check). The policy spec
+    keeps the raw value; quoting happens here, once per sink.
+    """
+    import math
+    from decimal import Decimal
+
+    if value is None:
+        return "NULL"
+    if isinstance(value, bool):
+        return "TRUE" if value else "FALSE"
+    if isinstance(value, int) or (isinstance(value, float) and math.isfinite(value)):
+        return repr(value)
+    if isinstance(value, Decimal) and value.is_finite():
+        return str(value)
+    return sql_string(value)
+
+
 def _column_condition(tag_key: str, tag_value: Optional[str]) -> str:
     return (f"has_tag_value({sql_string(tag_key)}, {sql_string(tag_value)})" if tag_value
             else f"has_tag({sql_string(tag_key)})")
@@ -430,7 +452,7 @@ def abac_create_sql(spec: Dict[str, Any]) -> str:
         body = (f"COLUMN MASK {_quote_name(spec['function_name'])} TO {to} FOR TABLES "
                 f"MATCH COLUMNS {spec['match_condition']} AS c ON COLUMN c")
     else:
-        value = sql_string(spec["using"][1]["constant"])
+        value = sql_literal(spec["using"][1]["constant"])
         body = (f"ROW FILTER {_quote_name(spec['function_name'])} TO {to} FOR TABLES "
                 f"MATCH COLUMNS {spec['match_condition']} AS c USING COLUMNS (c, {value})")
     return f"CREATE POLICY `{spec['name']}` ON {on} COMMENT {comment} {body};"

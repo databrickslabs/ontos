@@ -2558,12 +2558,14 @@ async def clone_product_for_editing(
     audit_manager: AuditManagerDep,
     current_user: AuditCurrentUserDep,
     manager: DataProductsManager = Depends(get_data_products_manager),
-    _: bool = Depends(PermissionChecker(DATA_PRODUCTS_FEATURE_ID, FeatureAccessLevel.READ_WRITE))
+    _: bool = Depends(PermissionChecker(DATA_PRODUCTS_FEATURE_ID, FeatureAccessLevel.READ_WRITE)),
+    _product: Any = Depends(readable_product),
 ):
     """Clone a product to create a personal draft for editing.
     
     Creates a copy of the product as a personal draft visible only to the owner.
-    Use this when editing a product that is active or above status.
+    Use this when editing a product that is active or above status. A product the
+    caller can't read, or that doesn't exist, answers 404 and nothing is cloned (#2003).
     """
     try:
         new_product = manager.clone_product_for_editing(
@@ -2597,11 +2599,13 @@ async def get_diff_from_parent(
     db: DBSessionDep,
     current_user: CurrentUserDep,
     manager: DataProductsManager = Depends(get_data_products_manager),
-    _: bool = Depends(PermissionChecker(DATA_PRODUCTS_FEATURE_ID, FeatureAccessLevel.READ_ONLY))
+    _: bool = Depends(PermissionChecker(DATA_PRODUCTS_FEATURE_ID, FeatureAccessLevel.READ_ONLY)),
+    _product: Any = Depends(readable_product),
 ):
     """Compare a draft product to its parent and suggest a version bump.
     
-    Returns diff analysis with suggested semantic version bump.
+    Returns diff analysis with suggested semantic version bump. A product the caller
+    can't read, or that doesn't exist, answers 404 (#2003).
     """
     try:
         diff_data = manager.get_diff_from_parent(db=db, product_id=product_id)

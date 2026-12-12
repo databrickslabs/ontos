@@ -4267,10 +4267,13 @@ async def clone_contract_for_editing(
     audit_manager: AuditManagerDep,
     current_user: AuditCurrentUserDep,
     manager: DataContractsManager = Depends(get_data_contracts_manager),
-    _: bool = Depends(PermissionChecker('data-contracts', FeatureAccessLevel.READ_WRITE))
+    _: bool = Depends(PermissionChecker('data-contracts', FeatureAccessLevel.READ_WRITE)),
+    _parent: DataContractDb = Depends(readable_contract),
 ):
     """Clone a contract to create a personal draft for editing.
     
+    The parent passes the read gate of ``GET /data-contracts/{id}``: one the caller
+    can't read answers the same 404 as a missing one, and nothing is cloned (#2003).
     Creates a personal draft that is only visible to the owner.
     The draft version is set to "{parent_version}-draft" as a placeholder.
     The user can edit the draft and then commit it with a final version.

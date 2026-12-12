@@ -9,6 +9,7 @@ import csv
 import io
 import json
 import os
+from fastapi import HTTPException
 from collections import defaultdict
 from enum import Enum
 from typing import Any, Callable, Dict, List, Optional, Tuple
@@ -23,6 +24,7 @@ from src.common.errors import ValidationError
 from src.common.logging import get_logger
 from src.controller.asset_description_history import SOURCE_BULK_IMPORT, record_description_change
 from src.controller.assets_manager import AssetsManager
+from src.controller.tags_manager import TagsManager
 from src.controller.uc_description_sync_manager import (
     preview_import_warning, uc_comment_target_for,
 )
@@ -33,6 +35,12 @@ from src.models.assets import (
     AssetUpdate,
     public_properties,
     with_internal_properties,
+)
+from src.models.tags import (
+    DEFAULT_NAMESPACE_NAME,
+    TAG_NAMESPACE_SEPARATOR,
+    AssignedTag,
+    AssignedTagCreate,
 )
 from src.repositories.assets_repository import (
     asset_repo,
@@ -174,16 +182,81 @@ class ImportResult(BaseModel):
     error_messages: List[str] = Field(default_factory=list)
 
 
-def _parse_tags(raw: Optional[str]) -> Optional[List[str]]:
+_TAG_CELL_ESCAPED = (";", "=", "\\")
+
+
+def _split_unescaped(raw: str, sep: str, maxsplit: int = -1) -> List[str]:
+    """Split on ``sep`` where it isn't escaped with a backslash. The escapes stay in the parts."""
+    parts: List[str] = []
+    current: List[str] = []
+    i = 0
+    while i < len(raw):
+        ch = raw[i]
+        if ch == "\\" and i + 1 < len(raw) and raw[i + 1] in _TAG_CELL_ESCAPED:
+            current.append(raw[i:i + 2])
+            i += 2
+            continue
+        if ch == sep and (maxsplit < 0 or len(parts) < maxsplit):
+            parts.append("".join(current))
+            current = []
+        else:
+            current.append(ch)
+        i += 1
+    parts.append("".join(current))
+    return parts
+
+
+def _unescape_tag_part(part: str) -> str:
+    r"""``\;``, ``\=`` and ``\\`` read as the character; any other backslash as itself."""
+    out: List[str] = []
+    i = 0
+    while i < len(part):
+        if part[i] == "\\" and i + 1 < len(part) and part[i + 1] in _TAG_CELL_ESCAPED:
+            out.append(part[i + 1])
+            i += 2
+        else:
+            out.append(part[i])
+            i += 1
+    return "".join(out)
+
+
+def _escape_tag_part(part: str) -> str:
+    return part.replace("\\", "\\\\").replace(";", "\\;").replace("=", "\\=")
+
+
+def _parse_tags(raw: Optional[str]) -> List[AssignedTagCreate]:
+    r"""Tag cell: ``;``-separated entries, each ``name`` or ``namespace/name``, optionally
+    ``=value``. An entry without ``=`` keeps the value stored on the asset (#1420). In a
+    name or a value, ``\;`` is a ``;``, ``\=`` a ``=`` and ``\\`` a backslash, as
+    ``_format_tags`` writes them; any other backslash reads as itself."""
     if not raw or not raw.strip():
-        return None
-    return [t.strip() for t in raw.split(";") if t.strip()]
+        return []
+    tags: List[AssignedTagCreate] = []
+    for entry in _split_unescaped(raw, ";"):
+        parts = _split_unescaped(entry, "=", maxsplit=1)
+        fqn = _unescape_tag_part(parts[0]).strip()
+        has_value = len(parts) == 2
+        if not fqn:
+            continue
+        if fqn.startswith(TAG_NAMESPACE_SEPARATOR) or fqn.endswith(TAG_NAMESPACE_SEPARATOR):
+            raise ValueError(f"Invalid tag '{fqn}': give both the namespace and the name around '/'.")
+        tags.append(AssignedTagCreate(
+            tag_fqn=fqn,
+            assigned_value=_unescape_tag_part(parts[1]).strip() if has_value else None,
+        ))
+    return tags
 
 
-def _format_tags(tags: Optional[list]) -> str:
-    if not tags:
-        return ""
-    return ";".join(str(t) for t in tags)
+def _format_tags(tags: Optional[List[AssignedTag]]) -> str:
+    """The inverse of ``_parse_tags``: a default-namespace tag by name, others as FQN.
+    ``;``, ``=`` and backslashes in names and values are escaped, so an export imports
+    back unchanged (surrounding spaces of a value are not kept)."""
+    parts = []
+    for tag in tags or []:
+        name = tag.tag_name if tag.namespace_name == DEFAULT_NAMESPACE_NAME else tag.fully_qualified_name
+        name = _escape_tag_part(name)
+        parts.append(name if tag.assigned_value is None else f"{name}={_escape_tag_part(tag.assigned_value)}")
+    return ";".join(parts)
 
 
 def _parse_properties(raw: Optional[str]) -> Optional[Dict[str, Any]]:
@@ -222,6 +295,7 @@ class AssetBulkManager:
         self._type_repo = asset_type_repo
         self._asset_repo = asset_repo
         self._rel_repo = asset_relationship_repo
+        self._tags_manager = TagsManager()
         logger.debug("AssetBulkManager initialized.")
 
     def _validate_row_properties(
@@ -282,6 +356,28 @@ class AssetBulkManager:
         except ValueError as e:
             # Unknown domain IDs in the CSV — log and skip rather than fail the whole import.
             logger.warning(f"Bulk import: domain assignment skipped for asset {asset_id}: {e}")
+
+    def _stored_asset_for_row(self, db, row, name, type_id):
+        """The asset a row updates (by its id, or by its identity), or None for a new one."""
+        row_id = row.get("id", "").strip()
+        if row_id:
+            try:
+                return self._asset_repo.get(db, UUID(row_id))
+            except (ValueError, Exception):
+                return None
+        platform_val = row.get("platform", "").strip() or None
+        location_val = row.get("location", "").strip() or None
+        return self._asset_repo.get_by_identity(
+            db, name=name, asset_type_id=type_id,
+            platform=platform_val or "", location=location_val or "",
+        )
+
+    def _set_asset_tags(self, db, asset_id, tags, user):
+        """Replace an asset's tags from a bulk-import row, in the import's transaction."""
+        self._tags_manager.set_tags_for_entity(
+            db, entity_id=str(asset_id), entity_type="asset",
+            tags=tags, user_email=user, commit=False,
+        )
 
     # ------------------------------------------------------------------
     # Export
@@ -373,6 +469,9 @@ class AssetBulkManager:
         domains_map = entity_domain_repo.get_domains_for_entities(
             _session, entity_type="asset", entity_ids=[str(a.id) for a in assets]
         ) if _session is not None and assets else {}
+        tags_map = self._tags_manager.list_assigned_tags_for_entities(
+            _session, entity_ids=[str(a.id) for a in assets], entity_type="asset"
+        ) if _session is not None and assets else {}
 
         rows = []
         for a in assets:
@@ -388,7 +487,7 @@ class AssetBulkManager:
                 "location": a.location or "",
                 "domain_ids": domain_ids_str,
                 "status": a.status or "",
-                "tags": _format_tags(a.tags),
+                "tags": _format_tags(tags_map.get(str(a.id), [])),
                 "properties": _format_properties(a.properties),
                 "parent_asset": "",
                 "parent_relationship_type": "",
@@ -731,6 +830,9 @@ class AssetBulkManager:
         created_assets: Dict[str, UUID] = {}  # name -> asset id
         # A file without a description column leaves every description alone
         has_description_column = "description" in rows[0]
+        # A file without a tags column leaves every asset's tags alone (an absent
+        # cell would otherwise read as "no tags" and remove them)
+        has_tags_column = "tags" in rows[0]
 
         for idx, row in enumerate(rows):
             row_num = idx + 1
@@ -789,7 +891,49 @@ class AssetBulkManager:
                 result.items.append(item)
                 continue
 
-            tags = _parse_tags(row.get("tags", ""))
+            try:
+                tags = _parse_tags(row.get("tags", ""))
+            except ValueError as e:
+                item.message = str(e)
+                result.errors += 1
+                result.items.append(item)
+                continue
+            unknown_namespaces = self._tags_manager.unknown_tag_namespaces(db, tags)
+            if unknown_namespaces:
+                item.message = f"Unknown tag namespace: '{unknown_namespaces[0]}'"
+                result.errors += 1
+                result.items.append(item)
+                continue
+            invalid_names = self._tags_manager.invalid_new_tag_names(db, tags)
+            if invalid_names:
+                item.message = (
+                    f"Invalid tag name in '{invalid_names[0]}': use letters, numbers, underscores or hyphens"
+                )
+                result.errors += 1
+                result.items.append(item)
+                continue
+            # Refuse a value outside the tag's possible values before this row writes anything.
+            # A value the row's asset already stores is not checked again (#1421)
+            stored_asset = self._stored_asset_for_row(db, row, name, type_id)
+            try:
+                self._tags_manager.check_assigned_values(
+                    db, tags,
+                    entity_id=str(stored_asset.id) if stored_asset else None,
+                    entity_type='asset' if stored_asset else None,
+                )
+            except HTTPException as e:
+                detail = e.detail
+                message = detail.get('message') if isinstance(detail, dict) else None
+                item.message = f"Invalid tag value: {message or detail}"
+                result.errors += 1
+                result.items.append(item)
+                continue
+            except Exception as e:
+                logger.warning(f"Checking the tag values of import row '{name}' failed: {e}")
+                item.message = "Could not check the tag values"
+                result.errors += 1
+                result.items.append(item)
+                continue
             description = row.get("description", "").strip() or None
             description_field = {"description": description} if has_description_column else {}
             platform_val = row.get("platform", "").strip() or None
@@ -837,12 +981,14 @@ class AssetBulkManager:
                             **_row_properties_update(properties, existing.properties),
                         )
                         updated = self._asset_repo.update(
-                            db=db, db_obj=existing, obj_in=update_data.model_dump(exclude_unset=True)
+                            db=db, db_obj=existing, obj_in=update_data.model_dump(exclude_unset=True, exclude={"tags"})
                         )
                         db.flush()
                         self._record_description(
                             db, updated, previous_description, description_field, current_user_id)
                         self._set_asset_domains(db, updated.id, domain_ids_val, primary_domain_val, current_user_id)
+                        if has_tags_column:
+                            self._set_asset_tags(db, updated.id, tags, current_user_id)
                         item.action = ImportAction.UPDATE
                         item.asset_id = str(updated.id)
                         result.updated += 1
@@ -863,7 +1009,7 @@ class AssetBulkManager:
                             )
                             updated = self._asset_repo.update(
                                 db=db, db_obj=existing,
-                                obj_in=update_data.model_dump(exclude_unset=True)
+                                obj_in=update_data.model_dump(exclude_unset=True, exclude={"tags"})
                             )
                             db.flush()
                             self._record_description(
@@ -871,6 +1017,8 @@ class AssetBulkManager:
                                 current_user_id)
                             self._set_asset_domains(
                                 db, updated.id, domain_ids_val, primary_domain_val, current_user_id)
+                            if has_tags_column:
+                                self._set_asset_tags(db, updated.id, tags, current_user_id)
                             item.action = ImportAction.UPDATE
                             item.asset_id = str(updated.id)
                             result.updated += 1
@@ -890,7 +1038,6 @@ class AssetBulkManager:
                                 "platform": platform_val,
                                 "location": location_val,
                                 "properties": without_internal_properties(properties),
-                                "tags": tags,
                                 "created_by": current_user_id,
                             }
                             # A stage of the default asset lifecycle; without one, active
@@ -908,6 +1055,8 @@ class AssetBulkManager:
                             self._set_asset_domains(
                                 db, db_asset.id, domain_ids_val, primary_domain_val,
                                 current_user_id)
+                            if has_tags_column:
+                                self._set_asset_tags(db, db_asset.id, tags, current_user_id)
                             item.action = ImportAction.CREATE
                             item.asset_id = str(db_asset.id)
                             result.created += 1

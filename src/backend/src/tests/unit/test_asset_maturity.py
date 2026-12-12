@@ -122,10 +122,11 @@ def test_builder_has_the_asset_ontos_fields(db_session):
     asset = _asset(
         db_session, description='Orders placed in the shop',
         properties={'tier': 'gold', 'retention days': 30, 'source_path': FQN},
-        tags=['pii'], certification_level=2, certification_expires_at=expires,
+        certification_level=2, certification_expires_at=expires,
         certified_at=datetime.now(timezone.utc),
     )
     asset_id = str(asset.id)
+    _assign_tag(db_session, asset_id, 'pii')
     role = BusinessRoleDb(id=uuid.uuid4(), name=f'Owner {uuid.uuid4().hex[:6]}')
     domain = DataDomain(id=str(uuid.uuid4()), name=f'Sales {uuid.uuid4().hex[:6]}',
                         created_by='admin@example.com')
@@ -169,19 +170,25 @@ def test_builder_has_the_asset_ontos_fields(db_session):
     assert d['quality_check_count'] == 1 and d['has_quality_checks']
 
 
-def test_builder_reads_assigned_asset_tags(db_session):
-    # 'tier' is also assigned below: counted once, with the assigned value
-    asset = _asset(db_session, tags=['pii', 'tier'])
+def _assign_tag(db, asset_id, name, value=None):
+    """An asset tag on the shared tag store (s4_asset_tags_shared_store)."""
     ns = TagNamespaceDb(name=f'gov-{uuid.uuid4().hex[:8]}')
-    db_session.add(ns)
-    db_session.flush()
-    tag = TagDb(name='tier', namespace_id=ns.id, status='active')
-    db_session.add(tag)
-    db_session.flush()
-    db_session.add(EntityTagAssociationDb(
-        tag_id=tag.id, entity_id=str(asset.id), entity_type='asset', assigned_value='gold',
+    db.add(ns)
+    db.flush()
+    tag = TagDb(name=name, namespace_id=ns.id, status='active')
+    db.add(tag)
+    db.flush()
+    db.add(EntityTagAssociationDb(
+        tag_id=tag.id, entity_id=asset_id, entity_type='asset', assigned_value=value,
     ))
-    db_session.flush()
+    db.flush()
+
+
+def test_builder_reads_assigned_asset_tags(db_session):
+    # Asset tags are on the shared store: one without a value, one with
+    asset = _asset(db_session)
+    _assign_tag(db_session, str(asset.id), 'pii')
+    _assign_tag(db_session, str(asset.id), 'tier', 'gold')
 
     d = build_asset_dict(db_session, str(asset.id))
 

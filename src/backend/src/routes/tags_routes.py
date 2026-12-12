@@ -6,7 +6,8 @@ from sqlalchemy.orm import Session
 
 from src.common.logging import get_logger
 from src.common.dependencies import DBSessionDep, CurrentUserDep, get_tags_manager, AuditManagerDep, AuditCurrentUserDep
-from src.common.authorization import PermissionChecker
+from src.common.authorization import PermissionChecker, get_user_details_from_sdk
+from src.common.manager_dependencies import get_auth_manager
 from src.common.features import FeatureAccessLevel
 from src.controller.tags_manager import TagsManager
 from src.models.users import UserInfo # For CurrentUserDep
@@ -359,7 +360,7 @@ async def delete_tag(
 
     try:
         logger.info(f"User '{current_user.email}' deleting tag ID: {tag_id}")
-        if not manager.delete_tag(db, tag_id=tag_id):
+        if not manager.delete_tag(db, tag_id=tag_id, user_email=current_user.email):
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Tag not found or could not be deleted")
         success = True
         return
@@ -554,6 +555,16 @@ async def delete_namespace_permission(
         )
 
 # --- Generic Entity Tagging Routes ---
+async def _asset_tags_need_asset_write(
+    entity_type: str,
+    request: Request,
+    user_details: UserInfo = Depends(get_user_details_from_sdk),
+    auth_manager=Depends(get_auth_manager),
+) -> None:
+    """Asset tags are also written by the asset routes, which require assets READ_WRITE."""
+    if entity_type == "asset":
+        await PermissionChecker('assets', FeatureAccessLevel.READ_WRITE)(request, user_details, auth_manager)
+
 # Reads use tags:READ_ONLY (widely granted, drives entity detail panels).
 # Writes use tags:READ_WRITE; per-namespace permissions are additionally enforced
 # inside TagsManager via TagNamespacePermission.
@@ -579,6 +590,7 @@ async def set_entity_tags(
     audit_user: AuditCurrentUserDep,
     manager: TagsManager = Depends(get_tags_manager),
     _: None = Depends(PermissionChecker('tags', FeatureAccessLevel.READ_WRITE)),
+    __: None = Depends(_asset_tags_need_asset_write),
 ):
     success = False
     details = {
@@ -624,6 +636,7 @@ async def add_tag_to_entity_route(
     assigned_value: Optional[str] = None,
     manager: TagsManager = Depends(get_tags_manager),
     _: None = Depends(PermissionChecker('tags', FeatureAccessLevel.READ_WRITE)),
+    __: None = Depends(_asset_tags_need_asset_write),
 ):
     success = False
     details = {
@@ -668,6 +681,7 @@ async def remove_tag_from_entity_route(
     audit_user: AuditCurrentUserDep,
     manager: TagsManager = Depends(get_tags_manager),
     _: None = Depends(PermissionChecker('tags', FeatureAccessLevel.READ_WRITE)),
+    __: None = Depends(_asset_tags_need_asset_write),
 ):
     success = False
     details = {

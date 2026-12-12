@@ -1,8 +1,9 @@
+import re
 from typing import Dict, List, Optional, Union
 from uuid import UUID
 
-from sqlalchemy import func
-from sqlalchemy.orm import Session
+from sqlalchemy import event, func
+from sqlalchemy.orm import Session, joinedload
 from fastapi import HTTPException, status
 
 from src.common.logging import get_logger
@@ -18,6 +19,10 @@ from src.models.tags import (
     DEFAULT_NAMESPACE_NAME, TAG_NAMESPACE_SEPARATOR
 )
 from src.db_models.tags import EntityTagAssociationDb, TagDb, TagNamespaceDb
+from src.db_models.assets import AssetDb
+from src.common.asset_search_item import build_asset_search_item
+from src.common.app_state import get_app_state_manager
+from src.repositories.entity_domain_association_repository import entity_domain_repo
 
 from src.common.search_interfaces import SearchableAsset, SearchIndexItem
 from src.common.search_registry import searchable_asset
@@ -131,9 +136,13 @@ class TagsManager(DeliveryMixin, SearchableAsset):
                 raise HTTPException(status_code=status.HTTP_409_CONFLICT, 
                                     detail=f"Tag namespace name '{namespace_in.name}' is already in use.")
         
+        renamed = bool(namespace_in.name) and namespace_in.name != db_namespace.name
+        # Asset entries carry tag FQNs (namespace/name): a rename changes them
+        carrying_assets = self._asset_ids_for_namespace(db, namespace_id) if renamed else []
         updated_db_namespace = self._namespace_repo.update(db, db_obj=db_namespace, obj_in=namespace_in, user_email=user_email)
         db.commit()
         db.refresh(updated_db_namespace)
+        self._refresh_asset_search(db, carrying_assets)
         
         result = TagNamespace.from_orm(updated_db_namespace)
         
@@ -158,9 +167,25 @@ class TagsManager(DeliveryMixin, SearchableAsset):
         # if tags_in_namespace:
         #     raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Namespace not empty. Delete tags first.")
         
+        # The namespace's tags go with it, and their assignments with them, in this
+        # transaction: the foreign key on entity_tag_associations.tag_id has no ON
+        # DELETE, so PostgreSQL refuses the delete while any assignment exists (as for a
+        # tag, #1539). Read what carries them before that.
+        carrying_assets = self._asset_ids_for_namespace(db, namespace_id)
+        tag_ids = [row[0] for row in db.query(TagDb.id).filter(TagDb.namespace_id == namespace_id).all()]
+        affected = []
+        if tag_ids:
+            affected = db.query(
+                EntityTagAssociationDb.entity_id, EntityTagAssociationDb.entity_type,
+            ).filter(EntityTagAssociationDb.tag_id.in_(tag_ids)).distinct().all()
+            db.query(EntityTagAssociationDb).filter(EntityTagAssociationDb.tag_id.in_(tag_ids)).delete(
+                synchronize_session=False,
+            )
         deleted_count = self._namespace_repo.remove(db, id=namespace_id)
         if deleted_count:
             db.commit()
+            self._refresh_asset_search(db, carrying_assets)
+            self._refresh_tagged_search_entries(db, [tuple(row) for row in affected])
             return True
         return False
 
@@ -209,6 +234,51 @@ class TagsManager(DeliveryMixin, SearchableAsset):
             )
             if tag_db and stored.get(tag_db.id) != tag_in.assigned_value:
                 self._check_possible_value(tag_db, tag_in.assigned_value)
+
+    _NEW_TAG_NAME = re.compile(r"^[a-zA-Z0-9_-]{1,255}$")
+
+    @staticmethod
+    def _fqn_of(tag_in: Any) -> Optional[str]:
+        if isinstance(tag_in, AssignedTagCreate):
+            return None if tag_in.tag_id else tag_in.tag_fqn
+        if isinstance(tag_in, dict):
+            return None if tag_in.get('tag_id') else tag_in.get('tag_fqn')
+        return tag_in if isinstance(tag_in, str) else None
+
+    def invalid_new_tag_names(self, db: Session, tags: List[Any]) -> List[str]:
+        """FQNs of ``tags`` whose tag doesn't exist yet and whose name can't be created
+        (letters, digits, ``_`` and ``-``, as ``TagCreate`` requires). ``set_tags_for_entity``
+        would fail creating them after the entity was written; callers check first to
+        refuse the request (422) or the import row. An existing tag is fine whatever its name."""
+        invalid: List[str] = []
+        for tag_in in tags or []:
+            fqn = self._fqn_of(tag_in)
+            if not fqn or fqn in invalid:
+                continue
+            name = fqn.split(TAG_NAMESPACE_SEPARATOR, 1)[1] if TAG_NAMESPACE_SEPARATOR in fqn else fqn
+            if self._NEW_TAG_NAME.match(name):
+                continue
+            if self._tag_repo.get_by_fully_qualified_name(db, fqn=fqn) is None:
+                invalid.append(fqn)
+        return invalid
+
+    def unknown_tag_namespaces(self, db: Session, tags: List[Any]) -> List[str]:
+        """Namespaces named by the FQNs of ``tags`` that don't exist. ``set_tags_for_entity``
+        would raise for them; callers check first to refuse the request (422) or the
+        import row before anything is written. ``default`` is always there."""
+        missing: List[str] = []
+        for tag_in in tags or []:
+            fqn = tag_in.tag_fqn if isinstance(tag_in, AssignedTagCreate) else (
+                tag_in.get('tag_fqn') if isinstance(tag_in, dict) else tag_in if isinstance(tag_in, str) else None
+            )
+            if not fqn or TAG_NAMESPACE_SEPARATOR not in fqn:
+                continue
+            namespace_name = fqn.split(TAG_NAMESPACE_SEPARATOR, 1)[0]
+            if namespace_name == DEFAULT_NAMESPACE_NAME or namespace_name in missing:
+                continue
+            if self._namespace_repo.get_by_name(db, name=namespace_name) is None:
+                missing.append(namespace_name)
+        return missing
 
     def list_assigned_tags(self, db: Session, *, entity_id: str, entity_type: str) -> List[AssignedTag]:
         return self._entity_assoc_repo.get_assigned_tags_for_entity(db, entity_id=entity_id, entity_type=entity_type)
@@ -276,6 +346,7 @@ class TagsManager(DeliveryMixin, SearchableAsset):
 
         if commit:
             db.commit()
+            self._after_asset_tag_write(db, entity_type, entity_id)
         else:
             db.flush()
         return assigned
@@ -326,6 +397,7 @@ class TagsManager(DeliveryMixin, SearchableAsset):
 
         if commit:
             db.commit()
+            self._after_asset_tag_write(db, entity_type, entity_id)
         else:
             db.flush()
         
@@ -366,9 +438,118 @@ class TagsManager(DeliveryMixin, SearchableAsset):
             )
             if commit:
                 db.commit()
+                self._after_asset_tag_write(db, entity_type, entity_id)
             else:
                 db.flush()
         return ok
+
+    # --- Asset search entries: an asset's index entry carries its tag names and FQNs ---
+    def _after_asset_tag_write(self, db: Session, entity_type: str, entity_id: str) -> None:
+        """Shared hook for every committed tag write on an asset (routes, MCP tools, workflow steps).
+        Writes that defer their commit (``commit=False``) refresh the entry after their own commit."""
+        if entity_type == "asset":
+            self._refresh_asset_search(db, [str(entity_id)])
+
+    _PENDING_ASSET_REFRESH = "_ontos_pending_asset_search_refresh"
+    _PENDING_LISTENERS = "_ontos_pending_asset_search_listeners"
+
+    def refresh_asset_search_after_commit(self, db: Session, entity_type: str, entity_id: str) -> None:
+        """For a write that only flushed (``commit=False``, a workflow step): refresh the
+        asset's search entry once the session's transaction commits, so a run that rolls
+        back leaves the entry as it was. The refresh reads the committed rows through a
+        new session (a committed session can't emit SQL in ``after_commit``). Ids pending
+        at a rollback are dropped."""
+        if entity_type != "asset":
+            return
+        db.info.setdefault(self._PENDING_ASSET_REFRESH, set()).add(str(entity_id))
+        if db.info.get(self._PENDING_LISTENERS):
+            return
+        db.info[self._PENDING_LISTENERS] = True
+
+        def _after_commit(session: Session) -> None:
+            ids = sorted(session.info.pop(self._PENDING_ASSET_REFRESH, set()))
+            if not ids:
+                return
+            try:
+                with Session(bind=session.get_bind()) as fresh:
+                    self._refresh_asset_search(fresh, ids)
+            except Exception as e:
+                logger.warning(f"Search refresh after commit failed for {len(ids)} asset(s): {e}")
+
+        def _after_soft_rollback(session: Session, previous_transaction: Any) -> None:
+            # Only the outermost transaction: a savepoint rolled back later in the run (a
+            # failed refresh, change-log write or step) keeps the pending refreshes.
+            if previous_transaction.parent is None and not previous_transaction.nested:
+                session.info.pop(self._PENDING_ASSET_REFRESH, None)
+
+        event.listen(db, "after_commit", _after_commit)
+        event.listen(db, "after_soft_rollback", _after_soft_rollback)
+
+    def _asset_ids_for_namespace(self, db: Session, namespace_id: UUID) -> List[str]:
+        """Assets carrying any tag of the namespace, once each."""
+        return [
+            row[0] for row in db.query(EntityTagAssociationDb.entity_id).join(
+                TagDb, TagDb.id == EntityTagAssociationDb.tag_id,
+            ).filter(
+                TagDb.namespace_id == namespace_id, EntityTagAssociationDb.entity_type == "asset",
+            ).distinct().all()
+        ]
+
+    def _asset_ids_for_tag(self, db: Session, tag_id: UUID) -> List[str]:
+        return [
+            row[0] for row in db.query(EntityTagAssociationDb.entity_id).filter(
+                EntityTagAssociationDb.tag_id == tag_id, EntityTagAssociationDb.entity_type == "asset",
+            ).all()
+        ]
+
+    def _refresh_asset_search(self, db: Session, asset_ids: List[str]) -> None:
+        """Re-index assets in one batch: one query each for the assets, their tags and their
+        domains per chunk of 500, then one upsert. Call after the write is committed; a failure
+        is logged, never raised, because the tag change itself already stands.
+
+        The SearchManager is the wired one: this instance's, or the one registered at startup,
+        since the MCP tools and the workflow steps build their own TagsManager. An asset that
+        is not indexed any more (retired) has its entry removed.
+        """
+        search = self._search_manager or get_app_state_manager("search_manager")
+        if not asset_ids or search is None:
+            return
+        valid_ids: List[UUID] = []
+        for asset_id in asset_ids:
+            try:
+                valid_ids.append(UUID(str(asset_id)))
+            except ValueError:
+                # One bad association row must not cost the other assets their refresh
+                logger.warning("Skipping search refresh of asset id %r: not a UUID", asset_id)
+        asset_ids = valid_ids
+        if not asset_ids:
+            return
+        try:
+            items: List[SearchIndexItem] = []
+            removals: List[str] = []
+            # A savepoint: a failed read must not abort the caller's transaction (Postgres)
+            with db.begin_nested():
+                for start in range(0, len(asset_ids), 500):
+                    chunk = asset_ids[start:start + 500]
+                    rows = db.query(AssetDb).options(joinedload(AssetDb.asset_type)).filter(AssetDb.id.in_(chunk)).all()
+                    ids = [str(asset.id) for asset in rows]
+                    tags_map = self.list_assigned_tags_for_entities(db, entity_ids=ids, entity_type="asset")
+                    domains_map = entity_domain_repo.get_domains_for_entities(db, entity_type="asset", entity_ids=ids)
+                    for asset in rows:
+                        item = build_asset_search_item(
+                            asset, self,
+                            preloaded_domains=domains_map.get(str(asset.id), []),
+                            preloaded_tags=tags_map.get(str(asset.id), []),
+                        )
+                        if item is None:
+                            removals.append(f"asset::{asset.id}")
+                        else:
+                            items.append(item)
+            for item_id in removals:
+                search.remove_item(item_id)
+            search.upsert_items(items)
+        except Exception as e:
+            logger.warning(f"Search refresh failed for {len(asset_ids)} asset(s): {e}")
 
     @staticmethod
     def _log_tag_change(db: Session, commit: bool, **entry: Any) -> None:
@@ -462,6 +643,9 @@ class TagsManager(DeliveryMixin, SearchableAsset):
         db_tag = self._tag_repo.get(db, id=tag_id)
         if not db_tag:
             return None
+        # A rename changes the tag names in the search entries of the assets that carry it
+        renamed = bool(tag_in.name) and tag_in.name != db_tag.name
+        carrying_assets = self._asset_ids_for_tag(db, tag_id) if renamed else []
         
         # If name is being changed, check for conflict within the same namespace
         if tag_in.name and tag_in.name != db_tag.name:
@@ -486,26 +670,95 @@ class TagsManager(DeliveryMixin, SearchableAsset):
         db.refresh(updated_db_tag)
         db.refresh(updated_db_tag, attribute_names=['namespace']) # Ensure namespace is loaded for FQN
         self._update_search_index(updated_db_tag)
+        self._refresh_asset_search(db, carrying_assets)
         return Tag.from_orm(updated_db_tag)
 
-    def delete_tag(self, db: Session, *, tag_id: UUID) -> bool:
+    def delete_tag(self, db: Session, *, tag_id: UUID, user_email: Optional[str] = None) -> bool:
         # Check if tag is a parent to any other tags
         children_count = db.query(func.count(TagDb.id)).filter(TagDb.parent_id == tag_id).scalar()
         if children_count > 0:
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, 
                                 detail=f"Tag ID '{tag_id}' is a parent to {children_count} other tag(s). Delete children first or reassign parent.")
-        
-        # Check if tag is associated with any entities (future enhancement)
-        # assoc_count = db.query(func.count(EntityTagAssociationDb.id)).filter(EntityTagAssociationDb.tag_id == tag_id).scalar()
-        # if assoc_count > 0:
-        #     raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=f"Tag is associated with {assoc_count} entities. Remove associations first.")
+
+        # The assignments go with the tag, in this transaction (#1539): the foreign key
+        # on entity_tag_associations.tag_id has no ON DELETE, so PostgreSQL refuses the
+        # tag delete while any assignment exists. The entities that lose the tag get
+        # their search entries rebuilt after the commit.
+        affected = self._entity_assoc_repo.get_entities_for_tag(db, tag_id=tag_id)
+        # Read before the assignments go: afterwards no asset carries the tag any more
+        carrying_assets = self._asset_ids_for_tag(db, tag_id)
+        tag_db = self._tag_repo.get(db, id=tag_id)
+        tag_fqn = None
+        if tag_db:
+            ns = self._namespace_repo.get(db, id=tag_db.namespace_id) if tag_db.namespace_id else None
+            tag_fqn = f"{(ns.name if ns else DEFAULT_NAMESPACE_NAME)}{TAG_NAMESPACE_SEPARATOR}{tag_db.name}"
+        db.query(EntityTagAssociationDb).filter(EntityTagAssociationDb.tag_id == tag_id).delete(
+            synchronize_session=False,
+        )
 
         deleted_count = self._tag_repo.remove(db, id=tag_id)
         if deleted_count:
             self._notify_index_remove(f"tag::{tag_id}")
+            # One TAG_REMOVE per entity that loses the tag, as a tag removal logs it,
+            # in this transaction (#1539).
+            for entity_id, entity_type in affected:
+                self._log_tag_change(
+                    db, False, entity_type=entity_type, entity_id=str(entity_id),
+                    action="TAG_REMOVE", username=user_email,
+                    details={
+                        "tag": tag_fqn or str(tag_id),
+                        "summary": f"Tag '{tag_fqn or str(tag_id)}' removed"
+                        + (f" by {user_email}" if user_email else "")
+                        + " (tag deleted)",
+                    },
+                )
             db.commit()
+            self._refresh_asset_search(db, carrying_assets)
+            self._refresh_tagged_search_entries(db, affected)
             return True
         return False
+
+    def _refresh_tagged_search_entries(self, db: Session, affected: List[tuple]) -> None:
+        """Rebuild the search entries of the entities that lost a tag (#1539).
+
+        Products and contracts; assets index their tags from the shared store too, but
+        are rebuilt in one batch by ``_refresh_asset_search``, so they are skipped here.
+        Best effort: a failure is logged and never fails the delete.
+        Products are built with this TagsManager, so the rebuilt entry keeps the tags
+        the product still has (a manager without it indexes no tags at all).
+        """
+        from src.common.app_state import get_app_state_manager
+        from src.controller.data_contracts_manager import reindex_contract_in_search_index
+        from src.controller.data_products_manager import DataProductsManager
+        from src.db_models.data_contracts import DataContractDb
+        from src.db_models.data_products import DataProductDb
+
+        search_manager = get_app_state_manager('search_manager')
+        if search_manager is None:
+            return
+        for entity_id, entity_type in affected:
+            # A savepoint per entity: on PostgreSQL a failed read would otherwise abort
+            # the request transaction, and the audit write after this delete with it.
+            try:
+                with db.begin_nested():
+                    if entity_type == 'data_product':
+                        if db.get(DataProductDb, entity_id) is None:
+                            continue
+                        manager = DataProductsManager(
+                            db=db,
+                            notifications_manager=get_app_state_manager('notifications_manager'),
+                            tags_manager=self,
+                        )
+                        manager.set_search_manager(search_manager)
+                        product = manager.get_product(str(entity_id))
+                        if product is not None:
+                            manager._update_search_index(product)
+                    elif entity_type == 'data_contract':
+                        row = db.get(DataContractDb, entity_id)
+                        if row is not None:
+                            reindex_contract_in_search_index(row, db)
+            except Exception as e:
+                logger.warning(f"Search entry of {entity_type} {entity_id} not refreshed after tag delete: {e}")
 
     # --- Namespace Permission Methods ---
     def add_permission_to_namespace(self, db: Session, *, namespace_id: UUID, perm_in: TagNamespacePermissionCreate, user_email: Optional[str]) -> TagNamespacePermission:

@@ -2651,8 +2651,8 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
     def _default_namespace(db, current_user: Optional[str]):
         """The default tag namespace, created with a flush if missing.
 
-        Startup seeds it. get_or_create_default_namespace commits, which would end the
-        create's transaction, so a missing one is created here.
+        Startup seeds it; a missing one is created here, flushed with the create's
+        transaction (as get_or_create_default_namespace does).
         """
         from src.models.tags import TagNamespaceCreate
         from src.repositories.tags_repository import tag_namespace_repo

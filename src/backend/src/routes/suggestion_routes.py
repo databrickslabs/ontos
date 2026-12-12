@@ -11,6 +11,7 @@ from src.common.authorization import enforce_feature_permission, get_user_detail
 from src.common.features import FeatureAccessLevel
 from src.common.dependencies import DBSessionDep
 from src.common.logging import get_logger
+from src.repositories.tags_repository import entity_tag_repo
 from src.common.manager_dependencies import get_assets_manager, get_data_contracts_manager
 from src.common.ontology_type_names import ONTOS_NS, canonical_type_name
 from src.models.users import UserInfo
@@ -192,6 +193,11 @@ def _search_assets(
             q = q.filter(or_(*conditions))
 
     total = q.count()
+    rows = q.order_by(AssetDb.name).limit(limit).all()
+    # Tags live on the shared store (#1422): one batch lookup for the page
+    tags_map = entity_tag_repo.get_assigned_tags_for_entities(
+        db, entity_ids=[str(a.id) for a in rows], entity_type="asset",
+    ) if rows else {}
     candidates = [
         LinkCandidate(
             id=str(asset.id),
@@ -200,9 +206,12 @@ def _search_assets(
             description=asset.description,
             status=asset.status,
             context=asset.location,
-            score=_compute_score(asset.name, asset.description, asset.tags, search_term),
+            score=_compute_score(
+                asset.name, asset.description,
+                [t.tag_name for t in tags_map.get(str(asset.id), [])], search_term,
+            ),
         )
-        for asset in q.order_by(AssetDb.name).limit(limit).all()
+        for asset in rows
     ]
     return candidates, total
 

@@ -18,6 +18,8 @@ import {
 import { Checkbox } from '@/components/ui/checkbox';
 import { Separator } from '@/components/ui/separator';
 import DomainMultiSelector from '@/components/ui/domain-multi-selector';
+import TagSelector, { TagSelection, toTagSelections } from '@/components/ui/tag-selector';
+import { tagsForCreate, tagsForUpdate } from '@/lib/tag-payload';
 import { AssetRead, AssetCreate, AssetUpdate, AssetUpdateResult } from '@/types/asset';
 import { descriptionSyncText } from '@/components/assets/description-sync-notice';
 import { EntityFieldDefinition, EntityTypeSchema } from '@/types/ontology-schema';
@@ -165,6 +167,7 @@ export function AssetFormDialog({
       defaults.primary_domain_id = asset.primary_domain_id
         ?? asset.domains?.find(d => d.is_primary)?.domain_id
         ?? asset.domain_id ?? null;
+      defaults.tags = toTagSelections(asset.tags || []);
       const props = storedProperties || {};
       if (schema?.fields) {
         for (const f of schema.fields) {
@@ -180,6 +183,7 @@ export function AssetFormDialog({
       defaults.location = '';
       defaults.domain_ids = [];
       defaults.primary_domain_id = null;
+      defaults.tags = [];
       if (schema?.fields) {
         for (const f of schema.fields) {
           if (TOP_LEVEL_FIELDS.has(f.name) || SYSTEM_FIELDS.has(f.name)) continue;
@@ -215,6 +219,8 @@ export function AssetFormDialog({
           location: values.location || null,
           domain_ids: values.domain_ids || [],
           primary_domain_id: values.primary_domain_id ?? null,
+          // Only a changed selection is sent ([] removes every tag, #1435)
+          tags: tagsForUpdate((values.tags || []) as TagSelection[], toTagSelections(asset.tags || [])),
           // {} clears the properties; left out (stored ones unknown), they are kept
           ...(properties === undefined ? {} : { properties }),
         };
@@ -242,6 +248,7 @@ export function AssetFormDialog({
           location: values.location || null,
           domain_ids: values.domain_ids || [],
           primary_domain_id: values.primary_domain_id ?? null,
+          tags: tagsForCreate((values.tags || []) as TagSelection[]),
           properties: Object.keys(properties).length > 0 ? properties : null,
         };
         const response = await apiPost<AssetUpdateResult>('/api/assets', payload);
@@ -391,6 +398,22 @@ export function AssetFormDialog({
                             form.setValue('primary_domain_id', primaryDomainId);
                           }}
                           placeholder={t('common:assetForm.domainsPlaceholder')}
+                        />
+                      </FormControl>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+                <FormField
+                  control={form.control}
+                  name="tags"
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>{t('common:labels.tags')}</FormLabel>
+                      <FormControl>
+                        <TagSelector
+                          value={(field.value || []) as TagSelection[]}
+                          onChange={field.onChange}
                         />
                       </FormControl>
                       <FormMessage />

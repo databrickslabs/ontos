@@ -2166,8 +2166,9 @@ class AssignTagStepHandler(StepHandler):
                     # Nothing was assigned, so the step must not pass
                     return _rule_step_error(TagNotFoundError(key))
                 if wrote:
-                    # Committed, as add_tag_to_entity did before it ran in the savepoint
-                    self._db.commit()
+                    # Flushed with the run, which commits the step records. The asset's
+                    # search entry is refreshed once the run commits
+                    tags_mgr.refresh_asset_search_after_commit(self._db, context.entity_type, str(context.entity_id))
             except Exception:
                 # Same false success as a missing tag: nothing was assigned.
                 logger.exception("TagsManager failed assigning tag %s", key)
@@ -2260,7 +2261,9 @@ class RemoveTagStepHandler(StepHandler):
                             commit=False,
                         )
                 if persisted:
-                    self._db.commit()
+                    # Flushed with the run (as the assign step); the search entry is
+                    # refreshed once the run commits
+                    tags_mgr.refresh_asset_search_after_commit(self._db, context.entity_type, str(context.entity_id))
                 elif not tag:
                     logger.warning(f"Tag '{key}' not found by FQN — context updated only")
             except Exception as e:

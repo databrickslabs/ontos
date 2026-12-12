@@ -145,7 +145,7 @@ async def list_relations(
         project_id=project_id, owner_team_id=owner_team_id,
     )
     prefetch = manager.prefetch_relations(db, relations)
-    # The list view reads no per-row state (editable, DNA current, basis problems): see to_read_dict.
+    # The list view reads no DNA-current or basis-problem state per row; editable comes from the prefetch.
     return [manager.to_read_dict(db, r, include_state=False, prefetch=prefetch) for r in relations]
 
 

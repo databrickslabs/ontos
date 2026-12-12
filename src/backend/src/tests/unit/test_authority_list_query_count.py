@@ -75,6 +75,10 @@ def test_the_prefetched_relation_read_equals_the_single_row_read(db_session):
     for relation in relations:
         listed = mgr.to_read_dict(db_session, relation, include_state=False, prefetch=prefetch)
         single = mgr.to_read_dict(db_session, relation, include_state=False)
+        # The list keeps ``editable`` (the edit dialog locks on it); the single read without
+        # state leaves it out, so compare it to ``is_editable`` directly.
+        assert listed.pop("editable") == mgr.is_editable(db_session, relation)
+        single.pop("editable")
         assert listed == single
 
 

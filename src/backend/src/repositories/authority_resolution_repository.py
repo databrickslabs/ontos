@@ -20,6 +20,17 @@ class AuthorityRelationRepository(CRUDBase[AuthorityRelationDb, Dict[str, Any], 
     def __init__(self):
         super().__init__(AuthorityRelationDb)
 
+    def list_versions_for_families(self, db: Session, *, family_ids: List[str]) -> List[AuthorityRelationDb]:
+        """Every version of these families in one query, newest first (the list's ``editable``, #1294)."""
+        if not family_ids:
+            return []
+        stmt = (
+            select(AuthorityRelationDb)
+            .where(AuthorityRelationDb.version_family_id.in_(list(family_ids)))
+            .order_by(AuthorityRelationDb.created_at.desc())
+        )
+        return list(db.execute(stmt).scalars().all())
+
     def family_slugs(self, db: Session, *, family_ids: List[str]) -> Dict[str, str]:
         """``{family id: slug}`` for the families in ``family_ids``, one query (the list view)."""
         if not family_ids:

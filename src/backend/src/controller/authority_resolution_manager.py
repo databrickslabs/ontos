@@ -396,6 +396,7 @@ class _ListPrefetch:
         self.runs: Dict[str, Any] = {}
         self.policies: Dict[str, Any] = {}
         self.prereq_targets: Dict[str, Any] = {}
+        self.editable: Dict[str, bool] = {}
         self.shared_schema: Any = _UNSET
 
 
@@ -4417,6 +4418,13 @@ class AuthorityResolutionManager(SearchableAsset):
 
     # --------------------------------------------------------- read assembly
 
+    def _editable(self, db: Session, relation: AuthorityRelationDb, include_state: bool,
+                  prefetch: Optional["_ListPrefetch"]) -> Optional[bool]:
+        """``is_editable``: from the list's prefetch when it has the row (the list keeps it, #1294)."""
+        if prefetch is not None and relation.id in prefetch.editable:
+            return prefetch.editable[relation.id]
+        return self.is_editable(db, relation) if include_state else None
+
     def _read_tags(self, db: Session, entity_id: str,
                    prefetch: Optional["_ListPrefetch"] = None) -> List[Dict[str, Any]]:
         """An AR's tags for its read (best-effort: a failed read is logged, never raised)."""
@@ -4505,6 +4513,19 @@ class AuthorityResolutionManager(SearchableAsset):
                 if run.status == "succeeded":
                     latest.setdefault(run.relation_id, run)
         pf.runs = {rid: latest.get(rid) for rid in measured}
+        # ``is_editable`` for the list: a draft never activated, and the family's latest version.
+        drafts = [r for r in relations if r.status == STATUS_DRAFT and getattr(r, "activated_at", None) is None]
+        pf.editable = {r.id: False for r in relations}
+        if drafts:
+            newest: Dict[str, AuthorityRelationDb] = {}
+            for v in authority_relation_repo.list_versions_for_families(
+                    db, family_ids=list({(r.version_family_id or r.id) for r in drafts})):
+                best = newest.get(v.version_family_id)
+                if best is None or self._version_tuple(v.version) > self._version_tuple(best.version):
+                    newest[v.version_family_id] = v
+            for r in drafts:
+                best = newest.get(r.version_family_id or r.id)
+                pf.editable[r.id] = best is None or best.id == r.id
         pf.shared_schema = self._adm.shared_schema(db)
         cited = {r.authority_policy_id for r in relations if getattr(r, "authority_policy_id", None)}
         pf.policies = {p.id: p for p in authority_policy_repo.list_by_ids(db, ids=list(cited))} if cited else {}
@@ -4606,7 +4627,7 @@ class AuthorityResolutionManager(SearchableAsset):
             "definition_hash": current_hash,
             "definition_edited_by": getattr(relation, "definition_edited_by", None),
             "activated_at": getattr(relation, "activated_at", None),
-            "editable": self.is_editable(db, relation) if include_state else None,
+            "editable": self._editable(db, relation, include_state, prefetch),
             "dna_current": dna_current,
             "enabled_check_count": sum(1 for c in criteria if c.enabled),
             "usage_count": relation.usage_count,

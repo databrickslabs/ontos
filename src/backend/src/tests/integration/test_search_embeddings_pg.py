@@ -16,7 +16,9 @@ import pytest
 from sqlalchemy import text
 
 from src.common.search_config_loader import SearchConfigLoader
-from src.common.search_embeddings import EmbeddingInputRejected, EmbeddingStats, QueryEmbeddingCache
+from src.common.search_embeddings import (
+    EmbeddingInputRejected, EmbeddingSchemaMismatch, EmbeddingStats, QueryEmbeddingCache,
+)
 from src.common.search_interfaces import SearchIndexItem
 from src.controller.search_backend import PostgresBackend
 from src.controller.search_embedding_worker import EmbeddingWorker
@@ -104,8 +106,9 @@ def pgv():
         teardown()
 
 
-def _worker(factory, engine, embedder=None, batch_size=4):
-    return EmbeddingWorker(factory, engine, embedder or ConceptEmbedder(), batch_size=batch_size)
+def _worker(factory, engine, embedder=None, batch_size=4, sleep=None):
+    return EmbeddingWorker(factory, engine, embedder or ConceptEmbedder(), batch_size=batch_size,
+                           sleep=sleep or (lambda seconds: None))
 
 
 def _ids(ranked):
@@ -290,7 +293,8 @@ class _ShortReply(ConceptEmbedder):
 
 def test_a_short_embedding_reply_fails_the_batch_instead_of_dropping_rows(pgv):
     factory, engine = pgv
-    with pytest.raises(RuntimeError, match="vectors"):
+    # Each row's own call comes back short too, so the outage guard stops the cycle.
+    with pytest.raises(RuntimeError, match="unavailable"):
         _worker(factory, engine, _ShortReply()).run_batch()
     assert _pending(factory) == len(ITEMS)  # nothing stored, claims released
 
@@ -363,6 +367,135 @@ def test_full_rebuild_keeps_embeddings(pgv):
 def test_a_changed_embedding_size_turns_semantic_search_off(pgv):
     factory, _ = pgv
     assert prepare_engine(factory, "pg", embedding_dim=DIM * 2).embedding_dim == 0
+
+
+class ServerError(Exception):
+    """A non-4xx endpoint failure. Its message echoes the input, which must never be stored."""
+    status_code = 500
+
+
+class _BrokenFor(ConceptEmbedder):
+    """Fails with a 500 for any text containing ``broken`` (set it to None to heal)."""
+
+    def __init__(self, broken, **kw):
+        super().__init__(**kw)
+        self.broken = broken
+        self.alone_calls = 0  # single-text calls: the per-row attempts
+
+    def embed(self, texts):
+        if self.broken and any(self.broken in t for t in texts):
+            if len(texts) == 1:
+                self.alone_calls += 1
+            self.stats.add(calls=1, errors=1)
+            raise ServerError(f"500 for input: {texts}")
+        return super().embed(texts)
+
+
+def _set_description(factory, index, description):
+    row = ITEMS[index].model_copy(update={"description": description})
+    with factory() as db:
+        repo.upsert_documents(db, [row])
+    return row
+
+
+def _embedding_state(factory, doc_id):
+    with factory() as db:
+        return db.execute(text(
+            "SELECT embedding IS NULL AS no_vector, embedding_attempts AS attempts, "
+            "embedding_error AS error FROM search_documents WHERE id = :id"
+        ), {"id": doc_id}).one()
+
+
+def test_one_bad_row_is_isolated_and_skipped_after_three_attempts(pgv):
+    factory, engine = pgv
+    bad = _set_description(factory, 1, "BROKEN Revenue and income by store")
+    sleeps = []
+    embedder = _BrokenFor("BROKEN")
+    stats = _worker(factory, engine, embedder, batch_size=len(ITEMS),
+                    sleep=sleeps.append).run_until_idle()
+    assert stats["embedded"] == len(ITEMS) - 1       # the good rows still got vectors
+    assert stats["skipped"] == 1
+    assert embedder.alone_calls == 3                  # 3 attempts for the bad row
+    assert sleeps == [1.0, 4.0]                       # backoff before attempts 2 and 3
+    state = _embedding_state(factory, bad.id)
+    assert state.no_vector and state.attempts == 3
+    assert state.error == "ServerError"               # class name only, no endpoint text
+    assert _pending(factory) == 0
+
+
+def test_a_skipped_row_is_not_retried_in_the_same_run(pgv):
+    factory, engine = pgv
+    _set_description(factory, 1, "BROKEN Revenue and income by store")
+    embedder = _BrokenFor("BROKEN")
+    worker = _worker(factory, engine, embedder, batch_size=len(ITEMS))
+    worker.run_until_idle()
+    assert embedder.alone_calls == 3
+    assert worker.run_batch() == 0                    # nothing pending: the skip holds
+    assert worker.run_until_idle()["batches"] == 0
+    assert embedder.alone_calls == 3
+
+
+def test_a_skipped_row_is_re_embedded_only_when_its_content_changes(pgv):
+    factory, engine = pgv
+    bad = _set_description(factory, 1, "BROKEN Revenue and income by store")
+    embedder = _BrokenFor("BROKEN")
+    worker = _worker(factory, engine, embedder, batch_size=len(ITEMS))
+    worker.run_until_idle()
+    assert embedder.alone_calls == 3
+    with factory() as db:                             # saved again, same text: no write
+        repo.upsert_documents(db, [bad])
+    assert _pending(factory) == 0
+    worker.run_until_idle()
+    assert embedder.alone_calls == 3
+    with factory() as db:                             # the text changes
+        repo.upsert_documents(db, [bad.model_copy(update={"description": "Revenue by store"})])
+    assert _pending(factory) == 1
+    embedder.broken = None                            # and the endpoint is back
+    worker.run_until_idle()
+    state = _embedding_state(factory, bad.id)
+    assert not state.no_vector and state.attempts == 0 and state.error is None
+    assert _pending(factory) == 0
+
+
+def test_a_4xx_is_set_aside_at_once_without_retry_or_backoff(pgv):
+    factory, engine = pgv
+    poison = _set_description(factory, 0, "POISON " * 50)
+    sleeps = []
+    stats = _worker(factory, engine, ConceptEmbedder(reject="POISON"), batch_size=len(ITEMS),
+                    sleep=sleeps.append).run_until_idle()
+    assert stats["rejected"] == 1 and stats["skipped"] == 0
+    assert sleeps == []
+    state = _embedding_state(factory, poison.id)
+    assert state.no_vector and state.attempts == 0 and state.error is None
+
+
+class _ResizedAfter(ConceptEmbedder):
+    """After ``calls_ok`` calls the endpoint answers with another vector size (model or column changed)."""
+
+    def __init__(self, calls_ok, **kw):
+        super().__init__(**kw)
+        self.calls_ok = calls_ok
+
+    def embed(self, texts):
+        if self.stats.calls >= self.calls_ok:
+            self.stats.add(calls=1, texts=len(texts))
+            return [[1.0] * (DIM + 1) for _ in texts]
+        return super().embed(texts)
+
+
+def test_a_schema_change_fails_the_cycle_without_retrying(pgv):
+    factory, engine = pgv
+    sleeps = []
+    embedder = _ResizedAfter(calls_ok=1)
+    worker = _worker(factory, engine, embedder, batch_size=2, sleep=sleeps.append)
+    with pytest.raises(EmbeddingSchemaMismatch, match="stay pending"):
+        worker.run_until_idle()
+    assert embedder.stats.calls == 2                  # first batch ok, the second once: no loop
+    assert sleeps == []                               # no in-process retry or backoff
+    assert _pending(factory) == len(ITEMS) - 2        # the first batch kept, the rest pending
+    with pytest.raises(EmbeddingSchemaMismatch):      # still mismatched: fails again, next run
+        worker.run_batch()
+    assert embedder.stats.calls == 3
 
 
 # ------------------------------------------------------------- lakebase_ann

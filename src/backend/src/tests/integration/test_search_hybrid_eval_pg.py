@@ -177,6 +177,75 @@ def test_list_queries_are_unchanged(pg_eval):
     assert backend.search("*", mode="hybrid", limit=5) == backend.search("*", mode="lexical", limit=5)
 
 
+# ----------------------------------------- unfiltered search (REST/MCP default)
+
+_ALL_FEATURES = sorted({i.feature_id for i in ev.load_items()})
+
+
+def _ids(result):
+    return [r["id"] for r in result["results"]]  # bare entity ids
+
+
+def _bare(doc_id):
+    """``type::entity`` (labels, index rows) -> the bare entity id search results carry."""
+    return doc_id.split("::", 1)[1] if "::" in doc_id else doc_id
+
+
+def test_unfiltered_hybrid_search_still_uses_the_semantic_list(pg_eval):
+    """REST and MCP search with allowed_features=None. The vector list refuses None, so
+    hybrid expands it to every feature. The semantic list must still take part:
+    some labeled paraphrase's expected document is found only through it (#1097)."""
+    backend, _ = pg_eval
+    queries, _ = ev.load_queries()
+    semantic_only_hits = []
+    for q in (q for q in queries if q.category == "paraphrase"):
+        keyword = set(_ids(backend.search(q.q, mode="lexical", limit=100, include_facets=False)))
+        unfiltered = _ids(backend.search(q.q, mode="hybrid", limit=100, include_facets=False))
+        if any(_bare(e) in unfiltered and _bare(e) not in keyword for e in q.expected):
+            semantic_only_hits.append(q.q)
+    assert semantic_only_hits, "no paraphrase whose expected document only the semantic list finds"
+    query = semantic_only_hits[0]
+    unfiltered = _ids(backend.search(query, mode="hybrid", limit=100, include_facets=False))
+    everything = _ids(backend.search(query, mode="hybrid", allowed_features=_ALL_FEATURES,
+                                     limit=100, include_facets=False))
+    assert unfiltered == everything  # None means every feature, not "no vector list"
+
+
+@pytest.fixture(scope="module")
+def lakebase_eval():
+    if not _LAKEBASE_URL:
+        pytest.skip("SEARCH_TEST_LAKEBASE_URL not set (the BM25 list is lakebase only)")
+    backend, config, teardown = _load_env(_LAKEBASE_URL, "auto")
+    try:
+        yield backend, config
+    finally:
+        teardown()
+
+
+def test_unfiltered_hybrid_search_still_uses_the_bm25_list(lakebase_eval):
+    """Lakebase only: with the semantic list switched off, a document only BM25 finds
+    must still come back for allowed_features=None (#1097)."""
+    backend, config = lakebase_eval
+    if not backend.engine.has_bm25:
+        pytest.skip("this lakebase engine has no BM25 list")
+    query = "inventory stock levels by warehouse"
+    saved = config.hybrid.model_copy()
+    try:
+        config.hybrid.vector_weight = 0.0      # keyword + BM25 only
+        config.hybrid.bm25_weight = 0.5
+        with backend._session_factory() as db:
+            bm25 = [_bare(i) for i, _ in repo.bm25_rank(
+                db, query, config=config, engine=backend.engine,
+                allowed_features=_ALL_FEATURES, limit=50)]
+        keyword = set(_ids(backend.search(query, mode="lexical", limit=100, include_facets=False)))
+        bm25_only = [i for i in bm25 if i not in keyword]
+        assert bm25_only, "no BM25-only match for this query; pick another"
+        unfiltered = set(_ids(backend.search(query, mode="hybrid", limit=100, include_facets=False)))
+        assert set(bm25_only) <= unfiltered
+    finally:
+        config.hybrid = saved
+
+
 # ------------------------------------------------------- lakebase engine
 
 @pytest.mark.skipif(not _LAKEBASE_URL, reason="SEARCH_TEST_LAKEBASE_URL not set (Lakebase Search branch)")

@@ -86,7 +86,10 @@ from src.routes import (
     term_mapping_routes,
 )
 
-from src.common.database import init_db, get_session_factory, SQLAlchemySession
+from src.common.database import (
+    ManagerSessionScopeMiddleware, SQLAlchemySession, get_session_factory, init_db,
+    ManagerSession, manager_session_scope,
+)
 from src.controller.data_products_manager import DataProductsManager
 from src.controller.data_asset_reviews_manager import DataAssetReviewManager
 from src.controller.data_contracts_manager import DataContractsManager
@@ -234,6 +237,13 @@ def _warn_team_role_overrides_to_review() -> None:
 
 # Application Startup Event
 async def startup_event():
+    """Startup, in one session scope for the manager singletons (#1152): the
+    session they use while the app starts is committed and closed at the end."""
+    with manager_session_scope():
+        await _startup_event()
+
+
+async def _startup_event():
     import os
     
     # Initialize health state (must happen before anything else)
@@ -473,6 +483,8 @@ app.add_middleware(
 app.add_middleware(ErrorHandlingMiddleware)
 app.add_middleware(LoggingMiddleware)
 app.add_middleware(MaintenanceMiddleware)
+# Outermost: the manager singletons get one DB session per request (#1152)
+app.add_middleware(ManagerSessionScopeMiddleware)
 
 def _mount_frontend_static(target: FastAPI, static_dir: Path, env: str) -> bool:
     """Mount the built frontend at ``/static`` if it exists.
@@ -677,6 +689,11 @@ def _close_replaced_manager_session(old_session) -> None:
     open (``idle in transaction``, holding its locks) until the process exits.
     """
     if old_session is None or old_session is getattr(app.state, "manager_db_session", None):
+        return
+    if isinstance(old_session, ManagerSession):
+        # Per-request sessions end with their requests (#1152); close those the old
+        # managers opened outside a scope
+        old_session.dispose()
         return
     try:
         old_session.rollback()

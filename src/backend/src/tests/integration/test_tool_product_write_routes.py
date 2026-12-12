@@ -128,6 +128,9 @@ def test_the_creator_of_a_chat_draft_edits_it_with_put(
 
     resp = _put(client, created.id, name='Chat draft renamed', status='draft')
     assert resp.status_code == 200, resp.text
+    # The app's managers read through this test's session (conftest): drop the copy
+    # loaded above, the PUT saved through another session
+    db_session.expire_all()
     assert app.state.data_products_manager.get_product(created.id).name == 'Chat draft renamed'
 
 

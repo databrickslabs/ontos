@@ -2,7 +2,9 @@ import os
 import uuid
 import time
 import threading
+import weakref
 from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Callable, Dict, List, Optional, TypeVar
@@ -1036,6 +1038,251 @@ def get_db():
         raise
     finally:
         db.close()
+
+# --- Sessions of the long-lived manager singletons (#1152) ---
+
+
+class _ManagerScope:
+    """The sessions opened in one ``manager_session_scope``, by ManagerSession."""
+
+    def __init__(self):
+        self.sessions: Dict["ManagerSession", SQLAlchemySession] = {}
+        self.closed = False
+        self.lock = threading.Lock()
+
+
+# The current manager session scope (a request, startup, a background run)
+_MANAGER_SCOPE: "ContextVar[Optional[_ManagerScope]]" = ContextVar(
+    "manager_session_scope", default=None)
+
+# ManagerSession attributes that are its own (everything else goes to the session)
+_OWN_ATTRIBUTES = frozenset({"_session_factory", "_thread", "_unscoped", "_unscoped_lock"})
+
+# Test hook: when set, ManagerSession takes its sessions from this factory (the
+# tests hand it their own session, marked ``info["kept_open"]``: a scope doesn't
+# end it) and ignores the per-thread sessions of earlier generations. See
+# ``override_manager_session_factory``.
+_MANAGER_FACTORY_OVERRIDE: Optional[Callable[[], SQLAlchemySession]] = None
+_MANAGER_GENERATION = 0
+_MANAGER_SESSIONS: "weakref.WeakSet[ManagerSession]" = weakref.WeakSet()
+
+
+def override_manager_session_factory(factory: Optional[Callable[[], SQLAlchemySession]]) -> None:
+    """For tests: open the managers' sessions from ``factory`` (None: their own again).
+
+    Closes every session the ManagerSessions opened outside a scope, in any thread,
+    so none bound to an earlier test's connection is used again.
+    """
+    global _MANAGER_FACTORY_OVERRIDE, _MANAGER_GENERATION
+    _MANAGER_FACTORY_OVERRIDE = factory
+    _MANAGER_GENERATION += 1
+    for manager_session in list(_MANAGER_SESSIONS):
+        manager_session.dispose()
+
+
+class ManagerSession:
+    """Stands in for the session of the manager singletons on ``app.state``.
+
+    The managers built at startup (SettingsManager, ConnectionsManager,
+    SemanticModelsManager, AuditManager, ...) keep their session as ``self._db``.
+    They used to share one session for the life of the process. Its connection
+    was checked out once and never returned, so ``pool_pre_ping`` never tested it,
+    and after the database closed it (idle timeout, restart, failover) the next
+    query failed. Its identity map and any open transaction also carried over from
+    one request to the next, and every thread used the same session.
+
+    This object forwards every attribute (reads and writes) to the session of the
+    current ``manager_session_scope``: one per request (opened by
+    ``ManagerSessionScopeMiddleware``), shared by all the managers in that request
+    as they shared one before, and one for startup and for each background run
+    (the job monitor, the scheduler's ticks and runs). When the scope ends, the
+    session is rolled back and closed, so its connection goes back to the pool:
+    the managers commit their own writes, as before; work left uncommitted is
+    logged and dropped.
+
+    Outside a scope each thread gets its own session (logged once per thread), as
+    a fallback; ``dispose`` closes those.
+
+    Managers built with a plain ``Session`` (tests, short-lived managers) use that
+    session unchanged.
+    """
+
+    def __init__(self, session_factory: Callable[[], SQLAlchemySession]):
+        object.__setattr__(self, "_session_factory", session_factory)
+        object.__setattr__(self, "_thread", threading.local())
+        object.__setattr__(self, "_unscoped", [])
+        object.__setattr__(self, "_unscoped_lock", threading.Lock())
+        _MANAGER_SESSIONS.add(self)
+
+    def _open(self) -> SQLAlchemySession:
+        return (_MANAGER_FACTORY_OVERRIDE or self._session_factory)()
+
+    def current(self) -> SQLAlchemySession:
+        """The session of the current scope, opened on first use."""
+        scope = _MANAGER_SCOPE.get()
+        if scope is not None and not scope.closed:
+            session = scope.sessions.get(self)
+            if session is None:
+                # A request's threads (threadpool) share its scope: open it once
+                with scope.lock:
+                    session = scope.sessions.get(self)
+                    if session is None:
+                        session = scope.sessions[self] = self._open()
+            return session
+        session = getattr(self._thread, "session", None)
+        if getattr(self._thread, "generation", None) != _MANAGER_GENERATION:
+            session = None
+        if session is None:
+            logger.warning(
+                "Manager session used outside a request or background scope (%s); "
+                "this thread keeps its own session",
+                "a task that outlived its request" if scope is not None
+                else threading.current_thread().name)
+            session = self._open()
+            self._thread.session = session
+            self._thread.generation = _MANAGER_GENERATION
+            with self._unscoped_lock:
+                self._unscoped.append(session)
+        return session
+
+    def close_thread_session(self) -> None:
+        """Close this thread's session outside a scope, if it has one (its
+        uncommitted work is rolled back)."""
+        session = getattr(self._thread, "session", None)
+        self._thread.session = None
+        if session is not None:
+            with self._unscoped_lock:
+                if session in self._unscoped:
+                    self._unscoped.remove(session)
+            session.close()
+
+    def dispose(self) -> None:
+        """Close every session opened outside a scope (in any thread), e.g. when the
+        managers using this object are replaced (``POST /api/health/retry``)."""
+        with self._unscoped_lock:
+            sessions, self._unscoped[:] = list(self._unscoped), []
+        for session in sessions:
+            if session.info.get("kept_open"):
+                continue
+            try:
+                session.close()
+            except Exception:
+                logger.warning("Could not close a manager session", exc_info=True)
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self.current(), name)
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        # e.g. a manager that swaps commit for flush and back: on the scope's session
+        if name in _OWN_ATTRIBUTES:
+            object.__setattr__(self, name, value)
+        else:
+            setattr(self.current(), name, value)
+
+    def __delattr__(self, name: str) -> None:
+        delattr(self.current(), name)
+
+    def __repr__(self) -> str:
+        scope = _MANAGER_SCOPE.get()
+        return f"<ManagerSession scoped={scope is not None and not scope.closed}>"
+
+
+def _has_uncommitted_work(session: SQLAlchemySession) -> bool:
+    if session.new or session.dirty or session.deleted:
+        return True
+    return bool(session.info.get("_manager_flushed"))
+
+
+def _end_manager_sessions(scope: _ManagerScope, failed: bool) -> None:
+    """Roll back and close the sessions of a scope (their connections go back to
+    the pool). The managers commit their own writes; anything left is dropped."""
+    sessions = list(scope.sessions.values())
+    scope.sessions.clear()
+    for session in sessions:
+        if session.info.get("kept_open"):
+            continue  # a session its owner ends (the tests' session)
+        try:
+            if not failed and _has_uncommitted_work(session):
+                logger.warning(
+                    "A manager session ended with uncommitted changes; rolled back")
+            session.rollback()
+        except Exception:
+            logger.warning("Rolling back a manager session failed", exc_info=True)
+        finally:
+            session.close()
+
+
+@event.listens_for(SQLAlchemySession, "after_flush")
+def _note_manager_flush(session, flush_context):
+    session.info["_manager_flushed"] = True
+
+
+@event.listens_for(SQLAlchemySession, "after_commit")
+@event.listens_for(SQLAlchemySession, "after_soft_rollback")
+def _clear_manager_flush(session, *args):
+    session.info.pop("_manager_flushed", None)
+
+
+def _open_manager_scope():
+    """A new scope, unless one is open (nested scopes share the outer one)."""
+    current = _MANAGER_SCOPE.get()
+    if current is not None and not current.closed:
+        return None, None
+    scope = _ManagerScope()
+    return scope, _MANAGER_SCOPE.set(scope)
+
+
+@contextmanager
+def manager_session_scope():
+    """A scope for the managers' sessions (``ManagerSession``): the sessions opened
+    in it are rolled back and closed when it ends. Nested scopes share the outer one;
+    a scope that already ended (seen by a task that outlived its request) is not
+    reused, a new one is opened."""
+    scope, token = _open_manager_scope()
+    if scope is None:
+        yield
+        return
+    failed = False
+    try:
+        yield
+    except BaseException:
+        failed = True
+        raise
+    finally:
+        scope.closed = True
+        _MANAGER_SCOPE.reset(token)
+        _end_manager_sessions(scope, failed)
+
+
+class ManagerSessionScopeMiddleware:
+    """Opens a manager session scope for each HTTP request (pure ASGI, so the
+    response's background tasks run inside it too). The sessions are ended off the
+    event loop."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope.get("type") != "http":
+            await self.app(scope, receive, send)
+            return
+        manager_scope, token = _open_manager_scope()
+        if manager_scope is None:
+            await self.app(scope, receive, send)
+            return
+        failed = False
+        try:
+            await self.app(scope, receive, send)
+        except BaseException:
+            failed = True
+            raise
+        finally:
+            manager_scope.closed = True
+            _MANAGER_SCOPE.reset(token)
+            if manager_scope.sessions:
+                import anyio
+                await anyio.to_thread.run_sync(_end_manager_sessions, manager_scope, failed)
+
 
 @contextmanager
 def get_db_session():

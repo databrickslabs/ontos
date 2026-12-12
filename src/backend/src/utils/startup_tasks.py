@@ -9,7 +9,9 @@ from sqlalchemy import text
 
 from src.common.config import get_settings
 from src.common.logging import get_logger
-from src.common.database import init_db, get_session_factory, Base, engine, cleanup_db
+from src.common.database import (
+    ManagerSession, init_db, get_session_factory, Base, engine, cleanup_db,
+)
 from src.common.workspace_client import get_workspace_client
 from src.common.features import FeatureAccessLevel, APP_FEATURES, get_feature_config
 from src.common.health_status import add_health_warning, set_seed_error
@@ -455,8 +457,10 @@ def initialize_managers(app: FastAPI):
             logger.warning(f"Failed to initialize connector registry: {e}")
             # Don't fail startup if connector registry fails
 
-        # --- Initialize DB Session --- 
-        db_session = session_factory()
+        # --- Initialize DB Session ---
+        # The managers' session (#1152): one session per request (see ManagerSession);
+        # here, during startup, one for this thread, closed at the end of startup.
+        db_session = ManagerSession(session_factory)
         # Kept on app.state so a later re-initialization (POST /api/health/retry)
         # can close the session of the managers it replaces.
         app.state.manager_db_session = db_session
@@ -763,9 +767,13 @@ def initialize_managers(app: FastAPI):
         if db_session: db_session.rollback()
         add_health_warning(health, 'manager_init_failed')
     finally:
-        # Keep the DB session open for manager singletons that rely on it.
-        # It will be managed at application shutdown.
-        pass
+        # Startup runs in a manager session scope (app.py), which ends the session it
+        # used; called directly, without one, close this thread's session instead
+        if db_session is not None:
+            try:
+                db_session.close_thread_session()
+            except Exception:
+                logger.warning("Could not close the startup session of the managers", exc_info=True)
 
 async def startup_event_handler(app: FastAPI):
     """

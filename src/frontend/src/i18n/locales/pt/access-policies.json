@@ -134,7 +134,7 @@
     "incompleteRules": "Algumas regras estão incompletas",
     "offerFor": "Termos para o produto de dados",
     "offerForNone": "Não vinculada a um produto",
-    "offerForHint": "Todo Acordo firmado para este produto (solicitação de acesso aprovada) herda as proibições e obrigações desta Oferta. A própria Oferta não concede acesso a ninguém.",
+    "offerForHint": "Todo Acordo firmado para este produto (solicitação de acesso aprovada) herda as proibições e obrigações desta Oferta. A própria Oferta não concede acesso a ninguém. Suas proibições também vinculam Acordos firmados antes dela e concessões nas tabelas do produto; sem produto, vinculam todos.",
     "groups": "Grupos",
     "groupsPlaceholder": "Adicione grupos (busca no diretório quando configurada)…",
     "users": "Usuários",
@@ -372,7 +372,8 @@
       "column_mask": "Máscara de coluna",
       "row_filter": "Filtro de linha"
     },
-    "deliverBlockedSod": "Segregação de funções: você compilou ou submeteu esta versão, por isso um aprovador deve entregá-la."
+    "deliverBlockedSod": "Segregação de funções: você compilou ou submeteu esta versão, por isso um aprovador deve entregá-la.",
+    "partial": "Verificado em parte"
   },
   "ledger": {
     "hint": "Concessões que o Ontos aplicou por meio de liberações e rastreia — base para a revogação com prazo (GDPR). Concessões criadas fora do Ontos não são listadas.",
@@ -408,7 +409,10 @@
     "open": "Em aberto",
     "note": "Nota (opcional)",
     "failed": "Não foi possível cumprir o dever",
-    "done": "{{duty}} cumprido"
+    "done": "{{duty}} cumprido",
+    "partyAccepted": "{{party}}: aceito",
+    "partyWaiting": "{{party}}: ainda não aceito",
+    "partyCannot": "{{party}}: um grupo não pode aceitar — apenas um usuário nomeado"
   },
   "terms": {
     "title": "Termos de uso",
@@ -496,7 +500,7 @@
     "expiring_outside_scope": "{{count}} concessão(ões) com prazo estão fora do escopo do alvo; elas continuam rastreadas aqui até expirarem e serem revogadas",
     "foreign_target": "{{rule}}: {{target}} não é um objeto protegível do Unity Catalog nem do Snowflake — ignorado",
     "inheritance": "Herança: {{detail}}",
-    "ledger_changed": "O Registro de Concessões mudou desde que esta liberação foi compilada e a liberação enviaria agora alterações não revisadas — devolva-a para rascunho e recompile",
+    "ledger_changed": "As políticas ou o registro de concessões mudaram desde que esta versão foi aprovada, e ela agora entregaria alterações não aprovadas — devolva-a para rascunho e recompile-a",
     "live_grants_unreadable": "As concessões atuais ainda não podem ser lidas de {{system}}",
     "logical_empty": "A restrição lógica '{{operator}}' precisa de pelo menos um operando",
     "mask_overridden": "{{rule}}: a permissão da própria política substitui a máscara (conflict=perm)",
@@ -540,7 +544,7 @@
     "rule_no_target": "Um(a) {{kind}} precisa de um ativo de destino",
     "scope_entry_invalid": "A entrada de escopo '{{entry}}' não é um nome de objeto protegível de {{system}}",
     "scope_overlap": "O escopo se sobrepõe a alvo(s) {{system}} ativo(s) ou obsoleto(s): {{targets}} — aposente-os primeiro",
-    "separation_of_duties": "Uma versão não pode ser aprovada pelo seu autor ou por quem a enviou — peça a outro curador.",
+    "separation_of_duties": "Uma versão não pode ser aprovada nem ativada pelo seu autor ou por quem a enviou — peça a outro curador.",
     "snowflake_future_precedence": "{{count}} concessão(ões) futura(s) no nível do banco de dados repetida(s) em esquemas com concessões futuras próprias (o Snowflake aplica apenas as do nível de esquema nesses casos)",
     "snowflake_objects_as_tables": "Objetos Snowflake são concedidos como tabelas; liste as views na conexão do alvo ('views') para que sejam concedidas ON VIEW",
     "still_referenced": "Ainda referenciado por {{count}} versão(ões) de política: {{names}}",
@@ -571,7 +575,12 @@
     "version_exists": "A versão {{version}} já existe nesta família",
     "parent_not_active": "A política pai {{parent}} não tem versão ativa — ative-a primeiro ou deixe de herdar dela",
     "connection_user_names_collide": "user_names tem principals que diferem só em maiúsculas, ou dois principals no mesmo NAME Snowflake — associe a cada principal o seu próprio NAME",
-    "release_deliver_separation_of_duties": "Segregação de funções: o autor ou quem submeteu não pode entregar esta versão"
+    "release_deliver_separation_of_duties": "Segregação de funções: o autor ou quem submeteu não pode entregar esta versão",
+    "release_changed": "Esta versão mudou depois de aprovada — devolva-a para rascunho, recompile-a e revise-a novamente",
+    "release_not_approved": "Esta versão não tem registro do que foi aprovado — devolva-a para rascunho, recompile-a e revise-a novamente",
+    "agreement_not_active": "Esta versão provisiona um Acordo que não está mais ativo ({{names}}) — descarte-a",
+    "manage_grant": "{{rule}}: 'ontos:manage' é compilado como MANAGE — o beneficiário pode conceder e revogar privilégios nele",
+    "prohibition_target_unenforceable": "{{rule}}: {{targets}} não pode ser associado com exatidão — indique o catálogo, o esquema ou o objeto"
   },
   "profile": {
     "actions": {

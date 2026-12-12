@@ -1030,6 +1030,10 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
 
             # Update via repository
             updated_db_obj = self._repo.update(db=db_session, db_obj=db_obj, obj_in=product_update_model)
+            if 'output_ports' in product_data_dict or 'outputPorts' in product_data_dict:
+                # A port published (or a live one added): the product's Agreements extend to it (#1193).
+                from src.controller import access_agreements
+                access_agreements.on_product_ports_changed(db_session, product_id, user)
             if product_type_sent:
                 _set_product_type(db_session, updated_db_obj, product_type_value)
 

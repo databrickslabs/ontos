@@ -59,6 +59,8 @@ def securable_prefix(ref: Any) -> Optional[str]:
     return None
 
 POLICY_TYPES = ("Set", "Offer", "Agreement")
+# Doc key (not an ODRL term, never exported) marking an Offer that states a product's terms of use.
+SUBJECT_KEY = "ontos:subject"
 RULE_KINDS = ("permission", "prohibition", "obligation")
 CONFLICT_TERMS = ("perm", "prohibit", "invalid")
 SPEC_DEFAULT_CONFLICT = "invalid"
@@ -412,18 +414,46 @@ def _inherited_rules(parent: Dict[str, Any], child: Dict[str, Any], kind: str,
     return out
 
 
-def _attach_offer_duties(offer: Dict[str, Any], merged: Dict[str, Any]) -> None:
+def _offer_target_covers(target: Any, child_target: Any, collections: Optional[Dict[str, "CollectionDef"]],
+                         depth: int = 0) -> bool:
+    """Does an offered permission's target cover the child's? Asset Collections (named or inline) resolve
+    to their members. Anything that can't be decided here — a refinement, an unknown collection, a
+    non-UC reference, a child target that isn't a plain name — counts as covered: the duty attaches
+    (fail closed, #1194 review)."""
+    if target is None:
+        return True
+    if not isinstance(child_target, str) or depth > 8:
+        return True
+    if isinstance(target, dict):
+        if target.get("refinement"):
+            return True
+        if target.get("source") or target.get("uid"):
+            return _offer_target_covers(target.get("source") or target.get("uid"), child_target, collections, depth + 1)
+        members = [m for m in target.get("members") or [] if isinstance(m, str)]
+        return not members or any(_offer_target_covers(m, child_target, collections, depth + 1) for m in members)
+    if not isinstance(target, str):
+        return True
+    if target.startswith(ASSET_COLLECTION_IRI_PREFIX):
+        col = (collections or {}).get(target)
+        if col is None or col.refinement or not col.members:
+            return True
+        return any(_offer_target_covers(m, child_target, collections, depth + 1) for m in col.members)
+    if not securable_prefix(target):
+        return True
+    return _asset_ref_matches(target, child_target)
+
+
+def _attach_offer_duties(offer: Dict[str, Any], merged: Dict[str, Any],
+                         collections: Optional[Dict[str, "CollectionDef"]] = None) -> None:
     """An Offer's permission duties (attribution, acknowledging terms…) are the conditions of use:
-    they bind every permission of the child that the offered permission covers (target + action)."""
+    they bind every permission of the child on a target the offered permission covers, whatever its
+    action — a WRITE grant on an Offer that offers ``read`` still accepts the terms first (#1194 review)."""
     for op in offer.get("permission") or []:
         duties = [dict(d) for d in op.get("duty") or []]
-        target, action = op.get("target"), op.get("action")
-        if not duties or not action:
+        if not duties:
             continue
         for cp in merged.get("permission") or []:
-            ct = cp.get("target")
-            covers = target is None or (isinstance(target, str) and isinstance(ct, str) and _asset_ref_matches(target, ct))
-            if covers and cp.get("action") and action_covers(action, cp["action"]):
+            if _offer_target_covers(op.get("target"), cp.get("target"), collections):
                 existing = cp.setdefault("duty", [])
                 for d in duties:
                     if all(d.get("action") != e.get("action") for e in existing):
@@ -431,9 +461,12 @@ def _attach_offer_duties(offer: Dict[str, Any], merged: Dict[str, Any]) -> None:
 
 
 def resolve_inheritance(
-    doc: Dict[str, Any], lookup: Callable[[str], Optional[Dict[str, Any]]]
+    doc: Dict[str, Any], lookup: Callable[[str], Optional[Dict[str, Any]]],
+    asset_collections: Optional[Dict[str, "CollectionDef"]] = None,
 ) -> Tuple[Dict[str, Any], List[str]]:
-    """Merge parent policies into a normalized child (§2.9). Returns (merged, errors)."""
+    """Merge parent policies into a normalized child (§2.9). Returns (merged, errors).
+
+    ``asset_collections`` resolves collection targets of an Offer's duties (unknown ones attach)."""
     errors: List[str] = []
     merged = {k: ([dict(x) if isinstance(x, dict) else x for x in v] if isinstance(v, list) else v)
               for k, v in doc.items()}
@@ -454,7 +487,7 @@ def resolve_inheritance(
                 merged[kind] = list(merged.get(kind) or []) + _inherited_rules(parent, merged, kind, own_assignees)
             if (term_key(parent.get("type") or parent.get("@type")) == "Offer"
                     and term_key(merged.get("type") or merged.get("@type")) != "Offer"):
-                _attach_offer_duties(parent, merged)
+                _attach_offer_duties(parent, merged, asset_collections)
             for p in parent.get("profile") or []:
                 if p not in merged["profile"]:
                     merged["profile"].append(p)
@@ -659,27 +692,51 @@ def duty_party(assignee: Any) -> Optional[str]:
     return None
 
 
-def fulfilment_split(records: Any) -> Tuple[Set[str], Set[Tuple[str, str]]]:
-    """Recorded duty fulfilments as (policy-level action names, (action, party) pairs).
+def terms_hash(doc: Dict[str, Any]) -> str:
+    """A digest of what a party agrees to: the rules (inheritance resolved) and the conflict strategy.
 
-    A record carries ``action``, ``fulfilled_by`` and, for a party-keyed duty, ``party``. Records from before the
-    party was stored have none: an assignee-only duty was fulfilled by its assignee, so the party is the one who
-    fulfilled it. Anything unclear stays unfulfilled (fail closed)."""
+    Duty fulfilments are recorded against it, so editing the terms or the duties voids earlier
+    acceptances (#1195). Identity fields (uid, name, version) are left out: a new version with the
+    same terms keeps them."""
+    import hashlib
+    import json
+
+    terms = {"conflict": doc.get("conflict"), **{k: doc.get(k) or [] for k in RULE_KINDS}}
+    return hashlib.sha256(json.dumps(terms, sort_keys=True, default=str, separators=(",", ":")).encode()).hexdigest()
+
+
+def fulfilment_party(rec: Dict[str, Any]) -> str:
+    """The party a party-keyed fulfilment record unlocks (``user:<email>``), or "" when unclear."""
+    party = rec.get("party") or (("user:" + str(rec.get("fulfilled_by") or "").strip().lower())
+                                 if rec.get("fulfilled_by") else "")
+    return party if party and party != "user:" else ""
+
+
+def valid_fulfilments(records: Any, current_terms: Optional[str]) -> List[Dict[str, Any]]:
+    """The recorded fulfilments that still count: those made against the current terms.
+
+    A record made against other terms (the rules or duties were edited since), or with no terms
+    digest at all, no longer counts: the party has to fulfil it again (fail closed, #1195)."""
+    if not current_terms:
+        return []
+    return [rec for rec in records or []
+            if isinstance(rec, dict) and rec.get("action") and rec.get("terms_hash") == current_terms]
+
+
+def fulfilment_split(records: Any, current_terms: Optional[str]) -> Tuple[Set[str], Set[Tuple[str, str]]]:
+    """Recorded duty fulfilments that still count, as (policy-level action names, (action, party) pairs).
+
+    A record carries ``action``, ``fulfilled_by``, ``terms_hash`` and, for a party-keyed duty, ``party``.
+    Only records made against ``current_terms`` count (:func:`valid_fulfilments`). A record without a
+    stored party was made by its assignee, so the party is the one who fulfilled it. Anything unclear
+    stays unfulfilled (fail closed)."""
     policy: Set[str] = set()
     parties: Set[Tuple[str, str]] = set()
-    for rec in records or []:
-        if isinstance(rec, str):
-            action = term_key(rec) or rec
-            if action not in ASSIGNEE_DUTIES:  # a bare name can't say who fulfilled it: policy-level only
-                policy.add(action)
-            continue
-        if not isinstance(rec, dict) or not rec.get("action"):
-            continue
+    for rec in valid_fulfilments(records, current_terms):
         action = term_key(rec["action"]) or rec["action"]
         if action in ASSIGNEE_DUTIES:
-            party = rec.get("party") or (("user:" + str(rec.get("fulfilled_by") or "").strip().lower())
-                                         if rec.get("fulfilled_by") else "")
-            if party and party != "user:":
+            party = fulfilment_party(rec)
+            if party:
                 parties.add((action, party))
         else:
             policy.add(action)
@@ -797,6 +854,14 @@ def _securable_covers(target: str, asset: str) -> bool:
     t = target[len(prefix):].lower().split(".")
     a = asset[len(prefix):].lower().split(".")
     return len(t) <= len(a) and a[: len(t)] == t
+
+
+def _inexact_ref(ref: str) -> bool:
+    """A non-securable reference, or a wildcard other than one trailing ``.*`` (``uc:*``, ``uc:main.*.*``)."""
+    if not securable_prefix(ref):
+        return True
+    body = ref[:-2] if ref.endswith(".*") else ref
+    return "*" in body or body.endswith(":")
 
 
 def _asset_ref_matches(ref: str, asset: str) -> bool:
@@ -939,6 +1004,10 @@ class Resolver:
             return True
         if isinstance(ref, str) and ref.startswith(ASSET_COLLECTION_IRI_PREFIX):
             return self._unresolved(ref, trail, fail_closed)
+        if fail_closed and isinstance(ref, str) and _inexact_ref(ref):
+            # A prohibition whose target can't be matched exactly applies (the compiler refuses it, #1085 review).
+            trail.append(f"target {ref} can't be matched exactly — the prohibition applies (fail closed)")
+            return True
         return _asset_ref_matches(ref, req.asset)
 
 
@@ -1031,6 +1100,8 @@ def evaluate(
     void: List[str] = []
     outcomes: List[str] = []
     pending: List[str] = []
+    agreement_denies: List[RuleMatch] = []
+    agreement_access = False  # an Agreement permits (or conditionally permits) the request
 
     for pol in policies:
         uid = pol.get("uid") or "?"
@@ -1041,10 +1112,12 @@ def evaluate(
         permits: List[RuleMatch] = []
         conditionals: List[RuleMatch] = []
         prohibits: List[RuleMatch] = []
+        # An unbound term of a product's Offer binds every Agreement, not other Set policies (#1194 review);
+        # an Offer without a subject binds everyone.
+        scoped_offer = is_offer and bool(pol.get(SUBJECT_KEY))
         for kind in ("permission", "prohibition"):
             for idx, rule in enumerate(pol.get(kind) or []):
-                if is_offer and kind == "prohibition" and rule.get("assignee") is None:
-                    continue  # A product's terms bind its consumers through their Agreements.
+                scoped = scoped_offer and kind == "prohibition" and rule.get("assignee") is None
                 act = rule.get("action")
                 if not act or not action_covers(act, request.action):
                     continue
@@ -1065,7 +1138,9 @@ def evaluate(
                     continue
                 if kind == "prohibition":
                     m.effect = "prohibit"
-                    prohibits.append(m)
+                    (agreement_denies if scoped else prohibits).append(m)
+                    if scoped:
+                        m.reasons.append(f"a term of '{name}': binds every Agreement on it")
                 else:
                     done = _duties_done_for(rule, pol)
                     unmet = [d.get("action") for d in rule.get("duty") or [] if d.get("action") not in done]
@@ -1097,14 +1172,20 @@ def evaluate(
             explanation.append(f"Policy '{name}' prohibits '{request.action}'.")
         elif permits:
             outcomes.append(VERDICT_ALLOW)
+            agreement_access = agreement_access or term_key(pol.get("type") or pol.get("@type")) == "Agreement"
             explanation.append(f"Policy '{name}' permits '{request.action}'.")
         elif conditionals:
+            agreement_access = agreement_access or term_key(pol.get("type") or pol.get("@type")) == "Agreement"
             outcomes.append(VERDICT_CONDITIONAL)
             for c in conditionals:
                 pending.extend(d for d in c.pending_duties if d not in pending)
             explanation.append(f"Policy '{name}' permits '{request.action}' once duties are fulfilled: "
                                f"{', '.join(pending)}.")
 
+    if agreement_denies and agreement_access:
+        outcomes.append(VERDICT_DENY)
+        for m in agreement_denies:
+            explanation.append(f"Policy '{m.policy_name}' prohibits '{request.action}' for every Agreement on its subject.")
     if VERDICT_DENY in outcomes:
         verdict = VERDICT_DENY
     elif VERDICT_ALLOW in outcomes:

@@ -126,6 +126,10 @@ function KV({ label, value }: { label: string; value?: React.ReactNode }) {
   );
 }
 
+/** Not known to be in sync, but nothing found out of sync either: unknown, not drift. */
+const partialOnly = (live: LiveDiffReport): boolean =>
+  !!live.partial && !live.missing.length && !live.unmanaged.length && !live.stale.length;
+
 export default function AccessPolicyReleaseDetails() {
   const { releaseId } = useParams<{ releaseId: string }>();
   const { t } = useTranslation(['access-policies', 'common']);
@@ -447,8 +451,12 @@ export default function AccessPolicyReleaseDetails() {
           <CardHeader>
             <CardTitle className="flex items-center gap-2 text-lg">
               <Radar className="h-5 w-5" /> {t('access-policies:releases.liveState')}
-              <Badge variant={live.in_sync ? 'secondary' : 'destructive'}>
-                {live.in_sync ? t('access-policies:releases.inSync') : t('access-policies:releases.drift')}
+              <Badge variant={live.in_sync ? 'secondary' : partialOnly(live) ? 'outline' : 'destructive'}>
+                {live.in_sync
+                  ? t('access-policies:releases.inSync')
+                  : partialOnly(live)
+                    ? t('access-policies:releases.partial')
+                    : t('access-policies:releases.drift')}
               </Badge>
             </CardTitle>
             <CardDescription>

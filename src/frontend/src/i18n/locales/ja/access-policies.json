@@ -134,7 +134,7 @@
     "incompleteRules": "一部のルールが不完全です",
     "offerFor": "データプロダクトの利用条件",
     "offerForNone": "プロダクトに紐づけられていません",
-    "offerForHint": "このプロダクトについて締結されたすべてのアグリーメント（承認済みのアクセスリクエスト）は、このオファーの禁止事項と義務を継承します。オファー自体は誰にもアクセスを付与しません。",
+    "offerForHint": "このプロダクトについて締結されたすべてのアグリーメント（承認済みのアクセスリクエスト）は、このオファーの禁止事項と義務を継承します。オファー自体は誰にもアクセスを付与しません。その禁止事項は、以前に締結されたアグリーメントやプロダクトのテーブルへの付与にも適用されます。プロダクトがない場合は全員に適用されます。",
     "groups": "グループ",
     "groupsPlaceholder": "グループを追加（設定時はディレクトリを検索）…",
     "users": "ユーザー",
@@ -372,7 +372,8 @@
       "column_mask": "列マスク",
       "row_filter": "行フィルター"
     },
-    "deliverBlockedSod": "職務分掌: このリリースを作成または提出したため、承認者が配信する必要があります。"
+    "deliverBlockedSod": "職務分掌: このリリースを作成または提出したため、承認者が配信する必要があります。",
+    "partial": "一部のみ確認済み"
   },
   "ledger": {
     "hint": "リリースと追跡を通じて Ontos が適用した付与。期限付き（GDPR）の取り消しの基準になります。Ontos の外で作成された付与は表示されません。",
@@ -408,7 +409,10 @@
     "open": "未完了",
     "note": "メモ（任意）",
     "failed": "履行義務を果たせませんでした",
-    "done": "{{duty}} を履行しました"
+    "done": "{{duty}} を履行しました",
+    "partyAccepted": "{{party}}: 承諾済み",
+    "partyWaiting": "{{party}}: 未承諾",
+    "partyCannot": "{{party}}: グループは承諾できません — 承諾できるのは個々のユーザーのみです"
   },
   "terms": {
     "title": "利用規約",
@@ -496,7 +500,7 @@
     "expiring_outside_scope": "期限付きの付与 {{count}} 件がターゲットのスコープ外にあります。期限が切れて取り消されるまで、ここで追跡され続けます",
     "foreign_target": "{{rule}}: {{target}} は Unity Catalog または Snowflake のセキュリティ対象ではないため、スキップしました",
     "inheritance": "継承: {{detail}}",
-    "ledger_changed": "このリリースのコンパイル後に付与台帳が変更されており、このままではレビューされていない変更が配信されます — 下書きに戻して再コンパイルしてください",
+    "ledger_changed": "このリリースの承認後にポリシーまたは付与台帳が変更されており、このままでは承認されていない変更が配信されます — 下書きに戻して再コンパイルしてください",
     "live_grants_unreadable": "{{system}} からライブの付与をまだ読み取れません",
     "logical_empty": "論理制約 '{{operator}}' には少なくとも1つのオペランドが必要です",
     "mask_overridden": "{{rule}}: ポリシー自身の許可がマスクを上書きします（conflict=perm）",
@@ -540,7 +544,7 @@
     "rule_no_target": "{{kind}}には対象アセットが必要です",
     "scope_entry_invalid": "スコープのエントリ '{{entry}}' は {{system}} のセキュリティ対象名ではありません",
     "scope_overlap": "スコープがアクティブまたは非推奨の {{system}} ターゲットと重複しています: {{targets}} — 先にそれらを廃止してください",
-    "separation_of_duties": "バージョンは作成者または提出者が承認することはできません — 別のスチュワードに依頼してください。",
+    "separation_of_duties": "バージョンは作成者または提出者が承認または有効化することはできません — 別のスチュワードに依頼してください。",
     "snowflake_future_precedence": "データベースレベルの将来の付与 {{count}} 件が、独自の将来の付与を持つスキーマで重複しています（Snowflake ではスキーマレベルのものだけが適用されます）",
     "snowflake_objects_as_tables": "Snowflake のオブジェクトはテーブルとして付与されます。ビューは ON VIEW で付与されるよう、ターゲットの接続設定（'views'）に列挙してください",
     "still_referenced": "{{count}} 件のポリシーバージョンからまだ参照されています: {{names}}",
@@ -571,7 +575,12 @@
     "version_exists": "バージョン {{version}} はこのファミリーにすでに存在します",
     "parent_not_active": "親ポリシー {{parent}} に有効なバージョンがありません。先に有効化するか、継承を外してください",
     "connection_user_names_collide": "user_names に大文字小文字だけが異なるプリンシパル、または同じ Snowflake NAME を指す 2 つのプリンシパルがあります。プリンシパルごとに別の NAME を割り当ててください",
-    "release_deliver_separation_of_duties": "職務分掌: 作成者または提出者はこのリリースを配信できません"
+    "release_deliver_separation_of_duties": "職務分掌: 作成者または提出者はこのリリースを配信できません",
+    "release_changed": "このリリースは承認後に変更されました — 下書きに戻し、再コンパイルして、もう一度レビューしてください",
+    "release_not_approved": "このリリースには承認内容の記録がありません — 下書きに戻し、再コンパイルして、もう一度レビューしてください",
+    "agreement_not_active": "このリリースは有効でなくなったアグリーメント（{{names}}）をプロビジョニングします — 破棄してください",
+    "manage_grant": "{{rule}}: 'ontos:manage' は MANAGE にコンパイルされます — 付与先はその権限を付与・取り消しできます",
+    "prohibition_target_unenforceable": "{{rule}}: {{targets}} は正確に照合できません — カタログ、スキーマ、またはオブジェクトを指定してください"
   },
   "profile": {
     "actions": {

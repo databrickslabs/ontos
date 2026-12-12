@@ -134,7 +134,7 @@
     "incompleteRules": "Sommige regels zijn onvolledig",
     "offerFor": "Voorwaarden voor dataproduct",
     "offerForNone": "Niet gekoppeld aan een product",
-    "offerForHint": "Elke overeenkomst die voor dit product is gesloten (goedgekeurd toegangsverzoek) erft de verboden en verplichtingen van dit aanbod. Een aanbod zelf verleent niemand toegang.",
+    "offerForHint": "Elke overeenkomst die voor dit product is gesloten (goedgekeurd toegangsverzoek) erft de verboden en verplichtingen van dit aanbod. Een aanbod zelf verleent niemand toegang. De verboden gelden ook voor eerder gesloten overeenkomsten en voor toekenningen op de tabellen van het product; zonder product gelden ze voor iedereen.",
     "groups": "Groepen",
     "groupsPlaceholder": "Groepen toevoegen (directory-zoekopdracht indien geconfigureerd)…",
     "users": "Gebruikers",
@@ -372,7 +372,8 @@
       "column_mask": "Kolommasker",
       "row_filter": "Rijfilter"
     },
-    "deliverBlockedSod": "Functiescheiding: u heeft deze release samengesteld of ingediend, dus een goedkeurder moet hem uitleveren."
+    "deliverBlockedSod": "Functiescheiding: u heeft deze release samengesteld of ingediend, dus een goedkeurder moet hem uitleveren.",
+    "partial": "Deels gecontroleerd"
   },
   "ledger": {
     "hint": "Rechten die Ontos via releases heeft toegepast en volgt — de basis voor tijdgebonden (GDPR) intrekking. Buiten Ontos aangemaakte rechten worden niet getoond.",
@@ -408,7 +409,10 @@
     "open": "Open",
     "note": "Opmerking (optioneel)",
     "failed": "Kon de plicht niet vervullen",
-    "done": "{{duty}} vervuld"
+    "done": "{{duty}} vervuld",
+    "partyAccepted": "{{party}}: geaccepteerd",
+    "partyWaiting": "{{party}}: nog niet geaccepteerd",
+    "partyCannot": "{{party}}: een groep kan niet accepteren — alleen een benoemde gebruiker"
   },
   "terms": {
     "title": "Gebruiksvoorwaarden",
@@ -496,7 +500,7 @@
     "expiring_outside_scope": "{{count}} tijdgebonden recht(en) vallen buiten het bereik van het doel; ze blijven hier gevolgd totdat ze verlopen en worden ingetrokken",
     "foreign_target": "{{rule}}: {{target}} is geen Unity Catalog- of Snowflake-securable — overgeslagen",
     "inheritance": "Overerving: {{detail}}",
-    "ledger_changed": "Het Grant-register is gewijzigd sinds deze release is gecompileerd en de release zou nu onbeoordeelde wijzigingen opleveren — zet hem terug naar concept en compileer opnieuw",
+    "ledger_changed": "Het beleid of het toekenningsregister is gewijzigd sinds deze release is goedgekeurd, en de release zou nu niet-goedgekeurde wijzigingen uitleveren — zet hem terug naar concept en compileer opnieuw",
     "live_grants_unreadable": "Live rechten kunnen nog niet vanaf {{system}} worden gelezen",
     "logical_empty": "De logische beperking '{{operator}}' heeft minstens één operand nodig",
     "mask_overridden": "{{rule}}: de eigen machtiging van het beleid heeft voorrang op het masker (conflict=perm)",
@@ -540,7 +544,7 @@
     "rule_no_target": "Een {{kind}} heeft een doel-asset nodig",
     "scope_entry_invalid": "Bereikitem '{{entry}}' is geen {{system}}-securablenaam",
     "scope_overlap": "Het bereik overlapt met actieve of verouderde {{system}}-doelen: {{targets}} — stel ze eerst buiten gebruik",
-    "separation_of_duties": "Een versie kan niet worden goedgekeurd door de auteur of indiener — vraag een andere steward.",
+    "separation_of_duties": "Een versie kan niet worden goedgekeurd of geactiveerd door de auteur of indiener — vraag een andere steward.",
     "snowflake_future_precedence": "{{count}} toekomstig(e) recht(en) op databaseniveau herhaald op schema's met eigen toekomstige rechten (Snowflake past daar alleen die op schemaniveau toe)",
     "snowflake_objects_as_tables": "Snowflake-objecten worden als tabellen toegekend; vermeld views in de verbinding van het doel ('views') zodat ze ON VIEW worden toegekend",
     "still_referenced": "Nog in gebruik door {{count}} beleidsversie(s): {{names}}",
@@ -571,7 +575,12 @@
     "version_exists": "Versie {{version}} bestaat al in deze familie",
     "parent_not_active": "Het bovenliggende beleid {{parent}} heeft geen actieve versie — activeer het eerst of erf er niet meer van",
     "connection_user_names_collide": "user_names bevat principals die alleen in hoofdletters verschillen, of twee principals op dezelfde Snowflake-NAME — koppel elk principal aan zijn eigen NAME",
-    "release_deliver_separation_of_duties": "Functiescheiding: de auteur of indiener kan deze release niet uitleveren"
+    "release_deliver_separation_of_duties": "Functiescheiding: de auteur of indiener kan deze release niet uitleveren",
+    "release_changed": "Deze release is na de goedkeuring gewijzigd — zet hem terug naar concept, compileer opnieuw en laat hem opnieuw beoordelen",
+    "release_not_approved": "Van deze release is niet vastgelegd wat er is goedgekeurd — zet hem terug naar concept, compileer opnieuw en laat hem opnieuw beoordelen",
+    "agreement_not_active": "Deze release richt een overeenkomst in die niet meer actief is ({{names}}) — verwijder hem",
+    "manage_grant": "{{rule}}: 'ontos:manage' wordt MANAGE — de ontvanger kan er rechten op toekennen en intrekken",
+    "prohibition_target_unenforceable": "{{rule}}: {{targets}} is niet exact te koppelen — noem de catalogus, het schema of het object"
   },
   "profile": {
     "actions": {

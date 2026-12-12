@@ -220,7 +220,8 @@ async def get_semantic_models(
         # Add database models first
         for m in db_models:
             entry = m.model_dump()
-            entry['is_system'] = (m.created_by or '') == 'system@startup'
+            # DB rows keep their usual row actions, so they stay in the main list.
+            entry['is_system'] = False
             entry['required'] = False
             combined.append(entry)
 
@@ -228,8 +229,6 @@ async def get_semantic_models(
         # switched off (and therefore missing from the graph) still shows up.
         graph_by_name = {tax.name: tax for tax in graph_taxonomies if tax.source_type == 'file'}
         for name in bundled_names:
-            if name in db_model_names or name in db_model_names_sanitized:
-                continue
             combined.append(_bundled_model_entry(manager, name, graph_by_name.get(name), disabled_bundled))
 
         # Add graph-based taxonomies that aren't in the database
@@ -327,9 +326,10 @@ def _resync_concept_search(request: Request, manager: SemanticModelsManager, bef
         after = {item.id: item for item in manager.get_search_index_items()}
         for item_id in before.keys() - after.keys():
             search_manager.remove_item(item_id)
-        added = [after[i] for i in after.keys() - before.keys()]
-        if added:
-            search_manager.upsert_items(added)
+        # New entries, and ones whose content changed (a concept in several sources).
+        changed = [item for item_id, item in after.items() if before.get(item_id) != item]
+        if changed:
+            search_manager.upsert_items(changed)
     except Exception:
         logger.warning("Could not update concept search entries after a source toggle", exc_info=True)
 
@@ -551,13 +551,13 @@ async def update_semantic_model(
     """Update a semantic model (e.g., toggle enabled status)"""
     
     try:
-        search_before = {item.id: item for item in manager.get_search_index_items()}
+        patch = update_data.model_dump(exclude_unset=True)
         bundled_name = model_id[len('file-'):] if model_id.startswith('file-') else None
         if bundled_name is not None and bundled_name in manager.bundled_taxonomy_names():
             # Bundled ontology: only `enabled` can change.
-            patch = update_data.model_dump(exclude_unset=True)
             if set(patch) != {'enabled'} or patch['enabled'] is None:
                 raise HTTPException(status_code=400, detail="Only 'enabled' can be changed on a bundled ontology")
+            search_before = {item.id: item for item in manager.get_search_index_items()}
             try:
                 manager.set_bundled_taxonomy_enabled(bundled_name, bool(patch['enabled']))
             except ValueError as ve:
@@ -576,6 +576,11 @@ async def update_semantic_model(
                 details={"model_id": model_id, "updates": patch},
             )
             return {"model": entry, "message": "Semantic model updated successfully"}
+
+        # Only an enable toggle changes what the search holds.
+        search_before = (
+            {item.id: item for item in manager.get_search_index_items()} if 'enabled' in patch else None
+        )
 
         # Update the model
         try:
@@ -597,7 +602,8 @@ async def update_semantic_model(
         
         # Rebuild graph to reflect enabled/disabled status and sync asset types
         _rebuild_and_sync_asset_types(request, db, manager)
-        _resync_concept_search(request, manager, search_before)
+        if search_before is not None:
+            _resync_concept_search(request, manager, search_before)
         
         # Audit log success
         audit_manager.log_action(
@@ -1478,10 +1484,11 @@ async def get_knowledge_collections(
 ) -> dict:
     """Get all knowledge collections (glossaries, taxonomies, ontologies)."""
     try:
+        # Sources that are switched off keep their records but are not listed.
         if hierarchical:
-            collections = manager.get_collections_with_hierarchy()
+            collections = manager.get_collections_with_hierarchy(include_switched_off=False)
         else:
-            collections = manager.get_collections()
+            collections = manager.get_collections(include_switched_off=False)
         return {'collections': collections}
     except Exception as e:
         logger.error(f"Error retrieving collections: {e}", exc_info=True)

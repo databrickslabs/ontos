@@ -326,26 +326,22 @@ class SemanticModelsManager(SearchableAsset):
     def bundled_taxonomy_display_name(self, name: str) -> Optional[str]:
         """Title of a bundled ontology read from its file, for one that is
         switched off and so has no context in the graph to take it from."""
-        cache = self._bundled_titles
-        if name not in cache:
-            title = None
-            path = self._data_dir / "taxonomies" / f"{name}.ttl"
-            try:
-                g = Graph()
-                g.parse(path.as_posix(), format="turtle")
-                title = best_display_title_from_graph(g)
-            except Exception:
-                logger.debug("Could not read the title of bundled ontology %s", name, exc_info=True)
-            cache[name] = title
-        return cache[name]
-
-    def disabled_bundled_taxonomies(self) -> set:
-        """Stems of the bundled ontologies that are switched off."""
+        if name in self._bundled_titles:
+            return self._bundled_titles[name]
+        path = self._data_dir / "taxonomies" / f"{name}.ttl"
         try:
-            raw = app_settings_repo.get_by_key(self._db, DISABLED_BUNDLED_TAXONOMIES_KEY)
-        except Exception as e:
-            logger.warning(f"Could not read disabled bundled ontologies: {e}")
-            return set()
+            g = Graph()
+            g.parse(path.as_posix(), format="turtle")
+            title = best_display_title_from_graph(g)
+        except Exception:
+            logger.debug("Could not read the title of bundled ontology %s", name, exc_info=True)
+            return None
+        self._bundled_titles[name] = title
+        return title
+
+    def _read_disabled_bundled(self) -> set:
+        """Stored stems of switched-off bundled ontologies. Raises on a database error."""
+        raw = app_settings_repo.get_by_key(self._db, DISABLED_BUNDLED_TAXONOMIES_KEY)
         if not raw:
             return set()
         try:
@@ -355,7 +351,22 @@ class SemanticModelsManager(SearchableAsset):
             return set()
         if not isinstance(names, list):
             return set()
-        return {n for n in names if isinstance(n, str)} - REQUIRED_BUNDLED_TAXONOMIES
+        return {n for n in names if isinstance(n, str)}
+
+    def disabled_bundled_taxonomies(self) -> set:
+        """Stems of the bundled ontologies that are switched off. Only names of
+        files that still ship count, and never a required one."""
+        try:
+            stored = self._read_disabled_bundled()
+        except Exception as e:
+            logger.warning(f"Could not read disabled bundled ontologies: {e}")
+            # The singleton session would otherwise stay in a failed transaction.
+            try:
+                self._db.rollback()
+            except Exception:
+                logger.debug("Rollback after the failed read also failed", exc_info=True)
+            return set()
+        return (stored & set(self.bundled_taxonomy_names())) - REQUIRED_BUNDLED_TAXONOMIES
 
     def set_bundled_taxonomy_enabled(self, name: str, enabled: bool) -> bool:
         """Switch a bundled ontology on or off. The caller rebuilds the graph.
@@ -363,11 +374,13 @@ class SemanticModelsManager(SearchableAsset):
         Returns False when ``name`` is not a bundled ontology. Raises ValueError
         for one the app needs (``REQUIRED_BUNDLED_TAXONOMIES``).
         """
-        if name not in self.bundled_taxonomy_names():
+        bundled = self.bundled_taxonomy_names()
+        if name not in bundled:
             return False
         if name in REQUIRED_BUNDLED_TAXONOMIES:
             raise ValueError(f"The bundled ontology '{name}' is required and cannot be disabled.")
-        disabled = self.disabled_bundled_taxonomies()
+        # Read strictly: on a read error, saving would drop the other choices.
+        disabled = self._read_disabled_bundled() & set(bundled)
         if enabled:
             disabled.discard(name)
         else:
@@ -3898,11 +3911,14 @@ class SemanticModelsManager(SearchableAsset):
     # KNOWLEDGE COLLECTION CRUD
     # ========================================================================
 
-    def get_collections(self) -> List[Dict[str, Any]]:
+    def get_collections(self, include_switched_off: bool = True) -> List[Dict[str, Any]]:
         """Get all knowledge collections with hierarchy information.
         
         Collections are stored as triples in the urn:meta:sources context.
         Returns a flat list; use parent_collection_iri to build hierarchy.
+        ``include_switched_off=False`` leaves out the collections of sources
+        that are switched off (disabled models, bundled ontologies switched off);
+        the listing uses it, lookups by IRI keep the default.
         """
         from src.models.ontology import KnowledgeCollection, CollectionType, ScopeLevel, SourceType
         
@@ -3921,8 +3937,9 @@ class SemanticModelsManager(SearchableAsset):
             collection_iris = set()
             for subj in context.subjects(RDF.type, ONTOS.KnowledgeCollection):
                 collection_iris.add(str(subj))
-            # A switched-off source keeps its collection record; don't list it.
-            collection_iris -= self._get_disabled_context_names()
+            # A switched-off source keeps its collection record.
+            if not include_switched_off:
+                collection_iris -= self._get_disabled_context_names()
 
             for coll_iri in collection_iris:
                 coll_uri = URIRef(coll_iri)
@@ -6995,12 +7012,12 @@ class SemanticModelsManager(SearchableAsset):
     # COLLECTION HIERARCHY
     # ========================================================================
 
-    def get_collections_with_hierarchy(self) -> List[Dict[str, Any]]:
+    def get_collections_with_hierarchy(self, include_switched_off: bool = True) -> List[Dict[str, Any]]:
         """Get collections organized as a hierarchy tree.
         
         Returns root collections with nested child_collections arrays.
         """
-        all_collections = self.get_collections()
+        all_collections = self.get_collections(include_switched_off=include_switched_off)
         
         # Build lookup map
         by_iri = {c["iri"]: c for c in all_collections}

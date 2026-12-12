@@ -136,15 +136,16 @@ export default function RunConfigDialog({
         get<SelectableContext[]>('/api/term-mappings/contexts'),
         get<string[]>('/api/term-mappings/shipped-contexts'),
       ]);
-      if (res.error) throw new Error(res.error);
-      const contexts = Array.isArray(res.data) ? res.data : [];
-      setModels(contexts);
       // Shipped taxonomies switched off in Settings → RDF Sources aren't offered.
-      // If the list can't be read, offer them all as before.
+      // If the list can't be read, offer them all (the server still rejects a
+      // switched-off one).
       const shipped = !shippedRes.error && Array.isArray(shippedRes.data)
         ? SHIPPED_OPT_IN_CONTEXTS.filter((o) => shippedRes.data!.includes(o.value))
         : SHIPPED_OPT_IN_CONTEXTS;
       setShippedOptions(shipped);
+      if (res.error) throw new Error(res.error);
+      const contexts = Array.isArray(res.data) ? res.data : [];
+      setModels(contexts);
       // Out-of-the-box ergonomics: when the user has zero customer schemes,
       // pre-check the Databricks shipped taxonomy so "Create run" is immediately
       // useful for demos / first-time exploration. They can still uncheck it.

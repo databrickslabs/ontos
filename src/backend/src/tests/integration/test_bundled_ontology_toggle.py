@@ -121,6 +121,12 @@ def test_bundled_ontologies_are_listed_as_system(client: TestClient, smm):
 def test_switching_a_bundled_ontology_off_and_on(client: TestClient, smm, db_session):
     manager, search = smm
     assert "odcs-ontology" in _grouped(client)
+
+    def odcs_hits():
+        hits = client.get("/api/semantic-models/search", params={"q": "Contract Thing"}).json()["results"]
+        return [h for h in hits if h["concept"]["source_context"] == "odcs-ontology"]
+
+    assert odcs_hits(), "the concept search finds the shipped concept while it is on"
     assert "urn:taxonomy:odcs-ontology" in available_shipped_contexts(manager)
 
     r = _patch(client, "file-odcs-ontology", {"enabled": False})
@@ -135,11 +141,12 @@ def test_switching_a_bundled_ontology_off_and_on(client: TestClient, smm, db_ses
     # Gone from the concept list, concept search, collections and term mapping.
     assert "odcs-ontology" not in _grouped(client)
     assert "ontos-ontology" in _grouped(client)
-    hits = client.get("/api/semantic-models/search", params={"q": "Contract Thing"}).json()["results"]
-    assert not [h for h in hits if h["concept"]["source_context"] == "odcs-ontology"]
+    assert not odcs_hits()
     colls = client.get("/api/knowledge/collections").json()
     colls = colls.get("collections", colls) if isinstance(colls, dict) else colls
     assert "urn:taxonomy:odcs-ontology" not in [c["iri"] for c in colls]
+    # ... but a lookup by IRI still finds its record.
+    assert manager.get_collection("urn:taxonomy:odcs-ontology") is not None
     assert "urn:taxonomy:odcs-ontology" not in available_shipped_contexts(manager)
 
     # Its concepts left the global search.
@@ -153,6 +160,7 @@ def test_switching_a_bundled_ontology_off_and_on(client: TestClient, smm, db_ses
     assert r.status_code == 200, r.text
     assert "odcs-ontology" in _grouped(client)
     assert "glossary-term::http://example.org/odcs#ContractThing" in search.upserted
+    assert odcs_hits()
     assert _models(client)["file-odcs-ontology"]["enabled"] is True
 
 
@@ -187,3 +195,46 @@ def test_switched_off_shipped_taxonomy_is_rejected_for_a_run(smm, db_session):
             tm.create_run(db_session, payload=payload, created_by="tester")
     finally:
         manager.set_bundled_taxonomy_enabled("odcs-ontology", True)
+
+
+def test_stale_switched_off_names_are_ignored(smm, db_session):
+    manager, _ = smm
+    app_settings_repo.set(
+        db_session, DISABLED_BUNDLED_TAXONOMIES_KEY, '["no-longer-shipped", "ontos-ontology", "odcs-ontology"]'
+    )
+    assert manager.disabled_bundled_taxonomies() == {"odcs-ontology"}
+
+
+def test_a_read_error_does_not_wipe_the_other_choices(smm, db_session, monkeypatch):
+    manager, _ = smm
+    manager.set_bundled_taxonomy_enabled("odcs-ontology", False)
+
+    def boom(*a, **k):
+        raise RuntimeError("db down")
+
+    monkeypatch.setattr(app_settings_repo, "get_by_key", boom)
+    # A toggle refuses to save over the stored list ...
+    with pytest.raises(RuntimeError):
+        manager.set_bundled_taxonomy_enabled("odcs-ontology", True)
+    monkeypatch.undo()
+    assert manager.disabled_bundled_taxonomies() == {"odcs-ontology"}
+
+    # ... while listing degrades to "nothing switched off" (and rolls back).
+    monkeypatch.setattr(app_settings_repo, "get_by_key", boom)
+    assert manager.disabled_bundled_taxonomies() == set()
+
+
+def test_inline_suggest_rejects_a_switched_off_shipped_taxonomy(smm, db_session):
+    from src.controller.term_mapping_manager import TermMappingManager
+    from src.models.term_mappings import InlineSuggestRequest
+
+    manager, _ = smm
+    manager.set_bundled_taxonomy_enabled("odcs-ontology", False)
+    tm = TermMappingManager(manager)
+    payload = InlineSuggestRequest(
+        source_entity_type="data_contract",
+        source_entity_id="dc-1",
+        include_shipped=["urn:taxonomy:odcs-ontology"],
+    )
+    with pytest.raises(ValueError, match="switched off"):
+        tm.suggest_inline(db_session, payload=payload)

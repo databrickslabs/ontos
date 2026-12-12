@@ -416,8 +416,11 @@ const RoleFormDialog: React.FC<RoleFormDialogProps> = ({
     // overrides of the role (they keep its id, #1453, and show the new name after a rename)
     useEffect(() => {
         if (!pendingRename || !initialRole) return;
+        // A cancelled confirmation drops its answer, so it can't fill a later one
+        let stale = false;
         get<{ team_overrides: number }>(`/api/settings/roles/${initialRole.id}/usage`)
             .then((res) => {
+                if (stale) return;
                 if (res.error || !res.data) throw new Error(res.error || 'no usage data');
                 const lines: string[] = [];
                 const groups = initialRole.assigned_groups?.length ?? 0;
@@ -429,7 +432,8 @@ const RoleFormDialog: React.FC<RoleFormDialogProps> = ({
                 }
                 setRenameUsage(lines);
             })
-            .catch(() => setRenameUsage([t('common:roleRename.usageUnavailable')]));
+            .catch(() => { if (!stale) setRenameUsage([t('common:roleRename.usageUnavailable')]); });
+        return () => { stale = true; };
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [pendingRename, initialRole]);
 

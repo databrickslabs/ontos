@@ -1,6 +1,7 @@
 from typing import List, Optional
 from uuid import UUID
 
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 from sqlalchemy.exc import IntegrityError
 
@@ -98,13 +99,16 @@ class BusinessRolesManager:
         return {"current": current, "past": query.filter(BusinessOwnerDb.is_active.is_(False)).count()}
 
     def get_workflow_usage(self, db: Session, *, role_id: UUID) -> List[dict]:
-        """Workflows with a step that references this business role (by its ``business:<id>`` token)."""
+        """Workflows with a step that references this business role (by its ``business:<id>`` token).
+
+        Case-insensitive: a workflow save accepts the id in upper or lower case hex
+        (``_BUSINESS_ROLE_REF``), so the token is matched either way."""
         from src.db_models.process_workflows import WorkflowStepDb, ProcessWorkflowDb
 
         rows = (
             db.query(ProcessWorkflowDb.id, ProcessWorkflowDb.name)
             .join(WorkflowStepDb, WorkflowStepDb.workflow_id == ProcessWorkflowDb.id)
-            .filter(WorkflowStepDb.config.contains(f"business:{role_id}"))
+            .filter(func.lower(WorkflowStepDb.config).contains(f"business:{str(role_id).lower()}"))
             .distinct()
             .order_by(ProcessWorkflowDb.name, ProcessWorkflowDb.id)
             .all()

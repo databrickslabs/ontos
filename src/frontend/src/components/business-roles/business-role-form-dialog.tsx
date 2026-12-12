@@ -99,9 +99,12 @@ export function BusinessRoleFormDialog({
   // What a rename touches: the active owner assignments and the workflows that use the role
   useEffect(() => {
     if (!pendingRename || !role) return;
+    // A cancelled confirmation drops its answer, so it can't fill a later one
+    let stale = false;
     get<{ owner_assignments: number; past_owner_assignments: number; workflows: { id: string; name: string }[] }>(
       `/api/business-roles/${role.id}/usage`,
     ).then((res) => {
+      if (stale) return;
       if (res.error || !res.data) throw new Error(res.error || 'no usage data');
       // Both counts: a rename changes how the past assignments read too
       const lines: string[] = [
@@ -115,7 +118,8 @@ export function BusinessRoleFormDialog({
         }));
       }
       setRenameUsage(lines);
-    }).catch(() => setRenameUsage([t('common:roleRename.usageUnavailable')]));
+    }).catch(() => { if (!stale) setRenameUsage([t('common:roleRename.usageUnavailable')]); });
+    return () => { stale = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pendingRename, role]);
 

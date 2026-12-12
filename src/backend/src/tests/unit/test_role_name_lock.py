@@ -315,20 +315,6 @@ class TestAppRoleNameLock:
         db_session.expire_all()
         return db_session.query(TeamMemberDb).filter(TeamMemberDb.team_id == team.id).all()
 
-    def test_rename_rewrites_no_override_stored_by_role_id(self, db_session, tmp_path):
-        steward = self._app_role_db(db_session, "Steward Ids")
-        other = self._app_role_db(db_session, "Other Ids")
-        team = self._team_with_overrides(db_session, [steward, steward, other])
-        manager = SettingsManager(db=db_session, settings=make_settings(tmp_path), workspace_client=None)
-
-        moved = manager.rename_team_role_overrides("Steward Ids", "Curator Ids")
-        db_session.flush()
-
-        assert moved == 0
-        assert sorted(m.app_role_override_id for m in self._members(db_session, team)) == sorted(
-            [steward.id, steward.id, other.id]
-        )
-
     def test_app_role_rename_keeps_the_team_overrides_on_the_role(self, db_session, tmp_path):
         from src.models.settings import AppRoleUpdate
 

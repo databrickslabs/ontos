@@ -176,9 +176,26 @@ class TestWorkflowSaveLocksBusinessRoles:
         assert _business_role_refs([{"recipients": ["business:not-a-uuid"]}]) == set()
 
     def test_existing_role_passes_and_is_locked_key_share(self, db_session):
-        role = _role(db_session)
+        from sqlalchemy import event
 
-        process_workflow_repo._lock_business_roles(db_session, {role.id})
+        role = _role(db_session)
+        locks = []
+
+        def _capture(state):
+            for_update = getattr(state.statement, "_for_update_arg", None)
+            if for_update is not None:
+                locks.append(for_update)
+
+        event.listen(db_session, "do_orm_execute", _capture)
+        try:
+            # No error: the referenced role exists
+            assert process_workflow_repo._lock_business_roles(db_session, {role.id}) is None
+        finally:
+            event.remove(db_session, "do_orm_execute", _capture)
+
+        assert len(locks) == 1
+        assert locks[0].key_share is True
+        assert locks[0].read is False
 
     def test_new_reference_to_a_deleted_role_is_refused(self, db_session):
         missing = uuid.uuid4()

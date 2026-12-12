@@ -183,13 +183,13 @@ class TestDeleteAgainstOwnerAssignment:
 
 class TestDeleteAgainstWorkflowSave:
 
-    def _workflow(self, role_id: uuid.UUID) -> ProcessWorkflowCreate:
+    def _workflow(self, role_id: uuid.UUID, *, ref: str | None = None) -> ProcessWorkflowCreate:
         return ProcessWorkflowCreate(
             name=f'Notify {role_id.hex[:6]}',
             trigger=WorkflowTrigger(type=TriggerType.ON_CREATE),
             steps=[WorkflowStepCreate(
                 step_id='notify', name='Notify', step_type=StepType.NOTIFICATION,
-                config={'recipients': [f'business:{role_id}']}, order=0,
+                config={'recipients': [ref or f'business:{role_id}']}, order=0,
             )],
         )
 
@@ -227,3 +227,21 @@ class TestDeleteAgainstWorkflowSave:
 
         assert exc_info.value.params['workflows'] == [{'id': str(wf_id), 'name': wf_name}]
         assert exc_info.value.params['owner_assignments'] == 0
+
+    def test_reference_saved_with_an_uppercase_id_is_seen_by_the_delete(self, db):
+        # The save accepts upper case hex; Postgres LIKE is case-sensitive, so the
+        # delete check must lower both sides or it deletes the role under the step.
+        role_id = _committed_role(db.sessions)
+        with db.sessions() as s:
+            wf = process_workflow_repo.create(
+                s, self._workflow(role_id, ref=f'business:{str(role_id).upper()}'),
+            )
+            s.commit()
+            wf_id, wf_name = wf.id, wf.name
+
+        with db.sessions() as s:
+            assert BusinessRolesManager().get_workflow_usage(s, role_id=role_id) == [
+                {'id': str(wf_id), 'name': wf_name},
+            ]
+            with pytest.raises(BusinessRoleInUseError):
+                BusinessRolesManager().delete_role(s, role_id=role_id)

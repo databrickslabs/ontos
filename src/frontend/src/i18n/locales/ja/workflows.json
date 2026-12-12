@@ -390,6 +390,7 @@
     "titleFallback": "承認または却下",
     "descriptionFallback": "承認または却下の判断理由を入力してください。",
     "requestDetails": "リクエストの詳細",
+    "details": "詳細",
     "adjustTerms": "承認条件を調整",
     "durationDays": "期間（日）",
     "permissionLevel": "権限レベル",

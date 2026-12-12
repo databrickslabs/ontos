@@ -48,6 +48,11 @@ afterEach(async () => {
   await i18n.changeLanguage('en');
 });
 
+/** The request details beyond the summary sit behind the "Details" toggle. */
+async function openDetails() {
+  fireEvent.click(await screen.findByRole('button', { name: /^(Details|Detalhes)$/ }));
+}
+
 describe('WorkflowApprovalResponseDialog default texts', () => {
   it('shows the shipped texts in Portuguese', async () => {
     await i18n.changeLanguage('pt');
@@ -97,6 +102,7 @@ describe('WorkflowApprovalResponseDialog request details', () => {
         <WorkflowApprovalResponseDialog isOpen onOpenChange={() => {}} payload={statusChange as never} />
       </MemoryRouter>,
     );
+    await openDetails();
 
     expect(await screen.findByText('Status solicitado')).toBeInTheDocument();
     expect(screen.getByText('ID do produto')).toBeInTheDocument();
@@ -118,6 +124,7 @@ describe('WorkflowApprovalResponseDialog request details', () => {
         <WorkflowApprovalResponseDialog isOpen onOpenChange={() => {}} payload={statusChange as never} />
       </MemoryRouter>,
     );
+    await openDetails();
 
     expect(await screen.findByText('Requested status')).toBeInTheDocument();
     expect(screen.getByText('Deprecated')).toBeInTheDocument();
@@ -141,6 +148,7 @@ describe('WorkflowApprovalResponseDialog workflow name', () => {
         <WorkflowApprovalResponseDialog isOpen onOpenChange={() => {}} payload={request('Status Change Request') as never} />
       </MemoryRouter>,
     );
+    await openDetails();
 
     expect(await screen.findByText('Solicitação de mudança de status')).toBeInTheDocument();
     expect(screen.queryByText('Status Change Request')).not.toBeInTheDocument();
@@ -153,6 +161,7 @@ describe('WorkflowApprovalResponseDialog workflow name', () => {
         <WorkflowApprovalResponseDialog isOpen onOpenChange={() => {}} payload={request('EU status changes') as never} />
       </MemoryRouter>,
     );
+    await openDetails();
 
     expect(await screen.findByText('EU status changes')).toBeInTheDocument();
   });

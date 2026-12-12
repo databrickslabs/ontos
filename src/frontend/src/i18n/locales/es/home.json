@@ -251,7 +251,8 @@
       "actions": "Acciones"
     },
     "approveDenyRequest": "Aprobar/Denegar solicitud",
-    "approveDenyWorkflow": "Aprobar/Denegar solicitud de flujo de trabajo"
+    "approveDenyWorkflow": "Aprobar/Denegar solicitud de flujo de trabajo",
+    "reviewButton": "Revisar"
   },
   "marketplace": {
     "welcome": "Hola",

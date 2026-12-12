@@ -251,7 +251,8 @@
       "actions": "Aktionen"
     },
     "approveDenyRequest": "Anfrage genehmigen/ablehnen",
-    "approveDenyWorkflow": "Workflow-Anfrage genehmigen/ablehnen"
+    "approveDenyWorkflow": "Workflow-Anfrage genehmigen/ablehnen",
+    "reviewButton": "Prüfen"
   },
   "marketplace": {
     "welcome": "Hallo",

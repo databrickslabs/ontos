@@ -20,7 +20,8 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
-import { Loader2, Check, XCircle, ExternalLink } from 'lucide-react';
+import { Loader2, Check, XCircle, ExternalLink, ChevronDown } from 'lucide-react';
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import { useApi } from '@/hooks/use-api';
 import { useToast } from '@/hooks/use-toast';
 import { useIsOntosAdmin } from '@/hooks/use-is-ontos-admin';
@@ -88,6 +89,8 @@ interface WorkflowApprovalResponseDialogProps {
 const SKIP_KEYS = new Set([
   'can_clarify', 'entity_id', 'entity_type', 'underlying_entity_id', 'underlying_entity_type',
   'request_id', 'workspace_id', 'execution_id', 'workflow_id',
+  // Shown as the raw JSON block under "Details", not as a row
+  'full_payload',
 ]);
 
 /**
@@ -106,6 +109,8 @@ export function withReplacementName(fullPayload: Record<string, unknown>): Recor
 interface DetailRow {
   label: string;
   value: React.ReactNode;
+  /** Shown in the summary; the other rows sit behind "Details". */
+  summary?: boolean;
 }
 
 function buildDetailRows(
@@ -117,7 +122,7 @@ function buildDetailRows(
   const rows: DetailRow[] = [];
 
   if (payload.requester_email) {
-    rows.push({ label: t('common:labels.requester'), value: payload.requester_email });
+    rows.push({ label: t('common:labels.requester'), value: payload.requester_email, summary: true });
   }
 
   if (payload.on_behalf_of) {
@@ -143,6 +148,7 @@ function buildDetailRows(
     const resourceText = `${typeLabel} · ${displayName}`;
     rows.push({
       label: t('workflows:approvalResponse.rows.resource'),
+      summary: true,
       value: detailPath ? (
         <RouterLink
           to={detailPath}
@@ -159,16 +165,16 @@ function buildDetailRows(
   }
 
   if (payload.permission_level) {
-    rows.push({ label: t('common:labels.permission'), value: payload.permission_level });
+    rows.push({ label: t('common:labels.permission'), value: payload.permission_level, summary: true });
   }
 
   if (typeof payload.requested_duration_days === 'number') {
     const d = payload.requested_duration_days;
-    rows.push({ label: t('workflows:approvalResponse.rows.duration'), value: t('workflows:approvalResponse.days', { count: d }) });
+    rows.push({ label: t('workflows:approvalResponse.rows.duration'), value: t('workflows:approvalResponse.days', { count: d }), summary: true });
   }
 
   if (payload.reason) {
-    rows.push({ label: t('workflows:approvalResponse.rows.reason'), value: payload.reason });
+    rows.push({ label: t('workflows:approvalResponse.rows.reason'), value: payload.reason, summary: true });
   }
 
   if (payload.workflow_message) {
@@ -264,11 +270,13 @@ export default function WorkflowApprovalResponseDialog({
   const [reason, setReason] = useState('');
   const [grantedDays, setGrantedDays] = useState<number | ''>(payload?.requested_duration_days ?? '');
   const [grantedPermission, setGrantedPermission] = useState<string>(payload?.permission_level ?? '');
+  const [detailsOpen, setDetailsOpen] = useState(false);
 
   useEffect(() => {
     if (isOpen) {
       setGrantedDays(payload?.requested_duration_days ?? '');
       setGrantedPermission(payload?.permission_level ?? '');
+      setDetailsOpen(false);
     }
   }, [isOpen, payload]);
 
@@ -450,6 +458,9 @@ export default function WorkflowApprovalResponseDialog({
     defaultText(config.description) ?? t('workflows:approvalResponse.descriptionFallback');
 
   const detailRows = payload ? buildDetailRows(payload, () => onOpenChange(false), t, defaultText) : [];
+  const summaryRows = detailRows.filter((row) => row.summary);
+  const extraRows = detailRows.filter((row) => !row.summary);
+  const rawPayload = payload?.full_payload ? JSON.stringify(payload.full_payload, null, 2) : null;
 
   return (
     <Dialog open={isOpen} onOpenChange={onOpenChange}>
@@ -468,20 +479,45 @@ export default function WorkflowApprovalResponseDialog({
                 (definition + many rows) doesn't overflow the viewport. Header
                 and action buttons stay pinned outside this container. */}
             <div className="flex-1 overflow-y-auto space-y-4 px-1 -mx-1">
-            {detailRows.length > 0 && (
+            {summaryRows.length > 0 && (
               <div className="rounded-md border bg-muted/30 p-3 space-y-1.5">
                 <div className="text-xs font-medium text-muted-foreground uppercase tracking-wide">
                   {t('workflows:approvalResponse.requestDetails')}
                 </div>
                 <dl className="grid grid-cols-[auto,1fr] gap-x-3 gap-y-1 text-sm">
-                  {detailRows.map((row) => (
+                  {summaryRows.map((row) => (
                     <div key={row.label} className="contents">
                       <dt className="text-muted-foreground">{row.label}</dt>
-                      <dd className="break-words">{row.value}</dd>
+                      <dd className="break-words min-w-0">{row.value}</dd>
                     </div>
                   ))}
                 </dl>
               </div>
+            )}
+            {(extraRows.length > 0 || rawPayload) && (
+              <Collapsible open={detailsOpen} onOpenChange={setDetailsOpen}>
+                <CollapsibleTrigger className="flex items-center gap-1 text-xs font-medium text-muted-foreground uppercase tracking-wide hover:text-foreground">
+                  <ChevronDown className={`h-3.5 w-3.5 transition-transform ${detailsOpen ? 'rotate-180' : ''}`} />
+                  {t('workflows:approvalResponse.details')}
+                </CollapsibleTrigger>
+                <CollapsibleContent className="mt-2 space-y-3">
+                  {extraRows.length > 0 && (
+                    <dl className="grid grid-cols-[auto,1fr] gap-x-3 gap-y-1 text-sm">
+                      {extraRows.map((row) => (
+                        <div key={row.label} className="contents">
+                          <dt className="text-muted-foreground">{row.label}</dt>
+                          <dd className="break-words min-w-0">{row.value}</dd>
+                        </div>
+                      ))}
+                    </dl>
+                  )}
+                  {rawPayload && (
+                    <pre className="max-h-48 overflow-auto whitespace-pre-wrap break-all rounded bg-muted p-2 text-xs">
+                      {rawPayload}
+                    </pre>
+                  )}
+                </CollapsibleContent>
+              </Collapsible>
             )}
             {(payload?.requested_duration_days != null || payload?.permission_level) && (
               <div className="rounded-md border p-3 space-y-3">

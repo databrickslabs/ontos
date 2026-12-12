@@ -15,9 +15,7 @@ os.environ.setdefault('APP_AUDIT_LOG_DIR', _tempfile.gettempdir())
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine, event
 from sqlalchemy.orm import Session, sessionmaker
-from sqlalchemy.pool import StaticPool  # For in-memory SQLite persistence
 from unittest.mock import MagicMock
 import tempfile
 import shutil
@@ -31,7 +29,6 @@ from src.controller.settings_manager import SettingsManager
 from src.controller.authorization_manager import AuthorizationManager
 from src.controller.data_domains_manager import DataDomainManager  # Add this
 from src.repositories.data_domain_repository import DataDomainRepository  # Add this
-from databricks.sdk import WorkspaceClient # For mocking
 from src.common.authorization import get_user_details_from_sdk
 from src.common.manager_dependencies import get_data_domain_manager  # Add this
 from src.models.users import UserInfo
@@ -42,6 +39,7 @@ from src.models.data_products import DataProduct
 # Import all DB models so SQLAlchemy knows about them when creating tables
 from src.db_models.data_domains import DataDomain  # Add this
 from src.db_models.settings import AppRoleDb  # Already created by settings fixture but good to be explicit
+from src.tests.fixture_support import build_test_settings, make_sqlite_test_engine, new_mock_workspace_client
 import uuid
 from sqlalchemy.ext.compiler import compiles
 from sqlalchemy.sql import sqltypes
@@ -62,31 +60,7 @@ def _uuid_as_char32_on_sqlite(type_, compiler, **kw):
 
 # In-memory SQLite database for testing
 # IMPORTANT: Use a single shared connection to persist schema across test functions
-SQLALCHEMY_DATABASE_URL = "sqlite:///:memory:"
-
-# Create a new engine for SQLite
-test_engine = create_engine(
-    SQLALCHEMY_DATABASE_URL, 
-    connect_args={"check_same_thread": False}, # check_same_thread is needed for SQLite
-    poolclass=StaticPool  # Use a single connection for in-memory SQLite
-)
-
-
-# pysqlite starts its transaction lazily, at the first write: a savepoint
-# (``begin_nested``) taken before it is then the outermost transaction, and its
-# release commits past the test's rollback, leaking rows into later tests.
-# SQLAlchemy's recipe: let SQLAlchemy emit BEGIN itself. The one connection is
-# shared (StaticPool): a second session opened during a test joins the
-# transaction already open on it, as it did before.
-@event.listens_for(test_engine, "connect")
-def _sqlite_no_implicit_begin(dbapi_connection, _record):
-    dbapi_connection.isolation_level = None
-
-
-@event.listens_for(test_engine, "begin")
-def _sqlite_begin(connection):
-    if not connection.connection.dbapi_connection.in_transaction:
-        connection.exec_driver_sql("BEGIN")
+test_engine = make_sqlite_test_engine()
 
 
 TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=test_engine)
@@ -174,24 +148,7 @@ def db_session(setup_test_database): # Depends on the session-scoped setup
 
 @pytest.fixture(scope="function")
 def mock_workspace_client():
-    mock_client = MagicMock(spec=WorkspaceClient)
-    # Configure default return values for methods that might be called during setup or basic tests
-    # For example, if settings_manager.get_job_clusters() is called via settings_manager.get_settings()
-    mock_client.clusters.list.return_value = [] # No clusters by default
-
-    # Mock catalog operations
-    mock_client.catalogs.list.return_value = []
-    mock_client.schemas.list.return_value = []
-    mock_client.tables.list.return_value = []
-
-    # Mock job operations
-    mock_client.jobs.list.return_value = []
-    mock_client.jobs.get.return_value = MagicMock()
-
-    # Mock workspace operations
-    mock_client.workspace.list.return_value = []
-
-    return mock_client
+    return new_mock_workspace_client()
 
 
 @pytest.fixture(scope="function")
@@ -239,24 +196,7 @@ def verify_audit_log(db_session: Session):
 
 @pytest.fixture(scope="function")
 def test_settings(temp_audit_log_dir: str) -> Settings:
-    # Create a Settings instance with minimal viable test data
-    # Adjust these values as necessary for your application's needs
-    return Settings(
-        DATABRICKS_HOST="https://test-databricks.com",
-        DATABRICKS_WAREHOUSE_ID="test_warehouse_id",
-        DATABRICKS_CATALOG="test_catalog",
-        DATABRICKS_SCHEMA="test_schema",
-        DATABRICKS_VOLUME="test_volume",
-        DATABRICKS_TOKEN="test_token_val", # Even if optional, good to have a mock value
-        APP_AUDIT_LOG_DIR=temp_audit_log_dir, # Use temp dir for tests
-        APP_ADMIN_DEFAULT_GROUPS='["test_admins"]', # JSON string
-        ENV="TEST",
-        DEBUG=True,
-        # Provide other required fields from your Settings model or ones with impactful defaults
-        # For example, if PGHOST is used conditionally, provide it or ensure logic handles its absence
-        PGHOST="localhost_test_db", # Or None if that's handled
-        # Ensure all fields without defaults in Pydantic Settings model are covered
-    )
+    return build_test_settings(temp_audit_log_dir)
 
 
 @pytest.fixture(scope="function")

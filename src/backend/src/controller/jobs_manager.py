@@ -944,7 +944,15 @@ class JobsManager(ThreadBoundDb):
         return notification.id
 
     def _monitor_job_progress(self, run_id: int, job_name: str, notification_id: str):
-        """Monitor job progress and update notification."""
+        """Monitor job progress and update notification (a thread of its own: the
+        manager session it uses is scoped to the monitoring run, #1152)."""
+        from src.common.database import manager_session_scope
+
+        with manager_session_scope():
+            self._monitor_job_progress_run(run_id, job_name, notification_id)
+
+    def _monitor_job_progress_run(self, run_id: int, job_name: str, notification_id: str):
+        """The body of ``_monitor_job_progress``."""
         try:
             while True:
                 try:

@@ -88,7 +88,7 @@ from src.routes import (
 
 from src.common.database import (
     ManagerSessionScopeMiddleware, SQLAlchemySession, get_session_factory, init_db,
-    manager_session_scope,
+    ManagerSession, manager_session_scope,
 )
 from src.controller.data_products_manager import DataProductsManager
 from src.controller.data_asset_reviews_manager import DataAssetReviewManager
@@ -689,6 +689,11 @@ def _close_replaced_manager_session(old_session) -> None:
     open (``idle in transaction``, holding its locks) until the process exits.
     """
     if old_session is None or old_session is getattr(app.state, "manager_db_session", None):
+        return
+    if isinstance(old_session, ManagerSession):
+        # Per-request sessions end with their requests (#1152); close those the old
+        # managers opened outside a scope
+        old_session.dispose()
         return
     try:
         old_session.rollback()

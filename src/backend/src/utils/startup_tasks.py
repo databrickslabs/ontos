@@ -767,8 +767,8 @@ def initialize_managers(app: FastAPI):
         if db_session: db_session.rollback()
         add_health_warning(health, 'manager_init_failed')
     finally:
-        # The managers open a session per request from here on: close the one
-        # startup used (its work is committed above; anything left is rolled back)
+        # Startup runs in a manager session scope (app.py), which ends the session it
+        # used; called directly, without one, close this thread's session instead
         if db_session is not None:
             try:
                 db_session.close_thread_session()

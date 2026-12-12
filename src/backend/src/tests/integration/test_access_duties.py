@@ -334,3 +334,37 @@ def test_extending_an_agreement_to_a_published_port_keeps_accepted_terms(policie
     assert access_agreements.on_product_ports_changed(db_session, product_id, OWNER) == [agreement]
     assert access_agreements.open_duties(db_session, agreement) == []
     assert sorted(g["securable_name"] for g in _select(policies, db_session)) == ["main.sales.orders", "main.sales.returns"]
+
+
+def test_isaac_review_party_duty_edge_cases(policies, db_session: Session):
+    """#1777 review: a metadata edit of an older policy isn't refused (only a terms edit is); an inherited duty is
+    reported by validate and blocks activation even when the parent was a draft at save; a blank assignee counts
+    as none; a dict action doesn't crash the check."""
+    from src.common import odrl
+    from src.models.access_policies import AccessPolicyUpdate
+
+    # Older policy (written before the rule) — a name change still saves.
+    legacy = policies.create(db_session, KIND_POLICY, AccessPolicyCreate(
+        name="Legacy", policy_type="Set", rules={"permission": [
+            {"target": "uc:main.sales", "action": "read", "assignee": "group:g", "duty": [{"action": "ontos:recertify"}]}]}), OWNER)
+    legacy.body = policies._normalize_rules("Set", legacy.conflict, [], {"permission": [
+        {"target": "uc:main.sales", "action": "read", "assignee": "group:g", "duty": _ACK}]})
+    db_session.flush()
+    assert policies.update(db_session, KIND_POLICY, legacy.id, AccessPolicyUpdate(name="Legacy renamed"), OWNER).name == "Legacy renamed"
+    assert "party_duty_needs_user" in {p.code for p in policies.activation_problems(db_session, KIND_POLICY, legacy)}
+
+    # A draft parent isn't resolved at save; once active, validate reports the inherited duty and activation refuses.
+    offer = policies.create(db_session, KIND_POLICY, AccessPolicyCreate(
+        name="Draft terms", policy_type="Offer",
+        rules={"permission": [{"target": "uc:main.sales", "action": "read", "assigner": f"user:{OWNER}", "duty": _ACK}]}), OWNER)
+    child = policies.create(db_session, KIND_POLICY, AccessPolicyCreate(
+        name="Group deal", policy_type="Agreement", inherit_from=[offer.uid],
+        rules={"permission": [{"target": "uc:main.sales.orders", "action": "read", "assigner": f"user:{OWNER}",
+                               "assignee": "group:contractors"}]}), OWNER)
+    _activate(policies, db_session, offer)
+    issues = policies.validate_body(db_session, "Agreement", child.conflict, [offer.uid], child.body)
+    assert "party_duty_needs_user" in {i["code"] for i in issues if i["severity"] == "error"}
+    assert "party_duty_needs_user" in {p.code for p in policies.activation_problems(db_session, KIND_POLICY, child)}
+
+    assert odrl.party_duty_issues({"permission": [{"assignee": "  ", "duty": _ACK}]}) == []
+    assert odrl.party_duty_issues({"permission": [{"assignee": "group:g", "duty": [{"action": {"x": 1}}]}]}) == []

@@ -707,11 +707,12 @@ def party_duty_issues(doc: Dict[str, Any]) -> List[Issue]:
     issues: List[Issue] = []
     for i, r in enumerate(doc.get("permission") or []):
         assignee = r.get("assignee")
-        if assignee is None or duty_party(assignee):
+        if assignee is None or (isinstance(assignee, str) and not assignee.strip()) or duty_party(assignee):
             continue
         for j, d in enumerate(r.get("duty") or []):
             act = d.get("action") if isinstance(d, dict) else None
-            if (term_key(act) or act) in ASSIGNEE_DUTIES:
+            key = term_key(act) if act is not None else None
+            if (key or (act if isinstance(act, str) else None)) in ASSIGNEE_DUTIES:
                 issues.append(Issue(
                     "error", f"permission[{i}].duty[{j}]",
                     f"'{act}' can only be fulfilled by a user, but the permission is assigned to "

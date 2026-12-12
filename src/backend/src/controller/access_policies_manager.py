@@ -287,6 +287,13 @@ class AccessPoliciesManager:
             if not repo_for(KIND_POLICY).get_family_by_uid(db, parent):
                 issues.append({"severity": "error", "path": "inheritFrom", "message": f"Parent policy {parent} not found",
                                "code": "parent_not_found", "params": {"parent": parent}})
+        if inherit_from:
+            # Inherited consumer-side duties on a group / SP (#1777): only visible on the resolved terms.
+            seen = {(i["code"], i["path"]) for i in issues}
+            resolved = SimpleNamespace(uid=None, name="x", version="", subject_entity_id=None, policy_type=policy_type,
+                                       conflict=conflict, inherit_from=inherit_from, body=body)
+            issues.extend(i.to_dict() for i in odrl.party_duty_issues(self._terms_doc(db, resolved)[0])
+                          if (i.code, i.path) not in seen)
         if conflict == odrl.SPEC_DEFAULT_CONFLICT:
             issues.append({"severity": "warning", "path": "conflict",
                            "message": "conflict=invalid voids the whole policy if any permission and prohibition clash",
@@ -451,7 +458,9 @@ class AccessPoliciesManager:
                 row.subject_entity_type, row.subject_entity_id = subj["subject_entity_type"], subj["subject_entity_id"]
             if "rules" in data and data["rules"] is not None:
                 row.body = self._normalize_rules(row.policy_type, row.conflict, row.inherit_from or [], data["rules"])
-            self._refuse_party_duties(db, row)
+            if any(data.get(k) is not None for k in ("rules", "inherit_from", "policy_type")):
+                # Only when the terms are edited: a metadata edit of an older policy isn't refused (activation is).
+                self._refuse_party_duties(db, row)
             if terms_before and odrl.terms_hash(self._terms_doc(db, row)[0]) != terms_before:
                 # Fulfilments are recorded against the terms: edited terms or duties have to be accepted again.
                 self._log_timeline(db, kind, row.id, "The terms changed: earlier duty fulfilments and acceptances "

@@ -328,7 +328,8 @@ class PostgresBackend(SearchBackend):
         from src.repositories import search_repository
         with self._session_factory() as db:
             return search_repository.indexed_types(db)
-    def bm25_rank(self, query, *, type_filter=None, filters=None, allowed_features=None,
+
+    def bm25_rank(self, query, *, type_filter=None, filters=None, allowed_features,
                   limit=100) -> List[Tuple[str, float]]:
         """BM25 ranked list (lakebase engine only, else ``[]``); input for hybrid fusion (#1061).
         Off unless ``SEARCH_BM25_ENABLED``: then nothing is queried and the result is ``[]``."""
@@ -438,7 +439,9 @@ class PostgresBackend(SearchBackend):
                         logger.info("Search reconcile: another replica holds the lock; skipping.")
                         return {**stats, "status": "skipped"}
                     try:
-                        self._reconcile_sources(repo, list(sources), is_indexable, batch_size, stats)
+                        self._reconcile_sources(
+                            repo, list(sources), is_indexable, batch_size, stats,
+                        )
                         # BM25 corpus statistics are fixed at index build time; refresh them after
                         # loading rows (no-op off the lakebase engine).
                         # BM25 statistics follow the corpus: refresh when documents were added or
@@ -504,7 +507,8 @@ class PostgresBackend(SearchBackend):
         from src.repositories import search_repository as repo
         while True:
             with PostgresBackend._dirty_lock:
-                dirty, dirty_types = PostgresBackend._dirty or {}, PostgresBackend._dirty_types or {}
+                dirty = PostgresBackend._dirty or {}
+                dirty_types = PostgresBackend._dirty_types or {}
                 if not (dirty or dirty_types):
                     PostgresBackend._dirty = PostgresBackend._dirty_types = None
                     return

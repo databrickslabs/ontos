@@ -139,7 +139,9 @@ def _available(db) -> frozenset[str]:
     return frozenset(r[0] for r in db.execute(text("SELECT name FROM pg_available_extensions")))
 
 
-def prepare_engine(session_factory: Callable, requested: str, *, bm25_enabled: bool = False) -> SearchEngine:
+def prepare_engine(
+    session_factory: Callable, requested: str, *, bm25_enabled: bool = False,
+) -> SearchEngine:
     """Create usable portable extensions, pick the engine, ensure its indexes.
 
     Idempotent; safe on every startup and across replicas. Missing privileges,
@@ -158,7 +160,9 @@ def prepare_engine(session_factory: Callable, requested: str, *, bm25_enabled: b
         if ext in installed or ext not in available:
             continue
         # CASCADE: lakebase_vector requires pgvector's ``vector`` extension.
-        _try_ddl(session_factory, f"CREATE EXTENSION IF NOT EXISTS {ext} CASCADE", f"extension {ext}")
+        _try_ddl(
+            session_factory, f"CREATE EXTENSION IF NOT EXISTS {ext} CASCADE", f"extension {ext}",
+        )
     with session_factory() as db:
         installed = _installed(db)
 
@@ -214,7 +218,8 @@ def _ensure_search_indexes(session_factory: Callable, engine: SearchEngine) -> N
             # writes other replicas keep making to search_documents.
             _create_index_concurrently(
                 session_factory, name,
-                f"CREATE INDEX CONCURRENTLY IF NOT EXISTS {name} ON search_documents USING lakebase_bm25 ({col})",
+                f"CREATE INDEX CONCURRENTLY IF NOT EXISTS {name} "
+                f"ON search_documents USING lakebase_bm25 ({col})",
             )
         # Lakebase guidance for text-search tables: VACUUM (which refreshes BM25
         # statistics) should follow inserts at a fixed threshold, not a growing one.
@@ -225,7 +230,9 @@ def _ensure_search_indexes(session_factory: Callable, engine: SearchEngine) -> N
         )
 
 
-def refresh_bm25_statistics(session_factory: Callable, engine: Optional[SearchEngine]) -> Dict[str, Any]:
+def refresh_bm25_statistics(
+    session_factory: Callable, engine: Optional[SearchEngine],
+) -> Dict[str, Any]:
     """Rebuild the BM25 indexes so their corpus statistics (IDF, average length)
     reflect the current rows. BM25 statistics are computed at index build time,
     so run this after a bulk load (the startup reconcile) or on a schedule.
@@ -245,7 +252,7 @@ def refresh_bm25_statistics(session_factory: Callable, engine: Optional[SearchEn
                 out[name] = None
             # An interrupted REINDEX CONCURRENTLY leaves an INVALID <name>_ccnew copy
             # that still costs a write on every upsert; drop any such leftovers.
-            _drop_invalid_indexes(session_factory, f"{name}_ccnew%")
+            _drop_invalid_indexes(session_factory, f"{name}_ccnew")
     logger.info(f"BM25 statistics refreshed: {out}")
     return out
 
@@ -260,22 +267,24 @@ def _autocommit(session_factory: Callable):
         yield conn.execution_options(isolation_level="AUTOCOMMIT")
 
 
-def _drop_invalid_indexes(session_factory: Callable, name_pattern: str) -> List[str]:
+def _drop_invalid_indexes(session_factory: Callable, name_prefix: str) -> List[str]:
     """Drop INVALID indexes (failed/interrupted CONCURRENTLY builds) in the current
-    schema whose name matches ``name_pattern`` (LIKE). Returns the dropped names."""
+    schema whose name starts with ``name_prefix``. Returns the dropped names.
+    A prefix match, not LIKE: ``_`` in index names is a wildcard in LIKE."""
     dropped: List[str] = []
     try:
         with _autocommit(session_factory) as conn:
             names = [r[0] for r in conn.execute(text(
                 "SELECT c.relname FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid "
                 "JOIN pg_namespace n ON n.oid = c.relnamespace "
-                "WHERE n.nspname = current_schema() AND NOT i.indisvalid AND c.relname LIKE :p"
-            ), {"p": name_pattern})]
+                "WHERE n.nspname = current_schema() AND NOT i.indisvalid "
+                "AND left(c.relname, length(:p)) = :p"
+            ), {"p": name_prefix})]
             for name in names:
                 conn.execute(text(f"DROP INDEX CONCURRENTLY IF EXISTS {_qident(name)}"))
                 dropped.append(name)
     except Exception as e:  # pragma: no cover - environment dependent
-        logger.warning(f"Could not clean up invalid indexes matching {name_pattern}: {e}")
+        logger.warning(f"Could not clean up invalid indexes starting with {name_prefix}: {e}")
     if dropped:
         logger.warning(f"Dropped invalid search indexes: {dropped}")
     return dropped

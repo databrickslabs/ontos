@@ -35,6 +35,13 @@ def _config():
     return SearchConfigLoader(config_path=_YAML).load(force_reload=True)
 
 
+# Every feature the seeds use: BM25 calls must name what the caller may see (#1094 review).
+ALL_FEATURES = [
+    "assets", "compliance", "data-contracts", "data-products", "glossary", "projects",
+    "semantic-models",
+]
+
+
 @pytest.fixture()
 def pg():
     if not _PG_URL:
@@ -72,13 +79,17 @@ def test_field_tsv_columns_exist_and_pg_has_no_bm25_list(pg):
             "WHERE table_name = 'search_documents' AND table_schema = current_schema()"
         ))}
         repo.upsert_documents(db, ITEMS)
-        tsv = db.execute(text("SELECT title_tsv::text FROM search_documents WHERE id = 'product::1'")).scalar()
+        tsv = db.execute(
+            text("SELECT title_tsv::text FROM search_documents WHERE id = 'product::1'")
+        ).scalar()
     assert {"title_tsv", "description_tsv", "aux_tsv"} <= cols
     assert "churn" in tsv and "custom" in tsv  # english stems
     engine = prepare_engine(pg, "auto", bm25_enabled=True)
     assert engine.name == "pg" and not engine.has_bm25
     with pg() as db:
-        assert repo.bm25_rank(db, "customer churn", config=_config(), engine=engine) == []
+        assert repo.bm25_rank(
+            db, "customer churn", config=_config(), engine=engine, allowed_features=ALL_FEATURES,
+        ) == []
 
 
 # ------------------------------------------------------- lakebase engine
@@ -99,13 +110,20 @@ def test_lakebase_engine_builds_one_bm25_index_per_field(lakebase):
 def test_bm25_ranks_by_relevance_with_stemming(lakebase):
     factory, engine = lakebase
     with factory() as db:
-        churn = repo.bm25_rank(db, "customer churn", config=_config(), engine=engine)
-        stemmed = repo.bm25_rank(db, "churning customers", config=_config(), engine=engine)
-        prefix = repo.bm25_rank(db, "cust", config=_config(), engine=engine)
+        churn = repo.bm25_rank(
+            db, "customer churn", config=_config(), engine=engine, allowed_features=ALL_FEATURES,
+        )
+        stemmed = repo.bm25_rank(
+            db, "churning customers", config=_config(), engine=engine,
+            allowed_features=ALL_FEATURES,
+        )
+        prefix = repo.bm25_rank(
+            db, "cust", config=_config(), engine=engine, allowed_features=ALL_FEATURES,
+        )
     assert churn[0][0] == "product::1"                 # both terms in the title
     assert all(s > 0 for _, s in churn)
     assert _ids(stemmed)[:2] == _ids(churn)[:2]        # stems match
-    assert prefix == []                                # whole words only (keyword search keeps prefixes)
+    assert prefix == []  # whole words only (keyword search keeps prefixes)
 
 
 @needs_lakebase
@@ -121,8 +139,12 @@ def test_settings_boosts_change_the_bm25_order(lakebase):
         if "description" in at.fields:
             at.fields["description"].boost = 10.0
     with factory() as db:
-        by_title = repo.bm25_rank(db, "customer", config=base, engine=engine)
-        by_desc = repo.bm25_rank(db, "customer", config=desc_heavy, engine=engine)
+        by_title = repo.bm25_rank(
+            db, "customer", config=base, engine=engine, allowed_features=ALL_FEATURES,
+        )
+        by_desc = repo.bm25_rank(
+            db, "customer", config=desc_heavy, engine=engine, allowed_features=ALL_FEATURES,
+        )
     # "Orders Contract" mentions customer only in its description.
     assert _ids(by_desc).index("contract::4") < _ids(by_title).index("contract::4")
 
@@ -132,10 +154,17 @@ def test_bm25_applies_filters_permissions_and_disabled_types(lakebase):
     factory, engine = lakebase
     config = _config()
     with factory() as db:
-        products = repo.bm25_rank(db, "customer", config=config, engine=engine, type_filter="data-product")
-        allowed = repo.bm25_rank(db, "customer", config=config, engine=engine, allowed_features=["data-contracts"])
+        products = repo.bm25_rank(
+            db, "customer", config=config, engine=engine, allowed_features=ALL_FEATURES,
+            type_filter="data-product",
+        )
+        allowed = repo.bm25_rank(
+            db, "customer", config=config, engine=engine, allowed_features=["data-contracts"],
+        )
         config.asset_types["data-contract"].enabled = False
-        no_contracts = repo.bm25_rank(db, "customer", config=config, engine=engine)
+        no_contracts = repo.bm25_rank(
+            db, "customer", config=config, engine=engine, allowed_features=ALL_FEATURES,
+        )
     assert products and all(i.startswith("product::") for i in _ids(products))
     assert allowed and all(i.startswith("contract::") for i in _ids(allowed))
     assert not any(i.startswith("contract::") for i in _ids(no_contracts))
@@ -147,7 +176,9 @@ def test_keyword_results_are_unchanged_on_the_lakebase_engine(lakebase):
     factory, engine = lakebase
     with factory() as db:
         for q in ("customer", "customer churn", "cust", "orders contract"):
-            assert repo.search(db, q, config=_config(), engine=engine) == repo.search(db, q, config=_config())
+            assert repo.search(db, q, config=_config(), engine=engine) == repo.search(
+                db, q, config=_config(),
+            )
 
 
 @needs_lakebase
@@ -159,12 +190,16 @@ def test_bm25_statistics_are_stale_until_refreshed(lakebase):
 
     def score_of(doc_id):
         with factory() as db:
-            return dict(repo.bm25_rank(db, "churn", config=_config(), engine=engine, limit=1000))[doc_id]
+            return dict(repo.bm25_rank(
+                db, "churn", config=_config(), engine=engine,
+                allowed_features=ALL_FEATURES, limit=1000,
+            ))[doc_id]
 
     before = score_of("product::1")
     filler = [
         SearchIndexItem(id=f"product::bulk{n}", type="data-product", feature_id="data-products",
-                        title=f"Churn report {n}", description="churn churn", link="/", tags=[], extra_data={})
+                        title=f"Churn report {n}", description="churn churn", link="/",
+                        tags=[], extra_data={})
         for n in range(300)
     ]
     with factory() as db:
@@ -175,7 +210,8 @@ def test_bm25_statistics_are_stale_until_refreshed(lakebase):
 
     assert stale == pytest.approx(before, rel=1e-6)
     assert fresh < before
-    assert set(timings) == set(BM25_INDEXES.values()) and all(t is not None for t in timings.values())
+    assert set(timings) == set(BM25_INDEXES.values())
+    assert all(t is not None for t in timings.values())
 
 
 @needs_lakebase
@@ -184,11 +220,16 @@ def test_reconcile_refreshes_bm25_statistics(lakebase):
     backend = PostgresBackend(factory, config_provider=_config, bm25_enabled=True)
     backend.engine = engine
     extra = SearchIndexItem(id="product::new", type="data-product", feature_id="data-products",
-                            title="Customer Churn Forecast", description="", link="/", tags=[], extra_data={})
-    stats = backend.reconcile([("All", lambda: ITEMS + [extra])], is_indexable=lambda it: bool(it.feature_id))
+                            title="Customer Churn Forecast", description="", link="/",
+                            tags=[], extra_data={})
+    stats = backend.reconcile(
+        [("All", lambda: ITEMS + [extra])], is_indexable=lambda it: bool(it.feature_id),
+    )
     assert stats["status"] == "done" and stats["inserted"] == 1
     assert set(stats["bm25_refresh"]) == set(BM25_INDEXES.values())
-    assert backend.bm25_rank("customer churn")[0][0] in ("product::1", "product::new")
+    assert backend.bm25_rank("customer churn", allowed_features=ALL_FEATURES)[0][0] in (
+        "product::1", "product::new",
+    )
 
 
 # ------------------------------------------- review fixes (pg engine, CI)
@@ -196,8 +237,10 @@ def test_reconcile_refreshes_bm25_statistics(lakebase):
 def test_upsert_counts_only_new_rows(pg):
     with pg() as db:
         assert repo.upsert_documents(db, ITEMS[:3], count_inserted=True) == 3
-        assert repo.upsert_documents(db, ITEMS[:5], count_inserted=True) == 2   # 3 updates + 2 inserts
-        assert repo.upsert_documents(db, ITEMS[:5]) == 5                        # default: rows written
+        # 3 updates + 2 inserts
+        assert repo.upsert_documents(db, ITEMS[:5], count_inserted=True) == 2
+        # default: rows written
+        assert repo.upsert_documents(db, ITEMS[:5]) == 5
 
 
 def test_reconcile_reports_inserts_so_restarts_skip_the_bm25_rebuild(pg):
@@ -231,7 +274,7 @@ def test_concurrent_index_build_heals_a_failed_previous_build(pg):
                 "SELECT i.indisvalid FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid "
                 "WHERE c.relname = :n"), {"n": n}).scalar()
 
-    assert _drop_invalid_indexes(pg, f"{name}_ccnew%") == [f"{name}_ccnew"]
+    assert _drop_invalid_indexes(pg, f"{name}_ccnew") == [f"{name}_ccnew"]
     assert valid(f"{name}_ccnew") is None
     _create_index_concurrently(pg, name, ddl)   # IF NOT EXISTS alone would skip the invalid one
     assert valid(name) is True
@@ -243,7 +286,9 @@ def test_concurrent_index_build_heals_a_failed_previous_build(pg):
 def test_stopword_only_query_returns_nothing(lakebase):
     factory, engine = lakebase
     with factory() as db:
-        assert repo.bm25_rank(db, "the and or", config=_config(), engine=engine) == []
+        assert repo.bm25_rank(
+            db, "the and or", config=_config(), engine=engine, allowed_features=ALL_FEATURES,
+        ) == []
 
 
 @needs_lakebase
@@ -252,11 +297,15 @@ def test_zero_boost_types_dont_take_top_k_slots(lakebase):
     config = _config()
     config.asset_types["data-product"].fields["title"] = copy.deepcopy(config.defaults.fields.title)
     config.asset_types["data-product"].fields["title"].boost = 0.0
-    config.asset_types["data-product"].fields["description"] = copy.deepcopy(config.defaults.fields.description)
+    config.asset_types["data-product"].fields["description"] = copy.deepcopy(
+        config.defaults.fields.description
+    )
     config.asset_types["data-product"].fields["description"].boost = 0.0
     config.asset_types["data-product"].inherit_defaults = False
     with factory() as db:
-        ranked = repo.bm25_rank(db, "customer", config=config, engine=engine, limit=1)
+        ranked = repo.bm25_rank(
+            db, "customer", config=config, engine=engine, allowed_features=ALL_FEATURES, limit=1,
+        )
     assert ranked and not ranked[0][0].startswith("product::")
 
 
@@ -264,9 +313,11 @@ def test_zero_boost_types_dont_take_top_k_slots(lakebase):
 def test_repeated_calls_keep_search_path_stable(lakebase):
     factory, engine = lakebase
     with factory() as db:
-        repo.bm25_rank(db, "customer", config=_config(), engine=engine)
+        repo.bm25_rank(
+            db, "customer", config=_config(), engine=engine, allowed_features=ALL_FEATURES,
+        )
         first = db.execute(text("SHOW search_path")).scalar()
-        repo.bm25_rank(db, "churn", config=_config(), engine=engine)
+        repo.bm25_rank(db, "churn", config=_config(), engine=engine, allowed_features=ALL_FEATURES)
         assert db.execute(text("SHOW search_path")).scalar() == first
         assert first.count("public") == 1
 
@@ -279,7 +330,10 @@ def test_aux_field_counts_where_tags_are_not_indexed(lakebase):
     config.asset_types["data-contract"].fields["tags"] = copy.deepcopy(config.defaults.fields.tags)
     config.asset_types["data-contract"].fields["tags"].indexed = False
     with factory() as db:
-        ranked = repo.bm25_rank(db, "order platform", config=config, engine=engine)  # contract::4's owner
+        # contract::4's owner
+        ranked = repo.bm25_rank(
+            db, "order platform", config=config, engine=engine, allowed_features=ALL_FEATURES,
+        )
     assert "contract::4" in [i for i, _ in ranked]
 
 

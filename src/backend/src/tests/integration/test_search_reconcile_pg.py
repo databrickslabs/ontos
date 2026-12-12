@@ -200,7 +200,9 @@ def test_changes_made_during_a_reconcile_win_over_its_snapshot(pg):
     assert PostgresBackend._dirty is None                      # tracking ends with the run
 
 
-def test_delete_between_prefetch_and_reconcile_start_is_not_resurrected(pg, pg_manager_factory, monkeypatch):
+def test_delete_between_prefetch_and_reconcile_start_is_not_resurrected(
+    pg, pg_manager_factory, monkeypatch,
+):
     """The managers are read in _start_reconcile, before the reconcile thread runs;
     a delete in that window must win over the snapshot taken before it."""
     captured = []

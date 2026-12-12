@@ -15,7 +15,9 @@ pattern is ab3_steward_compliance_rw's (#1537).
 
 Snapshots are kept here, not read from settings.yaml, so later edits to the seed
 don't move this migration. A feature a row doesn't have (the seeder writes only
-known features) is not compared.
+known features) is not compared, and a row seeded before 4849ee91 may hold 'None' for
+process-workflows and access-grants (see _HISTORIC_NONE). An empty row is
+never taken as seeded. A row that reads concepts already (Read-only or above) is left alone.
 
 Downgrade is a no-op: a grant made here is indistinguishable from an admin's later one.
 
@@ -67,6 +69,12 @@ _SEED_YAML = {
 # seeder gives a role that doesn't name one its lowest allowed level, not NONE.
 _NO_NONE_FALLBACK = {'process-workflows': 'Read-only', 'access-grants': 'Read-only', 'comments': 'Read-only'}
 
+# These two allowed NONE until 4849ee91, and settings.yaml didn't name them before it, so a
+# row seeded by an older release stores 'None' where the snapshot says 'Read-only'. No
+# migration rewrote those rows, and 'None' can't be saved for them any more, so it's read
+# as the older seed, not as an admin's change.
+_HISTORIC_NONE = {'process-workflows', 'access-grants'}
+
 
 def _as_seeded(seed: Dict[str, str]) -> Dict[str, str]:
     """The levels the seeder stores for a definition: unnamed NONE-less features get their fallback."""
@@ -79,15 +87,24 @@ SEEDED_DEFINITIONS = (
 )
 
 
+def _level_matches(feature: str, level: str, seeded: str) -> bool:
+    if level == seeded:
+        return True
+    return feature in _HISTORIC_NONE and level == 'None' and seeded == 'Read-only'
+
+
 def _levels_equal(row: Dict[str, str], seed: Dict[str, str]) -> bool:
     # A feature the seed names but the row lacks isn't one this install has (the seeder
     # writes only known features), so it's ignored. Every feature the row has must match.
-    return all(level == seed.get(feature, 'None') for feature, level in row.items())
+    return all(_level_matches(feature, level, seed.get(feature, 'None')) for feature, level in row.items())
 
 
 def matches_seeded_definition(row: Dict[str, str]) -> bool:
-    """Whether a stored Data Consumer row equals one of the seeded definitions."""
-    return any(_levels_equal(row, seed) for seed in SEEDED_DEFINITIONS)
+    """Whether a stored Data Consumer row equals one of the seeded definitions.
+
+    An empty row never does: the seeder writes every known feature.
+    """
+    return bool(row) and any(_levels_equal(row, seed) for seed in SEEDED_DEFINITIONS)
 
 
 def granted(row: Dict[str, str]) -> Dict[str, str]:
@@ -113,9 +130,10 @@ def upgrade() -> None:
     ).fetchall()
     for role_id, raw in rows:
         current = _parse(raw)
-        if current is None:
+        if not current:
             logger.warning(
-                "Data Consumer role %s: feature permissions aren't readable; semantic-models left unchanged.",
+                "Data Consumer role %s: feature permissions are empty or not readable; "
+                "semantic-models left unchanged.",
                 role_id,
             )
             continue

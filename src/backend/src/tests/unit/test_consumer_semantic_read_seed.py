@@ -34,13 +34,15 @@ def _yaml_consumer():
     return next(r for r in roles if r['name'] == 'Data Consumer')
 
 
-def _yaml_seeded_row():
-    """What the seeder stored from settings.yaml before #1957: every known feature."""
-    mig = _migration()
-    named = dict(_yaml_consumer()['feature_permissions'])
-    named.pop('semantic-models')
-    seeded = {**mig._NO_NONE_FALLBACK, **named}
+def _seeded_row(seed):
+    """What the seeder stores for ``seed`` (a migration snapshot): every known feature."""
+    seeded = {**_migration()._NO_NONE_FALLBACK, **seed}
     return {feature: seeded.get(feature, 'None') for feature in get_feature_config()}
+
+
+def _yaml_seeded_row():
+    """What the seeder stored from settings.yaml before #1957."""
+    return _seeded_row(_migration()._SEED_YAML)
 
 
 def test_new_installs_seed_semantic_models_read_only_in_code_and_yaml():
@@ -51,16 +53,6 @@ def test_new_installs_seed_semantic_models_read_only_in_code_and_yaml():
 def test_the_migration_grant_is_the_seeded_level():
     mig = _migration()
     assert mig.GRANT_LEVEL == FeatureAccessLevel.READ_ONLY.value == 'Read-only'
-
-
-def test_the_snapshots_are_the_seeds_without_this_change():
-    mig = _migration()
-    code = {k: v.value for k, v in DEFAULT_ROLE_PERMISSIONS['Data Consumer'].items()}
-    yaml_seed = dict(_yaml_consumer()['feature_permissions'])
-    yaml_seed.pop('semantic-models')
-
-    assert mig._SEED_CODE == code
-    assert mig._SEED_YAML == yaml_seed
 
 
 def test_a_yaml_seeded_row_matches_and_gets_the_grant():
@@ -74,10 +66,27 @@ def test_a_yaml_seeded_row_matches_and_gets_the_grant():
 
 def test_a_code_seeded_row_matches():
     mig = _migration()
-    seeded = {**mig._NO_NONE_FALLBACK, **{k: v.value for k, v in DEFAULT_ROLE_PERMISSIONS['Data Consumer'].items()}}
-    row = {feature: seeded.get(feature, 'None') for feature in get_feature_config()}
+
+    assert mig.matches_seeded_definition(_seeded_row(mig._SEED_CODE))
+
+
+def test_a_row_seeded_before_the_implicit_features_lost_none_matches():
+    # Before 4849ee91 settings.yaml didn't name these two and they allowed NONE
+    mig = _migration()
+    row = {**_yaml_seeded_row(), 'process-workflows': 'None', 'access-grants': 'None'}
 
     assert mig.matches_seeded_definition(row)
+
+
+def test_none_is_not_taken_as_seeded_for_a_feature_the_seed_names_higher():
+    # comments: the seed says Read/Write; 'None' there is an admin's change
+    mig = _migration()
+
+    assert not mig.matches_seeded_definition({**_yaml_seeded_row(), 'comments': 'None'})
+
+
+def test_an_empty_row_is_not_matched():
+    assert not _migration().matches_seeded_definition({})
 
 
 def test_features_a_row_lacks_are_not_compared():
@@ -131,16 +140,19 @@ def test_upgrade_grants_an_unchanged_row_and_skips_and_logs_a_changed_one(caplog
             'seeded': ('Data Consumer', seeded),
             'changed': ('Data Consumer', changed),
             'broken': ('Data Consumer', 'not json'),
+            'empty': ('Data Consumer', ''),
             'steward': ('Data Steward', steward),
         })
 
     assert json.loads(stored['seeded']) == {**seeded, 'semantic-models': 'Read-only'}
     assert json.loads(stored['changed']) == changed
     assert stored['broken'] == 'not json'
+    assert stored['empty'] == ''
     assert json.loads(stored['steward']) == steward
     messages = [r.getMessage() for r in caplog.records]
     assert any('changed' in m and 'was changed by an admin' in m for m in messages)
-    assert any('broken' in m and "aren't readable" in m for m in messages)
+    for role_id in ('broken', 'empty'):
+        assert any(role_id in m and 'empty or not readable' in m for m in messages)
 
 
 def test_upgrade_leaves_an_already_granted_row_alone_without_logging(caplog):

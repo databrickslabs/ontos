@@ -81,9 +81,26 @@ describe('?persona= link with the router mounted', () => {
     act(() => screen.getByRole('button').click());
 
     expect(window.location.pathname + window.location.search).toBe('/explore?view=list');
-    // A later pick (menu or Alt+]) isn't overridden by the link
+
+    // A later pick (menu or Alt+]) reloads the page: the link must not apply again
     act(() => mod.default.getState().setPersona('consumer'));
-    expect(localStorage.getItem('ucapp.testPersonaId')).toBe('consumer');
+    vi.resetModules();
+    const reloaded = await import('./test-persona-store');
+    await reloaded.default.getState().initialize();
+    expect(reloaded.default.getState().selectedPersonaId).toBe('consumer');
+  });
+
+  it('keeps the other parameters as written', async () => {
+    window.fetch = vi.fn(() =>
+      Promise.resolve(new Response(JSON.stringify(PERSONAS), { status: 200 })),
+    ) as unknown as typeof window.fetch;
+    window.history.replaceState(null, '', '/search?q=a%20b&flag&persona=steward&x=1#top');
+    const mod = await import('./test-persona-store');
+    await mod.default.getState().initialize();
+    expect(mod.default.getState().selectedPersonaId).toBe('steward');
+    expect(window.location.pathname + window.location.search + window.location.hash).toBe(
+      '/search?q=a%20b&flag&x=1#top',
+    );
   });
 
   it('removes the parameter where test personas are disabled', async () => {
@@ -106,6 +123,10 @@ describe('?persona= link with the router mounted', () => {
     const mod = await import('./test-persona-store');
     await mod.default.getState().initialize();
     expect(window.location.search).toBe('');
+    // The link's persona couldn't be applied, and the tester is told
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining('persona of the link was not applied'), 'steward',
+    );
     warn.mockRestore();
   });
 });

@@ -99,11 +99,18 @@ const PERSONA_PARAM = 'persona';
 function takePersonaParam(): string | null {
   if (typeof window === 'undefined') return null;
   try {
-    const url = new URL(window.location.href);
-    if (!url.searchParams.has(PERSONA_PARAM)) return null;
-    const value = (url.searchParams.get(PERSONA_PARAM) || '').trim();
-    url.searchParams.delete(PERSONA_PARAM);
-    window.history.replaceState(window.history.state, '', url.pathname + url.search + url.hash);
+    const { pathname, search, hash } = window.location;
+    const params = new URLSearchParams(search);
+    if (!params.has(PERSONA_PARAM)) return null;
+    const value = (params.get(PERSONA_PARAM) || '').trim();
+    // Drop only the persona segments of the raw query, so the other parameters
+    // keep their text as written (URLSearchParams would re-encode them)
+    const rest = search
+      .replace(/^\?/, '')
+      .split('&')
+      .filter((part) => part && decodeURIComponent(part.split('=')[0].replace(/\+/g, ' ')) !== PERSONA_PARAM)
+      .join('&');
+    window.history.replaceState(window.history.state, '', pathname + (rest ? `?${rest}` : '') + hash);
     return value;
   } catch {
     return null;
@@ -119,6 +126,19 @@ function takePersonaParam(): string | null {
  * is gone from the address bar even where personas turn out to be disabled.
  */
 let LINK_PERSONA: string | null = takePersonaParam();
+
+/**
+ * The probe failed (an unexpected status or a network error), so the link's
+ * persona can't be applied, and the parameter is already gone: say so.
+ */
+function warnLinkPersonaNotApplied(): void {
+  if (LINK_PERSONA === null) return;
+  console.warn(
+    '[test-persona-store] The persona of the link was not applied: test personas could not be loaded.',
+    LINK_PERSONA || '(real identity)',
+  );
+  LINK_PERSONA = null;
+}
 
 /**
  * The persona probe, in flight or done. Shared by every `initialize` call and
@@ -169,6 +189,7 @@ const useTestPersonaStore = create<TestPersonaState>((set, get) => ({
       }
       if (!response.ok) {
         console.warn('[test-persona-store] Unexpected status from /api/test/personas:', response.status);
+        warnLinkPersonaNotApplied();
         return;
       }
       const data: TestPersonasResponse = await response.json();
@@ -185,7 +206,7 @@ const useTestPersonaStore = create<TestPersonaState>((set, get) => ({
       if (requested !== null) {
         const known = requested === '' || data.personas.some((p) => p.id === requested);
         if (!known) {
-          console.warn(`[test-persona-store] Unknown persona id "${requested}" in the URL; ignoring.`);
+          console.warn('[test-persona-store] Unknown persona id in the URL; ignoring:', requested);
         } else {
           const next = requested || null;
           try {
@@ -211,7 +232,8 @@ const useTestPersonaStore = create<TestPersonaState>((set, get) => ({
       if (token && validSelection) {
         const p = data.personas.find((x) => x.id === validSelection);
         console.warn(
-          `[test-persona-store] Restored test persona "${p?.label}" (${p?.email}). All API requests will impersonate this user.`,
+          '[test-persona-store] Restored test persona', p?.label, p?.email,
+          '- all API requests will impersonate this user.',
         );
       } else if (!token) {
         console.info(
@@ -221,6 +243,7 @@ const useTestPersonaStore = create<TestPersonaState>((set, get) => ({
     } catch (e) {
       // Network error / endpoint missing: leave disabled.
       console.debug('[test-persona-store] Probe failed (feature likely disabled):', e);
+      warnLinkPersonaNotApplied();
     } finally {
       set({ isLoading: false });
     }
@@ -239,7 +262,7 @@ const useTestPersonaStore = create<TestPersonaState>((set, get) => ({
       return;
     }
     if (!state.personas.some((p) => p.id === id)) {
-      console.warn(`[test-persona-store] Unknown persona id "${id}"; ignoring.`);
+      console.warn('[test-persona-store] Unknown persona id; ignoring:', id);
       return;
     }
     try {

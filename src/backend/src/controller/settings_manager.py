@@ -144,7 +144,7 @@ DEFAULT_ROLE_PERMISSIONS = {
         # review gate — that's the DGO/Admin's job.
         'semantic-models': FeatureAccessLevel.READ_WRITE,
         'term-mapping': FeatureAccessLevel.READ_WRITE,
-        # Stewards author policies; running and approving stay with the DGO/Admin (#1537)
+        # #1537: Read/Write also lets stewards run and delete policies, and test LLM checks
         'compliance': FeatureAccessLevel.READ_WRITE,
         'process-workflows': FeatureAccessLevel.READ_ONLY,  # View workflows, Admin manages
         'data-asset-reviews': FeatureAccessLevel.READ_WRITE,

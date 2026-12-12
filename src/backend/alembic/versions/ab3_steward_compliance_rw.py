@@ -59,15 +59,25 @@ _SEED_YAML = {
 }
 
 
+# Features whose allowed levels have no NONE (features.py IMPLICIT_FEATURE_LEVELS). The
+# seeder gives a role that doesn't name one its lowest allowed level, not NONE.
+_NO_NONE_FALLBACK = {'process-workflows': 'Read-only', 'access-grants': 'Read-only', 'comments': 'Read-only'}
+
+
 def _with_concept_grants(seed: Dict[str, str]) -> Dict[str, str]:
     return {**seed, **_CONCEPT_GRANTS}
 
 
+def _as_seeded(seed: Dict[str, str]) -> Dict[str, str]:
+    """The levels the seeder stores for a definition: unnamed NONE-less features get their fallback."""
+    return {**_NO_NONE_FALLBACK, **seed}
+
+
 # The YAML seed alone has no concept grants: a fresh install from it never ran ac1/ac2.
 SEEDED_DEFINITIONS = (
-    _with_concept_grants(_SEED_CODE),
-    _with_concept_grants(_SEED_YAML),
-    dict(_SEED_YAML),
+    _as_seeded(_with_concept_grants(_SEED_CODE)),
+    _as_seeded(_with_concept_grants(_SEED_YAML)),
+    _as_seeded(dict(_SEED_YAML)),
 )
 
 

@@ -39,11 +39,22 @@ def test_the_migration_grant_is_the_seeded_level():
     assert mig.GRANT_LEVEL == FeatureAccessLevel.READ_WRITE.value == 'Read/Write'
 
 
+def test_a_code_seeded_row_matches_including_the_no_none_fallback():
+    # What ensure_default_roles_exist stored before #1537: every feature the code
+    # definition names, and access-grants (no NONE allowed) at its lowest level
+    mig = _migration()
+    code_row = {k: v.value for k, v in DEFAULT_ROLE_PERMISSIONS['Data Steward'].items()}
+    code_row = {**code_row, 'compliance': 'Read-only', 'access-grants': 'Read-only'}
+
+    assert mig.matches_seeded_definition(code_row)
+    assert mig.granted(code_row)['compliance'] == 'Read/Write'
+
+
 def test_a_row_equal_to_either_seed_matches_and_gets_the_grant():
     # The rows as installs seeded them before #1537: compliance Read-only
     mig = _migration()
     code_row = {k: v.value for k, v in DEFAULT_ROLE_PERMISSIONS['Data Steward'].items()}
-    code_row = {**code_row, 'compliance': 'Read-only',
+    code_row = {**code_row, 'compliance': 'Read-only', 'access-grants': 'Read-only',
                 'semantic-models': 'Read/Write', 'term-mapping': 'Read/Write'}
     yaml_row = {k: v for k, v in _yaml_steward()['feature_permissions'].items()}
     yaml_row = {**yaml_row, 'compliance': 'Read-only',

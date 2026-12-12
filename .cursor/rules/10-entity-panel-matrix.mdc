@@ -70,6 +70,24 @@ These tables use an `entity_type` + `entity_id` pattern to link to any entity.
 | `agreements` / `agreement_wizard_sessions` | Approval workflows |
 | `business_owners` | Owner assignments |
 
+### On delete (one shared cleanup path, #1384 / #1431 / #1483)
+
+None of these tables has a foreign key to the entity, so every delete (product and
+personal-draft discard, contract, domain and its cascaded children, asset, compliance
+policy, concept, collection) calls `remove_entity_data` in
+`controller/entity_data_cleanup.py`, in the delete's transaction. What each table gets:
+
+| Decision | Tables |
+|---|---|
+| **remove** | `rich_text_metadata`, `link_metadata`, `document_metadata` (files after the commit), `metadata_attachments`, `cost_items`, `entity_tag_associations`, `comments` (ratings and the timeline too), `entity_subscriptions`, `quality_items`, `maturity_snapshots`, `entity_semantic_links` (a contract's `data_contract_schema` / `data_contract_property` links too; their `rdf_triples` rows in the transaction, the in-memory graph after the commit) |
+| **remove (by the manager)** | `entity_domain_associations` (`remove_all_for_entity`) |
+| **keep (history)** | `entity_change_log` (the delete entry carries the `removed` counts) |
+| **not decided yet (kept today)** | `access_grants` / `access_grant_requests`, `agreements` / `agreement_wizard_sessions` (keep for audit, or close / cancel?), `entity_relationships`, term mapping suggestions |
+
+A concept migrated to another collection moves its rows (`move_entity_data`) instead.
+A new kind adds one `remove_entity_data` call in its delete path; a new polymorphic
+table is added to `_TABLES` there (or listed above as kept).
+
 ---
 
 ## 2. Reusable Frontend Panels

@@ -3516,7 +3516,7 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
 
         # Remove domain assignments, then perform deletion
         entity_domain_repo.remove_all_for_entity(db, entity_type="data_contract", entity_id=contract_id)
-        remove_entity_data(db, entity_type="data_contract", entity_id=contract_id)
+        removed = remove_entity_data(db, entity_type="data_contract", entity_id=contract_id)
         data_contract_repo.remove(db=db, id=contract_id)
         
         # Log to change log for timeline
@@ -3531,6 +3531,7 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
                 details={
                     "name": contract_name,
                     "summary": f"Contract '{contract_name}' deleted" + (f" by {current_user}" if current_user else ""),
+                    "removed": removed,
                 },
             )
         except Exception as log_err:

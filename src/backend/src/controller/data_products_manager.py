@@ -1295,7 +1295,7 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
             )
 
             entity_domain_repo.remove_all_for_entity(self._db, entity_type="data_product", entity_id=product_id)
-            remove_entity_data(self._db, entity_type="data_product", entity_id=product_id, ws=self._ws_client)
+            removed = remove_entity_data(self._db, entity_type="data_product", entity_id=product_id, ws=self._ws_client)
             deleted_obj = self._repo.remove(db=self._db, id=product_id)
 
             if deleted_obj:
@@ -1311,6 +1311,7 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
                         details={
                             "name": product_name,
                             "summary": f"Product '{product_name}' deleted" + (f" by {user}" if user else ""),
+                            "removed": removed,
                         },
                     )
                 except Exception as log_err:

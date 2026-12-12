@@ -1,8 +1,9 @@
-"""Deleting an asset removes what is stored for it (#1343).
+"""Deleting an asset removes what is stored for it (#1343, #1483).
 
 Both delete paths (``DELETE /api/assets/{id}`` and the cascade delete) remove
 the asset's domain associations, notes, links, documents (rows and volume
-files), shared-asset attachments and cost items. Rows of other assets, and
+files), shared-asset attachments, cost items, comments, subscriptions, quality
+items, maturity snapshots and semantic links. Rows of other assets, and
 rows of other entity types with the same ``entity_id`` text, stay.
 """
 import json
@@ -14,15 +15,21 @@ import pytest
 from src.controller import assets_manager as assets_manager_module
 from src.db_models.assets import AssetDb, AssetRelationshipDb, AssetTypeDb
 from src.db_models.change_log import ChangeLogDb
+from src.db_models.comments import CommentDb
 from src.db_models.costs import CostItemDb
 from src.db_models.domain_associations import EntityDomainAssociationDb
+from src.db_models.entity_subscriptions import EntitySubscriptionDb
+from src.db_models.maturity import MaturitySnapshotDb
 from src.db_models.metadata import (
     DocumentMetadataDb, LinkMetadataDb, MetadataAttachmentDb, RichTextMetadataDb,
 )
+from src.db_models.quality import QualityItemDb
+from src.db_models.semantic_links import EntitySemanticLinkDb
 
 MODELS = (
     RichTextMetadataDb, LinkMetadataDb, DocumentMetadataDb, MetadataAttachmentDb, CostItemDb,
-    EntityDomainAssociationDb,
+    EntityDomainAssociationDb, CommentDb, EntitySubscriptionDb, QualityItemDb, MaturitySnapshotDb,
+    EntitySemanticLinkDb,
 )
 
 
@@ -60,6 +67,11 @@ def _seed(db, entity_type: str, entity_id: str) -> str:
                    amount_cents=100, currency='USD', start_month=date(2026, 1, 1)),
         EntityDomainAssociationDb(domain_id=str(uuid.uuid4()), entity_type=entity_type,
                                   entity_id=entity_id, is_primary=True),
+        CommentDb(entity_type=entity_type, entity_id=entity_id, comment='Hi', created_by='u'),
+        EntitySubscriptionDb(entity_type=entity_type, entity_id=entity_id, subscriber_email='s@example.com'),
+        QualityItemDb(entity_type=entity_type, entity_id=entity_id, dimension='accuracy', score_percent=50.0),
+        MaturitySnapshotDb(entity_type=entity_type, entity_id=entity_id, total_levels=2),
+        EntitySemanticLinkDb(entity_type=entity_type, entity_id=entity_id, iri='http://example.com/o#X'),
     ])
     db.flush()
     return path
@@ -79,6 +91,7 @@ ONE_EACH = {model.__name__: 1 for model in MODELS}
 REMOVED = {
     'domains': 1, 'rich_texts': 1, 'links': 1, 'documents': 1, 'attachments': 1,
     'cost_items': 1, 'tags': 0,  # tag assignments are removed too (#1431); none seeded here
+    'comments': 1, 'subscriptions': 1, 'quality_items': 1, 'maturity_snapshots': 1, 'semantic_links': 1,
 }
 
 

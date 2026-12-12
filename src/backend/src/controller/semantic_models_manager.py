@@ -1,4 +1,4 @@
-from typing import List, Optional, Dict, Any
+from typing import List, Optional, Dict, Any, Tuple
 from pathlib import Path
 from datetime import datetime, timedelta, timezone
 from rdflib import Graph, ConjunctiveGraph, Dataset
@@ -2934,6 +2934,27 @@ class SemanticModelsManager(SearchableAsset):
             self._db.commit()
         except Exception as e:
             logger.warning(f"Failed to persist semantic link to database: {e}")
+
+    def forget_entity_semantic_links(self, links: List[Tuple[str, str, str]]) -> None:
+        """Take semantic links out of the in-memory graph only: their rows and ``rdf_triples`` rows were
+        already deleted in the caller's transaction (entity delete cleanup, #1483). Best effort."""
+        self._apply_entity_links_in_memory(links, add=False)
+
+    def learn_entity_semantic_links(self, links: List[Tuple[str, str, str]]) -> None:
+        """Put semantic links into the in-memory graph only (their rows were written by the caller)."""
+        self._apply_entity_links_in_memory(links, add=True)
+
+    def _apply_entity_links_in_memory(self, links: List[Tuple[str, str, str]], *, add: bool) -> None:
+        if not links:
+            return
+        try:
+            context = self._graph.get_context("urn:semantic-links")
+            for entity_type, entity_id, iri in links:
+                triple = (URIRef(f"urn:ontos:{entity_type}:{entity_id}"), ONTOS.semanticAssignment, URIRef(iri))
+                (context.add if add else context.remove)(triple)
+            self._invalidate_cache()
+        except Exception as e:
+            logger.warning(f"Failed to update the in-memory graph for {len(links)} semantic link(s): {e}")
 
     def remove_entity_semantic_link_from_graph(self, entity_type: str, entity_id: str, iri: str) -> None:
         """Incrementally remove a single semantic link triple from the graph and database.

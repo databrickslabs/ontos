@@ -18,9 +18,11 @@ root fixtures.
   lists and sets they hold), and each RDF graph, Pydantic model, lock and event
   they hold is a new copy, so a test that changes a manager doesn't change it
   for the next test.
-- Before it, the test's ``test_settings``, ``mock_workspace_client`` and a
-  database session on its connection take the place of the objects the session
-  built with.
+- Before it, the test's ``test_settings`` and ``mock_workspace_client`` take
+  the place of the objects the session built with. The managers keep their
+  ``ManagerSession`` (#1152); ``db_session`` points it at the test's session
+  (``override_manager_session_factory``), the one mechanism for the managers'
+  database session in tests, as in the unit tests.
 - Startup itself doesn't see what a test sets up before ``client``. A test
   whose ``test_settings`` differ from the defaults by then gets managers
   started for it, as before; so does one marked ``fresh_startup`` (for mock
@@ -437,6 +439,10 @@ def _build_managers(engine, audit_log_dir: str) -> _AppStateSnapshot:
     session_factory = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
     before = _process_state()
     previous_factory = database._SessionLocal
+    # The build seeds the integration database through the managers' own
+    # sessions, not a test's (a rebuild runs while a test's override is set)
+    previous_override = database._MANAGER_FACTORY_OVERRIDE
+    database.override_manager_session_factory(None)
     monkeypatch = pytest.MonkeyPatch()
     try:
         database.set_session_factory(session_factory)
@@ -444,23 +450,27 @@ def _build_managers(engine, audit_log_dir: str) -> _AppStateSnapshot:
         _no_background_threads(monkeypatch)
         _route_workspace_getters(monkeypatch, mock_client)
         app.state.health = {'db_ok': True, 'ws_ok': True, 'seed_ok': True, 'warnings': []}
-        startup_tasks.initialize_managers(app)
-        health = app.state.health
-        if not health.get('seed_ok') or health.get('warnings'):
-            raise RuntimeError(f'initialize_managers failed in the test setup: {health}')
-        manager_session = app.state.manager_db_session
-        manager_session.commit()
-        manager_session.close()
+        # In a manager session scope, as the app's startup runs: what it seeds is
+        # committed here, then the scope ends (rolls back and closes) its session
+        with database.manager_session_scope():
+            startup_tasks.initialize_managers(app)
+            health = app.state.health
+            if not health.get('seed_ok') or health.get('warnings'):
+                raise RuntimeError(f'initialize_managers failed in the test setup: {health}')
+            manager_session = app.state.manager_db_session
+            manager_session.commit()
         registry = _connector_registry()
         roots = {
             'app_state': dict(app.state._state),
             'managers_registry': dict(app_state_module._managers_registry),
             'connector_registry': dict(vars(registry)),
         }
-        snapshot = _AppStateSnapshot(roots, keep=(registry,), placeholders={
+        # The managers keep their ManagerSession (#1152) as it is: in a test it
+        # opens the test's session (``override_manager_session_factory``, set by
+        # ``db_session`` below), so ``bind`` has no session to swap in
+        snapshot = _AppStateSnapshot(roots, keep=(registry, manager_session), placeholders={
             'settings': settings,
             'workspace_client': mock_client,
-            'db_session': manager_session,
             'session_factory': session_factory,
         })
         snapshot.settings = settings.model_dump()
@@ -469,6 +479,7 @@ def _build_managers(engine, audit_log_dir: str) -> _AppStateSnapshot:
         monkeypatch.undo()
         _put_back_process_state(before)
         database.set_session_factory(previous_factory)
+        database.override_manager_session_factory(previous_override)
 
 
 class _IntegrationDatabase:
@@ -543,6 +554,12 @@ def db_session(request, db_session):
     db = test_sessions()
     previous_factory = database._SessionLocal
     database.set_session_factory(test_sessions)
+    # The managers' ManagerSession (#1152) opens this session, in a request's
+    # scope and outside one, in place of the root fixture's (the unit-test
+    # database); no scope ends it
+    db.info["kept_open"] = True
+    previous_override = database._MANAGER_FACTORY_OVERRIDE
+    database.override_manager_session_factory(lambda: db)
 
     def override_get_db():
         yield db
@@ -552,6 +569,7 @@ def db_session(request, db_session):
         yield db
     finally:
         app.dependency_overrides.pop(get_db, None)
+        database.override_manager_session_factory(previous_override)
         database.set_session_factory(previous_factory)
         db.close()
         transaction.rollback()
@@ -617,11 +635,9 @@ def client(request, integration_database, db_session, test_settings, mock_worksp
             startup_tasks.initialize_managers(app)
             manager_session = app.state.manager_db_session
         else:
-            manager_session = database.get_session_factory()()
             roots = managers.bind(
                 settings=test_settings,
                 workspace_client=mock_workspace_client,
-                db_session=manager_session,
                 session_factory=database.get_session_factory(),
             )
             app.state._state.update(roots['app_state'])
@@ -641,4 +657,6 @@ def client(request, integration_database, db_session, test_settings, mock_worksp
         app.dependency_overrides.pop(get_user_details_from_sdk, None)
         _put_back_process_state(saved)  # managers_reset_after_test resets the managers
         if manager_session is not None:
-            manager_session.close()
+            # The fresh managers' sessions opened outside a scope (the test's
+            # own session is kept open)
+            manager_session.dispose()

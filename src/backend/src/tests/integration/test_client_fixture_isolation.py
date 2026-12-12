@@ -4,8 +4,11 @@ database session."""
 import threading
 
 import pytest
+from sqlalchemy import func, select
 
 from src.app import app
+from src.common.database import ManagerSession, manager_session_scope
+from src.db_models.settings import AppRoleDb
 
 
 def test_the_managers_get_the_test_objects(client, test_settings, mock_workspace_client,
@@ -16,6 +19,30 @@ def test_the_managers_get_the_test_objects(client, test_settings, mock_workspace
     assert settings_manager._settings is test_settings
     assert app.state.users_manager._ws_client is mock_workspace_client
     assert settings_manager._shared_db.get_bind() is db_session.get_bind()
+    # One mechanism (#1152): the managers keep their ManagerSession, which opens
+    # the test's session, outside a request and in one
+    manager_session = app.state.manager_db_session
+    assert isinstance(manager_session, ManagerSession)
+    assert manager_session.current() is db_session
+    with manager_session_scope():
+        assert manager_session.current() is db_session
+    resp = client.get('/api/settings/roles')
+    assert resp.status_code == 200, resp.text
+    assert resp.json()
+
+
+def test_a_rebuild_seeds_the_integration_database(integration_database, db_session):
+    # A rebuild runs at a test's teardown, while the root fixture points the
+    # managers' sessions at the unit-test database: startup must seed the new
+    # integration database all the same, and leave the unit-test one alone
+    roles_before = db_session.query(AppRoleDb).count()
+
+    integration_database.build()
+
+    with integration_database.engine.connect() as connection:
+        seeded = connection.execute(select(func.count()).select_from(AppRoleDb)).scalar()
+    assert seeded > 0
+    assert db_session.query(AppRoleDb).count() == roles_before
 
 
 def test_reset_puts_back_what_a_test_changed(client, integration_database):

@@ -26,6 +26,17 @@ def safe_filename_stem(name: Optional[str], fallback: str) -> str:
     return stem or fallback
 
 
+def record_filename_stem(name: Optional[str], record_id: Any) -> str:
+    """``safe_filename_stem`` of a record's name; a name with nothing left (one
+    written only in a non-Latin script, or only in symbols) gives
+    ``unnamed-<id>``, so two such records don't take the same file name."""
+    stem = safe_filename_stem(name, '')
+    if stem:
+        return stem
+    suffix = safe_filename_stem(str(record_id) if record_id is not None else '', '')
+    return f"unnamed-{suffix}" if suffix else 'unnamed'
+
+
 def parse_json_text(value: Any, default: Any) -> Any:
     """A column stored as JSON text (``'[]'``, ``'{}'``), parsed; ``default`` when
     it is empty or not valid JSON."""

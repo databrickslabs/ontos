@@ -2,7 +2,7 @@
 
 from typing import Any, Dict, List
 
-from .base import FileModel, register_file_model, safe_filename_stem
+from .base import FileModel, record_filename_stem, register_file_model
 from src.db_models.tags import TagNamespaceDb, TagDb
 
 
@@ -22,7 +22,7 @@ class TagFileModel(FileModel[TagNamespaceDb]):
     @classmethod
     def get_filename(cls, entity: TagNamespaceDb) -> str:
         """``<name>-namespace.yaml``: the files of several kinds share ``config/``."""
-        return f"{safe_filename_stem(entity.name, 'unnamed')}-namespace.yaml"
+        return f"{record_filename_stem(entity.name, entity.id)}-namespace.yaml"
     
     @classmethod
     def to_yaml_dict(cls, entity: TagNamespaceDb) -> Dict[str, Any]:

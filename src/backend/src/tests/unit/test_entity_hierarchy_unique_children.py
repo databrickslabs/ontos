@@ -86,3 +86,23 @@ def test_a_system_lists_each_table_once_under_each_parent(db_session, manager):
 
     assert {(c.entity_type, c.entity_id) for c in tree.children} == {("Table", "t-1"), ("Table", "t-2")}
     assert _repeated(tree) == []
+
+
+def test_each_relationship_is_queried_once_per_node(db_session, manager, monkeypatch):
+    # belongsToSystem is defined for many asset types: one query per property
+    from src.controller import entity_relationships_manager as erm
+
+    queried = []
+    real = erm.entity_relationship_repo.query_filtered
+
+    def counting(db, **kwargs):
+        queried.append(kwargs["relationship_type"])
+        return real(db, **kwargs)
+
+    monkeypatch.setattr(erm.entity_relationship_repo, "query_filtered", counting)
+    _link(db_session, ("Table", "t-1"), "belongsToSystem", ("System", "sys-1"))
+    db_session.flush()
+
+    manager.get_entity_hierarchy(db_session, "System", "sys-1", max_depth=1)
+
+    assert Counter(queried)["belongsToSystem"] == 1

@@ -626,7 +626,11 @@ class AssetsManager(SearchableAsset):
                     entity_id=str(asset_id),
                     action="updated",
                     username=current_user_id,
-                    details={"name": updated.name, "changed_fields": list(update_data.keys())},
+                    # tags are written to the shared store, not through update_data
+                    details={
+                        "name": updated.name,
+                        "changed_fields": list(update_data.keys()) + (["tags"] if asset_in.tags is not None else []),
+                    },
                     commit=commit,
                 )
             except Exception as e:

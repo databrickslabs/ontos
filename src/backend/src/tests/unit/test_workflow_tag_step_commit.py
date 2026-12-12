@@ -135,3 +135,41 @@ def test_a_savepoint_rolled_back_later_keeps_the_pending_refresh(db_session, ass
     db_session.commit()
 
     assert refreshed == [[str(asset.id)]]
+
+
+def test_a_savepoint_released_later_waits_for_the_run_commit(db_session, asset, pii, refreshed):
+    """SQLAlchemy dispatches after_commit on a savepoint release too. The rows aren't
+    committed then, so the refresh waits for the run's own commit."""
+    result = AssignTagStepHandler(db_session, {'key': pii.name, 'value': None}).execute(_context(asset))
+    assert result.passed, result.error
+
+    # A later step writes in its own savepoint, which is released
+    with db_session.begin_nested():
+        db_session.add(TagDb(name=f'later_{uuid.uuid4().hex[:6]}', namespace_id=pii.namespace_id, status='active'))
+    assert refreshed == []
+
+    db_session.commit()
+
+    assert refreshed == [[str(asset.id)]]
+
+
+def test_a_dataset_context_tags_the_asset(db_session, asset, pii, refreshed):
+    """``dataset`` is the legacy name of an asset (merged into assets): the tag lands where
+    the asset page and its search entry read it, and the entry is refreshed."""
+    context = _context(asset)
+    context.entity_type = 'dataset'
+
+    result = AssignTagStepHandler(db_session, {'key': pii.name, 'value': None}).execute(context)
+    assert result.passed, result.error
+    db_session.commit()
+
+    rows = db_session.query(EntityTagAssociationDb).filter_by(entity_id=str(asset.id), tag_id=pii.id).all()
+    assert [r.entity_type for r in rows] == ['asset']
+    assert refreshed == [[str(asset.id)]]
+
+    result = RemoveTagStepHandler(db_session, {'key': pii.name}).execute(context)
+    assert result.passed, result.error
+    db_session.commit()
+
+    assert db_session.query(EntityTagAssociationDb).filter_by(entity_id=str(asset.id), tag_id=pii.id).count() == 0
+    assert refreshed == [[str(asset.id)], [str(asset.id)]]

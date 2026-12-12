@@ -360,3 +360,21 @@ class TestNamespaceRenameAndDelete:
         # The assignments go with the namespace's tags (the FK has no ON DELETE)
         from src.db_models.tags import EntityTagAssociationDb
         assert db_session.query(EntityTagAssociationDb).filter_by(tag_id=tag.id).count() == 0
+
+    def test_delete_logs_a_tag_remove_for_each_entity_that_loses_a_tag(self, manager, db_session, asset, index):
+        import json
+
+        from src.db_models.change_log import ChangeLogDb
+
+        ns, tag = self._tagged(manager, db_session, asset)
+
+        assert manager.delete_namespace(db_session, namespace_id=ns.id, user_email='admin@x.com') is True
+
+        entries = db_session.query(ChangeLogDb).filter_by(
+            entity_type='asset', entity_id=str(asset.id), action='TAG_REMOVE',
+        ).all()
+        assert len(entries) == 1
+        assert entries[0].username == 'admin@x.com'
+        details = json.loads(entries[0].details_json)
+        assert details['tag'] == f'{ns.name}/{tag.name}'
+        assert '(namespace deleted)' in details['summary']

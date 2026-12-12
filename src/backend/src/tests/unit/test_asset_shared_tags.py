@@ -109,6 +109,30 @@ def test_update_replaces_tags_and_keeps_them_when_omitted(db_session, asset_type
     assert len(_associations(db_session, read.id)) == 1
 
 
+def test_a_tag_only_update_lists_tags_in_the_change_log(db_session, asset_type, default_namespace):
+    import json
+
+    from src.db_models.change_log import ChangeLogDb
+
+    _tag(db_session, default_namespace, 'pii')
+    manager = AssetsManager()
+    read = manager.create_asset(
+        db_session, asset_in=AssetCreate(name='t', asset_type_id=asset_type.id), current_user_id='alice@example.com',
+    )
+
+    manager.update_asset(db_session, asset_id=read.id,
+                         asset_in=AssetUpdate(tags=[{'tag_fqn': 'pii'}]), current_user_id='alice@example.com')
+    manager.update_asset(db_session, asset_id=read.id,
+                         asset_in=AssetUpdate(description='words'), current_user_id='alice@example.com')
+
+    entries = db_session.query(ChangeLogDb).filter_by(
+        entity_type='asset', entity_id=str(read.id), action='updated',
+    ).order_by(ChangeLogDb.timestamp, ChangeLogDb.id).all()
+    fields = [json.loads(e.details_json)['changed_fields'] for e in entries]
+    assert ['tags'] in fields
+    assert ['description'] in fields
+
+
 def test_search_index_item_carries_the_tag_names(db_session, asset_type, default_namespace):
     _tag(db_session, default_namespace, 'pii')
     manager = AssetsManager()

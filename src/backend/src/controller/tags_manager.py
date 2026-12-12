@@ -156,7 +156,7 @@ class TagsManager(DeliveryMixin, SearchableAsset):
         
         return result
 
-    def delete_namespace(self, db: Session, *, namespace_id: UUID) -> bool:
+    def delete_namespace(self, db: Session, *, namespace_id: UUID, user_email: Optional[str] = None) -> bool:
         # Ensure it's not the default namespace
         db_namespace = self._namespace_repo.get(db, id=namespace_id)
         if db_namespace and db_namespace.name == DEFAULT_NAMESPACE_NAME:
@@ -172,17 +172,40 @@ class TagsManager(DeliveryMixin, SearchableAsset):
         # DELETE, so PostgreSQL refuses the delete while any assignment exists (as for a
         # tag, #1539). Read what carries them before that.
         carrying_assets = self._asset_ids_for_namespace(db, namespace_id)
-        tag_ids = [row[0] for row in db.query(TagDb.id).filter(TagDb.namespace_id == namespace_id).all()]
+        tags = db.query(TagDb.id, TagDb.name).filter(TagDb.namespace_id == namespace_id).all()
+        tag_ids = [row.id for row in tags]
         affected = []
+        removed = []
         if tag_ids:
             affected = db.query(
                 EntityTagAssociationDb.entity_id, EntityTagAssociationDb.entity_type,
             ).filter(EntityTagAssociationDb.tag_id.in_(tag_ids)).distinct().all()
+            names = {row.id: row.name for row in tags}
+            namespace_name = db_namespace.name if db_namespace else None
+            removed = [
+                (row.entity_id, row.entity_type,
+                 f"{namespace_name}{TAG_NAMESPACE_SEPARATOR}{names[row.tag_id]}" if namespace_name else str(row.tag_id))
+                for row in db.query(
+                    EntityTagAssociationDb.entity_id, EntityTagAssociationDb.entity_type, EntityTagAssociationDb.tag_id,
+                ).filter(EntityTagAssociationDb.tag_id.in_(tag_ids)).all()
+            ]
             db.query(EntityTagAssociationDb).filter(EntityTagAssociationDb.tag_id.in_(tag_ids)).delete(
                 synchronize_session=False,
             )
         deleted_count = self._namespace_repo.remove(db, id=namespace_id)
         if deleted_count:
+            # One TAG_REMOVE per entity and tag, as a tag delete logs them, in this transaction
+            for entity_id, entity_type, tag_fqn in removed:
+                self._log_tag_change(
+                    db, False, entity_type=entity_type, entity_id=str(entity_id),
+                    action="TAG_REMOVE", username=user_email,
+                    details={
+                        "tag": tag_fqn,
+                        "summary": f"Tag '{tag_fqn}' removed"
+                        + (f" by {user_email}" if user_email else "")
+                        + " (namespace deleted)",
+                    },
+                )
             db.commit()
             self._refresh_asset_search(db, carrying_assets)
             self._refresh_tagged_search_entries(db, [tuple(row) for row in affected])
@@ -467,6 +490,10 @@ class TagsManager(DeliveryMixin, SearchableAsset):
         db.info[self._PENDING_LISTENERS] = True
 
         def _after_commit(session: Session) -> None:
+            # SQLAlchemy also dispatches after_commit when a savepoint is released; the
+            # rows aren't committed then, so keep the ids for the outermost commit.
+            if session.in_nested_transaction():
+                return
             ids = sorted(session.info.pop(self._PENDING_ASSET_REFRESH, set()))
             if not ids:
                 return

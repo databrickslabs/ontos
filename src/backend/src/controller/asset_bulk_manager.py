@@ -249,11 +249,14 @@ def _parse_tags(raw: Optional[str]) -> List[AssignedTagCreate]:
 
 def _format_tags(tags: Optional[List[AssignedTag]]) -> str:
     """The inverse of ``_parse_tags``: a default-namespace tag by name, others as FQN.
+    A default-namespace name with a ``/`` (a legacy name) is written as its FQN too, or it
+    would read back as ``namespace/name`` (the import splits at the first ``/``).
     ``;``, ``=`` and backslashes in names and values are escaped, so an export imports
     back unchanged (surrounding spaces of a value are not kept)."""
     parts = []
     for tag in tags or []:
-        name = tag.tag_name if tag.namespace_name == DEFAULT_NAMESPACE_NAME else tag.fully_qualified_name
+        bare = tag.namespace_name == DEFAULT_NAMESPACE_NAME and TAG_NAMESPACE_SEPARATOR not in tag.tag_name
+        name = tag.tag_name if bare else tag.fully_qualified_name
         name = _escape_tag_part(name)
         parts.append(name if tag.assigned_value is None else f"{name}={_escape_tag_part(tag.assigned_value)}")
     return ";".join(parts)
@@ -362,9 +365,10 @@ class AssetBulkManager:
         row_id = row.get("id", "").strip()
         if row_id:
             try:
-                return self._asset_repo.get(db, UUID(row_id))
-            except (ValueError, Exception):
+                asset_id = UUID(row_id)
+            except ValueError:
                 return None
+            return self._asset_repo.get(db, asset_id)
         platform_val = row.get("platform", "").strip() or None
         location_val = row.get("location", "").strip() or None
         return self._asset_repo.get_by_identity(
@@ -913,14 +917,17 @@ class AssetBulkManager:
                 result.items.append(item)
                 continue
             # Refuse a value outside the tag's possible values before this row writes anything.
-            # A value the row's asset already stores is not checked again (#1421)
-            stored_asset = self._stored_asset_for_row(db, row, name, type_id)
+            # A value the row's asset already stores is not checked again (#1421). In a
+            # savepoint: on PostgreSQL a failed query aborts the transaction, and the
+            # following rows would fail with it.
             try:
-                self._tags_manager.check_assigned_values(
-                    db, tags,
-                    entity_id=str(stored_asset.id) if stored_asset else None,
-                    entity_type='asset' if stored_asset else None,
-                )
+                with db.begin_nested():
+                    stored_asset = self._stored_asset_for_row(db, row, name, type_id)
+                    self._tags_manager.check_assigned_values(
+                        db, tags,
+                        entity_id=str(stored_asset.id) if stored_asset else None,
+                        entity_type='asset' if stored_asset else None,
+                    )
             except HTTPException as e:
                 detail = e.detail
                 message = detail.get('message') if isinstance(detail, dict) else None

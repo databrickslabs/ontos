@@ -172,7 +172,7 @@ async def delete_tag_namespace(
 
     try:
         logger.info(f"User '{current_user.email}' deleting tag namespace ID: {namespace_id}")
-        if not manager.delete_namespace(db, namespace_id=namespace_id):
+        if not manager.delete_namespace(db, namespace_id=namespace_id, user_email=current_user.email):
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Tag namespace not found or could not be deleted")
         success = True
         return

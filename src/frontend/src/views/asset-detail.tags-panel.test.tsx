@@ -4,7 +4,8 @@
  * give them tags, so the page shows them (matrix: .cursor/rules/10-entity-panel-matrix.mdc).
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { TooltipProvider } from '@/components/ui/tooltip';
 
@@ -21,14 +22,26 @@ vi.mock('@/stores/permissions-store', async (orig) => {
 });
 
 // Heavy children fetch their own data and are irrelevant here.
-const { Stub, TagsPanel } = vi.hoisted(() => ({
-  Stub: () => null,
-  TagsPanel: ({ entityId, entityType }: { entityId: string; entityType: string }) => (
-    <div data-testid="tags-panel">{`${entityType}:${entityId}`}</div>
-  ),
-}));
+const { Stub, TagsPanel, FormDialog, mounts } = vi.hoisted(() => {
+  const mounts = { count: 0 };
+  return {
+    mounts,
+    Stub: () => null,
+    // Counts its mounts: the panel loads its tags when it mounts
+    TagsPanel: ({ entityId, entityType }: { entityId: string; entityType: string }) => {
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const { useEffect } = require('react');
+      useEffect(() => { mounts.count += 1; }, []);
+      return <div data-testid="tags-panel">{`${entityType}:${entityId}`}</div>;
+    },
+    // The edit dialog, reduced to its save
+    FormDialog: ({ onSuccess }: { onSuccess: () => void }) => (
+      <button type="button" onClick={onSuccess}>dialog saved</button>
+    ),
+  };
+});
 vi.mock('@/components/assets/asset-delete-dialog', () => ({ AssetDeleteDialog: Stub }));
-vi.mock('@/components/common/asset-form-dialog', () => ({ AssetFormDialog: Stub }));
+vi.mock('@/components/common/asset-form-dialog', () => ({ AssetFormDialog: FormDialog }));
 vi.mock('@/components/common/business-lineage-graph', () => ({ BusinessLineageGraph: Stub }));
 vi.mock('@/components/common/impact-analysis-panel', () => ({ ImpactAnalysisPanel: Stub }));
 vi.mock('@/components/lineage', () => ({ BusinessLineageView: Stub }));
@@ -65,6 +78,8 @@ function renderPage() {
 
 describe('AssetDetailView tags panel', () => {
   beforeEach(() => {
+    mounts.count = 0;
+    typeName = 'Table';
     get.mockReset();
     get.mockImplementation(async (url: string) => {
       if (url === '/api/assets/a1') {
@@ -93,4 +108,17 @@ describe('AssetDetailView tags panel', () => {
       expect(await screen.findByTestId('tags-panel')).toHaveTextContent('asset:a1');
     },
   );
+
+  // The panel keeps its own copy of the tags. After a save in the edit dialog the page
+  // reloads the asset in the foreground, which remounts the panel, so it reads them again.
+  it('reloads the tags panel after the edit dialog saves', async () => {
+    renderPage();
+    await screen.findByTestId('tags-panel');
+    expect(mounts.count).toBe(1);
+
+    await userEvent.click(screen.getByRole('button', { name: 'dialog saved' }));
+
+    await waitFor(() => expect(mounts.count).toBe(2));
+    expect(screen.getByTestId('tags-panel')).toBeInTheDocument();
+  });
 });

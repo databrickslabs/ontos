@@ -26,6 +26,9 @@ interface Props {
   entityType: string;
   /** Called after the tags are saved, so the page can reload what it holds. */
   onSaved?: () => void;
+  /** False hides the editor even with tags write access: the entity's own feature may
+   *  also be required (asset tags need assets write access as well). */
+  canEdit?: boolean;
 }
 
 /**
@@ -34,12 +37,12 @@ interface Props {
  * and apply tags to any polymorphic entity, including Unity Catalog objects in
  * the Catalog Commander Info panel.
  */
-const EntityTagsPanel: React.FC<Props> = ({ entityId, entityType, onSaved }) => {
+const EntityTagsPanel: React.FC<Props> = ({ entityId, entityType, onSaved, canEdit = true }) => {
   const { get, post, loading: saving } = useApi();
   const { toast } = useToast();
   const { t } = useTranslation('metadata');
   const { hasPermission } = usePermissions();
-  const canEditTags = hasPermission('tags', FeatureAccessLevel.READ_WRITE);
+  const canEditTags = canEdit && hasPermission('tags', FeatureAccessLevel.READ_WRITE);
 
   const [assignedTags, setAssignedTags] = React.useState<AssignedTag[]>([]);
   const [loading, setLoading] = React.useState(true);

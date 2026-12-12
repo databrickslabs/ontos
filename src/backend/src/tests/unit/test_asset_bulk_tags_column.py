@@ -118,3 +118,15 @@ class TestTagCellEscaping:
         parsed = [(t.tag_fqn, t.assigned_value) for t in _parse_tags(cell)]
 
         assert parsed == [('a;b=c', 'v=1'), ('plain', None)]
+
+    def test_round_trip_keeps_a_default_tag_whose_name_has_a_slash(self):
+        """By its bare name, ``a/b`` would read back as tag ``b`` of a namespace ``a``."""
+        from src.controller.asset_bulk_manager import _format_tags, _parse_tags
+        from src.models.tags import TAG_NAMESPACE_SEPARATOR
+
+        cell = _format_tags([self._tag('team/finance', 'x'), self._tag('pii', None)])
+        parsed = [(t.tag_fqn, t.assigned_value) for t in _parse_tags(cell)]
+
+        assert parsed == [('default/team/finance', 'x'), ('pii', None)]
+        # Lookups split at the first separator: the default namespace, the whole name
+        assert parsed[0][0].split(TAG_NAMESPACE_SEPARATOR, 1) == ['default', 'team/finance']

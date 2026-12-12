@@ -639,7 +639,8 @@ export default function AssetDetailView() {
 
       {/* Tags Panel (shared tag store, with values): every asset type carries tags
           (matrix: .cursor/rules/10-entity-panel-matrix.mdc, Tags row) */}
-      <EntityTagsPanel entityId={assetId!} entityType="asset" onSaved={() => fetchAsset(true)} />
+      {/* Asset tag writes need assets write access too (tags_routes), so the editor follows canWrite */}
+      <EntityTagsPanel entityId={assetId!} entityType="asset" canEdit={canWrite} onSaved={() => fetchAsset(true)} />
 
       {/* Metadata Panel */}
       <EntityMetadataPanel entityId={assetId!} entityType="asset" />

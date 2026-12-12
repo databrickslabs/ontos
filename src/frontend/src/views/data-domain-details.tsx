@@ -8,7 +8,6 @@ import { Button } from '@/components/ui/button';
 // Label - unused
 // import { Label } from '@/components/ui/label';
 import EntityMetadataPanel from '@/components/metadata/entity-metadata-panel';
-import { OwnershipPanel } from '@/components/common/ownership-panel';
 import { EntityTreePanel } from '@/components/common/entity-tree-panel';
 // Preview handled in EntityMetadataPanel
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -41,7 +40,7 @@ import { Team, TeamSummary } from '@/types/team';
 import { InfoCardLayout } from '@/components/common/info-card-layout';
 import { EntityMetadataInfoButton } from '@/components/metadata/entity-metadata-info-button';
 import { EntityOwnersColumn } from '@/components/people/entity-owners-column';
-import { TEAMS_OWNERS_ANCHOR_ID } from '@/components/people/teams-owners-panel';
+import { TEAMS_OWNERS_ANCHOR_ID, TeamsOwnersPanel } from '@/components/people/teams-owners-panel';
 import { useSendMessage } from '@/hooks/use-send-message';
 
 // Helper to check API response (can be moved to a shared util if used in many places)
@@ -584,6 +583,18 @@ export default function DataDomainDetailsView() {
         </CardContent>
       </Card>
 
+      {/* Teams & Owners: right after the info card, which holds the description (#1830).
+          Domains have no owner team; their teams are listed in Domain Teams below. */}
+      <TeamsOwnersPanel
+        objectType="data_domain"
+        objectId={domainId!}
+        viewMode="large"
+        canAssign
+        canWrite
+        showTeam={false}
+        onSendMessage={sendMessage}
+      />
+
       <Separator />
 
       {/* Domain Hierarchy Context */}
@@ -724,11 +735,6 @@ export default function DataDomainDetailsView() {
           ))}
         </CardContent>
       </Card>
-
-      {/* Ownership Panel (Teams & Owners follows in #1830) */}
-      <div id={TEAMS_OWNERS_ANCHOR_ID} className="scroll-mt-20">
-        <OwnershipPanel objectType="data_domain" objectId={domainId!} canAssign className="mb-6" />
-      </div>
 
       {/* Entity Relationships Panel */}
       <EntityTreePanel

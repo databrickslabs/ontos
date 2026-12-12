@@ -114,6 +114,13 @@ describe('TeamsOwnersPanel', () => {
     expect(screen.queryByText(/Imported ODCS team/)).not.toBeInTheDocument();
   });
 
+  it('hides the Team sub-section for entities without an owner team', async () => {
+    renderWithProviders(panel({ objectType: 'data_domain', showTeam: false, ownerTeamId: null, ownerTeamName: null, importedContacts: [] }));
+    expect(await screen.findByText('Ann Owner')).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Team' })).not.toBeInTheDocument();
+    expect(screen.queryByText('No team assigned')).not.toBeInTheDocument();
+  });
+
   it("doesn't mistake an unreadable team for an empty one", async () => {
     vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL) => {
       const url = String(input);

@@ -42,6 +42,8 @@ interface TeamsOwnersPanelProps {
   canAssign: boolean;
   /** Write access to the entity; shows the team members block in M even without a team. */
   canWrite: boolean;
+  /** Entities without an owner team (domain, asset, concept) hide the Team sub-section. */
+  showTeam?: boolean;
   ownerTeamId?: string | null;
   ownerTeamName?: string | null;
   /** The original ODCS/ODPS team, read-only provenance. */
@@ -87,6 +89,7 @@ export function TeamsOwnersPanel({
   viewMode,
   canAssign,
   canWrite,
+  showTeam = true,
   ownerTeamId,
   ownerTeamName,
   importedContacts,
@@ -218,54 +221,57 @@ export function TeamsOwnersPanel({
           )}
         </section>
 
-        <Separator />
-
         {/* Team */}
-        <section aria-labelledby="teams-owners-team" className="space-y-2">
-          <div className="flex items-center justify-between gap-2">
-            <h3 id="teams-owners-team" className="text-sm font-medium">{t('common:people.team')}</h3>
-            {ownerTeamName ? (
-              <Link to="/settings/teams" className="truncate text-sm hover:underline">{ownerTeamName}</Link>
-            ) : (
-              <span className="text-sm text-muted-foreground">{t('common:people.noTeam')}</span>
-            )}
-          </div>
-          {showTeamMembers && ownerTeamId && (
-            membersFailed ? (
-              <p className="text-sm text-muted-foreground">{t('common:people.membersUnavailable')}</p>
-            ) : (
-              <ContentSkeleton
-                data={membersLoading ? null : members}
-                sample={MEMBERS_SAMPLE}
-                empty={!membersLoading && members?.length === 0}
-                emptyMessage={<p className="text-sm text-muted-foreground">{t('common:people.noTeamMembers')}</p>}
-              >
-                {(ms) => (
-                  <ul className="space-y-2" data-testid="teams-owners-members">
-                    {ms.map((m) => {
-                      const p = memberToPrincipal(m, current);
-                      return (
-                        <li key={m.id} className="flex items-center gap-3 text-sm">
-                          <PrincipalAvatar person={p} />
-                          <div className="min-w-0 flex-1">
-                            <PrincipalCard person={p} onSendMessage={onSendMessage} actions={makeOwnerAction(p)}>
-                              {p.name || p.email}
-                            </PrincipalCard>
-                          </div>
-                          {isOwner(m.member_identifier) && <Badge variant="secondary" className="text-xs">{t('common:people.owner')}</Badge>}
-                          {p.isGroup && <Badge variant="outline" className="text-xs">{t('common:people.group')}</Badge>}
-                        </li>
-                      );
-                    })}
-                  </ul>
+        {showTeam && (
+          <>
+            <Separator />
+            <section aria-labelledby="teams-owners-team" className="space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <h3 id="teams-owners-team" className="text-sm font-medium">{t('common:people.team')}</h3>
+                {ownerTeamName ? (
+                  <Link to="/settings/teams" className="truncate text-sm hover:underline">{ownerTeamName}</Link>
+                ) : (
+                  <span className="text-sm text-muted-foreground">{t('common:people.noTeam')}</span>
                 )}
-              </ContentSkeleton>
-            )
-          )}
-          {showTeamMembers && !ownerTeamId && canWrite && (
-            <p className="text-sm text-muted-foreground">{t('common:people.assignTeamHint')}</p>
-          )}
-        </section>
+              </div>
+              {showTeamMembers && ownerTeamId && (
+                membersFailed ? (
+                  <p className="text-sm text-muted-foreground">{t('common:people.membersUnavailable')}</p>
+                ) : (
+                  <ContentSkeleton
+                    data={membersLoading ? null : members}
+                    sample={MEMBERS_SAMPLE}
+                    empty={!membersLoading && members?.length === 0}
+                    emptyMessage={<p className="text-sm text-muted-foreground">{t('common:people.noTeamMembers')}</p>}
+                  >
+                    {(ms) => (
+                      <ul className="space-y-2" data-testid="teams-owners-members">
+                        {ms.map((m) => {
+                          const p = memberToPrincipal(m, current);
+                          return (
+                            <li key={m.id} className="flex items-center gap-3 text-sm">
+                              <PrincipalAvatar person={p} />
+                              <div className="min-w-0 flex-1">
+                                <PrincipalCard person={p} onSendMessage={onSendMessage} actions={makeOwnerAction(p)}>
+                                  {p.name || p.email}
+                                </PrincipalCard>
+                              </div>
+                              {isOwner(m.member_identifier) && <Badge variant="secondary" className="text-xs">{t('common:people.owner')}</Badge>}
+                              {p.isGroup && <Badge variant="outline" className="text-xs">{t('common:people.group')}</Badge>}
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    )}
+                  </ContentSkeleton>
+                )
+              )}
+              {showTeamMembers && !ownerTeamId && canWrite && (
+                <p className="text-sm text-muted-foreground">{t('common:people.assignTeamHint')}</p>
+              )}
+            </section>
+          </>
+        )}
 
         {/* Imported (ODCS/ODPS) */}
         {showImported && (

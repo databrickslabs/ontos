@@ -35,7 +35,6 @@ import { useApi } from '@/hooks/use-api';
 import { RelativeDate } from '@/components/common/relative-date';
 import { MaturityPanel } from '@/components/data-products/maturity-panel';
 import { EntityTreePanel } from '@/components/common/entity-tree-panel';
-import { OwnershipPanel } from '@/components/common/ownership-panel';
 import { CommentSidebar } from '@/components/comments';
 import { RatingPanel } from '@/components/ratings';
 import EntityMetadataPanel from '@/components/metadata/entity-metadata-panel';
@@ -44,7 +43,7 @@ import { SectionGate } from '@/components/common/section-gate';
 import { InfoCardLayout } from '@/components/common/info-card-layout';
 import { EntityMetadataInfoButton } from '@/components/metadata/entity-metadata-info-button';
 import { EntityOwnersColumn } from '@/components/people/entity-owners-column';
-import { TEAMS_OWNERS_ANCHOR_ID } from '@/components/people/teams-owners-panel';
+import { TEAMS_OWNERS_ANCHOR_ID, TeamsOwnersPanel } from '@/components/people/teams-owners-panel';
 import { useSendMessage } from '@/hooks/use-send-message';
 import ConceptSelectDialog from '@/components/semantic/concept-select-dialog';
 import LinkedConceptChips from '@/components/semantic/linked-concept-chips';
@@ -495,6 +494,18 @@ export default function AssetDetailView() {
             </CardContent>
           </Card>
 
+          {/* Teams & Owners: right after the info card, which follows the description (#1830).
+              Assets have no S|M|L modes and no owner team. */}
+          <TeamsOwnersPanel
+            objectType="asset"
+            objectId={assetId!}
+            viewMode="large"
+            canAssign={canWrite}
+            canWrite={canWrite}
+            showTeam={false}
+            onSendMessage={sendMessage}
+          />
+
           {/* Maturity of a table or view: current and next level, each gate and why it failed */}
           {hasMaturity && (
             <div data-testid="asset-maturity">
@@ -672,11 +683,6 @@ export default function AssetDetailView() {
           </TabsContent>
         )}
       </Tabs>
-
-      {/* Ownership Panel (Teams & Owners follows in #1830) */}
-      <div id={TEAMS_OWNERS_ANCHOR_ID} className="scroll-mt-20">
-        <OwnershipPanel objectType="asset" objectId={assetId!} canAssign={canWrite} className="mb-6" />
-      </div>
 
       {/* Quality Panel (hidden when empty for users who can't add measurements) */}
       <SectionGate section="quality" resetKey={assetId} render={canWrite ? 'show' : 'showIfContent'}>

@@ -79,7 +79,8 @@ These tables use an `entity_type` + `entity_id` pattern to link to any entity.
 | `EntityCostsPanel` | `components/costs/entity-costs-panel.tsx` | `entityType`, `entityId` |
 | `EntityQualityPanel` | `components/quality/entity-quality-panel.tsx` | `entityType`, `entityId`, `productAggregation?` |
 | `EntityMetadataPanel` | `components/metadata/entity-metadata-panel.tsx` | `entityType`, `entityId` |
-| `OwnershipPanel` | `components/common/ownership-panel.tsx` | `objectType`, `objectId` |
+| `TeamsOwnersPanel` | `components/people/teams-owners-panel.tsx` | `objectType`, `objectId`, `viewMode`, `canAssign`, `showTeam?` |
+| `EntityOwnersColumn` | `components/people/entity-owners-column.tsx` | `objectType`, `objectId` (read-only, in the info card) |
 | `EntityTreePanel` | `components/common/entity-tree-panel.tsx` | `entityType`, `entityId` |
 | `CommentSidebar` | `components/comments/comment-sidebar.tsx` | `entityType`, `entityId` |
 | `RatingPanel` | `components/ratings/rating-panel.tsx` | `entityType`, `entityId` |
@@ -112,7 +113,7 @@ Legend: **Y** = yes, show/support | **—** = no, hide/skip | **Σ** = show summ
 | **Change Log** | — | Y | Y | — | — | — |
 | **Access Grants** | — | Y | — | — | — | — |
 | **Agreements / Approvals** | — | Y | Y | — | — | — |
-| **Ownership** | Y | Y | Y | — | Y | — |
+| **Teams & Owners** | Y | Y | Y | — | Y | — |
 | **Lineage** | — | Y | Y | — | — | — |
 | **Impact Analysis** | — | — | — | Y | — | — |
 | **Version History** | — | — | Y | — | — | — |
@@ -152,7 +153,7 @@ Legend: **Y** = show | **—** = hide | **Σ** = summary only
 | **Metadata (rich/link/doc)** | Y | Y | Y | Y | Y | — | Y | Y | Y | Y | Y | Y | Y | Y | Y | — | — | Y |
 | **Change Log** | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y |
 | **Access Grants** | — | — | Y | Y | Y | — | Y | — | — | — | — | — | — | — | — | — | — | — |
-| **Ownership** | Y | Y | Y | Y | Y | — | Y | Y | Y | Y | Y | Y | Y | Y | Y | — | — | Y |
+| **Teams & Owners** | Y | Y | Y | Y | Y | — | Y | Y | Y | Y | Y | Y | Y | Y | Y | — | — | Y |
 | **Lineage** | — | — | Y | Y | Y | — | Y | — | — | Y | — | Y | — | — | — | — | — | — |
 | **Impact Analysis** | — | — | — | — | — | — | — | — | — | — | — | — | Y | Y | Y | — | — | — |
 

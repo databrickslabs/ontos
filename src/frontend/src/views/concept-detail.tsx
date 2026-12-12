@@ -53,11 +53,10 @@ import LinkedObjectsPanel from '@/components/semantic/linked-objects-panel';
 import ConceptMeasureGroups from '@/components/metric-views/concept-measure-groups';
 import ConceptNeighborhoodGraph from '@/components/semantic/concept-neighborhood-graph';
 import { ConceptEditorDialog } from '@/components/knowledge/concept-editor-dialog';
-import { OwnershipPanel } from '@/components/common/ownership-panel';
 import EntityMetadataPanel from '@/components/metadata/entity-metadata-panel';
 import { EntityMetadataInfoButton } from '@/components/metadata/entity-metadata-info-button';
 import { EntityOwnersColumn } from '@/components/people/entity-owners-column';
-import { TEAMS_OWNERS_ANCHOR_ID } from '@/components/people/teams-owners-panel';
+import { TEAMS_OWNERS_ANCHOR_ID, TeamsOwnersPanel } from '@/components/people/teams-owners-panel';
 import { useSendMessage } from '@/hooks/use-send-message';
 import { PublishVersionDialog } from '@/components/semantic/publish-version-dialog';
 import { VersionHistoryPanel } from '@/components/semantic/version-history-panel';
@@ -911,7 +910,7 @@ export default function ConceptDetailView() {
 
       {/* Single-column panel stack (mirrors the Data Contracts detail page):
           one full-width panel per row, in this order:
-          Summary, Definition, Owners, Details, Hierarchy, Linked assets,
+          Summary, Definition, Teams & Owners, Details, Hierarchy, Linked assets,
           Version history, Relations / neighbourhood graph,
           Turtle (Advanced only), Metadata (always last in Simple + Advanced). */}
       <div className="flex flex-col gap-4" data-testid="concept-panels">
@@ -974,12 +973,16 @@ export default function ConceptDetailView() {
           </section>
         )}
 
-        {/* Owners panel */}
-        <div data-panel="ownership" id={TEAMS_OWNERS_ANCHOR_ID} className="scroll-mt-20">
-          <OwnershipPanel
+        {/* Teams & Owners (#1830); concepts have no owner team */}
+        <div data-panel="teams-owners">
+          <TeamsOwnersPanel
             objectType="business_term"
             objectId={concept.iri}
+            viewMode="large"
             canAssign={canLinkEntities}
+            canWrite={canLinkEntities}
+            showTeam={false}
+            onSendMessage={sendMessage}
           />
         </div>
 

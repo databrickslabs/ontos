@@ -13,7 +13,7 @@ from src.common.authorization import PermissionChecker, user_has_feature_level
 from src.common.manager_dependencies import get_auth_manager
 from src.common.compliance_errors import public_run_error
 from src.common.compliance_result_visibility import viewer_read_checks
-from src.controller.compliance_manager import viewer_run_fields
+from src.controller.compliance_manager import GENERAL_POLICY_KINDS, parse_policy_kinds, viewer_run_fields
 from src.common.run_identity import RunIdentity
 from src.controller.authorization_manager import AuthorizationManager
 from src.controller.compliance_manager import (
@@ -66,13 +66,31 @@ def _check_rule(rule: str) -> list:
 # Each preset is a self-contained file: src/backend/src/data/demo_data_{preset}.sql.
 
 
+def _kinds_param(kind: Optional[str], default: Optional[frozenset]) -> Optional[frozenset]:
+    """The ``kind`` query value as policy kinds (None: all). Omitted: ``default``."""
+    if kind is None:
+        return default
+    try:
+        return parse_policy_kinds(kind)
+    except ValueError as e:
+        raise HTTPException(status_code=422, detail=str(e))
+
+
 @router.get("/compliance/policies")
 async def get_policies(
     db: DBSessionDep,
+    kind: Optional[str] = Query(
+        default=None,
+        description="general, maturity or all; comma-separated. Omitted: all kinds",
+    ),
     _: bool = Depends(PermissionChecker(FEATURE_ID, FeatureAccessLevel.READ_ONLY)),
 ):
-    """Get all compliance policies with stats and scores."""
-    return manager.get_policies_with_stats(db)
+    """Get the compliance policies of a kind with stats and scores.
+
+    ``stats`` count the same kinds; ``kind_counts`` counts every policy per kind.
+    """
+    kinds = _kinds_param(kind, None)
+    return manager.get_policies_with_stats(db, kinds=kinds)
 
 
 @router.get("/compliance/policies/{policy_id}")
@@ -653,17 +671,25 @@ async def test_llm_check(
 @router.get("/compliance/stats")
 async def get_stats(
     db: DBSessionDep,
+    kind: Optional[str] = Query(
+        default=None,
+        description="general, maturity or all; comma-separated. Omitted: general",
+    ),
     _: bool = Depends(PermissionChecker(FEATURE_ID, FeatureAccessLevel.READ_ONLY)),
 ):
-    return manager.get_compliance_stats(db)
+    return manager.get_compliance_stats(db, kinds=_kinds_param(kind, GENERAL_POLICY_KINDS))
 
 
 @router.get("/compliance/trend")
 async def get_compliance_trend(
     db: DBSessionDep,
+    kind: Optional[str] = Query(
+        default=None,
+        description="general, maturity or all; comma-separated. Omitted: general",
+    ),
     _: bool = Depends(PermissionChecker(FEATURE_ID, FeatureAccessLevel.READ_ONLY)),
 ):
-    return manager.get_compliance_trend(db)
+    return manager.get_compliance_trend(db, kinds=_kinds_param(kind, GENERAL_POLICY_KINDS))
 
 
 def register_routes(app: FastAPI) -> None:

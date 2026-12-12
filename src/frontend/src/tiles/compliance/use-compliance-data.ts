@@ -37,7 +37,11 @@ export function useComplianceData(): TileData {
     });
     // The value is the Compliance page's overall score (#1617): the latest
     // trend day is often a day without runs yet. The trend feeds the sparkline.
-    Promise.all([getJson('/api/compliance/policies'), getJson('/api/compliance/trend')])
+    // General policies only: maturity checks are never scored (#1630)
+    Promise.all([
+      getJson('/api/compliance/policies?kind=general'),
+      getJson('/api/compliance/trend?kind=general'),
+    ])
       .then(([policiesData, trendData]) => {
         const complianceArray = Array.isArray(trendData) ? trendData : [];
         const overall = policiesData?.stats?.overall_compliance;

@@ -15,7 +15,8 @@
     "criticalIssues": "Problèmes Critiques",
     "requireAttention": "Nécessitent attention",
     "lastUpdated": "Dernière Mise à Jour",
-    "today": "Aujourd'hui"
+    "today": "Aujourd'hui",
+    "basedOn": "Basé sur {{scored}} politiques actives notées ; {{notYetRun}} non encore exécutées, non comptées."
   },
   "form": {
     "name": "Nom",
@@ -293,5 +294,19 @@
     "usage": "LLM_CHECK : {{calls}} appels au modèle, {{cached}} verdicts issus du cache.",
     "notEvaluated": "Non évalué",
     "notEvaluatedCount": "Non évalués : {{count}} (un LLM_CHECK n’a pas pu s’exécuter ; ni comptés comme échecs ni dans le score)."
+  },
+  "kinds": {
+    "label": "Type de politique",
+    "general": "Général",
+    "maturity": "Maturité",
+    "all": "Toutes",
+    "help": "Signification des types",
+    "helpGeneral": "Général : politiques de qualité des données, de sécurité et de gouvernance. Les exécutions les notent et elles composent le score de conformité global.",
+    "helpMaturity": "Maturité : les portes des niveaux de maturité. Elles sont vérifiées par entité et n'entrent jamais dans le score de conformité.",
+    "notScored": "Non noté",
+    "notScoredHint": "Les contrôles de maturité alimentent les niveaux de maturité, pas le score de conformité.",
+    "kindLabel": "Type",
+    "maturityManaged": "Les contrôles de maturité sont gérés par les niveaux de maturité.",
+    "maturityLevelsLink": "Ouvrir les niveaux de maturité"
   }
 }

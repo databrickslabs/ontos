@@ -15,7 +15,8 @@
     "criticalIssues": "重大な問題",
     "requireAttention": "対応が必要",
     "lastUpdated": "最終更新",
-    "today": "今日"
+    "today": "今日",
+    "basedOn": "{{scored}} 件の有効なポリシーのスコアに基づく。{{notYetRun}} 件は未実行のため対象外。"
   },
   "form": {
     "name": "名前",
@@ -293,5 +294,19 @@
     "usage": "LLM_CHECK: モデル呼び出し {{calls}} 回、キャッシュからの判定 {{cached}} 件。",
     "notEvaluated": "未評価",
     "notEvaluatedCount": "未評価: {{count}} 件 (LLM_CHECK を実行できませんでした。不合格にもスコアにも含まれません)。"
+  },
+  "kinds": {
+    "label": "ポリシーの種類",
+    "general": "一般",
+    "maturity": "成熟度",
+    "all": "すべて",
+    "help": "種類の説明",
+    "helpGeneral": "一般: データ品質、セキュリティ、ガバナンスのポリシー。実行によって採点され、全体のコンプライアンススコアを構成します。",
+    "helpMaturity": "成熟度: 成熟度レベルのゲート。エンティティごとに確認され、コンプライアンススコアには加算されません。",
+    "notScored": "採点なし",
+    "notScoredHint": "成熟度チェックは、コンプライアンススコアではなく成熟度レベルに反映されます。",
+    "kindLabel": "種類",
+    "maturityManaged": "成熟度チェックは成熟度レベルで管理されます。",
+    "maturityLevelsLink": "成熟度レベルを開く"
   }
 }

@@ -9,7 +9,10 @@ from sqlalchemy.orm import Session
 from src.controller.entity_data_cleanup import remove_entity_data
 from src.common.timestamps import utc_now
 from src.common.logging import get_logger
-from src.db_models.compliance import CompliancePolicyDb, ComplianceRunDb, ComplianceResultDb
+from src.db_models.compliance import (
+    POLICY_KIND_GENERAL, POLICY_KIND_MATURITY, POLICY_KINDS, CompliancePolicyDb, ComplianceRunDb,
+    ComplianceResultDb,
+)
 from src.repositories.compliance_repository import (
     compliance_policy_repo,
     compliance_run_repo,
@@ -325,6 +328,33 @@ def _action_outcomes(action_results) -> List[Dict[str, object]]:
     return outcomes
 
 
+# Kinds the Overall Compliance score, Active Rules and Critical Issues count: general
+# policies only. Maturity checks are evaluated per entity by Maturity Levels, never as runs.
+GENERAL_POLICY_KINDS = frozenset({POLICY_KIND_GENERAL})
+
+
+def parse_policy_kinds(raw: Optional[str]) -> Optional[frozenset]:
+    """The kinds named by a ``?kind=`` value (comma-separated), or None for all kinds.
+
+    ``all`` (or an empty value) means every kind. Raises ValueError on an unknown kind.
+    """
+    if raw is None or not raw.strip():
+        return None
+    names = {part.strip().lower() for part in raw.split(',') if part.strip()}
+    if not names or 'all' in names:
+        return None
+    unknown = names - set(POLICY_KINDS)
+    if unknown:
+        raise ValueError(
+            f"Unknown policy kind: {', '.join(sorted(unknown))} (use {', '.join(POLICY_KINDS)} or all)"
+        )
+    return frozenset(names)
+
+
+def _in_kinds(policy: CompliancePolicyDb, kinds: Optional[frozenset]) -> bool:
+    return kinds is None or (policy.kind or POLICY_KIND_GENERAL) in kinds
+
+
 def _run_scored(run: ComplianceRunDb) -> bool:
     """Whether a run's score measures anything: it succeeded and evaluated at
     least one entity (passed or failed). A failed run, or one whose entities
@@ -523,8 +553,8 @@ class ComplianceManager:
                     db.flush()
             db.commit()
 
-    def list_policies(self, db: Session) -> List[CompliancePolicyDb]:
-        return compliance_policy_repo.list_all(db)
+    def list_policies(self, db: Session, kinds: Optional[frozenset] = None) -> List[CompliancePolicyDb]:
+        return [p for p in compliance_policy_repo.list_all(db) if _in_kinds(p, kinds)]
 
     def get_policy(self, db: Session, policy_id: str) -> Optional[CompliancePolicyDb]:
         return db.get(CompliancePolicyDb, policy_id)
@@ -542,6 +572,8 @@ class ComplianceManager:
             failure_message=policy.failure_message,
             rule=policy.rule,
             category=policy.category,
+            # Maturity policies come from the maturity seeder only; the API creates general ones
+            kind=POLICY_KIND_GENERAL,
             severity=policy.severity,
             is_active=policy.is_active,
         )
@@ -642,20 +674,30 @@ class ComplianceManager:
         runs = compliance_run_repo.list_for_policy(db, policy_id=policy_id, limit=20)
         return next((r.score for r in runs if _run_scored(r)), None)
 
-    def get_compliance_stats(self, db: Session) -> Dict[str, Optional[float]]:
-        """Overall compliance, active policies and critical issues.
+    def get_compliance_stats(
+        self, db: Session, kinds: Optional[frozenset] = GENERAL_POLICY_KINDS,
+    ) -> Dict[str, Optional[float]]:
+        """Overall compliance, active policies, critical issues and the score's basis.
 
-        ``overall_compliance`` averages the policies that have a score (see
-        ``_latest_score``); a policy without one is left out, not counted as 0,
-        and with none at all it is None. ``critical_issues`` counts the critical
-        policies whose score is below 70: one without a score is not an issue
-        found, so it isn't counted.
+        Only the policies of ``kinds`` (None: all) count, and of those only the
+        active ones. ``overall_compliance`` averages the active policies that have
+        a score (see ``_latest_score``); a policy without one is left out, not
+        counted as 0, and with none at all it is None. A policy with no run at
+        all is reported as ``not_yet_run``. ``critical_issues`` counts the active
+        critical policies whose score is below 70.
         """
-        policies = self.list_policies(db)
-        # Use latest run score per policy
+        policies = self.list_policies(db, kinds)
         scores: List[float] = []
         critical_issues = 0
+        not_yet_run = 0
+        active = 0
         for p in policies:
+            if not p.is_active:
+                continue
+            active += 1
+            if not p.runs:
+                not_yet_run += 1
+                continue
             score = self._latest_score(db, p.id)
             if score is None:
                 continue
@@ -663,22 +705,26 @@ class ComplianceManager:
             if (p.severity or '').lower() == 'critical' and score < 70:
                 critical_issues += 1
         overall = sum(scores) / len(scores) if scores else None
-        active = len([p for p in policies if p.is_active])
         return {
             "overall_compliance": overall,
             "active_policies": active,
             "critical_issues": critical_issues,
+            "scored_policies": len(scores),
+            "not_yet_run": not_yet_run,
         }
 
-    def get_policies_with_stats(self, db: Session, yaml_path: Optional[str] = None) -> Dict:
-        """Get all policies with compliance stats and scores.
+    def get_policies_with_stats(
+        self, db: Session, yaml_path: Optional[str] = None, kinds: Optional[frozenset] = None,
+    ) -> Dict:
+        """Get the policies of ``kinds`` (None: all) with compliance stats and scores.
         
         Args:
             db: Database session
             yaml_path: Optional path to YAML file for lazy loading
+            kinds: Policy kinds to list and to count in the stats (None: all)
             
         Returns:
-            Dict with 'policies' list and 'stats' dict
+            Dict with 'policies' list, 'stats' dict and 'kind_counts' (all policies per kind)
         """
         # Lazy-load YAML into DB if DB has no policies yet
         if yaml_path:
@@ -691,8 +737,10 @@ class ComplianceManager:
             except Exception as e:
                 logger.exception(f"Failed preloading compliance YAML: {e}")
         
-        rows = self.list_policies(db)
-        stats = self.get_compliance_stats(db)
+        rows = self.list_policies(db, kinds)
+        stats = self.get_compliance_stats(db, kinds)
+        all_rows = self.list_policies(db)
+        kind_counts = {k: sum(1 for p in all_rows if (p.kind or POLICY_KIND_GENERAL) == k) for k in POLICY_KINDS}
         
         # Format policies with compliance scores
         policies = []
@@ -711,13 +759,15 @@ class ComplianceManager:
                 'is_active': r.is_active,
                 'severity': r.severity,
                 'category': r.category,
+                'kind': r.kind or POLICY_KIND_GENERAL,
                 'compliance': compliance_score,
                 'history': [],
             })
         
         return {
             "policies": policies,
-            "stats": stats
+            "stats": stats,
+            "kind_counts": kind_counts,
         }
     
     def get_policy_with_examples(self, db: Session, policy_id: str, yaml_path: Optional[str] = None) -> Optional[Dict]:
@@ -766,19 +816,21 @@ class ComplianceManager:
             'is_active': r.is_active,
             'severity': r.severity,
             'category': r.category,
+            'kind': r.kind or POLICY_KIND_GENERAL,
             'examples': examples,
         }
 
     def get_compliance_trend(
-        self, db: Session, days: int = 30
+        self, db: Session, days: int = 30, kinds: Optional[frozenset] = GENERAL_POLICY_KINDS,
     ) -> List[Dict[str, Optional[float]]]:
         end = datetime.utcnow().date()
         start = end - timedelta(days=days - 1)
+        in_scope = {p.id for p in self.list_policies(db, kinds)}
         # Gather runs within the window
         runs = db.query(ComplianceRunDb).all()
         by_date: Dict[str, List[float]] = {}
         for r in runs:
-            if not r.started_at or not _run_scored(r):
+            if not r.started_at or not _run_scored(r) or r.policy_id not in in_scope:
                 continue
             d = r.started_at.date()
             if d < start or d > end:

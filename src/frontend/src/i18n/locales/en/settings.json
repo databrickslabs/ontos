@@ -1226,6 +1226,7 @@
       "saveErrorDescription": "Failed to save search configuration. Please try again.",
       "rebuildSuccessTitle": "Index rebuilt",
       "rebuildSuccessDescription": "Search index rebuilt with {{count}} items.",
+      "rebuildStartedDescription": "Search index rebuild started in the background.",
       "rebuildErrorTitle": "Error rebuilding index",
       "rebuildErrorDescription": "Failed to rebuild search index. Please try again."
     },
@@ -1248,6 +1249,13 @@
       "dataAssetReview": "Asset Reviews",
       "tag": "Tags",
       "dataDomain": "Data Domains"
+    },
+    "engine": {
+      "title": "Search engine",
+      "backend": "Backend (requested / active)",
+      "engine": "Engine (requested / active)",
+      "reason": "Fallback reason",
+      "lastProbe": "Last probe"
     }
   },
   "ontologyLibrary": {

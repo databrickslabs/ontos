@@ -11,6 +11,7 @@ from datetime import datetime
 
 import yaml
 from pydantic import ValidationError
+from ruamel.yaml import YAML
 
 from src.models.search_config import (
     SearchConfig,
@@ -28,6 +29,36 @@ logger = get_logger(__name__)
 
 # Default config file path
 DEFAULT_CONFIG_PATH = Path(__file__).parent.parent / "data" / "search_config.yaml"
+
+_HEADER = (
+    "# Search Configuration\n"
+    "# Defines which fields are indexed per asset type, match strategies, and ranking behavior\n"
+)
+
+
+def _round_trip_yaml() -> YAML:
+    yaml_rt = YAML(typ="rt")
+    yaml_rt.preserve_quotes = True
+    yaml_rt.width = 4096
+    return yaml_rt
+
+
+def _sync_mapping(target, source: dict) -> None:
+    """Make ``target`` (a round-trip mapping) hold the values of ``source``.
+
+    Keys missing from ``source`` are removed; existing keys keep their position and
+    any comments attached to them, so a save does not reorder or drop the file's
+    annotations. Only changed leaves are rewritten.
+    """
+    for key in list(target.keys()):
+        if key not in source:
+            del target[key]
+    for key, value in source.items():
+        current = target.get(key) if key in target else None
+        if isinstance(value, dict) and isinstance(current, dict):
+            _sync_mapping(current, value)
+        elif key not in target or current != value:
+            target[key] = value
 
 
 class SearchConfigLoader:
@@ -94,8 +125,19 @@ class SearchConfigLoader:
                 self._config = self._create_default_config()
                 return self._config
             
-            # Parse and validate using Pydantic
-            self._config = self._parse_config(raw_data)
+            # Parse and validate using Pydantic. A malformed structure (e.g. a YAML
+            # list at the root) is rejected loudly, never replaced by defaults.
+            if not isinstance(raw_data, dict):
+                logger.warning(
+                    "Search config %s is not a YAML mapping (got %s); rejecting it",
+                    self.config_path, type(raw_data).__name__,
+                )
+                raise ValueError("Search config must be a YAML mapping")
+            try:
+                self._config = self._parse_config(raw_data)
+            except (AttributeError, TypeError, KeyError) as e:
+                logger.warning("Search config %s has a malformed section: %s", self.config_path, e)
+                raise ValueError("Search config has a malformed section") from e
             self._last_modified = os.path.getmtime(self.config_path)
             
             logger.info(
@@ -228,11 +270,21 @@ class SearchConfigLoader:
             # Ensure directory exists
             self.config_path.parent.mkdir(parents=True, exist_ok=True)
             
+            # Round-trip the existing file so its comments and key order survive the save.
+            yaml_rt = _round_trip_yaml()
+            doc = data
+            existed = self.config_path.exists()
+            if existed:
+                with open(self.config_path, encoding="utf-8") as f:
+                    loaded = yaml_rt.load(f)
+                if isinstance(loaded, dict):
+                    _sync_mapping(loaded, data)
+                    doc = loaded
+
             with open(self.config_path, "w", encoding="utf-8") as f:
-                # Add header comment
-                f.write("# Search Configuration\n")
-                f.write("# Defines which fields are indexed per asset type, match strategies, and ranking behavior\n")
-                yaml.dump(data, f, default_flow_style=False, sort_keys=False, allow_unicode=True)
+                if not existed:
+                    f.write(_HEADER)
+                yaml_rt.dump(doc, f)
             
             # Update cache
             self._config = config

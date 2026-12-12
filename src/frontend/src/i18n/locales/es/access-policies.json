@@ -373,6 +373,7 @@
       "row_filter": "Filtro de fila"
     },
     "deliverBlockedSod": "Segregación de funciones: usted compiló o envió esta versión, así que otro usuario con acceso de escritura debe entregarla.",
+    "confirmBlockedSod": "Segregación de funciones: usted aprobó o envió esta versión, así que otro usuario con acceso de escritura debe confirmar que se aplicó.",
     "partial": "Comprobado en parte"
   },
   "ledger": {
@@ -576,6 +577,7 @@
     "parent_not_active": "La política padre {{parent}} no tiene una versión activa: actívela primero o deje de heredar de ella",
     "connection_user_names_collide": "user_names tiene principals que solo difieren en mayúsculas, o dos principals en un mismo NAME de Snowflake: asigne a cada principal su propio NAME",
     "release_deliver_separation_of_duties": "Segregación de funciones: el autor o quien la envió no puede entregar esta versión",
+    "release_confirm_separation_of_duties": "Segregación de funciones: quien aprobó o envió esta versión no puede confirmar que se aplicó",
     "release_changed": "Esta versión cambió después de aprobarse — devuélvala a borrador, vuelva a compilarla y revísela de nuevo",
     "release_not_approved": "Esta versión no tiene constancia de lo que se aprobó — devuélvala a borrador, vuelva a compilarla y revísela de nuevo",
     "agreement_not_active": "Esta versión aprovisiona un acuerdo que ya no está activo ({{names}}) — descártela",

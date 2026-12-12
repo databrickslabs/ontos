@@ -225,6 +225,7 @@
     "kind"
   ],
   "release_changed": [],
+  "release_confirm_separation_of_duties": [],
   "release_deliver_separation_of_duties": [],
   "release_empty": [],
   "release_has_errors": [],

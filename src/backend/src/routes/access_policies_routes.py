@@ -31,6 +31,7 @@ from src.controller.access_policies_manager import (
 )
 from src.controller.access_policy_releases_manager import (
     DELIVERABLE_STATUSES,
+    R_DELIVERED,
     PolicyReleaseManager,
     uc_object_kind_resolver,
 )
@@ -386,8 +387,11 @@ async def _release_for_caller(request: Request, current_user: Any, row: Any) -> 
     """A release as the caller sees it. The author or submitter can't deliver it by hand unless they are a
     workspace admin (#1775), so every route that returns a release carries that flag, not just the detail view."""
     out = releases.to_read_dict(row)
-    out["delivery_blocked_by_sod"] = (releases.is_author_or_submitter(row, _email(current_user))
-                                      and not await _is_sod_waiver(request, current_user))
+    me = _email(current_user)
+    may_waive = await _is_sod_waiver(request, current_user)
+    out["delivery_blocked_by_sod"] = releases.is_author_or_submitter(row, me) and not may_waive
+    # Whoever approved or submitted it can't confirm it applied either, unless they may waive (#1775).
+    out["confirm_blocked_by_sod"] = releases.is_approver_or_submitter(row, me) and not may_waive
     return out
 
 
@@ -460,11 +464,26 @@ async def deliver_release(release_id: str, request: Request, db: DBSessionDep, c
 async def confirm_release_applied(release_id: str, request: Request, db: DBSessionDep,
                                   current_user: AuditCurrentUserDep,
                                   payload: ReleaseConfirmRequest = Body(default_factory=ReleaseConfirmRequest),
-                                  _: bool = _ADMIN):
-    """Confirm an Indirect / Manual release was applied on the target; updates the Grant Ledger."""
+                                  _: bool = _WRITE):
+    """Confirm an Indirect / Manual release was applied on the target; updates the Grant Ledger. Any Read/Write
+    user may confirm, except whoever approved or submitted the release (separation of duties, #1775); a workspace
+    admin or direct Ontos Admin may waive it, on the record."""
+    user = _email(current_user)
+    may_waive = await _is_sod_waiver(request, current_user)
+
+    def run() -> Any:
+        row = releases.require(db, release_id)
+        # Only a delivered release gets the SoD check: anything else gets confirm_applied's own status error.
+        if row.status == R_DELIVERED and separation_of_duties(
+                user, (row.approved_by, row.submitted_by), may_waive=may_waive,
+                message="Separation of duties: whoever approved or submitted this release can't confirm it applied",
+                no_user_message="A release can't be confirmed as applied without a signed-in user.",
+                code="release_confirm_separation_of_duties"):
+            releases._log_timeline(db, row, "Separation of duties waived: confirmed applied by a workspace admin or "
+                                            "Ontos Admin (break-glass) as approver or submitter", user)
+        return releases.confirm_applied(db, release_id, user, payload.comment)
     try:
-        row = await run_in_threadpool(lambda: releases.confirm_applied(db, release_id, _email(current_user),
-                                                                       payload.comment))
+        row = await run_in_threadpool(run)
     except AccessPolicyError as e:
         raise _http(e)
     return await _release_for_caller(request, current_user, row)

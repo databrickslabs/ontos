@@ -11,7 +11,10 @@ role is deleted) and drops the name column.
 
 Names are matched to roles exactly, after trimming, as the resolver read them. A name
 that matches no role leaves the override empty and is logged; the resolver already
-ignored such names. Downgrade writes the current role names back.
+ignored such names. Member identifiers are trimmed too: the resolver now finds
+override entries through ``lower(member_identifier)`` (indexed), so a padded legacy
+identifier would no longer match. Downgrade writes the current role names back; it
+doesn't restore the padding.
 """
 import logging
 from typing import Sequence, Union
@@ -62,6 +65,13 @@ def upgrade() -> None:
 
     with op.batch_alter_table('team_members') as batch:
         batch.drop_column('app_role_override')
+
+    trimmed = conn.execute(sa.text(
+        "UPDATE team_members SET member_identifier = TRIM(member_identifier) "
+        "WHERE member_identifier <> TRIM(member_identifier)"
+    )).rowcount
+    if trimmed:
+        logger.info("Trimmed surrounding whitespace from %s team member identifier(s)", trimmed)
 
     op.create_index(_INDEX, 'team_members', [sa.text('lower(member_identifier)')])
 

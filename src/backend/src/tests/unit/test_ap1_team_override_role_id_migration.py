@@ -112,3 +112,27 @@ def test_downgrade_writes_the_current_role_names_back(tmp_path, migration):
         }
         columns = {c['name'] for c in sa.inspect(conn).get_columns('team_members')}
         assert 'app_role_override_id' not in columns
+
+
+def test_upgrade_trims_padded_member_identifiers(tmp_path, migration):
+    # The resolver finds override entries through lower(member_identifier), so a padded
+    # legacy identifier would stop matching its user or group.
+    engine = create_engine(f"sqlite:///{tmp_path / 'ap1-trim.db'}")
+    with engine.begin() as conn:
+        _create_tables(conn)
+        conn.execute(text(
+            "INSERT INTO team_members VALUES "
+            "('m-padded-user', 't1', 'user', '  Pat@Example.com ', 'Admin'), "
+            "('m-padded-group', 't1', 'group', ' data-stewards', 'Data Steward')"
+        ))
+
+        _apply(conn, migration.upgrade)
+
+        identifiers = dict(conn.execute(text("SELECT id, member_identifier FROM team_members")).all())
+        assert identifiers['m-padded-user'] == 'Pat@Example.com'
+        assert identifiers['m-padded-group'] == 'data-stewards'
+        assert identifiers['m-admin'] == 'admins'
+        found = conn.execute(text(
+            "SELECT id FROM team_members WHERE lower(member_identifier) = 'pat@example.com'"
+        )).scalar()
+        assert found == 'm-padded-user'

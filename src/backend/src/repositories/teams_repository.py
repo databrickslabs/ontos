@@ -193,7 +193,7 @@ class TeamMemberRepository(CRUDBase[TeamMemberDb, TeamMemberCreate, TeamMemberUp
         case-insensitively through ``lower(member_identifier)``. Whole teams aren't loaded.
         Which of them apply, by member type, is decided by ``team_role_overrides``.
         """
-        candidates = sorted({str(v).lower() for v in [user_identifier or "", *(user_groups or [])] if v})
+        candidates = sorted({str(v).strip().lower() for v in [user_identifier or "", *(user_groups or [])] if v and str(v).strip()})
         if not candidates:
             return []
         try:

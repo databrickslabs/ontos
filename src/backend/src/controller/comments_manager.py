@@ -86,21 +86,25 @@ class CommentsManager:
         """Return the set of AppRole UUIDs the viewer holds, team role overrides included.
 
         Delegates to ``AuthorizationManager.get_user_effective_role_ids`` when
-        the authorization manager is available; falls back to an empty set so
+        the authorization manager is available. Without it, or when it fails, only
+        the team role ids given are returned (they are already resolved ids), so
         callers that don't inject the manager degrade gracefully (unfiltered
         audience is already handled upstream). An applied role override pins the
         viewer to that role, so team roles don't count then.
         """
+        fallback: Set[str] = set() if applied_role_override_id else {
+            str(i) for i in (team_role_ids or []) if i
+        }
         if self._authorization_manager is None:
-            logger.debug("_resolve_viewer_role_ids: no authorization_manager; returning empty set")
-            return set()
+            logger.debug("_resolve_viewer_role_ids: no authorization_manager; using the team role ids only")
+            return fallback
         try:
             return self._authorization_manager.get_user_effective_role_ids(
                 user_groups, applied_role_override_id, team_role_ids=team_role_ids,
             )
         except Exception:
-            logger.exception("_resolve_viewer_role_ids: unexpected error; returning empty set")
-            return set()
+            logger.exception("_resolve_viewer_role_ids: unexpected error; using the team role ids only")
+            return fallback
 
     def _resolve_legacy_role_name_to_id(self, role_name: str) -> Optional[str]:
         """Look up a role UUID by name for legacy ``role:<name>`` tokens."""

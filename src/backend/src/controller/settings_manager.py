@@ -1093,6 +1093,34 @@ class SettingsManager(ThreadBoundDb):
             logger.error(f"Error setting up default role hierarchy: {e}", exc_info=True)
             # Don't fail startup, just log the error
 
+    _STARTUP_ACTOR = 'system@startup.ucapp'
+
+    def _backfill_admin_team_override(self, admin_team_id: str) -> int:
+        """Give the Admin Team's seeded group entries the Admin role override they missed.
+
+        The team is seeded once. If the 'Admin' role didn't exist then, its group entries
+        were saved without an override; overrides are stored by role id (#1453), so a role
+        created later isn't picked up by name. Only entries still as seeded (added at
+        startup, never updated since) are filled in, so an override someone cleared stays
+        cleared. Not committed: the caller's transaction does it. Returns the count.
+        """
+        admin_role = self.app_role_repo.get_by_name(db=self._db, name='Admin')
+        if admin_role is None:
+            return 0
+        entries = self._db.query(TeamMemberDb).filter(
+            TeamMemberDb.team_id == admin_team_id,
+            TeamMemberDb.member_type == 'group',
+            TeamMemberDb.added_by == self._STARTUP_ACTOR,
+            TeamMemberDb.app_role_override_id.is_(None),
+        ).all()
+        seeded = [m for m in entries if m.updated_at is None or m.created_at is None or m.updated_at == m.created_at]
+        for member in seeded:
+            member.app_role_override_id = admin_role.id
+        if seeded:
+            self._db.flush()
+            logger.info("Admin Team: set the Admin role override on %d seeded group entr(y/ies)", len(seeded))
+        return len(seeded)
+
     def ensure_default_team_and_project(self):
         """Ensures default 'Admin Team' and 'Admin Project' exist for admin users."""
         try:
@@ -1149,6 +1177,7 @@ class SettingsManager(ThreadBoundDb):
                 self._db.flush()
             else:
                 logger.info(f"Admin Team already exists with id: {admin_team.id}")
+                self._backfill_admin_team_override(admin_team.id)
             
             # Check if Admin Project already exists
             admin_project = project_repo.get_by_name(self._db, name="Admin Project")

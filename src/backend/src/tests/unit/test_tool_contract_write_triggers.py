@@ -529,3 +529,36 @@ def test_the_update_schema_lists_retired_as_a_status():
     status = create_default_registry().get('update_data_contract').parameters['status']
     assert 'enum' not in status  # any stage key of the group (#1213)
     assert 'retired' in status['description']
+
+
+class TestARefusedStatusChangeNamesTheNextMove:
+    """A status change the contract lifecycle doesn't allow is refused with a coded
+    error that names the move starting a legal path, and the attempt is audited."""
+
+    def test_a_draft_contract_to_active_is_refused_and_names_the_review_move(self, world, run):
+        draft = DataContractDb(id=str(uuid.uuid4()), name='Draft contract', version='0.1.0',
+                               status='draft', draft_owner_id=SUE.email)
+        world.db.add(draft)
+        world.db.commit()
+        res = run(_ctx(world), 'update_data_contract',
+                  {'contract_id': draft.id, 'status': 'active'})
+        assert res.success is False
+        assert res.error_code == 'invalid_status_transition'
+        assert "first move to 'proposed' (the submit_review action)" in res.error
+        world.db.expire_all()
+        assert world.db.get(DataContractDb, draft.id).status == 'draft'
+        assert _actions(world) == [('CHANGE_STATUS', False)]
+        assert world.audit[0]['username'] == SUE.email
+        assert world.audit[0]['details']['contract_id'] == draft.id
+
+    def test_a_field_update_of_a_contract_leaves_its_status_alone(self, world, run):
+        draft = DataContractDb(id=str(uuid.uuid4()), name='Draft contract', version='0.1.0',
+                               status='draft', draft_owner_id=SUE.email)
+        world.db.add(draft)
+        world.db.commit()
+        res = run(_ctx(world), 'update_data_contract',
+                  {'contract_id': draft.id, 'domain': 'Finance'})
+        assert res.success is True, res.error
+        world.db.expire_all()
+        assert world.db.get(DataContractDb, draft.id).status == 'draft'
+        assert _actions(world) == [('UPDATE', True)]

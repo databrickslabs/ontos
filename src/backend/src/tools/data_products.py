@@ -8,7 +8,9 @@ import json
 import uuid
 from typing import Any, Dict, List, Optional
 from src.common.features import FeatureAccessLevel
-from src.tools.write_audit import audit_change, audited, caller_email as _caller_email
+from src.tools.write_audit import (
+    audit_change, audited, caller_email as _caller_email, next_step_hint,
+)
 from src.tools import read_access
 from src.tools import visibility as vis
 
@@ -18,7 +20,9 @@ from src.controller import search_scoring
 from src.controller.lifecycle_fields import (
     deprecation_details_from_strings, product_status_audit,
 )
-from src.tools.base import ANY_CALLER, BaseTool, ToolContext, ToolResult, tool_failure
+from src.tools.base import (
+    ANY_CALLER, INVALID_TRANSITION_CODE, BaseTool, ToolContext, ToolResult, tool_failure,
+)
 # search_scoring is no longer imported here — search tools delegate to
 # SearchManager.query_index() so the active backend (memory or postgres) is used.
 
@@ -654,7 +658,10 @@ class UpdateDataProductTool(BaseTool):
             # a status change a workflow blocks): no SQL or internal text, so its
             # message and code go to the client, like the API's coded 400.
             # Anything else stays generic (tool_failure).
-            return ToolResult(success=False, error=str(err), error_code=err.code or None)
+            error = str(err)
+            if err.code == INVALID_TRANSITION_CODE and status is not None:
+                error = f"{error} {next_step_hint(ctx, 'data_product', product_id, status)}"
+            return ToolResult(success=False, error=error, error_code=err.code or None)
         except Exception as e:
             return ToolResult(success=False, **tool_failure("update_data_product", e))
 

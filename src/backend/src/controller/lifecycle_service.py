@@ -35,8 +35,8 @@ from sqlalchemy.orm import Session, object_session
 
 from src.common.api_errors import CodedValueError, InvalidStatusTransitionError
 from src.common.lifecycle_defaults import (
-    ACTIVE, DEFAULT_GROUP_IDS, DEFAULT_STAGE_CATEGORIES, LIFECYCLE_ENTITY_TYPES, STAGE_CATEGORIES,
-    RETIRED, STANDARD_STATUS_BY_CATEGORY, default_group_definition,
+    ACTIVE, DEFAULT_GROUP_IDS, DEFAULT_STAGE_CATEGORIES, DEPRECATED, LIFECYCLE_ENTITY_TYPES,
+    STAGE_CATEGORIES, RETIRED, STANDARD_STATUS_BY_CATEGORY, default_group_definition,
 )
 from src.common.logging import get_logger
 
@@ -65,6 +65,41 @@ NAMED_ACTIONS: Dict[str, Tuple[str, Tuple[str, ...]]] = {
     'deprecate': ('deprecated', ('deprecated',)),
     'retire': ('retired', ('retired',)),
 }
+
+# The named action that moves to each seeded stage (``reject`` goes back to draft,
+# so it is not a step on the way to a target).
+_ACTION_BY_STAGE: Dict[str, str] = {
+    seeded: name for name, (seeded, _) in NAMED_ACTIONS.items() if name != 'reject'
+}
+
+
+def _first_move(group: Any, start: str, goal: str, skip_end_of_life: bool) -> Optional[str]:
+    """The first stage of a shortest allowed path from ``start`` to ``goal`` (None when
+    there is none). ``skip_end_of_life`` leaves deprecated and retired stages out of the
+    path, except as the goal itself."""
+    def passable(key: str) -> bool:
+        return (
+            not skip_end_of_life or key == goal
+            or group.category(key) not in (DEPRECATED, RETIRED)
+        )
+
+    # Breadth-first; each stage remembers the first move of the path that reached it.
+    first: Dict[str, str] = {}
+    queue = deque()
+    for stage in group.targets(start):
+        if passable(stage.key):
+            first[stage.key] = stage.key
+            queue.append(stage.key)
+    while queue:
+        key = queue.popleft()
+        if key == goal:
+            return first[key]
+        for nxt in group.targets(key):
+            if nxt.key not in first and nxt.key != start and passable(nxt.key):
+                first[nxt.key] = first[key]
+                queue.append(nxt.key)
+    return None
+
 
 _STAGE_KEY_CHARS = set('abcdefghijklmnopqrstuvwxyz0123456789_')
 
@@ -498,6 +533,29 @@ class LifecycleService:
                 fromStatus=current, toStatus=target, allowed=allowed,
             )
         return current, target
+
+    def next_step_hint(
+        self, db: Optional[Session], entity_type: str, entity: Any, target: str,
+    ) -> str:
+        """The first move of the shortest allowed path from ``entity``'s status to
+        ``target``, as a sentence for a refused status change (the assistant tools
+        and MCP): the stage to move to and the named action that moves there.
+
+        Deprecated and retired stages are not steps on the way, unless no other path
+        leads to ``target``. Says so when no path leads to ``target`` at all.
+        """
+        group = self.group_for(db, entity_type, entity)
+        start = _normalized(getattr(entity, 'status', None)) or 'draft'
+        goal = _normalized(target)
+        step = (
+            _first_move(group, start, goal, skip_end_of_life=True)
+            or _first_move(group, start, goal, skip_end_of_life=False)
+        )
+        if step is None:
+            return f"No allowed path leads from '{start}' to '{goal}'."
+        action = _ACTION_BY_STAGE.get(step)
+        via = f" (the {action} action)" if action else ""
+        return f"To reach '{goal}' from '{start}', first move to '{step}'{via}."
 
     def resolve_action(
         self, db: Optional[Session], entity_type: str, entity: Any, action: str,

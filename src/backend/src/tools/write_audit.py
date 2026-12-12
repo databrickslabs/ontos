@@ -8,7 +8,10 @@ the tool name and auth path in the details, for Ask Ontos and MCP alike.
 from contextlib import contextmanager
 from typing import Any, Dict, Optional
 
+from src.common.logging import get_logger
 from src.tools.base import ToolContext
+
+logger = get_logger(__name__)
 
 
 def caller_email(ctx: ToolContext) -> Optional[str]:
@@ -48,3 +51,23 @@ def audited(
         yield outcome
     finally:
         audit_change(ctx, feature, tool_name, action, outcome["success"], details)
+
+
+def next_step_hint(ctx: ToolContext, entity_type: str, entity_id: str, status: str) -> str:
+    """For a refused status change: the move that starts a legal path to ``status``
+    (``lifecycle_service.next_step_hint``). Empty when the entity can't be read."""
+    from src.controller.lifecycle_service import lifecycle_service
+
+    try:
+        if entity_type == 'data_product':
+            entity = ctx.data_products_manager.get_product(entity_id)
+        else:
+            from src.repositories.data_contracts_repository import data_contract_repo
+
+            entity = data_contract_repo.get(ctx.db, id=entity_id)
+        if entity is None:
+            return ""
+        return lifecycle_service.next_step_hint(ctx.db, entity_type, entity, status.lower())
+    except Exception:
+        logger.exception("Next-step hint for %s %s failed", entity_type, entity_id)
+        return ""

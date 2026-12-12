@@ -130,3 +130,66 @@ def test_the_schema_lists_retired_as_a_status():
     status = create_default_registry().get('update_data_product').parameters['status']
     assert 'enum' not in status  # any stage key of the group (#1213)
     assert 'retired' in status['description']
+
+
+# --- A status change the lifecycle refuses (#1121) ----------------------------------
+
+def test_a_draft_to_active_is_refused_and_names_the_next_move(world, run, audit):
+    """Publishing skips review: the lifecycle has no draft -> active move. The refusal
+    is coded and says which move starts review, and the attempt is audited to the caller."""
+    product = _product(world.db, 'draft')
+    res = _update(world, run, product.id, status='active')
+    assert res.success is False
+    assert res.error_code == 'invalid_status_transition'
+    assert "first move to 'proposed' (the submit_review action)" in res.error
+    world.db.refresh(product)
+    assert product.status == 'draft'
+    assert [(e['action'], e['success'], e['username']) for e in audit] == [
+        ('CHANGE_STATUS', False, CALLER.email),
+    ]
+
+
+def test_a_refusal_with_no_legal_path_says_so(world, run, audit):
+    product = _product(world.db, 'retired')
+    res = _update(world, run, product.id, status='active')
+    assert res.success is False
+    assert res.error_code == 'invalid_status_transition'
+    assert "No allowed path leads from 'retired' to 'active'." in res.error
+
+
+def test_a_draft_reaches_active_through_each_review_step(world, run, audit):
+    product = _product(world.db, 'draft')
+    for status in ('proposed', 'under_review', 'approved', 'active'):
+        res = _update(world, run, product.id, status=status)
+        assert res.success is True, res.error
+    world.db.refresh(product)
+    assert product.status == 'active'
+    assert [(e['action'], e['success'], e['username']) for e in audit] == [
+        ('CHANGE_STATUS', True, CALLER.email),
+    ] * 4
+
+
+def test_a_field_update_leaves_the_status_alone(world, run, audit):
+    product = _product(world.db, 'draft')
+    res = _update(world, run, product.id, description='A new purpose')
+    assert res.success is True, res.error
+    world.db.refresh(product)
+    assert product.status == 'draft'
+    assert [e['action'] for e in audit] == ['UPDATE']
+    assert audit[0]['username'] == CALLER.email
+
+
+def test_the_next_move_is_the_first_step_of_the_shortest_legal_path(world):
+    from src.controller.lifecycle_service import lifecycle_service
+
+    def hint(status, target):
+        row = _product(world.db, status)
+        return lifecycle_service.next_step_hint(world.db, 'data_product', row, target)
+
+    assert hint('proposed', 'active') == (
+        "To reach 'active' from 'proposed', first move to 'under_review' "
+        "(the start_review action).")
+    # Only through deprecated: the hint says so instead of claiming no path exists
+    assert hint('draft', 'retired') == (
+        "To reach 'retired' from 'draft', first move to 'deprecated' (the deprecate action).")
+    assert hint('retired', 'active') == "No allowed path leads from 'retired' to 'active'."

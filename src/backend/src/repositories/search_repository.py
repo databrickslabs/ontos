@@ -172,6 +172,29 @@ def delete_by_type(db: Session, type_: str) -> None:
     db.execute(text("DELETE FROM search_documents WHERE type = :t"), {"t": type_})
 
 
+def allowed_ids_clauses(
+    allowed_ids_by_type: Optional[Dict[str, Iterable[str]]],
+) -> tuple[List[str], Dict[str, Any]]:
+    """The per-type allow-list as SQL clauses (see ``_where``): a document of a
+    listed type is kept only when its id is listed. Shared by every read path, so
+    the rule is applied before LIMIT, pagination and facets alike."""
+    clauses: List[str] = []
+    params: Dict[str, Any] = {}
+    for n, (doc_type, ids) in enumerate(sorted((allowed_ids_by_type or {}).items())):
+        if doc_type.endswith(TYPE_PREFIX_WILDCARD):
+            # ``asset-*``: every type with the prefix (compared as text, no LIKE pattern).
+            doc_type = doc_type[:-1]
+            clauses.append(
+                f"(left(type, :allowed_len_{n}) <> :allowed_type_{n} OR id = ANY(:allowed_{n}))"
+            )
+            params[f"allowed_len_{n}"] = len(doc_type)
+        else:
+            clauses.append(f"(type <> :allowed_type_{n} OR id = ANY(:allowed_{n}))")
+        params[f"allowed_type_{n}"] = doc_type
+        params[f"allowed_{n}"] = list(ids)
+    return clauses, params
+
+
 def _where(
     type_filter: Optional[str],
     filters: Optional[Dict[str, Optional[str]]],
@@ -196,18 +219,9 @@ def _where(
 
     if disabled_where:
         clauses.append(disabled_where)
-    for n, (doc_type, ids) in enumerate(sorted((allowed_ids_by_type or {}).items())):
-        if doc_type.endswith(TYPE_PREFIX_WILDCARD):
-            # ``asset-*``: every type with the prefix (compared as text, no LIKE pattern).
-            doc_type = doc_type[:-1]
-            clauses.append(
-                f"(left(type, :allowed_len_{n}) <> :allowed_type_{n} OR id = ANY(:allowed_{n}))"
-            )
-            params[f"allowed_len_{n}"] = len(doc_type)
-        else:
-            clauses.append(f"(type <> :allowed_type_{n} OR id = ANY(:allowed_{n}))")
-        params[f"allowed_type_{n}"] = doc_type
-        params[f"allowed_{n}"] = list(ids)
+    allowed_clauses, allowed_params = allowed_ids_clauses(allowed_ids_by_type)
+    clauses.extend(allowed_clauses)
+    params.update(allowed_params)
     if type_filter:
         clauses.append("type = :type_filter")
         params["type_filter"] = type_filter
@@ -546,6 +560,7 @@ def _search_by_tag(
     db: Session, pattern: str, allowed_features: Optional[Iterable[str]], limit: int,
     config: SearchConfig,
     types: Optional[Iterable[str]] = None,
+    allowed_ids_by_type: Optional[Dict[str, Iterable[str]]] = None,
 ) -> List[SearchIndexItem]:
     """Mirror SearchManager._filter_by_tag: exact match when the pattern has a '/',
     otherwise namespace-prefix match (tag == pattern or starts with 'pattern/')."""
@@ -567,6 +582,9 @@ def _search_by_tag(
     if types is not None:
         where.append("type = ANY(:types)")
         params["types"] = list(types)
+    allowed_clauses, allowed_params = allowed_ids_clauses(allowed_ids_by_type)
+    where.extend(allowed_clauses)
+    params.update(allowed_params)
     sql = (
         f"SELECT {_COLS} FROM search_documents WHERE {' AND '.join(where)} "
         f"ORDER BY {search_scoring_sql.list_order_sql()} LIMIT :limit"
@@ -581,11 +599,13 @@ def search_index_items(
     allowed_features: Optional[Iterable[str]] = None,
     limit: int = 200,
     types: Optional[Iterable[str]] = None,
+    allowed_ids_by_type: Optional[Dict[str, Iterable[str]]] = None,
     config: Optional[SearchConfig] = None,
     engine: Optional[SearchEngine] = None,
     trgm_threshold: float = 0.45,
 ) -> List[SearchIndexItem]:
-    """Ranked SearchIndexItems for the REST path (caller applies permission filtering).
+    """Ranked SearchIndexItems for the REST path (the permission rules come in as
+    ``allowed_features`` / ``allowed_ids_by_type``, applied before ``limit``).
 
     Same Settings-driven ranking (and trigram typo fallback) as ``search``;
     supports the ``tag:`` prefix like the in-memory SearchManager. A query with
@@ -597,13 +617,15 @@ def search_index_items(
     limit = max(1, min(limit, 500))
     q = (query or "").strip()
     if q.lower().startswith("tag:"):
-        return _search_by_tag(db, q[4:].strip(), allowed_features, limit, config, types=types)
+        return _search_by_tag(db, q[4:].strip(), allowed_features, limit, config, types=types,
+                              allowed_ids_by_type=allowed_ids_by_type)
 
     tokens = tokenize(q)
     if not tokens:
         return []
     disabled, dparams = search_scoring_sql.disabled_where_only(config)
-    where, params = _where(None, None, allowed_features, disabled, types=types)
+    where, params = _where(None, None, allowed_features, disabled, allowed_ids_by_type,
+                           types=types)
     params.update(dparams)
     prefix, sparams, order_by = _matches_cte(config, tokens, where)
     params.update(sparams)

@@ -6,6 +6,8 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from src.common.dependencies import DBSessionDep, CurrentUserDep, AuditManagerDep, AuditCurrentUserDep, DataProductsManagerDep
 from src.common.features import FeatureAccessLevel
 from src.common.authorization import PermissionChecker
+from src.common.manager_dependencies import get_auth_manager
+from src.controller.authorization_manager import AuthorizationManager
 from src.common.logging import get_logger
 from src.controller.quality_manager import QualityManager
 from src.models.quality import QualityItem, QualityItemCreate, QualityItemUpdate, QualitySummary
@@ -19,6 +21,41 @@ FEATURE_ID = "data-domains"
 
 def get_quality_manager() -> QualityManager:
     return QualityManager()
+
+
+_PRODUCTS_READ = PermissionChecker("data-products", FeatureAccessLevel.READ_ONLY)
+_CONTRACTS_READ = PermissionChecker("data-contracts", FeatureAccessLevel.READ_ONLY)
+
+
+async def readable_quality_entity(
+    entity_type: str,
+    entity_id: str,
+    request: Request,
+    db: DBSessionDep,
+    current_user: CurrentUserDep,
+    auth_manager: AuthorizationManager = Depends(get_auth_manager),
+) -> None:
+    """The read gate of the entity whose quality items are read (#2011).
+
+    A data product gets the gates of ``GET /api/data-products/{id}``, a data
+    contract those of ``GET /api/data-contracts/{id}``: read access to the
+    feature (403), then the row's read rule, where a missing entity and one the
+    caller can't read answer the same 404. Other entity types are not checked
+    here.
+    """
+    if entity_type == "data_product":
+        from src.routes.data_product_routes import get_data_products_manager, readable_product
+
+        await _PRODUCTS_READ(request, current_user, auth_manager)
+        readable_product(entity_id, request, db, current_user, get_data_products_manager(request))
+    elif entity_type == "data_contract":
+        from src.routes.data_contracts_routes import (
+            contract_read_scope, get_data_contracts_manager, readable_contract,
+        )
+
+        await _CONTRACTS_READ(request, current_user, auth_manager)
+        scope = await contract_read_scope(request, db, current_user)
+        await readable_contract(entity_id, db, scope, get_data_contracts_manager(request))
 
 
 # ── CRUD ─────────────────────────────────────────────────────────────────
@@ -87,6 +124,7 @@ async def list_quality_items(
     db: DBSessionDep = None,
     manager: QualityManager = Depends(get_quality_manager),
     _: bool = Depends(PermissionChecker(FEATURE_ID, FeatureAccessLevel.READ_ONLY)),
+    __: None = Depends(readable_quality_entity),
 ):
     return manager.list(db, entity_type=entity_type, entity_id=entity_id, limit=limit)
 
@@ -101,6 +139,7 @@ async def summarize_quality_items(
     db: DBSessionDep = None,
     manager: QualityManager = Depends(get_quality_manager),
     _: bool = Depends(PermissionChecker(FEATURE_ID, FeatureAccessLevel.READ_ONLY)),
+    __: None = Depends(readable_quality_entity),
 ):
     return manager.summarize(db, entity_type=entity_type, entity_id=entity_id)
 

@@ -631,7 +631,6 @@ def test_a_shared_file_removed_by_another_run_counts_as_migrated(cloned, db_sess
 
 
 def test_every_file_model_with_a_shared_file_can_be_migrated():
-    from src.file_models.legacy_migration import _RECORDS
-
     shared = {t for t, m in FileModelRegistry.all().items() if m.LEGACY_SHARED_FILENAME}
-    assert shared == {'DataDomain', 'AppRole', 'TagNamespace'} == set(_RECORDS)
+    assert shared == {'DataDomain', 'AppRole', 'TagNamespace'}
+    assert all(FileModelRegistry.get_fetcher(t) for t in shared)

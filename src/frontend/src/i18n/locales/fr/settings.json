@@ -255,6 +255,8 @@
       "newFile": "Nouveau fichier",
       "noChanges": "Aucune modification en attente",
       "noDiff": "Aucune différence disponible",
+      "orphaned": "Orphelin",
+      "orphanedHint": "Aucun enregistrement n'a plus ce fichier : Tout synchroniser l'a supprimé",
       "title": "Modifications en attente"
     },
     "errorTitle": "Erreur",
@@ -264,6 +266,9 @@
       "cloneSuccess": "Dépôt cloné avec succès",
       "pullError": "Échec de la récupération des modifications",
       "pullSuccess": "Dépôt mis à jour",
+      "syncSuccess": "Synchronisation terminée",
+      "syncSummary": "{{written}} écrits, {{unchanged}} inchangés, {{deleted}} orphelins supprimés, {{errors}} en échec",
+      "syncError": "Échec de la synchronisation",
       "pushError": "Échec de l'envoi des modifications",
       "pushSuccess": "Modifications poussées avec succès",
       "saveError": "Échec de l'enregistrement des paramètres Git",
@@ -272,6 +277,8 @@
     },
     "pendingChanges": "Modifications en attente",
     "pullButton": "Récupérer",
+    "syncAllButton": "Tout synchroniser",
+    "syncAllHint": "Écrire tous les enregistrements de gouvernance dans la copie de travail et supprimer les fichiers orphelins",
     "pushButton": "Pousser",
     "repoStatus": "État du dépôt",
     "saveButton": "Enregistrer les paramètres",
@@ -289,7 +296,9 @@
     "volumeSyncWarningTitle": "Export non écrit dans le volume",
     "errors": {
       "git_volume_invalid": "Le paramètre de volume « {{value}} » ne désigne pas un volume Unity Catalog. Utilisez /Volumes/<catalog>/<schema>/<volume>, <catalog>.<schema>.<volume> ou un nom de volume avec le catalogue et le schéma définis dans les paramètres généraux.",
-      "git_volume_sync_failed": "Impossible d'écrire {{path}} dans le volume. La modification est dans le dépôt et est poussée comme d'habitude ; vérifiez que l'app peut écrire dans le volume (WRITE VOLUME)."
+      "git_volume_sync_failed": "Impossible d'écrire {{path}} dans le volume. La modification est dans le dépôt et est poussée comme d'habitude ; vérifiez que l'app peut écrire dans le volume (WRITE VOLUME).",
+      "git_sync_in_progress": "Une synchronisation est déjà en cours. Attendez qu'elle se termine, puis réessayez.",
+      "git_sync_unavailable": "Clonez le dépôt Git avant de synchroniser."
     },
     "removeTokenButton": "Supprimer le jeton enregistré"
   },

@@ -262,6 +262,8 @@
       "newFile": "New file",
       "noChanges": "No pending changes",
       "noDiff": "No diff available",
+      "orphaned": "Orphaned",
+      "orphanedHint": "No record has this file any more: Sync All deleted it",
       "title": "Pending Changes"
     },
     "errorTitle": "Error",
@@ -271,6 +273,9 @@
       "cloneSuccess": "Repository cloned successfully",
       "pullError": "Failed to pull changes",
       "pullSuccess": "Repository updated",
+      "syncSuccess": "Sync complete",
+      "syncSummary": "{{written}} written, {{unchanged}} unchanged, {{deleted}} orphaned deleted, {{errors}} failed",
+      "syncError": "Failed to sync",
       "pushError": "Failed to push changes",
       "pushSuccess": "Changes pushed successfully",
       "saveError": "Failed to save Git settings",
@@ -279,6 +284,8 @@
     },
     "pendingChanges": "Pending Changes",
     "pullButton": "Pull",
+    "syncAllButton": "Sync All",
+    "syncAllHint": "Write every governance record to the working copy and delete orphaned files",
     "pushButton": "Push",
     "repoStatus": "Repository Status",
     "saveButton": "Save Settings",
@@ -296,7 +303,9 @@
     "volumeSyncWarningTitle": "Export not written to the volume",
     "errors": {
       "git_volume_invalid": "The volume setting \"{{value}}\" doesn't name a Unity Catalog volume. Use /Volumes/<catalog>/<schema>/<volume>, <catalog>.<schema>.<volume>, or a volume name with the catalog and schema set in the general settings.",
-      "git_volume_sync_failed": "{{path}} couldn't be written to the volume. The change is in the repository and is pushed as usual; check that the app can write to the volume (WRITE VOLUME)."
+      "git_volume_sync_failed": "{{path}} couldn't be written to the volume. The change is in the repository and is pushed as usual; check that the app can write to the volume (WRITE VOLUME).",
+      "git_sync_in_progress": "A Sync All is already running. Wait for it to finish, then try again.",
+      "git_sync_unavailable": "Clone the Git repository before syncing."
     },
     "removeTokenButton": "Remove saved token"
   },

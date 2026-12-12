@@ -5,7 +5,7 @@ from datetime import datetime
 from pathlib import Path
 import json
 import re
-from typing import Any, Dict, List, Optional, Type, TypeVar, Generic
+from typing import Any, Callable, Dict, List, Optional, Type, TypeVar, Generic
 import yaml
 
 from src.common.logging import get_logger
@@ -192,6 +192,22 @@ class FileModelRegistry:
     """
     
     _models: Dict[str, Type[FileModel]] = {}
+    # entity type -> every record of it, read in a session (Sync All, #258)
+    _fetchers: Dict[str, Callable[[Any], List[Any]]] = {}
+
+    @classmethod
+    def register_fetcher(cls, entity_type: str, fetcher: Callable[[Any], List[Any]]) -> None:
+        """Register how all records of ``entity_type`` are read: ``fetcher(db)``."""
+        cls._fetchers[entity_type] = fetcher
+
+    @classmethod
+    def get_fetcher(cls, entity_type: str) -> Optional[Callable[[Any], List[Any]]]:
+        return cls._fetchers.get(entity_type)
+
+    @classmethod
+    def fetchers(cls) -> Dict[str, Callable[[Any], List[Any]]]:
+        """The registered fetchers of the types that have a file model."""
+        return {t: f for t, f in cls._fetchers.items() if t in cls._models}
     
     @classmethod
     def register(cls, model_class: Type[FileModel]) -> Type[FileModel]:

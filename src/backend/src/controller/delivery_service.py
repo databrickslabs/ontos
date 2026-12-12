@@ -7,6 +7,7 @@ Updated: 2026-01-24 14:47
 """
 
 import re
+import threading
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -16,6 +17,7 @@ from typing import Any, Dict, Iterator, List, Optional, TYPE_CHECKING
 import yaml
 from sqlalchemy import inspect as sa_inspect
 
+from src.common.api_errors import CodedValueError
 from src.common.config import Settings, get_settings
 from src.common.logging import get_logger
 
@@ -196,6 +198,39 @@ class DeliveryResults:
         }
 
 
+class SyncInProgressError(CodedValueError):
+    """A Sync All is already running."""
+    code = 'git_sync_in_progress'
+
+
+class SyncUnavailableError(CodedValueError):
+    """No cloned Git repository to sync to."""
+    code = 'git_sync_unavailable'
+
+
+@dataclass
+class SyncResult:
+    """The outcome of a Sync All: files written (new or changed), left as they were,
+    and deleted (orphans: files of a record type with no record), and what failed."""
+    written: List[str] = field(default_factory=list)
+    unchanged: int = 0
+    deleted: List[str] = field(default_factory=list)
+    errors: List[Dict[str, Any]] = field(default_factory=list)
+    by_type: Dict[str, Dict[str, int]] = field(default_factory=dict)
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "written": len(self.written),
+            "unchanged": self.unchanged,
+            "deleted": len(self.deleted),
+            "errors": len(self.errors),
+            "written_files": self.written,
+            "deleted_files": self.deleted,
+            "error_details": self.errors,
+            "by_type": self.by_type,
+        }
+
+
 class DeliveryService:
     """Service for orchestrating delivery of governance changes.
     
@@ -224,7 +259,19 @@ class DeliveryService:
         self._git_service = git_service
         self._grant_manager = grant_manager
         self._notifications_manager = notifications_manager
+        # Sync All runs one at a time; auto-commit waits while one runs (#259)
+        self._sync_lock = threading.Lock()
+        # The files the last Sync All deleted as orphans (repository paths)
+        self._last_sync_orphans: set = set()
     
+    @property
+    def is_syncing(self) -> bool:
+        return self._sync_lock.locked()
+
+    @property
+    def last_sync_orphans(self) -> set:
+        return set(self._last_sync_orphans)
+
     def set_git_service(self, git_service: 'GitService') -> None:
         """Set the Git service for indirect mode."""
         self._git_service = git_service
@@ -299,6 +346,119 @@ class DeliveryService:
         
         return results
     
+    def sync_all(self, db: Any) -> SyncResult:
+        """Write every record of every type with a file model and a fetcher to the
+        Git working copy, and delete the orphans (not committed).
+
+        An orphan is a file in a type's directory that holds a record of that
+        type (its ``kind``) that isn't one of the records written, or the type's
+        legacy shared file (``LEGACY_SHARED_FILENAME``). Files of other kinds
+        (a README, what CI adds) are left alone. A record that can't be
+        written, or whose file name another record has, is an error; the others
+        are still written.
+
+        Raises:
+            SyncInProgressError: A Sync All is running
+            SyncUnavailableError: No cloned repository
+        """
+        if not self._git_service or not self._git_service.is_cloned:
+            raise SyncUnavailableError("The Git repository is not cloned")
+        if not self._sync_lock.acquire(blocking=False):
+            raise SyncInProgressError("A Sync All is already running")
+        try:
+            from src.file_models import FileModelRegistry
+
+            result = SyncResult()
+            for entity_type, fetcher in sorted(FileModelRegistry.fetchers().items()):
+                file_model = FileModelRegistry.get(entity_type)
+                if not file_model.ONE_FILE_PER_RECORD:
+                    continue
+                self._sync_type(db, file_model, fetcher, result)
+            self._last_sync_orphans = set(result.deleted)
+            logger.info("Sync All: %d written, %d unchanged, %d deleted, %d errors",
+                        len(result.written), result.unchanged, len(result.deleted), len(result.errors))
+            return result
+        finally:
+            self._sync_lock.release()
+
+    def _sync_type(self, db: Any, file_model: Any, fetcher: Any, result: SyncResult) -> None:
+        git = self._git_service
+        subdir = file_model.SUBDIRECTORY
+        kind = file_model.ENTITY_TYPE
+        counts = {"written": 0, "unchanged": 0, "deleted": 0, "errors": 0}
+        result.by_type[kind] = counts
+
+        def error(code: str, path: str, record_id: Optional[str] = None) -> None:
+            counts["errors"] += 1
+            result.errors.append({"code": code, "entity_type": kind, "file": path,
+                                  "entity_id": record_id})
+
+        try:
+            records = fetcher(db)
+        except Exception:
+            logger.error("Sync All could not read the %s records", kind, exc_info=True)
+            error("git_sync_read_failed", subdir)
+            return
+        # file name -> id of the record written to it
+        expected: Dict[str, str] = {}
+        # Records not written: their files stay, they aren't orphans
+        kept_ids = set()
+        for record in records:
+            record_id = str(getattr(record, 'id', '') or '')
+            try:
+                filename = file_model.get_filename(record)
+                document = file_model.wrap_as_resource(record, file_model.to_yaml_dict(record))
+            except Exception:
+                logger.error("Sync All could not serialize %s %s", kind, record_id, exc_info=True)
+                error("git_sync_serialize_failed", subdir, record_id)
+                kept_ids.add(record_id)
+                continue
+            record_id = _document_id(document) or record_id
+            path = f"{subdir}/{filename}"
+            if filename in expected and expected[filename] != record_id:
+                error("delivery_git_filename_taken", path, record_id)
+                kept_ids.add(record_id)
+                continue
+            expected[filename] = record_id
+            try:
+                current = git.load_text(filename, subdir=subdir)
+                if current is not None and yaml.safe_load(current) == document:
+                    counts["unchanged"] += 1
+                    result.unchanged += 1
+                    continue
+            except Exception:
+                pass  # not readable: written again
+            if git.save_yaml(filename, document, subdir=subdir):
+                counts["written"] += 1
+                result.written.append(path)
+            else:
+                error("delivery_git_write_failed", path, record_id)
+
+        for filename in sorted(git.list_files("*.yaml", subdir=subdir)):
+            if filename in expected:
+                continue
+            if filename != file_model.LEGACY_SHARED_FILENAME:
+                holder = self._file_holder(filename, subdir, kind)
+                if holder is None and not self._holds_kind(filename, subdir, kind):
+                    continue  # not a record of this type
+                if holder in kept_ids:
+                    continue
+            path = f"{subdir}/{filename}"
+            if git.delete_file(filename, subdir=subdir):
+                counts["deleted"] += 1
+                result.deleted.append(path)
+            else:
+                error("delivery_git_delete_failed", path)
+
+    def _holds_kind(self, filename: str, subdir: str, kind: str) -> bool:
+        """Does ``filename`` hold a record of ``kind``?"""
+        try:
+            text = self._git_service.load_text(filename, subdir=subdir)
+            document = yaml.safe_load(text) if text else None
+        except Exception:
+            return False
+        return isinstance(document, dict) and document.get('kind') == kind
+
     def _deliver_via_mode(
         self,
         mode: DeliveryMode,

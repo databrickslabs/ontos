@@ -255,6 +255,8 @@
       "newFile": "Archivo nuevo",
       "noChanges": "No hay cambios pendientes",
       "noDiff": "No hay diferencias disponibles",
+      "orphaned": "Huérfano",
+      "orphanedHint": "Ningún registro tiene ya este archivo: Sincronizar todo lo eliminó",
       "title": "Cambios pendientes"
     },
     "errorTitle": "Error",
@@ -264,6 +266,9 @@
       "cloneSuccess": "Repositorio clonado correctamente",
       "pullError": "No se pudieron extraer los cambios",
       "pullSuccess": "Repositorio actualizado",
+      "syncSuccess": "Sincronización completada",
+      "syncSummary": "{{written}} escritos, {{unchanged}} sin cambios, {{deleted}} huérfanos eliminados, {{errors}} con error",
+      "syncError": "Error al sincronizar",
       "pushError": "No se pudieron enviar los cambios",
       "pushSuccess": "Cambios enviados correctamente",
       "saveError": "No se pudo guardar la configuración de Git",
@@ -272,6 +277,8 @@
     },
     "pendingChanges": "Cambios pendientes",
     "pullButton": "Extraer",
+    "syncAllButton": "Sincronizar todo",
+    "syncAllHint": "Escribir todos los registros de gobierno en la copia de trabajo y eliminar los archivos huérfanos",
     "pushButton": "Enviar",
     "repoStatus": "Estado del repositorio",
     "saveButton": "Guardar configuración",
@@ -289,7 +296,9 @@
     "volumeSyncWarningTitle": "Exportación no escrita en el volumen",
     "errors": {
       "git_volume_invalid": "La configuración de volumen \"{{value}}\" no indica un volumen de Unity Catalog. Usa /Volumes/<catalog>/<schema>/<volume>, <catalog>.<schema>.<volume> o el nombre de un volumen con el catálogo y el esquema definidos en la configuración general.",
-      "git_volume_sync_failed": "No se pudo escribir {{path}} en el volumen. El cambio está en el repositorio y se envía como siempre; comprueba que la app pueda escribir en el volumen (WRITE VOLUME)."
+      "git_volume_sync_failed": "No se pudo escribir {{path}} en el volumen. El cambio está en el repositorio y se envía como siempre; comprueba que la app pueda escribir en el volumen (WRITE VOLUME).",
+      "git_sync_in_progress": "Ya hay una sincronización en curso. Espere a que termine y vuelva a intentarlo.",
+      "git_sync_unavailable": "Clone el repositorio Git antes de sincronizar."
     },
     "removeTokenButton": "Eliminar token guardado"
   },

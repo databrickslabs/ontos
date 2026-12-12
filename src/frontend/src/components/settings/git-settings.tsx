@@ -23,6 +23,7 @@ import {
   CheckCircle2,
   Clock,
   Save,
+  RefreshCcwDot,
 } from 'lucide-react';
 import { GitDiffModal } from './git-diff-modal';
 
@@ -76,6 +77,7 @@ export default function GitSettings() {
   const [isSaving, setIsSaving] = useState(false);
   const [isCloning, setIsCloning] = useState(false);
   const [isPulling, setIsPulling] = useState(false);
+  const [isSyncing, setIsSyncing] = useState(false);
   const [isPushing, setIsPushing] = useState(false);
   const [showDiffModal, setShowDiffModal] = useState(false);
 
@@ -249,6 +251,41 @@ export default function GitSettings() {
       });
     } finally {
       setIsPulling(false);
+    }
+  };
+
+  // Sync All (#258): every record written to the working copy, orphans deleted
+  const handleSyncAll = async () => {
+    setIsSyncing(true);
+    try {
+      const response = await fetch('/api/settings/git/sync', { method: 'POST' });
+      const data = await response.json();
+      if (!response.ok) {
+        throw new Error(detailText(data.detail, 'Failed to sync'));
+      }
+      toast({
+        title: t('settings:git.messages.syncSuccess', 'Sync complete'),
+        description: t(
+          'settings:git.messages.syncSummary',
+          '{{written}} written, {{unchanged}} unchanged, {{deleted}} orphaned deleted, {{errors}} failed',
+          {
+            written: data.written,
+            unchanged: data.unchanged,
+            deleted: data.deleted,
+            errors: data.errors,
+          },
+        ),
+        variant: data.errors > 0 ? 'destructive' : undefined,
+      });
+      await fetchStatus();
+    } catch (error: any) {
+      toast({
+        title: t('settings:git.messages.syncError', 'Failed to sync'),
+        description: error.message,
+        variant: 'destructive',
+      });
+    } finally {
+      setIsSyncing(false);
     }
   };
 
@@ -516,6 +553,22 @@ export default function GitSettings() {
             )}
           </div>
           <div className="flex gap-2">
+            <Button
+              variant="outline"
+              onClick={handleSyncAll}
+              disabled={isSyncing || status?.clone_status !== 'cloned' || !hasWriteAccess}
+              title={t(
+                'settings:git.syncAllHint',
+                'Write every governance record to the working copy and delete orphaned files',
+              )}
+            >
+              {isSyncing ? (
+                <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+              ) : (
+                <RefreshCcwDot className="mr-2 h-4 w-4" />
+              )}
+              {t('settings:git.syncAllButton', 'Sync All')}
+            </Button>
             {status?.clone_status === 'cloned' ? (
               <>
                 <Button

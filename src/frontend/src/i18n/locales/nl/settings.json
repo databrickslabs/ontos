@@ -262,6 +262,8 @@
       "newFile": "Nieuw bestand",
       "noChanges": "Geen openstaande wijzigingen",
       "noDiff": "Geen diff beschikbaar",
+      "orphaned": "Verweesd",
+      "orphanedHint": "Geen record heeft dit bestand nog: Alles synchroniseren heeft het verwijderd",
       "title": "Openstaande Wijzigingen"
     },
     "errorTitle": "Fout",
@@ -271,6 +273,9 @@
       "cloneSuccess": "Repository succesvol gekloond",
       "pullError": "Kon wijzigingen niet pullen",
       "pullSuccess": "Repository bijgewerkt",
+      "syncSuccess": "Synchronisatie voltooid",
+      "syncSummary": "{{written}} geschreven, {{unchanged}} ongewijzigd, {{deleted}} verweesde verwijderd, {{errors}} mislukt",
+      "syncError": "Synchroniseren mislukt",
       "pushError": "Kon wijzigingen niet pushen",
       "pushSuccess": "Wijzigingen succesvol gepusht",
       "saveError": "Kon Git-instellingen niet opslaan",
@@ -279,6 +284,8 @@
     },
     "pendingChanges": "Openstaande Wijzigingen",
     "pullButton": "Pullen",
+    "syncAllButton": "Alles synchroniseren",
+    "syncAllHint": "Alle governance-records naar de werkkopie schrijven en verweesde bestanden verwijderen",
     "pushButton": "Pushen",
     "repoStatus": "Repositorystatus",
     "saveButton": "Instellingen Opslaan",
@@ -296,7 +303,9 @@
     "volumeSyncWarningTitle": "Export niet naar het volume geschreven",
     "errors": {
       "git_volume_invalid": "De volume-instelling \"{{value}}\" verwijst niet naar een Unity Catalog-volume. Gebruik /Volumes/<catalog>/<schema>/<volume>, <catalog>.<schema>.<volume> of een volumenaam met de catalogus en het schema uit de algemene instellingen.",
-      "git_volume_sync_failed": "{{path}} kon niet naar het volume worden geschreven. De wijziging staat in de repository en wordt zoals gewoonlijk gepusht; controleer of de app naar het volume mag schrijven (WRITE VOLUME)."
+      "git_volume_sync_failed": "{{path}} kon niet naar het volume worden geschreven. De wijziging staat in de repository en wordt zoals gewoonlijk gepusht; controleer of de app naar het volume mag schrijven (WRITE VOLUME).",
+      "git_sync_in_progress": "Er loopt al een synchronisatie. Wacht tot die klaar is en probeer het opnieuw.",
+      "git_sync_unavailable": "Kloon de Git-repository voordat u synchroniseert."
     },
     "removeTokenButton": "Opgeslagen token verwijderen"
   },

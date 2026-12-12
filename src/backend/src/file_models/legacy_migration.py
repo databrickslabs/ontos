@@ -13,36 +13,13 @@ start, clone and pull) does nothing once a repository is migrated.
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional
 
-from sqlalchemy.orm import Session, selectinload
+from sqlalchemy.orm import Session
 
 from src.common.logging import get_logger
 from src.file_models.base import FileModel, FileModelRegistry
+from src.file_models import fetchers as _fetchers  # noqa: F401  (registers the fetchers)
 
 logger = get_logger(__name__)
-
-
-def _domains(db: Session) -> List[Any]:
-    from src.db_models.data_domains import DataDomain
-    return db.query(DataDomain).order_by(DataDomain.name).all()
-
-
-def _roles(db: Session) -> List[Any]:
-    from src.db_models.settings import AppRoleDb
-    return db.query(AppRoleDb).order_by(AppRoleDb.name).all()
-
-
-def _tag_namespaces(db: Session) -> List[Any]:
-    from src.db_models.tags import TagNamespaceDb
-    return (db.query(TagNamespaceDb).options(selectinload(TagNamespaceDb.tags))
-            .order_by(TagNamespaceDb.name).all())
-
-
-# The records of each entity type that had a shared file
-_RECORDS: Dict[str, Callable[[Session], List[Any]]] = {
-    'DataDomain': _domains,
-    'AppRole': _roles,
-    'TagNamespace': _tag_namespaces,
-}
 
 
 @dataclass
@@ -68,7 +45,7 @@ def migrate_legacy_shared_files(git_service: Any, db: Session) -> LegacyMigratio
         return result
     for file_model in FileModelRegistry.all().values():
         legacy = file_model.LEGACY_SHARED_FILENAME
-        records = _RECORDS.get(file_model.ENTITY_TYPE)
+        records = FileModelRegistry.get_fetcher(file_model.ENTITY_TYPE)
         if not legacy or records is None:
             continue
         subdir = file_model.SUBDIRECTORY

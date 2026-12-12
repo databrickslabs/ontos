@@ -262,6 +262,8 @@
       "newFile": "Novo arquivo",
       "noChanges": "Nenhuma alteração pendente",
       "noDiff": "Nenhum diff disponível",
+      "orphaned": "Órfão",
+      "orphanedHint": "Nenhum registro tem mais este arquivo: Sincronizar tudo o excluiu",
       "title": "Alterações pendentes"
     },
     "errorTitle": "Erro",
@@ -271,6 +273,9 @@
       "cloneSuccess": "Repositório clonado com sucesso",
       "pullError": "Falha ao baixar as alterações",
       "pullSuccess": "Repositório atualizado",
+      "syncSuccess": "Sincronização concluída",
+      "syncSummary": "{{written}} gravados, {{unchanged}} inalterados, {{deleted}} órfãos excluídos, {{errors}} com falha",
+      "syncError": "Falha ao sincronizar",
       "pushError": "Falha ao enviar as alterações",
       "pushSuccess": "Alterações enviadas com sucesso",
       "saveError": "Falha ao salvar as configurações do Git",
@@ -279,6 +284,8 @@
     },
     "pendingChanges": "Alterações pendentes",
     "pullButton": "Pull",
+    "syncAllButton": "Sincronizar tudo",
+    "syncAllHint": "Gravar todos os registros de governança na cópia de trabalho e excluir os arquivos órfãos",
     "pushButton": "Push",
     "repoStatus": "Status do repositório",
     "saveButton": "Salvar configurações",
@@ -296,7 +303,9 @@
     "volumeSyncWarningTitle": "Exportação não gravada no volume",
     "errors": {
       "git_volume_invalid": "A configuração de volume \"{{value}}\" não indica um volume do Unity Catalog. Use /Volumes/<catalog>/<schema>/<volume>, <catalog>.<schema>.<volume> ou o nome de um volume com o catálogo e o schema definidos nas configurações gerais.",
-      "git_volume_sync_failed": "Não foi possível gravar {{path}} no volume. A mudança está no repositório e é enviada normalmente; verifique se o app pode gravar no volume (WRITE VOLUME)."
+      "git_volume_sync_failed": "Não foi possível gravar {{path}} no volume. A mudança está no repositório e é enviada normalmente; verifique se o app pode gravar no volume (WRITE VOLUME).",
+      "git_sync_in_progress": "Já há uma sincronização em andamento. Aguarde a conclusão e tente novamente.",
+      "git_sync_unavailable": "Clone o repositório Git antes de sincronizar."
     },
     "removeTokenButton": "Remover token salvo"
   },

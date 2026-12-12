@@ -343,6 +343,25 @@ class TestAssetMetadataRoutes:
         mock_ws.files.delete.assert_called_once_with(uploaded)
         mock_ws.files.delete_directory.assert_called_once_with(uploaded.rsplit("/", 1)[0])
 
+    def test_a_file_is_kept_when_its_row_cant_be_checked(
+        self, client: TestClient, mock_ws, asset_id, monkeypatch,
+    ):
+        from src.controller.metadata_manager import MetadataManager
+
+        def _fail(*_args, **_kwargs):
+            raise RuntimeError("database down")
+
+        monkeypatch.setattr(MetadataManager, "create_document_record", _fail)
+        monkeypatch.setattr(MetadataManager, "_storage_path_in_use", staticmethod(_fail))
+        response = client.post(
+            "/api/entities/asset/documents",
+            params={"entity_id": asset_id},
+            data={"title": "Snapshot"},
+            files={"file": ("snapshot.png", b"\x89PNG", "image/png")},
+        )
+        assert response.status_code == 500, response.text
+        mock_ws.files.delete.assert_not_called()
+
 
     def test_upload_document_rejects_unknown_entity_type_before_writing(self, client: TestClient, mock_ws):
         response = client.post(
@@ -352,6 +371,7 @@ class TestAssetMetadataRoutes:
             files={"file": ("snapshot.png", b"\x89PNG", "image/png")},
         )
         assert response.status_code == 422, response.text
+        assert response.json()["detail"]["code"] == "entity_type_not_supported"
         mock_ws.files.upload.assert_not_called()
 
 

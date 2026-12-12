@@ -137,19 +137,6 @@
       "primaryDomain": "Primair domein",
       "additionalDomain": "Aanvullend domein",
       "noneAssigned": "Geen toegewezen."
-    },
-    "linkedAssets": {
-      "title": "Gekoppelde assets",
-      "description": "Assets (dataproducten, contracten, enz.) die via semantische relaties aan dit datadomein zijn gekoppeld.",
-      "empty": "Geen gekoppelde assets gevonden",
-      "countBadge": "{{count}} totaal",
-      "columns": {
-        "name": "Assetnaam",
-        "type": "Type",
-        "unknownType": "Onbekend",
-        "path": "Pad",
-        "domain": "Domein"
-      }
     }
   },
   "toasts": {

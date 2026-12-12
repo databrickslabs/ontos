@@ -598,8 +598,16 @@ class DeliveryService:
                 entity = payload.data.get('entity')
                 filename = (file_model.get_filename(entity) if entity is not None
                             else f"{payload.entity_id}.yaml")
-            # And any other file of the record (written under a name it had before)
-            filenames = [filename] + [
+            # The named file only when it doesn't hold another record (two names
+            # that make one file name: the second's write was refused, so its
+            # delete mustn't take the first's file); and any other file of the
+            # record (written under a name it had before)
+            holder = self._file_holder(filename, subdir, file_model.ENTITY_TYPE)
+            named = [filename] if holder is None or holder == str(payload.entity_id) else []
+            if not named:
+                logger.info("Not removing %s/%s on the delete of %s %s: it holds record %s",
+                            subdir, filename, payload.entity_type, payload.entity_id, holder)
+            filenames = named + [
                 name for name in self._record_files(subdir, file_model.ENTITY_TYPE, payload.entity_id)
                 if name != filename
             ]

@@ -8,8 +8,12 @@ written again from the database, one file each, and the shared file is removed.
 The changes stay in the working copy, uncommitted, like every delivery.
 
 A working copy without a shared file is left alone, so running it again (each
-start, clone and pull) does nothing once a repository is migrated.
+start, clone and pull) does nothing once a repository is migrated. It runs only
+while the indirect delivery is on (nothing else wrote those files), and a file of
+that name that isn't one the delivery wrote (a top-level ``entity:`` key) is left
+alone too.
 """
+import re
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional
 
@@ -19,6 +23,9 @@ from src.common.logging import get_logger
 from src.file_models.base import FileModel, FileModelRegistry
 
 logger = get_logger(__name__)
+
+# What the delivery wrote to a shared file: ``{'entity': <record>}``, dumped
+_LEGACY_SHAPE = re.compile(r'^entity:', re.MULTILINE)
 
 
 def _domains(db: Session) -> List[Any]:
@@ -74,6 +81,9 @@ def migrate_legacy_shared_files(git_service: Any, db: Session) -> LegacyMigratio
         subdir = file_model.SUBDIRECTORY
         if not git_service.has_file(legacy, subdir=subdir):
             continue
+        if not _is_legacy_file(git_service, legacy, subdir):
+            logger.info("Leaving %s/%s alone: not a shared file the delivery wrote", subdir, legacy)
+            continue
         written = _write_records(git_service, db, file_model, records, result)
         if written is None:
             continue
@@ -88,6 +98,16 @@ def migrate_legacy_shared_files(git_service: Any, db: Session) -> LegacyMigratio
     return result
 
 
+def _is_legacy_file(git_service: Any, filename: str, subdir: str) -> bool:
+    """Does ``filename`` look like a shared file the delivery wrote before #255?"""
+    try:
+        text = git_service.load_text(filename, subdir=subdir)
+    except Exception:
+        logger.warning("Could not read %s/%s", subdir, filename, exc_info=True)
+        return False
+    return bool(text and _LEGACY_SHAPE.search(text))
+
+
 def _write_records(
     git_service: Any,
     db: Session,
@@ -95,9 +115,14 @@ def _write_records(
     records: Callable[[Session], List[Any]],
     result: LegacyMigrationResult,
 ) -> Optional[List[str]]:
-    """Write a file for each record of ``file_model``'s type; None when one failed."""
+    """Write a file for each record of ``file_model``'s type; None when one failed.
+
+    Two records whose names make one file name (``HR`` and ``hr``) can't both be
+    written: the second is an error, not written over the first.
+    """
     subdir = file_model.SUBDIRECTORY
     written: List[str] = []
+    taken: Dict[str, Any] = {}
     failed = False
     try:
         entities = records(db)
@@ -109,8 +134,16 @@ def _write_records(
         filename = None
         try:
             filename = file_model.get_filename(entity)
-            document = file_model.wrap_as_resource(entity, file_model.to_yaml_dict(entity))
-            saved = git_service.save_yaml(filename, document, subdir=subdir)
+            if filename in taken:
+                logger.error("Not migrating %s %s: %s/%s is the file of %s already",
+                             file_model.ENTITY_TYPE, getattr(entity, 'id', None), subdir,
+                             filename, taken[filename])
+                saved = False
+            else:
+                document = file_model.wrap_as_resource(entity, file_model.to_yaml_dict(entity))
+                saved = git_service.save_yaml(filename, document, subdir=subdir)
+                if saved:
+                    taken[filename] = getattr(entity, 'id', None)
         except Exception:
             logger.error("Could not write the file of %s %s", file_model.ENTITY_TYPE,
                          getattr(entity, 'id', None), exc_info=True)
@@ -125,8 +158,12 @@ def _write_records(
 
 def run_legacy_migration(git_service: Any, db: Optional[Session] = None) -> Optional[LegacyMigrationResult]:
     """``migrate_legacy_shared_files`` in ``db`` (else a session of its own), never
-    raising: it runs at start-up and after a clone or pull, which it mustn't fail."""
+    raising: it runs at start-up and after a clone or pull, which it mustn't fail.
+    None while the indirect delivery is off."""
     try:
+        from src.common.config import get_settings
+        if not getattr(get_settings(), 'DELIVERY_MODE_INDIRECT', False):
+            return None
         if db is not None:
             return migrate_legacy_shared_files(git_service, db)
         from src.common.database import get_session_factory

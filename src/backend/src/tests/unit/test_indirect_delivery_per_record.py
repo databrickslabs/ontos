@@ -40,8 +40,8 @@ from src.file_models import (
     RoleFileModel,
     TagFileModel,
 )
-from src.file_models.base import safe_filename_stem
-from src.file_models.legacy_migration import migrate_legacy_shared_files
+from src.file_models.base import record_filename_stem, safe_filename_stem
+from src.file_models.legacy_migration import migrate_legacy_shared_files, run_legacy_migration
 
 
 # --- file models ----------------------------------------------------------------------
@@ -66,6 +66,17 @@ def test_domains_roles_and_tag_namespaces_have_one_file_each():
 ])
 def test_a_file_name_is_made_safe(name, stem):
     assert safe_filename_stem(name, 'unnamed') == stem
+
+
+def test_a_name_with_nothing_left_for_a_file_name_takes_the_record_id():
+    assert record_filename_stem('HR', 'd1') == 'hr'
+    assert record_filename_stem('財務', 'D-1') == 'unnamed-d-1'
+    assert record_filename_stem('★★', None) == 'unnamed'
+    names = {DataDomainFileModel.get_filename(DataDomain(id=i, name=n))
+             for i, n in (('d1', '財務'), ('d2', '人事'))}
+    assert names == {'unnamed-d1-domain.yaml', 'unnamed-d2-domain.yaml'}
+    assert RoleFileModel.get_filename(AppRoleDb(id='r1', name='管理者')) == 'unnamed-r1-role.yaml'
+    assert TagFileModel.get_filename(TagNamespaceDb(id='n1', name='分類')) == 'unnamed-n1-namespace.yaml'
 
 
 def test_a_role_file_holds_its_columns_as_yaml_lists_and_maps():
@@ -230,6 +241,18 @@ def test_a_delete_also_removes_the_files_the_record_had_under_other_names(servic
     assert result.success
     assert sorted(result.details['deleted']) == ['hr-domain.yaml', 'old-hr-domain.yaml']
     assert set(git.files) == {('config', 'sales-domain.yaml'), ('config', 'd1-role.yaml')}
+
+
+def test_a_delete_leaves_the_file_of_another_record_under_its_file_name(service, git):
+    _deliver(service, DeliveryChangeType.DOMAIN_CREATE, 'DataDomain', 'd1', entity=DataDomain(id='d1', name='HR'))
+    # 'hr' makes the same file name: its write was refused, it has no file
+    refused = _deliver(service, DeliveryChangeType.DOMAIN_CREATE, 'DataDomain', 'd2', entity=DataDomain(id='d2', name='hr'))
+    assert not refused.success
+
+    result = _deliver(service, DeliveryChangeType.DOMAIN_DELETE, 'DataDomain', 'd2', filename='hr-domain.yaml')
+
+    assert result.success and result.details['deleted'] == []
+    assert git.files[('config', 'hr-domain.yaml')]['metadata']['id'] == 'd1'
 
 
 def test_a_product_file_is_found_by_its_odps_id(service, git):
@@ -635,3 +658,45 @@ def test_every_file_model_with_a_shared_file_can_be_migrated():
 
     shared = {t for t, m in FileModelRegistry.all().items() if m.LEGACY_SHARED_FILENAME}
     assert shared == {'DataDomain', 'AppRole', 'TagNamespace'} == set(_RECORDS)
+
+
+def test_a_shared_file_the_delivery_did_not_write_is_left_alone(cloned, db_session):
+    db_session.add(DataDomain(id='d1', name='HR', created_by='t'))
+    db_session.flush()
+    # A user's own file under the name: a list, no top-level "entity:"
+    (cloned.repo_dir / 'config' / 'domains.yaml').write_text('- name: HR\n  entity: x\n')
+
+    result = migrate_legacy_shared_files(cloned, db_session)
+
+    assert result.migrated == ['config/roles.yaml']
+    assert (cloned.repo_dir / 'config' / 'domains.yaml').exists()
+    assert not (cloned.repo_dir / 'config' / 'hr-domain.yaml').exists()
+
+
+def test_records_that_make_one_file_name_keep_the_shared_file(cloned, db_session):
+    db_session.add_all([
+        DataDomain(id='d1', name='HR', created_by='t'),
+        DataDomain(id='d2', name='hr', created_by='t'),
+    ])
+    db_session.flush()
+
+    result = migrate_legacy_shared_files(cloned, db_session)
+
+    assert 'config/domains.yaml' not in result.migrated
+    assert 'config/hr-domain.yaml' in result.errors
+    assert (cloned.repo_dir / 'config' / 'domains.yaml').exists()
+    # The first record's file is not written over by the second
+    written = yaml.safe_load((cloned.repo_dir / 'config' / 'hr-domain.yaml').read_text())
+    assert written['metadata']['id'] in ('d1', 'd2')
+    assert written['spec']['name'] == {'d1': 'HR', 'd2': 'hr'}[written['metadata']['id']]
+
+
+@pytest.mark.parametrize('indirect', [False, True])
+def test_the_migration_runs_only_while_the_indirect_delivery_is_on(cloned, db_session, monkeypatch, indirect):
+    monkeypatch.setattr('src.common.config.get_settings',
+                        lambda: SimpleNamespace(DELIVERY_MODE_INDIRECT=indirect))
+
+    result = run_legacy_migration(cloned, db_session)
+
+    assert (result is not None) is indirect
+    assert (cloned.repo_dir / 'config' / 'domains.yaml').exists() is not indirect

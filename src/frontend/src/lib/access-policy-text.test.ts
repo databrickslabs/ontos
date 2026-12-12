@@ -40,6 +40,12 @@ describe('backend codes', () => {
 });
 
 describe('issueText', () => {
+  it('shows the server text, not literal placeholders, for a saved issue without its new parameters', () => {
+    const text = issueText(t, { code: 'prohibition_unenforceable', params: { rule: 'P1 prohibition #1' }, message: 'P1 prohibition #1 only partly overlaps the grant' });
+    expect(text).not.toContain('{{');
+    expect(text).toBe('P1 prohibition #1 only partly overlaps the grant');
+  });
+
   it('translates a known code with its params', () => {
     const text = issueText(t, { code: 'unknown_action', params: { action: 'fly' }, message: "Unknown action 'fly'" });
     expect(text).toContain('fly');

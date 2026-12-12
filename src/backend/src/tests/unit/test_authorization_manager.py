@@ -566,3 +566,23 @@ class TestGetUserEffectiveRoleIds:
         assert result == {str(_ROLE_A_ID)}
 
 
+
+
+def test_ontos_admin_waiver_matches_a_direct_group_or_user_assignment():
+    """The SoD waiver check (#1776) is is_user_ontos_admin: an admin role held by group or by name. It never looks
+    at teams; that a team override can't waive is tested on the routes (test_access_policy_releases.py)."""
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock
+
+    from src.controller.authorization_manager import AuthorizationManager
+
+    role = SimpleNamespace(is_admin=True, assigned_groups=["ontos-admins"], assigned_users=["Boss@Example.com"])
+    settings = MagicMock()
+    settings.list_app_roles.return_value = [role]
+    mgr = AuthorizationManager.__new__(AuthorizationManager)
+    mgr._settings_manager = settings
+    assert mgr.is_user_ontos_admin(["ONTOS-ADMINS"], "ana@example.com") is True
+    assert mgr.is_user_ontos_admin([], "boss@example.com") is True
+    assert mgr.is_user_ontos_admin(["data-governance-officers"], "ana@example.com") is False
+    settings.list_app_roles.return_value = [SimpleNamespace(is_admin=False, assigned_groups=["x"], assigned_users=[])]
+    assert mgr.is_user_ontos_admin(["x"], "ana@example.com") is False

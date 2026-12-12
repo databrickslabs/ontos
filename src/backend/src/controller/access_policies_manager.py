@@ -19,6 +19,7 @@ Design notes:
 """
 import re
 from dataclasses import dataclass
+from types import SimpleNamespace
 from typing import Any, Callable, Dict, List, Optional, Tuple, Type
 
 from sqlalchemy.orm import Session
@@ -113,6 +114,25 @@ class AccessPolicyError(ValueError):
         # Stable code + params for clients to translate; ``message`` stays the English fallback.
         self.code = code
         self.params = dict(params or {})
+
+
+def separation_of_duties(user: Optional[str], authors: Any, *, may_waive: bool, message: str, code: str,
+                         no_user_message: Optional[str] = None) -> bool:
+    """The one separation-of-duties rule (#1776) for policy versions and releases: an author or submitter
+    (``authors``) can't approve or activate their own work. ``may_waive`` (a workspace admin, or an Ontos Admin
+    held directly, never through a team or applied-role override: the routes' ``_is_sod_waiver``) lets them
+    anyway. Returns True when the rule was waived, so the caller puts the waiver on the record. With
+    ``no_user_message``, a call without a signed-in user is refused too."""
+    me = (user or "").strip().lower()
+    if not me:
+        if no_user_message:
+            raise AccessPolicyError(no_user_message, 403, code=code)
+        return False
+    if me not in {(a or "").strip().lower() for a in authors} - {""}:
+        return False
+    if not may_waive:
+        raise AccessPolicyError(message, 403, code=code)
+    return True
 
 
 # ----------------------------------------------------------- principal attributes
@@ -286,6 +306,13 @@ class AccessPoliciesManager:
             if not repo_for(KIND_POLICY).get_family_by_uid(db, parent):
                 issues.append({"severity": "error", "path": "inheritFrom", "message": f"Parent policy {parent} not found",
                                "code": "parent_not_found", "params": {"parent": parent}})
+        if inherit_from:
+            # Inherited consumer-side duties on a group / SP (#1777): only visible on the resolved terms.
+            seen = {(i["code"], i["path"]) for i in issues}
+            resolved = SimpleNamespace(uid=None, name="x", version="", subject_entity_id=None, policy_type=policy_type,
+                                       conflict=conflict, inherit_from=inherit_from, body=body)
+            issues.extend(i.to_dict() for i in odrl.party_duty_issues(self._terms_doc(db, resolved)[0])
+                          if (i.code, i.path) not in seen)
         if conflict == odrl.SPEC_DEFAULT_CONFLICT:
             issues.append({"severity": "warning", "path": "conflict",
                            "message": "conflict=invalid voids the whole policy if any permission and prohibition clash",
@@ -331,6 +358,10 @@ class AccessPoliciesManager:
         else:
             fields.update({"members": clean_members(data.get("members")),
                            "refinement": [odrl.normalize_constraint(c) for c in data.get("refinement") or []]})
+        if kind == KIND_POLICY:
+            self._refuse_party_duties(db, SimpleNamespace(uid=None, name=fields["name"], version=fields["version"],
+                                                          subject_entity_id=None, **{k: fields[k] for k in (
+                                                              "policy_type", "conflict", "inherit_from", "body")}))
         row = repo_for(kind).create(db, obj_in=fields)
         if kind == KIND_POLICY:
             self._rebuild_index(db, row)
@@ -446,6 +477,9 @@ class AccessPoliciesManager:
                 row.subject_entity_type, row.subject_entity_id = subj["subject_entity_type"], subj["subject_entity_id"]
             if "rules" in data and data["rules"] is not None:
                 row.body = self._normalize_rules(row.policy_type, row.conflict, row.inherit_from or [], data["rules"])
+            if any(data.get(k) is not None for k in ("rules", "inherit_from", "policy_type")):
+                # Only when the terms are edited: a metadata edit of an older policy isn't refused (activation is).
+                self._refuse_party_duties(db, row)
             if terms_before and odrl.terms_hash(self._terms_doc(db, row)[0]) != terms_before:
                 # Fulfilments are recorded against the terms: edited terms or duties have to be accepted again.
                 self._log_timeline(db, kind, row.id, "The terms changed: earlier duty fulfilments and acceptances "
@@ -488,6 +522,9 @@ class AccessPoliciesManager:
                     code="still_referenced", params={"count": len(live), "names": ", ".join(p.name for p in live[:5])})
         entity_domain_repo.set_domains_for_entity(
             db, entity_type=self.spec(kind).entity_type, entity_id=row.id, domain_ids=[], assigned_by=current_user)
+        # Notes, links, documents and tags are keyed by (entity_type, entity_id): they go with the version (#1431).
+        from src.controller.entity_data_cleanup import remove_entity_data
+        remove_entity_data(db, entity_type=self.spec(kind).entity_type, entity_id=row.id)
         repo_for(kind).remove(db, id=row.id)
 
     def policies_referencing(self, db: Session, uid: str) -> List[AccessPolicyDb]:
@@ -553,23 +590,15 @@ class AccessPoliciesManager:
                 code="transition_not_allowed",
                 params={"from": row.status, "to": new_status, "allowed": ", ".join(allowed) or "none"})
         if new_status in (STATUS_APPROVED, STATUS_ACTIVE):
-            # Separation of duties (#1776 rule): whoever authored or submitted a version can't approve
-            # or activate it. Only a workspace admin or a direct Ontos Admin may waive it, on the record.
-            me = (current_user or "").lower()
-            # Whoever authored, submitted or last edited the version: an edit by the approver makes them an author too.
-            authors = {(row.submitted_by or "").lower(), (row.created_by or "").lower(),
-                       (row.content_updated_by or "").lower()} - {""}
-            if me and me in authors:
-                if not is_admin:
-                    raise AccessPolicyError(
-                        "A version can't be approved or activated by its author or submitter — ask another steward.", 403,
-                        code="separation_of_duties")
+            # Separation of duties: whoever authored, submitted or last edited the version can't approve or
+            # activate it (an edit by the approver makes them an author too).
+            if separation_of_duties(
+                    current_user, (row.submitted_by, row.created_by, row.content_updated_by), may_waive=is_admin,
+                    message="A version can't be approved or activated by its author or submitter — ask another steward.",
+                    no_user_message="A version can't be approved or activated without a signed-in user.",
+                    code="separation_of_duties"):
                 self._log_timeline(db, kind, row.id, f"Separation of duties waived: {new_status} by a workspace "
                                                      "admin or Ontos Admin (break-glass) as author or submitter", current_user)
-            elif not me:
-                raise AccessPolicyError(
-                    "A version can't be approved or activated without a signed-in user.", 403,
-                    code="separation_of_duties")
         if new_status == STATUS_ACTIVE:
             problems = self.activation_problems(db, kind, row)
             if problems:
@@ -779,6 +808,17 @@ class AccessPoliciesManager:
             out[uid] = odrl.CollectionDef(uid=uid, name=r.name, members=list(r.members or []),
                                           refinement=list(r.refinement or []))
         return out
+
+    def _refuse_party_duties(self, db: Session, policy: Any) -> None:
+        """Refuse a policy whose consumer-side duty falls to a group or service principal (#1777): it could
+        never be fulfilled. Checked on the resolved terms, so duties inherited from a parent count too."""
+        doc, _ = self._terms_doc(db, policy)
+        issues = odrl.party_duty_issues(doc)
+        if issues:
+            first = issues[0]
+            raise AccessPolicyError(first.message, 400,
+                                    code="party_duty_needs_user",
+                                    params={"action": first.params["action"], "assignee": first.params["assignee"]})
 
     def _terms_doc(self, db: Session, policy: AccessPolicyDb) -> Tuple[Dict[str, Any], List[str]]:
         """The policy as ODRL with inheritance resolved, without its recorded fulfilments."""

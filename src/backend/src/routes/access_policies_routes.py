@@ -90,7 +90,7 @@ async def _is_sod_waiver(request: Request, user: Any) -> bool:
         if is_user_admin(groups, get_settings()):
             return True
         manager_auth = getattr(request.app.state, "authorization_manager", None)
-        return bool(manager_auth is not None and manager_auth.is_direct_ontos_admin(email, groups))
+        return bool(manager_auth is not None and manager_auth.is_user_ontos_admin(groups, email))
     except Exception:  # pragma: no cover - auth backends vary per env
         return False
 
@@ -404,7 +404,7 @@ async def change_release_status(release_id: str, request: Request, db: DBSession
                                 delivery_service: Any = Depends(get_delivery_service), _: bool = _WRITE):
     try:
         row = releases.change_status(db, release_id, payload.status, _email(current_user), payload.comment,
-                                     is_admin=await _is_admin(request, current_user),
+                                     is_admin=await _is_sod_waiver(request, current_user),
                                      resolve_object_kind=_kind_resolver(delivery_service, db))
     except AccessPolicyError as e:
         raise _http(e)

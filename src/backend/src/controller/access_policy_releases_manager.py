@@ -42,6 +42,7 @@ from src.controller.access_policies_manager import (
     AccessPoliciesManager,
     AccessPolicyError,
     log_timeline,
+    separation_of_duties,
 )
 from src.db_models.access_policies import (
     ENTITY_TYPE_RELEASE,
@@ -413,9 +414,12 @@ class PolicyReleaseManager:
                 raise AccessPolicyError("Release has no changes to deliver", 409, code="release_empty")
             row.submitted_by = user
         if new_status == R_APPROVED:
-            if not is_admin and user and user.lower() in {(row.created_by or "").lower(), (row.submitted_by or "").lower()}:
-                raise AccessPolicyError("Separation of duties: the author or submitter can't approve this release", 403,
-                                        code="release_separation_of_duties")
+            if separation_of_duties(
+                    user, (row.created_by, row.submitted_by), may_waive=is_admin,
+                    message="Separation of duties: the author or submitter can't approve this release",
+                    code="release_separation_of_duties"):
+                self._log_timeline(db, row, "Separation of duties waived: approved by a workspace admin or Ontos Admin "
+                                            "(break-glass) as author or submitter", user)
             if row.release_kind == KIND_POLICY_RELEASE:
                 # What the approver approves is what they reviewed: later re-bases may only ship a subset of it.
                 row.approved_changes = {k: v for k, v in (row.changes or {}).items() if k in _CHANGE_CATS}

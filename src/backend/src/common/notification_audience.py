@@ -44,7 +44,8 @@ def normalized(token: str) -> str:
 
 # The entity's owners (normalized): what a non-admin author may notify without a recipient
 OWNER_TOKENS = {'entityowner', 'owner'}
-# Tokens whose users depend on the entity or the run; a Notification Recipient can't name them
+# Tokens whose users depend on the entity or the run. A Notification Recipient may name only the
+# OWNER_TOKENS among them (resolved per entity); the others name a workflow's people
 ENTITY_DEPENDENT_TOKENS = OWNER_TOKENS | {
     'self', 'requester', 'triggeruser', 'reviewer', 'domainowner', 'domainowners', 'contractapprover',
     'assetowner', 'assetowners',

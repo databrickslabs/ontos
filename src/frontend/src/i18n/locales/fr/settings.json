@@ -1673,6 +1673,7 @@
     }
   },
   "notificationRecipients": {
+    "groupTarget": "{{name}} (groupe)",
     "description": "Destinataires nommés pour l'action NOTIFY des politiques de conformité. Une politique le désigne par recipient:'Nom'. Seuls les membres des rôles autorisés peuvent utiliser un destinataire dans leurs politiques ; les administrateurs le peuvent toujours.",
     "add": "Ajouter un destinataire",
     "edit": "Modifier le destinataire",
@@ -1710,7 +1711,7 @@
     "errors": {
       "notification_recipient_name_taken": "Un destinataire portant ce nom existe déjà",
       "notification_recipient_name_invalid": "Le nom ne doit pas être vide ni contenir de virgules, de guillemets ou de caractères de contrôle",
-      "notification_recipient_target_invalid": "'{{target}}' ne peut pas être une cible : les cibles sont des e-mails, groupes ou rôles fixes",
+      "notification_recipient_target_invalid": "'{{target}}' ne peut pas être une cible : les cibles sont des e-mails, groupes, rôles ou les propriétaires de l'entité",
       "notification_recipient_role_unknown": "Le rôle d'application '{{role}}' n'existe pas"
     }
   }

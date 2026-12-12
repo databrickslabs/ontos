@@ -529,3 +529,84 @@ class TestOwnerTokensWithOwners:
         assert result.success is True
         assert resolver.call_args.args[1] == 'business:role-1'
         assert _recipients(db_session) == ['custodian@example.com']
+
+
+class TestRecipientsSavedThroughTheApi:
+    """#1500 review: recipients saved the way Settings saves them, then used by NOTIFY.
+
+    A group picked in Settings was saved bare (``stewards``), which the notifier
+    reads as an app role and refuses; it is saved as ``group:<name>`` now. And
+    the curated owner path was reachable only for a row inserted directly:
+    saving ``owner`` through the manager was refused.
+    """
+
+    def _save(self, db, name, targets, allowed_role_ids=()):
+        from src.controller.notification_recipients_manager import NotificationRecipientsManager
+        from src.models.notification_recipients import NotificationRecipientCreate
+
+        return NotificationRecipientsManager().create(
+            db, NotificationRecipientCreate(
+                name=name, targets=list(targets), allowed_role_ids=list(allowed_role_ids)),
+            username='admin@example.com',
+        )
+
+    def _writer_role(self, db):
+        import json
+
+        from src.db_models.settings import AppRoleDb
+
+        role = AppRoleDb(id='role-w', name=f'NR writer {uuid.uuid4().hex[:4]}', assigned_groups='[]',
+                         feature_permissions=json.dumps({'compliance': 'Read/Write'}))
+        db.add(role)
+        db.flush()
+        return role
+
+    def test_a_group_picked_in_settings_reaches_the_group(self, db_session):
+        # The value the Settings picker writes for a directory group (workflowPrincipalValue)
+        self._save(db_session, 'Stewards', ['group:stewards', 'rita@example.com'])
+        notifier = _notifier(db_session)
+
+        result = NotifyAction('recipient:Stewards').execute(_context(notifier))
+        notifier.flush(failed=1, passed=0)
+
+        assert result.success is True, result
+        assert _recipients(db_session) == ['rita@example.com', 'stewards']
+
+    def test_a_group_name_with_a_comma_is_read_back(self, db_session):
+        self._save(db_session, 'Comma group', ['group:sales%2C emea'])
+        notifier = _notifier(db_session)
+
+        assert NotifyAction('recipient:Comma group').execute(_context(notifier)).success is True
+        notifier.flush(failed=1, passed=0)
+        assert _recipients(db_session) == ['sales, emea']
+
+    def test_a_bare_group_name_is_no_target_the_notifier_can_resolve(self, db_session):
+        # Why the prefix matters: a bare name is an app role, and there is none
+        self._save(db_session, 'Bare', ['stewards'])
+        notifier = _notifier(db_session)
+
+        result = NotifyAction('recipient:Bare').execute(_context(notifier))
+
+        assert (result.success, result.code) == (False, 'notify_unknown_recipient')
+
+    def test_an_owner_recipient_saved_by_an_admin_reaches_a_group_owner(self, db_session):
+        self._writer_role(db_session)
+        self._save(db_session, 'Catalog owners', ['owner'], allowed_role_ids=['role-w'])
+        notifier = _author_notifier(db_session)  # a non-admin author with role-w
+
+        assert NotifyAction('recipient:Catalog owners').execute(_group_owned_catalog(notifier)).success is True
+        notifier.flush(failed=1, passed=0)
+
+        assert _recipients(db_session) == ['all-staff']
+
+    @pytest.mark.parametrize('token', ['owner', 'entity_owner', 'Entity Owner'])
+    def test_the_owner_tokens_can_be_saved(self, db_session, token):
+        saved = self._save(db_session, f'Owners {uuid.uuid4().hex[:4]}', [token])
+        assert token in saved.targets
+
+    @pytest.mark.parametrize('token', ['requester', 'reviewer', 'self', 'domain_owner', 'asset_owner'])
+    def test_the_other_entity_dependent_tokens_are_still_refused(self, db_session, token):
+        from src.controller.notification_recipients_manager import NotificationRecipientTargetError
+
+        with pytest.raises(NotificationRecipientTargetError):
+            self._save(db_session, f'Refused {uuid.uuid4().hex[:4]}', [token])

@@ -1673,6 +1673,7 @@
     }
   },
   "notificationRecipients": {
+    "groupTarget": "{{name}} (grupo)",
     "description": "Destinatarios con nombre para la acción NOTIFY de las políticas de cumplimiento. Una política lo referencia como recipient:'Nombre'. Solo los miembros de los roles permitidos pueden usar un destinatario en sus políticas; los administradores siempre pueden.",
     "add": "Añadir destinatario",
     "edit": "Editar destinatario",
@@ -1710,7 +1711,7 @@
     "errors": {
       "notification_recipient_name_taken": "Ya existe un destinatario con este nombre",
       "notification_recipient_name_invalid": "El nombre no puede estar vacío ni contener comas, comillas o caracteres de control",
-      "notification_recipient_target_invalid": "'{{target}}' no puede ser un destino: los destinos son correos, grupos o roles fijos",
+      "notification_recipient_target_invalid": "'{{target}}' no puede ser un destino: los destinos son correos, grupos, roles o los propietarios de la entidad",
       "notification_recipient_role_unknown": "El rol de la app '{{role}}' no existe"
     }
   }

@@ -1673,6 +1673,7 @@
     }
   },
   "notificationRecipients": {
+    "groupTarget": "{{name}} (Gruppe)",
     "description": "Benannte Empfänger für die NOTIFY-Aktion von Compliance-Richtlinien. Eine Richtlinie nennt sie als recipient:'Name'. Nur Mitglieder der erlaubten Rollen können einen Empfänger in ihren Richtlinien verwenden; Admins können das immer.",
     "add": "Empfänger hinzufügen",
     "edit": "Empfänger bearbeiten",
@@ -1710,7 +1711,7 @@
     "errors": {
       "notification_recipient_name_taken": "Ein Empfänger mit diesem Namen existiert bereits",
       "notification_recipient_name_invalid": "Der Name darf nicht leer sein und keine Kommas, Anführungszeichen oder Steuerzeichen enthalten",
-      "notification_recipient_target_invalid": "'{{target}}' kann kein Ziel sein: Ziele sind feste E-Mails, Gruppen oder Rollen",
+      "notification_recipient_target_invalid": "'{{target}}' kann kein Ziel sein: Ziele sind E-Mails, Gruppen, Rollen oder die Besitzer der Entität",
       "notification_recipient_role_unknown": "App-Rolle '{{role}}' existiert nicht"
     }
   }

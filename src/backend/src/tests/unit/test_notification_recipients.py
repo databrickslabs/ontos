@@ -497,10 +497,11 @@ class TestRecipientRoutes:
         names = [r['name'] for r in http.client.get('/api/compliance/notification-recipients/available').json()]
         assert names == ['Data Stewards']
 
-    def test_a_target_that_depends_on_the_entity_is_refused(self, db_session):
+    def test_a_target_that_depends_on_the_run_is_refused(self, db_session):
+        # The entity's owners may be targets (admins curate recipients); a run's people may not
         with pytest.raises(NotificationRecipientTargetError):
             NotificationRecipientsManager().create(
-                db_session, NotificationRecipientCreate(name='Owners', targets=['entity_owner']), username='admin',
+                db_session, NotificationRecipientCreate(name='Requesters', targets=['requester']), username='admin',
             )
 
     def test_names_are_unique_without_case_and_safe_for_the_dsl(self, db_session):
@@ -526,7 +527,7 @@ class TestRecipientRoutes:
         created = manager.create(db_session, NotificationRecipientCreate(name='Privacy', targets=['x@example.com']), username='a')
         with pytest.raises(NotificationRecipientTargetError):
             manager.update(
-                db_session, created.id, NotificationRecipientUpdate(name='Renamed', targets=['owner'], is_active=False),
+                db_session, created.id, NotificationRecipientUpdate(name='Renamed', targets=['requester'], is_active=False),
                 username='b',
             )
         # Validation runs before any attribute is set, so the row is untouched even before a rollback

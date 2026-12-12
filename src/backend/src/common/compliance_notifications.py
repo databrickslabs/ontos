@@ -255,14 +255,15 @@ class ComplianceRunNotifier:
     def _resolve_token(
         self, token: str, step_context, curated: bool = False,
     ) -> List[Tuple[str, Optional[str]]]:
-        from src.common.workflow_executor import _resolve_role_to_users
+        from src.common.workflow_executor import _decode_group_name, _resolve_role_to_users
 
         def resolve(spec: str) -> List[Tuple[str, Optional[str]]]:
             return [(i, r) for i, r in _resolve_role_to_users(self._db, spec, step_context) if i]
 
         lowered = token.lower()
         if lowered.startswith(_GROUP_PREFIX):
-            group = token[len(_GROUP_PREFIX):].strip()
+            # Written as the Workflow Designer's picker writes it (a ',' as %2C)
+            group = _decode_group_name(token[len(_GROUP_PREFIX):]).strip()
             return [(group, None)] if group else self._unknown(token)
         key = normalized(token)
         owner_role = _OWNER_TOKENS.get(key)

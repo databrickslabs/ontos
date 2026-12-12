@@ -15,6 +15,7 @@ import {
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { PrincipalPicker } from '@/components/common/principal-picker';
+import { GROUP_PRINCIPAL_PREFIX, workflowPrincipalValue } from '@/lib/workflow-principals';
 import { Switch } from '@/components/ui/switch';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Textarea } from '@/components/ui/textarea';
@@ -37,7 +38,7 @@ function recipientErrorText(t: (key: string, options?: Record<string, unknown>) 
 interface RecipientForm {
   name: string;
   description: string;
-  /** Users and groups, from the PrincipalPicker */
+  /** Users and groups (`group:<name>`, as the notifier reads them), from the PrincipalPicker */
   principals: string[];
   /** App roles the recipient notifies */
   roleTargets: string[];
@@ -56,6 +57,11 @@ function toForm(recipient: NotificationRecipient | null, roleIds: Set<string>): 
     allowedRoleIds: recipient?.allowed_role_ids ?? [],
     isActive: recipient?.is_active ?? true,
   };
+}
+
+/** The group a `group:<name>` target names (a ',' is written %2C, a '%' %25). */
+export function groupName(target: string): string {
+  return target.slice(GROUP_PRINCIPAL_PREFIX.length).replace(/%2C/gi, ',').replace(/%25/g, '%');
 }
 
 function toggle(list: string[], id: string): string[] {
@@ -143,7 +149,14 @@ export default function NotificationRecipientsSettings() {
     await load();
   };
 
-  const targetLabel = (target: string) => roleNames.get(target) ?? target;
+  const targetLabel = (target: string) => {
+    const role = roleNames.get(target);
+    if (role) return role;
+    if (target.toLowerCase().startsWith(GROUP_PRINCIPAL_PREFIX)) {
+      return t('settings:notificationRecipients.groupTarget', { name: groupName(target) });
+    }
+    return target;
+  };
 
   if (loading) {
     return (
@@ -247,6 +260,8 @@ export default function NotificationRecipientsSettings() {
                 <PrincipalPicker
                   id="notification-recipient-principals"
                   multiple
+                  // Groups are stored as group:<name>: a bare name is read as an app role
+                  pickValue={workflowPrincipalValue}
                   value={form.principals}
                   onChange={(next) => setForm({ ...form, principals: next })}
                   placeholder={t('settings:notificationRecipients.fields.principalsPlaceholder')}

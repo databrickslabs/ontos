@@ -810,6 +810,15 @@ export default function AuthorityRelationDetails() {
   );
 }
 
+// A duty of a basis or re-measure gate: its code is translated; an unknown code shows the server's text (#1827 review).
+const KNOWN_DUTIES = ['confirm_basis_exception', 'cite_or_confirm_basis', 'remeasure_dna'];
+function dutyLabel(t: (key: string, options?: any) => string, d: { duty?: string | null; message?: string | null }): string {
+  const code = d.duty || '';
+  return KNOWN_DUTIES.includes(code)
+    ? t(`authority-resolution:duties.${code}`, { defaultValue: d.message || code })
+    : (d.message || code);
+}
+
 function TestResolveDialog({ open, onOpenChange, relationId, scopeKeys }: {
   open: boolean; onOpenChange: (o: boolean) => void; relationId: string; scopeKeys: string[];
 }) {
@@ -902,7 +911,7 @@ function TestResolveDialog({ open, onOpenChange, relationId, scopeKeys }: {
                   <div className="pt-2 space-y-1">
                     <div className="text-xs text-muted-foreground">{t('details.testPendingDuties')}</div>
                     {(result.pending_duties || []).map((d, i) => (
-                      <div key={i} className="text-xs">• {d.message || d.duty}{d.clause ? ` (${d.clause})` : ''}</div>
+                      <div key={i} className="text-xs">• {dutyLabel(t, d)}{d.clause ? ` (${d.clause})` : ''}</div>
                     ))}
                   </div>
                 )}

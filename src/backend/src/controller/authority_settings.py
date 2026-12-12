@@ -64,10 +64,11 @@ def basis_mode(db: Session) -> str:
 
 
 def require_three_functions(db: Session) -> bool:
+    """Required unless the setting says "false". An unrecognised value keeps the gate on (fails closed, #1827)."""
     value = _raw(db, SETTING_THREE_FUNCTIONS)
     if value is None:
         return DEFAULT_THREE_FUNCTIONS
-    return value.lower() == "true"
+    return value.strip().lower() != "false"
 
 
 def dna_max_age_days(db: Session) -> int:

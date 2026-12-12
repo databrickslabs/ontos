@@ -30,6 +30,7 @@ from src.common.search_interfaces import SearchableAsset, SearchIndexItem
 from src.db_models.authority_policy import AuthorityPolicyDb
 from src.db_models.authority_resolution import AuthorityRelationDb
 from src.db_models.teams import TeamDb
+from src.models.tags import AssignedTagCreate
 from src.repositories.authority_policy_repository import authority_policy_repo
 
 logger = get_logger(__name__)
@@ -118,6 +119,7 @@ def policy_ref_from_citation(citation: Optional[Dict[str, Any]]) -> Dict[str, An
         "valid_from": citation.get("valid_from"),
         "valid_to": citation.get("valid_to"),
         "expired": bool(citation.get("expired")),
+        "not_yet_valid": bool(citation.get("not_yet_valid")),
     }
 
 
@@ -140,13 +142,15 @@ def policy_ref_view(policy: Optional[AuthorityPolicyDb], at: Optional[datetime] 
     """
     if policy is None:
         return dict(UNCITED_POLICY_REF)
-    end = _aware(policy.valid_to)
+    start, end = _aware(policy.valid_from), _aware(policy.valid_to)
     at = _aware(at) or utcnow()
     return {
         "cited": True,
         "valid_from": _iso(policy.valid_from),
         "valid_to": _iso(policy.valid_to),
         "expired": bool(end is not None and at >= end),
+        # Before its window opens: a reference effective in 30 days is not yet valid (#1294 review).
+        "not_yet_valid": bool(start is not None and at < start),
     }
 
 
@@ -242,13 +246,32 @@ class AuthorityPolicyManager(SearchableAsset):
         except Exception:  # pragma: no cover - tags are best-effort
             return []
 
+    @staticmethod
+    def _tag_creates(tags: List[Any]) -> List[AssignedTagCreate]:
+        """The tags as the entity-tag repository takes them (``AssignedTagCreate``). A dict is
+        read by its FQN (``fully_qualified_name`` or ``tag_fqn``), a string is an FQN (#1294 review)."""
+        out: List[AssignedTagCreate] = []
+        for tag in tags:
+            if isinstance(tag, AssignedTagCreate):
+                out.append(tag)
+            elif isinstance(tag, str):
+                out.append(AssignedTagCreate(tag_fqn=tag))
+            elif isinstance(tag, dict):
+                fqn = tag.get("tag_fqn") or tag.get("fully_qualified_name")
+                if fqn or tag.get("tag_id"):
+                    out.append(AssignedTagCreate(
+                        tag_fqn=fqn, tag_id=tag.get("tag_id"), assigned_value=tag.get("assigned_value"),
+                    ))
+        return out
+
     def _set_tags(self, db: Session, policy_id: str, tags: Optional[List[Any]], user: Optional[str]) -> None:
         if tags is None:
             return
         try:
             from src.controller.tags_manager import TagsManager
             TagsManager().set_tags_for_entity(
-                db, entity_id=policy_id, entity_type=ENTITY_TYPE, tags=list(tags), user_email=user,
+                db, entity_id=policy_id, entity_type=ENTITY_TYPE, tags=self._tag_creates(list(tags)),
+                user_email=user,
             )
         except Exception as e:  # pragma: no cover - tag write is best-effort
             logger.warning("Could not set tags for policy %s: %s", policy_id, e)
@@ -475,6 +498,7 @@ class AuthorityPolicyManager(SearchableAsset):
             "url": policy.url, "parent_policy_id": policy.parent_policy_id,
             # ISO strings: the citation is stored in decision provenance (JSON).
             "valid_from": view["valid_from"], "valid_to": view["valid_to"], "expired": view["expired"],
+            "not_yet_valid": view["not_yet_valid"],
         })
         return out
 

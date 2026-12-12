@@ -371,7 +371,8 @@
     "abacKind": {
       "column_mask": "Máscara de columna",
       "row_filter": "Filtro de fila"
-    }
+    },
+    "deliverBlockedSod": "Segregación de funciones: usted compiló o envió esta versión, así que un aprobador debe entregarla."
   },
   "ledger": {
     "hint": "Concesiones que Ontos aplicó mediante releases y rastrea: base para la revocación con plazo (GDPR). Las concesiones creadas fuera de Ontos no aparecen.",
@@ -569,7 +570,8 @@
     "used_by_active": "Aún utilizado por políticas activas (márcalas como obsoletas o redirígelas primero): {{names}}",
     "version_exists": "La versión {{version}} ya existe en esta familia",
     "parent_not_active": "La política padre {{parent}} no tiene una versión activa: actívela primero o deje de heredar de ella",
-    "connection_user_names_collide": "user_names tiene principals que solo difieren en mayúsculas, o dos principals en un mismo NAME de Snowflake: asigne a cada principal su propio NAME"
+    "connection_user_names_collide": "user_names tiene principals que solo difieren en mayúsculas, o dos principals en un mismo NAME de Snowflake: asigne a cada principal su propio NAME",
+    "release_deliver_separation_of_duties": "Segregación de funciones: el autor o quien la envió no puede entregar esta versión"
   },
   "profile": {
     "actions": {

@@ -371,7 +371,8 @@
     "abacKind": {
       "column_mask": "列マスク",
       "row_filter": "行フィルター"
-    }
+    },
+    "deliverBlockedSod": "職務分掌: このリリースを作成または提出したため、承認者が配信する必要があります。"
   },
   "ledger": {
     "hint": "リリースと追跡を通じて Ontos が適用した付与。期限付き（GDPR）の取り消しの基準になります。Ontos の外で作成された付与は表示されません。",
@@ -569,7 +570,8 @@
     "used_by_active": "アクティブなポリシーからまだ使用されています（先に非推奨にするか、参照先を変更してください）: {{names}}",
     "version_exists": "バージョン {{version}} はこのファミリーにすでに存在します",
     "parent_not_active": "親ポリシー {{parent}} に有効なバージョンがありません。先に有効化するか、継承を外してください",
-    "connection_user_names_collide": "user_names に大文字小文字だけが異なるプリンシパル、または同じ Snowflake NAME を指す 2 つのプリンシパルがあります。プリンシパルごとに別の NAME を割り当ててください"
+    "connection_user_names_collide": "user_names に大文字小文字だけが異なるプリンシパル、または同じ Snowflake NAME を指す 2 つのプリンシパルがあります。プリンシパルごとに別の NAME を割り当ててください",
+    "release_deliver_separation_of_duties": "職務分掌: 作成者または提出者はこのリリースを配信できません"
   },
   "profile": {
     "actions": {

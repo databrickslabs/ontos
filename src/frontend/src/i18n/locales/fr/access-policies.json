@@ -371,7 +371,8 @@
     "abacKind": {
       "column_mask": "Masque de colonne",
       "row_filter": "Filtre de lignes"
-    }
+    },
+    "deliverBlockedSod": "Séparation des tâches : vous avez compilé ou soumis cette publication, un approbateur doit donc la livrer."
   },
   "ledger": {
     "hint": "Octrois appliqués par Ontos via des releases et suivis — base de la révocation temporisée (RGPD). Les octrois créés en dehors d'Ontos ne sont pas listés.",
@@ -569,7 +570,8 @@
     "used_by_active": "Encore utilisé par des politiques actives (rendez-les obsolètes ou redirigez-les d'abord) : {{names}}",
     "version_exists": "La version {{version}} existe déjà dans cette famille",
     "parent_not_active": "La politique parente {{parent}} n'a pas de version active — activez-la d'abord, ou cessez d'en hériter",
-    "connection_user_names_collide": "user_names contient des principals qui ne diffèrent que par la casse, ou deux principals sur un même NAME Snowflake — associez à chaque principal son propre NAME"
+    "connection_user_names_collide": "user_names contient des principals qui ne diffèrent que par la casse, ou deux principals sur un même NAME Snowflake — associez à chaque principal son propre NAME",
+    "release_deliver_separation_of_duties": "Séparation des tâches : l'auteur ou le soumetteur ne peut pas livrer cette publication"
   },
   "profile": {
     "actions": {

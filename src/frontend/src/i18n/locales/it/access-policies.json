@@ -371,7 +371,8 @@
     "abacKind": {
       "column_mask": "Maschera di colonna",
       "row_filter": "Filtro di riga"
-    }
+    },
+    "deliverBlockedSod": "Separazione dei compiti: hai compilato o inviato questo rilascio, quindi deve consegnarlo un approvatore."
   },
   "ledger": {
     "hint": "Autorizzazioni applicate da Ontos tramite rilasci e tracciate — base per la revoca a tempo (GDPR). Le autorizzazioni create al di fuori di Ontos non vengono elencate.",
@@ -569,7 +570,8 @@
     "used_by_active": "Ancora usato da policy attive (deprecale o reindirizzale prima): {{names}}",
     "version_exists": "La versione {{version}} esiste già in questa famiglia",
     "parent_not_active": "La policy padre {{parent}} non ha una versione attiva — attivala prima o smetti di ereditarne",
-    "connection_user_names_collide": "user_names contiene principal che differiscono solo per maiuscole, o due principal sullo stesso NAME Snowflake — assegna a ogni principal il suo NAME"
+    "connection_user_names_collide": "user_names contiene principal che differiscono solo per maiuscole, o due principal sullo stesso NAME Snowflake — assegna a ogni principal il suo NAME",
+    "release_deliver_separation_of_duties": "Separazione dei compiti: l'autore o chi l'ha inviata non può consegnare questo rilascio"
   },
   "profile": {
     "actions": {

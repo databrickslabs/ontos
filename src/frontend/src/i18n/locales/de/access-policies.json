@@ -371,7 +371,8 @@
     "abacKind": {
       "column_mask": "Spaltenmaske",
       "row_filter": "Zeilenfilter"
-    }
+    },
+    "deliverBlockedSod": "Aufgabentrennung: Sie haben diese Freigabe erstellt oder eingereicht, daher muss eine prüfende Person sie ausliefern."
   },
   "ledger": {
     "hint": "Über Releases angewendete und verfolgte Berechtigungen von Ontos — Grundlage für zeitlich begrenzte (DSGVO-)Widerrufe. Außerhalb von Ontos erstellte Berechtigungen werden nicht aufgeführt.",
@@ -569,7 +570,8 @@
     "used_by_active": "Wird noch von aktiven Richtlinien verwendet (zuerst als veraltet markieren oder umstellen): {{names}}",
     "version_exists": "Version {{version}} existiert in dieser Familie bereits",
     "parent_not_active": "Die Elternrichtlinie {{parent}} hat keine aktive Version — aktivieren Sie sie zuerst oder erben Sie nicht mehr von ihr",
-    "connection_user_names_collide": "user_names enthält Principals, die sich nur in der Groß-/Kleinschreibung unterscheiden, oder zwei Principals auf einem Snowflake-NAME — ordnen Sie jedem Principal einen eigenen NAME zu"
+    "connection_user_names_collide": "user_names enthält Principals, die sich nur in der Groß-/Kleinschreibung unterscheiden, oder zwei Principals auf einem Snowflake-NAME — ordnen Sie jedem Principal einen eigenen NAME zu",
+    "release_deliver_separation_of_duties": "Aufgabentrennung: Der Autor oder Einreicher kann diese Freigabe nicht ausliefern"
   },
   "profile": {
     "actions": {

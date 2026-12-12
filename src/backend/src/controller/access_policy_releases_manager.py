@@ -403,6 +403,11 @@ class PolicyReleaseManager:
         return row
 
     @staticmethod
+    def is_author_or_submitter(row: AccessPolicyReleaseDb, user: Optional[str]) -> bool:
+        """Separation of duties: the user who compiled or submitted a release may not deliver it by hand."""
+        return bool(user) and user.lower() in {(row.created_by or "").lower(), (row.submitted_by or "").lower()}
+
+    @staticmethod
     def _is_empty(row: AccessPolicyReleaseDb) -> bool:
         ch = row.changes or {}
         return not (ch.get("add") or ch.get("remove") or ch.get("update") or ch.get("untrack"))

@@ -13,13 +13,13 @@ const LEGACY_TERM_TYPE = {
 };
 
 describe('fieldsFromAssetType', () => {
-  it('turns the kept schema back into the form fields, required first then by order', () => {
+  it('turns the kept schema back into the form fields, in field order, none required', () => {
     const fields = fieldsFromAssetType(LEGACY_TERM_TYPE);
 
     expect(fields.map((f) => f.name)).toEqual(['termDefinition', 'synonyms', 'examples']);
     expect(fields[0]).toMatchObject({
       name: 'termDefinition', label: 'definition', field_type: 'textarea',
-      is_required: true, field_group: 'basic', range_type: 'string',
+      is_required: false, field_group: 'basic', range_type: 'string',
     });
     expect(fields[1]).toMatchObject({ name: 'synonyms', is_required: false, field_type: 'text' });
     expect(fields[2]).toMatchObject({ name: 'examples', is_required: false, field_type: 'textarea' });
@@ -42,6 +42,14 @@ describe('fieldsFromAssetType', () => {
     ]);
     expect(fields[0].comment).toBe('bytes');
     expect(fields[2].select_options).toEqual(['low', 'high']);
+  });
+
+  it('orders by field_order whichever list a field comes from', () => {
+    const fields = fieldsFromAssetType({
+      required_fields: { late: { title: 'late', field_order: 20 } },
+      optional_fields: { early: { title: 'early', field_order: 5 } },
+    });
+    expect(fields.map((f) => f.name)).toEqual(['early', 'late']);
   });
 
   it('returns no fields for a type without a kept schema', () => {

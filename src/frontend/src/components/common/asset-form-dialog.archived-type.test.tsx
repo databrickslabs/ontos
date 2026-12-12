@@ -118,6 +118,29 @@ describe('AssetFormDialog for an archived asset type', () => {
     });
   });
 
+  it('saves an edit of a term that stores other keys than the kept schema', async () => {
+    // The retail demo terms store `definition`, not `termDefinition`: nothing is required
+    const otherKeys = { ...archivedTerm, properties: { definition: 'Revenue after returns' } } as AssetRead;
+    mockPut.mockResolvedValue({ data: otherKeys });
+    render(
+      <AssetFormDialog
+        isOpen
+        onOpenChange={vi.fn()}
+        onSuccess={vi.fn()}
+        assetTypeId={LEGACY_TYPE_ID}
+        assetTypeName="Legacy Business Term"
+        assetTypeIri={null}
+        asset={otherKeys}
+      />,
+    );
+
+    await screen.findByLabelText(/synonyms/i);
+    await userEvent.click(screen.getByRole('button', { name: 'common:actions.saveChanges' }));
+
+    await waitFor(() => expect(mockPut).toHaveBeenCalledTimes(1));
+    expect(mockPut.mock.calls[0][1].properties).toMatchObject({ definition: 'Revenue after returns' });
+  });
+
   it('does not apply a kept schema to an active type without an ontology IRI', async () => {
     mockGet.mockImplementation(async (url: string) => (
       url === `/api/asset-types/${LEGACY_TYPE_ID}`

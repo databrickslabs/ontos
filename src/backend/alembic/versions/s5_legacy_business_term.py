@@ -81,8 +81,13 @@ def upgrade() -> None:
         return  # nothing to keep; the sync removes the empty type
 
     legacy = conn.execute(
-        sa.text("SELECT id FROM asset_types WHERE name = :name"), {"name": LEGACY}
+        sa.text("SELECT id, is_system FROM asset_types WHERE name = :name"), {"name": LEGACY}
     ).first()
+    if legacy is not None and not legacy.is_system:
+        # A user's own type with the reserved name: the terms don't go into it
+        raise RuntimeError(
+            f"Asset type '{LEGACY}' exists and is not a system type; rename it, then upgrade again"
+        )
     if legacy is None:
         legacy_id = str(uuid.uuid4())
         conn.execute(sa.text(
@@ -94,7 +99,14 @@ def upgrade() -> None:
         ), {"new_id": legacy_id, "name": LEGACY, "description": LEGACY_DESCRIPTION,
             "term_id": str(term_type.id)})
     else:
+        # The sync may have created the legacy type empty: keep the term schema on it
         legacy_id = str(legacy.id)
+        for column in ("required_fields", "optional_fields", "allowed_relationships"):
+            conn.execute(sa.text(
+                f"UPDATE asset_types SET {column} = "
+                f"(SELECT src.{column} FROM asset_types AS src WHERE src.id = :term_id) "
+                f"WHERE id = :legacy_id AND {column} IS NULL"
+            ), {"legacy_id": legacy_id, "term_id": str(term_type.id)})
 
     conn.execute(
         sa.text("UPDATE assets SET asset_type_id = :new_id WHERE asset_type_id = :old_id"),

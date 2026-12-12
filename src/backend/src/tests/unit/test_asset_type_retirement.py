@@ -236,3 +236,57 @@ def test_archived_term_edit_uses_the_schema_kept_on_its_type(db_session, osm):
             name="another term", asset_type_id=legacy.id,
         ), current_user_id="u@x.com")
     assert exc.value.detail["code"] == "asset_type_retired"
+
+
+def test_a_user_type_with_the_reserved_name_is_not_retired(db_session, osm):
+    user_type = AssetTypeDb(id=uuid4(), name=LEGACY, category="data", is_system=False, status="active",
+                            created_by="someone")
+    db_session.add(user_type)
+    db_session.flush()
+
+    osm.sync_asset_types(db_session)
+
+    db_session.expire_all()
+    kept = db_session.get(AssetTypeDb, user_type.id)
+    assert (kept.status, kept.is_system) == ("active", False)
+
+
+def test_a_failed_retired_type_step_keeps_the_synced_types(db_session, osm):
+    from unittest.mock import patch
+
+    with patch.object(OntologySchemaManager, "_ensure_retired_type", side_effect=RuntimeError("boom")):
+        result = osm.sync_asset_types(db_session)
+
+    assert any(LEGACY in e for e in result.errors)
+    # The types created before the failing step are still there
+    assert asset_type_repo.get_by_name(db_session, name="Table") is not None
+
+
+def test_the_api_cannot_retire_a_system_type(db_session, osm):
+    from src.common.errors import ValidationError
+    from src.controller.assets_manager import AssetsManager
+    from src.models.assets import AssetTypeUpdate
+
+    osm.sync_asset_types(db_session)
+    table = asset_type_repo.get_by_name(db_session, name="Table")
+
+    with pytest.raises(ValidationError) as err:
+        AssetsManager().update_asset_type(
+            db_session, type_id=table.id, type_in=AssetTypeUpdate(status="retired"), current_user_id="admin")
+    assert err.value.detail["code"] == "asset_type_retire_system"
+    db_session.expire_all()
+    assert asset_type_repo.get_by_name(db_session, name="Table").status == "active"
+
+
+def test_the_api_may_retire_a_user_type(db_session, osm):
+    from src.controller.assets_manager import AssetsManager
+    from src.models.assets import AssetTypeUpdate
+
+    mine = AssetTypeDb(id=uuid4(), name="My Type", category="data", is_system=False, status="active",
+                       created_by="someone")
+    db_session.add(mine)
+    db_session.flush()
+
+    updated = AssetsManager().update_asset_type(
+        db_session, type_id=mine.id, type_in=AssetTypeUpdate(status="retired"), current_user_id="admin")
+    assert updated.status == "retired"

@@ -527,6 +527,32 @@ class OntologySchemaManager:
     # Asset Type Sync
     # ------------------------------------------------------------------
 
+    @staticmethod
+    def _ensure_retired_type(db, name: str, description: str, result) -> None:
+        """The built-in retired type ``name`` exists and is retired (#970). A user's own
+        (non-system) type with that name is left alone: it isn't the built-in one."""
+        from src.db_models.assets import AssetTypeDb
+        from src.repositories.assets_repository import asset_type_repo
+
+        retired = asset_type_repo.get_by_name(db, name=name)
+        if retired is None:
+            db.add(AssetTypeDb(
+                name=name,
+                description=description,
+                category="system",
+                icon="Archive",
+                is_system=True,
+                status="retired",
+                created_by="system@ontology-sync",
+            ))
+            db.flush()
+            result.created.append(name)
+        elif not retired.is_system:
+            logger.warning("Asset type %s is a user type with a reserved name; not retiring it", name)
+        elif retired.status != "retired":
+            retired.status = "retired"
+            db.flush()
+
     def sync_asset_types(self, db: Session) -> AssetTypeSyncResult:
         """Create or update AssetTypeDb entries for every class with modelTier='asset'.
 
@@ -623,26 +649,12 @@ class OntologySchemaManager:
         from src.db_models.assets import AssetTypeDb  # local: the loop above imports it too
         for retired_name, retired_description in RETIRED_ASSET_TYPES.items():
             try:
-                retired = asset_type_repo.get_by_name(db, name=retired_name)
-                if retired is None:
-                    db.add(AssetTypeDb(
-                        name=retired_name,
-                        description=retired_description,
-                        category="system",
-                        icon="Archive",
-                        is_system=True,
-                        status="retired",
-                        created_by="system@ontology-sync",
-                    ))
-                    db.flush()
-                    result.created.append(retired_name)
-                elif retired.status != "retired":
-                    retired.status = "retired"
-                    db.flush()
+                # A savepoint: a failure here must not undo the types synced above
+                with db.begin_nested():
+                    self._ensure_retired_type(db, retired_name, retired_description, result)
             except Exception as e:
-                logger.error(f"Error ensuring retired asset type {retired_name}: {e}", exc_info=True)
+                logger.error("Error ensuring retired asset type %s: %s", retired_name, e, exc_info=True)
                 result.errors.append(f"{retired_name}: {str(e)}")
-                db.rollback()
 
         # Remove stale system asset types no longer in ontology. The delete cascades to
         # their assets, so a type that still has assets is kept and retired instead (#970).

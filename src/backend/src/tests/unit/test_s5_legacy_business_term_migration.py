@@ -160,6 +160,28 @@ def test_reuses_an_existing_legacy_type(engine, migration):
     assert {after["a-customer"][1], after["a-transaction"][1]} == {LEGACY}
 
 
+def test_an_empty_existing_legacy_type_gets_the_term_schema(engine, migration):
+    # The sync can create the legacy type before the migration, without a schema
+    _seed(engine, legacy_type=True)
+    _run(engine, migration)
+
+    assert _legacy_type(engine).required_fields == SCHEMA
+
+
+def test_a_user_type_with_the_legacy_name_stops_the_upgrade(engine, migration):
+    _seed(engine)
+    with engine.begin() as conn:
+        conn.execute(text(
+            "INSERT INTO asset_types (id, name, is_system, status) "
+            "VALUES ('user-type', 'Legacy Business Term', 0, 'active')"
+        ))
+
+    with pytest.raises(RuntimeError, match="not a system type"):
+        _run(engine, migration)
+    # Nothing moved into the user's type
+    assert {_assets(engine)["a-customer"][1], _assets(engine)["a-transaction"][1]} == {BT}
+
+
 def test_no_business_term_assets_changes_nothing(engine, migration):
     _seed(engine)
     with engine.begin() as conn:

@@ -220,6 +220,16 @@ class AssetsManager(SearchableAsset):
                 raise ConflictError(f"Asset type '{type_in.name}' already exists.")
 
         update_data = type_in.model_dump(exclude_unset=True)
+        status = update_data.get("status")
+        if db_type.is_system and status is not None and str(getattr(status, "value", status)) == "retired" \
+                and db_type.status != "retired":
+            # The ontology sync owns a system type's retirement (#970): it would make a
+            # type the ontology defines active again at the next start
+            raise ValidationError({
+                "code": "asset_type_retire_system",
+                "message": f"Asset type '{db_type.name}' is a system type; the ontology decides whether it is retired.",
+                "params": {"name": db_type.name},
+            })
         try:
             updated = self._type_repo.update(db=db, db_obj=db_type, obj_in=update_data)
             db.flush()

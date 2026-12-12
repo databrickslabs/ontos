@@ -141,6 +141,9 @@ class ScoringSql:
     # Candidate pre-filter (AND-ed into the base WHERE before scoring). Empty when
     # the config has a fuzzy field: fuzzy matches need no shared substring.
     prefilter: str = ""
+    # Per-row quality columns (``, expr AS name, ...``) of the layer after the base CTE:
+    # each distinct (token, field value, match type) is evaluated once per row.
+    quality_select: str = ""
 
 
 def _branches(config: SearchConfig) -> list[tuple[str, dict[str, FieldConfig]]]:
@@ -226,26 +229,50 @@ def build_scoring_sql(config: SearchConfig, tokens: list[str]) -> ScoringSql:
                     f"(SELECT string_agg(x, ' ') FROM jsonb_array_elements_text(extra_data -> {k}) x) "
                     f"ELSE extra_data ->> {k} END)"
                 )
-            value_cols.append(f"{expr} AS {alias}")
+            # Gated on the branches that use this field, so a row computes only the fields
+            # of its own type (a CASE is lazy). The gate is a superset of the rows that read
+            # the value (a row reads it only in a branch that lists the field), so results
+            # don't change; the array-valued extra fields are the costly ones.
+            gate = " OR ".join(f"({_fill(cond)})" for cond, fcs2 in branches if fname in fcs2)
+            value_cols.append(f"CASE WHEN {gate} THEN {expr} END AS {alias}")
     base_select = ", ".join([f"{branch_case} AS br"] + value_cols)
 
     toks = [_bind_token(t, b) for t in tokens]
     laterals: list[str] = []
-    for i, tok in enumerate(toks):
-        rows: list[str] = []
+    qexprs: dict[str, str] = {}  # quality column -> SQL over the base columns (b0)
+
+    def qcol(i: int, alias: str, fc: FieldConfig) -> str:
+        name = f"q{i}_{alias}_{fc.match_type.value}"
+        if name not in qexprs:
+            qexprs[name] = _quality(f"b0.{alias}", toks[i], fc.match_type)
+        return f"b.{name}"
+
+    # Per token, the best field of the row's branch: the highest boost x quality
+    # (a field with score 0 doesn't count), and the priority of the first field in
+    # config order that reaches it (what ``ORDER BY score DESC, ord ASC LIMIT 1``
+    # picked). Expressions over the precomputed quality columns, branch by branch:
+    # a CASE on ``b.br`` evaluates only the row's own branch, with no per-row sort.
+    token_score: list[str] = []
+    token_prio: list[str] = []
+    for i in range(len(toks)):
+        s_arms: list[str] = []
+        p_arms: list[str] = []
         for bi, (_, fcs) in enumerate(branches):
-            for ord_, (fname, fc) in enumerate(fcs.items()):
-                q = _quality(f"b.{value_alias[fname]}", tok, fc.match_type)
-                rows.append(f"({bi}, {ord_}, {_f8(fc.boost)} * ({q}), {int(fc.priority)})")
-        if not rows:
-            laterals.append(f"LEFT JOIN LATERAL (SELECT CAST(NULL AS float8) AS s{i}, CAST(NULL AS int) AS p{i}) t{i} ON TRUE")
-            continue
-        laterals.append(
-            f"LEFT JOIN LATERAL (SELECT f.score AS s{i}, f.prio AS p{i} "
-            f"FROM (VALUES {', '.join(rows)}) AS f(br, ord, score, prio) "
-            f"WHERE f.br = b.br AND f.score > 0 "
-            f"ORDER BY f.score DESC, f.ord ASC LIMIT 1) t{i} ON TRUE"
-        )
+            fields = [
+                (f"({_f8(fc.boost)} * ({qcol(i, value_alias[fname], fc)}))", int(fc.priority))
+                for fname, fc in fcs.items()
+            ]
+            if not fields:
+                continue
+            best = f"GREATEST({', '.join(expr for expr, _ in fields)})"
+            s_arms.append(f"WHEN {bi} THEN NULLIF({best}, 0)")
+            p_arms.append(
+                f"WHEN {bi} THEN CASE " + " ".join(
+                    f"WHEN {expr} = {best} AND {expr} > 0 THEN {prio}" for expr, prio in fields
+                ) + " END"
+            )
+        token_score.append(f"(CASE b.br {' '.join(s_arms)} ELSE NULL END)" if s_arms else "CAST(NULL AS float8)")
+        token_prio.append(f"(CASE b.br {' '.join(p_arms)} ELSE NULL END)" if p_arms else "CAST(NULL AS int)")
 
     # Pre-filter: every non-fuzzy match type (exact, prefix, substring) needs the
     # token as a substring of some field value, and every scored field is read
@@ -260,15 +287,18 @@ def build_scoring_sql(config: SearchConfig, tokens: list[str]) -> ScoringSql:
         prefilter = "(" + " OR ".join(f"strpos({hay}, {tok.t}) > 0" for tok in toks) + ")"
 
     n = len(toks)
-    raw = " + ".join([_Q0] + [f"coalesce(s{i}, {_Q0})" for i in range(n)])
-    matched = " + ".join(["0"] + [f"(CASE WHEN s{i} IS NOT NULL THEN 1 ELSE 0 END)" for i in range(n)])
+    raw = " + ".join([_Q0] + [f"coalesce({token_score[i]}, {_Q0})" for i in range(n)])
+    matched = " + ".join(["0"] + [f"(CASE WHEN {token_score[i]} IS NOT NULL THEN 1 ELSE 0 END)" for i in range(n)])
     score = f"(({raw}) * (CAST(({matched}) AS float8) / CAST({max(n, 1)} AS float8)))"
     priority = (
-        f"coalesce(LEAST({', '.join(f'p{i}' for i in range(n))}), 10000)" if n else "10000"
+        f"coalesce(LEAST({', '.join(token_prio[i] for i in range(n))}), 10000)" if n else "10000"
     )
+
+    quality_select = "".join(f", {expr} AS {name}" for name, expr in qexprs.items())
 
     return ScoringSql(
         base_select=base_select,
+        quality_select=quality_select,
         lateral_joins=" ".join(laterals),
         score_expr=score,
         priority_expr=priority,

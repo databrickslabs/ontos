@@ -217,7 +217,8 @@ def _matches_cte(
     if s.prefilter:
         where = (where + " AND " if where else " WHERE ") + s.prefilter
     cte = (
-        f"WITH b AS (SELECT {_COLS}, {s.base_select} FROM search_documents{where}), "
+        f"WITH b0 AS MATERIALIZED (SELECT {_COLS}, {s.base_select} FROM search_documents{where}), "
+        f"b AS MATERIALIZED (SELECT b0.*{s.quality_select} FROM b0), "
         f"scored AS (SELECT b.id, b.entity_id, b.type, b.title, b.description, b.link, b.tags, "
         f"b.extra_data, b.feature_id, {s.score_expr} AS score, {s.priority_expr} AS priority, "
         f"{s.matched_expr} AS matched FROM b {s.lateral_joins}), "

@@ -79,10 +79,12 @@ def test_order_by_follows_ranking_with_deterministic_tiebreak():
     assert order.endswith("id ASC")
 
 
-def test_one_lateral_per_token_including_duplicates():
-    """Duplicate terms count twice, like search_scoring.tokenize + score_item."""
+def test_duplicate_terms_count_twice_and_no_per_row_laterals():
+    """Duplicate terms count twice, like search_scoring.tokenize + score_item. The
+    per-token best field is a CASE over the row's branch (no LATERAL per row, #1062 perf)."""
     s = ss.build_scoring_sql(_config(), ["data", "data", "sales"])
-    assert s.lateral_joins.count("LEFT JOIN LATERAL") == 3
+    assert s.lateral_joins == ""
+    assert "LATERAL" not in s.score_expr + s.priority_expr
     assert "CAST(3 AS float8)" in s.score_expr
 
 

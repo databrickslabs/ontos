@@ -416,7 +416,16 @@
     "notFound": "Acuerdo no encontrado, o no eres parte de él.",
     "grants": "Tu acceso",
     "prohibitions": "No permitido",
-    "obligations": "Obligaciones"
+    "obligations": "Obligaciones",
+    "summary": "Acceso de {{level}} a {{product}}",
+    "summaryUntil": "Acceso de {{level}} a {{product}} hasta el {{until}}",
+    "levels": {
+      "READ": "Lectura",
+      "WRITE": "Lectura y escritura",
+      "MANAGE": "Gestión"
+    },
+    "technicalDetails": "Detalles técnicos",
+    "grantReference": "Concesión de acceso"
   },
   "targets": {
     "target": "Destino",

@@ -448,6 +448,7 @@ export interface AgreementForParty {
   status: AccessStatus;
   policy_type: OdrlPolicyType;
   access_grant_id?: string | null;
+  access?: { entity_name: string; entity_type: string; permission_level: string; expires_at: string | null } | null;
   permissions: { action: string; target: OdrlRef; constraint: OdrlConstraint[] }[];
   prohibitions: { action: string; target: OdrlRef; constraint: OdrlConstraint[] }[];
   obligations: { action: string; target: OdrlRef; constraint: OdrlConstraint[] }[];

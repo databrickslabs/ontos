@@ -416,7 +416,16 @@
     "notFound": "Overeenkomst niet gevonden, of je bent geen partij erbij.",
     "grants": "Jouw toegang",
     "prohibitions": "Niet toegestaan",
-    "obligations": "Verplichtingen"
+    "obligations": "Verplichtingen",
+    "summary": "{{level}}-toegang tot {{product}}",
+    "summaryUntil": "{{level}}-toegang tot {{product}} tot {{until}}",
+    "levels": {
+      "READ": "Lezen",
+      "WRITE": "Lezen & schrijven",
+      "MANAGE": "Beheren"
+    },
+    "technicalDetails": "Technische details",
+    "grantReference": "Toegangsrecht"
   },
   "targets": {
     "target": "Doel",

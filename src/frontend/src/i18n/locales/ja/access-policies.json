@@ -416,7 +416,16 @@
     "notFound": "アグリーメントが見つからないか、あなたが当事者ではありません。",
     "grants": "あなたのアクセス",
     "prohibitions": "許可されていません",
-    "obligations": "義務"
+    "obligations": "義務",
+    "summary": "{{product}} への{{level}}アクセス",
+    "summaryUntil": "{{product}} への{{level}}アクセス（{{until}} まで）",
+    "levels": {
+      "READ": "読み取り",
+      "WRITE": "読み取り・書き込み",
+      "MANAGE": "管理"
+    },
+    "technicalDetails": "技術的な詳細",
+    "grantReference": "アクセス付与"
   },
   "targets": {
     "target": "ターゲット",

@@ -231,9 +231,18 @@ async def agreement_for_party(entity_id: str, request: Request, db: DBSessionDep
     def brief(rules: List[Any]) -> List[Any]:
         return [{"action": r.get("action"), "target": r.get("target"),
                  "constraint": r.get("constraint") or []} for r in rules or []]
+    import uuid
+
+    from src.db_models.access_grants import AccessGrantDb
+    grant = (db.query(AccessGrantDb).filter(AccessGrantDb.id == uuid.UUID(str(row.access_grant_id))).first()
+             if row.access_grant_id else None)
+    # The grant's facts, so the page can say "Read access to <product>, until <date>" without raw ids (#1778).
+    access = ({"entity_name": grant.entity_name or str(grant.entity_id),
+               "entity_type": grant.entity_type, "permission_level": grant.permission_level,
+               "expires_at": grant.expires_at.isoformat() if grant.expires_at else None} if grant else None)
     return {
         "id": row.id, "name": row.name, "description": row.description, "status": row.status,
-        "policy_type": row.policy_type, "access_grant_id": row.access_grant_id,
+        "policy_type": row.policy_type, "access_grant_id": row.access_grant_id, "access": access,
         "permissions": brief(body.get("permission")), "prohibitions": brief(body.get("prohibition")),
         "obligations": brief(body.get("obligation")),
         "duties": access_agreements.duty_status(row, _email(current_user), is_admin),

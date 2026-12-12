@@ -6,8 +6,10 @@ multiple modes: Direct, Indirect, and Manual.
 Updated: 2026-01-24 14:47
 """
 
+import asyncio
 import re
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -16,6 +18,7 @@ from typing import Any, Dict, Iterator, List, Optional, TYPE_CHECKING
 
 import yaml
 from sqlalchemy import inspect as sa_inspect
+from sqlalchemy.exc import SQLAlchemyError
 
 from src.common.api_errors import CodedValueError
 from src.common.config import Settings, get_settings
@@ -106,6 +109,26 @@ def _readable_record(entity: Any) -> Iterator[Any]:
         yield record
     finally:
         own.close()
+
+
+def _on_event_loop() -> bool:
+    """Is this the thread of a running asyncio event loop?"""
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return False
+    return True
+
+
+def _rollback_after(db: Any, error: Exception) -> None:
+    """After a database error, roll ``db`` back: on Postgres its transaction is
+    aborted, and every later read of the sync would fail too. Sync All only reads."""
+    if not isinstance(error, SQLAlchemyError) or db is None:
+        return
+    try:
+        db.rollback()
+    except Exception:
+        logger.warning("Could not roll back after a failed Sync All read", exc_info=True)
 
 
 def is_delete_change(change_type: 'DeliveryChangeType') -> bool:
@@ -264,6 +287,10 @@ class DeliveryService:
         # Held while files of the working copy are written: by a Sync All for its
         # whole run, so a delivery waits for it and applies on top of it
         self._git_lock = threading.RLock()
+        # Deliveries that came in on the event loop while the lock was held, in
+        # order, by one thread (made when first needed)
+        self._deferred: Optional[ThreadPoolExecutor] = None
+        self._deferred_guard = threading.Lock()
     
     @property
     def is_syncing(self) -> bool:
@@ -272,7 +299,8 @@ class DeliveryService:
     @property
     def git_lock(self) -> Any:
         """The working-copy lock: held by a Sync All for its whole run and while a
-        delivery writes files; a commit takes it so it never commits half a sync."""
+        delivery writes files; a push or pull takes it so it never runs half way
+        through a sync."""
         return self._git_lock
 
     @property
@@ -396,6 +424,8 @@ class DeliveryService:
         return result
 
     def _sync_type(self, db: Any, file_model: Any, fetcher: Any, result: SyncResult) -> None:
+        from src.file_models.legacy_migration import is_legacy_file
+
         git = self._git_service
         subdir = file_model.SUBDIRECTORY
         kind = file_model.ENTITY_TYPE
@@ -409,9 +439,10 @@ class DeliveryService:
 
         try:
             records = fetcher(db)
-        except Exception:
+        except Exception as e:
             logger.error("Sync All could not read the %s records", kind, exc_info=True)
             error("git_sync_read_failed", subdir)
+            _rollback_after(db, e)
             return
         # file name -> id of the record written to it
         expected: Dict[str, str] = {}
@@ -422,9 +453,10 @@ class DeliveryService:
             try:
                 filename = file_model.get_filename(record)
                 document = file_model.wrap_as_resource(record, file_model.to_yaml_dict(record))
-            except Exception:
+            except Exception as e:
                 logger.error("Sync All could not serialize %s %s", kind, record_id, exc_info=True)
                 error("git_sync_serialize_failed", subdir, record_id)
+                _rollback_after(db, e)
                 kept_ids.add(record_id)
                 continue
             record_id = _document_id(document) or record_id
@@ -455,6 +487,8 @@ class DeliveryService:
             if filename == file_model.LEGACY_SHARED_FILENAME:
                 if kept_ids:
                     continue  # it may still hold a record that wasn't written
+                if not is_legacy_file(git, filename, subdir):
+                    continue  # a file of that name the delivery didn't write
             else:
                 holder = self._file_holder(filename, subdir, kind)
                 if holder is None and not self._holds_kind(filename, subdir, kind):
@@ -566,9 +600,49 @@ class DeliveryService:
             )
     
     def _deliver_indirect(self, payload: DeliveryPayload) -> DeliveryResult:
-        """Deliver a change to the Git working copy; waits while a Sync All runs."""
-        with self._git_lock:
-            return self._deliver_indirect_locked(payload)
+        """Deliver a change to the Git working copy; waits while a Sync All runs.
+
+        On the event loop (a delivery after the commit of an ``async`` route) it
+        doesn't wait, which would hold up every request until the sync is done:
+        the delivery is handed to a thread that applies it after the sync, and
+        the result says ``deferred``.
+        """
+        if self._git_lock.acquire(blocking=False):
+            try:
+                return self._deliver_indirect_locked(payload)
+            finally:
+                self._git_lock.release()
+        if not _on_event_loop():
+            with self._git_lock:
+                return self._deliver_indirect_locked(payload)
+        logger.info("Git working copy busy (Sync All): %s for %s %s applied after it",
+                    payload.change_type.value, payload.entity_type, payload.entity_id)
+        self._deferred_executor().submit(self._deliver_deferred, payload)
+        return DeliveryResult(
+            success=True, mode=DeliveryMode.INDIRECT, change_type=payload.change_type,
+            entity_type=payload.entity_type, entity_id=payload.entity_id,
+            message="Applied to the Git working copy once the running Sync All is done",
+            details={"deferred": True},
+        )
+
+    def _deferred_executor(self) -> ThreadPoolExecutor:
+        with self._deferred_guard:
+            if self._deferred is None:
+                self._deferred = ThreadPoolExecutor(max_workers=1, thread_name_prefix='git-delivery')
+            return self._deferred
+
+    def _deliver_deferred(self, payload: DeliveryPayload) -> None:
+        try:
+            with self._git_lock:
+                result = self._deliver_indirect_locked(payload)
+        except Exception:
+            logger.error("Deferred Git delivery of %s %s failed", payload.entity_type,
+                         payload.entity_id, exc_info=True)
+            return
+        if not result.success:
+            logger.error("Deferred Git delivery of %s %s failed: %s (%s)", payload.entity_type,
+                         payload.entity_id, result.error,
+                         (result.details or {}).get('error_code'))
 
     def _deliver_indirect_locked(self, payload: DeliveryPayload) -> DeliveryResult:
         """Deliver change to Git repository as YAML.
@@ -781,8 +855,16 @@ class DeliveryService:
                 entity = payload.data.get('entity')
                 filename = (file_model.get_filename(entity) if entity is not None
                             else f"{payload.entity_id}.yaml")
-            # And any other file of the record (written under a name it had before)
-            filenames = [filename] + [
+            # The named file only when it doesn't hold another record (two names
+            # that make one file name: the second's write was refused, so its
+            # delete mustn't take the first's file); and any other file of the
+            # record (written under a name it had before)
+            holder = self._file_holder(filename, subdir, file_model.ENTITY_TYPE)
+            named = [filename] if holder is None or holder == str(payload.entity_id) else []
+            if not named:
+                logger.info("Not removing %s/%s on the delete of %s %s: it holds record %s",
+                            subdir, filename, payload.entity_type, payload.entity_id, holder)
+            filenames = named + [
                 name for name in self._record_files(subdir, file_model.ENTITY_TYPE, payload.entity_id)
                 if name != filename
             ]

@@ -2,7 +2,7 @@
 
 from typing import Any, Dict
 
-from .base import FileModel, parse_json_text, register_file_model, safe_filename_stem
+from .base import FileModel, parse_json_text, record_filename_stem, register_file_model
 from src.db_models.settings import AppRoleDb
 
 
@@ -21,7 +21,7 @@ class RoleFileModel(FileModel[AppRoleDb]):
     @classmethod
     def get_filename(cls, entity: AppRoleDb) -> str:
         """``<name>-role.yaml``: the files of several kinds share ``config/``."""
-        return f"{safe_filename_stem(entity.name, 'unnamed')}-role.yaml"
+        return f"{record_filename_stem(entity.name, entity.id)}-role.yaml"
     
     @classmethod
     def to_yaml_dict(cls, entity: AppRoleDb) -> Dict[str, Any]:

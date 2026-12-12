@@ -2,7 +2,7 @@
 
 from typing import Any, Dict
 
-from .base import FileModel, register_file_model, safe_filename_stem
+from .base import FileModel, record_filename_stem, register_file_model
 from src.db_models.data_domains import DataDomain
 
 
@@ -21,7 +21,7 @@ class DataDomainFileModel(FileModel[DataDomain]):
     @classmethod
     def get_filename(cls, entity: DataDomain) -> str:
         """``<name>-domain.yaml``: the files of several kinds share ``config/``."""
-        return f"{safe_filename_stem(entity.name, 'unnamed')}-domain.yaml"
+        return f"{record_filename_stem(entity.name, entity.id)}-domain.yaml"
     
     @classmethod
     def to_yaml_dict(cls, entity: DataDomain) -> Dict[str, Any]:

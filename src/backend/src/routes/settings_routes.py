@@ -1,4 +1,4 @@
-from typing import List, Dict, Any, Optional
+from typing import Any, Callable, Dict, List, Optional
 import uuid
 from datetime import datetime
 
@@ -1244,6 +1244,28 @@ def _field_config_to_dict(field) -> dict:
 
 # --- Git Repository Management ---
 
+def _working_copy_locked(operation: Callable[..., Any], *args: Any) -> Any:
+    """``operation(*args)`` holding the delivery service's working-copy lock: a
+    clone, pull or push waits for a running Sync All (and a delivery writing
+    files) instead of committing half of it or changing files under it. Called
+    in a worker thread."""
+    try:
+        from ..controller.delivery_service import get_delivery_service
+        lock = get_delivery_service().git_lock
+    except RuntimeError:
+        return operation(*args)
+    with lock:
+        return operation(*args)
+
+
+def _clone_or_pull_and_migrate(git_service: Any, db: Session, operation: Callable[[], Any]) -> Any:
+    """Clone or pull, then the legacy migration when it went through (#255)."""
+    result = operation()
+    if result.clone_status.value == "cloned" and not result.error_message:
+        return result, _with_legacy_migration(git_service, db, result.to_dict())
+    return result, None
+
+
 def _with_legacy_migration(git_service: Any, db: Session, status_dict: Dict[str, Any]) -> Dict[str, Any]:
     """A cloned or pulled repository may still have the shared domain, role and tag
     files of before #255: they are split into per-record files (see
@@ -1306,12 +1328,14 @@ async def clone_git_repository(
     try:
         from ..common.git import get_git_service
         git_service = get_git_service()
-        result = git_service.clone()
+        from starlette.concurrency import run_in_threadpool
+        result, migrated = await run_in_threadpool(
+            _working_copy_locked, _clone_or_pull_and_migrate, git_service, db, git_service.clone)
         
         if result.clone_status.value == "cloned":
             success = True
             details["volume_path"] = result.volume_path
-            return _with_legacy_migration(git_service, db, result.to_dict())
+            return migrated if migrated is not None else result.to_dict()
         else:
             details["error"] = result.error_message
             message = result.error_message or "Failed to clone repository"
@@ -1361,14 +1385,16 @@ async def pull_git_repository(
     try:
         from ..common.git import get_git_service
         git_service = get_git_service()
-        result = git_service.pull()
+        from starlette.concurrency import run_in_threadpool
+        result, migrated = await run_in_threadpool(
+            _working_copy_locked, _clone_or_pull_and_migrate, git_service, db, git_service.pull)
         
         if result.error_message:
             details["error"] = result.error_message
             raise HTTPException(status_code=400, detail=result.error_message)
         
         success = True
-        return _with_legacy_migration(git_service, db, result.to_dict())
+        return migrated if migrated is not None else result.to_dict()
     except RuntimeError as e:
         details["exception"] = str(e)
         raise HTTPException(status_code=400, detail=str(e))
@@ -1444,8 +1470,8 @@ async def push_git_repository(
         from ..common.git import get_git_service
         git_service = get_git_service()
         from starlette.concurrency import run_in_threadpool
-        # Not while a Sync All or a delivery writes files (it waits for them)
-        result = await run_in_threadpool(_commit_and_push_locked, git_service, commit_message)
+        # Not half way through a Sync All, nor while a delivery writes files
+        result = await run_in_threadpool(_working_copy_locked, git_service.commit_and_push, commit_message)
         
         if result.error_message and "No changes to commit" not in result.error_message:
             details["error"] = result.error_message
@@ -1473,16 +1499,6 @@ async def push_git_repository(
             success=success,
             details=details
         )
-
-
-def _commit_and_push_locked(git_service: Any, commit_message: Optional[str]) -> Any:
-    try:
-        from ..controller.delivery_service import get_delivery_service
-        lock = get_delivery_service().git_lock
-    except RuntimeError:
-        return git_service.commit_and_push(commit_message)
-    with lock:
-        return git_service.commit_and_push(commit_message)
 
 
 def _last_sync_orphans() -> set:

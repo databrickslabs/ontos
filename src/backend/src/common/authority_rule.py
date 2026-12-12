@@ -564,22 +564,33 @@ def context_references(texts: Iterable[str]) -> Set[str]:
     return names
 
 
-def check_parameter_references(texts: Iterable[str], known: Iterable[str]) -> None:
+def check_parameter_references(
+    texts: Iterable[str], known: Iterable[str], request_fields: Iterable[str] = (),
+) -> None:
     """Refuse a ``ctx.<name>`` read that no parameter (or domain-context ref) defines.
 
     Saved, so an AR can't end up with a rule that reads a parameter it no longer has.
-    The names are in the error's ``parameters``.
+    The names are in the error's ``parameters``. ``request_fields`` (the scope's keys, the
+    declared request inputs) that a refused name matches get a hint: the value is
+    ``req.<name>``, not ``ctx.<name>``.
     """
     unknown = sorted(context_references(texts) - set(known))
     if not unknown:
         return
     refs = ", ".join(f"{NS_CTX}.{n}" for n in unknown)
     verb = "is not a parameter" if len(unknown) == 1 else "are not parameters"
-    raise UnknownParameterError(
+    message = (
         f"The rule reads {refs}, which {verb} of this Authority Relation. "
-        "Add the parameter to the domain context, or fix the reference.",
-        parameters=unknown,
+        "Add the parameter to the domain context, or fix the reference."
     )
+    in_request = sorted(set(unknown) & set(request_fields))
+    if in_request:
+        names = ", ".join(f"'{n}'" for n in in_request)
+        message += (
+            f" The request supplies {names}: read it as {NS_REQ}.<name>, "
+            f"{NS_CTX} reads only the Authority Relation's parameters."
+        )
+    raise UnknownParameterError(message, parameters=unknown)
 
 
 # --------------------------------------------------------------------------- #

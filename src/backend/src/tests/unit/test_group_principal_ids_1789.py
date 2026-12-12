@@ -332,6 +332,14 @@ class TestTeamGroupIds:
     # The role override is written as the team code stores it: by name before #1503,
     # by role id (``app_role_override_id``) after it. These pass either way.
 
+    @staticmethod
+    def _assert_override_stored(row, role):
+        """The stored column holds the role: its id once #1503 stores ids, else its name."""
+        if 'app_role_override_id' in TeamMemberDb.__table__.columns:
+            assert row.app_role_override_id == role.id
+        else:
+            assert row.app_role_override == role.name
+
     @pytest.fixture
     def role(self, db_session):
         from src.db_models.settings import AppRoleDb
@@ -354,8 +362,7 @@ class TestTeamGroupIds:
 
         assert (member.member_group_id, member.member_group_external_id) == ('1001', EXT)
         assert member.app_role_override == role.name
-        row = db_session.get(TeamMemberDb, member.id)
-        assert getattr(row, 'app_role_override_id', role.id) == role.id
+        self._assert_override_stored(db_session.get(TeamMemberDb, member.id), role)
 
     def test_replacing_the_members_keeps_overrides_and_group_ids_apart(self, db_session, team, role):
         db_session.add(TeamMemberDb(
@@ -378,8 +385,7 @@ class TestTeamGroupIds:
         }
         assert got == {'emea': (None, None, role.name), 'approvers': ('1001', EXT, role.name)}
         for m in members:
-            row = db_session.get(TeamMemberDb, m.id)
-            assert getattr(row, 'app_role_override_id', role.id) == role.id
+            self._assert_override_stored(db_session.get(TeamMemberDb, m.id), role)
 
         # Dropping the override leaves the group's ids alone
         members = TeamsManager().replace_team_members(db_session, team.id, [

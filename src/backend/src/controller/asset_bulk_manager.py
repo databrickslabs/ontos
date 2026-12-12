@@ -9,6 +9,7 @@ import csv
 import io
 import json
 import os
+from fastapi import HTTPException
 from collections import defaultdict
 from enum import Enum
 from typing import Any, Callable, Dict, List, Optional, Tuple
@@ -181,13 +182,40 @@ class ImportResult(BaseModel):
     error_messages: List[str] = Field(default_factory=list)
 
 
+def _split_tag_cell(raw: str) -> List[str]:
+    """Split a tag cell on ``;``, except ``\\;`` (a ``;`` inside a value). ``\\\\`` is a
+    backslash; any other backslash is kept as it is, so older files read the same."""
+    entries: List[str] = []
+    current: List[str] = []
+    i = 0
+    while i < len(raw):
+        ch = raw[i]
+        if ch == "\\" and i + 1 < len(raw) and raw[i + 1] in (";", "\\"):
+            current.append(raw[i + 1])
+            i += 2
+            continue
+        if ch == ";":
+            entries.append("".join(current))
+            current = []
+        else:
+            current.append(ch)
+        i += 1
+    entries.append("".join(current))
+    return entries
+
+
+def _escape_tag_value(value: str) -> str:
+    return value.replace("\\", "\\\\").replace(";", "\\;")
+
+
 def _parse_tags(raw: Optional[str]) -> List[AssignedTagCreate]:
     """Tag cell: ``;``-separated entries, each ``name`` or ``namespace/name``, optionally
-    ``=value``. An entry without ``=`` keeps the value stored on the asset (#1420)."""
+    ``=value``. An entry without ``=`` keeps the value stored on the asset (#1420). In a
+    value, ``\\;`` is a ``;`` and ``\\\\`` a backslash, as ``_format_tags`` writes them."""
     if not raw or not raw.strip():
         return []
     tags: List[AssignedTagCreate] = []
-    for entry in raw.split(";"):
+    for entry in _split_tag_cell(raw):
         fqn, has_value, value = entry.partition("=")
         fqn = fqn.strip()
         if not fqn:
@@ -202,11 +230,13 @@ def _parse_tags(raw: Optional[str]) -> List[AssignedTagCreate]:
 
 
 def _format_tags(tags: Optional[List[AssignedTag]]) -> str:
-    """The inverse of ``_parse_tags``: a default-namespace tag by name, others as FQN."""
+    """The inverse of ``_parse_tags``: a default-namespace tag by name, others as FQN.
+    A value's ``;`` and backslashes are escaped, so an export imports back unchanged
+    (surrounding spaces of a value are not kept)."""
     parts = []
     for tag in tags or []:
         name = tag.tag_name if tag.namespace_name == DEFAULT_NAMESPACE_NAME else tag.fully_qualified_name
-        parts.append(name if tag.assigned_value is None else f"{name}={tag.assigned_value}")
+        parts.append(name if tag.assigned_value is None else f"{name}={_escape_tag_value(tag.assigned_value)}")
     return ";".join(parts)
 
 
@@ -855,6 +885,14 @@ class AssetBulkManager:
                 result.errors += 1
                 result.items.append(item)
                 continue
+            invalid_names = self._tags_manager.invalid_new_tag_names(db, tags)
+            if invalid_names:
+                item.message = (
+                    f"Invalid tag name in '{invalid_names[0]}': use letters, numbers, underscores or hyphens"
+                )
+                result.errors += 1
+                result.items.append(item)
+                continue
             # Refuse a value outside the tag's possible values before this row writes anything.
             # A value the row's asset already stores is not checked again (#1421)
             stored_asset = self._stored_asset_for_row(db, row, name, type_id)
@@ -864,8 +902,16 @@ class AssetBulkManager:
                     entity_id=str(stored_asset.id) if stored_asset else None,
                     entity_type='asset' if stored_asset else None,
                 )
+            except HTTPException as e:
+                detail = e.detail
+                message = detail.get('message') if isinstance(detail, dict) else None
+                item.message = f"Invalid tag value: {message or detail}"
+                result.errors += 1
+                result.items.append(item)
+                continue
             except Exception as e:
-                item.message = f"Invalid tag value: {getattr(e, 'detail', str(e))}"
+                logger.warning(f"Checking the tag values of import row '{name}' failed: {e}")
+                item.message = "Could not check the tag values"
                 result.errors += 1
                 result.items.append(item)
                 continue

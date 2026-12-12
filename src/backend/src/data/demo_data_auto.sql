@@ -514,7 +514,7 @@ INSERT INTO tags (id, name, description, possible_values, status, version, names
 ('02700106-0004-4000-8000-000000000006', 'series-production','Vehicle in series production.',                                NULL, 'active', 'v1.0', '02601003-0004-4000-8000-000000000003', NULL, 'system@demo', NOW(), NOW()),
 ('02700107-0004-4000-8000-000000000007', 'pre-series',     'Pre-series / engineering build vehicles.',                       NULL, 'active', 'v1.0', '02601003-0004-4000-8000-000000000003', NULL, 'system@demo', NOW(), NOW()),
 ('02700108-0004-4000-8000-000000000008', 'connected-services','Subject to connected services privacy and consent flows.',     NULL, 'active', 'v1.0', '02601003-0004-4000-8000-000000000003', NULL, 'system@demo', NOW(), NOW())
-ON CONFLICT (namespace_id, name) DO NOTHING;
+ON CONFLICT DO NOTHING;
 
 INSERT INTO tag_namespace_permissions (id, namespace_id, group_id, access_level, created_by, created_at, updated_at) VALUES
 ('02800101-0004-4000-8000-000000000001', '02601001-0004-4000-8000-000000000001', 'safety-team',          'admin',     'system@demo', NOW(), NOW()),
@@ -862,7 +862,7 @@ INSERT INTO tags (id, name, description, possible_values, status, version, names
 ('51cb2a3d-a2f5-5aa3-a7f3-0e09a029c5c2', 'key', NULL, NULL, 'active', 'v1.0', (SELECT id FROM tag_namespaces WHERE name = 'default'), NULL, 'system@demo', NOW(), NOW()),
 ('9093df89-3ef9-580c-a47b-9a1adad73c15', 'partition', NULL, NULL, 'active', 'v1.0', (SELECT id FROM tag_namespaces WHERE name = 'default'), NULL, 'system@demo', NOW(), NOW()),
 ('28fdfe74-cc2d-57d4-9412-6380944a61a0', 'supply-chain', NULL, NULL, 'active', 'v1.0', (SELECT id FROM tag_namespaces WHERE name = 'default'), NULL, 'system@demo', NOW(), NOW())
-ON CONFLICT (namespace_id, name) DO NOTHING;
+ON CONFLICT DO NOTHING;
 
 INSERT INTO entity_tag_associations (id, tag_id, entity_id, entity_type, assigned_value, assigned_by, assigned_at) VALUES
 ('b882e73b-9c53-52e7-bf73-6956e9cce43c', (SELECT id FROM tags WHERE name = 'series-production' AND namespace_id = '02601003-0004-4000-8000-000000000003'), '0f300101-0004-4000-8000-000000000001', 'asset', NULL, 'system@demo', NOW()),

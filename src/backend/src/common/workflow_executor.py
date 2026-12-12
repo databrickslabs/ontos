@@ -2167,8 +2167,8 @@ class AssignTagStepHandler(StepHandler):
                     return _rule_step_error(TagNotFoundError(key))
                 if wrote:
                     # Flushed with the run, which commits the step records. The asset's
-                    # search entry is refreshed here, as the other tag writes do
-                    tags_mgr._after_asset_tag_write(self._db, context.entity_type, str(context.entity_id))
+                    # search entry is refreshed once the run commits
+                    tags_mgr.refresh_asset_search_after_commit(self._db, context.entity_type, str(context.entity_id))
             except Exception:
                 # Same false success as a missing tag: nothing was assigned.
                 logger.exception("TagsManager failed assigning tag %s", key)
@@ -2261,8 +2261,9 @@ class RemoveTagStepHandler(StepHandler):
                             commit=False,
                         )
                 if persisted:
-                    # Flushed with the run (as the assign step), the search entry refreshed here
-                    tags_mgr._after_asset_tag_write(self._db, context.entity_type, str(context.entity_id))
+                    # Flushed with the run (as the assign step); the search entry is
+                    # refreshed once the run commits
+                    tags_mgr.refresh_asset_search_after_commit(self._db, context.entity_type, str(context.entity_id))
                 elif not tag:
                     logger.warning(f"Tag '{key}' not found by FQN — context updated only")
             except Exception as e:

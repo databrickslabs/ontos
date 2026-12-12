@@ -284,3 +284,75 @@ class TestRetiredAssets:
 
         assert index.removed == [f'asset::{asset.id}']
         assert index.items == []
+
+
+class TestRefreshAfterCommit:
+    def test_a_flushed_write_is_indexed_once_the_session_commits(self, manager, db_session, asset, pii, index):
+        manager.add_tag_to_entity(
+            db_session, entity_id=str(asset.id), entity_type='asset', tag_id=pii.id,
+            assigned_value=None, user_email='alice@example.com', commit=False,
+        )
+        index.calls.clear()
+        manager.refresh_asset_search_after_commit(db_session, 'asset', str(asset.id))
+        assert index.calls == []
+
+        db_session.commit()
+
+        assert pii.name in _tag_names(index.last_for(asset.id))
+
+    def test_other_entity_types_are_ignored(self, manager, db_session, index):
+        manager.refresh_asset_search_after_commit(db_session, 'data_product', str(uuid.uuid4()))
+        db_session.commit()
+
+        assert index.calls == []
+
+
+class TestNamespaceRenameAndDelete:
+    """Asset entries carry tag FQNs (namespace/name), so a namespace rename or delete refreshes them."""
+
+    def _tagged(self, manager, db_session, asset):
+        from src.db_models.tags import TagNamespaceDb
+
+        ns = TagNamespaceDb(name=f'gov_{uuid.uuid4().hex[:6]}')
+        db_session.add(ns)
+        db_session.flush()
+        tag = TagDb(name=f'owner_{uuid.uuid4().hex[:6]}', namespace_id=ns.id, status='active')
+        db_session.add(tag)
+        db_session.flush()
+        manager.add_tag_to_entity(
+            db_session, entity_id=str(asset.id), entity_type='asset', tag_id=tag.id,
+            assigned_value=None, user_email='alice@example.com',
+        )
+        return ns, tag
+
+    def test_rename_refreshes_the_assets_with_the_new_fqn(self, manager, db_session, asset, index):
+        from src.models.tags import TagNamespaceUpdate
+
+        ns, tag = self._tagged(manager, db_session, asset)
+        index.calls.clear()
+        new_name = f'governance_{uuid.uuid4().hex[:6]}'
+
+        manager.update_namespace(
+            db_session, namespace_id=ns.id, namespace_in=TagNamespaceUpdate(name=new_name), user_email='a@x.com',
+        )
+
+        assert f'{new_name}/{tag.name}' in _tag_names(index.last_for(asset.id))
+
+    def test_update_without_a_rename_refreshes_nothing(self, manager, db_session, asset, index):
+        from src.models.tags import TagNamespaceUpdate
+
+        ns, _ = self._tagged(manager, db_session, asset)
+        index.calls.clear()
+
+        manager.update_namespace(
+            db_session, namespace_id=ns.id, namespace_in=TagNamespaceUpdate(description='words'), user_email='a@x.com',
+        )
+
+        assert index.calls == []
+
+    def test_delete_refreshes_the_assets_that_carried_its_tags(self, manager, db_session, asset, index):
+        ns, tag = self._tagged(manager, db_session, asset)
+        index.calls.clear()
+
+        assert manager.delete_namespace(db_session, namespace_id=ns.id) is True
+        assert [item.id for item in index.items] == [f'asset::{asset.id}']

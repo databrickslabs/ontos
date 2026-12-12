@@ -83,3 +83,30 @@ def test_reimport_keeps_a_value_the_asset_already_stores_when_the_tag_now_restri
     db_session.flush()
     after = AssetsManager().get_asset(db_session, read.id)
     assert [(t.tag_name, t.assigned_value) for t in after.tags] == [('pii', 'silver')]
+
+
+class TestTagCellEscaping:
+    """A value with ';' or a backslash survives an export and import round trip."""
+
+    def _tag(self, name, value, namespace='default'):
+        from types import SimpleNamespace
+
+        return SimpleNamespace(
+            tag_name=name, namespace_name=namespace, fully_qualified_name=f'{namespace}/{name}',
+            assigned_value=value,
+        )
+
+    def test_round_trip_keeps_semicolons_and_backslashes(self):
+        from src.controller.asset_bulk_manager import _format_tags, _parse_tags
+
+        cell = _format_tags([self._tag('note', r'a;b\c'), self._tag('owner', None, namespace='gov')])
+        parsed = [(t.tag_fqn, t.assigned_value) for t in _parse_tags(cell)]
+
+        assert parsed == [('note', r'a;b\c'), ('gov/owner', None)]
+
+    def test_an_older_cell_with_a_plain_backslash_reads_the_same(self):
+        from src.controller.asset_bulk_manager import _parse_tags
+
+        parsed = [(t.tag_fqn, t.assigned_value) for t in _parse_tags(r'pii;path=C:\dir;k=v')]
+
+        assert parsed == [('pii', None), ('path', r'C:\dir'), ('k', 'v')]

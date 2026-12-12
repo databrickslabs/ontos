@@ -513,7 +513,7 @@ INSERT INTO tags (id, name, description, possible_values, status, version, names
 -- Data
 ('02700108-0002-4000-8000-000000000008', 'mnpi',           'Material non-public information.',                            NULL, 'active', 'v1.0', '02601003-0002-4000-8000-000000000003', NULL, 'system@demo', NOW(), NOW()),
 ('02700109-0002-4000-8000-000000000009', 'transaction-data','Atomic transaction-level data (no aggregation).',            NULL, 'active', 'v1.0', '02601003-0002-4000-8000-000000000003', NULL, 'system@demo', NOW(), NOW())
-ON CONFLICT (namespace_id, name) DO NOTHING;
+ON CONFLICT DO NOTHING;
 
 INSERT INTO tag_namespace_permissions (id, namespace_id, group_id, access_level, created_by, created_at, updated_at) VALUES
 ('02800101-0002-4000-8000-000000000001', '02601001-0002-4000-8000-000000000001', 'reg-reporting',     'admin',     'system@demo', NOW(), NOW()),
@@ -901,7 +901,7 @@ INSERT INTO tags (id, name, description, possible_values, status, version, names
 ('17a45bc3-8f68-5b87-9b13-e2213615dbdd', 'fk', NULL, NULL, 'active', 'v1.0', (SELECT id FROM tag_namespaces WHERE name = 'default'), NULL, 'system@demo', NOW(), NOW()),
 ('7380d837-dd2e-5ca8-bc54-403b5014a475', 'pii', NULL, NULL, 'active', 'v1.0', (SELECT id FROM tag_namespaces WHERE name = 'default'), NULL, 'system@demo', NOW(), NOW()),
 ('cba481c8-1855-5eaf-b16b-2faabd7ee10a', 'banking', NULL, NULL, 'active', 'v1.0', (SELECT id FROM tag_namespaces WHERE name = 'default'), NULL, 'system@demo', NOW(), NOW())
-ON CONFLICT (namespace_id, name) DO NOTHING;
+ON CONFLICT DO NOTHING;
 
 INSERT INTO entity_tag_associations (id, tag_id, entity_id, entity_type, assigned_value, assigned_by, assigned_at) VALUES
 ('56478b8f-a978-5211-951a-2c3563220b31', (SELECT id FROM tags WHERE name = 'transaction-data' AND namespace_id = '02601003-0002-4000-8000-000000000003'), '0f300101-0002-4000-8000-000000000001', 'asset', NULL, 'system@demo', NOW()),

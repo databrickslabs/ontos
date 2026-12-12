@@ -1803,7 +1803,7 @@ INSERT INTO tags (id, name, description, possible_values, status, version, names
 ('02700016-0000-4000-8000-000000000022', 'hipaa', 'Subject to HIPAA requirements', NULL, 'active', 'v1.0', '02600104-0000-4000-8000-000000000005', NULL, 'system@demo', NOW(), NOW()),
 ('02700017-0000-4000-8000-000000000023', 'pci-dss', 'Subject to PCI-DSS requirements', NULL, 'active', 'v1.0', '02600104-0000-4000-8000-000000000005', NULL, 'system@demo', NOW(), NOW())
 
-ON CONFLICT (namespace_id, name) DO NOTHING;
+ON CONFLICT DO NOTHING;
 
 
 -- ============================================================================
@@ -3136,7 +3136,7 @@ INSERT INTO tags (id, name, description, possible_values, status, version, names
 ('a069828e-652f-54a4-8877-29e724565506', 'usage-purpose', NULL, NULL, 'active', 'v1.0', (SELECT id FROM tag_namespaces WHERE name = 'default'), NULL, 'system@demo', NOW(), NOW()),
 ('e3c3d067-d913-5908-a4b6-86fb7c185cb0', 'custom', NULL, NULL, 'active', 'v1.0', (SELECT id FROM tag_namespaces WHERE name = 'default'), NULL, 'system@demo', NOW(), NOW()),
 ('c255e87d-5cf8-5ba6-baae-b9415eed8125', 'cross-domain', NULL, NULL, 'active', 'v1.0', (SELECT id FROM tag_namespaces WHERE name = 'default'), NULL, 'system@demo', NOW(), NOW())
-ON CONFLICT (namespace_id, name) DO NOTHING;
+ON CONFLICT DO NOTHING;
 
 INSERT INTO entity_tag_associations (id, tag_id, entity_id, entity_type, assigned_value, assigned_by, assigned_at) VALUES
 ('5979d46b-f3d3-5cff-ace0-b11936750401', (SELECT id FROM tags WHERE name = 'customer' AND namespace_id = (SELECT id FROM tag_namespaces WHERE name = 'default')), '02100001-0000-4000-8000-000000000001', 'asset', NULL, 'system@demo', NOW()),

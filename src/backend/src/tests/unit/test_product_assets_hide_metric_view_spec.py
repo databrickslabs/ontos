@@ -66,3 +66,22 @@ def test_product_hierarchy_leaves_out_the_metric_view_spec(manager):
     assert dataset['properties'] == {'owner': 'sales'}
     assert view['properties'] == {'owner': 'sales'}
     assert view['columns'][0]['properties'] == {'owner': 'sales'}
+
+
+def test_product_datasets_read_their_tags_in_one_query(manager, monkeypatch):
+    calls = []
+
+    def batch(session, entity_ids, entity_type):
+        calls.append((list(entity_ids), entity_type))
+        return {'ds': [SimpleNamespace(tag_name='pii')]}
+
+    def one_by_one(*_a, **_k):
+        raise AssertionError('tags read per dataset')
+
+    monkeypatch.setattr(module.entity_tag_repo, 'get_assigned_tags_for_entities', batch)
+    monkeypatch.setattr(module.entity_tag_repo, 'get_assigned_tags_for_entity', one_by_one)
+
+    datasets = manager.get_product_datasets('p1')
+
+    assert calls == [(['ds'], 'asset')]
+    assert datasets[0]['tags'] == ['pii']

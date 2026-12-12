@@ -15,8 +15,11 @@ tag is reused, a missing one is created. An entry whose namespace doesn't exist
 is kept as a name in the default namespace; no namespace is created for it. A name must match the tag model's
 pattern (letters, digits, ``_`` and ``-``): each run of other characters becomes
 ``_``, so ``nosuch/x`` is stored as ``nosuch_x`` and ``pii/`` as ``pii``; an entry
-with nothing left is skipped and logged. Duplicate entries are assigned once; the entries
-carry no values.
+with nothing left is skipped and logged. An existing tag is matched by its stored
+name first, so one whose name doesn't fit the pattern is reused, not duplicated. The
+namespace part is trimmed. Duplicate entries are assigned once; the entries carry
+no values. A ``tags`` value that isn't JSON or isn't a list (a single string counts
+as one entry) is not moved and is logged with its value, since the column is dropped.
 
 Downgrade re-adds ``assets.tags`` from the associations (best effort): the name
 for default-namespace tags, ``namespace/name`` for the others. The associations
@@ -88,16 +91,20 @@ def upgrade() -> None:
         ns_name, tag_name = _DEFAULT_NAMESPACE, entry
         if _SEPARATOR in entry:
             head, tail = entry.split(_SEPARATOR, 1)
+            head = head.strip()
             if tail.strip() and (head == _DEFAULT_NAMESPACE or head in namespaces):
                 ns_name, tag_name = head, tail.strip()
+        ns_id = namespace_id(ns_name)
+        if ns_id is None:
+            return None
+        # An existing tag is reused under its own name, even one the tag model would refuse
+        if (ns_id, tag_name) in tags:
+            return tags[(ns_id, tag_name)]
         cleaned = _valid_tag_name(tag_name)
         if cleaned is None:
             logger.warning("s4 asset tags: skipped entry %r, no valid tag name is left of it", entry)
             return None
         tag_name = cleaned
-        ns_id = namespace_id(ns_name)
-        if ns_id is None:
-            return None
         if (ns_id, tag_name) not in tags:
             tag_id = str(uuid.uuid4())
             bind.execute(sa.text(
@@ -109,8 +116,15 @@ def upgrade() -> None:
 
     for asset_id, raw in rows:
         if isinstance(raw, str):
-            raw = json.loads(raw)
+            try:
+                raw = json.loads(raw)
+            except ValueError:
+                logger.warning("s4 asset tags: asset %s has tags that aren't JSON, not moved: %r", asset_id, raw)
+                continue
+        if isinstance(raw, str):
+            raw = [raw]
         if not isinstance(raw, list):
+            logger.warning("s4 asset tags: asset %s has tags that aren't a list, not moved: %r", asset_id, raw)
             continue
         for entry in raw:
             if not isinstance(entry, str) or not entry.strip():

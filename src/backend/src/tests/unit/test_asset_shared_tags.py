@@ -219,3 +219,38 @@ def test_csv_refuses_a_value_outside_the_possible_values_before_writing(db_sessi
     assert result.errors == 1
     assert 'silver' in result.items[0].message
     assert db_session.query(AssetDb).filter_by(name='check').count() == 0
+
+
+def test_csv_value_refusal_reads_as_a_sentence_not_a_dict(db_session, asset_type, default_namespace):
+    _tag(db_session, default_namespace, 'lookup2', possible_values=['gold'])
+    csv_bytes = f"name,asset_type,status,tags\ncheck2,{asset_type.name},draft,lookup2=silver\n".encode('utf-8')
+
+    result = AssetBulkManager().execute_import(
+        db_session, file_bytes=csv_bytes, filename='assets.csv', current_user_id='alice@example.com',
+    )
+
+    message = result.items[0].message
+    assert message.startswith('Invalid tag value: ')
+    assert "{'code'" not in message and 'silver' in message
+
+
+def test_csv_refuses_an_uncreatable_tag_name_for_the_row(db_session, asset_type, default_namespace):
+    csv_bytes = f"name,asset_type,status,tags\nspaced,{asset_type.name},draft,data owner\n".encode('utf-8')
+
+    result = AssetBulkManager().execute_import(
+        db_session, file_bytes=csv_bytes, filename='assets.csv', current_user_id='alice@example.com',
+    )
+
+    assert result.errors == 1
+    assert 'data owner' in result.items[0].message
+    assert db_session.query(AssetDb).filter_by(name='spaced').count() == 0
+
+
+def test_create_refuses_an_uncreatable_tag_name_before_writing(db_session, asset_type, default_namespace):
+    with pytest.raises(ValidationError, match="data owner"):
+        AssetsManager().create_asset(
+            db_session,
+            asset_in=AssetCreate(name='spaced2', asset_type_id=asset_type.id, tags=[{'tag_fqn': 'default/data owner'}]),
+            current_user_id='alice@example.com',
+        )
+    assert db_session.query(AssetDb).filter_by(name='spaced2').count() == 0

@@ -161,3 +161,50 @@ def test_an_entry_with_no_valid_name_is_skipped_and_logged(tmp_path, migration, 
 
         assert _assigned(conn, 'a1') == {('default', 'keep')}
         assert "skipped entry '/'" in caplog.text
+
+
+def test_an_existing_tag_with_a_non_pattern_name_is_reused(tmp_path, migration):
+    engine = create_engine(f"sqlite:///{tmp_path / 's4f.db'}")
+    with engine.begin() as conn:
+        _create_schema(conn)
+        conn.execute(text("INSERT INTO tag_namespaces VALUES ('ns-default', 'default', '', 'system')"))
+        conn.execute(text("INSERT INTO tags VALUES ('t-legacy', 'data owner', 'active', 'ns-default', 'system')"))
+        conn.execute(text("INSERT INTO assets VALUES ('a1', :tags)"), {'tags': json.dumps(['data owner'])})
+
+        _apply(conn, migration.upgrade)
+
+        assert _assigned(conn, 'a1') == {('default', 'data owner')}
+        assert conn.execute(text("SELECT COUNT(*) FROM tags")).scalar() == 1
+
+
+def test_the_namespace_part_is_trimmed(tmp_path, migration):
+    engine = create_engine(f"sqlite:///{tmp_path / 's4h.db'}")
+    with engine.begin() as conn:
+        _create_schema(conn)
+        conn.execute(text("INSERT INTO tag_namespaces VALUES ('ns-default', 'default', '', 'system')"))
+        conn.execute(text("INSERT INTO tag_namespaces VALUES ('ns-gov', 'governance', '', 'system')"))
+        conn.execute(text("INSERT INTO assets VALUES ('a1', :tags)"), {'tags': json.dumps(['governance /x'])})
+
+        _apply(conn, migration.upgrade)
+
+        assert _assigned(conn, 'a1') == {('governance', 'x')}
+
+
+def test_tags_that_are_not_a_json_list_are_logged_and_the_rest_moves(tmp_path, migration, caplog):
+    engine = create_engine(f"sqlite:///{tmp_path / 's4g.db'}")
+    with engine.begin() as conn:
+        _create_schema(conn)
+        conn.execute(text("INSERT INTO tag_namespaces VALUES ('ns-default', 'default', '', 'system')"))
+        conn.execute(text(
+            "INSERT INTO assets VALUES ('a-bad', 'pii, gdpr'), ('a-dict', :d), ('a-str', :s), ('a-ok', :ok)"
+        ), {'d': json.dumps({'pii': True}), 's': json.dumps('pii'), 'ok': json.dumps(['keep'])})
+
+        with caplog.at_level('WARNING'):
+            _apply(conn, migration.upgrade)
+
+        assert _assigned(conn, 'a-bad') == set()
+        assert _assigned(conn, 'a-dict') == set()
+        assert _assigned(conn, 'a-str') == {('default', 'pii')}
+        assert _assigned(conn, 'a-ok') == {('default', 'keep')}
+        assert "a-bad has tags that aren't JSON" in caplog.text and "'pii, gdpr'" in caplog.text
+        assert "a-dict has tags that aren't a list" in caplog.text

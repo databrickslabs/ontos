@@ -235,7 +235,7 @@ from src.common.search_registry import searchable_asset
 from src.controller.notifications_manager import NotificationsManager
 from src.controller.tags_manager import TagsManager
 from src.repositories.tags_repository import entity_tag_repo
-from src.models.tags import AssignedTagCreate
+from src.models.tags import AssignedTagCreate, DEFAULT_NAMESPACE_NAME
 from src.common.logging import get_logger
 from src.common.database import get_session_factory
 from src.common import genie_client
@@ -3898,9 +3898,10 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
     # --- Tag integration helpers ---
 
     def _ensure_default_tag_namespace(self, parsed_files, user: Optional[str]) -> None:
-        """Create the default tag namespace before an import's products are, if
-        one of them has tags: creating it commits, which would end the
-        savepoint of the product being imported."""
+        """Create and commit the default tag namespace before an import's products
+        are, if one of them has tags. Creating it only flushes, and created inside a
+        product's savepoint it would go with that product's rollback; nothing else of
+        the import is pending yet, so the commit here holds only the namespace."""
         if not self._tags_manager:
             return
         if not any(
@@ -3909,7 +3910,9 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
         ):
             return
         try:
-            self._tags_manager.get_or_create_default_namespace(self._db, user_email=user)
+            if self._tags_manager.get_namespace_by_name(self._db, name=DEFAULT_NAMESPACE_NAME) is None:
+                self._tags_manager.get_or_create_default_namespace(self._db, user_email=user)
+                self._db.commit()
         except Exception as e:
             # The tags of the products then fail on their own, as before
             self._db.rollback()
@@ -4340,21 +4343,24 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
             source_id=product_id,
             relationship_type="hasDataset",
         )
+        linked = [(r, asset_repo.get(session, r.target_id)) for r in rels]
+        linked = [(r, asset) for r, asset in linked if asset]
+        # The datasets' tags in one query, not one per dataset
+        tags_by_asset = entity_tag_repo.get_assigned_tags_for_entities(
+            session, entity_ids=[str(asset.id) for _, asset in linked], entity_type="asset",
+        ) if linked else {}
         results = []
-        for r in rels:
-            asset = asset_repo.get(session, r.target_id)
-            if asset:
-                results.append({
-                    "relationship_id": str(r.id),
-                    "dataset_id": str(asset.id),
-                    "name": asset.name,
-                    "description": asset.description,
-                    "status": asset.status,
-                    "properties": public_properties(asset.properties) or {},
-                    "tags": [t.tag_name for t in entity_tag_repo.get_assigned_tags_for_entity(
-                        session, entity_id=str(asset.id), entity_type="asset")],
-                    "created_at": asset.created_at.isoformat() if asset.created_at else None,
-                })
+        for r, asset in linked:
+            results.append({
+                "relationship_id": str(r.id),
+                "dataset_id": str(asset.id),
+                "name": asset.name,
+                "description": asset.description,
+                "status": asset.status,
+                "properties": public_properties(asset.properties) or {},
+                "tags": [t.tag_name for t in tags_by_asset.get(str(asset.id), [])],
+                "created_at": asset.created_at.isoformat() if asset.created_at else None,
+            })
         return results
 
     def get_product_hierarchy(

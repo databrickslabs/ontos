@@ -107,8 +107,8 @@ class AssetsManager(SearchableAsset):
         return read
 
     def _check_tag_namespaces(self, db: Session, tags: Optional[List[AssignedTagCreate]]) -> None:
-        """Refuse tags whose namespace doesn't exist, or whose name is empty (422), before
-        anything is written."""
+        """Refuse tags whose namespace doesn't exist, whose name is empty, or that would be
+        created with a name a tag can't have (422), before anything is written."""
         for tag in tags or []:
             fqn = tag.tag_fqn or ""
             if fqn.startswith(TAG_NAMESPACE_SEPARATOR) or fqn.endswith(TAG_NAMESPACE_SEPARATOR):
@@ -116,6 +116,11 @@ class AssetsManager(SearchableAsset):
         missing = self._tags_manager.unknown_tag_namespaces(db, tags or [])
         if missing:
             raise ValidationError(f"Tag namespace '{missing[0]}' not found.")
+        invalid = self._tags_manager.invalid_new_tag_names(db, tags or [])
+        if invalid:
+            raise ValidationError(
+                f"Invalid tag name in '{invalid[0]}': use letters, numbers, underscores or hyphens."
+            )
 
     # Hierarchical relationship types where source = parent, target = child
     _HIERARCHICAL_RELS = {"hasColumn", "hasTable", "hasView", "hasDataset", "hasPart", "contains"}

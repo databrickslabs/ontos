@@ -518,7 +518,7 @@ INSERT INTO tags (id, name, description, possible_values, status, version, names
 -- EHS
 ('02700107-0003-4000-8000-000000000007', 'osha-recordable','Records relevant to OSHA 300 reporting.',                     NULL, 'active', 'v1.0', '02601003-0003-4000-8000-000000000003', NULL, 'system@demo', NOW(), NOW()),
 ('02700108-0003-4000-8000-000000000008', 'iso-14001',      'Subject to ISO 14001 environmental scope.',                   NULL, 'active', 'v1.0', '02601003-0003-4000-8000-000000000003', NULL, 'system@demo', NOW(), NOW())
-ON CONFLICT (namespace_id, name) DO NOTHING;
+ON CONFLICT DO NOTHING;
 
 INSERT INTO tag_namespace_permissions (id, namespace_id, group_id, access_level, created_by, created_at, updated_at) VALUES
 ('02800101-0003-4000-8000-000000000001', '02601001-0003-4000-8000-000000000001', 'quality-team',  'admin',     'system@demo', NOW(), NOW()),
@@ -863,7 +863,7 @@ INSERT INTO tags (id, name, description, possible_values, status, version, names
 ('d10fab06-08ae-522d-976a-e85137f97e12', 'quality', NULL, NULL, 'active', 'v1.0', (SELECT id FROM tag_namespaces WHERE name = 'default'), NULL, 'system@demo', NOW(), NOW()),
 ('17a45bc3-8f68-5b87-9b13-e2213615dbdd', 'fk', NULL, NULL, 'active', 'v1.0', (SELECT id FROM tag_namespaces WHERE name = 'default'), NULL, 'system@demo', NOW(), NOW()),
 ('5a7be1d0-7850-58e2-b3e0-a4e67d4270de', 'ehs', NULL, NULL, 'active', 'v1.0', (SELECT id FROM tag_namespaces WHERE name = 'default'), NULL, 'system@demo', NOW(), NOW())
-ON CONFLICT (namespace_id, name) DO NOTHING;
+ON CONFLICT DO NOTHING;
 
 INSERT INTO entity_tag_associations (id, tag_id, entity_id, entity_type, assigned_value, assigned_by, assigned_at) VALUES
 ('fab211b7-bc41-5159-a661-8042536e8c9b', (SELECT id FROM tags WHERE name = 'spc-controlled' AND namespace_id = '02601001-0003-4000-8000-000000000001'), '0f300101-0003-4000-8000-000000000001', 'asset', NULL, 'system@demo', NOW()),

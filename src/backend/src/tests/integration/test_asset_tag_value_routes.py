@@ -106,3 +106,36 @@ class TestUpdateAssetTagValue:
 
         assert response.status_code == 200, response.text
         assert response.json()['id'] == asset_id
+
+
+class TestCreateAssetTagName:
+    """A tag the request would create with a name a tag can't have answers 422, not 500."""
+
+    def test_an_uncreatable_tag_name_answers_422_and_writes_nothing(self, client, db_session):
+        from src.db_models.assets import AssetDb
+
+        asset_type = _asset_type(db_session)
+        name = f'orders_{uuid.uuid4().hex[:8]}'
+
+        response = client.post(
+            '/api/assets', headers=TOKEN,
+            json=_create_payload(asset_type.id, name, 'default/data owner', None),
+        )
+
+        assert response.status_code == 422, response.text
+        assert 'data owner' in response.text
+        assert db_session.query(AssetDb).filter(AssetDb.name == name).count() == 0
+
+    def test_an_existing_tag_is_accepted_whatever_its_name(self, client, db_session):
+        namespace = tag_namespace_repo.get_or_create_default_namespace(db_session, user_email='test@example.com')
+        legacy = f'legacy owner {uuid.uuid4().hex[:6]}'
+        db_session.add(TagDb(name=legacy, namespace_id=namespace.id, status='active'))
+        db_session.commit()
+        asset_type = _asset_type(db_session)
+
+        response = client.post(
+            '/api/assets', headers=TOKEN,
+            json=_create_payload(asset_type.id, f'orders_{uuid.uuid4().hex[:8]}', f'default/{legacy}', None),
+        )
+
+        assert response.status_code in (200, 201), response.text

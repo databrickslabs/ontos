@@ -19,3 +19,21 @@ def test_the_default_namespace_is_committed_on_its_own_session():
         db, user_email='system@startup.ucapp',
     )
     db.commit.assert_called_once_with()
+
+
+def test_a_product_import_commits_the_default_namespace_before_the_products(db_session):
+    # Created only with a flush, the namespace would go with a failed product's rollback
+    from unittest.mock import MagicMock
+
+    from src.controller.data_products_manager import DataProductsManager
+    from src.controller.tags_manager import TagsManager
+    from src.db_models.tags import TagNamespaceDb
+
+    db_session.query(TagNamespaceDb).filter(TagNamespaceDb.name == 'default').delete()
+    db_session.flush()
+    manager = DataProductsManager(db=db_session, notifications_manager=MagicMock(), tags_manager=TagsManager())
+
+    manager._ensure_default_tag_namespace([('p.yaml', [{'name': 'p', 'tags': ['pii']}], None)], 'alice@example.com')
+    db_session.rollback()
+
+    assert db_session.query(TagNamespaceDb).filter(TagNamespaceDb.name == 'default').count() == 1

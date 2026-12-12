@@ -522,7 +522,7 @@ INSERT INTO tags (id, name, description, possible_values, status, version, names
 ('02700107-0001-4000-8000-000000000007', 'cohort-eligible',    'Suitable for cohort-building queries.',                     NULL, 'active', 'v1.0', '02601003-0001-4000-8000-000000000003', NULL, 'system@demo', NOW(), NOW()),
 ('02700108-0001-4000-8000-000000000008', 'submission-ready',   'Submission-ready CDISC dataset.',                          NULL, 'active', 'v1.0', '02601003-0001-4000-8000-000000000003', NULL, 'system@demo', NOW(), NOW()),
 ('02700109-0001-4000-8000-000000000009', 'rwe-source',         'Real-world evidence data source.',                          NULL, 'active', 'v1.0', '02601003-0001-4000-8000-000000000003', NULL, 'system@demo', NOW(), NOW())
-ON CONFLICT (namespace_id, name) DO NOTHING;
+ON CONFLICT DO NOTHING;
 
 INSERT INTO tag_namespace_permissions (id, namespace_id, group_id, access_level, created_by, created_at, updated_at) VALUES
 ('02800101-0001-4000-8000-000000000001', '02601001-0001-4000-8000-000000000001', 'clinical-informatics', 'admin',      'system@demo', NOW(), NOW()),
@@ -953,7 +953,7 @@ INSERT INTO tags (id, name, description, possible_values, status, version, names
 ('a294aac7-41be-5679-b3a3-f32c5855b932', 'pharmacovigilance', NULL, NULL, 'active', 'v1.0', (SELECT id FROM tag_namespaces WHERE name = 'default'), NULL, 'system@demo', NOW(), NOW()),
 ('bf383413-c489-5dfb-b505-ccd2350b8a09', 'claims', NULL, NULL, 'active', 'v1.0', (SELECT id FROM tag_namespaces WHERE name = 'default'), NULL, 'system@demo', NOW(), NOW()),
 ('efbede67-b21c-5461-a408-edf01d2f3839', 'kpi', NULL, NULL, 'active', 'v1.0', (SELECT id FROM tag_namespaces WHERE name = 'default'), NULL, 'system@demo', NOW(), NOW())
-ON CONFLICT (namespace_id, name) DO NOTHING;
+ON CONFLICT DO NOTHING;
 
 INSERT INTO entity_tag_associations (id, tag_id, entity_id, entity_type, assigned_value, assigned_by, assigned_at) VALUES
 ('55461f0b-ae15-5789-a699-bc4e1358619c', (SELECT id FROM tags WHERE name = 'curated' AND namespace_id = (SELECT id FROM tag_namespaces WHERE name = 'default')), '0f300101-0001-4000-8000-000000000001', 'asset', NULL, 'system@demo', NOW()),

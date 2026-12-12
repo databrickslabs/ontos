@@ -160,15 +160,18 @@ def _decidable_approval_ids(
     if notifications_manager is None or not ids:
         return set()
     # The text filter narrows the candidates in SQL; the JSON check is the exact one.
-    paused = db.query(WorkflowExecutionDb).join(
-        WorkflowStepDb,
-        (WorkflowStepDb.workflow_id == WorkflowExecutionDb.workflow_id)
-        & (WorkflowStepDb.step_id == WorkflowExecutionDb.current_step_id),
-    ).filter(
-        WorkflowExecutionDb.status == 'paused',
-        WorkflowStepDb.step_type == 'approval',
-        or_(*(WorkflowExecutionDb.trigger_context.contains(json.dumps(i)) for i in ids)),
-    ).all()
+    # Refreshed: the step a run waits at is read from these rows.
+    paused = []
+    for chunk in _chunks(sorted(ids)):
+        paused += db.query(WorkflowExecutionDb).join(
+            WorkflowStepDb,
+            (WorkflowStepDb.workflow_id == WorkflowExecutionDb.workflow_id)
+            & (WorkflowStepDb.step_id == WorkflowExecutionDb.current_step_id),
+        ).filter(
+            WorkflowExecutionDb.status == 'paused',
+            WorkflowStepDb.step_type == 'approval',
+            or_(*(WorkflowExecutionDb.trigger_context.contains(json.dumps(i)) for i in chunk)),
+        ).populate_existing().all()
     runs = []
     for execution in paused:
         try:

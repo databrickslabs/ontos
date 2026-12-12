@@ -58,7 +58,7 @@ def principal_identity(recipient: str) -> str:
 
 # The app roles read in the current ``NotificationsManager.roles_read_once`` block,
 # by manager (None: outside a block, the roles are read for each check)
-_ROLES_READ_ONCE: ContextVar[Optional[Dict[int, list]]] = ContextVar(
+_ROLES_READ_ONCE: ContextVar[Optional[Dict[int, tuple]]] = ContextVar(
     'notification_roles_read_once', default=None)
 
 
@@ -322,11 +322,13 @@ class NotificationsManager:
     def _app_roles(self) -> list:
         """The app roles; once per ``roles_read_once`` block. Raises when they can't be read."""
         scope = _ROLES_READ_ONCE.get()
-        if scope is not None and id(self) in scope:
-            return scope[id(self)]
+        entry = scope.get(id(self)) if scope is not None else None
+        # The manager is kept with its roles, so its id can't go to another one
+        if entry is not None and entry[0] is self:
+            return entry[1]
         roles = list(self._settings_manager.list_app_roles())
         if scope is not None:
-            scope[id(self)] = roles
+            scope[id(self)] = (self, roles)
         return roles
 
     def _membership(self, user_info: UserInfo, purpose: str) -> _RecipientMembership:

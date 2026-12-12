@@ -5,8 +5,10 @@ row, its cost grew with the number of queue rows (admin and team lookups,
 the reviewer join, the approval notifications and the app roles for each
 row). The caller's facts are now resolved once per request and the reviewer
 facts prefetched for all rows, so the number of statements doesn't depend on
-the number of products. A decision reads the execution's notifications once
-and the app roles once.
+the number of products. A decision reads the app roles once, and the
+execution's approval notifications twice: once for the checks, once after the
+decision holds the execution's lock, for the bookkeeping (it must not write from
+rows a concurrent decision changed). Before: three or four reads of each.
 """
 import uuid
 from contextlib import contextmanager
@@ -113,7 +115,7 @@ def test_the_queue_query_count_does_not_grow_with_the_rows(
     assert count_twenty == count_one
 
 
-# --- A decision: the execution's notifications once, the roles once ---
+# --- A decision: the roles once, the execution's notifications before and after the lock ---
 
 def _paused_execution(client, as_user, approvers, require_all):
     as_user(ADMIN)
@@ -153,7 +155,7 @@ def _decision_reads(client, as_user, db_session, identity, execution_id):
 
 
 @pytest.mark.parametrize('require_all', [False, True], ids=['first-decides', 'require-all'])
-def test_a_decision_reads_the_notifications_and_the_roles_once(
+def test_a_decision_reads_the_roles_once_and_the_notifications_twice(
         client, as_user, db_session, require_all):
     execution_id = _paused_execution(
         client, as_user, 'ana@example.com,ben@example.com', require_all)
@@ -165,11 +167,11 @@ def test_a_decision_reads_the_notifications_and_the_roles_once(
     assert response.json()['status'] == ('paused' if require_all else 'succeeded')
     print(f"require_all={require_all}: notifications read {notification_reads}x, "
           f"roles read {role_reads}x")
-    assert notification_reads == 1
+    assert notification_reads == 2
     assert role_reads == 1
 
 
-def test_the_last_require_all_decision_reads_them_once_too(client, as_user, db_session):
+def test_the_last_require_all_decision_reads_them_as_often(client, as_user, db_session):
     execution_id = _paused_execution(
         client, as_user, 'ana@example.com,ben@example.com', True)
     first, _, _ = _decision_reads(client, as_user, db_session, ANA, execution_id)
@@ -182,5 +184,44 @@ def test_the_last_require_all_decision_reads_them_once_too(client, as_user, db_s
     assert response.json()['status'] == 'succeeded'
     print(f"last require_all decision: notifications read {notification_reads}x, "
           f"roles read {role_reads}x")
-    assert notification_reads == 1
+    assert notification_reads == 2
     assert role_reads == 1
+
+
+def test_the_bookkeeping_keeps_a_change_made_while_the_decision_waited(
+        client, as_user, db_session, monkeypatch):
+    """A concurrent change to an approval row, made between the checks and the
+    decision taking the lock, is not overwritten by the bookkeeping."""
+    import json
+
+    from src.common.workflow_executor import WorkflowExecutor
+    from src.db_models.notifications import NotificationDb
+
+    execution_id = _paused_execution(
+        client, as_user, 'ana@example.com,ben@example.com', True)
+    record = WorkflowExecutor.record_required_approval
+
+    def concurrent_change_then_record(self, *args, **kwargs):
+        for row in db_session.query(NotificationDb).filter_by(action_type='workflow_approval'):
+            payload = json.loads(row.action_payload or '{}')
+            if payload.get('execution_id') == execution_id and row.recipient == ANA[0]:
+                payload['changed_meanwhile'] = True
+                row.action_payload = json.dumps(payload)
+        db_session.flush()
+        return record(self, *args, **kwargs)
+
+    monkeypatch.setattr(WorkflowExecutor, 'record_required_approval',
+                        concurrent_change_then_record)
+
+    response, _, _ = _decision_reads(client, as_user, db_session, ANA, execution_id)
+
+    assert response.status_code == 200, response.text
+    db_session.expire_all()
+    [ana_row] = [
+        r for r in db_session.query(NotificationDb).filter_by(action_type='workflow_approval')
+        if json.loads(r.action_payload or '{}').get('execution_id') == execution_id
+        and r.recipient == ANA[0]
+    ]
+    payload = json.loads(ana_row.action_payload)
+    assert payload.get('handled') is True  # this decision's bookkeeping
+    assert payload.get('changed_meanwhile') is True  # the concurrent change kept

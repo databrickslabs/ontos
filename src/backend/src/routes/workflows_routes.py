@@ -2334,10 +2334,10 @@ async def _handle_workflow_approval(
                     'params': {},
                 })
 
-        # One read of the execution's approval notifications for the whole decision
-        # (#1341): the checks and the bookkeeping below share them. The executor
-        # works on its own session, so these rows are this session's view of them,
-        # as when each step read them again. (The roles: see the caller.)
+        # The execution's approval notifications, read once for the checks (#1341).
+        # The bookkeeping reads them once more, after the decision is serialized
+        # (``decided_rows`` below), so it doesn't write from rows a concurrent
+        # decision changed meanwhile. (The roles: see the caller.)
         approval_rows = execution_approvals(db, execution_id)
 
         # A late decision, on a step that has ended: 409, not 404 (#1119)
@@ -2398,6 +2398,12 @@ async def _handle_workflow_approval(
             username=current_user.username if current_user else None,
             reason=message,
         )
+        # Read again, now that the decision holds the execution's lock (taken by
+        # record_required_approval): the copies read for the checks are expired
+        # first, so another decision's changes to these rows aren't overwritten
+        for row in approval_rows:
+            db.expire(row)
+        decided_rows = execution_approvals(db, execution_id)
         if access_terms and required is not None and required['outcome'] in (
             'pending', 'approved',
         ):
@@ -2412,7 +2418,7 @@ async def _handle_workflow_approval(
             return _respond_to_pending_approval(
                 db, request, audit_manager, current_user, execution_id, bool(approved),
                 required, decides_for, audit_details=_override_details(overridden),
-                rows=approval_rows,
+                rows=decided_rows,
             )
 
         user_email = current_user.email if current_user else None
@@ -2444,7 +2450,7 @@ async def _handle_workflow_approval(
         # Resuming may pause at the next approval step and notify its
         # approvers; only the notifications of the step decided now are marked.
         decided_step = _pending_step_id(db, execution_id)
-        open_before = {n.id for n in approval_rows if not is_handled(n)}
+        open_before = {n.id for n in decided_rows if not is_handled(n)}
 
         # Resume the workflow. The caller passed the per-execution check, so
         # the decision counts as the approval step's (e.g. for the certified
@@ -2484,25 +2490,24 @@ async def _handle_workflow_approval(
             # Another decision ended the step meanwhile: 409, as above
             _assert_approval_still_pending(
                 db, notifications_manager, execution_id, step_id, current_user,
-                rows=approval_rows,
             )
             raise HTTPException(
                 status_code=404,
                 detail="Execution not found or not in paused state"
             )
 
-        # The rows read before the resume: those it creates (the next step's) are
-        # not this step's, and only_ids / open_ids leave them out anyway
+        # The rows read after the lock: the resume writes none of them, and those it
+        # creates (the next step's) are left out by only_ids / open_ids anyway
         _mark_step_notifications_handled(
             db, execution_id, decided_step, approved, user_email, only_ids=open_before,
-            decision='clarify' if clarify else None, rows=approval_rows,
+            decision='clarify' if clarify else None, rows=decided_rows,
         )
         if required is not None:
             # A decision that ends a require_all step: the shared rows of its round too
             _record_decider_on_shared_rows(
                 db, execution_id, decided_step, required['decisions'],
                 decider=current_user, decides_for=decides_for, open_ids=open_before,
-                rows=approval_rows,
+                rows=decided_rows,
             )
 
         access_decision, access_failed = None, False

@@ -110,6 +110,38 @@ export default tseslint.config(
               message: 'Use the shared skeletons in @/components/common/list-view-skeleton or ContentSkeleton.',
             },
           ],
+          // Relative imports of the primitive (e.g. ../ui/skeleton)
+          patterns: [
+            {
+              regex: '^(\\.\\.?/)+(.*/)?ui/skeleton(\\.tsx?)?$',
+              message: 'Use the shared skeletons in @/components/common/list-view-skeleton or ContentSkeleton.',
+            },
+          ],
+        },
+      ],
+    },
+  },
+  {
+    // Inside components/ui the primitive is also ./skeleton (this block
+    // replaces the rule options above for these files)
+    files: ['src/components/ui/**/*.{ts,tsx}'],
+    ignores: ['src/components/ui/skeleton.tsx'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          paths: [
+            {
+              name: '@/components/ui/skeleton',
+              message: 'Use the shared skeletons in @/components/common/list-view-skeleton or ContentSkeleton.',
+            },
+          ],
+          patterns: [
+            {
+              regex: '^(\\./skeleton|(\\.\\.?/)+(.*/)?ui/skeleton)(\\.tsx?)?$',
+              message: 'Use the shared skeletons in @/components/common/list-view-skeleton or ContentSkeleton.',
+            },
+          ],
         },
       ],
     },

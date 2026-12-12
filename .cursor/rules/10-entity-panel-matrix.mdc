@@ -193,6 +193,27 @@ Legend: **Y** = show | **—** = hide | **Σ** = summary only
 
 ## 5. Implementation Guidance
 
+### Detail view order and S|M|L visibility
+
+The matrix says *which* panels an entity has; `src/frontend/src/lib/detail-sections.ts`
+says in *which order* and in *which view mode* (S = minimal, M = medium, L = large) the
+Data Product and Data Contract detail views render them (#1828):
+
+- `DATA_PRODUCT_SECTIONS` / `DATA_CONTRACT_SECTIONS` list the sections top to bottom.
+  Each view wraps every section in `<SectionGate section="<key>" render={sectionRender('<key>')}>`
+  in that same order; `lib/detail-sections.test.ts` fails when the two drift apart.
+- The opening is always Info card → Description → owners (Ownership, later Teams & Owners)
+  → the entity's main content. **The Metadata panel is always last**, on every detail view
+  including `asset-detail.tsx`.
+- Per mode a section is `show`, `hide` or `ifContent`. `ifContent` shows the section only when
+  it has data or the viewer can add data (`canAdd: 'write' | 'read'`), so readers don't see
+  empty panels in S and M. L always shows every section, with its empty state.
+- Panels that load their own data report it through `onContentState`
+  (`useReportContentState`); `SectionGate` keeps an `ifContent` section hidden until the panel
+  reports content. For data the view already holds, pass `hasData` to `sectionRender()`.
+- To add a section: add it to the config at the right position, wrap it in `SectionGate`,
+  and wire `onContentState` if the panel loads its own data.
+
 ### Frontend – `asset-detail.tsx`
 
 Use the asset type name to conditionally render panels:

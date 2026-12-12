@@ -147,7 +147,9 @@ async def list_relations(
         db, domain_ids=ids, include_history=include_history,
         project_id=project_id, owner_team_id=owner_team_id,
     )
-    return [manager.to_read_dict(db, r) for r in relations]
+    prefetch = manager.prefetch_relations(db, relations)
+    # The list view reads no DNA-current or basis-problem state per row; editable comes from the prefetch.
+    return [manager.to_read_dict(db, r, include_state=False, prefetch=prefetch) for r in relations]
 
 
 @router.post("/authority/relations")

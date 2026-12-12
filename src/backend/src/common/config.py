@@ -449,6 +449,10 @@ class Settings(BaseSettings):
         forwarded-user headers needed), which is meant for a developer's machine
         only. A process whose environment carries a Databricks Apps runtime variable
         (DATABRICKS_APP_RUNTIME_VARS) is a deployed app, so it refuses to start.
+        A local run through an Apps runtime emulator (``databricks apps run-local``)
+        sets the same variable and is refused too; use ENV=DEV with
+        MOCK_USER_DETAILS or TEST_USER_TOKEN there. There is deliberately no
+        opt-out, since one would also work on a deployed app.
         """
         env = (self.ENV or '').strip().upper()
         if not env.startswith("LOCAL"):

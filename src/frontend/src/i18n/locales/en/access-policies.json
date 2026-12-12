@@ -134,7 +134,7 @@
     "incompleteRules": "Some rules are incomplete",
     "offerFor": "Terms for data product",
     "offerForNone": "Not linked to a product",
-    "offerForHint": "Every Agreement concluded for this product (approved access request) inherits this Offer's prohibitions and obligations. An Offer itself grants nobody access.",
+    "offerForHint": "Every Agreement concluded for this product (approved access request) inherits this Offer's prohibitions and obligations. An Offer itself grants nobody access. Its prohibitions also bind Agreements concluded before it and grants on the product's tables; without a product, they bind everyone.",
     "groups": "Groups",
     "groupsPlaceholder": "Add groups (directory search when configured)…",
     "users": "Users",
@@ -372,7 +372,8 @@
       "column_mask": "Column mask",
       "row_filter": "Row filter"
     },
-    "deliverBlockedSod": "Separation of duties: you compiled or submitted this release, so an approver must deliver it."
+    "deliverBlockedSod": "Separation of duties: you compiled or submitted this release, so an approver must deliver it.",
+    "partial": "Partly checked"
   },
   "ledger": {
     "hint": "Grants Ontos applied through releases and tracks — the basis for time-bound (GDPR) revocation. Grants created outside Ontos are not listed.",
@@ -408,7 +409,10 @@
     "open": "Open",
     "note": "Note (optional)",
     "failed": "Could not fulfil the duty",
-    "done": "{{duty}} fulfilled"
+    "done": "{{duty}} fulfilled",
+    "partyAccepted": "{{party}}: accepted",
+    "partyWaiting": "{{party}}: not accepted yet",
+    "partyCannot": "{{party}}: a group can't accept — only a named user can"
   },
   "terms": {
     "title": "Terms of use",
@@ -505,7 +509,7 @@
     "expiring_outside_scope": "{{count}} time-bound grant(s) are outside the target's scope; they stay tracked here until they expire and are revoked",
     "foreign_target": "{{rule}}: {{target}} is not a Unity Catalog or Snowflake securable — skipped",
     "inheritance": "Inheritance: {{detail}}",
-    "ledger_changed": "The Grant Ledger changed since this release was compiled and the release would now ship unreviewed changes — send it back to draft and recompile",
+    "ledger_changed": "The policies or the Grant Ledger changed since this release was approved and it would now ship unapproved changes — send it back to draft and recompile",
     "live_grants_unreadable": "Live grants can't be read from {{system}} yet",
     "logical_empty": "Logical constraint '{{operator}}' needs at least one operand",
     "mask_overridden": "{{rule}}: the policy's own permission overrides the mask (conflict=perm)",
@@ -549,7 +553,7 @@
     "rule_no_target": "A {{kind}} needs a target asset",
     "scope_entry_invalid": "Scope entry '{{entry}}' is not a {{system}} securable name",
     "scope_overlap": "Scope overlaps active or deprecated {{system}} target(s): {{targets}} — retire them first",
-    "separation_of_duties": "A version can't be approved by its author or submitter — ask another steward.",
+    "separation_of_duties": "A version can't be approved or activated by its author or submitter — ask another steward.",
     "snowflake_future_precedence": "{{count}} database-level future grant(s) repeated on schemas with their own future grants (Snowflake applies only the schema-level ones there)",
     "snowflake_objects_as_tables": "Snowflake objects are granted as tables; list views in the target's connection ('views') so they are granted ON VIEW",
     "still_referenced": "Still referenced by {{count}} policy version(s): {{names}}",
@@ -580,7 +584,12 @@
     "version_exists": "Version {{version}} already exists in this family",
     "parent_not_active": "Parent policy {{parent}} has no active version — activate it first, or stop inheriting from it",
     "connection_user_names_collide": "user_names has principals that differ only in case, or two principals on one Snowflake NAME — map each principal to its own NAME",
-    "release_deliver_separation_of_duties": "Separation of duties: the author or submitter can't deliver this release"
+    "release_deliver_separation_of_duties": "Separation of duties: the author or submitter can't deliver this release",
+    "release_changed": "This release changed after it was approved — send it back to draft, recompile and review it again",
+    "release_not_approved": "This release has no record of what was approved — send it back to draft, recompile and review it again",
+    "agreement_not_active": "This release provisions an Agreement that is no longer active ({{names}}) — discard it",
+    "manage_grant": "{{rule}}: 'ontos:manage' compiles to MANAGE — the grantee can grant and revoke privileges on it",
+    "prohibition_target_unenforceable": "{{rule}}: {{targets}} can't be matched exactly — name the catalog, schema or object"
   },
   "profile": {
     "actions": {

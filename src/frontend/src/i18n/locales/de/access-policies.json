@@ -134,7 +134,7 @@
     "incompleteRules": "Einige Regeln sind unvollständig",
     "offerFor": "Bedingungen für Datenprodukt",
     "offerForNone": "Mit keinem Datenprodukt verknüpft",
-    "offerForHint": "Jede für dieses Datenprodukt geschlossene Vereinbarung (genehmigte Zugriffsanfrage) übernimmt die Verbote und Pflichten dieses Angebots. Ein Angebot selbst gewährt niemandem Zugriff.",
+    "offerForHint": "Jede für dieses Datenprodukt geschlossene Vereinbarung (genehmigte Zugriffsanfrage) übernimmt die Verbote und Pflichten dieses Angebots. Ein Angebot selbst gewährt niemandem Zugriff. Seine Verbote gelten auch für zuvor geschlossene Vereinbarungen und für Freigaben auf den Tabellen des Produkts; ohne Produkt gelten sie für alle.",
     "groups": "Gruppen",
     "groupsPlaceholder": "Gruppen hinzufügen (Verzeichnissuche, sofern konfiguriert)…",
     "users": "Benutzer",
@@ -372,7 +372,8 @@
       "column_mask": "Spaltenmaske",
       "row_filter": "Zeilenfilter"
     },
-    "deliverBlockedSod": "Aufgabentrennung: Sie haben diese Freigabe erstellt oder eingereicht, daher muss eine prüfende Person sie ausliefern."
+    "deliverBlockedSod": "Aufgabentrennung: Sie haben diese Freigabe erstellt oder eingereicht, daher muss eine prüfende Person sie ausliefern.",
+    "partial": "Teilweise geprüft"
   },
   "ledger": {
     "hint": "Über Releases angewendete und verfolgte Berechtigungen von Ontos — Grundlage für zeitlich begrenzte (DSGVO-)Widerrufe. Außerhalb von Ontos erstellte Berechtigungen werden nicht aufgeführt.",
@@ -408,7 +409,10 @@
     "open": "Offen",
     "note": "Notiz (optional)",
     "failed": "Pflicht konnte nicht erfüllt werden",
-    "done": "{{duty}} erfüllt"
+    "done": "{{duty}} erfüllt",
+    "partyAccepted": "{{party}}: akzeptiert",
+    "partyWaiting": "{{party}}: noch nicht akzeptiert",
+    "partyCannot": "{{party}}: eine Gruppe kann nicht akzeptieren — nur ein benannter Benutzer"
   },
   "terms": {
     "title": "Nutzungsbedingungen",
@@ -505,7 +509,7 @@
     "expiring_outside_scope": "{{count}} zeitlich begrenzte Berechtigung(en) liegen außerhalb des Ziel-Umfangs; sie bleiben hier verfolgt, bis sie ablaufen und widerrufen werden",
     "foreign_target": "{{rule}}: {{target}} ist kein Unity-Catalog- oder Snowflake-Securable — übersprungen",
     "inheritance": "Vererbung: {{detail}}",
-    "ledger_changed": "Das Berechtigungsbuch hat sich seit der Kompilierung dieses Releases geändert, und das Release würde nun ungeprüfte Änderungen ausliefern — setzen Sie es in den Entwurf zurück und kompilieren Sie es neu",
+    "ledger_changed": "Die Richtlinien oder das Berechtigungsbuch haben sich seit der Genehmigung dieses Releases geändert, und das Release würde nun nicht genehmigte Änderungen ausliefern — setzen Sie es in den Entwurf zurück und kompilieren Sie es neu",
     "live_grants_unreadable": "Live-Berechtigungen können von {{system}} noch nicht gelesen werden",
     "logical_empty": "Die logische Bedingung '{{operator}}' benötigt mindestens einen Operanden",
     "mask_overridden": "{{rule}}: Die eigene Erlaubnis der Richtlinie hebt die Maske auf (conflict=perm)",
@@ -549,7 +553,7 @@
     "rule_no_target": "Ein Objekt vom Typ {{kind}} benötigt ein Ziel-Asset",
     "scope_entry_invalid": "Der Umfangseintrag '{{entry}}' ist kein gültiger {{system}}-Securable-Name",
     "scope_overlap": "Der Umfang überschneidet sich mit aktiven oder veralteten {{system}}-Zielen: {{targets}} — nehmen Sie diese zuerst außer Betrieb",
-    "separation_of_duties": "Eine Version kann nicht von ihrem Autor oder Einreicher genehmigt werden — bitten Sie einen anderen Steward.",
+    "separation_of_duties": "Eine Version kann nicht von ihrem Autor oder Einreicher genehmigt oder aktiviert werden — bitten Sie einen anderen Steward.",
     "snowflake_future_precedence": "{{count}} Future-Berechtigung(en) auf Datenbankebene sind auf Schemas mit eigenen Future-Berechtigungen wiederholt (Snowflake wendet dort nur die auf Schemaebene an)",
     "snowflake_objects_as_tables": "Snowflake-Objekte werden als Tabellen berechtigt; führen Sie Views in der Verbindung des Ziels auf ('views'), damit sie ON VIEW berechtigt werden",
     "still_referenced": "Wird noch von {{count}} Richtlinienversion(en) referenziert: {{names}}",
@@ -580,7 +584,12 @@
     "version_exists": "Version {{version}} existiert in dieser Familie bereits",
     "parent_not_active": "Die Elternrichtlinie {{parent}} hat keine aktive Version — aktivieren Sie sie zuerst oder erben Sie nicht mehr von ihr",
     "connection_user_names_collide": "user_names enthält Principals, die sich nur in der Groß-/Kleinschreibung unterscheiden, oder zwei Principals auf einem Snowflake-NAME — ordnen Sie jedem Principal einen eigenen NAME zu",
-    "release_deliver_separation_of_duties": "Aufgabentrennung: Der Autor oder Einreicher kann diese Freigabe nicht ausliefern"
+    "release_deliver_separation_of_duties": "Aufgabentrennung: Der Autor oder Einreicher kann diese Freigabe nicht ausliefern",
+    "release_changed": "Dieses Release wurde nach seiner Genehmigung geändert — setzen Sie es in den Entwurf zurück, kompilieren Sie es neu und lassen Sie es erneut prüfen",
+    "release_not_approved": "Für dieses Release ist nicht festgehalten, was genehmigt wurde — setzen Sie es in den Entwurf zurück, kompilieren Sie es neu und lassen Sie es erneut prüfen",
+    "agreement_not_active": "Dieses Release stellt eine Vereinbarung bereit, die nicht mehr aktiv ist ({{names}}) — verwerfen Sie es",
+    "manage_grant": "{{rule}}: 'ontos:manage' wird zu MANAGE kompiliert — der Empfänger kann darauf Berechtigungen erteilen und entziehen",
+    "prohibition_target_unenforceable": "{{rule}}: {{targets}} lässt sich nicht exakt zuordnen — nennen Sie den Katalog, das Schema oder das Objekt"
   },
   "profile": {
     "actions": {

@@ -81,7 +81,11 @@ def test_narrower_prohibition_is_a_blocking_error():
         "permission": [{"target": "uc:main", "action": "read", "assignee": "group:analysts"}],
         "prohibition": [{"target": "uc:main.hr", "action": "read", "assignee": "group:analysts"}]}))
     assert plan.has_errors and plan.entitlements == []
-    assert any(i.code == "prohibition_unenforceable" for i in plan.issues)
+    issue = next(i for i in plan.issues if i.code == "prohibition_unenforceable")
+    # The error names both conflicting rules and the audience, so the author knows what to change (#1774).
+    assert issue.params["prohibited"] == "group:analysts"
+    assert issue.params["principal"] == "group:analysts"
+    assert "#1" in issue.params["grant"] and "#1" in issue.params["rule"]
 
 
 def test_user_prohibition_against_group_grant_is_unenforceable():

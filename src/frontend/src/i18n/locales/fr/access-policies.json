@@ -522,7 +522,7 @@
     "prohibition_inexact_target": "{{rule}} : cible — {{reason}} ; une interdiction doit être exacte pour être appliquée",
     "prohibition_scheduled": "{{rule}} prend effet le {{at}} — les octrois qui se chevauchent expirent alors",
     "prohibition_unconditional": "{{rule}} : ses contraintes ne peuvent pas être appliquées statiquement — appliqué sans condition",
-    "prohibition_unenforceable": "{{rule}} ne chevauche que partiellement l'octroi {{principal}} {{action}} {{securable}} ({{overlap}}) ; la plateforme n'a pas de DENY — restreignez la permission ou l'interdiction",
+    "prohibition_unenforceable": "{{rule}} ne chevauche que partiellement la permission {{grant}} ({{principal}} {{action}} sur {{securable}} ; chevauchement : {{overlap}}), et {{prohibited}} peut appartenir à cette audience. La plateforme n'a pas de DENY, donc l'interdiction ne peut pas être appliquée sur le chevauchement. Pour résoudre : (1) rendre les audiences disjointes : retirer {{prohibited}} de l'audience de la permission ou des groupes qui la contiennent ; (2) restreindre l'interdiction aux principals que la permission n'atteint pas ; (3) si {{prohibited}} doit garder l'accès, supprimer l'interdiction.",
     "recompile_draft_only": "Seules les releases de politique en brouillon peuvent être recompilées",
     "ref_not_active": "{{ref}} n'a aucune version active",
     "refined_collection_uid": "Une collection raffinée doit utiliser 'source', pas 'uid' (ODRL §2.5.5/§2.5.6)",

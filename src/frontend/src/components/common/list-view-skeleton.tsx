@@ -1,3 +1,5 @@
+import { useEffect, useState, type ReactNode } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Skeleton } from '@/components/ui/skeleton';
 
 /* ============================================================================
@@ -25,6 +27,35 @@ export function SkeletonLine({
   style,
 }: SkeletonLineProps) {
   return <Skeleton className={`${height} ${width} ${className}`.trim()} style={style} />;
+}
+
+interface LoadingSkeletonProps {
+  /** The skeleton bones; hidden from screen readers */
+  children: ReactNode;
+  /** Read to screen readers instead of the default "Loading…" */
+  label?: string;
+  className?: string;
+}
+
+/**
+ * A standalone skeleton (one that isn't a ContentSkeleton) with the loading
+ * state screen readers get: the region is `aria-busy`, a visually hidden
+ * `role="status"` says "Loading…" (or `label`) in the user's language, and the
+ * bones themselves are hidden from assistive technology. Use it where a
+ * skeleton replaces a loading text, so the text isn't lost for them.
+ */
+export function LoadingSkeleton({ children, label, className }: LoadingSkeletonProps) {
+  const { t } = useTranslation('common');
+  // The status mounts empty and gets its text after mount: many screen readers
+  // announce a live region when its content changes, not when it appears
+  const [mounted, setMounted] = useState(false);
+  useEffect(() => setMounted(true), []);
+  return (
+    <div className={className} aria-busy="true">
+      <span className="sr-only" role="status">{mounted ? label ?? t('states.loading') : ''}</span>
+      <div aria-hidden="true">{children}</div>
+    </div>
+  );
 }
 
 /** Solid block skeleton (taller than a line). */

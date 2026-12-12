@@ -94,7 +94,7 @@ def build_lineage_access(request: Request, db, current_user, contracts_admin: bo
         if (
             owner
             and str(owner).lower() not in identities
-            and lifecycle_service.first_stage_of_row(row, "data_contract")
+            and lifecycle_service.first_stage_of_row(row, "data_contract", db)
         ):
             # Someone else's personal draft (#1372): the stamp hides a row in
             # its lifecycle's first stage only, as in

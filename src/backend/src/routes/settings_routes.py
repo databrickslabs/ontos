@@ -1123,6 +1123,8 @@ async def update_search_config(
                     "enabled": asset_config.enabled,
                     "inherit_defaults": asset_config.inherit_defaults,
                 }
+                if "stemming" in asset_config.model_fields_set:  # null clears the type's flag
+                    asset_dict["stemming"] = asset_config.stemming
                 if asset_config.fields:
                     asset_dict["fields"] = {
                         k: _field_config_to_dict(v) 
@@ -1145,6 +1147,9 @@ async def update_search_config(
         if config_update.hybrid is not None:
             # Only the fields the request set, so a partial update keeps the rest.
             updates["hybrid"] = config_update.hybrid.model_dump(mode="json", exclude_unset=True)
+
+        if config_update.stemming is not None:
+            updates["stemming"] = config_update.stemming.model_dump(mode="json", exclude_unset=True)
         
         # Apply updates
         updated_config = loader.update(updates)
@@ -1255,6 +1260,8 @@ def _field_config_to_dict(field) -> dict:
         }
         if field.source:
             result["source"] = field.source
+        if "stemming" in field.model_fields_set:  # null clears the field's flag
+            result["stemming"] = field.stemming
         return result
     return field
 

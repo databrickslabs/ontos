@@ -1168,12 +1168,15 @@
       "priorityLabel": "優先度（1～100）",
       "priorityHelp": "低い = 重要度が高い",
       "boostLabel": "ブースト（0～10）",
-      "boostHelp": "ランク付けのためのスコア乗数"
+      "boostHelp": "ランク付けのためのスコア乗数",
+      "stemming": "ステミング"
     },
     "tabs": {
       "defaultFields": "デフォルトフィールド",
       "assetTypes": "アセットタイプ",
-      "ranking": "ランク付け"
+      "ranking": "ランク付け",
+      "hybrid": "ハイブリッド",
+      "stemming": "ステミング"
     },
     "defaults": {
       "description": "これらの設定はデフォルトですべてのアセットタイプに適用されます。個々のアセットタイプはこれらの設定を上書きできます。"
@@ -1184,7 +1187,8 @@
       "inheritDefaults": "デフォルトのフィールド設定を継承",
       "extraFieldsTitle": "追加フィールド",
       "extraFieldsDescription": "このアセットタイプに固有の追加フィールド。",
-      "extraFieldsBadge": "追加フィールド +{{count}} 件"
+      "extraFieldsBadge": "追加フィールド +{{count}} 件",
+      "stemming": "ステミング"
     },
     "ranking": {
       "description": "検索結果のソート方法を設定します。優先度の高いフィールドに一致する結果が先に表示されます。",
@@ -1264,6 +1268,18 @@
         "candidate_limit": "BM25 とセマンティックの各ランキングから取り込む結果の数。",
         "min_vector_similarity": "セマンティック検索のみで結果に含めるために必要なコサイン類似度。埋め込みモデルに依存します。"
       }
+    },
+    "stemmingOption": {
+      "inherit": "継承",
+      "on": "オン",
+      "off": "オフ"
+    },
+    "stemming": {
+      "description": "ステミングを使うと、検索語が単数形や複数形にも一致します。例: \"customers\" で \"Customer\"、\"policy\" で \"Policies\" が見つかります。より多く見つかりますが精度は下がります。\"polic\" は \"police\" にも一致し、追加の一致によって最適な結果が下がることがあります。組み込みの評価では再現率がわずかに下がるため、デフォルトはオフです。次回の検索から適用され、再インデックスは不要です。",
+      "enabled": "検索語をデフォルトでステミングする",
+      "enabledHelp": "「継承」に設定したアセットタイプとフィールドはこの設定を使います。タイプごとの設定は「アセットタイプ」、フィールドごとの設定は「デフォルトフィールド」と「アセットタイプ」で行います。",
+      "weight": "語幹のみの一致の重み",
+      "weightHelp": "語幹だけで一致した場合のスコア係数 (0-1)。完全一致が引き続き上位に来るようにします。"
     }
   },
   "ontologyLibrary": {

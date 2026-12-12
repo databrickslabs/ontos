@@ -1186,12 +1186,15 @@
       "priorityLabel": "Prioridade (1-100)",
       "priorityHelp": "Menor = maior importância",
       "boostLabel": "Boost (0-10)",
-      "boostHelp": "Multiplicador de pontuação para classificação"
+      "boostHelp": "Multiplicador de pontuação para classificação",
+      "stemming": "Radicalização"
     },
     "tabs": {
       "defaultFields": "Campos padrão",
       "assetTypes": "Tipos de ativos",
-      "ranking": "Classificação"
+      "ranking": "Classificação",
+      "hybrid": "Híbrida",
+      "stemming": "Radicalização"
     },
     "defaults": {
       "description": "Estas configurações se aplicam a todos os tipos de ativos por padrão. Tipos de ativos individuais podem substituí-las."
@@ -1202,7 +1205,8 @@
       "inheritDefaults": "Herdar configurações de campos padrão",
       "extraFieldsTitle": "Campos extras",
       "extraFieldsDescription": "Campos adicionais específicos deste tipo de ativo.",
-      "extraFieldsBadge": "+{{count}} campos extras"
+      "extraFieldsBadge": "+{{count}} campos extras",
+      "stemming": "Radicalização"
     },
     "ranking": {
       "description": "Configure como os resultados da pesquisa são ordenados. Resultados que correspondem a campos de maior prioridade aparecem primeiro.",
@@ -1282,6 +1286,18 @@
         "candidate_limit": "Resultados obtidos de cada um dos rankings BM25 e semântico.",
         "min_vector_similarity": "Similaridade de cosseno que um resultado precisa para entrar apenas pela pesquisa semântica. Depende do modelo de embeddings."
       }
+    },
+    "stemmingOption": {
+      "inherit": "Herdar",
+      "on": "Ativada",
+      "off": "Desativada"
+    },
+    "stemming": {
+      "description": "A radicalização faz um termo de pesquisa corresponder também à sua forma no singular ou no plural: \"customers\" encontra \"Customer\", \"policy\" encontra \"Policies\". Encontra mais, mas com menos precisão: \"polic\" também corresponde a \"police\", e as correspondências extras podem empurrar o melhor resultado para baixo. Na avaliação integrada, reduz ligeiramente o recall, por isso fica desativada por padrão. Aplica-se na próxima pesquisa; não é preciso reindexar.",
+      "enabled": "Radicalizar os termos de pesquisa por padrão",
+      "enabledHelp": "Tipos de ativos e campos definidos como \"Herdar\" usam esta configuração. Defina por tipo em Tipos de ativos e por campo em Campos padrão e Tipos de ativos.",
+      "weight": "Peso de uma correspondência só pelo radical",
+      "weightHelp": "Fator de pontuação (0-1) para uma correspondência feita apenas pelo radical, para que a forma exata continue em primeiro."
     }
   },
   "ontologyLibrary": {

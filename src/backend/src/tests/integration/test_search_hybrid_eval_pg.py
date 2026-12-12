@@ -29,6 +29,11 @@ _LAKEBASE_URL = os.environ.get("SEARCH_TEST_LAKEBASE_URL")
 MODES = ("lexical", "semantic", "hybrid")
 # Hybrid may trade a little MRR for recall against the best single method.
 MRR_TOLERANCE = 0.05
+# (recall@5, MRR) per mode on this catalog with the shipped Settings. Stemming off
+# must reproduce the scores from before stemming existed exactly (#1851); "on" is
+# the shipped stemming (plurals + final -y, weight 0.5) switched on globally.
+STEMMING_OFF = {"lexical": (0.702, 0.638), "hybrid": (0.899, 0.823)}
+STEMMING_ON = {"lexical": (0.689, 0.656), "hybrid": (0.886, 0.819)}
 
 
 def _load_env(url, requested):
@@ -89,6 +94,46 @@ def test_hybrid_beats_lexical_and_semantic(pg_eval, capsys):
     assert r["hybrid"].recall_at_5 > r["lexical"].recall_at_5
     assert r["hybrid"].recall_at_5 > r["semantic"].recall_at_5
     assert r["hybrid"].mrr >= max(r["lexical"].mrr, r["semantic"].mrr) - MRR_TOLERANCE
+
+
+def _metrics(backend, capsys, label):
+    queries, _ = ev.load_queries()
+    out = {m: ev.evaluate(m, queries, _ranker(backend, m)) for m in ("lexical", "hybrid")}
+    with capsys.disabled():
+        print(f"\n[{label}]")
+        for m in out:
+            print("  " + out[m].row())
+    return {m: (round(r.recall_at_5, 3), round(r.mrr, 3)) for m, r in out.items()}
+
+
+def test_stemming_off_and_on_evaluation(pg_eval, capsys):
+    """Off (shipped): the scores from before stemming existed. On: the measured trade."""
+    backend, config = pg_eval
+    assert not config.uses_stemming()
+    assert _metrics(backend, capsys, "stemming off (shipped)") == STEMMING_OFF
+    saved = config.stemming.model_copy()
+    try:
+        config.stemming.enabled = True
+        assert _metrics(backend, capsys, "stemming on") == STEMMING_ON
+    finally:
+        config.stemming = saved
+
+
+def test_stemming_makes_the_plural_match_the_singular(pg_eval):
+    backend, config = pg_eval
+
+    def ids(q):
+        return set(backend.match_ids(q, mode="lexical"))
+
+    singular, off_plural = ids("customer"), ids("customers")
+    assert len(off_plural) < len(singular) / 4             # the gap #1851 reported
+    saved = config.stemming.model_copy()
+    try:
+        config.stemming.enabled = True
+        assert ids("customers") == ids("customer") == singular
+        assert ids("policies") == ids("policy") and ids("policy")
+    finally:
+        config.stemming = saved
 
 
 def test_zero_overlap_paraphrases_resolve_in_hybrid(pg_eval):

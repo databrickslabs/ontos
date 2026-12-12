@@ -1168,12 +1168,15 @@
       "priorityLabel": "Priorità (1-100)",
       "priorityHelp": "Più basso = maggiore importanza",
       "boostLabel": "Boost (0-10)",
-      "boostHelp": "Moltiplicatore del punteggio per la classificazione"
+      "boostHelp": "Moltiplicatore del punteggio per la classificazione",
+      "stemming": "Stemming"
     },
     "tabs": {
       "defaultFields": "Campi predefiniti",
       "assetTypes": "Tipi di asset",
-      "ranking": "Classificazione"
+      "ranking": "Classificazione",
+      "hybrid": "Ibrida",
+      "stemming": "Stemming"
     },
     "defaults": {
       "description": "Queste impostazioni si applicano per impostazione predefinita a tutti i tipi di asset. I singoli tipi di asset possono sovrascriverle."
@@ -1184,7 +1187,8 @@
       "inheritDefaults": "Eredita le impostazioni dei campi predefinite",
       "extraFieldsTitle": "Campi aggiuntivi",
       "extraFieldsDescription": "Campi aggiuntivi specifici per questo tipo di asset.",
-      "extraFieldsBadge": "+{{count}} campi aggiuntivi"
+      "extraFieldsBadge": "+{{count}} campi aggiuntivi",
+      "stemming": "Stemming"
     },
     "ranking": {
       "description": "Configura come vengono ordinati i risultati della ricerca. I risultati che corrispondono ai campi con priorità più alta appaiono per primi.",
@@ -1264,6 +1268,18 @@
         "candidate_limit": "Risultati presi da ciascuno dei ranking BM25 e semantico.",
         "min_vector_similarity": "Similarità del coseno necessaria perché un risultato entri tramite la sola ricerca semantica. Dipende dal modello di embedding."
       }
+    },
+    "stemmingOption": {
+      "inherit": "Eredita",
+      "on": "Attivo",
+      "off": "Disattivo"
+    },
+    "stemming": {
+      "description": "Lo stemming fa corrispondere un termine di ricerca anche alla sua forma singolare o plurale: \"customers\" trova \"Customer\", \"policy\" trova \"Policies\". Trova di più, ma in modo meno preciso: \"polic\" corrisponde anche a \"police\", e le corrispondenze in più possono spingere in basso il risultato migliore. Nella valutazione integrata riduce leggermente il recall, quindi è disattivato per impostazione predefinita. Si applica alla ricerca successiva; non serve reindicizzare.",
+      "enabled": "Applica lo stemming ai termini di ricerca per impostazione predefinita",
+      "enabledHelp": "I tipi di asset e i campi impostati su \"Eredita\" usano questa impostazione. Impostalo per tipo in Tipi di asset e per campo in Campi predefiniti e Tipi di asset.",
+      "weight": "Peso di una corrispondenza solo tramite la radice",
+      "weightHelp": "Fattore di punteggio (0-1) per una corrispondenza ottenuta solo tramite la radice, così la forma esatta resta prima."
     }
   },
   "ontologyLibrary": {

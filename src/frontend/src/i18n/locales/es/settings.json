@@ -1168,12 +1168,15 @@
       "priorityLabel": "Prioridad (1-100)",
       "priorityHelp": "Menor = mayor importancia",
       "boostLabel": "Refuerzo (0-10)",
-      "boostHelp": "Multiplicador de puntuación para la clasificación"
+      "boostHelp": "Multiplicador de puntuación para la clasificación",
+      "stemming": "Lematización"
     },
     "tabs": {
       "defaultFields": "Campos predeterminados",
       "assetTypes": "Tipos de activo",
-      "ranking": "Clasificación"
+      "ranking": "Clasificación",
+      "hybrid": "Híbrida",
+      "stemming": "Lematización"
     },
     "defaults": {
       "description": "Esta configuración se aplica a todos los tipos de activo de forma predeterminada. Cada tipo de activo puede anular esta configuración."
@@ -1184,7 +1187,8 @@
       "inheritDefaults": "Heredar la configuración de campos predeterminada",
       "extraFieldsTitle": "Campos adicionales",
       "extraFieldsDescription": "Campos adicionales específicos de este tipo de activo.",
-      "extraFieldsBadge": "+{{count}} campos adicionales"
+      "extraFieldsBadge": "+{{count}} campos adicionales",
+      "stemming": "Lematización"
     },
     "ranking": {
       "description": "Configura cómo se ordenan los resultados de búsqueda. Los resultados que coinciden con campos de mayor prioridad aparecen primero.",
@@ -1264,6 +1268,18 @@
         "candidate_limit": "Resultados tomados de cada uno de los rankings BM25 y semántico.",
         "min_vector_similarity": "Similitud coseno que necesita un resultado para entrar solo por la búsqueda semántica. Depende del modelo de embeddings."
       }
+    },
+    "stemmingOption": {
+      "inherit": "Heredar",
+      "on": "Activada",
+      "off": "Desactivada"
+    },
+    "stemming": {
+      "description": "La lematización hace que un término de búsqueda coincida también con su forma singular o plural: \"customers\" encuentra \"Customer\", \"policy\" encuentra \"Policies\". Encuentra más, pero de forma menos precisa: \"polic\" también coincide con \"police\", y las coincidencias adicionales pueden desplazar el mejor resultado. En la evaluación integrada reduce ligeramente el recall, por eso está desactivada por defecto. Se aplica en la siguiente búsqueda; no hace falta reindexar.",
+      "enabled": "Lematizar los términos de búsqueda por defecto",
+      "enabledHelp": "Los tipos de activo y campos con \"Heredar\" usan este valor. Configúrela por tipo en Tipos de activo y por campo en Campos predeterminados y Tipos de activo.",
+      "weight": "Peso de una coincidencia solo por la raíz",
+      "weightHelp": "Factor de puntuación (0-1) para una coincidencia hecha solo por la raíz, para que la forma exacta siga primero."
     }
   },
   "ontologyLibrary": {

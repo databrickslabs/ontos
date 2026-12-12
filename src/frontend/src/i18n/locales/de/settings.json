@@ -1168,12 +1168,15 @@
       "priorityLabel": "Priorität (1-100)",
       "priorityHelp": "Niedriger = höhere Wichtigkeit",
       "boostLabel": "Boost (0-10)",
-      "boostHelp": "Score-Multiplikator für das Ranking"
+      "boostHelp": "Score-Multiplikator für das Ranking",
+      "stemming": "Stammformen"
     },
     "tabs": {
       "defaultFields": "Standardfelder",
       "assetTypes": "Asset-Typen",
-      "ranking": "Ranking"
+      "ranking": "Ranking",
+      "hybrid": "Hybrid",
+      "stemming": "Stammformen"
     },
     "defaults": {
       "description": "Diese Einstellungen gelten standardmäßig für alle Asset-Typen. Einzelne Asset-Typen können diese Einstellungen überschreiben."
@@ -1184,7 +1187,8 @@
       "inheritDefaults": "Standard-Feldeinstellungen erben",
       "extraFieldsTitle": "Zusätzliche Felder",
       "extraFieldsDescription": "Zusätzliche Felder, die spezifisch für diesen Asset-Typ sind.",
-      "extraFieldsBadge": "+{{count}} zusätzliche Felder"
+      "extraFieldsBadge": "+{{count}} zusätzliche Felder",
+      "stemming": "Stammformen"
     },
     "ranking": {
       "description": "Konfigurieren Sie, wie Suchergebnisse sortiert werden. Ergebnisse, die mit Feldern höherer Priorität übereinstimmen, erscheinen zuerst.",
@@ -1264,6 +1268,18 @@
         "candidate_limit": "Ergebnisse, die aus dem BM25- und dem semantischen Ranking übernommen werden.",
         "min_vector_similarity": "Kosinus-Ähnlichkeit, die ein Ergebnis braucht, um allein über die semantische Suche aufgenommen zu werden. Hängt vom Embedding-Modell ab."
       }
+    },
+    "stemmingOption": {
+      "inherit": "Erben",
+      "on": "An",
+      "off": "Aus"
+    },
+    "stemming": {
+      "description": "Mit Stammformen findet ein Suchbegriff auch seine Singular- oder Pluralform: \"customers\" findet \"Customer\", \"policy\" findet \"Policies\". Das findet mehr, aber ungenauer: \"polic\" trifft auch \"police\", und die zusätzlichen Treffer können das beste Ergebnis nach unten drängen. In der eingebauten Auswertung senkt es den Recall leicht, daher ist es standardmäßig aus. Gilt ab der nächsten Suche; keine Neuindizierung nötig.",
+      "enabled": "Suchbegriffe standardmäßig auf Stammformen zurückführen",
+      "enabledHelp": "Asset-Typen und Felder mit \"Erben\" verwenden diese Einstellung. Pro Typ unter Asset-Typen, pro Feld unter Standardfelder und Asset-Typen einstellbar.",
+      "weight": "Gewicht eines reinen Stammform-Treffers",
+      "weightHelp": "Score-Faktor (0-1) für einen Treffer nur über die Stammform, damit die exakte Form zuerst kommt."
     }
   },
   "ontologyLibrary": {

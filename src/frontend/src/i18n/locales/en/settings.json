@@ -1186,12 +1186,15 @@
       "priorityLabel": "Priority (1-100)",
       "priorityHelp": "Lower = higher importance",
       "boostLabel": "Boost (0-10)",
-      "boostHelp": "Score multiplier for ranking"
+      "boostHelp": "Score multiplier for ranking",
+      "stemming": "Stemming"
     },
     "tabs": {
       "defaultFields": "Default Fields",
       "assetTypes": "Asset Types",
-      "ranking": "Ranking"
+      "ranking": "Ranking",
+      "hybrid": "Hybrid",
+      "stemming": "Stemming"
     },
     "defaults": {
       "description": "These settings apply to all asset types by default. Individual asset types can override these settings."
@@ -1202,7 +1205,8 @@
       "inheritDefaults": "Inherit default field settings",
       "extraFieldsTitle": "Extra Fields",
       "extraFieldsDescription": "Additional fields specific to this asset type.",
-      "extraFieldsBadge": "+{{count}} extra fields"
+      "extraFieldsBadge": "+{{count}} extra fields",
+      "stemming": "Stemming"
     },
     "ranking": {
       "description": "Configure how search results are sorted. Results matching higher priority fields appear first.",
@@ -1283,6 +1287,18 @@
         "candidate_limit": "Results taken from each of the BM25 and semantic rankings.",
         "min_vector_similarity": "Cosine similarity a result needs to come in through semantic search alone. Depends on the embedding model."
       }
+    },
+    "stemmingOption": {
+      "inherit": "Inherit",
+      "on": "On",
+      "off": "Off"
+    },
+    "stemming": {
+      "description": "Stemming lets a query term also match its singular or plural form: \"customers\" finds \"Customer\", \"policy\" finds \"Policies\". It finds more, but looser: \"polic\" also matches \"police\", and the extra matches can push the best result down. On the built-in evaluation it lowers recall slightly, so it is off by default. Applies on the next search; no reindex needed.",
+      "enabled": "Stem query terms by default",
+      "enabledHelp": "Asset types and fields set to Inherit use this. Set stemming per type in Asset Types, and per field in Default Fields and Asset Types.",
+      "weight": "Weight of a stem-only match",
+      "weightHelp": "Score factor (0-1) for a match made only through the stem, so the exact form still ranks first."
     }
   },
   "ontologyLibrary": {

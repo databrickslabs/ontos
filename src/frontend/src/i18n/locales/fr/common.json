@@ -832,6 +832,7 @@
       "replacement_is_self": "Une entité ne peut pas être son propre remplacement.",
       "replacement_not_found": "Le remplacement {{replacementId}} est introuvable.",
       "replacement_retired": "Le remplacement {{replacementId}} est retiré.",
+      "replacement_not_active": "Le remplacement {{replacementId}} n'est ni approuvé ni actif.",
       "replacement_deprecated": "Le remplacement {{replacementId}} est obsolète.",
       "replacement_deprecated_replaced": "Le remplacement {{replacementId}} est obsolète ; il est remplacé par {{replacedBy}}.",
       "replacement_leads_back": "Le remplacement {{replacementId}} ramène à cette entité : {{chain}}."

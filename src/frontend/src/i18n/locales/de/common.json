@@ -832,6 +832,7 @@
       "replacement_is_self": "Eine Entität kann nicht ihr eigener Ersatz sein.",
       "replacement_not_found": "Der Ersatz {{replacementId}} wurde nicht gefunden.",
       "replacement_retired": "Der Ersatz {{replacementId}} ist stillgelegt.",
+      "replacement_not_active": "Der Ersatz {{replacementId}} ist weder genehmigt noch aktiv.",
       "replacement_deprecated": "Der Ersatz {{replacementId}} ist veraltet.",
       "replacement_deprecated_replaced": "Der Ersatz {{replacementId}} ist veraltet; er wird durch {{replacedBy}} ersetzt.",
       "replacement_leads_back": "Der Ersatz {{replacementId}} führt zu dieser Entität zurück: {{chain}}."

@@ -832,6 +832,7 @@
       "replacement_is_self": "Uma entidade não pode ser o seu próprio substituto.",
       "replacement_not_found": "O substituto {{replacementId}} não foi encontrado.",
       "replacement_retired": "O substituto {{replacementId}} está aposentado.",
+      "replacement_not_active": "O substituto {{replacementId}} não está aprovado nem ativo.",
       "replacement_deprecated": "O substituto {{replacementId}} está obsoleto.",
       "replacement_deprecated_replaced": "O substituto {{replacementId}} está obsoleto; ele é substituído por {{replacedBy}}.",
       "replacement_leads_back": "O substituto {{replacementId}} leva de volta a esta entidade: {{chain}}."

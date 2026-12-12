@@ -36,6 +36,7 @@ const DEPRECATION_ERROR_CODES = new Set([
   'replacement_is_self',
   'replacement_not_found',
   'replacement_retired',
+  'replacement_not_active',
   'replacement_deprecated',
   'replacement_deprecated_replaced',
   'replacement_leads_back',

@@ -74,6 +74,18 @@ const archivedTerm = {
   domains: [],
 } as unknown as AssetRead;
 
+/**
+ * The properties an update leaves stored: the PUT may send all of them (they replace
+ * the stored ones), only the edited ones with `properties_mode: 'merge'` (#1987,
+ * merged into the stored ones), or none (the stored ones are kept).
+ */
+function savedProperties(payload: Record<string, any>, stored: Record<string, any>) {
+  if (payload.properties === undefined) return stored;
+  return payload.properties_mode === 'merge'
+    ? { ...stored, ...payload.properties }
+    : payload.properties;
+}
+
 describe('AssetFormDialog for an archived asset type', () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -111,7 +123,7 @@ describe('AssetFormDialog for an archived asset type', () => {
     await waitFor(() => expect(mockPut).toHaveBeenCalledTimes(1));
     const [url, payload] = mockPut.mock.calls[0];
     expect(url).toBe('/api/assets/term-1');
-    expect(payload.properties).toEqual({
+    expect(savedProperties(payload, archivedTerm.properties as Record<string, any>)).toEqual({
       termDefinition: 'Revenue after returns, discounts and allowances',
       synonyms: 'Net sales, net revenue',
       examples: 'Q3 net revenue by region',
@@ -138,7 +150,8 @@ describe('AssetFormDialog for an archived asset type', () => {
     await userEvent.click(screen.getByRole('button', { name: 'common:actions.saveChanges' }));
 
     await waitFor(() => expect(mockPut).toHaveBeenCalledTimes(1));
-    expect(mockPut.mock.calls[0][1].properties).toMatchObject({ definition: 'Revenue after returns' });
+    expect(savedProperties(mockPut.mock.calls[0][1], otherKeys.properties as Record<string, any>))
+      .toMatchObject({ definition: 'Revenue after returns' });
   });
 
   it('does not apply a kept schema to an active type without an ontology IRI', async () => {

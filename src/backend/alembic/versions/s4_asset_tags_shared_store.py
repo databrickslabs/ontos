@@ -114,8 +114,11 @@ def upgrade() -> None:
             tags[(ns_id, tag_name)] = tag_id
         return tags[(ns_id, tag_name)]
 
+    # PostgreSQL drivers decode json columns already (a str is a decoded JSON string);
+    # SQLite returns the stored text
+    decoded_by_driver = bind.dialect.name == 'postgresql'
     for asset_id, raw in rows:
-        if isinstance(raw, str):
+        if isinstance(raw, str) and not decoded_by_driver:
             try:
                 raw = json.loads(raw)
             except ValueError:

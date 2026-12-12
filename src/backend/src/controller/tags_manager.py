@@ -167,12 +167,25 @@ class TagsManager(DeliveryMixin, SearchableAsset):
         # if tags_in_namespace:
         #     raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Namespace not empty. Delete tags first.")
         
-        # Read before the delete: the namespace's tags go with it
+        # The namespace's tags go with it, and their assignments with them, in this
+        # transaction: the foreign key on entity_tag_associations.tag_id has no ON
+        # DELETE, so PostgreSQL refuses the delete while any assignment exists (as for a
+        # tag, #1539). Read what carries them before that.
         carrying_assets = self._asset_ids_for_namespace(db, namespace_id)
+        tag_ids = [row[0] for row in db.query(TagDb.id).filter(TagDb.namespace_id == namespace_id).all()]
+        affected = []
+        if tag_ids:
+            affected = db.query(
+                EntityTagAssociationDb.entity_id, EntityTagAssociationDb.entity_type,
+            ).filter(EntityTagAssociationDb.tag_id.in_(tag_ids)).distinct().all()
+            db.query(EntityTagAssociationDb).filter(EntityTagAssociationDb.tag_id.in_(tag_ids)).delete(
+                synchronize_session=False,
+            )
         deleted_count = self._namespace_repo.remove(db, id=namespace_id)
         if deleted_count:
             db.commit()
             self._refresh_asset_search(db, carrying_assets)
+            self._refresh_tagged_search_entries(db, [tuple(row) for row in affected])
             return True
         return False
 
@@ -463,11 +476,14 @@ class TagsManager(DeliveryMixin, SearchableAsset):
             except Exception as e:
                 logger.warning(f"Search refresh after commit failed for {len(ids)} asset(s): {e}")
 
-        def _after_rollback(session: Session) -> None:
-            session.info.pop(self._PENDING_ASSET_REFRESH, None)
+        def _after_soft_rollback(session: Session, previous_transaction: Any) -> None:
+            # Only the outermost transaction: a savepoint rolled back later in the run (a
+            # failed refresh, change-log write or step) keeps the pending refreshes.
+            if previous_transaction.parent is None and not previous_transaction.nested:
+                session.info.pop(self._PENDING_ASSET_REFRESH, None)
 
         event.listen(db, "after_commit", _after_commit)
-        event.listen(db, "after_rollback", _after_rollback)
+        event.listen(db, "after_soft_rollback", _after_soft_rollback)
 
     def _asset_ids_for_namespace(self, db: Session, namespace_id: UUID) -> List[str]:
         """Assets carrying any tag of the namespace, once each."""

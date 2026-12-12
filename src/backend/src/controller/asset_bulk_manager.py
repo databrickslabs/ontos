@@ -182,61 +182,80 @@ class ImportResult(BaseModel):
     error_messages: List[str] = Field(default_factory=list)
 
 
-def _split_tag_cell(raw: str) -> List[str]:
-    """Split a tag cell on ``;``, except ``\\;`` (a ``;`` inside a value). ``\\\\`` is a
-    backslash; any other backslash is kept as it is, so older files read the same."""
-    entries: List[str] = []
+_TAG_CELL_ESCAPED = (";", "=", "\\")
+
+
+def _split_unescaped(raw: str, sep: str, maxsplit: int = -1) -> List[str]:
+    """Split on ``sep`` where it isn't escaped with a backslash. The escapes stay in the parts."""
+    parts: List[str] = []
     current: List[str] = []
     i = 0
     while i < len(raw):
         ch = raw[i]
-        if ch == "\\" and i + 1 < len(raw) and raw[i + 1] in (";", "\\"):
-            current.append(raw[i + 1])
+        if ch == "\\" and i + 1 < len(raw) and raw[i + 1] in _TAG_CELL_ESCAPED:
+            current.append(raw[i:i + 2])
             i += 2
             continue
-        if ch == ";":
-            entries.append("".join(current))
+        if ch == sep and (maxsplit < 0 or len(parts) < maxsplit):
+            parts.append("".join(current))
             current = []
         else:
             current.append(ch)
         i += 1
-    entries.append("".join(current))
-    return entries
+    parts.append("".join(current))
+    return parts
 
 
-def _escape_tag_value(value: str) -> str:
-    return value.replace("\\", "\\\\").replace(";", "\\;")
+def _unescape_tag_part(part: str) -> str:
+    r"""``\;``, ``\=`` and ``\\`` read as the character; any other backslash as itself."""
+    out: List[str] = []
+    i = 0
+    while i < len(part):
+        if part[i] == "\\" and i + 1 < len(part) and part[i + 1] in _TAG_CELL_ESCAPED:
+            out.append(part[i + 1])
+            i += 2
+        else:
+            out.append(part[i])
+            i += 1
+    return "".join(out)
+
+
+def _escape_tag_part(part: str) -> str:
+    return part.replace("\\", "\\\\").replace(";", "\\;").replace("=", "\\=")
 
 
 def _parse_tags(raw: Optional[str]) -> List[AssignedTagCreate]:
-    """Tag cell: ``;``-separated entries, each ``name`` or ``namespace/name``, optionally
+    r"""Tag cell: ``;``-separated entries, each ``name`` or ``namespace/name``, optionally
     ``=value``. An entry without ``=`` keeps the value stored on the asset (#1420). In a
-    value, ``\\;`` is a ``;`` and ``\\\\`` a backslash, as ``_format_tags`` writes them."""
+    name or a value, ``\;`` is a ``;``, ``\=`` a ``=`` and ``\\`` a backslash, as
+    ``_format_tags`` writes them; any other backslash reads as itself."""
     if not raw or not raw.strip():
         return []
     tags: List[AssignedTagCreate] = []
-    for entry in _split_tag_cell(raw):
-        fqn, has_value, value = entry.partition("=")
-        fqn = fqn.strip()
+    for entry in _split_unescaped(raw, ";"):
+        parts = _split_unescaped(entry, "=", maxsplit=1)
+        fqn = _unescape_tag_part(parts[0]).strip()
+        has_value = len(parts) == 2
         if not fqn:
             continue
         if fqn.startswith(TAG_NAMESPACE_SEPARATOR) or fqn.endswith(TAG_NAMESPACE_SEPARATOR):
             raise ValueError(f"Invalid tag '{fqn}': give both the namespace and the name around '/'.")
         tags.append(AssignedTagCreate(
             tag_fqn=fqn,
-            assigned_value=value.strip() if has_value else None,
+            assigned_value=_unescape_tag_part(parts[1]).strip() if has_value else None,
         ))
     return tags
 
 
 def _format_tags(tags: Optional[List[AssignedTag]]) -> str:
     """The inverse of ``_parse_tags``: a default-namespace tag by name, others as FQN.
-    A value's ``;`` and backslashes are escaped, so an export imports back unchanged
-    (surrounding spaces of a value are not kept)."""
+    ``;``, ``=`` and backslashes in names and values are escaped, so an export imports
+    back unchanged (surrounding spaces of a value are not kept)."""
     parts = []
     for tag in tags or []:
         name = tag.tag_name if tag.namespace_name == DEFAULT_NAMESPACE_NAME else tag.fully_qualified_name
-        parts.append(name if tag.assigned_value is None else f"{name}={_escape_tag_value(tag.assigned_value)}")
+        name = _escape_tag_part(name)
+        parts.append(name if tag.assigned_value is None else f"{name}={_escape_tag_part(tag.assigned_value)}")
     return ";".join(parts)
 
 

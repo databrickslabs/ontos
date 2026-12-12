@@ -356,3 +356,7 @@ class TestNamespaceRenameAndDelete:
 
         assert manager.delete_namespace(db_session, namespace_id=ns.id) is True
         assert [item.id for item in index.items] == [f'asset::{asset.id}']
+        assert tag.name not in str(index.last_for(asset.id).tags)
+        # The assignments go with the namespace's tags (the FK has no ON DELETE)
+        from src.db_models.tags import EntityTagAssociationDb
+        assert db_session.query(EntityTagAssociationDb).filter_by(tag_id=tag.id).count() == 0

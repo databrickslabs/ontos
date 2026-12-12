@@ -369,10 +369,20 @@ class EntityTagAssociationRepository(CRUDBase[EntityTagAssociationDb, BaseModel,
         return assigned_tags
 
     def get_assigned_tags_for_entities(self, db: Session, *, entity_ids: List[str], entity_type: str) -> dict:
-        """Batch-load tags for multiple entities. Returns {entity_id: [AssignedTag, ...]}."""
+        """Batch-load tags for multiple entities. Returns {entity_id: [AssignedTag, ...]}.
+
+        Reads in chunks of 500 ids, so a large export or reindex stays under the
+        database's bind-parameter limit."""
         if not entity_ids:
             return {}
-        results = (
+        results = []
+        for start in range(0, len(entity_ids), 500):
+            results.extend(self._assigned_tag_rows(db, entity_ids[start:start + 500], entity_type))
+        return self._tags_map(entity_ids, results)
+
+    @staticmethod
+    def _assigned_tag_rows(db: Session, entity_ids: List[str], entity_type: str) -> list:
+        return (
             db.query(
                 EntityTagAssociationDb.entity_id,
                 TagDb.id,
@@ -392,6 +402,9 @@ class EntityTagAssociationRepository(CRUDBase[EntityTagAssociationDb, BaseModel,
             )
             .all()
         )
+
+    @staticmethod
+    def _tags_map(entity_ids: List[str], results: list) -> dict:
         tags_map: dict = {eid: [] for eid in entity_ids}
         for row in results:
             fqn = f"{row.namespace_name}{TAG_NAMESPACE_SEPARATOR}{row.name}"

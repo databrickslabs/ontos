@@ -110,3 +110,11 @@ class TestTagCellEscaping:
         parsed = [(t.tag_fqn, t.assigned_value) for t in _parse_tags(r'pii;path=C:\dir;k=v')]
 
         assert parsed == [('pii', None), ('path', r'C:\dir'), ('k', 'v')]
+
+    def test_round_trip_keeps_a_legacy_name_with_separators(self):
+        from src.controller.asset_bulk_manager import _format_tags, _parse_tags
+
+        cell = _format_tags([self._tag('a;b=c', 'v=1'), self._tag('plain', None)])
+        parsed = [(t.tag_fqn, t.assigned_value) for t in _parse_tags(cell)]
+
+        assert parsed == [('a;b=c', 'v=1'), ('plain', None)]

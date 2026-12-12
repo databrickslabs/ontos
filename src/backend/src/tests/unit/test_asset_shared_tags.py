@@ -254,3 +254,28 @@ def test_create_refuses_an_uncreatable_tag_name_before_writing(db_session, asset
             current_user_id='alice@example.com',
         )
     assert db_session.query(AssetDb).filter_by(name='spaced2').count() == 0
+
+
+def test_batch_tag_read_goes_in_chunks_of_500(db_session, asset_type, default_namespace, monkeypatch):
+    from src.repositories.tags_repository import entity_tag_repo
+
+    asset = AssetsManager().create_asset(
+        db_session,
+        asset_in=AssetCreate(name='chunked', asset_type_id=asset_type.id, tags=[{'tag_fqn': 'default/chunky'}]),
+        current_user_id='alice@example.com',
+    )
+    sizes = []
+    original = type(entity_tag_repo)._assigned_tag_rows
+
+    def recording(db, ids, entity_type):
+        sizes.append(len(ids))
+        return original(db, ids, entity_type)
+
+    monkeypatch.setattr(type(entity_tag_repo), '_assigned_tag_rows', staticmethod(recording))
+    ids = [str(asset.id)] + [str(uuid.uuid4()) for _ in range(1100)]
+
+    tags = entity_tag_repo.get_assigned_tags_for_entities(db_session, entity_ids=ids, entity_type='asset')
+
+    assert sizes == [500, 500, 101]
+    assert [t.tag_name for t in tags[str(asset.id)]] == ['chunky']
+    assert len(tags) == 1101

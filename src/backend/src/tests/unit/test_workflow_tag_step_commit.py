@@ -120,3 +120,18 @@ def test_remove_step_flushes_and_refreshes_the_asset_entry_without_committing(
     db_session.commit()
 
     assert refreshed == [[str(asset.id)]]
+
+
+def test_a_savepoint_rolled_back_later_keeps_the_pending_refresh(db_session, asset, pii, refreshed):
+    result = AssignTagStepHandler(db_session, {'key': pii.name, 'value': None}).execute(_context(asset))
+    assert result.passed, result.error
+
+    # A later savepoint in the same run fails and is rolled back; the run still commits
+    try:
+        with db_session.begin_nested():
+            raise RuntimeError('a later step failed')
+    except RuntimeError:
+        pass
+    db_session.commit()
+
+    assert refreshed == [[str(asset.id)]]

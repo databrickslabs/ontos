@@ -363,16 +363,18 @@ export default function AssetExplorerView() {
       id: 'tags',
       header: t('common:labels.tags'),
       cell: ({ row }) => {
-        const tags = (row.original.tags ?? []).map((tag) => (
-          tag.assigned_value ? `${tag.tag_name}: ${tag.assigned_value}` : tag.tag_name
-        ));
+        // Keyed by FQN: two namespaces can hold a tag with the same name
+        const tags = (row.original.tags ?? []).map((tag) => ({
+          key: tag.fully_qualified_name || String(tag.tag_id),
+          label: tag.assigned_value ? `${tag.tag_name}: ${tag.assigned_value}` : tag.tag_name,
+        }));
         if (tags.length === 0) return <span className="text-muted-foreground">-</span>;
         const visible = tags.slice(0, 2);
         const overflow = tags.slice(2);
         return (
           <div className="flex flex-wrap gap-1">
             {visible.map((tag) => (
-              <Badge key={tag} variant="secondary" className="text-xs">{tag}</Badge>
+              <Badge key={tag.key} variant="secondary" className="text-xs">{tag.label}</Badge>
             ))}
             {overflow.length > 0 && (
               <TooltipProvider>
@@ -382,7 +384,7 @@ export default function AssetExplorerView() {
                   </TooltipTrigger>
                   <TooltipContent side="top" className="flex flex-col gap-1">
                     {overflow.map((tag) => (
-                      <Badge key={tag} variant="secondary" className="text-xs">{tag}</Badge>
+                      <Badge key={tag.key} variant="secondary" className="text-xs">{tag.label}</Badge>
                     ))}
                   </TooltipContent>
                 </Tooltip>

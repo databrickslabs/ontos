@@ -261,8 +261,6 @@ class DeliveryService:
         self._notifications_manager = notifications_manager
         # Sync All runs one at a time; auto-commit waits while one runs (#259)
         self._sync_lock = threading.Lock()
-        # The files the last Sync All deleted as orphans (repository paths)
-        self._last_sync_orphans: set = set()
     
     @property
     def is_syncing(self) -> bool:
@@ -270,7 +268,10 @@ class DeliveryService:
 
     @property
     def last_sync_orphans(self) -> set:
-        return set(self._last_sync_orphans)
+        """The files Sync All deleted as orphans since the last push."""
+        if not self._git_service or not self._git_service.is_cloned:
+            return set()
+        return set(self._git_service.orphans())
 
     def set_git_service(self, git_service: 'GitService') -> None:
         """Set the Git service for indirect mode."""
@@ -374,7 +375,7 @@ class DeliveryService:
                 if not file_model.ONE_FILE_PER_RECORD:
                     continue
                 self._sync_type(db, file_model, fetcher, result)
-            self._last_sync_orphans = set(result.deleted)
+            self._git_service.record_orphans(result.deleted)
             logger.info("Sync All: %d written, %d unchanged, %d deleted, %d errors",
                         len(result.written), result.unchanged, len(result.deleted), len(result.errors))
             return result

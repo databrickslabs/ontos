@@ -274,6 +274,7 @@
       "pullError": "Failed to pull changes",
       "pullSuccess": "Repository updated",
       "syncSuccess": "Sync complete",
+      "syncPartial": "Sync finished with errors",
       "syncSummary": "{{written}} written, {{unchanged}} unchanged, {{deleted}} orphaned deleted, {{errors}} failed",
       "syncError": "Failed to sync",
       "pushError": "Failed to push changes",

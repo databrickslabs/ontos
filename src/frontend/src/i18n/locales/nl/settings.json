@@ -274,6 +274,7 @@
       "pullError": "Kon wijzigingen niet pullen",
       "pullSuccess": "Repository bijgewerkt",
       "syncSuccess": "Synchronisatie voltooid",
+      "syncPartial": "Synchronisatie voltooid met fouten",
       "syncSummary": "{{written}} geschreven, {{unchanged}} ongewijzigd, {{deleted}} verweesde verwijderd, {{errors}} mislukt",
       "syncError": "Synchroniseren mislukt",
       "pushError": "Kon wijzigingen niet pushen",

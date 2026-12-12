@@ -11,6 +11,7 @@ with ``EACCES``. In that case the working copy lives on local disk
 app exports is also written to ``{volume}/git-export/`` with the Files API.
 """
 
+import json
 import os
 import tempfile
 from dataclasses import dataclass, field
@@ -581,6 +582,8 @@ class GitService:
             
             origin.push(self._settings.GIT_BRANCH)
             self._last_sync = datetime.utcnow()
+            # Pushed: the deletions are in the remote's history now
+            self._clear_orphans()
             
             logger.info(f"Successfully committed and pushed changes: {commit_message}")
             return self.get_status()
@@ -592,6 +595,35 @@ class GitService:
                 clone_status=self._clone_status,
                 error_message=str(e)
             )
+
+    # The files Sync All deleted as orphans, kept with the working copy until a push
+    ORPHANS_FILE = 'ontos-orphans.json'
+
+    def record_orphans(self, paths: List[str]) -> None:
+        """Add ``paths`` to the orphans Sync All deleted (kept in ``.git``, so not
+        exported, and across restarts) until the next push."""
+        if not self.is_cloned or not paths:
+            return
+        target = Path(self._repo.git_dir) / self.ORPHANS_FILE
+        try:
+            target.write_text(json.dumps(sorted(set(self.orphans()) | set(paths))))
+        except OSError:
+            logger.warning("Could not record the orphaned files", exc_info=True)
+
+    def orphans(self) -> List[str]:
+        """The repository paths Sync All deleted as orphans since the last push."""
+        if not self.is_cloned:
+            return []
+        try:
+            return list(json.loads((Path(self._repo.git_dir) / self.ORPHANS_FILE).read_text()))
+        except (OSError, ValueError):
+            return []
+
+    def _clear_orphans(self) -> None:
+        try:
+            (Path(self._repo.git_dir) / self.ORPHANS_FILE).unlink(missing_ok=True)
+        except OSError:
+            logger.warning("Could not clear the orphaned files", exc_info=True)
 
     def save_yaml(
         self,

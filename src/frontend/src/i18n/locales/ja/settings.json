@@ -267,6 +267,7 @@
       "pullError": "変更のプルに失敗しました",
       "pullSuccess": "リポジトリを更新しました",
       "syncSuccess": "同期が完了しました",
+      "syncPartial": "同期はエラーありで終了しました",
       "syncSummary": "書き込み {{written}} 件、変更なし {{unchanged}} 件、孤立ファイル削除 {{deleted}} 件、失敗 {{errors}} 件",
       "syncError": "同期に失敗しました",
       "pushError": "変更のプッシュに失敗しました",

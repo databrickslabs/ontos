@@ -267,6 +267,7 @@
       "pullError": "Impossibile eseguire il pull delle modifiche",
       "pullSuccess": "Repository aggiornato",
       "syncSuccess": "Sincronizzazione completata",
+      "syncPartial": "Sincronizzazione completata con errori",
       "syncSummary": "{{written}} scritti, {{unchanged}} invariati, {{deleted}} orfani eliminati, {{errors}} non riusciti",
       "syncError": "Sincronizzazione non riuscita",
       "pushError": "Impossibile eseguire il push delle modifiche",

@@ -267,6 +267,7 @@
       "pullError": "Änderungen konnten nicht abgerufen werden",
       "pullSuccess": "Repository aktualisiert",
       "syncSuccess": "Synchronisierung abgeschlossen",
+      "syncPartial": "Synchronisierung mit Fehlern abgeschlossen",
       "syncSummary": "{{written}} geschrieben, {{unchanged}} unverändert, {{deleted}} verwaiste gelöscht, {{errors}} fehlgeschlagen",
       "syncError": "Synchronisierung fehlgeschlagen",
       "pushError": "Änderungen konnten nicht übertragen werden",

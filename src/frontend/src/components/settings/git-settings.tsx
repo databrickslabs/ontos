@@ -264,7 +264,9 @@ export default function GitSettings() {
         throw new Error(detailText(data.detail, 'Failed to sync'));
       }
       toast({
-        title: t('settings:git.messages.syncSuccess', 'Sync complete'),
+        title: data.errors > 0
+          ? t('settings:git.messages.syncPartial', 'Sync finished with errors')
+          : t('settings:git.messages.syncSuccess', 'Sync complete'),
         description: t(
           'settings:git.messages.syncSummary',
           '{{written}} written, {{unchanged}} unchanged, {{deleted}} orphaned deleted, {{errors}} failed',

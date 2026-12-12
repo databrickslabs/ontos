@@ -267,6 +267,7 @@
       "pullError": "No se pudieron extraer los cambios",
       "pullSuccess": "Repositorio actualizado",
       "syncSuccess": "Sincronización completada",
+      "syncPartial": "Sincronización finalizada con errores",
       "syncSummary": "{{written}} escritos, {{unchanged}} sin cambios, {{deleted}} huérfanos eliminados, {{errors}} con error",
       "syncError": "Error al sincronizar",
       "pushError": "No se pudieron enviar los cambios",

@@ -274,6 +274,7 @@
       "pullError": "Falha ao baixar as alterações",
       "pullSuccess": "Repositório atualizado",
       "syncSuccess": "Sincronização concluída",
+      "syncPartial": "Sincronização concluída com erros",
       "syncSummary": "{{written}} gravados, {{unchanged}} inalterados, {{deleted}} órfãos excluídos, {{errors}} com falha",
       "syncError": "Falha ao sincronizar",
       "pushError": "Falha ao enviar as alterações",

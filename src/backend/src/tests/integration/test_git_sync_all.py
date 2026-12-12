@@ -239,3 +239,21 @@ def test_the_sync_route_answers_409_while_a_sync_runs(client, service, monkeypat
 
     assert response.status_code == 409
     assert response.json()['detail']['code'] == 'git_sync_in_progress'
+
+
+def test_the_orphans_are_kept_across_restarts_and_syncs_until_a_push(service, cloned, records, db_session):
+    first = service.sync_all(db_session)
+    # A restart: a new service on the same working copy, and a second sync that deletes nothing
+    restarted = DeliveryService(settings=SimpleNamespace(), git_service=GitService(cloned._settings))
+    again = restarted.sync_all(db_session)
+
+    assert again.deleted == []
+    assert restarted.last_sync_orphans == set(first.deleted)
+    # Not an exported file
+    assert 'ontos-orphans.json' not in {p.name for p in cloned.repo_dir.rglob('*') if '.git' not in p.parts}
+
+    subprocess.run(['git', 'config', 'core.hooksPath', '/dev/null'], cwd=cloned.repo_dir, check=True)
+    subprocess.run(['git', 'config', 'user.email', 'o@example.com'], cwd=cloned.repo_dir, check=True)
+    subprocess.run(['git', 'config', 'user.name', 'o'], cwd=cloned.repo_dir, check=True)
+    assert cloned.commit_and_push('sync').error_message is None
+    assert restarted.last_sync_orphans == set()

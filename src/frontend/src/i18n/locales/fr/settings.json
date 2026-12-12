@@ -267,6 +267,7 @@
       "pullError": "Échec de la récupération des modifications",
       "pullSuccess": "Dépôt mis à jour",
       "syncSuccess": "Synchronisation terminée",
+      "syncPartial": "Synchronisation terminée avec des erreurs",
       "syncSummary": "{{written}} écrits, {{unchanged}} inchangés, {{deleted}} orphelins supprimés, {{errors}} en échec",
       "syncError": "Échec de la synchronisation",
       "pushError": "Échec de l'envoi des modifications",

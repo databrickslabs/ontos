@@ -106,6 +106,23 @@ describe('GitSettings', () => {
     expect(globalThis.fetch).toHaveBeenCalledWith('/api/settings/git/sync', { method: 'POST' });
   });
 
+  it('says a sync with failed records finished with errors', async () => {
+    respond({
+      '/api/settings': settings,
+      '/api/settings/git/status': {
+        body: { clone_status: 'cloned', pending_changes_count: 0, changed_files: [] },
+      },
+      '/api/settings/git/sync': { body: { written: 1, unchanged: 0, deleted: 0, errors: 2 } },
+    });
+
+    render(<GitSettings />);
+    fireEvent.click(await screen.findByRole('button', { name: /Sincronizar tudo/ }));
+
+    await waitFor(() => expect(toast).toHaveBeenCalledWith(expect.objectContaining({
+      title: 'Sincronização concluída com erros', variant: 'destructive',
+    })));
+  });
+
   it('disables Sync All until the repository is cloned', async () => {
     respond({
       '/api/settings': settings,

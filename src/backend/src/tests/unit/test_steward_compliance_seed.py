@@ -105,7 +105,7 @@ def test_a_yaml_seeded_row_without_concept_grants_matches():
 
 def test_features_a_row_lacks_are_not_compared():
     mig = _migration()
-    row = {k: v for k, v in mig.SEEDED_DEFINITIONS[0].items() if v != 'None'}
+    row = {k: v for k, v in mig.SEEDED_DEFINITIONS[0].items() if k != 'data-catalog'}
 
     assert mig.matches_seeded_definition(row)
 
@@ -156,6 +156,23 @@ def test_keys_other_migrations_add_still_match(extra):
         assert mig.matches_seeded_definition({**row, **extra})
 
 
+@pytest.mark.parametrize('value', [[], {'x': 1}, 3])
+def test_a_malformed_value_for_a_key_owned_elsewhere_is_not_matched(value):
+    row = {**_pre_1537_yaml_row(), 'authority-resolution': value}
+
+    assert not _migration().matches_seeded_definition(row)
+
+
+@pytest.mark.parametrize('level', ['Full', 'Admin'])
+def test_upgrade_leaves_compliance_above_the_grant_alone_without_logging(level, caplog):
+    row = {**_pre_1537_yaml_row(), 'compliance': level}
+    with caplog.at_level(logging.WARNING, logger='alembic.runtime.migration'):
+        stored = _upgrade_only(row)
+
+    assert stored['compliance'] == level
+    assert caplog.text == ''
+
+
 def test_authority_resolution_above_ak4s_level_is_an_admins_change():
     mig = _migration()
     row = {**_pre_1537_yaml_row(), 'authority-resolution': 'Admin'}
@@ -176,14 +193,22 @@ def _ak4_stand_in(conn):
 
 
 def _upgrade_with_ak4_first(row):
+    return _run(row, ak4_first=True)
+
+
+def _upgrade_only(row):
+    return _run(row, ak4_first=False)
+
+
+def _run(row, *, ak4_first):
     engine = create_engine('sqlite://')
     with engine.begin() as conn:
         conn.execute(text("CREATE TABLE app_roles (id TEXT PRIMARY KEY, name TEXT, feature_permissions TEXT)"))
         conn.execute(text("INSERT INTO app_roles VALUES ('s1', 'Data Steward', :fp)"), {'fp': json.dumps(row)})
         with Operations.context(MigrationContext.configure(conn)):
-            if _AK4.exists():
+            if ak4_first and _AK4.exists():
                 _load(_AK4).upgrade()
-            else:
+            elif ak4_first:
                 _ak4_stand_in(conn)
             _migration().upgrade()
         return json.loads(conn.execute(text("SELECT feature_permissions FROM app_roles")).scalar_one())

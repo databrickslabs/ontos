@@ -42,6 +42,8 @@ logger = logging.getLogger('alembic.runtime.migration')
 ROLE_NAME = 'Data Steward'
 GRANT_FEATURE = 'compliance'
 GRANT_LEVEL = 'Read/Write'
+# Levels at or above the grant (features.ACCESS_LEVEL_ORDER): a row already there needs nothing.
+_AT_OR_ABOVE_GRANT = frozenset({'Read/Write', 'Full', 'Admin'})
 
 # Concept grants of ac1/ac2 (semantic-models, term-mapping), applied on top of each seed.
 _CONCEPT_GRANTS = {'semantic-models': 'Read/Write', 'term-mapping': 'Read/Write'}
@@ -84,7 +86,7 @@ def _owned_elsewhere(feature: str, level: object) -> bool:
     if feature not in _OWNED_ELSEWHERE:
         return False
     levels = _OWNED_ELSEWHERE[feature]
-    return levels is None or level in levels
+    return levels is None or (isinstance(level, str) and level in levels)
 
 
 def _with_concept_grants(seed: Dict[str, str]) -> Dict[str, str]:
@@ -148,7 +150,7 @@ def upgrade() -> None:
                 role_id,
             )
             continue
-        if current.get(GRANT_FEATURE) == GRANT_LEVEL:
+        if current.get(GRANT_FEATURE) in _AT_OR_ABOVE_GRANT:
             continue
         if not matches_seeded_definition(current):
             logger.warning(

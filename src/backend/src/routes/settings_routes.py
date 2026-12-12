@@ -30,6 +30,7 @@ from ..models.settings import HandleRoleRequest
 from ..models.notifications import Notification, NotificationType
 from ..controller.notifications_manager import NotificationsManager
 from ..common.config import get_settings
+from ..common.git import GIT_PUSH_CONFLICT
 from ..common.sanitization import coerce_hex_color, sanitize_markdown_input
 from ..common.search_config_loader import get_search_config_loader
 from ..common.authorization import (
@@ -1428,10 +1429,21 @@ async def push_git_repository(
     try:
         from ..common.git import get_git_service
         git_service = get_git_service()
-        result = git_service.commit_and_push(commit_message)
+        from starlette.concurrency import run_in_threadpool
+        # Network round trips (ls-remote, pull, push): off the event loop
+        result = await run_in_threadpool(git_service.commit_and_push, commit_message)
         
         if result.error_message and "No changes to commit" not in result.error_message:
             details["error"] = result.error_message
+            if result.error_code:
+                # A conflict with the remote branch is 409; the UI shows the coded text
+                details["error_code"] = result.error_code
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT if result.error_code == GIT_PUSH_CONFLICT
+                    else status.HTTP_400_BAD_REQUEST,
+                    detail={"code": result.error_code, "message": result.error_message,
+                            "params": result.error_params or {}},
+                )
             raise HTTPException(status_code=400, detail=result.error_message)
         
         success = True

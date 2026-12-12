@@ -289,7 +289,9 @@
     "volumeSyncWarningTitle": "ボリュームに書き込まれなかったエクスポート",
     "errors": {
       "git_volume_invalid": "ボリューム設定「{{value}}」は Unity Catalog のボリュームを指していません。/Volumes/<catalog>/<schema>/<volume>、<catalog>.<schema>.<volume>、または一般設定でカタログとスキーマを指定したうえでボリューム名を使用してください。",
-      "git_volume_sync_failed": "{{path}} をボリュームに書き込めませんでした。変更はリポジトリにあり、通常どおりプッシュされます。アプリがボリュームに書き込めること（WRITE VOLUME）を確認してください。"
+      "git_volume_sync_failed": "{{path}} をボリュームに書き込めませんでした。変更はリポジトリにあり、通常どおりプッシュされます。アプリがボリュームに書き込めること（WRITE VOLUME）を確認してください。",
+      "git_push_conflict": "リモートブランチ {{branch}} に、{{files}} へのローカルの変更と競合する変更があります。何もプッシュされておらず、変更は保留中のままです。リモートリポジトリで競合を解決してから、もう一度プッシュしてください。",
+      "git_push_rejected": "リモートが {{branch}} へのプッシュを拒否しました。変更は保留中のままです。ブランチがアプリからのプッシュを受け付けるか確認してください。"
     },
     "removeTokenButton": "保存済みのトークンを削除"
   },

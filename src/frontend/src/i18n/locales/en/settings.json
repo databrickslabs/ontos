@@ -296,7 +296,9 @@
     "volumeSyncWarningTitle": "Export not written to the volume",
     "errors": {
       "git_volume_invalid": "The volume setting \"{{value}}\" doesn't name a Unity Catalog volume. Use /Volumes/<catalog>/<schema>/<volume>, <catalog>.<schema>.<volume>, or a volume name with the catalog and schema set in the general settings.",
-      "git_volume_sync_failed": "{{path}} couldn't be written to the volume. The change is in the repository and is pushed as usual; check that the app can write to the volume (WRITE VOLUME)."
+      "git_volume_sync_failed": "{{path}} couldn't be written to the volume. The change is in the repository and is pushed as usual; check that the app can write to the volume (WRITE VOLUME).",
+      "git_push_conflict": "The remote branch {{branch}} has changes that conflict with the local changes to {{files}}. Nothing was pushed and the changes are still pending. Resolve the conflict in the remote repository, then push again.",
+      "git_push_rejected": "The remote refused the push to {{branch}}. The changes are still pending; check that the branch accepts pushes from the app."
     },
     "removeTokenButton": "Remove saved token"
   },

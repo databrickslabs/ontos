@@ -2,7 +2,7 @@ import json
 import uuid
 from uuid import uuid4
 from datetime import datetime, timezone
-from typing import Dict, List, Optional, Any, Set
+from typing import Dict, List, Optional, Any, Set, Tuple
 import os
 from pathlib import Path
 
@@ -7701,13 +7701,32 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
         owning-team member of any version). On top of the list, another user's
         personal draft (see :meth:`_is_others_personal_draft`) is never readable.
         """
+        return self._readable_and_elevated(
+            db, contracts, is_admin=is_admin, caller_email=caller_email,
+            caller_team_ids=caller_team_ids,
+        )[0]
+
+    def _readable_and_elevated(
+        self,
+        db,
+        contracts,
+        *,
+        is_admin: bool,
+        caller_email: Optional[str],
+        caller_team_ids: Optional[Set[str]],
+    ) -> Tuple[list, Set[str]]:
+        """:meth:`readable_contracts`, and the family ids it found the caller elevated for.
+
+        The set is computed only when a candidate isn't published (empty for an
+        admin, or when every candidate is published: published rows need no elevation).
+        """
         if is_admin:
-            return list(contracts)
+            return list(contracts), set()
         candidates = [
             c for c in contracts if not self._is_others_personal_draft(c, caller_email)
         ]
         if all(self._visible_to_non_admin(c, set()) for c in candidates):
-            return candidates
+            return candidates, set()
         family_ids = {c.version_family_id or c.id for c in candidates}
         family_rows = db.query(DataContractDb).filter(
             DataContractDb.version_family_id.in_(family_ids)
@@ -7716,7 +7735,7 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
         elevated = self._elevated_contract_families(
             db, family_rows, caller_email=caller_email, caller_team_ids=caller_team_ids
         )
-        return [c for c in candidates if self._visible_to_non_admin(c, elevated)]
+        return [c for c in candidates if self._visible_to_non_admin(c, elevated)], elevated
 
     def can_read_contract(
         self,
@@ -7735,6 +7754,36 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
             caller_email=caller_email,
             caller_team_ids=caller_team_ids,
         ))
+
+    def latest_readable_version(
+        self,
+        db,
+        family_id: str,
+        *,
+        is_admin: bool,
+        caller_email: Optional[str],
+        caller_team_ids: Optional[Set[str]],
+    ):
+        """The family's "latest" version among those the caller may read by id.
+
+        ``None`` when the family is empty or the caller can read none of it.
+        The candidates are :meth:`readable_contracts` (the by-id read rule, #1372);
+        the pick is the role-aware rank of :func:`collapse_by_family`, with the
+        in-flight versions first for an admin or a caller elevated for the family.
+        """
+        from src.common.version_visibility import collapse_by_family
+
+        family = data_contract_repo.get_family_versions(db, family_id=family_id, is_admin=True)
+        # The same elevation as the read rule: judged once, on the same rows. When
+        # every readable row is published it isn't computed, and isn't needed: both
+        # rank tables put active before deprecated.
+        rows, elevated = self._readable_and_elevated(
+            db, family, is_admin=is_admin, caller_email=caller_email, caller_team_ids=caller_team_ids
+        )
+        if not rows:
+            return None
+        reps = collapse_by_family(rows, elevated_family_ids=elevated, is_admin=is_admin)
+        return reps[0] if reps else None
 
     def _query_contracts(
         self,

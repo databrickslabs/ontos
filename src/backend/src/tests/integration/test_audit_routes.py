@@ -108,3 +108,45 @@ class TestAuditRoutes:
         assert len(rows) == 1
         assert rows[0]["entity_id"] == "change-log-a"
         assert rows[0]["action"] == "CREATE"
+
+
+class TestAuditTrailFilters:
+    """Read hiding, action-type buckets and the feature list on GET /api/audit."""
+
+    @pytest.fixture
+    def mixed_entries(self, db_session: Session):
+        entries = [
+            AuditLogDb(username='alice@example.com', feature='audit-test-filters',
+                       action='CREATE', success=True, details={'n': 1}),
+            AuditLogDb(username='alice@example.com', feature='audit-test-filters',
+                       action='GET_ALL_ENTITY_RELATIONSHIPS', success=True, details={'n': 2}),
+            AuditLogDb(username='bob@example.com', feature='audit_test_filters',
+                       action='HANDLE_REQUEST', success=True, details={'n': 3}),
+        ]
+        db_session.add_all(entries)
+        db_session.flush()
+        return entries
+
+    def test_reads_hidden_when_include_reads_false(self, client: TestClient, mixed_entries):
+        response = client.get("/api/audit?feature=audit-test-filters&include_reads=false")
+        assert response.status_code == 200
+        assert _details(response.json()["items"]) == [1, 3]
+
+    def test_reads_included_by_default(self, client: TestClient, mixed_entries):
+        response = client.get("/api/audit?feature=audit-test-filters")
+        assert _details(response.json()["items"]) == [1, 2, 3]
+
+    def test_action_type_filter(self, client: TestClient, mixed_entries):
+        response = client.get("/api/audit?feature=audit-test-filters&action_type=approve")
+        assert _details(response.json()["items"]) == [3]
+
+    def test_invalid_action_type_rejected(self, client: TestClient):
+        response = client.get("/api/audit?action_type=read")
+        assert response.status_code == 422
+
+    def test_features_endpoint_lists_normalised_features(self, client: TestClient, mixed_entries):
+        response = client.get("/api/audit/features")
+        assert response.status_code == 200
+        features = response.json()
+        assert "audit-test-filters" in features
+        assert "audit_test_filters" not in features

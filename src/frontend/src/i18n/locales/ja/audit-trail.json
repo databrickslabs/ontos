@@ -7,9 +7,8 @@
     "username": "ユーザー名",
     "usernamePlaceholder": "ユーザー名でフィルタ",
     "feature": "機能",
-    "featurePlaceholder": "機能でフィルタ",
+    "allFeatures": "すべての機能",
     "action": "アクション",
-    "actionPlaceholder": "アクションでフィルタ",
     "success": "成功",
     "successOptions": {
       "all": "すべて",
@@ -18,7 +17,15 @@
     },
     "applyButton": "フィルタを適用",
     "clearButton": "フィルタをクリア",
-    "exportButton": "CSVにエクスポート"
+    "exportButton": "CSVにエクスポート",
+    "includeReads": "読み取りを含める",
+    "actionOptions": {
+      "all": "すべてのアクション",
+      "create": "作成",
+      "update": "更新",
+      "approve": "承認",
+      "delete": "削除"
+    }
   },
   "results": {
     "title": "監査ログ",

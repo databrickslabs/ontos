@@ -133,9 +133,7 @@ class ProcessWorkflowRepository:
         from src.common.workflow_scope import SCOPE_DOMAIN, merge_scopes, with_ancestor_domains, workflow_in_scope
 
         event_scopes = merge_scopes(scopes, scope_type, scope_id)
-        if scope_id and str(scope_type or "").lower() == SCOPE_DOMAIN:
-            # An explicit domain is in its ancestors' scope too (resolved scopes already are).
-            event_scopes = with_ancestor_domains(db, event_scopes)
+        expanded = []  # the ancestor walk, once, only when a candidate is scoped to a domain
         workflows = (
             db.query(ProcessWorkflowDb)
             .options(joinedload(ProcessWorkflowDb.steps))
@@ -160,7 +158,13 @@ class ProcessWorkflowRepository:
                 # Check the scope when the event's is known
                 if event_scopes is not None:
                     scope_config = json.loads(wf.scope_config) if wf.scope_config else {}
-                    if not workflow_in_scope(scope_config, event_scopes):
+                    have = event_scopes
+                    if isinstance(scope_config, dict) and str(scope_config.get("type") or "").lower() == SCOPE_DOMAIN:
+                        # A domain scope covers its subtree: the entity's domains count with their ancestors.
+                        if not expanded:
+                            expanded.append(with_ancestor_domains(db, event_scopes))
+                        have = expanded[0]
+                    if not workflow_in_scope(scope_config, have):
                         continue
                 
                 matching.append(wf)

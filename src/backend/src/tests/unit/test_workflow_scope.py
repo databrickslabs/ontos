@@ -287,3 +287,29 @@ class TestDomainSubtree:
         db_session.get(DataDomain, a).parent_id = b  # bad data: a <-> b
         db_session.commit()
         assert with_ancestor_domains(db_session, {"domain": {b}})["domain"] == {a, b}
+
+    def test_given_scopes_and_a_new_child_domains_payload_count_with_their_ancestors(self, db_session):
+        """Isaac review: scopes passed in on the event are expanded too; a domain that isn't stored yet
+        (before_create) is in its payload parent's subtree."""
+        root = _domain(db_session, "root")
+        child = _domain(db_session, "child", root)
+        _workflow(db_session, "root scoped", {"type": "domain", "ids": [root]})
+        assert _names(db_session, scopes={"domain": {child}}) == ["root scoped"]
+        _workflow(db_session, "root domains", {"type": "domain", "ids": [root]}, entity_types=("domain",))
+        new = resolve_entity_scopes(db_session, EntityType.DOMAIN, str(uuid.uuid4()), {"parent_id": child})
+        assert _names(db_session, entity_type=EntityType.DOMAIN, scopes=new) == ["root domains"]
+
+    def test_a_failed_parent_lookup_keeps_the_direct_domains_and_the_transaction(self, db_session, monkeypatch):
+        from src.common import workflow_scope
+        from src.db_models.data_domains import DataDomain
+        root = _domain(db_session, "root")
+        real = db_session.query
+
+        def query(*args, **kw):
+            if args and getattr(args[0], "class_", None) is DataDomain:
+                raise RuntimeError("lookup failed")
+            return real(*args, **kw)
+        monkeypatch.setattr(db_session, "query", query)
+        assert workflow_scope.with_ancestor_domains(db_session, {"domain": {"x"}}) == {"domain": {"x"}}
+        monkeypatch.setattr(db_session, "query", real)
+        assert db_session.get(DataDomain, root) is not None  # the session still works

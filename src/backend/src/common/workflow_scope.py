@@ -124,7 +124,8 @@ def resolve_entity_scopes(
     if not entity_id:
         return scopes if hinted else None
     if entity_type == EntityType.DOMAIN:
-        add(SCOPE_DOMAIN, [entity_id])
+        # A domain being created (or one deleted already) names its parent in the payload.
+        add(SCOPE_DOMAIN, [entity_id] + _ids((entity_data or {}).get("parent_id") or (entity_data or {}).get("parentId")))
     elif entity_type == EntityType.PROJECT:
         add(SCOPE_PROJECT, [entity_id])
     if entity_type in _DOMAIN_ENTITY_TYPES:
@@ -153,7 +154,7 @@ def resolve_entity_scopes(
             stored = False
     if not stored and not hinted:
         return None  # e.g. an on_delete after the delete: the scope can't be told
-    return with_ancestor_domains(db, scopes)
+    return scopes
 
 
 # Bounds the walk up the domain tree (a parent_id cycle in bad data ends there too).
@@ -162,7 +163,9 @@ _MAX_DOMAIN_DEPTH = 50
 
 def with_ancestor_domains(db: Session, scopes: Optional[Dict[str, Set[str]]]) -> Optional[Dict[str, Set[str]]]:
     """``scopes`` with every ancestor of its domains added: a workflow scoped to a domain applies to the
-    entities of its child domains, at any depth. A lookup failure keeps the scopes as they are."""
+    entities of its child domains, at any depth. ``get_for_trigger`` and the fail-closed gate fallback call
+    it when a candidate is scoped to a domain. The lookup runs in a savepoint; a failure keeps the scopes as
+    they are (logged), without aborting the caller's transaction."""
     if not scopes or not scopes.get(SCOPE_DOMAIN):
         return scopes
     from src.db_models.data_domains import DataDomain
@@ -170,14 +173,18 @@ def with_ancestor_domains(db: Session, scopes: Optional[Dict[str, Set[str]]]) ->
     seen = set(scopes[SCOPE_DOMAIN])
     frontier = set(seen)
     try:
-        for _ in range(_MAX_DOMAIN_DEPTH):
-            parents = {str(p) for (p,) in db.query(DataDomain.parent_id).filter(
-                DataDomain.id.in_(list(frontier)), DataDomain.parent_id.isnot(None)).all()} - seen
-            if not parents:
-                break
-            seen |= parents
-            frontier = parents
-    except Exception as e:  # pragma: no cover - a failed lookup must not break the trigger
+        with db.begin_nested():
+            for _ in range(_MAX_DOMAIN_DEPTH):
+                parents = {str(p) for (p,) in db.query(DataDomain.parent_id).filter(
+                    DataDomain.id.in_(list(frontier)), DataDomain.parent_id.isnot(None)).all()} - seen
+                if not parents:
+                    break
+                seen |= parents
+                frontier = parents
+            else:
+                logger.warning("Domain tree deeper than %d levels above %s: higher ancestors not checked",
+                               _MAX_DOMAIN_DEPTH, sorted(scopes[SCOPE_DOMAIN]))
+    except Exception as e:
         logger.warning("Could not resolve the parent domains of %s: %s", sorted(scopes[SCOPE_DOMAIN]), e)
         return scopes
     out = {k: set(v) for k, v in scopes.items()}

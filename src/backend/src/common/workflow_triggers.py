@@ -1505,7 +1505,9 @@ def _gate_in_scope(db: Session, event: TriggerEvent, scope_config: Optional[str]
     """For the fail-closed fallback: leave out a gate whose scope the entity is known to be outside (#1118).
     When the scope can't be read or told, the gate stays (fail closed)."""
     import json
-    from src.common.workflow_scope import resolve_entity_scopes, workflow_in_scope
+    from src.common.workflow_scope import (
+        SCOPE_DOMAIN, resolve_entity_scopes, with_ancestor_domains, workflow_in_scope,
+    )
 
     try:
         config = json.loads(scope_config) if scope_config else None
@@ -1515,6 +1517,8 @@ def _gate_in_scope(db: Session, event: TriggerEvent, scope_config: Optional[str]
         if scopes is None:
             with db.begin_nested():
                 scopes = resolve_entity_scopes(db, event.entity_type, event.entity_id, event.entity_data)
+        if scopes is not None and str(config.get('type') or '').lower() == SCOPE_DOMAIN:
+            scopes = with_ancestor_domains(db, scopes)  # a domain scope covers its subtree
         return scopes is None or workflow_in_scope(config, scopes)
     except Exception:
         return True

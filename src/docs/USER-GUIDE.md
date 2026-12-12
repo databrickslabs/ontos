@@ -715,6 +715,8 @@ Team members inherit roles from their Databricks groups by default. You can over
 
 **Use Case**: A user is normally a "Data Consumer" globally, but acts as "Data Producer" for their team's domain.
 
+A role override grants the role's **feature permissions only**, added to the member's other roles (each feature gets the highest level). It does not carry the role's other settings: the override never makes the member an Ontos admin, and grants no approval privileges, no permission to adopt entity IDs from imported files, and no deployment policy. Those come only from roles the user holds directly, through **Assigned Groups** or **Assigned Users** on the role.
+
 ### Team Composition Guidelines
 
 #### Minimal Team (2-3 people)
@@ -3003,7 +3005,7 @@ Users can have different roles in different teams:
 - In "analytics-team": **Data Producer** (override)
 - In "finance-domain-team": **Data Steward** (override)
 
-This allows flexible, context-specific permissions.
+This allows flexible, context-specific permissions. An override grants feature permissions only: the role's admin flag, approval privileges, ID adoption and deployment policy apply only to users who hold the role directly (see [Role Overrides](#role-overrides)).
 
 ---
 

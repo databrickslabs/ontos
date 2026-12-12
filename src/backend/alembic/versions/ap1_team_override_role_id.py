@@ -11,7 +11,11 @@ role is deleted) and drops the name column.
 
 Names are matched to roles exactly, after trimming, as the resolver read them. A name
 that matches no role leaves the override empty and is logged; the resolver already
-ignored such names. Downgrade writes the current role names back.
+ignored such names. Member identifiers are trimmed too: the resolver now finds
+override entries through ``lower(member_identifier)`` (indexed), so a padded legacy
+identifier would no longer match. One whose trimmed form is already another entry
+of the same team stays as is and is logged. Downgrade writes the current role names back; it
+doesn't restore the padding.
 """
 import logging
 from typing import Sequence, Union
@@ -63,7 +67,38 @@ def upgrade() -> None:
     with op.batch_alter_table('team_members') as batch:
         batch.drop_column('app_role_override')
 
+    _trim_member_identifiers(conn)
+
     op.create_index(_INDEX, 'team_members', [sa.text('lower(member_identifier)')])
+
+
+def _trim_member_identifiers(conn) -> None:
+    """Trim padded identifiers, unless the trimmed one is already another entry of the
+    same team (case-insensitive): that would make two entries for one user or group.
+    Those stay padded and are logged for review."""
+    rows = conn.execute(sa.text("SELECT id, team_id, member_identifier FROM team_members")).all()
+    keys: dict = {}
+    for _, team_id, identifier in rows:
+        key = (team_id, (identifier or '').strip().lower())
+        keys[key] = keys.get(key, 0) + 1
+    trimmed = 0
+    for member_id, team_id, identifier in rows:
+        clean = (identifier or '').strip()
+        if clean == identifier or not clean:
+            continue
+        if keys[(team_id, clean.lower())] > 1:
+            logger.warning(
+                "Team %s member %s: identifier '%s' kept as is; trimmed, it would duplicate another "
+                "entry of the team. Review the team's entries.", team_id, member_id, identifier,
+            )
+            continue
+        conn.execute(
+            sa.text("UPDATE team_members SET member_identifier = :identifier WHERE id = :id"),
+            {'identifier': clean, 'id': member_id},
+        )
+        trimmed += 1
+    if trimmed:
+        logger.info("Trimmed surrounding whitespace from %s team member identifier(s)", trimmed)
 
 
 def downgrade() -> None:

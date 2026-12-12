@@ -213,6 +213,10 @@
         "notify-requester": "Tu cambio en la metric view '{{entity_name}}' se envió para aprobación.",
         "notify-approved": "Tu cambio en la metric view '{{entity_name}}' se aprobó y se está entregando.",
         "notify-rejected": "Tu cambio en la metric view '{{entity_name}}' fue rechazado."
+      },
+      "access-policy-review-request": {
+        "notify-requester": "Su solicitud de revisión de la política de acceso se ha enviado. Un data steward la revisará en breve.",
+        "notify-stewards": "Se ha enviado a revisión un elemento de políticas de acceso. Abra Políticas de acceso para aprobarlo o devolverlo."
       }
     },
     "approval": {

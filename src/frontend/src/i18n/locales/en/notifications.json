@@ -213,6 +213,10 @@
         "notify-requester": "Your change to the metric view '{{entity_name}}' has been submitted for approval.",
         "notify-approved": "Your change to the metric view '{{entity_name}}' has been approved and is being delivered.",
         "notify-rejected": "Your change to the metric view '{{entity_name}}' has been rejected."
+      },
+      "access-policy-review-request": {
+        "notify-requester": "Your access policy review request has been submitted. A data steward will review it shortly.",
+        "notify-stewards": "An access policy entity was submitted for review. Open Access Policies to approve or send it back."
       }
     },
     "approval": {

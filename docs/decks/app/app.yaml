@@ -1,0 +1,1 @@
+command: ["sh", "-c", "python -m http.server ${DATABRICKS_APP_PORT:-8000} --bind 0.0.0.0"]

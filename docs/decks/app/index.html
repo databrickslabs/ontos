@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <link rel="icon" type="image/svg+xml" href="ontos-logo.svg" />
+  <link rel="alternate icon" href="favicon.ico" />
+  <title>Ontos · decks</title>
+  <style>
+    :root {
+      --font: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      --canvas: #F5F4F0; --panel: #FFFFFF; --line: #DEDBD3; --ink: #1C2330; --body: #353B47; --muted: #5B6270; --dim: #858B96;
+      --accent: #2F6FDF; --accent-soft: rgba(47, 111, 223, .14); --stage: #161C27; --stage-ink: #E9EDF3; --stage-muted: #9AA5B6;
+      --shadow: 0 2px 6px rgba(28, 35, 48, .07), 0 8px 20px rgba(28, 35, 48, .07);
+    }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; min-height: 100%; background: var(--canvas); color: var(--body); font-family: var(--font); -webkit-font-smoothing: antialiased; }
+    main { max-width: 1240px; margin: 0 auto; padding: clamp(32px, 6vw, 88px) clamp(24px, 5vw, 72px); }
+    .overline { color: var(--accent); font: 700 13px/1 var(--font); letter-spacing: .16em; text-transform: uppercase; margin-bottom: 18px; }
+    h1 { margin: 0; color: var(--ink); font-size: clamp(34px, 4vw, 54px); line-height: 1.06; letter-spacing: -.02em; }
+    .bar { width: 64px; height: 6px; background: var(--accent); border-radius: 3px; margin: 18px 0 22px; }
+    .sub { max-width: 760px; color: var(--muted); font-size: clamp(16px, 1.4vw, 19px); line-height: 1.45; margin: 0 0 40px; }
+    .decks { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 24px; }
+    .card { background: var(--panel); border-radius: 16px; box-shadow: var(--shadow); overflow: hidden; display: flex; flex-direction: column; border: 1px solid transparent; transition: border-color .2s ease; }
+    .card:hover { border-color: #9AA1AD; }
+    .art { background: var(--stage); color: var(--stage-ink); padding: 26px 28px 22px; min-height: 150px; display: flex; flex-direction: column; justify-content: space-between; }
+    .art .kicker { color: var(--stage-muted); font: 700 11px/1 var(--font); letter-spacing: .14em; text-transform: uppercase; }
+    .art .title { font-size: 25px; font-weight: 700; line-height: 1.15; letter-spacing: -.015em; margin-top: 14px; }
+    .art .title span { color: #7CC0F5; }
+    .body { padding: 22px 28px 26px; display: flex; flex-direction: column; gap: 14px; flex: 1; }
+    .body p { margin: 0; font-size: 15px; line-height: 1.5; }
+    .meta { display: flex; flex-wrap: wrap; gap: 8px; }
+    .meta span { font: 500 11.5px/1 var(--mono); color: var(--ink); background: #EAE8E2; border-radius: 6px; padding: 6px 8px; }
+    .actions { margin-top: auto; display: flex; gap: 10px; padding-top: 6px; }
+    .btn { display: inline-flex; align-items: center; gap: 8px; height: 38px; padding: 0 16px; border-radius: 999px; text-decoration: none; font: 600 14px/1 var(--font); }
+    .btn.primary { background: var(--ink); color: #fff; }
+    .btn.ghost { border: 1px solid var(--line); color: var(--ink); background: var(--panel); }
+    .btn:focus-visible { outline: 2px solid rgba(47, 111, 223, .75); outline-offset: 2px; }
+    .btn.ghost:hover { border-color: #9AA1AD; }
+    footer { margin-top: 44px; color: var(--dim); font-size: 13px; line-height: 1.5; }
+    kbd { font: 500 11px/1 var(--mono); background: #EAE8E2; border-radius: 4px; padding: 3px 5px; color: var(--ink); }
+  </style>
+</head>
+<body>
+  <main>
+    <div class="overline">Ontos · presentations</div>
+    <h1>Pick a deck</h1>
+    <div class="bar" aria-hidden="true"></div>
+    <p class="sub">Interactive slide decks about Ontos. Each one runs in your browser; step through the figures with the numbered buttons, and use <b>← All decks</b> at the bottom right to come back here at any time.</p>
+    <div class="decks">
+      <article class="card">
+        <div class="art">
+          <div class="kicker">Sales pitch · 11 slides</div>
+          <div class="title">Data people can find, trust and use, <span>managed as products</span></div>
+        </div>
+        <div class="body">
+          <p>Why Ontos, where it fits as a catalog of catalogs, the six personas and their workflows, products and contracts, the managed lifecycle, the marketplace, the knowledge layer and what comes next.</p>
+          <div class="meta"><span>Prospects</span><span>Business stakeholders</span><span>Persona workflows</span></div>
+          <div class="actions">
+            <a class="btn primary" href="pitch/deck.html">Open deck</a>
+            <a class="btn ghost" href="pitch/speaker-notes.html" target="ontos-pitch-notes">Speaker notes</a>
+          </div>
+        </div>
+      </article>
+      <article class="card">
+        <div class="art">
+          <div class="kicker">Ontologies · 15 slides</div>
+          <div class="title">Meaning your data governance <span>can run on</span></div>
+        </div>
+        <div class="body">
+          <p>What an ontology is, RDF and the W3C stack, semantic links with inheritance, the builder and mapper, domain slices, overlays, semantic discovery, and what lies below: rules, actions, authority, access policies, pipelines and agents.</p>
+          <div class="meta"><span>Data governance</span><span>Architects</span><span>Status per use</span></div>
+          <div class="actions">
+            <a class="btn primary" href="ontologies/deck.html">Open deck</a>
+            <a class="btn ghost" href="ontologies/speaker-notes.html" target="ontos-onto-notes">Speaker notes</a>
+          </div>
+        </div>
+      </article>
+      <article class="card">
+        <div class="art">
+          <div class="kicker">Access Policies · 7 slides</div>
+          <div class="title">Who may do what on which data, <span>compiled to grants</span></div>
+        </div>
+        <div class="body">
+          <p>W3C ODRL in Ontos: one policy's JSON-LD, how policies, audiences and asset collections are wired, check-access verdicts, and how a reviewed release becomes tracked Unity Catalog grants with drift reports. Computed from the Ontos demo example.</p>
+          <div class="meta"><span>Data governance</span><span>Platform admins</span><span>Computed by Ontos</span></div>
+          <div class="actions">
+            <a class="btn primary" href="access-policies/deck.html">Open deck</a>
+            <a class="btn ghost" href="access-policies/speaker-notes.html" target="ontos-access-policies-notes">Speaker notes</a>
+          </div>
+        </div>
+      </article>
+      <article class="card">
+        <div class="art">
+          <div class="kicker">Authority Resolution · 22 slides</div>
+          <div class="title">Who has the authority to decide, <span>answered by one deterministic gate</span></div>
+        </div>
+        <div class="body">
+          <p>The Authority Resolution Framework in Ontos: Authority Relations behind the MCP server so every agent gets the same verdict, ODRL rules that cite a versioned policy and clause, affirmation and maturity, DNA divergence, auditable decision records, and three interactive demos: trade promotion, production access and vendor award.</p>
+          <div class="meta"><span>Governance and risk</span><span>Agent builders</span><span>Computed by Ontos</span></div>
+          <div class="actions">
+            <a class="btn primary" href="arf/deck.html">Open deck</a>
+            <a class="btn ghost" href="arf/speaker-notes.html" target="ontos-arf-notes">Speaker notes</a>
+          </div>
+        </div>
+      </article>
+    </div>
+    <footer>Inside a deck: <kbd>←</kbd> <kbd>→</kbd> or <kbd>Space</kbd> change slides, <kbd>↑</kbd> <kbd>↓</kbd> or <kbd>1</kbd>–<kbd>9</kbd> step through a slide's figure, <kbd>Esc</kbd> closes a walk-through. Open the speaker notes from the deck itself to keep both windows in sync.</footer>
+  </main>
+</body>
+</html>

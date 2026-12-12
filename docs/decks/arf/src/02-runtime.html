@@ -1,0 +1,365 @@
+
+  <script>
+  /* ───────── Core runtime: config, theme, shared helpers. No slide-specific code here. ───────── */
+  // Figure zoom: 1 at the 1280x720 design size, growing with the viewport (capped), never below 1.
+  (function figScale() {
+    const set = () => document.documentElement.style.setProperty('--fig-scale',
+      String(Math.min(1.5, Math.max(1, Math.min(innerWidth / 1280, innerHeight / 720)))));
+    set(); addEventListener('resize', set);
+  })();
+  // Must match speaker-notes.html (static_checks.py compares them).
+  window.DECK_CFG = {
+    channel: 'ontos-arf-deck',
+    storageKey: 'ontos-arf-slide',
+    notesFile: 'speaker-notes.html',
+    notesWindow: 'ontos-arf-notes',
+  };
+
+  // Theme: every color the SVG code uses is read from the THEME block's CSS variables.
+  const COL = (() => {
+    const cs = getComputedStyle(document.documentElement), v = n => cs.getPropertyValue(n).trim();
+    return {
+      stage: v('--stage'), ink: v('--stage-ink'), muted: v('--stage-muted'), faint: v('--stage-faint'), grid: v('--stage-grid'),
+      accent: v('--accent'), hot: v('--viz-hot'), ok: v('--viz-ok'), bad: v('--viz-bad'), illus: v('--illus'),
+      cat: [v('--viz-1'), v('--viz-2'), v('--viz-3'), v('--viz-4'), v('--viz-5')],
+      fontBody: v('--font-body'), fontMono: v('--font-mono'),
+    };
+  })();
+
+  // Seeded PRNG: every "random" placement is identical on every load. Never call Math.random in a figure.
+  function mulberry32(seed) {
+    return function () {
+      seed |= 0; seed = seed + 0x6D2B79F5 | 0;
+      let t = Math.imul(seed ^ seed >>> 15, 1 | seed);
+      t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+      return ((t ^ t >>> 14) >>> 0) / 4294967296;
+    };
+  }
+
+  const RM = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const EASE = d3.easeCubicInOut;
+  const DUR = { move: 750, fade: 380, stagger: 24 };
+  // Animated → eased transition; otherwise (re-entry, reduced motion) stop anything in flight and set the end state.
+  function T(sel, animate, dur = DUR.move, delay = 0) {
+    sel.interrupt();
+    if (!animate || RM) return sel;
+    return sel.transition().duration(dur).delay(delay).ease(EASE);
+  }
+
+  const fmtPct = x => `${Math.round(x * 100)}%`;
+  const WORDS = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve'];
+  const word = n => WORDS[n] ?? String(n);
+  const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+  const list = a => (a.length < 2 ? a.join('') : `${a.slice(0, -1).join(', ')} and ${a.at(-1)}`);
+
+  function svgIn(host, w, h) {
+    host.querySelectorAll('svg').forEach(s => s.remove());
+    return d3.select(host).append('svg').attr('viewBox', `0 0 ${w} ${h}`).attr('preserveAspectRatio', 'xMidYMid meet');
+  }
+  // State buttons: one handler, aria-pressed kept in sync. Mouse presses never take focus (engine), keyboard focus is kept.
+  function bindButtons(slide, selector, onPick, attr = 'state') {
+    const btns = [...slide.querySelectorAll(selector)];
+    btns.forEach(b => b.addEventListener('click', ev => { ev.stopPropagation(); onPick(b.dataset[attr]); }));
+    return (value) => {
+      btns.forEach(b => {
+        const on = b.dataset[attr] === String(value);
+        b.classList.toggle('active', on);
+        b.setAttribute('aria-pressed', String(on));
+      });
+    };
+  }
+  function arrowMarker(svg, id, color, size = 7) {
+    let defs = svg.select('defs');
+    if (defs.empty()) defs = svg.append('defs');
+    defs.append('marker').attr('id', id).attr('viewBox', '0 0 10 10').attr('refX', 9).attr('refY', 5)
+      .attr('markerWidth', size).attr('markerHeight', size).attr('orient', 'auto-start-reverse')
+      .append('path').attr('d', 'M0,0 L10,5 L0,10 z').attr('fill', color);
+  }
+  const halo = sel => sel.attr('paint-order', 'stroke').attr('stroke', COL.stage).attr('stroke-width', 4).attr('stroke-linejoin', 'round');
+
+  // Real SVG text measurement (viewBox units, so the result is the same at every viewport). Fonts must be loaded first.
+  const textW = (() => {
+    const cache = new Map();
+    let node = null;
+    return (s, size = 12, { weight = 400, mono = false } = {}) => {
+      const key = `${size}|${weight}|${mono}|${s}`;
+      if (cache.has(key)) return cache.get(key);
+      if (!node) {
+        const svg = d3.select(document.body).append('svg').attr('aria-hidden', 'true').attr('width', 10).attr('height', 10)
+          .style('position', 'absolute').style('left', '-10000px').style('top', '0').style('visibility', 'hidden');
+        node = svg.append('text').node();
+      }
+      node.setAttribute('font-size', size);
+      node.setAttribute('font-weight', weight);
+      node.setAttribute('font-family', mono ? COL.fontMono : COL.fontBody);
+      node.textContent = String(s);
+      const w = node.getComputedTextLength();
+      cache.set(key, w);
+      return w;
+    };
+  })();
+  function wrapLines(text, maxW, size = 12, o = {}) {
+    const lines = [];
+    let cur = '';
+    String(text).split(/\s+/).forEach(w => {
+      const next = cur ? `${cur} ${w}` : w;
+      if (cur && textW(next, size, o) > maxW) { lines.push(cur); cur = w; } else cur = next;
+    });
+    if (cur) lines.push(cur);
+    return lines;
+  }
+  // Auto-fit: shrink until the text fits maxLines × maxW; if it never fits, truncate and report (the harness fails on console errors).
+  function fillText(t, text, { size = 13, minSize = 10, lineH = 1.3, maxW = 300, maxLines = 2, weight = 400, mono = false } = {}) {
+    let s = size, lines = wrapLines(text, maxW, s, { weight, mono });
+    while (lines.length > maxLines && s > minSize) { s -= 0.5; lines = wrapLines(text, maxW, s, { weight, mono }); }
+    if (lines.length > maxLines) {
+      console.error(`fillText: "${text.slice(0, 40)}…" needs ${lines.length} lines at ${s}px, has ${maxLines}`);
+      lines = lines.slice(0, maxLines);
+    }
+    const x = t.attr('x');
+    t.attr('font-size', s).attr('font-weight', weight).selectAll('tspan').remove();
+    lines.forEach((l, i) => t.append('tspan').attr('x', x).attr('dy', i ? s * lineH : 0).text(l));
+    return t;
+  }
+  function textBlock(g, x, y, text, o = {}) {
+    const t = g.append('text').attr('x', x).attr('y', y).attr('fill', o.fill || COL.ink).attr('text-anchor', o.anchor || 'start');
+    if (o.mono) t.attr('class', 'mono');
+    return fillText(t, text, o);
+  }
+  function illusTag(svg, x, y, text = 'Illustrative') {
+    const g = svg.append('g').attr('class', 'illus').attr('pointer-events', 'none');
+    g.append('text').attr('x', x).attr('y', y).attr('text-anchor', 'end').attr('class', 'mono').attr('font-size', 11.5).attr('fill', COL.muted).text(text);
+    g.append('rect').attr('x', x - textW(text, 11.5, { mono: true }) - 15).attr('y', y - 9).attr('width', 8).attr('height', 8).attr('rx', 2).attr('fill', COL.illus);
+    return g;
+  }
+
+  // Honest numbers: a slide asserts the claims its title and captions make; a failed claim is a console error.
+  const CLAIMS = [];
+  function claim(ok, msg) {
+    CLAIMS.push({ ok: !!ok, msg });
+    if (!ok) console.error(`claim failed: ${msg}`);
+    return !!ok;
+  }
+  // Facts: numbers and names in markup come from data via <span data-fact="key">, never typed by hand.
+  const FACTS = {};
+  const fact = (k, v) => { FACTS[k] = v; return v; };
+  function bindFacts(root = document) {
+    root.querySelectorAll('[data-fact]').forEach(el => {
+      const k = el.dataset.fact;
+      if (!(k in FACTS)) { console.error(`fact missing: ${k}`); return; }
+      el.textContent = FACTS[k];
+    });
+  }
+  </script>
+
+  <script>
+  /* ───────── Slide engine: OUTLINE rail, navigation, notes sync, viz lifecycle ───────── */
+  (() => {
+    const CFG = window.DECK_CFG;
+    const slides = [...document.querySelectorAll('.deck > .slide')];
+    const progress = document.querySelector('.progress');
+    const rail = document.querySelector('.rail');
+    // One hierarchy declaration, mirrored verbatim in speaker-notes.html. Every 0-based slide index appears once, in order.
+    const OUTLINE = [
+      ['Opening',  [['Cover', [0]]]],
+      ['Problem',  [['Today', [1]], ['Tuple', [2]]]],
+      ['Gate',     [['Request', [3]], ['Two agents', [4]], ['Conditional', [5]]]],
+      ['Justify',  [['Policy', [6]], ['Lifecycle', [7]]]],
+      ['Measure',  [['Divergence', [8]], ['Activation', [9]]]],
+      ['Monitor',  [['Audit', [10]], ['Triggers', [11]]]],
+      ['Standards', [['Open', [12]], ['Objects', [13]]]],
+      ['Close',    [['Roadmap', [14]], ['Caveats', [15]]]],
+    ];
+    const bc = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel(CFG.channel) : null;
+    let index = 0, touchStartX = null, lastNavAt = 0, applyingRemote = false;
+
+    // Per-slide visuals: setups queue here and run at boot, after fonts load, so text measurement is real.
+    const VIZ = {}, QUEUE = [];
+    const byId = id => slides.findIndex(s => s.dataset.slideId === id);
+    window.registerViz = (id, setup) => QUEUE.push([id, setup]);
+
+    function buildRail() {
+      const seen = new Set(), order = [], failures = [];
+      let html = '';
+      for (const [section, subs] of OUTLINE) {
+        if (!subs.length) failures.push(`section "${section}" has no subsections`);
+        const all = subs.flatMap(([, ix]) => ix);
+        for (const i of all) {
+          if (seen.has(i)) failures.push(`slide ${i} is listed twice`);
+          if (!slides[i]) failures.push(`slide ${i} does not exist`);
+          seen.add(i); order.push(i);
+        }
+        const appendix = /^appendix$/i.test(section) ? ' is-appendix' : '';
+        html += `<div class="rail-sec${appendix}" data-from="${all[0]}" data-to="${all.at(-1)}">`
+          + `<button type="button" class="rail-sname" data-slide="${all[0]}">${section}<i class="rail-fill"></i></button><div class="rail-subs">`;
+        for (const [sub, ix] of subs) {
+          if (!ix.length) failures.push(`subsection "${section} / ${sub}" has no slides`);
+          if (!ix.every((n, k) => !k || n === ix[k - 1] + 1)) failures.push(`subsection "${section} / ${sub}" is not contiguous`);
+          html += `<div class="rail-sub" data-from="${ix[0]}" data-to="${ix.at(-1)}"><button type="button" class="rail-uname" data-slide="${ix[0]}">${sub}</button><div class="rail-pips">`
+            + ix.map(i => {
+              const label = slides[i]?.querySelector('h1, h2')?.textContent.trim().replace(/\s+/g, ' ') || sub;
+              return `<button type="button" class="rail-pip" data-slide="${i}" title="${String(i + 1).padStart(2, '0')} · ${label}" aria-label="Slide ${i + 1} of ${slides.length}: ${label}"><i></i></button>`;
+            }).join('') + '</div></div>';
+        }
+        html += '</div></div>';
+      }
+      slides.forEach((_, i) => { if (!seen.has(i)) failures.push(`slide ${i} is not in OUTLINE`); });
+      if (order.some((n, k) => k && n !== order[k - 1] + 1)) failures.push('OUTLINE is not in deck order');
+      const ids = slides.map(s => s.dataset.slideId);
+      ids.forEach((id, i) => { if (!id) failures.push(`slide ${i} has no data-slide-id`); else if (ids.indexOf(id) !== i) failures.push(`data-slide-id "${id}" is used twice`); });
+      if (failures.length) {
+        const message = `deck: invalid structure\n- ${failures.join('\n- ')}`;
+        console.error(message);
+        throw new Error(message);
+      }
+      rail.innerHTML = html;
+    }
+
+    function paintRail(current) {
+      rail.classList.toggle('is-hidden', !slides[current]?.querySelector('.eyebrow'));
+      const mark = el => {
+        const from = Number(el.dataset.from), to = Number(el.dataset.to), open = current >= from && current <= to;
+        el.classList.toggle('is-open', open);
+        el.classList.toggle('is-past', current > to);
+        return { from, to, open };
+      };
+      rail.querySelectorAll('.rail-sec').forEach(sec => {
+        const { from, to, open } = mark(sec);
+        const done = open ? (current - from + 1) / (to - from + 1) : current > to ? 1 : 0;
+        sec.querySelector('.rail-fill').style.width = `${done * 100}%`;
+        sec.querySelector('.rail-sname').setAttribute('aria-current', open ? 'step' : 'false');
+      });
+      rail.querySelectorAll('.rail-sub').forEach(mark);
+      rail.querySelectorAll('.rail-pip').forEach(pip => {
+        const n = Number(pip.dataset.slide);
+        pip.classList.toggle('is-here', n === current);
+        pip.classList.toggle('is-past', n < current);
+        pip.setAttribute('aria-current', n === current ? 'true' : 'false');
+      });
+    }
+
+    function broadcastSlide(i) {
+      try { localStorage.setItem(CFG.storageKey, String(i)); } catch (_) {}
+      bc?.postMessage({ slideIndex: i, source: 'deck' });
+    }
+    function publishFacts() {
+      try { localStorage.setItem(`${CFG.storageKey}:facts`, JSON.stringify(FACTS)); } catch (_) {}
+      bc?.postMessage({ source: 'deck', facts: FACTS });
+    }
+
+    function show(next, opts = {}) {
+      VIZ[index]?.teardown?.(slides[index]);
+      if (document.activeElement?.closest?.('.deck, .rail')) document.activeElement.blur();
+      index = Math.max(0, Math.min(slides.length - 1, next));
+      slides.forEach((slide, i) => {
+        slide.classList.toggle('active', i === index);
+        slide.classList.toggle('past', i < index);
+        slide.setAttribute('aria-hidden', i === index ? 'false' : 'true');
+      });
+      progress.style.width = `${((index + 1) / slides.length) * 100}%`;
+      paintRail(index);
+      history.replaceState(null, '', `#${index + 1}`);
+      if (!opts.silent && !applyingRemote) broadcastSlide(index);
+      const shown = index;
+      requestAnimationFrame(() => { if (index === shown) VIZ[shown]?.enter?.(slides[shown]); });
+    }
+    function applyRemote(i) {
+      if (!Number.isFinite(i) || i === index) return;
+      applyingRemote = true;
+      show(i, { silent: true });
+      applyingRemote = false;
+    }
+
+    bc?.addEventListener('message', ev => {
+      const d = ev.data;
+      if (d?.source === 'notes' && d.hello) { publishFacts(); broadcastSlide(index); }
+      if (typeof d?.slideIndex === 'number') applyRemote(d.slideIndex);
+    });
+    window.addEventListener('storage', ev => {
+      if (ev.key === CFG.storageKey && ev.newValue != null) applyRemote(Number(ev.newValue));
+    });
+    // A hash edit after load navigates too (replaceState in show() never fires hashchange, so no loop).
+    window.addEventListener('hashchange', () => {
+      const i = Number(location.hash.slice(1)) - 1;
+      if (Number.isFinite(i) && i >= 0 && i !== index) show(i);
+    });
+
+    document.querySelector('#open-notes')?.addEventListener('click', () => {
+      const url = new URL(CFG.notesFile, window.location.href);
+      url.hash = String(index + 1);
+      window.open(url.toString(), CFG.notesWindow, 'width=520,height=900,menubar=no,toolbar=no,location=no,status=no');
+      broadcastSlide(index);
+      publishFacts();
+    });
+
+    const swallowsKey = (target, key) => target.closest('input, textarea, select') || (key === ' ' && target.closest('button'));
+    // A mouse press never moves focus onto a deck control, so no focus ring outlives the click; keyboard focus still shows :focus-visible.
+    document.addEventListener('mousedown', ev => { if (ev.target.closest('.deck button, .rail button')) ev.preventDefault(); }, true);
+    document.addEventListener('click', ev => {
+      const btn = ev.target.closest('.deck button, .rail button');
+      if (btn && ev.detail > 0) setTimeout(() => btn.blur(), 0);
+    }, true);
+    rail.addEventListener('click', ev => {
+      const t = ev.target.closest('[data-slide]');
+      if (t) show(Number(t.dataset.slide));
+    });
+    // Sub-steps: ↓ and ↑ move through the active slide's step buttons, 1–9 jump to one; ← and → still change slides.
+    // A synthetic click runs the same handler as a mouse click, so captions, aria-pressed and motion stay identical.
+    const stepButtons = () => [...slides[index].querySelectorAll('button[aria-pressed]')];
+    function stepBy(d) {
+      const b = stepButtons(), i = b.findIndex(x => x.getAttribute('aria-pressed') === 'true');
+      if (b.length && i + d >= 0 && i + d < b.length) b[i + d].click();
+    }
+    document.addEventListener('keydown', ev => {
+      if (swallowsKey(ev.target, ev.key)) return;
+      if (['ArrowRight', 'PageDown', ' ', 'ArrowLeft', 'PageUp', 'Home', 'End', 'ArrowDown', 'ArrowUp'].includes(ev.key)) ev.preventDefault();
+    });
+    document.addEventListener('keyup', ev => {
+      if (swallowsKey(ev.target, ev.key) || ev.metaKey || ev.ctrlKey || ev.altKey) return;
+      const isStep = ['ArrowRight', 'PageDown', ' ', 'ArrowLeft', 'PageUp', 'ArrowDown', 'ArrowUp'].includes(ev.key), now = Date.now();
+      if (isStep && (ev.repeat || now - lastNavAt < 180)) return;
+      if (isStep) lastNavAt = now;
+      if (ev.key === 'ArrowDown') stepBy(1);
+      else if (ev.key === 'ArrowUp') stepBy(-1);
+      else if (/^[1-9]$/.test(ev.key)) stepButtons()[Number(ev.key) - 1]?.click();
+      else if (['ArrowRight', 'PageDown', ' '].includes(ev.key)) show(index + 1);
+      else if (['ArrowLeft', 'PageUp'].includes(ev.key)) show(index - 1);
+      else if (ev.key === 'Home') show(0);
+      else if (ev.key === 'End') show(slides.length - 1);
+    });
+    document.addEventListener('touchstart', e => { touchStartX = e.changedTouches[0].clientX; }, { passive: true });
+    document.addEventListener('touchend', e => {
+      if (touchStartX === null) return;
+      const delta = e.changedTouches[0].clientX - touchStartX;
+      if (Math.abs(delta) > 55) show(index + (delta < 0 ? 1 : -1));
+      touchStartX = null;
+    }, { passive: true });
+
+    window.__deckBoot = async () => {
+      const pad = n => String(n).padStart(2, '0');
+      slides.forEach((slide, i) => {
+        const num = slide.querySelector('.eyebrow .num');
+        if (num) num.textContent = pad(i);
+        const counter = slide.querySelector('.footer .counter');
+        if (counter) counter.textContent = `${pad(i + 1)} / ${pad(slides.length)}`;
+      });
+      await document.fonts.ready;
+      for (const [id, setup] of QUEUE) {
+        const i = byId(id);
+        if (i < 0) { console.error(`registerViz: no slide "${id}"`); continue; }
+        VIZ[i] = setup(slides[i]) || {};
+      }
+      bindFacts();
+      buildRail();
+      publishFacts();
+      let start = Number(location.hash.slice(1)) - 1;
+      if (!Number.isFinite(start) || start < 0) {
+        try { start = Number(localStorage.getItem(CFG.storageKey)); } catch (_) { start = 0; }
+      }
+      show(Number.isFinite(start) && start >= 0 ? start : 0);
+      window.__deckReady = true;
+    };
+    window.__deckShow = i => show(i);
+    window.__deckIndex = () => index;
+  })();
+  </script>

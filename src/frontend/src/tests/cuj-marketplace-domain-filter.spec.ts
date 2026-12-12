@@ -65,9 +65,20 @@ test.afterAll(async ({ request }) => {
 /** Fail the test on console errors and on 4xx/5xx API responses. */
 function watchErrors(page: Page): string[] {
   const errors: string[] = []
-  page.on('console', (msg) => { if (msg.type() === 'error') errors.push(`console: ${msg.text()}`) })
+  // Without TEST_USER_TOKEN the app's test-persona probe answers 404: that's how
+  // the app learns the feature is off, not an error
+  const isPersonaProbe = (url: string, status: number) =>
+    status === 404 && new URL(url).pathname === '/api/test/personas'
+  page.on('console', (msg) => {
+    if (msg.type() !== 'error') return
+    const where = msg.location()?.url
+    if (where && isPersonaProbe(where, 404) && /status of 404/.test(msg.text())) return
+    errors.push(`console: ${msg.text()}`)
+  })
   page.on('response', (resp) => {
-    if (resp.url().includes('/api/') && resp.status() >= 400) errors.push(`${resp.status()} ${resp.url()}`)
+    if (!resp.url().includes('/api/') || resp.status() < 400) return
+    if (isPersonaProbe(resp.url(), resp.status())) return
+    errors.push(`${resp.status()} ${resp.url()}`)
   })
   return errors
 }

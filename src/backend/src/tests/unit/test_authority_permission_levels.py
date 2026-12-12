@@ -51,13 +51,15 @@ def _active_ar(mgr, db, slug):
 
 # ----------------------------------------------------------- admin-only actions
 
-def test_non_admin_cannot_activate_or_retire(db_session):
+def test_non_admin_cannot_retire_and_a_writer_reaches_the_activation_gates(db_session):
+    """#859 review (2026-12-12): a Read-write user who didn't author the version may activate it;
+    the gates then decide. Retiring stays Admin-only."""
     mgr = AuthorityResolutionManager()
     rel = _make_ar(mgr, db_session, slug="levels-activate")
     db_session.commit()
-    with pytest.raises(AuthorityPermissionError) as exc:
-        mgr.set_status(db_session, rel.id, STATUS_ACTIVE, caller_is_admin=False)
-    assert exc.value.params == {"from": "draft", "to": "active", "required_level": "Admin"}
+    with pytest.raises(AuthorityStatusError) as exc:
+        mgr.set_status(db_session, rel.id, STATUS_ACTIVE, caller_is_admin=False, caller="someone.else@x.com")
+    assert exc.value.params["reason"] == "not_measured"
     with pytest.raises(AuthorityPermissionError):
         mgr.set_status(db_session, rel.id, "retired", caller_is_admin=False)
     db_session.refresh(rel)
@@ -238,7 +240,8 @@ def test_authority_scope_maps_to_the_feature():
     assert scope_read_levels(["authority:*"]) == {FEATURE: RW}
     assert scope_read_levels(["authority:read", "authority:write"]) == {FEATURE: RW}
     assert scope_read_levels(["authority:write", "authority:read"]) == {FEATURE: RW}
-    assert scope_read_levels(["search:read"]) == {}
+    assert scope_read_levels(["search:read"]) == {f: RO for f in (
+        "data-products", "data-contracts", "data-domains", "tags", "semantic-models")}
 
 
 def _ctx(db, caller):
@@ -505,9 +508,9 @@ def test_set_status_needs_admin_to_take_an_ar_into_or_out_of_service(db_session)
     assert mgr.set_status(db_session, rel.id, "needs_review", caller_is_admin=False).status == "needs_review"
     assert mgr.set_status(db_session, rel.id, "draft", caller_is_admin=False).status == "draft"
 
-    # Into service: refused.
-    with pytest.raises(AuthorityPermissionError):
-        mgr.set_status(db_session, rel.id, STATUS_ACTIVE, caller_is_admin=False)
+    # Into service: a Read-write user who didn't author it reaches the activation gates (#859 review).
+    with pytest.raises(AuthorityStatusError):
+        mgr.set_status(db_session, rel.id, STATUS_ACTIVE, caller_is_admin=False, caller="someone.else@x.com")
 
     # Out of service: an active AR can't be taken down by a non-Admin.
     rel.status = STATUS_ACTIVE
@@ -540,6 +543,7 @@ def test_resolve_route_records_by_default_for_write_callers_only(monkeypatch):
         return {"verdict": "approved"}
 
     monkeypatch.setattr(routes.manager, "resolve", spy)
+    monkeypatch.setattr(routes.manager, "require_admin_for_app_sp", lambda *a, **k: None)
     request = MagicMock()
     cases = [(True, None, True), (False, None, False), (True, False, False), (True, True, True)]
     for can_write, arg, expected in cases:

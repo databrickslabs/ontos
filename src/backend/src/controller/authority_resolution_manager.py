@@ -136,6 +136,12 @@ class AuthorityHasHistoryError(CodedValueError):
     http_status = 409
 
 
+class AuthorityActivationAuthorError(AuthorityPermissionError):
+    """The author of an Authority Relation version can't activate it (#1776 rule, #859 review)."""
+
+    code = "authority_author_activation_sod"
+
+
 class AuthoritySelfAffirmationError(AuthorityPermissionError):
     """The signed-in user created, or last changed, the definition they would affirm (B4)."""
 
@@ -2422,8 +2428,26 @@ class AuthorityResolutionManager(SearchableAsset):
         on each AR's dna-runs, aggregate DNAco, and Comments timeline, and an
         active AR that drifts past its ceiling is auto-flagged ``needs_review``.
         """
-        relations = authority_relation_repo.list_all(db)
-        due = [r for r in relations if getattr(r, "schedule_cron", None)]
+        from src.common import quartz_cron
+        now = self._now()
+        due = []
+        for r in authority_relation_repo.list_all(db):
+            cron = getattr(r, "schedule_cron", None)
+            if not cron:
+                continue
+            # Each AR's own cron decides: due when its latest slot has passed and no run started since.
+            try:
+                slot = quartz_cron.previous_run(cron, None, now)
+            except Exception:
+                logger.warning(f"AR {r.id} has an unreadable schedule '{cron}'; not recomputed")
+                continue
+            if slot is None:
+                continue
+            last = authority_dna_run_repo.list_for_relation(db, relation_id=r.id, limit=1)
+            started = last[0].started_at if last else None
+            if started is not None and (started if started.tzinfo else started.replace(tzinfo=slot.tzinfo)) >= slot:
+                continue
+            due.append(r)
         results: List[Dict[str, Any]] = []
         for r in due:
             try:
@@ -2608,22 +2632,33 @@ class AuthorityResolutionManager(SearchableAsset):
 
     def set_status(
         self, db: Session, relation_id: str, status: str, caller_is_admin: bool = False,
+        caller: Optional[str] = None, sod_waiver: bool = False,
     ) -> Optional[AuthorityRelationDb]:
         """Move an AR to another status. Returns None when the AR does not exist.
 
-        Taking an AR into or out of service (active or retired, either side) is
-        Admin-only; a Read-write author moves it between draft and needs_review.
-        Refusals raise ``AuthorityStatusError`` with the failed gate as ``reason``.
+        Activating a version is open to a Read-write user who didn't author it (#1776 rule):
+        the author can't activate it, unless a workspace admin or a direct Ontos Admin waives it
+        on the record (``sod_waiver``). Retiring, taking an active version out of service and
+        bringing a retired one back stay Admin-only. Refusals raise ``AuthorityStatusError`` with the failed gate as ``reason``.
         """
         relation = authority_relation_repo.get(db, relation_id)
         if not relation:
             return None
-        in_service = (STATUS_ACTIVE, STATUS_RETIRED)
-        if (status in in_service or relation.status in in_service) and not caller_is_admin:
+        if (status == STATUS_RETIRED or relation.status in (STATUS_ACTIVE, STATUS_RETIRED)) and not caller_is_admin:
             raise AuthorityPermissionError(
                 f"Only an Admin can change an Authority Relation from '{relation.status}' "
                 f"to '{status}'.",
                 **{"from": relation.status, "to": status, "required_level": "Admin"},
+            )
+        if status == STATUS_ACTIVE and relation.status != STATUS_ACTIVE and self._is_definition_author(relation, caller):
+            if not sod_waiver:
+                raise AuthorityActivationAuthorError(
+                    "Separation of duties: you authored this version, so you can't activate it. "
+                    "Another Read-write user can, or a workspace admin or an Ontos Admin can waive this.",
+                )
+            self._log_timeline(
+                db, relation_id,
+                f"Separation of duties waived: {caller} activated the version they authored (break-glass).",
             )
         if status not in _ALLOWED_STATUSES:
             raise AuthorityInvalidError(f"Unknown status '{status}' — expected one of {_ALLOWED_STATUSES}.")
@@ -2775,6 +2810,23 @@ class AuthorityResolutionManager(SearchableAsset):
                     required_level="Admin", ar=sp_slug,
                 )
         return self.resolve(db, relation_id, req, record=False, require_active=False, **kwargs)
+
+    def require_admin_for_app_sp(self, db: Session, relation_id: str, caller_is_admin: bool) -> None:
+        """A chain that resolves as the app service principal runs only for an Admin (#859 review).
+
+        The app SP's MCP references are remote calls made with the app's own identity, so a
+        Read-only caller can't trigger them through resolve or test.
+        """
+        relation = self.resolve_relation_ref(db, relation_id)
+        if relation is None or caller_is_admin:
+            return
+        sp_slug = self._app_sp_in_prerequisite_walk(db, relation)
+        if sp_slug is not None:
+            raise AuthorityPermissionError(
+                "Only an Admin can resolve an Authority Relation whose chain resolves as the app "
+                "service principal.",
+                required_level="Admin", ar=sp_slug,
+            )
 
     def _app_sp_in_prerequisite_walk(self, db: Session, relation: AuthorityRelationDb) -> Optional[str]:
         """The slug (or id) of the first app_sp AR in this AR's prerequisite walk, itself included.

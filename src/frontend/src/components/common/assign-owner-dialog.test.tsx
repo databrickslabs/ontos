@@ -152,8 +152,14 @@ describe('defaultOwnerRole', () => {
   });
 
   it('counts only Data Owner and Owner as owner roles', () => {
-    expect(isOwnerRole({ name: ' Data Owner ' })).toBe(true);
+    expect(isOwnerRole({ name: 'Data Owner' })).toBe(true);
     expect(isOwnerRole({ name: 'OWNER' })).toBe(true);
     expect(isOwnerRole({ name: 'Domain Owner' })).toBe(false);
+  });
+
+  it('compares the name untrimmed, as the backend resolves owners (#1700)', () => {
+    // resolve_owner_emails matches lower(name) exactly: a padded name owns nothing
+    expect(isOwnerRole({ name: ' Data Owner ' })).toBe(false);
+    expect(defaultOwnerRole([role('p', ' Data Owner '), role('o', 'Owner')])?.id).toBe('o');
   });
 });

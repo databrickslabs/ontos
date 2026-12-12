@@ -125,23 +125,29 @@ class BusinessOwnersManager:
     ) -> BusinessOwnerRead:
         """Updates an existing owner assignment.
 
-        A new role must be active. Sending the role the assignment already has is no
-        change, so it is accepted even when that role was deprecated meanwhile.
+        An update that amounts to a new assignment needs an active role, as on assign:
+        a new role, another user, or bringing a removed assignment back. Other edits
+        (e.g. the display name, or resending the current role) of an assignment whose
+        role was deprecated meanwhile are accepted.
 
         Raises:
             NotFoundError: The assignment or the role doesn't exist
-            BusinessRoleInactiveError: The new role isn't active (e.g. deprecated)
+            BusinessRoleInactiveError: The update assigns a role that isn't active
         """
         db_owner = self._owner_repo.get_with_role(db, owner_id)
         if not db_owner:
             raise NotFoundError(f"Owner assignment '{owner_id}' not found.")
 
+        db_role = db_owner.role
         if owner_in.role_id:
             db_role = self._role_repo.get(db, owner_in.role_id)
             if not db_role:
                 raise NotFoundError(f"Business role '{owner_in.role_id}' not found.")
-            if str(owner_in.role_id) != str(db_owner.role_id):
-                _check_role_active(db_role)
+        new_role = bool(owner_in.role_id) and str(owner_in.role_id) != str(db_owner.role_id)
+        new_user = owner_in.user_email is not None and owner_in.user_email != db_owner.user_email
+        reactivated = owner_in.is_active is True and not db_owner.is_active
+        if db_role is not None and (new_role or new_user or reactivated):
+            _check_role_active(db_role)
 
         update_data = owner_in.model_dump(exclude_unset=True)
 

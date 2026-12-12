@@ -107,6 +107,42 @@ class TestInactiveRole:
         assert response.status_code == 200, response.text
         assert response.json()['user_name'] == 'Renamed'
 
+    def test_bringing_back_a_removed_owner_with_a_deprecated_role_is_refused(
+        self, client, db_session,
+    ):
+        role = _role(db_session, f'Aging Role {uuid.uuid4().hex[:6]}')
+        owner = _assign(client, role).json()
+        removed = client.post(f"/api/business-owners/{owner['id']}/remove", json={})
+        assert removed.status_code == 200, removed.text
+        _role(db_session, role.name, status='deprecated')
+
+        response = client.put(f"/api/business-owners/{owner['id']}", json={'is_active': True})
+
+        assert response.status_code == 400, response.text
+        assert response.json()['detail']['code'] == 'business_role_inactive'
+
+    def test_moving_a_deprecated_role_to_another_user_is_refused(self, client, db_session):
+        role = _role(db_session, f'Aging Role {uuid.uuid4().hex[:6]}')
+        owner = _assign(client, role).json()
+        _role(db_session, role.name, status='deprecated')
+
+        response = client.put(
+            f"/api/business-owners/{owner['id']}", json={'user_email': 'other@example.com'},
+        )
+
+        assert response.status_code == 400, response.text
+        assert response.json()['detail']['code'] == 'business_role_inactive'
+
+    def test_removing_an_owner_whose_role_was_deprecated_works(self, client, db_session):
+        role = _role(db_session, f'Aging Role {uuid.uuid4().hex[:6]}')
+        owner = _assign(client, role).json()
+        _role(db_session, role.name, status='deprecated')
+
+        response = client.put(f"/api/business-owners/{owner['id']}", json={'is_active': False})
+
+        assert response.status_code == 200, response.text
+        assert response.json()['is_active'] is False
+
     def test_import_from_team_reports_a_deprecated_role_as_an_error(self, client, db_session):
         name = _deprecated_name()
         role = _role(db_session, name, status='deprecated')
@@ -164,6 +200,8 @@ class TestIsOwnerRole:
 @pytest.mark.parametrize('name, expected', [
     ('Data Owner', True), ('data owner', True), ('OWNER', True), ('Owner', True),
     ('Business Sponsor', False), ('Data Steward', False), (None, False), ('', False),
+    # Untrimmed, as resolve_owner_emails compares lower(name) in SQL
+    (' Data Owner ', False),
 ])
 def test_is_owner_business_role(name, expected):
     assert is_owner_business_role(name) is expected

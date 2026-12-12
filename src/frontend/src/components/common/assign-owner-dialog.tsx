@@ -31,12 +31,13 @@ interface AssignOwnerDialogProps {
 }
 
 // Business role names that make their holder an owner for owner-routed approvals and
-// notifications (compared lowercased; mirrors the backend's owner resolution).
+// notifications. Compared lowercased and untrimmed, exactly as the backend's owner
+// resolution does (is_owner_business_role, which also gives an owner's is_owner_role).
 const OWNER_ROLE_NAMES = ['data owner', 'owner'];
 
 /** Whether owners holding this role are resolved as the entity's owners. */
 export function isOwnerRole(role: Pick<BusinessRoleRead, 'name'>): boolean {
-  return OWNER_ROLE_NAMES.includes(role.name.trim().toLowerCase());
+  return OWNER_ROLE_NAMES.includes(role.name.toLowerCase());
 }
 
 /**
@@ -44,7 +45,7 @@ export function isOwnerRole(role: Pick<BusinessRoleRead, 'name'>): boolean {
  * else the first role. Never silently a role that doesn't own the entity when one exists.
  */
 export function defaultOwnerRole(roles: BusinessRoleRead[]): BusinessRoleRead | undefined {
-  const byName = (name: string) => roles.find((r) => r.name.trim().toLowerCase() === name);
+  const byName = (name: string) => roles.find((r) => r.name.toLowerCase() === name);
   return byName('data owner') ?? byName('owner') ?? roles.find((r) => r.is_approver) ?? roles[0];
 }
 

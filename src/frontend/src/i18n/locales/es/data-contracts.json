@@ -1408,7 +1408,11 @@
     "summaryPlaceholder": "Describe qué cambió en esta versión...",
     "summaryHint": "Este resumen ayudará a tu equipo a entender qué cambió.",
     "committing": "Confirmando...",
-    "commitVersionButton": "Confirmar la versión {{version}}"
+    "commitVersionButton": "Confirmar la versión {{version}}",
+    "errors": {
+      "newVersionRequired": "Se requiere una versión para confirmar el borrador.",
+      "changeSummaryRequired": "Se requiere un resumen de cambios para confirmar el borrador."
+    }
   },
   "diff": {
     "analyzeError": "Error al analizar los cambios del contrato",

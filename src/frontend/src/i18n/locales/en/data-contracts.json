@@ -1408,7 +1408,11 @@
     "summaryPlaceholder": "Describe what changed in this version...",
     "summaryHint": "This summary will help your team understand what changed.",
     "committing": "Committing...",
-    "commitVersionButton": "Commit Version {{version}}"
+    "commitVersionButton": "Commit Version {{version}}",
+    "errors": {
+      "newVersionRequired": "A version is required to commit the draft.",
+      "changeSummaryRequired": "A change summary is required to commit the draft."
+    }
   },
   "diff": {
     "analyzeError": "Failed to analyze contract changes",

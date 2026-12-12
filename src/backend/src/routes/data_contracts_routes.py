@@ -4307,6 +4307,9 @@ async def clone_contract_for_editing(
             "message": "Personal draft created. Edit and commit when ready."
         }
         
+    except HTTPException as e:
+        response_status_code = e.status_code
+        raise
     except ValueError as e:
         response_status_code = 400
         raise HTTPException(status_code=400, detail=str(e))
@@ -4376,10 +4379,17 @@ async def commit_personal_draft(
         new_version = body.get('new_version')
         change_summary = body.get('change_summary')
         
-        if not new_version:
-            raise HTTPException(status_code=400, detail="new_version is required")
-        if not change_summary:
-            raise HTTPException(status_code=400, detail="change_summary is required")
+        # Coded 400s the dialog translates (#1984)
+        if not isinstance(new_version, str) or not new_version.strip():
+            raise HTTPException(status_code=400, detail={
+                "code": "new_version_required",
+                "message": "new_version is required",
+            })
+        if not isinstance(change_summary, str) or not change_summary.strip():
+            raise HTTPException(status_code=400, detail={
+                "code": "change_summary_required",
+                "message": "change_summary is required",
+            })
         
         result = manager.commit_personal_draft(
             db=db,
@@ -4398,6 +4408,8 @@ async def commit_personal_draft(
             "message": "Draft committed successfully. Now visible to team."
         }
         
+    except HTTPException:
+        raise
     except PermissionError as e:
         raise HTTPException(status_code=403, detail=str(e))
     except ValueError as e:

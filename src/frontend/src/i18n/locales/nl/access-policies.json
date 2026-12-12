@@ -574,7 +574,8 @@
     "parent_not_active": "Het bovenliggende beleid {{parent}} heeft geen actieve versie — activeer het eerst of erf er niet meer van",
     "connection_user_names_collide": "user_names bevat principals die alleen in hoofdletters verschillen, of twee principals op dezelfde Snowflake-NAME — koppel elk principal aan zijn eigen NAME",
     "release_changed": "Deze release is na de goedkeuring gewijzigd — zet hem terug naar concept, compileer opnieuw en laat hem opnieuw beoordelen",
-    "release_not_approved": "Van deze release is niet vastgelegd wat er is goedgekeurd — zet hem terug naar concept, compileer opnieuw en laat hem opnieuw beoordelen"
+    "release_not_approved": "Van deze release is niet vastgelegd wat er is goedgekeurd — zet hem terug naar concept, compileer opnieuw en laat hem opnieuw beoordelen",
+    "agreement_not_active": "Deze release richt een overeenkomst in die niet meer actief is ({{names}}) — verwijder hem"
   },
   "profile": {
     "actions": {

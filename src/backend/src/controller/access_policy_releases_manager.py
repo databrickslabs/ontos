@@ -530,6 +530,7 @@ class PolicyReleaseManager:
         if row.status not in DELIVERABLE_STATUSES:
             raise AccessPolicyError(f"Only approved, delivered or failed releases can be delivered; this one is '{row.status}'", 409,
                                     code="deliver_status", params={"status": row.status})
+        self._require_live_agreements(db, row)
         # Revocation / agreement releases are computed against the ledger at delivery time
         # (``_remaining``), so a moved ledger never makes them stale; policy releases are re-based.
         resolved = self.resolve(db, row.target, include_deprecated=True)
@@ -632,7 +633,34 @@ class PolicyReleaseManager:
         self._apply_to_ledger(db, row, adds, removes, untracks, set(last.get("preexisting") or []))
         self._mark_applied(db, row, user, "confirmed applied" + (f": {comment}" if comment else ""))
         db.flush()
+        self._revoke_if_ended(db, row, user)
         return row
+
+    def _require_live_agreements(self, db: Session, row: AccessPolicyReleaseDb) -> None:
+        """An agreement release that grants access ships only while every Agreement it provisions is active
+        (#1193 review): a retired or deprecated deal never gets (re-)delivered."""
+        from src.controller import access_agreements
+
+        if not access_agreements.is_provisioning(row):
+            return
+        ended = [a.name for a in access_agreements.release_agreements(db, row) if a.status != STATUS_ACTIVE]
+        if ended or not row.source_policies:
+            raise AccessPolicyError("This release provisions an Agreement that is no longer active — discard it", 409,
+                                    code="agreement_not_active", params={"names": ", ".join(ended)})
+
+    def _revoke_if_ended(self, db: Session, row: AccessPolicyReleaseDb, user: Optional[str]) -> None:
+        """A runbook confirmed after its Agreement ended: the grants are live now and tracked, so their revocation
+        is queued right away (auto-approved; the next expiry sweep ships it). Access never outlives the deal."""
+        from src.controller import access_agreements
+
+        if not access_agreements.is_provisioning(row):
+            return
+        ended = [a for a in access_agreements.release_agreements(db, row) if a.status != STATUS_ACTIVE]
+        if not ended:
+            return
+        queued = access_agreements.AgreementService(self.policies).prepare_releases(db, ended, user, revoke=True)
+        self._log_timeline(db, row, "Confirmed after the Agreement ended — revocation queued"
+                                    + (f" (release #{', #'.join(str(r.sequence) for r in queued)})" if queued else ""), user)
 
     def _rebase_if_stale(self, db: Session, row: AccessPolicyReleaseDb, user: Optional[str],
                          resolve_object_kind: Optional[uc.ObjectKindResolver] = None) -> None:

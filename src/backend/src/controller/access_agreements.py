@@ -43,6 +43,42 @@ from src.db_models.access_policies import AccessPolicyDb, AccessPolicyReleaseDb
 logger = get_logger(__name__)
 
 KIND_AGREEMENT_RELEASE = "agreement"
+PURPOSE_PROVISION, PURPOSE_REVOKE = "provisioning", "revocation"
+
+
+def is_provisioning(release: Any) -> bool:
+    """An agreement release that grants access (not one that ends it). Rows from before the purpose was stored:
+    any grant to add makes it provisioning."""
+    if getattr(release, "release_kind", None) != KIND_AGREEMENT_RELEASE:
+        return False
+    purpose = (release.plan or {}).get("purpose")
+    return purpose == PURPOSE_PROVISION if purpose else bool((release.changes or {}).get("add"))
+
+
+def release_agreements(db: Session, release: Any) -> List[AccessPolicyDb]:
+    ids = [s.get("id") for s in release.source_policies or [] if isinstance(s, dict) and s.get("id")]
+    return db.query(AccessPolicyDb).filter(AccessPolicyDb.id.in_(ids)).all() if ids else []
+
+
+def discard_provisioning(db: Session, agreements: List[AccessPolicyDb], user: Optional[str]) -> List[Any]:
+    """The Agreements ended: their provisioning releases that never went out (approved, failed) are discarded, so
+    nothing grants access for an ended deal (#1193 review). One awaiting confirmation (delivered) stays: if it was
+    applied, confirming it records the grants and queues their revocation (see ``after_confirm``)."""
+    from src.controller.access_policy_releases_manager import R_APPROVED, R_DISCARDED, R_FAILED, PolicyReleaseManager
+
+    ids = {a.id for a in agreements}
+    if not ids:
+        return []
+    out = []
+    for rel in (db.query(AccessPolicyReleaseDb)
+                .filter(AccessPolicyReleaseDb.release_kind == KIND_AGREEMENT_RELEASE,
+                        AccessPolicyReleaseDb.status.in_((R_APPROVED, R_FAILED))).all()):
+        if is_provisioning(rel) and ids & {a.id for a in release_agreements(db, rel)}:
+            rel.status = R_DISCARDED
+            PolicyReleaseManager()._log_timeline(db, rel, "Discarded: the Agreement ended before it was delivered", user)
+            out.append(rel)
+    db.flush()
+    return out
 
 # Access Grant permission level → profile actions. Levels are cumulative: write implies read.
 PERMISSION_ACTIONS = {"READ": ("read",), "WRITE": ("read", "modify"), "MANAGE": ("read", "modify", "ontos:manage")}
@@ -184,6 +220,11 @@ class AgreementService:
         self.policies._log_timeline(db, KIND_POLICY, row.id,
                                     f"Agreement recorded from approved Access Grant {grant.id}"
                                     + (" — " + "; ".join(dict.fromkeys(notes)) if notes else ""), approved_by)
+        if requested_by and approved_by and requested_by.strip().lower() == approved_by.strip().lower():
+            # Only an Ontos Admin gets past the Access Grants self-decision check (#1776 rule): on the record.
+            self.policies._log_timeline(db, KIND_POLICY, row.id,
+                                        "Separation of duties waived: the requester approved their own Access Grant "
+                                        "(Ontos Admin, break-glass)", approved_by)
         return row
 
     def retire_for_grant(self, db: Session, grant_id: Any, user: Optional[str], reason: str) -> List[AccessPolicyDb]:
@@ -196,6 +237,7 @@ class AgreementService:
             self.policies._log_timeline(db, KIND_POLICY, row.id, f"Agreement retired: {reason}", user)
             retired.append(row)
         db.flush()
+        discard_provisioning(db, retired, user)
         return retired
 
     # ------------------------------------------------------------ delivery
@@ -256,7 +298,22 @@ class AgreementService:
 
         if revoke:
             # Removed grants no longer carry the (retired) Agreement in the compile: match on the ledger's provenance.
-            scoped = uc.GrantDiff(remove=mine("remove"), untrack=mine("untrack"))
+            # A grant another policy or Agreement still wants stays, but the ledger must stop crediting the ended
+            # Agreement: its expiry and provenance move to what still wants it (#1193 review) — otherwise the
+            # other side's expiry or revocation would never find it, and the ended Agreement's longer expiry lived on.
+            from src.controller.access_policy_releases_manager import _key
+
+            ledger = {_key(r): r for r in rm.active_ledger(db, target.key)}
+            removed = {g.key for g in mine("remove") + mine("untrack")}
+
+            def credited(g: uc.UCGrant) -> bool:
+                r = ledger.get(g.key)
+                return r is not None and any(isinstance(x, dict) and x.get("policy_uid") in uids for x in r.sources or [])
+
+            resourced = [g for g in (uc.UCGrant.from_dict(d) for d in compiled["plan"].get("grants") or [])
+                         if g.key not in removed and credited(g)
+                         and not any(x.get("policy_uid") in uids for x in g.sources or [])]
+            scoped = uc.GrantDiff(remove=mine("remove"), untrack=mine("untrack"), update=resourced)
         else:
             scoped = uc.GrantDiff(add=mine("add"), update=mine("update"))
         if scoped.empty:
@@ -267,7 +324,7 @@ class AgreementService:
         row = rm._insert(db, AccessPolicyReleaseDb(
             target=target.key, release_kind=KIND_AGREEMENT_RELEASE, status=R_APPROVED,
             notes=f"{'Revocation of' if revoke else 'Provisioning'} {names}",
-            plan={"compiled_at": compiled["plan"]["compiled_at"]},
+            plan={"compiled_at": compiled["plan"]["compiled_at"], "purpose": PURPOSE_REVOKE if revoke else PURPOSE_PROVISION},
             changes=out, issues=[], ledger_fingerprint=compiled["ledger_fingerprint"],
             source_policies=[{"id": a.id, "uid": a.uid, "name": a.name, "version": a.version} for a in agreements],
             created_by=user, submitted_by=agreements[0].submitted_by, approved_by=agreements[0].approved_by,

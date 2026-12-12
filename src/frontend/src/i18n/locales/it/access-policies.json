@@ -574,7 +574,8 @@
     "parent_not_active": "La policy padre {{parent}} non ha una versione attiva — attivala prima o smetti di ereditarne",
     "connection_user_names_collide": "user_names contiene principal che differiscono solo per maiuscole, o due principal sullo stesso NAME Snowflake — assegna a ogni principal il suo NAME",
     "release_changed": "Questa release è cambiata dopo l'approvazione — riportala in bozza, ricompilala e falla rivedere",
-    "release_not_approved": "Per questa release non risulta cosa sia stato approvato — riportala in bozza, ricompilala e falla rivedere"
+    "release_not_approved": "Per questa release non risulta cosa sia stato approvato — riportala in bozza, ricompilala e falla rivedere",
+    "agreement_not_active": "Questa release fornisce un Accordo non più attivo ({{names}}) — scartala"
   },
   "profile": {
     "actions": {

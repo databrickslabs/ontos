@@ -263,11 +263,24 @@ def allowed_project_ids_by_type(
         return {}
     if not has_feature_read_level(ctx, PROJECTS_FEATURE):
         return {PROJECT_TYPE: set()}
+    key = "visible_project_ids:all"
+    if key not in ctx.cache:
+        ctx.cache[key] = _visible_project_list(ctx)
+    return {PROJECT_TYPE: {f"{PROJECT_ITEM_PREFIX}{i}" for i in ctx.cache[key]}}
+
+
+def _visible_project_list(ctx: ToolContext) -> set:
+    """Ids of every project the caller sees on the list. Empty on a failed lookup
+    (fail closed), which the savepoint keeps from aborting the caller's transaction."""
     from src.db_models.projects import ProjectDb
 
-    all_ids = [r[0] for r in ctx.db.query(ProjectDb.id).all()]
-    visible = visible_project_ids(ctx, all_ids)
-    return {PROJECT_TYPE: {f"{PROJECT_ITEM_PREFIX}{i}" for i in visible}}
+    try:
+        with ctx.db.begin_nested():
+            all_ids = [r[0] for r in ctx.db.query(ProjectDb.id).all()]
+    except Exception:
+        logger.exception("Project lookup for the search read rule failed; leaving projects out")
+        return set()
+    return visible_project_ids(ctx, all_ids)
 
 
 # --- Assets: the rule of GET /api/assets/{id} ---------------------------------------

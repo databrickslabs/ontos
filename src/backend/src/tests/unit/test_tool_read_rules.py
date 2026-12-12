@@ -912,6 +912,78 @@ class TestPublishedContractWithADraftOwner:
             assert db_session.execute(text('SELECT 1')).scalar() == 1
 
 
+class TestProjectLookupsInASavepoint:
+    """The project lookups of ``global_search`` run in savepoints (#1805): a failed
+    one fails closed without aborting the transaction the tools use after it."""
+
+    PROJECTS_VIEWER = ToolCaller(email='tom@example.com', auth_path='test', groups=['users'],
+                                 permissions={'projects': FeatureAccessLevel.READ_ONLY},
+                                 project_ids=set())
+
+    def _ctx(self, db_session):
+        return ToolContext(db=db_session, settings=MagicMock(), caller=self.PROJECTS_VIEWER)
+
+    def test_a_failing_visibility_query_leaves_the_session_usable(self, db_session, monkeypatch):
+        """``ProjectsManager.visible_project_ids`` fails closed on a query error and
+        doesn't roll back: the savepoint must do that, not the caller."""
+        from sqlalchemy import literal_column, text
+
+        import src.db_models.projects as projects_models
+        from src.controller.projects_manager import projects_manager
+        from src.tests.helpers import postgres_aborts
+        from src.tools import read_access
+
+        def _failing_query(db, user_identifier, user_groups):
+            db.execute(text('SELECT * FROM no_such_table'))
+
+        monkeypatch.setattr(projects_manager.project_repo,
+                            'get_projects_by_domain_relationship', _failing_query)
+        monkeypatch.setattr(projects_models, 'ProjectDb',
+                            SimpleNamespace(id=literal_column("'p1'")))
+        ctx = self._ctx(db_session)
+        with postgres_aborts(db_session):
+            assert read_access.allowed_project_ids_by_type(ctx) == {'project': set()}
+            assert db_session.execute(text('SELECT 1')).scalar() == 1
+
+    def test_a_failing_project_list_query_fails_closed(self, db_session, monkeypatch):
+        from sqlalchemy import literal_column, text
+
+        from src.tests.helpers import postgres_aborts
+        from src.tools import read_access
+
+        import src.db_models.projects as projects_models
+
+        monkeypatch.setattr(projects_models, 'ProjectDb',
+                            SimpleNamespace(id=literal_column('no_such_table.id')))
+        ctx = self._ctx(db_session)
+        with postgres_aborts(db_session):
+            assert read_access.allowed_project_ids_by_type(ctx) == {'project': set()}
+            assert db_session.execute(text('SELECT 1')).scalar() == 1
+
+    def test_the_visible_projects_are_resolved_once_per_request(self, db_session, monkeypatch):
+        from sqlalchemy import literal_column
+
+        from src.controller.projects_manager import projects_manager
+        from src.tools import read_access
+
+        calls = []
+
+        def _visible(db, project_ids, **kwargs):
+            calls.append(list(project_ids))
+            return set(project_ids)
+
+        monkeypatch.setattr(projects_manager, 'visible_project_ids', _visible)
+        import src.db_models.projects as projects_models
+
+        monkeypatch.setattr(projects_models, 'ProjectDb',
+                            SimpleNamespace(id=literal_column("'p1'")))
+        ctx = self._ctx(db_session)
+        first = read_access.allowed_project_ids_by_type(ctx)
+        second = read_access.allowed_project_ids_by_type(ctx)
+        assert first == second == {'project': {'project::p1'}}
+        assert calls == [['p1']]
+
+
 class TestAdminGroupsReadEveryProject:
     """Configured admin groups are members of every project (``ALL_PROJECTS``)."""
 

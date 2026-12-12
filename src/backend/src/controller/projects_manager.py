@@ -279,9 +279,12 @@ class ProjectsManager(SearchableAsset):
         if not user_identifier or user_groups is None:
             return set()
         try:
-            visible_rows = self.project_repo.get_projects_by_domain_relationship(
-                db, user_identifier, user_groups
-            )
+            # In a savepoint: a failed query is rolled back here, so the caller's
+            # transaction (Postgres) stays usable after the fail-closed answer.
+            with db.begin_nested():
+                visible_rows = self.project_repo.get_projects_by_domain_relationship(
+                    db, user_identifier, user_groups
+                )
             visible = {str(p.id) for p in visible_rows}
             return candidate & visible
         except Exception as e:

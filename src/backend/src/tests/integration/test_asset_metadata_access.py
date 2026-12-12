@@ -2,7 +2,7 @@
 
 Every route that reads or changes them is called as the default roles (Admin,
 Data Steward, Data Consumer) and as a custom role with only ``assets``
-READ_WRITE. The other entity types keep the ``data-domains`` check.
+READ_WRITE. The other entity types are checked with their own feature (#960, #1089).
 
 A refused request rolls back the test's transaction (the request's session
 rolls back on any error, roles included), so each test makes at most one
@@ -18,6 +18,8 @@ import pytest
 from src.app import app
 from src.common import workspace_client
 from src.common.features import FeatureAccessLevel
+from src.models.costs import COST_ENTITY_FEATURES
+from src.models.metadata import METADATA_ENTITY_FEATURES
 from src.controller.assets_manager import AssetsManager
 from src.controller.costs_manager import CostsManager
 from src.controller.metadata_manager import MetadataManager
@@ -371,12 +373,12 @@ def test_a_row_of_a_deleted_asset_can_still_be_removed(client, db_session, act_a
     assert client.delete(f"/api/rich-texts/{ids['note']}").status_code == 204
 
 
-# --- Other entity types: unchanged (data-domains) -------------------------------
+# --- Other entity types: their own feature (#960, #1089) -------------------------
 
 @pytest.mark.parametrize('entity_type', OTHER_TYPES)
 def test_the_steward_still_reads_and_writes_other_entities(
         client, db_session, ws, act_as, entity_type):
-    """No existence check, no ``assets`` needed: ``data-domains`` READ_WRITE is enough."""
+    """No existence check, no ``assets`` needed: the kind's own feature is enough."""
     ids = _seed(db_session, entity_type, 'any-entity-id')
     act_as('Data Steward')
 
@@ -397,10 +399,19 @@ def test_the_consumer_still_reads_other_entities(client, db_session, ws, act_as,
 
 
 def _assert_data_domains_refusal(response):
+    _assert_feature_refusal(response, 'data-domains')
+
+
+def _assert_feature_refusal(response, feature):
     assert response.status_code == 403, response.text
     assert response.json()['detail'].startswith(
-        "Insufficient permissions for feature 'data-domains'"
+        f"Insufficient permissions for feature '{feature}'"
     )
+
+
+def _assert_entity_feature_refusal(response, entity_type):
+    """Other entity kinds are gated by their own feature (#960, #1089)."""
+    _assert_feature_refusal(response, METADATA_ENTITY_FEATURES[entity_type])
 
 
 def _spread(routes):
@@ -415,7 +426,7 @@ def test_the_consumer_still_cannot_write_other_entities(
     act_as('Data Consumer')
     _name, _kind, method, url, kwargs = _request(entity_type, 'any-entity-id', ids, route)
 
-    _assert_data_domains_refusal(_call(client, method, url, kwargs))
+    _assert_entity_feature_refusal(_call(client, method, url, kwargs), entity_type)
 
 
 @pytest.mark.parametrize('entity_type, route', _spread(READ_ROUTES + WRITE_ROUTES))
@@ -425,7 +436,7 @@ def test_assets_alone_gives_nothing_on_other_entities(
     act_as(ASSETS_ONLY)
     _name, _kind, method, url, kwargs = _request(entity_type, 'any-entity-id', ids, route)
 
-    _assert_data_domains_refusal(_call(client, method, url, kwargs))
+    _assert_entity_feature_refusal(_call(client, method, url, kwargs), entity_type)
 
 
 # --- Merged metadata with contract_ids --------------------------------------
@@ -573,7 +584,7 @@ def test_attaching_an_unknown_row_is_404(
 @pytest.mark.parametrize('row', ['unknown', 'unreadable asset'])
 def test_an_unknown_row_is_404_only_after_the_access_checks(
         client, db_session, asset, act_as, row):
-    """A Consumer can't attach: the data-domains refusal comes first."""
+    """A Consumer can't attach: the target's feature refusal comes first."""
     row_id = (str(uuid.uuid4()) if row == 'unknown'
               else _seed(db_session, 'asset', str(asset.id))['note'])
     act_as('Data Consumer')
@@ -582,7 +593,7 @@ def test_an_unknown_row_is_404_only_after_the_access_checks(
                            params={'entity_id': 'target-1'},
                            json={'asset_type': 'rich_text', 'asset_id': row_id})
 
-    _assert_data_domains_refusal(response)
+    _assert_feature_refusal(response, 'data-products')
 
 
 @pytest.mark.parametrize('body', [
@@ -897,15 +908,18 @@ def test_an_unsupported_entity_type_is_422(
     'data_domain', 'data_product', 'data_contract', 'dataset', 'compliance_policy', 'concept',
     'collection',
 ])
-def test_every_supported_non_asset_type_keeps_the_data_domains_rule(
+def test_every_supported_non_asset_type_is_served(
         client, act_as, entity_type):
-    act_as('Data Steward')
+    # Each kind is gated by its own feature (#960, #1089): Admin holds them all.
+    act_as('Admin')
 
-    for url, kwargs in [
+    routes = [
         (f'/api/entities/{entity_type}/rich-texts', {'params': {'entity_id': 'x'}}),
         (f'/api/entities/{entity_type}/attachments', {'params': {'entity_id': 'x'}}),
-        (f'/api/entities/{entity_type}/x/cost-items', {}),
-    ]:
+    ]
+    if entity_type in COST_ENTITY_FEATURES:
+        routes.append((f'/api/entities/{entity_type}/x/cost-items', {}))
+    for url, kwargs in routes:
         response = client.get(url, **kwargs)
         assert response.status_code == 200, (url, response.text)
 

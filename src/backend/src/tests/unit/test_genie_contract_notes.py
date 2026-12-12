@@ -1,4 +1,4 @@
-"""Genie Space instructions carry the rich-text notes of the products' contracts."""
+"""Genie Agent instructions carry the rich-text notes of the products' contracts."""
 import os
 
 os.environ['TESTING'] = 'true'

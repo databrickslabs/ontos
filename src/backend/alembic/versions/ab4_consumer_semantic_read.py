@@ -24,7 +24,12 @@ don't move this migration. A feature a row doesn't have (the seeder writes only
 known features) is not compared, and a row seeded before 4849ee91 may hold 'None' for
 process-workflows and access-grants (see _HISTORIC_NONE). An empty or partial row (one
 missing a _CORE_FEATURES entry) is never taken as seeded, and a concept value that isn't
-an access level is reported as unrecognized, not granted over. A feature a row already has at the granted level or above is left alone,
+an access level is reported as unrecognized, not granted over. The keys other 1.2
+migrations and seeds own (_OWNED_ELSEWHERE) aren't compared either: ARF's
+ak4_authority_resolution_grants adds authority-resolution, #1937's
+ab3_steward_compliance_rw raises the steward's compliance to Read/Write, and ODRL adds
+access-policies and retires entitlements and entitlements-sync. Alembic may apply those
+before or after this one, so the outcome doesn't depend on the order. A feature a row already has at the granted level or above is left alone,
 and a row with nothing left to grant is not reported.
 
 Downgrade is a no-op: a grant made here is indistinguishable from an admin's later one.
@@ -152,16 +157,45 @@ SEEDED_DEFINITIONS: Dict[str, Tuple[Dict[str, str], ...]] = {
 }
 
 
+# Keys that other 1.2 migrations write or drop, so a row holding them is still a seeded one:
+# role -> feature -> the levels they set (None: any level). authority-resolution only at
+# the level ak4_authority_resolution_grants gives the role (or 'None', no access), and the
+# steward's compliance only at ab3_steward_compliance_rw's Read/Write.
+_ANY_LEVEL = None
+_ODRL_KEYS = {'access-policies': _ANY_LEVEL, 'entitlements': _ANY_LEVEL, 'entitlements-sync': _ANY_LEVEL}
+_OWNED_ELSEWHERE: Dict[str, Dict[str, Optional[frozenset]]] = {
+    'Data Governance Officer': {**_ODRL_KEYS, 'authority-resolution': frozenset({'Admin', 'None'})},
+    'Data Steward': {
+        **_ODRL_KEYS, 'authority-resolution': frozenset({'Read/Write', 'None'}),
+        'compliance': frozenset({'Read/Write'}),
+    },
+    'Data Consumer': {**_ODRL_KEYS, 'authority-resolution': frozenset({'Read-only', 'None'})},
+    'Data Producer': {**_ODRL_KEYS, 'authority-resolution': frozenset({'Read-only', 'None'})},
+}
+
+
+def _owned_elsewhere(role: str, feature: str, level: object) -> bool:
+    owned = _OWNED_ELSEWHERE.get(role, {})
+    if feature not in owned:
+        return False
+    levels = owned[feature]
+    return levels is _ANY_LEVEL or level in levels
+
+
 def _level_matches(feature: str, level: object, seeded: str) -> bool:
     if level == seeded:
         return True
     return feature in _HISTORIC_NONE and level == 'None'
 
 
-def _levels_equal(row: Dict[str, object], seed: Dict[str, str]) -> bool:
+def _levels_equal(role: str, row: Dict[str, object], seed: Dict[str, str]) -> bool:
     # A feature the seed names but the row lacks isn't one this install has (the seeder
-    # writes only known features), so it's ignored. Every feature the row has must match.
-    return all(_level_matches(feature, level, seed.get(feature, 'None')) for feature, level in row.items())
+    # writes only known features), so it's ignored. Every other feature the row has must
+    # match, except the keys other migrations own (_OWNED_ELSEWHERE).
+    return all(
+        _level_matches(feature, level, seed.get(feature, 'None')) or _owned_elsewhere(role, feature, level)
+        for feature, level in row.items()
+    )
 
 
 # Features every seeded row holds: they're in every seed of these roles and have been
@@ -178,7 +212,7 @@ def matches_seeded_definition(role: str, row: Dict[str, object]) -> bool:
     the seeder writes every known feature), and every feature it holds must match.
     """
     return (all(feature in row for feature in _CORE_FEATURES)
-            and any(_levels_equal(row, seed) for seed in SEEDED_DEFINITIONS[role]))
+            and any(_levels_equal(role, row, seed) for seed in SEEDED_DEFINITIONS[role]))
 
 
 def unrecognized(role: str, row: Dict[str, object]) -> Dict[str, object]:

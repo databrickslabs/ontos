@@ -21,7 +21,12 @@ from src.common.features import ACCESS_LEVEL_ORDER, FeatureAccessLevel, get_feat
 from src.controller.settings_manager import DEFAULT_ROLE_PERMISSIONS
 
 BACKEND = Path(__file__).resolve().parents[3]
-_MIGRATION = BACKEND / 'alembic' / 'versions' / 'ab4_consumer_semantic_read.py'
+_VERSIONS = BACKEND / 'alembic' / 'versions'
+_MIGRATION = _VERSIONS / 'ab4_consumer_semantic_read.py'
+# Other 1.2 migrations that change these rows. Used when they're in the tree; otherwise a
+# stand-in in this file does the same (_AK4_LEVELS, _AB3_LEVELS).
+_AK4 = _VERSIONS / 'ak4_authority_resolution_grants.py'
+_AB3 = _VERSIONS / 'ab3_steward_compliance_rw.py'
 
 DGO, STEWARD, CONSUMER, PRODUCER = 'Data Governance Officer', 'Data Steward', 'Data Consumer', 'Data Producer'
 ROLES = (DGO, STEWARD, CONSUMER, PRODUCER)
@@ -35,11 +40,31 @@ EXPECTED_GRANTS = {
 }
 
 
-def _migration():
-    spec = importlib.util.spec_from_file_location('ab4_consumer_semantic_read', _MIGRATION)
+# Seed keys other 1.2 PRs own: ODRL (access-policies; entitlements* retired), ARF
+# (authority-resolution) and #1937 (the steward's compliance). The snapshot tests leave them
+# out and compare only what #1957 owns, so they hold whichever of those PRs is merged.
+_OTHER_PRS_KEYS = {'access-policies', 'entitlements', 'entitlements-sync', 'authority-resolution'}
+_OTHER_PRS_ROLE_KEYS = {STEWARD: {'compliance'}}
+
+# What ARF's ak4 and #1937's ab3 write, for their stand-ins.
+_AK4_LEVELS = {DGO: 'Admin', STEWARD: 'Read/Write', CONSUMER: 'Read-only', PRODUCER: 'Read-only'}
+_AB3_LEVELS = {STEWARD: 'Read/Write'}
+
+
+def _load(path):
+    spec = importlib.util.spec_from_file_location(path.stem, path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
+
+
+def _migration():
+    return _load(_MIGRATION)
+
+
+def _own_keys(fp, role):
+    other = _OTHER_PRS_KEYS | _OTHER_PRS_ROLE_KEYS.get(role, set())
+    return {k: v for k, v in fp.items() if k not in other}
 
 
 def _yaml_role(role):
@@ -107,16 +132,17 @@ def test_the_migration_grants_are_the_seeded_levels():
 @pytest.mark.parametrize('role', ROLES)
 def test_the_yaml_snapshot_is_todays_yaml_without_the_grants(role):
     # The snapshot is settings.yaml as it was before #1957: today's yaml minus the grants.
-    yaml_fp = dict(_yaml_role(role)['feature_permissions'])
+    # Keys other 1.2 PRs own are left out on both sides.
+    yaml_fp = _own_keys(_yaml_role(role)['feature_permissions'], role)
     for feature in EXPECTED_GRANTS[role]:
         yaml_fp.pop(feature)
-    assert _migration()._SEED_YAML[role] == yaml_fp
+    assert _own_keys(_migration()._SEED_YAML[role], role) == yaml_fp
 
 
 @pytest.mark.parametrize('role', ROLES)
 def test_the_code_snapshot_is_the_code_default(role):
-    code = {f: lvl.value for f, lvl in DEFAULT_ROLE_PERMISSIONS[role].items()}
-    assert _migration()._SEED_CODE[role] == code
+    code = _own_keys({f: lvl.value for f, lvl in DEFAULT_ROLE_PERMISSIONS[role].items()}, role)
+    assert _own_keys(_migration()._SEED_CODE[role], role) == code
 
 
 def test_the_migration_fallback_is_the_seeders_for_features_without_none():
@@ -423,3 +449,107 @@ def test_upgrade_without_the_roles_table_does_nothing():
         tables = conn.execute(text("SELECT name FROM sqlite_master WHERE type = 'table'")).fetchall()
 
     assert tables == []
+
+
+# --- Keys other migrations own (order independence) ----------------------------
+
+@pytest.mark.parametrize('role', ROLES)
+@pytest.mark.parametrize('extra', ['ak4', 'odrl', 'both'])
+def test_keys_other_migrations_add_still_match(role, extra):
+    mig = _migration()
+    added = {}
+    if extra in ('ak4', 'both'):
+        added['authority-resolution'] = _AK4_LEVELS[role]
+    if extra in ('odrl', 'both'):
+        added.update({'access-policies': 'Read/Write', 'entitlements': 'Admin', 'entitlements-sync': 'Admin'})
+    for row in (_yaml_seeded_row(role), _code_seeded_row(role)):
+        assert mig.matches_seeded_definition(role, {**row, **added})
+        assert mig.matches_seeded_definition(role, {**row, 'authority-resolution': 'None'})
+
+
+def test_the_stewards_compliance_at_ab3s_level_still_matches():
+    mig = _migration()
+    for row in (_yaml_seeded_row(STEWARD), _code_seeded_row(STEWARD)):
+        assert mig.matches_seeded_definition(STEWARD, {**row, 'compliance': 'Read/Write'})
+        assert not mig.matches_seeded_definition(STEWARD, {**row, 'compliance': 'Admin'})
+
+
+@pytest.mark.parametrize('role', (CONSUMER, PRODUCER))
+def test_authority_resolution_above_ak4s_level_is_an_admins_change(role):
+    row = {**_yaml_seeded_row(role), 'authority-resolution': 'Read/Write'}
+
+    assert not _migration().matches_seeded_definition(role, row)
+
+
+def test_another_roles_compliance_grant_is_an_admins_change():
+    assert not _migration().matches_seeded_definition(
+        CONSUMER, {**_yaml_seeded_row(CONSUMER), 'compliance': 'Read/Write'})
+
+
+def _stand_in(conn, levels, feature):
+    for role, level in levels.items():
+        for role_id, raw in conn.execute(
+            text("SELECT id, feature_permissions FROM app_roles WHERE name = :name"), {'name': role}
+        ).fetchall():
+            fp = json.loads(raw)
+            if fp.get(feature) in (None, 'None', 'Read-only'):
+                fp[feature] = level
+            conn.execute(text("UPDATE app_roles SET feature_permissions = :fp WHERE id = :id"),
+                         {'fp': json.dumps(fp), 'id': role_id})
+
+
+def _apply_ak4(conn):
+    if _AK4.exists():
+        _load(_AK4).upgrade()
+    else:
+        _stand_in(conn, _AK4_LEVELS, 'authority-resolution')
+
+
+def _apply_ab3(conn):
+    if _AB3.exists():
+        _load(_AB3).upgrade()
+    else:
+        _stand_in(conn, _AB3_LEVELS, 'compliance')
+
+
+def _upgrade_after(rows, *first):
+    """Apply the migrations in ``first`` (other PRs' ones), then ab4; return the stored rows."""
+    engine = create_engine('sqlite://')
+    with engine.begin() as conn:
+        conn.execute(text("CREATE TABLE app_roles (id TEXT PRIMARY KEY, name TEXT, feature_permissions TEXT)"))
+        for role_id, (name, fp) in rows.items():
+            conn.execute(text("INSERT INTO app_roles VALUES (:id, :name, :fp)"),
+                         {'id': role_id, 'name': name, 'fp': json.dumps(fp)})
+        with Operations.context(MigrationContext.configure(conn)):
+            for apply in first:
+                apply(conn)
+            _migration().upgrade()
+        stored = conn.execute(text("SELECT id, feature_permissions FROM app_roles")).fetchall()
+    return {role_id: json.loads(fp) for role_id, fp in stored}
+
+
+@pytest.mark.parametrize('first', [(_apply_ak4,), (_apply_ab3,), (_apply_ak4, _apply_ab3)],
+                         ids=['ak4', 'ab3', 'ak4-ab3'])
+def test_upgrade_after_other_migrations_still_grants_every_role(first, caplog):
+    # An upgraded install where Alembic applies ARF's ak4 and/or #1937's ab3 before ab4.
+    rows = {f'r{i}': (role, _yaml_seeded_row(role)) for i, role in enumerate(ROLES)}
+    with caplog.at_level(logging.WARNING, logger='alembic.runtime.migration'):
+        stored = _upgrade_after(rows, *first)
+
+    for i, role in enumerate(ROLES):
+        for feature, level in EXPECTED_GRANTS[role].items():
+            assert stored[f'r{i}'][feature] == level, (role, feature)
+        if _apply_ak4 in first:
+            assert stored[f'r{i}']['authority-resolution'] == _AK4_LEVELS[role]
+    if _apply_ab3 in first:
+        assert stored['r1']['compliance'] == 'Read/Write'
+    assert 'differs from its seeded definition' not in caplog.text
+
+
+def test_upgrade_after_ak4_still_skips_an_admin_changed_row(caplog):
+    rows = {'r0': (CONSUMER, {**_yaml_seeded_row(CONSUMER), 'data-products': 'None'})}
+    with caplog.at_level(logging.WARNING, logger='alembic.runtime.migration'):
+        stored = _upgrade_after(rows, _apply_ak4)
+
+    assert stored['r0']['semantic-models'] == 'None'
+    assert 'differs from its seeded definition' in caplog.text

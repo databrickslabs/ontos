@@ -14,7 +14,7 @@ from src.common.manager_dependencies import (
     get_settings_manager,
 )
 from src.common.database import get_db
-from src.controller.jobs_manager import JobsManager
+from src.controller.jobs_manager import JobsManager, ScheduleCronError
 from src.controller.notifications_manager import NotificationsManager
 from src.controller.settings_manager import SettingsManager
 from src.models.notifications import Notification, NotificationType
@@ -671,9 +671,15 @@ async def update_workflow_configuration(
         )
         success = True
         return updated_config
-    except ValueError as e:  # e.g. an invalid schedule_cron
+    except ScheduleCronError as e:
+        details["exception"] = {"type": "ScheduleCronError", "code": e.code}
+        raise HTTPException(
+            status_code=400,
+            detail={"code": e.code, "message": str(e), "params": {}},
+        )
+    except ValueError as e:
         details["exception"] = {"type": "ValueError", "message": str(e)}
-        raise HTTPException(status_code=400, detail=str(e))
+        raise HTTPException(status_code=400, detail="Invalid workflow configuration")
     except HTTPException as e:
         details["exception"] = {
             "type": "HTTPException",

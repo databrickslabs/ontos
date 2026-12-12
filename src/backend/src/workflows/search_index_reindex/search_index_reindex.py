@@ -28,6 +28,8 @@ from sqlalchemy.engine import Engine
 
 TABLE = "search_documents"
 LAKEBASE_EXTENSIONS = ("lakebase_text", "lakebase_vector")
+# Same key as the app's index maintenance lock (src/repositories/search_engine.py _index_lock).
+SEARCH_INDEX_LOCK_KEY = 866002
 
 
 def _qident(name: str) -> str:
@@ -61,9 +63,15 @@ def create_engine_from_params(ws_client, *, host: str, db: str, port: str, schem
     user, token = get_oauth_token(ws_client, instance_name)
     if not all([host, user, token, db]):
         raise RuntimeError("Missing Postgres connection parameters (host/db/user/token)")
-    query = f"?sslmode=require&options=-csearch_path%3D{quote(schema)}" if schema else "?sslmode=require"
+    query = (
+        f"?sslmode=require&options=-csearch_path%3D{quote(schema)}"
+        if schema else "?sslmode=require"
+    )
     print(f"  Connecting to postgresql://{user}:****@{host}:{port}/{db} (schema {schema})")
-    url = f"postgresql+psycopg2://{quote(user, safe='')}:{quote(token, safe='')}@{host}:{port}/{db}{query}"
+    url = (
+        f"postgresql+psycopg2://{quote(user, safe='')}:{quote(token, safe='')}"
+        f"@{host}:{port}/{db}{query}"
+    )
     return create_engine(url, pool_pre_ping=True)
 
 
@@ -75,7 +83,10 @@ def detect_engine(conn, schema: str) -> dict[str, Any]:
     installed = {r[0] for r in conn.execute(text("SELECT extname FROM pg_extension"))}
     indexes = [
         (r[0], r[1]) for r in conn.execute(
-            text("SELECT indexname, indexdef FROM pg_indexes WHERE schemaname = :s AND tablename = :t"),
+            text(
+                "SELECT indexname, indexdef FROM pg_indexes "
+                "WHERE schemaname = :s AND tablename = :t"
+            ),
             {"s": schema, "t": TABLE},
         )
     ]
@@ -83,58 +94,88 @@ def detect_engine(conn, schema: str) -> dict[str, Any]:
     # A <name>_ccnew copy is left by an interrupted REINDEX; it's cleaned up, not a target.
     bm25 = sorted(name for name, d in indexes
                   if "lakebase_bm25" in d.lower() and not name.endswith("_ccnew"))
-    other = sorted(name for name, d in indexes if "lakebase_bm25" not in d.lower() and not name.endswith("_pkey"))
+    other = sorted(
+        name for name, d in indexes
+        if "lakebase_bm25" not in d.lower() and not name.endswith("_pkey")
+    )
     return {"engine": engine, "bm25_indexes": bm25, "other_indexes": other}
 
 
-def _invalid_indexes(conn, schema: str, pattern: str) -> list[str]:
+def _invalid_indexes(conn, schema: str, name_prefix: str) -> list[str]:
+    # A prefix match, not LIKE: "_" in index names is a LIKE wildcard.
     return [r[0] for r in conn.execute(text(
         "SELECT c.relname FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid "
         "JOIN pg_namespace n ON n.oid = c.relnamespace "
-        "WHERE n.nspname = :s AND NOT i.indisvalid AND c.relname LIKE :p"
-    ), {"s": schema, "p": pattern})]
+        "WHERE n.nspname = :s AND NOT i.indisvalid AND left(c.relname, length(:p)) = :p"
+    ), {"s": schema, "p": name_prefix})]
 
 
 def run_reindex(engine: Engine, schema: str, *, reindex_all: bool = False) -> dict[str, Any]:
-    """Rebuild the search indexes and refresh statistics. Returns a summary dict."""
+    """Rebuild the search indexes and refresh statistics. Returns a summary dict.
+
+    Holds the index maintenance lock for the whole run, the same lock the app takes
+    for its index DDL and BM25 refresh. A run that finds it held returns a
+    ``skipped`` summary instead of waiting: the holder is doing the same work, and
+    two REINDEX CONCURRENTLY runs on one index deadlock.
+    """
     started = time.monotonic()
     # REINDEX CONCURRENTLY can't run inside a transaction block.
     with engine.connect() as raw:
         conn = raw.execution_options(isolation_level="AUTOCOMMIT")
-        exists = conn.execute(
-            text("SELECT 1 FROM information_schema.tables WHERE table_schema = :s AND table_name = :t"),
-            {"s": schema, "t": TABLE},
-        ).scalar()
-        if not exists:
-            raise RuntimeError(f"{schema}.{TABLE} not found; is the DB-backed search enabled (SEARCH_BACKEND=postgres)?")
+        if not conn.execute(
+            text("SELECT pg_try_advisory_lock(:k)"), {"k": SEARCH_INDEX_LOCK_KEY},
+        ).scalar():
+            return {
+                "schema": schema, "status": "skipped", "reindexed": {}, "failed": [],
+                "note": "another search index maintenance run holds the lock",
+            }
+        try:
+            return _reindex_locked(conn, schema, reindex_all=reindex_all, started=started)
+        finally:
+            conn.execute(text("SELECT pg_advisory_unlock(:k)"), {"k": SEARCH_INDEX_LOCK_KEY})
 
-        info = detect_engine(conn, schema)
-        rows = int(conn.execute(text(f"SELECT count(*) FROM {_qident(schema)}.{TABLE}")).scalar() or 0)
-        targets: list[str] = list(info["bm25_indexes"])
-        if reindex_all:
-            targets += info["other_indexes"]
 
-        reindexed: dict[str, float | None] = {}
-        failed: list[str] = []
-        for name in targets:
-            t0 = time.monotonic()
-            try:
-                conn.execute(text(f"REINDEX INDEX CONCURRENTLY {_qident(schema)}.{_qident(name)}"))
-                reindexed[name] = round(time.monotonic() - t0, 3)
-                print(f"  Rebuilt {name} in {reindexed[name]}s")
-            except Exception as e:
-                reindexed[name] = None
-                failed.append(name)
-                print(f"  ERROR rebuilding {name}: {e}", file=sys.stderr)
-            # A failed/interrupted REINDEX CONCURRENTLY leaves an INVALID
-            # <name>_ccnew copy that still costs a write per upsert: drop it.
-            for leftover in _invalid_indexes(conn, schema, f"{name}_ccnew%"):
-                conn.execute(text(f"DROP INDEX CONCURRENTLY IF EXISTS {_qident(schema)}.{_qident(leftover)}"))
-                print(f"  Dropped invalid leftover index {leftover}")
+def _reindex_locked(conn, schema: str, *, reindex_all: bool, started: float) -> dict[str, Any]:
+    exists = conn.execute(
+        text("SELECT 1 FROM information_schema.tables WHERE table_schema = :s AND table_name = :t"),
+        {"s": schema, "t": TABLE},
+    ).scalar()
+    if not exists:
+        raise RuntimeError(
+            f"{schema}.{TABLE} not found; is the DB-backed search enabled "
+            "(SEARCH_BACKEND=postgres)?"
+        )
 
+    info = detect_engine(conn, schema)
+    rows = int(conn.execute(text(f"SELECT count(*) FROM {_qident(schema)}.{TABLE}")).scalar() or 0)
+    targets: list[str] = list(info["bm25_indexes"])
+    if reindex_all:
+        targets += info["other_indexes"]
+
+    reindexed: dict[str, float | None] = {}
+    failed: list[str] = []
+    for name in targets:
         t0 = time.monotonic()
-        conn.execute(text(f"ANALYZE {_qident(schema)}.{TABLE}"))
-        analyze_seconds = round(time.monotonic() - t0, 3)
+        try:
+            conn.execute(text(f"REINDEX INDEX CONCURRENTLY {_qident(schema)}.{_qident(name)}"))
+            reindexed[name] = round(time.monotonic() - t0, 3)
+            print(f"  Rebuilt {name} in {reindexed[name]}s")
+        except Exception as e:
+            reindexed[name] = None
+            failed.append(name)
+            print(f"  ERROR rebuilding {name}: {e}", file=sys.stderr)
+        # A failed/interrupted REINDEX CONCURRENTLY leaves an INVALID
+        # <name>_ccnew copy that still costs a write per upsert: drop it.
+        for leftover in _invalid_indexes(conn, schema, f"{name}_ccnew"):
+            conn.execute(text(
+                f"DROP INDEX CONCURRENTLY IF EXISTS "
+                f"{_qident(schema)}.{_qident(leftover)}"
+            ))
+            print(f"  Dropped invalid leftover index {leftover}")
+
+    t0 = time.monotonic()
+    conn.execute(text(f"ANALYZE {_qident(schema)}.{TABLE}"))
+    analyze_seconds = round(time.monotonic() - t0, 3)
 
     summary = {
         "engine": info["engine"],
@@ -169,7 +210,10 @@ def main() -> None:
         ws, host=args.postgres_host, db=args.postgres_db, port=args.postgres_port,
         schema=args.postgres_schema, instance_name=args.lakebase_instance_name,
     )
-    summary = run_reindex(engine, args.postgres_schema, reindex_all=args.reindex_all.lower() == "true")
+    summary = run_reindex(
+        engine, args.postgres_schema,
+        reindex_all=args.reindex_all.lower() == "true",
+    )
     print("SEARCH_REINDEX_SUMMARY " + json.dumps(summary))
     if summary["failed"]:
         raise SystemExit(f"Failed to rebuild: {', '.join(summary['failed'])}")

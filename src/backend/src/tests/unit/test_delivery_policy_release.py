@@ -61,3 +61,26 @@ def test_manual_creates_notification_without_orm_entity():
 def test_file_models_import_and_register_release():
     from src.file_models import FileModelRegistry
     assert FileModelRegistry.get("AccessPolicyRelease") is not None
+
+
+def test_a_mask_is_not_dropped_after_a_failed_create_or_revoke():
+    """#1196 review: when the new policy fails to create, the old one must stay. Its principals keep the grant."""
+    from types import SimpleNamespace
+    from src.controller.delivery_service import DeliveryService
+
+    class Grants:
+        def __init__(self, fail): self.fail = fail; self.calls = []
+        def _res(self, name, entry): self.calls.append(name); return {"success": name not in self.fail}
+        def apply_abac_policy(self, e, dry_run=False): return self._res("abac_create", e)
+        def drop_abac_policy(self, e, dry_run=False): return self._res("drop_abac_policy", e)
+        def apply_revoke(self, e, dry_run=False): return self._res("apply_revoke", e)
+        def apply_grant(self, e, dry_run=False): return self._res("apply_grant", e)
+
+    svc = DeliveryService(settings=SimpleNamespace(DELIVERY_DIRECT_DRY_RUN=False), git_service=None, grant_manager=None)
+    data = {"abac_create": [{"name": "new mask"}], "abac_drop": [{"name": "old mask"}]}
+    g = Grants(fail={"abac_create"})
+    svc._grant_manager = g
+    out = svc._apply_release(data, dry_run=False)
+    assert "drop_abac_policy" not in g.calls
+    assert [i["op"] for i in out["items"]] == ["abac_create", "abac_drop"] and out["items"][1]["success"] is False
+

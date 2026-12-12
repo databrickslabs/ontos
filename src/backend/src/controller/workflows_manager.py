@@ -8,7 +8,7 @@ import json
 from collections import OrderedDict
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Optional
+from typing import Any, Dict, Iterable, List, Optional, Set
 import yaml
 from sqlalchemy import text
 from sqlalchemy.orm import Session
@@ -767,16 +767,18 @@ class WorkflowsManager:
         *,
         scope_type: Optional[str] = None,
         scope_id: Optional[str] = None,
+        scopes: Optional[Dict[str, Set[str]]] = None,
         from_status: Optional[str] = None,
         to_status: Optional[str] = None,
     ) -> List[ProcessWorkflow]:
-        """Get active workflows matching a trigger event."""
+        """Get active workflows matching a trigger event (``scopes``: the entity's, see get_for_trigger)."""
         db_workflows = process_workflow_repo.get_for_trigger(
             self._db,
             trigger_type=trigger_type,
             entity_type=entity_type,
             scope_type=scope_type,
             scope_id=scope_id,
+            scopes=scopes,
         )
         
         matching = []

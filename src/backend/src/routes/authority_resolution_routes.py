@@ -20,13 +20,16 @@ generic message that carries the id (see ``_failure``).
 """
 import re
 from functools import partial
-from typing import List, Optional
+from typing import Any, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Body, Query, Request
 from fastapi.responses import PlainTextResponse
 
 from src.common.api_errors import client_failure, coded_http_error
-from src.common.authorization import PermissionChecker, get_user_details_from_sdk, user_has_feature_level
+from src.common.authorization import (
+    PermissionChecker, get_user_details_from_sdk, is_user_admin, user_has_feature_level,
+)
+from src.common.config import get_settings
 from src.common.dependencies import DBSessionDep, AuditCurrentUserDep, DataAssetReviewManagerDep
 from src.common.features import FeatureAccessLevel
 from src.common.manager_dependencies import get_auth_manager
@@ -391,9 +394,29 @@ async def change_status(
     return manager.to_read_dict(db, relation)
 
 
+def is_sod_waiver(request: Request, user: Any) -> bool:
+    """May the caller break the separation of duties on the record (#1294, ported from #1776)?
+
+    Yes for a workspace admin, or for someone who holds an Ontos Admin app role directly.
+    Never through a team or applied-role override: those don't waive it.
+    """
+    email = getattr(user, "email", None)
+    if not email:
+        return False
+    groups = list(getattr(user, "groups", None) or [])
+    try:
+        if is_user_admin(groups, get_settings()):
+            return True
+        manager_ = getattr(request.app.state, "authorization_manager", None)
+        return bool(manager_ is not None and manager_.is_direct_ontos_admin(email, groups))
+    except Exception:  # pragma: no cover - auth backends vary per env
+        return False
+
+
 @router.post("/authority/affirmations/{affirmation_id}/affirm")
 async def affirm(
     affirmation_id: str,
+    request: Request,
     db: DBSessionDep,
     current_user: AuditCurrentUserDep,
     payload: AffirmRequest = Body(default=AffirmRequest()),
@@ -401,7 +424,10 @@ async def affirm(
 ):
     username = current_user.username if current_user else "unknown"
     try:
-        aff = manager.affirm(db, affirmation_id, affirmed_by=username, notes=payload.notes, user=current_user)
+        aff = manager.affirm(
+            db, affirmation_id, affirmed_by=username, notes=payload.notes, user=current_user,
+            sod_waiver=is_sod_waiver(request, current_user),
+        )
     except PermissionError as e:
         raise _failure("affirm", e)
     if not aff:

@@ -797,6 +797,7 @@
     "duplicateVersion": "La version {{version}} existe déjà dans cette famille. Choisissez une autre version.",
     "invalidVersion": "La version doit être au format X.Y.Z, par exemple 2.0.0.",
     "selfAffirmation": "Vous avez créé ou modifié en dernier cette définition, vous ne pouvez donc pas la confirmer.",
+    "policyAuthorSoD": "Vous avez créé la politique d'autorité citée par cette relation, vous ne pouvez donc pas la confirmer. Un administrateur de l'espace de travail ou un administrateur Ontos peut lever cette règle, de façon consignée.",
     "permissionDenied": "Vous n'avez pas l'autorisation d'effectuer cette action.",
     "dnaMaxRange": "Saisissez une valeur entre 0 et 1.",
     "statusConflict": {

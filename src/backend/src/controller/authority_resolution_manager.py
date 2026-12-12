@@ -146,6 +146,12 @@ class AuthorityHasHistoryError(CodedValueError):
     http_status = 409
 
 
+class AuthorityPolicyAuthorError(AuthorityPermissionError):
+    """The signed-in user created the Authority Policy this relation cites, so can't affirm it (#1294)."""
+
+    code = "authority_policy_author_sod"
+
+
 class AuthoritySelfAffirmationError(AuthorityPermissionError):
     """The signed-in user created, or last changed, the definition they would affirm (B4)."""
 
@@ -2114,10 +2120,15 @@ class AuthorityResolutionManager(SearchableAsset):
 
     def affirm(
         self, db: Session, affirmation_id: str, affirmed_by: str,
-        notes: Optional[str] = None, user: Any = None,
+        notes: Optional[str] = None, user: Any = None, sod_waiver: bool = False,
     ) -> Optional[AuthorityAffirmationDb]:
         """Record an affirmation. Only the participant's own principal (or a
-        member of its group) may affirm; raises ``PermissionError`` otherwise."""
+        member of its group) may affirm; raises ``PermissionError`` otherwise.
+
+        ``sod_waiver``: the caller may break the separation of duties on the record (a
+        workspace admin, or an Ontos Admin held directly; see the routes). It waives only
+        the cited-policy author check, and the waiver is written to the AR timeline.
+        """
         aff = authority_affirmation_repo.get(db, affirmation_id)
         if not aff:
             return None
@@ -2130,10 +2141,32 @@ class AuthorityResolutionManager(SearchableAsset):
             raise AuthoritySelfAffirmationError(
                 "The creator or last editor of this definition cannot affirm it.",
             )
+        if relation is not None and self._is_cited_policy_author(db, relation, affirmed_by):
+            if not sod_waiver:
+                raise AuthorityPolicyAuthorError(
+                    "Separation of duties: you created the Authority Policy this relation cites, so you "
+                    "cannot affirm it. A workspace admin or an Ontos Admin can waive this on the record.",
+                )
+            self._log_timeline(
+                db, relation.id,
+                f"Separation of duties waived: {affirmed_by} affirmed as the author of the cited "
+                "Authority Policy (break-glass).",
+            )
         return authority_affirmation_repo.update(db, db_obj=aff, obj_in={
             "affirmed": True, "affirmed_by": affirmed_by, "affirmed_at": self._now(), "notes": notes,
             "definition_hash": self.definition_hash(db, relation) if relation is not None else None,
         })
+
+    @staticmethod
+    def _is_cited_policy_author(db: Session, relation: AuthorityRelationDb, user: Optional[str]) -> bool:
+        """True when ``user`` created the Authority Policy the relation cites (#1294, option b)."""
+        policy_id = getattr(relation, "authority_policy_id", None)
+        if not user or not policy_id:
+            return False
+        policy = authority_policy_repo.get(db, policy_id)
+        if policy is None or not policy.created_by:
+            return False
+        return policy.created_by.strip().casefold() == user.strip().casefold()
 
     @staticmethod
     def _is_definition_author(relation: AuthorityRelationDb, user: Optional[str]) -> bool:

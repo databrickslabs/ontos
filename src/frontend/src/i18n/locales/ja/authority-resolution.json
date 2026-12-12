@@ -797,6 +797,7 @@
     "duplicateVersion": "バージョン {{version}} はこのファミリーに既に存在します。別のバージョンを指定してください。",
     "invalidVersion": "バージョンは X.Y.Z 形式で指定してください(例: 2.0.0)。",
     "selfAffirmation": "この定義を作成または最後に編集したのはあなたのため、承認できません。",
+    "policyAuthorSoD": "この関係が引用する Authority Policy はあなたが作成したため、承認できません。ワークスペース管理者または Ontos 管理者は、記録に残したうえでこれを免除できます。",
     "permissionDenied": "この操作を行う権限がありません。",
     "dnaMaxRange": "0 から 1 の間の値を入力してください。",
     "statusConflict": {

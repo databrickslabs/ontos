@@ -446,7 +446,13 @@ class UpdateDataContractTool(BaseTool):
                         # A refused attempt is audited to the caller, as for a product
                         audit_change(
                             ctx, DATA_CONTRACTS_FEATURE_ID, self.name,
-                            LIFECYCLE_AUDIT_ACTIONS.get(status.lower(), "CHANGE_STATUS"), False,
+                            # By the target's Stage Category, as transition_status
+                            LIFECYCLE_AUDIT_ACTIONS.get(
+                                lifecycle_service.group_for(
+                                    ctx.db, 'data_contract', current
+                                ).category(status.lower()) or status.lower(),
+                                "CHANGE_STATUS",
+                            ), False,
                             {"contract_id": contract_id, "from": current_status},
                         )
                         hint = lifecycle_service.next_step_hint(
@@ -553,7 +559,8 @@ class UpdateDataContractTool(BaseTool):
             # Anything else stays generic (tool_failure).
             error = str(err)
             if err.code == INVALID_TRANSITION_CODE and status is not None:
-                error = f"{error} {next_step_hint(ctx, 'data_contract', contract_id, status)}"
+                hint = next_step_hint(ctx, 'data_contract', contract_id, status)
+                error = f"{error} {hint}" if hint else error
             return ToolResult(success=False, error=error, error_code=err.code or None)
         except Exception as e:
             return ToolResult(success=False, **tool_failure("update_data_contract", e))

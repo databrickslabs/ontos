@@ -312,7 +312,7 @@ class TestMcpUpdateTools:
         result = asyncio.run(UpdateDataProductTool().execute(
             self._ctx(db_session, product_manager=product_manager), product_id=pid, status='retired',
         ))
-        # draft -> active is not a lifecycle transition (draft -> proposed -> ...)
+        # draft -> retired is not a lifecycle transition (draft -> deprecated -> retired)
         assert result.success is False
         assert 'Invalid status transition' in result.error
         assert result.error_code == 'invalid_status_transition'

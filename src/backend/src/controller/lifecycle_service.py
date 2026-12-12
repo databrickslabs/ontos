@@ -73,15 +73,18 @@ _ACTION_BY_STAGE: Dict[str, str] = {
 }
 
 
-def _first_move(group: Any, start: str, goal: str, skip_end_of_life: bool) -> Optional[str]:
+def _first_move(
+    group: Any, start: str, goal: str, skip_end_of_life: bool, avoid: frozenset = frozenset(),
+) -> Optional[str]:
     """The first stage of a shortest allowed path from ``start`` to ``goal`` (None when
     there is none). ``skip_end_of_life`` leaves deprecated and retired stages out of the
-    path, except as the goal itself."""
+    path, and ``avoid`` the stages it names, except as the goal itself."""
     def passable(key: str) -> bool:
-        return (
-            not skip_end_of_life or key == goal
-            or group.category(key) not in (DEPRECATED, RETIRED)
-        )
+        if key == goal:
+            return True
+        if key in avoid:
+            return False
+        return not skip_end_of_life or group.category(key) not in (DEPRECATED, RETIRED)
 
     # Breadth-first; each stage remembers the first move of the path that reached it.
     first: Dict[str, str] = {}
@@ -558,17 +561,26 @@ class LifecycleService:
         and MCP): the stage to move to and the named action that moves there.
 
         Deprecated and retired stages are not steps on the way, unless no other path
-        leads to ``target``. Says so when no path leads to ``target`` at all.
+        leads to ``target``; nor is the stage an agent may not move to
+        (``approving_stages``), unless every path runs through it. Says so when no
+        path leads to ``target`` at all.
         """
         group = self.group_for(db, entity_type, entity)
         start = _normalized(getattr(entity, 'status', None)) or 'draft'
         goal = _normalized(target)
-        step = (
-            _first_move(group, start, goal, skip_end_of_life=True)
-            or _first_move(group, start, goal, skip_end_of_life=False)
-        )
+        refused = frozenset(approving_stages(group))
+        step = next((
+            s for s in (
+                _first_move(group, start, goal, True, refused),
+                _first_move(group, start, goal, False, refused),
+                _first_move(group, start, goal, True),
+                _first_move(group, start, goal, False),
+            ) if s is not None
+        ), None)
         if step is None:
             return f"No allowed path leads from '{start}' to '{goal}'."
+        # ``step`` is an allowed move from ``start``, so the action of its seeded key
+        # resolves to it (``_action_target``)
         action = _ACTION_BY_STAGE.get(step)
         via = f" (the {action} action)" if action else ""
         return f"To reach '{goal}' from '{start}', first move to '{step}'{via}."

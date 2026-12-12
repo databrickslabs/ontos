@@ -222,17 +222,19 @@ def _stage(key, category, order, initial=False):
             'color': None, 'order': order, 'is_initial': initial}
 
 
-def _custom_group(db, name, stages, chain):
-    """A product group with ``stages`` ((key, category), in order) and a move from
-    each key of ``chain`` to the next, then to a ``retired`` stage (a group needs one)."""
+def _custom_group(db, name, stages, chain, extra=()):
+    """A product group with ``stages`` ((key, category), in order), a move from each
+    key of ``chain`` to the next, then to a ``retired`` stage (a group needs one), and
+    the ``extra`` moves ((from, to))."""
     from src.controller.lifecycle_service import lifecycle_service
 
     stages, chain = [*stages, ('retired', 'retired')], [*chain, 'retired']
+    moves = [*zip(chain, chain[1:]), *extra]
     return lifecycle_service.save_group(db, {
         'name': name, 'description': None, 'entity_type': 'data_product',
         'is_default_for_type': False,
         'stages': [_stage(k, c, i, initial=i == 0) for i, (k, c) in enumerate(stages)],
-        'transitions': [{'from_key': a, 'to_key': b} for a, b in zip(chain, chain[1:])],
+        'transitions': [{'from_key': a, 'to_key': b} for a, b in moves],
     }, 'admin')
 
 
@@ -312,3 +314,56 @@ def test_a_seeded_key_the_custom_group_lacks_is_an_invalid_transition(
     assert res.error_code == 'agent_status_change_requires_ui'
     # From the draft stage of a group without a review stage: no review hint
     assert 'submit_review' not in res.error
+
+
+def test_the_review_hint_names_only_a_move_the_stage_has(world, run, audit, fresh_lifecycle_cache):
+    """A draft-category stage that can't reach the review stage gets no review hint."""
+    row = _custom_group(
+        world.db, 'Parked stage',
+        [('draft', 'draft'), ('parked', 'draft'), ('proposed', 'review'), ('active', 'active')],
+        ['draft', 'proposed', 'active'], extra=[('draft', 'parked'), ('parked', 'draft')],
+    )
+    product = _product(world.db, 'parked')
+    product.lifecycle_stage_group_id = row.id
+    world.db.commit()
+    res = _update(world, run, product.id, status='active')
+    assert res.error_code == 'agent_status_change_requires_ui'
+    assert 'submit_review' not in res.error
+    # From draft, which moves to proposed, the hint is there
+    product.status = 'draft'
+    world.db.commit()
+    res = _update(world, run, product.id, status='active')
+    assert "set status 'proposed' (the submit_review action)" in res.error
+
+
+def test_the_next_move_avoids_the_stage_an_agent_is_refused(db_session, fresh_lifecycle_cache):
+    """A path through the release stage is the last resort: an agent can't take it."""
+    from src.controller.lifecycle_service import lifecycle_service
+
+    row = _custom_group(
+        db_session, 'Two ways to deprecated',
+        [('draft', 'draft'), ('review', 'review'), ('hold', 'review'), ('hold_2', 'review'),
+         ('active', 'active'), ('deprecated', 'deprecated')],
+        ['draft', 'review', 'active', 'deprecated'],
+        # review -> hold -> hold_2 -> deprecated is longer than review -> active -> ...
+        extra=[('review', 'hold'), ('hold', 'hold_2'), ('hold_2', 'deprecated')],
+    )
+    entity = SimpleNamespace(status='review', lifecycle_stage_group_id=row.id)
+    assert lifecycle_service.next_step_hint(db_session, 'data_product', entity, 'deprecated') == (
+        "To reach 'deprecated' from 'review', first move to 'hold'.")
+    # Only through the release stage: still named, as the UI can take it
+    only = _custom_group(db_session, 'Only through released',
+                         [('draft', 'draft'), ('released', 'active')], ['draft', 'released'])
+    entity = SimpleNamespace(status='draft', lifecycle_stage_group_id=only.id)
+    assert lifecycle_service.next_step_hint(db_session, 'data_product', entity, 'retired') == (
+        "To reach 'retired' from 'draft', first move to 'released'.")
+
+
+def test_an_invalid_transition_error_has_no_trailing_space(world, run, audit, monkeypatch):
+    from src.tools import data_products as tool_module
+
+    monkeypatch.setattr(tool_module, 'next_step_hint', lambda *a, **k: '')
+    product = _product(world.db, 'draft')
+    res = _update(world, run, product.id, status='retired')
+    assert res.error_code == 'invalid_status_transition'
+    assert res.error == res.error.rstrip()

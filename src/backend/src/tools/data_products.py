@@ -667,7 +667,8 @@ class UpdateDataProductTool(BaseTool):
             # Anything else stays generic (tool_failure).
             error = str(err)
             if err.code == INVALID_TRANSITION_CODE and status is not None:
-                error = f"{error} {next_step_hint(ctx, 'data_product', product_id, status)}"
+                hint = next_step_hint(ctx, 'data_product', product_id, status)
+                error = f"{error} {hint}" if hint else error
             return ToolResult(success=False, error=error, error_code=err.code or None)
         except Exception as e:
             return ToolResult(success=False, **tool_failure("update_data_product", e))

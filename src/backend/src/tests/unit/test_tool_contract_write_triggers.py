@@ -580,3 +580,35 @@ class TestARefusedStatusChangeNamesTheNextMove:
         world.db.expire_all()
         assert world.db.get(DataContractDb, draft.id).status == 'draft'
         assert _actions(world) == [('UPDATE', True)]
+
+    def test_a_refused_move_into_a_custom_deprecated_stage_is_audited_as_deprecate(
+            self, world, run):
+        """The audit action follows the target's Stage Category, as transition_status."""
+        from src.controller.lifecycle_service import lifecycle_service
+
+        def stage(key, category, order):
+            return {'key': key, 'label': key.title(), 'category': category, 'color': None,
+                    'order': order, 'is_initial': order == 0}
+
+        keys = [('draft', 'draft'), ('live', 'active'), ('sunset', 'deprecated'),
+                ('gone', 'retired')]
+        lifecycle_service.invalidate()
+        try:
+            group = lifecycle_service.save_group(world.db, {
+                'name': 'Sunset', 'description': None, 'entity_type': 'data_contract',
+                'is_default_for_type': False,
+                'stages': [stage(k, c, i) for i, (k, c) in enumerate(keys)],
+                'transitions': [{'from_key': a, 'to_key': b} for a, b in
+                                [('draft', 'live'), ('live', 'sunset'), ('sunset', 'gone')]],
+            }, 'admin')
+            draft = DataContractDb(id=str(uuid.uuid4()), name='Custom', version='0.1.0',
+                                   status='draft', draft_owner_id=SUE.email,
+                                   lifecycle_stage_group_id=group.id)
+            world.db.add(draft)
+            world.db.commit()
+            res = run(_ctx(world), 'update_data_contract',
+                      {'contract_id': draft.id, 'status': 'sunset'})
+            assert res.error_code == 'invalid_status_transition'
+            assert _actions(world) == [('DEPRECATE', False)]
+        finally:
+            lifecycle_service.invalidate()

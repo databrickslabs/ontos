@@ -3,6 +3,7 @@ import uuid
 import time
 import threading
 from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Callable, Dict, List, Optional, TypeVar
@@ -1036,6 +1037,131 @@ def get_db():
         raise
     finally:
         db.close()
+
+# --- Sessions of the long-lived manager singletons (#1152) ---
+
+# The sessions of the current manager session scope (a request, a startup run),
+# by ManagerSession; None outside a scope.
+_MANAGER_SCOPE: "ContextVar[Optional[Dict[int, SQLAlchemySession]]]" = ContextVar(
+    "manager_session_scope", default=None)
+
+
+_MANAGER_SCOPE_LOCK = threading.Lock()
+
+
+class ManagerSession:
+    """Stands in for the session of the manager singletons on ``app.state``.
+
+    The managers built at startup (SettingsManager, ConnectionsManager,
+    SemanticModelsManager, AuditManager, ...) keep their session as ``self._db``.
+    They used to share one session for the life of the process. Its connection
+    was checked out once and never returned, so ``pool_pre_ping`` never tested it,
+    and after the database closed it (idle timeout, restart, failover) the next
+    query failed. Its identity map and any open transaction also carried over from
+    one request to the next, and every thread used the same session.
+
+    This object forwards every attribute to the session of the current scope:
+
+    * In a request (``manager_session_scope``, opened by
+      ``ManagerSessionScopeMiddleware``), one session per request, shared by all
+      the managers in that request, as the managers shared one before. When the
+      request ends it is committed (rolled back when the request raised) and
+      closed, so its connection goes back to the pool.
+    * Outside a scope (a background thread), one session per thread. The caller
+      ends it with ``close_thread_session`` (startup does).
+
+    Managers built with a plain ``Session`` (tests, short-lived managers) use that
+    session unchanged.
+    """
+
+    def __init__(self, session_factory: Callable[[], SQLAlchemySession]):
+        self._session_factory = session_factory
+        self._thread = threading.local()
+
+    def current(self) -> SQLAlchemySession:
+        """The session of the current scope, opened on first use."""
+        sessions = _MANAGER_SCOPE.get()
+        if sessions is not None:
+            session = sessions.get(id(self))
+            if session is None:
+                # A request's threads (threadpool) share its scope: open it once
+                with _MANAGER_SCOPE_LOCK:
+                    session = sessions.get(id(self))
+                    if session is None:
+                        session = sessions[id(self)] = self._session_factory()
+            return session
+        session = getattr(self._thread, "session", None)
+        if session is None:
+            session = self._thread.session = self._session_factory()
+        return session
+
+    def close_thread_session(self) -> None:
+        """Close this thread's session outside a scope, if it has one (its
+        uncommitted work is rolled back)."""
+        session = getattr(self._thread, "session", None)
+        self._thread.session = None
+        if session is not None:
+            session.close()
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self.current(), name)
+
+    def __repr__(self) -> str:
+        return f"<ManagerSession scoped={_MANAGER_SCOPE.get() is not None}>"
+
+
+def _end_manager_sessions(sessions: Dict[int, SQLAlchemySession], failed: bool) -> None:
+    for session in sessions.values():
+        try:
+            if failed:
+                session.rollback()
+            elif session.in_transaction():
+                session.commit()
+        except Exception:
+            logger.warning("Ending a manager session failed; rolling back", exc_info=True)
+            try:
+                session.rollback()
+            except Exception:
+                pass
+        finally:
+            session.close()
+
+
+@contextmanager
+def manager_session_scope():
+    """A scope for the managers' sessions (``ManagerSession``): the sessions opened in
+    it are committed when it ends (rolled back on an exception) and closed. Nested
+    scopes share the outer one."""
+    if _MANAGER_SCOPE.get() is not None:
+        yield
+        return
+    sessions: Dict[int, SQLAlchemySession] = {}
+    token = _MANAGER_SCOPE.set(sessions)
+    failed = False
+    try:
+        yield
+    except BaseException:
+        failed = True
+        raise
+    finally:
+        _MANAGER_SCOPE.reset(token)
+        _end_manager_sessions(sessions, failed)
+
+
+class ManagerSessionScopeMiddleware:
+    """Opens a ``manager_session_scope`` for each HTTP or websocket request (pure ASGI,
+    so the response's background tasks run inside it too)."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope.get("type") not in ("http", "websocket"):
+            await self.app(scope, receive, send)
+            return
+        with manager_session_scope():
+            await self.app(scope, receive, send)
+
 
 @contextmanager
 def get_db_session():

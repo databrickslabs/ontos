@@ -263,6 +263,18 @@ class TestRunTime:
         results = [r for r in run.results if r.details_json]
         assert json.loads(results[0].details_json)['actions'][0]['code'] == 'notify_recipient_not_allowed'
 
+    def test_a_failed_audience_lookup_fails_only_the_notify_actions(self, db_session, roles):
+        # The run carries on: the rule is checked and only NOTIFY keeps the empty audience
+        policy = _policy(db_session, _rule('group:Anyone Else'), author_email='boss@example.com',
+                         author_groups=(ADMIN_GROUP,))
+        with patch('src.controller.compliance_manager.audience_for', side_effect=RuntimeError('boom')):
+            run = _run(db_session, policy)
+
+        assert run.status == 'succeeded'
+        assert db_session.query(NotificationDb).count() == 0
+        results = [r for r in run.results if r.details_json]
+        assert json.loads(results[0].details_json)['actions'][0]['code'] == 'notify_target_not_allowed'
+
     def test_a_disabled_recipient_fails_with_a_reason(self, db_session, roles):
         _recipient(db_session, 'Data Stewards', [roles['steward']], is_active=False)
         policy = _policy(db_session, _rule('recipient:Data Stewards'), author_email=STEWARD_EMAIL)

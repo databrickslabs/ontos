@@ -601,8 +601,10 @@ class TestRecipientsSavedThroughTheApi:
 
     @pytest.mark.parametrize('token', ['owner', 'entity_owner', 'Entity Owner'])
     def test_the_owner_tokens_can_be_saved(self, db_session, token):
+        import json
+
         saved = self._save(db_session, f'Owners {uuid.uuid4().hex[:4]}', [token])
-        assert token in saved.targets
+        assert json.loads(saved.targets) == [token]
 
     @pytest.mark.parametrize('token', ['requester', 'reviewer', 'self', 'domain_owner', 'asset_owner'])
     def test_the_other_entity_dependent_tokens_are_still_refused(self, db_session, token):
@@ -610,3 +612,47 @@ class TestRecipientsSavedThroughTheApi:
 
         with pytest.raises(NotificationRecipientTargetError):
             self._save(db_session, f'Refused {uuid.uuid4().hex[:4]}', [token])
+
+
+class TestReviewPassFollowUps:
+    """From the review pass on the notification recipients (#1500)."""
+
+    def test_a_recipient_naming_a_recipient_fails_instead_of_recursing(self, db_session):
+        import json
+
+        from src.db_models.notification_recipients import NotificationRecipientDb
+
+        # Only a row written around the API can hold this (the API refuses it)
+        db_session.add(NotificationRecipientDb(
+            name='Loop', targets=json.dumps(['recipient:Loop']), allowed_role_ids='[]', is_active=True,
+        ))
+        db_session.flush()
+        notifier = _notifier(db_session)
+
+        result = NotifyAction('recipient:Loop').execute(_context(notifier))
+
+        assert (result.success, result.code) == (False, 'notify_unknown_recipient')
+
+    def test_user_prefixed_own_email_is_the_author(self, db_session):
+        from src.common.notification_audience import target_violation
+
+        audience = NotifyAudience(email='writer@example.com', is_admin=False, role_ids=frozenset())
+        assert target_violation(db_session, 'user:Writer@example.com', audience) is None
+        assert target_violation(db_session, 'user:other@example.com', audience) is not None
+
+    def test_a_team_role_counts_for_the_recipient_allow_list(self, db_session):
+        from src.common.notification_audience import audience_for
+
+        with patch('src.common.notification_audience._team_role_ids', return_value=['role-team']), \
+                patch('src.common.notification_audience.feature_admin_offline', return_value=False):
+            audience = audience_for(db_session, 'writer@example.com', ['writers'])
+        assert 'role-team' in audience.role_ids
+
+    def test_a_failed_team_lookup_leaves_the_session_usable(self, db_session):
+        from src.common.notification_audience import _team_role_ids
+        from src.db_models.settings import AppRoleDb
+
+        with patch('src.controller.teams_manager.TeamsManager.get_team_rows_for_user',
+                   side_effect=RuntimeError('boom')):
+            assert _team_role_ids(db_session, 'writer@example.com', ['writers']) == []
+        assert db_session.query(AppRoleDb).count() >= 0  # the session still runs queries

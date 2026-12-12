@@ -332,6 +332,14 @@ class ComplianceRunNotifier:
             if not token:
                 continue
             if token.lower().startswith(RECIPIENT_PREFIX):
+                if curated:
+                    # A recipient inside a recipient (only a row written around the API,
+                    # which refuses it): refused, so it can't recurse
+                    raise ActionError(
+                        'notify_unknown_recipient',
+                        f"NOTIFY recipient '{token}' can't be a target of a Notification Recipient",
+                        recipient=token,
+                    )
                 resolved.extend(self._resolve_recipient(token[len(RECIPIENT_PREFIX):].strip(), context))
                 continue
             if normalized(token) == SELF_TOKEN:

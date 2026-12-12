@@ -1288,10 +1288,18 @@ class ComplianceManager:
             parsed_rule = parse_rule(policy.rule, source=f"policy '{policy.name}' ({policy.id})")
             if notify_targets_of(parsed_rule):
                 # getattr: a policy object without the author columns (a run from a bare policy) has no author
-                notifier.set_audience(audience_for(
-                    db, getattr(policy, 'rule_author_email', None),
-                    json_list(getattr(policy, 'rule_author_groups', None)),
-                ))
+                # Not in a savepoint: the permission resolution ends the session's
+                # transaction itself (SettingsManager), which a savepoint can't contain
+                try:
+                    notifier.set_audience(audience_for(
+                        db, getattr(policy, 'rule_author_email', None),
+                        json_list(getattr(policy, 'rule_author_groups', None)),
+                    ))
+                except Exception:
+                    # Only the NOTIFY actions depend on it: they keep the empty audience
+                    # (the entity's owners only); the checks and other actions still run
+                    logger.warning(
+                        "Could not resolve the NOTIFY audience of policy %s", policy.id, exc_info=True)
             refused = llm_check_tag_actions(parsed_rule)
             if refused:
                 # Also refused on save and in the YAML load; a rule stored another way

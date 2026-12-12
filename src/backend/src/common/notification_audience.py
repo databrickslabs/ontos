@@ -25,8 +25,11 @@ from typing import Dict, FrozenSet, Iterable, List, Optional, Tuple
 from sqlalchemy.orm import Session
 
 from src.common.features import FeatureAccessLevel
+from src.common.logging import get_logger
 from src.db_models.settings import AppRoleDb
 from src.repositories.notification_recipient_repository import json_list, notification_recipient_repo
+
+logger = get_logger(__name__)
 
 RECIPIENT_PREFIX = 'recipient:'
 SELF_TOKEN = 'self'
@@ -63,7 +66,28 @@ class NotifyAudience:
 Violation = Tuple[str, Dict[str, str]]
 
 
-def feature_admin_offline(db: Session, email: Optional[str], groups: Optional[Iterable[str]]) -> bool:
+def _team_role_ids(db: Session, email: Optional[str], groups: List[str]) -> List[str]:
+    """The app roles the user's team entries override to (``team_role_overrides``), read
+    from the database. In a savepoint: on Postgres a failed query would otherwise abort
+    the run's transaction. A failed lookup grants no team role, as on the request path."""
+    from src.common.team_role_override import team_role_overrides
+    from src.controller.teams_manager import TeamsManager
+
+    user = email or ''
+    if not (user or groups):
+        return []
+    try:
+        with db.begin_nested():
+            return team_role_overrides(TeamsManager().get_team_rows_for_user(db, user, groups), user, groups)
+    except Exception:
+        logger.warning("Team role lookup failed for the NOTIFY audience of %s", user, exc_info=True)
+        return []
+
+
+def feature_admin_offline(
+    db: Session, email: Optional[str], groups: Optional[Iterable[str]],
+    team_roles: Optional[List[str]] = None,
+) -> bool:
     """Whether a user holds compliance ADMIN, resolved without a request (the run path).
 
     The same steps as ``authorization.effective_permissions_for_request``: an applied role
@@ -73,22 +97,13 @@ def feature_admin_offline(db: Session, email: Optional[str], groups: Optional[It
     """
     from src.common.authorization import effective_permissions_for
     from src.common.config import get_settings
-    from src.common.team_role_override import team_role_overrides
     from src.controller.authorization_manager import AuthorizationManager
     from src.controller.settings_manager import SettingsManager
-    from src.controller.teams_manager import TeamsManager
 
     group_list = list(groups or [])
-    user = email or ''
     settings_manager = SettingsManager(db, get_settings())
-    team_roles: List[str] = []
-    if user or group_list:
-        try:
-            team_roles = team_role_overrides(
-                TeamsManager().get_team_rows_for_user(db, user, group_list), user, group_list,
-            )
-        except Exception:
-            team_roles = []  # as the request path: a failed lookup grants no team role
+    if team_roles is None:
+        team_roles = _team_role_ids(db, email, group_list)
     permissions = effective_permissions_for(
         AuthorizationManager(settings_manager), settings_manager, email, group_list, team_roles,
     )
@@ -115,7 +130,8 @@ def audience_for(
     ``admin`` is the caller's resolved feature level when the caller has a request; without it
     (the run path, for a recorded author) admin is resolved from the database.
     """
-    group_set = {g.lower() for g in (groups or []) if g}
+    group_list = [g for g in (groups or []) if g]
+    group_set = {g.lower() for g in group_list}
     email_norm = (email or '').strip().lower() or None
     role_ids = set()
     for role in db.query(AppRoleDb).all():
@@ -123,8 +139,11 @@ def audience_for(
         role_users = {u.lower() for u in json_list(role.assigned_users)}
         if group_set & role_groups or (email_norm and email_norm in role_users):
             role_ids.add(str(role.id))
+    # The roles a team entry gives the user count too, as for their permissions
+    team_roles = _team_role_ids(db, email, group_list)
+    role_ids.update(str(r) for r in team_roles)
     if admin is None:
-        admin = feature_admin_offline(db, email, groups)
+        admin = feature_admin_offline(db, email, group_list, team_roles)
     return NotifyAudience(email=email, is_admin=bool(admin), role_ids=frozenset(role_ids))
 
 
@@ -144,7 +163,10 @@ def target_violation(db: Session, token: str, audience: NotifyAudience) -> Optio
         return 'notify_recipient_not_allowed', {'recipient': recipient.name}
     if audience.is_admin:
         return None
-    if normalized(token) == SELF_TOKEN or (audience.email and token.strip().lower() == audience.email.strip().lower()):
+    bare = token.strip()
+    if bare.lower().startswith('user:'):
+        bare = bare[len('user:'):].strip()  # the notifier strips it too
+    if normalized(token) == SELF_TOKEN or (audience.email and bare.lower() == audience.email.strip().lower()):
         return None
     if normalized(token) in OWNER_TOKENS:
         return None

@@ -10,7 +10,8 @@
  * marketplace-view, discovery-section) and unblocks the same wizard for the
  * other five `for_request_*` triggers without code changes per workflow.
  *
- * Returns ``null`` when no workflow is configured (404), or on any other
+ * Returns ``null`` when no workflow is configured (the API answers 200 with a
+ * null body, #1786), or on any other
  * error — callers should treat both cases as "no wizard, go direct".
  */
 import { useCallback } from 'react';
@@ -47,7 +48,7 @@ export function useApprovalWizardTrigger(): UseApprovalWizardTriggerResult {
         const res = await get<{ id: string }>(`/api/workflows/for-trigger/${triggerType}`);
         return res.data?.id ?? null;
       } catch {
-        // 404 (no workflow configured) and other errors both mean "go direct"
+        // No workflow configured (200 null) and other errors both mean "go direct"
         return null;
       }
     },

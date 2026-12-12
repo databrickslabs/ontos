@@ -3,7 +3,8 @@
  *
  * Covers the three behaviors call sites depend on:
  *   1. Returns the workflow id on success.
- *   2. Returns ``null`` on 404 (no workflow configured) — so callers fall through
+ *   2. Returns ``null`` when no workflow is configured (200 with a null body) — so
+ *      callers fall through
  *      to direct-submit.
  *   3. Never throws on transport / parse errors — also returns ``null``.
  */
@@ -35,7 +36,7 @@ describe('useApprovalWizardTrigger', () => {
     expect(workflowId).toBe('wf-abc');
   });
 
-  it('returns null when the API resolves with no data (404 fallthrough)', async () => {
+  it('returns null when the API answers 200 with a null body (no workflow configured)', async () => {
     mockGet.mockResolvedValueOnce({ data: null });
     const { result } = renderHook(() => useApprovalWizardTrigger());
 

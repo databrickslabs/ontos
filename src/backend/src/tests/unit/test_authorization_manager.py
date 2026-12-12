@@ -568,8 +568,9 @@ class TestGetUserEffectiveRoleIds:
 
 
 
-def test_ontos_admin_matches_groups_or_users_but_never_team_overrides():
-    """The SoD waiver check (#1776): is_user_ontos_admin sees direct holders only (group or name)."""
+def test_ontos_admin_waiver_matches_a_direct_group_or_user_assignment():
+    """The SoD waiver check (#1776) is is_user_ontos_admin: an admin role held by group or by name. It never looks
+    at teams; that a team override can't waive is tested on the routes (test_access_policy_releases.py)."""
     from types import SimpleNamespace
     from unittest.mock import MagicMock
 

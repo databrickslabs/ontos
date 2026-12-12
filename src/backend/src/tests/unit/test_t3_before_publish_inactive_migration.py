@@ -65,3 +65,25 @@ def test_upgrade_switches_off_the_active_before_publish_workflows_only():
         with Operations.context(ctx):
             module.downgrade()
         assert _active(conn)['gate'] is False
+
+
+def test_upgrade_runs_online_after_another_alembic_environment_has_ended():
+    # Under xdist another migration test may run first on the same worker. Once its
+    # EnvironmentContext exits, Alembic's context proxy is None, and is_offline_mode()
+    # raises AttributeError rather than NameError.
+    from alembic.config import Config
+    from alembic.runtime.environment import EnvironmentContext
+    from alembic.script import ScriptDirectory
+
+    cfg = Config()
+    cfg.set_main_option('script_location', str(PATH.parent.parent))
+    with EnvironmentContext(cfg, ScriptDirectory.from_config(cfg)):
+        pass
+
+    engine = sa.create_engine('sqlite://')
+    with engine.begin() as conn:
+        _workflows(conn, [('gate', json.dumps({'type': 'before_publish'}), True)])
+        with Operations.context(MigrationContext.configure(conn)):
+            _migration().upgrade()
+
+        assert _active(conn) == {'gate': False}

@@ -39,7 +39,10 @@ def upgrade() -> None:
 
     try:
         offline = context.is_offline_mode()
-    except NameError:  # Run outside an Alembic environment (tests): online
+    except (NameError, AttributeError):
+        # Run outside an Alembic environment (tests): online. NameError before any
+        # environment was set up; AttributeError (a None proxy) after one has ended,
+        # e.g. another migration test earlier on the same worker.
         offline = False
     if offline:
         # No rows to read: match the trigger as the app stores it (json.dumps)

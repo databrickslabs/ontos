@@ -18,7 +18,7 @@ Use the paths in the **Use this** column. Notifications, approvals, filters, mat
 | Which domain an entity belongs to | The domain selector (one primary domain, plus optional additional domains) | The *belongs to domain* relationship |
 | Which business concepts an entity links to | **Linked business concepts** (semantic links) | The *has semantic concept* relationship |
 
-For data products, access works differently from ownership. Published products (status *active* or *deprecated*) are visible to everyone. Other products are visible to admins and to their draft owner, the members of their owning team, and the members of their project. Business owners do not change this.
+For data products, access works differently from ownership. Published products, whose lifecycle stage is in the *Active* or *Deprecated* stage category, are visible to everyone. This includes custom stages in those categories. Other products are visible to admins and to their draft owner, the members of their owning team, and the members of their project. Business owners do not change this.
 
 ## Ownership
 
@@ -49,7 +49,7 @@ Business owners do not grant access. Asset access is controlled by the `assets` 
 
 ## Concepts
 
-- **Linked business concepts** are the links that count. They appear on domain, contract and asset pages. The platform stores them with the entity and in the knowledge graph, and the Unity Catalog tag sync reads them for data contract schemas.
+- **Linked business concepts** are the links that count. They appear on domain, contract and asset pages. The platform stores them with the entity and in the knowledge graph. The Unity Catalog tag sync sends them as tags for active table, view and metric view assets, for data contract schemas, and for concepts linked directly to Unity Catalog catalogs, schemas, tables and columns.
 - The *has semantic concept* relationship expresses the same idea in the relationship graph. Creating it adds a link for the relationship and lineage views only. It does not add a linked business concept, so it does not appear in the linked concepts list or the knowledge graph.
 - Concept owners are business owners. Assign them in the **Ownership** panel on the concept page. The knowledge API also keeps owner records on concepts, but the web app does not use them.
 

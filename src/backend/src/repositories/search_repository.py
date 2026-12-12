@@ -684,10 +684,13 @@ def bm25_rank(
 
 # A row needs (re-)embedding when its content is newer than its embedding, or
 # when the embedding is missing (e.g. the column was re-created) unless the
-# endpoint rejected that exact text before ("rejected:<hash>").
+# endpoint rejected that exact text before ("rejected:<hash>") or the worker
+# skipped it after its attempts failed (embedding_error set, #1096). A skipped
+# row gets a fresh updated_at only when its content changes.
 _PENDING_EMBEDDING = (
     "(embedded_at IS NULL OR embedded_at < updated_at "
-    "OR (embedding IS NULL AND COALESCE(embedding_hash, '') NOT LIKE 'rejected:%'))"
+    "OR (embedding IS NULL AND embedding_error IS NULL "
+    "    AND COALESCE(embedding_hash, '') NOT LIKE 'rejected:%'))"
 )
 REJECTED_HASH_PREFIX = "rejected:"
 
@@ -715,12 +718,14 @@ def claim_pending_embeddings(
 
 
 def store_embeddings(db: Session, results: Iterable[Dict[str, Any]], engine: SearchEngine) -> int:
-    """Write embedding results ``{id, updated_at, hash, vector?, rejected?}``.
+    """Write embedding results ``{id, updated_at, hash, vector?, rejected?, skipped?}``.
 
     - ``vector``: store it.
     - no ``vector``: content unchanged (hash matched), only mark it current.
     - ``rejected``: the endpoint refused this text; keep it from being retried
       until the text changes.
+    - ``skipped`` (#1096): the endpoint failed this text ``attempts`` times; keep
+      it out of the queue until the text changes, record the error class name.
 
     Each write only applies if the row's ``updated_at`` is still the claimed
     one; a row edited meanwhile stays pending and is embedded again. Returns
@@ -730,18 +735,25 @@ def store_embeddings(db: Session, results: Iterable[Dict[str, Any]], engine: Sea
     guard = "WHERE id = :id AND updated_at = :u"
     for r in results:
         params = {"id": r["id"], "u": r["updated_at"], "h": r["hash"]}
-        if r.get("rejected"):
+        if r.get("skipped"):
             sql = ("UPDATE search_documents SET embedding = NULL, embedding_hash = :h, "
+                   "embedding_attempts = :a, embedding_error = :e, "
+                   f"embedded_at = clock_timestamp() {guard}")
+            params["a"] = int(r["attempts"])
+            params["e"] = str(r.get("reason") or "Error")
+        elif r.get("rejected"):
+            sql = ("UPDATE search_documents SET embedding = NULL, embedding_hash = :h, "
+                   "embedding_attempts = 0, embedding_error = NULL, "
                    f"embedded_at = clock_timestamp() {guard}")
             params["h"] = REJECTED_HASH_PREFIX + r["hash"]
         elif r.get("vector") is None:
             sql = (
                 f"UPDATE search_documents SET embedded_at = clock_timestamp(), "
-                f"embedding_hash = :h {guard}"
+                f"embedding_hash = :h, embedding_attempts = 0, embedding_error = NULL {guard}"
             )
         else:
             sql = (f"UPDATE search_documents SET embedding = CAST(:v AS {vec_type}), "
-                f"embedding_hash = :h, "
+                f"embedding_hash = :h, embedding_attempts = 0, embedding_error = NULL, "
                    f"embedded_at = clock_timestamp() {guard}")
             params["v"] = "[" + ",".join(repr(float(x)) for x in r["vector"]) + "]"
         n += int(db.execute(text(sql), params).rowcount or 0)

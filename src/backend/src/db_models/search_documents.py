@@ -12,7 +12,7 @@ databases that upgrade via migrations rather than ``create_all()``. On a fresh
 database the app uses ``create_all() + stamp`` (see ``common/database.py``), so
 the ``after_create`` hook is what builds the ``tsvector``/GIN there.
 """
-from sqlalchemy import JSON, Column, DDL, String, Text, TIMESTAMP, event
+from sqlalchemy import JSON, Column, DDL, Integer, String, Text, TIMESTAMP, event
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.sql import func
 
@@ -67,6 +67,10 @@ class SearchDocumentDb(Base):
     tags = Column(_JSON, nullable=False, default=list)
     extra_data = Column(_JSON, nullable=False, default=dict)
     link = Column(Text, nullable=True)
+    # Embedding worker state (#1096): failed tries behind the last decision, and the
+    # error class name that made the worker skip the row (NULL = not skipped).
+    embedding_attempts = Column(Integer, nullable=False, default=0, server_default="0")
+    embedding_error = Column(Text, nullable=True)
     updated_at = Column(
         TIMESTAMP(timezone=True),
         server_default=func.now(),

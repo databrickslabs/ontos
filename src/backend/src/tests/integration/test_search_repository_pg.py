@@ -263,6 +263,6 @@ def test_search_scores_once_per_request(seeded):
 
     assert out["results"]
     assert out["facets"].get("type")
-    scoring = [s for s in statements if "WITH b AS" in s]
+    scoring = [s for s in statements if "WITH b0 AS" in s]
     assert len(scoring) == 1, scoring
     assert sum("search_matches_" in s for s in statements) >= 2

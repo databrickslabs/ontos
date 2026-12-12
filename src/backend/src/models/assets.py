@@ -10,9 +10,9 @@ It also contains the reference-data models for persisted Asset Types and Assets
 (the cataloged "things" that Ontos governs, stored in the database).
 """
 
-from datetime import datetime
+from datetime import datetime, timezone
 from enum import Enum
-from typing import Any, Dict, List, Optional, Union
+from typing import Any, Dict, List, Literal, Optional, Union
 from uuid import UUID
 
 from pydantic import BaseModel, Field, field_validator
@@ -590,6 +590,64 @@ def with_internal_properties(
     return {**new, **kept}
 
 
+# How PUT /api/assets/{id} applies `properties` (#1629)
+PROPERTIES_MODE_REPLACE = "replace"
+PROPERTIES_MODE_MERGE = "merge"
+PropertiesMode = Literal["replace", "merge"]
+
+
+def updated_public_properties(
+    sent: Optional[Dict[str, Any]], stored: Optional[Dict[str, Any]], mode: str,
+) -> Dict[str, Any]:
+    """The public properties an update leaves, from the ``sent`` ones and the ``stored`` ones.
+
+    ``replace``: ``sent`` as a whole (None is ``{}``). ``merge``: the stored public
+    properties with each sent key set, or removed when sent as None. The internal keys
+    are never in the result, whatever ``sent`` holds; ``with_internal_properties`` puts
+    the stored ones back.
+    """
+    sent = without_internal_properties(sent) or {}
+    if mode != PROPERTIES_MODE_MERGE:
+        return sent
+    merged = dict(public_properties(stored) or {})
+    for key, value in sent.items():
+        if value is None:
+            merged.pop(key, None)
+        else:
+            merged[key] = value
+    return merged
+
+
+def same_instant(a: Optional[datetime], b: Optional[datetime]) -> bool:
+    """Whether ``b`` (a client's ``expected_updated_at``) is the instant ``a``.
+
+    A naive timestamp is taken as UTC. A ``b`` without sub-millisecond digits
+    matches ``a`` cut to milliseconds: a client that keeps timestamps in
+    milliseconds (a JavaScript ``Date``) loses the microseconds Postgres stores.
+    """
+    if a is None or b is None:
+        return a is b
+
+    def utc(value: datetime) -> datetime:
+        return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
+
+    a, b = utc(a), utc(b)
+    if a == b:
+        return True
+    return b.microsecond % 1000 == 0 and a.replace(microsecond=a.microsecond // 1000 * 1000) == b
+
+
+def same_json_value(a: Any, b: Any) -> bool:
+    """Equality of JSON values that tells types apart (``True`` is not ``1``, ``1`` not ``1.0``)."""
+    if type(a) is not type(b):
+        return False
+    if isinstance(a, dict):
+        return a.keys() == b.keys() and all(same_json_value(a[k], b[k]) for k in a)
+    if isinstance(a, list):
+        return len(a) == len(b) and all(same_json_value(x, y) for x, y in zip(a, b))
+    return a == b
+
+
 class AssetStatus(str, Enum):
     """Asset lifecycle status. Aligned with EntityStatus."""
     DRAFT = "draft"
@@ -711,10 +769,29 @@ class AssetUpdate(BaseModel):
     properties: Optional[Dict[str, Any]] = Field(
         None,
         description=(
-            "Replaces the stored properties as a whole: send every property to keep "
-            "(the Edit dialog sends the stored ones with its changes). Omitted: kept. "
-            "null or {}: the public properties are cleared. The internal keys, which "
-            "clients never see, are always kept."
+            "How it changes the stored properties depends on `properties_mode`. "
+            "`replace` (default): the sent object replaces the stored properties as a "
+            "whole, so send every property to keep; null or {} clears them. `merge`: "
+            "only the sent keys change, a key sent as null is removed, the others are "
+            "kept; null or {} changes nothing. Omitted: kept in both modes. The internal "
+            "keys, which clients never see, can't be set or removed and are always kept."
+        ),
+    )
+    properties_mode: PropertiesMode = Field(
+        "replace",
+        description=(
+            "`replace` (default, the behaviour before this field existed) or `merge`: "
+            "how `properties` is applied, see there."
+        ),
+    )
+    expected_updated_at: Optional[datetime] = Field(
+        None,
+        description=(
+            "Optional optimistic concurrency check: the `updated_at` of the asset as the "
+            "client read it. When the stored asset has another `updated_at` (it changed "
+            "since), nothing is saved and the answer is 409; read the asset again and "
+            "retry. Any change counts, including those Ontos makes itself (e.g. a maturity "
+            "re-evaluation). Omitted: no check (last write wins)."
         ),
     )
     tags: Optional[List[str]] = None

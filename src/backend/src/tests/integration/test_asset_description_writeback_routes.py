@@ -689,3 +689,29 @@ class TestBulkImportWriteback:
         assert body['updated'] == 1 and body['errors'] == 0
         assert [w['code'] for w in body['warning_messages']] == [
             'uc_description_import_writes_failed']
+
+
+class TestExpectedUpdatedAtWithWriteback:
+    """#1629: the save's own writes (the agreed-comment baseline before the save, the
+    sync state after the write-back) are not a concurrent change."""
+
+    def test_a_current_read_lets_a_description_edit_through(
+            self, client, settings, table, user_ws, db_session):
+        read = client.get(f'/api/assets/{table.id}').json()
+
+        response = client.put(f'/api/assets/{table.id}', headers=TOKEN, json={
+            'description': 'Orders placed online', 'expected_updated_at': read['updated_at']})
+
+        assert response.status_code == 200, response.text
+
+    def test_the_answer_carries_the_updated_at_after_the_write_back(
+            self, client, settings, table, user_ws, db_session):
+        _fail_with(user_ws, '[INSUFFICIENT_PERMISSIONS] User does not have MODIFY on Table')
+        first = _put(client, table, 'Orders placed online')
+        assert first['warnings']  # the write-back stored its outcome on the row
+
+        db_session.expire_all()
+        assert first['updated_at'] == client.get(f'/api/assets/{table.id}').json()['updated_at']
+        response = client.put(f'/api/assets/{table.id}', headers=TOKEN, json={
+            'description': 'Again', 'expected_updated_at': first['updated_at']})
+        assert response.status_code == 200, response.text

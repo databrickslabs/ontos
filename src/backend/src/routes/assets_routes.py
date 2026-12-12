@@ -486,7 +486,27 @@ def update_asset(
     background_tasks: BackgroundTasks,
     manager=Depends(get_assets_manager),
 ):
-    """Updates an existing asset; a table or view is re-evaluated for maturity afterwards."""
+    """Updates an existing asset; a table or view is re-evaluated for maturity afterwards.
+
+    Only the fields sent are changed. ``properties`` (#1629):
+
+    - ``properties_mode: "replace"`` (default, unchanged behaviour): the sent object
+      replaces the stored properties; ``{}`` or ``null`` clears them.
+    - ``properties_mode: "merge"``: each sent key is set, a key sent as ``null`` is
+      removed, unsent keys are kept; ``{}`` or ``null`` changes nothing. A client that
+      knows only some keys doesn't need to read and send back the others.
+    - Omitted: the stored properties are kept (both modes).
+    - The internal keys Ontos keeps for itself (e.g. ``uc_description_sync``) are never
+      returned, can't be set or removed, and are kept in both modes.
+    - Schema check: the values the update changes are checked against the asset type's
+      schema (all of them when the type changes); 422 on a violation.
+
+    ``expected_updated_at`` (optional): the ``updated_at`` the client read. When the
+    asset has changed since, nothing is saved and the answer is 409.
+
+    Bulk import update rows use ``replace``: a non-empty properties cell replaces the
+    stored properties, an empty cell keeps them, ``{}`` clears them.
+    """
     success = False
     details = {"params": {"asset_id": str(asset_id)}}
     if asset_in.properties is not None:
@@ -545,6 +565,12 @@ def _save_asset_edit(
         .with_for_update().populate_existing().one_or_none()
     )
     previous_description = existing.description if existing is not None else None
+    if existing is not None and asset_in.expected_updated_at is not None:
+        # Checked here, once, before anything is written: a stale read saves nothing
+        # (409). Not again in update_asset: keep_baseline below may write the row
+        # (moving updated_at) as part of this very save.
+        manager.check_unchanged_since(existing, asset_in.expected_updated_at)
+        asset_in = asset_in.model_copy(update={'expected_updated_at': None})
     if existing is not None and 'description' in asset_in.model_fields_set:
         UcDescriptionSyncManager(settings).keep_baseline(db, existing)
     result = manager.update_asset(
@@ -562,6 +588,11 @@ def _save_asset_edit(
     )
     result = AssetUpdateResult(**result.model_dump(), warnings=_warnings_of(outcome))
     result.description_sync = outcome.state
+    # The write-back may have stored its outcome on the row: answer with the
+    # updated_at a next expected_updated_at must match
+    stored_at = db.query(AssetDb.updated_at).filter(AssetDb.id == asset_id).scalar()
+    if stored_at is not None:
+        result.updated_at = stored_at
     if outcome.warning:
         details["uc_description_warning"] = outcome.warning.code
     if outcome.audit:

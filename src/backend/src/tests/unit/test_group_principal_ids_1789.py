@@ -329,6 +329,64 @@ class TestTeamGroupIds:
         ids = {m.member_identifier: (m.member_group_id, m.member_group_external_id) for m in members}
         assert ids == {'emea': ('1002', None), 'approvers': ('1001', EXT)}
 
+    # The role override is written as the team code stores it: by name before #1503,
+    # by role id (``app_role_override_id``) after it. These pass either way.
+
+    @pytest.fixture
+    def role(self, db_session):
+        from src.db_models.settings import AppRoleDb
+
+        role = AppRoleDb(name='Approvers 1789')
+        db_session.add(role)
+        db_session.flush()
+        return role
+
+    def test_adding_a_group_with_a_role_override_stores_both(self, db_session, team, role):
+        set_group_directory(GroupDirectory(client_factory=_ws))
+
+        member = TeamsManager().add_team_member(
+            db_session, team.id,
+            TeamMemberCreate(
+                member_type=MemberType.GROUP, member_identifier='approvers',
+                app_role_override=role.name,
+            ), 'admin',
+        )
+
+        assert (member.member_group_id, member.member_group_external_id) == ('1001', EXT)
+        assert member.app_role_override == role.name
+        row = db_session.get(TeamMemberDb, member.id)
+        assert getattr(row, 'app_role_override_id', role.id) == role.id
+
+    def test_replacing_the_members_keeps_overrides_and_group_ids_apart(self, db_session, team, role):
+        db_session.add(TeamMemberDb(
+            team_id=team.id, member_type='group', member_identifier='emea',
+            member_group_id='1002', added_by='t',
+        ))
+        db_session.flush()
+        set_group_directory(GroupDirectory(client_factory=_ws))
+
+        members = TeamsManager().replace_team_members(db_session, team.id, [
+            # was a group with ids, now a user: ids cleared, override set
+            TeamMemberCreate(member_type=MemberType.USER, member_identifier='emea', app_role_override=role.name),
+            # new group with an override
+            TeamMemberCreate(member_type=MemberType.GROUP, member_identifier='approvers', app_role_override=role.name),
+        ], 'admin')
+
+        got = {
+            m.member_identifier: (m.member_group_id, m.member_group_external_id, m.app_role_override)
+            for m in members
+        }
+        assert got == {'emea': (None, None, role.name), 'approvers': ('1001', EXT, role.name)}
+        for m in members:
+            row = db_session.get(TeamMemberDb, m.id)
+            assert getattr(row, 'app_role_override_id', role.id) == role.id
+
+        # Dropping the override leaves the group's ids alone
+        members = TeamsManager().replace_team_members(db_session, team.id, [
+            TeamMemberCreate(member_type=MemberType.GROUP, member_identifier='approvers'),
+        ], 'admin')
+        assert [(m.member_group_id, m.app_role_override) for m in members] == [('1001', None)]
+
     def test_owner_groups_are_read_by_their_stored_id(self, db_session, team):
         from src.common.workflow_executor import _with_group_owner_members
         from src.db_models.data_products import DataProductDb

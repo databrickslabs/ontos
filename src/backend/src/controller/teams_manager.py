@@ -1,6 +1,6 @@
 import json
 from types import SimpleNamespace
-from typing import Any, List, Optional, Tuple
+from typing import List, Optional
 from sqlalchemy.orm import Session
 from sqlalchemy.exc import IntegrityError
 
@@ -457,11 +457,9 @@ class TeamsManager(SearchableAsset):
         db_obj_data = member_in.model_dump()
         db_obj_data['team_id'] = team_id
         db_obj_data['added_by'] = current_user_id
-        db_obj_data['member_group_id'], db_obj_data['member_group_external_id'] = (
-            self._group_ids(member_in.member_type, member_in.member_identifier)
-        )
 
         db_member = TeamMemberDb(**db_obj_data)
+        self._store_group_ids(db_member)
 
         try:
             db.add(db_member)
@@ -475,7 +473,7 @@ class TeamsManager(SearchableAsset):
             raise
 
     @staticmethod
-    def _group_ids(member_type: Any, identifier: Optional[str]) -> Tuple[Optional[str], Optional[str]]:
+    def _group_ids(member_type: object, identifier: Optional[str]) -> tuple[Optional[str], Optional[str]]:
         """A group member's workspace id and IdP id (#1789); ``(None, None)`` for a user,
         or for a group the workspace can't resolve (it's stored by its name only)."""
         kind = getattr(member_type, 'value', member_type)
@@ -490,6 +488,20 @@ class TeamsManager(SearchableAsset):
             )
             return None, None
         return ref.group_id, ref.external_id
+
+    def _store_group_ids(self, db_member: TeamMemberDb) -> None:
+        """Keep a member's group ids in step with its type (#1789): cleared for a user, looked
+        up for a group that has none yet (new, a user before, or stored by its name only).
+
+        Only the two group-id columns are written; the role override is left to the caller.
+        """
+        kind = str(getattr(db_member.member_type, 'value', db_member.member_type) or '').lower()
+        if kind != 'group':
+            db_member.member_group_id = db_member.member_group_external_id = None
+        elif not db_member.member_group_id:
+            db_member.member_group_id, db_member.member_group_external_id = (
+                self._group_ids(kind, db_member.member_identifier)
+            )
 
     def update_team_member(self, db: Session, team_id: str, member_id: str, member_in: TeamMemberUpdate, current_user_id: str) -> Optional[TeamMemberRead]:
         """Updates a team member."""
@@ -594,28 +606,23 @@ class TeamsManager(SearchableAsset):
         for key, member in desired.items():
             db_member = existing.get(key)
             if db_member is None:
-                group_id, external_id = self._group_ids(member.member_type, member.member_identifier)
                 db.add(TeamMemberDb(
                     team_id=team_id,
                     member_type=member.member_type.value,
                     member_identifier=member.member_identifier,
-                    member_group_id=group_id,
-                    member_group_external_id=external_id,
                     app_role_override=member.app_role_override,
                     added_by=current_user_id,
                 ))
                 continue
-            if member.member_type.value != 'group':
-                db_member.member_group_id = db_member.member_group_external_id = None
-            elif db_member.member_type != 'group' or not db_member.member_group_id:
-                # A group that was a user, or stored by its name only: try its ids again
-                db_member.member_group_id, db_member.member_group_external_id = (
-                    self._group_ids(member.member_type, member.member_identifier)
-                )
             db_member.member_identifier = member.member_identifier
             db_member.member_type = member.member_type.value
             db_member.app_role_override = member.app_role_override
 
+        db.flush()
+        # The group ids in a pass of their own, after the set is written, so the
+        # loop above only writes the identifier, type and role override
+        for db_member in self.team_member_repo.get_members_by_team(db, team_id):
+            self._store_group_ids(db_member)
         db.flush()
         logger.info(
             "Replaced members of team '%s': %d added, %d removed, %d kept",

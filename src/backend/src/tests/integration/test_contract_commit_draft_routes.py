@@ -63,8 +63,9 @@ def test_a_refused_commit_leaves_the_draft_personal(client, db_session):
 
     draft = _draft(client)
 
-    client.post(f"/api/data-contracts/{draft['id']}/commit", json={"change_summary": "x"})
+    resp = client.post(f"/api/data-contracts/{draft['id']}/commit", json={"change_summary": "x"})
 
+    assert resp.status_code == 400, resp.text
     db_session.expire_all()
     row = db_session.get(DataContractDb, draft["id"])
     assert row.draft_owner_id == draft["draft_owner_id"]

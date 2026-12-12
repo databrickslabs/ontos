@@ -24,6 +24,13 @@ METADATA_ENTITY_FEATURES = {
     "concept": "semantic-models",
     "collection": "semantic-models",
     "compliance_policy": "compliance",
+    # Access Policies pages: notes and links are visible to every access-policies reader, also on an
+    # Agreement (which is otherwise party-scoped) — keep confidential terms out of them.
+    "access_policy": "access-policies",
+    "access_audience": "access-policies",
+    "access_asset_collection": "access-policies",
+    "access_target": "access-policies",
+    "access_policy_release": "access-policies",
 }
 METADATA_ENTITY_TYPES = tuple(METADATA_ENTITY_FEATURES)
 ENTITY_TYPE_PATTERN = rf"^({'|'.join(METADATA_ENTITY_TYPES)})$"

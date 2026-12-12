@@ -147,6 +147,11 @@ class TestEntityRoutes:
         ("concept", "semantic-models"),
         ("collection", "semantic-models"),
         ("compliance_policy", "compliance"),
+        ("access_policy", "access-policies"),
+        ("access_audience", "access-policies"),
+        ("access_asset_collection", "access-policies"),
+        ("access_target", "access-policies"),
+        ("access_policy_release", "access-policies"),
     ])
     def test_reads_need_the_owning_feature(self, make_client, metadata_manager, entity_type, feature):
         metadata_manager.list_links.return_value = []

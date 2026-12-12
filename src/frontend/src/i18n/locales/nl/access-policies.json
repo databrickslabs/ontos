@@ -494,6 +494,7 @@
     "duty_fulfilled": "'{{action}}' is al vervuld",
     "duty_not_agreement": "Plichten worden vervuld op Overeenkomsten (de afspraak van een concrete partij)",
     "duty_not_on_permission": "Alleen machtigingen kunnen plichten hebben (gebruik 'remedy' bij verboden)",
+    "party_duty_needs_user": "Alleen een gebruiker kan '{{action}}' vervullen, maar de machtiging is toegewezen aan {{assignee}} — wijs haar toe aan een gebruiker of verwijder de plicht",
     "expired": "{{rule}} is verlopen op {{at}} — niet toegekend",
     "expires_at_prohibition": "{{principal}} {{action}} {{securable}} verloopt op {{at}} wanneer {{rule}} ingaat",
     "expiring_outside_scope": "{{count}} tijdgebonden recht(en) vallen buiten het bereik van het doel; ze blijven hier gevolgd totdat ze verlopen en worden ingetrokken",

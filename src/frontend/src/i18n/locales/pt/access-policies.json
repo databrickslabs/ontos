@@ -494,6 +494,7 @@
     "duty_fulfilled": "'{{action}}' já foi cumprido",
     "duty_not_agreement": "Os deveres são cumpridos em Acordos (o negócio de uma parte concreta)",
     "duty_not_on_permission": "Somente permissões podem conter deveres (use 'remedy' em proibições)",
+    "party_duty_needs_user": "Somente um usuário pode cumprir '{{action}}', mas a permissão está atribuída a {{assignee}} — atribua-a a um usuário ou remova o dever",
     "expired": "{{rule}} expirou em {{at}} — não concedida",
     "expires_at_prohibition": "{{principal}} {{action}} {{securable}} expira em {{at}}, quando {{rule}} entra em vigor",
     "expiring_outside_scope": "{{count}} concessão(ões) com prazo estão fora do escopo do alvo; elas continuam rastreadas aqui até expirarem e serem revogadas",

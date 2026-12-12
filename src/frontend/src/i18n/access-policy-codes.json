@@ -177,6 +177,10 @@
   "parent_not_found": [
     "parent"
   ],
+  "party_duty_needs_user": [
+    "action",
+    "assignee"
+  ],
   "policy_conflict_invalid": [
     "policy"
   ],

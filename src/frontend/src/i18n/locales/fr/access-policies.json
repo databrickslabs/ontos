@@ -372,7 +372,7 @@
       "column_mask": "Masque de colonne",
       "row_filter": "Filtre de lignes"
     },
-    "deliverBlockedSod": "Séparation des tâches : vous avez compilé ou soumis cette publication, un approbateur doit donc la livrer.",
+    "deliverBlockedSod": "Séparation des tâches : vous avez compilé ou soumis cette publication, un autre utilisateur disposant d'un accès en écriture doit donc la livrer.",
     "partial": "Vérifié en partie"
   },
   "ledger": {

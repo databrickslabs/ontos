@@ -372,7 +372,7 @@
       "column_mask": "Máscara de columna",
       "row_filter": "Filtro de fila"
     },
-    "deliverBlockedSod": "Segregación de funciones: usted compiló o envió esta versión, así que un aprobador debe entregarla.",
+    "deliverBlockedSod": "Segregación de funciones: usted compiló o envió esta versión, así que otro usuario con acceso de escritura debe entregarla.",
     "partial": "Comprobado en parte"
   },
   "ledger": {

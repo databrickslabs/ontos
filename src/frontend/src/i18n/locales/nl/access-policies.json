@@ -372,7 +372,7 @@
       "column_mask": "Kolommasker",
       "row_filter": "Rijfilter"
     },
-    "deliverBlockedSod": "Functiescheiding: u heeft deze release samengesteld of ingediend, dus een goedkeurder moet hem uitleveren.",
+    "deliverBlockedSod": "Functiescheiding: u heeft deze release samengesteld of ingediend, dus een andere gebruiker met schrijfrechten moet hem uitleveren.",
     "partial": "Deels gecontroleerd"
   },
   "ledger": {

@@ -30,6 +30,7 @@ from src.controller.access_policies_manager import (
     separation_of_duties,
 )
 from src.controller.access_policy_releases_manager import (
+    DELIVERABLE_STATUSES,
     PolicyReleaseManager,
     uc_object_kind_resolver,
 )
@@ -403,7 +404,9 @@ async def get_release(release_id: str, request: Request, db: DBSessionDep, curre
 async def recompile_release(release_id: str, request: Request, db: DBSessionDep, current_user: AuditCurrentUserDep,
                             delivery_service: Any = Depends(get_delivery_service), _: bool = _WRITE):
     try:
-        row = releases.recompile(db, release_id, _email(current_user), resolve_object_kind=_kind_resolver(delivery_service, db))
+        # Sync DB and UC work: off the event loop (the route is async only to build the caller's view).
+        row = await run_in_threadpool(lambda: releases.recompile(
+            db, release_id, _email(current_user), resolve_object_kind=_kind_resolver(delivery_service, db)))
     except AccessPolicyError as e:
         raise _http(e)
     return await _release_for_caller(request, current_user, row)
@@ -413,10 +416,11 @@ async def recompile_release(release_id: str, request: Request, db: DBSessionDep,
 async def change_release_status(release_id: str, request: Request, db: DBSessionDep, current_user: AuditCurrentUserDep,
                                 payload: StatusChangeRequest = Body(...),
                                 delivery_service: Any = Depends(get_delivery_service), _: bool = _WRITE):
+    may_waive = await _is_sod_waiver(request, current_user)
     try:
-        row = releases.change_status(db, release_id, payload.status, _email(current_user), payload.comment,
-                                     is_admin=await _is_sod_waiver(request, current_user),
-                                     resolve_object_kind=_kind_resolver(delivery_service, db))
+        row = await run_in_threadpool(lambda: releases.change_status(
+            db, release_id, payload.status, _email(current_user), payload.comment, is_admin=may_waive,
+            resolve_object_kind=_kind_resolver(delivery_service, db)))
     except AccessPolicyError as e:
         raise _http(e)
     return await _release_for_caller(request, current_user, row)
@@ -429,16 +433,23 @@ async def deliver_release(release_id: str, request: Request, db: DBSessionDep, c
     """Ship an approved release through the chosen Delivery Modes. Any Read/Write user may deliver, except the
     author or submitter (separation of duties, #1775); a workspace admin may break the glass, on the record."""
     user = _email(current_user)
-    try:
+    may_waive = await _is_sod_waiver(request, current_user)
+
+    def run() -> Any:
         row = releases.require(db, release_id)
-        if separation_of_duties(user, (row.created_by, row.submitted_by),
-                                may_waive=await _is_sod_waiver(request, current_user),
-                                message="Separation of duties: the author or submitter can't deliver this release",
-                                code="release_deliver_separation_of_duties"):
+        # Only a deliverable release gets the SoD check: anything else gets deliver's own status error.
+        if row.status in DELIVERABLE_STATUSES and separation_of_duties(
+                user, (row.created_by, row.submitted_by), may_waive=may_waive,
+                message="Separation of duties: the author or submitter can't deliver this release",
+                no_user_message="A release can't be delivered without a signed-in user.",
+                code="release_deliver_separation_of_duties"):
             releases._log_timeline(db, row, "Separation of duties waived: delivered by a workspace admin or Ontos Admin "
                                             "(break-glass) as author or submitter", user)
-        row = releases.deliver(db, release_id, user, delivery_service, payload.modes,
-                               resolve_object_kind=_kind_resolver(delivery_service, db))
+        return releases.deliver(db, release_id, user, delivery_service, payload.modes,
+                                resolve_object_kind=_kind_resolver(delivery_service, db))
+    try:
+        # SDK grants, Git pushes and the sync session: off the event loop.
+        row = await run_in_threadpool(run)
     except (AccessPolicyError, ValueError) as e:
         raise _http(e if isinstance(e, AccessPolicyError) else AccessPolicyError(
             str(e), code="delivery_failed", params={"reason": str(e)}))
@@ -446,15 +457,17 @@ async def deliver_release(release_id: str, request: Request, db: DBSessionDep, c
 
 
 @router.post("/releases/{release_id}/confirm-applied")
-def confirm_release_applied(release_id: str, db: DBSessionDep, current_user: AuditCurrentUserDep,
+async def confirm_release_applied(release_id: str, request: Request, db: DBSessionDep,
+                                  current_user: AuditCurrentUserDep,
                                   payload: ReleaseConfirmRequest = Body(default_factory=ReleaseConfirmRequest),
                                   _: bool = _ADMIN):
     """Confirm an Indirect / Manual release was applied on the target; updates the Grant Ledger."""
     try:
-        row = releases.confirm_applied(db, release_id, _email(current_user), payload.comment)
+        row = await run_in_threadpool(lambda: releases.confirm_applied(db, release_id, _email(current_user),
+                                                                       payload.comment))
     except AccessPolicyError as e:
         raise _http(e)
-    return releases.to_read_dict(row)
+    return await _release_for_caller(request, current_user, row)
 
 
 @router.post("/releases/{release_id}/live-diff")

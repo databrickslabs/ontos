@@ -39,6 +39,10 @@ logger = get_logger(__name__)
 
 MAX_ATTEMPTS = 3
 RETRY_BACKOFF_SECONDS = (1.0, 4.0)  # slept before attempts 2 and 3
+# Deviation from the pure per-row rule (kept by decision, #1096 review): three rows
+# in a row that each fail with no answer in between usually mean the endpoint is down,
+# not the rows. Without this, an outage would mark the whole backlog skipped in one
+# cycle. The streak is left pending and the cycle pauses until the next run.
 OUTAGE_STREAK = 3
 
 

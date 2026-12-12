@@ -101,11 +101,27 @@ class WorkflowConfigurationRepository(CRUDBase[WorkflowConfigurationDb, Workflow
             )
 
     def compare_and_set(
-        self, db: Session, *, workflow_id: str, expected_version: int, configuration: Dict[str, Any]
+        self, db: Session, *, workflow_id: str, expected_version: Optional[int], configuration: Dict[str, Any]
     ) -> Optional[int]:
         """Store ``configuration`` only if the stored version is ``expected_version``
         (0: no row yet). Returns the new version, or None when it differs (a stale save).
-        One conditional UPDATE, so two saves at the same version can't both win."""
+        One conditional UPDATE, so two saves at the same version can't both win.
+        ``expected_version=None`` (a client that sent no version) skips the check: the
+        save always goes through and bumps the stored version."""
+        if expected_version is None:
+            if self.get_by_workflow_id(db, workflow_id=workflow_id) is None:
+                db.add(self.model(
+                    workflow_id=workflow_id, configuration=json.dumps(configuration), version=1,
+                ))
+                db.flush()
+                return 1
+            db.execute(
+                update(self.model)
+                .where(self.model.workflow_id == workflow_id)
+                .values(configuration=json.dumps(configuration), version=self.model.version + 1)
+                .execution_options(synchronize_session=False)
+            )
+            return self.get_version(db, workflow_id=workflow_id)
         if expected_version == 0:
             if self.get_by_workflow_id(db, workflow_id=workflow_id) is not None:
                 return None

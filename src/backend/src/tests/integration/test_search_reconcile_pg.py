@@ -200,6 +200,49 @@ def test_changes_made_during_a_reconcile_win_over_its_snapshot(pg):
     assert PostgresBackend._dirty is None                      # tracking ends with the run
 
 
+def test_delete_between_prefetch_and_reconcile_start_is_not_resurrected(
+    pg, pg_manager_factory, monkeypatch,
+):
+    """The managers are read in _start_reconcile, before the reconcile thread runs;
+    a delete in that window must win over the snapshot taken before it."""
+    captured = []
+    monkeypatch.setattr(
+        SearchManager, "_reconcile_postgres", lambda self, sources: captured.append(sources),
+    )
+    mgr = pg_manager_factory("postgres", [_Source(ITEMS)], wait_seconds=0)
+    assert captured, "the reconcile thread should have received the prefetched sources"
+    gone = ITEMS[0]
+    mgr.backend.remove(gone.id)                       # lands before the thread starts
+    mgr.backend.reconcile(captured[0], is_indexable=_indexable, batch_size=3)
+    ids = _ids(pg)
+    assert gone.id not in ids
+    assert ids == {i.id for i in ITEMS} - {gone.id}
+    assert PostgresBackend._dirty is None
+
+
+def test_delete_during_the_replay_is_not_undone(pg, monkeypatch):
+    """A delete that lands while a dirty replay is writing must not be undone by
+    the replay's upsert of the older item."""
+    backend = _backend(pg)
+    stale = ITEMS[0]
+    PostgresBackend._start_tracking()
+    backend._track(items=[stale])                      # a write made during a reconcile
+    original_upsert = repo.upsert_documents
+    hit = []
+
+    def upsert_while_a_delete_lands(db, items):
+        if not hit:
+            hit.append(True)
+            backend.remove(stale.id)                  # concurrent delete, mid-replay
+        return original_upsert(db, items)
+
+    monkeypatch.setattr(repo, "upsert_documents", upsert_while_a_delete_lands)
+    backend._apply_dirty()
+    assert hit
+    assert stale.id not in _ids(pg)
+    assert PostgresBackend._dirty is None
+
+
 def test_only_one_replica_reconciles_at_a_time(pg):
     with pg() as holder:
         assert repo.try_reconcile_lock(holder)

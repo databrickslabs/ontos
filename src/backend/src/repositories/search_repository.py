@@ -65,7 +65,9 @@ _UPSERT_COLS = (
 _CONTENT_COLS = _UPSERT_COLS[1:]
 
 
-def upsert_documents(db: Session, items: Iterable[SearchIndexItem], *, count_inserted: bool = False) -> int:
+def upsert_documents(
+    db: Session, items: Iterable[SearchIndexItem], *, count_inserted: bool = False,
+) -> int:
     """Insert or update search_documents rows for the given items, in one
     statement. Rows whose content is unchanged are left alone (no write, and
     ``updated_at`` keeps meaning "content last changed"), so a reconcile that
@@ -598,7 +600,7 @@ def bm25_rank(
     engine: Optional[SearchEngine] = None,
     type_filter: Optional[str] = None,
     filters: Optional[Dict[str, Optional[str]]] = None,
-    allowed_features: Optional[Iterable[str]] = None,
+    allowed_features: Iterable[str],
     limit: int = 100,
 ) -> List[tuple[str, float]]:
     """BM25 ranked list ``[(search_documents.id, score)]``, best first (lakebase engine).
@@ -612,6 +614,10 @@ def bm25_rank(
     """
     from src.repositories.search_engine import BM25_INDEXES
 
+    if allowed_features is None:
+        # None means "no feature filter" in _where: refuse it, so a caller can't skip
+        # the permission check by leaving the argument out. Pass [] to match nothing.
+        raise ValueError("bm25_rank needs allowed_features (pass [] to match nothing)")
     if engine is None or not engine.has_bm25:
         return []
     q = (query or "").strip()
@@ -634,13 +640,17 @@ def bm25_rank(
     for i, (col, field_names) in enumerate(_BM25_FIELDS):
         boost_sql, bparams = search_scoring_sql.field_boost_sql(config, field_names, ns=f"bmb{i}")
         params.update(bparams)
-        dist = f"{col} {op} {to_query}(to_tsvector('english', :bm25_q), '{BM25_INDEXES[col]}'::regclass)"
+        dist = (
+            f"{col} {op} {to_query}(to_tsvector('english', :bm25_q), "
+            f"'{BM25_INDEXES[col]}'::regclass)"
+        )
         # Rows whose type doesn't weight this field (boost 0) are excluded inside
         # the top-K, so they can't take slots from rows that would score.
         cond = f"({boost_sql}) > 0 AND {nonempty}"
         field_where = f"{where} AND {cond}" if where else f" WHERE {cond}"
         ctes.append(
-            f"f{i} AS (SELECT id, ({boost_sql}) * -({dist}) AS s FROM search_documents{field_where} "
+            f"f{i} AS (SELECT id, ({boost_sql}) * -({dist}) AS s "
+            f"FROM search_documents{field_where} "
             f"ORDER BY {dist} LIMIT :bm25_k)"
         )
         terms.append(f"SELECT id, s FROM f{i}")

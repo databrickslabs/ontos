@@ -305,6 +305,16 @@ class PostgresBackend(SearchBackend):
     _dirty_types: Optional[Dict[str, List[SearchIndexItem]]] = None  # replace_type calls
 
     @classmethod
+    def _start_tracking(cls) -> None:
+        """Start recording incremental writes. Called before a reconcile takes its
+        snapshot (SearchManager._start_reconcile), so a write made while the
+        snapshot is fetched is recorded too. Idempotent: a run already tracking keeps
+        its state."""
+        with cls._dirty_lock:
+            if cls._dirty is None:
+                cls._dirty, cls._dirty_types = {}, {}
+
+    @classmethod
     def _track(cls, items: Iterable[SearchIndexItem] = (), removed: Iterable[str] = ()) -> None:
         with cls._dirty_lock:
             if cls._dirty is None:
@@ -318,7 +328,8 @@ class PostgresBackend(SearchBackend):
         from src.repositories import search_repository
         with self._session_factory() as db:
             return search_repository.indexed_types(db)
-    def bm25_rank(self, query, *, type_filter=None, filters=None, allowed_features=None,
+
+    def bm25_rank(self, query, *, type_filter=None, filters=None, allowed_features,
                   limit=100) -> List[Tuple[str, float]]:
         """BM25 ranked list (lakebase engine only, else ``[]``); input for hybrid fusion (#1061).
         Off unless ``SEARCH_BM25_ENABLED``: then nothing is queried and the result is ``[]``."""
@@ -419,29 +430,35 @@ class PostgresBackend(SearchBackend):
             "status": "done", "upserted": 0, "inserted": 0, "removed": 0, "failed_sources": [],
         }
         with PostgresBackend._reconcile_lock:
-            if not self._prepared:
-                self.prepare()
-            with self._session_factory() as lock_db:
-                if not repo.try_reconcile_lock(lock_db):
-                    logger.info("Search reconcile: another replica holds the lock; skipping.")
-                    return {**stats, "status": "skipped"}
-                with PostgresBackend._dirty_lock:
-                    PostgresBackend._dirty, PostgresBackend._dirty_types = {}, {}
-                try:
-                    self._reconcile_sources(repo, list(sources), is_indexable, batch_size, stats)
-                    # BM25 corpus statistics are fixed at index build time; refresh them after
-                    # loading rows (no-op off the lakebase engine).
-                    # BM25 statistics follow the corpus: refresh when documents were added or
-                    # removed. Edits of existing rows wait for the scheduled reindex job, so a
-                    # restart with no new documents doesn't rebuild.
-                    if self._bm25_enabled and (stats["inserted"] or stats["removed"]):
-                        try:
-                            stats["bm25_refresh"] = self.refresh_bm25_statistics()
-                        except Exception as e:
-                            logger.warning(f"Search reconcile: BM25 refresh failed: {e}")
-                finally:
-                    self._apply_dirty()
-                    repo.release_reconcile_lock(lock_db)
+            try:
+                PostgresBackend._start_tracking()  # idempotent: build_index may have started it
+                if not self._prepared:
+                    self.prepare()
+                with self._session_factory() as lock_db:
+                    if not repo.try_reconcile_lock(lock_db):
+                        logger.info("Search reconcile: another replica holds the lock; skipping.")
+                        return {**stats, "status": "skipped"}
+                    try:
+                        self._reconcile_sources(
+                            repo, list(sources), is_indexable, batch_size, stats,
+                        )
+                        # BM25 corpus statistics are fixed at index build time; refresh them after
+                        # loading rows (no-op off the lakebase engine).
+                        # BM25 statistics follow the corpus: refresh when documents were added or
+                        # removed. Edits of existing rows wait for the scheduled reindex job, so a
+                        # restart with no new documents doesn't rebuild.
+                        if self._bm25_enabled and (stats["inserted"] or stats["removed"]):
+                            try:
+                                stats["bm25_refresh"] = self.refresh_bm25_statistics()
+                            except Exception as e:
+                                logger.warning(f"Search reconcile: BM25 refresh failed: {e}")
+                    finally:
+                        self._apply_dirty()
+                        repo.release_reconcile_lock(lock_db)
+            finally:
+                # No-op unless tracking is still on (the lock was held elsewhere, or
+                # the run failed before its sources): never leave it recording.
+                self._apply_dirty()
         stats["seconds"] = round(time.monotonic() - started, 2)
         logger.info(
             f"Search reconcile {stats['status']}: {stats['upserted']} upserted, "
@@ -483,23 +500,29 @@ class PostgresBackend(SearchBackend):
 
     def _apply_dirty(self) -> None:
         """Re-apply the incremental writes made during the reconcile (they're
-        newer than its snapshot), then stop tracking."""
+        newer than its snapshot), then stop tracking. Tracking stays on while a
+        batch is replayed: a write that lands meanwhile is recorded and replayed
+        in the next round, so the last replay for an id is always its newest write
+        (a delete can't be undone by a stale upsert still in flight)."""
         from src.repositories import search_repository as repo
-        with PostgresBackend._dirty_lock:
-            dirty, dirty_types = PostgresBackend._dirty or {}, PostgresBackend._dirty_types or {}
-            PostgresBackend._dirty = PostgresBackend._dirty_types = None
-        if not (dirty or dirty_types):
-            return
-        try:
-            for type_, rows in dirty_types.items():
-                self._replace_type(type_, rows)
-            with self._session_factory() as db:
-                repo.delete_documents(db, [i for i, it in dirty.items() if it is None])
-                repo.upsert_documents(db, [it for it in dirty.values() if it is not None])
-        except Exception as e:
-            logger.warning(
-                f"Search reconcile: re-applying {len(dirty)} concurrent change(s) failed: {e}"
-            )
+        while True:
+            with PostgresBackend._dirty_lock:
+                dirty = PostgresBackend._dirty or {}
+                dirty_types = PostgresBackend._dirty_types or {}
+                if not (dirty or dirty_types):
+                    PostgresBackend._dirty = PostgresBackend._dirty_types = None
+                    return
+                PostgresBackend._dirty, PostgresBackend._dirty_types = {}, {}
+            try:
+                for type_, rows in dirty_types.items():
+                    self._replace_type(type_, rows)
+                with self._session_factory() as db:
+                    repo.delete_documents(db, [i for i, it in dirty.items() if it is None])
+                    repo.upsert_documents(db, [it for it in dirty.values() if it is not None])
+            except Exception as e:
+                logger.warning(
+                    f"Search reconcile: re-applying {len(dirty)} concurrent change(s) failed: {e}"
+                )
 
 
 for _name in ("search", "match_ids", "search_items", "indexed_types"):

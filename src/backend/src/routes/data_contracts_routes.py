@@ -4101,9 +4101,19 @@ async def clone_contract_for_new_version(
 
     The parent passes the read gate of ``GET /data-contracts/{id}``: one the caller
     can't read answers the same 404 as a missing one, and nothing is cloned (#2003).
+    The refused attempt is audited as a failed clone.
     """
     parent = data_contract_repo.get(db, id=contract_id)
     if parent is None or not manager.can_read_contract(db, parent, **scope):
+        audit_manager.log_action(
+            db=db,
+            username=current_user.username if current_user else "anonymous",
+            ip_address=request.client.host if request.client else None,
+            feature="data-contracts",
+            action="CLONE_VERSION",
+            success=False,
+            details={"source_contract_id": contract_id, "response_status_code": 404},
+        )
         raise HTTPException(status_code=404, detail="Contract not found")
 
     new_version = body.get('new_version')

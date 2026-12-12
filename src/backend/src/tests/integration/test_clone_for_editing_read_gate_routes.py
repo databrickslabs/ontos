@@ -288,7 +288,9 @@ def test_a_consumer_cannot_create_a_new_version(as_persona, db_session, team, ro
     assert _clones_of_contract(db_session, cid) == 0
 
 
-def test_a_refused_new_version_is_audited_as_a_failure(as_persona, db_session, team):
+@pytest.mark.parametrize("route,action", [("clone", "CLONE_VERSION"), ("versions", "VERSION")])
+def test_a_refused_new_version_is_audited_as_a_failure(
+        as_persona, db_session, team, route, action):
     from src.common.manager_dependencies import get_audit_manager
 
     entries = []
@@ -296,8 +298,29 @@ def test_a_refused_new_version_is_audited_as_a_failure(as_persona, db_session, t
     app.dependency_overrides[get_audit_manager] = lambda: audit
     try:
         cid = _contract(db_session, team, status="draft", draft_owner=OWNER)
-        assert _new_version(as_persona("stranger"), cid, "versions").status_code == 404
+        assert _new_version(as_persona("stranger"), cid, route).status_code == 404
     finally:
         app.dependency_overrides.pop(get_audit_manager, None)
-    assert [(e["action"], e["success"], e["details"]["response_status_code"])
-            for e in entries] == [("VERSION", False, 404)]
+    assert [(e["action"], e["success"], e["username"], e["details"]["response_status_code"])
+            for e in entries] == [(action, False, STRANGER, 404)]
+
+
+def test_a_failing_parent_lookup_in_the_diff_is_mapped(as_persona, db_session, team, monkeypatch):
+    """The parent lookup sits in the route's error handling: a database error is the
+    route's 500, not an unmapped one."""
+    from src.controller.data_products_manager import DataProductsManager
+
+    parent = _product(db_session, team, status="active")
+    draft = _product(db_session, team, status="draft", draft_owner=OWNER, parent_id=parent,
+                     version="1.0.0-draft")
+    client = as_persona("owner")
+    real_get = DataProductsManager.get_product
+
+    def failing_get(self, product_id, *a, **k):
+        if product_id == parent:
+            raise RuntimeError("db down")
+        return real_get(self, product_id, *a, **k)
+
+    monkeypatch.setattr(DataProductsManager, "get_product", failing_get)
+    resp = client.get(f"/api/data-products/{draft}/diff-from-parent")
+    assert (resp.status_code, resp.json()) == (500, {"detail": "Failed to get diff from parent"})

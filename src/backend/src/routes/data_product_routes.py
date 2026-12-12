@@ -2619,15 +2619,17 @@ async def get_diff_from_parent(
     can't read, or that doesn't exist, answers 404 (#2003); so does one whose parent
     the caller can't read, as the diff shows the parent's content.
     """
-    parent_id = getattr(_product, 'parent_product_id', None)
-    parent = manager.get_product(parent_id) if parent_id else None
-    if parent is not None and not _caller_can_read_product(
-            request, db, current_user, manager, parent):
-        raise HTTPException(status_code=404, detail="Data product not found")
     try:
+        parent_id = getattr(_product, 'parent_product_id', None)
+        parent = manager.get_product(parent_id) if parent_id else None
+        if parent is not None and not _caller_can_read_product(
+                request, db, current_user, manager, parent):
+            raise HTTPException(status_code=404, detail="Data product not found")
         diff_data = manager.get_diff_from_parent(db=db, product_id=product_id)
         return diff_data
         
+    except HTTPException:
+        raise
     except ValueError as e:
         logger.error(f"Error getting diff for product {product_id}: {e}")
         raise HTTPException(status_code=400, detail=str(e))

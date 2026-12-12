@@ -139,7 +139,7 @@ export default function AssetDetailView() {
 
   const ontologyTypeName = useMemo(() => {
     const typeMap: Record<string, string> = {
-      'Business Term': 'BusinessTerm',
+      'Legacy Business Term': 'LegacyBusinessTerm',
       'Logical Entity': 'LogicalEntity',
       'Logical Attribute': 'LogicalAttribute',
       'Delivery Channel': 'DeliveryChannel',
@@ -154,7 +154,7 @@ export default function AssetDetailView() {
 
   const showLineageTab = true;
 
-  const isBusinessTerm = ontologyTypeName === 'BusinessTerm';
+  const isBusinessTerm = ontologyTypeName === 'LegacyBusinessTerm';
   const isPolicy = ontologyTypeName === 'Policy';
   // Maturity levels apply to table and view assets (MATURITY_ASSET_TYPES in the backend)
   const hasMaturity = entityType === 'Table' || entityType === 'View';

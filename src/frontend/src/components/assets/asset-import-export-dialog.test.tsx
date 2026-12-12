@@ -2,7 +2,8 @@ import { describe, it, expect } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
-import AssetImportExportDialog, { ImportRowWarnings } from './asset-import-export-dialog';
+import i18n from '@/i18n/config';
+import AssetImportExportDialog, { ImportRowWarnings, importRowMessage } from './asset-import-export-dialog';
 
 describe('ImportRowWarnings', () => {
   it('shows a saved row whose description was not written to Unity Catalog', () => {
@@ -46,5 +47,29 @@ describe('AssetImportExportDialog import help', () => {
     expect(
       screen.getByText(/empty cell keeps the asset's stored properties; use \{\} to clear them/)
     ).toBeInTheDocument();
+  });
+});
+
+describe('importRowMessage', () => {
+  it('translates a row refused because its asset type is retired (#970)', async () => {
+    await i18n.changeLanguage('de');
+    try {
+      const text = importRowMessage({
+        message: "Asset type 'Legacy Business Term' is retired and cannot be used for new assets.",
+        code: 'asset_type_retired',
+        params: { name: 'Legacy Business Term' },
+      }, i18n.t);
+      expect(text).toBe(i18n.t('assets:errors.assetTypeRetired', { name: 'Legacy Business Term' }));
+      expect(text).toContain('Legacy Business Term');
+      expect(text).not.toContain('cannot be used for');
+    } finally {
+      await i18n.changeLanguage('en');
+    }
+  });
+
+  it('shows any other message as sent, and the id of a saved row without one', () => {
+    expect(importRowMessage({ message: "Unknown asset type: 'Foo'" }, i18n.t)).toBe("Unknown asset type: 'Foo'");
+    expect(importRowMessage({ asset_id: 'a-1' }, i18n.t)).toBe('ID: a-1');
+    expect(importRowMessage({}, i18n.t)).toBe('');
   });
 });

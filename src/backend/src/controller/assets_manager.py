@@ -42,6 +42,15 @@ _UNSET = object()
 ONTOS_NS = "http://ontos.app/ontology#"
 
 
+def _retired_type_detail(type_name: str, used_for: str) -> Dict[str, Any]:
+    """422 detail for a retired asset type; the UI translates ``code`` (#970)."""
+    return {
+        "code": "asset_type_retired",
+        "message": f"Asset type '{type_name}' is retired and cannot be used for {used_for}.",
+        "params": {"name": type_name},
+    }
+
+
 class BelowFirstLevelNeedsOwnerError(CodedValueError):
     """``below_first_maturity_level`` without ``owned_by_me``: refused, since it
     reads the caller's UC grant on every candidate table."""
@@ -189,9 +198,11 @@ class AssetsManager(SearchableAsset):
 
     def get_all_asset_types(
         self, db: Session, *, skip: int = 0, limit: Optional[int] = None,
-        category: Optional[str] = None, status: Optional[str] = None
+        category: Optional[str] = None, status: Optional[str] = None, include_retired: bool = False,
     ) -> List[AssetTypeRead]:
-        db_types = self._type_repo.get_multi_filtered(db, skip=skip, limit=limit, category=category, status=status)
+        db_types = self._type_repo.get_multi_filtered(
+            db, skip=skip, limit=limit, category=category, status=status, include_retired=include_retired,
+        )
         return [self._type_to_read(db, t) for t in db_types]
 
     def get_asset_types_summary(self, db: Session) -> List[AssetTypeSummary]:
@@ -209,6 +220,16 @@ class AssetsManager(SearchableAsset):
                 raise ConflictError(f"Asset type '{type_in.name}' already exists.")
 
         update_data = type_in.model_dump(exclude_unset=True)
+        status = update_data.get("status")
+        if db_type.is_system and status is not None and str(getattr(status, "value", status)) == "retired" \
+                and db_type.status != "retired":
+            # The ontology sync owns a system type's retirement (#970): it would make a
+            # type the ontology defines active again at the next start
+            raise ValidationError({
+                "code": "asset_type_retire_system",
+                "message": f"Asset type '{db_type.name}' is a system type; the ontology decides whether it is retired.",
+                "params": {"name": db_type.name},
+            })
         try:
             updated = self._type_repo.update(db=db, db_obj=db_type, obj_in=update_data)
             db.flush()
@@ -243,6 +264,8 @@ class AssetsManager(SearchableAsset):
         db_type = self._type_repo.get(db, asset_in.asset_type_id)
         if not db_type:
             raise NotFoundError(f"Asset type '{asset_in.asset_type_id}' not found.")
+        if db_type.status == "retired":
+            raise ValidationError(_retired_type_detail(db_type.name, "new assets"))
 
         self._validate_properties(db, asset_in.asset_type_id, asset_in.properties)
 
@@ -527,6 +550,8 @@ class AssetsManager(SearchableAsset):
             db_type = self._type_repo.get(db, asset_in.asset_type_id)
             if not db_type:
                 raise NotFoundError(f"Asset type '{asset_in.asset_type_id}' not found.")
+            if db_type.status == "retired":
+                raise ValidationError(_retired_type_detail(db_type.name, "assets"))
 
         effective_type_id = asset_in.asset_type_id or db_asset.asset_type_id
         if asset_in.properties is not None:

@@ -67,6 +67,16 @@ class TestReferenceHelpers:
     def test_a_plain_string_recipient_is_not_a_reference(self):
         assert not references("ON_FAIL NOTIFY 'self, entity_owner'", 'self')
 
+    def test_a_recipient_in_a_quoted_list_is_a_reference(self):
+        rule = "MATCH (p:data_product)\nASSERT p.name != ''\nON_FAIL NOTIFY 'self, recipient:Data Stewards'"
+        assert references(rule, 'data stewards')
+
+        rewritten, count = rename_references(rule, 'Data Stewards', 'Stewards EU')
+
+        assert count == 1
+        assert "NOTIFY 'self, recipient:Stewards EU'" in rewritten
+        parse_rule(rewritten)
+
     def test_rename_rewrites_only_the_named_references(self):
         rule = f"{RULE}\nON_PASS NOTIFY recipient:privacy"
 

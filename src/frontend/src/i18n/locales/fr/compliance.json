@@ -303,6 +303,8 @@
     "schema": "Schéma",
     "function": "Fonction",
     "volume": "Volume",
-    "unknown": "Autre"
+    "unknown": "Autre",
+    "table": "Table",
+    "view": "Vue"
   }
 }

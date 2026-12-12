@@ -303,6 +303,8 @@
     "schema": "Schema",
     "function": "Functie",
     "volume": "Volume",
-    "unknown": "Overig"
+    "unknown": "Overig",
+    "table": "Tabel",
+    "view": "Weergave"
   }
 }

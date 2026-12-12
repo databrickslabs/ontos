@@ -5,13 +5,13 @@
  * so they show as plain text.
  */
 import {
-  Box, ClipboardCheck, Database, FileText, FolderTree, HardDrive, HelpCircle, Layers,
-  Library, type LucideIcon,
+  Box, ClipboardCheck, Database, Eye, FileText, FolderTree, HardDrive, HelpCircle, Layers,
+  Library, Table2, type LucideIcon,
 } from 'lucide-react';
 import { getEntityRoute, TYPE_ROUTE_MAP } from '@/components/lineage/constants';
 
 export const COMPLIANCE_OBJECT_TYPES = [
-  'data_product', 'data_contract', 'domain', 'review', 'catalog', 'schema', 'function', 'volume',
+  'data_product', 'data_contract', 'domain', 'review', 'catalog', 'schema', 'table', 'view', 'function', 'volume',
 ] as const;
 
 export const COMPLIANCE_OBJECT_ICONS: Record<string, LucideIcon> = {
@@ -21,6 +21,8 @@ export const COMPLIANCE_OBJECT_ICONS: Record<string, LucideIcon> = {
   review: ClipboardCheck,
   catalog: Library,
   schema: FolderTree,
+  table: Table2,
+  view: Eye,
   function: Box,
   volume: HardDrive,
 };

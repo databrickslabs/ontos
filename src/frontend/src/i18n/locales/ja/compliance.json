@@ -303,6 +303,8 @@
     "schema": "スキーマ",
     "function": "関数",
     "volume": "ボリューム",
-    "unknown": "その他"
+    "unknown": "その他",
+    "table": "テーブル",
+    "view": "ビュー"
   }
 }

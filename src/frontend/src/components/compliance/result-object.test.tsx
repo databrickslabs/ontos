@@ -22,7 +22,7 @@ describe('complianceObjectRoute', () => {
   });
 
   it('has no page for catalog objects or unknown types', () => {
-    for (const type of ['catalog', 'schema', 'function', 'volume', 'mystery']) {
+    for (const type of ['catalog', 'schema', 'table', 'view', 'function', 'volume', 'mystery']) {
       expect(complianceObjectRoute(type, 'main.sales')).toBeNull();
     }
     expect(complianceObjectRoute('data_product', '')).toBeNull();

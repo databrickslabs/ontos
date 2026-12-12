@@ -1,4 +1,5 @@
 """API routes for Access Policies (W3C ODRL 2.2): policies, audiences, asset collections, targets."""
+from types import SimpleNamespace
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request
@@ -329,9 +330,14 @@ def _grant_manager(delivery_service: Any) -> Any:
     return gm
 
 
-def _kind_resolver(delivery_service: Any) -> Any:
+def _kind_resolver(delivery_service: Any, db: Any = None) -> Any:
+    """Object kinds of 3-part UC names: the products' output ports first, then Unity Catalog — the same resolution
+    as agreement releases, so a volume is a volume in every release (#1193 review)."""
     gm = _grant_manager(delivery_service)
     ws = getattr(gm, "workspace_client", None) if gm else None
+    if db is not None:
+        from src.controller.access_agreements import object_kind_resolver
+        return object_kind_resolver(db, SimpleNamespace(grant_manager=gm))
     return uc_object_kind_resolver(ws) if ws else None
 
 
@@ -351,7 +357,7 @@ def preview_release(db: DBSessionDep, payload: ReleasePreviewRequest = Body(...)
                           delivery_service: Any = Depends(get_delivery_service), _: bool = _READ):
     """Compile active policies for a target and diff against the Grant Ledger, without saving."""
     try:
-        return releases.compile(db, payload.target, resolve_object_kind=_kind_resolver(delivery_service))
+        return releases.compile(db, payload.target, resolve_object_kind=_kind_resolver(delivery_service, db))
     except AccessPolicyError as e:
         raise _http(e)
 
@@ -368,7 +374,7 @@ def create_release(db: DBSessionDep, current_user: AuditCurrentUserDep,
                          delivery_service: Any = Depends(get_delivery_service), _: bool = _WRITE):
     try:
         row = releases.create_release(db, payload.target, _email(current_user), payload.notes,
-                                      resolve_object_kind=_kind_resolver(delivery_service))
+                                      resolve_object_kind=_kind_resolver(delivery_service, db))
     except AccessPolicyError as e:
         raise _http(e)
     return releases.to_read_dict(row)
@@ -386,7 +392,7 @@ async def get_release(release_id: str, db: DBSessionDep, _: bool = _READ):
 def recompile_release(release_id: str, db: DBSessionDep, current_user: AuditCurrentUserDep,
                             delivery_service: Any = Depends(get_delivery_service), _: bool = _WRITE):
     try:
-        row = releases.recompile(db, release_id, _email(current_user), resolve_object_kind=_kind_resolver(delivery_service))
+        row = releases.recompile(db, release_id, _email(current_user), resolve_object_kind=_kind_resolver(delivery_service, db))
     except AccessPolicyError as e:
         raise _http(e)
     return releases.to_read_dict(row)
@@ -399,7 +405,7 @@ async def change_release_status(release_id: str, request: Request, db: DBSession
     try:
         row = releases.change_status(db, release_id, payload.status, _email(current_user), payload.comment,
                                      is_admin=await _is_admin(request, current_user),
-                                     resolve_object_kind=_kind_resolver(delivery_service))
+                                     resolve_object_kind=_kind_resolver(delivery_service, db))
     except AccessPolicyError as e:
         raise _http(e)
     return releases.to_read_dict(row)
@@ -412,7 +418,7 @@ def deliver_release(release_id: str, db: DBSessionDep, current_user: AuditCurren
     """Ship an approved release through the chosen Delivery Modes."""
     try:
         row = releases.deliver(db, release_id, _email(current_user), delivery_service, payload.modes,
-                               resolve_object_kind=_kind_resolver(delivery_service))
+                               resolve_object_kind=_kind_resolver(delivery_service, db))
     except (AccessPolicyError, ValueError) as e:
         raise _http(e if isinstance(e, AccessPolicyError) else AccessPolicyError(
             str(e), code="delivery_failed", params={"reason": str(e)}))

@@ -539,8 +539,10 @@ class PolicyReleaseManager:
         if row.status in (R_APPROVED, R_DELIVERED, R_FAILED):
             # A failed or delivered release is re-shipped from its stored diff: re-base it too, so what was
             # since retired or revoked is never pushed again (Isaac review).
-            ws = getattr(getattr(delivery_service, "grant_manager", None), "workspace_client", None)
-            self._rebase_if_stale(db, row, user, resolve_object_kind or (uc_object_kind_resolver(ws) if ws else None))
+            if resolve_object_kind is None:
+                from src.controller.access_agreements import object_kind_resolver
+                resolve_object_kind = object_kind_resolver(db, delivery_service)
+            self._rebase_if_stale(db, row, user, resolve_object_kind)
         chosen = self._delivery_modes(delivery_service, modes, resolved.delivery_modes, resolved.adapter)
         if pt.CAP_READ_GRANTS not in resolved.adapter.capabilities:
             get_grants = None  # live grants are only readable from Unity Catalog

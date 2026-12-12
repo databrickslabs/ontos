@@ -144,6 +144,30 @@ def products_with_assets_in(db: Session, refs: List[str]) -> List[str]:
     return out
 
 
+_PORT_KINDS = {"volume": uc.KIND_VOLUME, "uc_volume": uc.KIND_VOLUME, "function": uc.KIND_FUNCTION,
+               "uc_function": uc.KIND_FUNCTION, "model": uc.KIND_MODEL, "uc_model": uc.KIND_MODEL}
+
+
+def object_kind_resolver(db: Session, delivery_service: Any = None) -> Any:
+    """What a 3-part UC name is (table / volume / function / model) for an agreement release (#1193 review):
+    the product's output port says it (``asset_type``); otherwise Unity Catalog, through the delivery service's
+    workspace client when there is one. Unknown stays a table, as in every compile."""
+    from src.controller.access_policy_releases_manager import uc_object_kind_resolver
+    from src.db_models.data_products import OutputPortDb
+
+    ports: Dict[str, str] = {}
+    for ident, kind in db.query(OutputPortDb.asset_identifier, OutputPortDb.asset_type).all():
+        name = _uc_name(ident, 3)
+        if name and (kind or "").lower() in _PORT_KINDS:
+            ports[name.lower()] = _PORT_KINDS[(kind or "").lower()]
+    ws = getattr(getattr(delivery_service, "grant_manager", None), "workspace_client", None)
+    live = uc_object_kind_resolver(ws) if ws is not None else None
+
+    def resolve(name: str) -> Optional[str]:
+        return ports.get(name.lower()) or (live(name) if live else None)
+    return resolve
+
+
 class AgreementService:
     def __init__(self, policies: Optional[AccessPoliciesManager] = None):
         self.policies = policies or AccessPoliciesManager()
@@ -243,7 +267,7 @@ class AgreementService:
     # ------------------------------------------------------------ delivery
 
     def prepare_releases(self, db: Session, agreements: List[AccessPolicyDb], user: Optional[str], *,
-                         revoke: bool = False) -> List[AccessPolicyReleaseDb]:
+                         revoke: bool = False, delivery_service: Any = None) -> List[AccessPolicyReleaseDb]:
         """Auto-approved releases with only these Agreements' changes — one per target their assets fall in.
 
         Uses the regular compile-vs-ledger diff and keeps the entries whose provenance includes one
@@ -272,9 +296,10 @@ class AgreementService:
                 targets.setdefault(target.key, target)
         if uncovered:
             logger.warning("No target covers %s — not delivered", ", ".join(uncovered))
+        kinds = object_kind_resolver(db, delivery_service)
         rows = []
         for target in targets.values():
-            row = self._prepare_for(db, rm, target, agreements, uids, user, revoke)
+            row = self._prepare_for(db, rm, target, agreements, uids, user, revoke, kinds)
             if row is not None:
                 rows.append(row)
         return rows
@@ -286,10 +311,10 @@ class AgreementService:
         return rows[0] if rows else None
 
     def _prepare_for(self, db: Session, rm: Any, target: Any, agreements: List[AccessPolicyDb], uids: set,
-                     user: Optional[str], revoke: bool) -> Optional[AccessPolicyReleaseDb]:
+                     user: Optional[str], revoke: bool, kinds: Any = None) -> Optional[AccessPolicyReleaseDb]:
         from src.controller.access_policy_releases_manager import R_APPROVED
 
-        compiled = rm.compile(db, target.key, include_deprecated=revoke)
+        compiled = rm.compile(db, target.key, include_deprecated=revoke, resolve_object_kind=kinds)
         changes = compiled["changes"]
 
         def mine(cat: str) -> List[uc.UCGrant]:
@@ -353,7 +378,8 @@ class AgreementService:
 
         rm = PolicyReleaseManager(self.policies)
         delivered = [rm.deliver(db, row.id, user, delivery_service)
-                     for row in self.prepare_releases(db, agreements, user, revoke=revoke)]
+                     for row in self.prepare_releases(db, agreements, user, revoke=revoke,
+                                                      delivery_service=delivery_service)]
         return delivered[0] if delivered else None
 
 
@@ -589,7 +615,8 @@ def auto_deliver(db: Session, agreements: List[AccessPolicyDb], user: Optional[s
         logger.warning("Agreement %s not delivered: no Delivery Mode available — a policy release is needed", what)
         return
     try:
-        release_ids = [r.id for r in AgreementService().prepare_releases(db, agreements, user, revoke=revoke)]
+        release_ids = [r.id for r in AgreementService().prepare_releases(db, agreements, user, revoke=revoke,
+                                                                          delivery_service=service)]
         db.commit()
     except Exception as e:
         db.rollback()

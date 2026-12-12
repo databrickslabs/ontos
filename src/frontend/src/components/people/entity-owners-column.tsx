@@ -1,11 +1,11 @@
 import { useTranslation } from 'react-i18next';
 import { ArrowDown } from 'lucide-react';
 
-import { PersonListSkeleton } from '@/components/common/list-view-skeleton';
+import { ContentSkeleton } from '@/components/common/content-skeleton';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { useEntityOwners, useTeamMembers } from '@/hooks/use-entity-people';
-import { ownerToPrincipal, resolveOwnersGlance } from '@/lib/owners-glance';
+import { ownerToPrincipal, resolveOwnersGlance, type OwnersGlance } from '@/lib/owners-glance';
 import type { PrincipalInfo } from '@/lib/principal-display';
 import type { OwnerObjectType } from '@/types/business-owner';
 
@@ -13,6 +13,15 @@ import { PrincipalAvatar, PrincipalCard } from './principal-card';
 
 /** How many owners the column lists before "+N more". */
 export const OWNERS_COLUMN_LIMIT = 4;
+
+// Stands in for the owners while they load (see ContentSkeleton)
+const GLANCE_SAMPLE: OwnersGlance = {
+  kind: 'owners',
+  people: [
+    { name: 'Sample Owner Name', email: 'owner@example.com', role: 'Data Owner' },
+    { name: 'Another Owner', email: 'another@example.com', role: 'Steward' },
+  ],
+};
 
 interface EntityOwnersColumnProps {
   objectType: OwnerObjectType;
@@ -47,8 +56,6 @@ export function EntityOwnersColumn({
   const teamMemberIds = ownerTeamId && members ? members.map((m) => m.member_identifier) : null;
   const glance = resolveOwnersGlance(current.map((o) => ownerToPrincipal(o, teamMemberIds)), importedContacts, ownerTeamName);
 
-  const hasMore = (glance.kind === 'owners' || glance.kind === 'imported') && glance.people.length > OWNERS_COLUMN_LIMIT;
-
   const scrollToPanel = () => {
     if (!panelAnchorId) return;
     document.getElementById(panelAnchorId)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -59,41 +66,50 @@ export function EntityOwnersColumn({
     </Button>
   ) : undefined;
 
+  const renderGlance = (g: OwnersGlance) => {
+    const hasMore = (g.kind === 'owners' || g.kind === 'imported') && g.people.length > OWNERS_COLUMN_LIMIT;
+    return (
+      <div className="space-y-2">
+        {g.kind === 'owners' || g.kind === 'imported' ? (
+          <ul className="space-y-1.5">
+            {g.people.slice(0, OWNERS_COLUMN_LIMIT).map((p, i) => (
+              <li key={`${p.email ?? p.name}-${i}`} className="flex items-center gap-2 text-sm">
+                <PrincipalAvatar person={p} />
+                <div className="min-w-0 flex-1">
+                  <PrincipalCard person={p} onSendMessage={onSendMessage} footer={showInPanel}>
+                    {p.name || p.email}
+                  </PrincipalCard>
+                  {p.role && <div className="truncate text-xs text-muted-foreground">{p.role}</div>}
+                </div>
+              </li>
+            ))}
+            {hasMore && (
+              <li>
+                <Button size="sm" variant="link" className="h-auto px-0" onClick={scrollToPanel} disabled={!panelAnchorId}>
+                  {t('common:people.moreOwners', { count: g.people.length - OWNERS_COLUMN_LIMIT })}
+                </Button>
+              </li>
+            )}
+          </ul>
+        ) : g.kind === 'team' ? (
+          <p className="text-sm text-muted-foreground">{t('common:people.teamFallback', { name: g.teamName })}</p>
+        ) : (
+          <p className="text-sm text-muted-foreground">{t('common:people.noOwners')}</p>
+        )}
+        {g.kind !== 'none' && !hasMore && showInPanel}
+      </div>
+    );
+  };
+
   return (
     <div className="space-y-2" data-testid="entity-owners-column">
       <div className="flex items-center gap-2 text-sm font-medium">
         {t('common:people.owners')}
-        {glance.kind === 'imported' && <Badge variant="secondary" className="text-xs">{t('common:people.membership.imported')}</Badge>}
+        {!loading && glance.kind === 'imported' && <Badge variant="secondary" className="text-xs">{t('common:people.membership.imported')}</Badge>}
       </div>
-      {loading ? (
-        <PersonListSkeleton rows={2} className="space-y-1.5" />
-      ) : glance.kind === 'owners' || glance.kind === 'imported' ? (
-        <ul className="space-y-1.5">
-          {glance.people.slice(0, OWNERS_COLUMN_LIMIT).map((p, i) => (
-            <li key={`${p.email ?? p.name}-${i}`} className="flex items-center gap-2 text-sm">
-              <PrincipalAvatar person={p} />
-              <div className="min-w-0 flex-1">
-                <PrincipalCard person={p} onSendMessage={onSendMessage} footer={showInPanel}>
-                  {p.name || p.email}
-                </PrincipalCard>
-                {p.role && <div className="truncate text-xs text-muted-foreground">{p.role}</div>}
-              </div>
-            </li>
-          ))}
-          {hasMore && (
-            <li>
-              <Button size="sm" variant="link" className="h-auto px-0" onClick={scrollToPanel} disabled={!panelAnchorId}>
-                {t('common:people.moreOwners', { count: glance.people.length - OWNERS_COLUMN_LIMIT })}
-              </Button>
-            </li>
-          )}
-        </ul>
-      ) : glance.kind === 'team' ? (
-        <p className="text-sm text-muted-foreground">{t('common:people.teamFallback', { name: glance.teamName })}</p>
-      ) : (
-        <p className="text-sm text-muted-foreground">{t('common:people.noOwners')}</p>
-      )}
-      {glance.kind !== 'none' && !hasMore && showInPanel}
+      <ContentSkeleton data={loading ? null : glance} sample={GLANCE_SAMPLE}>
+        {(g) => renderGlance(g)}
+      </ContentSkeleton>
     </div>
   );
 }

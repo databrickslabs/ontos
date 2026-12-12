@@ -102,6 +102,12 @@ describe('TeamsOwnersPanel', () => {
     });
   });
 
+  it('offers Adopt all only once the owners are known', () => {
+    vi.stubGlobal('fetch', vi.fn(() => new Promise<Response>(() => {})));
+    renderWithProviders(panel());
+    expect(screen.queryByRole('button', { name: /adopt all/i })).not.toBeInTheDocument();
+  });
+
   it('hides the imported block when there is no imported team', async () => {
     renderWithProviders(panel({ importedContacts: [] }));
     await screen.findByText('Tom Member');

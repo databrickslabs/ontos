@@ -81,6 +81,14 @@ describe('EntityOwnersColumn', () => {
     await waitFor(() => expect(screen.getByText('Team: Data Eng')).toBeInTheDocument());
   });
 
+  it("doesn't call owners imported while they are still loading", () => {
+    vi.stubGlobal('fetch', vi.fn(() => new Promise<Response>(() => {})));
+    renderWithProviders(
+      <EntityOwnersColumn objectType="data_contract" objectId="c-1" importedContacts={[{ name: 'Imported Ivy', role: 'owner' }]} />,
+    );
+    expect(screen.queryByText('Imported')).not.toBeInTheDocument();
+  });
+
   it('says so when there is nobody', async () => {
     mockFetch({ '/api/business-owners/by-object/asset': [] });
     renderWithProviders(<EntityOwnersColumn objectType="asset" objectId="a-1" />);

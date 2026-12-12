@@ -1,10 +1,11 @@
 import * as React from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router-dom';
-import { ChevronDown, ChevronRight, History, Import, Loader2, UserMinus, UserPlus, Users2 } from 'lucide-react';
+import { ChevronDown, ChevronRight, History, Import, UserMinus, UserPlus, Users2 } from 'lucide-react';
 
 import { AssignOwnerDialog, defaultOwnerRole } from '@/components/common/assign-owner-dialog';
-import { PersonListSkeleton } from '@/components/common/list-view-skeleton';
+import { ContentSkeleton } from '@/components/common/content-skeleton';
+import { ActionSpinner } from '@/components/ui/action-spinner';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -50,6 +51,17 @@ interface TeamsOwnersPanelProps {
   importedTeamDescription?: string | null;
   onSendMessage?: (person: PrincipalInfo) => void;
 }
+
+// Stand in for owners and team members while they load (see ContentSkeleton)
+const sampleOwner = (id: string, name: string, role: string): BusinessOwnerRead => ({
+  id, object_type: 'data_product', object_id: 'sample', user_email: `${id}@example.com`,
+  user_name: name, role_id: role, role_name: role, is_active: true,
+  assigned_at: '2026-01-01T00:00:00Z', created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z',
+});
+const OWNERS_SAMPLE = [sampleOwner('o1', 'Sample Owner Name', 'Data Owner'), sampleOwner('o2', 'Another Owner', 'Steward')];
+const MEMBERS_SAMPLE: TeamMemberRead[] = ['Sample Member Name', 'Another Member', 'Third Member'].map((name, i) => ({
+  id: `m${i}`, team_id: 'sample', member_type: 'user', member_identifier: `m${i}@example.com`, member_name: name,
+}));
 
 function memberToPrincipal(m: TeamMemberRead, owners: BusinessOwnerRead[]): PrincipalInfo {
   const isGroup = m.member_type === 'group';
@@ -193,13 +205,14 @@ export function TeamsOwnersPanel({
               </Button>
             )}
           </div>
-          {loading ? (
-            <PersonListSkeleton rows={2} />
-          ) : current.length === 0 ? (
-            <p className="text-sm text-muted-foreground">{t('common:people.noOwners')}</p>
-          ) : (
-            <ul className="space-y-2">{current.map((o) => ownerRow(o, true))}</ul>
-          )}
+          <ContentSkeleton
+            data={loading ? null : current}
+            sample={OWNERS_SAMPLE}
+            empty={current.length === 0}
+            emptyMessage={<p className="text-sm text-muted-foreground">{t('common:people.noOwners')}</p>}
+          >
+            {(owners) => <ul className="space-y-2">{owners.map((o) => ownerRow(o, true))}</ul>}
+          </ContentSkeleton>
           {showPrevious && previous.length > 0 && (
             <ul className="space-y-2 opacity-70">{previous.map((o) => ownerRow(o, false))}</ul>
           )}
@@ -218,30 +231,35 @@ export function TeamsOwnersPanel({
             )}
           </div>
           {showTeamMembers && ownerTeamId && (
-            membersLoading ? (
-              <PersonListSkeleton rows={3} subline={false} />
-            ) : membersFailed || !members ? (
+            membersFailed ? (
               <p className="text-sm text-muted-foreground">{t('common:people.membersUnavailable')}</p>
-            ) : members.length === 0 ? (
-              <p className="text-sm text-muted-foreground">{t('common:people.noTeamMembers')}</p>
             ) : (
-              <ul className="space-y-2" data-testid="teams-owners-members">
-                {members.map((m) => {
-                  const p = memberToPrincipal(m, current);
-                  return (
-                    <li key={m.id} className="flex items-center gap-3 text-sm">
-                      <PrincipalAvatar person={p} />
-                      <div className="min-w-0 flex-1">
-                        <PrincipalCard person={p} onSendMessage={onSendMessage} actions={makeOwnerAction(p)}>
-                          {p.name || p.email}
-                        </PrincipalCard>
-                      </div>
-                      {isOwner(m.member_identifier) && <Badge variant="secondary" className="text-xs">{t('common:people.owner')}</Badge>}
-                      {p.isGroup && <Badge variant="outline" className="text-xs">{t('common:people.group')}</Badge>}
-                    </li>
-                  );
-                })}
-              </ul>
+              <ContentSkeleton
+                data={membersLoading ? null : members}
+                sample={MEMBERS_SAMPLE}
+                empty={!membersLoading && members?.length === 0}
+                emptyMessage={<p className="text-sm text-muted-foreground">{t('common:people.noTeamMembers')}</p>}
+              >
+                {(ms) => (
+                  <ul className="space-y-2" data-testid="teams-owners-members">
+                    {ms.map((m) => {
+                      const p = memberToPrincipal(m, current);
+                      return (
+                        <li key={m.id} className="flex items-center gap-3 text-sm">
+                          <PrincipalAvatar person={p} />
+                          <div className="min-w-0 flex-1">
+                            <PrincipalCard person={p} onSendMessage={onSendMessage} actions={makeOwnerAction(p)}>
+                              {p.name || p.email}
+                            </PrincipalCard>
+                          </div>
+                          {isOwner(m.member_identifier) && <Badge variant="secondary" className="text-xs">{t('common:people.owner')}</Badge>}
+                          {p.isGroup && <Badge variant="outline" className="text-xs">{t('common:people.group')}</Badge>}
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+              </ContentSkeleton>
             )
           )}
           {showTeamMembers && !ownerTeamId && canWrite && (
@@ -261,9 +279,9 @@ export function TeamsOwnersPanel({
                     {t('common:people.importedTitle', { source: importedSource ?? 'ODCS', count: imported.length })}
                   </Button>
                 </CollapsibleTrigger>
-                {canAssign && imported.some((p) => isEmail(p.email) && !isOwner(p.email)) && (
+                {canAssign && !loading && imported.some((p) => isEmail(p.email) && !isOwner(p.email)) && (
                   <Button size="sm" variant="outline" className="h-7" onClick={adoptAll} disabled={adopting}>
-                    {adopting ? <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" /> : <Import className="mr-1 h-3.5 w-3.5" />}
+                    {adopting ? <ActionSpinner className="mr-1 h-3.5 w-3.5" /> : <Import className="mr-1 h-3.5 w-3.5" />}
                     {t('common:people.adoptAll')}
                   </Button>
                 )}
@@ -335,7 +353,7 @@ export function TeamsOwnersPanel({
               {t('business-owners:removeDialog.cancel')}
             </Button>
             <Button variant="destructive" onClick={handleRemove} disabled={isRemoving}>
-              {isRemoving && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+              {isRemoving && <ActionSpinner className="mr-2" />}
               {t('business-owners:removeDialog.remove')}
             </Button>
           </DialogFooter>

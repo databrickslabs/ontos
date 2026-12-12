@@ -108,7 +108,9 @@ class TestTagSyncConfigurationUpgrade:
                                               ("data_product", "{PRODUCT.STATUS}"))
         ]
 
-        put = client.put(self.URL, json={"configuration": {"tag_sync_configs": configs}})
+        version = client.get(self.URL).json()["version"]  # save carries the version read
+        put = client.put(self.URL, json={"configuration": {"tag_sync_configs": configs},
+                                         "version": version})
         response = client.get(self.URL)
 
         assert put.status_code == 200

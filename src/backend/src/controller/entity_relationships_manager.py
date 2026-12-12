@@ -518,6 +518,11 @@ class EntityRelationshipsManager:
         inverse_rels = self._osm.get_hierarchy_relationships_inverse(type_iri)
 
         children: List[InstanceHierarchyNode] = []
+        # Each child once per parent. A relationship defined for several domains
+        # or ranges is listed once per definition, and each definition's query
+        # returns the same rows; a child at the depth limit is not expanded, so
+        # ``visited`` doesn't catch it. The tree keys siblings by type and id (#1734).
+        child_keys: Set[tuple] = set()
 
         # Outgoing hierarchical relationships (e.g. DataProduct -> hasDataset -> Dataset)
         for rel_def in hier_rels:
@@ -530,8 +535,10 @@ class EntityRelationshipsManager:
                 limit=500,
             )
             for row in child_rows:
-                if (row.target_type, row.target_id) in visited:
+                child_key = (row.target_type, row.target_id)
+                if child_key in visited or child_key in child_keys:
                     continue
+                child_keys.add(child_key)
                 child_info = self._resolve_entity(db, row.target_type, row.target_id)
                 if not child_info:
                     continue
@@ -560,8 +567,10 @@ class EntityRelationshipsManager:
                 limit=500,
             )
             for row in child_rows:
-                if (row.source_type, row.source_id) in visited:
+                child_key = (row.source_type, row.source_id)
+                if child_key in visited or child_key in child_keys:
                     continue
+                child_keys.add(child_key)
                 child_info = self._resolve_entity(db, row.source_type, row.source_id)
                 if not child_info:
                     continue

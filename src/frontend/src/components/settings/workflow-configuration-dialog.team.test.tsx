@@ -117,9 +117,13 @@ describe('WorkflowConfigurationDialog team parameter (#1640)', () => {
     fireEvent.click(screen.getByText('settings:workflowConfig.saveButton'));
 
     await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+    // Only the team matters here: the body may carry other fields too (e.g. the
+    // search stack's optimistic `version`, #1095)
     expect(putMock).toHaveBeenCalledWith(
       '/api/jobs/workflows/uc_bulk_import/configuration',
-      { configuration: { owner_team_id: 't-1' } },
+      expect.objectContaining({
+        configuration: expect.objectContaining({ owner_team_id: 't-1' }),
+      }),
     );
   });
 

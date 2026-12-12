@@ -74,7 +74,13 @@ class DeliveryMixin:
                 is_delete_change,
             )
             
-            delivery_service = get_delivery_service()
+            try:
+                delivery_service = get_delivery_service()
+            except RuntimeError:
+                # Not initialized yet: start-up seeding (default roles) runs before it
+                logger.debug("Delivery service not initialized, skipping delivery for %s",
+                             self.DELIVERY_ENTITY_TYPE)
+                return False
             
             # Check if any delivery modes are active
             if not delivery_service or not delivery_service.get_active_modes():

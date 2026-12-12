@@ -9,7 +9,7 @@ export const RULE_KINDS: RuleKind[] = ['permission', 'prohibition', 'obligation'
 export const LIST_OPERATORS = ['isAnyOf', 'isAllOf', 'isNoneOf'];
 
 /** Actions offered for data rules vs. duty/obligation rules. */
-export const DUTY_ACTIONS = ['ontos:acknowledgeTerms', 'ontos:obtainApproval', 'ontos:recertify', 'inform', 'delete', 'anonymize'];
+export const DUTY_ACTIONS = ['ontos:acknowledgeTerms', 'ontos:obtainApproval', 'ontos:recertify', 'inform', 'delete', 'anonymize', 'attribute'];
 export const REMEDY_ACTIONS = ['delete', 'anonymize', 'inform'];
 
 export interface FormConstraint {

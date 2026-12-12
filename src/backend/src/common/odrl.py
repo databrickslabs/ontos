@@ -111,6 +111,7 @@ ACTIONS: Dict[str, ActionDef] = {a.key: a for a in (
     ActionDef("delete", "Delete", "use", "Permanently remove all copies of the asset."),
     ActionDef("anonymize", "Anonymize", "use", "Anonymize all or part of the asset."),
     ActionDef("inform", "Inform", "use", "Inform a party about the use (notification)."),
+    ActionDef("attribute", "Attribute", "use", "Attribute the use of the asset to its owner (ODRL attribution duty)."),
 )}
 
 LEFT_OPERANDS: Dict[str, LeftOperandDef] = {o.key: o for o in (

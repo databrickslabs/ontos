@@ -260,8 +260,13 @@ class AgreementService:
 
 # ---------------------------------------------------------------- duties
 
-# Duties only the Agreement's assignee can fulfil (a consumer's own acceptance).
-ASSIGNEE_DUTIES = {"ontos:acknowledgeTerms"}
+# Duties only the Agreement's assignee can fulfil: the consumer's own acceptance, and the duties
+# ODRL puts on the party holding the permission (attribution, informing the assigner).
+ASSIGNEE_DUTIES = {"ontos:acknowledgeTerms", "attribute", "inform"}
+
+
+def _assignee_only(action: str) -> bool:
+    return (odrl.term_key(action) or action) in ASSIGNEE_DUTIES
 
 
 def _assignee_emails(agreement: AccessPolicyDb, *, as_stored: bool = False) -> List[str]:
@@ -296,10 +301,10 @@ def duty_status(agreement: AccessPolicyDb, viewer: Optional[str], is_admin: bool
         rec = done.get(a)
         # Separation of duties: an admin can't fulfil the admin-only duties of their own Agreement.
         can = rec is None and agreement.status == STATUS_ACTIVE and (
-            is_assignee if a in ASSIGNEE_DUTIES else (is_admin and not is_assignee))
+            is_assignee if _assignee_only(a) else (is_admin and not is_assignee))
         out.append({"action": a, "label": _duty_label(a), "fulfilled": rec is not None, "fulfilled_by": (rec or {}).get("fulfilled_by"),
                     "fulfilled_at": (rec or {}).get("fulfilled_at"), "note": (rec or {}).get("note"),
-                    "can_fulfill": can, "fulfilled_by_assignee_only": a in ASSIGNEE_DUTIES})
+                    "can_fulfill": can, "fulfilled_by_assignee_only": _assignee_only(a)})
     return out
 
 
@@ -324,10 +329,10 @@ def fulfill_duty(db: Session, agreement: AccessPolicyDb, action: str, user: Opti
     if status[action]["fulfilled"]:
         raise AccessPolicyError(f"'{action}' is already fulfilled", 409, code="duty_fulfilled", params={"action": action})
     if not status[action]["can_fulfill"]:
-        who = ("the Agreement's assignee" if action in ASSIGNEE_DUTIES
+        who = ("the Agreement's assignee" if _assignee_only(action)
                else "an Access Policies admin other than the Agreement's assignee")
         raise AccessPolicyError(f"Only {who} can fulfil '{action}'", 403,
-                                code="duty_assignee_only" if action in ASSIGNEE_DUTIES else "duty_admin_only",
+                                code="duty_assignee_only" if _assignee_only(action) else "duty_admin_only",
                                 params={"action": action})
     agreement.fulfilled_duties = list(agreement.fulfilled_duties or []) + [{
         "action": action, "fulfilled_by": user, "note": note,

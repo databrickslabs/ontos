@@ -634,6 +634,10 @@
       "inform": {
         "label": "Inform",
         "description": "Inform a party about the use (notification)."
+      },
+      "attribute": {
+        "label": "Attribute",
+        "description": "Attribute the use of the asset to its owner (ODRL attribution duty)."
       }
     },
     "operands": {

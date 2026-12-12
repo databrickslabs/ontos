@@ -70,6 +70,25 @@ These tables use an `entity_type` + `entity_id` pattern to link to any entity.
 | `agreements` / `agreement_wizard_sessions` | Approval workflows |
 | `business_owners` | Owner assignments |
 
+### On delete (one shared cleanup path, #1384 / #1431 / #1483)
+
+None of these tables has a foreign key to the entity, so every delete (product and
+personal-draft discard, contract, domain and its cascaded children, asset, compliance
+policy, concept, collection) calls `remove_entity_data` in
+`controller/entity_data_cleanup.py`, in the delete's transaction. What each table gets:
+
+| Decision | Tables |
+|---|---|
+| **remove** | `rich_text_metadata`, `link_metadata`, `document_metadata` (files after the commit), `metadata_attachments`, `cost_items`, `entity_tag_associations`, `comments` (ratings and the timeline too), `entity_subscriptions`, `quality_items`, `maturity_snapshots`, `entity_semantic_links` (a contract's `data_contract_schema` / `data_contract_property` links too; their `rdf_triples` rows in the transaction, the in-memory graph after the commit) |
+| **remove** (#1483 decision) | `agreement_wizard_sessions`, `term_mapping_suggestions` (a contract's schemas and properties too), `entity_relationships` with a product (its output ports too), contract, domain or asset as source or target (by its ontology type; an asset by its asset type) |
+| **remove (by the manager)** | `entity_domain_associations` (`remove_all_for_entity`) |
+| **end, never delete** (#1483 decision) | `access_grants`: active ones are revoked (`revoked_by` the deleting user, reason "The … was deleted"); after the commit the grantee is told as on a manual revoke (the `on_revoke` workflows, or a notification). The Access Policies stack ends the grant's ODRL Agreement in `end_entity_access` too, once it merges this. `access_grant_requests`: pending ones are cancelled, their approval workflows closed. The rows are the audit |
+| **keep (history)** | `entity_change_log` (the delete entry carries the `removed` counts), `agreements` (signed agreements) |
+
+A concept migrated to another collection moves its rows (`move_entity_data`) instead.
+A new kind adds one `remove_entity_data` call in its delete path; a new polymorphic
+table is added to `_TABLES` there (or listed above as kept).
+
 ---
 
 ## 2. Reusable Frontend Panels

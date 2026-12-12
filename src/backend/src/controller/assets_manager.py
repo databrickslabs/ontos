@@ -703,7 +703,7 @@ class AssetsManager(SearchableAsset):
         return rewritten
 
     def _remove_asset_with_data(
-        self, db: Session, asset_id: UUID, ws: Optional[WorkspaceClient] = None,
+        self, db: Session, asset_id: UUID, ws: Optional[WorkspaceClient] = None, user: Optional[str] = None,
     ) -> Dict[str, int]:
         """Delete an asset and what is stored for it (#1343), in the caller's transaction.
 
@@ -723,7 +723,7 @@ class AssetsManager(SearchableAsset):
                     db, entity_type="asset", entity_id=entity_id,
                 ),
             }
-            entity_rows, paths = remove_entity_rows(db, entity_type="asset", entity_id=entity_id)
+            entity_rows, paths = remove_entity_rows(db, entity_type="asset", entity_id=entity_id, user=user)
             removed.update(entity_rows)
             self._asset_repo.remove(db=db, id=asset_id)
         self._metadata_manager.delete_document_files_after_commit(db, paths, ws)
@@ -738,7 +738,7 @@ class AssetsManager(SearchableAsset):
             raise NotFoundError(f"Asset '{asset_id}' not found.")
 
         read = self._asset_to_read(db_asset)
-        removed = self._remove_asset_with_data(db, asset_id, ws)
+        removed = self._remove_asset_with_data(db, asset_id, ws, user=current_user_id)
         self._notify_index_remove(f"asset::{asset_id}")
         logger.info(f"Deleted asset '{read.name}' (id: {asset_id})")
         try:
@@ -813,7 +813,7 @@ class AssetsManager(SearchableAsset):
                     continue
                 name = db_asset.name
                 type_name = db_asset.asset_type.name if db_asset.asset_type else None
-                removed = self._remove_asset_with_data(db, aid, ws)
+                removed = self._remove_asset_with_data(db, aid, ws, user=current_user_id)
                 self._notify_index_remove(f"asset::{aid}")
                 logger.info(f"Cascade-deleted asset '{name}' (id: {aid})")
                 try:

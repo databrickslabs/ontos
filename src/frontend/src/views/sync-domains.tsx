@@ -37,7 +37,8 @@ import type {
   DomainSyncNode,
   SyncAction,
 } from '@/types/domain-sync';
-import { SkeletonLine } from '@/components/common/list-view-skeleton';
+import { LoadingSkeleton, SkeletonLine } from '@/components/common/list-view-skeleton';
+import { errorText } from '@/lib/error-text';
 import { ActionSpinner } from '@/components/ui/action-spinner';
 
 const TOP_LEVEL = '__top__';
@@ -148,7 +149,7 @@ export default function SyncDomainsView() {
         setPreview(resp.data);
       }
     } catch (err) {
-      toast({ title: t('data-domains:sync.toasts.previewFailed'), description: String(err), variant: 'destructive' });
+      toast({ title: t('data-domains:sync.toasts.previewFailed'), description: errorText(err), variant: 'destructive' });
     } finally {
       setIsPreviewing(false);
     }
@@ -172,7 +173,7 @@ export default function SyncDomainsView() {
         fetchDomains();
       }
     } catch (err) {
-      toast({ title: t('data-domains:sync.toasts.syncFailed'), description: String(err), variant: 'destructive' });
+      toast({ title: t('data-domains:sync.toasts.syncFailed'), description: errorText(err), variant: 'destructive' });
     } finally {
       setIsApplying(false);
     }
@@ -244,7 +245,9 @@ export default function SyncDomainsView() {
             <CardContent>
               {!domainsLoaded ? (
                 // Shaped like the select below, whose options are the domains
-                <SkeletonLine height="h-10" width="w-full" />
+                <LoadingSkeleton>
+                  <SkeletonLine height="h-10" width="w-full" />
+                </LoadingSkeleton>
               ) : (
                 <Select
                   value={targetId}

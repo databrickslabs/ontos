@@ -17,7 +17,7 @@ import {
   Search,
   AlertCircle,
 } from 'lucide-react';
-import { HierarchyTreeSkeleton } from '@/components/common/list-view-skeleton';
+import { HierarchyTreeSkeleton, LoadingSkeleton } from '@/components/common/list-view-skeleton';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
 import { ScrollArea } from '@/components/ui/scroll-area';
@@ -495,7 +495,11 @@ export default function SchemaBrowser({
   }
 
   if (isInitialLoading) {
-    return <HierarchyTreeSkeleton />;
+    return (
+      <LoadingSkeleton>
+        <HierarchyTreeSkeleton />
+      </LoadingSkeleton>
+    );
   }
 
   if (roots.length === 0) {

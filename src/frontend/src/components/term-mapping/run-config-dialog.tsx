@@ -1,4 +1,4 @@
-import { ListItemSkeleton } from '@/components/common/list-view-skeleton';
+import { ListItemSkeleton, LoadingSkeleton } from '@/components/common/list-view-skeleton';
 import { useEffect, useMemo, useState } from 'react';
 import { Sparkles, Info, Check, ChevronsUpDown, X } from 'lucide-react';
 import { Trans, useTranslation } from 'react-i18next';
@@ -338,7 +338,9 @@ export default function RunConfigDialog({
               </Badge>
             </div>
             {modelsLoading ? (
-              <ListItemSkeleton count={2} height="h-8" className="space-y-2" />
+              <LoadingSkeleton label={t('runConfig.loadingOntologies')}>
+                <ListItemSkeleton count={2} height="h-8" className="space-y-2" />
+              </LoadingSkeleton>
             ) : modelsError ? (
               <Alert variant="destructive">
                 <AlertDescription>{modelsError}</AlertDescription>
@@ -512,9 +514,9 @@ export default function RunConfigDialog({
                       />
                       <CommandList className="max-h-60">
                         {assetTypesLoading ? (
-                          <div className="p-2">
+                          <LoadingSkeleton label={t('runConfig.assetTypesLoading', 'Loading asset types...')} className="p-2">
                             <ListItemSkeleton count={3} height="h-6" className="space-y-1.5" />
-                          </div>
+                          </LoadingSkeleton>
                         ) : (
                           <>
                             <CommandEmpty>

@@ -1,4 +1,3 @@
-import { SkeletonLine } from '@/components/common/list-view-skeleton';
 import { useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { History } from 'lucide-react';
@@ -276,9 +275,11 @@ export function VersionHistoryPanel({
                     {isExpanded && (
                       <span className="mt-1 block rounded-md border bg-muted/30 p-2 text-xs">
                         {detailLoading === entry.version ? (
+                          // Inside the toggle button: span bones only (no block elements)
                           <span className="block space-y-1.5" aria-busy="true">
-                            <SkeletonLine height="h-3" width="w-2/3" />
-                            <SkeletonLine height="h-3" width="w-full" />
+                            <span className="sr-only">{t('common:loading', 'Loading…')}</span>
+                            <span aria-hidden="true" className="block h-3 w-2/3 animate-pulse rounded-md bg-muted" />
+                            <span aria-hidden="true" className="block h-3 w-full animate-pulse rounded-md bg-muted" />
                           </span>
                         ) : frozen ? (
                           <>

@@ -388,9 +388,15 @@ function BusinessLineageViewInner({
 
   if (loading) {
     return (
-      <div className={cn('rounded-md border bg-background p-3', className)} aria-busy="true">
+      // Fills the caller-sized container (className) instead of a fixed height
+      <div
+        className={cn('flex flex-col overflow-hidden rounded-md border bg-background p-3', className || 'h-[500px]')}
+        aria-busy="true"
+      >
         <span className="sr-only" role="status">{t('data-catalog:lineage.loadingLineage')}</span>
-        <GraphCanvasSkeleton height="h-[500px]" showToolbar={showToolbar} />
+        <div className="min-h-0 flex-1" aria-hidden="true">
+          <GraphCanvasSkeleton fill showToolbar={showToolbar} />
+        </div>
       </div>
     );
   }

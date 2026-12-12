@@ -15,7 +15,7 @@ import {
 } from 'lucide-react';
 import type { LineageGraph, LineageGraphNode } from '@/types/ontology-schema';
 import { useFormatLabel } from '@/lib/format-label';
-import { GraphCanvasSkeleton } from '@/components/common/list-view-skeleton';
+import { GraphCanvasSkeleton, LoadingSkeleton } from '@/components/common/list-view-skeleton';
 
 // ─── Shared color map — re-exported from lineage constants for backward compat
 export { TYPE_COLOR, DEFAULT_HEX, hexForType } from '@/components/lineage/constants';
@@ -470,7 +470,16 @@ export function BusinessLineageGraph({
   // ─── Render ─────────────────────────────────────────────────────────────
 
   if (isLoading) {
-    return <GraphCanvasSkeleton height={className || 'h-[500px]'} />;
+    return (
+      // The loaded graph's container size (className, else h-[500px]); the skeleton fills it
+      <LoadingSkeleton
+        label={t('common:businessLineage.loadingRelationships')}
+        className={`overflow-hidden ${className || 'h-[500px]'}`}
+        contentClassName="h-full"
+      >
+        <GraphCanvasSkeleton fill />
+      </LoadingSkeleton>
+    );
   }
 
   if (error) {

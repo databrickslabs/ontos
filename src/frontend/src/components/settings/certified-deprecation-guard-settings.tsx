@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ShieldAlert } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { ContentSkeleton } from '@/components/common/content-skeleton';
+import { LoadingSkeleton, SettingsFormSkeleton } from '@/components/common/list-view-skeleton';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import GateExemptionsField, {
   EMPTY_GATE_EXEMPTIONS,
@@ -91,7 +91,14 @@ export default function CertifiedDeprecationGuardSettings() {
         <CardDescription>{t('workflow-gates:certifiedGuard.description')}</CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
-        <ContentSkeleton loading={loading} contentClassName="space-y-4">
+        {loading ? (
+          // A static stand-in: the field fetches its options and reports what's
+          // missing, which must wait for the real configuration
+          <LoadingSkeleton>
+            <SettingsFormSkeleton sections={1} fieldsPerSection={3} showTitle={false} />
+          </LoadingSkeleton>
+        ) : (
+          <div className="space-y-4">
           <GateExemptionsField
             value={value}
             onChange={setValue}
@@ -108,7 +115,8 @@ export default function CertifiedDeprecationGuardSettings() {
               {t('workflow-gates:certifiedGuard.readOnly')}
             </p>
           )}
-        </ContentSkeleton>
+          </div>
+        )}
       </CardContent>
     </Card>
   );

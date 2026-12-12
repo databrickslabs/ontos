@@ -2,7 +2,6 @@ import { useEffect, useState } from 'react';
 import { Star } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useApi } from '@/hooks/use-api';
-import { SkeletonBlock } from '@/components/common/list-view-skeleton';
 import type { RatingAggregation } from '@/types/comments';
 
 export interface RatingBadgeProps {
@@ -37,30 +36,35 @@ export function RatingBadge({
 
   useEffect(() => {
     if (!entityType || !entityId) return;
+    let cancelled = false;
+    // Another entity: drop the previous one's rating until this one arrives
+    setRating(null);
+    setLoaded(false);
 
     const fetchRating = async () => {
       try {
         const response = await get<RatingAggregation>(
           `/api/entities/${entityType}/${entityId}/ratings`
         );
+        if (cancelled) return;
         if (!response.error && response.data) {
           setRating(response.data);
         }
       } catch (error) {
         // Silent fail - ratings are not critical
       } finally {
-        setLoaded(true);
+        if (!cancelled) setLoaded(true);
       }
     };
 
     fetchRating();
+    return () => {
+      cancelled = true;
+    };
   }, [entityType, entityId, get]);
 
-  // Bone of the badge size until loaded; nothing if no ratings
-  // Without an entity there's nothing to load
-  if (!loaded && entityType && entityId) {
-    return <SkeletonBlock width={size === 'sm' ? 'w-12' : 'w-14'} height={size === 'sm' ? 'h-4' : 'h-5'} className="inline-block rounded-full" />;
-  }
+  // Nothing while loading, as most entities are unrated: a skeleton pill that
+  // then collapses would shift every card in a list
 
   if (!loaded || !rating || rating.total_ratings === 0) {
     return null;

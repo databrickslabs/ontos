@@ -726,15 +726,19 @@ async def enforce_wizard_permission(
     await enforce_feature_permission(feature_id, required_level, user_details, request)
 
 
-@router.get("/for-trigger/{trigger_type}", response_model=ProcessWorkflow)
+@router.get("/for-trigger/{trigger_type}", response_model=Optional[ProcessWorkflow])
 async def get_workflow_for_trigger(
     request: Request,
     trigger_type: str,
     entity_type: Optional[str] = Query(None, description="Optional entity type to match against workflow trigger entity_types"),
     manager: WorkflowsManager = Depends(get_workflows_manager),
     user_details: UserInfo = Depends(get_user_details_from_sdk),
-) -> ProcessWorkflow:
+) -> Optional[ProcessWorkflow]:
     """Get the first active workflow that declares this trigger type.
+
+    Answers ``200`` with a ``null`` body when no active workflow declares the
+    trigger: "none configured, go direct" is a normal state, not an error, and
+    a 404 here logged a failed request on every approval/draft page view (#1729).
 
     Trigger type is the stable contract; workflow names are for display only.
     Optionally pass ?entity_type= to narrow the match to workflows whose
@@ -754,13 +758,7 @@ async def get_workflow_for_trigger(
     # entity_type selects the entity-aware gate for shared triggers (e.g.
     # for_request_status_change on ontology_concept -> semantic-models).
     await enforce_wizard_permission(trigger_type, user_details, request, entity_type=entity_type)
-    workflow = manager.get_workflow_by_trigger_type(trigger_type, entity_type=entity_type)
-    if not workflow:
-        raise HTTPException(
-            status_code=404,
-            detail=f"No active workflow found for trigger type '{trigger_type}'. Load default workflows from Settings.",
-        )
-    return workflow
+    return manager.get_workflow_by_trigger_type(trigger_type, entity_type=entity_type)
 
 
 @router.get("/{workflow_id}", response_model=ProcessWorkflow)

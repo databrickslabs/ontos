@@ -11,7 +11,6 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { Badge } from '@/components/ui/badge'
 import { useToast } from '@/hooks/use-toast'
-import { SkeletonLine } from '@/components/common/list-view-skeleton'
 
 /**
  * Shared version selector for any entity kind that participates in the
@@ -56,6 +55,12 @@ type VersionSelectorProps = {
   // Lets parents override the trigger button look — used by the
   // EntityVersionPicker to make its inline sub-picker stretch full-width.
   triggerClassName?: string
+  /**
+   * The family's versions when the caller already fetched them (the
+   * VersionNavigator does): the selector then shows them at once and
+   * doesn't fetch the same list again.
+   */
+  knownVersions?: EntityVersionRow[]
 }
 
 function endpointFor(kind: EntityKind, id: string): string {
@@ -85,14 +90,18 @@ export default function VersionSelector({
   onVersionChange,
   endpointOverride,
   triggerClassName,
+  knownVersions,
 }: VersionSelectorProps) {
   const { toast } = useToast()
-  const [versions, setVersions] = useState<EntityVersionRow[]>([])
+  const [fetchedVersions, setVersions] = useState<EntityVersionRow[]>([])
   const [isLoading, setIsLoading] = useState(false)
-  const [loaded, setLoaded] = useState(false)
+  const versions = knownVersions ?? fetchedVersions
 
   useEffect(() => {
+    if (knownVersions) return
     let cancelled = false
+    // Another entity: its versions aren't known yet
+    setVersions([])
     const url = endpointOverride ?? endpointFor(entityKind, currentEntityId)
 
     const fetchVersions = async () => {
@@ -116,10 +125,7 @@ export default function VersionSelector({
           setVersions([])
         }
       } finally {
-        if (!cancelled) {
-          setIsLoading(false)
-          setLoaded(true)
-        }
+        if (!cancelled) setIsLoading(false)
       }
     }
 
@@ -127,13 +133,10 @@ export default function VersionSelector({
     return () => {
       cancelled = true
     }
-  }, [entityKind, currentEntityId, endpointOverride, toast])
+  }, [entityKind, currentEntityId, endpointOverride, toast, knownVersions])
 
-  if (!loaded) {
-    // The trigger's footprint, so the toolbar doesn't jump when the versions arrive
-    return <SkeletonLine height="h-8" width="w-28" />
-  }
-
+  // While loading, and for a family of one (the common case), nothing: a
+  // skeleton there would show and then collapse, shifting the toolbar
   if (versions.length <= 1) {
     // Family-of-one: nothing to switch between. Render nothing so the
     // surrounding toolbar doesn't show a pointless dropdown.

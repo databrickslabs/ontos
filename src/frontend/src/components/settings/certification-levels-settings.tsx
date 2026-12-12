@@ -215,7 +215,8 @@ export default function CertificationLevelsSettings() {
             {t('certificationLevels.description')}
           </p>
         </div>
-        <Button onClick={handleOpenCreate} size="sm">
+        {/* Disabled until the levels loaded: a new level's order comes from them */}
+        <Button onClick={handleOpenCreate} size="sm" disabled={loading}>
           <Plus className="h-4 w-4 mr-1" /> {t('certificationLevels.addLevel')}
         </Button>
       </div>

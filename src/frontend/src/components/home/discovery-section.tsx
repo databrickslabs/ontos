@@ -393,7 +393,7 @@ export default function DiscoverySection({ maxItems = 12 }: DiscoverySectionProp
         <ContentSkeleton
           data={productsLoading ? null : filteredProducts}
           sample={DISCOVERY_SAMPLE}
-          error={productsError ? <Alert variant="destructive" className="mb-4"><AlertCircle className="h-4 w-4" /><AlertDescription>{productsError}</AlertDescription></Alert> : undefined}
+          error={!productsLoading && productsError ? <Alert variant="destructive" className="mb-4"><AlertCircle className="h-4 w-4" /><AlertDescription>{productsError}</AlertDescription></Alert> : undefined}
           empty={filteredProducts.length === 0}
           emptyMessage={<p className="text-center text-muted-foreground">{t('discoverySection.noProducts')}</p>}
           contentClassName="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4"

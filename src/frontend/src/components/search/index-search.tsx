@@ -1,4 +1,4 @@
-import { ListItemSkeleton } from '@/components/common/list-view-skeleton';
+import { ListItemSkeleton, LoadingSkeleton } from '@/components/common/list-view-skeleton';
 import { useEffect, useState } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
@@ -59,7 +59,10 @@ export default function IndexSearch({ initialQuery = '' }: IndexSearchProps) {
     const run = async () => {
       const q = query.trim();
       if (!q) {
+        // Also ends the loading state an initial query started: clearing it
+        // before the debounce fired cancelled that search
         setResults([]);
+        setLoading(false);
         updateUrl('');
         return;
       }
@@ -145,7 +148,9 @@ export default function IndexSearch({ initialQuery = '' }: IndexSearchProps) {
         </div>
         <div className="space-y-2 text-sm">
           {loading ? (
-            <ListItemSkeleton count={3} height="h-9" className="space-y-1" />
+            <LoadingSkeleton label={t('common:labels.loading')}>
+              <ListItemSkeleton count={3} height="h-9" className="space-y-1" />
+            </LoadingSkeleton>
           ) : results.length === 0 ? (
             <div className="text-xs text-muted-foreground">{t('search:noResults')}</div>
           ) : (

@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { Trans, useTranslation } from 'react-i18next';
 import { ColumnDef } from '@tanstack/react-table';
 import { MoreHorizontal, Plus, Trash2, Edit, Settings, Tag, Hash, Users, AlertCircle, Eye } from 'lucide-react';
@@ -173,35 +173,52 @@ export default function TagsSettings() {
     }
   }, [get, toast, selectedNamespace]);
 
+  // The latest tags / permissions request and the namespace of the rows shown:
+  // a response or a finally of an earlier namespace's request is ignored, and
+  // another namespace's rows make way for the skeleton
+  const tagsRequest = useRef(0);
+  const permissionsRequest = useRef(0);
+  const shownNamespace = useRef<{ tags?: string; permissions?: string }>({});
+
   const fetchTags = useCallback(async () => {
     if (!selectedNamespace) return;
+    const request = ++tagsRequest.current;
+    if (shownNamespace.current.tags !== selectedNamespace) setTags([]);
     setIsLoadingTags(true);
     try {
       const response = await get<Tag[]>(`/api/tags?namespace_id=${selectedNamespace}`);
+      if (request !== tagsRequest.current) return;
       if (response.data) {
         setTags(response.data);
+        shownNamespace.current.tags = selectedNamespace;
       }
     } catch (err: any) {
+      if (request !== tagsRequest.current) return;
       setError(err.message);
       toast({ variant: 'destructive', title: t('settings:tags.toasts.fetchTagsError'), description: err.message });
     } finally {
-      setIsLoadingTags(false);
+      if (request === tagsRequest.current) setIsLoadingTags(false);
     }
   }, [get, toast, selectedNamespace]);
 
   const fetchPermissions = useCallback(async () => {
     if (!selectedNamespace) return;
+    const request = ++permissionsRequest.current;
+    if (shownNamespace.current.permissions !== selectedNamespace) setPermissions([]);
     setIsLoadingPermissions(true);
     try {
       const response = await get<TagNamespacePermission[]>(`/api/tags/namespaces/${selectedNamespace}/permissions`);
+      if (request !== permissionsRequest.current) return;
       if (response.data) {
         setPermissions(response.data);
+        shownNamespace.current.permissions = selectedNamespace;
       }
     } catch (err: any) {
+      if (request !== permissionsRequest.current) return;
       setError(err.message);
       toast({ variant: 'destructive', title: t('settings:tags.toasts.fetchPermissionsError'), description: err.message });
     } finally {
-      setIsLoadingPermissions(false);
+      if (request === permissionsRequest.current) setIsLoadingPermissions(false);
     }
   }, [get, toast, selectedNamespace]);
 
@@ -293,7 +310,8 @@ export default function TagsSettings() {
       const payload = {
         ...tagForm,
         namespace_id: selectedNamespace,
-        possible_values: tagForm.possible_values ? JSON.parse(tagForm.possible_values) : undefined,
+        // An emptied list is sent as [] on edit: an omitted field would keep the old values
+        possible_values: tagForm.possible_values ? JSON.parse(tagForm.possible_values) : (editingTag ? [] : undefined),
       };
 
       if (editingTag) {
@@ -528,23 +546,32 @@ export default function TagsSettings() {
         <CardContent>
           <div className="flex items-center gap-4">
             <Label htmlFor="display-format-select">{t('settings:tags.display.formatLabel')}</Label>
-            {isLoadingDisplayFormat ? (
-              <SkeletonLine height="h-10" width="w-[240px]" />
-            ) : (
-              <Select
-                value={tagDisplayFormat}
-                onValueChange={(value: 'short' | 'long') => saveDisplayFormat(value)}
-                disabled={isSavingDisplayFormat}
+            {/* The select stays mounted (its label points at it), disabled with
+                a bone in the trigger while the format loads */}
+            <Select
+              value={tagDisplayFormat}
+              onValueChange={(value: 'short' | 'long') => saveDisplayFormat(value)}
+              disabled={isLoadingDisplayFormat || isSavingDisplayFormat}
+            >
+              <SelectTrigger
+                id="display-format-select"
+                className="w-[240px]"
+                aria-busy={isLoadingDisplayFormat || undefined}
               >
-                <SelectTrigger id="display-format-select" className="w-[240px]">
+                {isLoadingDisplayFormat ? (
+                  <>
+                    <span className="sr-only">{t('common:states.loading')}</span>
+                    <span aria-hidden="true" className="flex-1"><SkeletonLine height="h-4" width="w-32" /></span>
+                  </>
+                ) : (
                   <SelectValue placeholder={t('settings:tags.display.formatPlaceholder')} />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="short" className="whitespace-nowrap">{t('settings:tags.display.short')}</SelectItem>
-                  <SelectItem value="long" className="whitespace-nowrap">{t('settings:tags.display.long')}</SelectItem>
-                </SelectContent>
-              </Select>
-            )}
+                )}
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="short" className="whitespace-nowrap">{t('settings:tags.display.short')}</SelectItem>
+                <SelectItem value="long" className="whitespace-nowrap">{t('settings:tags.display.long')}</SelectItem>
+              </SelectContent>
+            </Select>
             {isSavingDisplayFormat && (
               <ActionSpinner />
             )}

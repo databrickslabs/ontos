@@ -473,7 +473,7 @@ LIMIT 100
 
 **Description**: Unified search across all searchable features (data products, contracts, glossary, etc.).
 
-**Required Scope**: `search:read`
+**Required Scope**: `search:read` (read-only on the searchable features; an API key sees published products and contracts only, #1871)
 
 **Input Schema**:
 ```json

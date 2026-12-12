@@ -36,7 +36,8 @@ import useBreadcrumbStore from '@/stores/breadcrumb-store';
 import { useKnowledgeGraphStore } from '@/stores/knowledge-graph-store';
 import type { Connection } from '@/types/connections';
 import SchemaBrowser from '@/components/schema-importer/schema-browser';
-import { SkeletonLine } from '@/components/common/list-view-skeleton';
+import { LoadingSkeleton, SkeletonLine } from '@/components/common/list-view-skeleton';
+import { errorText } from '@/lib/error-text';
 import { ActionSpinner } from '@/components/ui/action-spinner';
 
 // -- Types --
@@ -336,7 +337,7 @@ export default function OntologyGeneratorView() {
         toast({ title: t('semantic-models:ontologyGenerator.toasts.startedTitle'), description: t('semantic-models:ontologyGenerator.toasts.startedDescription') });
       }
     } catch (err) {
-      toast({ title: t('common:toast.error'), description: String(err), variant: 'destructive' });
+      toast({ title: t('common:toast.error'), description: errorText(err), variant: 'destructive' });
     } finally {
       setIsStarting(false);
     }
@@ -347,13 +348,18 @@ export default function OntologyGeneratorView() {
   const handleCancel = async () => {
     if (!activeRunId) return;
     try {
-      await apiDelete(`/api/ontology/runs/${activeRunId}`);
+      // useApi returns a failed request's error instead of throwing it
+      const resp = await apiDelete(`/api/ontology/runs/${activeRunId}`);
+      if (resp.error) {
+        toast({ title: t('semantic-models:ontologyGenerator.toasts.cancelFailed'), description: resp.error, variant: 'destructive' });
+        return;
+      }
       stopPolling();
       setActiveRunId(null);
       setProgressMessage(null);
       fetchRuns();
     } catch (err) {
-      toast({ title: t('semantic-models:ontologyGenerator.toasts.cancelFailed'), description: String(err), variant: 'destructive' });
+      toast({ title: t('semantic-models:ontologyGenerator.toasts.cancelFailed'), description: errorText(err), variant: 'destructive' });
     }
   };
 
@@ -362,6 +368,10 @@ export default function OntologyGeneratorView() {
   const loadRunResult = async (runId: string) => {
     try {
       const resp = await apiGet<RunDetail>(`/api/ontology/runs/${runId}`);
+      if (resp.error) {
+        toast({ title: t('common:toast.error'), description: resp.error, variant: 'destructive' });
+        return;
+      }
       if (resp.data?.result) {
         setResult(resp.data.result);
         setSelectedRunId(runId);
@@ -371,14 +381,18 @@ export default function OntologyGeneratorView() {
         toast({ title: t('semantic-models:ontologyGenerator.toasts.noResultTitle'), description: t('semantic-models:ontologyGenerator.toasts.noResultDescription'), variant: 'destructive' });
       }
     } catch (err) {
-      toast({ title: t('common:toast.error'), description: String(err), variant: 'destructive' });
+      toast({ title: t('common:toast.error'), description: errorText(err), variant: 'destructive' });
     }
   };
 
   const deleteRun = async (runId: string, e: React.MouseEvent) => {
     e.stopPropagation();
     try {
-      await apiDelete(`/api/ontology/runs/${runId}`);
+      const resp = await apiDelete(`/api/ontology/runs/${runId}`);
+      if (resp.error) {
+        toast({ title: t('semantic-models:ontologyGenerator.toasts.deleteFailed'), description: resp.error, variant: 'destructive' });
+        return;
+      }
       if (selectedRunId === runId) {
         setResult(null);
         setSelectedRunId(null);
@@ -387,7 +401,7 @@ export default function OntologyGeneratorView() {
       }
       fetchRuns();
     } catch (err) {
-      toast({ title: t('semantic-models:ontologyGenerator.toasts.deleteFailed'), description: String(err), variant: 'destructive' });
+      toast({ title: t('semantic-models:ontologyGenerator.toasts.deleteFailed'), description: errorText(err), variant: 'destructive' });
     }
   };
 
@@ -451,7 +465,7 @@ export default function OntologyGeneratorView() {
         toast({ title: t('semantic-models:ontologyGenerator.toasts.saveFailed'), description: response.data?.error || t('semantic-models:ontologyGenerator.toasts.unknownError'), variant: 'destructive' });
       }
     } catch (err) {
-      toast({ title: t('common:toast.error'), description: String(err), variant: 'destructive' });
+      toast({ title: t('common:toast.error'), description: errorText(err), variant: 'destructive' });
     } finally {
       setIsSaving(false);
     }
@@ -501,7 +515,9 @@ export default function OntologyGeneratorView() {
             <CardContent>
               {isLoadingConnections ? (
                 // Shaped like the connection select below
-                <SkeletonLine height="h-10" width="w-full" />
+                <LoadingSkeleton>
+                  <SkeletonLine height="h-10" width="w-full" />
+                </LoadingSkeleton>
               ) : connections.length === 0 ? (
                 <p className="text-sm text-muted-foreground">
                   {t('semantic-models:ontologyGenerator.noConnections')}

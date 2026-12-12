@@ -180,6 +180,7 @@ import {
   workflowPrincipalValue,
 } from '@/lib/workflow-principals';
 import { ActionSpinner } from '@/components/ui/action-spinner';
+import { cn } from '@/lib/utils';
 
 interface WorkflowActivationConflict {
   id: string;
@@ -502,6 +503,53 @@ const nodeTypes = {
 // Reads the JSON schema from the backend step-types API and generates form fields automatically.
 const SCHEMA_DRIVEN_STEP_TYPES = ['legal_document', 'acknowledgement_checklist', 'co_signers', 'persist_agreement', 'generate_pdf', 'deliver', 'grant_permissions', 'on_behalf_of'];
 
+/** The JSON value a config property holds, from its schema type (or type list). */
+function jsonValueKind(type: unknown): 'array' | 'object' | null {
+  const types = Array.isArray(type) ? type : [type];
+  if (types.includes('array')) return 'array';
+  if (types.includes('object')) return 'object';
+  return null;
+}
+
+/**
+ * A JSON config value as editable text. The text is kept as typed and only
+ * saved once it parses to the property's kind (a list, or a plain object), so
+ * typing isn't undone on every key and a wrong kind is never saved.
+ */
+export function JsonConfigField({
+  kind,
+  value,
+  onChange,
+}: {
+  kind: 'array' | 'object';
+  value: unknown;
+  onChange: (parsed: unknown) => void;
+}) {
+  const [draft, setDraft] = useState(() => JSON.stringify(value ?? (kind === 'object' ? {} : []), null, 2));
+  const [invalid, setInvalid] = useState(false);
+  return (
+    <Textarea
+      value={draft}
+      onChange={(e) => {
+        setDraft(e.target.value);
+        try {
+          const parsed: unknown = JSON.parse(e.target.value);
+          const fits = kind === 'array'
+            ? Array.isArray(parsed)
+            : typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed);
+          setInvalid(!fits);
+          if (fits) onChange(parsed);
+        } catch {
+          setInvalid(true);
+        }
+      }}
+      rows={4}
+      aria-invalid={invalid || undefined}
+      className={cn('font-mono text-sm', invalid && 'border-destructive focus-visible:ring-destructive')}
+    />
+  );
+}
+
 function SchemaConfigPanel({
   schema,
   config,
@@ -607,22 +655,17 @@ function SchemaConfigPanel({
           );
         }
 
-        // Array → JSON Textarea
-        if (propSchema.type === 'array') {
+        // Array or object → JSON editor (the text input below would show and
+        // save "[object Object]")
+        const jsonKind = jsonValueKind(propSchema.type);
+        if (jsonKind) {
           return (
             <div key={key}>
               <Label>{title}</Label>
-              <Textarea
-                value={JSON.stringify(value || propSchema.default || [], null, 2)}
-                onChange={(e) => {
-                  try {
-                    onUpdate({ ...config, [key]: JSON.parse(e.target.value) });
-                  } catch {
-                    /* ignore parse errors while typing */
-                  }
-                }}
-                rows={4}
-                className="font-mono text-sm"
+              <JsonConfigField
+                kind={jsonKind}
+                value={value ?? propSchema.default}
+                onChange={(parsed) => onUpdate({ ...config, [key]: parsed })}
               />
               {description && (
                 <p className="text-xs text-muted-foreground mt-1">{description}</p>
@@ -3182,6 +3225,7 @@ export default function WorkflowDesigner({ workflowId }: WorkflowDesignerProps) 
                   {/* Schema-driven config for new step types */}
                   {SCHEMA_DRIVEN_STEP_TYPES.includes(selectedStep.step_type) && (
                     <SchemaConfigPanel
+                      key={selectedStep.step_id}
                       schema={_stepTypes.find(s => s.type === selectedStep.step_type)?.config_schema || {}}
                       config={selectedStep.config as Record<string, unknown>}
                       onUpdate={(newConfig) => updateStep(selectedStep.step_id, { config: newConfig })}

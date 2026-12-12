@@ -1,3 +1,5 @@
+import { useEffect, useState, type ReactNode } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Skeleton } from '@/components/ui/skeleton';
 
 /* ============================================================================
@@ -25,6 +27,37 @@ export function SkeletonLine({
   style,
 }: SkeletonLineProps) {
   return <Skeleton className={`${height} ${width} ${className}`.trim()} style={style} />;
+}
+
+interface LoadingSkeletonProps {
+  /** The skeleton bones; hidden from screen readers */
+  children: ReactNode;
+  /** Read to screen readers instead of the default "Loading…" */
+  label?: string;
+  className?: string;
+  /** Classes of the div around the bones, e.g. to fill a sized wrapper */
+  contentClassName?: string;
+}
+
+/**
+ * A standalone skeleton (one that isn't a ContentSkeleton) with the loading
+ * state screen readers get: the region is `aria-busy`, a visually hidden
+ * `role="status"` says "Loading…" (or `label`) in the user's language, and the
+ * bones themselves are hidden from assistive technology. Use it where a
+ * skeleton replaces a loading text, so the text isn't lost for them.
+ */
+export function LoadingSkeleton({ children, label, className, contentClassName }: LoadingSkeletonProps) {
+  const { t } = useTranslation('common');
+  // The status mounts empty and gets its text after mount: many screen readers
+  // announce a live region when its content changes, not when it appears
+  const [mounted, setMounted] = useState(false);
+  useEffect(() => setMounted(true), []);
+  return (
+    <div className={className} aria-busy="true">
+      <span className="sr-only" role="status">{mounted ? label ?? t('states.loading') : ''}</span>
+      <div aria-hidden="true" className={contentClassName}>{children}</div>
+    </div>
+  );
 }
 
 /** Solid block skeleton (taller than a line). */
@@ -959,6 +992,11 @@ interface GraphCanvasSkeletonProps {
   showToolbar?: boolean;
   /** Tailwind height for the canvas block */
   height?: string;
+  /**
+   * Fill the parent's height instead of `height`: toolbar and canvas share
+   * it, so a caller-sized container doesn't grow while the graph loads
+   */
+  fill?: boolean;
 }
 
 /**
@@ -968,9 +1006,10 @@ export function GraphCanvasSkeleton({
   showFilterPanel = false,
   showToolbar = true,
   height = 'h-[600px]',
+  fill = false,
 }: GraphCanvasSkeletonProps) {
   return (
-    <div className="space-y-3">
+    <div className={fill ? 'flex h-full flex-col gap-3' : 'space-y-3'}>
       {showToolbar && (
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2">
@@ -985,7 +1024,7 @@ export function GraphCanvasSkeleton({
           </div>
         </div>
       )}
-      <div className="flex gap-3">
+      <div className={fill ? 'flex min-h-0 flex-1 gap-3' : 'flex gap-3'}>
         {showFilterPanel && (
           <div className="w-64 shrink-0 border rounded-lg p-4 space-y-3">
             <Skeleton className="h-5 w-32" />
@@ -999,7 +1038,7 @@ export function GraphCanvasSkeleton({
             </div>
           </div>
         )}
-        <Skeleton className={`${height} flex-1 rounded-lg`} />
+        <Skeleton className={`${fill ? 'h-full' : height} flex-1 rounded-lg`} />
       </div>
     </div>
   );

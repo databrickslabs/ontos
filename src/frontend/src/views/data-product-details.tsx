@@ -66,6 +66,7 @@ import PublicationScopeBadge from '@/components/common/publication-scope-badge';
 import { DirectCertifyDialog, DirectPublishDialog } from '@/components/common/direct-lifecycle-dialogs';
 import type { CertificationLevel, PublicationScope } from '@/types/lifecycle';
 import { userHasApprovalPrivilege } from '@/lib/permissions';
+import { productActionVisibility } from '@/lib/action-visibility';
 import { omitTags } from '@/lib/tag-payload';
 import { ApprovalEntity } from '@/types/settings';
 import { ContentSkeleton } from '@/components/common/content-skeleton';
@@ -395,7 +396,8 @@ function PortLinkedAssets({ portId, portName, canEdit }: { portId: string; portN
     : relationships.filter(r => r.source_id === portId);
 
   return (
-    <ContentSkeleton loading={isLoading} contentClassName="mt-2 space-y-1">
+    // One per output port: aria-busy, but no status each (see ContentSkeleton announce)
+    <ContentSkeleton loading={isLoading} announce={false} contentClassName="mt-2 space-y-1">
       {linkedAssets.length > 0 && (
         <div className="flex flex-wrap gap-1">
           {linkedAssets.map((rel) => (
@@ -569,7 +571,8 @@ export default function DataProductDetails() {
     ApprovalEntity.PRODUCTS,
     userInfo?.groups,
     availableRoles,
-    appliedRoleId
+    appliedRoleId,
+    userInfo?.email
   );
 
   // Versioned editing: determine if product can be edited in place based on status
@@ -589,6 +592,8 @@ export default function DataProductDetails() {
   // A writer who doesn't own this editable product: say why Edit is missing.
   const showNotOwnerHint =
     !canAdmin && canWrite && productWritable === false && (canEditInPlace || isPersonalDraft);
+  // Header actions the caller may actually use (#1730), not just what the status allows
+  const productActions = productActionVisibility({ canAdmin, canModify, isReadOnly });
 
   // View mode state for filtering sections - initialize from localStorage
   const [viewMode, setViewMode] = useState<ViewMode>(
@@ -1488,9 +1493,11 @@ export default function DataProductDetails() {
             onToggle={() => setIsCommentSidebarOpen(!isCommentSidebarOpen)}
             className="h-8"
           />
-          <Button variant="outline" onClick={handleCreateGenieSpace} disabled={!canModify} size="sm">
-            <Sparkles className="mr-2 h-4 w-4" /> {t('data-products:details.actions.createGenieSpace')}
-          </Button>
+          {productActions.createGenieSpace && (
+            <Button variant="outline" onClick={handleCreateGenieSpace} size="sm">
+              <Sparkles className="mr-2 h-4 w-4" /> {t('data-products:details.actions.createGenieSpace')}
+            </Button>
+          )}
           {/* Clone for Editing - shown when product is read-only */}
           {isReadOnly && canWrite && (
             <Button variant="outline" onClick={handleCloneForEditing} disabled={isCloning} size="sm">
@@ -1520,8 +1527,8 @@ export default function DataProductDetails() {
             </Button>
           )}
           {/* New Version - only for editable products */}
-          {!isReadOnly && (
-            <Button variant="outline" onClick={handleCreateNewVersion} disabled={!canModify} size="sm">
+          {productActions.newVersion && (
+            <Button variant="outline" onClick={handleCreateNewVersion} size="sm">
               <CopyPlus className="mr-2 h-4 w-4" /> {t('data-products:details.actions.newVersion')}
             </Button>
           )}
@@ -1566,9 +1573,11 @@ export default function DataProductDetails() {
               <Pencil className="mr-2 h-4 w-4" /> {t('data-products:details.edit')}
             </Button>
           )}
-          <Button variant="destructive" onClick={handleDelete} disabled={!canAdmin} size="sm">
-            <Trash2 className="mr-2 h-4 w-4" /> {t('data-products:details.delete')}
-          </Button>
+          {productActions.delete && (
+            <Button variant="destructive" onClick={handleDelete} size="sm">
+              <Trash2 className="mr-2 h-4 w-4" /> {t('data-products:details.delete')}
+            </Button>
+          )}
         </div>
       </div>
 

@@ -499,8 +499,10 @@ export function EntityTreePanel({
 
   // ------ derived data ------
 
-  // While loading, the panel renders a sample in skeleton mode (ContentSkeleton)
-  const shown = loading ? RELATIONSHIPS_SAMPLE : data;
+  // The first load renders a sample in skeleton mode (ContentSkeleton); a reload
+  // (after adding or deleting a relationship) keeps the tree and its expanded nodes
+  const firstLoad = loading && !data;
+  const shown = firstLoad ? RELATIONSHIPS_SAMPLE : data;
   const outgoing = shown?.outgoing || [];
   const incoming = shown?.incoming || [];
   const total = outgoing.length + incoming.length;
@@ -579,7 +581,7 @@ export function EntityTreePanel({
         </CardHeader>
         <CardContent>
           <ContentSkeleton
-            loading={loading}
+            loading={firstLoad}
             empty={total === 0}
             emptyMessage={
               <p className="text-sm text-muted-foreground text-center py-4">

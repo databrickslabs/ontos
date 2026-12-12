@@ -52,7 +52,7 @@ import { assetTypeLocalName, GENERIC_ASSET_TARGET, relationshipTargetSource } fr
 import { AssetTypeRead } from '@/types/asset';
 import type { RelationshipDefinition } from '@/types/ontology-schema';
 import { ContentSkeleton } from '@/components/common/content-skeleton';
-import { ListItemSkeleton, SkeletonLine } from '@/components/common/list-view-skeleton';
+import { ListItemSkeleton, LoadingSkeleton, SkeletonLine } from '@/components/common/list-view-skeleton';
 import { ActionSpinner } from '@/components/ui/action-spinner';
 
 interface AddRelationshipDialogProps {
@@ -598,7 +598,9 @@ export function AddRelationshipDialog({
           <div className="px-6 pb-3">
             <Label>{t('common:addRelationship.relationshipType')}</Label>
             {relTypesLoading ? (
-              <SkeletonLine height="h-10" width="w-full" className="mt-1" />
+              <LoadingSkeleton className="mt-1">
+                <SkeletonLine height="h-10" width="w-full" />
+              </LoadingSkeleton>
             ) : (
               <Select value={selectedRelType} onValueChange={handleRelTypeChange}>
                 <SelectTrigger className="mt-1">

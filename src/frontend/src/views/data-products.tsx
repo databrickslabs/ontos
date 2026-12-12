@@ -550,7 +550,7 @@ export default function DataProducts() {
     }
   };
 
-  // --- Genie Space Handler ---
+  // --- Genie Agent Handler ---
   const handleCreateGenieSpace = async (selectedRows: DataProduct[]) => {
       if (!canWrite) {
           toast({ title: t('permissions.denied'), description: t('permissions.noGenieSpace'), variant: "destructive" });
@@ -582,7 +582,7 @@ export default function DataProducts() {
           refreshNotifications();
 
       } catch (err: any) {
-          console.error('Error initiating Genie Space creation:', err);
+          console.error('Error initiating Genie Agent creation:', err);
           const errorMsg = err.message || t('genie.creationError');
           toast({ title: t('messages.error'), description: errorMsg, variant: 'destructive' });
           setError(errorMsg);

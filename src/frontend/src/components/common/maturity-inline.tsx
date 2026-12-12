@@ -13,6 +13,7 @@ import { MaturityBadge } from '@/components/common/maturity-badge';
 import { SkeletonLine } from '@/components/common/list-view-skeleton';
 import type { MaturityReport, LevelResult } from '@/types/maturity';
 import { ActionSpinner } from '@/components/ui/action-spinner';
+import { errorText } from '@/lib/error-text';
 
 interface MaturityInlineProps {
   /** 'Asset' only for table and view assets (other asset types have no maturity) */
@@ -70,10 +71,10 @@ export function MaturityInline({ entityType, entityId, compact = false }: Maturi
         toast({ title: t('common:maturity.evaluationFailed'), description: t('common:maturity.serverReturned', { status: res.status }), variant: 'destructive' });
       }
     } catch (e) {
-      toast({ title: t('common:maturity.evaluationFailed'), description: String(e), variant: 'destructive' });
+      toast({ title: t('common:maturity.evaluationFailed'), description: errorText(e), variant: 'destructive' });
     }
     setIsEvaluating(false);
-  }, [entityId, prefix, toast]);
+  }, [entityId, prefix, toast, t]);
 
   useEffect(() => { fetchReport(); }, [fetchReport]);
 

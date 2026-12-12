@@ -32,12 +32,12 @@ import { useToast } from '@/hooks/use-toast';
 import { ConsumerPrincipal, DataProduct, DataProductStatus } from '@/types/data-product';
 import DomainMultiSelector from '@/components/ui/domain-multi-selector';
 import { useTeams } from '@/hooks/use-teams';
-import TagSelector from '@/components/ui/tag-selector';
+import TagSelector, { TagPayload, toTagSelections } from '@/components/ui/tag-selector';
 import { tagsForCreate, tagsForUpdate } from '@/lib/tag-payload';
 import { ConsumerGroupsPicker } from '@/components/data-products/consumer-groups-picker';
 import { useProjectContext } from '@/stores/project-store';
 import { apiErrorOf, statusChangeErrorText } from '@/lib/status-change-error';
-import { SkeletonLine } from '@/components/common/list-view-skeleton';
+import { LoadingSkeleton, SkeletonLine } from '@/components/common/list-view-skeleton';
 import { useDataProductTypes } from '@/hooks/use-data-product-types';
 import {
   dataProductTypeLabel,
@@ -155,7 +155,7 @@ export default function DataProductCreateDialog({
           purpose: product.description?.purpose || '',
           limitations: product.description?.limitations || '',
           usage: product.description?.usage || '',
-          tags: product.tags || [],
+          tags: toTagSelections(product.tags || []),
           consumer_principals: product.consumer_principals || [],
         });
       } else {
@@ -217,7 +217,7 @@ export default function DataProductCreateDialog({
       if (mode === 'edit' && product) {
         // Edit mode - prepare update payload
 
-        const updateData: Partial<DataProduct> = {
+        const updateData: Omit<Partial<DataProduct>, 'tags'> & { tags?: TagPayload[] } = {
           ...product,
           name: data.name,
           version: data.version,
@@ -229,7 +229,7 @@ export default function DataProductCreateDialog({
           project_id: data.projectId || undefined,
           // Only a changed selection is sent ([] removes every tag, #1435); the
           // spread product's loaded tags must not be sent back as they are.
-          tags: tagsForUpdate(data.tags, product.tags) as any,
+          tags: tagsForUpdate(data.tags, toTagSelections(product.tags || [])),
           consumer_principals: data.consumer_principals || [],
           description: {
             purpose: data.purpose || undefined,
@@ -277,7 +277,7 @@ export default function DataProductCreateDialog({
       } else {
         // Create mode - construct new product
 
-        const productData: Partial<DataProduct> = {
+        const productData: Omit<Partial<DataProduct>, 'tags'> & { tags?: TagPayload[] } = {
           apiVersion: 'v1.0.0',
           kind: 'DataProduct',
           name: data.name,
@@ -288,7 +288,7 @@ export default function DataProductCreateDialog({
           tenant: data.tenant || undefined,
           owner_team_id: data.ownerTeamId || undefined,
           project_id: data.projectId || undefined,
-          tags: tagsForCreate(data.tags) as any,
+          tags: tagsForCreate(data.tags),
           consumer_principals: (data.consumer_principals && data.consumer_principals.length > 0)
             ? data.consumer_principals
             : undefined,
@@ -486,10 +486,10 @@ export default function DataProductCreateDialog({
                 </SelectTrigger>
                 <SelectContent>
                   {teamsLoading ? (
-                    <div className="space-y-2 p-2">
+                    <LoadingSkeleton label={t('data-products:createDialog.loadingTeams')} className="space-y-2 p-2">
                       <SkeletonLine height="h-4" width="w-3/4" />
                       <SkeletonLine height="h-4" width="w-1/2" />
-                    </div>
+                    </LoadingSkeleton>
                   ) : (
                     teams.map((team) => (
                       <SelectItem key={team.id} value={team.id}>

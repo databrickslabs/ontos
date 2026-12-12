@@ -67,6 +67,32 @@ describe('DeprecationNotice', () => {
     expect(container).toBeEmptyDOMElement();
     expect(get).not.toHaveBeenCalled();
   });
+
+  it('falls back to the id when the replacement fetch fails (no endless skeleton)', async () => {
+    get.mockReset();
+    get.mockRejectedValue(new Error('network'));
+    renderWithProviders(
+      <DeprecationNotice entityType="data_product" status="deprecated" replacementId="p-7" />,
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId('deprecation-replacement')).toHaveTextContent('p-7'),
+    );
+  });
+
+  it('fetches again for the same id under another entity type', async () => {
+    const { rerender } = renderWithProviders(
+      <DeprecationNotice entityType="data_product" status="deprecated" replacementId="x-1" />,
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId('deprecation-replacement')).toHaveTextContent('Orders v2'),
+    );
+    get.mockResolvedValue({ data: { name: 'Contract X' } });
+    rerender(<DeprecationNotice entityType="data_contract" status="deprecated" replacementId="x-1" />);
+    await waitFor(() =>
+      expect(screen.getByTestId('deprecation-replacement')).toHaveTextContent('Contract X'),
+    );
+    expect(get).toHaveBeenCalledWith('/api/data-contracts/x-1');
+  });
 });
 
 describe('Requested deprecation fields', () => {

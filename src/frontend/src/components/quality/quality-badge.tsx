@@ -1,6 +1,5 @@
 import { useEffect, useState } from 'react';
 import { cn } from '@/lib/utils';
-import { SkeletonBlock } from '@/components/common/list-view-skeleton';
 import { useApi } from '@/hooks/use-api';
 import { scoreColor, type EntityKind, type QualitySummary } from '@/types/quality';
 
@@ -41,6 +40,9 @@ export function QualityBadge({
   useEffect(() => {
     if (!entityType || !entityId) return;
     let cancelled = false;
+    // Another entity: drop the previous one's summary until this one arrives
+    setSummary(null);
+    setLoaded(false);
 
     const url = productAggregation
       ? `/api/data-products/${entityId}/quality-summary`
@@ -66,10 +68,8 @@ export function QualityBadge({
     };
   }, [entityType, entityId, productAggregation, get]);
 
-  // Without an entity there's nothing to load
-  if (!loaded && entityType && entityId) {
-    return <SkeletonBlock width={size === 'sm' ? 'w-12' : 'w-14'} height={size === 'sm' ? 'h-4' : 'h-5'} className="inline-block rounded-full" />;
-  }
+  // Nothing while loading, as most entities have no measurements: a skeleton
+  // pill that then collapses would shift every card in a list
 
   if (!loaded || !summary || summary.items_count === 0) {
     return null;

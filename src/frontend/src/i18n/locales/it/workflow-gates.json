@@ -18,6 +18,9 @@
   "invalidStatus": "{{status}} non è uno stato del ciclo di vita. Usa uno di: {{allowed}}.",
   "gateError": "Il cambio di stato da {{fromStatus}} a {{toStatus}} è stato rifiutato: non è stato possibile valutare il gate del workflow {{workflows}}. Chiedi a un amministratore di controllare il workflow.",
   "gateErrorUnnamed": "Il cambio di stato da {{fromStatus}} a {{toStatus}} è stato rifiutato: non è stato possibile valutare un gate del workflow. Chiedi a un amministratore di controllare il workflow.",
+  "publishBlocked": "La pubblicazione è stata bloccata da un workflow: {{reasons}}",
+  "publishGateError": "La pubblicazione è stata rifiutata: non è stato possibile valutare il gate del workflow {{workflows}}. Chiedi a un amministratore di controllare il workflow.",
+  "publishGateErrorUnnamed": "La pubblicazione è stata rifiutata: non è stato possibile valutare un gate del workflow. Chiedi a un amministratore di controllare il workflow.",
   "updateGate": {
     "error": "L'aggiornamento è stato rifiutato: non è stato possibile valutare il gate di workflow {{workflows}}. Chiedi a un amministratore di controllare il workflow.",
     "errorUnnamed": "L'aggiornamento è stato rifiutato: non è stato possibile valutare un gate di workflow. Chiedi a un amministratore di controllare il workflow.",

@@ -719,7 +719,7 @@ ON CONFLICT (tag_id, entity_id, entity_type) DO NOTHING;
 
 INSERT INTO process_workflows (id, name, description, trigger_config, scope_config, is_active, is_default, version, created_by, updated_by, created_at, updated_at) VALUES
 ('02a00101-0002-4000-8000-000000000001', 'BCBS 239 Pre-Publish Attestation',
- 'Requires CRO sign-off before any risk product is published, per BCBS 239 principles. Example only, inactive: the before_publish trigger it is written for does not exist yet (a blocking pre-publish gate is planned after signed manifests, issue #997), so the workflow never runs.',
+ 'Requires CRO sign-off before any risk product is published, per BCBS 239 principles. Example only, inactive: activate it to make publishing wait until this workflow has succeeded for the current version of the product (issue #996).',
  '{"type": "before_publish", "entity_types": ["data_product"]}',
  '{"type": "domain", "ids": ["00000003-0002-4000-8000-000000000003"]}',
  false, true, 1, 'system@demo', 'system@demo', NOW(), NOW()),
@@ -734,21 +734,21 @@ INSERT INTO workflow_steps (id, workflow_id, step_id, name, step_type, config, o
 ('02b00101-0002-4000-8000-000000000001', '02a00101-0002-4000-8000-000000000001', 'lineage_check',     'BCBS 239 Risk Tier Tagged',
  'policy_check',
  '{"policy_id": "01100001-0002-4000-8000-000000000001"}',
- 'cro_attest', 'reject', 1, '{"x": 100, "y": 100}', NOW(), NOW()),
+ 'cro_attest', NULL, 1, '{"x": 100, "y": 100}', NOW(), NOW()),
 ('02b00102-0002-4000-8000-000000000002', '02a00101-0002-4000-8000-000000000001', 'cro_attest',        'CRO Attestation',
  'approval',
  '{"approvers": "business:0f000001-0002-4000-8000-000000000001"}',
- 'approve', 'reject', 2, '{"x": 300, "y": 100}', NOW(), NOW()),
+ NULL, NULL, 2, '{"x": 300, "y": 100}', NOW(), NOW()),
 ('02b00103-0002-4000-8000-000000000003', '02a00102-0002-4000-8000-000000000002', 'mrm_review',        'Model Risk Manager Review',
  'approval',
  '{"approvers": "business:0f000003-0002-4000-8000-000000000003"}',
  'approve', 'reject', 1, '{"x": 100, "y": 100}', NOW(), NOW())
 ON CONFLICT (id) DO NOTHING;
 
--- The pre-publish gates ship inactive (#996): their before_publish trigger does not
--- exist yet, so they never run. In installs that still hold a shipped gate (its shipped
--- name, trigger and description, still active), deactivate it, then add the note to the
--- description of a shipped gate that is inactive. A gate an admin renamed, re-triggered,
+-- The pre-publish gates ship inactive (#996), so loading a pack blocks no publication.
+-- In installs that still hold a shipped gate (its shipped name, trigger and description,
+-- still active), deactivate it, then add the note to the description of a shipped gate
+-- that is inactive. A gate an admin renamed, re-triggered,
 -- re-described, or re-activated after this change is left alone.
 UPDATE process_workflows SET is_active = false
 WHERE id = '02a00101-0002-4000-8000-000000000001'
@@ -757,7 +757,7 @@ WHERE id = '02a00101-0002-4000-8000-000000000001'
   AND description = 'Requires CRO sign-off before any risk product is published, per BCBS 239 principles.'
   AND is_active = true;
 
-UPDATE process_workflows SET description = 'Requires CRO sign-off before any risk product is published, per BCBS 239 principles. Example only, inactive: the before_publish trigger it is written for does not exist yet (a blocking pre-publish gate is planned after signed manifests, issue #997), so the workflow never runs.'
+UPDATE process_workflows SET description = 'Requires CRO sign-off before any risk product is published, per BCBS 239 principles. Example only, inactive: activate it to make publishing wait until this workflow has succeeded for the current version of the product (issue #996).'
 WHERE id = '02a00101-0002-4000-8000-000000000001'
   AND description = 'Requires CRO sign-off before any risk product is published, per BCBS 239 principles.'
   AND is_active = false;
@@ -770,6 +770,17 @@ UPDATE workflow_steps SET name = CASE
   ELSE name END
 WHERE id IN ('02b00101-0002-4000-8000-000000000001');
 
+
+-- The before_publish trigger exists now (#996). Installs that hold a shipped gate with the
+-- earlier note get the current one, and the shipped steps' links to steps that don't
+-- exist ('approve', 'reject', 'block') are cleared, so an approval or a failed check ends
+-- the run. A text or link an admin changed is left alone. The gates stay inactive.
+UPDATE process_workflows SET description = 'Requires CRO sign-off before any risk product is published, per BCBS 239 principles. Example only, inactive: activate it to make publishing wait until this workflow has succeeded for the current version of the product (issue #996).'
+WHERE id = '02a00101-0002-4000-8000-000000000001'
+  AND description = 'Requires CRO sign-off before any risk product is published, per BCBS 239 principles. Example only, inactive: the before_publish trigger it is written for does not exist yet (a blocking pre-publish gate is planned after signed manifests, issue #997), so the workflow never runs.';
+
+UPDATE workflow_steps SET on_pass = NULL WHERE id IN ('02b00101-0002-4000-8000-000000000001', '02b00102-0002-4000-8000-000000000002') AND on_pass = 'approve';
+UPDATE workflow_steps SET on_fail = NULL WHERE id IN ('02b00101-0002-4000-8000-000000000001', '02b00102-0002-4000-8000-000000000002') AND on_fail IN ('reject', 'block');
 
 -- ============================================================================
 -- 19. COMPLIANCE RUNS + RESULTS (FSI)

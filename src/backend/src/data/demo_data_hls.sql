@@ -741,12 +741,12 @@ ON CONFLICT (tag_id, entity_id, entity_type) DO NOTHING;
 
 INSERT INTO process_workflows (id, name, description, trigger_config, scope_config, is_active, is_default, version, created_by, updated_by, created_at, updated_at) VALUES
 ('02a00101-0001-4000-8000-000000000001', 'IRB Approval Gate',
- 'Block publishing of clinical research data products until IRB approval is on file. Example only, inactive: the before_publish trigger it is written for does not exist yet (a blocking pre-publish gate is planned after signed manifests, issue #997), so the workflow never runs.',
+ 'Block publishing of clinical research data products until IRB approval is on file. Example only, inactive: activate it to make publishing wait until this workflow has succeeded for the current version of the product (issue #996).',
  '{"type": "before_publish", "entity_types": ["data_product"]}',
  '{"type": "domain", "ids": ["00000002-0001-4000-8000-000000000002"]}',
  false, true, 1, 'system@demo', 'system@demo', NOW(), NOW()),
 ('02a00102-0001-4000-8000-000000000002', 'HIPAA PHI Pre-Publish Check',
- 'Checks that HIPAA-scoped data products are tagged as de-identified, then requires Privacy Officer review, before any HLS data product is exposed to consumers. Example only, inactive: the before_publish trigger it is written for does not exist yet (a blocking pre-publish gate is planned after signed manifests, issue #997), so the workflow never runs.',
+ 'Checks that HIPAA-scoped data products are tagged as de-identified, then requires Privacy Officer review, before any HLS data product is exposed to consumers. Example only, inactive: activate it to make publishing wait until this workflow has succeeded for the current version of the product or contract (issue #996).',
  '{"type": "before_publish", "entity_types": ["data_product", "data_contract"]}',
  '{"type": "all"}',
  false, true, 1, 'system@demo', 'system@demo', NOW(), NOW())
@@ -756,25 +756,25 @@ INSERT INTO workflow_steps (id, workflow_id, step_id, name, step_type, config, o
 ('02b00101-0001-4000-8000-000000000001', '02a00101-0001-4000-8000-000000000001', 'irb_doc_check', '21 CFR Part 11 Scope Tagged',
  'policy_check',
  '{"policy_id": "01100002-0001-4000-8000-000000000002"}',
- 'irb_active', 'reject', 1, '{"x": 100, "y": 100}', NOW(), NOW()),
+ 'irb_active', NULL, 1, '{"x": 100, "y": 100}', NOW(), NOW()),
 ('02b00102-0001-4000-8000-000000000002', '02a00101-0001-4000-8000-000000000001', 'irb_active',     'IRB Approval Active',
  'approval',
  '{"approvers": "business:0f000003-0001-4000-8000-000000000003"}',
- 'approve', 'reject', 2, '{"x": 300, "y": 100}', NOW(), NOW()),
+ NULL, NULL, 2, '{"x": 300, "y": 100}', NOW(), NOW()),
 ('02b00103-0001-4000-8000-000000000003', '02a00102-0001-4000-8000-000000000002', 'phi_classification', 'HIPAA De-identification Tagged',
  'policy_check',
  '{"policy_id": "01100001-0001-4000-8000-000000000001"}',
- 'phi_review', 'block', 1, '{"x": 100, "y": 100}', NOW(), NOW()),
+ 'phi_review', NULL, 1, '{"x": 100, "y": 100}', NOW(), NOW()),
 ('02b00104-0001-4000-8000-000000000004', '02a00102-0001-4000-8000-000000000002', 'phi_review', 'Privacy Officer Review',
  'approval',
  '{"approvers": "business:0f000004-0001-4000-8000-000000000004"}',
- 'approve', 'block', 2, '{"x": 300, "y": 100}', NOW(), NOW())
+ NULL, NULL, 2, '{"x": 300, "y": 100}', NOW(), NOW())
 ON CONFLICT (id) DO NOTHING;
 
--- The pre-publish gates ship inactive (#996): their before_publish trigger does not
--- exist yet, so they never run. In installs that still hold a shipped gate (its shipped
--- name, trigger and description, still active), deactivate it, then add the note to the
--- description of a shipped gate that is inactive. A gate an admin renamed, re-triggered,
+-- The pre-publish gates ship inactive (#996), so loading a pack blocks no publication.
+-- In installs that still hold a shipped gate (its shipped name, trigger and description,
+-- still active), deactivate it, then add the note to the description of a shipped gate
+-- that is inactive. A gate an admin renamed, re-triggered,
 -- re-described, or re-activated after this change is left alone.
 UPDATE process_workflows SET is_active = false
 WHERE id = '02a00101-0001-4000-8000-000000000001'
@@ -790,12 +790,12 @@ WHERE id = '02a00102-0001-4000-8000-000000000002'
   AND description IN ('Validates that PHI is de-identified or covered by a signed BAA before any HLS data product is exposed to consumers.', 'Checks that HIPAA-scoped data products are tagged as de-identified, then requires Privacy Officer review, before any HLS data product is exposed to consumers.')
   AND is_active = true;
 
-UPDATE process_workflows SET description = 'Block publishing of clinical research data products until IRB approval is on file. Example only, inactive: the before_publish trigger it is written for does not exist yet (a blocking pre-publish gate is planned after signed manifests, issue #997), so the workflow never runs.'
+UPDATE process_workflows SET description = 'Block publishing of clinical research data products until IRB approval is on file. Example only, inactive: activate it to make publishing wait until this workflow has succeeded for the current version of the product (issue #996).'
 WHERE id = '02a00101-0001-4000-8000-000000000001'
   AND description = 'Block publishing of clinical research data products until IRB approval is on file.'
   AND is_active = false;
 
-UPDATE process_workflows SET description = 'Checks that HIPAA-scoped data products are tagged as de-identified, then requires Privacy Officer review, before any HLS data product is exposed to consumers. Example only, inactive: the before_publish trigger it is written for does not exist yet (a blocking pre-publish gate is planned after signed manifests, issue #997), so the workflow never runs.'
+UPDATE process_workflows SET description = 'Checks that HIPAA-scoped data products are tagged as de-identified, then requires Privacy Officer review, before any HLS data product is exposed to consumers. Example only, inactive: activate it to make publishing wait until this workflow has succeeded for the current version of the product or contract (issue #996).'
 WHERE id = '02a00102-0001-4000-8000-000000000002'
   AND description = 'Checks that HIPAA-scoped data products are tagged as de-identified, then requires Privacy Officer review, before any HLS data product is exposed to consumers.'
   AND is_active = false;
@@ -804,7 +804,7 @@ WHERE id = '02a00102-0001-4000-8000-000000000002'
 -- (ON CONFLICT DO NOTHING above). Rename those in place, but only the texts that
 -- still have their shipped value, so a step an admin renamed is left alone.
 UPDATE process_workflows SET description = CASE
-  WHEN id = '02a00102-0001-4000-8000-000000000002' AND description = 'Validates that PHI is de-identified or covered by a signed BAA before any HLS data product is exposed to consumers.' THEN 'Checks that HIPAA-scoped data products are tagged as de-identified, then requires Privacy Officer review, before any HLS data product is exposed to consumers. Example only, inactive: the before_publish trigger it is written for does not exist yet (a blocking pre-publish gate is planned after signed manifests, issue #997), so the workflow never runs.'
+  WHEN id = '02a00102-0001-4000-8000-000000000002' AND description = 'Validates that PHI is de-identified or covered by a signed BAA before any HLS data product is exposed to consumers.' THEN 'Checks that HIPAA-scoped data products are tagged as de-identified, then requires Privacy Officer review, before any HLS data product is exposed to consumers. Example only, inactive: activate it to make publishing wait until this workflow has succeeded for the current version of the product or contract (issue #996).'
   ELSE description END
 WHERE id IN ('02a00102-0001-4000-8000-000000000002');
 
@@ -814,6 +814,21 @@ UPDATE workflow_steps SET name = CASE
   ELSE name END
 WHERE id IN ('02b00101-0001-4000-8000-000000000001', '02b00103-0001-4000-8000-000000000003');
 
+
+-- The before_publish trigger exists now (#996). Installs that hold a shipped gate with the
+-- earlier note get the current one, and the shipped steps' links to steps that don't
+-- exist ('approve', 'reject', 'block') are cleared, so an approval or a failed check ends
+-- the run. A text or link an admin changed is left alone. The gates stay inactive.
+UPDATE process_workflows SET description = 'Block publishing of clinical research data products until IRB approval is on file. Example only, inactive: activate it to make publishing wait until this workflow has succeeded for the current version of the product (issue #996).'
+WHERE id = '02a00101-0001-4000-8000-000000000001'
+  AND description = 'Block publishing of clinical research data products until IRB approval is on file. Example only, inactive: the before_publish trigger it is written for does not exist yet (a blocking pre-publish gate is planned after signed manifests, issue #997), so the workflow never runs.';
+
+UPDATE process_workflows SET description = 'Checks that HIPAA-scoped data products are tagged as de-identified, then requires Privacy Officer review, before any HLS data product is exposed to consumers. Example only, inactive: activate it to make publishing wait until this workflow has succeeded for the current version of the product or contract (issue #996).'
+WHERE id = '02a00102-0001-4000-8000-000000000002'
+  AND description = 'Checks that HIPAA-scoped data products are tagged as de-identified, then requires Privacy Officer review, before any HLS data product is exposed to consumers. Example only, inactive: the before_publish trigger it is written for does not exist yet (a blocking pre-publish gate is planned after signed manifests, issue #997), so the workflow never runs.';
+
+UPDATE workflow_steps SET on_pass = NULL WHERE id IN ('02b00101-0001-4000-8000-000000000001', '02b00102-0001-4000-8000-000000000002', '02b00103-0001-4000-8000-000000000003', '02b00104-0001-4000-8000-000000000004') AND on_pass = 'approve';
+UPDATE workflow_steps SET on_fail = NULL WHERE id IN ('02b00101-0001-4000-8000-000000000001', '02b00102-0001-4000-8000-000000000002', '02b00103-0001-4000-8000-000000000003', '02b00104-0001-4000-8000-000000000004') AND on_fail IN ('reject', 'block');
 
 -- ============================================================================
 -- 19. COMPLIANCE RUNS + RESULTS (HLS, types 012 / 013)

@@ -642,7 +642,8 @@ export default function DataContractDetails() {
         scope: selectedPublishScope,
       })
       if (response.error) {
-        throw new Error(typeof response.error === 'string' ? response.error : t('data-contracts:detailsView.errors.publishScopeUpdateFailed', 'Publish scope update failed'))
+        // A before_publish gate's reasons (e.g. waiting for approval) in the user's language
+        throw new Error(statusChangeErrorText(response, t, 'data-contracts') || t('data-contracts:detailsView.errors.publishScopeUpdateFailed', 'Publish scope update failed'))
       }
       toast({ title: t('data-contracts:detailsView.toast.publicationUpdatedTitle', 'Publication updated'), description: t('data-contracts:detailsView.toast.publicationUpdatedDesc', 'Publication scope has been saved.') })
       setPublishDialogOpen(false)

@@ -131,6 +131,10 @@
         "failClosed": "De update weigeren als deze poort niet kan worden geëvalueerd",
         "failClosedHint": "Fail closed: als het evalueren van deze poort een fout geeft (geen normale mislukking), wordt de update geweigerd. Uit (fail open) gaat de update door en wordt de fout gelogd en geaudit."
       },
+      "publishGate": {
+        "failClosed": "Publicatie weigeren als deze gate niet kan worden geëvalueerd",
+        "failClosedHint": "Fail closed: als het evalueren van deze gate een fout geeft (geen normale mislukking), wordt de publicatie geweigerd. Uit (fail open) wordt er gepubliceerd en wordt de fout gelogd en geaudit. De gate blokkeert publiceren tot hij voor de huidige versie is geslaagd; een goedkeuringsstap wacht op zijn goedkeurders."
+      },
       "disabledFor": {
         "title": "Uitgeschakeld voor",
         "hint": "Deze gate draait niet voor de hier vermelde domeinen, dataproducten en datacontracten (een domein omvat zijn producten en contracten). Elke keer dat de gate wordt overgeslagen, wordt dat gelogd en geaudit.",

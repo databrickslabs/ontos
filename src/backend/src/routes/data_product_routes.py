@@ -347,8 +347,13 @@ async def publish_product(
         logger.error("Validation error publishing product %s: %s", product_id, e)
         # 409: the lifecycle has no (or no single) publish move from this stage
         from src.common.api_errors import InvalidStatusTransitionError
+        from src.common.workflow_triggers import PublishBlockedError, PublishGateEvaluationError
         from src.controller.lifecycle_service import LifecycleActionUnresolvedError
-        refused_move = isinstance(e, (InvalidStatusTransitionError, LifecycleActionUnresolvedError))
+        # A before_publish gate that blocks (#996) is a refused move too
+        refused_move = isinstance(e, (
+            InvalidStatusTransitionError, LifecycleActionUnresolvedError,
+            PublishBlockedError, PublishGateEvaluationError,
+        ))
         error_status = 409 if refused_move or "Invalid transition" in str(e) else 400
         raise HTTPException(status_code=error_status, detail=str(e))
     except HTTPException:

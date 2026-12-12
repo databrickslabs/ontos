@@ -144,6 +144,7 @@ export const TRIGGER_LABELS: Record<string, string> = {
   before_create: 'Before entity is created (validation)',
   before_update: 'Before entity is updated (validation)',
   before_status_change: 'Before status changes (validation)',
+  before_publish: 'Before entity is published (gate)',
   on_create: 'After entity is created',
   on_update: 'After entity is updated',
   on_delete: 'After entity is deleted',
@@ -265,6 +266,7 @@ export const ALL_TRIGGER_TYPES: TriggerType[] = [
   'before_create',
   'before_update',
   'before_status_change',
+  'before_publish',
   'on_request_review',
   'on_request_access',
   'on_request_publish',
@@ -388,6 +390,7 @@ export const SUPPORTED_TRIGGER_ENTITY_MAP: Record<string, string[]> = {
   before_update: ['data_contract'],
   // Status & lifecycle
   before_status_change: ['data_contract', 'data_product'],
+  before_publish: ['data_contract', 'data_product'],
   on_status_change: ['data_contract', 'data_product', 'data_asset_review', 'ontology_concept'],
   on_publish: ['data_contract', 'data_product'],
   on_unpublish: ['data_contract', 'data_product'],

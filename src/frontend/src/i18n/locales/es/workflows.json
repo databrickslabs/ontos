@@ -131,6 +131,10 @@
         "failClosed": "Rechazar la actualización si esta compuerta no se puede evaluar",
         "failClosedHint": "Fail closed: cuando evaluar esta compuerta produce un error (no un fallo normal), la actualización se rechaza. Desactivado (fail open), la actualización se aplica y el error se registra y se audita."
       },
+      "publishGate": {
+        "failClosed": "Rechazar la publicación si no se puede evaluar esta puerta",
+        "failClosedHint": "Fail closed: si al evaluar esta puerta se produce un error (no un fallo normal), se rechaza la publicación. Desactivado (fail open), se publica y el error se registra y audita. La puerta bloquea la publicación hasta que haya tenido éxito para la versión actual; un paso de aprobación espera a sus aprobadores."
+      },
       "disabledFor": {
         "title": "Desactivado para",
         "hint": "Esta compuerta no se ejecuta para los dominios, productos de datos y contratos de datos indicados aquí (un dominio cubre sus productos y contratos). Cada omisión se registra y se audita.",

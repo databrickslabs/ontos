@@ -37,8 +37,11 @@ def _publish(entity_type, status, config=None, registry=None, **published):
     lookup = patch.object(
         EntityActionStepHandler, '_get_db_entity', return_value=(entity, entity_type),
     )
+    registry = registry or MagicMock()
+    # No before_publish gate blocks (#996): those are in test_before_publish_gate.py
+    registry.before_publish.return_value = (True, [])
     triggers = patch(
-        'src.common.workflow_triggers.get_trigger_registry', return_value=registry or MagicMock(),
+        'src.common.workflow_triggers.get_trigger_registry', return_value=registry,
     )
     with lookup, triggers:
         result = handler.execute(context)

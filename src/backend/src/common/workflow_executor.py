@@ -3534,6 +3534,10 @@ class EntityActionStepHandler(StepHandler):
             except CodedValueError as e:
                 return _rule_step_error(e)
         was_published = (getattr(db_entity, 'publication_scope', None) or 'none').lower() != 'none'
+        if scope != 'none' and not was_published:
+            blocked = self._publish_gates_refusal(resolved_type, entity_id, db_entity, context)
+            if blocked is not None:
+                return blocked
         db_entity.publication_scope = scope
         if scope == 'none':
             # Unpublishing: clear the publication metadata, as unpublish does
@@ -3557,6 +3561,32 @@ class EntityActionStepHandler(StepHandler):
             message += f"; the {failed_trigger} workflows did not run"
             data['trigger_failed'] = failed_trigger
         return StepResult(passed=True, message=message, data=data)
+
+    def _publish_gates_refusal(
+        self, entity_type: str, entity_id: str, db_entity: Any, context: StepContext,
+    ) -> Optional[StepResult]:
+        """A failed step when the ``before_publish`` gates (#996) refuse the publication.
+
+        The same gates as every other publish path, so a Publication Request Review
+        that is approved still waits for them: the step fails with their reasons
+        (``publish_blocked``, e.g. a gate's approval still open), nothing is written.
+        """
+        from src.common.workflow_triggers import publish_gate_inputs, run_publish_gates
+        from src.models.process_workflows import EntityType as WFEntityType
+
+        wf_type = {
+            'data_product': WFEntityType.DATA_PRODUCT,
+            'data_contract': WFEntityType.DATA_CONTRACT,
+        }.get(entity_type)
+        if wf_type is None:
+            return None
+        inputs = {**publish_gate_inputs(db_entity), 'entity_id': str(entity_id)}
+        try:
+            run_publish_gates(self._db, entity_type=wf_type, user_email=context.user_email,
+                              **inputs)
+        except ValueError as e:
+            return _rule_step_error(e)
+        return None
 
     def _fire_publication_trigger(
         self, entity_type: str, entity_id: str, db_entity: Any, scope: str,

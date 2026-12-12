@@ -326,6 +326,7 @@
       "on_certify": "À la certification",
       "on_decertify": "À la décertification",
       "before_status_change": "Avant changement de statut",
+      "before_publish": "Avant publication",
       "on_publish": "À la publication",
       "on_unpublish": "À la dépublication",
       "on_job_success": "Job réussi",

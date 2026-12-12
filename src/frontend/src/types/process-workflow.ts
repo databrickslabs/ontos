@@ -16,6 +16,7 @@ export type TriggerType =
   | 'before_create'   // Pre-creation validation (inline/blocking)
   | 'before_update'   // Pre-update validation (inline/blocking)
   | 'before_status_change'  // Pre-status-change validation (inline/blocking)
+  | 'before_publish'  // Pre-publish gate: blocks until it succeeded for the current version (#996)
   // Request triggers
   | 'on_request_review'
   | 'on_request_access'

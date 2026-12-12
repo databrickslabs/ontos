@@ -18,6 +18,9 @@
   "invalidStatus": "{{status}} is not a lifecycle status. Use one of: {{allowed}}.",
   "gateError": "The status change from {{fromStatus}} to {{toStatus}} was refused: the workflow gate {{workflows}} could not be evaluated. Ask an administrator to check the workflow.",
   "gateErrorUnnamed": "The status change from {{fromStatus}} to {{toStatus}} was refused: a workflow gate could not be evaluated. Ask an administrator to check the workflow.",
+  "publishBlocked": "The publication was blocked by a workflow: {{reasons}}",
+  "publishGateError": "The publication was refused: the workflow gate {{workflows}} could not be evaluated. Ask an administrator to check the workflow.",
+  "publishGateErrorUnnamed": "The publication was refused: a workflow gate could not be evaluated. Ask an administrator to check the workflow.",
   "updateGate": {
     "error": "The update was refused: the workflow gate {{workflows}} could not be evaluated. Ask an administrator to check the workflow.",
     "errorUnnamed": "The update was refused: a workflow gate could not be evaluated. Ask an administrator to check the workflow.",

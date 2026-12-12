@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import { deleteOrThrow } from '@/lib/delete-or-throw';
 import { subscribeResponseErrorText } from '@/lib/subscribe-error';
+import { statusChangeErrorText } from '@/lib/status-change-error';
 import { useParams, useNavigate, useLocation } from 'react-router-dom';
 import DeprecationNotice from '@/components/common/deprecation-notice';
 import { useTranslation } from 'react-i18next';
@@ -732,7 +733,8 @@ export default function DataProductDetails() {
         scope: selectedPublishScope,
       });
       if (response.error) {
-        throw new Error(typeof response.error === 'string' ? response.error : 'Publish scope update failed');
+        // A before_publish gate's reasons (e.g. waiting for approval) in the user's language
+        throw new Error(statusChangeErrorText(response, t, 'data-products') || 'Publish scope update failed');
       }
       toast({ title: t('data-products:details.toasts.publishTitle'), description: t('data-products:details.toasts.publishSuccess') });
       setPublishDialogOpen(false);

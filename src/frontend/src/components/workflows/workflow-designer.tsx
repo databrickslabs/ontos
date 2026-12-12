@@ -1662,7 +1662,7 @@ export default function WorkflowDesigner({ workflowId }: WorkflowDesignerProps) 
       ...(triggerFromStatus ? { from_status: triggerFromStatus } : {}),
       ...(triggerToStatus ? { to_status: triggerToStatus } : {}),
       ...(triggerType === 'before_status_change' ? { on_error: triggerOnError, disabled_for: triggerDisabledFor } : {}),
-      ...(triggerType === 'before_update' ? { on_error: triggerOnError } : {}),
+      ...(triggerType === 'before_update' || triggerType === 'before_publish' ? { on_error: triggerOnError } : {}),
       // Both sent, even empty: an empty schedule gets the backend's schedule_required
       ...(triggerType === 'scheduled'
         ? { schedule: triggerSchedule.trim(), timezone: triggerTimezone.trim() || null }
@@ -2288,18 +2288,23 @@ export default function WorkflowDesigner({ workflowId }: WorkflowDesignerProps) 
                     />
                   )}
 
-                  {(triggerType === 'before_status_change' || triggerType === 'before_update') && (
+                  {(triggerType === 'before_status_change' || triggerType === 'before_update'
+                    || triggerType === 'before_publish') && (
                     <div className="flex items-start justify-between gap-3">
                       <div className="space-y-1">
                         <Label htmlFor="trigger-on-error">
                           {triggerType === 'before_update'
                             ? t('workflows:designer.triggerConfig.updateGate.failClosed')
-                            : t('workflows:designer.triggerConfig.failClosed')}
+                            : triggerType === 'before_publish'
+                              ? t('workflows:designer.triggerConfig.publishGate.failClosed')
+                              : t('workflows:designer.triggerConfig.failClosed')}
                         </Label>
                         <p className="text-xs text-muted-foreground">
                           {triggerType === 'before_update'
                             ? t('workflows:designer.triggerConfig.updateGate.failClosedHint')
-                            : t('workflows:designer.triggerConfig.failClosedHint')}
+                            : triggerType === 'before_publish'
+                              ? t('workflows:designer.triggerConfig.publishGate.failClosedHint')
+                              : t('workflows:designer.triggerConfig.failClosedHint')}
                         </p>
                       </div>
                       <Switch

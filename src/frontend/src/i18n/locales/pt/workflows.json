@@ -131,6 +131,10 @@
         "failClosed": "Recusar a atualização se este gate não puder ser avaliado",
         "failClosedHint": "Fail closed: quando a avaliação deste gate gera um erro (e não uma falha normal), a atualização é recusada. Desligado (fail open), a atualização acontece e o erro é registrado no log e na auditoria."
       },
+      "publishGate": {
+        "failClosed": "Recusar a publicação se este gate não puder ser avaliado",
+        "failClosedHint": "Fail closed: se a avaliação deste gate gerar um erro (não uma falha normal), a publicação é recusada. Desativado (fail open), a publicação prossegue e o erro é registrado e auditado. O gate bloqueia a publicação até ter sucesso para a versão atual; uma etapa de aprovação aguarda seus aprovadores."
+      },
       "disabledFor": {
         "title": "Desligado para",
         "hint": "Este gate não roda para os domínios, produtos de dados e contratos de dados listados aqui (um domínio cobre seus produtos e contratos). Cada vez que ele é pulado, isso fica no log e na auditoria.",

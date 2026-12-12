@@ -1,0 +1,323 @@
+"""The blocking ``before_publish`` gate (#996).
+
+A gate passes when the entity's current version has a succeeded run of it.
+Otherwise it starts one (or reuses the one still waiting) and blocks the
+publication with its reasons. Every path that takes an entity from unpublished
+to published runs the gates before it writes.
+"""
+import json
+import uuid
+from types import SimpleNamespace
+from unittest.mock import MagicMock
+
+import pytest
+
+from src.common.workflow_executor import WorkflowExecutor
+from src.common.workflow_triggers import (
+    PublishBlockedError, PublishGateEvaluationError, run_publish_gates,
+)
+from src.controller.workflows_manager import WorkflowsManager
+from src.db_models.data_contracts import DataContractDb
+from src.db_models.data_products import DataProductDb
+from src.db_models.process_workflows import WorkflowExecutionDb
+from src.models.process_workflows import (
+    EntityType, ExecutionStatus, ProcessWorkflowCreate, ScopeType, StepType, TriggerType,
+    WorkflowScope, WorkflowStepCreate, WorkflowTrigger,
+)
+
+PUBLISHER = "publisher@example.com"
+APPROVER = "cro@example.com"
+
+
+def _drop_publish_gates(db):
+    from src.db_models.process_workflows import ProcessWorkflowDb
+
+    for row in db.query(ProcessWorkflowDb).all():
+        if '"before_publish"' in (row.trigger_config or ''):
+            db.delete(row)
+    db.commit()
+
+
+@pytest.fixture(autouse=True)
+def no_leftover_gates(db_session):
+    """The tests commit their gates: none may stay active for another test."""
+    _drop_publish_gates(db_session)
+    yield
+    db_session.rollback()
+    _drop_publish_gates(db_session)
+
+
+def _gate(db, *, steps=None, entity_types=None, scope=None, on_error=None, name=None):
+    trigger = {"type": TriggerType.BEFORE_PUBLISH,
+               "entity_types": entity_types or [EntityType.DATA_PRODUCT]}
+    if on_error:
+        trigger["on_error"] = on_error
+    workflow = WorkflowsManager(db).create_workflow(ProcessWorkflowCreate(
+        name=name or f"Pre-publish {uuid.uuid4().hex[:6]}",
+        trigger=WorkflowTrigger(**trigger),
+        scope=scope or WorkflowScope(type=ScopeType.ALL),
+        steps=steps or [WorkflowStepCreate(
+            step_id="sign_off", name="CRO sign-off", step_type=StepType.APPROVAL,
+            config={"approvers": APPROVER},
+        )],
+    ))
+    db.commit()
+    return workflow
+
+
+def _product(db, *, version="1.0.0", status="active", project_id=None):
+    row = DataProductDb(
+        id=str(uuid.uuid4()), name=f"risk-{uuid.uuid4().hex[:6]}", version=version,
+        status=status, api_version="v1.0.0", kind="DataProduct", publication_scope="none",
+        project_id=project_id,
+    )
+    db.add(row)
+    db.commit()
+    return row
+
+
+def _contract(db, *, status="active"):
+    row = DataContractDb(
+        id=str(uuid.uuid4()), name=f"c-{uuid.uuid4().hex[:6]}", version="1.0.0",
+        status=status, publication_scope="none",
+    )
+    db.add(row)
+    db.commit()
+    return row
+
+
+@pytest.fixture
+def products(db_session):
+    from src.controller.data_products_manager import DataProductsManager
+
+    manager = DataProductsManager(db=db_session, ws_client=MagicMock(),
+                                  notifications_manager=MagicMock(), tags_manager=MagicMock())
+    # No output ports in these products: nothing to check there
+    manager._validate_output_port_contracts = lambda *a, **k: None
+    return manager
+
+
+def _runs(db, workflow_id):
+    return (db.query(WorkflowExecutionDb).filter(WorkflowExecutionDb.workflow_id == workflow_id)
+            .order_by(WorkflowExecutionDb.started_at).all())
+
+
+def _decide(db, execution_id, approved):
+    WorkflowExecutor(db).resume_workflow(execution_id, approved, user_email=APPROVER)
+    db.commit()
+
+
+def _publish(products, db, product):
+    return products.set_publication_scope(product.id, "organization", PUBLISHER, db=db)
+
+
+def test_publishing_waits_for_the_gate_approval_then_passes(db_session, products):
+    gate = _gate(db_session)
+    product = _product(db_session)
+
+    with pytest.raises(PublishBlockedError) as blocked:
+        _publish(products, db_session, product)
+
+    assert blocked.value.code == "publish_blocked"
+    (reason,) = blocked.value.params["reasons"]
+    assert reason["workflow"] == gate.name and reason["code"] == "waiting_for_approval"
+    db_session.refresh(product)
+    assert product.publication_scope == "none" and product.published_at is None
+    (run,) = _runs(db_session, gate.id)
+    assert run.status == ExecutionStatus.PAUSED.value
+    context = json.loads(run.trigger_context)
+    assert context["trigger_type"] == "before_publish" and context["entity_version"] == "1.0.0"
+
+    # Trying again while the approval is open reuses that run
+    with pytest.raises(PublishBlockedError):
+        _publish(products, db_session, product)
+    assert len(_runs(db_session, gate.id)) == 1
+
+    _decide(db_session, run.id, True)
+    published = _publish(products, db_session, product)
+
+    assert published.publication_scope == "organization"
+    assert published.published_by == PUBLISHER
+    assert len(_runs(db_session, gate.id)) == 1
+
+
+def test_an_approval_covers_one_version_only(db_session, products):
+    gate = _gate(db_session)
+    product = _product(db_session)
+    with pytest.raises(PublishBlockedError):
+        _publish(products, db_session, product)
+    _decide(db_session, _runs(db_session, gate.id)[0].id, True)
+    _publish(products, db_session, product)
+    products.set_publication_scope(product.id, "none", PUBLISHER, db=db_session)
+
+    # Unpublished, then a new version: it needs its own approval
+    product.version = "2.0.0"
+    db_session.commit()
+    with pytest.raises(PublishBlockedError):
+        _publish(products, db_session, product)
+
+    runs = _runs(db_session, gate.id)
+    assert [json.loads(r.trigger_context)["entity_version"] for r in runs] == ["1.0.0", "2.0.0"]
+    assert runs[1].status == ExecutionStatus.PAUSED.value
+
+
+def test_a_rejected_approval_blocks_and_the_next_try_asks_again(db_session, products):
+    gate = _gate(db_session)
+    product = _product(db_session)
+    with pytest.raises(PublishBlockedError):
+        _publish(products, db_session, product)
+    _decide(db_session, _runs(db_session, gate.id)[0].id, False)
+
+    with pytest.raises(PublishBlockedError) as blocked:
+        _publish(products, db_session, product)
+
+    runs = _runs(db_session, gate.id)
+    assert [r.status for r in runs] == [ExecutionStatus.FAILED.value, ExecutionStatus.PAUSED.value]
+    assert blocked.value.params["reasons"][0]["code"] == "waiting_for_approval"
+
+
+def test_a_gate_without_approval_passes_or_blocks_at_once(db_session, products):
+    passing = _gate(db_session, steps=[WorkflowStepCreate(
+        step_id="ok", name="Always passes", step_type=StepType.PASS)])
+    product = _product(db_session)
+    assert _publish(products, db_session, product).publication_scope == "organization"
+    (run,) = _runs(db_session, passing.id)
+    assert run.status == ExecutionStatus.SUCCEEDED.value
+
+    _gate(db_session, name="PHI check", steps=[WorkflowStepCreate(
+        step_id="no", name="PHI not de-identified", step_type=StepType.FAIL,
+        config={"message": "PHI is not de-identified"})])
+    other = _product(db_session)
+    with pytest.raises(PublishBlockedError) as blocked:
+        _publish(products, db_session, other)
+    assert "PHI check" in str(blocked.value)
+    db_session.refresh(other)
+    assert other.publication_scope == "none"
+
+
+def test_no_gate_no_change(db_session, products):
+    product = _product(db_session)
+    assert _publish(products, db_session, product).publication_scope == "organization"
+
+
+def test_a_scope_change_of_a_published_entity_runs_no_gate(db_session, products):
+    product = _product(db_session)
+    _publish(products, db_session, product)
+    gate = _gate(db_session)
+
+    changed = products.set_publication_scope(product.id, "domain", PUBLISHER, db=db_session)
+
+    assert changed.publication_scope == "domain"
+    assert _runs(db_session, gate.id) == []
+
+
+def test_an_inactive_gate_or_another_entity_type_does_not_apply(db_session, products):
+    contract_gate = _gate(db_session, entity_types=[EntityType.DATA_CONTRACT])
+    inactive = _gate(db_session)
+    WorkflowsManager(db_session).toggle_active(inactive.id, False)
+    db_session.commit()
+
+    product = _product(db_session)
+    assert _publish(products, db_session, product).publication_scope == "organization"
+    assert _runs(db_session, contract_gate.id) == [] and _runs(db_session, inactive.id) == []
+
+
+def test_a_domain_gate_applies_to_the_products_of_its_domains_only(db_session, products):
+    from src.db_models.domain_associations import EntityDomainAssociationDb
+
+    domain_id = str(uuid.uuid4())
+    gate = _gate(db_session, scope=WorkflowScope(type=ScopeType.DOMAIN, ids=[domain_id]))
+    outside = _product(db_session)
+    assert _publish(products, db_session, outside).publication_scope == "organization"
+
+    inside = _product(db_session)
+    db_session.add(EntityDomainAssociationDb(
+        id=uuid.uuid4(), entity_type="data_product", entity_id=inside.id,
+        domain_id=domain_id, is_primary=False,
+    ))
+    db_session.commit()
+    with pytest.raises(PublishBlockedError):
+        _publish(products, db_session, inside)
+    assert len(_runs(db_session, gate.id)) == 1
+
+
+def test_a_project_gate_applies_to_the_products_of_its_projects_only(db_session, products):
+    gate = _gate(db_session, scope=WorkflowScope(type=ScopeType.PROJECT, ids=["proj-1"]))
+    assert _publish(products, db_session, _product(db_session, project_id="proj-2"))
+    with pytest.raises(PublishBlockedError):
+        _publish(products, db_session, _product(db_session, project_id="proj-1"))
+    assert len(_runs(db_session, gate.id)) == 1
+
+
+@pytest.mark.parametrize("on_error, refused", [("fail_closed", True), ("fail_open", False)])
+def test_a_gate_that_raises_follows_its_on_error(db_session, products, monkeypatch, on_error, refused):
+    _gate(db_session, on_error=on_error, name="Broken gate")
+
+    def boom(self, **kwargs):
+        raise RuntimeError("gate engine down")
+
+    monkeypatch.setattr(WorkflowExecutor, "execute_workflow", boom)
+    product = _product(db_session)
+    if refused:
+        with pytest.raises(PublishGateEvaluationError) as error:
+            _publish(products, db_session, product)
+        assert error.value.code == "publish_gate_error"
+        assert error.value.params == {"workflows": ["Broken gate"]}
+    else:
+        assert _publish(products, db_session, product).publication_scope == "organization"
+
+
+def test_publish_product_runs_the_gates_before_the_product_goes_active(db_session, products):
+    gate = _gate(db_session)
+    product = _product(db_session, status="approved")
+
+    with pytest.raises(PublishBlockedError):
+        products.publish_product(product.id, PUBLISHER)
+
+    db_session.refresh(product)
+    assert product.status == "approved" and product.publication_scope == "none"
+    _decide(db_session, _runs(db_session, gate.id)[0].id, True)
+    assert products.publish_product(product.id, PUBLISHER).status == "active"
+    db_session.refresh(product)
+    assert product.publication_scope == "organization"
+
+
+def test_contract_publication_runs_the_contract_gates(db_session):
+    from src.controller.data_contracts_manager import DataContractsManager
+
+    gate = _gate(db_session, entity_types=[EntityType.DATA_CONTRACT])
+    contract = _contract(db_session)
+    manager = DataContractsManager.__new__(DataContractsManager)
+
+    with pytest.raises(PublishBlockedError):
+        manager.set_publication_scope(db_session, contract.id, "organization", PUBLISHER)
+    db_session.refresh(contract)
+    assert contract.publication_scope == "none"
+
+    _decide(db_session, _runs(db_session, gate.id)[0].id, True)
+    published = manager.set_publication_scope(db_session, contract.id, "organization", PUBLISHER)
+    assert published.publication_scope == "organization"
+
+
+def test_a_workflow_publish_step_waits_for_the_gates(db_session):
+    """A Publication Request Review approved by its reviewer still waits for the gates."""
+    gate = _gate(db_session)
+    product = _product(db_session)
+    from src.common.workflow_executor import EntityActionStepHandler
+
+    handler = EntityActionStepHandler(db_session, {"action": "publish"})
+    context = SimpleNamespace(user_email=PUBLISHER, entity_name=product.name)
+
+    refusal = handler._publish_gates_refusal("data_product", product.id, product, context)
+
+    assert refusal is not None and refusal.passed is False
+    assert refusal.data["error_code"] == "publish_blocked"
+    assert refusal.data["error_params"]["reasons"][0]["code"] == "waiting_for_approval"
+    _decide(db_session, _runs(db_session, gate.id)[0].id, True)
+    assert handler._publish_gates_refusal("data_product", product.id, product, context) is None
+
+
+def test_run_publish_gates_without_gates_returns(db_session):
+    product = _product(db_session)
+    run_publish_gates(db_session, entity_type=EntityType.DATA_PRODUCT, entity_id=product.id,
+                      entity_version=product.version)

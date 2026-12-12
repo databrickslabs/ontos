@@ -186,6 +186,7 @@ _TRIGGER_LABELS: Dict[str, str] = {
     "before_create": "Before entity is created (validation)",
     "before_update": "Before entity is updated (validation)",
     "before_status_change": "Before status changes (validation)",
+    "before_publish": "Before entity is published (gate)",
     "on_create": "After entity is created",
     "on_update": "After entity is updated",
     "on_delete": "After entity is deleted",
@@ -225,7 +226,7 @@ _TRIGGER_GROUPS_LIFECYCLE = {
     "on_certify", "on_decertify",
 }
 _TRIGGER_GROUPS_VALIDATION = {
-    "before_create", "before_update", "before_status_change",
+    "before_create", "before_update", "before_status_change", "before_publish",
 }
 _TRIGGER_GROUPS_SYSTEM_SCHEDULED = {
     "on_job_success", "on_job_failure", "scheduled", "manual",
@@ -250,6 +251,7 @@ _TRIGGER_ENTITY_TYPES: Dict[str, List[str]] = {
     "before_create": ["catalog", "schema", "table"],
     "before_update": ["data_contract"],
     "before_status_change": ["data_contract", "data_product"],
+    "before_publish": ["data_contract", "data_product"],
     # Request flow — process side
     "on_request_review": ["data_contract", "data_product", "data_asset_review"],
     "on_request_access": ["access_grant", "project", "role"],

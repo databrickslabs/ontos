@@ -887,6 +887,10 @@ async def handle_publish_request_response(
         
     except ValueError as e:
         logger.error("Handle publish validation error for contract_id=%s: %s", contract_id, e)
+        from src.common.workflow_triggers import PublishBlockedError, PublishGateEvaluationError
+        if isinstance(e, (PublishBlockedError, PublishGateEvaluationError)):
+            # A before_publish gate refused it (#996): say why
+            raise HTTPException(status_code=409, detail=str(e)) from e
         error_status = 404 if "not found" in str(e).lower() else (400 if "must be" in str(e).lower() else 409)
         raise HTTPException(status_code=error_status, detail="Invalid publish response")
     except HTTPException:

@@ -76,7 +76,9 @@ NS_POLICY_REF = "policy_ref"
 NS_FACT = "fact"
 RESERVED_KEYS = (NS_CTX, NS_REQ, NS_POLICY_REF, NS_FACT)
 # What the checks see when no reference is cited, or none is known (a dry-run sample).
-UNCITED_POLICY_REF: Dict[str, Any] = {"cited": False, "valid_from": None, "valid_to": None, "expired": False}
+UNCITED_POLICY_REF: Dict[str, Any] = {
+    "cited": False, "valid_from": None, "valid_to": None, "expired": False, "not_yet_valid": False,
+}
 
 OPERATORS = ("eq", "neq", "lt", "lteq", "gt", "gteq", "isAnyOf", "isNoneOf")
 _DSL_OPS = {"eq": "=", "neq": "!=", "lt": "<", "lteq": "<=", "gt": ">", "gteq": ">="}
@@ -598,6 +600,13 @@ def _number_or_text(key: str, value: Any) -> Any:
     return value
 
 
+def _ctx_value(key: str, value: Any) -> Any:
+    """A ``ctx`` value, as the request's values are coerced (see ``_number_or_text``)."""
+    if isinstance(value, list):
+        return [_number_or_text(key, item) for item in value]
+    return _number_or_text(key, value)
+
+
 def evaluation_object(
     flat: Dict[str, Any],
     params: Dict[str, Any],
@@ -622,8 +631,11 @@ def evaluation_object(
         k: _number_or_text(k, v) for k, v in flat.items()
         if k not in RESERVED_KEYS and not (prefixes and str(k).startswith(prefixes))
     }
-    ctx = dict(params or {})
-    ctx.update(extra_ctx or {})
+    # ``ctx`` values go through the same numeric coercion as the request, lists item by item:
+    # a request "1234" is 1234, so a reference (``IN ctx.blocked``) must see ["1234"] as [1234]
+    # too, or a numeric-looking stored value fails open (#1491 review).
+    ctx = {k: _ctx_value(k, v) for k, v in dict(params or {}).items()}
+    ctx.update({k: _ctx_value(k, v) for k, v in (extra_ctx or {}).items()})
     obj = dict(clean)
     obj[NS_REQ] = {k: v for k, v in clean.items() if v is not None}
     obj[NS_CTX] = ctx

@@ -14,6 +14,8 @@ Design notes:
   the AR's compiled ``decision_logic`` and never (re)computes the DNAco. The
   DNAco is an *activation-time* gate only.
 """
+import hashlib
+import json
 import math
 import re
 import uuid
@@ -3663,7 +3665,16 @@ class AuthorityResolutionManager(SearchableAsset):
                 provenance["pending_duties"] = pending_duties
             if facts is not None:
                 # The facts the verdict read, as they stood at the resolve (ADM section 4.2).
-                provenance["facts"] = {"at": self._now().isoformat(), "values": facts.values, "gaps": facts.gaps}
+                # Only the names, the gaps and a digest of the values: the values are a person's
+                # entitlements and roles, and provenance is readable by Read-only users (#1659 review).
+                # The digest lets an auditor check a reproduced read against the stored one.
+                values_digest = hashlib.sha256(
+                    json.dumps(facts.values, sort_keys=True, default=str).encode("utf-8"),
+                ).hexdigest()
+                provenance["facts"] = {
+                    "at": self._now().isoformat(), "keys": sorted(facts.values), "gaps": facts.gaps,
+                    "values_digest": values_digest,
+                }
         if record:
             authority_decision_repo.create(db, obj_in={
                 "id": str(uuid.uuid4()),

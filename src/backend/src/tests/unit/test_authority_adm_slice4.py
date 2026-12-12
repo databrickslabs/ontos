@@ -649,7 +649,9 @@ def test_a_fact_read_from_the_schema_decides_and_is_recorded(db_session, monkeyp
     db_session.commit()
     assert result["verdict"] == "approved"
     decision = db_session.query(AuthorityDecisionDb).filter(AuthorityDecisionDb.relation_id == rel.id).first()
-    assert decision.provenance["facts"]["values"]["entitlement_current"] is True
+    facts = decision.provenance["facts"]
+    assert "entitlement_current" in facts["keys"]
+    assert "values" not in facts and len(facts["values_digest"]) == 64
 
 
 def test_a_request_cannot_spoof_a_fact(db_session, monkeypatch):

@@ -68,13 +68,13 @@ TEMPLATES: Tuple[CheckTemplate, ...] = (
         key="justification_within_window",
         name="Justification reference is within its validity window",
         description=(
-            "The AR must cite a policy reference, and its validity (valid to) must not have passed "
-            "when the decision is made (policy_ref.cited and policy_ref.expired). As a decision "
+            "The AR must cite a policy reference, and the decision must fall inside its validity window: "
+            "not yet effective (policy_ref.not_yet_valid) and not past its end (policy_ref.expired). As a decision "
             "check it is enforced at every resolve. To report instead of block, use the same rule as "
             "the Compliance Check of a maturity gate on Authority Relations: maturity evaluation then "
             "shows the ARs whose reference has expired, and no decision changes."
         ),
-        rule="ASSERT policy_ref.cited = True AND policy_ref.expired = False",
+        rule="ASSERT policy_ref.cited = True AND policy_ref.expired = False AND policy_ref.not_yet_valid = False",
         failure_message=(
             "The justification reference is missing or outside its validity window; "
             "cite a current policy reference."

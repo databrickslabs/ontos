@@ -27,6 +27,7 @@ from src.controller.access_policies_manager import (
     KIND_TARGET,
     AccessPoliciesManager,
     AccessPolicyError,
+    is_author,
     separation_of_duties,
 )
 from src.controller.access_policy_releases_manager import (
@@ -389,10 +390,23 @@ async def _release_for_caller(request: Request, current_user: Any, row: Any) -> 
     out = await run_in_threadpool(releases.to_read_dict, row)  # sync ORM work: off the event loop
     me = _email(current_user)
     may_waive = await _is_sod_waiver(request, current_user)
-    out["delivery_blocked_by_sod"] = releases.is_author_or_submitter(row, me) and not may_waive
+    # A revocation-only release (it only takes access away) is exempt: whoever ran the expiry sweep may
+    # re-deliver or confirm it (#1775).
+    exempt = releases.is_revocation_only(row)
+    out["delivery_blocked_by_sod"] = releases.is_author_or_submitter(row, me) and not may_waive and not exempt
     # Whoever approved or submitted it can't confirm it applied either, unless they may waive (#1775).
-    out["confirm_blocked_by_sod"] = releases.is_approver_or_submitter(row, me) and not may_waive
+    out["confirm_blocked_by_sod"] = releases.is_approver_or_submitter(row, me) and not may_waive and not exempt
     return out
+
+
+def _revocation_sod_exempt(db: Any, row: Any, user: Optional[str], authors: Any) -> bool:
+    """Revocation-only releases skip separation of duties (#1775). True when the release is exempt; if the
+    caller is one of ``authors`` (the rule would have applied), the timeline records it."""
+    if not (user or "").strip() or not releases.is_revocation_only(row):
+        return False  # no signed-in user: separation_of_duties() refuses it
+    if is_author(user, authors):
+        releases._log_timeline(db, row, "SoD not applied: revocation only", user)
+    return True
 
 
 @router.get("/releases/{release_id}")
@@ -435,18 +449,21 @@ async def deliver_release(release_id: str, request: Request, db: DBSessionDep, c
                           payload: ReleaseDeliverRequest = Body(default_factory=ReleaseDeliverRequest),
                           delivery_service: Any = Depends(get_delivery_service), _: bool = _WRITE):
     """Ship an approved release through the chosen Delivery Modes. Any Read/Write user may deliver, except the
-    author or submitter (separation of duties, #1775); a workspace admin may break the glass, on the record."""
+    author or submitter (separation of duties, #1775); a workspace admin may break the glass, on the record.
+    Revocation-only releases are exempt (whoever ran the expiry sweep may re-deliver them)."""
     user = _email(current_user)
     may_waive = await _is_sod_waiver(request, current_user)
 
     def run() -> Any:
         row = releases.require(db, release_id)
         # Only a deliverable release gets the SoD check: anything else gets deliver's own status error.
-        if row.status in DELIVERABLE_STATUSES and separation_of_duties(
-                user, (row.created_by, row.submitted_by), may_waive=may_waive,
-                message="Separation of duties: the author or submitter can't deliver this release",
-                no_user_message="A release can't be delivered without a signed-in user.",
-                code="release_deliver_separation_of_duties"):
+        authors = (row.created_by, row.submitted_by)
+        if row.status in DELIVERABLE_STATUSES and not _revocation_sod_exempt(db, row, user, authors) \
+                and separation_of_duties(
+                    user, authors, may_waive=may_waive,
+                    message="Separation of duties: the author or submitter can't deliver this release",
+                    no_user_message="A release can't be delivered without a signed-in user.",
+                    code="release_deliver_separation_of_duties"):
             releases._log_timeline(db, row, "Separation of duties waived: delivered by a workspace admin or Ontos Admin "
                                             "(break-glass) as author or submitter", user)
         return releases.deliver(db, release_id, user, delivery_service, payload.modes,
@@ -467,18 +484,21 @@ async def confirm_release_applied(release_id: str, request: Request, db: DBSessi
                                   _: bool = _WRITE):
     """Confirm an Indirect / Manual release was applied on the target; updates the Grant Ledger. Any Read/Write
     user may confirm, except whoever approved or submitted the release (separation of duties, #1775); a workspace
-    admin or direct Ontos Admin may waive it, on the record."""
+    admin or direct Ontos Admin may waive it, on the record. Revocation-only releases are exempt; whoever
+    delivered a release may confirm it."""
     user = _email(current_user)
     may_waive = await _is_sod_waiver(request, current_user)
 
     def run() -> Any:
         row = releases.require(db, release_id)
         # Only a delivered release gets the SoD check: anything else gets confirm_applied's own status error.
-        if row.status == R_DELIVERED and separation_of_duties(
-                user, (row.approved_by, row.submitted_by), may_waive=may_waive,
-                message="Separation of duties: whoever approved or submitted this release can't confirm it applied",
-                no_user_message="A release can't be confirmed as applied without a signed-in user.",
-                code="release_confirm_separation_of_duties"):
+        authors = (row.approved_by, row.submitted_by)
+        if row.status == R_DELIVERED and not _revocation_sod_exempt(db, row, user, authors) \
+                and separation_of_duties(
+                    user, authors, may_waive=may_waive,
+                    message="Separation of duties: whoever approved or submitted this release can't confirm it applied",
+                    no_user_message="A release can't be confirmed as applied without a signed-in user.",
+                    code="release_confirm_separation_of_duties"):
             releases._log_timeline(db, row, "Separation of duties waived: confirmed applied by a workspace admin or "
                                             "Ontos Admin (break-glass) as approver or submitter", user)
         return releases.confirm_applied(db, release_id, user, payload.comment)

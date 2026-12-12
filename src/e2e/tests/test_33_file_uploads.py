@@ -4,24 +4,27 @@ File Upload Endpoints — smoke and functional tests.
 Covers:
   POST /api/data-contracts/upload    — parse + create a contract from YAML/JSON file
   POST /api/data-products/upload     — batch-create products from YAML/JSON file
-  POST /api/entities/{type}/{id}/documents  — entity-scoped document upload (UC Volumes)
+  POST /api/entities/{type}/documents?entity_id=...  — entity-scoped document upload (UC Volumes)
   POST /api/metadata/shared/documents       — shared document upload (UC Volumes)
 
 Design notes
 ------------
-- All multipart/form-data requests explicitly drop the session's Content-Type header so
+- All multipart/form-data requests remove the session's JSON Content-Type header so
   that requests can compute and inject the correct multipart boundary.
-- Success is 200 or 201.  400/422 are treated as validation-level smoke-pass (the
-  endpoint was reachable and responded meaningfully).  500 is always a failure.
-- Document upload endpoints write to UC Volumes; if the workspace is not configured
-  with the required volume they return 500.  We record IDs on a best-effort basis and
-  always attempt cleanup.
+- The contract and product upload routes take a list of files (form field ``files``)
+  and answer 200 with a BatchImportResult: per-entity created / skipped / failed
+  outcomes. A rejected file is a failed or skipped item, not a 4xx.  500 is always a
+  failure.
+- Document upload endpoints write to UC Volumes.  Without a configured volume
+  (``DATABRICKS_VOLUME``) they answer ``volume_not_configured`` and the document
+  tests skip; a storage error (500) skips them too.  Created ids are cleaned up.
 - A data domain is created as the entity anchor for document upload tests and torn down
-  after the class completes.
+  after each test.
 """
 import io
 import json
 import uuid
+from urllib.parse import quote
 
 import pytest
 import yaml
@@ -40,9 +43,9 @@ def _uid() -> str:
 
 def _multipart_post(api, full_url: str, files: dict, data: dict | None = None):
     """POST multipart/form-data, bypassing the session's Content-Type header."""
-    headers = dict(api.headers)
-    headers.pop("Content-Type", None)
-    return api.post(full_url, files=files, data=data or {}, headers=headers)
+    # requests merges the session headers back into the request's, so leaving the
+    # header out isn't enough: None removes the session's JSON Content-Type.
+    return api.post(full_url, files=files, data=data or {}, headers={"Content-Type": None})
 
 
 def _minimal_contract_yaml(name: str) -> bytes:
@@ -134,11 +137,48 @@ def _minimal_product_json(name: str) -> bytes:
 
 
 # ---------------------------------------------------------------------------
+# Batch import helpers
+# ---------------------------------------------------------------------------
+
+def _skip_without_volume(resp):
+    """Skip a document test when the app has no volume to store uploads in."""
+    if resp.status_code == 500:
+        pytest.skip("UC Volumes storage unavailable (500)")
+    if resp.status_code in (400, 422) and "volume_not_configured" in resp.text:
+        pytest.skip("DATABRICKS_VOLUME is not configured on this app")
+
+
+def _upload_files(api, full_url: str, filename: str, content: bytes, content_type: str):
+    """POST one file to a batch import route (the form field is ``files``, a list)."""
+    return _multipart_post(api, full_url, files={"files": (filename, io.BytesIO(content), content_type)})
+
+
+def _batch_result(resp) -> dict:
+    """The BatchImportResult of an upload; the routes answer 200 with per-entity outcomes."""
+    assert resp.status_code == 200, f"Upload failed: {resp.status_code} {resp.text[:400]}"
+    body = resp.json()
+    for key in ("created", "skipped", "failed", "total", "items", "created_ids"):
+        assert key in body, f"Missing {key!r} in BatchImportResult: {body}"
+    assert body["total"] == len(body["items"]) == body["created"] + body["skipped"] + body["failed"], body
+    return body
+
+
+def _assert_rejected(body: dict, source_file: str):
+    """Nothing was created from ``source_file``, and the item says why."""
+    assert body["created"] == 0 and not body["created_ids"], f"Expected no entity created: {body}"
+    assert body["total"] == 1, body
+    item = body["items"][0]
+    assert item["status"] in ("failed", "skipped"), item
+    assert item["source_file"] == source_file, item
+    assert item.get("message"), f"No reason given for the rejected file: {item}"
+
+
+# ---------------------------------------------------------------------------
 # Data Contract Upload Tests
 # ---------------------------------------------------------------------------
 
 class TestDataContractUpload:
-    """POST /api/data-contracts/upload"""
+    """POST /api/data-contracts/upload (multipart ``files``) -> BatchImportResult"""
 
     @pytest.fixture(autouse=True)
     def _cleanup(self, api, url):
@@ -147,6 +187,21 @@ class TestDataContractUpload:
         for contract_id in reversed(self._to_delete):
             api.delete(url(f"/api/data-contracts/{contract_id}"))
 
+    def _created_contract(self, api, url, resp, name: str, source_file: str) -> dict:
+        body = _batch_result(resp)
+        self._to_delete.extend(body["created_ids"])
+        assert body["created"] == 1, f"Expected one created contract: {body}"
+        item = body["items"][0]
+        assert item["status"] == "created", item
+        assert item["source_file"] == source_file, item
+        assert item["source_id"] == name and item["name"] == name, item
+        contract_id = item["entity_id"]
+        assert contract_id and body["created_ids"] == [contract_id], body
+
+        got = api.get(url(f"/api/data-contracts/{contract_id}"))
+        assert got.status_code == 200, f"Created contract not readable: {got.status_code} {got.text[:300]}"
+        return got.json()
+
     # ------------------------------------------------------------------
     # YAML upload
     # ------------------------------------------------------------------
@@ -154,112 +209,57 @@ class TestDataContractUpload:
     @pytest.mark.crud
     def test_upload_contract_yaml(self, api, url):
         name = f"{E2E_PREFIX}contract-yaml-{_uid()}"
-        content = _minimal_contract_yaml(name)
+        filename = f"{name}.yaml"
+        resp = _upload_files(api, url("/api/data-contracts/upload"), filename,
+                             _minimal_contract_yaml(name), "application/x-yaml")
 
-        resp = _multipart_post(
-            api,
-            url("/api/data-contracts/upload"),
-            files={"file": (f"{name}.yaml", io.BytesIO(content), "application/x-yaml")},
-        )
-
-        assert resp.status_code != 500, (
-            f"Server error on YAML contract upload: {resp.status_code} {resp.text[:400]}"
-        )
-        assert resp.status_code in (200, 201, 400, 422), (
-            f"Unexpected status {resp.status_code}: {resp.text[:400]}"
-        )
-
-        if resp.status_code in (200, 201):
-            body = resp.json()
-            contract_id = body.get("id")
-            assert contract_id, f"No id in response: {body}"
-            self._to_delete.append(contract_id)
-
-            # Basic shape checks
-            assert body.get("name") == name or body.get("id") == name, (
-                f"Name/id mismatch: expected {name!r}, got name={body.get('name')!r} id={body.get('id')!r}"
-            )
-            assert body.get("status") is not None, "Missing status in response"
+        contract = self._created_contract(api, url, resp, name, filename)
+        assert contract.get("name") == name, f"Name mismatch: {contract.get('name')!r}"
+        assert contract.get("status") is not None, "Missing status in contract"
 
     @pytest.mark.crud
     def test_upload_contract_json(self, api, url):
         name = f"{E2E_PREFIX}contract-json-{_uid()}"
-        content = _minimal_contract_json(name)
+        filename = f"{name}.json"
+        resp = _upload_files(api, url("/api/data-contracts/upload"), filename,
+                             _minimal_contract_json(name), "application/json")
 
-        resp = _multipart_post(
-            api,
-            url("/api/data-contracts/upload"),
-            files={"file": (f"{name}.json", io.BytesIO(content), "application/json")},
-        )
-
-        assert resp.status_code != 500, (
-            f"Server error on JSON contract upload: {resp.status_code} {resp.text[:400]}"
-        )
-        assert resp.status_code in (200, 201, 400, 422), (
-            f"Unexpected status {resp.status_code}: {resp.text[:400]}"
-        )
-
-        if resp.status_code in (200, 201):
-            body = resp.json()
-            contract_id = body.get("id")
-            assert contract_id, f"No id in response: {body}"
-            self._to_delete.append(contract_id)
+        contract = self._created_contract(api, url, resp, name, filename)
+        assert contract.get("name") == name
 
     @pytest.mark.crud
     def test_upload_contract_response_shape(self, api, url):
-        """Verify that a successful upload returns the normalised ODCS structure."""
+        """A successful upload stores the normalised ODCS structure, schema included."""
         name = f"{E2E_PREFIX}contract-shape-{_uid()}"
-        content = _minimal_contract_yaml(name)
+        filename = f"{name}.yaml"
+        resp = _upload_files(api, url("/api/data-contracts/upload"), filename,
+                             _minimal_contract_yaml(name), "application/x-yaml")
 
-        resp = _multipart_post(
-            api,
-            url("/api/data-contracts/upload"),
-            files={"file": (f"{name}.yaml", io.BytesIO(content), "application/x-yaml")},
-        )
-
-        if resp.status_code not in (200, 201):
-            pytest.skip(f"Upload returned {resp.status_code} — shape check skipped")
-
-        body = resp.json()
-        self._to_delete.append(body["id"])
-
-        # Fields that must always be present after a successful contract upload
+        contract = self._created_contract(api, url, resp, name, filename)
         required_fields = ["id", "name", "status", "version"]
-        missing = [f for f in required_fields if f not in body]
-        assert not missing, f"Missing fields in upload response: {missing}"
+        missing = [f for f in required_fields if f not in contract]
+        assert not missing, f"Missing fields in uploaded contract: {missing}"
+        assert contract["version"] == "1.0.0"
+        schemas = contract.get("schema") or []
+        assert [s.get("name") for s in schemas] == ["upload_test_table"], schemas
+        props = {p.get("name"): p for p in schemas[0].get("properties") or []}
+        assert set(props) == {"id", "label"}, props
+        assert props["id"].get("logical_type") == "integer", props["id"]
 
     @pytest.mark.crud
     def test_upload_contract_invalid_content(self, api, url):
-        """Garbage file content should be rejected with 400, not 500."""
-        resp = _multipart_post(
-            api,
-            url("/api/data-contracts/upload"),
-            files={"file": ("garbage.yaml", io.BytesIO(b":::not valid yaml:::"), "application/x-yaml")},
-        )
-
-        assert resp.status_code != 500, (
-            f"Server crashed on invalid contract content: {resp.status_code} {resp.text[:400]}"
-        )
-        # The backend should return 400 for unparseable / invalid content
-        assert resp.status_code in (400, 422), (
-            f"Expected 400/422 for garbage input, got {resp.status_code}: {resp.text[:300]}"
-        )
+        """Garbage file content creates nothing and says why (no 500)."""
+        resp = _upload_files(api, url("/api/data-contracts/upload"), "garbage.yaml",
+                             b":::not valid yaml:::", "application/x-yaml")
+        _assert_rejected(_batch_result(resp), "garbage.yaml")
 
     @pytest.mark.crud
     def test_upload_contract_empty_file(self, api, url):
-        """An empty file should be rejected gracefully."""
-        resp = _multipart_post(
-            api,
-            url("/api/data-contracts/upload"),
-            files={"file": ("empty.yaml", io.BytesIO(b""), "application/x-yaml")},
-        )
-
-        assert resp.status_code != 500, (
-            f"Server crashed on empty contract file: {resp.status_code} {resp.text[:400]}"
-        )
-        assert resp.status_code in (400, 422), (
-            f"Expected 400/422 for empty file, got {resp.status_code}: {resp.text[:300]}"
-        )
+        """An empty file is rejected gracefully."""
+        resp = _upload_files(api, url("/api/data-contracts/upload"), "empty.yaml", b"", "application/x-yaml")
+        body = _batch_result(resp)
+        _assert_rejected(body, "empty.yaml")
+        assert body["items"][0]["status"] == "failed", body
 
 
 # ---------------------------------------------------------------------------
@@ -267,7 +267,7 @@ class TestDataContractUpload:
 # ---------------------------------------------------------------------------
 
 class TestDataProductUpload:
-    """POST /api/data-products/upload"""
+    """POST /api/data-products/upload (multipart ``files``) -> BatchImportResult"""
 
     @pytest.fixture(autouse=True)
     def _cleanup(self, api, url):
@@ -276,6 +276,20 @@ class TestDataProductUpload:
         for product_id in reversed(self._to_delete):
             api.delete(url(f"/api/data-products/{product_id}"))
 
+    def _created_products(self, api, url, resp, names: list[str], source_file: str) -> list[dict]:
+        body = _batch_result(resp)
+        self._to_delete.extend(body["created_ids"])
+        assert body["created"] == len(names), f"Expected {len(names)} created products: {body}"
+        assert [i["status"] for i in body["items"]] == ["created"] * len(names), body
+        assert [i["source_id"] for i in body["items"]] == names, body
+        assert all(i["source_file"] == source_file for i in body["items"]), body
+        products = []
+        for item in body["items"]:
+            got = api.get(url(f"/api/data-products/{item['entity_id']}"))
+            assert got.status_code == 200, f"Created product not readable: {got.status_code} {got.text[:300]}"
+            products.append(got.json())
+        return products
+
     # ------------------------------------------------------------------
     # YAML upload
     # ------------------------------------------------------------------
@@ -283,58 +297,26 @@ class TestDataProductUpload:
     @pytest.mark.crud
     def test_upload_product_yaml(self, api, url):
         name = f"{E2E_PREFIX}product-yaml-{_uid()}"
-        content = _minimal_product_yaml(name)
+        filename = f"{name}.yaml"
+        resp = _upload_files(api, url("/api/data-products/upload"), filename,
+                             _minimal_product_yaml(name), "application/x-yaml")
 
-        resp = _multipart_post(
-            api,
-            url("/api/data-products/upload"),
-            files={"file": (f"{name}.yaml", io.BytesIO(content), "application/x-yaml")},
-        )
-
-        assert resp.status_code != 500, (
-            f"Server error on YAML product upload: {resp.status_code} {resp.text[:400]}"
-        )
-        assert resp.status_code in (200, 201, 400, 422), (
-            f"Unexpected status {resp.status_code}: {resp.text[:400]}"
-        )
-
-        if resp.status_code in (200, 201):
-            body = resp.json()
-            # Response is a list of created products
-            assert isinstance(body, list), f"Expected list response, got: {type(body)}"
-            assert len(body) >= 1, "Expected at least one product in response"
-            product_id = body[0].get("id")
-            assert product_id, f"No id in first product: {body[0]}"
-            self._to_delete.append(product_id)
+        [product] = self._created_products(api, url, resp, [name], filename)
+        assert product.get("name") == name, product.get("name")
 
     @pytest.mark.crud
     def test_upload_product_json(self, api, url):
         name = f"{E2E_PREFIX}product-json-{_uid()}"
-        content = _minimal_product_json(name)
+        filename = f"{name}.json"
+        resp = _upload_files(api, url("/api/data-products/upload"), filename,
+                             _minimal_product_json(name), "application/json")
 
-        resp = _multipart_post(
-            api,
-            url("/api/data-products/upload"),
-            files={"file": (f"{name}.json", io.BytesIO(content), "application/json")},
-        )
-
-        assert resp.status_code != 500, (
-            f"Server error on JSON product upload: {resp.status_code} {resp.text[:400]}"
-        )
-        assert resp.status_code in (200, 201, 400, 422), (
-            f"Unexpected status {resp.status_code}: {resp.text[:400]}"
-        )
-
-        if resp.status_code in (200, 201):
-            body = resp.json()
-            assert isinstance(body, list), f"Expected list response, got: {type(body)}"
-            product_id = body[0].get("id")
-            assert product_id
-            self._to_delete.append(product_id)
+        [product] = self._created_products(api, url, resp, [name], filename)
+        assert product.get("name") == name
 
     @pytest.mark.crud
     def test_upload_product_batch_yaml(self, api, url):
-        """A YAML list of products should create multiple records."""
+        """A YAML list of products creates one record per entry."""
         name_a = f"{E2E_PREFIX}batch-a-{_uid()}"
         name_b = f"{E2E_PREFIX}batch-b-{_uid()}"
 
@@ -365,74 +347,33 @@ class TestDataProductUpload:
         content = yaml.dump(products, default_flow_style=False).encode("utf-8")
         filename = f"{E2E_PREFIX}batch-{_uid()}.yaml"
 
-        resp = _multipart_post(
-            api,
-            url("/api/data-products/upload"),
-            files={"file": (filename, io.BytesIO(content), "application/x-yaml")},
-        )
-
-        assert resp.status_code != 500, (
-            f"Server error on batch YAML product upload: {resp.status_code} {resp.text[:400]}"
-        )
-        assert resp.status_code in (200, 201, 400, 422), (
-            f"Unexpected status {resp.status_code}: {resp.text[:400]}"
-        )
-
-        if resp.status_code in (200, 201):
-            body = resp.json()
-            assert isinstance(body, list)
-            for item in body:
-                pid = item.get("id")
-                if pid:
-                    self._to_delete.append(pid)
-            # Should have created at least one product
-            assert len(body) >= 1, f"Expected products in response, got empty list"
+        resp = _upload_files(api, url("/api/data-products/upload"), filename, content, "application/x-yaml")
+        created = self._created_products(api, url, resp, [name_a, name_b], filename)
+        assert [p.get("name") for p in created] == [name_a, name_b]
 
     @pytest.mark.crud
     def test_upload_product_invalid_extension(self, api, url):
-        """Non-YAML/JSON file must be rejected with 400."""
-        resp = _multipart_post(
-            api,
-            url("/api/data-products/upload"),
-            files={"file": ("data.csv", io.BytesIO(b"a,b,c\n1,2,3"), "text/csv")},
-        )
-
-        # The route explicitly rejects non .yaml/.json with 400
-        assert resp.status_code in (400, 422), (
-            f"Expected 400/422 for CSV upload, got {resp.status_code}: {resp.text[:300]}"
-        )
+        """A non-YAML/JSON file creates nothing."""
+        resp = _upload_files(api, url("/api/data-products/upload"), "data.csv", b"a,b,c\n1,2,3", "text/csv")
+        body = _batch_result(resp)
+        _assert_rejected(body, "data.csv")
+        assert body["items"][0]["status"] == "failed", body
 
     @pytest.mark.crud
     def test_upload_product_invalid_content(self, api, url):
-        """Malformed YAML should not crash the server."""
-        resp = _multipart_post(
-            api,
-            url("/api/data-products/upload"),
-            files={"file": ("bad.yaml", io.BytesIO(b": : : not yaml at all"), "application/x-yaml")},
-        )
-
-        assert resp.status_code != 500, (
-            f"Server crashed on invalid product YAML: {resp.status_code} {resp.text[:400]}"
-        )
-        assert resp.status_code in (400, 422), (
-            f"Expected 400/422 for malformed YAML, got {resp.status_code}: {resp.text[:300]}"
-        )
+        """Malformed YAML creates nothing and doesn't crash the server."""
+        resp = _upload_files(api, url("/api/data-products/upload"), "bad.yaml",
+                             b": : : not yaml at all", "application/x-yaml")
+        # Failed (a YAML error) or skipped (if it parses, it isn't a product)
+        _assert_rejected(_batch_result(resp), "bad.yaml")
 
     @pytest.mark.crud
     def test_upload_product_empty_file(self, api, url):
-        """Empty YAML/JSON file should be rejected gracefully."""
-        resp = _multipart_post(
-            api,
-            url("/api/data-products/upload"),
-            files={"file": ("empty.yaml", io.BytesIO(b""), "application/x-yaml")},
-        )
-
-        assert resp.status_code != 500, (
-            f"Server crashed on empty product file: {resp.status_code} {resp.text[:400]}"
-        )
-        assert resp.status_code in (400, 422), (
-            f"Expected 400/422 for empty file, got {resp.status_code}: {resp.text[:300]}"
-        )
+        """An empty YAML/JSON file is rejected gracefully."""
+        resp = _upload_files(api, url("/api/data-products/upload"), "empty.yaml", b"", "application/x-yaml")
+        body = _batch_result(resp)
+        _assert_rejected(body, "empty.yaml")
+        assert body["items"][0]["status"] == "failed", body
 
 
 # ---------------------------------------------------------------------------
@@ -440,7 +381,7 @@ class TestDataProductUpload:
 # ---------------------------------------------------------------------------
 
 class TestEntityDocumentUpload:
-    """POST /api/entities/{entity_type}/{entity_id}/documents
+    """POST /api/entities/{entity_type}/documents?entity_id=...
 
     Uses a data domain as the entity anchor so we have a real entity to attach to.
     The document upload also writes to UC Volumes; if that is not configured in the
@@ -449,6 +390,10 @@ class TestEntityDocumentUpload:
     """
 
     ENTITY_TYPE = "data_domain"
+
+    def _documents_url(self, url) -> str:
+        """The entity's documents route; the entity id is a query parameter (it may be an IRI)."""
+        return url(f"/api/entities/{self.ENTITY_TYPE}/documents?entity_id={quote(self._entity_id, safe='')}")
 
     @pytest.fixture(autouse=True)
     def _setup_entity(self, api, url):
@@ -476,7 +421,7 @@ class TestEntityDocumentUpload:
     def test_upload_text_document(self, api, url):
         """Upload a plain text file as a document attached to an entity."""
         content = b"E2E document upload test content.\nCreated by automated test suite."
-        endpoint = url(f"/api/entities/{self.ENTITY_TYPE}/{self._entity_id}/documents")
+        endpoint = self._documents_url(url)
 
         resp = _multipart_post(
             api,
@@ -485,29 +430,28 @@ class TestEntityDocumentUpload:
             data={"title": f"E2E Doc {_uid()}", "short_description": "Automated test document"},
         )
 
-        if resp.status_code == 500:
-            pytest.skip("UC Volumes require workspace client, unavailable in local dev")
+        _skip_without_volume(resp)
+        assert resp.status_code == 201, f"Upload failed: {resp.status_code} {resp.text[:400]}"
 
-        assert resp.status_code in (200, 201, 400, 403, 422, 503), (
-            f"Unexpected status {resp.status_code}: {resp.text[:400]}"
+        body = resp.json()
+        doc_id = body.get("id")
+        assert doc_id, f"No id in document response: {body}"
+        self._doc_ids.append(doc_id)
+
+        # Shape checks
+        assert body.get("title"), "Missing title in document response"
+        assert body.get("original_filename") == "e2e-test-doc.txt", (
+            f"Unexpected original_filename in document response: {body}"
         )
-
-        if resp.status_code in (200, 201):
-            body = resp.json()
-            doc_id = body.get("id")
-            assert doc_id, f"No id in document response: {body}"
-            self._doc_ids.append(doc_id)
-
-            # Shape checks
-            assert body.get("title"), "Missing title in document response"
-            assert body.get("filename"), "Missing filename in document response"
+        assert body.get("entity_id") == self._entity_id
+        assert body.get("entity_type") == self.ENTITY_TYPE
 
     @pytest.mark.crud
     def test_upload_document_response_shape(self, api, url):
         """Verify the document response contains all expected fields."""
         content = b"Shape verification content for E2E test."
         doc_title = f"E2E Shape Doc {_uid()}"
-        endpoint = url(f"/api/entities/{self.ENTITY_TYPE}/{self._entity_id}/documents")
+        endpoint = self._documents_url(url)
 
         resp = _multipart_post(
             api,
@@ -516,16 +460,13 @@ class TestEntityDocumentUpload:
             data={"title": doc_title, "short_description": "Shape check doc"},
         )
 
-        if resp.status_code == 500:
-            pytest.skip("UC Volumes require workspace client, unavailable in local dev")
-
-        if resp.status_code not in (200, 201):
-            pytest.skip(f"Upload returned {resp.status_code} — shape check skipped")
+        _skip_without_volume(resp)
+        assert resp.status_code == 201, f"Upload failed: {resp.status_code} {resp.text[:400]}"
 
         body = resp.json()
         self._doc_ids.append(body["id"])
 
-        required_fields = ["id", "title", "filename"]
+        required_fields = ["id", "title", "original_filename", "entity_id", "entity_type", "created_at"]
         missing = [f for f in required_fields if body.get(f) is None]
         assert not missing, f"Missing fields in document response: {missing}"
         assert body["title"] == doc_title, (
@@ -537,7 +478,7 @@ class TestEntityDocumentUpload:
         """Uploaded document should appear in the entity document list."""
         content = b"List verification content."
         doc_title = f"E2E List Doc {_uid()}"
-        endpoint = url(f"/api/entities/{self.ENTITY_TYPE}/{self._entity_id}/documents")
+        endpoint = self._documents_url(url)
 
         resp = _multipart_post(
             api,
@@ -546,11 +487,8 @@ class TestEntityDocumentUpload:
             data={"title": doc_title},
         )
 
-        if resp.status_code == 500:
-            pytest.skip("UC Volumes require workspace client, unavailable in local dev")
-
-        if resp.status_code not in (200, 201):
-            pytest.skip(f"Upload returned {resp.status_code} — list check skipped")
+        _skip_without_volume(resp)
+        assert resp.status_code == 201, f"Upload failed: {resp.status_code} {resp.text[:400]}"
 
         doc_id = resp.json()["id"]
         self._doc_ids.append(doc_id)
@@ -569,7 +507,7 @@ class TestEntityDocumentUpload:
     def test_upload_document_then_delete(self, api, url):
         """Uploaded document can be deleted via DELETE /api/documents/{id}."""
         content = b"Delete verification content."
-        endpoint = url(f"/api/entities/{self.ENTITY_TYPE}/{self._entity_id}/documents")
+        endpoint = self._documents_url(url)
 
         resp = _multipart_post(
             api,
@@ -578,11 +516,8 @@ class TestEntityDocumentUpload:
             data={"title": f"E2E Delete Doc {_uid()}"},
         )
 
-        if resp.status_code == 500:
-            pytest.skip("UC Volumes require workspace client, unavailable in local dev")
-
-        if resp.status_code not in (200, 201):
-            pytest.skip(f"Upload returned {resp.status_code} — delete check skipped")
+        _skip_without_volume(resp)
+        assert resp.status_code == 201, f"Upload failed: {resp.status_code} {resp.text[:400]}"
 
         doc_id = resp.json()["id"]
         # Do NOT add to self._doc_ids — we delete it explicitly here
@@ -590,12 +525,16 @@ class TestEntityDocumentUpload:
         assert del_resp.status_code in (200, 204), (
             f"Delete document failed: {del_resp.status_code} {del_resp.text[:300]}"
         )
+        assert api.get(url(f"/api/documents/{doc_id}")).status_code == 404, "Deleted document still readable"
+        listed = api.get(endpoint)
+        assert listed.status_code == 200
+        assert doc_id not in [d.get("id") for d in listed.json()], "Deleted document still listed"
 
     @pytest.mark.crud
     def test_upload_document_missing_title(self, api, url):
         """Omitting the required title field should yield 400/422, not 500."""
         content = b"No title test content."
-        endpoint = url(f"/api/entities/{self.ENTITY_TYPE}/{self._entity_id}/documents")
+        endpoint = self._documents_url(url)
 
         resp = _multipart_post(
             api,
@@ -604,9 +543,10 @@ class TestEntityDocumentUpload:
             # deliberately no 'title' in data
         )
 
-        # 500 is only acceptable here if due to storage, not missing validation
+        # The route builds its workspace client before it raises the body errors, so
+        # an app that can't build one answers 500 (no storage involved).
         if resp.status_code == 500:
-            pytest.skip("UC Volumes require workspace client, unavailable in local dev")
+            pytest.skip("Workspace client unavailable (500)")
 
         assert resp.status_code in (400, 422), (
             f"Expected 400/422 for missing title, got {resp.status_code}: {resp.text[:300]}"
@@ -667,21 +607,17 @@ class TestSharedDocumentUpload:
             },
         )
 
-        if resp.status_code == 500:
-            pytest.skip("UC Volumes require workspace client, unavailable in local dev")
+        _skip_without_volume(resp)
+        assert resp.status_code == 201, f"Upload failed: {resp.status_code} {resp.text[:400]}"
 
-        assert resp.status_code in (200, 201, 400, 403, 422, 503), (
-            f"Unexpected status {resp.status_code}: {resp.text[:400]}"
-        )
+        body = resp.json()
+        doc_id = body.get("id")
+        assert doc_id, f"No id in shared document response: {body}"
+        self._doc_ids.append(doc_id)
 
-        if resp.status_code in (200, 201):
-            body = resp.json()
-            doc_id = body.get("id")
-            assert doc_id, f"No id in shared document response: {body}"
-            self._doc_ids.append(doc_id)
-
-            assert body.get("title"), "Missing title in shared document response"
-            assert body.get("filename"), "Missing filename in shared document response"
+        assert body.get("title"), "Missing title in shared document response"
+        assert body.get("original_filename") == "e2e-shared.txt", body
+        assert body.get("is_shared") is True, body
 
     @pytest.mark.crud
     def test_upload_shared_document_is_flagged_shared(self, api, url):
@@ -695,11 +631,8 @@ class TestSharedDocumentUpload:
             data={"title": f"E2E Shared Flag Doc {_uid()}"},
         )
 
-        if resp.status_code == 500:
-            pytest.skip("UC Volumes require workspace client, unavailable in local dev")
-
-        if resp.status_code not in (200, 201):
-            pytest.skip(f"Upload returned {resp.status_code} — flag check skipped")
+        _skip_without_volume(resp)
+        assert resp.status_code == 201, f"Upload failed: {resp.status_code} {resp.text[:400]}"
 
         body = resp.json()
         self._doc_ids.append(body["id"])
@@ -722,20 +655,20 @@ class TestSharedDocumentUpload:
             data={"title": doc_title},
         )
 
-        if resp.status_code == 500:
-            pytest.skip("UC Volumes require workspace client, unavailable in local dev")
-
-        if resp.status_code not in (200, 201):
-            pytest.skip(f"Upload returned {resp.status_code} — list check skipped")
+        _skip_without_volume(resp)
+        assert resp.status_code == 201, f"Upload failed: {resp.status_code} {resp.text[:400]}"
 
         doc_id = resp.json()["id"]
         self._doc_ids.append(doc_id)
 
-        # The shared asset list endpoint includes documents
-        list_resp = api.get(url("/api/metadata/shared"), params={"entity_type": "document"})
+        # The shared asset list returns documents under "documents" (its entity_type
+        # filter is the entity type the row carries, not the asset kind)
+        list_resp = api.get(url("/api/metadata/shared"))
         assert list_resp.status_code == 200, (
             f"Shared list failed: {list_resp.status_code} {list_resp.text[:300]}"
         )
+        shared_ids = [d.get("id") for d in list_resp.json().get("documents", [])]
+        assert doc_id in shared_ids, f"Shared doc {doc_id!r} not in the shared list"
 
     @pytest.mark.crud
     def test_upload_shared_document_missing_title(self, api, url):
@@ -749,8 +682,10 @@ class TestSharedDocumentUpload:
             # no title in data
         )
 
+        # The route builds its workspace client before it raises the body errors, so
+        # an app that can't build one answers 500 (no storage involved).
         if resp.status_code == 500:
-            pytest.skip("UC Volumes require workspace client, unavailable in local dev")
+            pytest.skip("Workspace client unavailable (500)")
 
         assert resp.status_code in (400, 422), (
             f"Expected 400/422 for missing title, got {resp.status_code}: {resp.text[:300]}"
@@ -773,15 +708,10 @@ class TestSharedDocumentUpload:
             },
         )
 
-        if resp.status_code == 500:
-            pytest.skip("UC Volumes require workspace client, unavailable in local dev")
+        _skip_without_volume(resp)
+        assert resp.status_code == 201, f"Upload failed: {resp.status_code} {resp.text[:400]}"
 
-        assert resp.status_code in (200, 201, 400, 403, 422, 503), (
-            f"Unexpected status {resp.status_code}: {resp.text[:400]}"
-        )
-
-        if resp.status_code in (200, 201):
-            body = resp.json()
-            self._doc_ids.append(body["id"])
-            # level and inheritable may be stored; spot-check title at minimum
-            assert body.get("title"), "Missing title in response"
+        body = resp.json()
+        self._doc_ids.append(body["id"])
+        # level and inheritable may be stored; spot-check title at minimum
+        assert body.get("title"), "Missing title in response"

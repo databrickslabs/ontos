@@ -23,12 +23,21 @@ class TestCUJFeatureCoverage:
 
     # ONT-FEAT-001
     def test_FEAT_001_concepts_list(self, producer_api, url):
-        """Producer: glossary concept list renders."""
-        for path in ("/api/concepts", "/api/business-glossaries", "/api/glossaries"):
-            resp = producer_api.get(url(path))
-            if resp.status_code not in (404,):
-                break
-        assert resp.status_code in (200, 403), f"FEAT-001: glossary list: {resp.status_code}"
+        """Producer: glossary concept list renders (the Concepts browser's list)."""
+        # With the built-in ontologies, so the list isn't empty on a fresh app
+        resp = producer_api.get(url("/api/semantic-models/concepts-grouped"), params={"include_system": "true"})
+        assert resp.status_code in (200, 403), f"FEAT-001: concept list: {resp.status_code} {resp.text[:300]}"
+        if resp.status_code == 200:
+            body = resp.json()
+            grouped = body.get("grouped_concepts")
+            assert isinstance(grouped, dict), f"FEAT-001: no grouped_concepts: {body!r:.300}"
+            assert isinstance(body.get("system_sources"), list), f"FEAT-001: no system_sources: {body!r:.300}"
+            for source, concepts in grouped.items():
+                assert isinstance(concepts, list), f"FEAT-001: {source}: {concepts!r:.200}"
+                assert all(c.get("iri") for c in concepts), f"FEAT-001: concept without IRI in {source}"
+            assert set(body["system_sources"]) <= set(grouped), f"FEAT-001: system sources not listed: {body['system_sources']}"
+            if body["system_sources"]:
+                assert any(grouped.values()), "FEAT-001: no concepts listed, not even the built-in ontologies"
 
     # ONT-FEAT-002
     def test_FEAT_002_concept_search(self, producer_api, url):
@@ -349,9 +358,16 @@ class TestCUJFeatureCoverage:
 
     # ONT-FEAT-030
     def test_FEAT_030_background_jobs_list(self, admin_api, url):
-        """Admin: background jobs list accessible."""
-        resp = admin_api.get(url("/api/jobs"))
-        assert resp.status_code in (200, 403), f"FEAT-030: jobs: {resp.status_code}"
+        """Admin: background jobs list accessible (Settings > Jobs: runs and workflow statuses)."""
+        resp = admin_api.get(url("/api/jobs/runs"), params={"limit": 5})
+        assert resp.status_code in (200, 403), f"FEAT-030: job runs: {resp.status_code} {resp.text[:300]}"
+        if resp.status_code == 200:
+            runs = resp.json()
+            assert isinstance(runs, list) and len(runs) <= 5, f"FEAT-030: job runs: {runs!r:.300}"
+        resp = admin_api.get(url("/api/jobs/workflows/statuses"))
+        assert resp.status_code in (200, 403), f"FEAT-030: workflow statuses: {resp.status_code} {resp.text[:300]}"
+        if resp.status_code == 200:
+            assert isinstance(resp.json(), dict), f"FEAT-030: workflow statuses: {resp.text[:300]}"
 
     # ONT-FEAT-031
     def test_FEAT_031_data_catalog_browse(self, producer_api, url):

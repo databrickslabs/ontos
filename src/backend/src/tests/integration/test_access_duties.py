@@ -37,7 +37,7 @@ def agreement(policies, db_session: Session):
         name="Terms", policy_type="Offer", subject_entity_type="data_product", subject_entity_id=dp.id,
         rules={"permission": [{"target": "uc:main.sales", "action": "read", "assigner": f"user:{OWNER}",
                                "duty": [{"action": "ontos:acknowledgeTerms"}, {"action": "ontos:recertify"}]}]}), OWNER)
-    for st, who in (("under_review", OWNER), ("approved", APPROVER), ("active", OWNER)):
+    for st, who in (("under_review", OWNER), ("approved", APPROVER), ("active", APPROVER)):
         policies.change_status(db_session, KIND_POLICY, offer.id, st, who)
     req = AccessGrantRequestDb(requester_email=GRANTEE, entity_type="data_product", entity_id=dp.id, entity_name="Sales",
                                requested_duration_days=30, permission_level="READ", status="pending")

@@ -523,13 +523,21 @@ class AccessPoliciesManager:
                 f"Can't move from {row.status} to {new_status} (allowed: {', '.join(allowed) or 'none'}).", 409,
                 code="transition_not_allowed",
                 params={"from": row.status, "to": new_status, "allowed": ", ".join(allowed) or "none"})
-        if new_status == STATUS_APPROVED and not is_admin:
-            # Separation of duties: whoever submitted (or authored) a version can't approve it.
+        if new_status in (STATUS_APPROVED, STATUS_ACTIVE):
+            # Separation of duties (#1776 rule): whoever authored or submitted a version can't approve
+            # or activate it. Only a workspace admin or a direct Ontos Admin may waive it, on the record.
             me = (current_user or "").lower()
             authors = {(row.submitted_by or "").lower(), (row.created_by or "").lower()} - {""}
-            if not me or me in authors:
+            if me and me in authors:
+                if not is_admin:
+                    raise AccessPolicyError(
+                        "A version can't be approved or activated by its author or submitter — ask another steward.", 403,
+                        code="separation_of_duties")
+                self._log_timeline(db, kind, row.id, f"Separation of duties waived: {new_status} by a workspace "
+                                                     "admin or Ontos Admin (break-glass) as author or submitter", current_user)
+            elif not me:
                 raise AccessPolicyError(
-                    "A version can't be approved by its author or submitter — ask another steward.", 403,
+                    "A version can't be approved or activated without a signed-in user.", 403,
                     code="separation_of_duties")
         if new_status == STATUS_ACTIVE:
             problems = self.activation_problems(db, kind, row)

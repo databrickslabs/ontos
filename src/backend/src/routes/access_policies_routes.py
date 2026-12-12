@@ -11,8 +11,10 @@ from src.common import policy_targets as pt
 from src.common.authorization import (
     PermissionChecker,
     enforce_feature_permission,
+    is_user_admin,
     is_user_feature_admin,
 )
+from src.common.config import get_settings
 from src.common.dependencies import AuditCurrentUserDep, DBSessionDep
 from src.common.features import FeatureAccessLevel
 from src.common.logging import get_logger
@@ -74,6 +76,22 @@ def _http(e: AccessPolicyError) -> HTTPException:
         if isinstance(e.details, list):
             detail["problem_details"] = odrl.problem_dicts(e.details)
     return HTTPException(status_code=e.status_code, detail=detail)
+
+
+async def _is_sod_waiver(request: Request, user: Any) -> bool:
+    """May the caller waive separation of duties (approve or activate their own version, on the record)?
+    A workspace admin, or a direct Ontos Admin. Never through a team or applied-role override (#1776)."""
+    email = _email(user)
+    if not email:
+        return False
+    try:
+        groups = list(getattr(user, "groups", None) or [])
+        if is_user_admin(groups, get_settings()):
+            return True
+        manager_auth = getattr(request.app.state, "authorization_manager", None)
+        return bool(manager_auth is not None and manager_auth.is_direct_ontos_admin(email, groups))
+    except Exception:  # pragma: no cover - auth backends vary per env
+        return False
 
 
 async def _is_admin(request: Request, user: Any) -> bool:
@@ -553,7 +571,7 @@ def _register_kind(segment: str, kind: str, create_model: Any, update_model: Any
         try:
             await _visible_row(request, db, current_user, entity_id)
             row = manager.change_status(db, kind, entity_id, payload.status, _email(current_user), payload.comment,
-                                        is_admin=await _is_admin(request, current_user))
+                                        is_admin=await _is_sod_waiver(request, current_user))
         except AccessPolicyError as e:
             raise _http(e)
         return manager.to_read_dict(db, kind, row)

@@ -76,7 +76,7 @@ def _clean(ws):
 def _activate(policies, db, kind, row):
     policies.change_status(db, kind, row.id, "under_review", AUTHOR)
     policies.change_status(db, kind, row.id, "approved", APPROVER)
-    return policies.change_status(db, kind, row.id, "active", AUTHOR)
+    return policies.change_status(db, kind, row.id, "active", APPROVER)
 
 
 def test_live_direct_delivery_reconcile_and_drift(db_session: Session, ws):

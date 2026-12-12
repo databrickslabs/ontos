@@ -69,7 +69,7 @@ def _active_policy(policies, db, rules, name="Sales read"):
     p = policies.create(db, KIND_POLICY, AccessPolicyCreate(name=name, rules=rules), AUTHOR)
     policies.change_status(db, KIND_POLICY, p.id, "under_review", AUTHOR)
     policies.change_status(db, KIND_POLICY, p.id, "approved", APPROVER)
-    return policies.change_status(db, KIND_POLICY, p.id, "active", AUTHOR)
+    return policies.change_status(db, KIND_POLICY, p.id, "active", APPROVER)
 
 
 def _approved_release(rm, db):

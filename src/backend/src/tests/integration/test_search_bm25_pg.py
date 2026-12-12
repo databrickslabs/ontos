@@ -399,3 +399,45 @@ def test_reconcile_runs_the_backfill(pg):
     with pg() as db:
         assert db.execute(text(
             "SELECT count(*) FROM search_documents WHERE aux_tsv IS NULL")).scalar() == 0
+
+
+def test_index_ddl_waits_for_the_cross_replica_lock(pg, monkeypatch):
+    """A replica's invalid-index cleanup runs under the cross-replica index lock, so it
+    can't drop another replica's CONCURRENTLY build (#1094 review, finding 6).
+
+    The holder keeps its own connection (NullPool). A session that commits returns its
+    connection to the pool, and the next checkout would reuse the same backend, where
+    the advisory lock is re-entrant, so the holder must not share the pool."""
+    import os
+    import threading
+    import time
+
+    from sqlalchemy import create_engine
+
+    from src.repositories import search_engine as se
+    from sqlalchemy.pool import NullPool
+
+    url = os.environ["SEARCH_TEST_PG_URL"]
+    dropped = []
+    monkeypatch.setattr(se, "_drop_invalid_indexes", lambda factory, prefix: dropped.append(prefix) or [])
+    engine = se.choose_engine(
+        "lakebase", ["lakebase_text", "lakebase_vector", "pg_trgm", "vector"], {}, bm25_enabled=True,
+    )
+    assert engine.has_bm25
+
+    holder_engine = create_engine(url, poolclass=NullPool)
+    try:
+        with holder_engine.connect() as conn:
+            conn.execute(text("SELECT pg_advisory_lock(:k)"), {"k": se.SEARCH_INDEX_LOCK_KEY})
+            conn.commit()
+            worker = threading.Thread(target=lambda: se.ensure_search_indexes(pg, engine))
+            worker.start()
+            time.sleep(0.5)
+            assert dropped == [], "cleanup ran while another replica held the index lock"
+            conn.execute(text("SELECT pg_advisory_unlock(:k)"), {"k": se.SEARCH_INDEX_LOCK_KEY})
+            conn.commit()
+        worker.join(timeout=60)
+        assert not worker.is_alive()
+        assert dropped, "cleanup should run once the lock is free"
+    finally:
+        holder_engine.dispose()

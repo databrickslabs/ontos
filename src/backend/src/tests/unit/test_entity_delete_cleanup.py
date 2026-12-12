@@ -138,6 +138,8 @@ class TestHelper:
         assert removed == {
             "rich_texts": 1, "links": 1, "documents": 1, "attachments": 1, "cost_items": 1, "tags": 1,
             "comments": 1, "subscriptions": 1, "quality_items": 1, "maturity_snapshots": 1, "semantic_links": 1,
+            "wizard_sessions": 0, "term_mappings": 0, "relationships": 0,
+            "access_grants_ended": 0, "access_requests_cancelled": 0,
         }
         _assert_cleaned(db_session, "data_product", "p1", shared_note, no_file_deletes)
         assert _count(db_session, "data_product", "p2") == SEEDED, "other entities keep theirs"
@@ -401,3 +403,171 @@ class TestIssue1483:
         db_session.commit()
 
         assert removed["semantic_links"] == 3
+
+
+# ------------------------------------------------- #1483 decisions: wizard sessions, term mappings, relationships, access
+
+def _workflow(db: Session) -> str:
+    from src.db_models.process_workflows import ProcessWorkflowDb
+    wf = ProcessWorkflowDb(name=f"wf {uuid.uuid4().hex[:6]}", trigger_config="{}")
+    db.add(wf)
+    db.flush()
+    return wf.id
+
+
+def _suggestion(db: Session, entity_type: str, entity_id: str):
+    from src.db_models.term_mappings import MappingApplyRunDb, MappingSuggestionDb
+    run = MappingApplyRunDb()
+    db.add(run)
+    db.flush()
+    row = MappingSuggestionDb(run_id=run.id, source_entity_type=entity_type, source_entity_id=entity_id,
+                              suggestion_kind="entity_assignment", target_concept_iri=LINK_IRI)
+    db.add(row)
+    return row
+
+
+def _relationship(db: Session, source, target, kind="relatedTo"):
+    from src.db_models.entity_relationships import EntityRelationshipDb
+    row = EntityRelationshipDb(source_type=source[0], source_id=source[1], target_type=target[0], target_id=target[1],
+                               relationship_type=kind)
+    db.add(row)
+    return row
+
+
+class TestIssue1483Decisions:
+    """Lars's decisions on #1483: wizard sessions, term mappings and relationships of the entity are removed;
+    access grants and requests are ended (revoked / cancelled, the rows kept as the audit), never deleted."""
+
+    def test_product_delete_removes_sessions_mappings_and_relationships(self, db_session, no_file_deletes):
+        from src.db_models.agreement_wizard_sessions import AgreementWizardSessionDb
+        from src.db_models.data_products import OutputPortDb
+        from src.db_models.entity_relationships import EntityRelationshipDb
+        from src.db_models.term_mappings import MappingSuggestionDb
+
+        pid, other = str(uuid.uuid4()), str(uuid.uuid4())
+        db_session.add(DataProductDb(id=pid, status="draft", name="P"))
+        db_session.add(DataProductDb(id=other, status="draft", name="Q"))
+        db_session.flush()
+        port = OutputPortDb(product_id=pid, name="orders", version="1.0.0")
+        db_session.add(port)
+        db_session.flush()
+        wf = _workflow(db_session)
+        for entity_id in (pid, other):
+            db_session.add(AgreementWizardSessionDb(workflow_id=wf, entity_type="data_product", entity_id=entity_id))
+            _suggestion(db_session, "data_product", entity_id)
+        _relationship(db_session, ("DataProduct", pid), ("DataDomain", "d1"))
+        _relationship(db_session, ("DataDomain", "d1"), ("DataProduct", pid), kind="contains")
+        _relationship(db_session, ("OutputPort", str(port.id)), ("Table", str(uuid.uuid4())))
+        kept = _relationship(db_session, ("DataProduct", other), ("DataDomain", "d1"))
+        db_session.commit()
+
+        assert DataProductsManager(db=db_session).delete_product(pid, user="admin@example.com") is True
+
+        assert [s.entity_id for s in db_session.query(AgreementWizardSessionDb).all()] == [other]
+        assert [s.source_entity_id for s in db_session.query(MappingSuggestionDb).all()] == [other]
+        assert [r.id for r in db_session.query(EntityRelationshipDb).all()] == [kept.id]
+        import json
+        entry = db_session.query(ChangeLogDb).filter(ChangeLogDb.entity_id == pid, ChangeLogDb.action == "DELETE").one()
+        removed = json.loads(entry.details_json)["removed"]
+        assert (removed["wizard_sessions"], removed["term_mappings"], removed["relationships"]) == (1, 1, 3)
+
+    def test_a_contract_takes_its_schema_mappings_but_not_a_longer_contracts(self, db_session, no_file_deletes):
+        from src.controller.entity_data_cleanup import remove_entity_data
+        from src.db_models.term_mappings import MappingSuggestionDb
+
+        db_session.add(DataContractDb(id="A#x", name="other", version="1", status="draft"))
+        for entity_type, entity_id in (("data_contract", "A"), ("data_contract_schema", "A#orders"),
+                                       ("data_contract_property", "A#orders#id"),
+                                       ("data_contract_schema", "A#x#orders")):
+            _suggestion(db_session, entity_type, entity_id)
+        db_session.commit()
+
+        removed = remove_entity_data(db_session, entity_type="data_contract", entity_id="A")
+        db_session.commit()
+
+        assert removed["term_mappings"] == 3
+        assert [s.source_entity_id for s in db_session.query(MappingSuggestionDb).all()] == ["A#x#orders"]
+
+    def test_an_asset_takes_its_relationships_whatever_its_type(self, db_session, no_file_deletes):
+        from src.controller.entity_data_cleanup import remove_entity_data
+        from src.db_models.entity_relationships import EntityRelationshipDb
+
+        aid = str(uuid.uuid4())
+        _relationship(db_session, ("DataProduct", "p1"), ("Table", aid), kind="hasDataset")
+        _relationship(db_session, ("Metric View", aid), ("Table", str(uuid.uuid4())))
+        kept = _relationship(db_session, ("DataProduct", aid), ("DataDomain", "d1"))  # a product's, same id
+        db_session.commit()
+
+        assert remove_entity_data(db_session, entity_type="asset", entity_id=aid)["relationships"] == 2
+        db_session.commit()
+        assert [r.id for r in db_session.query(EntityRelationshipDb).all()] == [kept.id]
+
+    def test_access_is_ended_not_deleted_and_revoked_after_the_commit(self, db_session, no_file_deletes, monkeypatch):
+        from datetime import datetime, timedelta, timezone
+
+        from src.controller.access_grants_manager import AccessGrantsManager
+        from src.controller.entity_data_cleanup import remove_entity_data
+        from src.db_models.access_grants import AccessGrantDb, AccessGrantRequestDb
+
+        revoked, closed = [], []
+        monkeypatch.setattr(AccessGrantsManager, "_notify_grant_revoked",
+                            lambda self, db, grant, reason=None: revoked.append((grant.grantee_email, reason)))
+        monkeypatch.setattr(AccessGrantsManager, "close_request_workflows",
+                            lambda self, db, request_id, closed_by=None, except_execution=None: closed.append(
+                                (str(request_id), closed_by)) or [])
+        later = datetime.now(timezone.utc) + timedelta(days=30)
+        pid = str(uuid.uuid4())
+
+        def grant(email, status="active", entity_id=pid):
+            db_session.add(AccessGrantDb(grantee_email=email, entity_type="data_product", entity_id=entity_id,
+                                         expires_at=later, status=status))
+
+        def request(email, status="pending"):
+            row = AccessGrantRequestDb(requester_email=email, entity_type="data_product", entity_id=pid,
+                                       requested_duration_days=30, status=status)
+            db_session.add(row)
+            return row
+
+        grant("ana@example.com")
+        grant("old@example.com", status="revoked")
+        grant("bob@example.com", entity_id=str(uuid.uuid4()))  # another product's
+        pending = request("cid@example.com")
+        request("dan@example.com", status="approved")
+        db_session.commit()
+
+        removed = remove_entity_data(db_session, entity_type="data_product", entity_id=pid, user="admin@example.com")
+        assert removed["access_grants_ended"] == 1 and removed["access_requests_cancelled"] == 1
+        assert revoked == [], "the revocation runs only once the delete commits"
+        assert closed == [(str(pending.id), "admin@example.com")]
+        db_session.commit()
+
+        assert revoked == [("ana@example.com", "The data product was deleted")]
+        rows = {g.grantee_email: g for g in db_session.query(AccessGrantDb).all()}
+        assert len(rows) == 3, "grants are never deleted"
+        assert rows["ana@example.com"].status == "revoked" and rows["ana@example.com"].revoked_by == "admin@example.com"
+        assert rows["ana@example.com"].revocation_reason == "The data product was deleted"
+        assert rows["bob@example.com"].status == "active"
+        reqs = {r.requester_email: r for r in db_session.query(AccessGrantRequestDb).all()}
+        assert reqs["cid@example.com"].status == "cancelled" and reqs["cid@example.com"].handled_by == "admin@example.com"
+        assert reqs["dan@example.com"].status == "approved"
+
+    def test_a_rolled_back_delete_keeps_the_access(self, db_session, no_file_deletes, monkeypatch):
+        from datetime import datetime, timedelta, timezone
+
+        from src.controller.access_grants_manager import AccessGrantsManager
+        from src.controller.entity_data_cleanup import remove_entity_data
+        from src.db_models.access_grants import AccessGrantDb
+
+        revoked = []
+        monkeypatch.setattr(AccessGrantsManager, "_notify_grant_revoked",
+                            lambda self, db, grant, reason=None: revoked.append(grant.id))
+        pid = str(uuid.uuid4())
+        db_session.add(AccessGrantDb(grantee_email="ana@example.com", entity_type="data_product", entity_id=pid,
+                                     expires_at=datetime.now(timezone.utc) + timedelta(days=3), status="active"))
+        db_session.commit()
+        savepoint = db_session.begin_nested()  # a delete that fails after the cleanup (as in an asset cascade)
+        remove_entity_data(db_session, entity_type="data_product", entity_id=pid)
+        savepoint.rollback()
+        db_session.commit()
+        assert revoked == []
+        assert db_session.query(AccessGrantDb).one().status == "active"

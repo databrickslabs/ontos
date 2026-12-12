@@ -488,7 +488,7 @@ class DataDomainManager(DeliveryMixin, SearchableAsset):
             for did in affected_domain_ids:
                 entity_domain_repo.remove_all_for_domain(db, domain_id=did)
                 # What is stored for the domain and for each cascade-deleted descendant (#1431, #1483).
-                for key, count in remove_entity_data(db, entity_type="data_domain", entity_id=did).items():
+                for key, count in remove_entity_data(db, entity_type="data_domain", entity_id=did, user=current_user_id).items():
                     removed[key] = removed.get(key, 0) + count
             # The repository.remove(db, id) should work.
             # The actual object `db_domain_to_delete` will become stale after deletion from session.

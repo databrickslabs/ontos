@@ -4186,10 +4186,10 @@ class SemanticModelsManager(SearchableAsset):
         # transaction (#1431). A subject that still has triples in another
         # collection (the same IRI loaded twice, or annotated elsewhere) keeps its.
         from src.controller.entity_data_cleanup import remove_entities_data, remove_entity_data
-        remove_entity_data(self._db, entity_type="collection", entity_id=collection_iri)
+        remove_entity_data(self._db, entity_type="collection", entity_id=collection_iri, user=deleted_by)
         remove_entities_data(
             self._db, entity_type="concept",
-            entity_ids=rdf_triples_repo.subjects_without_triples(self._db, subject_iris),
+            entity_ids=rdf_triples_repo.subjects_without_triples(self._db, subject_iris), user=deleted_by,
         )
 
         # Remove from in-memory graph
@@ -5706,7 +5706,7 @@ class SemanticModelsManager(SearchableAsset):
         # And its notes, links, documents, cost items and tags (#1431). A concept
         # migrated to another collection has moved them to its new IRI first.
         from src.controller.entity_data_cleanup import remove_entity_data
-        remove_entity_data(self._db, entity_type="concept", entity_id=concept_iri)
+        remove_entity_data(self._db, entity_type="concept", entity_id=concept_iri, user=deleted_by)
 
         # Also remove any ownership records
         for owner in existing.get("owners", []):

@@ -92,6 +92,9 @@ REMOVED = {
     'domains': 1, 'rich_texts': 1, 'links': 1, 'documents': 1, 'attachments': 1,
     'cost_items': 1, 'tags': 0,  # tag assignments are removed too (#1431); none seeded here
     'comments': 1, 'subscriptions': 1, 'quality_items': 1, 'maturity_snapshots': 1, 'semantic_links': 1,
+    # #1483 decisions: removed / ended too; none seeded here.
+    'wizard_sessions': 0, 'term_mappings': 0, 'relationships': 0,
+    'access_grants_ended': 0, 'access_requests_cancelled': 0,
 }
 
 
@@ -230,8 +233,8 @@ def test_a_cascade_asset_whose_removal_fails_midway_keeps_everything(
     other_path = _seed(db_session, 'asset', str(other.id))
     real = assets_module.remove_entity_rows
 
-    def remove_entity_rows(db, *, entity_type, entity_id):
-        result = real(db, entity_type=entity_type, entity_id=entity_id)
+    def remove_entity_rows(db, *, entity_type, entity_id, user=None):
+        result = real(db, entity_type=entity_type, entity_id=entity_id, user=user)
         if entity_id == str(broken.id):
             raise RuntimeError('removal failed after the rows were deleted')
         return result

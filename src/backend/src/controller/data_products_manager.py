@@ -1295,7 +1295,8 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
             )
 
             entity_domain_repo.remove_all_for_entity(self._db, entity_type="data_product", entity_id=product_id)
-            removed = remove_entity_data(self._db, entity_type="data_product", entity_id=product_id, ws=self._ws_client)
+            removed = remove_entity_data(self._db, entity_type="data_product", entity_id=product_id, ws=self._ws_client,
+                                         user=user)
             deleted_obj = self._repo.remove(db=self._db, id=product_id)
 
             if deleted_obj:
@@ -3327,7 +3328,8 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
         
         try:
             entity_domain_repo.remove_all_for_entity(db, entity_type="data_product", entity_id=draft_id)
-            remove_entity_data(db, entity_type="data_product", entity_id=draft_id, ws=self._ws_client)
+            remove_entity_data(db, entity_type="data_product", entity_id=draft_id, ws=self._ws_client,
+                               user=current_user)
             data_product_repo.remove(db, id=draft_id)
             db.commit()
             logger.info(f"Discarded personal draft {draft_id}")

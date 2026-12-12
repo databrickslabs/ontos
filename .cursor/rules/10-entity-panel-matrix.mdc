@@ -80,9 +80,10 @@ policy, concept, collection) calls `remove_entity_data` in
 | Decision | Tables |
 |---|---|
 | **remove** | `rich_text_metadata`, `link_metadata`, `document_metadata` (files after the commit), `metadata_attachments`, `cost_items`, `entity_tag_associations`, `comments` (ratings and the timeline too), `entity_subscriptions`, `quality_items`, `maturity_snapshots`, `entity_semantic_links` (a contract's `data_contract_schema` / `data_contract_property` links too; their `rdf_triples` rows in the transaction, the in-memory graph after the commit) |
+| **remove** (#1483 decision) | `agreement_wizard_sessions`, `term_mapping_suggestions` (a contract's schemas and properties too), `entity_relationships` with the entity as source or target (by its ontology type; an asset by its id under any asset type; a product's output ports too) |
 | **remove (by the manager)** | `entity_domain_associations` (`remove_all_for_entity`) |
-| **keep (history)** | `entity_change_log` (the delete entry carries the `removed` counts) |
-| **not decided yet (kept today)** | `access_grants` / `access_grant_requests`, `agreements` / `agreement_wizard_sessions` (keep for audit, or close / cancel?), `entity_relationships`, term mapping suggestions |
+| **end, never delete** (#1483 decision) | `access_grants`: active ones are revoked (`revoked_by` the deleting user, reason "The … was deleted"); after the commit each one goes through `AccessGrantsManager.revoke_grant`, as a manual revoke does (the `on_revoke` workflows or a notification; where `revoke_grant` also ends the grant's ODRL Agreement and queues its revocation release, that too). `access_grant_requests`: pending ones are cancelled, their approval workflows closed. The rows are the audit |
+| **keep (history)** | `entity_change_log` (the delete entry carries the `removed` counts), `agreements` (signed agreements) |
 
 A concept migrated to another collection moves its rows (`move_entity_data`) instead.
 A new kind adds one `remove_entity_data` call in its delete path; a new polymorphic

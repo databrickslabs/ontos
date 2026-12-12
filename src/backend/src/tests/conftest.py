@@ -140,6 +140,25 @@ def _fresh_lifecycle_cache():
     lifecycle_service.invalidate()
 
 
+def _no_workspace_for_group_membership():
+    raise RuntimeError('no workspace for group membership in tests')
+
+
+@pytest.fixture(autouse=True)
+def _no_group_directory():
+    """Group membership (``GroupDirectory``, #1789) reads no workspace in tests.
+
+    Its cache is per process, and its default client would wait for the fake
+    DATABRICKS_HOST to time out. A test that needs members installs its own
+    directory with ``set_group_directory``.
+    """
+    from src.common.group_membership import GroupDirectory, set_group_directory
+
+    set_group_directory(GroupDirectory(client_factory=_no_workspace_for_group_membership))
+    yield
+    set_group_directory(None)
+
+
 @pytest.fixture(scope="function", autouse=True)
 def db_session(setup_test_database): # Depends on the session-scoped setup
     """

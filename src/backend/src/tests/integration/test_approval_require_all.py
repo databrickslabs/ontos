@@ -966,8 +966,9 @@ class TestSharedTargetDecidedInReverseOrder:
         assert _decide(client, as_user, CARL, execution_id).json()['status'] == 'paused'
 
         # Round 2 is decided by Carl, so his round-2 rows leave his bell; round 1's
-        # role row (Dora's round) is still open for him, as the step still waits for Eve
-        assert _bell(client, as_user, CARL, execution_id) == {role.id: 1}
+        # role row was decided by Dora in round 1, so it is not open for him either
+        # (#1789), though the step still waits for Eve
+        assert _bell(client, as_user, CARL, execution_id) == {}
 
     @staticmethod
     def _looping_execution(client, as_user, approvers):
@@ -998,8 +999,10 @@ class TestSharedTargetDecidedInReverseOrder:
         self, client, as_user, db_session, dora_fills_round_2,
     ):
         """Isaac review of #1553: Carl decides round 2 through his own user target, so only
-        the round's shared rows leave his bell; round 1's role row, which Dora filled, stays.
-        With ``dora_fills_round_2`` the role row of round 2 is handled too, at another time."""
+        the round's shared rows record him; round 1's role row, which Dora filled, doesn't.
+        With ``dora_fills_round_2`` the role row of round 2 is handled too, at another time.
+        (Round 1's row is decided, so it is in nobody's bell any more, #1789: the round is
+        checked on the row.)"""
         role = _role_with_users(db_session, ['carl@example.com', 'dora@example.com'])
         execution_id = self._looping_execution(
             client, as_user, f'carl@example.com,eve@example.com,{role.id}',
@@ -1014,7 +1017,19 @@ class TestSharedTargetDecidedInReverseOrder:
         # Round 2: Carl approves his own user target, Eve still has to decide
         assert _decide(client, as_user, CARL, execution_id).json()['status'] == 'paused'
 
-        assert _bell(client, as_user, CARL, execution_id).get(role.id) == 1
+        from src.db_models.notifications import NotificationDb
+
+        db_session.expire_all()
+        role_rows = sorted(
+            (n for n in db_session.query(NotificationDb).filter_by(
+                action_type='workflow_approval', recipient_role_id=role.id,
+            ).all() if json.loads(n.action_payload or '{}').get('execution_id') == execution_id),
+            key=lambda n: n.created_at,
+        )
+        round_1 = json.loads(role_rows[0].action_payload)
+        assert round_1['handled_by'] == 'dora@example.com'
+        assert 'carl@example.com' not in (round_1.get('decided_by_users') or [])
+        assert _bell(client, as_user, CARL, execution_id).get(role.id) is None
 
     def test_a_member_who_decided_nothing_is_not_recorded(self, client, as_user, db_session):
         """Carl's call ends the step on a stored rejection, his role already filled by Dora:

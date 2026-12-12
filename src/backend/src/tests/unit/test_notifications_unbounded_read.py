@@ -422,11 +422,11 @@ class _FullScan:
     def __init__(self, repo):
         self._repo = repo
 
-    def get_addressed_to(self, db, *, keys, history_limit, waiting=None):
+    def get_addressed_to(self, db, *, keys, history_limit):
         return self._repo.get_multi(db, limit=10_000_000)
 
-    def paused_steps(self, db):
-        return self._repo.paused_steps(db)
+    def group_recipient_names(self, db):
+        return self._repo.group_recipient_names(db)
 
 
 class TestPrefilterNeverDropsAVisibleRow:

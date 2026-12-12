@@ -1153,52 +1153,21 @@ def _entity_owner_emails(db: Session, context: 'StepContext') -> List[str]:
     )
 
 
-def _scim_quote(value: str) -> str:
-    """``value`` as a quoted SCIM string literal (backslash and double quote escaped)."""
-    return '"' + value.replace('\\', '\\\\').replace('"', '\\"') + '"'
-
-
 def _group_member_user_names(group_names: List[str]) -> List[str]:
-    """User names of the direct members of the groups, looked up in the workspace.
+    """User names of the members of the groups, nested groups included (#1789).
 
-    The same lookup as the reviewer of a role (``ws.groups`` then ``ws.users``).
-    A group that can't be read adds nobody: the caller then falls back.
+    Read from the workspace and cached (``GroupDirectory``). A group that can't be
+    read adds nobody: the caller then falls back.
     """
-    from src.common.workspace_client import get_workspace_client
+    from src.common.group_membership import get_group_directory
 
-    try:
-        ws = get_workspace_client()
-    except Exception:
-        logger.warning("Owner groups %s not expanded: no workspace client", group_names, exc_info=True)
-        return []
-    user_names: List[str] = []
-    for group_name in group_names:
-        try:
-            groups = list(ws.groups.list(
-                filter=f'displayName eq {_scim_quote(group_name)}', attributes='members',
-            ))
-        except Exception:
-            logger.warning("Failed to look up owner group %s", group_name, exc_info=True)
-            continue
-        for group in groups[:1]:
-            for member in getattr(group, 'members', None) or []:
-                member_id = getattr(member, 'value', None)
-                if not member_id:
-                    continue
-                try:
-                    user = ws.users.get(member_id)
-                except Exception:
-                    logger.warning("Failed to resolve member of owner group %s", group_name, exc_info=True)
-                    continue
-                if user and user.user_name:
-                    user_names.append(user.user_name)
-    return user_names
+    return get_group_directory().member_user_names(group_names)
 
 
 def _with_group_owner_members(
     db: Session, entity_type: str, entity_id: str, emails: List[str],
 ) -> List[str]:
-    """``emails`` plus the direct members of the owner team's groups (#1784).
+    """``emails`` plus the members of the owner team's groups (#1784), at any depth (#1789).
 
     A group is not a user: the approval addressed to it would reach nobody, and
     ``resolve_owner_emails`` skips it. Its members are the owners instead.

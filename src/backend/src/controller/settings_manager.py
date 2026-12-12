@@ -2785,10 +2785,10 @@ class SettingsManager(ThreadBoundDb):
             user_role_ids: List[str] = []
             if user_group_set or user_email_norm:
                 all_roles = self.list_app_roles()
+                from src.controller.authorization_manager import role_matches
+
                 for role in all_roles:
-                    role_groups = set((g or '').lower() for g in (role.assigned_groups or []))
-                    role_users = set((u or '').lower() for u in (getattr(role, 'assigned_users', None) or []))
-                    if user_group_set.intersection(role_groups) or (user_email_norm and user_email_norm in role_users):
+                    if role_matches(role, user_group_set, user_email_norm):
                         user_role_ids.append(str(role.id))
 
             # Get roles requestable based on user's current roles

@@ -1,5 +1,5 @@
 import uuid
-from typing import Any, Callable, List, Optional, Dict
+from typing import Any, Callable, Dict, Iterable, List, Optional
 import json
 
 from sqlalchemy.orm import Session # Import Session for type hinting
@@ -7,11 +7,12 @@ from pydantic import ValidationError # Import for error handling
 
 from src.common.api_errors import CodedValueError
 from src.common.timestamps import utc_now
-from src.common.workflow_approvals import decided_for, is_handled
+from src.common.workflow_approvals import decided_for
 from src.models.notifications import Notification, NotificationType # Import the enum too
 # Import SettingsManager for role lookups
 from typing import TYPE_CHECKING
 if TYPE_CHECKING:
+    from src.common.group_membership import GroupDirectory
     from src.controller.settings_manager import SettingsManager
 # Import UserInfo type hint
 from src.models.users import UserInfo
@@ -64,12 +65,23 @@ class _RecipientMembership:
     The explicit forms of the workflow resolver (#1151) never name a role:
     ``user:<x>`` is only that email or username, ``group:<name>`` only the
     members of that group.
+
+    Group membership is the user's token groups, else the workspace's members of
+    the group, nested groups included (``directory``, #1789): the token names only
+    direct groups, and none when its SCIM read fails. App roles still match on the
+    token groups.
     """
 
-    def __init__(self, user_info: UserInfo, roles: List[Any], roles_loaded: bool = True):
+    def __init__(
+        self, user_info: UserInfo, roles: List[Any], roles_loaded: bool = True,
+        directory: Optional['GroupDirectory'] = None,
+    ):
         self.roles_loaded = roles_loaded
         self._groups = set(user_info.groups or [])
         self._group_names = {str(g).strip().lower() for g in self._groups}
+        # Server-side membership of groups the token doesn't name (#1789)
+        self._directory = directory
+        self._directory_checked: Dict[str, bool] = {}
         self._identities = {
             str(v).strip().lower() for v in (user_info.email, user_info.username) if v
         }
@@ -88,6 +100,8 @@ class _RecipientMembership:
         if self._groups.intersection(role.assigned_groups or []):
             return True
         users = {str(u).strip().lower() for u in (getattr(role, 'assigned_users', None) or [])}
+        # An email in ``assigned_groups`` names that user (see ``role_matches``)
+        users |= {str(g).strip().lower() for g in (role.assigned_groups or []) if g and '@' in str(g)}
         return bool(self._identities.intersection(users))
 
     def member_of(self, role: Any) -> bool:
@@ -102,8 +116,27 @@ class _RecipientMembership:
         return bool(recipient) and principal_identity(recipient) in self._identities
 
     def in_group(self, name: Optional[str]) -> bool:
-        """Whether the user is a member of the group ``name`` (ignoring case)."""
-        return bool(name) and name.strip().lower() in self._group_names
+        """Whether the user is a member of the group ``name`` (ignoring case): by the
+        token groups, else by the workspace's members of the group (any depth)."""
+        if not name or not name.strip():
+            return False
+        key = name.strip().lower()
+        if key in self._group_names:
+            return True
+        # An email is a user, not a group: a bare recipient is tried as a group name
+        if self._directory is None or '@' in key:
+            return False
+        if key not in self._directory_checked:
+            self._directory_checked[key] = self._directory.is_member(self._identities, key)
+        return self._directory_checked[key]
+
+    def add_directory_groups(self, names: Iterable[str]) -> None:
+        """Count the groups of ``names`` the user is a member of in the workspace as
+        the user's groups, so the bell's SQL prefilter selects their rows too."""
+        for name in names:
+            key = (name or '').strip().lower()
+            if key and key not in self._group_names and self.in_group(key):
+                self._group_names.add(key)
 
     def role_of(self, recipient: Optional[str], recipient_role_id: Optional[str]) -> Optional[Any]:
         """The app role a recipient names: by id, else by name (legacy). An
@@ -205,13 +238,15 @@ class NotificationsManager:
         exactly the deletes the API accepts (#675).
         """
         membership = self._membership(user_info, "notification filtering") if user_info else None
+        if membership is not None:
+            # Groups addressed by a notification that the user is in by the workspace,
+            # not by the token (nested groups, a failed SCIM read; #1789)
+            membership.add_directory_groups(self._repo.group_recipient_names(db))
         all_notifications_db = self._repo.get_addressed_to(
             db=db,
             keys=membership.recipient_keys() if membership else None,
             history_limit=BELL_HISTORY_LIMIT,
         )
-        # The paused steps, read only when a handled approval needs them (see decided_for)
-        waiting: Optional[Dict[str, str]] = None
         
         # Convert DB models to Pydantic models (handling potential errors)
         all_notifications_api: List[Notification] = []
@@ -238,13 +273,9 @@ class NotificationsManager:
                 continue
             # A role or group approval shared with others: not this user's once they
             # decided its step through another target (one decision per person, #1552).
-            # A decided approval leaves the bell once its step is decided (#1733, #1784);
-            # a shared row of a step still waiting for other approvers stays open for them
-            if n.action_type == 'workflow_approval':
-                if waiting is None and is_handled(n):
-                    waiting = self._repo.paused_steps(db)
-                if decided_for(n, user_info, waiting):
-                    continue
+            # A decided approval leaves every recipient's bell (#1733, #1784, #1789)
+            if n.action_type == 'workflow_approval' and decided_for(n, user_info):
+                continue
             # Ontos admins can delete any notification they can see
             if ontos_admin:
                 n.can_delete = True
@@ -303,12 +334,15 @@ class NotificationsManager:
 
     def _membership(self, user_info: UserInfo, purpose: str) -> _RecipientMembership:
         """The user's recipient membership, with the roles loaded once."""
+        from src.common.group_membership import get_group_directory
+
+        directory = get_group_directory()
         try:
             roles = list(self._settings_manager.list_app_roles())
         except Exception:
             logger.error("Failed to retrieve roles for %s", purpose, exc_info=True)
-            return _RecipientMembership(user_info, [], roles_loaded=False)
-        return _RecipientMembership(user_info, roles)
+            return _RecipientMembership(user_info, [], roles_loaded=False, directory=directory)
+        return _RecipientMembership(user_info, roles, directory=directory)
 
     def recipient_matcher(
         self, user_info: Optional[UserInfo],

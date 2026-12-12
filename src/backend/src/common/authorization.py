@@ -224,12 +224,13 @@ def _try_resolve_test_override(
             groups = list(sdk_info.groups or [])
             groups_source = "scim"
         except NotFound:
+            # No groups, not the email as one (#1789)
             logger.warning(
-                "Test override: SCIM lookup for %s returned NotFound; defaulting to email-as-group fallback",
+                "Test override: SCIM lookup for %s returned NotFound; no groups",
                 email,
             )
-            groups = [email]
-            groups_source = "fallback"
+            groups = []
+            groups_source = "not-found"
         except Exception:
             logger.exception(
                 "Test override: SCIM lookup for %s failed; defaulting to empty groups",

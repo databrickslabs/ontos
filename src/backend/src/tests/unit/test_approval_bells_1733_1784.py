@@ -11,7 +11,8 @@ from datetime import datetime
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
-from src.common.workflow_executor import _resolve_role_to_users, _scim_quote
+from src.common.group_membership import GroupDirectory, scim_quote, set_group_directory
+from src.common.workflow_executor import _resolve_role_to_users
 from src.controller.notifications_manager import NotificationsManager
 from src.models.notifications import Notification, NotificationType
 from src.models.users import UserInfo
@@ -114,9 +115,11 @@ def _workspace(members):
     """A workspace client whose one group has ``members`` (``{user id: user name}``)."""
     ws = MagicMock()
     ws.groups.list.return_value = [
-        SimpleNamespace(members=[SimpleNamespace(value=uid) for uid in members]),
+        SimpleNamespace(id='g-1', display_name='Product Owners', members=[
+            SimpleNamespace(value=uid, ref=f'Users/{uid}') for uid in members
+        ]),
     ]
-    ws.users.get.side_effect = lambda uid: SimpleNamespace(user_name=members[uid])
+    ws.users.get.side_effect = lambda uid: SimpleNamespace(user_name=members[uid], emails=[])
     return ws
 
 
@@ -125,12 +128,11 @@ class TestGroupOwnersAreExpanded:
     approval only when nobody resolves (the existing fallback)."""
 
     REPO = 'src.repositories.entity_owners_repository'
-    WS = 'src.common.workspace_client.get_workspace_client'
 
     def _resolve(self, db_session, role, *, owner_emails=(), groups=('Product Owners',), ws=None):
+        set_group_directory(GroupDirectory(client_factory=lambda: ws))
         with patch(f'{self.REPO}.resolve_owner_emails', return_value=list(owner_emails)), \
-                patch(f'{self.REPO}.resolve_owner_group_names', return_value=list(groups)), \
-                patch(self.WS, return_value=ws):
+                patch(f'{self.REPO}.resolve_owner_group_names', return_value=list(groups)):
             return _resolve_role_to_users(db_session, role, _owner_context())
 
     def test_a_group_owner_routes_the_approval_to_its_members(self, db_session):
@@ -162,9 +164,9 @@ class TestGroupOwnersAreExpanded:
         assert resolved == [('DataSteward', None), ('Admin', None)]
 
     def test_no_workspace_client_falls_back_to_stewards_and_admins(self, db_session):
+        # The tests' default directory has no workspace client
         with patch(f'{self.REPO}.resolve_owner_emails', return_value=[]), \
-                patch(f'{self.REPO}.resolve_owner_group_names', return_value=['Product Owners']), \
-                patch(self.WS, side_effect=RuntimeError('no client')):
+                patch(f'{self.REPO}.resolve_owner_group_names', return_value=['Product Owners']):
             resolved = _resolve_role_to_users(db_session, 'ContractApprover', _owner_context())
 
         assert resolved == [('DataSteward', None), ('Admin', None)]
@@ -190,5 +192,5 @@ class TestGroupOwnersAreExpanded:
 
 
 def test_group_names_are_quoted_for_the_scim_filter():
-    assert _scim_quote('Product Owners') == '"Product Owners"'
-    assert _scim_quote('a"b\\c') == '"a\\"b\\\\c"'
+    assert scim_quote('Product Owners') == '"Product Owners"'
+    assert scim_quote('a"b\\c') == '"a\\"b\\\\c"'

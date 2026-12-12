@@ -131,9 +131,9 @@ def resolve_owner_emails(db: Session, entity_type: str, entity_id: str) -> list[
 def resolve_owner_group_names(db: Session, entity_type: str, entity_id: str) -> list[str]:
     """Names of the groups in the owner team of a data product or contract.
 
-    Only the groups listed directly in the team: a group nested in another group
-    is not expanded. Read-only; the caller resolves the members in the identity
-    provider (``resolve_owner_emails`` skips group members, #1784).
+    Only the groups listed in the team; the caller resolves their members in the
+    workspace, nested groups included (``GroupDirectory``, #1789). Read-only
+    (``resolve_owner_emails`` skips group members, #1784).
     """
     from src.db_models.data_contracts import DataContractDb
     from src.db_models.data_products import DataProductDb

@@ -89,17 +89,6 @@ def _is_decided_approval():
     return and_(NotificationDb.action_type == 'workflow_approval', _is_decided())
 
 
-def _waiting_approval(execution_id: str, step_id: str):
-    """The approval rows of one step, paused now: the shared rows a decision of another
-    approver left open (see ``workflow_approvals.decided_for``)."""
-    payload = _without_json_whitespace(func.coalesce(NotificationDb.action_payload, ''))
-    return and_(
-        NotificationDb.action_type == 'workflow_approval',
-        payload.contains(f'"execution_id":{json.dumps(execution_id)}'),
-        payload.contains(f'"step_id":{json.dumps(step_id)}'),
-    )
-
-
 def _addressed_to(keys: Optional[RecipientKeys]):
     """Rows that may be addressed to the user: the user, a group or role they are in, or a
     broadcast. ``keys=None`` selects the rows with no recipient (no user to match)."""
@@ -154,47 +143,41 @@ class NotificationRepository(CRUDBase[NotificationDb, NotificationCreate, Notifi
 
     def get_addressed_to(
         self, db: Session, *, keys: Optional[RecipientKeys], history_limit: int,
-        waiting: Optional[Dict[str, str]] = None,
     ) -> List[NotificationDb]:
         """Rows that may be addressed to one user: the pending ones, then the history.
 
         Every pending actionable row (``action_required``, not decided yet) is returned, so an
-        approval or request never drops out of My actions or the bell. A handled approval
-        whose step is still waiting (``waiting``: ``{execution_id: step_id}``) is pending too:
-        it stays open for the other approvers. The other rows are capped at the newest
-        ``history_limit``; decided approvals are not in that history at all (the bell drops
-        them, #1733), so they can't use up its cap. Each part is newest first (``id`` breaks a
-        tie); the split only serves the cap: the manager orders the whole list newest first,
-        and no client relies on pending rows coming first (My actions selects them by type,
-        the bell lists by date). ``keys=None``: the rows with no recipient.
+        approval or request never drops out of My actions or the bell. The other rows are
+        capped at the newest ``history_limit``; decided approvals are not in that history at
+        all (the bell drops them, #1733), so they can't use up its cap. Each part is newest
+        first (``id`` breaks a tie); the split only serves the cap: the manager orders the
+        whole list newest first, and no client relies on pending rows coming first (My
+        actions selects them by type, the bell lists by date). ``keys=None``: the rows with
+        no recipient.
         """
         visible = _addressed_to(keys)
         newest_first = (NotificationDb.created_at.desc(), NotificationDb.id.desc())
-        if waiting is None:
-            waiting = self.paused_steps(db)
-        pending_clauses = [_is_pending_actionable()] + [
-            _waiting_approval(execution_id, step_id)
-            for execution_id, step_id in (waiting or {}).items()
-        ]
         pending = db.query(NotificationDb).filter(
-            visible, or_(*pending_clauses),
+            visible, _is_pending_actionable(),
         ).order_by(*newest_first).all()
         history = db.query(NotificationDb).filter(
             visible, not_(_is_pending_actionable()), not_(_is_decided_approval()),
         ).order_by(*newest_first).limit(history_limit).all()
         return pending + history
 
-    def paused_steps(self, db: Session) -> Dict[str, str]:
-        """The paused executions and the step each waits at: ``{execution_id: step_id}``.
+    def group_recipient_names(self, db: Session) -> List[str]:
+        """The groups notifications are addressed to (``group:<name>``), each once.
 
-        One query for the whole bell: the paused executions are few, the approvals many.
+        The bell asks the workspace whether the user is in them (#1789): the token's
+        groups name only the user's direct groups.
         """
-        from src.db_models.process_workflows import WorkflowExecutionDb
-
-        rows = db.query(WorkflowExecutionDb.id, WorkflowExecutionDb.current_step_id).filter(
-            WorkflowExecutionDb.status == 'paused'
-        ).all()
-        return {execution_id: step_id for execution_id, step_id in rows if step_id}
+        rows = db.query(NotificationDb.recipient).filter(
+            func.lower(NotificationDb.recipient).like('group:%'),
+        ).distinct().all()
+        names = {
+            row[0][len('group:'):].strip() for row in rows if row[0] and row[0][len('group:'):].strip()
+        }
+        return sorted(names, key=str.lower)
 
     def pending_approvals_not_marked(self, db: Session, marker: str) -> List[NotificationDb]:
         """The pending ``workflow_approval`` rows whose payload has no ``marker`` key yet.

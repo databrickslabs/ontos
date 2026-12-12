@@ -174,6 +174,9 @@ from src.common.api_errors import CodedValueError
 from src.common.odcs_api_version import (
     check_api_version_change, checked_api_version, normalized_api_version,
 )
+# What an admin's own deploy decision went past, as the audit entry and the change log
+# record it (``overridden``): the same value as for access requests
+from src.controller.access_grants_manager import OVERRIDE_SELF_APPROVAL
 
 logger = get_logger(__name__)
 
@@ -7126,7 +7129,8 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
 
         The request goes to the Admin role, which its requester may hold; their
         own decision is refused, as owner approvals on the workflow side
-        (``own_owner_approval``). Email and username compare case-insensitively.
+        (``own_owner_approval``), unless they may waive separation of duties
+        (the route decides). Email and username compare case-insensitively.
         """
         if not user_info:
             return False
@@ -7149,7 +7153,8 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
         decision: str,
         execute_deployment: bool = False,
         message: Optional[str] = None,
-        current_user: Optional[str] = None
+        current_user: Optional[str] = None,
+        self_approval_override: bool = False,
     ) -> dict:
         """Handle a deploy request decision (approve/deny).
 
@@ -7167,6 +7172,9 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
             execute_deployment: Ignored (see above)
             message: Optional approver message
             current_user: Username handling deploy request
+            self_approval_override: The approver decides their own request (an
+                admin waiving separation of duties; the route checks who may).
+                The change log entry records it as ``override``.
 
         Returns:
             Dict with message and, when ``execute_deployment`` was set, warnings
@@ -7270,20 +7278,26 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
         
         # Change log entry
         from src.controller.change_log_manager import change_log_manager
+        summary = f"Deploy {decision} by {approver_email}"
+        if self_approval_override:
+            summary += " (own request, admin override)"
+        details = {
+            "approver_email": approver_email,
+            "decision": decision,
+            "execute_deployment": execute_deployment,
+            "message": message,
+            "timestamp": now.isoformat(),
+            "summary": summary + (f": {message}" if message else ""),
+        }
+        if self_approval_override:
+            details.update({"override": True, "overridden": [OVERRIDE_SELF_APPROVAL]})
         change_log_manager.log_change_with_details(
             db,
             entity_type="data_contract",
             entity_id=contract_id,
             action=f"deploy_{decision}",
             username=current_user,
-            details={
-                "approver_email": approver_email,
-                "decision": decision,
-                "execute_deployment": execute_deployment,
-                "message": message,
-                "timestamp": now.isoformat(),
-                "summary": f"Deploy {decision} by {approver_email}" + (f": {message}" if message else ""),
-            },
+            details=details,
         )
         
         return result

@@ -273,8 +273,8 @@ class TestCommentAudienceWithoutAuthorizationManager:
         assert manager._resolve_viewer_role_ids(["g"], "applied-role", ["role-1"]) == set()
 
 
-class TestAdminTeamOverrideBackfill:
-    """The Admin Team seeded before the Admin role existed gets its override on a later startup."""
+class TestAdminTeamSeeding:
+    """The Admin Team is seeded only once the Admin role exists, so its entries carry the override."""
 
     def _settings_manager(self, db_session, tmp_path):
         from src.common.config import Settings
@@ -282,50 +282,38 @@ class TestAdminTeamOverrideBackfill:
 
         settings = Settings(
             _env_file=None, DATABRICKS_HOST="https://test.example.com", DATABRICKS_WAREHOUSE_ID="wh",
-            APP_AUDIT_LOG_DIR=str(tmp_path), ENV="TEST",
+            APP_AUDIT_LOG_DIR=str(tmp_path), ENV="TEST", APP_ADMIN_DEFAULT_GROUPS='["admins", "ops"]',
         )
         return SettingsManager(db=db_session, settings=settings, workspace_client=None)
 
-    def _seeded(self, db_session, team, identifier, role=None, added_by="system@startup.ucapp"):
-        member = TeamMemberDb(
-            id=str(uuid.uuid4()), team_id=team.id, member_type="group", member_identifier=identifier,
-            app_role_override_id=role.id if role else None, added_by=added_by,
-        )
-        db_session.add(member)
-        db_session.flush()
-        db_session.refresh(member)
-        return member
+    def _clear(self, db_session):
+        from src.db_models.projects import ProjectDb
 
-    def test_seeded_entries_without_override_get_the_admin_role(self, db_session, roles, tmp_path):
-        team = _team(db_session, f"admin-team-{uuid.uuid4().hex[:6]}")
-        seeded = self._seeded(db_session, team, "admins")
-        by_hand = self._seeded(db_session, team, "ops", added_by="someone@example.com")
-
-        count = self._settings_manager(db_session, tmp_path)._backfill_admin_team_override(team.id)
-
-        assert count == 1
-        assert seeded.app_role_override_id == roles.admin.id
-        assert by_hand.app_role_override_id is None
-
-    def test_an_override_cleared_after_seeding_stays_cleared(self, db_session, roles, tmp_path):
-        team = _team(db_session, f"admin-team-{uuid.uuid4().hex[:6]}")
-        cleared = self._seeded(db_session, team, "admins")
-        cleared.updated_at = cleared.created_at.replace(year=cleared.created_at.year + 1)
+        db_session.query(ProjectDb).filter(ProjectDb.name == "Admin Project").delete()
+        team = db_session.query(TeamDb).filter(TeamDb.name == "Admin Team").first()
+        if team is not None:
+            db_session.query(TeamMemberDb).filter(TeamMemberDb.team_id == team.id).delete()
+            db_session.delete(team)
         db_session.flush()
 
-        count = self._settings_manager(db_session, tmp_path)._backfill_admin_team_override(team.id)
+    def test_without_the_admin_role_nothing_is_seeded_yet(self, db_session, tmp_path):
+        self._clear(db_session)
+        db_session.query(AppRoleDb).filter(AppRoleDb.name == "Admin").delete()
+        db_session.flush()
 
-        assert count == 0
-        assert cleared.app_role_override_id is None
+        self._settings_manager(db_session, tmp_path).ensure_default_team_and_project()
 
-    def test_without_an_admin_role_nothing_changes(self, db_session, tmp_path):
-        team = _team(db_session, f"admin-team-{uuid.uuid4().hex[:6]}")
-        seeded = self._seeded(db_session, team, "admins")
+        assert db_session.query(TeamDb).filter(TeamDb.name == "Admin Team").count() == 0
 
-        count = self._settings_manager(db_session, tmp_path)._backfill_admin_team_override(team.id)
+    def test_with_the_admin_role_the_groups_get_its_override(self, db_session, roles, tmp_path):
+        self._clear(db_session)
 
-        assert count == 0
-        assert seeded.app_role_override_id is None
+        self._settings_manager(db_session, tmp_path).ensure_default_team_and_project()
+
+        team = db_session.query(TeamDb).filter(TeamDb.name == "Admin Team").one()
+        members = db_session.query(TeamMemberDb).filter(TeamMemberDb.team_id == team.id).all()
+        assert sorted(m.member_identifier for m in members) == ["admins", "ops"]
+        assert {m.app_role_override_id for m in members} == {roles.admin.id}
 
 
 def test_a_legacy_role_name_token_resolves_without_a_settings_manager(db_session, roles):

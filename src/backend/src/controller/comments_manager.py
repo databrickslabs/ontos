@@ -239,6 +239,8 @@ class CommentsManager:
         if user_email or viewer_role_ids:
             try:
                 already_visible_ids = {getattr(c, 'id', None) for c in visible_comments}
+                # One lookup per legacy role name for the whole list, not per token
+                legacy_role_ids: dict = {}
                 for c in all_comments:
                     if getattr(c, 'id', None) in already_visible_ids:
                         continue
@@ -260,7 +262,9 @@ class CommentsManager:
                         for token in aud_tokens:
                             if token.startswith("role:"):
                                 role_name = token[len("role:"):]
-                                resolved_id = self._resolve_legacy_role_name_to_id(role_name, db)
+                                if role_name not in legacy_role_ids:
+                                    legacy_role_ids[role_name] = self._resolve_legacy_role_name_to_id(role_name, db)
+                                resolved_id = legacy_role_ids[role_name]
                                 if resolved_id and resolved_id in viewer_role_ids:
                                     matched = True
                                     break

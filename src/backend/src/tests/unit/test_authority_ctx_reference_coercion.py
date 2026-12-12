@@ -3,6 +3,8 @@
 A request value "1234" is evaluated as 1234. A reference to a stored ["1234"] (or "1234")
 must match it too, or a prohibition on the reference fails open.
 """
+import inspect
+
 import pytest
 
 from src.common import authority_rule as arule
@@ -10,7 +12,10 @@ from src.common.compliance_dsl import evaluate_rule_strict
 
 
 def _holds(constraint, request, params):
-    obj = arule.evaluation_object(request, params)
+    # ``policy_ref`` is required from the policy stack on; the coercion is the same either way.
+    extra = {"policy_ref": arule.UNCITED_POLICY_REF} if "policy_ref" in inspect.signature(
+        arule.evaluation_object).parameters else {}
+    obj = arule.evaluation_object(request, params, **extra)
     return evaluate_rule_strict("ASSERT " + arule.constraint_expression(constraint), obj).passed
 
 

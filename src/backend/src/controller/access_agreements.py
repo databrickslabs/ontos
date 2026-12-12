@@ -315,8 +315,22 @@ class AgreementService:
                          and not any(x.get("policy_uid") in uids for x in g.sources or [])]
             scoped = uc.GrantDiff(remove=mine("remove"), untrack=mine("untrack"), update=resourced)
         else:
-            scoped = uc.GrantDiff(add=mine("add"), update=mine("update"))
-        if scoped.empty:
+            adds = mine("add")
+            # Pending restrictions (masks, row filters) of other policies on the securables this Agreement grants ship
+            # with it — first, and a failed create withholds the grants — never after it (#1196 review). Creating a
+            # restriction early is the safe direction; dropping one still needs a reviewed policy release.
+            granted = {g.securable_name.lower() for g in adds if g.securable_type != uc.ABAC_POLICY}
+            have = {g.key for g in adds}
+
+            def restricts(g: uc.UCGrant) -> bool:
+                on = str((g.spec or {}).get("on_securable_fullname") or "").lower()
+                return g.securable_type == uc.ABAC_POLICY and bool(on) and any(
+                    n == on or n.startswith(on + ".") or on.startswith(n + ".") for n in granted)
+            pending = [g for g in (uc.UCGrant.from_dict(d) for d in changes.get("add") or [])
+                       if g.key not in have and restricts(g)]
+            scoped = uc.GrantDiff(add=sorted(adds + pending, key=lambda g: g.key), update=mine("update"))
+        if scoped.empty or (not revoke and not any(g.securable_type != uc.ABAC_POLICY for g in scoped.add)
+                            and not scoped.update):
             return None
         out = scoped.to_dict()
         out["sql"] = target.adapter.render_sql(scoped, target)

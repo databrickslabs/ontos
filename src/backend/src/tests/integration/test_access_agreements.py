@@ -375,3 +375,30 @@ def test_a_runbook_confirmed_after_the_grant_ended_is_revoked(product, db_sessio
     out = rm.revoke_expired(db_session, "uc", "system", _delivery(grants))  # the queued revocation ships
     assert out is not None and out.status == "applied"
     assert not any(x["securable_name"] == "main.sales.orders" for x in rm.ledger(db_session, "uc"))
+
+
+def test_an_agreement_release_ships_pending_masks_on_what_it_grants(product, db_session: Session, monkeypatch):
+    """#1196 review: a Set policy masks pii for contractors on main.sales, not delivered yet. An Agreement for
+    contractors on main.sales.orders shipped its grant auto-approved, and the mask waited for a policy release."""
+    from src.common.odrl_compiler import AbacConfig
+    from src.common import uc_policy_adapter as uc
+    from src.controller import access_policy_releases_manager as arm
+    from src.controller.access_policies_manager import KIND_POLICY
+    from src.models.access_policies import AccessPolicyCreate
+    monkeypatch.setattr(arm, "abac_config", lambda: AbacConfig(mask_function="gov.abac.mask"))
+    policies = AccessPoliciesManager(attribute_sources=[])
+
+    def active(name, policy_type, rules):
+        row = policies.create(db_session, KIND_POLICY, AccessPolicyCreate(name=name, policy_type=policy_type, rules=rules), ADMIN)
+        for st, who in (("under_review", ADMIN), ("approved", "steward@example.com"), ("active", "steward@example.com")):
+            policies.change_status(db_session, KIND_POLICY, row.id, st, who)
+        return row
+    active("Mask pii", "Set", {"prohibition": [{"target": "uc:main.sales", "action": "read", "assignee": "group:contractors",
+                                                "constraint": [{"leftOperand": "ontos:columnTag", "operator": "eq",
+                                                                "rightOperand": "pii=ssn"}]}]})
+    deal = active("Contractors deal", "Agreement", {"permission": [
+        {"target": "uc:main.sales.orders", "action": "read", "assignee": "group:contractors", "assigner": f"user:{ADMIN}"}]})
+    rel = AgreementService(policies).prepare_release(db_session, [deal], ADMIN)
+    kinds = {(g["securable_type"], g["privilege"]) for g in rel.changes["add"]}
+    assert ("table", "SELECT") in kinds and (uc.ABAC_POLICY, "COLUMN_MASK") in kinds
+    assert rel.changes["sql"][0].startswith("CREATE POLICY")  # the restriction goes first

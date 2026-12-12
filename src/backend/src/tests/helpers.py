@@ -405,9 +405,17 @@ def private_backend_copy(dest):
         skipped = {'__pycache__'} | {n for n in names if n.endswith(('.pyc', '.pyo'))}
         return skipped | {n for n in names if Path(directory) / n in runtime_dirs}
 
+    def _copy(src, dst):
+        # Another directory a test rewrites meanwhile: a file listed but gone
+        # by the time it is read is not part of the package either.
+        try:
+            shutil.copy2(src, dst)
+        except FileNotFoundError:
+            pass
+
     dest = Path(dest)
-    shutil.copytree(package_dir, dest / 'src', ignore=_ignore)
-    shutil.copytree(backend_dir / 'alembic', dest / 'alembic', ignore=_ignore)
+    shutil.copytree(package_dir, dest / 'src', ignore=_ignore, copy_function=_copy)
+    shutil.copytree(backend_dir / 'alembic', dest / 'alembic', ignore=_ignore, copy_function=_copy)
     return dest / 'src'
 
 

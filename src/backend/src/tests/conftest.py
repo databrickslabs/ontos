@@ -164,13 +164,14 @@ def db_session(setup_test_database): # Depends on the session-scoped setup
     yield db
 
     # Cleanup
-    db.close()
-    transaction.rollback()
-    connection.close()
-    _remove_rows_that_escaped_the_rollback()
-
-    # Remove the override after the test
-    app.dependency_overrides.pop(get_db, None)
+    try:
+        db.close()
+        transaction.rollback()
+        connection.close()
+        _remove_rows_that_escaped_the_rollback()
+    finally:
+        # Remove the override after the test
+        app.dependency_overrides.pop(get_db, None)
 
 
 def _remove_rows_that_escaped_the_rollback():

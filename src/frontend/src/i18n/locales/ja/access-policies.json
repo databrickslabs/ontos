@@ -498,7 +498,7 @@
     "expiring_outside_scope": "期限付きの付与 {{count}} 件がターゲットのスコープ外にあります。期限が切れて取り消されるまで、ここで追跡され続けます",
     "foreign_target": "{{rule}}: {{target}} は Unity Catalog または Snowflake のセキュリティ対象ではないため、スキップしました",
     "inheritance": "継承: {{detail}}",
-    "ledger_changed": "このリリースのコンパイル後に付与台帳が変更されており、このままではレビューされていない変更が配信されます — 下書きに戻して再コンパイルしてください",
+    "ledger_changed": "このリリースの承認後にポリシーまたは付与台帳が変更されており、このままでは承認されていない変更が配信されます — 下書きに戻して再コンパイルしてください",
     "live_grants_unreadable": "{{system}} からライブの付与をまだ読み取れません",
     "logical_empty": "論理制約 '{{operator}}' には少なくとも1つのオペランドが必要です",
     "mask_overridden": "{{rule}}: ポリシー自身の許可がマスクを上書きします（conflict=perm）",
@@ -572,7 +572,9 @@
     "used_by_active": "アクティブなポリシーからまだ使用されています（先に非推奨にするか、参照先を変更してください）: {{names}}",
     "version_exists": "バージョン {{version}} はこのファミリーにすでに存在します",
     "parent_not_active": "親ポリシー {{parent}} に有効なバージョンがありません。先に有効化するか、継承を外してください",
-    "connection_user_names_collide": "user_names に大文字小文字だけが異なるプリンシパル、または同じ Snowflake NAME を指す 2 つのプリンシパルがあります。プリンシパルごとに別の NAME を割り当ててください"
+    "connection_user_names_collide": "user_names に大文字小文字だけが異なるプリンシパル、または同じ Snowflake NAME を指す 2 つのプリンシパルがあります。プリンシパルごとに別の NAME を割り当ててください",
+    "release_changed": "このリリースは承認後に変更されました — 下書きに戻し、再コンパイルして、もう一度レビューしてください",
+    "release_not_approved": "このリリースには承認内容の記録がありません — 下書きに戻し、再コンパイルして、もう一度レビューしてください"
   },
   "profile": {
     "actions": {

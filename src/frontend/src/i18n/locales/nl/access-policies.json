@@ -498,7 +498,7 @@
     "expiring_outside_scope": "{{count}} tijdgebonden recht(en) vallen buiten het bereik van het doel; ze blijven hier gevolgd totdat ze verlopen en worden ingetrokken",
     "foreign_target": "{{rule}}: {{target}} is geen Unity Catalog- of Snowflake-securable — overgeslagen",
     "inheritance": "Overerving: {{detail}}",
-    "ledger_changed": "Het Grant-register is gewijzigd sinds deze release is gecompileerd en de release zou nu onbeoordeelde wijzigingen opleveren — zet hem terug naar concept en compileer opnieuw",
+    "ledger_changed": "Het beleid of het toekenningsregister is gewijzigd sinds deze release is goedgekeurd, en de release zou nu niet-goedgekeurde wijzigingen uitleveren — zet hem terug naar concept en compileer opnieuw",
     "live_grants_unreadable": "Live rechten kunnen nog niet vanaf {{system}} worden gelezen",
     "logical_empty": "De logische beperking '{{operator}}' heeft minstens één operand nodig",
     "mask_overridden": "{{rule}}: de eigen machtiging van het beleid heeft voorrang op het masker (conflict=perm)",
@@ -572,7 +572,9 @@
     "used_by_active": "Nog in gebruik door actief beleid (verouder of herkoppel het eerst): {{names}}",
     "version_exists": "Versie {{version}} bestaat al in deze familie",
     "parent_not_active": "Het bovenliggende beleid {{parent}} heeft geen actieve versie — activeer het eerst of erf er niet meer van",
-    "connection_user_names_collide": "user_names bevat principals die alleen in hoofdletters verschillen, of twee principals op dezelfde Snowflake-NAME — koppel elk principal aan zijn eigen NAME"
+    "connection_user_names_collide": "user_names bevat principals die alleen in hoofdletters verschillen, of twee principals op dezelfde Snowflake-NAME — koppel elk principal aan zijn eigen NAME",
+    "release_changed": "Deze release is na de goedkeuring gewijzigd — zet hem terug naar concept, compileer opnieuw en laat hem opnieuw beoordelen",
+    "release_not_approved": "Van deze release is niet vastgelegd wat er is goedgekeurd — zet hem terug naar concept, compileer opnieuw en laat hem opnieuw beoordelen"
   },
   "profile": {
     "actions": {

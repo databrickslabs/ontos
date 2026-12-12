@@ -498,7 +498,7 @@
     "expiring_outside_scope": "{{count}} time-bound grant(s) are outside the target's scope; they stay tracked here until they expire and are revoked",
     "foreign_target": "{{rule}}: {{target}} is not a Unity Catalog or Snowflake securable — skipped",
     "inheritance": "Inheritance: {{detail}}",
-    "ledger_changed": "The Grant Ledger changed since this release was compiled and the release would now ship unreviewed changes — send it back to draft and recompile",
+    "ledger_changed": "The policies or the Grant Ledger changed since this release was approved and it would now ship unapproved changes — send it back to draft and recompile",
     "live_grants_unreadable": "Live grants can't be read from {{system}} yet",
     "logical_empty": "Logical constraint '{{operator}}' needs at least one operand",
     "mask_overridden": "{{rule}}: the policy's own permission overrides the mask (conflict=perm)",
@@ -572,7 +572,9 @@
     "used_by_active": "Still used by active policies (deprecate or re-point them first): {{names}}",
     "version_exists": "Version {{version}} already exists in this family",
     "parent_not_active": "Parent policy {{parent}} has no active version — activate it first, or stop inheriting from it",
-    "connection_user_names_collide": "user_names has principals that differ only in case, or two principals on one Snowflake NAME — map each principal to its own NAME"
+    "connection_user_names_collide": "user_names has principals that differ only in case, or two principals on one Snowflake NAME — map each principal to its own NAME",
+    "release_changed": "This release changed after it was approved — send it back to draft, recompile and review it again",
+    "release_not_approved": "This release has no record of what was approved — send it back to draft, recompile and review it again"
   },
   "profile": {
     "actions": {

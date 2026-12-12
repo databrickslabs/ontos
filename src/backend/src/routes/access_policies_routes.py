@@ -394,10 +394,12 @@ def recompile_release(release_id: str, db: DBSessionDep, current_user: AuditCurr
 
 @router.post("/releases/{release_id}/status")
 async def change_release_status(release_id: str, request: Request, db: DBSessionDep, current_user: AuditCurrentUserDep,
-                                payload: StatusChangeRequest = Body(...), _: bool = _WRITE):
+                                payload: StatusChangeRequest = Body(...),
+                                delivery_service: Any = Depends(get_delivery_service), _: bool = _WRITE):
     try:
         row = releases.change_status(db, release_id, payload.status, _email(current_user), payload.comment,
-                                     is_admin=await _is_admin(request, current_user))
+                                     is_admin=await _is_admin(request, current_user),
+                                     resolve_object_kind=_kind_resolver(delivery_service))
     except AccessPolicyError as e:
         raise _http(e)
     return releases.to_read_dict(row)
@@ -409,7 +411,8 @@ def deliver_release(release_id: str, db: DBSessionDep, current_user: AuditCurren
                           delivery_service: Any = Depends(get_delivery_service), _: bool = _ADMIN):
     """Ship an approved release through the chosen Delivery Modes."""
     try:
-        row = releases.deliver(db, release_id, _email(current_user), delivery_service, payload.modes)
+        row = releases.deliver(db, release_id, _email(current_user), delivery_service, payload.modes,
+                               resolve_object_kind=_kind_resolver(delivery_service))
     except (AccessPolicyError, ValueError) as e:
         raise _http(e if isinstance(e, AccessPolicyError) else AccessPolicyError(
             str(e), code="delivery_failed", params={"reason": str(e)}))

@@ -201,6 +201,8 @@ class AccessPolicyReleaseDb(Base):
 
     plan = Column(JSON, nullable=False, default=dict)  # {"grants": [...], "ir": {...}}
     changes = Column(JSON, nullable=False, default=dict)  # {"add": [...], "remove": [...], "update": [...]}
+    # Policy releases: the changes as approved. Delivery ships only a subset of them (v10_release_approved_changes).
+    approved_changes = Column(JSON, nullable=True)
     issues = Column(JSON, nullable=False, default=list)
     source_policies = Column(JSON, nullable=False, default=list)
     ledger_fingerprint = Column(String, nullable=True)

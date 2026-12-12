@@ -498,7 +498,7 @@
     "expiring_outside_scope": "{{count}} octroi(s) à durée limitée sont hors du périmètre de la cible ; ils restent suivis ici jusqu'à leur expiration, puis sont révoqués",
     "foreign_target": "{{rule}} : {{target}} n'est pas un sécurisable Unity Catalog ou Snowflake — ignoré",
     "inheritance": "Héritage : {{detail}}",
-    "ledger_changed": "Le registre des octrois a changé depuis la compilation de cette release, qui livrerait désormais des modifications non révisées — renvoyez-la en brouillon et recompilez",
+    "ledger_changed": "Les politiques ou le registre des accès ont changé depuis l'approbation de cette version, qui livrerait maintenant des changements non approuvés — renvoyez-la en brouillon et recompilez-la",
     "live_grants_unreadable": "Les octrois réels ne peuvent pas encore être lus depuis {{system}}",
     "logical_empty": "La contrainte logique '{{operator}}' nécessite au moins un opérande",
     "mask_overridden": "{{rule}} : la permission propre à la politique prévaut sur le masque (conflict=perm)",
@@ -572,7 +572,9 @@
     "used_by_active": "Encore utilisé par des politiques actives (rendez-les obsolètes ou redirigez-les d'abord) : {{names}}",
     "version_exists": "La version {{version}} existe déjà dans cette famille",
     "parent_not_active": "La politique parente {{parent}} n'a pas de version active — activez-la d'abord, ou cessez d'en hériter",
-    "connection_user_names_collide": "user_names contient des principals qui ne diffèrent que par la casse, ou deux principals sur un même NAME Snowflake — associez à chaque principal son propre NAME"
+    "connection_user_names_collide": "user_names contient des principals qui ne diffèrent que par la casse, ou deux principals sur un même NAME Snowflake — associez à chaque principal son propre NAME",
+    "release_changed": "Cette version a changé après son approbation — renvoyez-la en brouillon, recompilez-la et faites-la relire",
+    "release_not_approved": "Cette version ne garde aucune trace de ce qui a été approuvé — renvoyez-la en brouillon, recompilez-la et faites-la relire"
   },
   "profile": {
     "actions": {

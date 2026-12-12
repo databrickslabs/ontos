@@ -435,3 +435,84 @@ def test_a_revocation_that_raises_is_recorded_and_the_sweep_returns(policies, rm
     again = rm.revoke_expired(db_session, "uc", "system", Delivery([DeliveryMode.DIRECT], FakeGrants()),
                               now=datetime(2099, 1, 3, tzinfo=timezone.utc))
     assert again.id == row.id and again.status == "applied" and _active_selects(rm, db_session) == []
+
+
+# ------------------------------------------------------------ deliver only what was approved (#1085 / #1193 review)
+
+class FailAll(FakeGrants):
+    def apply_grant(self, data, dry_run=False):
+        super().apply_grant(data, dry_run)
+        return {"success": False, "error": "PERMISSION_DENIED"}
+
+
+def test_redelivering_a_failed_release_of_a_deprecated_policy_ships_nothing(policies, rm, db_session: Session):
+    """#1085 probe: a failed release whose policy had been deprecated was re-delivered and its grants applied."""
+    p = _active_policy(policies, db_session, SALES)
+    r = _approved_release(rm, db_session)
+    rm.deliver(db_session, r.id, ADMIN, Delivery([DeliveryMode.DIRECT], FailAll()))
+    assert rm.require(db_session, r.id).status == "failed" and rm.ledger(db_session, "uc") == []
+    policies.change_status(db_session, KIND_POLICY, p.id, "deprecated", AUTHOR)
+    grants = FakeGrants()
+    out = rm.deliver(db_session, r.id, ADMIN, Delivery([DeliveryMode.DIRECT], grants))
+    assert [c for c in grants.calls if c[0] == "grant"] == [] and rm.ledger(db_session, "uc") == []
+    assert out.changes.get("add") == []  # re-based onto the current (empty) compile
+
+
+def test_a_policy_edited_after_approval_is_not_delivered(policies, rm, db_session: Session):
+    p = _active_policy(policies, db_session, SALES)
+    r = _approved_release(rm, db_session)
+    v2 = policies.create_new_version(db_session, KIND_POLICY, p.id, "2.0.0", "wider", AUTHOR)
+    from src.models.access_policies import AccessPolicyUpdate
+    policies.update(db_session, KIND_POLICY, v2.id, AccessPolicyUpdate(rules={"permission": [
+        {"target": "uc:main.sales", "action": "read", "assignee": "group:everyone-in-sales"}]}), AUTHOR)
+    for st, who in (("under_review", AUTHOR), ("approved", APPROVER), ("active", APPROVER)):
+        policies.change_status(db_session, KIND_POLICY, v2.id, st, who)
+    grants = FakeGrants()
+    with pytest.raises(AccessPolicyError) as e:
+        rm.deliver(db_session, r.id, ADMIN, Delivery([DeliveryMode.DIRECT], grants))
+    assert e.value.code == "ledger_changed" and grants.calls == []
+
+
+def test_a_rebase_never_drops_an_approved_expiry(policies, rm, db_session: Session):
+    """#1193 review: the subset check ignored the expiry of add rows, so a re-base shipped a grant with none."""
+    timed = {"permission": [{"target": "uc:main.sales.orders", "action": "read", "assignee": "group:hr",
+                             "constraint": [{"leftOperand": "dateTime", "operator": "lteq",
+                                             "rightOperand": "2099-12-01T00:00:00Z"}]}]}
+    p = _active_policy(policies, db_session, timed)
+    r = _approved_release(rm, db_session)
+    v2 = policies.create_new_version(db_session, KIND_POLICY, p.id, "2.0.0", "no expiry", AUTHOR)
+    from src.models.access_policies import AccessPolicyUpdate
+    policies.update(db_session, KIND_POLICY, v2.id, AccessPolicyUpdate(rules={"permission": [
+        {"target": "uc:main.sales.orders", "action": "read", "assignee": "group:hr"}]}), AUTHOR)
+    for st, who in (("under_review", AUTHOR), ("approved", APPROVER), ("active", APPROVER)):
+        policies.change_status(db_session, KIND_POLICY, v2.id, st, who)
+    with pytest.raises(AccessPolicyError) as e:
+        rm.deliver(db_session, r.id, ADMIN, Delivery([DeliveryMode.DIRECT], FakeGrants()))
+    assert e.value.code == "ledger_changed"
+    assert rm.ledger(db_session, "uc") == []
+
+
+def test_a_release_changed_after_approval_is_refused(policies, rm, db_session: Session):
+    _active_policy(policies, db_session, SALES)
+    r = _approved_release(rm, db_session)
+    extra = {**r.changes["add"][0], "principal": "mallory@example.com"}
+    r.changes = {**r.changes, "add": r.changes["add"] + [extra]}
+    db_session.flush()
+    grants = FakeGrants()
+    with pytest.raises(AccessPolicyError) as e:
+        rm.deliver(db_session, r.id, ADMIN, Delivery([DeliveryMode.DIRECT], grants))
+    assert e.value.code == "release_changed" and grants.calls == []
+
+
+def test_approval_and_delivery_resolve_object_kinds_like_the_compile(policies, rm, db_session: Session):
+    """#1193 review: the re-base compiled without the object-kind resolver, so a volume read as a table (409)."""
+    _active_policy(policies, db_session, {"permission": [
+        {"target": "uc:main.files.raw", "action": "read", "assignee": "group:hr"}]})
+    kinds = lambda name: "volume" if name == "main.files.raw" else None  # noqa: E731
+    r = rm.create_release(db_session, "uc", AUTHOR, resolve_object_kind=kinds)
+    assert {g["securable_type"] for g in r.changes["add"] if g["securable_name"] == "main.files.raw"} == {"volume"}
+    rm.change_status(db_session, r.id, "under_review", AUTHOR)
+    rm.change_status(db_session, r.id, "approved", APPROVER, resolve_object_kind=kinds)
+    out = rm.deliver(db_session, r.id, ADMIN, Delivery([DeliveryMode.DIRECT], FakeGrants()), resolve_object_kind=kinds)
+    assert out.status == "applied"
+    assert {x["securable_type"] for x in rm.ledger(db_session, "uc") if x["securable_name"] == "main.files.raw"} == {"volume"}

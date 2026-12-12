@@ -151,6 +151,21 @@ UC tag `pii`, so a rule that covers both app entities and tables names the tag
 the way each one stores it. A tag without a value has the value `True`. See [Table and View Tags and
 Lineage](#table-and-view-tags-and-lineage) for where the tags come from.
 
+### Column Tag Functions
+- `COLUMNS_WITHOUT_TAG_COUNT(key)` - Number of the table's columns without the governed tag `key`
+- `TAGGED_COLUMN_COUNT(key)` - Number of the table's columns with the governed tag `key`
+
+```
+MATCH (t:table) ASSERT COLUMNS_WITHOUT_TAG_COUNT('data_classification') = 0
+MATCH (t:table) WHERE TAGGED_COLUMN_COUNT('pii') > 0 ASSERT HAS_TAG('contains_pii')
+```
+
+For Unity Catalog tables and views, in compliance runs. `key` is the column tag's key as Unity
+Catalog stores it, as for `HAS_TAG`; a tag without a value counts. See [Table and View Tags
+and Lineage](#table-and-view-tags-and-lineage) for where the column tags come from. When they
+weren't read for an object (other entity types, an asset's maturity gates), both functions are
+`null`, so a comparison such as `= 0` is false: the rule doesn't pass on tags nobody read.
+
 `TAG(key)` is `null` on an entity without that tag, and `null != ''` is true: `ASSERT
 TAG('data_classification') != ''` passes every untagged entity, and an entity with the tag
 but no value (`True`) as well. To require a tag, use `HAS_TAG('data_classification')`; to
@@ -570,7 +585,11 @@ past that, the fields are not read (reason `budget_exceeded`). A policy run spen
 and the one running are not waited for (reason `timed_out`):
 
 - `tags` - The table's governed tags as `{key: value}`, read with `HAS_TAG` / `TAG`. Source:
-  `system.information_schema.table_tags`. Column tags are not read
+  `system.information_schema.table_tags`
+- `columns[].tags` - Each column's governed tags as `{key: value}`, counted with
+  `COLUMNS_WITHOUT_TAG_COUNT(key)` / `TAGGED_COLUMN_COUNT(key)` (rules can't iterate
+  `columns`). Source: `system.information_schema.column_tags`; the not-evaluated results name
+  the field `column_tags`
 - `upstream_count` - Distinct tables this table was written from in the last 90 days, in
   `system.access.table_lineage`
 - `downstream_count` - Distinct tables written from this table in the last 90 days
@@ -589,6 +608,7 @@ MATCH (t:table) ASSERT HAS_TAG('data_classification')
 MATCH (t:table) ASSERT TAG('data_classification') IN ['public', 'internal', 'confidential']
 MATCH (t:table) WHERE t.catalog = 'production' ASSERT t.upstream_count > 0
 MATCH (v:view) ASSERT v.downstream_count > 0 OR HAS_TAG('deprecated')
+MATCH (t:table) WHERE t.schema = 'crm' ASSERT COLUMNS_WITHOUT_TAG_COUNT('data_classification') = 0
 ```
 
 A statement that is still running after 50 seconds keeps running and is polled; one still
@@ -596,7 +616,7 @@ running after 5 minutes, or at the run's 15 minutes, is cancelled (reason `timed
 one whose polling fails, before it is retried.
 
 Only tables and views have tags in rules. On catalogs, schemas, functions and volumes, `tags`
-is not loaded: a rule that reads it (`MATCH (s:schema) ASSERT NOT HAS_TAG('x')`) reports
+and the column tags are not loaded: a rule that reads it (`MATCH (s:schema) ASSERT NOT HAS_TAG('x')`) reports
 each of them as not evaluated (reason `not_loaded`) instead of passing it.
 
 A transient error (the warehouse busy or starting, a rate limit, a network timeout) is

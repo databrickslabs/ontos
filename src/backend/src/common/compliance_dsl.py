@@ -15,6 +15,8 @@ Supported Operators:
 
 Functions:
     HAS_TAG, TAG, LENGTH, UPPER, LOWER,
+    COLUMNS_WITHOUT_TAG_COUNT('<key>'), TAGGED_COLUMN_COUNT('<key>') (the columns
+    of a Unity Catalog table without / with the governed tag ``key``),
     LLM_CHECK(<text>, '<criterion>') (the serving endpoint's verdict on the text;
     see compliance_llm_check)
 
@@ -79,6 +81,8 @@ class TokenType(Enum):
     UPPER = "UPPER"
     LOWER = "LOWER"
     LLM_CHECK = "LLM_CHECK"
+    COLUMNS_WITHOUT_TAG_COUNT = "COLUMNS_WITHOUT_TAG_COUNT"
+    TAGGED_COLUMN_COUNT = "TAGGED_COLUMN_COUNT"
 
     # Actions
     PASS = "PASS"
@@ -125,6 +129,7 @@ class Lexer:
         'CASE', 'WHEN', 'THEN', 'ELSE', 'END',
         'MATCHES', 'IN', 'CONTAINS', 'AND', 'OR', 'NOT',
         'HAS_TAG', 'TAG', 'HAS_CONCEPT', 'LENGTH', 'UPPER', 'LOWER', 'LLM_CHECK',
+        'COLUMNS_WITHOUT_TAG_COUNT', 'TAGGED_COLUMN_COUNT',
         'PASS', 'FAIL', 'ASSIGN_TAG', 'REMOVE_TAG', 'NOTIFY',
         'TRUE', 'FALSE'
     }
@@ -433,7 +438,8 @@ class Parser:
         # Function call
         if token.type in (TokenType.HAS_TAG, TokenType.TAG, TokenType.HAS_CONCEPT,
                           TokenType.LENGTH, TokenType.UPPER, TokenType.LOWER,
-                          TokenType.LLM_CHECK):
+                          TokenType.LLM_CHECK, TokenType.COLUMNS_WITHOUT_TAG_COUNT,
+                          TokenType.TAGGED_COLUMN_COUNT):
             return self.parse_function_call()
 
         # Property access or identifier
@@ -664,7 +670,29 @@ class Evaluator:
         if node.name == 'LLM_CHECK':
             return self.evaluate_llm_check(node)
 
+        if node.name in ('COLUMNS_WITHOUT_TAG_COUNT', 'TAGGED_COLUMN_COUNT'):
+            return self.evaluate_column_tag_count(node)
+
         raise self.error(f"Unknown function: {node.name}")
+
+    def evaluate_column_tag_count(self, node: FunctionCall) -> Optional[int]:
+        """How many columns of the table have (TAGGED_COLUMN_COUNT) or lack
+        (COLUMNS_WITHOUT_TAG_COUNT) the governed tag ``key``.
+
+        None when the entity has no columns or their tags weren't read (each
+        column then has no ``tags``): a comparison with None is false, so the
+        rule doesn't pass on tags nobody read.
+        """
+        if len(node.args) != 1:
+            raise self.error(f"{node.name} expects 1 argument: a tag key")
+        key = self.evaluate(node.args[0])
+        columns = self.obj.get('columns')
+        if not isinstance(columns, list) or not all(
+            isinstance(c, dict) and isinstance(c.get('tags'), dict) for c in columns
+        ):
+            return None
+        tagged = sum(1 for c in columns if key in c['tags'])
+        return tagged if node.name == 'TAGGED_COLUMN_COUNT' else len(columns) - tagged
 
     def evaluate_llm_check(self, node: FunctionCall) -> bool:
         """LLM_CHECK(<text>, '<criterion>'): the model's verdict on the text.

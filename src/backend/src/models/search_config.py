@@ -8,7 +8,7 @@ Defines the schema for search_config.yaml which controls:
 - Boost values for scoring
 """
 from enum import Enum
-from typing import Dict, List, Optional
+from typing import Any, Dict, List, Optional
 from pydantic import BaseModel, Field
 
 
@@ -245,6 +245,9 @@ class SearchConfigResponse(BaseModel):
     defaults: DefaultsConfig
     asset_types: Dict[str, AssetTypeConfig]
     ranking: RankingConfig
+    # Requested vs active backend/engine and the reason for any fallback (live state,
+    # not part of the saved YAML). None when no search manager is running.
+    search_status: Optional[Dict[str, Any]] = None
     
     @classmethod
     def from_config(cls, config: SearchConfig) -> "SearchConfigResponse":

@@ -50,6 +50,10 @@ _READS_ALREADY = {'Read-only', 'Filtered', 'Read/Write', 'Full', 'Admin'}
 # Data Consumer as DEFAULT_ROLE_PERMISSIONS seeds it (the code default, used when the
 # roles file is missing). It already names semantic-models Read-only, so a row equal to
 # it needs no grant; it's here so such a row isn't reported as changed by an admin.
+# The code default gained semantic-models in 48e5e05b, together with ac1, and ac1/ac2
+# granted it to every row that existed then, so no unchanged code-seeded row is at
+# 'None'. (With today's features such a row equals the _SEED_YAML one anyway, and is
+# granted as that.)
 _SEED_CODE = {
     'data-domains': 'Read-only', 'data-products': 'Read-only', 'data-contracts': 'Read-only',
     'data-catalog': 'Read-only', 'teams': 'Read-only', 'projects': 'Read-only',
@@ -137,7 +141,8 @@ def upgrade() -> None:
                 role_id,
             )
             continue
-        if current.get(GRANT_FEATURE) in _READS_ALREADY:
+        level = current.get(GRANT_FEATURE)
+        if isinstance(level, str) and level in _READS_ALREADY:
             continue
         if not matches_seeded_definition(current):
             logger.warning(

@@ -34,10 +34,21 @@ def _yaml_consumer():
     return next(r for r in roles if r['name'] == 'Data Consumer')
 
 
+def _seeder_fallback(allowed_levels):
+    """The level ensure_default_roles_exist stores for a feature the seed doesn't name."""
+    if FeatureAccessLevel.NONE in allowed_levels:
+        return FeatureAccessLevel.NONE.value
+    return min(allowed_levels, key=lambda lvl: ACCESS_LEVEL_ORDER.get(lvl, 0)).value
+
+
 def _seeded_row(seed):
-    """What the seeder stores for ``seed`` (a migration snapshot): every known feature."""
-    seeded = {**_migration()._NO_NONE_FALLBACK, **seed}
-    return {feature: seeded.get(feature, 'None') for feature in get_feature_config()}
+    """What the seeder stores for ``seed`` (a migration snapshot): every known feature,
+    with unnamed ones at the seeder's fallback, derived from features.py (not from the
+    migration's own _NO_NONE_FALLBACK)."""
+    return {
+        feature: seed.get(feature, _seeder_fallback(config.get('allowed_levels', [])))
+        for feature, config in get_feature_config().items()
+    }
 
 
 def _yaml_seeded_row():
@@ -64,10 +75,50 @@ def test_a_yaml_seeded_row_matches_and_gets_the_grant():
     assert mig.granted(row) == {**row, 'semantic-models': 'Read-only'}
 
 
-def test_a_code_seeded_row_matches():
-    mig = _migration()
+def test_the_migration_fallback_is_the_seeders_for_features_without_none():
+    expected = {
+        feature: _seeder_fallback(config.get('allowed_levels', []))
+        for feature, config in get_feature_config().items()
+        if FeatureAccessLevel.NONE not in config.get('allowed_levels', [])
+    }
 
-    assert mig.matches_seeded_definition(_seeded_row(mig._SEED_CODE))
+    assert _migration()._NO_NONE_FALLBACK == expected
+
+
+def test_a_code_seeded_row_matches_and_reads_concepts_already():
+    mig = _migration()
+    row = _seeded_row(mig._SEED_CODE)
+
+    assert row['semantic-models'] == 'Read-only'
+    assert mig.matches_seeded_definition(row)
+
+
+def test_upgrade_leaves_a_code_seeded_row_alone_without_logging(caplog):
+    row = _seeded_row(_migration()._SEED_CODE)
+    with caplog.at_level(logging.WARNING, logger='alembic.runtime.migration'):
+        stored = _run_upgrade({'c': ('Data Consumer', row)})
+
+    assert json.loads(stored['c']) == row
+    assert caplog.records == []
+
+
+def test_the_seeds_differ_only_in_semantic_models_for_todays_features():
+    # So a code-seeded row at semantic-models 'None' is the yaml-seeded row, and is granted.
+    mig = _migration()
+    code_row, yaml_row = _seeded_row(mig._SEED_CODE), _yaml_seeded_row()
+
+    assert {f for f in code_row if code_row[f] != yaml_row[f]} == {'semantic-models'}
+    assert mig.matches_seeded_definition({**code_row, 'semantic-models': 'None'})
+
+
+@pytest.mark.parametrize('value', [['Read-only'], {'level': 'Read-only'}, 3])
+def test_upgrade_skips_and_logs_a_malformed_semantic_models_value(caplog, value):
+    row = {**_yaml_seeded_row(), 'semantic-models': value}
+    with caplog.at_level(logging.WARNING, logger='alembic.runtime.migration'):
+        stored = _run_upgrade({'c': ('Data Consumer', row)})
+
+    assert json.loads(stored['c']) == row
+    assert any('was changed by an admin' in r.getMessage() for r in caplog.records)
 
 
 def test_a_row_seeded_before_the_implicit_features_lost_none_matches():
@@ -186,3 +237,6 @@ def test_upgrade_without_the_roles_table_does_nothing():
     with engine.begin() as conn:
         with Operations.context(MigrationContext.configure(conn)):
             _migration().upgrade()
+        tables = conn.execute(text("SELECT name FROM sqlite_master WHERE type = 'table'")).fetchall()
+
+    assert tables == []

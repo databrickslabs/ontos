@@ -39,6 +39,7 @@ from src.tools.caller import (
     MCP_FORWARDED_TOKEN_AUTH_PATH,
     mcp_api_key_caller,
     resolve_tool_caller,
+    scope_allows,
 )
 from src.tools.registry import create_default_registry
 
@@ -324,7 +325,8 @@ class MCPHandler:
             tool = self._tool_registry.get(tool_def["name"])
             if tool:
                 required_scope = getattr(tool, "required_scope", "*")
-                if self._has_scope(required_scope):
+                alternatives = getattr(tool, "alternative_scopes", ())
+                if self._has_scope(required_scope, alternatives):
                     filtered_tools.append(tool_def)
         
         return {"tools": filtered_tools}
@@ -344,7 +346,8 @@ class MCPHandler:
         
         # Check scope
         required_scope = getattr(tool, "required_scope", "*")
-        if not self._has_scope(required_scope):
+        alternatives = getattr(tool, "alternative_scopes", ())
+        if not self._has_scope(required_scope, alternatives):
             self._audit(
                 action="SCOPE_VIOLATION",
                 success=False,
@@ -434,30 +437,14 @@ class MCPHandler:
                 details_for_audit["error_code"] = "obo_setup_failed"
             self._audit(action="TOOL_CALL", success=success, details=details_for_audit)
     
-    def _has_scope(self, required_scope: str) -> bool:
-        """Check if token has required scope."""
-        # Tools may declare required_scope=None meaning "no scope required"
-        # (e.g. get_app_state, search_ontos_handbook). Without this guard,
-        # tools/list crashes on `":" in None` for any non-wildcard token.
-        if not required_scope:
-            return True
-        scopes = self._token_info.scopes
-        
-        # Admin wildcard
-        if "*" in scopes:
-            return True
-        
-        # Exact match
-        if required_scope in scopes:
-            return True
-        
-        # Prefix wildcard
-        if ":" in required_scope:
-            prefix = required_scope.split(":")[0]
-            if f"{prefix}:*" in scopes:
-                return True
-        
-        return False
+    def _has_scope(self, required_scope: str, alternatives: tuple = ()) -> bool:
+        """Check if the token has the tool's required scope, or one of its alternatives.
+
+        Tools may declare required_scope=None meaning "no scope required" (e.g.
+        get_app_state, search_ontos_handbook); the check in ``scope_allows`` keeps
+        that case open.
+        """
+        return scope_allows(required_scope, alternatives, self._token_info.scopes)
     
     def _resolve_workspace_client(self):
         """Pick the workspace client identity for UC-touching tools.

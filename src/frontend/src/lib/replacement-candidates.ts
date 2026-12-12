@@ -25,13 +25,26 @@ function normalizedName(name: string | undefined): string {
   return (name ?? '').trim().toLowerCase();
 }
 
-/** Whether the candidate may replace: active category (or approved status). */
+/** Categories the backend refuses before it looks at an approved status. */
+const REFUSED_CATEGORIES = new Set(['deprecated', 'retired']);
+
+/**
+ * Whether the candidate may replace: active category, or an approved status
+ * whose category isn't deprecated or retired (the backend checks those first).
+ */
 export function isReplacementCandidate(item: ReplacementCandidate): boolean {
   const status = (item.status ?? '').toLowerCase();
-  // Without a category, an active status is the same as the active category
-  const category = (item.status_category ?? (status === 'active' ? REPLACEMENT_CATEGORY : ''))
-    .toLowerCase();
-  return category === REPLACEMENT_CATEGORY || status === REPLACEMENT_APPROVED_STATUS;
+  // A row without the field (or an empty one): an active status is the active
+  // category, as in the seeded stages. `null` is a category the backend
+  // couldn't resolve, which it refuses, so it isn't inferred.
+  const raw = item.status_category;
+  const category = (
+    raw === undefined || raw === ''
+      ? (status === 'active' ? REPLACEMENT_CATEGORY : '')
+      : (raw ?? '')
+  ).toLowerCase();
+  if (category === REPLACEMENT_CATEGORY) return true;
+  return status === REPLACEMENT_APPROVED_STATUS && !REFUSED_CATEGORIES.has(category);
 }
 
 /**

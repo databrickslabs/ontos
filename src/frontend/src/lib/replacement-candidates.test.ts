@@ -57,19 +57,32 @@ describe('replacementCandidates', () => {
     expect(replacementCandidates(items, 'self').map((c) => c.id)).toEqual(['pub']);
   });
 
-  it('offers an approved entity, whatever its category', () => {
+  it('offers an approved entity unless its category is deprecated or retired', () => {
     const items: ReplacementCandidate[] = [
       { id: 'appr', name: 'Approved', status: 'approved', status_category: 'review' },
+      { id: 'dep', name: 'Approved but deprecated', status: 'approved', status_category: 'deprecated' },
+      { id: 'ret', name: 'Approved but retired', status: 'approved', status_category: 'retired' },
     ];
+    // The backend refuses a deprecated or retired category before it looks at the status
     expect(replacementCandidates(items, 'self').map((c) => c.id)).toEqual(['appr']);
   });
 
-  it('falls back to the status when no category is given', () => {
+  it('falls back to the status when the row has no category', () => {
+    const items: ReplacementCandidate[] = [
+      { id: 'act', name: 'Active', status: 'active' },
+      { id: 'empty', name: 'Active, empty category', status: 'active', status_category: '' },
+      { id: 'drf', name: 'Draft', status: 'draft' },
+    ];
+    expect(replacementCandidates(items, 'self').map((c) => c.id)).toEqual(['act', 'empty']);
+  });
+
+  it('does not offer an active status whose category the backend could not resolve', () => {
+    // `null` is what the API sends when the stage key isn't in the entity's group;
+    // the backend then refuses it as replacement_not_active
     const items: ReplacementCandidate[] = [
       { id: 'act', name: 'Active', status: 'active', status_category: null },
-      { id: 'drf', name: 'Draft', status: 'draft', status_category: null },
     ];
-    expect(replacementCandidates(items, 'self').map((c) => c.id)).toEqual(['act']);
+    expect(replacementCandidates(items, 'self')).toEqual([]);
   });
 
   it('returns an empty list when nothing qualifies', () => {

@@ -104,7 +104,10 @@ export default function DeprecationFields({
       const byId = new Map<string, Candidate>();
       for (const res of responses) {
         for (const c of Array.isArray(res.data) ? res.data : []) {
-          byId.set(c.id, c);
+          // The same entity from both endpoints: keep the row that has its
+          // Stage Category, so a custom active stage isn't dropped
+          const seen = byId.get(c.id);
+          if (!seen || (seen.status_category == null && c.status_category != null)) byId.set(c.id, c);
         }
       }
       setCandidates(replacementCandidates([...byId.values()], entityId));

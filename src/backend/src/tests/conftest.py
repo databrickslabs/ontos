@@ -161,9 +161,17 @@ def db_session(setup_test_database): # Depends on the session-scoped setup
     # Set the override BEFORE any test code runs
     app.dependency_overrides[get_db] = override_get_db
 
+    # The app's manager singletons (ManagerSession, #1152) use this test's session,
+    # as get_db does above: the one connection (StaticPool) holds the test's
+    # transaction, which ending a manager session must not roll back
+    from src.common.database import override_manager_session_factory
+    db.info["kept_open"] = True
+    override_manager_session_factory(lambda: db)
+
     yield db
 
     # Cleanup
+    override_manager_session_factory(None)
     db.close()
     transaction.rollback()
     connection.close()

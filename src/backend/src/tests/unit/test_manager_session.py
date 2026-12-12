@@ -21,6 +21,15 @@ from src.common.database import (
 )
 
 
+@pytest.fixture(autouse=True)
+def own_factories():
+    """These tests check ManagerSession itself: not the conftest's test-session hook."""
+    from src.common.database import override_manager_session_factory
+
+    override_manager_session_factory(None)
+    yield
+
+
 @pytest.fixture
 def engine(tmp_path):
     engine = create_engine(f"sqlite:///{tmp_path / 'managers.db'}")

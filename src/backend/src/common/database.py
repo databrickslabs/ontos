@@ -2,6 +2,7 @@ import os
 import uuid
 import time
 import threading
+import weakref
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
@@ -1057,6 +1058,27 @@ _MANAGER_SCOPE: "ContextVar[Optional[_ManagerScope]]" = ContextVar(
 # ManagerSession attributes that are its own (everything else goes to the session)
 _OWN_ATTRIBUTES = frozenset({"_session_factory", "_thread", "_unscoped", "_unscoped_lock"})
 
+# Test hook: when set, ManagerSession takes its sessions from this factory (the
+# tests hand it their own session, marked ``info["kept_open"]``: a scope doesn't
+# end it) and ignores the per-thread sessions of earlier generations. See
+# ``override_manager_session_factory``.
+_MANAGER_FACTORY_OVERRIDE: Optional[Callable[[], SQLAlchemySession]] = None
+_MANAGER_GENERATION = 0
+_MANAGER_SESSIONS: "weakref.WeakSet[ManagerSession]" = weakref.WeakSet()
+
+
+def override_manager_session_factory(factory: Optional[Callable[[], SQLAlchemySession]]) -> None:
+    """For tests: open the managers' sessions from ``factory`` (None: their own again).
+
+    Closes every session the ManagerSessions opened outside a scope, in any thread,
+    so none bound to an earlier test's connection is used again.
+    """
+    global _MANAGER_FACTORY_OVERRIDE, _MANAGER_GENERATION
+    _MANAGER_FACTORY_OVERRIDE = factory
+    _MANAGER_GENERATION += 1
+    for manager_session in list(_MANAGER_SESSIONS):
+        manager_session.dispose()
+
 
 class ManagerSession:
     """Stands in for the session of the manager singletons on ``app.state``.
@@ -1090,6 +1112,10 @@ class ManagerSession:
         object.__setattr__(self, "_thread", threading.local())
         object.__setattr__(self, "_unscoped", [])
         object.__setattr__(self, "_unscoped_lock", threading.Lock())
+        _MANAGER_SESSIONS.add(self)
+
+    def _open(self) -> SQLAlchemySession:
+        return (_MANAGER_FACTORY_OVERRIDE or self._session_factory)()
 
     def current(self) -> SQLAlchemySession:
         """The session of the current scope, opened on first use."""
@@ -1101,17 +1127,20 @@ class ManagerSession:
                 with scope.lock:
                     session = scope.sessions.get(self)
                     if session is None:
-                        session = scope.sessions[self] = self._session_factory()
+                        session = scope.sessions[self] = self._open()
             return session
         session = getattr(self._thread, "session", None)
+        if getattr(self._thread, "generation", None) != _MANAGER_GENERATION:
+            session = None
         if session is None:
             logger.warning(
                 "Manager session used outside a request or background scope (%s); "
                 "this thread keeps its own session",
                 "a task that outlived its request" if scope is not None
                 else threading.current_thread().name)
-            session = self._session_factory()
+            session = self._open()
             self._thread.session = session
+            self._thread.generation = _MANAGER_GENERATION
             with self._unscoped_lock:
                 self._unscoped.append(session)
         return session
@@ -1133,6 +1162,8 @@ class ManagerSession:
         with self._unscoped_lock:
             sessions, self._unscoped[:] = list(self._unscoped), []
         for session in sessions:
+            if session.info.get("kept_open"):
+                continue
             try:
                 session.close()
             except Exception:
@@ -1168,6 +1199,8 @@ def _end_manager_sessions(scope: _ManagerScope, failed: bool) -> None:
     sessions = list(scope.sessions.values())
     scope.sessions.clear()
     for session in sessions:
+        if session.info.get("kept_open"):
+            continue  # a session its owner ends (the tests' session)
         try:
             if not failed and _has_uncommitted_work(session):
                 logger.warning(

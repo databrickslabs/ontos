@@ -216,6 +216,9 @@ class SearchManager:
         if self._reconcile_thread is not None and self._reconcile_thread.is_alive():
             logger.info("Search reconcile already running; not starting another.")
             return
+        # Track writes from before the snapshot on: a delete that lands while the
+        # managers are read must not be resurrected by the snapshot's upsert.
+        PostgresBackend._start_tracking()
         sources = [(m.__class__.__name__, self._prefetch(m)) for m in self.searchable_managers]
         try:
             empty = self._backend.count() == 0

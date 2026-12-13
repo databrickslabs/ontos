@@ -208,6 +208,9 @@ class ToolCaller:
     # The scopes of the MCP token the call came with. None = no token (Ask Ontos):
     # no scope restriction applies. A token's scopes cap what its caller may write.
     token_scopes: Optional[Tuple[str, ...]] = None
+    # The caller's username, the identity an Authority Resolution decision names them by when
+    # there is no email (#1294 round 2).
+    username: Optional[str] = None
 
     def has_level(self, feature_id: str, required_level: FeatureAccessLevel) -> bool:
         if self.full_access:

@@ -20,9 +20,8 @@ from starlette.concurrency import run_in_threadpool
 from src.common.features import FeatureAccessLevel
 from src.tools.base import BaseTool, ToolContext, ToolResult, tool_failure
 from src.controller.authority_resolution_manager import (
-    AuthorityPermissionError,
     AuthorityResolutionManager,
-    principal_matches,
+    resolve_actor,
 )
 
 _manager = AuthorityResolutionManager()
@@ -30,31 +29,29 @@ _manager = AuthorityResolutionManager()
 FEATURE_ID = "authority-resolution"
 
 
-# Token scopes that let a call record an Authority Resolution decision.
-_RECORD_SCOPES = ("*", "authority:*", "authority:use", "authority:write")
+# Token scopes that grant Use (record decisions, resolve for others, see fact details).
+_USE_TOKEN_SCOPES = ("*", "authority:*", "authority:use", "authority:write")
+
+
+def _use_granted(ctx: Any) -> bool:
+    """Whether this call may act with Use: resolve for others, record, see fact details (#1294).
+
+    Needs the Use level on the feature (Read-write includes it) and a token that grants Use:
+    a token scoped ``authority:use`` / ``authority:write`` / ``authority:*`` / ``*``, or no token
+    restriction at all (Ask Ontos, the UI). A read-scoped token never gets Use, even for a
+    user with Use or Read-write. Fails closed when there is no caller.
+    """
+    caller = getattr(ctx, "caller", None)
+    if caller is None or not caller.has_level(FEATURE_ID, FeatureAccessLevel.USE):
+        return False
+    if caller.token_scopes is None:
+        return True
+    return any(s in _USE_TOKEN_SCOPES for s in caller.token_scopes)
 
 
 def _may_record(ctx: Any) -> bool:
-    """Whether this caller's resolve may write a decision row (S14, Use).
-
-    Records only when both hold: the token permits recording (no token restriction,
-    i.e. Ask Ontos, or a token scoped ``authority:use`` / ``authority:write`` /
-    ``authority:*`` / ``*``), and the caller holds Use on the feature (Read-write
-    includes it). A read-scoped token never records, even for a user with Use or
-    Read-write. Fails closed when there is no caller.
-    """
-    caller = getattr(ctx, "caller", None)
-    if caller is None:
-        return False
-    if caller.token_scopes is not None and not any(s in _RECORD_SCOPES for s in caller.token_scopes):
-        return False
-    return caller.has_level(FEATURE_ID, FeatureAccessLevel.USE)
-
-
-def _resolves_for_others(ctx: Any) -> bool:
-    """Whether this caller may resolve for any actor: Use on the feature (Read-write includes it)."""
-    caller = getattr(ctx, "caller", None)
-    return caller is not None and caller.has_level(FEATURE_ID, FeatureAccessLevel.USE)
+    """Whether this caller's resolve may write a decision row (S14, Use): the same as Use (#1294)."""
+    return _use_granted(ctx)
 
 
 def _app_sp_workspace_client():
@@ -101,19 +98,12 @@ class ResolveAuthorityTool(BaseTool):
         ar_id = kwargs.get("ar_id")
         if not ar_id:
             return ToolResult(success=False, error="ar_id is required")
-        actor = kwargs.get("actor_identity")
         caller = getattr(ctx, "caller", None)
-        if not _resolves_for_others(ctx):
-            # Read-only resolves as the caller only: a blank actor becomes the caller, and
-            # any other actor needs Use. A caller without an email (API key) names nobody.
-            if not (actor or "").strip() and caller is not None and caller.email:
-                actor = caller.email
-            if caller is None or not principal_matches(actor, "user", caller):
-                refusal = AuthorityPermissionError(
-                    "Resolving for someone else needs the Use level on Authority Resolution.",
-                    required_level=FeatureAccessLevel.USE.value,
-                )
-                return ToolResult(success=False, **tool_failure("resolve_authority", refusal))
+        try:
+            # Without Use the actor is the caller (a blank one becomes the caller's identity).
+            actor = resolve_actor(caller, kwargs.get("actor_identity"), may_use=_use_granted(ctx))
+        except Exception as e:
+            return ToolResult(success=False, **tool_failure("resolve_authority", e))
         req = {
             "actor_identity": actor,
             "action": kwargs.get("action"),
@@ -170,12 +160,17 @@ class FindAuthorityForConceptTool(BaseTool):
         try:
             caller = getattr(ctx, "caller", None)
             is_admin = bool(caller is not None and caller.has_level(FEATURE_ID, FeatureAccessLevel.ADMIN))
+            # The dry run of each candidate resolves as the actor it names: only as the caller
+            # without Use (#1294 round 2).
+            request = dict(kwargs.get("request") or {})
+            request["actor_identity"] = resolve_actor(
+                caller, request.get("actor_identity"), may_use=_use_granted(ctx))
             result = await run_in_threadpool(
                 _manager.find_authority_for_concept,
                 ctx.db, concept_iri,
                 context=kwargs.get("context") or {},
                 domains=kwargs.get("domains") or [],
-                request=kwargs.get("request") or {},
+                request=request,
                 semantic_models_manager=ctx.semantic_models_manager,
                 obo_ws_factory=ctx.obo_workspace_client_factory,
                 caller_is_admin=is_admin,

@@ -82,6 +82,7 @@ async def resolve_tool_caller(
                          auth_path, exc_info=True)
     return ToolCaller(
         email=user.email,
+        username=getattr(user, "username", None),
         auth_path=auth_path,
         groups=groups,
         permissions=permissions,
@@ -153,6 +154,11 @@ def scope_read_levels(scopes: Any) -> Dict[str, FeatureAccessLevel]:
     return levels
 
 
+# Scopes that also satisfy a required scope. The Authority Resolution use and write scopes
+# read the authority tools too: a token that can resolve must still look a relation up.
+_IMPLIED_SCOPES = {"authority:read": ("authority:use", "authority:write")}
+
+
 def scope_allows(required_scope: Any, alternative_scopes: Any, token_scopes: Any) -> bool:
     """Whether a token's scopes allow a tool: its own ``required_scope`` (or the
     ``*`` / ``<prefix>:*`` wildcards), or one of its ``alternative_scopes``. A tool
@@ -162,7 +168,7 @@ def scope_allows(required_scope: Any, alternative_scopes: Any, token_scopes: Any
     scopes = list(token_scopes or [])
     if "*" in scopes:
         return True
-    for wanted in (required_scope, *(alternative_scopes or ())):
+    for wanted in (required_scope, *(alternative_scopes or ()), *_IMPLIED_SCOPES.get(required_scope, ())):
         if wanted in scopes:
             return True
         if ":" in wanted and f"{wanted.split(':')[0]}:*" in scopes:

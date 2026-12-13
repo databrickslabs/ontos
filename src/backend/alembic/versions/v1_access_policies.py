@@ -4,8 +4,8 @@ On an upgraded install, the seeded Data Steward role also gets ``access-policies
 Read/Write``, the level the seed (DEFAULT_ROLE_PERMISSIONS and data/settings.yaml) gives
 it on a fresh install. The seeder only creates missing roles, so without this an
 existing Steward row would never get the feature. Same rule as ab3/ab4: the grant goes
-only to a row that still equals a seeded definition (what development's seeder wrote, with
-or without the concept grants of ac1/ac2). Role rows are editable: a row an admin changed
+only to a row that still equals a seeded definition (what development's seeder wrote from
+the code default or settings.yaml, with or without the concept grants of ac1/ac2). Role rows are editable: a row an admin changed
 is left alone, and the skip is logged so the admin can grant it in Settings > Roles.
 
 Snapshots are kept here, not read from the seed, so later seed edits don't move this
@@ -154,11 +154,13 @@ def _as_seeded(seed: Dict[str, str]) -> Dict[str, str]:
     return {**_NO_NONE_FALLBACK, **seed}
 
 
-# The YAML seed alone has no concept grants: a fresh install from it never ran ac1/ac2.
+# Each seed with and without the concept grants: a row without them was seeded where
+# ac1/ac2 never ran (a fresh install from the YAML, or from code older than the grants).
 STEWARD_SEEDED_DEFINITIONS = (
     _as_seeded({**_SEED_CODE, **_CONCEPT_GRANTS}),
     _as_seeded({**_SEED_YAML, **_CONCEPT_GRANTS}),
     _as_seeded(dict(_SEED_YAML)),
+    _as_seeded(dict(_SEED_CODE)),
 )
 
 
@@ -198,8 +200,12 @@ def _parse(raw: Optional[str]) -> Optional[Dict[str, str]]:
 
 def grant_steward_access_policies(conn) -> None:
     """Give a seeded Data Steward row access-policies Read/Write; leave a changed row alone."""
-    if not sa.inspect(conn).has_table('app_roles'):
+    inspector = sa.inspect(conn)
+    if not inspector.has_table('app_roles'):
         return
+    # Stamp the change like a role edit (the column's onupdate doesn't fire for raw SQL)
+    touch = ", updated_at = CURRENT_TIMESTAMP" if any(
+        c['name'] == 'updated_at' for c in inspector.get_columns('app_roles')) else ""
     rows = conn.execute(
         sa.text("SELECT id, feature_permissions FROM app_roles WHERE name = :name"),
         {'name': STEWARD_ROLE},
@@ -223,7 +229,7 @@ def grant_steward_access_policies(conn) -> None:
             )
             continue
         conn.execute(
-            sa.text("UPDATE app_roles SET feature_permissions = :fp WHERE id = :id"),
+            sa.text(f"UPDATE app_roles SET feature_permissions = :fp{touch} WHERE id = :id"),
             {'fp': json.dumps(steward_granted(current)), 'id': role_id},
         )
 

@@ -10,8 +10,14 @@ from src.controller.access_policies_manager import (
     AccessPoliciesManager,
     AccessPolicyError,
 )
-from src.controller.access_policy_releases_manager import PolicyReleaseManager
+from src.controller.access_policy_releases_manager import (
+    KIND_REVOCATION,
+    R_APPLIED,
+    PolicyReleaseManager,
+)
 from src.controller.delivery_service import DeliveryMode, DeliveryService
+from src.db_models.access_policies import AccessPolicyReleaseDb
+from src.db_models.comments import CommentDb
 from src.models.access_policies import AccessPolicyCreate
 
 AUTHOR = "author@example.com"
@@ -287,11 +293,8 @@ def test_applying_a_release_keeps_delivered_releases_confirmable(policies, rm, d
     rm.deliver(db_session, draft.id, ADMIN, Delivery([DeliveryMode.DIRECT], FakeGrants()))
     db_session.refresh(delivered)
     assert delivered.status == "delivered"
-    # ...but confirming it now would roll the ledger back to its older plan: refused. It can still be discarded.
-    with pytest.raises(AccessPolicyError) as e:
-        rm.confirm_applied(db_session, delivered.id, ADMIN)
-    assert e.value.status_code == 409
-    assert rm.change_status(db_session, delivered.id, "discarded", ADMIN).status == "discarded"
+    # Its artifact may still be applied (CI, runbook): confirming it stays allowed, without rolling the ledger back.
+    assert rm.confirm_applied(db_session, delivered.id, ADMIN).status == "applied"
 
 
 def test_revoke_expired_ships_newly_expired_grants_despite_pending_delivered_revocation(policies, rm, db_session: Session):
@@ -371,7 +374,7 @@ def test_last_recompiler_cannot_approve_but_an_admin_may(policies, rm, db_sessio
     assert rm.change_status(db_session, r.id, "approved", EDITOR, is_admin=True).approved_by == EDITOR
 
 
-def test_older_delivered_release_cannot_roll_the_ledger_back(policies, rm, db_session: Session):
+def test_overtaken_release_confirms_without_refreshing_its_stale_snapshot(policies, rm, db_session: Session):
     _active_policy(policies, db_session, SALES)
     old = rm.deliver(db_session, _approved_release(rm, db_session).id, ADMIN, Delivery([DeliveryMode.INDIRECT], git=FakeGit()))
     _active_policy(policies, db_session, OTHER_RULE, name="Other")
@@ -379,13 +382,22 @@ def test_older_delivered_release_cannot_roll_the_ledger_back(policies, rm, db_se
     rm.change_status(db_session, newer.id, "under_review", AUTHOR)
     rm.change_status(db_session, newer.id, "approved", APPROVER)
     rm.deliver(db_session, newer.id, ADMIN, Delivery([DeliveryMode.DIRECT], FakeGrants()))
-    with pytest.raises(AccessPolicyError) as e:
-        rm.confirm_applied(db_session, old.id, ADMIN)
-    assert e.value.status_code == 409
+    # Its artifact may really be applied in UC: confirming applies its adds to the ledger...
+    assert rm.confirm_applied(db_session, old.id, ADMIN).status == "applied"
+    assert {x["securable_name"] for x in rm.ledger(db_session, "uc")} >= {"other", "main.sales.orders"}
+    # ...but a stale delivery is still refused, so it can't ship a rollback to UC.
     with pytest.raises(AccessPolicyError) as e:
         rm.deliver(db_session, old.id, ADMIN, Delivery([DeliveryMode.INDIRECT], git=FakeGit()))
     assert e.value.status_code == 409
-    assert {x["securable_name"] for x in rm.ledger(db_session, "uc")} >= {"other", "main.sales.orders"}
+
+
+def test_applied_revocation_does_not_block_confirming_an_older_policy_release(policies, rm, db_session: Session):
+    _active_policy(policies, db_session, SALES)
+    old = rm.deliver(db_session, _approved_release(rm, db_session).id, ADMIN, Delivery([DeliveryMode.INDIRECT], git=FakeGit()))
+    rm._insert(db_session, AccessPolicyReleaseDb(
+        target="uc", release_kind=KIND_REVOCATION, status=R_APPLIED, plan={"grants": []}, changes={}, issues=[],
+        source_policies=[], ledger_fingerprint="x"))
+    assert rm.confirm_applied(db_session, old.id, ADMIN).status == "applied"
 
 
 class RefusedRevokes(FakeGrants):
@@ -410,6 +422,37 @@ def test_overtaken_failed_revocation_does_not_block_the_expiry_sweep(policies, r
     rm.deliver(db_session, newer.id, ADMIN, Delivery([DeliveryMode.DIRECT], FakeGrants()))
     db_session.refresh(failed)
     assert failed.status == "failed"
-    # The overtaken revocation is left alone; the sweep still ships the expired grants in a release of its own.
+    # The overtaken failed revocation is retried rather than stacked: its grants are still expired and in the ledger.
     sweep = rm.revoke_expired(db_session, "uc", "system", Delivery([DeliveryMode.DIRECT], FakeGrants()), now=later)
-    assert sweep.id != failed.id and sweep.status == "applied"
+    assert sweep.id == failed.id and sweep.status == "applied"
+
+
+def test_recompiler_is_recorded_in_the_plan_not_the_timeline(policies, rm, db_session: Session):
+    _active_policy(policies, db_session, SALES)
+    r = rm.create_release(db_session, "uc", AUTHOR)
+    rm.recompile(db_session, r.id, EDITOR)
+    assert r.plan["recompiled_by"] == EDITOR
+    # Timeline comments are editable and can be lost: the SoD record must not depend on them.
+    db_session.query(CommentDb).filter(CommentDb.entity_id == r.id).delete()
+    rm.change_status(db_session, r.id, "under_review", AUTHOR)
+    with pytest.raises(AccessPolicyError) as e:
+        rm.change_status(db_session, r.id, "approved", EDITOR)
+    assert e.value.status_code == 403
+
+
+def test_fresh_recompile_that_differs_from_the_reviewed_plan_blocks_approval(policies, rm, db_session: Session, monkeypatch):
+    _active_policy(policies, db_session, SALES)
+    r = rm.create_release(db_session, "uc", AUTHOR)
+    rm.change_status(db_session, r.id, "under_review", AUTHOR)
+    original = rm.compile
+
+    def drifted(db, target, **kw):
+        out = original(db, target, **kw)
+        extra = dict(out["plan"]["grants"][0], principal="user:new@example.com")
+        out["plan"] = {**out["plan"], "grants": out["plan"]["grants"] + [extra]}
+        return out
+
+    monkeypatch.setattr(rm, "compile", drifted)
+    with pytest.raises(AccessPolicyError) as e:
+        rm.change_status(db_session, r.id, "approved", APPROVER)
+    assert e.value.status_code == 409 and "out of date" in str(e.value)

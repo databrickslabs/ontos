@@ -40,6 +40,7 @@ from src.controller.access_policies_manager import (
 from src.db_models.access_policies import (
     ENTITY_TYPE_RELEASE,
     AccessGrantLedgerDb,
+    AccessPolicyDb,
     AccessPolicyReleaseDb,
 )
 from src.repositories.access_policies_repository import repo_for
@@ -216,32 +217,21 @@ class PolicyReleaseManager:
         if row.status != R_DRAFT or row.release_kind != KIND_POLICY_RELEASE:
             raise AccessPolicyError("Only draft policy releases can be recompiled", 409)
         compiled = self.compile(db, row.target, resolve_object_kind=resolve_object_kind)
-        row.plan, row.changes, row.issues = compiled["plan"], compiled["changes"], compiled["issues"]
+        # The last recompiler is stored in the system-written plan (not in editable timeline comments).
+        row.plan = {**compiled["plan"], "recompiled_by": user}
+        row.changes, row.issues = compiled["changes"], compiled["issues"]
         row.source_policies, row.ledger_fingerprint = compiled["source_policies"], compiled["ledger_fingerprint"]
         db.flush()
         self._log_timeline(db, row, f"{RECOMPILED_PREFIX} {self._summary(row)}", user)
         return row
 
     @staticmethod
-    def _last_recompiler(db: Session, row: AccessPolicyReleaseDb) -> Optional[str]:
-        """Who last recompiled the draft (the timeline is the record; the release has no column for it)."""
-        from src.db_models.comments import CommentDb
-        last = (db.query(CommentDb)
-                .filter(CommentDb.entity_type == ENTITY_TYPE_RELEASE, CommentDb.entity_id == row.id,
-                        CommentDb.comment.startswith(RECOMPILED_PREFIX))
-                .order_by(CommentDb.created_at.desc()).first())
-        return last.created_by if last else None
-
-    @staticmethod
     def _stale_sources(db: Session, row: AccessPolicyReleaseDb) -> List[str]:
         """Source policies of a policy release that are no longer in force (deprecated, retired or deleted)."""
-        from src.db_models.access_policies import AccessPolicyDb
-        stale = []
-        for s in row.source_policies or []:
-            p = db.get(AccessPolicyDb, s.get("id")) if s.get("id") else None
-            if p is None or p.status != STATUS_ACTIVE:
-                stale.append(s.get("name") or s.get("id"))
-        return stale
+        sources = row.source_policies or []
+        ids = [s.get("id") for s in sources if s.get("id")]
+        status = {p.id: p.status for p in db.query(AccessPolicyDb).filter(AccessPolicyDb.id.in_(ids)).all()} if ids else {}
+        return [s.get("name") or s.get("id") for s in sources if status.get(s.get("id")) != STATUS_ACTIVE]
 
     def _refuse_stale_sources(self, db: Session, row: AccessPolicyReleaseDb) -> None:
         """A reviewed policy release must not ship once one of its source policies is out of force."""
@@ -253,23 +243,42 @@ class PolicyReleaseManager:
                                     + ") — create a new release instead of using this one", 409)
 
     @staticmethod
-    def _newer_applied(db: Session, row: AccessPolicyReleaseDb) -> Optional[AccessPolicyReleaseDb]:
-        return (db.query(AccessPolicyReleaseDb)
+    def _newer_applied(db: Session, row: AccessPolicyReleaseDb) -> Optional[int]:
+        """Sequence of the newest applied POLICY release after ``row``. Revocations never count: they can't roll a plan back."""
+        return (db.query(func.max(AccessPolicyReleaseDb.sequence))
                 .filter(AccessPolicyReleaseDb.target == row.target, AccessPolicyReleaseDb.sequence > row.sequence,
-                        AccessPolicyReleaseDb.status == R_APPLIED)
-                .order_by(AccessPolicyReleaseDb.sequence.desc()).first())
+                        AccessPolicyReleaseDb.release_kind == KIND_POLICY_RELEASE,
+                        AccessPolicyReleaseDb.status == R_APPLIED).scalar())
 
     def _refuse_if_superseded(self, db: Session, row: AccessPolicyReleaseDb) -> None:
-        """Delivering or confirming an older release after a newer one was applied would roll the ledger back."""
+        """Delivering an older policy release after a newer one was applied would ship a stale plan to live UC."""
+        if row.release_kind != KIND_POLICY_RELEASE:
+            return
         newer = self._newer_applied(db, row)
         if newer is not None:
-            raise AccessPolicyError(f"Release #{newer.sequence} was applied after this one — this release is stale "
+            raise AccessPolicyError(f"Release #{newer} was applied after this one — this release is stale "
                                     "and would roll the Grant Ledger back. Discard it and create a new release", 409)
+
+    @staticmethod
+    def _desired(plan: Optional[Dict[str, Any]]) -> List[Tuple[Tuple[str, ...], str]]:
+        return sorted((g.key, g.expires_at or "") for g in (uc.UCGrant.from_dict(d) for d in (plan or {}).get("grants") or []))
+
+    def _refuse_if_out_of_date(self, db: Session, row: AccessPolicyReleaseDb,
+                               resolve_object_kind: Optional[uc.ObjectKindResolver] = None) -> None:
+        """A new version of a referenced Audience or Asset Collection changes the desired grants without
+        touching any source status: recompile and refuse if the reviewed plan no longer matches."""
+        if row.release_kind != KIND_POLICY_RELEASE:
+            return
+        fresh = self.compile(db, row.target, resolve_object_kind=resolve_object_kind)
+        if self._desired(fresh["plan"]) != self._desired(row.plan):
+            raise AccessPolicyError("Policy release is out of date — its desired grants changed since it was "
+                                    "compiled. Recompile it", 409)
 
     # ------------------------------------------------------------ lifecycle
 
     def change_status(self, db: Session, release_id: str, new_status: str, user: Optional[str],
-                      comment: Optional[str] = None, *, is_admin: bool = False) -> AccessPolicyReleaseDb:
+                      comment: Optional[str] = None, *, is_admin: bool = False,
+                      resolve_object_kind: Optional[uc.ObjectKindResolver] = None) -> AccessPolicyReleaseDb:
         row = self.require(db, release_id)
         if new_status not in RELEASE_TRANSITIONS.get(row.status, ()):
             raise AccessPolicyError(f"Cannot move a release from '{row.status}' to '{new_status}'", 409)
@@ -283,10 +292,11 @@ class PolicyReleaseManager:
         if new_status == R_APPROVED:
             # The last recompiler produced the content, so they are treated like the author.
             authors = {(row.created_by or "").lower(), (row.submitted_by or "").lower(),
-                       (self._last_recompiler(db, row) or "").lower()}
+                       ((row.plan or {}).get("recompiled_by") or "").lower()}
             if not is_admin and user and user.lower() in authors:
                 raise AccessPolicyError("Separation of duties: the author, submitter or last editor can't approve this release", 403)
             self._refuse_stale_sources(db, row)
+            self._refuse_if_out_of_date(db, row, resolve_object_kind)
             if row.ledger_fingerprint != self._fingerprint(db, row.target):
                 raise AccessPolicyError("The Grant Ledger changed since this release was compiled — send it back to "
                                         "draft and recompile", 409)
@@ -366,7 +376,8 @@ class PolicyReleaseManager:
 
     def deliver(self, db: Session, release_id: str, user: Optional[str], delivery_service: Any,
                 modes: Optional[List[str]] = None,
-                get_grants: Optional[Callable[[str, str], Dict[str, Any]]] = None) -> AccessPolicyReleaseDb:
+                get_grants: Optional[Callable[[str, str], Dict[str, Any]]] = None,
+                resolve_object_kind: Optional[uc.ObjectKindResolver] = None) -> AccessPolicyReleaseDb:
         from src.controller.delivery_service import (
             DeliveryChangeType,
             DeliveryMode,
@@ -382,6 +393,7 @@ class PolicyReleaseManager:
                 and row.ledger_fingerprint != self._fingerprint(db, row.target)):
             raise AccessPolicyError("The Grant Ledger changed since this release was compiled — recompile it", 409)
         self._refuse_stale_sources(db, row)
+        self._refuse_if_out_of_date(db, row, resolve_object_kind)
         self._refuse_if_superseded(db, row)
         chosen = self._delivery_modes(delivery_service, modes)
         if get_grants is None:
@@ -462,10 +474,13 @@ class PolicyReleaseManager:
         row = self.require(db, release_id)
         if row.status != R_DELIVERED:
             raise AccessPolicyError("Only delivered releases can be confirmed as applied", 409)
-        self._refuse_if_superseded(db, row)
+        # An overtaken release still applies its adds/removes (its artifact may be live in UC), but its stale
+        # plan snapshot must not refresh expiry/sources/implied: that refresh is the rollback vector.
+        overtaken = self._newer_applied(db, row) is not None
         adds, removes, untracks = self._remaining(db, row)
         last = (row.delivery_results or [{}])[-1]
-        self._apply_to_ledger(db, row, adds, removes, untracks, set(last.get("preexisting") or []))
+        self._apply_to_ledger(db, row, adds, removes, untracks, set(last.get("preexisting") or []),
+                              refresh=not overtaken)
         self._mark_applied(db, row, user, "confirmed applied" + (f": {comment}" if comment else ""))
         db.flush()
         return row
@@ -481,7 +496,8 @@ class PolicyReleaseManager:
         self._log_timeline(db, row, f"Release {how}", user)
 
     def _apply_to_ledger(self, db: Session, row: AccessPolicyReleaseDb, adds: List[uc.UCGrant],
-                         removes: List[uc.UCGrant], untracks: List[uc.UCGrant], preexisting: set) -> None:
+                         removes: List[uc.UCGrant], untracks: List[uc.UCGrant], preexisting: set,
+                         refresh: bool = True) -> None:
         active = {_key(r): r for r in self.active_ledger(db, row.target)}
         now = _now()
         for status, grants in ((LEDGER_REVOKED, removes), (LEDGER_RELEASED, untracks)):
@@ -499,7 +515,7 @@ class PolicyReleaseManager:
             db.add(entry)
             active[g.key] = entry
         # Ledger-only refresh (expiry, provenance) for every desired grant that is applied.
-        for d in (row.plan or {}).get("grants") or []:
+        for d in ((row.plan or {}).get("grants") or []) if refresh else []:
             g = uc.UCGrant.from_dict(d)
             r = active.get(g.key)
             if r is not None:
@@ -527,8 +543,6 @@ class PolicyReleaseManager:
                                     AccessPolicyReleaseDb.release_kind == KIND_REVOCATION,
                                     AccessPolicyReleaseDb.status.in_((R_APPROVED, R_DELIVERED, R_FAILED)))
                             .order_by(AccessPolicyReleaseDb.sequence.desc()).all())
-        # A revocation a newer applied release overtook is stale: it can't be delivered or confirmed any more.
-        open_revocations = [r for r in open_revocations if self._newer_applied(db, r) is None]
         retry = next((r for r in open_revocations if r.status in (R_APPROVED, R_FAILED)), None)
         if retry is not None:
             # Finish the undelivered / failed one first; the next sweep covers anything newer.

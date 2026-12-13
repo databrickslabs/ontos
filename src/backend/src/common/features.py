@@ -11,14 +11,17 @@ class FeatureAccessLevel(str, Enum):
     ADMIN = "Admin"         # Full access + administrative actions (e.g., delete glossary, manage feature settings)
 
 # Define the order of access levels from lowest to highest
-ACCESS_LEVEL_ORDER: Dict[FeatureAccessLevel, int] = {
+# Use sits between Read-only and Filtered at 1.5, so every other level keeps its value:
+# role matching sums these ranks to break ties (settings_manager), and renumbering would
+# change which role wins for users without Authority Resolution.
+ACCESS_LEVEL_ORDER: Dict[FeatureAccessLevel, float] = {
     FeatureAccessLevel.NONE: 0,
     FeatureAccessLevel.READ_ONLY: 1,
-    FeatureAccessLevel.USE: 2,      # Above read-only, below read/write (Authority Resolution)
-    FeatureAccessLevel.FILTERED: 3, # Filtered is higher than read-only
-    FeatureAccessLevel.READ_WRITE: 4,
-    FeatureAccessLevel.FULL: 5,
-    FeatureAccessLevel.ADMIN: 6,
+    FeatureAccessLevel.USE: 1.5,    # Above read-only, below read/write (Authority Resolution)
+    FeatureAccessLevel.FILTERED: 2, # Filtered is higher than read-only
+    FeatureAccessLevel.READ_WRITE: 3,
+    FeatureAccessLevel.FULL: 4,
+    FeatureAccessLevel.ADMIN: 5,
 }
 
 # Define which levels are generally applicable. Specific features might restrict further.

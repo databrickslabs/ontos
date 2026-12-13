@@ -347,6 +347,8 @@ def test_off_flag_keeps_an_existing_snowflake_target_delivering_and_editable(pol
     assert rm.resolve(db_session, "sf-prod").adapter.system == "snowflake"
     out = rm.deliver(db_session, r.id, ADMIN, Delivery([DeliveryMode.DIRECT, DeliveryMode.MANUAL], FakeGrants()))
     assert out.delivery_modes == ["manual"]
+    # The release was compiled while on, but its stored add must not ship (or be ledgered) once switched off.
+    assert rm._remaining(db_session, out)[0] == []
     # Compiling the live target while off withholds new grants but leaves what is live alone.
     compiled = rm.compile(db_session, "sf-prod")
     assert compiled["changes"]["add"] == [] and compiled["changes"]["remove"] == []

@@ -287,8 +287,9 @@ class Settings(BaseSettings):
     DELIVERY_MODE_MANUAL: bool = Field(True, env='DELIVERY_MODE_MANUAL')  # Generate notifications for manual action
     DELIVERY_DIRECT_DRY_RUN: bool = Field(False, env='DELIVERY_DIRECT_DRY_RUN')  # Dry-run mode for direct delivery
     # Snowflake as an Access Policies target (experimental in the beta: not yet verified against a
-    # Snowflake account). Off: no new Snowflake grants are compiled, and Snowflake targets can't be created
-    # or activated. Existing ones stay tracked: revocation, expiry, delivery and live diff keep working.
+    # Snowflake account). Off: new Snowflake grants are withheld (not shipped at compile or delivery), and
+    # Snowflake targets can't be created or activated. Existing ones stay tracked: revocation, expiry and
+    # live diff keep working.
     ACCESS_POLICIES_SNOWFLAKE_ENABLED: bool = Field(False, env='ACCESS_POLICIES_SNOWFLAKE_ENABLED')
     # Approved Access Grants become ODRL Agreements; when on, each Agreement is shipped right
     # away as an agreement-scoped release through the active Delivery Modes.

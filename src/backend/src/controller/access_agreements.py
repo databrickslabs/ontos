@@ -232,6 +232,9 @@ class AgreementService:
         else:
             scoped = uc.GrantDiff(add=mine("add"), update=mine("update"))
         if scoped.empty:
+            if not revoke and any(i.get("code") == "adds_withheld" for i in compiled.get("issues") or []):
+                logger.warning("Agreement grant(s) for %s withheld (target switched off): %s", target.key,
+                               ", ".join(a.name for a in agreements))
             return None
         out = scoped.to_dict()
         out["sql"] = target.adapter.render_sql(scoped)

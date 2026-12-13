@@ -427,7 +427,9 @@ class PolicyReleaseManager:
         """Changes not yet reflected in the ledger (all of them on first delivery; the rest on re-delivery)."""
         have = {_key(r) for r in self.active_ledger(db, row.target)}
         ch = row.changes or {}
-        adds = [g for g in (uc.UCGrant.from_dict(d) for d in ch.get("add") or []) if g.key not in have]
+        # A release compiled while the target was on can outlive the switch-off: its new grants stay withheld here too.
+        enabled = pt.adapter_enabled(self.resolve(db, row.target, include_deprecated=True).adapter.system)
+        adds = [] if not enabled else [g for g in (uc.UCGrant.from_dict(d) for d in ch.get("add") or []) if g.key not in have]
         removes = [g for g in (uc.UCGrant.from_dict(d) for d in ch.get("remove") or []) if g.key in have]
         untracks = [g for g in (uc.UCGrant.from_dict(d) for d in ch.get("untrack") or []) if g.key in have]
         return adds, removes, untracks

@@ -21,7 +21,7 @@ from src.models.access_policies import (
     CollectionCreate,
     PolicyImportRequest,
 )
-from src.tools.access_policies import GetAccessPolicyTool
+from src.tools.access_policies import GetAccessPolicyTool, ListAccessPoliciesTool
 from src.tools.base import ToolCaller, ToolContext
 
 USER = "steward@example.com"
@@ -243,18 +243,25 @@ def test_metadata_only_edit_does_not_rebuild_the_term_index(mgr, db_session: Ses
     assert rebuilt == [p.id]
 
 
-def test_get_access_policy_tool_hides_other_users_drafts(mgr, db_session: Session):
+def test_mcp_policy_tools_hide_other_users_drafts(mgr, db_session: Session):
     p = mgr.create(db_session, KIND_POLICY, AccessPolicyCreate(
         name="Mine", personal_draft=True, rules={"permission": [{"assignee": "everyone", "target": "uc:main", "action": "use"}]}), USER)
 
-    def run(caller):
+    def run(tool, caller, **kw):
         ctx = ToolContext(db=db_session, settings=MagicMock(), caller=caller)
-        return asyncio.run(GetAccessPolicyTool().execute(ctx, policy_id=p.id))
+        return asyncio.run(tool.execute(ctx, **kw))
 
-    assert run(ToolCaller(email=USER, auth_path="test")).success is True
-    hidden = run(ToolCaller(email="other@example.com", auth_path="test"))
-    assert hidden.success is False and "not found" in hidden.error
-    assert run(None).success is False
+    def listed(caller):
+        return {x["id"] for x in run(ListAccessPoliciesTool(), caller).data["policies"]}
+
+    owner = ToolCaller(email=USER, auth_path="test")
+    other = ToolCaller(email="other@example.com", auth_path="test")
     admin = ToolCaller(email="admin@example.com", auth_path="test",
                        permissions={"access-policies": FeatureAccessLevel.ADMIN})
-    assert run(admin).success is True
+    assert run(GetAccessPolicyTool(), owner, policy_id=p.id).success is True
+    hidden = run(GetAccessPolicyTool(), other, policy_id=p.id)
+    assert hidden.success is False and "not found" in hidden.error
+    assert run(GetAccessPolicyTool(), None, policy_id=p.id).success is False
+    assert run(GetAccessPolicyTool(), admin, policy_id=p.id).success is True
+    assert p.id in listed(owner) and p.id in listed(admin)
+    assert p.id not in listed(other) and p.id not in listed(None)

@@ -376,3 +376,30 @@ def test_a_permission_without_assignee_is_a_validation_error_except_on_an_offer(
     offer_issues = odrl.validate_policy({"@type": "Offer", "uid": "p", "permission": [{
         "target": "uc:a", "action": "read", "assigner": "org:sales"}]})
     assert not any(i.path.endswith("assignee") for i in offer_issues)
+
+
+@pytest.mark.parametrize("right", ["", ["  "], [""]])
+def test_set_operator_with_only_blank_values_is_a_validation_error(right):
+    issues = odrl.validate_policy({"uid": "p", "type": "Set", "permission": [{
+        "assignee": "everyone", "target": "uc:main.s.t", "action": "read",
+        "constraint": [{"leftOperand": "ontos:domain", "operator": "isAnyOf", "rightOperand": right}]}]})
+    assert any(i.severity == "error" and "needs at least one value" in i.message for i in issues)
+
+
+def test_a_blank_assignee_on_a_permission_is_a_validation_error():
+    issues = odrl.validate_policy({"uid": "p", "type": "Set", "permission": [
+        {"assignee": "", "target": "uc:a", "action": "read"}]})
+    assert any(i.severity == "error" and i.path.endswith("assignee") for i in issues)
+
+
+def test_a_blank_assignee_on_a_prohibition_denies_everyone():
+    pol = _pol({"uid": "p", "conflict": "prohibit",
+                "permission": [{"assignee": "everyone", "target": "uc:main", "action": "read"}],
+                "prohibition": [{"assignee": "", "target": "uc:main.sales", "action": "read"}]})
+    assert odrl.evaluate([pol], _req(principal="ana@example.com")).verdict == "deny"
+
+
+def test_wildcard_inside_an_inline_prohibition_collection_is_a_validation_error():
+    issues = odrl.validate_policy({"uid": "p", "type": "Set", "permission": [], "prohibition": [
+        {"assignee": "everyone", "target": {"members": ["uc:main.*"]}, "action": "read"}]})
+    assert any(i.severity == "error" and i.path.endswith("target") for i in issues)

@@ -5,7 +5,7 @@ Deterministic access checks against the active W3C ODRL Access Policies, plus
 read access to policies, audiences and the Ontos ODRL profile.
 """
 
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from src.common import odrl
 from src.common.logging import get_logger
@@ -20,6 +20,18 @@ FEATURE_ID = "access-policies"
 def _manager():
     from src.controller.access_policies_manager import AccessPoliciesManager
     return AccessPoliciesManager()
+
+
+def _viewer(ctx: ToolContext) -> Tuple[Optional[str], bool]:
+    """The caller's email and whether the caller is an Access Policies admin, as the REST routes resolve them."""
+    from src.common.authorization import is_user_admin
+    from src.common.config import get_settings
+    from src.common.features import FeatureAccessLevel
+    caller = ctx.caller
+    if caller is None:
+        return None, False
+    is_admin = caller.has_level(FEATURE_ID, FeatureAccessLevel.ADMIN) or is_user_admin(caller.groups, get_settings())
+    return caller.email, bool(is_admin)
 
 
 class CheckAccessTool(BaseTool):
@@ -83,7 +95,8 @@ class ListAccessPoliciesTool(BaseTool):
     async def execute(self, ctx: ToolContext, status: Optional[str] = None, **_: Any) -> ToolResult:
         from src.controller.access_policies_manager import KIND_POLICY
         mgr = _manager()
-        rows = mgr.list(ctx.db, KIND_POLICY, status=status)
+        viewer, is_admin = _viewer(ctx)
+        rows = mgr.list(ctx.db, KIND_POLICY, status=status, viewer=viewer, is_admin=is_admin)
         items = []
         for r in rows:
             d = mgr.to_read_dict(ctx.db, KIND_POLICY, r)
@@ -106,15 +119,9 @@ class GetAccessPolicyTool(BaseTool):
     required_scope = "access-policies:read"
 
     async def execute(self, ctx: ToolContext, policy_id: str = "", **_: Any) -> ToolResult:
-        from src.common.authorization import is_user_admin
-        from src.common.config import get_settings
-        from src.common.features import FeatureAccessLevel
         from src.controller.access_policies_manager import KIND_POLICY, AccessPolicyError
         mgr = _manager()
-        caller = ctx.caller
-        viewer = caller.email if caller else None
-        is_admin = bool(caller and (caller.has_level(FEATURE_ID, FeatureAccessLevel.ADMIN)
-                                    or is_user_admin(caller.groups, get_settings())))
+        viewer, is_admin = _viewer(ctx)
         # Same visibility as the REST routes: another user's personal draft is not found.
         try:
             row = mgr.require_visible(ctx.db, KIND_POLICY, policy_id, viewer, is_admin)

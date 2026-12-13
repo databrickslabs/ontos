@@ -426,7 +426,7 @@ def _validate_constraint(c: Dict[str, Any], path: str, issues: List[Issue], subj
         issues.append(Issue("error", path, "Constraint is missing operator"))
     elif op not in OPERATORS:
         issues.append(Issue("error", path, f"Unknown operator '{op}'"))
-    elif op in SET_OPERATORS and "rightOperand" in c and not _as_list(c.get("rightOperand")):
+    elif op in SET_OPERATORS and "rightOperand" in c and not _operand_values(c.get("rightOperand")):
         issues.append(Issue("error", path, f"'{op}' needs at least one value"))
     has_ro, has_ref = "rightOperand" in c, "rightOperandReference" in c
     if has_ro == has_ref:
@@ -456,7 +456,14 @@ def _has_wildcard(target: Any) -> bool:
         return "*" in target
     if isinstance(target, list):
         return any(_has_wildcard(t) for t in target)
+    if isinstance(target, dict):
+        return any(_has_wildcard(target.get(k)) for k in ("source", "uid", "members"))
     return False
+
+
+def _operand_values(right: Any) -> List[Any]:
+    """The right operand's values, without blank strings (an empty string is no value)."""
+    return [v for v in _as_list(right) if not (isinstance(v, str) and not v.strip())]
 
 
 def validate_policy(
@@ -488,9 +495,9 @@ def validate_policy(
             issues.append(Issue("error", f"{path}.target", f"A {kind} needs a target asset"))
         if norm["type"] in ("Offer", "Agreement") and kind != "duty" and r.get("assigner") is None:
             issues.append(Issue("error", f"{path}.assigner", f"An {norm['type']} needs an assigner on every rule"))
-        if norm["type"] == "Agreement" and kind != "duty" and r.get("assignee") is None:
+        if norm["type"] == "Agreement" and kind != "duty" and not r.get("assignee"):
             issues.append(Issue("error", f"{path}.assignee", "An Agreement needs an assignee on every rule"))
-        elif norm["type"] != "Offer" and kind == "permission" and r.get("assignee") is None:
+        elif norm["type"] != "Offer" and kind == "permission" and not r.get("assignee"):
             issues.append(Issue("error", f"{path}.assignee",
                                 f"A permission needs an assignee (use '{EVERYONE_REF}' to grant every party)"))
         if kind == "prohibition" and _has_wildcard(r.get("target")):
@@ -707,7 +714,7 @@ class Resolver:
     # -- parties
     def party_matches(self, ref: Any, req: AccessRequest, trail: List[str], depth: int = 0,
                       fail_closed: bool = False) -> bool:
-        if ref is None:
+        if ref is None or ref == "":
             return True  # No assignee: a prohibition or an Offer applies to every party (evaluate skips permissions).
         if isinstance(ref, str) and ref.strip().lower() == EVERYONE_REF:
             return True
@@ -903,7 +910,7 @@ def evaluate(
                 fail_closed = kind == "prohibition"
                 if not resolver.asset_matches(rule.get("target"), request, trail, fail_closed=fail_closed):
                     continue
-                if kind == "permission" and rule.get("assignee") is None and not is_offer:
+                if kind == "permission" and not rule.get("assignee") and not is_offer:
                     continue  # No assignee: an authoring gap (a validation error), never "everyone".
                 if not resolver.party_matches(rule.get("assignee"), request, trail, fail_closed=fail_closed):
                     continue

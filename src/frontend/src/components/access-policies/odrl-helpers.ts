@@ -93,7 +93,10 @@ export function rulesToForm(rules: OdrlRules | undefined): FormRule[] | null {
       if (subs?.some((d) => d.constraint?.length || d.target || d.assignee || d.assigner || d.consequence?.length || d.uid)) return null;
       const target = (r.target as string) || '';
       const assignee = (r.assignee as string) || '';
-      const everyone = !assignee || assignee.trim().toLowerCase() === EVERYONE_REF;
+      // A permission without an assignee grants nobody (the backend rejects it): its picker stays empty
+      // until the author names one or chooses Everyone, so an old rule never turns into a grant on save.
+      const unnamed = !assignee && kind === 'permission';
+      const everyone = !unnamed && (!assignee || assignee.trim().toLowerCase() === EVERYONE_REF);
       out.push({
         key: newRuleKey(),
         kind,
@@ -131,7 +134,7 @@ export function formToRules(rules: FormRule[]): OdrlRules {
   return out;
 }
 
-/** Builder-level checks the backend can't catch (an empty picker silently means "everyone"). */
+/** Builder-level checks the backend can't catch (an empty picker is a gap: name an assignee or choose "Everyone"). */
 export function formRuleProblems(rules: FormRule[]): string[] {
   const problems: string[] = [];
   rules.forEach((r, i) => {

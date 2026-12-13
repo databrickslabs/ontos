@@ -180,3 +180,34 @@ def test_assignee_binding_is_independent_of_parent_order():
         merged, _ = odrl.resolve_inheritance({**child, "inheritFrom": order}, look)
         bound.append(sorted(r["assignee"] for r in merged["prohibition"]))
     assert bound[0] == bound[1] == ["user:a@x"]
+
+
+def test_a_non_owner_can_neither_unlink_nor_retype_an_offer_of_someone_elses_product(policies, product, db_session: Session):
+    from src.models.access_policies import AccessPolicyUpdate
+    o = _offer(policies, db_session, product, status="draft")
+    with pytest.raises(AccessPolicyError) as e:
+        policies.update(db_session, KIND_POLICY, o.id, AccessPolicyUpdate(
+            subject_entity_type=None, subject_entity_id=None), OWNER, can_manage_subject=lambda p: False)
+    assert e.value.status_code == 403
+    with pytest.raises(AccessPolicyError) as e:
+        policies.update(db_session, KIND_POLICY, o.id, AccessPolicyUpdate(policy_type="Set"), OWNER,
+                        can_manage_subject=lambda p: False)
+    assert e.value.status_code == 403
+    db_session.refresh(o)
+    assert (o.subject_entity_type, o.subject_entity_id) == ("data_product", product.id)
+    # The product's owner may unlink it
+    o = policies.update(db_session, KIND_POLICY, o.id, AccessPolicyUpdate(
+        subject_entity_type=None, subject_entity_id=None), OWNER, can_manage_subject=lambda p: True)
+    assert (o.subject_entity_type, o.subject_entity_id) == (None, None)
+
+
+def test_a_subject_supplied_for_a_non_offer_on_update_is_refused_not_dropped(policies, product, db_session: Session):
+    from src.models.access_policies import AccessPolicyUpdate
+    p = policies.create(db_session, KIND_POLICY, AccessPolicyCreate(name="Set", policy_type="Set"), OWNER)
+    with pytest.raises(AccessPolicyError):
+        policies.update(db_session, KIND_POLICY, p.id, AccessPolicyUpdate(
+            subject_entity_type="data_product", subject_entity_id=product.id), OWNER)
+    # Clearing it (no subject supplied, or nulls) stays allowed
+    p = policies.update(db_session, KIND_POLICY, p.id, AccessPolicyUpdate(
+        subject_entity_type=None, subject_entity_id=None), OWNER)
+    assert (p.subject_entity_type, p.subject_entity_id) == (None, None)

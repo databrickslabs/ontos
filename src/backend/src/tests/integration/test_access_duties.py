@@ -117,3 +117,33 @@ def test_notification_uses_the_stored_email_case(policies, db_session: Session):
 def test_a_failing_notification_does_not_hide_the_agreement(policies, db_session: Session, monkeypatch):
     monkeypatch.setattr(access_agreements, "duty_status", lambda *a, **k: (_ for _ in ()).throw(TypeError("bad body")))
     access_agreements._notify_open_duties(db_session, AccessPolicyDb(name="A", body={}))  # must not raise
+
+
+def test_the_fulfil_route_does_not_auto_deliver_a_self_approved_agreement(agreement, db_session: Session, monkeypatch):
+    import asyncio
+    from types import SimpleNamespace
+
+    from src.models.access_policies import DutyFulfillRequest
+    from src.routes import access_policies_routes as routes
+    shipped = []
+    monkeypatch.setattr(access_agreements, "auto_deliver", lambda db, rows, user, revoke: shipped.append(rows))
+    monkeypatch.setattr(access_agreements, "fulfill_duty", lambda db, row, action, email, admin, note: row)
+    monkeypatch.setattr(access_agreements, "open_duties", lambda row: [])
+
+    async def party(*a, **k):
+        return agreement
+
+    async def admin(*a, **k):
+        return False
+    monkeypatch.setattr(routes, "_agreement_for_party", party)
+    monkeypatch.setattr(routes, "_is_admin", admin)
+    payload = DutyFulfillRequest(action="ontos:acknowledgeTerms")
+
+    def fulfil(approver):
+        agreement.submitted_by, agreement.approved_by = GRANTEE, approver
+        asyncio.run(routes.fulfill_agreement_duty("id", SimpleNamespace(), db_session, SimpleNamespace(email=GRANTEE), payload))
+
+    fulfil(GRANTEE)  # self-approved: held back
+    assert shipped == []
+    fulfil(APPROVER)  # an ordinary approval: delivered once the duties are done
+    assert len(shipped) == 1

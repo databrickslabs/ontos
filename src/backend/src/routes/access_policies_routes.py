@@ -230,7 +230,9 @@ async def fulfill_agreement_duty(entity_id: str, request: Request, db: DBSession
         db.commit()
     except AccessPolicyError as e:
         raise _http(e)
-    if not access_agreements.open_duties(row):
+    # A self-approved Agreement (admin override of self-approval) ships with the next reviewed policy release
+    self_approved = bool(row.submitted_by and row.approved_by and row.submitted_by.lower() == row.approved_by.lower())
+    if not access_agreements.open_duties(row) and not self_approved:
         access_agreements.auto_deliver(db, [row], _email(current_user), revoke=False)
     return access_agreements.duty_status(row, _email(current_user), is_admin)
 

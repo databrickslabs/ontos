@@ -333,10 +333,15 @@ class AccessPoliciesManager:
         product = data_product_repo.get(db, entity_id)
         if product is None:
             raise AccessPolicyError(f"Data product '{entity_id}' not found", 404)
-        if can_manage is not None and not can_manage(product):
+        AccessPoliciesManager._require_subject_manager(product, can_manage)
+        return {"subject_entity_type": entity_type, "subject_entity_id": entity_id}
+
+    @staticmethod
+    def _require_subject_manager(product: Any, can_manage: Optional[Callable[[Any], bool]]) -> None:
+        """The product's owners (or an admin) may state, change or remove the terms of use of an Offer."""
+        if can_manage is not None and product is not None and not can_manage(product):
             raise AccessPolicyError("Only the product's owners (owner team / project) or an admin can state its "
                                     "terms of use", 403)
-        return {"subject_entity_type": entity_type, "subject_entity_id": entity_id}
 
     def offers_for(self, db: Session, entity_type: str, entity_id: str, *, active_only: bool = True) -> List[AccessPolicyDb]:
         """Offers (terms of use) stated for an entity; with inactive ones, one row per version family."""
@@ -399,8 +404,16 @@ class AccessPoliciesManager:
                 new_type, new_id = (data.get("subject_entity_type", row.subject_entity_type),
                                     data.get("subject_entity_id", row.subject_entity_id))
                 if row.policy_type != "Offer":
-                    new_type = new_id = None  # Only Offers state terms for an entity.
+                    # Only Offers state terms for an entity: as on create, a subject supplied for any other type is
+                    # refused; an Offer turned into another type just loses its subject (cleared below).
+                    if data.get("subject_entity_type") or data.get("subject_entity_id"):
+                        raise AccessPolicyError("Only an Offer can state the terms for an entity")
+                    new_type = new_id = None
                 changed = (new_type, new_id) != (row.subject_entity_type, row.subject_entity_id)
+                if changed and row.subject_entity_id:
+                    # Unlinking or moving an existing subject is a change of the current product's terms too.
+                    from src.repositories.data_products_repository import data_product_repo
+                    self._require_subject_manager(data_product_repo.get(db, row.subject_entity_id), can_manage_subject)
                 subj = self._subject(db, row.policy_type, new_type, new_id, can_manage_subject if changed else None)
                 row.subject_entity_type, row.subject_entity_id = subj["subject_entity_type"], subj["subject_entity_id"]
             if "rules" in data and data["rules"] is not None:

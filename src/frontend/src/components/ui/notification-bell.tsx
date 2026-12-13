@@ -295,35 +295,21 @@ export default function NotificationBell() {
                       {notificationDescription(notification, t)}
                     </p>
                   )}
-                  {/* Render link button if present */}
-                  {notification.link && notification.link.startsWith('/') && (
-                    // In-app path: same tab, like the other notification links (#1778).
-                    <Link
-                      to={notification.link}
-                      onClick={(e) => e.stopPropagation()} // Prevent marking as read when clicking link
-                      className="mt-2 inline-block"
-                    >
-                      <Button variant="outline" size="sm" className="h-7 px-2 text-xs">
-                         {t('notifications:ui.open')}
-                      </Button>
-                    </Link>
+                  {/* Render link button if present. In-app paths open in the same tab (#1778); the menu item still
+                      marks it read and closes, so the links don't stop propagation. "//host" is external. */}
+                  {notification.link && notification.link.startsWith('/') && !notification.link.startsWith('//') && (
+                    <Button asChild variant="outline" size="sm" className="mt-2 h-7 px-2 text-xs">
+                      <Link to={notification.link}>
+                        {t('notifications:ui.open')}
+                      </Link>
+                    </Button>
                   )}
-                  {notification.link && !notification.link.startsWith('/') && (
-                    <a
-                      href={notification.link}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      onClick={(e) => e.stopPropagation()} // Prevent marking as read when clicking link
-                      className="mt-2 inline-block" // Added inline-block for button alignment
-                    >
-                      <Button
-                        variant="outline"
-                        size="sm" // Changed to small size
-                        className="h-7 px-2 text-xs" // Use text-xs for smaller font, adjust height/padding
-                      >
-                         {t('notifications:ui.open')}
-                      </Button>
-                    </a>
+                  {notification.link && !(notification.link.startsWith('/') && !notification.link.startsWith('//')) && (
+                    <Button asChild variant="outline" size="sm" className="mt-2 h-7 px-2 text-xs">
+                      <a href={notification.link} target="_blank" rel="noopener noreferrer">
+                        {t('notifications:ui.open')}
+                      </a>
+                    </Button>
                   )}
                   {notification.action_type === 'handle_role_request' && notification.action_payload && (
                     <Button

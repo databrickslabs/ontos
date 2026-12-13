@@ -424,6 +424,8 @@
     "obligations": "Obblighi",
     "summary": "Accesso {{level}} a {{product}}",
     "summaryUntil": "Accesso {{level}} a {{product}} fino al {{until}}",
+    "summaryEnded": "L'accesso {{level}} a {{product}} è terminato",
+    "summaryRevoked": "L'accesso {{level}} a {{product}} è stato revocato",
     "levels": {
       "READ": "Lettura",
       "WRITE": "Lettura e scrittura",

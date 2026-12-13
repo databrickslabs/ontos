@@ -50,14 +50,21 @@ export default function AccessTerms() {
   // description stay behind the details toggle (#1778).
   const access = agreement.access;
   const level = access ? t(`access-policies:terms.levels.${access.permission_level}`, { defaultValue: access.permission_level }) : '';
+  // The access-end date is a UTC instant: format it in UTC so it doesn't show a day early (#1778).
   const until = access?.expires_at
-    ? new Intl.DateTimeFormat(i18n.language, { day: 'numeric', month: 'short', year: 'numeric' }).format(new Date(access.expires_at))
+    ? new Intl.DateTimeFormat(i18n.language, { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' })
+        .format(new Date(access.expires_at))
     : null;
   const heading = access ? access.entity_name : agreement.name;
+  // A revoked or expired grant reads as ended, with no "until" date.
   const summary = access
-    ? until
-      ? t('access-policies:terms.summaryUntil', { level, product: access.entity_name, until })
-      : t('access-policies:terms.summary', { level, product: access.entity_name })
+    ? access.status === 'revoked'
+      ? t('access-policies:terms.summaryRevoked', { level, product: access.entity_name })
+      : access.status === 'expired'
+        ? t('access-policies:terms.summaryEnded', { level, product: access.entity_name })
+        : until
+          ? t('access-policies:terms.summaryUntil', { level, product: access.entity_name, until })
+          : t('access-policies:terms.summary', { level, product: access.entity_name })
     : agreement.description;
 
   const rules = (items: AgreementForParty['permissions']) =>

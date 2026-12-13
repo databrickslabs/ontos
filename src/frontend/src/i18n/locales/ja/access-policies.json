@@ -424,6 +424,8 @@
     "obligations": "義務",
     "summary": "{{product}} への{{level}}アクセス",
     "summaryUntil": "{{product}} への{{level}}アクセス（{{until}} まで）",
+    "summaryEnded": "{{product}} への{{level}}アクセスは終了しました",
+    "summaryRevoked": "{{product}} への{{level}}アクセスは取り消されました",
     "levels": {
       "READ": "読み取り",
       "WRITE": "読み取り・書き込み",

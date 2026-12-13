@@ -474,7 +474,10 @@ export interface AgreementForParty {
   status: AccessStatus;
   policy_type: OdrlPolicyType;
   access_grant_id?: string | null;
-  access?: { entity_name: string; entity_type: string; permission_level: string; expires_at: string | null } | null;
+  access?: {
+    entity_name: string; entity_type: string; permission_level: string;
+    status: 'active' | 'expired' | 'revoked'; expires_at: string | null;
+  } | null;
   permissions: AgreementRule[];
   prohibitions: AgreementRule[];
   obligations: AgreementRule[];

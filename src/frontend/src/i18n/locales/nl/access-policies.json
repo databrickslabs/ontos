@@ -424,6 +424,8 @@
     "obligations": "Verplichtingen",
     "summary": "{{level}}-toegang tot {{product}}",
     "summaryUntil": "{{level}}-toegang tot {{product}} tot {{until}}",
+    "summaryEnded": "{{level}}-toegang tot {{product}} is beëindigd",
+    "summaryRevoked": "{{level}}-toegang tot {{product}} is ingetrokken",
     "levels": {
       "READ": "Lezen",
       "WRITE": "Lezen & schrijven",

@@ -20,7 +20,7 @@ from starlette.concurrency import run_in_threadpool
 from src.common.features import FeatureAccessLevel
 from src.common import authority_resolution_dna as authority_dna
 from src.tools.base import BaseTool, ToolContext, ToolResult, tool_failure
-from src.controller.authority_resolution_manager import AuthorityResolutionManager
+from src.controller.authority_resolution_manager import AuthorityResolutionManager, may_see_fact_gaps
 
 _manager = AuthorityResolutionManager()
 
@@ -71,6 +71,9 @@ class ResolveAuthorityTool(BaseTool):
         "which case defer to a human. A denial that comes from a fact the AR's rule "
         "reads (e.g. the entitlement) names the reason in fact_gaps: no_schema, "
         "no_identity, identity_unverified, no_entitlement, no_role or read_failed. "
+        "The codes about the person, and the reason of a check that read their facts, "
+        "are shown only to a caller with Read-write or when actor_identity is the "
+        "caller; others see no_schema and read_failed only. "
         "'conflict' when the AR itself is misconfigured (a parameter it needs is "
         "missing, a rule is malformed, or its prerequisites cycle or conflict): escalate "
         "to the AR owner, do not retry with more context. The response lists the scope checks "
@@ -120,9 +123,12 @@ class ResolveAuthorityTool(BaseTool):
             caller = getattr(ctx, "caller", None)
             is_admin = bool(caller is not None and caller.has_level(FEATURE_ID, FeatureAccessLevel.ADMIN))
             _manager.require_admin_for_app_sp(ctx.db, ar_id, caller_is_admin=is_admin)
+            # The fact gap codes only for a Read-write caller or the person resolved (#1659 review).
+            can_write = bool(caller is not None and caller.has_level(FEATURE_ID, FeatureAccessLevel.READ_WRITE))
             result = await run_in_threadpool(
                 _manager.resolve,
                 ctx.db, ar_id, req,
+                disclose_fact_gaps=may_see_fact_gaps(req.get("actor_identity"), caller, can_write),
                 record=_may_record(ctx),
                 semantic_models_manager=ctx.semantic_models_manager,
                 obo_ws_factory=ctx.obo_workspace_client_factory,

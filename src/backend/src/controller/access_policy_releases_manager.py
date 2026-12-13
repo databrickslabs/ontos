@@ -826,11 +826,6 @@ class PolicyReleaseManager:
         """
         resolved = self.resolve(db, target, include_deprecated=True)
         now = now or _now()
-        expired = self.expired_grants(db, target, now)
-        if not expired:
-            return None
-        # Validate delivery before writing anything, so a misconfiguration leaves no orphaned release.
-        self._delivery_modes(delivery_service, None, resolved.delivery_modes, resolved.adapter)
         open_revocations = (db.query(AccessPolicyReleaseDb)
                             .filter(AccessPolicyReleaseDb.target == target,
                                     # Agreement revocations awaiting confirmation cover grants too.
@@ -851,7 +846,7 @@ class PolicyReleaseManager:
         if not (retries or stuck or expired):
             return None
         # Validate delivery before writing anything, so a misconfiguration leaves no orphaned release.
-        self._delivery_modes(delivery_service, None, resolved.delivery_modes)
+        self._delivery_modes(delivery_service, None, resolved.delivery_modes, resolved.adapter)
         last: Optional[AccessPolicyReleaseDb] = None
         for r in retries:
             last = self._attempt(db, r.id, user, delivery_service) or last

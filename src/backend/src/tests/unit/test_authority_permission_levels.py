@@ -1181,3 +1181,19 @@ def test_concept_lookup_route_dry_run_is_self_only_below_use(monkeypatch):
     payload = FindAuthorityForConceptRequest(concept_iri="urn:c", request={"actor_identity": "a@x"})
     routes.resolve_by_concept(db=None, request=MagicMock(), payload=payload, user=user, auth_manager=None)
     assert seen["actor"] == "a@x"
+
+
+def test_a_non_writer_test_is_self_only_and_refused_for_others_as_read_write(monkeypatch):
+    """Test of someone else stays Read-write: a Read-only or Use caller is refused naming Read/Write."""
+    import src.routes.authority_resolution_routes as routes
+    from fastapi import HTTPException
+    from src.models.authority_resolution import ResolveRequest
+
+    monkeypatch.setattr(routes.manager, "test_relation", lambda *a, **k: {"verdict": "approved"})
+    monkeypatch.setattr(routes, "_may", lambda *a, **k: False)
+    user = _route_user("u@x")
+    with pytest.raises(HTTPException) as exc:
+        routes.test_resolve("ar", db=None, request=MagicMock(), user=user, auth_manager=None,
+                            payload=ResolveRequest(actor_identity="someone@x"))
+    assert exc.value.status_code == 403
+    assert exc.value.detail["params"]["required_level"] == "Read/Write"

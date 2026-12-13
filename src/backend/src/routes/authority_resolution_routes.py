@@ -536,9 +536,17 @@ def test_resolve(
     obo, app_sp = _ws_factories(request)
     req = _resolve_req_dict(payload)
     can_write = _may(request, user, auth_manager, FEATURE_ID, READ_WRITE)
-    if not can_write and user.email and principal_matches(req.get("actor_identity"), "user", user):
-        # A Read-only caller may name themselves by username too; the self dry run is keyed on the email.
-        req["actor_identity"] = user.email
+    caller_identity = user.email
+    if not can_write:
+        # Without Read-write a dry run is the caller as the signer (#1780). The signer is the caller's
+        # canonical identity (the same rule as resolve); naming anyone else is refused as Read-write.
+        try:
+            req["actor_identity"] = resolve_actor(user, req.get("actor_identity"), may_use=False)
+        except AuthorityPermissionError:
+            raise _denied(READ_WRITE)
+        except CodedValueError as e:
+            raise _failure("test_relation", e)
+        caller_identity = req["actor_identity"]
     try:
         return manager.test_relation(
             db, relation_id, req,
@@ -547,7 +555,7 @@ def test_resolve(
             # caller may see the fact details (#1659 review).
             disclose_fact_gaps=True,
             caller_is_admin=_may(request, user, auth_manager, FEATURE_ID, ADMIN),
-            caller_identity=user.email,
+            caller_identity=caller_identity,
             semantic_models_manager=_semantic_models_manager(request),
             obo_ws_factory=obo, app_ws_factory=app_sp,
         )

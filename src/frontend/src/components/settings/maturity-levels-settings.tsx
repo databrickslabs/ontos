@@ -24,7 +24,6 @@ import { HoverCard, HoverCardTrigger, HoverCardContent } from '@/components/ui/h
 import { useToast } from '@/hooks/use-toast';
 import { useApi } from '@/hooks/use-api';
 import { ListItemSkeleton } from '@/components/common/list-view-skeleton';
-import { Skeleton } from '@/components/ui/skeleton';
 import type { MaturityLevel, MaturityGate } from '@/types/maturity';
 
 interface CompliancePolicy {
@@ -445,25 +444,6 @@ export default function MaturityLevelsSettings() {
     );
   };
 
-  if (loading) {
-    return (
-      <div className="space-y-6">
-        <div className="flex items-start justify-between gap-3">
-          <div className="flex-1 space-y-2">
-            <Skeleton className="h-7 w-48" />
-            <Skeleton className="h-4 w-96" />
-          </div>
-          <Skeleton className="h-9 w-32 shrink-0" />
-        </div>
-        <div className="space-y-2">
-          {[1, 2, 3].map((i) => (
-            <ListItemSkeleton key={i} />
-          ))}
-        </div>
-      </div>
-    );
-  }
-
   return (
     <div className="space-y-6">
       <div className="flex items-start justify-between gap-3">
@@ -484,7 +464,8 @@ export default function MaturityLevelsSettings() {
               ))}
             </SelectContent>
           </Select>
-          {!hasAssetLevels && (
+          {/* Hidden until the levels loaded: before, no level looks like an Asset level */}
+          {!loading && !hasAssetLevels && (
             <Button
               variant="outline"
               size="sm"
@@ -498,13 +479,19 @@ export default function MaturityLevelsSettings() {
               {t('maturityLevels.assetDefaults.load')}
             </Button>
           )}
-          <Button onClick={handleOpenCreate} size="sm">
+          <Button onClick={handleOpenCreate} size="sm" disabled={loading}>
             <Plus className="h-4 w-4 mr-1" /> {t('maturityLevels.addLevel')}
           </Button>
         </div>
       </div>
 
-      {levels.length === 0 ? (
+      {loading ? (
+        <div className="space-y-2">
+          {[1, 2, 3].map((i) => (
+            <ListItemSkeleton key={i} />
+          ))}
+        </div>
+      ) : levels.length === 0 ? (
         <div className="text-center text-muted-foreground py-8 border rounded-lg">
           {t('maturityLevels.emptyState')}
         </div>

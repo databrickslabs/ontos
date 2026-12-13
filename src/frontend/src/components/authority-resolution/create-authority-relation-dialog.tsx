@@ -8,8 +8,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { Skeleton } from '@/components/ui/skeleton';
 import NativeSelect from '@/components/ui/native-select';
 import DomainMultiSelector from '@/components/ui/domain-multi-selector';
-import TagSelector from '@/components/ui/tag-selector';
-import type { AssignedTag } from '@/components/ui/tag-chip';
+import TagSelector, { type TagSelection } from '@/components/ui/tag-selector';
 import ScheduleSelect from '@/components/authority-resolution/schedule-select';
 import McpRefEditor from '@/components/authority-resolution/mcp-ref-editor';
 import { InfoHint, SectionTitle } from '@/components/authority-resolution/info-hint';
@@ -106,7 +105,7 @@ export default function CreateAuthorityRelationDialog({ open, onOpenChange, onCr
   const { teams } = useTeams();
   const { currentProject, availableProjects, fetchUserProjects } = useProjectContext();
   const [affirmations, setAffirmations] = useState<AffirmationInput[]>(DEFAULT_AFFIRMATIONS);
-  const [tags, setTags] = useState<(string | AssignedTag)[]>([]);
+  const [tags, setTags] = useState<TagSelection[]>([]);
   const [scheduleCron, setScheduleCron] = useState<string | null>(null);
   const [prerequisites, setPrerequisites] = useState<PrerequisiteInput[]>([]);
   const [slugCatalog, setSlugCatalog] = useState<AuthorityRelationSlug[]>([]);
@@ -225,7 +224,9 @@ export default function CreateAuthorityRelationDialog({ open, onOpenChange, onCr
             }))
           : DEFAULT_AFFIRMATIONS,
       );
-      setTags((relation.tags || []).map((t) => t.fully_qualified_name).filter(Boolean) as string[]);
+      setTags((relation.tags || []).filter((t) => t.fully_qualified_name).map((t) => ({
+        fqn: t.fully_qualified_name as string, storedValue: t.assigned_value ?? undefined,
+      })));
       setScheduleCron(relation.schedule_cron ?? null);
       setResolverAuth(relation.resolver_auth ?? 'obo');
       setPrerequisites(
@@ -352,7 +353,10 @@ export default function CreateAuthorityRelationDialog({ open, onOpenChange, onCr
       owner_team_id: ownerTeamId,
       project_id: projectId,
       affirmations: affirmations.filter((a) => a.principal.trim() && a.role),
-      tags: tags.map((t) => ({ tag_fqn: typeof t === 'string' ? t : t.fully_qualified_name })),
+      // An untouched tag sends no value, so the backend keeps the stored one (#1420)
+      tags: tags.map((tag) => (tag.value === undefined
+        ? { tag_fqn: tag.fqn }
+        : { tag_fqn: tag.fqn, assigned_value: tag.value })),
       schedule_cron: scheduleCron,
       resolver_auth: resolverAuth,
       prerequisites: prerequisites

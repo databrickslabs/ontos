@@ -818,8 +818,8 @@ class TestWaiverOnTheResolveOncePath:
         assert len(_grants(db_session, request_id)) == 1
         details = _approval_audit(log_action)
         assert (details['override'], details['overridden']) == (True, ['self_approval'])
-        # Once for the checks, once after the lock for the bookkeeping (#2001)
-        assert notification_reads == 2
+        # For the checks, after the lock, and after the resume (it commits) (#2001)
+        assert notification_reads == 3
 
     def test_a_team_override_is_refused_on_the_rows_read_for_the_checks(
         self, client, as_user, db_session, admin_by_team_override,

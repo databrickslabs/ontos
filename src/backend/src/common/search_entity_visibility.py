@@ -65,14 +65,17 @@ def readable_product_ids(db, ids: List[str], user, notifications_manager=None) -
     return readable_products(db, rows, user, notifications_manager)
 
 
-def readable_products(db, rows: List[Any], user, notifications_manager=None) -> Set[str]:
+def readable_products(
+    db, rows: List[Any], user, notifications_manager=None, *, raise_errors: bool = False,
+) -> Set[str]:
     """The ids of the product ``rows`` a caller who is not a data-products admin may read.
 
     ``GET /api/data-products/{id}``'s rule for many products, the caller's facts
     resolved once: one query each for the caller's teams and projects (only when
     an unpublished product is among them), and one batch reviewer check
     (``pending_reviewer_ids``) for the unpublished ones they don't own. Used by
-    search and by the approvals queue (#1341).
+    search and by the approvals queue (#1341). ``raise_errors``: a failing reviewer
+    check raises instead of denying the batch (``pending_reviewer_ids``).
     """
     from src.common import product_read_rule as rule
     from src.common import review_access
@@ -113,6 +116,7 @@ def readable_products(db, rows: List[Any], user, notifications_manager=None) -> 
     if not_owned:
         readable |= review_access.pending_reviewer_ids(
             db, user, "data_product", not_owned, notifications_manager,
+            raise_errors=raise_errors,
         )
     return readable
 

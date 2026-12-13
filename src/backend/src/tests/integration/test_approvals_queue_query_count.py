@@ -6,9 +6,10 @@ the reviewer join, the approval notifications and the app roles for each
 row). The caller's facts are now resolved once per request and the reviewer
 facts prefetched for all rows, so the number of statements doesn't depend on
 the number of products. A decision reads the app roles once, and the
-execution's approval notifications twice: once for the checks, once after the
+execution's approval notifications once for the checks and once after the
 decision holds the execution's lock, for the bookkeeping (it must not write from
-rows a concurrent decision changed). Before: three or four reads of each.
+rows a concurrent decision changed); a decision that resumes the workflow reads
+them once more after the resume, which commits. Before: three or four reads of each.
 """
 import uuid
 from contextlib import contextmanager
@@ -155,7 +156,7 @@ def _decision_reads(client, as_user, db_session, identity, execution_id):
 
 
 @pytest.mark.parametrize('require_all', [False, True], ids=['first-decides', 'require-all'])
-def test_a_decision_reads_the_roles_once_and_the_notifications_twice(
+def test_a_decision_reads_the_roles_once_and_the_notifications_at_most_three_times(
         client, as_user, db_session, require_all):
     execution_id = _paused_execution(
         client, as_user, 'ana@example.com,ben@example.com', require_all)
@@ -167,7 +168,8 @@ def test_a_decision_reads_the_roles_once_and_the_notifications_twice(
     assert response.json()['status'] == ('paused' if require_all else 'succeeded')
     print(f"require_all={require_all}: notifications read {notification_reads}x, "
           f"roles read {role_reads}x")
-    assert notification_reads == 2
+    # Checks, after the lock; and after the resume when the decision ends the step
+    assert notification_reads == (2 if require_all else 3)
     assert role_reads == 1
 
 
@@ -184,7 +186,7 @@ def test_the_last_require_all_decision_reads_them_as_often(client, as_user, db_s
     assert response.json()['status'] == 'succeeded'
     print(f"last require_all decision: notifications read {notification_reads}x, "
           f"roles read {role_reads}x")
-    assert notification_reads == 2
+    assert notification_reads == 3
     assert role_reads == 1
 
 
@@ -202,12 +204,20 @@ def test_the_bookkeeping_keeps_a_change_made_while_the_decision_waited(
     record = WorkflowExecutor.record_required_approval
 
     def concurrent_change_then_record(self, *args, **kwargs):
-        for row in db_session.query(NotificationDb).filter_by(action_type='workflow_approval'):
-            payload = json.loads(row.action_payload or '{}')
-            if payload.get('execution_id') == execution_id and row.recipient == ANA[0]:
+        # As another transaction would: in SQL, so the copies the route read for its
+        # checks (the same session here) still hold the old payload
+        from sqlalchemy import text
+
+        rows = db_session.execute(text(
+            "SELECT id, recipient, action_payload FROM notifications"
+            " WHERE action_type = 'workflow_approval'")).all()
+        for row_id, recipient, raw in rows:
+            payload = json.loads(raw or '{}')
+            if payload.get('execution_id') == execution_id and recipient == ANA[0]:
                 payload['changed_meanwhile'] = True
-                row.action_payload = json.dumps(payload)
-        db_session.flush()
+                db_session.execute(
+                    text("UPDATE notifications SET action_payload = :p WHERE id = :i"),
+                    {'p': json.dumps(payload), 'i': row_id})
         return record(self, *args, **kwargs)
 
     monkeypatch.setattr(WorkflowExecutor, 'record_required_approval',
@@ -225,3 +235,59 @@ def test_the_bookkeeping_keeps_a_change_made_while_the_decision_waited(
     payload = json.loads(ana_row.action_payload)
     assert payload.get('handled') is True  # this decision's bookkeeping
     assert payload.get('changed_meanwhile') is True  # the concurrent change kept
+
+
+def test_a_failing_batch_reviewer_check_falls_back_to_each_row(
+        client, as_user, db_session, monkeypatch):
+    """The batch reviewer check raising doesn't hide the whole queue: each row is
+    then checked on its own (``_visible_ids``), as before the batch."""
+    from src.common import review_access
+
+    ids = set(_under_review(client, as_user, 2))
+    shown_before, _ = _queue_statements(client, as_user, db_session, STEWARD)
+    assert ids <= shown_before
+
+    real = review_access._open_asset_reviewer_ids
+
+    def broken_for_a_batch(db, user, entity_type, ids):
+        # The per-row check asks about one id; the batch about all of them
+        if len(ids) > 1:
+            raise RuntimeError('batch check failed')
+        return real(db, user, entity_type, ids)
+
+    monkeypatch.setattr(review_access, '_open_asset_reviewer_ids', broken_for_a_batch)
+    shown, _ = _queue_statements(client, as_user, db_session, STEWARD)
+
+    assert ids <= shown
+
+
+def test_a_row_deleted_during_the_resume_does_not_fail_the_bookkeeping(
+        client, as_user, db_session, monkeypatch):
+    """The resume commits; an approval row removed meanwhile (here, during it) is not
+    read from the copies taken before it: the bookkeeping reads the rows again."""
+    import json
+
+    from sqlalchemy import text
+
+    from src.common.workflow_executor import WorkflowExecutor
+
+    execution_id = _paused_execution(
+        client, as_user, 'ana@example.com,ben@example.com', False)
+    resume = WorkflowExecutor.resume_workflow
+
+    def resume_then_delete_bens_row(self, *args, **kwargs):
+        result = resume(self, *args, **kwargs)
+        rows = db_session.execute(text(
+            "SELECT id, recipient, action_payload FROM notifications"
+            " WHERE action_type = 'workflow_approval'")).all()
+        for row_id, recipient, raw in rows:
+            if (json.loads(raw or '{}').get('execution_id') == execution_id
+                    and recipient == BEN[0]):
+                db_session.execute(text("DELETE FROM notifications WHERE id = :i"), {'i': row_id})
+        return result
+
+    monkeypatch.setattr(WorkflowExecutor, 'resume_workflow', resume_then_delete_bens_row)
+    response, _, _ = _decision_reads(client, as_user, db_session, ANA, execution_id)
+
+    assert response.status_code == 200, response.text
+    assert response.json()['status'] == 'succeeded'

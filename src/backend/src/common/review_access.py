@@ -261,10 +261,14 @@ def pending_reviewer_ids(
     entity_type: str,
     entity_ids: Iterable[str],
     notifications_manager: Any = None,
+    *,
+    raise_errors: bool = False,
 ) -> Set[str]:
     """``caller_is_pending_reviewer`` for many entities: the ids the caller may
     read as a pending reviewer. Two queries for all the ids, plus the checks of
-    the matching rows. Fails closed (empty set)."""
+    the matching rows. Fails closed (empty set), or with ``raise_errors`` lets the
+    error through (after its savepoint is rolled back), for a caller that then
+    checks each row on its own, so one failing row doesn't hide the batch."""
     ids = [str(i) for i in entity_ids if i]
     if not user or not ids:
         return set()
@@ -278,6 +282,8 @@ def pending_reviewer_ids(
                 )
             return found
     except Exception:
+        if raise_errors:
+            raise
         logger.exception("Batch reviewer access check failed for %s; denying", entity_type)
         return set()
 

@@ -2405,8 +2405,11 @@ async def _handle_workflow_approval(
             reason=message,
         )
         # Read again, now that the decision holds the execution's lock (taken by
-        # record_required_approval): the copies read for the checks are expired
-        # first, so another decision's changes to these rows aren't overwritten
+        # record_required_approval; a clarification takes it in resume_workflow, and
+        # its bookkeeping reads the rows after the resume, below): the copies read for
+        # the checks are expired first, so another decision's changes to these rows
+        # aren't overwritten. Flushed first: expiring drops changes not yet flushed.
+        db.flush()
         for row in approval_rows:
             db.expire(row)
         decided_rows = execution_approvals(db, execution_id)
@@ -2502,18 +2505,20 @@ async def _handle_workflow_approval(
                 detail="Execution not found or not in paused state"
             )
 
-        # The rows read after the lock: the resume writes none of them, and those it
-        # creates (the next step's) are left out by only_ids / open_ids anyway
+        # Read again after the resume: it committed (the lock is released, the rows
+        # read before it are expired, one may have been deleted meanwhile). Those it
+        # creates (the next step's) are left out by only_ids / open_ids
+        resumed_rows = execution_approvals(db, execution_id)
         _mark_step_notifications_handled(
             db, execution_id, decided_step, approved, user_email, only_ids=open_before,
-            decision='clarify' if clarify else None, rows=decided_rows,
+            decision='clarify' if clarify else None, rows=resumed_rows,
         )
         if required is not None:
             # A decision that ends a require_all step: the shared rows of its round too
             _record_decider_on_shared_rows(
                 db, execution_id, decided_step, required['decisions'],
                 decider=current_user, decides_for=decides_for, open_ids=open_before,
-                rows=decided_rows,
+                rows=resumed_rows,
             )
 
         access_decision, access_failed = None, False

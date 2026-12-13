@@ -235,7 +235,10 @@ async def get_approvals_queue(
             return set()
         if products_admin:
             return {str(p.id) for p in rows}
-        return readable_products(db, rows, current_user, notifications_manager)
+        # A failing batch check raises, so the queue checks each row on its own
+        # (``_visible_ids``) and hides only the rows whose check fails
+        return readable_products(db, rows, current_user, notifications_manager,
+                                 raise_errors=True)
 
     def visible_contracts(rows) -> set:
         if not reads_contracts:

@@ -394,6 +394,34 @@ def viewer_run_fields(run: ComplianceRunDb, counts: Dict[str, int]) -> Dict[str,
     }
 
 
+def _notify_audience_of(db: Session, policy) -> Optional[NotifyAudience]:
+    """The NOTIFY audience of ``policy``'s author, or None when it can't be resolved.
+
+    Resolved in its own short-lived session, so a database error there (or the
+    permission resolution ending its session's transaction, as SettingsManager does)
+    can't touch the run's transaction. The session uses the run session's bind: a
+    connection of its own from the engine; when the run's session is bound to a
+    connection (tests), a savepoint on it. Read-only: whatever it didn't commit is
+    rolled back when it closes. On an error only the policy and the error's type are
+    logged (no SQL, no parameters, no author).
+    """
+    try:
+        with Session(
+            bind=db.get_bind(), autoflush=False, join_transaction_mode='create_savepoint',
+        ) as audience_db:
+            # getattr: a policy object without the author columns (a run from a bare policy) has no author
+            return audience_for(
+                audience_db, getattr(policy, 'rule_author_email', None),
+                json_list(getattr(policy, 'rule_author_groups', None)),
+            )
+    except Exception as e:
+        logger.warning(
+            "Could not resolve the NOTIFY audience of policy %s (%s); its NOTIFY actions are "
+            "skipped in this run", getattr(policy, 'id', None), type(e).__name__,
+        )
+        return None
+
+
 class ComplianceManager:
     def __init__(self):
         # Stateless; uses DB via repositories
@@ -1287,19 +1315,13 @@ class ComplianceManager:
             # Parse the rule using enhanced DSL
             parsed_rule = parse_rule(policy.rule, source=f"policy '{policy.name}' ({policy.id})")
             if notify_targets_of(parsed_rule):
-                # getattr: a policy object without the author columns (a run from a bare policy) has no author
-                # Not in a savepoint: the permission resolution ends the session's
-                # transaction itself (SettingsManager), which a savepoint can't contain
-                try:
-                    notifier.set_audience(audience_for(
-                        db, getattr(policy, 'rule_author_email', None),
-                        json_list(getattr(policy, 'rule_author_groups', None)),
-                    ))
-                except Exception:
-                    # Only the NOTIFY actions depend on it: they keep the empty audience
-                    # (the entity's owners only); the checks and other actions still run
-                    logger.warning(
-                        "Could not resolve the NOTIFY audience of policy %s", policy.id, exc_info=True)
+                audience = _notify_audience_of(db, policy)
+                if audience is None:
+                    # Only the NOTIFY actions depend on it: they are skipped (each fails with
+                    # a coded reason); the checks and the other actions still run
+                    notifier.audience_unavailable()
+                else:
+                    notifier.set_audience(audience)
             refused = llm_check_tag_actions(parsed_rule)
             if refused:
                 # Also refused on save and in the YAML load; a rule stored another way

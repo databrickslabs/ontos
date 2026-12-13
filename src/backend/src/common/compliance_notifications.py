@@ -189,6 +189,7 @@ class ComplianceRunNotifier:
         self._policy_name = policy_name
         self._run_id = run_id
         self._audience = audience
+        self._audience_unavailable = False
         self._run_user = run_user
         self._buckets: Dict[Tuple[str, Optional[str]], _Bucket] = {}
         self._cache: Dict[str, List[Tuple[str, Optional[str]]]] = {}
@@ -200,6 +201,14 @@ class ComplianceRunNotifier:
     def set_audience(self, audience: NotifyAudience) -> None:
         """The policy author's audience, once the rule is parsed (its NOTIFY targets are checked against it)."""
         self._audience = audience
+        self._audience_unavailable = False
+        self._checked = {}
+
+    def audience_unavailable(self) -> None:
+        """The author's audience couldn't be resolved (a database error): this run sends no
+        NOTIFY. Each NOTIFY action fails with ``notify_audience_unavailable`` and the run
+        carries on."""
+        self._audience_unavailable = True
         self._checked = {}
 
     def _step_context(self, context: ActionContext):
@@ -364,8 +373,14 @@ class ComplianceRunNotifier:
     def notify(self, recipients: str, context: ActionContext) -> None:
         """Queue the entity for every recipient ``recipients`` resolves to.
 
-        Raises ActionError (coded) if the policy's author may not notify a target.
+        Raises ActionError (coded) if the policy's author may not notify a target, or if
+        their audience couldn't be resolved for this run (nothing is sent then).
         """
+        if self._audience_unavailable:
+            raise ActionError(
+                'notify_audience_unavailable',
+                "NOTIFY skipped: the permissions of the policy's author couldn't be read in this run",
+            )
         if recipients not in self._checked:
             self._checked[recipients] = violations(self._db, recipients, self._audience)
         for code, _target, params in self._checked[recipients]:

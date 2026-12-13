@@ -324,8 +324,8 @@ class TestRunTime:
         results = [r for r in run.results if r.details_json]
         assert json.loads(results[0].details_json)['actions'][0]['code'] == 'notify_recipient_not_allowed'
 
-    def test_a_failed_audience_lookup_fails_only_the_notify_actions(self, db_session, roles):
-        # The run carries on: the rule is checked and only NOTIFY keeps the empty audience
+    def test_a_failed_audience_lookup_skips_only_the_notify_actions(self, db_session, roles):
+        # The run carries on: the rule is checked and its NOTIFY actions are skipped, with a reason
         policy = _policy(db_session, _rule('group:Anyone Else'), author_email='boss@example.com',
                          author_groups=(ADMIN_GROUP,))
         with patch('src.controller.compliance_manager.audience_for', side_effect=RuntimeError('boom')):
@@ -334,7 +334,37 @@ class TestRunTime:
         assert run.status == 'succeeded'
         assert db_session.query(NotificationDb).count() == 0
         results = [r for r in run.results if r.details_json]
-        assert json.loads(results[0].details_json)['actions'][0]['code'] == 'notify_target_not_allowed'
+        action = json.loads(results[0].details_json)['actions'][0]
+        assert (action['success'], action['code']) == (False, 'notify_audience_unavailable')
+
+    def test_a_failed_audience_lookup_skips_also_the_owner_targets(self, db_session, roles):
+        # Skipped, not narrowed to the empty audience (which would still allow the owners)
+        policy = _policy(db_session, _rule('entity_owner'), author_email=STEWARD_EMAIL)
+        with patch('src.controller.compliance_manager.audience_for', side_effect=RuntimeError('boom')):
+            run = _run(db_session, policy)
+
+        assert run.status == 'succeeded'
+        assert db_session.query(NotificationDb).count() == 0
+        results = [r for r in run.results if r.details_json]
+        assert json.loads(results[0].details_json)['actions'][0]['code'] == 'notify_audience_unavailable'
+
+    def test_the_audience_is_resolved_in_a_session_of_its_own(self, db_session, roles):
+        from sqlalchemy import text
+
+        seen = []
+
+        def failing_audience(db, *_args, **_kwargs):
+            seen.append(db)
+            db.execute(text('SELECT * FROM no_such_table_for_the_audience'))
+
+        policy = _policy(db_session, _rule('self'), author_email=STEWARD_EMAIL)
+        with patch('src.controller.compliance_manager.audience_for', side_effect=failing_audience):
+            run = _run(db_session, policy)
+
+        assert seen and all(s is not db_session for s in seen)
+        assert run.status == 'succeeded'
+        # The run's rows are still there: the failed query didn't roll back its session
+        assert db_session.get(CompliancePolicyDb, policy.id) is not None
 
     def test_a_disabled_recipient_fails_with_a_reason(self, db_session, roles):
         _recipient(db_session, 'Data Stewards', [roles['steward']], is_active=False)

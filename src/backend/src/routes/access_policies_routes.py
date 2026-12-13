@@ -81,11 +81,15 @@ def _http(e: AccessPolicyError) -> HTTPException:
 
 async def _is_sod_waiver(request: Request, user: Any) -> bool:
     """May the caller waive separation of duties (approve or activate their own version, on the record)?
-    A workspace admin, or a direct Ontos Admin. Never through a team or applied-role override (#1776)."""
+    A workspace admin, or a direct Ontos Admin, and not while acting as an applied role (the role
+    switcher: the applied role replaces the caller's own roles). Never through a team role override (#1776)."""
     email = _email(user)
     if not email:
         return False
     try:
+        settings_manager = getattr(request.app.state, "settings_manager", None)
+        if settings_manager is not None and settings_manager.get_applied_role_override_for_user(email):
+            return False
         groups = list(getattr(user, "groups", None) or [])
         if is_user_admin(groups, get_settings()):
             return True

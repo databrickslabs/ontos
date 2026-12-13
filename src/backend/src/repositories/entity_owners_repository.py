@@ -185,36 +185,45 @@ def store_owner_group_ids(db: Session, entity_type: str, entity_id: str, refs: l
     rename keeps its members. ``refs`` are the ``GroupRef``s found by name, with
     their ids. Only rows still without an id are written; a row with one keeps it.
 
-    Best effort: the write runs in a savepoint of ``db``, so a failure leaves the
-    rows name-only (tried again on the next lookup) and the caller's transaction
-    intact. Returns the number of rows written.
+    Best effort: the write runs in a savepoint of ``db``, so a failure in it leaves
+    the rows name-only (tried again on the next lookup) and the caller's transaction
+    intact. The step's own pending changes are flushed, and the owner team read,
+    before it: an error there is the caller's and is raised as it would be on the
+    step's next statement, not hidden (#1990 review). Rows are matched in Python
+    (``strip().lower()``, as ``resolve_owner_group_names`` named them), so the SQL
+    and Python normalisations can't disagree. Returns the number of rows written.
     """
     from src.db_models.teams import TeamMemberDb
 
-    refs = [r for r in refs or [] if getattr(r, 'group_id', None) and (r.name or '').strip()]
-    if not refs:
+    by_name = {}
+    for ref in refs or []:
+        key = (getattr(ref, 'name', None) or '').strip().lower()
+        if key and getattr(ref, 'group_id', None):
+            by_name.setdefault(key, ref)
+    if not by_name:
+        return 0
+    # Outside the savepoint, not caught: these are the step's own statements
+    db.flush()
+    owner_team_id = _owner_team_id(db, entity_type, entity_id)
+    if not owner_team_id:
         return 0
     written = 0
     try:
-        owner_team_id = _owner_team_id(db, entity_type, entity_id)
-        if not owner_team_id:
-            return 0
         with db.begin_nested():
-            for ref in refs:
-                written += (
-                    db.query(TeamMemberDb)
-                    .filter(TeamMemberDb.team_id == owner_team_id)
-                    .filter(TeamMemberDb.member_type == 'group')
-                    .filter(func.lower(func.trim(TeamMemberDb.member_identifier)) == ref.name.strip().lower())
-                    .filter(or_(TeamMemberDb.member_group_id.is_(None), TeamMemberDb.member_group_id == ''))
-                    .update(
-                        {
-                            TeamMemberDb.member_group_id: ref.group_id,
-                            TeamMemberDb.member_group_external_id: ref.external_id,
-                        },
-                        synchronize_session='fetch',
-                    )
-                )
+            rows = (
+                db.query(TeamMemberDb)
+                .filter(TeamMemberDb.team_id == owner_team_id)
+                .filter(TeamMemberDb.member_type == 'group')
+                .filter(or_(TeamMemberDb.member_group_id.is_(None), TeamMemberDb.member_group_id == ''))
+                .all()
+            )
+            for row in rows:
+                ref = by_name.get((row.member_identifier or '').strip().lower())
+                if ref is None:
+                    continue
+                row.member_group_id = ref.group_id
+                row.member_group_external_id = ref.external_id
+                written += 1
     except Exception:
         logger.warning(
             "Could not store the ids of the owner groups of %s %s: they stay name-only",

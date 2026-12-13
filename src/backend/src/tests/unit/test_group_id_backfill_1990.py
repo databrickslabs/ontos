@@ -212,6 +212,53 @@ class TestAFailedLookupStaysNameOnly:
         assert _owners(db_session) == ['ana@x.com', 'ben@x.com']
         assert _ids(db_session, name_only) == ('1001', EXT)
 
+    def test_a_db_error_inside_the_savepoint_is_rolled_back_to_it(
+        self, db_session, team, name_only, caplog,
+    ):
+        from sqlalchemy import text
+        from sqlalchemy.orm import Query
+
+        # The step's own write, made before the lookup, must survive
+        team.description = 'kept by the step'
+        set_group_directory(GroupDirectory(client_factory=_ws))
+        real_all = Query.all
+
+        def _failing_all(query):
+            # Only the backfill's query of whole rows (the owner lookup reads columns)
+            if [d['type'] for d in query.column_descriptions] == [TeamMemberDb]:
+                db_session.execute(text('SELECT * FROM no_such_table_1990'))
+            return real_all(query)
+
+        with patch.object(Query, 'all', _failing_all):
+            assert _owners(db_session) == ['ana@x.com', 'ben@x.com']
+
+        assert 'stay name-only' in caplog.text
+        assert _ids(db_session, name_only) == (None, None)
+        db_session.refresh(team)
+        assert team.description == 'kept by the step'
+        assert _owners(db_session) == ['ana@x.com', 'ben@x.com']
+        assert _ids(db_session, name_only) == ('1001', EXT)
+
+    def test_a_flush_error_of_the_steps_own_changes_is_not_hidden(self, db_session, name_only):
+        from src.repositories.entity_owners_repository import store_owner_group_ids
+
+        with patch.object(db_session, 'flush', side_effect=RuntimeError('step flush failed')), \
+                pytest.raises(RuntimeError, match='step flush failed'):
+            store_owner_group_ids(
+                db_session, 'data_product', PRODUCT, [GroupRef('approvers', '1001', EXT)],
+            )
+
+    def test_a_name_stored_with_surrounding_whitespace_is_matched(self, db_session, team):
+        member = TeamMemberDb(
+            team_id=team.id, member_type='group', member_identifier='\tApprovers \n', added_by='t',
+        )
+        db_session.add(member)
+        db_session.flush()
+        set_group_directory(GroupDirectory(client_factory=_ws))
+
+        assert _owners(db_session) == ['ana@x.com', 'ben@x.com']
+        assert _ids(db_session, member) == ('1001', EXT)
+
 
 class TestDirectoryReportsNameOnlyGroups:
     def test_on_resolved_gets_the_ids_of_name_only_groups_only(self):

@@ -1854,7 +1854,7 @@ ACCESS_TERMS_NARROWED = 'access_terms_narrowed_by_earlier_step'
 def _record_access_decision(
     db: Session, manager: Any, row: Any, approved: bool, status: Any,
     decided_by: Optional[str], terms: Optional[tuple], message: Optional[str],
-    execution_id: Optional[str] = None, agreements: Optional[list] = None,
+    execution_id: Optional[str] = None, agreements: Optional[list] = None, self_approved: bool = False,
 ) -> tuple:
     """Carry an access workflow's outcome to its access request (#1615).
 
@@ -1870,6 +1870,7 @@ def _record_access_decision(
             return manager.record_workflow_outcome(
                 db, row, approved=approved, status=status, decided_by=decided_by,
                 terms=terms, message=message, execution_id=execution_id, agreements=agreements,
+                self_approved=self_approved,
             ), False
     except Exception:
         logger.exception("Failed to record the workflow decision on access request %s", row.id)
@@ -2461,6 +2462,7 @@ async def handle_workflow_approval(
             access_decision, access_failed = _record_access_decision(
                 db, access_manager, access_row, bool(approved), result.status,
                 user_email, access_terms, message, execution_id=execution_id, agreements=agreements,
+                self_approved=OVERRIDE_SELF_APPROVAL in overridden,
             )
 
         audit_manager.log_action(

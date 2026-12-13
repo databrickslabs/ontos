@@ -452,6 +452,7 @@ class AccessGrantsManager:
             db, request, decided_by, payload.approved,
             terms[0] if terms else None, terms[1] if terms else None,
             payload.message, notify_requester=notify_requester, agreements=agreements,
+            self_approved=OVERRIDE_SELF_APPROVAL in overridden,
         )
         # Its access workflows have nothing left to decide: closed, not failed
         self.close_request_workflows(db, request.id, closed_by=decided_by)
@@ -550,6 +551,7 @@ class AccessGrantsManager:
         terms: Optional[Tuple[int, str]] = None,
         message: Optional[str] = None,
         agreements: Optional[List[Any]] = None,
+        self_approved: bool = False,
     ) -> None:
         """Record an approval workflow's decision on the access request it was started for.
 
@@ -562,7 +564,8 @@ class AccessGrantsManager:
         """
         days, level = terms if (approved and terms) else (None, None)
         self._decide(db, request, decided_by, approved, days, level, message,
-                     notify_requester=False, agreements=agreements)
+                     notify_requester=False, agreements=agreements,
+                     self_approved=self_approved or is_own_request(request.requester_email, [decided_by]))
 
     def _decide(
         self,
@@ -576,6 +579,7 @@ class AccessGrantsManager:
         *,
         notify_requester: bool,
         agreements: Optional[List[Any]] = None,
+        self_approved: bool = False,
     ) -> Optional[AccessGrantResponse]:
         """Approve (with a grant) or deny a pending request; flushed, not committed.
 
@@ -605,7 +609,9 @@ class AccessGrantsManager:
             expires_at=expires_at,
             granted_by=decided_by,
         )
-        agreement = access_agreements.on_grant_approved(db, grant_db, request.requester_email, decided_by)
+        agreement = access_agreements.on_grant_approved(
+            db, grant_db, request.requester_email, decided_by, self_approved=self_approved,
+        )
         if agreement and agreements is not None:
             agreements.append(agreement)
         self._request_repo.update_status(
@@ -708,6 +714,7 @@ class AccessGrantsManager:
         message: Optional[str],
         execution_id: Optional[str] = None,
         agreements: Optional[List[Any]] = None,
+        self_approved: bool = False,
     ) -> Optional[Dict[str, Any]]:
         """Carry an access workflow's outcome to its pending, locked ``request`` (#1615).
 
@@ -721,7 +728,7 @@ class AccessGrantsManager:
             return None
         self.apply_workflow_decision(
             db, request, approved=approved, decided_by=decided_by or 'workflow',
-            terms=terms, message=message, agreements=agreements,
+            terms=terms, message=message, agreements=agreements, self_approved=self_approved,
         )
         # Another access workflow of the same request has nothing left to decide
         self.close_request_workflows(

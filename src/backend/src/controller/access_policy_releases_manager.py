@@ -17,7 +17,8 @@ them are separate: the ledger is what drives time-bound (GDPR) revocation —
 release through the same Delivery Modes.
 """
 import hashlib
-from datetime import datetime, timezone
+import threading
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
@@ -40,6 +41,7 @@ from src.controller.access_policies_manager import (
 from src.db_models.access_policies import (
     ENTITY_TYPE_RELEASE,
     AccessGrantLedgerDb,
+    AccessPolicyDb,
     AccessPolicyReleaseDb,
 )
 from src.repositories.access_policies_repository import repo_for
@@ -86,6 +88,29 @@ LEDGER_REVOKED = "revoked"
 LEDGER_RELEASED = "released"
 
 LIVE_DIFF_MAX_SECURABLES = 200
+# Sweep work per run: open revocations retried plus stuck agreement provisions re-delivered (oldest first).
+SWEEP_RETRY_LIMIT = 10
+# An agreement provision still R_APPROVED / R_FAILED after this long was not finished by its worker (redeploy).
+STUCK_AFTER = timedelta(minutes=5)
+
+# Release ids this process is shipping right now (the sweep must not re-deliver them).
+_in_flight: set = set()
+_in_flight_lock = threading.Lock()
+
+
+def mark_in_flight(release_id: str) -> None:
+    with _in_flight_lock:
+        _in_flight.add(release_id)
+
+
+def unmark_in_flight(release_id: str) -> None:
+    with _in_flight_lock:
+        _in_flight.discard(release_id)
+
+
+def is_in_flight(release_id: str) -> bool:
+    with _in_flight_lock:
+        return release_id in _in_flight
 
 
 def _now() -> datetime:
@@ -102,12 +127,20 @@ def _key(row: Any) -> uc.GrantKey:
 
 
 def _is_revocation(row: AccessPolicyReleaseDb) -> bool:
-    """A revocation release, or an Agreement release that only removes / stops tracking / shrinks grants."""
+    """A revocation release, or an Agreement release whose direction is revoke.
+
+    The direction is stored when the release is prepared. Rows without it (older) fall back to the shape:
+    an Agreement release that only removes / stops tracking / shrinks grants.
+    """
     if row.release_kind == KIND_REVOCATION:
         return True
+    if row.release_kind != KIND_AGREEMENT:
+        return False
+    direction = (row.plan or {}).get("direction")
+    if direction in ("revoke", "provision"):
+        return direction == "revoke"
     ch = row.changes or {}
-    return (row.release_kind == KIND_AGREEMENT and not ch.get("add")
-            and bool(ch.get("remove") or ch.get("untrack") or ch.get("update")))
+    return not ch.get("add") and bool(ch.get("remove") or ch.get("untrack") or ch.get("update"))
 
 
 class PolicyReleaseManager:
@@ -499,26 +532,38 @@ class PolicyReleaseManager:
 
     def revoke_expired(self, db: Session, target: str, user: Optional[str], delivery_service: Any,
                        now: Optional[datetime] = None) -> Optional[AccessPolicyReleaseDb]:
-        """Ship a revocation release for every expired ledger grant (auto-approved: revocation is mandatory)."""
+        """Ship a revocation release for every expired ledger grant (auto-approved: revocation is mandatory).
+
+        Also, each sweep: retries every open revocation (oldest first, failures isolated, capped) and
+        re-delivers agreement provisions stuck in approved / failed (not in flight, Agreement still active).
+        Never returns early: newly expired grants always get their own release.
+        """
         self._target(target)
+        now = now or _now()
         open_revocations = (db.query(AccessPolicyReleaseDb)
                             .filter(AccessPolicyReleaseDb.target == target,
                                     # Agreement revocations awaiting confirmation cover grants too.
                                     AccessPolicyReleaseDb.release_kind.in_((KIND_REVOCATION, KIND_AGREEMENT)),
                                     AccessPolicyReleaseDb.status.in_((R_APPROVED, R_DELIVERED, R_FAILED)))
-                            .order_by(AccessPolicyReleaseDb.sequence.desc()).all())
-        # A failed or undelivered revocation is retried even when nothing new expired (a revoked Agreement's
-        # grant never expires); an update-only agreement revocation counts too (gap C5).
-        retry = next((r for r in open_revocations
-                      if _is_revocation(r) and r.status in (R_APPROVED, R_FAILED)), None)
+                            .order_by(AccessPolicyReleaseDb.sequence.asc()).all())
+        retries = [r for r in open_revocations
+                   if _is_revocation(r) and r.status in (R_APPROVED, R_FAILED) and not is_in_flight(r.id)]
+        stuck = self._stuck_provisions(db, target, now)
+        budget = SWEEP_RETRY_LIMIT
+        retries, stuck = retries[:budget], stuck[:max(0, budget - len(retries))]
         expired = self.expired_grants(db, target, now)
-        if not expired and retry is None:
+        if not (retries or stuck or expired):
             return None
         # Validate delivery before writing anything, so a misconfiguration leaves no orphaned release.
         self._delivery_modes(delivery_service, None)
-        if retry is not None:
-            # Finish the undelivered / failed one first; the next sweep covers anything newer.
-            return self.deliver(db, retry.id, user, delivery_service)
+        last: Optional[AccessPolicyReleaseDb] = None
+        for r in retries:
+            last = self._attempt(db, r.id, user, delivery_service) or last
+        for r in stuck:
+            last = self._recover_provision(db, r, user, delivery_service) or last
+        expired = self.expired_grants(db, target, now)
+        if not expired:
+            return last
         # Grants already in a delivered revocation awaiting confirmation aren't shipped twice,
         # but grants that expired since get a release of their own.
         pending = {(g["principal"], g["securable_type"], g["securable_name"], g["privilege"])
@@ -526,7 +571,7 @@ class PolicyReleaseManager:
                    for g in (r.changes or {}).get("remove", []) + (r.changes or {}).get("untrack", [])}
         expired = [r for r in expired if _key(r) not in pending]
         if not expired:
-            return open_revocations[0] if open_revocations else None
+            return last or (open_revocations[-1] if open_revocations else None)
         expired_keys = {_key(r) for r in expired}
         remaining = [_ledger_grant(r) for r in self.active_ledger(db, target) if _key(r) not in expired_keys]
         gone = sorted((_ledger_grant(r) for r in expired), key=lambda g: g.key)
@@ -543,6 +588,43 @@ class PolicyReleaseManager:
         self._insert(db, row)
         self._log_timeline(db, row, f"Revocation release #{row.sequence} created for {len(expired)} expired grant(s)", user)
         return self.deliver(db, row.id, user, delivery_service)
+
+    def _attempt(self, db: Session, release_id: str, user: Optional[str], delivery_service: Any) -> Optional[AccessPolicyReleaseDb]:
+        """Deliver one release in a savepoint: a failure is logged and isolated from the rest of the sweep."""
+        try:
+            with db.begin_nested():
+                return self.deliver(db, release_id, user, delivery_service)
+        except Exception as e:
+            logger.warning("Sweep could not deliver release %s: %s", release_id, e)
+            return None
+
+    def _stuck_provisions(self, db: Session, target: str, now: datetime) -> List[AccessPolicyReleaseDb]:
+        cutoff = now - STUCK_AFTER
+        rows = (db.query(AccessPolicyReleaseDb)
+                .filter(AccessPolicyReleaseDb.target == target,
+                        AccessPolicyReleaseDb.release_kind == KIND_AGREEMENT,
+                        AccessPolicyReleaseDb.status.in_((R_APPROVED, R_FAILED)))
+                .order_by(AccessPolicyReleaseDb.sequence.asc()).all())
+        out = []
+        for r in rows:
+            created = r.created_at if r.created_at is None or r.created_at.tzinfo else r.created_at.replace(tzinfo=timezone.utc)
+            if not _is_revocation(r) and not is_in_flight(r.id) and (created is None or created <= cutoff):
+                out.append(r)
+        return out
+
+    def _recover_provision(self, db: Session, row: AccessPolicyReleaseDb, user: Optional[str],
+                           delivery_service: Any) -> Optional[AccessPolicyReleaseDb]:
+        """Re-deliver a provision whose worker never finished (redeploy). Discard it once its Agreement ended."""
+        from src.controller.access_policies_manager import STATUS_ACTIVE
+        agreements = [db.get(AccessPolicyDb, s.get("id")) for s in row.source_policies or []]
+        if not agreements or any(a is None or a.status != STATUS_ACTIVE for a in agreements):
+            row.status = R_DISCARDED
+            self._log_timeline(db, row, "Discarded: its Agreement has ended — the grant is retired and its "
+                                        "revocation ships on its own", user)
+            db.flush()
+            return None
+        logger.info("Sweep re-delivering stuck agreement provision release %s", row.id)
+        return self._attempt(db, row.id, user, delivery_service)
 
     # ------------------------------------------------------------ live state
 

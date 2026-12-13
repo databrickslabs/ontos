@@ -242,6 +242,10 @@ class AgreementService:
                 targets.setdefault(target.key, target)
         if uncovered:
             logger.warning("No Unity Catalog target covers %s — not delivered", ", ".join(uncovered))
+        if revoke:
+            # A revocation follows the ledger's provenance, not the Agreement's current targets: a retired or moved
+            # Agreement still has grants on the targets they were delivered to.
+            targets = {t.key: t for t in PolicyReleaseManager.targets(db, include_deprecated=True)}
         rows = []
         for target in targets.values():
             row = self._prepare_for(db, rm, target, agreements, uids, user, revoke)

@@ -410,10 +410,10 @@ class AccessPoliciesManager:
                 f"A {row.status} {self.spec(kind).label.lower()} can't be edited — create a new version instead.", 409)
         # Validate everything first (the subject's product lookup reads the session, which would flush any
         # change made so far): a refused update must leave the stored policy as it was.
-        policy_type, conflict, inherit_from = row.policy_type, row.conflict, row.inherit_from
         subject: Optional[Dict[str, Optional[str]]] = None
         body: Optional[Dict[str, Any]] = None
         if kind == KIND_POLICY:
+            policy_type, conflict, inherit_from = row.policy_type, row.conflict, row.inherit_from
             indexed_before = (row.policy_type, row.inherit_from, row.body)
             if "policy_type" in data and data["policy_type"]:
                 if data["policy_type"] not in odrl.POLICY_TYPES:

@@ -462,7 +462,7 @@ class PolicyReleaseManager:
         touching any source status: recompile and refuse if the reviewed plan no longer matches."""
         if row.release_kind != KIND_POLICY_RELEASE:
             return
-        fresh = self.compile(db, row.target, resolve_object_kind=resolve_object_kind)
+        fresh = self.compile(db, row.target, resolve_object_kind=resolve_object_kind, include_deprecated=True)
         if self._desired(fresh["plan"]) != self._desired(row.plan):
             raise AccessPolicyError("Policy release is out of date — its desired grants changed since it was "
                                     "compiled. Recompile it", 409)

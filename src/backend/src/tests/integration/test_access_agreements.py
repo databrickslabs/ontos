@@ -255,7 +255,7 @@ def _auto_deliver_on(monkeypatch, shipped):
     from src.common.config import get_settings
     monkeypatch.setattr(get_settings(), "ACCESS_AGREEMENTS_AUTO_DELIVER", True, raising=False)
     monkeypatch.setattr(access_agreements, "_delivery_service", lambda: _delivery(FakeGrants()))
-    monkeypatch.setattr(AgreementService, "prepare_release", lambda self, db, rows, user, **k: shipped.append(rows))
+    monkeypatch.setattr(AgreementService, "prepare_releases", lambda self, db, rows, user, **k: shipped.append(rows) or [])
 
 
 def test_auto_deliver_holds_a_self_approved_agreement_with_a_timeline_note(product, db_session: Session, monkeypatch):

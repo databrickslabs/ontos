@@ -135,7 +135,7 @@ def test_the_fulfil_route_holds_a_self_approved_agreement_in_auto_deliver(agreem
     shipped = []
     monkeypatch.setattr(get_settings(), "ACCESS_AGREEMENTS_AUTO_DELIVER", True, raising=False)
     monkeypatch.setattr(access_agreements, "_delivery_service", lambda: SimpleNamespace(get_active_modes=lambda: ["direct"]))
-    monkeypatch.setattr(AgreementService, "prepare_release", lambda self, db, rows, user, **k: shipped.append(rows))
+    monkeypatch.setattr(AgreementService, "prepare_releases", lambda self, db, rows, user, **k: shipped.append(rows) or [])
     monkeypatch.setattr(access_agreements, "fulfill_duty", lambda db, row, action, email, admin, note: row)
     monkeypatch.setattr(access_agreements, "open_duties", lambda row: [])
 

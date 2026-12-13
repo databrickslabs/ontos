@@ -347,11 +347,68 @@ def test_off_flag_keeps_an_existing_snowflake_target_delivering_and_editable(pol
     assert rm.resolve(db_session, "sf-prod").adapter.system == "snowflake"
     out = rm.deliver(db_session, r.id, ADMIN, Delivery([DeliveryMode.DIRECT, DeliveryMode.MANUAL], FakeGrants()))
     assert out.delivery_modes == ["manual"]
-    # Compiling the live target while off grants nothing new and revokes nothing.
+    # Compiling the live target while off withholds new grants but leaves what is live alone.
     compiled = rm.compile(db_session, "sf-prod")
-    assert compiled["plan"]["grants"] == []
-    assert compiled["changes"]["remove"] == [] and compiled["changes"]["add"] == []
+    assert compiled["changes"]["add"] == [] and compiled["changes"]["remove"] == []
+    assert any(i["code"] == "adds_withheld" for i in compiled["issues"])
     # A PUT that sends system='snowflake' to an existing target still saves (only creation is gated).
     edited = policies.update(db_session, KIND_TARGET, draft.id, {"name": "SF renamed", "system": "snowflake"}, AUTHOR)
     assert edited.name == "SF renamed" and edited.system == "snowflake"
     assert policies.to_read_dict(db_session, KIND_TARGET, sf)["system_label"] == "Snowflake"
+
+
+def _live_snowflake(policies, rm, db, rules):
+    """A live Snowflake target with tracked grants (shipped while the beta is on)."""
+    policy = _policy(policies, db, rules, "SF live")
+    _target(policies, db, "sf-prod", system="snowflake")
+    shipped = _ship(rm, db, "sf-prod", Delivery([DeliveryMode.MANUAL]))
+    shipped.status = "delivered"  # Manual delivery needs the notifications manager, which these tests don't wire
+    rm.confirm_applied(db, shipped.id, ADMIN)  # the ledger follows the admin's confirmation
+    assert rm.active_ledger(db, "sf-prod")
+    return policy
+
+
+def test_flag_off_deprecating_a_policy_still_revokes_live_snowflake_grants(policies, rm, db_session: Session,
+                                                                          snowflake_on, monkeypatch):
+    from src.common.config import get_settings
+    policy = _live_snowflake(policies, rm, db_session, {"permission": [
+        {"target": "snowflake:analytics.sales.orders", "action": "read", "assignee": "group:analysts"}]})
+    monkeypatch.setattr(get_settings(), "ACCESS_POLICIES_SNOWFLAKE_ENABLED", False, raising=False)
+    policies.change_status(db_session, KIND_POLICY, policy.id, "deprecated", ADMIN)
+    changes = rm.compile(db_session, "sf-prod")["changes"]
+    assert changes["add"] == [] and changes["remove"]
+    assert any(sql.startswith('REVOKE SELECT ON TABLE "ANALYTICS"."SALES"."ORDERS" FROM ROLE') for sql in changes["sql"])
+    assert not any(sql.startswith("GRANT") for sql in changes["sql"])
+
+
+def test_flag_off_revoke_expired_revokes_expired_snowflake_grants(policies, rm, db_session: Session,
+                                                                 snowflake_on, monkeypatch):
+    from src.common.config import get_settings
+    _live_snowflake(policies, rm, db_session, {"permission": [
+        {"target": "snowflake:analytics.sales.orders", "action": "read", "assignee": "group:analysts"}]})
+    for row in rm.active_ledger(db_session, "sf-prod"):
+        row.expires_at = "2000-01-01T00:00:00Z"
+    db_session.flush()
+    monkeypatch.setattr(get_settings(), "ACCESS_POLICIES_SNOWFLAKE_ENABLED", False, raising=False)
+    out = rm.revoke_expired(db_session, "sf-prod", ADMIN, Delivery([DeliveryMode.MANUAL]))
+    assert out is not None and out.release_kind == "revocation"
+    assert out.changes["remove"]
+    assert any(sql.startswith('REVOKE SELECT ON TABLE "ANALYTICS"."SALES"."ORDERS" FROM ROLE') for sql in out.changes["sql"])
+
+
+def test_flag_off_withholds_new_snowflake_adds_and_says_which_flag(policies, rm, db_session: Session,
+                                                                  snowflake_on, monkeypatch):
+    from src.common.config import get_settings
+    _live_snowflake(policies, rm, db_session, {"permission": [
+        {"target": "snowflake:analytics.sales.orders", "action": "read", "assignee": "group:analysts"}]})
+    _policy(policies, db_session, {"permission": [
+        {"target": "snowflake:analytics.sales.returns", "action": "read", "assignee": "group:analysts"}]}, "SF new")
+    monkeypatch.setattr(get_settings(), "ACCESS_POLICIES_SNOWFLAKE_ENABLED", False, raising=False)
+    compiled = rm.compile(db_session, "sf-prod")
+    changes = compiled["changes"]
+    assert changes["add"] == [] and changes["remove"] == [] and changes["untrack"] == []
+    assert not any(sql.startswith("GRANT") for sql in changes["sql"])
+    warnings = [i for i in compiled["issues"] if i["code"] == "adds_withheld"]
+    assert len(warnings) == 1 and warnings[0]["severity"] == "warning"
+    assert "ACCESS_POLICIES_SNOWFLAKE_ENABLED" in warnings[0]["message"] and "returns" in warnings[0]["message"]
+

@@ -274,10 +274,8 @@ class PolicyReleaseManager:
         self._note_untargeted(db, plan)
         pt.restrict(plan, resolved)
         # The object-kind resolver reads Unity Catalog: only meaningful for UC names.
-        # Switched-off experimental target: compile nothing new and leave its tracked grants alone.
-        frozen = not pt.adapter_enabled(adapter.system)
-        grants = [] if frozen else adapter.build(plan, abac, resolve_object_kind if adapter.system == pt.BUILTIN_UC.adapter.system
-                                                  else None, target=resolved)
+        grants = adapter.build(plan, abac, resolve_object_kind if adapter.system == pt.BUILTIN_UC.adapter.system
+                               else None, target=resolved)
         tracked = [_ledger_grant(r) for r in self.active_ledger(db, target)]
         desired = {g.key for g in grants}
         outside = [g for g in tracked if not adapter.grant_in_scope(g, resolved.scope)]
@@ -287,10 +285,15 @@ class PolicyReleaseManager:
         outside += [g for g in tracked if g.privilege in adapter.implied_privileges and g.key not in desired
                     and adapter.grant_in_scope(g, resolved.scope)
                     and any(p == g.principal and pt.inside(n, g.securable_name) for p, n in below)]
-        expiring = [g for g in outside if g.expires_at and not frozen]
-        untrack = [g for g in outside if not g.expires_at and not frozen]
-        skip = {g.key for g in outside} | ({g.key for g in tracked} if frozen else set())
+        expiring = [g for g in outside if g.expires_at]
+        untrack = [g for g in outside if not g.expires_at]
+        skip = {g.key for g in outside}
         diff = uc.diff_grants(grants, [g for g in tracked if g.key not in skip])
+        withheld: List[uc.UCGrant] = []
+        if not pt.adapter_enabled(adapter.system):
+            # Switched-off experimental target: new grants are withheld, but removals and untracks ship as usual
+            # (a deprecated policy or ended Agreement must still revoke what is live on the platform).
+            withheld, diff.add = diff.add, []
         if untrack:
             diff.untrack = sorted(diff.untrack + untrack, key=lambda g: g.key)
             plan.issue("warning", "untracked_outside_scope",
@@ -300,6 +303,10 @@ class PolicyReleaseManager:
             plan.issue("warning", "expiring_outside_scope",
                        f"{len(expiring)} time-bound grant(s) are outside the target's scope; they stay tracked "
                        "here until they expire and are revoked")
+        if withheld:
+            plan.issue("warning", "adds_withheld",
+                       f"{pt.disabled_reason(adapter.system)}; {len(withheld)} new grant(s) withheld, not shipped: "
+                       f"{', '.join(g.securable_name for g in withheld[:5])}{' …' if len(withheld) > 5 else ''}")
         changes = diff.to_dict()
         changes["sql"] = adapter.render_sql(diff)
         ir = plan.to_dict()

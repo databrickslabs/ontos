@@ -21,6 +21,7 @@ from src.models.users import UserInfo
 FEATURE = "authority-resolution"
 PREFIX = "/api/authority"
 RO = FeatureAccessLevel.READ_ONLY
+USE = FeatureAccessLevel.USE
 RW = FeatureAccessLevel.READ_WRITE
 AD = FeatureAccessLevel.ADMIN
 
@@ -41,6 +42,8 @@ MATRIX = {
     ("POST", "/api/authority/relations/{relation_id}/status"): RW,
     ("POST", "/api/authority/affirmations/{affirmation_id}/affirm"): RW,
     ("POST", "/api/authority/relations/resolve-by-concept"): RO,
+    # Resolve and test floor at Read-only: a Read-only caller resolves or tests only as itself, and
+    # recording needs Use (both checked in the handler, see test_authority_permission_levels).
     ("POST", "/api/authority/relations/{relation_id}/resolve"): RO,
     ("POST", "/api/authority/relations/{relation_id}/test"): RO,
     ("GET", "/api/authority/relations/{relation_id}/decisions"): RO,
@@ -149,10 +152,10 @@ def _run_checker(checker: PermissionChecker, level: FeatureAccessLevel):
 
 
 @pytest.mark.parametrize("key", sorted(MATRIX))
-@pytest.mark.parametrize("held", [RO, RW, AD], ids=["read-only", "read-write", "admin"])
+@pytest.mark.parametrize("held", [RO, USE, RW, AD], ids=["read-only", "use", "read-write", "admin"])
 def test_a_level_is_refused_only_below_the_route_requirement(key, held):
     required = MATRIX[key]
-    rank = {RO: 1, RW: 2, AD: 3}
+    rank = {RO: 1, USE: 2, RW: 3, AD: 4}
     if rank[held] >= rank[required]:
         assert _run_checker(PROTECTED[key], held) is None
     else:

@@ -391,8 +391,11 @@ class TestTeamGroupIds:
         from src.models.teams import TeamMemberUpdate
 
         approvers = next(m for m in members if m.member_identifier == 'approvers')
-        TeamsManager().update_team_member(
+        cleared = TeamsManager().update_team_member(
             db_session, team.id, approvers.id, TeamMemberUpdate(app_role_override=None), 'admin',
+        )
+        assert (cleared.member_group_id, cleared.member_group_external_id, cleared.app_role_override) == (
+            '1001', EXT, None,
         )
         updated = TeamsManager().update_team_member(
             db_session, team.id, approvers.id, TeamMemberUpdate(app_role_override=role.name), 'admin',

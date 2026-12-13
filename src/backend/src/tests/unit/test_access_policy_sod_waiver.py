@@ -81,6 +81,6 @@ def test_no_email_cannot_waive(workspace_admin):
     assert _waiver(_request(None, _auth(True)), user) is False
 
 
-def test_missing_settings_manager_falls_back_to_the_admin_checks(workspace_admin):
+def test_missing_settings_manager_refuses_the_waiver(workspace_admin):
     request = _request(None, _auth(False), settings_manager=None)
-    assert _waiver(request, _user(['admins'])) is True
+    assert _waiver(request, _user(['admins'])) is False

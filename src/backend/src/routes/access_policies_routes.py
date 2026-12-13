@@ -87,8 +87,7 @@ async def _is_sod_waiver(request: Request, user: Any) -> bool:
     if not email:
         return False
     try:
-        settings_manager = getattr(request.app.state, "settings_manager", None)
-        if settings_manager is not None and settings_manager.get_applied_role_override_for_user(email):
+        if request.app.state.settings_manager.get_applied_role_override_for_user(email):
             return False
         groups = list(getattr(user, "groups", None) or [])
         if is_user_admin(groups, get_settings()):

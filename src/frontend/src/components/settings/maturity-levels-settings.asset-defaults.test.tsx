@@ -82,4 +82,21 @@ describe('MaturityLevelsSettings default asset levels', () => {
     expect(await screen.findByText('Prerequisite')).toBeInTheDocument();
     expect(screen.queryByText('maturityLevels.assetDefaults.load')).not.toBeInTheDocument();
   });
+
+  it('shows the page while the levels load, without the action and with Add disabled', async () => {
+    // Before the levels arrive no level looks like an Asset level, so the action waits
+    let resolve: (value: { data: unknown[] }) => void = () => {};
+    getMock.mockImplementation((url: string) => (url === '/api/maturity-levels'
+      ? new Promise((r) => { resolve = r; })
+      : Promise.resolve({ data: [] })));
+    render(<MaturityLevelsSettings />);
+
+    expect(screen.getByText('maturityLevels.title')).toBeInTheDocument();
+    expect(screen.getByText(/maturityLevels\.addLevel/).closest('button')).toBeDisabled();
+    expect(screen.queryByText('maturityLevels.assetDefaults.load')).not.toBeInTheDocument();
+
+    resolve({ data: [productLevel] });
+    expect(await screen.findByText('maturityLevels.assetDefaults.load')).toBeInTheDocument();
+    expect(screen.getByText(/maturityLevels\.addLevel/).closest('button')).not.toBeDisabled();
+  });
 });

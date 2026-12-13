@@ -374,3 +374,4 @@ def test_live_diff_reports_an_abac_policy_dropped_outside_ontos(policies, rm, db
     assert kept["abac_missing"] == [] and kept["errors"] == []
     unread = rm.live_diff(db_session, rel.id, lambda t, n: grants, lambda t, n: {"success": False, "error": "x"})
     assert unread["abac_missing"] == [] and unread["errors"]
+    assert unread["in_sync"] is False  # an unverified ABAC row is not "in sync"

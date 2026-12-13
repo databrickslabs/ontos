@@ -72,6 +72,10 @@ class AbacGrants(Grants):
         self.calls.append(("abac_create", spec))
         return {"success": "abac_create" not in self.failing}
 
+    def apply_revoke(self, data, dry_run=False):
+        self.calls.append(("revoke", data))
+        return {"success": "revoke" not in self.failing}
+
     def drop_abac_policy(self, ref, dry_run=False):
         self.calls.append(("abac_drop", ref))
         return {"success": True}
@@ -82,9 +86,9 @@ def test_abac_drop_is_withheld_when_a_create_or_revoke_failed():
     for failing_op, data in (
         ("abac_create", {"abac_create": [{"name": "new", "on_securable_fullname": "m.s.t"}]}),
         ("revoke", {"revoke": [{"principal": "b", "securable_type": "table", "securable_name": "m.s.t",
-                                "privileges": []}]}),
+                                "privileges": ["SELECT"]}]}),
     ):
-        grants = AbacGrants(failing=["abac_create"] if failing_op == "abac_create" else [])
+        grants = AbacGrants(failing=[failing_op])
         data = {**data, "abac_drop": [drop]}
         res = _svc(grant_manager=grants).deliver(_payload(data), [DeliveryMode.DIRECT]).results[0]
         dropped = [c for c in grants.calls if c[0] == "abac_drop"]

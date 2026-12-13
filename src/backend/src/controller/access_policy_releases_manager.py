@@ -118,7 +118,7 @@ def abac_config() -> Any:
 
 # (table, tag) -> (monotonic time, verdict). Shared by every compile in the process: the tag check is a
 # warehouse query, and compiles run on each release, ledger read and live diff. Unknown verdicts aren't cached.
-COLUMN_TAG_CACHE_TTL_SECONDS = 300.0
+COLUMN_TAG_CACHE_TTL_SECONDS = 60.0  # short: a removed tag must stop counting before a row filter is emitted
 _column_tag_cache: Dict[Tuple[str, str], Tuple[float, bool]] = {}
 
 
@@ -130,7 +130,7 @@ def column_tag_checker(settings: Any) -> Any:
     """
 
     def check(table: str, tag: str) -> Optional[bool]:
-        key = (table, tag)
+        key = (table, tag, getattr(settings, "DATABRICKS_WAREHOUSE_ID", None))
         hit = _column_tag_cache.get(key)
         if hit and time.monotonic() - hit[0] < COLUMN_TAG_CACHE_TTL_SECONDS:
             return hit[1]
@@ -642,20 +642,26 @@ class PolicyReleaseManager:
         report = uc.live_diff([g for g in managed if (g.securable_type, g.securable_name) in checked],
                               [g for g in desired if (g.securable_type, g.securable_name) in checked], live)
         abac_missing: List[Dict[str, str]] = []
+        abac_unknown = 0  # ABAC rows not verified (unreadable or beyond the cap): the release isn't in sync
         if get_policies:
             abac_specs = [g.spec for g in managed if g.securable_type == uc.ABAC_POLICY and g.spec]
             targets = sorted({(sp["on_securable_type"], sp["on_securable_fullname"]) for sp in abac_specs})
-            live_policies = uc.read_live_grants(targets, get_policies)
+            truncated = truncated or len(targets) > LIVE_DIFF_MAX_SECURABLES
+            live_policies = uc.read_live_grants(targets[:LIVE_DIFF_MAX_SECURABLES], get_policies)
             for (stype, sname), res in live_policies.items():
                 if not res.get("success"):
                     errors.append(f"{stype} {sname}: ABAC policies {res.get('error') or 'unreadable'}")
             for sp in abac_specs:
-                res = live_policies.get((sp["on_securable_type"], sp["on_securable_fullname"])) or {}
-                if res.get("success") and sp["name"] not in set(res.get("policies") or []):
+                key = (sp["on_securable_type"], sp["on_securable_fullname"])
+                res = live_policies.get(key)
+                if res is None or not res.get("success"):
+                    abac_unknown += 1
+                elif sp["name"] not in set(res.get("policies") or []):
                     abac_missing.append({"name": sp["name"], "on_securable_type": sp["on_securable_type"],
                                          "on_securable_fullname": sp["on_securable_fullname"]})
         report["abac_missing"] = abac_missing
-        report["in_sync"] = report["in_sync"] and not abac_missing
+        report["abac_unverified"] = abac_unknown
+        report["in_sync"] = report["in_sync"] and not abac_missing and not abac_unknown
         report.update({"checked_at": _now().isoformat(), "securables_checked": len(checked),
                        "truncated": truncated, "errors": errors})
         row.live_diff = report

@@ -1,14 +1,14 @@
 """Access Policies: who last changed a version's content (separation of duties counts them)
 
 Revision ID: v9_access_policy_content_editor
-Revises: v8_access_drift_reports
+Revises: v81_drop_retired_entitlements
 Create Date: 2026-12-12
 """
 import sqlalchemy as sa
 from alembic import op
 
 revision = 'v9_access_policy_content_editor'
-down_revision = 'v8_access_drift_reports'
+down_revision = 'v81_drop_retired_entitlements'
 branch_labels = None
 depends_on = None
 

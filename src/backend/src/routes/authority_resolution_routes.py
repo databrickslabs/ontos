@@ -45,7 +45,7 @@ from src.controller.authority_resolution_manager import (
     AuthorityPermissionError,
     AuthorityResolutionManager,
     may_see_fact_gaps,
-    principal_matches,
+    resolve_actor,
     withhold_fact_gaps,
 )
 from src.controller.authorization_manager import AuthorizationManager
@@ -95,6 +95,16 @@ def _denied(required_level: FeatureAccessLevel) -> HTTPException:
         "message": PERMISSION_DENIED_MESSAGE,
         "params": {"required_level": required_level.value},
     })
+
+
+def _actor_for(user: UserInfo, actor: Any, may_use: bool, tag: str) -> Optional[str]:
+    """The actor a request acts for (#1294 round 2): see ``resolve_actor``. Refusals are 403s naming Use."""
+    try:
+        return resolve_actor(user, actor, may_use=may_use)
+    except AuthorityPermissionError:
+        raise _denied(USE)
+    except CodedValueError as e:
+        raise _failure(tag, e)
 
 
 def _resolve_req_dict(req: ResolveRequest) -> dict:
@@ -450,8 +460,11 @@ def resolve_by_concept(
     candidates and ``resolved`` (a family slug) only when exactly one survives.
     Records no decision."""
     obo, app_sp = _ws_factories(request)
+    dry_run = dict(payload.request or {})
+    dry_run["actor_identity"] = _actor_for(
+        user, dry_run.get("actor_identity"), _may(request, user, auth_manager, FEATURE_ID, USE), "resolve_by_concept")
     return manager.find_authority_for_concept(
-        db, payload.concept_iri, payload.context, payload.domains, payload.request,
+        db, payload.concept_iri, payload.context, payload.domains, dry_run,
         semantic_models_manager=_semantic_models_manager(request),
         obo_ws_factory=obo, app_ws_factory=app_sp,
         caller_is_admin=_may(request, user, auth_manager, FEATURE_ID, ADMIN),
@@ -484,11 +497,7 @@ def resolve(
     """
     can_use = _may(request, user, auth_manager, FEATURE_ID, USE)
     req = _resolve_req_dict(payload)
-    if not can_use:
-        if not (req.get("actor_identity") or "").strip():
-            req["actor_identity"] = user.email
-        if not principal_matches(req.get("actor_identity"), "user", user):
-            raise _denied(USE)
+    req["actor_identity"] = _actor_for(user, req.get("actor_identity"), can_use, "resolve")
     if record is None:
         record = can_use
     elif record and not can_use:

@@ -652,7 +652,24 @@ class TestReviewPassFollowUps:
         from src.common.notification_audience import _team_role_ids
         from src.db_models.settings import AppRoleDb
 
-        with patch('src.common.notification_audience._team_override_rows',
-                   side_effect=RuntimeError('boom')):
+        import json
+        import uuid
+
+        kept = AppRoleDb(name=f'Kept {uuid.uuid4().hex[:8]}', feature_permissions=json.dumps({}))
+        db_session.add(kept)
+        db_session.flush()
+        marker = f'Lookup write {uuid.uuid4().hex[:8]}'
+
+        def failing_lookup(_manager, db, _user, _groups):
+            # A write, then a failure: only the lookup's savepoint is rolled back
+            db.add(AppRoleDb(name=marker, feature_permissions=json.dumps({})))
+            db.flush()
+            raise RuntimeError('boom')
+
+        with patch('src.common.notification_audience._team_override_rows', side_effect=failing_lookup):
             assert _team_role_ids(db_session, 'writer@example.com', ['writers']) == []
-        assert db_session.query(AppRoleDb).count() >= 0  # the session still runs queries
+
+        # Without the savepoint the lookup's row would still be there
+        assert db_session.query(AppRoleDb).filter(AppRoleDb.name == marker).count() == 0
+        # The caller's own work is kept and the session still runs queries
+        assert db_session.query(AppRoleDb).filter(AppRoleDb.name == kept.name).count() == 1

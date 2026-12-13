@@ -153,15 +153,16 @@ def audience_for(
     role_ids = set()
     id_by_name: Dict[str, str] = {}
     for role in db.query(AppRoleDb).all():
-        id_by_name[role.name] = str(role.id)
+        id_by_name[str(role.name).strip().lower()] = str(role.id)
         role_groups = {g.lower() for g in json_list(role.assigned_groups)}
         role_users = {u.lower() for u in json_list(role.assigned_users)}
         if group_set & role_groups or (email_norm and email_norm in role_users):
             role_ids.add(str(role.id))
     # The roles a team entry gives the user count too, as for their permissions. Recipients
-    # allow role ids; a team override stored by name (before #1453) is mapped to its id.
+    # allow role ids; a team override stored by name (before #1453) is mapped to its id,
+    # the name matched without case.
     team_roles = _team_role_ids(db, email, group_list)
-    role_ids.update(id_by_name.get(str(r), str(r)) for r in team_roles)
+    role_ids.update(id_by_name.get(str(r).strip().lower(), str(r)) for r in team_roles)
     if admin is None:
         admin = feature_admin_offline(db, email, group_list, team_roles)
     return NotifyAudience(email=email, is_admin=bool(admin), role_ids=frozenset(role_ids))

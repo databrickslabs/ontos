@@ -59,6 +59,11 @@ class TestRecipientReferenceGrammar:
     def test_plain_string_recipients_are_unchanged(self):
         assert _notify("NOTIFY 'self, entity_owner'") == [{'type': 'NOTIFY', 'recipients': 'self, entity_owner'}]
 
+    def test_an_unquoted_name_with_a_dot_is_a_parse_error_not_a_shorter_name(self):
+        with pytest.raises(ValueError, match='Quote a recipient name'):
+            _notify("NOTIFY recipient:team.a")
+        assert _notify("NOTIFY recipient:'team.a'") == [{'type': 'NOTIFY', 'recipients': 'recipient:team.a'}]
+
     def test_empty_name_is_a_parse_error(self):
         with pytest.raises(ValueError):
             _notify("NOTIFY recipient:''")
@@ -218,6 +223,15 @@ class TestAudience:
         assert str(roles['security'].id) in audience.role_ids
         assert violations(db_session, "recipient:Privacy", audience) == []
 
+    def test_a_team_override_stored_by_name_matches_the_role_without_case(self, db_session, roles):
+        # Before #1453 overrides were stored by role name, typed by hand
+        _recipient(db_session, 'Privacy', [roles['security']])
+        with patch('src.common.notification_audience._team_role_ids',
+                   return_value=[f"  {roles['security'].name.upper()} "]):
+            audience = audience_for(db_session, 'member@example.com', [])
+        assert str(roles['security'].id) in audience.role_ids
+        assert violations(db_session, "recipient:Privacy", audience) == []
+
     def test_a_team_override_stored_in_the_database_makes_an_admin(self, db_session, roles):
         # No patch: the team entry is read through this tree's TeamsManager (by role id after
         # #1453, by role name before)
@@ -324,8 +338,8 @@ class TestRunTime:
         results = [r for r in run.results if r.details_json]
         assert json.loads(results[0].details_json)['actions'][0]['code'] == 'notify_recipient_not_allowed'
 
-    def test_a_failed_audience_lookup_fails_only_the_notify_actions(self, db_session, roles):
-        # The run carries on: the rule is checked and only NOTIFY keeps the empty audience
+    def test_a_failed_audience_lookup_skips_only_the_notify_actions(self, db_session, roles):
+        # The run carries on: the rule is checked and its NOTIFY actions are skipped, with a reason
         policy = _policy(db_session, _rule('group:Anyone Else'), author_email='boss@example.com',
                          author_groups=(ADMIN_GROUP,))
         with patch('src.controller.compliance_manager.audience_for', side_effect=RuntimeError('boom')):
@@ -334,7 +348,37 @@ class TestRunTime:
         assert run.status == 'succeeded'
         assert db_session.query(NotificationDb).count() == 0
         results = [r for r in run.results if r.details_json]
-        assert json.loads(results[0].details_json)['actions'][0]['code'] == 'notify_target_not_allowed'
+        action = json.loads(results[0].details_json)['actions'][0]
+        assert (action['success'], action['code']) == (False, 'notify_audience_unavailable')
+
+    def test_a_failed_audience_lookup_skips_also_the_owner_targets(self, db_session, roles):
+        # Skipped, not narrowed to the empty audience (which would still allow the owners)
+        policy = _policy(db_session, _rule('entity_owner'), author_email=STEWARD_EMAIL)
+        with patch('src.controller.compliance_manager.audience_for', side_effect=RuntimeError('boom')):
+            run = _run(db_session, policy)
+
+        assert run.status == 'succeeded'
+        assert db_session.query(NotificationDb).count() == 0
+        results = [r for r in run.results if r.details_json]
+        assert json.loads(results[0].details_json)['actions'][0]['code'] == 'notify_audience_unavailable'
+
+    def test_the_audience_is_resolved_in_a_session_of_its_own(self, db_session, roles):
+        from sqlalchemy import text
+
+        seen = []
+
+        def failing_audience(db, *_args, **_kwargs):
+            seen.append(db)
+            db.execute(text('SELECT * FROM no_such_table_for_the_audience'))
+
+        policy = _policy(db_session, _rule('self'), author_email=STEWARD_EMAIL)
+        with patch('src.controller.compliance_manager.audience_for', side_effect=failing_audience):
+            run = _run(db_session, policy)
+
+        assert seen and all(s is not db_session for s in seen)
+        assert run.status == 'succeeded'
+        # The run's rows are still there: the failed query didn't roll back its session
+        assert db_session.get(CompliancePolicyDb, policy.id) is not None
 
     def test_a_disabled_recipient_fails_with_a_reason(self, db_session, roles):
         _recipient(db_session, 'Data Stewards', [roles['steward']], is_active=False)
@@ -501,6 +545,28 @@ class TestRoutes:
         assert response.status_code == 400
         http.manager.update_policy.assert_not_called()
 
+    def test_writer_saving_an_admin_notify_policy_untouched_is_no_change(self, http, db_session, roles):
+        # Stored without a description, category and severity: the form sends '', 'General'
+        # and 'medium' for them, which is no edit (no re-check of the targets)
+        pid = str(uuid.uuid4())
+        rule = _rule("all-staff")
+        stored = SimpleNamespace(
+            id=pid, name='P', description=None, rule=rule, rule_author_email='boss@example.com',
+            rule_author_groups='[]', failure_message=None, is_active=True, severity=None, category=None,
+        )
+        http.manager.get_policy.return_value = stored
+        http.manager.update_policy.return_value = CompliancePolicyDb(
+            id=pid, name='P', description='', rule=rule, category='General', severity='medium',
+            is_active=True, created_at=datetime.utcnow(), updated_at=datetime.utcnow(),
+        )
+        response = http.client.put(f'/api/compliance/policies/{pid}', json={
+            **_payload(rule), 'id': pid, 'description': '', 'category': 'General', 'severity': 'medium',
+        })
+
+        assert response.status_code == 200, response.text
+        # Not re-authored: the admin stays the author
+        assert not http.manager.update_policy.call_args.kwargs.get('author')
+
     def test_writer_renaming_a_policy_they_may_notify_becomes_its_author(self, http, db_session, roles):
         pid = str(uuid.uuid4())
         rule = _rule("self")
@@ -577,6 +643,14 @@ class TestRecipientRoutes:
                 db_session, NotificationRecipientCreate(name='Requesters', targets=['requester']), username='admin',
             )
 
+    @pytest.mark.parametrize('target', ['group:', 'user:', 'Group: ', 'USER:  '])
+    def test_a_prefix_without_a_name_is_refused(self, db_session, target):
+        # It would resolve to nobody, so every NOTIFY through the recipient would fail
+        with pytest.raises(NotificationRecipientTargetError):
+            NotificationRecipientsManager().create(
+                db_session, NotificationRecipientCreate(name='Empty', targets=[target]), username='admin',
+            )
+
     def test_names_are_unique_without_case_and_safe_for_the_dsl(self, db_session):
         manager = NotificationRecipientsManager()
         manager.create(db_session, NotificationRecipientCreate(name='Privacy Office', targets=['x@example.com']), username='a')
@@ -613,3 +687,35 @@ class TestRecipientRoutes:
         with patch.object(db_session, 'commit', side_effect=IntegrityError('insert', {}, Exception('uq'))):
             with pytest.raises(NotificationRecipientNameTakenError):
                 manager.create(db_session, NotificationRecipientCreate(name='Other', targets=['y@example.com']), username='a')
+
+
+class TestYamlLoadAuthor:
+    """A YAML load re-authors a policy as a save through the API does (#1450 review)."""
+
+    def _load(self, db, tmp_path, **fields):
+        import yaml
+
+        path = tmp_path / 'policies.yaml'
+        path.write_text(yaml.safe_dump([fields]))
+        ComplianceManager().load_from_yaml(db, str(path))
+        db.expire_all()
+
+    def _stored(self, db):
+        policy = _policy(db, _rule('self'), author_email=STEWARD_EMAIL)
+        policy.description, policy.category, policy.severity = 'd', 'general', 'medium'
+        db.flush()
+        return policy
+
+    @pytest.mark.parametrize('field, value', [('name', 'Renamed'), ('description', 'Other text')])
+    def test_a_changed_title_or_text_drops_the_author(self, db_session, tmp_path, field, value):
+        policy = self._stored(db_session)
+        fields = {'id': policy.id, 'name': policy.name, 'description': 'd', 'rule': policy.rule}
+        self._load(db_session, tmp_path, **{**fields, field: value})
+
+        assert db_session.get(CompliancePolicyDb, policy.id).rule_author_email is None
+
+    def test_an_unchanged_policy_keeps_the_author(self, db_session, tmp_path):
+        policy = self._stored(db_session)
+        self._load(db_session, tmp_path, id=policy.id, name=policy.name, description='d', rule=policy.rule)
+
+        assert db_session.get(CompliancePolicyDb, policy.id).rule_author_email == STEWARD_EMAIL

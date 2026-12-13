@@ -253,6 +253,7 @@
       "notify_recipient_not_allowed": "O autor da política não pode usar o destinatário '{{recipient}}'",
       "notify_recipient_not_found": "O destinatário '{{recipient}}' não existe",
       "notify_target_not_allowed": "O autor da política não pode notificar '{{target}}'",
+      "notify_audience_unavailable": "NOTIFY ignorado: não foi possível ler as permissões do autor da política nesta execução",
       "notify_unknown_recipient": "{{recipient}} não é um destinatário conhecido: use um e-mail, group:<nome>, um papel do app ou uma palavra-chave de destinatário"
     }
   },

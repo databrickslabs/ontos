@@ -16,7 +16,8 @@ describe('permissions', () => {
   describe('ACCESS_LEVEL_ORDER', () => {
     it('ranks access levels from none up to admin', () => {
       expect(ACCESS_LEVEL_ORDER[FeatureAccessLevel.NONE]).toBe(0);
-      expect(ACCESS_LEVEL_ORDER[FeatureAccessLevel.ADMIN]).toBe(5);
+      expect(ACCESS_LEVEL_ORDER[FeatureAccessLevel.USE]).toBe(2);
+      expect(ACCESS_LEVEL_ORDER[FeatureAccessLevel.ADMIN]).toBe(6);
       expect(ACCESS_LEVEL_ORDER[FeatureAccessLevel.READ_WRITE]).toBeGreaterThan(
         ACCESS_LEVEL_ORDER[FeatureAccessLevel.READ_ONLY],
       );

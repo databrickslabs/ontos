@@ -11,6 +11,7 @@ from src.common.odrl_shacl import shapes_turtle, validate_jsonld
 from src.common import policy_targets as pt
 from src.common.authorization import (
     PermissionChecker,
+    applied_role_for,
     enforce_feature_permission,
     is_user_admin,
     is_user_feature_admin,
@@ -87,14 +88,16 @@ async def _is_sod_waiver(request: Request, user: Any) -> bool:
     if not email:
         return False
     try:
-        if request.app.state.settings_manager.get_applied_role_override_for_user(email):
+        applied = applied_role_for(user, request.app.state.settings_manager)
+        if applied is not None and not applied.is_admin:
             return False
         groups = list(getattr(user, "groups", None) or [])
         if is_user_admin(groups, get_settings()):
             return True
         manager_auth = getattr(request.app.state, "authorization_manager", None)
         return bool(manager_auth is not None and manager_auth.is_user_ontos_admin(groups, email))
-    except Exception:  # pragma: no cover - auth backends vary per env
+    except Exception as e:  # pragma: no cover - auth backends vary per env
+        logger.warning("Separation-of-duties waiver check failed, refusing the waiver: %s", e)
         return False
 
 
@@ -103,10 +106,15 @@ async def _is_admin(request: Request, user: Any) -> bool:
     if not email:
         return False
     try:
+        # Acting as a lower applied role (role switcher): not an Access Policies admin, even for a workspace admin.
+        applied = applied_role_for(user, request.app.state.settings_manager)
+        if applied is not None and not applied.is_admin:
+            return False
         # Development resolves the caller's groups once, on the identity (AuditCurrentUserDep).
         groups = list(getattr(user, "groups", None) or [])
         return await is_user_feature_admin(email, groups, FEATURE_ID, request)
-    except Exception:  # pragma: no cover - auth backends vary per env
+    except Exception as e:  # pragma: no cover - auth backends vary per env
+        logger.warning("Access Policies admin check failed, treating the caller as not admin: %s", e)
         return False
 
 

@@ -48,7 +48,7 @@ import CheckAccessPanel from '@/components/access-policies/check-access-panel';
 import DutiesPanel from '@/components/access-policies/duties-panel';
 import DriftPanel from '@/components/access-policies/drift-panel';
 import { ENFORCEMENT_VARIANT } from '@/components/access-policies/constraint-editor';
-import { RULE_KINDS, describeConstraint, describeRef } from '@/components/access-policies/odrl-helpers';
+import { EVERYONE_REF, RULE_KINDS, describeConstraint, describeRef } from '@/components/access-policies/odrl-helpers';
 import type {
   AccessCollection,
   AccessEntity,
@@ -303,7 +303,7 @@ export default function AccessPolicyDetails() {
             {t(`access-policies:ruleKinds.${kindName}`)}
           </Badge>
           <span>
-            <strong>{r.assignee ? describeRef(r.assignee, nameForIri) : t('access-policies:details.everyone')}</strong>{' '}
+            <strong>{r.assignee && !(typeof r.assignee === 'string' && r.assignee.trim().toLowerCase() === EVERYONE_REF) ? describeRef(r.assignee, nameForIri) : t('access-policies:details.everyone')}</strong>{' '}
             {t(`access-policies:details.verb.${kindName}`)} <strong>{actionLabel(r.action)}</strong>
             {r.target ? (
               <>

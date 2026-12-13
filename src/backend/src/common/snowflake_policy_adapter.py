@@ -79,9 +79,19 @@ def _kind(name: str) -> str:
     return {1: KIND_DATABASE, 2: KIND_SCHEMA}.get(len(name.split(".")), KIND_TABLE)
 
 
+def _quoted(part: str) -> str:
+    """One identifier, upper-cased (how Snowflake stores unquoted names) and quoted: always safe in SQL."""
+    return '"' + part.upper().replace('"', '""') + '"'
+
+
 def ident(name: str) -> str:
-    """``main.sales`` → ``"MAIN"."SALES"`` (how Snowflake stores unquoted names; always safe to quote)."""
-    return ".".join('"' + part.upper().replace('"', '""') + '"' for part in name.split("."))
+    """``main.sales`` → ``"MAIN"."SALES"``."""
+    return ".".join(_quoted(part) for part in name.split("."))
+
+
+def ident_role(name: str) -> str:
+    """A role is one identifier, dots included (a group named ``eu.analysts``): never split like :func:`ident`."""
+    return _quoted(name)
 
 
 def derived_role(principal: str, target_key: str = "") -> str:
@@ -197,17 +207,17 @@ class SnowflakeAdapter(TargetAdapter):
         out: List[str] = []
         members_off = [g for g in diff.remove if g.securable_type == KIND_ROLE]
         members_on = [g for g in diff.add if g.securable_type == KIND_ROLE]
-        out += [f"REVOKE ROLE {ident(g.securable_name)} FROM USER {ident_user(g.principal)};" for g in members_off]
+        out += [f"REVOKE ROLE {ident_role(g.securable_name)} FROM USER {ident_user(g.principal)};" for g in members_off]
         for verb, prep, grants in (("REVOKE", "FROM", diff.remove), ("GRANT", "TO", diff.add)):
             objects = [g for g in grants if g.securable_type != KIND_ROLE]
             if verb == "GRANT":
                 derived = sorted({g.principal for g in objects if g.principal.startswith(DERIVED_ROLE_PREFIX)})
-                out += [f"CREATE ROLE IF NOT EXISTS {ident(r)};" for r in derived]
+                out += [f"CREATE ROLE IF NOT EXISTS {ident_role(r)};" for r in derived]
             for item in uc.group_for_apply(objects):
                 privs = ", ".join(item["privileges"])
                 out.append(f"{verb} {privs} ON {_on_clause(item['securable_type'], item['securable_name'])} "
-                           f"{prep} ROLE {ident(item['principal'])};")
-        out += [f"GRANT ROLE {ident(g.securable_name)} TO USER {ident_user(g.principal)};" for g in members_on]
+                           f"{prep} ROLE {ident_role(item['principal'])};")
+        out += [f"GRANT ROLE {ident_role(g.securable_name)} TO USER {ident_user(g.principal)};" for g in members_on]
         return out
 
 
@@ -216,4 +226,4 @@ def ident_user(login: str) -> str:
 
     Unverified assumption: SCIM-provisioned users carry the upper-cased e-mail as their name.
     """
-    return '"' + login.upper().replace('"', '""') + '"'
+    return _quoted(login)

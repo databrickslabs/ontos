@@ -3,7 +3,7 @@
  * definition fields are disabled, metadata stays editable, and an invalid weight
  * blocks save before any request is sent.
  */
-import { screen, fireEvent } from '@testing-library/react';
+import { screen, fireEvent, waitFor } from '@testing-library/react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import i18n from '@/i18n/config';
 import { renderWithProviders } from '@/test/utils';
@@ -99,5 +99,18 @@ describe('CreateAuthorityRelationDialog for a non-editable version', () => {
 
     expect(mockPut).not.toHaveBeenCalled();
     expect(mockToast).toHaveBeenCalledWith(expect.objectContaining({ title: tr('criteria.errors.weightInvalid') }));
+  });
+
+  it('saves loaded tags by FQN only, so the backend keeps their stored values', async () => {
+    renderDialog({
+      ...relation,
+      editable: true,
+      tags: [{ fully_qualified_name: 'ns/pii', assigned_value: 'high' }, { fully_qualified_name: 'ns/finance' }],
+    } as unknown as AuthorityRelation);
+
+    fireEvent.click(screen.getByRole('button', { name: i18n.t('common:actions.save') }));
+
+    await waitFor(() => expect(mockPut).toHaveBeenCalled());
+    expect(mockPut.mock.calls[0][1].tags).toEqual([{ tag_fqn: 'ns/pii' }, { tag_fqn: 'ns/finance' }]);
   });
 });

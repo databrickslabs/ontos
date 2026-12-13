@@ -505,6 +505,7 @@
     "duty_admin_only": "Somente um administrador de Políticas de Acesso diferente do destinatário do Acordo pode cumprir '{{action}}'",
     "duty_assignee_only": "Somente o destinatário do Acordo pode cumprir '{{action}}'",
     "duty_fulfilled": "'{{action}}' já foi cumprido",
+    "duty_grant_ended": "O acesso terminou, por isso as suas obrigações já não podem ser cumpridas",
     "duty_not_agreement": "Os deveres são cumpridos em Acordos (o negócio de uma parte concreta)",
     "duty_not_on_permission": "Somente permissões podem conter deveres (use 'remedy' em proibições)",
     "party_duty_needs_user": "Somente um usuário pode cumprir '{{action}}', mas a permissão está atribuída a {{assignee}} — atribua-a a um usuário ou remova o dever",

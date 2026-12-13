@@ -741,7 +741,7 @@ def fulfill_duty(db: Session, agreement: AccessPolicyDb, action: str, user: Opti
     if status[action]["fulfilled"]:
         raise AccessPolicyError(f"'{action}' is already fulfilled", 409, code="duty_fulfilled", params={"action": action})
     if not status[action]["fulfilled"] and not _grant_is_live(db, agreement):
-        raise AccessPolicyError("The access has ended, so its duties can't be fulfilled", 409)
+        raise AccessPolicyError("The access has ended, so its duties can't be fulfilled", 409, code="duty_grant_ended")
     if not status[action]["can_fulfill"]:
         who = ("the Agreement's assignee" if _assignee_only(action)
                else "an Access Policies admin other than the Agreement's assignee")

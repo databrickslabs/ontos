@@ -505,6 +505,7 @@
     "duty_admin_only": "Only an Access Policies admin other than the Agreement's assignee can fulfil '{{action}}'",
     "duty_assignee_only": "Only the Agreement's assignee can fulfil '{{action}}'",
     "duty_fulfilled": "'{{action}}' is already fulfilled",
+    "duty_grant_ended": "The access has ended, so its duties can't be fulfilled",
     "duty_not_agreement": "Duties are fulfilled on Agreements (a concrete party's deal)",
     "duty_not_on_permission": "Only permissions may carry duties (use 'remedy' on prohibitions)",
     "party_duty_needs_user": "'{{action}}' can only be fulfilled by a user, but the permission is assigned to {{assignee}} — assign it to a user or drop the duty",

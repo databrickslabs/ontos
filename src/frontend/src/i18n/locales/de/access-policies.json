@@ -505,6 +505,7 @@
     "duty_admin_only": "Nur ein Administrator der Zugriffsrichtlinien, der nicht der Empfänger der Vereinbarung ist, kann '{{action}}' erfüllen",
     "duty_assignee_only": "Nur der Empfänger der Vereinbarung kann '{{action}}' erfüllen",
     "duty_fulfilled": "'{{action}}' ist bereits erfüllt",
+    "duty_grant_ended": "Der Zugang ist beendet, daher können seine Pflichten nicht mehr erfüllt werden",
     "duty_not_agreement": "Pflichten werden in Vereinbarungen erfüllt (dem Abkommen einer konkreten Partei)",
     "duty_not_on_permission": "Nur Erlaubnisse dürfen Pflichten enthalten (bei Verboten 'remedy' verwenden)",
     "party_duty_needs_user": "'{{action}}' kann nur ein Benutzer erfüllen, die Erlaubnis ist aber {{assignee}} zugewiesen — weisen Sie sie einem Benutzer zu oder entfernen Sie die Pflicht",

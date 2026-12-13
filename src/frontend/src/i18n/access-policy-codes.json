@@ -95,6 +95,7 @@
   "duty_fulfilled": [
     "action"
   ],
+  "duty_grant_ended": [],
   "duty_not_agreement": [],
   "duty_not_on_permission": [],
   "expired": [

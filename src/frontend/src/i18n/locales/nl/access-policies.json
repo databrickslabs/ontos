@@ -505,6 +505,7 @@
     "duty_admin_only": "Alleen een beheerder van Toegangsbeleid die niet de ontvanger van de Overeenkomst is, kan '{{action}}' vervullen",
     "duty_assignee_only": "Alleen de ontvanger van de Overeenkomst kan '{{action}}' vervullen",
     "duty_fulfilled": "'{{action}}' is al vervuld",
+    "duty_grant_ended": "De toegang is beëindigd, dus de verplichtingen kunnen niet meer worden vervuld",
     "duty_not_agreement": "Plichten worden vervuld op Overeenkomsten (de afspraak van een concrete partij)",
     "duty_not_on_permission": "Alleen machtigingen kunnen plichten hebben (gebruik 'remedy' bij verboden)",
     "party_duty_needs_user": "Alleen een gebruiker kan '{{action}}' vervullen, maar de machtiging is toegewezen aan {{assignee}} — wijs haar toe aan een gebruiker of verwijder de plicht",

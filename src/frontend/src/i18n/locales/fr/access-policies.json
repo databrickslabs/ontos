@@ -505,6 +505,7 @@
     "duty_admin_only": "Seul un administrateur des politiques d'accès autre que le bénéficiaire de l'Accord peut remplir '{{action}}'",
     "duty_assignee_only": "Seul le bénéficiaire de l'Accord peut remplir '{{action}}'",
     "duty_fulfilled": "'{{action}}' est déjà rempli",
+    "duty_grant_ended": "L'accès a pris fin, ses obligations ne peuvent donc plus être remplies",
     "duty_not_agreement": "Les devoirs sont remplis sur les Accords (la convention d'une partie concrète)",
     "duty_not_on_permission": "Seules les permissions peuvent porter des devoirs (utilisez 'remedy' sur les interdictions)",
     "party_duty_needs_user": "Seul un utilisateur peut remplir '{{action}}', mais la permission est attribuée à {{assignee}} — attribuez-la à un utilisateur ou retirez le devoir",

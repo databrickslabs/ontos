@@ -576,6 +576,17 @@ def _apply_abac_semantics(plan: EntitlementPlan, kept: List[Entitlement], candid
             for e in items:
                 out.append(Entitlement(e.principal, e.action, e.securable, e.expires_at, e.advisories, e.source))
             continue  # Unfiltered access already granted: no filter (permissions add up).
+        # A row filter is applied TO its grantee and narrows whoever holds that grantee's access. Another
+        # principal's unconditional grant on the same table (``everyone`` included) would be narrowed too:
+        # gate the filtered rule rather than filter away access others hold unconditionally.
+        holders = sorted({u.principal for u in unconditional if principal_key(u.principal) != pkey and
+                          securable_covers(u.securable, securable) and odrl.action_covers(u.action, items[0].action)})
+        if holders:
+            for e in items:
+                if e.source:
+                    plan.gated.append(GatedRule(e.source, GATE_ABAC, f"a row filter for {e.principal} on {e.securable} "
+                                                f"would also narrow {', '.join(holders)} (unconditional access)"))
+            continue  # Withheld: never an unfiltered grant, never a filter that over-narrows.
         regions = sorted({e.row_filter for e in items})
         if len(regions) > 1:
             for e in items:
@@ -701,6 +712,12 @@ def _compile_prohibition(rule: Dict[str, Any], src: RuleRef, conflict: str, part
             reason = party.inexact or asset.inexact or "a column mask for everyone needs explicit principals"
             plan.issue(SEVERITY_ERROR, "prohibition_inexact",
                        f"{src.label()}: {reason}; a column mask must name its principals and securables", src)
+            return None
+        if not asset.securables:
+            # Fail closed: a mask that matches no securable (non-platform or wildcard target) protects nothing.
+            what = ", ".join(sorted(asset.foreign)) or "its target"
+            plan.issue(SEVERITY_ERROR, "prohibition_matches_nothing",
+                       f"{src.label()}: {what} names no Unity Catalog securable — the column mask would apply to nothing", src)
             return None
         key, _, value = str(column_tag).partition("=")
         plan.abac.append(AbacRule("column_mask", sorted(party.principals), sorted(asset.securables),

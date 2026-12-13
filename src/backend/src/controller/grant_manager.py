@@ -472,6 +472,18 @@ class GrantManager:
             logger.error("Failed to drop ABAC policy %s: %s", ref.get("name"), e, exc_info=True)
             return {"success": False, "error": str(e)}
 
+    def get_abac_policies(self, securable_type: str, securable_name: str) -> Dict[str, Any]:
+        """Names of the ABAC policies defined on an object (drift check for ABAC ledger rows)."""
+        if not self._ws:
+            return self._failure("workspace_client_unavailable", "Workspace client not available")
+        try:
+            names = [p.name for p in self._ws.policies.list_policies(securable_type, securable_name)]
+            return {"success": True, "policies": names}
+        except Exception as e:
+            logger.error("Failed to list ABAC policies on %s %s: %s", securable_type, securable_name, e, exc_info=True)
+            return self._failure("policies_lookup_failed", "Failed to look up the ABAC policies",
+                                 securable_name=securable_name)
+
     def get_grants(
         self,
         securable_type: str,

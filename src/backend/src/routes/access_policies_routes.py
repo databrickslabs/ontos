@@ -365,7 +365,7 @@ def release_live_diff(release_id: str, db: DBSessionDep,
     if gm is None:
         raise HTTPException(status_code=503, detail="Grant manager is not configured")
     try:
-        return releases.live_diff(db, release_id, gm.get_grants)
+        return releases.live_diff(db, release_id, gm.get_grants, gm.get_abac_policies)
     except AccessPolicyError as e:
         raise _http(e)
 

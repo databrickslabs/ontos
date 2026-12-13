@@ -353,3 +353,24 @@ def test_abac_policies_are_delivered_tracked_and_dropped(policies, rm, db_sessio
     grants.calls.clear()
     rm.deliver(db_session, _approved_release(rm, db_session).id, ADMIN, Delivery([DeliveryMode.DIRECT], grants))
     assert grants.calls[-1][0] == "abac_drop" and rm.ledger(db_session, "uc") == []
+
+
+def test_live_diff_reports_an_abac_policy_dropped_outside_ontos(policies, rm, db_session: Session, monkeypatch):
+    from src.common.config import get_settings
+    monkeypatch.setattr(get_settings(), "ACCESS_POLICIES_ABAC_ROW_FILTER_FUNCTION", "gov.abac.region_eq", raising=False)
+    import src.controller.access_policy_releases_manager as arm
+    monkeypatch.setattr(arm, "column_tag_checker", lambda settings: (lambda table, tag: True))
+    _active_policy(policies, db_session, {"permission": [{
+        "target": "uc:main.sales.orders", "action": "read", "assignee": "group:eu",
+        "constraint": [{"leftOperand": "spatial", "operator": "eq", "rightOperand": "EU"}]}]})
+    rm.deliver(db_session, _approved_release(rm, db_session).id, ADMIN, Delivery([DeliveryMode.DIRECT], AbacGrants()))
+    rel = rm.create_release(db_session, "uc", AUTHOR)
+    grants = {"success": True, "grants": []}
+    dropped = rm.live_diff(db_session, rel.id, lambda t, n: grants, lambda t, n: {"success": True, "policies": []})
+    [missing] = dropped["abac_missing"]
+    assert missing["on_securable_fullname"] == "main.sales.orders" and dropped["in_sync"] is False
+    kept = rm.live_diff(db_session, rel.id, lambda t, n: grants,
+                        lambda t, n: {"success": True, "policies": [missing["name"]]})
+    assert kept["abac_missing"] == [] and kept["errors"] == []
+    unread = rm.live_diff(db_session, rel.id, lambda t, n: grants, lambda t, n: {"success": False, "error": "x"})
+    assert unread["abac_missing"] == [] and unread["errors"]

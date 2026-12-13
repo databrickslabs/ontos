@@ -17,6 +17,7 @@ them are separate: the ledger is what drives time-bound (GDPR) revocation —
 release through the same Delivery Modes.
 """
 import hashlib
+import time
 from datetime import datetime, timezone
 from types import SimpleNamespace
 from typing import Any, Callable, Dict, List, Optional, Tuple
@@ -115,19 +116,27 @@ def abac_config() -> Any:
                       has_tagged_column=column_tag_checker(st) if row_filter else None)
 
 
+# (table, tag) -> (monotonic time, verdict). Shared by every compile in the process: the tag check is a
+# warehouse query, and compiles run on each release, ledger read and live diff. Unknown verdicts aren't cached.
+COLUMN_TAG_CACHE_TTL_SECONDS = 300.0
+_column_tag_cache: Dict[Tuple[str, str], Tuple[float, bool]] = {}
+
+
 def column_tag_checker(settings: Any) -> Any:
     """table -> has a column with the tag? via information_schema on the configured warehouse.
 
-    None (can't tell) when no workspace client / warehouse is available; callers fail closed.
+    None (can't tell) when no workspace client / warehouse is available, when the statement doesn't
+    succeed, or when it errors; callers fail closed. Verdicts are cached for COLUMN_TAG_CACHE_TTL_SECONDS.
     """
-    cache: Dict[Tuple[str, str], Optional[bool]] = {}
 
     def check(table: str, tag: str) -> Optional[bool]:
-        if (table, tag) in cache:
-            return cache[(table, tag)]
+        key = (table, tag)
+        hit = _column_tag_cache.get(key)
+        if hit and time.monotonic() - hit[0] < COLUMN_TAG_CACHE_TTL_SECONDS:
+            return hit[1]
         verdict: Optional[bool] = None
         try:
-            from databricks.sdk.service.sql import StatementParameterListItem
+            from databricks.sdk.service.sql import StatementParameterListItem, StatementState
 
             from src.controller.grant_manager import get_grant_manager
             ws = get_grant_manager().workspace_client
@@ -141,11 +150,17 @@ def column_tag_checker(settings: Any) -> Any:
                     parameters=[StatementParameterListItem(name="s", value=schema),
                                 StatementParameterListItem(name="t", value=name),
                                 StatementParameterListItem(name="g", value=tag)])
+                state = getattr(getattr(res, "status", None), "state", None)
                 rows = (res.result.data_array if res and res.result else None) or []
-                verdict = bool(rows) and int(rows[0][0]) > 0
+                if state == StatementState.SUCCEEDED and rows:
+                    verdict = int(rows[0][0]) > 0
+                else:
+                    # Pending, failed or cancelled: we don't know whether a column is tagged.
+                    logger.warning("Column tag check for %s ended in state %s", table, getattr(state, "value", state))
         except Exception as e:  # can't tell → fail closed upstream
             logger.warning("Column tag check for %s failed: %s", table, e)
-        cache[(table, tag)] = verdict
+        if verdict is not None:
+            _column_tag_cache[key] = (time.monotonic(), verdict)
         return verdict
     return check
 
@@ -603,8 +618,13 @@ class PolicyReleaseManager:
 
     # ------------------------------------------------------------ live state
 
-    def live_diff(self, db: Session, release_id: str, get_grants: Callable[[str, str], Dict[str, Any]]) -> Dict[str, Any]:
-        """Report-only comparison of the release's desired grants with live UC grants."""
+    def live_diff(self, db: Session, release_id: str, get_grants: Callable[[str, str], Dict[str, Any]],
+                  get_policies: Optional[Callable[[str, str], Dict[str, Any]]] = None) -> Dict[str, Any]:
+        """Report-only comparison of the release's desired grants with live UC grants.
+
+        ``get_policies`` (ABAC) lists the live policies per securable; an ABAC ledger row with no live
+        policy of that name is drift (``abac_missing``). A changed policy body isn't compared.
+        """
         row = self.require(db, release_id)
         desired = [uc.UCGrant.from_dict(d) for d in (row.plan or {}).get("grants") or []]
         managed = [_ledger_grant(r) for r in self.active_ledger(db, row.target)]
@@ -621,6 +641,21 @@ class PolicyReleaseManager:
         checked = set(live)
         report = uc.live_diff([g for g in managed if (g.securable_type, g.securable_name) in checked],
                               [g for g in desired if (g.securable_type, g.securable_name) in checked], live)
+        abac_missing: List[Dict[str, str]] = []
+        if get_policies:
+            abac_specs = [g.spec for g in managed if g.securable_type == uc.ABAC_POLICY and g.spec]
+            targets = sorted({(sp["on_securable_type"], sp["on_securable_fullname"]) for sp in abac_specs})
+            live_policies = uc.read_live_grants(targets, get_policies)
+            for (stype, sname), res in live_policies.items():
+                if not res.get("success"):
+                    errors.append(f"{stype} {sname}: ABAC policies {res.get('error') or 'unreadable'}")
+            for sp in abac_specs:
+                res = live_policies.get((sp["on_securable_type"], sp["on_securable_fullname"])) or {}
+                if res.get("success") and sp["name"] not in set(res.get("policies") or []):
+                    abac_missing.append({"name": sp["name"], "on_securable_type": sp["on_securable_type"],
+                                         "on_securable_fullname": sp["on_securable_fullname"]})
+        report["abac_missing"] = abac_missing
+        report["in_sync"] = report["in_sync"] and not abac_missing
         report.update({"checked_at": _now().isoformat(), "securables_checked": len(checked),
                        "truncated": truncated, "errors": errors})
         row.live_diff = report

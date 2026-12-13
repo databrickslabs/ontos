@@ -274,8 +274,10 @@ class PolicyReleaseManager:
         self._note_untargeted(db, plan)
         pt.restrict(plan, resolved)
         # The object-kind resolver reads Unity Catalog: only meaningful for UC names.
-        grants = adapter.build(plan, abac, resolve_object_kind if adapter.system == pt.BUILTIN_UC.adapter.system
-                               else None, target=resolved)
+        # Switched-off experimental target: compile nothing new and leave its tracked grants alone.
+        frozen = not pt.adapter_enabled(adapter.system)
+        grants = [] if frozen else adapter.build(plan, abac, resolve_object_kind if adapter.system == pt.BUILTIN_UC.adapter.system
+                                                  else None, target=resolved)
         tracked = [_ledger_grant(r) for r in self.active_ledger(db, target)]
         desired = {g.key for g in grants}
         outside = [g for g in tracked if not adapter.grant_in_scope(g, resolved.scope)]
@@ -285,9 +287,9 @@ class PolicyReleaseManager:
         outside += [g for g in tracked if g.privilege in adapter.implied_privileges and g.key not in desired
                     and adapter.grant_in_scope(g, resolved.scope)
                     and any(p == g.principal and pt.inside(n, g.securable_name) for p, n in below)]
-        expiring = [g for g in outside if g.expires_at]
-        untrack = [g for g in outside if not g.expires_at]
-        skip = {g.key for g in outside}
+        expiring = [g for g in outside if g.expires_at and not frozen]
+        untrack = [g for g in outside if not g.expires_at and not frozen]
+        skip = {g.key for g in outside} | ({g.key for g in tracked} if frozen else set())
         diff = uc.diff_grants(grants, [g for g in tracked if g.key not in skip])
         if untrack:
             diff.untrack = sorted(diff.untrack + untrack, key=lambda g: g.key)
@@ -314,12 +316,19 @@ class PolicyReleaseManager:
 
     def _note_untargeted(self, db: Session, plan: Any) -> None:
         """Warn when policies target a platform no active target compiles for (nothing would ship them)."""
-        covered = {t.adapter.system for t in self.targets(db)}
+        covered = {t.adapter.system for t in self.targets(db) if pt.adapter_enabled(t.adapter.system)}
         lost = sorted(ref for ref in plan.elsewhere
                       if (a := pt.adapter_for_ref(ref)) is None or a.system not in covered)
-        if lost:
+        off = sorted({a.system for ref in lost if (a := pt.adapter_for_ref(ref)) and pt.disabled_reason(a.system)})
+        if off:
+            reason = pt.disabled_reason(off[0])
+            refs = [r for r in lost if (a := pt.adapter_for_ref(r)) and a.system in off]
             plan.issue("warning", "no_target",
-                       f"No active target compiles {', '.join(lost[:5])}{' …' if len(lost) > 5 else ''} — "
+                       f"{reason}; not compiled: {', '.join(refs[:5])}{' …' if len(refs) > 5 else ''}")
+        rest = [r for r in lost if not ((a := pt.adapter_for_ref(r)) and a.system in off)]
+        if rest:
+            plan.issue("warning", "no_target",
+                       f"No active target compiles {', '.join(rest[:5])}{' …' if len(rest) > 5 else ''} — "
                        "configure an Access Target for that platform")
 
     @staticmethod

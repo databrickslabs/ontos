@@ -79,14 +79,19 @@ def _kind(name: str) -> str:
     return {1: KIND_DATABASE, 2: KIND_SCHEMA}.get(len(name.split(".")), KIND_TABLE)
 
 
+def _quoted(part: str) -> str:
+    """One identifier, upper-cased (how Snowflake stores unquoted names) and quoted: always safe in SQL."""
+    return '"' + part.upper().replace('"', '""') + '"'
+
+
 def ident(name: str) -> str:
-    """``main.sales`` → ``"MAIN"."SALES"`` (how Snowflake stores unquoted names; always safe to quote)."""
-    return ".".join('"' + part.upper().replace('"', '""') + '"' for part in name.split("."))
+    """``main.sales`` → ``"MAIN"."SALES"``."""
+    return ".".join(_quoted(part) for part in name.split("."))
 
 
 def ident_role(name: str) -> str:
     """A role is one identifier, dots included (a group named ``eu.analysts``): never split like :func:`ident`."""
-    return '"' + name.upper().replace('"', '""') + '"'
+    return _quoted(name)
 
 
 def derived_role(principal: str, target_key: str = "") -> str:
@@ -221,4 +226,4 @@ def ident_user(login: str) -> str:
 
     Unverified assumption: SCIM-provisioned users carry the upper-cased e-mail as their name.
     """
-    return '"' + login.upper().replace('"', '""') + '"'
+    return _quoted(login)

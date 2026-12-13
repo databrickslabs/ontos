@@ -579,12 +579,9 @@ class AccessPoliciesManager:
                 .filter(AccessGrantLedgerDb.target == target_key, AccessGrantLedgerDb.status == "active").count())
 
     def _target_problems(self, db: Session, row: Any) -> List[str]:
+        if problem := targets_mod.system_problem(row.system or ""):
+            return [problem]
         adapter = targets_mod.get_adapter(row.system or "")
-        if adapter is None:
-            if reason := targets_mod.disabled_reason(row.system or ""):
-                return [reason]
-            names = ", ".join(a.system for a in targets_mod.adapters())
-            return [f"Unknown system '{row.system}' (available: {names})"]
         problems: List[str] = []
         if not _TARGET_KEY_RE.match(row.key or ""):
             problems.append("The key must be 2–40 lower-case letters, digits, '-' or '_', starting with a letter")
@@ -871,11 +868,9 @@ def _target_fields(data: Dict[str, Any], *, partial: bool) -> Dict[str, Any]:
         out["key"] = (data.get("key") or "").strip().lower()
     if not partial or "system" in data:
         system = (data.get("system") or "").strip()
-        if not targets_mod.get_adapter(system):
-            if reason := targets_mod.disabled_reason(system):
-                raise AccessPolicyError(reason)
-            names = ", ".join(a.system for a in targets_mod.adapters())
-            raise AccessPolicyError(f"Unknown system '{system}' (available: {names})")
+        # A disabled experimental system only blocks creating a target: edits of an existing one still save.
+        if problem := targets_mod.system_problem(system, check_enabled=not partial):
+            raise AccessPolicyError(problem)
         out["system"] = system
     if not partial or "connection" in data:
         out["connection"] = dict(data.get("connection") or {})

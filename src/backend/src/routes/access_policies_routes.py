@@ -276,7 +276,7 @@ async def list_compile_targets(db: DBSessionDep, delivery_service: Any = Depends
     """Targets releases can compile for, the available adapters, and the Delivery Modes enabled in Settings."""
     modes = [m.value for m in delivery_service.get_active_modes()] if delivery_service else []
     return {"targets": [t.to_dict() for t in releases.targets(db)],
-            "systems": [a.describe() for a in pt.adapters()], "delivery_modes": modes}
+            "systems": [a.describe() for a in pt.adapters() if pt.adapter_enabled(a.system)], "delivery_modes": modes}
 
 
 # Endpoints below that call the Databricks SDK (grants, object-kind lookups) are plain ``def``

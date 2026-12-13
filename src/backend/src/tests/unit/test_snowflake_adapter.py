@@ -16,17 +16,48 @@ def _snowflake_enabled(monkeypatch):
     monkeypatch.setattr(get_settings(), "ACCESS_POLICIES_SNOWFLAKE_ENABLED", True, raising=False)
 
 
-def test_off_by_default_the_adapter_is_not_listed_and_its_refs_have_no_adapter(monkeypatch):
+def test_off_by_default_the_registry_stays_ungated_and_only_creating_a_target_is_blocked(monkeypatch):
     from src.common.config import get_settings
     monkeypatch.setattr(get_settings(), "ACCESS_POLICIES_SNOWFLAKE_ENABLED", False, raising=False)
-    assert pt.get_adapter("snowflake") is None and "snowflake" not in [a.system for a in pt.adapters()]
-    assert pt.adapter_for_ref("snowflake:db.s.t") is None
+    assert pt.get_adapter("snowflake") is not None and "snowflake" in [a.system for a in pt.adapters()]
+    assert pt.adapter_for_ref("snowflake:db.s.t") is not None
     assert "experimental" in pt.disabled_reason("snowflake")
+    assert "experimental" in pt.system_problem("snowflake")
+    assert pt.system_problem("snowflake", check_enabled=False) is None
+    assert pt.system_problem("nope").startswith("Unknown system 'nope' (available: ")
     assert pt.get_adapter("uc") is not None and pt.disabled_reason("uc") is None
-    # A snowflake: ref never reaches a grant: the Unity Catalog target keeps only uc: securables.
+
+
+def test_off_by_default_the_snowflake_compile_still_builds_its_own_refs(monkeypatch):
+    from src.common.config import get_settings
+    monkeypatch.setattr(get_settings(), "ACCESS_POLICIES_SNOWFLAKE_ENABLED", False, raising=False)
+    plan = _plan({"permission": [{"target": "snowflake:db.s.t", "action": "read", "assignee": "group:g"}]})
+    grants = pt.get_adapter("snowflake").build(plan, [])
+    assert "db.s.t" in {g.securable_name for g in grants}
+    # The Unity Catalog compile drops the Snowflake refs.
     plan = _plan({"permission": [{"target": "snowflake:db.s.t", "action": "read", "assignee": "group:g"}]})
     pt.get_adapter("uc").own_plan(plan)
     assert plan.entitlements == []
+
+
+@pytest.mark.parametrize("raw,on", [("true", True), ("TRUE", True), ("1", True), ("yes", True), ("On", True),
+                                    ("t", True), ("y", True), ("enabled", False), ("2", False), ("", False)])
+def test_settings_not_initialised_fallback_parses_the_env_like_pydantic(monkeypatch, raw, on):
+    import src.common.config as cfg
+
+    def not_initialised():
+        raise RuntimeError("settings not initialised")
+
+    monkeypatch.setattr(cfg, "get_settings", not_initialised)
+    monkeypatch.setenv("ACCESS_POLICIES_SNOWFLAKE_ENABLED", raw)
+    assert pt.adapter_enabled("snowflake") is on
+
+
+def test_role_and_user_identifiers_share_one_quoting_rule():
+    from src.common.snowflake_policy_adapter import ident_role, ident_user
+    assert ident_role("eu.analysts") == '"EU.ANALYSTS"'
+    assert ident_user("a@x.com") == '"A@X.COM"'
+    assert ident_role('we"ird') == '"WE""IRD"' and ident_user('we"ird') == '"WE""IRD"'
 
 
 def _plan(rules, policy_type="Set"):

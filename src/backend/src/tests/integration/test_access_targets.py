@@ -271,16 +271,16 @@ def test_agreement_revocation_goes_through_a_deprecated_target(policies, rm, pro
     assert out is not None and out.status == "applied" and ("revoke", "ana@example.com", "main.sales.orders") in grants.calls
 
 
-@pytest.fixture(autouse=True)
-def _snowflake_enabled(monkeypatch):
-    """Snowflake is experimental in the beta (off by default): these tests exercise it."""
+# ------------------------------------------------------------ Snowflake (P4b)
+
+@pytest.fixture
+def snowflake_on(monkeypatch):
+    """Snowflake is experimental in the beta (off by default): only the Snowflake tests turn it on."""
     from src.common.config import get_settings
     monkeypatch.setattr(get_settings(), "ACCESS_POLICIES_SNOWFLAKE_ENABLED", True, raising=False)
 
 
-# ------------------------------------------------------------ Snowflake (P4b)
-
-def test_snowflake_target_compiles_its_refs_and_never_ships_directly(policies, rm, db_session: Session):
+def test_snowflake_target_compiles_its_refs_and_never_ships_directly(policies, rm, db_session: Session, snowflake_on):
     _policy(policies, db_session, {"permission": [
         {"target": "snowflake:analytics.sales.orders", "action": "read", "assignee": "group:analysts"},
         {"target": "uc:main.sales.orders", "action": "read", "assignee": "group:analysts"}]}, "Both")
@@ -306,7 +306,7 @@ def test_snowflake_target_compiles_its_refs_and_never_ships_directly(policies, r
         rm.live_diff(db_session, r.id, lambda *a: {"success": True, "grants": []})
 
 
-def test_snowflake_target_rejects_direct_and_untargeted_platforms_are_reported(policies, rm, db_session: Session):
+def test_snowflake_target_rejects_direct_and_untargeted_platforms_are_reported(policies, rm, db_session: Session, snowflake_on):
     bad = _target(policies, db_session, "sf", system="snowflake", modes=["direct"], activate=False)
     assert any("directly" in p for p in policies.activation_problems(db_session, KIND_TARGET, bad))
     _policy(policies, db_session, {"permission": [
@@ -315,7 +315,7 @@ def test_snowflake_target_rejects_direct_and_untargeted_platforms_are_reported(p
     assert any(i["code"] == "no_target" for i in issues)
 
 
-def test_snowflake_is_off_by_default_and_a_target_cannot_be_activated(policies, rm, db_session: Session, monkeypatch):
+def test_snowflake_is_off_by_default_and_a_target_cannot_be_activated(policies, rm, db_session: Session, monkeypatch, snowflake_on):
     from src.common.config import get_settings
     _policy(policies, db_session, {"permission": [
         {"target": "snowflake:analytics.sales.orders", "action": "read", "assignee": "group:analysts"}]}, "SF off")
@@ -329,3 +329,29 @@ def test_snowflake_is_off_by_default_and_a_target_cannot_be_activated(policies, 
     # Its snowflake: refs are not compiled: only the built-in Unity Catalog target stands.
     assert [t.key for t in rm.targets(db_session)] == ["uc"]
     assert all(not g["securable_name"].startswith("analytics") for g in rm.compile(db_session, "uc")["plan"]["grants"])
+
+
+def test_off_flag_keeps_an_existing_snowflake_target_delivering_and_editable(policies, rm, db_session: Session,
+                                                                              snowflake_on, monkeypatch):
+    from src.common.config import get_settings
+    _policy(policies, db_session, {"permission": [
+        {"target": "snowflake:analytics.sales.orders", "action": "read", "assignee": "group:analysts"}]}, "SF live")
+    sf = _target(policies, db_session, "sf-prod", system="snowflake")
+    r = rm.create_release(db_session, "sf-prod", AUTHOR)
+    rm.change_status(db_session, r.id, "under_review", AUTHOR)
+    rm.change_status(db_session, r.id, "approved", APPROVER)
+    draft = _target(policies, db_session, "sf-draft", system="snowflake", activate=False)
+    monkeypatch.setattr(get_settings(), "ACCESS_POLICIES_SNOWFLAKE_ENABLED", False, raising=False)
+    # Registry and lookups stay ungated: the existing target resolves and its approved release delivers.
+    assert "sf-prod" in {t.key for t in rm.targets(db_session)}
+    assert rm.resolve(db_session, "sf-prod").adapter.system == "snowflake"
+    out = rm.deliver(db_session, r.id, ADMIN, Delivery([DeliveryMode.DIRECT, DeliveryMode.MANUAL], FakeGrants()))
+    assert out.delivery_modes == ["manual"]
+    # Compiling the live target while off grants nothing new and revokes nothing.
+    compiled = rm.compile(db_session, "sf-prod")
+    assert compiled["plan"]["grants"] == []
+    assert compiled["changes"]["remove"] == [] and compiled["changes"]["add"] == []
+    # A PUT that sends system='snowflake' to an existing target still saves (only creation is gated).
+    edited = policies.update(db_session, KIND_TARGET, draft.id, {"name": "SF renamed", "system": "snowflake"}, AUTHOR)
+    assert edited.name == "SF renamed" and edited.system == "snowflake"
+    assert policies.to_read_dict(db_session, KIND_TARGET, sf)["system_label"] == "Snowflake"

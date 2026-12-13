@@ -41,7 +41,9 @@ from src.controller.access_policies_manager import (
     AccessPoliciesManager,
 )
 from src.db_models.access_grants import AccessGrantStatus
+from src.db_models.access_grants import AccessGrantDb
 from src.db_models.access_policies import AccessPolicyDb, AccessPolicyReleaseDb
+from src.db_models.data_products import DataProductDb
 from src.repositories.access_grants_repository import access_grant_repo
 
 logger = get_logger(__name__)
@@ -514,6 +516,23 @@ def _assignee_emails(agreement: AccessPolicyDb, *, as_stored: bool = False) -> L
     return out
 
 
+def _grant_of(db: Session, agreement: AccessPolicyDb) -> Optional[AccessGrantDb]:
+    """The Access Grant the Agreement is for; None when it has no grant, its reference isn't a UUID, or none exists."""
+    if not agreement.access_grant_id:
+        return None
+    try:
+        grant_id = uuid.UUID(str(agreement.access_grant_id))
+    except ValueError:
+        return None
+    return access_grant_repo.get_by_id(db, grant_id)
+
+
+def _grant_is_live(db: Session, agreement: AccessPolicyDb) -> bool:
+    """False only when the Agreement's grant has ended; an Agreement without a grant has nothing to end."""
+    grant = _grant_of(db, agreement)
+    return grant is None or grant.is_active
+
+
 def _duty_label(action: str) -> str:
     spec = odrl.ACTIONS.get(action)
     return spec.label if spec else action
@@ -529,7 +548,8 @@ def _party_label(assignee: Any) -> str:
     return assignee if isinstance(assignee, str) and assignee else "?"
 
 
-def duty_status(db: Session, agreement: AccessPolicyDb, viewer: Optional[str], is_admin: bool) -> List[Dict[str, Any]]:
+def duty_status(db: Session, agreement: AccessPolicyDb, viewer: Optional[str], is_admin: bool,
+                doc: Dict[str, Any]) -> List[Dict[str, Any]]:
     """Every duty action on the Agreement's permissions (inherited ones included), whether it's fulfilled,
     and if ``viewer`` may fulfil it.
 
@@ -537,7 +557,6 @@ def duty_status(db: Session, agreement: AccessPolicyDb, viewer: Optional[str], i
     that has to fulfil it, and ``fulfilled`` is the viewer's own state when the viewer is one of them,
     otherwise whether every party has. A group or other non-user assignee can never fulfil one, so it
     stays open. Only fulfilments recorded against the current terms count (#1195)."""
-    doc = _terms(db, agreement)
     records = odrl.valid_fulfilments(agreement.fulfilled_duties, odrl.terms_hash(doc))
     perms = [r for r in doc.get("permission") or [] if isinstance(r, dict)]
     actions: List[str] = []
@@ -549,7 +568,8 @@ def duty_status(db: Session, agreement: AccessPolicyDb, viewer: Optional[str], i
     my_party = f"user:{me}" if me else ""
     user_assignees = {odrl.duty_party(r.get("assignee")) for r in perms} - {None}
     is_assignee = bool(me) and (my_party in user_assignees or me in _assignee_emails(agreement))
-    active = agreement.status == STATUS_ACTIVE
+    # Once the grant has ended (expired or revoked, even before the expiry job runs) its duties are closed.
+    active = agreement.status == STATUS_ACTIVE and _grant_is_live(db, agreement)
     out = []
     for a in actions:
         mine = [r for r in perms if any(isinstance(d, dict) and d.get("action") == a for d in r.get("duty") or [])]
@@ -594,27 +614,23 @@ def agreement_access_summary(db: Session, agreement: AccessPolicyDb) -> Optional
     """The Access Grant an Agreement is for, as its party's terms page shows it (#1778): the product name, the
     access level, the end date and the state (active, expired or revoked). None when the Agreement has no grant
     or its reference isn't one."""
-    if not agreement.access_grant_id:
-        return None
-    try:
-        grant_id = uuid.UUID(str(agreement.access_grant_id))
-    except ValueError:
-        return None
-    grant = access_grant_repo.get_by_id(db, grant_id)
+    grant = _grant_of(db, agreement)
     if grant is None:
         return None
-    expires = grant.expires_at
-    if expires is not None and expires.tzinfo is None:  # some stores hand back naive datetimes
-        expires = expires.replace(tzinfo=timezone.utc)
-    if grant.status == AccessGrantStatus.REVOKED.value:
-        state = AccessGrantStatus.REVOKED.value
-    elif grant.status == AccessGrantStatus.EXPIRED.value or (expires is not None and expires < datetime.now(timezone.utc)):
-        state = AccessGrantStatus.EXPIRED.value
-    else:
+    if grant.is_active:
         state = AccessGrantStatus.ACTIVE.value
-    return {"entity_name": grant.entity_name or agreement.name, "entity_type": grant.entity_type,
-            "permission_level": grant.permission_level, "status": state,
-            "expires_at": grant.expires_at.isoformat() if grant.expires_at else None}
+    else:
+        state = AccessGrantStatus.REVOKED.value if grant.status == AccessGrantStatus.REVOKED.value else AccessGrantStatus.EXPIRED.value
+    return {"entity_name": _product_name(db, grant), "entity_type": grant.entity_type,
+            "permission_level": grant.permission_level, "status": state, "expires_at": grant.expires_utc.isoformat()}
+
+
+def _product_name(db: Session, grant: AccessGrantDb) -> str:
+    """The product's name as the request named it; never the requester's (agreement) name or a raw id."""
+    if grant.entity_name:
+        return grant.entity_name
+    product = db.get(DataProductDb, grant.entity_id) if grant.entity_type == "data_product" else None
+    return product.name if product is not None else "Data product"
 
 
 def unlocked_permissions(db: Session, agreement: AccessPolicyDb) -> int:
@@ -647,11 +663,14 @@ def fulfill_duty(db: Session, agreement: AccessPolicyDb, action: str, user: Opti
     # Lock the row: concurrent fulfilments must not overwrite each other's JSON list.
     agreement = (db.query(AccessPolicyDb).filter(AccessPolicyDb.id == agreement.id)
                  .with_for_update().populate_existing().one())
-    status = {d["action"]: d for d in duty_status(db, agreement, user, is_admin)}
+    doc = _terms(db, agreement)
+    status = {d["action"]: d for d in duty_status(db, agreement, user, is_admin, doc)}
     if action not in status:
         raise AccessPolicyError(f"'{action}' is not a duty of this Agreement", 404, code="not_a_duty", params={"action": action})
     if status[action]["fulfilled"]:
         raise AccessPolicyError(f"'{action}' is already fulfilled", 409, code="duty_fulfilled", params={"action": action})
+    if not status[action]["fulfilled"] and not _grant_is_live(db, agreement):
+        raise AccessPolicyError("The access has ended, so its duties can't be fulfilled", 409)
     if not status[action]["can_fulfill"]:
         who = ("the Agreement's assignee" if _assignee_only(action)
                else "an Access Policies admin other than the Agreement's assignee")
@@ -663,7 +682,7 @@ def fulfill_duty(db: Session, agreement: AccessPolicyDb, action: str, user: Opti
     agreement.fulfilled_duties = list(agreement.fulfilled_duties or []) + [{
         "action": action, "fulfilled_by": user, "party": party, "note": note,
         "fulfilled_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
-        "terms_hash": odrl.terms_hash(_terms(db, agreement)), "terms_version": agreement.version,
+        "terms_hash": odrl.terms_hash(doc), "terms_version": agreement.version,
     }]
     db.flush()
     AgreementService().policies._log_timeline(db, KIND_POLICY, agreement.id,
@@ -675,7 +694,8 @@ def _notify_open_duties(db: Session, agreement: AccessPolicyDb) -> None:
     """Tell the grantee which terms to accept before the access becomes live. Best-effort."""
     try:
         # The parties that still have to accept (per party: one who accepted isn't asked again).
-        waiting = {p["party"] for d in duty_status(db, agreement, None, False) if d["fulfilled_by_assignee_only"]
+        waiting = {p["party"] for d in duty_status(db, agreement, None, False, _terms(db, agreement))
+                   if d["fulfilled_by_assignee_only"]
                    for p in d["parties"] if not p["fulfilled"] and p["can_be_fulfilled"]}
         if not waiting:
             return
@@ -797,4 +817,4 @@ def _deliver_one(db: Session, release_id: str, user: Optional[str], service: Any
 
 def open_duties(db: Session, agreement: AccessPolicyDb) -> List[str]:
     """Duty actions some party (or the admin side) still has to fulfil."""
-    return [d["action"] for d in duty_status(db, agreement, None, False) if not d["fulfilled"]]
+    return [d["action"] for d in duty_status(db, agreement, None, False, _terms(db, agreement)) if not d["fulfilled"]]

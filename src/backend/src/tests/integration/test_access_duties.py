@@ -59,7 +59,7 @@ def _select(policies, db):
 def test_open_duties_gate_the_grant_and_the_grantee_is_notified(policies, agreement, db_session: Session):
     from src.db_models.notifications import NotificationDb
     assert _select(policies, db_session) == []
-    status = {d["action"]: d for d in access_agreements.duty_status(db_session, agreement, GRANTEE, False)}
+    status = {d["action"]: d for d in access_agreements.duty_status(db_session, agreement, GRANTEE, False, access_agreements._terms(db_session, agreement))}
     assert status["ontos:acknowledgeTerms"]["can_fulfill"] and not status["ontos:recertify"]["can_fulfill"]
     assert db_session.query(NotificationDb).filter(NotificationDb.recipient == GRANTEE).count() == 1
 
@@ -103,7 +103,7 @@ def test_admin_cannot_fulfil_admin_duties_on_their_own_agreement(policies, agree
 
 def test_duty_actions_are_normalized_and_labelled(policies, agreement, db_session: Session):
     access_agreements.fulfill_duty(db_session, agreement, "acknowledgeTerms", GRANTEE, False)
-    status = {d["action"]: d for d in access_agreements.duty_status(db_session, agreement, GRANTEE, False)}
+    status = {d["action"]: d for d in access_agreements.duty_status(db_session, agreement, GRANTEE, False, access_agreements._terms(db_session, agreement))}
     assert status["ontos:acknowledgeTerms"]["fulfilled"] and status["ontos:acknowledgeTerms"]["label"] == "Acknowledge terms"
 
 
@@ -113,7 +113,7 @@ def test_consumer_side_duties_fall_to_the_grantee(policies, db_session: Session,
     grantee can fulfil them (an admin can't), and the fulfilment is keyed to the grantee's party."""
     agreement = _agreement_with_duties(policies, db_session, [{"action": duty}])
     key = duty.split(":")[-1]
-    status = {d["action"]: d for d in access_agreements.duty_status(db_session, agreement, GRANTEE, False)}
+    status = {d["action"]: d for d in access_agreements.duty_status(db_session, agreement, GRANTEE, False, access_agreements._terms(db_session, agreement))}
     assert status[key]["fulfilled_by_assignee_only"] and status[key]["can_fulfill"]
     with pytest.raises(AccessPolicyError) as e:
         access_agreements.fulfill_duty(db_session, agreement, duty, APPROVER, True)
@@ -175,15 +175,15 @@ def test_inherited_duties_are_listed_and_fulfilled_per_party(policies, db_sessio
         {"target": "uc:main.sales.orders", "action": "read", "assignee": f"user:{GRANTEE}"},
         {"target": "uc:main.sales.customers", "action": "read", "assignee": f"user:{BOB}"},
     ], inherit_from=[offer.uid])
-    status = {d["action"]: d for d in access_agreements.duty_status(db_session, agreement, GRANTEE, False)}
+    status = {d["action"]: d for d in access_agreements.duty_status(db_session, agreement, GRANTEE, False, access_agreements._terms(db_session, agreement))}
     assert set(status) == {"ontos:acknowledgeTerms", "ontos:recertify"}  # inherited from the Offer
     assert [p["party"] for p in status["ontos:acknowledgeTerms"]["parties"]] == [f"user:{GRANTEE}", f"user:{BOB}"]
 
     access_agreements.fulfill_duty(db_session, agreement, "ontos:acknowledgeTerms", GRANTEE, False)
     access_agreements.fulfill_duty(db_session, agreement, "ontos:recertify", APPROVER, True)  # inherited admin duty
-    as_ana = {d["action"]: d for d in access_agreements.duty_status(db_session, agreement, GRANTEE, False)}
-    as_bob = {d["action"]: d for d in access_agreements.duty_status(db_session, agreement, BOB, False)}
-    as_admin = {d["action"]: d for d in access_agreements.duty_status(db_session, agreement, APPROVER, True)}
+    as_ana = {d["action"]: d for d in access_agreements.duty_status(db_session, agreement, GRANTEE, False, access_agreements._terms(db_session, agreement))}
+    as_bob = {d["action"]: d for d in access_agreements.duty_status(db_session, agreement, BOB, False, access_agreements._terms(db_session, agreement))}
+    as_admin = {d["action"]: d for d in access_agreements.duty_status(db_session, agreement, APPROVER, True, access_agreements._terms(db_session, agreement))}
     assert as_ana["ontos:acknowledgeTerms"]["fulfilled"] and not as_ana["ontos:acknowledgeTerms"]["can_fulfill"]
     assert not as_bob["ontos:acknowledgeTerms"]["fulfilled"] and as_bob["ontos:acknowledgeTerms"]["can_fulfill"]
     assert not as_admin["ontos:acknowledgeTerms"]["fulfilled"]  # not every party has accepted
@@ -206,7 +206,7 @@ def test_a_group_party_can_never_accept(policies, db_session: Session):
          "assignee": "group:contractors", "duty": _ACK}]})  # written directly: the save path refuses it
     db_session.flush()
     access_agreements.fulfill_duty(db_session, agreement, "ontos:acknowledgeTerms", GRANTEE, False)
-    ack = access_agreements.duty_status(db_session, agreement, APPROVER, True)[0]
+    ack = access_agreements.duty_status(db_session, agreement, APPROVER, True, access_agreements._terms(db_session, agreement))[0]
     assert not ack["fulfilled"]
     assert {p["party"]: p["can_be_fulfilled"] for p in ack["parties"]} == {f"user:{GRANTEE}": True, "group:contractors": False}
     assert [g["principal"] for g in _select(policies, db_session)] == [GRANTEE]
@@ -283,7 +283,7 @@ def test_edited_terms_void_earlier_acceptances(policies, agreement, db_session: 
     _activate(policies, db_session, agreement, author=EDITOR)
 
     assert _select(policies, db_session) == []  # neither the old nor the new table: the acceptance is void
-    status = {d["action"]: d for d in access_agreements.duty_status(db_session, agreement, GRANTEE, False)}
+    status = {d["action"]: d for d in access_agreements.duty_status(db_session, agreement, GRANTEE, False, access_agreements._terms(db_session, agreement))}
     assert not status["ontos:acknowledgeTerms"]["fulfilled"] and status["ontos:acknowledgeTerms"]["can_fulfill"]
     assert not status["ontos:recertify"]["fulfilled"]  # the admin side has to re-certify the new terms too
     assert db_session.query(NotificationDb).filter(NotificationDb.recipient == GRANTEE).count() == notified + 1
@@ -341,9 +341,9 @@ def test_extending_an_agreement_to_a_published_port_keeps_accepted_terms(policie
 @pytest.mark.parametrize("action", ["attribute", "inform"])
 def test_consumer_side_duties_are_fulfilled_by_the_grantee_not_an_admin(policies, db_session: Session, action):
     agreement = _agreement_with_duties(policies, db_session, [{"action": action}])
-    status = {d["action"]: d for d in access_agreements.duty_status(db_session, agreement, GRANTEE, False)}
+    status = {d["action"]: d for d in access_agreements.duty_status(db_session, agreement, GRANTEE, False, access_agreements._terms(db_session, agreement))}
     assert status[action]["can_fulfill"], "the grantee must be able to fulfil a consumer-side duty"
-    admin = {d["action"]: d for d in access_agreements.duty_status(db_session, agreement, APPROVER, True)}
+    admin = {d["action"]: d for d in access_agreements.duty_status(db_session, agreement, APPROVER, True, access_agreements._terms(db_session, agreement))}
     assert not admin[action]["can_fulfill"], "an admin must not fulfil a consumer-side duty for the grantee"
     access_agreements.fulfill_duty(db_session, agreement, action, GRANTEE, False, "done")
 
@@ -428,15 +428,54 @@ def test_the_access_summary_says_when_a_grant_is_revoked_or_expired(policies, db
 
 
 def test_the_access_summary_names_the_product_and_survives_a_bad_grant_reference(policies, db_session: Session):
-    """No grant name: the Agreement's name, never the raw entity id. A reference that isn't a UUID: no grant (no 500)."""
+    """No grant name: the product's name (never the requester's or a raw id). A reference that isn't a UUID: no grant (no 500)."""
     from src.db_models.access_grants import AccessGrantDb
     agreement = _agreement_with_duties(policies, db_session, [{"action": "ontos:acknowledgeTerms"}])
     grant = db_session.query(AccessGrantDb).filter(AccessGrantDb.id == uuid.UUID(agreement.access_grant_id)).one()
     grant.entity_name = None
     db_session.flush()
     summary = access_agreements.agreement_access_summary(db_session, agreement)
-    assert summary["entity_name"] == agreement.name and summary["permission_level"] == "READ"
+    assert summary["entity_name"] == "Sales" and summary["permission_level"] == "READ"
     agreement.access_grant_id = "not-a-uuid"
     assert access_agreements.agreement_access_summary(db_session, agreement) is None
     agreement.access_grant_id = None
     assert access_agreements.agreement_access_summary(db_session, agreement) is None
+
+
+def _status(db, agreement, viewer):
+    return {d["action"]: d for d in access_agreements.duty_status(db, agreement, viewer, False,
+                                                                  access_agreements._terms(db, agreement))}
+
+
+def test_the_access_summary_serialises_an_aware_expiry_for_a_naive_store(policies, db_session: Session):
+    """A store that hands back a naive expires_at is read as UTC: the offset is in the serialised instant."""
+    from datetime import datetime, timedelta, timezone
+
+    from src.db_models.access_grants import AccessGrantDb
+    agreement = _agreement_with_duties(policies, db_session, [{"action": "ontos:acknowledgeTerms"}])
+    grant = db_session.query(AccessGrantDb).filter(AccessGrantDb.id == uuid.UUID(agreement.access_grant_id)).one()
+    grant.expires_at = (datetime.now(timezone.utc) + timedelta(days=5)).replace(tzinfo=None)
+    db_session.flush()
+    summary = access_agreements.agreement_access_summary(db_session, agreement)
+    assert summary["status"] == "active"
+    assert summary["expires_at"].endswith("+00:00")
+    assert datetime.fromisoformat(summary["expires_at"]) == grant.expires_at.replace(tzinfo=timezone.utc)
+
+
+def test_an_ended_grant_closes_its_duties_before_the_expiry_job_runs(policies, db_session: Session):
+    """The grant expired but the Agreement is still active: its duties are not fulfillable, server side."""
+    from datetime import datetime, timedelta, timezone
+
+    from src.db_models.access_grants import AccessGrantDb
+    agreement = _agreement_with_duties(policies, db_session, [{"action": "ontos:acknowledgeTerms"}])
+    grant = db_session.query(AccessGrantDb).filter(AccessGrantDb.id == uuid.UUID(agreement.access_grant_id)).one()
+    assert _status(db_session, agreement, GRANTEE)["ontos:acknowledgeTerms"]["can_fulfill"]
+    grant.expires_at = datetime.now(timezone.utc) - timedelta(minutes=1)
+    db_session.flush()
+    assert agreement.status == "active"
+    status = _status(db_session, agreement, GRANTEE)["ontos:acknowledgeTerms"]
+    assert not status["can_fulfill"] and not status["fulfilled"]
+    with pytest.raises(AccessPolicyError) as e:
+        access_agreements.fulfill_duty(db_session, agreement, "ontos:acknowledgeTerms", GRANTEE, False)
+    assert e.value.status_code == 409
+    assert agreement.fulfilled_duties in (None, [])

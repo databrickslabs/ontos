@@ -233,7 +233,7 @@ async def agreement_for_party(entity_id: str, request: Request, db: DBSessionDep
     row = await _agreement_for_party(request, db, current_user, entity_id, is_admin)
 
     def view() -> Dict[str, Any]:
-        # The terms as compiled: inherited rules bind the party too.
+        # The terms as compiled: inherited rules bind the party too. Computed once, for the duties too.
         body, _ = manager._terms_doc(db, row)
 
         def brief(rules: List[Any]) -> List[Any]:
@@ -247,7 +247,7 @@ async def agreement_for_party(entity_id: str, request: Request, db: DBSessionDep
             "access": access_agreements.agreement_access_summary(db, row),
             "permissions": brief(body.get("permission")), "prohibitions": brief(body.get("prohibition")),
             "obligations": brief(body.get("obligation")),
-            "duties": access_agreements.duty_status(db, row, _email(current_user), is_admin),
+            "duties": access_agreements.duty_status(db, row, _email(current_user), is_admin, body),
         }
     return await run_in_threadpool(view)
 
@@ -261,7 +261,8 @@ async def agreement_duties(entity_id: str, request: Request, db: DBSessionDep, c
     from src.controller import access_agreements
     is_admin = await _is_admin(request, current_user)
     row = await _agreement_for_party(request, db, current_user, entity_id, is_admin)
-    return access_agreements.duty_status(db, row, _email(current_user), is_admin)
+    return access_agreements.duty_status(db, row, _email(current_user), is_admin,
+                                                 access_agreements._terms(db, row))
 
 
 # An Agreement's party sees it once its terms have been in force: an edited or unapproved version isn't the deal yet.
@@ -310,7 +311,8 @@ async def fulfill_agreement_duty(entity_id: str, request: Request, db: DBSession
     # Duties are per party: one party's acceptance can unlock its own permissions while others stay gated.
     if access_agreements.unlocked_permissions(db, row) > unlocked_before:
         access_agreements.auto_deliver(db, [row], _email(current_user), revoke=False)
-    return access_agreements.duty_status(db, row, _email(current_user), is_admin)
+    return access_agreements.duty_status(db, row, _email(current_user), is_admin,
+                                                 access_agreements._terms(db, row))
 
 
 @router.get("/offers")

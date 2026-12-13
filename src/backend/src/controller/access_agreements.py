@@ -403,7 +403,13 @@ def auto_deliver(db: Session, agreements: List[AccessPolicyDb], user: Optional[s
     if not agreements or not enabled:
         return
     if not revoke:
-        agreements = _hold_self_approved(db, agreements, user)
+        try:
+            agreements = _hold_self_approved(db, agreements, user)
+        except Exception as e:
+            # Fail closed: if the hold cannot be recorded, nothing is provisioned.
+            db.rollback()
+            logger.error("Could not hold self-approved agreements; skipping provisioning: %s", e, exc_info=True)
+            return
         if not agreements:
             return
     from src.controller.access_policy_releases_manager import R_FAILED, PolicyReleaseManager

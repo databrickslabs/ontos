@@ -277,3 +277,17 @@ def test_auto_deliver_ships_an_agreement_that_is_not_self_approved(product, db_s
     agreement = db_session.query(AccessPolicyDb).filter(AccessPolicyDb.access_grant_id == str(grant.id)).one()
     access_agreements.auto_deliver(db_session, [agreement], ADMIN, revoke=False)
     assert shipped == [[agreement]]
+
+
+def test_auto_deliver_fails_closed_when_the_self_approval_hold_cannot_be_recorded(product, db_session: Session, monkeypatch):
+    shipped = []
+    _, grant = _approve(db_session, product)
+    _auto_deliver_on(monkeypatch, shipped)
+    agreement = db_session.query(AccessPolicyDb).filter(AccessPolicyDb.access_grant_id == str(grant.id)).one()
+
+    def boom(*args, **kwargs):
+        raise RuntimeError("db went away")
+
+    monkeypatch.setattr(access_agreements, "_hold_self_approved", boom)
+    access_agreements.auto_deliver(db_session, [agreement], ADMIN, revoke=False)  # never raises
+    assert shipped == []

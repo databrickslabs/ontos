@@ -350,6 +350,11 @@ class DeliveryService:
                     items.append({"op": op, **entry, "success": False,
                                   "error": "Withheld: an ABAC restriction in this release failed"})
                     continue
+                if op == "abac_drop" and any(i["op"] in ("abac_create", "revoke") and not i["success"] for i in items):
+                    # Dropping a mask / row filter unmasks data while a failed create or revoke leaves the old state.
+                    items.append({"op": op, **entry, "success": False,
+                                  "error": "Withheld: an ABAC create or revoke in this release failed"})
+                    continue
                 method = {"revoke": "apply_revoke", "grant": "apply_grant",
                           "abac_create": "apply_abac_policy", "abac_drop": "drop_abac_policy"}[op]
                 res = getattr(self._grant_manager, method)(entry, dry_run=dry_run)

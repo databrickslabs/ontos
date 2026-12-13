@@ -1,12 +1,64 @@
 """Snowflake target adapter (P4b): roles for principals, ALL + FUTURE grants for containers."""
 import dataclasses
+import pytest
 
 from src.common import policy_targets as pt
 from src.common import snowflake_policy_adapter as sf
 from src.common import uc_policy_adapter as uc
 from src.common.odrl_compiler import PolicyInput, compile_policies
 
-SF = pt.get_adapter("snowflake")
+SF = sf.SnowflakeAdapter()
+
+
+@pytest.fixture(autouse=True)
+def _snowflake_enabled(monkeypatch):
+    """Snowflake is experimental in the beta (off by default): these tests exercise it."""
+    from src.common.config import get_settings
+    monkeypatch.setattr(get_settings(), "ACCESS_POLICIES_SNOWFLAKE_ENABLED", True, raising=False)
+
+
+def test_off_by_default_the_registry_stays_ungated_and_only_creating_a_target_is_blocked(monkeypatch):
+    from src.common.config import get_settings
+    monkeypatch.setattr(get_settings(), "ACCESS_POLICIES_SNOWFLAKE_ENABLED", False, raising=False)
+    assert pt.get_adapter("snowflake") is not None and "snowflake" in [a.system for a in pt.adapters()]
+    assert pt.adapter_for_ref("snowflake:db.s.t") is not None
+    assert "experimental" in pt.disabled_reason("snowflake")
+    assert "experimental" in pt.system_problem("snowflake")
+    assert pt.system_problem("snowflake", check_enabled=False) is None
+    assert pt.system_problem("nope").startswith("Unknown system 'nope' (available: ")
+    assert pt.get_adapter("uc") is not None and pt.disabled_reason("uc") is None
+
+
+def test_off_by_default_the_snowflake_compile_still_builds_its_own_refs(monkeypatch):
+    from src.common.config import get_settings
+    monkeypatch.setattr(get_settings(), "ACCESS_POLICIES_SNOWFLAKE_ENABLED", False, raising=False)
+    plan = _plan({"permission": [{"target": "snowflake:db.s.t", "action": "read", "assignee": "group:g"}]})
+    grants = pt.get_adapter("snowflake").build(plan, [])
+    assert "db.s.t" in {g.securable_name for g in grants}
+    # The Unity Catalog compile drops the Snowflake refs.
+    plan = _plan({"permission": [{"target": "snowflake:db.s.t", "action": "read", "assignee": "group:g"}]})
+    pt.get_adapter("uc").own_plan(plan)
+    assert plan.entitlements == []
+
+
+@pytest.mark.parametrize("raw,on", [("true", True), ("TRUE", True), ("1", True), ("yes", True), ("On", True),
+                                    ("t", True), ("y", True), ("enabled", False), ("2", False), ("", False)])
+def test_settings_not_initialised_fallback_parses_the_env_like_pydantic(monkeypatch, raw, on):
+    import src.common.config as cfg
+
+    def not_initialised():
+        raise RuntimeError("settings not initialised")
+
+    monkeypatch.setattr(cfg, "get_settings", not_initialised)
+    monkeypatch.setenv("ACCESS_POLICIES_SNOWFLAKE_ENABLED", raw)
+    assert pt.adapter_enabled("snowflake") is on
+
+
+def test_role_and_user_identifiers_share_one_quoting_rule():
+    from src.common.snowflake_policy_adapter import ident_role, ident_user
+    assert ident_role("eu.analysts") == '"EU.ANALYSTS"'
+    assert ident_user("a@x.com") == '"A@X.COM"'
+    assert ident_role('we"ird') == '"WE""IRD"' and ident_user('we"ird') == '"WE""IRD"'
 
 
 def _plan(rules, policy_type="Set"):
@@ -122,7 +174,8 @@ def test_adapter_module_imports_first_in_a_fresh_interpreter():
     root = Path(__file__).resolve().parents[3]
     out = subprocess.run([sys.executable, "-c", "import src.common.snowflake_policy_adapter as m; "
                           "from src.common import policy_targets as pt; assert pt.get_adapter('snowflake')"],
-                         cwd=root, capture_output=True, text=True)
+                         cwd=root, capture_output=True, text=True,
+                         env={**__import__("os").environ, "ACCESS_POLICIES_SNOWFLAKE_ENABLED": "true"})
     assert out.returncode == 0, out.stderr
 
 
@@ -266,3 +319,12 @@ def test_legacy_ledger_row_settles_to_the_key_of_a_stored_release_entry():
               if g.spec]
     stored = [g for g in SF.build(plan, None, target=after) if g.spec]
     assert [SF.settle(g, after).key for g in legacy] == [g.key for g in stored]
+
+
+def test_a_role_with_dots_in_its_name_is_one_identifier():
+    assert sf.ident_role('EU.ANALYSTS') == '"EU.ANALYSTS"' and sf.ident_role('a"b') == '"A""B"'
+    plan = _plan({"permission": [{"target": "snowflake:db.s.t", "action": "read", "assignee": "group:eu.analysts"}]})
+    SF.own_plan(plan)
+    sql = SF.render_sql(uc.diff_grants(SF.build(plan, None), []))
+    assert 'GRANT SELECT ON TABLE "DB"."S"."T" TO ROLE "EU.ANALYSTS";' in sql
+    assert not any('"EU"."ANALYSTS"' in s for s in sql)

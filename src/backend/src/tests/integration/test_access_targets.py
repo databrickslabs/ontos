@@ -271,6 +271,13 @@ def test_agreement_revocation_goes_through_a_deprecated_target(policies, rm, pro
     assert out is not None and out.status == "applied" and ("revoke", "ana@example.com", "main.sales.orders") in grants.calls
 
 
+@pytest.fixture(autouse=True)
+def _snowflake_enabled(monkeypatch):
+    """Snowflake is experimental in the beta (off by default): these tests exercise it."""
+    from src.common.config import get_settings
+    monkeypatch.setattr(get_settings(), "ACCESS_POLICIES_SNOWFLAKE_ENABLED", True, raising=False)
+
+
 # ------------------------------------------------------------ Snowflake (P4b)
 
 def test_snowflake_target_compiles_its_refs_and_never_ships_directly(policies, rm, db_session: Session):
@@ -306,3 +313,19 @@ def test_snowflake_target_rejects_direct_and_untargeted_platforms_are_reported(p
         {"target": "snowflake:db.s.t", "action": "read", "assignee": "group:g"}]}, "SF only")
     issues = rm.compile(db_session, "uc")["issues"]
     assert any(i["code"] == "no_target" for i in issues)
+
+
+def test_snowflake_is_off_by_default_and_a_target_cannot_be_activated(policies, rm, db_session: Session, monkeypatch):
+    from src.common.config import get_settings
+    _policy(policies, db_session, {"permission": [
+        {"target": "snowflake:analytics.sales.orders", "action": "read", "assignee": "group:analysts"}]}, "SF off")
+    draft = _target(policies, db_session, "sf-draft", system="snowflake", activate=False)  # beta on
+    assert not any("experimental" in p for p in policies.activation_problems(db_session, KIND_TARGET, draft))
+    monkeypatch.setattr(get_settings(), "ACCESS_POLICIES_SNOWFLAKE_ENABLED", False, raising=False)
+    with pytest.raises(AccessPolicyError, match="experimental"):
+        _target(policies, db_session, "sf-prod", system="snowflake")
+    # A draft created while the beta was on can't be activated once it's off.
+    assert any("experimental" in p for p in policies.activation_problems(db_session, KIND_TARGET, draft))
+    # Its snowflake: refs are not compiled: only the built-in Unity Catalog target stands.
+    assert [t.key for t in rm.targets(db_session)] == ["uc"]
+    assert all(not g["securable_name"].startswith("analytics") for g in rm.compile(db_session, "uc")["plan"]["grants"])

@@ -581,6 +581,8 @@ class AccessPoliciesManager:
     def _target_problems(self, db: Session, row: Any) -> List[str]:
         adapter = targets_mod.get_adapter(row.system or "")
         if adapter is None:
+            if reason := targets_mod.disabled_reason(row.system or ""):
+                return [reason]
             names = ", ".join(a.system for a in targets_mod.adapters())
             return [f"Unknown system '{row.system}' (available: {names})"]
         problems: List[str] = []
@@ -870,6 +872,8 @@ def _target_fields(data: Dict[str, Any], *, partial: bool) -> Dict[str, Any]:
     if not partial or "system" in data:
         system = (data.get("system") or "").strip()
         if not targets_mod.get_adapter(system):
+            if reason := targets_mod.disabled_reason(system):
+                raise AccessPolicyError(reason)
             names = ", ".join(a.system for a in targets_mod.adapters())
             raise AccessPolicyError(f"Unknown system '{system}' (available: {names})")
         out["system"] = system

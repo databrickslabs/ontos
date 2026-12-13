@@ -1,10 +1,32 @@
 """Snowflake target adapter (P4b): roles for principals, ALL + FUTURE grants for containers."""
+import pytest
+
 from src.common import policy_targets as pt
 from src.common import snowflake_policy_adapter as sf
 from src.common import uc_policy_adapter as uc
 from src.common.odrl_compiler import PolicyInput, compile_policies
 
-SF = pt.get_adapter("snowflake")
+SF = sf.SnowflakeAdapter()
+
+
+@pytest.fixture(autouse=True)
+def _snowflake_enabled(monkeypatch):
+    """Snowflake is experimental in the beta (off by default): these tests exercise it."""
+    from src.common.config import get_settings
+    monkeypatch.setattr(get_settings(), "ACCESS_POLICIES_SNOWFLAKE_ENABLED", True, raising=False)
+
+
+def test_off_by_default_the_adapter_is_not_listed_and_its_refs_have_no_adapter(monkeypatch):
+    from src.common.config import get_settings
+    monkeypatch.setattr(get_settings(), "ACCESS_POLICIES_SNOWFLAKE_ENABLED", False, raising=False)
+    assert pt.get_adapter("snowflake") is None and "snowflake" not in [a.system for a in pt.adapters()]
+    assert pt.adapter_for_ref("snowflake:db.s.t") is None
+    assert "experimental" in pt.disabled_reason("snowflake")
+    assert pt.get_adapter("uc") is not None and pt.disabled_reason("uc") is None
+    # A snowflake: ref never reaches a grant: the Unity Catalog target keeps only uc: securables.
+    plan = _plan({"permission": [{"target": "snowflake:db.s.t", "action": "read", "assignee": "group:g"}]})
+    pt.get_adapter("uc").own_plan(plan)
+    assert plan.entitlements == []
 
 
 def _plan(rules, policy_type="Set"):
@@ -86,7 +108,8 @@ def test_adapter_module_imports_first_in_a_fresh_interpreter():
     root = Path(__file__).resolve().parents[3]
     out = subprocess.run([sys.executable, "-c", "import src.common.snowflake_policy_adapter as m; "
                           "from src.common import policy_targets as pt; assert pt.get_adapter('snowflake')"],
-                         cwd=root, capture_output=True, text=True)
+                         cwd=root, capture_output=True, text=True,
+                         env={**__import__("os").environ, "ACCESS_POLICIES_SNOWFLAKE_ENABLED": "true"})
     assert out.returncode == 0, out.stderr
 
 
@@ -129,3 +152,12 @@ def test_platform_scoped_compile_skips_other_platforms_issues():
                             asset_collections={}, directory=lambda: [], owns=SF.owns)
     assert not plan.has_errors and [e.securable for e in plan.entitlements] == ["snowflake:db.s.t"]
     assert plan.elsewhere == {"uc:main.s.t", "uc:main.s"}
+
+
+def test_a_role_with_dots_in_its_name_is_one_identifier():
+    assert sf.ident_role('EU.ANALYSTS') == '"EU.ANALYSTS"' and sf.ident_role('a"b') == '"A""B"'
+    plan = _plan({"permission": [{"target": "snowflake:db.s.t", "action": "read", "assignee": "group:eu.analysts"}]})
+    SF.own_plan(plan)
+    sql = SF.render_sql(uc.diff_grants(SF.build(plan, None), []))
+    assert 'GRANT SELECT ON TABLE "DB"."S"."T" TO ROLE "EU.ANALYSTS";' in sql
+    assert not any('"EU"."ANALYSTS"' in s for s in sql)

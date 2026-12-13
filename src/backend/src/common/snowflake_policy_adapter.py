@@ -84,6 +84,11 @@ def ident(name: str) -> str:
     return ".".join('"' + part.upper().replace('"', '""') + '"' for part in name.split("."))
 
 
+def ident_role(name: str) -> str:
+    """A role is one identifier, dots included (a group named ``eu.analysts``): never split like :func:`ident`."""
+    return '"' + name.upper().replace('"', '""') + '"'
+
+
 def derived_role(principal: str, target_key: str = "") -> str:
     """One role per (user, target): targets with disjoint scopes never share (or revoke) a membership."""
     seed = f"{target_key}|{odrl.strip_principal_prefix(principal)}"
@@ -197,17 +202,17 @@ class SnowflakeAdapter(TargetAdapter):
         out: List[str] = []
         members_off = [g for g in diff.remove if g.securable_type == KIND_ROLE]
         members_on = [g for g in diff.add if g.securable_type == KIND_ROLE]
-        out += [f"REVOKE ROLE {ident(g.securable_name)} FROM USER {ident_user(g.principal)};" for g in members_off]
+        out += [f"REVOKE ROLE {ident_role(g.securable_name)} FROM USER {ident_user(g.principal)};" for g in members_off]
         for verb, prep, grants in (("REVOKE", "FROM", diff.remove), ("GRANT", "TO", diff.add)):
             objects = [g for g in grants if g.securable_type != KIND_ROLE]
             if verb == "GRANT":
                 derived = sorted({g.principal for g in objects if g.principal.startswith(DERIVED_ROLE_PREFIX)})
-                out += [f"CREATE ROLE IF NOT EXISTS {ident(r)};" for r in derived]
+                out += [f"CREATE ROLE IF NOT EXISTS {ident_role(r)};" for r in derived]
             for item in uc.group_for_apply(objects):
                 privs = ", ".join(item["privileges"])
                 out.append(f"{verb} {privs} ON {_on_clause(item['securable_type'], item['securable_name'])} "
-                           f"{prep} ROLE {ident(item['principal'])};")
-        out += [f"GRANT ROLE {ident(g.securable_name)} TO USER {ident_user(g.principal)};" for g in members_on]
+                           f"{prep} ROLE {ident_role(item['principal'])};")
+        out += [f"GRANT ROLE {ident_role(g.securable_name)} TO USER {ident_user(g.principal)};" for g in members_on]
         return out
 
 

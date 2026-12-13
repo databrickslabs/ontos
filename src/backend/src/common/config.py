@@ -286,6 +286,9 @@ class Settings(BaseSettings):
     DELIVERY_MODE_INDIRECT: bool = Field(False, env='DELIVERY_MODE_INDIRECT')  # Persist changes as YAML in Git repo
     DELIVERY_MODE_MANUAL: bool = Field(True, env='DELIVERY_MODE_MANUAL')  # Generate notifications for manual action
     DELIVERY_DIRECT_DRY_RUN: bool = Field(False, env='DELIVERY_DIRECT_DRY_RUN')  # Dry-run mode for direct delivery
+    # Snowflake as an Access Policies target (experimental in the beta: not yet verified against a
+    # Snowflake account). Off: snowflake: refs aren't compiled and Snowflake targets can't be activated.
+    ACCESS_POLICIES_SNOWFLAKE_ENABLED: bool = Field(False, env='ACCESS_POLICIES_SNOWFLAKE_ENABLED')
     # Approved Access Grants become ODRL Agreements; when on, each Agreement is shipped right
     # away as an agreement-scoped release through the active Delivery Modes.
     ACCESS_AGREEMENTS_AUTO_DELIVER: bool = Field(False, env='ACCESS_AGREEMENTS_AUTO_DELIVER')

@@ -406,3 +406,37 @@ def test_isaac_review_party_duty_edge_cases(policies, db_session: Session):
 
     assert odrl.party_duty_issues({"permission": [{"assignee": "  ", "duty": _ACK}]}) == []
     assert odrl.party_duty_issues({"permission": [{"assignee": "group:g", "duty": [{"action": {"x": 1}}]}]}) == []
+
+
+# ------------------------------------------------------- the terms page header (#1778)
+
+def test_the_access_summary_says_when_a_grant_is_revoked_or_expired(policies, db_session: Session):
+    """A revoked or expired grant reads as ended: its state is carried so the page doesn't say 'until <date>'."""
+    from datetime import datetime, timedelta, timezone
+
+    from src.db_models.access_grants import AccessGrantDb
+    agreement = _agreement_with_duties(policies, db_session, [{"action": "ontos:acknowledgeTerms"}])
+    grant = db_session.query(AccessGrantDb).filter(AccessGrantDb.id == uuid.UUID(agreement.access_grant_id)).one()
+    assert access_agreements.agreement_access_summary(db_session, agreement)["status"] == "active"
+    grant.status = "revoked"
+    db_session.flush()
+    assert access_agreements.agreement_access_summary(db_session, agreement)["status"] == "revoked"
+    grant.status = "active"
+    grant.expires_at = datetime.now(timezone.utc) - timedelta(days=1)
+    db_session.flush()
+    assert access_agreements.agreement_access_summary(db_session, agreement)["status"] == "expired"
+
+
+def test_the_access_summary_names_the_product_and_survives_a_bad_grant_reference(policies, db_session: Session):
+    """No grant name: the Agreement's name, never the raw entity id. A reference that isn't a UUID: no grant (no 500)."""
+    from src.db_models.access_grants import AccessGrantDb
+    agreement = _agreement_with_duties(policies, db_session, [{"action": "ontos:acknowledgeTerms"}])
+    grant = db_session.query(AccessGrantDb).filter(AccessGrantDb.id == uuid.UUID(agreement.access_grant_id)).one()
+    grant.entity_name = None
+    db_session.flush()
+    summary = access_agreements.agreement_access_summary(db_session, agreement)
+    assert summary["entity_name"] == agreement.name and summary["permission_level"] == "READ"
+    agreement.access_grant_id = "not-a-uuid"
+    assert access_agreements.agreement_access_summary(db_session, agreement) is None
+    agreement.access_grant_id = None
+    assert access_agreements.agreement_access_summary(db_session, agreement) is None

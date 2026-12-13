@@ -22,6 +22,8 @@ it as an Access Policy makes it part of the one permission model:
 Everything here is best-effort from the Access Grants flow's point of view: a
 failure is logged and never blocks approving or revoking a grant.
 """
+import uuid
+from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
 from sqlalchemy.orm import Session
@@ -38,7 +40,9 @@ from src.controller.access_policies_manager import (
     STATUS_RETIRED,
     AccessPoliciesManager,
 )
+from src.db_models.access_grants import AccessGrantStatus
 from src.db_models.access_policies import AccessPolicyDb, AccessPolicyReleaseDb
+from src.repositories.access_grants_repository import access_grant_repo
 
 logger = get_logger(__name__)
 
@@ -584,6 +588,33 @@ def duty_status(db: Session, agreement: AccessPolicyDb, viewer: Optional[str], i
                     "fulfilled_at": (rec or {}).get("fulfilled_at"), "note": (rec or {}).get("note"),
                     "can_fulfill": can, "fulfilled_by_assignee_only": _assignee_only(a), "parties": parties})
     return out
+
+
+def agreement_access_summary(db: Session, agreement: AccessPolicyDb) -> Optional[Dict[str, Any]]:
+    """The Access Grant an Agreement is for, as its party's terms page shows it (#1778): the product name, the
+    access level, the end date and the state (active, expired or revoked). None when the Agreement has no grant
+    or its reference isn't one."""
+    if not agreement.access_grant_id:
+        return None
+    try:
+        grant_id = uuid.UUID(str(agreement.access_grant_id))
+    except ValueError:
+        return None
+    grant = access_grant_repo.get_by_id(db, grant_id)
+    if grant is None:
+        return None
+    expires = grant.expires_at
+    if expires is not None and expires.tzinfo is None:  # some stores hand back naive datetimes
+        expires = expires.replace(tzinfo=timezone.utc)
+    if grant.status == AccessGrantStatus.REVOKED.value:
+        state = AccessGrantStatus.REVOKED.value
+    elif grant.status == AccessGrantStatus.EXPIRED.value or (expires is not None and expires < datetime.now(timezone.utc)):
+        state = AccessGrantStatus.EXPIRED.value
+    else:
+        state = AccessGrantStatus.ACTIVE.value
+    return {"entity_name": grant.entity_name or agreement.name, "entity_type": grant.entity_type,
+            "permission_level": grant.permission_level, "status": state,
+            "expires_at": grant.expires_at.isoformat() if grant.expires_at else None}
 
 
 def unlocked_permissions(db: Session, agreement: AccessPolicyDb) -> int:

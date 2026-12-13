@@ -231,30 +231,25 @@ async def agreement_for_party(entity_id: str, request: Request, db: DBSessionDep
     from src.controller import access_agreements
     is_admin = await _is_admin(request, current_user)
     row = await _agreement_for_party(request, db, current_user, entity_id, is_admin)
-    # The terms as compiled: inherited rules bind the party too.
-    body, _ = manager._terms_doc(db, row)
 
-    def brief(rules: List[Any]) -> List[Any]:
-        return [{"action": r.get("action"), "label": access_agreements._duty_label(r.get("action")),
-                 "target": r.get("target"), "constraint": r.get("constraint") or []}
-                for r in rules or [] if isinstance(r, dict)]
-    import uuid
+    def view() -> Dict[str, Any]:
+        # The terms as compiled: inherited rules bind the party too.
+        body, _ = manager._terms_doc(db, row)
 
-    from src.db_models.access_grants import AccessGrantDb
-    grant = (db.query(AccessGrantDb).filter(AccessGrantDb.id == uuid.UUID(str(row.access_grant_id))).first()
-             if row.access_grant_id else None)
-    # The grant's facts, so the page can say "Read access to <product>, until <date>" without raw ids (#1778).
-    access = ({"entity_name": grant.entity_name or str(grant.entity_id),
-               "entity_type": grant.entity_type, "permission_level": grant.permission_level,
-               "expires_at": grant.expires_at.isoformat() if grant.expires_at else None} if grant else None)
-    return {
-        "id": row.id, "name": row.name, "description": row.description, "status": row.status,
-        "policy_type": row.policy_type, "access_grant_id": row.access_grant_id, "version": row.version,
-        "access": access,
-        "permissions": brief(body.get("permission")), "prohibitions": brief(body.get("prohibition")),
-        "obligations": brief(body.get("obligation")),
-        "duties": access_agreements.duty_status(db, row, _email(current_user), is_admin),
-    }
+        def brief(rules: List[Any]) -> List[Any]:
+            return [{"action": r.get("action"), "label": access_agreements._duty_label(r.get("action")),
+                     "target": r.get("target"), "constraint": r.get("constraint") or []}
+                    for r in rules or [] if isinstance(r, dict)]
+        return {
+            "id": row.id, "name": row.name, "description": row.description, "status": row.status,
+            "policy_type": row.policy_type, "access_grant_id": row.access_grant_id, "version": row.version,
+            # The grant's facts for the terms page header, without raw ids (#1778).
+            "access": access_agreements.agreement_access_summary(db, row),
+            "permissions": brief(body.get("permission")), "prohibitions": brief(body.get("prohibition")),
+            "obligations": brief(body.get("obligation")),
+            "duties": access_agreements.duty_status(db, row, _email(current_user), is_admin),
+        }
+    return await run_in_threadpool(view)
 
 
 @router.get("/policies/{entity_id}/duties")

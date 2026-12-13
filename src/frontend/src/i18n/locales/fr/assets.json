@@ -274,6 +274,11 @@
       "loading": "Chargement de la metric view",
       "loadError": "La définition de la metric view n'a pas pu être chargée.",
       "userTokenRequired": "Cette metric view est lue depuis Unity Catalog avec votre propre accès, et votre connexion Databricks n'est pas disponible dans cette session.",
+      "asOf": "Au {{date}}",
+      "check": "Vérifier dans Unity Catalog",
+      "checkFailed": "La metric view n'a pas pu être vérifiée",
+      "checkNotFound": "Unity Catalog n'a pas renvoyé cette metric view, ou vous ne pouvez pas la lire.",
+      "notReadYet": "La définition de cette metric view n'a pas encore été lue depuis Unity Catalog.",
       "state": {
         "drift": {
           "label": "Définition",

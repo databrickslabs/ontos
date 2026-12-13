@@ -64,29 +64,43 @@ class MetricViewAssetNotFoundError(CodedValueError):
     code = 'metric_view_asset_not_found'
 
 
-def build_stored_metric_view(spec: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+def build_stored_metric_view(
+    spec: Optional[Dict[str, Any]], definition: Optional[str] = None,
+) -> Optional[Dict[str, Any]]:
     """What ``properties['metric_view']`` holds for a parsed spec (None for no spec).
 
-    ``{spec, digest, fingerprint_version, measures, stored_at}``: ``digest`` is
+    ``{spec, digest, fingerprint_version, measures, stored_at, synced_at}`` and
+    ``definition`` (the YAML as Unity Catalog returned it) when given: ``digest`` is
     the drift digest of the definition (``metric_view_normalization``) and
     ``measures`` the fingerprint records of ``fingerprint_metric_view``.
+    ``stored_at`` is when this spec was stored, ``synced_at`` when it was last read
+    from Unity Catalog (the snapshot's "as of").
     """
     if not spec:
         return None
-    return {
+    now = datetime.now(timezone.utc).isoformat()
+    stored = {
         'spec': spec,
         'digest': definition_digest(normalize_metric_view(spec)),
         'fingerprint_version': FINGERPRINT_VERSION,
         'measures': fingerprint_metric_view(spec),
-        'stored_at': datetime.now(timezone.utc).isoformat(),
+        'stored_at': now,
+        'synced_at': now,
     }
+    if isinstance(definition, str) and definition:
+        stored['definition'] = definition
+    return stored
 
 
-def store_metric_view(db: Session, asset: AssetDb, spec: Optional[Dict[str, Any]]) -> bool:
+def store_metric_view(
+    db: Session, asset: AssetDb, spec: Optional[Dict[str, Any]],
+    definition: Optional[str] = None,
+) -> bool:
     """Store ``spec`` and its fingerprints on a Metric View asset. Flushes, doesn't commit.
 
-    Does nothing (returns False) without a spec, or when the asset already
-    holds this spec with fingerprints of the current version.
+    Does nothing (returns False) without a spec. When the asset already holds this
+    spec with fingerprints of the current version, only ``synced_at`` (and a missing
+    ``definition``) is updated, and False is returned: the spec didn't change.
     """
     if not spec:
         return False
@@ -94,8 +108,15 @@ def store_metric_view(db: Session, asset: AssetDb, spec: Optional[Dict[str, Any]
     current = properties.get(STORE_KEY)
     if (isinstance(current, dict) and current.get('spec') == spec
             and current.get('fingerprint_version') == FINGERPRINT_VERSION):
+        current = dict(current)
+        current['synced_at'] = datetime.now(timezone.utc).isoformat()
+        if isinstance(definition, str) and definition:
+            current['definition'] = definition
+        properties[STORE_KEY] = current
+        asset.properties = properties
+        db.flush()
         return False
-    properties[STORE_KEY] = build_stored_metric_view(spec)
+    properties[STORE_KEY] = build_stored_metric_view(spec, definition)
     # A new dict, so SQLAlchemy sees the JSON column change
     asset.properties = properties
     db.flush()

@@ -88,6 +88,15 @@ export interface AssetRead {
   updated_at: string;
   /** Set when the description could not be written to Unity Catalog */
   description_sync?: AssetDescriptionSync | null;
+  /** A Metric View asset's stored definition (its snapshot) */
+  metric_view?: AssetMetricViewSnapshot | null;
+}
+
+/** A metric view's definition as last read from Unity Catalog (import, sync or check). */
+export interface AssetMetricViewSnapshot {
+  spec: Record<string, any>;
+  definition?: string | null;
+  synced_at?: string | null;
 }
 
 /** A warning the UI translates by its code; `message` is the English fallback. */

@@ -577,7 +577,7 @@ export default function AssetDetailView() {
 
           {/* A Unity Catalog metric view: its fields and their concept links */}
           {mayBeMetricView(asset) && (
-            <AssetMetricViewCard assetId={asset.id} assetTypeName={asset.asset_type_name} />
+            <AssetMetricViewCard assetId={asset.id} assetTypeName={asset.asset_type_name} canCheck={canWrite} />
           )}
 
           {/* Properties (non-type-specific fields) */}

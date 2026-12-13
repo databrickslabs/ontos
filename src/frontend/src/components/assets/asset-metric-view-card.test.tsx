@@ -1,12 +1,17 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import i18n from '@/i18n/config';
-import { render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import AssetMetricViewCard, { mayBeMetricView } from './asset-metric-view-card';
 
 const getMock = vi.fn();
+const postMock = vi.fn();
+const toastMock = vi.fn();
 vi.mock('@/hooks/use-api', () => ({
-    useApi: () => ({ get: getMock, post: vi.fn(), delete: vi.fn() }),
+    useApi: () => ({ get: getMock, post: postMock, delete: vi.fn() }),
+}));
+vi.mock('@/hooks/use-toast', () => ({
+    useToast: () => ({ toast: toastMock }),
 }));
 vi.mock('@/stores/permissions-store', () => ({
     usePermissions: () => ({ hasPermission: () => false }),
@@ -56,6 +61,8 @@ const getResolved = () => getMock.mock.results.length > 0;
 describe('AssetMetricViewCard', () => {
     beforeEach(() => {
         getMock.mockReset();
+        postMock.mockReset();
+        toastMock.mockReset();
         vi.stubGlobal('fetch', vi.fn(() => Promise.resolve({ ok: false })));
     });
 
@@ -142,18 +149,45 @@ describe('AssetMetricViewCard', () => {
         await waitFor(() => expect(container).toBeEmptyDOMElement());
     });
 
-    it('says the user token is required on a Metric View asset', async () => {
-        getMock.mockResolvedValue({
-            data: {},
-            error: "Reading Unity Catalog needs the user's Databricks token.",
-            errorCode: 'user_token_required',
-        });
-        render(<AssetMetricViewCard assetId="a1" assetTypeName={MV} />);
+    it('shows when the snapshot was read from Unity Catalog, without a check for readers',
+        async () => {
+            getMock.mockResolvedValue({ data: { ...metricView, synced_at: '2026-12-01T10:00:00Z' } });
+            render(<AssetMetricViewCard assetId="a1" assetTypeName={MV} />);
 
-        expect(await screen.findByText(/read from Unity Catalog with your own access/))
-            .toBeInTheDocument();
-        expect(screen.queryByText(/could not be loaded/)).toBeNull();
-    });
+            expect(await screen.findByTestId('metric-view-synced-at')).toHaveTextContent(/^As of /);
+            expect(screen.queryByText('Check against Unity Catalog')).toBeNull();
+        });
+
+    it('checks the definition against Unity Catalog for writers and shows the result',
+        async () => {
+            getMock.mockResolvedValue({ data: metricView });
+            postMock.mockResolvedValue({
+                data: { ...metricView, drift: { state: 'drifted', current_digest: 'def' } },
+            });
+            render(<AssetMetricViewCard assetId="a1" assetTypeName={MV} canCheck />);
+
+            fireEvent.click(await screen.findByText('Check against Unity Catalog'));
+
+            expect(await screen.findByText('Changed since the baseline')).toBeInTheDocument();
+            expect(postMock).toHaveBeenCalledWith('/api/assets/a1/metric-view/check', {});
+        });
+
+    it('says the sign-in is needed when a check has no user token, keeping the snapshot',
+        async () => {
+            getMock.mockResolvedValue({ data: metricView });
+            postMock.mockResolvedValue({
+                data: {}, error: 'no token', errorCode: 'user_token_required',
+            });
+            render(<AssetMetricViewCard assetId="a1" assetTypeName={MV} canCheck />);
+
+            fireEvent.click(await screen.findByText('Check against Unity Catalog'));
+
+            await waitFor(() => expect(toastMock).toHaveBeenCalledWith(expect.objectContaining({
+                description: expect.stringMatching(/read from Unity Catalog with your own access/),
+                variant: 'destructive',
+            })));
+            expect(screen.getByText('Total Revenue')).toBeInTheDocument();
+        });
 
     it('says when the definition of a Metric View asset could not be loaded, translated',
         async () => {
@@ -190,5 +224,16 @@ describe('AssetMetricViewCard', () => {
         render(<AssetMetricViewCard assetId="a1" assetTypeName={MV} />);
 
         expect(screen.getByLabelText('Loading the metric view')).toBeInTheDocument();
+    });
+
+    it('lets writers read a Metric View that has no stored definition yet', async () => {
+        getMock.mockResolvedValue({ data: {}, error: 'none', errorCode: 'metric_view_not_found' });
+        postMock.mockResolvedValue({ data: metricView });
+        render(<AssetMetricViewCard assetId="a1" assetTypeName={MV} canCheck />);
+
+        expect(await screen.findByTestId('metric-view-not-read')).toBeInTheDocument();
+        fireEvent.click(screen.getByText('Check against Unity Catalog'));
+
+        expect(await screen.findByText('Total Revenue')).toBeInTheDocument();
     });
 });

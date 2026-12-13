@@ -274,6 +274,11 @@
       "loading": "メトリックビューを読み込み中",
       "loadError": "メトリックビューの定義を読み込めませんでした。",
       "userTokenRequired": "このメトリックビューはあなた自身のアクセス権で Unity Catalog から読み取られますが、このセッションでは Databricks のサインイン情報を利用できません。",
+      "asOf": "{{date}} 時点",
+      "check": "Unity Catalog と照合",
+      "checkFailed": "メトリックビューを照合できませんでした",
+      "checkNotFound": "Unity Catalog がこのメトリックビューを返さなかったか、そこで読み取る権限がありません。",
+      "notReadYet": "このメトリックビューの定義はまだ Unity Catalog から読み取られていません。",
       "state": {
         "drift": {
           "label": "定義",

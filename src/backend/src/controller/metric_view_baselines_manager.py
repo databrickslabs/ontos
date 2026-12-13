@@ -10,8 +10,10 @@ normalized (``common/metric_view_normalization.py``) with its digest.
   A delivered change request replaces it, with its decision time and id,
   once Unity Catalog is read back with its definition (``_adopt_applied_request``).
 - **When drift is checked.** Each time the metric view behind an asset is read
-  (``GET /api/assets/{id}/metric-view``): the definition just read is
-  normalized and its digest compared with the baseline's.
+  from Unity Catalog (``POST /api/assets/{id}/metric-view/check``): the
+  definition just read is normalized and its digest compared with the
+  baseline's. ``GET /api/assets/{id}/metric-view`` reports the last check's
+  result (``last_result``) and writes nothing.
 - **States.** ``in_sync`` (same digest), ``drifted`` (another digest),
   ``unknown`` (the definition can't be parsed, or the check itself failed).
   The check never fails the read: errors are logged and reported as unknown.
@@ -73,6 +75,22 @@ class MetricViewBaselinesManager:
             # The drift state is extra information: it never fails the read
             logger.warning("Drift check of metric view %s failed", fqn, exc_info=True)
             return None, MetricViewDrift(state='unknown')
+
+    def last_result(
+        self, fqn: str,
+    ) -> Tuple[Optional[MetricViewBaseline], Optional[MetricViewDrift]]:
+        """The baseline of the metric view ``fqn`` and the drift state its last check
+        recorded, without checking or writing anything. (None, None) without a baseline.
+        """
+        row = self._repo.get_by_fqn(self._db, metric_view_entity_id(fqn))
+        if row is None:
+            return None, None
+        state = row.drift_state if row.drift_state in ('in_sync', 'drifted', 'unknown') \
+            else 'unknown'
+        return _baseline(row), MetricViewDrift(
+            state=state, current_digest=row.observed_digest,
+            last_checked_at=row.last_checked_at,
+        )
 
     def _check(
         self, key: str, spec: Optional[Dict[str, Any]], asset_id: UUID,

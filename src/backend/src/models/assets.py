@@ -550,10 +550,15 @@ METRIC_VIEW_ASSET_TYPE = "Metric View"
 # Metric View subclass. Used where Ontos lists or matches physical tables.
 PHYSICAL_TABLE_ASSET_TYPES = ("Table", "View", METRIC_VIEW_ASSET_TYPE)
 
-# The property of a Metric View asset holding its parsed spec and the fingerprints
-# of its measures (#1263). It holds the view's definition, which only users who can
-# read the view in Unity Catalog may see, so asset reads and exports leave it out.
+# The property of a Metric View asset holding its parsed spec, its YAML and the
+# fingerprints of its measures (#1263). Internal: asset reads return the spec and
+# YAML as ``AssetRead.metric_view`` instead (the asset's snapshot, readable by anyone
+# who can read the asset: docs/decisions/asset-detail-renders-from-snapshot.md), and
+# exports leave it out.
 METRIC_VIEW_PROPERTY = "metric_view"
+# The metadata key a connector returns a metric view's YAML under, as the platform
+# holds it (stored in METRIC_VIEW_PROPERTY's ``definition``, not as a property)
+METRIC_VIEW_DEFINITION_KEY = "metric_view_definition"
 # Why the asset's description is not in Unity Catalog: set when writing it there
 # failed, removed when a later write succeeds (see uc_description_sync_manager).
 DESCRIPTION_SYNC_PROPERTY = "uc_description_sync"
@@ -735,6 +740,29 @@ class DescriptionSyncState(CodedWarning):
     at: Optional[datetime] = None
 
 
+class MetricViewSnapshot(BaseModel):
+    """A metric view's definition as last read from Unity Catalog (import, sync or check)."""
+    spec: Dict[str, Any] = Field(..., description="The parsed definition (source, joins, filter, dimensions, measures)")
+    definition: Optional[str] = Field(None, description="The YAML as Unity Catalog returned it; None before it was stored")
+    synced_at: Optional[datetime] = Field(None, description="When it was last read from Unity Catalog")
+
+
+def metric_view_snapshot(properties: Optional[Dict[str, Any]]) -> Optional[MetricViewSnapshot]:
+    """The metric view snapshot stored on an asset, if any."""
+    stored = (properties or {}).get(METRIC_VIEW_PROPERTY)
+    if not isinstance(stored, dict) or not isinstance(stored.get('spec'), dict):
+        return None
+    definition = stored.get('definition')
+    try:
+        return MetricViewSnapshot(
+            spec=stored['spec'],
+            definition=definition if isinstance(definition, str) else None,
+            synced_at=stored.get('synced_at') or stored.get('stored_at'),
+        )
+    except ValueError:
+        return None
+
+
 class AssetRead(AssetBase):
     id: UUID
     domains: List[AssignedDomain] = Field(default_factory=list, description="Assigned domains with names + primary flag")
@@ -745,6 +773,8 @@ class AssetRead(AssetBase):
     updated_at: datetime
     description_sync: Optional[DescriptionSyncState] = Field(
         None, description="Set when the description could not be written to Unity Catalog")
+    metric_view: Optional[MetricViewSnapshot] = Field(
+        None, description="A metric view's stored definition (Metric View assets only)")
 
     model_config = {"from_attributes": True}
 

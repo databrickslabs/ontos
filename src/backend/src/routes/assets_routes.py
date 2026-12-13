@@ -1072,6 +1072,13 @@ def _metric_view_read_client(request: Request):
         )
 
 
+def _metric_views_manager(request: Request, db) -> MetricViewsManager:
+    links_manager = SemanticLinksManager(
+        db, semantic_models_manager=getattr(request.app.state, 'semantic_models_manager', None)
+    )
+    return MetricViewsManager(db, links_manager)
+
+
 @assets_router.get(
     "/{asset_id}/metric-view",
     response_model=MetricViewRead,
@@ -1083,46 +1090,90 @@ def get_asset_metric_view(
     current_user: CurrentUserDep,
     manager=Depends(get_assets_manager),
 ):
-    """The Unity Catalog metric view behind an asset: its YAML, its dimensions and
-    measures, the concept links of the view and of each field, and its baseline
-    and drift state (an unparseable definition is drift ``unknown``, not an error).
+    """The metric view stored on an asset (its snapshot): its YAML, its dimensions and
+    measures, the concept links of the view and of each field, its baseline and the
+    drift state the last check recorded, and when it was read from Unity Catalog.
 
-    Unity Catalog is read as the user (on-behalf-of token), never as the app,
-    so the definition is only returned to users Unity Catalog lets read it.
-    403 ``user_token_required`` without the user's token (401 when Unity Catalog
-    refuses it), 503 ``user_client_unavailable`` when the user's client can't be
-    built, 404
-    ``metric_view_not_found`` when the asset isn't a metric view the user can
-    read. The asset itself must be readable by the user. The concept links are
-    read only with Read-only on ``semantic-models`` (like the semantic-links
-    routes); without it they are left out (empty) and the rest is returned.
+    Unity Catalog is not read and nothing is written: the snapshot is refreshed by
+    import, re-import and ``POST /{asset_id}/metric-view/check``. Anyone who can
+    read the asset may read it (docs/decisions/asset-detail-renders-from-snapshot.md).
+    404 ``metric_view_not_found`` when the asset holds no metric view definition.
+    The concept links are read only with Read-only on ``semantic-models`` (like the
+    semantic-links routes); without it they are left out (empty).
     """
     _ensure_asset_readable(request, db, current_user, manager, asset_id)
     try:
-        ws_client = _metric_view_read_client(request)
-    except UserTokenRequiredError as e:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(e)) from e
-    except UserClientUnavailableError as e:
-        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(e)) from e
-    links_manager = SemanticLinksManager(
-        db, semantic_models_manager=getattr(request.app.state, 'semantic_models_manager', None)
-    )
-    try:
-        return MetricViewsManager(db, links_manager).get_for_asset(
-            asset_id, ws_client, user_email=getattr(current_user, 'email', None),
+        return _metric_views_manager(request, db).get_snapshot(
+            asset_id,
             include_links=user_has_feature(
                 request, current_user, 'semantic-models', FeatureAccessLevel.READ_ONLY),
         )
     except MetricViewNotFoundError as e:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e)) from e
-    except UserTokenRequiredError as e:
-        # Unity Catalog refused the user's token (expired or revoked)
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=str(e)) from e
-    except Exception:
-        logger.exception("Failed to read the metric view of asset %s", asset_id)
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Failed to read the metric view",
+
+
+@assets_router.post(
+    "/{asset_id}/metric-view/check",
+    response_model=MetricViewRead,
+    dependencies=[Depends(PermissionChecker(FEATURE_ID, FeatureAccessLevel.READ_WRITE))],
+)
+def check_asset_metric_view(
+    asset_id: UUID,
+    request: Request,
+    db: DBSessionDep,
+    audit_manager: AuditManagerDep,
+    current_user: AuditCurrentUserDep,
+    manager=Depends(get_assets_manager),
+):
+    """Read the metric view behind an asset from Unity Catalog now: refresh its
+    snapshot, check its drift against the baseline (recording one when there is
+    none) and read a materialized view's refresh state.
+
+    Unity Catalog is read as the user (``_metric_view_read_client``). 403
+    ``user_token_required`` without the user's token (401 when Unity Catalog
+    refuses it), 503 ``user_client_unavailable`` when the client can't be built,
+    404 ``metric_view_not_found`` when the asset isn't a metric view the user can
+    read. The asset itself must be readable by the user.
+    """
+    success = False
+    details = {"params": {"asset_id": str(asset_id)}}
+    try:
+        _ensure_asset_readable(request, db, current_user, manager, asset_id)
+        try:
+            ws_client = _metric_view_read_client(request)
+        except UserTokenRequiredError as e:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(e)) from e
+        except UserClientUnavailableError as e:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(e)) from e
+        try:
+            result = _metric_views_manager(request, db).get_for_asset(
+                asset_id, ws_client, user_email=getattr(current_user, 'email', None),
+                include_links=user_has_feature(
+                    request, current_user, 'semantic-models', FeatureAccessLevel.READ_ONLY),
+            )
+        except MetricViewNotFoundError as e:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e)) from e
+        except UserTokenRequiredError as e:
+            # Unity Catalog refused the user's token (expired or revoked)
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=str(e)) from e
+        except Exception:
+            logger.exception("Failed to check the metric view of asset %s", asset_id)
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail="Failed to read the metric view",
+            )
+        success = True
+        details["drift"] = result.drift.state if result.drift else None
+        return result
+    except HTTPException as e:
+        details["exception"] = {"type": "HTTPException", "status": e.status_code}
+        raise
+    finally:
+        audit_manager.log_action(
+            db=db, username=current_user.username,
+            ip_address=request.client.host if request.client else None,
+            feature=FEATURE_ID, action="CHECK_METRIC_VIEW", success=success, details=details,
         )
 
 
@@ -1162,9 +1213,9 @@ def _change_request_call(action: str, asset_id: UUID, call):
         )
 
 
-def _user_client_or_raise(request: Request, *, read_only: bool = False):
+def _user_client_or_raise(request: Request):
     try:
-        return _metric_view_read_client(request) if read_only else _user_workspace_client(request)
+        return _user_workspace_client(request)
     except UserTokenRequiredError as e:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(e)) from e
     except UserClientUnavailableError as e:
@@ -1184,15 +1235,13 @@ def list_metric_view_change_requests(
 ):
     """The definition change requests of the metric view behind an asset, newest first.
 
-    Only for users who can read the asset and, in Unity Catalog, the metric view
-    (read as the user, as ``GET /{asset_id}/metric-view``).
+    For users who can read the asset, as ``GET /{asset_id}/metric-view``: Unity
+    Catalog is not read (docs/decisions/asset-detail-renders-from-snapshot.md).
     """
     _ensure_asset_readable(request, db, current_user, manager, asset_id)
-    ws_client = _user_client_or_raise(request, read_only=True)
     requests = _change_requests(request, db)
 
     def call():
-        requests.read_metric_view(asset_id, ws_client)
         return requests.list_for_asset(asset_id)
     return _change_request_call('list', asset_id, call)
 
@@ -1237,13 +1286,14 @@ def get_metric_view_change_request(
     current_user: CurrentUserDep,
     manager=Depends(get_assets_manager),
 ):
-    """One change request with its base and proposed definitions, parsed, for the review."""
+    """One change request with its base and proposed definitions, parsed, for the review.
+
+    For users who can read the asset; Unity Catalog is not read.
+    """
     _ensure_asset_readable(request, db, current_user, manager, asset_id)
-    ws_client = _user_client_or_raise(request, read_only=True)
     requests = _change_requests(request, db)
 
     def call():
-        requests.read_metric_view(asset_id, ws_client)
         return requests.get(asset_id, request_id)
     return _change_request_call('read', asset_id, call)
 

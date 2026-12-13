@@ -422,11 +422,11 @@ class _FullScan:
     def __init__(self, repo):
         self._repo = repo
 
-    def get_addressed_to(self, db, *, keys, history_limit, waiting=None):
+    def get_addressed_to(self, db, *, keys, history_limit):
         return self._repo.get_multi(db, limit=10_000_000)
 
-    def paused_steps(self, db):
-        return self._repo.paused_steps(db)
+    def group_recipient_names(self, db, *, history_limit):
+        return self._repo.group_recipient_names(db, history_limit=10_000_000)
 
 
 class TestPrefilterNeverDropsAVisibleRow:
@@ -636,3 +636,24 @@ class TestAccessGrantDecisionWritesTheMarker:
 
         db_session.refresh(stored)
         assert json.loads(stored.action_payload)['handled'] is True
+
+
+class TestGroupRecipientNames:
+    """The groups the bell asks the workspace about (#1789): only those of rows it can list."""
+
+    def test_pending_and_recent_groups_only(self, db_session: Session):
+        from src.repositories.notification_repository import notification_repo
+
+        _insert(db_session, [
+            _row(type='action_required', action_type='workflow_approval', recipient='group:Open',
+                 action_payload=json.dumps({'execution_id': 'e-1'}), created_at=OLD),
+            _row(type='action_required', action_type='workflow_approval', recipient='group:Decided',
+                 action_payload=json.dumps({'execution_id': 'e-2', 'handled': True}), read=True),
+            _row(recipient='group:Recent', created_at=NOW),
+            _row(recipient='group:Old', created_at=OLD),
+            _row(recipient='ana@example.com'),
+        ])
+
+        names = notification_repo.group_recipient_names(db_session, history_limit=1)
+
+        assert names == ['Open', 'Recent']

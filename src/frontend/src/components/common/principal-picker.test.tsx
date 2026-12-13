@@ -152,6 +152,45 @@ describe('PrincipalPicker — pre-existing values', () => {
   });
 });
 
+describe('PrincipalPicker — valueLabel (#1789: groups stored with their ids)', () => {
+  const label = (v: string) => v.replace(/;id=.*$/, '');
+
+  it('shows a stored value by its label and removes it by its stored value', async () => {
+    setDirectoryStatus(false);
+    const onChange = vi.fn();
+    renderWithProviders(
+      <PrincipalPicker
+        multiple
+        value={['group:approvers;id=123;ext=abc', 'alice@x.com']}
+        onChange={onChange}
+        valueLabel={label}
+      />,
+    );
+    const badges = screen.getAllByTestId('principal-badge');
+    expect(badges[0]).toHaveTextContent(/^group:approvers$/);
+    // The tooltip keeps the stored value, ids included
+    expect(badges[0]).toHaveAttribute('title', 'group:approvers;id=123;ext=abc');
+    await userEvent.click(within(badges[0]).getByRole('button', { name: /remove group:approvers/i }));
+    expect(onChange).toHaveBeenCalledWith(['alice@x.com']);
+  });
+
+  it('does not add the same principal again by name', async () => {
+    setDirectoryStatus(false);
+    const onChange = vi.fn();
+    renderWithProviders(
+      <PrincipalPicker
+        multiple
+        value={['group:approvers;id=123']}
+        onChange={onChange}
+        valueLabel={label}
+      />,
+    );
+    const input = screen.getByTestId('principal-picker-input');
+    await userEvent.type(input, 'group:approvers{enter}');
+    expect(onChange).not.toHaveBeenCalled();
+  });
+});
+
 describe('PrincipalPicker — unconfigured mode (manual entry)', () => {
   beforeEach(() => setDirectoryStatus(false));
 

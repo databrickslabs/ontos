@@ -1612,7 +1612,7 @@ async def get_data_products(
 
                 user_projects = projects_manager.get_user_projects(
                     db, caller_email, user_groups,
-                    is_admin=is_user_admin(user_groups, get_settings()),
+                    is_admin=is_user_admin(user_groups, get_settings(), user_email=caller_email),
                 )
                 caller_project_ids = [
                     p.id for p in user_projects.projects if getattr(p, "id", None)
@@ -1767,7 +1767,10 @@ async def get_data_product_versions(
         from src.common.authorization import is_user_admin
         from src.common.config import get_settings
         user_email = current_user.username if current_user else None
-        is_admin = is_user_admin(current_user.groups if current_user else [], get_settings())
+        is_admin = is_user_admin(
+            current_user.groups if current_user else [], get_settings(),
+            user_email=current_user.email if current_user else None,
+        )
         products = manager.get_product_versions(
             db=db,
             product_id=product_id,
@@ -1827,7 +1830,10 @@ async def get_product_family_latest(
     from src.db_models.data_products import DataProductSubscriptionDb
 
     user_email = current_user.username if current_user else None
-    is_admin = is_user_admin(current_user.groups if current_user else [], get_settings())
+    is_admin = is_user_admin(
+        current_user.groups if current_user else [], get_settings(),
+        user_email=current_user.email if current_user else None,
+    )
 
     rows = data_product_repo.get_family_versions(
         db, family_id=family_id, user_email=user_email, is_admin=is_admin
@@ -2102,7 +2108,9 @@ async def update_data_product(
         # same admins who may edit any product. Others get a new version.
         from src.common.authorization import is_user_admin
         from src.common.config import get_settings
-        user_is_admin = is_feature_admin or is_user_admin(current_user.groups, get_settings())
+        user_is_admin = is_feature_admin or is_user_admin(
+            current_user.groups, get_settings(), user_email=current_user.email,
+        )
         force_update = request.headers.get('X-Force-Update') == 'true' and user_is_admin
 
         # Fires the on_update workflows (update_product)
@@ -2284,7 +2292,9 @@ async def get_my_product_access(
             from src.common.authorization import is_user_admin
             from src.common.config import get_settings
 
-            can_write = is_user_admin(current_user.groups or [], get_settings()) or (
+            can_write = is_user_admin(
+                current_user.groups or [], get_settings(), user_email=current_user.email,
+            ) or (
                 _caller_owns_product_or_denies(request, db, current_user, product)
             )
     except Exception:

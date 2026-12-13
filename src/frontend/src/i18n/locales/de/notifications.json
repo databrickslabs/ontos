@@ -296,5 +296,9 @@
   },
   "complianceRunVisibility": {
     "notShown": "{{count}}, die Sie nicht sehen können"
+  },
+  "workflowGroupGone": {
+    "title": "Genehmigergruppe nicht mehr im Workspace",
+    "description": "Workflow „{{workflow}}“, Schritt „{{step}}“: Die Gruppe „{{group}}“ (ID {{groupId}}) existiert nicht mehr im Workspace. Ihre ausstehenden Genehmigungen erreichen niemanden und müssen neu zugewiesen werden: Ändern Sie die Genehmiger des Schritts und entscheiden oder starten Sie die wartenden Anfragen dann neu."
   }
 }

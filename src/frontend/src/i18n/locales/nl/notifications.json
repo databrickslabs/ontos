@@ -296,5 +296,9 @@
   },
   "complianceRunVisibility": {
     "notShown": "{{count}} die u niet kunt zien"
+  },
+  "workflowGroupGone": {
+    "title": "Goedkeurdersgroep niet meer in de workspace",
+    "description": "Workflow \"{{workflow}}\", stap \"{{step}}\": de groep \"{{group}}\" (id {{groupId}}) bestaat niet meer in de workspace. De openstaande goedkeuringen bereiken niemand en moeten opnieuw worden toegewezen: wijzig de goedkeurders van de stap en beslis daarna over de wachtende aanvragen of start ze opnieuw."
   }
 }

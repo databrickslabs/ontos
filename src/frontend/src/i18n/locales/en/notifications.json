@@ -296,5 +296,9 @@
   },
   "complianceRunVisibility": {
     "notShown": "{{count}} you can't see"
+  },
+  "workflowGroupGone": {
+    "title": "Approver group no longer in the workspace",
+    "description": "Workflow \"{{workflow}}\", step \"{{step}}\": the group \"{{group}}\" (id {{groupId}}) no longer exists in the workspace. Its pending approvals reach nobody and need reassigning: change the step's approvers, then decide or restart the waiting requests."
   }
 }

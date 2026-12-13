@@ -117,4 +117,31 @@ describe('notification text', () => {
     expect(text).toContain('Invalid transition');
     expect(text).not.toContain('"deprecated"');
   });
+  it('names the workflow, step, group and id of a gone approver group (#1990)', async () => {
+    const gone = {
+      title: 'Approver group no longer in the workspace',
+      description: 'Workflow "Review", step "Approve": ...',
+      data: {
+        i18n: {
+          title: 'notifications:workflowGroupGone.title',
+          description: 'notifications:workflowGroupGone.description',
+          params: { workflow: 'Review', step: 'Approve', group: 'approvers', groupId: '1001' },
+        },
+      },
+    };
+    expect(notificationTitle(gone, t)).toBe('Approver group no longer in the workspace');
+    expect(notificationDescription(gone, t)).toBe(
+      'Workflow "Review", step "Approve": the group "approvers" (id 1001) no longer exists in the '
+      + "workspace. Its pending approvals reach nobody and need reassigning: change the step's "
+      + 'approvers, then decide or restart the waiting requests.',
+    );
+
+    for (const lang of ['de', 'es', 'fr', 'it', 'ja', 'nl', 'pt']) {
+      await i18n.changeLanguage(lang);
+      const text = notificationDescription(gone, t);
+      expect(notificationTitle(gone, t)).not.toBe(gone.title);
+      for (const value of ['Review', 'Approve', 'approvers', '1001']) expect(text).toContain(value);
+      expect(text).not.toContain('{{');
+    }
+  });
 });

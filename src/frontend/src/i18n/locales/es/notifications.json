@@ -296,5 +296,9 @@
   },
   "complianceRunVisibility": {
     "notShown": "{{count}} que no puede ver"
+  },
+  "workflowGroupGone": {
+    "title": "El grupo aprobador ya no está en el workspace",
+    "description": "Flujo de trabajo \"{{workflow}}\", paso \"{{step}}\": el grupo \"{{group}}\" (id {{groupId}}) ya no existe en el workspace. Sus aprobaciones pendientes no llegan a nadie y deben reasignarse: cambie los aprobadores del paso y luego decida o reinicie las solicitudes en espera."
   }
 }

@@ -16,6 +16,7 @@ path is reachable.
 """
 
 import json
+import re
 from typing import Any, Callable, Dict, List, Optional
 
 from src.common.logging import get_logger
@@ -37,6 +38,11 @@ _GROUP_SELECT = "id,displayName,description"
 # Graph requires this header for ``startswith`` filters against the
 # directory's eventually-consistent indexes.
 _EVENTUAL_CONSISTENCY_HEADERS = {"ConsistencyLevel": "eventual"}
+
+# An Entra object id
+_GUID_RE = re.compile(
+    r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+)
 
 
 def _escape_odata(value: str) -> str:
@@ -122,10 +128,22 @@ class EntraIdProvider(DirectoryProvider):
     def get_group(self, id: str) -> Principal:
         if not id:
             raise DirectoryError("Empty group id")
-        # Graph's path-segment lookup for groups only accepts the GUID;
-        # callers that have a display name need to use search_groups.
-        # We surface that as a DirectoryError so the manager can fall
-        # back gracefully.
+        # Graph's path-segment lookup for groups only accepts the GUID, but the
+        # persisted id of a group is its display name (``_group_to_principal``),
+        # so every stored group failed to resolve (#1789). A non-GUID id is
+        # looked up by exact display name.
+        if not _GUID_RE.match(id):
+            filter_expr = f"displayName eq '{_escape_odata(id)}'"
+            path = (
+                f"/v1.0/groups?$filter={_url_quote(filter_expr)}&"
+                f"$select={_GROUP_SELECT}&$top=2"
+            )
+            matches = self._graph_get(path).get("value", [])
+            if not matches:
+                raise DirectoryError(f"Group not found: {id}")
+            if len(matches) > 1:
+                logger.warning("Entra: more than one group is named %s; using the first", id)
+            return self._group_to_principal(matches[0])
         path = f"/v1.0/groups/{_url_quote(id)}?$select={_GROUP_SELECT}"
         return self._group_to_principal(self._graph_get(path))
 

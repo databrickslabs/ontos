@@ -83,7 +83,7 @@ def lookup_member_project_ids(
     from src.db_models.teams import TeamMemberDb
 
     groups = list(caller_groups or [])
-    if is_user_admin(groups, get_settings()):
+    if is_user_admin(groups, get_settings(), user_email=caller_email):
         return ALL_PROJECTS
     identifiers = {str(i).lower() for i in [caller_email, *groups] if i}
     if not identifiers:

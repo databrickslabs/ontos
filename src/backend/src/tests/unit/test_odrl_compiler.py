@@ -66,6 +66,11 @@ def test_a_permission_with_no_assignee_grants_nothing_not_everyone():
     assert uc.build_grants(plan) == []
     assert not plan.entitlements and (plan.gated or plan.issues)
 
+def test_explicit_everyone_assignee_is_the_everyone_sentinel_not_a_group():
+    plan = _compile(_policy({"permission": [{"target": "uc:main.sales", "action": "read", "assignee": "everyone"}]}))
+    assert {e.principal for e in plan.entitlements} == {"everyone"}
+    assert {g.principal for g in uc.build_grants(plan)} == {"account users"}
+
 
 def test_full_prohibition_removes_grant_across_policies():
     allow = _policy({"permission": [{"target": "uc:main.hr.salaries", "action": "read", "assignee": "user:ana@example.com"}]})
@@ -365,3 +370,110 @@ def test_manage_is_flagged():
     grants = uc.build_grants(plan)
     assert ("a", "schema", "main.sales", "MANAGE") in _keys(grants)
     assert any(i.code == "manage_grant" and i.severity == "warning" for i in plan.issues)
+
+
+def test_prohibition_matching_no_uc_securable_blocks_the_release():
+    plan = _compile(_policy({"prohibition": [{"target": "urn:x:thing", "action": "read", "assignee": "group:analysts"}]}))
+    assert plan.has_errors and any(i.code == "prohibition_matches_nothing" for i in plan.issues)
+    # A wildcard is a malformed target, reported as such rather than as "matches nothing".
+    plan = _compile(_policy({"prohibition": [{"target": "uc:*", "action": "read", "assignee": "group:analysts"}]}))
+    assert plan.has_errors and any(i.code == "wildcard_target" for i in plan.issues)
+
+
+def test_catalog_wildcard_prohibition_is_an_enforced_catalog_deny():
+    plan = _compile(_policy({"prohibition": [{"target": "uc:main.*", "action": "read", "assignee": "group:analysts"}]}))
+    assert not plan.has_errors and plan.entitlements == []
+
+
+def test_manage_grant_is_flagged_like_use():
+    plan = _compile(_policy({"permission": [{"target": "uc:main.s.t", "action": "ontos:manage", "assignee": "group:g"}]}))
+    grants = uc.build_grants(plan)
+    assert {g.privilege for g in grants} >= {"MANAGE"}
+    assert any(i.code == "manage_grant" and i.severity == "warning" for i in plan.issues)
+
+
+def test_prohibition_mixing_uc_and_foreign_members_is_a_blocking_error():
+    # A partial deny would silently skip the foreign member: prohibitions must be exact.
+    cols = {COL: odrl.CollectionDef(COL, "Mixed", members=["uc:main.hr", "urn:x:thing"])}
+    plan = _compile(_policy({"prohibition": [{"target": COL, "action": "read", "assignee": "group:g"}]}), collections=cols)
+    assert plan.has_errors and any(i.code == "prohibition_inexact" for i in plan.issues)
+
+
+def test_wildcard_uc_target_is_a_compile_error_not_a_foreign_skip():
+    for target in ("uc:main.sales_*", "uc:*"):
+        plan = _compile(_policy({"permission": [{"target": target, "action": "read", "assignee": "group:g"}]}))
+        assert plan.has_errors and any(i.code == "wildcard_target" for i in plan.issues)
+        assert not any(i.code == "foreign_target" for i in plan.issues)
+        plan = _compile(_policy({"prohibition": [{"target": target, "action": "read", "assignee": "group:g"}]}))
+        assert plan.has_errors and any(i.code == "wildcard_target" for i in plan.issues)
+
+
+def test_prohibition_on_empty_collection_is_a_warning_not_an_error():
+    cols = {COL: odrl.CollectionDef(COL, "Empty", members=[])}
+    plan = _compile(_policy({"prohibition": [{"target": COL, "action": "read", "assignee": "group:g"}]}), collections=cols)
+    assert not plan.has_errors
+    assert any(i.code == "prohibition_empty_target" and i.severity == "warning" for i in plan.issues)
+
+
+def test_prohibition_on_non_uc_target_still_matches_nothing_error():
+    plan = _compile(_policy({"prohibition": [{"target": "urn:x:thing", "action": "read", "assignee": "group:g"}]}))
+    assert plan.has_errors and any(i.code == "prohibition_matches_nothing" for i in plan.issues)
+
+
+def _fake_ws(catalog_error=None):
+    """Workspace stub: catalogs.get raises ``catalog_error``; everything else is missing unless set."""
+    from types import SimpleNamespace
+
+    from databricks.sdk.errors import NotFound
+
+    def getter(error=None):
+        def get(*_args, **_kwargs):
+            raise error or NotFound("RESOURCE_DOES_NOT_EXIST: not found")
+        return get
+
+    return SimpleNamespace(
+        catalogs=SimpleNamespace(get=getter(catalog_error)),
+        schemas=SimpleNamespace(get=lambda *a, **k: None),
+        tables=SimpleNamespace(get=getter()), volumes=SimpleNamespace(read=getter()),
+        functions=SimpleNamespace(get=getter()), registered_models=SimpleNamespace(get=getter()))
+
+
+def _read_orders_plan():
+    return _compile(_policy({"permission": [{"target": "uc:main.sales.orders", "action": "read", "assignee": "group:analysts"}]}))
+
+
+def test_missing_catalog_is_a_blocking_error_naming_the_catalog():
+    from databricks.sdk.errors import NotFound
+
+    from src.controller.access_policy_releases_manager import uc_object_kind_resolver
+
+    plan = _read_orders_plan()
+    uc.build_grants(plan, uc_object_kind_resolver(_fake_ws(NotFound("RESOURCE_DOES_NOT_EXIST: catalog main"))))
+    assert plan.has_errors
+    assert [(i.severity, i.code, i.message) for i in plan.issues] == [
+        ("error", "securable_missing", "catalog main does not exist in Unity Catalog")]
+
+
+def test_permission_denied_on_catalog_is_an_unverified_warning_not_an_error():
+    from databricks.sdk.errors import PermissionDenied
+
+    from src.controller.access_policy_releases_manager import uc_object_kind_resolver
+
+    plan = _read_orders_plan()
+    uc.build_grants(plan, uc_object_kind_resolver(_fake_ws(PermissionDenied("permission denied"))))
+    assert not plan.has_errors
+    assert [(i.severity, i.code) for i in plan.issues] == [("warning", "securable_unverified")]
+
+
+def test_existing_securables_raise_no_existence_issue():
+    from types import SimpleNamespace
+
+    from src.controller.access_policy_releases_manager import uc_object_kind_resolver
+
+    ws = _fake_ws()
+    ws.catalogs = SimpleNamespace(get=lambda *a, **k: None)
+    ws.tables = SimpleNamespace(get=lambda *a, **k: None)
+    plan = _read_orders_plan()
+    grants = uc.build_grants(plan, uc_object_kind_resolver(ws))
+    assert plan.issues == []
+    assert ("analysts", "table", "main.sales.orders", "SELECT") in _keys(grants)

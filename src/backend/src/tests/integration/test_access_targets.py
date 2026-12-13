@@ -513,7 +513,8 @@ def test_flag_off_withholds_new_snowflake_adds_and_says_which_flag(policies, rm,
     assert len(warnings) == 1 and warnings[0]["severity"] == "warning"
     assert "ACCESS_POLICIES_SNOWFLAKE_ENABLED" in warnings[0]["message"] and "returns" in warnings[0]["message"]
 
-def test_a_mapping_change_after_approval_sends_the_release_back_for_recompile(policies, rm, db_session: Session):
+def test_a_mapping_change_after_approval_sends_the_release_back_for_recompile(policies, rm, db_session: Session,
+                                                                                 snowflake_on):
     _policy(policies, db_session, {"permission": [
         {"target": "snowflake:analytics.sales.orders", "action": "read", "assignee": "user:alice@x.com"}]}, "SF user")
     sf = _target(policies, db_session, "sf-prod", system="snowflake")
@@ -522,5 +523,5 @@ def test_a_mapping_change_after_approval_sends_the_release_back_for_recompile(po
     rm.change_status(db_session, r.id, "approved", APPROVER)
     sf.connection = {"user_names": {"alice@x.com": "Alice.X"}}  # an active target is edited only via a new version
     db_session.flush()
-    with pytest.raises(AccessPolicyError, match="recompile"):
+    with pytest.raises(AccessPolicyError, match="out of date"):
         rm.deliver(db_session, r.id, ADMIN, Delivery([DeliveryMode.MANUAL]))

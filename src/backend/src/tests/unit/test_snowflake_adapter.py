@@ -54,11 +54,11 @@ def test_settings_not_initialised_fallback_parses_the_env_like_pydantic(monkeypa
     assert pt.adapter_enabled("snowflake") is on
 
 
-def test_role_and_user_identifiers_share_one_quoting_rule():
-    from src.common.snowflake_policy_adapter import ident_role, ident_user
+def test_role_and_user_identifiers_are_quoted_and_escaped():
+    from src.common.snowflake_policy_adapter import _quote_user, ident_role
     assert ident_role("eu.analysts") == '"EU.ANALYSTS"'
-    assert ident_user("a@x.com") == '"A@X.COM"'
-    assert ident_role('we"ird') == '"WE""IRD"' and ident_user('we"ird') == '"WE""IRD"'
+    assert _quote_user("a@x.com") == '"a@x.com"'  # a NAME is kept as mapped, case included
+    assert ident_role('we"ird') == '"WE""IRD"' and _quote_user('we"ird') == '"we""ird"'
 
 
 def _plan(rules, policy_type="Set"):

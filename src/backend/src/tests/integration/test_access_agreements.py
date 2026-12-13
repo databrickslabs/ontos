@@ -471,7 +471,10 @@ def test_a_runbook_confirmed_after_the_grant_ended_is_revoked(product, db_sessio
     policies = AccessPoliciesManager(attribute_sources=[])
     rm = PolicyReleaseManager(policies)
     svc = AgreementService(policies)
-    git = SimpleNamespace(is_cloned=True, save_yaml=lambda *a, **k: True)
+    # An empty repository, as FakeGit in test_access_policy_releases: the per-record Git
+    # delivery (#255) lists and reads the files before it writes
+    git = SimpleNamespace(is_cloned=True, save_yaml=lambda *a, **k: True,
+                          list_files=lambda *a, **k: [], load_text=lambda *a, **k: None)
     indirect = DeliveryService(settings=SimpleNamespace(DELIVERY_DIRECT_DRY_RUN=False), git_service=git)
     indirect.get_active_modes = lambda: [DeliveryMode.INDIRECT]
     _, grant = _approve(db_session, product)

@@ -217,11 +217,11 @@ def test_a_cut_note_inside_a_reworded_full_note_is_dropped():
 def test_a_short_note_inside_another_is_kept_unless_it_is_a_prefix():
     notes = rn.collect([
         commit("fix(a): long (#2)", "Upgrade-Note: before the upgrade, run alembic upgrade head"),
-        commit("fix(a): short (#1)", "Upgrade-Note: run alembic"),
+        commit("fix(a): short (#2)", "Upgrade-Note: run alembic"),
     ])
     assert notes.upgrade == [
         "- **a**: before the upgrade, run alembic upgrade head (#2)",
-        "- **a**: run alembic (#1)",
+        "- **a**: run alembic (#2)",
     ]
 
 
@@ -239,20 +239,57 @@ def test_two_different_notes_are_both_kept():
 def test_a_prefix_inside_a_word_is_not_a_cut_note():
     notes = rn.collect([
         commit("fix(a): long (#2)", "Upgrade-Note: roles are renamed"),
-        commit("fix(a): short (#1)", "Upgrade-Note: role"),
+        commit("fix(a): short (#2)", "Upgrade-Note: role"),
     ])
-    assert notes.upgrade == ["- **a**: roles are renamed (#2)", "- **a**: role (#1)"]
+    assert notes.upgrade == ["- **a**: roles are renamed (#2)", "- **a**: role (#2)"]
+
+
+@pytest.mark.parametrize("long", ["db-backed search is the default", "search_backend is postgres"])
+def test_hyphens_and_underscores_are_inside_a_word(long):
+    short = long.split("-")[0].split("_")[0]
+    notes = rn.collect([
+        commit("fix(a): long (#2)", f"Upgrade-Note: {long}"),
+        commit("fix(a): short (#2)", f"Upgrade-Note: {short}"),
+    ])
+    assert notes.upgrade == [f"- **a**: {long} (#2)", f"- **a**: {short} (#2)"]
+
+
+def test_a_prefix_from_another_pr_is_its_own_note():
+    notes = rn.collect([
+        commit("fix(a): long (#2)", "Upgrade-Note: restart the app after the upgrade to reload the search index"),
+        commit("fix(b): short (#1)", "Upgrade-Note: restart the app"),
+    ])
+    assert notes.upgrade == [
+        "- **a**: restart the app after the upgrade to reload the search index (#2)",
+        "- **b**: restart the app (#1)",
+    ]
+
+
+def test_notes_of_only_punctuation_stay_apart():
+    notes = rn.collect([
+        commit("fix(a): two (#1)", "Docs-Note: ..."),
+        commit("fix(a): one (#1)", "Docs-Note: ."),
+    ])
+    assert notes.docs == ["- **a**: ... (#1)", "- **a**: . (#1)"]
 
 
 def test_a_prefix_of_another_kind_is_kept():
     notes = rn.collect([
         commit("feat(api)!: drop v1 (#3)", "BREAKING CHANGE: v1 is gone, use v2 for every client"),
-        commit("feat(api): warn (#2)", "Upgrade-Note: v1 is gone"),
+        commit("feat(api): warn (#3)", "Upgrade-Note: v1 is gone"),
     ])
     assert notes.upgrade == [
         "- **BREAKING** **api**: v1 is gone, use v2 for every client (#3)",
-        "- **api**: v1 is gone (#2)",
+        "- **api**: v1 is gone (#3)",
     ]
+
+
+def test_breaking_and_upgrade_note_differing_only_in_trailing_punctuation_are_one_breaking_note():
+    notes = rn.collect([
+        commit("feat(api)!: drop v1 (#3)", "BREAKING CHANGE: v1 is gone."),
+        commit("feat(api): warn about v1 (#2)", "Upgrade-Note: v1 is gone"),
+    ])
+    assert notes.upgrade == ["- **BREAKING** **api**: v1 is gone (#2)"]
 
 
 def test_notes_differing_only_in_trailing_punctuation_are_one_note_on_the_oldest_commit():

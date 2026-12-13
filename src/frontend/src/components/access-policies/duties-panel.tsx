@@ -19,10 +19,13 @@ import type { DutyStatus } from '@/types/access-policy';
 export default function DutiesPanel({
   agreementId,
   initial,
+  ended = false,
   onChange,
 }: {
   agreementId: string;
   initial?: DutyStatus[];
+  /** The grant has ended (expired or revoked): duties can't be fulfilled any more. */
+  ended?: boolean;
   onChange?: (duties: DutyStatus[]) => void;
 }) {
   const { t } = useTranslation(['access-policies', 'common']);
@@ -106,7 +109,7 @@ export default function DutiesPanel({
                 )}
               </div>
             </div>
-            {!d.fulfilled && d.can_fulfill && (
+            {!d.fulfilled && d.can_fulfill && !ended && (
               <Button size="sm" disabled={busy !== null} onClick={() => fulfil(d.action)}>
                 {d.fulfilled_by_assignee_only ? t('access-policies:duties.accept') : t('access-policies:duties.markFulfilled')}
               </Button>
@@ -118,7 +121,7 @@ export default function DutiesPanel({
             )}
           </div>
         ))}
-        {open.some((d) => d.can_fulfill) && (
+        {!ended && open.some((d) => d.can_fulfill) && (
           <Textarea
             rows={2}
             aria-label={t('access-policies:duties.note')}

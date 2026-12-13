@@ -41,6 +41,11 @@ function shouldPreventMenuCloseOnSelect(notification: Notification): boolean {
   );
 }
 
+/** A single-slash path stays in the app. "//host" and "/\host" (browsers read "\" as "/") are external. */
+function isInAppPath(link: string): boolean {
+  return link.startsWith('/') && !link.startsWith('//') && !link.includes('\\');
+}
+
 // The refusals of DELETE /api/notifications/{id}, by the code of the error
 const DELETE_REFUSED_KEYS: Record<string, string> = {
   generic: 'notifications:deleteRefused.generic',
@@ -75,7 +80,8 @@ export default function NotificationBell() {
   const [selectedWorkflowApprovalPayload, setSelectedWorkflowApprovalPayload] =
     useState<WorkflowApprovalResponseDialogPayload | null>(null);
   const [workflowApprovalNotificationId, setWorkflowApprovalNotificationId] = useState<string | null>(null);
-  
+  const [isMenuOpen, setIsMenuOpen] = useState(false);
+
   // Removed useEffect that was causing duplicate fetches - notifications are fetched when dropdown opens
 
   const handleDelete = async (id: string) => {
@@ -216,7 +222,9 @@ export default function NotificationBell() {
   return (
     <>
     <DropdownMenu
+      open={isMenuOpen}
       onOpenChange={(open) => {
+        setIsMenuOpen(open);
         if (open) fetchNotifications();
         else clearDeleteError();
       }}
@@ -295,18 +303,18 @@ export default function NotificationBell() {
                       {notificationDescription(notification, t)}
                     </p>
                   )}
-                  {/* Render link button if present. In-app paths open in the same tab (#1778); the menu item still
-                      marks it read and closes, so the links don't stop propagation. "//host" is external. */}
-                  {notification.link && notification.link.startsWith('/') && !notification.link.startsWith('//') && (
+                  {/* Render link button if present. In-app paths open in the same tab (#1778). Following a link
+                      closes the menu explicitly, since actionable rows keep it open on select. */}
+                  {notification.link && isInAppPath(notification.link) && (
                     <Button asChild variant="outline" size="sm" className="mt-2 h-7 px-2 text-xs">
-                      <Link to={notification.link}>
+                      <Link to={notification.link} onClick={() => setIsMenuOpen(false)}>
                         {t('notifications:ui.open')}
                       </Link>
                     </Button>
                   )}
-                  {notification.link && !(notification.link.startsWith('/') && !notification.link.startsWith('//')) && (
+                  {notification.link && !isInAppPath(notification.link) && (
                     <Button asChild variant="outline" size="sm" className="mt-2 h-7 px-2 text-xs">
-                      <a href={notification.link} target="_blank" rel="noopener noreferrer">
+                      <a href={notification.link} target="_blank" rel="noopener noreferrer" onClick={() => setIsMenuOpen(false)}>
                         {t('notifications:ui.open')}
                       </a>
                     </Button>

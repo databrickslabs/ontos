@@ -13,6 +13,9 @@ import { useApi } from '@/hooks/use-api';
 import useBreadcrumbStore from '@/stores/breadcrumb-store';
 import type { AgreementForParty } from '@/types/access-policy';
 
+/** Header sentence per grant status (`expires_at` is always set when there is an access). */
+const SUMMARY_KEYS = { active: 'summaryUntil', expired: 'summaryEnded', revoked: 'summaryRevoked' } as const;
+
 /** A consumer's view of their Agreement: what it grants, the terms it binds, and the duties to fulfil. */
 export default function AccessTerms() {
   const { agreementId } = useParams<{ agreementId: string }>();
@@ -49,22 +52,12 @@ export default function AccessTerms() {
   // Business-readable header: product, access level and a localized end date. The ids and the raw
   // description stay behind the details toggle (#1778).
   const access = agreement.access;
+  const ended = access?.status === 'expired' || access?.status === 'revoked';
   const level = access ? t(`access-policies:terms.levels.${access.permission_level}`, { defaultValue: access.permission_level }) : '';
-  // The access-end date is a UTC instant: format it in UTC so it doesn't show a day early (#1778).
-  const until = access?.expires_at
-    ? new Intl.DateTimeFormat(i18n.language, { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' })
-        .format(new Date(access.expires_at))
-    : null;
+  const until = access ? new Intl.DateTimeFormat(i18n.language, { day: 'numeric', month: 'short', year: 'numeric' }).format(new Date(access.expires_at)) : '';
   const heading = access ? access.entity_name : agreement.name;
-  // A revoked or expired grant reads as ended, with no "until" date.
   const summary = access
-    ? access.status === 'revoked'
-      ? t('access-policies:terms.summaryRevoked', { level, product: access.entity_name })
-      : access.status === 'expired'
-        ? t('access-policies:terms.summaryEnded', { level, product: access.entity_name })
-        : until
-          ? t('access-policies:terms.summaryUntil', { level, product: access.entity_name, until })
-          : t('access-policies:terms.summary', { level, product: access.entity_name })
+    ? t(`access-policies:terms.${SUMMARY_KEYS[access.status]}`, { level, product: access.entity_name, until })
     : agreement.description;
 
   const rules = (items: AgreementForParty['permissions']) =>
@@ -100,7 +93,7 @@ export default function AccessTerms() {
                 </details>
               )}
             </div>
-            <AccessStatusBadge status={agreement.status} />
+            <AccessStatusBadge status={ended ? 'retired' : agreement.status} />
           </div>
         </CardHeader>
         <CardContent className="space-y-4">
@@ -122,7 +115,7 @@ export default function AccessTerms() {
           )}
         </CardContent>
       </Card>
-      <DutiesPanel agreementId={agreement.id} initial={agreement.duties} onChange={() => load()} />
+      <DutiesPanel agreementId={agreement.id} initial={agreement.duties} ended={ended} onChange={() => load()} />
     </div>
   );
 }

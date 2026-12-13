@@ -476,7 +476,7 @@ export interface AgreementForParty {
   access_grant_id?: string | null;
   access?: {
     entity_name: string; entity_type: string; permission_level: string;
-    status: 'active' | 'expired' | 'revoked'; expires_at: string | null;
+    status: 'active' | 'expired' | 'revoked'; expires_at: string;
   } | null;
   permissions: AgreementRule[];
   prohibitions: AgreementRule[];

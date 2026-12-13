@@ -33,11 +33,12 @@ class TestFeatures:
         """Test access level ordering."""
         assert ACCESS_LEVEL_ORDER[FeatureAccessLevel.NONE] == 0
         assert ACCESS_LEVEL_ORDER[FeatureAccessLevel.READ_ONLY] == 1
-        assert ACCESS_LEVEL_ORDER[FeatureAccessLevel.USE] == 2
-        assert ACCESS_LEVEL_ORDER[FeatureAccessLevel.FILTERED] == 3
-        assert ACCESS_LEVEL_ORDER[FeatureAccessLevel.READ_WRITE] == 4
-        assert ACCESS_LEVEL_ORDER[FeatureAccessLevel.FULL] == 5
-        assert ACCESS_LEVEL_ORDER[FeatureAccessLevel.ADMIN] == 6
+        # Use slots in at 1.5 so the other levels keep the values role matching sums
+        assert ACCESS_LEVEL_ORDER[FeatureAccessLevel.USE] == 1.5
+        assert ACCESS_LEVEL_ORDER[FeatureAccessLevel.FILTERED] == 2
+        assert ACCESS_LEVEL_ORDER[FeatureAccessLevel.READ_WRITE] == 3
+        assert ACCESS_LEVEL_ORDER[FeatureAccessLevel.FULL] == 4
+        assert ACCESS_LEVEL_ORDER[FeatureAccessLevel.ADMIN] == 5
 
     def test_access_level_ordering_comparison(self):
         """Test that higher access levels have higher order values."""

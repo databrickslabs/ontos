@@ -1,18 +1,19 @@
 """Add Access Policies (W3C ODRL): policies, policy index, audiences, asset collections
 
-On an upgraded install, the seeded Data Steward role also gets ``access-policies:
-Read/Write``, the level the seed (DEFAULT_ROLE_PERMISSIONS and data/settings.yaml) gives
-it on a fresh install. The seeder only creates missing roles, so without this an
-existing Steward row would never get the feature. Same rule as ab3/ab4: the grant goes
-only to a row that still equals a seeded definition (what development's seeder wrote from
-the code default or settings.yaml, with or without the concept grants of ac1/ac2). Role rows are editable: a row an admin changed
-is left alone, and the skip is logged so the admin can grant it in Settings > Roles.
+On an upgraded install, the seeded roles get access-policies at the level the seed
+(DEFAULT_ROLE_PERMISSIONS and data/settings.yaml) gives them on a fresh install: Data
+Steward Read/Write, Data Governance Officer and Security Officer Admin. The seeder only
+creates missing roles, so without this an existing row would never get the feature. Same
+rule as ab3/ab4: the grant goes only to a row that still equals a seeded definition of its
+role (what development's seeder wrote from the code default or settings.yaml, with or
+without the concept grants of ac1/ac2). Role rows are editable: a row an admin changed is
+left alone, and the skip is logged so the admin can grant it in Settings > Roles.
 
 Snapshots are kept here, not read from the seed, so later seed edits don't move this
 migration. A feature a row doesn't have is not compared (the seeder writes only known
-features), and neither are the keys other 1.2 migrations write, each at the level it
-gives the steward (_OWNED_ELSEWHERE): ab3 (#1537) raises compliance to Read/Write, ab4
-(#1957) grants the concept features at the seeded levels, ARF's ak4 adds
+features), and neither are the keys other 1.2 migrations write, each at the level they
+give that role (_OWNED_ELSEWHERE): ab3 (#1537) raises the Steward's compliance to
+Read/Write, ab4 (#1957) grants the concept features at the seeded levels, ARF's ak4 adds
 authority-resolution. Alembic may apply those before or after this one, so the outcome
 doesn't depend on the order.
 
@@ -26,7 +27,7 @@ Create Date: 2026-10-17
 """
 import json
 import logging
-from typing import Dict, Optional
+from typing import Dict, Optional, Tuple
 
 import sqlalchemy as sa
 from alembic import op
@@ -101,51 +102,101 @@ def upgrade() -> None:
     op.create_index('ix_access_policy_index_policy_id', 'access_policy_index', ['policy_id'])
     op.create_index('ix_access_policy_index_value', 'access_policy_index', ['value'])
 
-    grant_steward_access_policies(op.get_bind())
+    grant_access_policies(op.get_bind())
 
 
-# --- Data Steward access-policies backfill (see the module docstring) ------------------
+# --- Seeded access-policies backfill (see the module docstring) ------------------------
 
 logger = logging.getLogger('alembic.runtime.migration')
 
-STEWARD_ROLE = 'Data Steward'
 GRANT_FEATURE = 'access-policies'
-GRANT_LEVEL = 'Read/Write'
-# Levels at or above the grant (features.ACCESS_LEVEL_ORDER): a row already there needs nothing.
-_AT_OR_ABOVE_GRANT = frozenset({'Read/Write', 'Full', 'Admin'})
-
-# Concept grants of ac1/ac2 (semantic-models, term-mapping), applied on top of each seed.
-_CONCEPT_GRANTS = {'semantic-models': 'Read/Write', 'term-mapping': 'Read/Write'}
-
-# Data Steward as development's DEFAULT_ROLE_PERMISSIONS seeds it (the code default),
-# without the concept grants (added below).
-_SEED_CODE = {
-    'data-domains': 'Read/Write', 'data-products': 'Read/Write', 'data-contracts': 'Read/Write',
-    'data-catalog': 'Read/Write', 'teams': 'Read-only', 'projects': 'Read-only',
-    'business-glossary': 'Read/Write', 'compliance': 'Read-only', 'process-workflows': 'Read-only',
-    'data-asset-reviews': 'Read/Write', 'catalog-commander': 'Read-only', 'comments': 'Read/Write',
+# The level each seeded role gets on a fresh install, and the levels at or above it
+# (features.ACCESS_LEVEL_ORDER): a row already there needs nothing.
+_GRANT_LEVELS = {
+    'Data Steward': 'Read/Write',
+    'Data Governance Officer': 'Admin',
+    'Security Officer': 'Admin',
 }
-
-# Data Steward as development's data/settings.yaml seeds it (used when the roles file exists).
-_SEED_YAML = {
-    'data-domains': 'Read/Write', 'data-products': 'Read/Write', 'data-contracts': 'Read/Write',
-    'datasets': 'Read/Write', 'data-catalog': 'Read/Write', 'teams': 'Read-only',
-    'projects': 'Read-only', 'business-glossary': 'Read/Write', 'compliance': 'Read-only',
-    'data-asset-reviews': 'Read/Write', 'catalog-commander': 'Read-only', 'comments': 'Read/Write',
-    'process-workflows': 'Read-only', 'access-grants': 'Read/Write',
+_AT_OR_ABOVE_GRANT = {
+    'Read/Write': frozenset({'Read/Write', 'Full', 'Admin'}),
+    'Admin': frozenset({'Admin'}),
 }
 
 # Features whose allowed levels have no NONE (features.py IMPLICIT_FEATURE_LEVELS). The
 # seeder gives a role that doesn't name one its lowest allowed level, not NONE.
 _NO_NONE_FALLBACK = {'process-workflows': 'Read-only', 'access-grants': 'Read-only', 'comments': 'Read-only'}
 
-# Keys other 1.2 migrations write to the Data Steward row, so a row holding them is still
-# a seeded one: feature -> the levels they give it ('None' is no access).
-_OWNED_ELSEWHERE: Dict[str, frozenset] = {
-    'compliance': frozenset({'Read/Write'}),                    # ab3 (#1537)
-    'semantic-models': frozenset({'Read/Write'}),               # ab4 (#1957)
-    'term-mapping': frozenset({'Read/Write'}),                  # ab4 (#1957)
-    'authority-resolution': frozenset({'Read/Write', 'None'}),  # ak4 (ARF)
+# Each seeded role as development's DEFAULT_ROLE_PERMISSIONS (code) and data/settings.yaml
+# (YAML) seeded it, without access-policies (development never seeded it) and without the
+# concept grants (added in _with_concepts below).
+_SEED_CODE = {
+    'Data Steward': {
+        'data-domains': 'Read/Write', 'data-products': 'Read/Write', 'data-contracts': 'Read/Write',
+        'data-catalog': 'Read/Write', 'teams': 'Read-only', 'projects': 'Read-only',
+        'business-glossary': 'Read/Write', 'compliance': 'Read-only', 'process-workflows': 'Read-only',
+        'data-asset-reviews': 'Read/Write', 'catalog-commander': 'Read-only', 'comments': 'Read/Write',
+    },
+    'Data Governance Officer': {
+        'data-domains': 'Admin', 'data-products': 'Admin', 'data-contracts': 'Admin',
+        'data-catalog': 'Admin', 'teams': 'Read-only', 'projects': 'Read-only',
+        'business-glossary': 'Admin', 'compliance': 'Admin', 'process-workflows': 'Read-only',
+        'estate-manager': 'Admin', 'master-data': 'Admin', 'security-features': 'Admin',
+        'entitlements': 'Admin', 'entitlements-sync': 'Admin', 'data-asset-reviews': 'Admin',
+        'catalog-commander': 'Full', 'comments': 'Read/Write',
+    },
+    'Security Officer': {
+        'security-features': 'Admin', 'entitlements': 'Admin', 'entitlements-sync': 'Admin',
+        'compliance': 'Read/Write', 'process-workflows': 'Read-only', 'data-asset-reviews': 'Read-only',
+        'comments': 'Read/Write',
+    },
+}
+_SEED_YAML = {
+    'Data Steward': {
+        'data-domains': 'Read/Write', 'data-products': 'Read/Write', 'data-contracts': 'Read/Write',
+        'datasets': 'Read/Write', 'data-catalog': 'Read/Write', 'teams': 'Read-only',
+        'projects': 'Read-only', 'business-glossary': 'Read/Write', 'compliance': 'Read-only',
+        'data-asset-reviews': 'Read/Write', 'catalog-commander': 'Read-only', 'comments': 'Read/Write',
+        'process-workflows': 'Read-only', 'access-grants': 'Read/Write',
+    },
+    'Data Governance Officer': {
+        'data-domains': 'Admin', 'data-products': 'Admin', 'data-contracts': 'Admin',
+        'datasets': 'Admin', 'data-catalog': 'Admin', 'teams': 'Read-only', 'projects': 'Read-only',
+        'business-glossary': 'Admin', 'compliance': 'Admin', 'estate-manager': 'Admin',
+        'master-data': 'Admin', 'security-features': 'Admin', 'entitlements': 'Admin',
+        'entitlements-sync': 'Admin', 'data-asset-reviews': 'Admin', 'catalog-commander': 'Full',
+        'comments': 'Read/Write', 'process-workflows': 'Read-only', 'access-grants': 'Admin',
+    },
+    'Security Officer': {
+        'security-features': 'Admin', 'entitlements': 'Admin', 'entitlements-sync': 'Admin',
+        'compliance': 'Read/Write', 'data-asset-reviews': 'Read-only', 'comments': 'Read/Write',
+        'process-workflows': 'Read-only', 'access-grants': 'Admin',
+    },
+}
+# The concept grants of ac1/ac2 (semantic-models, term-mapping), per role.
+_CONCEPT_GRANTS = {
+    'Data Steward': {'semantic-models': 'Read/Write', 'term-mapping': 'Read/Write'},
+    'Data Governance Officer': {'semantic-models': 'Admin', 'term-mapping': 'Admin'},
+}
+
+# Keys other 1.2 migrations write to a seeded role, each at the level they give it ('None'
+# is no access). A row holding them still matches its seed: ab3 (#1537) gives the Steward
+# compliance Read/Write, ab4 (#1957) the concept features, ARF's ak4 adds authority-resolution
+# to the three roles at the levels it gives them.
+_OWNED_ELSEWHERE: Dict[str, Dict[str, frozenset]] = {
+    'Data Steward': {
+        'compliance': frozenset({'Read/Write'}),
+        'semantic-models': frozenset({'Read/Write'}),
+        'term-mapping': frozenset({'Read/Write'}),
+        'authority-resolution': frozenset({'Read/Write', 'None'}),
+    },
+    'Data Governance Officer': {
+        'semantic-models': frozenset({'Admin'}),
+        'term-mapping': frozenset({'Admin'}),
+        'authority-resolution': frozenset({'Admin', 'None'}),
+    },
+    'Security Officer': {
+        'authority-resolution': frozenset({'Read-only', 'None'}),
+    },
 }
 
 
@@ -154,40 +205,42 @@ def _as_seeded(seed: Dict[str, str]) -> Dict[str, str]:
     return {**_NO_NONE_FALLBACK, **seed}
 
 
-# Each seed with and without the concept grants: a row without them was seeded where
-# ac1/ac2 never ran (a fresh install from the YAML, or from code older than the grants).
-STEWARD_SEEDED_DEFINITIONS = (
-    _as_seeded({**_SEED_CODE, **_CONCEPT_GRANTS}),
-    _as_seeded({**_SEED_YAML, **_CONCEPT_GRANTS}),
-    _as_seeded(dict(_SEED_YAML)),
-    _as_seeded(dict(_SEED_CODE)),
-)
+def _seeded_definitions(role: str) -> Tuple[Dict[str, str], ...]:
+    """Each seed with and without the concept grants: a row without them was seeded where
+    ac1/ac2 never ran (a fresh install from the YAML, or from code older than the grants)."""
+    concepts = _CONCEPT_GRANTS.get(role, {})
+    return (
+        _as_seeded({**_SEED_CODE[role], **concepts}),
+        _as_seeded({**_SEED_YAML[role], **concepts}),
+        _as_seeded(dict(_SEED_YAML[role])),
+        _as_seeded(dict(_SEED_CODE[role])),
+    )
 
 
-def _owned_elsewhere(feature: str, level: object) -> bool:
-    levels = _OWNED_ELSEWHERE.get(feature)
+def _owned_elsewhere(role: str, feature: str, level: object) -> bool:
+    levels = _OWNED_ELSEWHERE.get(role, {}).get(feature)
     return levels is not None and isinstance(level, str) and level in levels
 
 
-def _levels_equal(row: Dict[str, str], seed: Dict[str, str]) -> bool:
+def _levels_equal(role: str, row: Dict[str, str], seed: Dict[str, str]) -> bool:
     # A feature the seed names but the row lacks isn't one this install has, so it's
     # ignored. Every other feature the row has must match, except the keys other
     # migrations own. access-policies itself: development never seeded it, so the row
     # has it only at 'None' (no access) unless someone granted it.
     return all(
-        level == seed.get(feature, 'None') or _owned_elsewhere(feature, level)
+        level == seed.get(feature, 'None') or _owned_elsewhere(role, feature, level)
         for feature, level in row.items()
     )
 
 
-def steward_matches_seeded_definition(row: Dict[str, str]) -> bool:
-    """Whether a stored Data Steward row equals one of the seeded definitions."""
-    return any(_levels_equal(row, seed) for seed in STEWARD_SEEDED_DEFINITIONS)
+def matches_seeded_definition(role: str, row: Dict[str, str]) -> bool:
+    """Whether a stored row of a seeded role equals one of its seeded definitions."""
+    return any(_levels_equal(role, row, seed) for seed in _seeded_definitions(role))
 
 
-def steward_granted(row: Dict[str, str]) -> Dict[str, str]:
-    """The row with access-policies at the Data Steward grant."""
-    return {**row, GRANT_FEATURE: GRANT_LEVEL}
+def granted(role: str, row: Dict[str, str]) -> Dict[str, str]:
+    """The row with access-policies at the role's grant level."""
+    return {**row, GRANT_FEATURE: _GRANT_LEVELS[role]}
 
 
 def _parse(raw: Optional[str]) -> Optional[Dict[str, str]]:
@@ -198,40 +251,41 @@ def _parse(raw: Optional[str]) -> Optional[Dict[str, str]]:
     return value if isinstance(value, dict) else None
 
 
-def grant_steward_access_policies(conn) -> None:
-    """Give a seeded Data Steward row access-policies Read/Write; leave a changed row alone."""
+def grant_access_policies(conn) -> None:
+    """Give a seeded role's row access-policies at its grant level; leave a changed row alone."""
     inspector = sa.inspect(conn)
     if not inspector.has_table('app_roles'):
         return
     # Stamp the change like a role edit (the column's onupdate doesn't fire for raw SQL)
     touch = ", updated_at = CURRENT_TIMESTAMP" if any(
         c['name'] == 'updated_at' for c in inspector.get_columns('app_roles')) else ""
-    rows = conn.execute(
-        sa.text("SELECT id, feature_permissions FROM app_roles WHERE name = :name"),
-        {'name': STEWARD_ROLE},
-    ).fetchall()
-    for role_id, raw in rows:
-        current = _parse(raw)
-        if current is None:
-            logger.warning(
-                "Data Steward role %s: feature permissions aren't readable; access-policies left unchanged.",
-                role_id,
+    for role, level in _GRANT_LEVELS.items():
+        rows = conn.execute(
+            sa.text("SELECT id, feature_permissions FROM app_roles WHERE name = :name"),
+            {'name': role},
+        ).fetchall()
+        for role_id, raw in rows:
+            current = _parse(raw)
+            if current is None:
+                logger.warning(
+                    "%s role %s: feature permissions aren't readable; access-policies left unchanged.",
+                    role, role_id,
+                )
+                continue
+            if current.get(GRANT_FEATURE) in _AT_OR_ABOVE_GRANT[level]:
+                continue
+            if not matches_seeded_definition(role, current):
+                logger.warning(
+                    "%s role %s was changed by an admin, so access-policies %s was not added. To let "
+                    "this role use access policies, set Access Policies to %s for it in Settings > Roles.",
+                    role, role_id, level, level,
+                )
+                continue
+            conn.execute(
+                sa.text(f"UPDATE app_roles SET feature_permissions = :fp{touch} WHERE id = :id"),
+                {'fp': json.dumps(granted(role, current)), 'id': role_id},
             )
-            continue
-        if current.get(GRANT_FEATURE) in _AT_OR_ABOVE_GRANT:
-            continue
-        if not steward_matches_seeded_definition(current):
-            logger.warning(
-                "Data Steward role %s was changed by an admin, so access-policies Read/Write was not "
-                "added. To let stewards author access policies, set Access Policies to Read/Write for "
-                "this role in Settings > Roles.",
-                role_id,
-            )
-            continue
-        conn.execute(
-            sa.text(f"UPDATE app_roles SET feature_permissions = :fp{touch} WHERE id = :id"),
-            {'fp': json.dumps(steward_granted(current)), 'id': role_id},
-        )
+
 
 
 def downgrade() -> None:

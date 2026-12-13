@@ -180,3 +180,117 @@ def test_assignee_binding_is_independent_of_parent_order():
         merged, _ = odrl.resolve_inheritance({**child, "inheritFrom": order}, look)
         bound.append(sorted(r["assignee"] for r in merged["prohibition"]))
     assert bound[0] == bound[1] == ["user:a@x"]
+
+
+def test_a_non_owner_can_neither_unlink_nor_retype_an_offer_of_someone_elses_product(policies, product, db_session: Session):
+    from src.models.access_policies import AccessPolicyUpdate
+    o = _offer(policies, db_session, product, status="draft")
+    with pytest.raises(AccessPolicyError) as e:
+        policies.update(db_session, KIND_POLICY, o.id, AccessPolicyUpdate(
+            subject_entity_type=None, subject_entity_id=None), OWNER, can_manage_subject=lambda p: False)
+    assert e.value.status_code == 403
+    with pytest.raises(AccessPolicyError) as e:
+        policies.update(db_session, KIND_POLICY, o.id, AccessPolicyUpdate(policy_type="Set"), OWNER,
+                        can_manage_subject=lambda p: False)
+    assert e.value.status_code == 403
+    db_session.refresh(o)
+    assert (o.subject_entity_type, o.subject_entity_id) == ("data_product", product.id)
+    # The product's owner may unlink it
+    o = policies.update(db_session, KIND_POLICY, o.id, AccessPolicyUpdate(
+        subject_entity_type=None, subject_entity_id=None), OWNER, can_manage_subject=lambda p: True)
+    assert (o.subject_entity_type, o.subject_entity_id) == (None, None)
+
+
+def test_a_subject_supplied_for_a_non_offer_on_update_is_refused_not_dropped(policies, product, db_session: Session):
+    from src.models.access_policies import AccessPolicyUpdate
+    p = policies.create(db_session, KIND_POLICY, AccessPolicyCreate(name="Set", policy_type="Set"), OWNER)
+    with pytest.raises(AccessPolicyError):
+        policies.update(db_session, KIND_POLICY, p.id, AccessPolicyUpdate(
+            subject_entity_type="data_product", subject_entity_id=product.id), OWNER)
+    # Clearing it (no subject supplied, or nulls) stays allowed
+    p = policies.update(db_session, KIND_POLICY, p.id, AccessPolicyUpdate(
+        subject_entity_type=None, subject_entity_id=None), OWNER)
+    assert (p.subject_entity_type, p.subject_entity_id) == (None, None)
+
+
+def test_a_refused_update_leaves_the_offer_unchanged_in_the_session(policies, product, db_session: Session):
+    from src.models.access_policies import AccessPolicyUpdate
+    o = _offer(policies, db_session, product, status="draft")
+    with pytest.raises(AccessPolicyError) as e:
+        policies.update(db_session, KIND_POLICY, o.id, AccessPolicyUpdate(
+            name="Renamed", policy_type="Set", subject_entity_type=None, subject_entity_id=None), OWNER,
+            can_manage_subject=lambda p: False)
+    assert e.value.status_code == 403
+    assert o.policy_type == "Offer" and o.name == "Sales terms"
+
+
+def test_an_offer_of_a_deleted_product_can_be_edited_while_its_subject_is_unchanged(policies, product, db_session: Session):
+    from src.models.access_policies import AccessPolicyUpdate
+    o = _offer(policies, db_session, product, status="draft")
+    o.subject_entity_id = "deleted-product"
+    db_session.flush()
+    o = policies.update(db_session, KIND_POLICY, o.id, AccessPolicyUpdate(name="Renamed", description="New"), OWNER,
+                        can_manage_subject=lambda p: False)
+    assert (o.name, o.description, o.subject_entity_id) == ("Renamed", "New", "deleted-product")
+
+
+def test_changing_the_subject_to_a_missing_product_still_404s(policies, product, db_session: Session):
+    from src.models.access_policies import AccessPolicyUpdate
+    o = _offer(policies, db_session, product, status="draft")
+    with pytest.raises(AccessPolicyError) as e:
+        policies.update(db_session, KIND_POLICY, o.id, AccessPolicyUpdate(
+            subject_entity_type="data_product", subject_entity_id="missing-product"), OWNER)
+    assert e.value.status_code == 404
+
+
+def _guard(monkeypatch, admin: bool):
+    import asyncio
+    from types import SimpleNamespace
+
+    from src.routes import access_policies_routes as routes
+
+    async def is_admin(*a, **k):
+        return admin
+    monkeypatch.setattr(routes, "_is_admin", is_admin)
+    return asyncio.run(routes._subject_guard(SimpleNamespace(), None, SimpleNamespace(email=OWNER, groups=[])))
+
+
+def test_a_non_admin_cannot_unlink_an_offer_whose_product_is_gone(policies, product, db_session: Session, monkeypatch):
+    from src.models.access_policies import AccessPolicyUpdate
+    o = _offer(policies, db_session, product, status="draft")
+    o.subject_entity_id = "deleted-product"
+    db_session.flush()
+    with pytest.raises(AccessPolicyError) as e:
+        policies.update(db_session, KIND_POLICY, o.id, AccessPolicyUpdate(
+            subject_entity_type=None, subject_entity_id=None), OWNER, can_manage_subject=_guard(monkeypatch, admin=False))
+    assert e.value.status_code == 403
+    assert o.subject_entity_id == "deleted-product"
+
+
+def test_an_access_policies_admin_can_unlink_an_offer_whose_product_is_gone(policies, product, db_session: Session, monkeypatch):
+    from src.models.access_policies import AccessPolicyUpdate
+    o = _offer(policies, db_session, product, status="draft")
+    o.subject_entity_id = "deleted-product"
+    db_session.flush()
+    o = policies.update(db_session, KIND_POLICY, o.id, AccessPolicyUpdate(
+        subject_entity_type=None, subject_entity_id=None), OWNER, can_manage_subject=_guard(monkeypatch, admin=True))
+    assert (o.subject_entity_type, o.subject_entity_id) == (None, None)
+
+
+def test_subject_membership_is_looked_up_once_per_request_and_non_owners_are_refused(
+        policies, product, db_session: Session, monkeypatch):
+    from src.controller.teams_manager import teams_manager
+    from src.models.access_policies import AccessPolicyUpdate
+    other = DataProductDb(id=str(uuid.uuid4()), name="Other", version="1.0.0", status="active")
+    db_session.add(other)
+    db_session.flush()
+    o = _offer(policies, db_session, product, status="draft")
+    lookups = []
+    monkeypatch.setattr(teams_manager, "get_teams_for_user", lambda db, email, groups=None: lookups.append(email) or [])
+    guard = _guard(monkeypatch, admin=False)
+    # Moving the subject checks both the current and the new product: one membership lookup serves both.
+    with pytest.raises(AccessPolicyError) as e:
+        policies.update(db_session, KIND_POLICY, o.id, AccessPolicyUpdate(
+            subject_entity_type="data_product", subject_entity_id=other.id), OWNER, can_manage_subject=guard)
+    assert e.value.status_code == 403
+    assert lookups == [OWNER]

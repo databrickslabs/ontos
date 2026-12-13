@@ -60,6 +60,12 @@ def test_everyone_maps_to_account_users_and_empty_audience_grants_nothing():
     assert _keys(grants) == {("account users", "catalog", "main", "BROWSE")}
 
 
+def test_explicit_everyone_assignee_is_the_everyone_sentinel_not_a_group():
+    plan = _compile(_policy({"permission": [{"target": "uc:main.sales", "action": "read", "assignee": "everyone"}]}))
+    assert {e.principal for e in plan.entitlements} == {"everyone"}
+    assert {g.principal for g in uc.build_grants(plan)} == {"account users"}
+
+
 def test_full_prohibition_removes_grant_across_policies():
     allow = _policy({"permission": [{"target": "uc:main.hr.salaries", "action": "read", "assignee": "user:ana@example.com"}]})
     deny = _policy({"prohibition": [{"target": "uc:main.hr", "action": "use", "assignee": "user:ana@example.com"}]},
@@ -270,3 +276,52 @@ def test_a_set_inheriting_an_active_offer_gets_no_grant_from_the_offer():
     child = _policy({"inheritFrom": ["urn:ontos:policy:o"]})
     plan = _compile(offer, child)
     assert plan.entitlements == []
+
+
+
+def test_prohibition_matching_no_uc_securable_blocks_the_release():
+    plan = _compile(_policy({"prohibition": [{"target": "urn:x:thing", "action": "read", "assignee": "group:analysts"}]}))
+    assert plan.has_errors and any(i.code == "prohibition_matches_nothing" for i in plan.issues)
+    # A wildcard is a malformed target, reported as such rather than as "matches nothing".
+    plan = _compile(_policy({"prohibition": [{"target": "uc:*", "action": "read", "assignee": "group:analysts"}]}))
+    assert plan.has_errors and any(i.code == "wildcard_target" for i in plan.issues)
+
+
+def test_catalog_wildcard_prohibition_is_an_enforced_catalog_deny():
+    plan = _compile(_policy({"prohibition": [{"target": "uc:main.*", "action": "read", "assignee": "group:analysts"}]}))
+    assert not plan.has_errors and plan.entitlements == []
+
+
+def test_manage_grant_is_flagged_like_use():
+    plan = _compile(_policy({"permission": [{"target": "uc:main.s.t", "action": "ontos:manage", "assignee": "group:g"}]}))
+    grants = uc.build_grants(plan)
+    assert {g.privilege for g in grants} >= {"MANAGE"}
+    assert any(i.code == "manage_grant" and i.severity == "warning" for i in plan.issues)
+
+
+def test_prohibition_mixing_uc_and_foreign_members_is_a_blocking_error():
+    # A partial deny would silently skip the foreign member: prohibitions must be exact.
+    cols = {COL: odrl.CollectionDef(COL, "Mixed", members=["uc:main.hr", "urn:x:thing"])}
+    plan = _compile(_policy({"prohibition": [{"target": COL, "action": "read", "assignee": "group:g"}]}), collections=cols)
+    assert plan.has_errors and any(i.code == "prohibition_inexact" for i in plan.issues)
+
+
+def test_wildcard_uc_target_is_a_compile_error_not_a_foreign_skip():
+    for target in ("uc:main.sales_*", "uc:*"):
+        plan = _compile(_policy({"permission": [{"target": target, "action": "read", "assignee": "group:g"}]}))
+        assert plan.has_errors and any(i.code == "wildcard_target" for i in plan.issues)
+        assert not any(i.code == "foreign_target" for i in plan.issues)
+        plan = _compile(_policy({"prohibition": [{"target": target, "action": "read", "assignee": "group:g"}]}))
+        assert plan.has_errors and any(i.code == "wildcard_target" for i in plan.issues)
+
+
+def test_prohibition_on_empty_collection_is_a_warning_not_an_error():
+    cols = {COL: odrl.CollectionDef(COL, "Empty", members=[])}
+    plan = _compile(_policy({"prohibition": [{"target": COL, "action": "read", "assignee": "group:g"}]}), collections=cols)
+    assert not plan.has_errors
+    assert any(i.code == "prohibition_empty_target" and i.severity == "warning" for i in plan.issues)
+
+
+def test_prohibition_on_non_uc_target_still_matches_nothing_error():
+    plan = _compile(_policy({"prohibition": [{"target": "urn:x:thing", "action": "read", "assignee": "group:g"}]}))
+    assert plan.has_errors and any(i.code == "prohibition_matches_nothing" for i in plan.issues)

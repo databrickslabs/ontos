@@ -161,6 +161,108 @@ def test_a_repeated_note_is_kept_once_on_the_oldest_commit():
     assert notes.bullets["## ✨ Features"] == ["- **b**: child (#2)", "- **a**: parent (#1)"]
 
 
+# A trailer whose wrapped lines weren't indented ends after its first line (#1093, #1501,
+# #1503, #1906); the author's later commit has the full note, and the squash body keeps both.
+CUT = "Upgrade-Note: deployed apps now use DB-backed search by default\n(SEARCH_BACKEND=postgres)"
+FULL = (
+    "Upgrade-Note: deployed apps now use DB-backed search by default\n"
+    "  (SEARCH_BACKEND=postgres). If Postgres isn't usable, search falls back.\n"
+)
+
+
+def test_a_note_cut_after_its_first_line_is_dropped_for_the_full_note():
+    notes = rn.collect([  # newest first
+        commit("docs(release): upgrade notes (#7)", f"{FULL}{CO_AUTHOR}"),
+        commit("feat(search): db search by default (#7)", f"{CUT}\n\n{CO_AUTHOR}"),
+    ])
+    assert notes.upgrade == [
+        "- **release**: deployed apps now use DB-backed search by default "
+        "(SEARCH_BACKEND=postgres). If Postgres isn't usable, search falls back. (#7)"
+    ]
+
+
+@pytest.mark.parametrize("cut", ["Deployed apps   now use DB-backed search by default.", "deployed apps now use"])
+def test_prefixes_compare_without_case_whitespace_or_trailing_punctuation(cut):
+    notes = rn.collect([
+        commit("docs(release): notes (#7)", "Upgrade-Note: deployed apps now use DB-backed search by default, "
+                                            "with a fallback"),
+        commit("feat(search): x (#7)", f"Upgrade-Note: {cut}"),
+    ])
+    assert notes.upgrade == [
+        "- **release**: deployed apps now use DB-backed search by default, with a fallback (#7)"
+    ]
+
+
+def test_docs_notes_drop_their_cut_copies_too():
+    notes = rn.collect([
+        commit("docs(x): full (#4)", "Docs-Note: the admin guide covers the new search settings"),
+        commit("docs(x): cut (#4)", "Docs-Note: the admin guide covers the new"),
+    ])
+    assert notes.docs == ["- **x**: the admin guide covers the new search settings (#4)"]
+
+
+def test_a_cut_note_inside_a_reworded_full_note_is_dropped():
+    # #1906: the full note opens with words the cut one didn't have.
+    notes = rn.collect([
+        commit("docs(release): notes (#9)", "Upgrade-Note: the app now asks for a new scope, so users who "
+                                            "already consented to the app's scopes must accept it once"),
+        commit("fix(catalog): scope (#9)", "Upgrade-Note: users who already consented to the app's scopes must"),
+    ])
+    assert notes.upgrade == [
+        "- **release**: the app now asks for a new scope, so users who already consented to the app's "
+        "scopes must accept it once (#9)"
+    ]
+
+
+def test_a_short_note_inside_another_is_kept_unless_it_is_a_prefix():
+    notes = rn.collect([
+        commit("fix(a): long (#2)", "Upgrade-Note: before the upgrade, run alembic upgrade head"),
+        commit("fix(a): short (#1)", "Upgrade-Note: run alembic"),
+    ])
+    assert notes.upgrade == [
+        "- **a**: before the upgrade, run alembic upgrade head (#2)",
+        "- **a**: run alembic (#1)",
+    ]
+
+
+def test_two_different_notes_are_both_kept():
+    notes = rn.collect([
+        commit("fix(a): two (#2)", "Upgrade-Note: search falls back to memory"),
+        commit("fix(a): one (#1)", "Upgrade-Note: search uses Postgres by default"),
+    ])
+    assert notes.upgrade == [
+        "- **a**: search falls back to memory (#2)",
+        "- **a**: search uses Postgres by default (#1)",
+    ]
+
+
+def test_a_prefix_inside_a_word_is_not_a_cut_note():
+    notes = rn.collect([
+        commit("fix(a): long (#2)", "Upgrade-Note: roles are renamed"),
+        commit("fix(a): short (#1)", "Upgrade-Note: role"),
+    ])
+    assert notes.upgrade == ["- **a**: roles are renamed (#2)", "- **a**: role (#1)"]
+
+
+def test_a_prefix_of_another_kind_is_kept():
+    notes = rn.collect([
+        commit("feat(api)!: drop v1 (#3)", "BREAKING CHANGE: v1 is gone, use v2 for every client"),
+        commit("feat(api): warn (#2)", "Upgrade-Note: v1 is gone"),
+    ])
+    assert notes.upgrade == [
+        "- **BREAKING** **api**: v1 is gone, use v2 for every client (#3)",
+        "- **api**: v1 is gone (#2)",
+    ]
+
+
+def test_notes_differing_only_in_trailing_punctuation_are_one_note_on_the_oldest_commit():
+    notes = rn.collect([
+        commit("fix(b): again (#2)", "Upgrade-Note: run the migration first."),
+        commit("fix(a): first (#1)", "Upgrade-Note: run the migration first"),
+    ])
+    assert notes.upgrade == ["- **a**: run the migration first (#1)"]
+
+
 def test_breaking_and_upgrade_note_with_the_same_text_are_one_breaking_note():
     notes = rn.collect([
         commit("feat(api)!: drop v1 (#3)", "BREAKING CHANGE: v1 is gone"),

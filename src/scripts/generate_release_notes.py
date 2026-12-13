@@ -182,6 +182,68 @@ def _key(text: str) -> str:
     return " ".join(text.split()).casefold()
 
 
+_TRAILING_PUNCTUATION = " .,;:!?…"
+
+
+def _prefix_key(text: str) -> str:
+    """``_key`` without trailing punctuation: the form notes are compared in for prefixes."""
+    return _key(text).rstrip(_TRAILING_PUNCTUATION)
+
+
+def _at_word_boundaries(text: str, start: int, end: int) -> bool:
+    """True when ``text[start:end]`` neither starts nor ends inside a word."""
+    return (start == 0 or not text[start - 1].isalnum()) and (end == len(text) or not text[end].isalnum())
+
+
+def _is_strict_prefix(short: str, long: str) -> bool:
+    """True when ``short`` is a shorter start of ``long`` that ends at a word boundary."""
+    if not short or len(short) >= len(long) or not long.startswith(short):
+        return False
+    return _at_word_boundaries(long, 0, len(short))
+
+
+def _is_cut_copy(short: str, long: str) -> bool:
+    """True when ``short`` is a cut copy of ``long``: a strict prefix of it, or, from
+    ``_MIN_CONTAINED_KEY`` characters on, a part of it between word boundaries (the
+    full note may open with words the cut one didn't have, as #1906's does)."""
+    if _is_strict_prefix(short, long):
+        return True
+    if len(short) < _MIN_CONTAINED_KEY or len(short) >= len(long):
+        return False
+    start = long.find(short)
+    while start != -1:
+        if _at_word_boundaries(long, start, start + len(short)):
+            return True
+        start = long.find(short, start + 1)
+    return False
+
+
+def _without_prefix_notes(notes: Dict[str, "_Note"]) -> Dict[str, "_Note"]:
+    """Drop each note that is a cut copy of another note of the same kind.
+
+    A trailer whose wrapped lines weren't indented ends after its first line. Once
+    the author adds the full note in a later commit, the cut copy is a prefix of it
+    (or, when the full note was reworded at the start, a part of it), and a squash
+    body keeps both (nothing is force-pushed). Notes are compared without case,
+    runs of whitespace or trailing punctuation. Kinds stay apart: a breaking note
+    only drops a breaking copy, an upgrade note an upgrade copy. The longer note
+    stays as it is. Two notes that differ only in trailing punctuation are one
+    note, kept on the oldest commit (as an exact repeat is).
+    """
+    items = sorted(notes.items(), key=lambda item: item[1].age)  # oldest first
+    compared = [(_prefix_key(note.text), note.breaking) for _, note in items]
+    kept: Dict[str, _Note] = {}
+    for index, (key, note) in enumerate(items):
+        text, breaking = compared[index]
+        others = [(i, other) for i, (other, kind) in enumerate(compared) if i != index and kind == breaking]
+        if any(_is_cut_copy(text, other) for _i, other in others):
+            continue  # a cut copy of a longer note
+        if any(other == text for i, other in others if i < index):
+            continue  # the same note again, differing only in trailing punctuation
+        kept[key] = note
+    return kept
+
+
 def _written_by_hand(key: str, existing: List[str]) -> bool:
     if len(key) < _MIN_CONTAINED_KEY:
         return any(key == bullet for bullet in existing)
@@ -227,6 +289,8 @@ def collect(commits: List[Commit], existing: str = "") -> Notes:
                 target[key] = _Note(text, scope, pr, kind == BREAKING, age)
             elif kind == BREAKING:
                 note.breaking = True
+    upgrade = _without_prefix_notes(upgrade)
+    docs = _without_prefix_notes(docs)
 
     notes = Notes()
     for commit in commits:

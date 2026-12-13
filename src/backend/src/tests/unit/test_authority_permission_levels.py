@@ -468,6 +468,24 @@ def test_grant_migration_chains_on_the_current_head():
     assert migration.down_revision == "ak3_merge_ak2_s2"
 
 
+# A pre-ARF install's features (v1.1.0.1): the seeder writes every one of them on each row.
+_V110_FEATURES = (
+    'data-domains', 'data-products', 'data-contracts', 'datasets', 'data-catalog', 'teams',
+    'projects', 'business-glossary', 'semantic-models', 'term-mapping', 'compliance',
+    'process-workflows', 'estate-manager', 'master-data', 'security-features', 'entitlements',
+    'entitlements-sync', 'data-asset-reviews', 'catalog-commander', 'comments', 'access-grants',
+    'settings-data-product-types', 'settings-lifecycle-stage-groups',
+)
+
+
+def _seeded_row(migration, role, which=1):
+    """A role row as the v1.1 seeder stored it (``which``: 0 the code default, 1 settings.yaml)."""
+    if role == "Admin":
+        return {feature: "Admin" for feature in _V110_FEATURES}
+    seed = migration.SEEDED_DEFINITIONS[role][which]
+    return {feature: seed.get(feature, "None") for feature in _V110_FEATURES}
+
+
 @pytest.mark.parametrize("role, expected", [
     ("Admin", "Admin"),
     ("Data Governance Officer", "Admin"),
@@ -476,21 +494,92 @@ def test_grant_migration_chains_on_the_current_head():
     ("Data Producer", "Read-only"),
     ("Data Consumer", "Read-only"),
 ])
-def test_grant_migration_levels_per_role(role, expected):
+@pytest.mark.parametrize("which", [0, 1])
+def test_grant_migration_levels_per_seeded_role(role, expected, which):
     migration = _load_migration()
-    assert migration.grants_to_add(role, {}) == {FEATURE: expected}
-    assert migration.grants_to_add(role, None) == {FEATURE: expected}
+    row = _seeded_row(migration, role, which)
+    assert migration.grants_to_add(role, row) == {FEATURE: expected}
+    # The seeder wrote every feature, the new one at 'None' on a later start
+    assert migration.grants_to_add(role, {**row, FEATURE: "None"}) == {FEATURE: expected}
 
 
-def test_grant_migration_fills_only_where_the_role_has_no_level():
+# A pre-ARF v1.0.x install's features (v1.0.0 to v1.0.2): no datasets, settings-* or concept rows.
+_V10_FEATURES = (
+    'data-domains', 'data-products', 'data-contracts', 'data-catalog', 'teams', 'projects',
+    'business-glossary', 'semantic-models', 'term-mapping', 'compliance', 'process-workflows',
+    'estate-manager', 'master-data', 'security-features', 'entitlements', 'entitlements-sync',
+    'data-asset-reviews', 'catalog-commander', 'comments', 'access-grants',
+)
+
+
+@pytest.mark.parametrize("role, expected", [
+    ("Data Governance Officer", "Admin"),
+    ("Data Steward", "Read/Write"),
+    ("Data Producer", "Read-only"),
+])
+def test_grant_migration_reads_a_v1_0_code_default_row_as_seeded(role, expected):
+    """v1.0.x seeded these from the code default with access-grants at Read-only (#1294 review)."""
     migration = _load_migration()
-    # The key is present with 'None': the seeder writes every feature, so this is "no grant".
-    assert migration.grants_to_add("Data Steward", {FEATURE: "None"}) == {FEATURE: "Read/Write"}
-    # A level already granted (even a lower or higher one) is never overwritten.
-    assert migration.grants_to_add("Data Consumer", {FEATURE: "Read/Write"}) == {}
-    assert migration.grants_to_add("Data Governance Officer", {FEATURE: "Read-only"}) == {}
-    # Roles outside the default set get nothing.
-    assert migration.grants_to_add("Custom Role", {}) == {}
+    seed = migration._SEED_CODE_V10[role]
+    row = {feature: seed.get(feature, "None") for feature in _V10_FEATURES}
+    assert migration.grants_to_add(role, row) == {FEATURE: expected}
+    changed = {**row, "data-products": "Read-only" if row["data-products"] != "Read-only" else "None"}
+    assert migration.grants_to_add(role, changed) == {}
+
+
+def test_grant_migration_skips_a_row_an_admin_changed():
+    """Lars's decision (2026-12-13): the same rule as ODRL's v1, ab3 and ab4."""
+    migration = _load_migration()
+    steward = {**_seeded_row(migration, "Data Steward"), "data-products": "Read-only"}
+    assert migration.grants_to_add("Data Steward", steward) == {}
+    admin = {**_seeded_row(migration, "Admin"), "data-products": "Read/Write"}
+    assert migration.grants_to_add("Admin", admin) == {}
+    # A role outside the default set gets nothing; nor does an empty or partial row
+    assert migration.grants_to_add("Custom Role", _seeded_row(migration, "Data Consumer")) == {}
+    assert migration.grants_to_add("Data Consumer", {}) == {}
+    assert migration.grants_to_add("Data Consumer", None) == {}
+    assert migration.grants_to_add("Data Consumer", {"semantic-models": "Read-only"}) == {}
+
+
+def test_grant_migration_never_changes_a_level_already_set():
+    migration = _load_migration()
+    consumer = {**_seeded_row(migration, "Data Consumer"), FEATURE: "Read/Write"}
+    assert migration.grants_to_add("Data Consumer", consumer) == {}  # at or above: kept
+    dgo = {**_seeded_row(migration, "Data Governance Officer"), FEATURE: "Read-only"}
+    assert migration.grants_to_add("Data Governance Officer", dgo) == {}  # an admin's level
+    odd = {**_seeded_row(migration, "Data Steward"), FEATURE: {"level": "x"}}
+    assert migration.grants_to_add("Data Steward", odd) == {}  # not an access level
+
+
+@pytest.mark.parametrize("role, extra", [
+    # ab3 (#1937): the steward's compliance; ab4 (#1975): the concept features; ODRL's v1 / seed
+    ("Data Steward", {"compliance": "Read/Write", "semantic-models": "Read/Write",
+                      "term-mapping": "Read/Write", "access-policies": "Read/Write"}),
+    ("Data Governance Officer", {"semantic-models": "Admin", "term-mapping": "Admin",
+                                 "access-policies": "Admin"}),
+    ("Data Consumer", {"semantic-models": "Read-only", "access-policies": "None"}),
+    ("Data Producer", {"semantic-models": "Read-only", "access-policies": "None"}),
+    ("Security Officer", {"access-policies": "Admin"}),
+])
+def test_grant_migration_accepts_the_other_1_2_migrations_keys(role, extra):
+    """Whichever order Alembic runs ab3, ab4, v1 and ak4 in, a seeded row gets the grant."""
+    migration = _load_migration()
+    row = {**_seeded_row(migration, role), **extra}
+    assert migration.grants_to_add(role, row) == {FEATURE: migration._GRANTS[role]}
+    # ...but only at the levels they set
+    if role == "Data Steward":
+        assert migration.grants_to_add(role, {**row, "compliance": "Admin"}) == {}
+
+
+def test_grant_migration_reads_older_rows_as_seeded():
+    migration = _load_migration()
+    row = _seeded_row(migration, "Data Producer")
+    # 'None' for the two features that allowed it before 4849ee91; the legacy 'security' id
+    older = {**row, "process-workflows": "None", "access-grants": "None"}
+    assert migration.grants_to_add("Data Producer", older) == {FEATURE: "Read-only"}
+    so = _seeded_row(migration, "Security Officer")
+    so["security"] = so.pop("security-features")
+    assert migration.grants_to_add("Security Officer", so) == {FEATURE: "Read-only"}
 
 
 def test_new_install_defaults_match_the_migration():
@@ -729,21 +818,33 @@ def test_client_failure_payload_and_error_id_reuse():
 
 # -------------------------------------------- grant migration, run for real
 
+_STAMP = "2020-01-01 00:00:00"
+
+
 def _role_db():
     from sqlalchemy import create_engine, text
+    migration = _load_migration()
     engine = create_engine("sqlite://")
+    edited = {**_seeded_row(migration, "Data Steward"), "data-products": "Read-only"}
     with engine.begin() as conn:
-        conn.execute(text("CREATE TABLE app_roles (name TEXT PRIMARY KEY, feature_permissions TEXT)"))
+        conn.execute(text(
+            "CREATE TABLE app_roles (id TEXT PRIMARY KEY, name TEXT, feature_permissions TEXT, "
+            "updated_at TIMESTAMP)"
+        ))
         rows = [
-            ("Admin", None),
-            ("Data Governance Officer", "{}"),
-            ("Data Steward", '{"authority-resolution": "None", "data-domains": "Read/Write"}'),
-            ("Data Consumer", '{"authority-resolution": "Read/Write"}'),
-            ("Data Producer", None),
-            ("Custom Role", "{}"),
+            ("r-admin", "Admin", _seeded_row(migration, "Admin")),
+            ("r-dgo", "Data Governance Officer", _seeded_row(migration, "Data Governance Officer", 0)),
+            ("r-steward", "Data Steward", edited),
+            ("r-so", "Security Officer", _seeded_row(migration, "Security Officer")),
+            ("r-consumer", "Data Consumer", {**_seeded_row(migration, "Data Consumer"), FEATURE: "Read/Write"}),
+            ("r-producer", "Data Producer", {**_seeded_row(migration, "Data Producer"), FEATURE: "None"}),
+            ("r-custom", "Custom Role", {}),
+            ("r-empty", "Data Producer", None),
         ]
-        for name, perms in rows:
-            conn.execute(text("INSERT INTO app_roles VALUES (:n, :p)"), {"n": name, "p": perms})
+        for role_id, name, perms in rows:
+            conn.execute(text("INSERT INTO app_roles VALUES (:i, :n, :p, :u)"), {
+                "i": role_id, "n": name, "p": json.dumps(perms) if perms is not None else None, "u": _STAMP,
+            })
     return engine
 
 
@@ -757,25 +858,41 @@ def _run_migration(engine, step_name):
 
 
 def _role_perms(engine):
-    import json
     from sqlalchemy import text
     with engine.connect() as conn:
-        return {name: json.loads(raw) if raw else None for name, raw in conn.execute(
-            text("SELECT name, feature_permissions FROM app_roles")).fetchall()}
+        return {role_id: json.loads(raw) if raw else None for role_id, raw in conn.execute(
+            text("SELECT id, feature_permissions FROM app_roles")).fetchall()}
 
 
-def test_grant_migration_upgrade_changes_only_what_it_should():
+def _stamps(engine):
+    from sqlalchemy import text
+    with engine.connect() as conn:
+        return {role_id: str(stamp) for role_id, stamp in conn.execute(
+            text("SELECT id, updated_at FROM app_roles")).fetchall()}
+
+
+def test_grant_migration_upgrade_changes_only_seeded_rows(caplog):
+    import logging
     engine = _role_db()
-    _run_migration(engine, "upgrade")
-    perms = _role_perms(engine)
-    assert perms["Admin"] == {FEATURE: "Admin"}
-    assert perms["Data Governance Officer"] == {FEATURE: "Admin"}
-    # 'None' counts as no grant: filled. Other features on the role are kept.
-    assert perms["Data Steward"] == {"authority-resolution": "Read/Write", "data-domains": "Read/Write"}
-    # A real grant is never lowered.
-    assert perms["Data Consumer"] == {FEATURE: "Read/Write"}
-    assert perms["Data Producer"] == {FEATURE: "Read-only"}
-    assert perms["Custom Role"] == {}  # not in the default set: untouched
+    before = _role_perms(engine)
+    with caplog.at_level(logging.WARNING, logger="alembic.runtime.migration"):
+        _run_migration(engine, "upgrade")
+    perms, stamps = _role_perms(engine), _stamps(engine)
+
+    for role_id, level in (("r-admin", "Admin"), ("r-dgo", "Admin"), ("r-so", "Read-only"),
+                           ("r-producer", "Read-only")):
+        assert perms[role_id] == {**before[role_id], FEATURE: level}, role_id
+        assert stamps[role_id] != _STAMP, role_id  # stamped like a role edit
+    # The admin-edited Steward row is left alone, with a warning telling how to grant it
+    assert perms["r-steward"] == before["r-steward"] and FEATURE not in perms["r-steward"]
+    assert stamps["r-steward"] == _STAMP
+    assert "Data Steward role r-steward doesn't match a seeded definition" in caplog.text
+    assert "set Authority Resolution to Read/Write" in caplog.text
+    # A real grant is never lowered, a custom role is untouched, an empty row is reported
+    assert perms["r-consumer"] == before["r-consumer"] and stamps["r-consumer"] == _STAMP
+    assert perms["r-custom"] == {} and stamps["r-custom"] == _STAMP
+    assert perms["r-empty"] is None
+    assert "Data Producer role r-empty: feature permissions are empty" in caplog.text
 
 
 def test_grant_migration_upgrade_is_idempotent():
@@ -788,13 +905,14 @@ def test_grant_migration_upgrade_is_idempotent():
 
 def test_grant_migration_downgrade_removes_only_its_own_levels():
     engine = _role_db()
+    before = _role_perms(engine)
     _run_migration(engine, "upgrade")
     _run_migration(engine, "downgrade")
     perms = _role_perms(engine)
-    assert FEATURE not in perms["Data Governance Officer"]
-    assert perms["Data Steward"] == {"data-domains": "Read/Write"}
+    assert FEATURE not in perms["r-dgo"] and FEATURE not in perms["r-so"]
+    assert perms["r-steward"] == before["r-steward"]
     # The Consumer's Read/Write was not set by this migration: kept.
-    assert perms["Data Consumer"] == {FEATURE: "Read/Write"}
+    assert perms["r-consumer"] == {**before["r-consumer"]}
 
 
 def _user(email, groups=None):

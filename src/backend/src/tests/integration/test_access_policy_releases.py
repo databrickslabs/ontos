@@ -287,7 +287,11 @@ def test_applying_a_release_keeps_delivered_releases_confirmable(policies, rm, d
     rm.deliver(db_session, draft.id, ADMIN, Delivery([DeliveryMode.DIRECT], FakeGrants()))
     db_session.refresh(delivered)
     assert delivered.status == "delivered"
-    assert rm.confirm_applied(db_session, delivered.id, ADMIN).status == "applied"
+    # ...but confirming it now would roll the ledger back to its older plan: refused. It can still be discarded.
+    with pytest.raises(AccessPolicyError) as e:
+        rm.confirm_applied(db_session, delivered.id, ADMIN)
+    assert e.value.status_code == 409
+    assert rm.change_status(db_session, delivered.id, "discarded", ADMIN).status == "discarded"
 
 
 def test_revoke_expired_ships_newly_expired_grants_despite_pending_delivered_revocation(policies, rm, db_session: Session):
@@ -319,3 +323,93 @@ def test_manual_delivery_does_not_commit_the_request(policies, rm, db_session: S
     r = rm.deliver(db_session, release.id, ADMIN, svc)
     assert r.status == "delivered" and commits == []
     assert r.delivery_results[-1]["results"][0]["success"] is True
+
+
+# ------------------------------------------------------------ stale sources, SoD on the last editor, ledger order
+
+EDITOR = "editor@example.com"
+OTHER_RULE = {"permission": [{"target": "uc:other", "action": "read", "assignee": "group:x"}]}
+
+
+def test_stale_source_policy_blocks_approval(policies, rm, db_session: Session):
+    p = _active_policy(policies, db_session, SALES)
+    r = rm.create_release(db_session, "uc", AUTHOR)
+    rm.change_status(db_session, r.id, "under_review", AUTHOR)
+    policies.change_status(db_session, KIND_POLICY, p.id, "deprecated", AUTHOR)
+    with pytest.raises(AccessPolicyError) as e:
+        rm.change_status(db_session, r.id, "approved", APPROVER)
+    assert e.value.status_code == 409 and "no longer active" in str(e.value)
+
+
+def test_stale_source_policy_blocks_first_and_re_delivery(policies, rm, db_session: Session):
+    p = _active_policy(policies, db_session, SALES)
+    approved = _approved_release(rm, db_session)
+    policies.change_status(db_session, KIND_POLICY, p.id, "deprecated", AUTHOR)
+    with pytest.raises(AccessPolicyError) as e:
+        rm.deliver(db_session, approved.id, ADMIN, Delivery([DeliveryMode.INDIRECT], git=FakeGit()))
+    assert e.value.status_code == 409 and approved.status == "approved"
+
+    # Re-delivery: a release delivered while its source was still in force is refused once it isn't.
+    policies.change_status(db_session, KIND_POLICY, p.id, "active", AUTHOR)
+    git = FakeGit()
+    delivered = rm.deliver(db_session, approved.id, ADMIN, Delivery([DeliveryMode.INDIRECT], git=git))
+    assert delivered.status == "delivered"
+    policies.change_status(db_session, KIND_POLICY, p.id, "deprecated", AUTHOR)
+    with pytest.raises(AccessPolicyError) as e:
+        rm.deliver(db_session, delivered.id, ADMIN, Delivery([DeliveryMode.INDIRECT], git=FakeGit()))
+    assert e.value.status_code == 409 and len(git.saved) == 1
+
+
+def test_last_recompiler_cannot_approve_but_an_admin_may(policies, rm, db_session: Session):
+    _active_policy(policies, db_session, SALES)
+    r = rm.create_release(db_session, "uc", AUTHOR)
+    rm.recompile(db_session, r.id, EDITOR)
+    rm.change_status(db_session, r.id, "under_review", AUTHOR)
+    with pytest.raises(AccessPolicyError) as e:
+        rm.change_status(db_session, r.id, "approved", EDITOR)
+    assert e.value.status_code == 403
+    assert rm.change_status(db_session, r.id, "approved", EDITOR, is_admin=True).approved_by == EDITOR
+
+
+def test_older_delivered_release_cannot_roll_the_ledger_back(policies, rm, db_session: Session):
+    _active_policy(policies, db_session, SALES)
+    old = rm.deliver(db_session, _approved_release(rm, db_session).id, ADMIN, Delivery([DeliveryMode.INDIRECT], git=FakeGit()))
+    _active_policy(policies, db_session, OTHER_RULE, name="Other")
+    newer = rm.create_release(db_session, "uc", AUTHOR)
+    rm.change_status(db_session, newer.id, "under_review", AUTHOR)
+    rm.change_status(db_session, newer.id, "approved", APPROVER)
+    rm.deliver(db_session, newer.id, ADMIN, Delivery([DeliveryMode.DIRECT], FakeGrants()))
+    with pytest.raises(AccessPolicyError) as e:
+        rm.confirm_applied(db_session, old.id, ADMIN)
+    assert e.value.status_code == 409
+    with pytest.raises(AccessPolicyError) as e:
+        rm.deliver(db_session, old.id, ADMIN, Delivery([DeliveryMode.INDIRECT], git=FakeGit()))
+    assert e.value.status_code == 409
+    assert {x["securable_name"] for x in rm.ledger(db_session, "uc")} >= {"other", "main.sales.orders"}
+
+
+class RefusedRevokes(FakeGrants):
+    def apply_revoke(self, data, dry_run=False):
+        self.calls.append(("revoke", data["principal"], data["securable_name"], tuple(data["privileges"])))
+        return {"success": False, "error": "PERMISSION_DENIED"}
+
+
+def test_overtaken_failed_revocation_does_not_block_the_expiry_sweep(policies, rm, db_session: Session):
+    _active_policy(policies, db_session, {"permission": [{
+        "target": "uc:main.sales", "action": "read", "assignee": "group:temps",
+        "constraint": [{"leftOperand": "dateTime", "operator": "lteq", "rightOperand": "2099-01-01T00:00:00Z"}]}]})
+    rm.deliver(db_session, _approved_release(rm, db_session).id, ADMIN, Delivery([DeliveryMode.DIRECT], FakeGrants()))
+    later = datetime(2099, 1, 2, tzinfo=timezone.utc)
+    broken = RefusedRevokes()
+    failed = rm.revoke_expired(db_session, "uc", "system", Delivery([DeliveryMode.DIRECT], broken), now=later)
+    assert failed.status == "failed"
+    _active_policy(policies, db_session, OTHER_RULE, name="Other")
+    newer = rm.create_release(db_session, "uc", AUTHOR)
+    rm.change_status(db_session, newer.id, "under_review", AUTHOR)
+    rm.change_status(db_session, newer.id, "approved", APPROVER)
+    rm.deliver(db_session, newer.id, ADMIN, Delivery([DeliveryMode.DIRECT], FakeGrants()))
+    db_session.refresh(failed)
+    assert failed.status == "failed"
+    # The overtaken revocation is left alone; the sweep still ships the expired grants in a release of its own.
+    sweep = rm.revoke_expired(db_session, "uc", "system", Delivery([DeliveryMode.DIRECT], FakeGrants()), now=later)
+    assert sweep.id != failed.id and sweep.status == "applied"

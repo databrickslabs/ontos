@@ -265,3 +265,21 @@ def test_a_set_inheriting_an_active_offer_gets_no_grant_from_the_offer():
     plan = _compile(offer, child)
     assert plan.entitlements == []
 
+
+
+def test_prohibition_matching_no_uc_securable_blocks_the_release():
+    for target in ("uc:*", "urn:x:thing"):
+        plan = _compile(_policy({"prohibition": [{"target": target, "action": "read", "assignee": "group:analysts"}]}))
+        assert plan.has_errors and any(i.code == "prohibition_matches_nothing" for i in plan.issues), target
+
+
+def test_catalog_wildcard_prohibition_is_an_enforced_catalog_deny():
+    plan = _compile(_policy({"prohibition": [{"target": "uc:main.*", "action": "read", "assignee": "group:analysts"}]}))
+    assert not plan.has_errors and plan.entitlements == []
+
+
+def test_manage_grant_is_flagged_like_use():
+    plan = _compile(_policy({"permission": [{"target": "uc:main.s.t", "action": "ontos:manage", "assignee": "group:g"}]}))
+    grants = uc.build_grants(plan)
+    assert {g.privilege for g in grants} >= {"MANAGE"}
+    assert any(i.code == "manage_grant" and i.severity == "warning" for i in plan.issues)

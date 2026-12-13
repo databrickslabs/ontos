@@ -289,7 +289,7 @@ def canonical_securable(ref: str) -> Optional[str]:
     if name.endswith(".*"):
         name = name[:-2]
     parts = [p for p in name.split(".") if p]
-    if not parts or len(parts) > 3:
+    if not parts or len(parts) > 3 or any("*" in p for p in parts):
         return None
     return odrl.UC_PREFIX + ".".join(p.lower() for p in parts)
 
@@ -565,6 +565,12 @@ def _compile_prohibition(rule: Dict[str, Any], src: RuleRef, conflict: str, part
             plan.issue(SEVERITY_ERROR, "prohibition_inexact",
                        f"{src.label()}: {what} — {reason}; a prohibition must be exact to be enforced", src)
     if party.inexact or asset.inexact:
+        return None
+    if not asset.securables:
+        # Fail closed: a deny that matches no Unity Catalog securable (non-platform or malformed target) protects nothing.
+        what = ", ".join(sorted(asset.foreign)) or "its target"
+        plan.issue(SEVERITY_ERROR, "prohibition_matches_nothing",
+                   f"{src.label()}: {what} names no Unity Catalog securable — the prohibition would deny nothing", src)
         return None
     return _Prohibition(party, action, set(asset.securables), src, conflict, scheduled)
 

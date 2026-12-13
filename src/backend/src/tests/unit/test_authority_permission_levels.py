@@ -705,7 +705,8 @@ def test_resolve_route_lets_read_only_resolve_only_as_the_caller(monkeypatch):
 
     # Blank actor becomes the caller's email (the same rule as the #1780 self dry-run).
     assert _resolve_as(monkeypatch, {RO}, actor=None)["actor"] == "ro@x"
-    assert _resolve_as(monkeypatch, {RO}, actor="RO@X")["actor"] == "RO@X"
+    # A named self is matched case-insensitively and comes back as the canonical identity.
+    assert _resolve_as(monkeypatch, {RO}, actor="RO@X")["actor"] == "ro@x"
 
     with pytest.raises(HTTPException) as exc:
         _resolve_as(monkeypatch, {RO}, actor="someone.else@x")
@@ -971,3 +972,142 @@ def _basis_gate_off(db_session):
     from src.db_models.app_settings import AppSettingDb as _AppSettingDb
     db_session.add(_AppSettingDb(key="authority_basis_enforcement", value="off"))
     db_session.commit()
+
+
+@pytest.fixture(autouse=True)
+def _allow_the_test_evidence_catalog(monkeypatch):
+    """The evidence fixtures read the table c.s.t; the catalog allow-list (empty by default) is set here."""
+    from src.controller.authority_resolution_manager import AuthorityResolutionManager as _M
+    # Set only where the branch has the allow-list; the attribute is absent from the shared-schema lineage.
+    monkeypatch.setattr(_M, "evidence_allowed_catalogs", staticmethod(lambda db: ["c"]), raising=False)
+
+
+# ------------------------------------------- one self-actor rule (#1294 round 2)
+
+def _who(email=None, username=None):
+    from types import SimpleNamespace
+    return SimpleNamespace(email=email, username=username, user=username or email, groups=[])
+
+
+def test_resolve_actor_is_the_caller_below_use_and_anyone_at_use():
+    from src.controller.authority_resolution_manager import (
+        AuthorityInvalidError, AuthorityPermissionError, resolve_actor,
+    )
+    ro = _who("ro@x", "ro-user")
+    assert resolve_actor(ro, None, may_use=False) == "ro@x"
+    assert resolve_actor(ro, "  ", may_use=False) == "ro@x"
+    assert resolve_actor(ro, "RO@X", may_use=False) == "ro@x"
+    assert resolve_actor(ro, "ro-USER", may_use=False) == "ro@x"
+    with pytest.raises(AuthorityPermissionError) as exc:
+        resolve_actor(ro, "someone@x", may_use=False)
+    assert exc.value.params["required_level"] == "Use"
+    assert resolve_actor(ro, "someone@x", may_use=True) == "someone@x"
+    assert resolve_actor(ro, None, may_use=True) is None
+    with pytest.raises(AuthorityInvalidError):
+        resolve_actor(ro, 123, may_use=True)
+    with pytest.raises(AuthorityInvalidError):
+        resolve_actor(ro, ["x"], may_use=False)
+
+
+def test_a_username_only_caller_resolves_as_the_username_not_needs_use():
+    from src.controller.authority_resolution_manager import resolve_actor, AuthorityPermissionError
+    bare = _who(None, "ro-user")
+    assert resolve_actor(bare, None, may_use=False) == "ro-user"
+    assert resolve_actor(bare, "RO-USER", may_use=False) == "ro-user"
+    with pytest.raises(AuthorityPermissionError):
+        resolve_actor(bare, "someone", may_use=False)
+    with pytest.raises(AuthorityPermissionError):
+        resolve_actor(_who(None, None), None, may_use=False)
+
+
+def test_use_is_granted_only_with_a_token_that_grants_it():
+    from src.tools.authority_resolution import _use_granted
+    from src.tools.base import ToolCaller, ToolContext
+
+    def ctx(level, scopes):
+        caller = ToolCaller(email="rw@x", auth_path="t", permissions={FEATURE: level}, token_scopes=scopes)
+        return ToolContext(db=None, settings=MagicMock(), caller=caller)
+
+    assert _use_granted(ctx(RW, ("authority:read",))) is False
+    assert _use_granted(ctx(RW, ("search:read",))) is False
+    assert _use_granted(ctx(RW, ("authority:use",))) is True
+    assert _use_granted(ctx(RW, ("authority:write",))) is True
+    assert _use_granted(ctx(RW, ("authority:*",))) is True
+    assert _use_granted(ctx(RW, None)) is True            # UI / Ask Ontos: no token
+    assert _use_granted(ctx(RO, ("authority:use",))) is False
+    assert _use_granted(ctx(USE, ("authority:read",))) is False
+
+
+def test_a_read_write_user_on_a_read_scoped_token_cannot_resolve_for_others(db_session, inline_threadpool):
+    from src.tools.authority_resolution import ResolveAuthorityTool
+    from src.tools.base import ToolCaller, ToolContext
+    mgr = AuthorityResolutionManager()
+    rel = _active_ar(mgr, db_session, "levels-read-token")
+    caller = ToolCaller(email="rw@x", auth_path="t", permissions={FEATURE: RW}, token_scopes=("authority:read",))
+    ctx = ToolContext(db=db_session, settings=MagicMock(), caller=caller)
+    refused = asyncio.run(ResolveAuthorityTool().execute(ctx, ar_id=rel.id, actor_identity="a@x"))
+    assert refused.success is False and refused.error_code == "authority_permission_denied"
+    self_ok = asyncio.run(ResolveAuthorityTool().execute(ctx, ar_id=rel.id, actor_identity="rw@x"))
+    assert self_ok.success
+
+
+def test_a_non_text_actor_is_a_coded_failure_not_a_crash(db_session, inline_threadpool):
+    from src.tools.authority_resolution import ResolveAuthorityTool
+    mgr = AuthorityResolutionManager()
+    rel = _active_ar(mgr, db_session, "levels-int-actor")
+    out = asyncio.run(ResolveAuthorityTool().execute(_ctx(db_session, _caller(USE, "u@x")),
+                                                     ar_id=rel.id, actor_identity=123))
+    assert out.success is False and out.error_code == "authority_invalid"
+
+
+def test_a_username_only_mcp_caller_resolves_as_itself(db_session, inline_threadpool):
+    from src.tools.authority_resolution import ResolveAuthorityTool
+    from src.tools.base import ToolCaller
+    mgr = AuthorityResolutionManager()
+    rel = _active_ar(mgr, db_session, "levels-username-only")
+    caller = ToolCaller(email=None, username="ro-user", auth_path="t", permissions={FEATURE: RO})
+    out = asyncio.run(ResolveAuthorityTool().execute(_ctx(db_session, caller), ar_id=rel.id))
+    assert out.success
+    refused = asyncio.run(ResolveAuthorityTool().execute(_ctx(db_session, caller), ar_id=rel.id,
+                                                          actor_identity="someone"))
+    assert refused.success is False and refused.error_code == "authority_permission_denied"
+
+
+def test_scope_authority_read_is_implied_by_use_and_write():
+    from src.tools.caller import scope_allows
+    assert scope_allows("authority:read", (), ["authority:use"]) is True
+    assert scope_allows("authority:read", (), ["authority:write"]) is True
+    assert scope_allows("authority:read", (), ["authority:*"]) is True
+    assert scope_allows("authority:read", (), ["search:read"]) is False
+    assert scope_allows("authority:read", (), []) is False
+    # resolve_authority also takes authority:use on its own; the read tools take it through the implication.
+    assert scope_allows("authority:read", ("authority:use",), ["authority:use"]) is True
+
+
+def test_concept_lookup_route_dry_run_is_self_only_below_use(monkeypatch):
+    import src.routes.authority_resolution_routes as routes
+    from fastapi import HTTPException
+    from src.models.authority_resolution import FindAuthorityForConceptRequest
+
+    seen = {}
+
+    def spy(db, concept, context, domains, request, **kwargs):
+        seen["actor"] = request.get("actor_identity")
+        return {"resolved": None}
+
+    monkeypatch.setattr(routes.manager, "find_authority_for_concept", spy)
+    monkeypatch.setattr(routes, "_may", lambda req, user, am, fid, level: level == RO)
+    user = _route_user("ro@x")
+    payload = FindAuthorityForConceptRequest(concept_iri="urn:c", request={"actor_identity": "a@x"})
+    with pytest.raises(HTTPException) as exc:
+        routes.resolve_by_concept(db=None, request=MagicMock(), payload=payload, user=user, auth_manager=None)
+    assert exc.value.status_code == 403 and exc.value.detail["params"]["required_level"] == "Use"
+
+    payload = FindAuthorityForConceptRequest(concept_iri="urn:c", request={})
+    routes.resolve_by_concept(db=None, request=MagicMock(), payload=payload, user=user, auth_manager=None)
+    assert seen["actor"] == "ro@x"
+
+    monkeypatch.setattr(routes, "_may", lambda req, user, am, fid, level: True)
+    payload = FindAuthorityForConceptRequest(concept_iri="urn:c", request={"actor_identity": "a@x"})
+    routes.resolve_by_concept(db=None, request=MagicMock(), payload=payload, user=user, auth_manager=None)
+    assert seen["actor"] == "a@x"

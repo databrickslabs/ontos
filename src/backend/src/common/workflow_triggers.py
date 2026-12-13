@@ -7,6 +7,7 @@ and executing matching workflows when events occur.
 
 from contextlib import contextmanager
 from dataclasses import dataclass
+from datetime import timedelta
 from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple
 from sqlalchemy.orm import Session
 
@@ -493,28 +494,52 @@ class TriggerRegistry:
             entity_data=entity_data,
             entity_version=entity_version,
         )
+        from src.repositories.process_workflows_repository import OpenGateRunExistsError
+
         executor = self._get_workflow_executor()
         executions: List[WorkflowExecution] = []
         gate_errors: List[Tuple[ProcessWorkflow, Exception]] = []
         for workflow in gates:
             try:
                 with _workflow_savepoint(self._db):
+                    digest = publish_gate_digest(workflow)
                     earlier = _reusable_publish_gate_run(
                         self._db, workflow.id, entity_type.value, str(entity_id), entity_version,
+                        digest,
                     )
                     if earlier is not None:
                         executions.append(executor._db_to_model(earlier, workflow.name))
                         continue
-                    execution = executor.execute_workflow(
-                        workflow=workflow,
-                        entity=entity_data or {},
-                        entity_type=entity_type.value,
-                        entity_id=entity_id,
-                        entity_name=entity_name,
-                        user_email=user_email,
-                        trigger_context=trigger_context,
-                        blocking=True,
+                    _close_superseded_gate_runs(
+                        self._db, workflow.id, entity_type.value, str(entity_id), entity_version,
+                        digest, closed_by=user_email,
                     )
+                    try:
+                        execution = executor.execute_workflow(
+                            workflow=workflow,
+                            entity=entity_data or {},
+                            entity_type=entity_type.value,
+                            entity_id=entity_id,
+                            entity_name=entity_name,
+                            user_email=user_email,
+                            trigger_context=trigger_context.model_copy(
+                                update={'gate_digest': digest},
+                            ),
+                            blocking=True,
+                        )
+                    except OpenGateRunExistsError as conflict:
+                        # A concurrent publication started its run first: reuse that one
+                        # (one run, one approval request)
+                        current = _open_publish_gate_run(self._db, workflow.id, conflict.gate_key)
+                        if current is None:
+                            raise
+                        logger.info(
+                            f"before_publish gate '{workflow.name}' for {entity_type.value} "
+                            f"'{entity_id}' version {entity_version!r}: reusing the open run "
+                            f"{current.id} a concurrent publication started"
+                        )
+                        executions.append(executor._db_to_model(current, workflow.name))
+                        continue
                 executions.append(execution)
                 logger.info(
                     f"before_publish gate '{workflow.name}' for {entity_type.value} "
@@ -1824,16 +1849,49 @@ def run_status_gates(
 _REUSED_GATE_RUN_STATUSES = (ExecutionStatus.SUCCEEDED.value, ExecutionStatus.PAUSED.value)
 
 
-def _reusable_publish_gate_run(
-    db: Session, workflow_id: str, entity_type: str, entity_id: str, version: Optional[str],
-) -> Optional[Any]:
-    """The ``before_publish`` run of ``workflow_id`` to reuse for this entity and version.
+# A gate run still pending or running after this long is left over from a crash
+# (gate runs run inline, within the publish request): it no longer counts as open
+_STALE_GATE_RUN_AFTER = timedelta(minutes=15)
 
-    A succeeded run first, else a paused one (the newest of either); None when
-    there is neither. The run's entity, trigger and version are in its stored
-    trigger context (JSON); version ``None`` matches runs stored without one.
-    Only succeeded and paused runs are read, so failed runs piling up don't
-    slow a publication down.
+
+def publish_gate_digest(workflow: ProcessWorkflow) -> str:
+    """The digest of a ``before_publish`` gate's definition, stored on each of its runs.
+
+    Its steps: their ids, types, configuration and links, in order. A run counts
+    for a publication only while the gate's digest is still the one it ran
+    (``gate_digest``): editing what the gate checks or who approves it makes
+    earlier runs, approvals included, count no more. The name, description,
+    scope, ``on_error``, being active and the designer's layout don't count.
+    """
+    import hashlib
+    import json
+
+    steps = sorted(workflow.steps or [], key=lambda st: (st.order, st.step_id))
+    body = [
+        {
+            'step_id': st.step_id,
+            'step_type': getattr(st.step_type, 'value', st.step_type),
+            'config': st.config or {},
+            'on_pass': st.on_pass,
+            'on_fail': st.on_fail,
+        }
+        for st in steps
+    ]
+    return hashlib.sha256(
+        json.dumps(body, sort_keys=True, default=str).encode('utf-8'),
+    ).hexdigest()
+
+
+def _publish_gate_runs(
+    db: Session, workflow_id: str, entity_type: str, entity_id: str, version: Optional[str],
+    statuses: Tuple[str, ...],
+) -> List[Tuple[Any, Dict[str, Any]]]:
+    """The ``before_publish`` runs of ``workflow_id`` for this entity and version, newest
+    first, with their trigger contexts.
+
+    The run's entity, trigger and version are in its stored trigger context (JSON);
+    version ``None`` matches runs stored without one. Only runs in ``statuses`` are
+    read, so failed runs piling up don't slow a publication down.
     """
     import json
     from src.db_models.process_workflows import WorkflowExecutionDb
@@ -1842,14 +1900,14 @@ def _reusable_publish_gate_run(
         db.query(WorkflowExecutionDb)
         .filter(
             WorkflowExecutionDb.workflow_id == workflow_id,
-            WorkflowExecutionDb.status.in_(_REUSED_GATE_RUN_STATUSES),
+            WorkflowExecutionDb.status.in_(statuses),
             # Narrows the rows to parse; the JSON decides
             WorkflowExecutionDb.trigger_context.contains(entity_id),
         )
-        .order_by(WorkflowExecutionDb.started_at.desc())
+        .order_by(WorkflowExecutionDb.started_at.desc(), WorkflowExecutionDb.id.desc())
         .all()
     )
-    rows.sort(key=lambda r: _REUSED_GATE_RUN_STATUSES.index(r.status))  # stable: newest first
+    runs = []
     for row in rows:
         try:
             context = json.loads(row.trigger_context or '{}')
@@ -1863,8 +1921,112 @@ def _reusable_publish_gate_run(
             and str(context.get('entity_id')) == entity_id
             and context.get('entity_version') == version
         ):
-            return row
-    return None
+            runs.append((row, context))
+    return runs
+
+
+def _reusable_publish_gate_run(
+    db: Session, workflow_id: str, entity_type: str, entity_id: str, version: Optional[str],
+    digest: Optional[str] = None,
+) -> Optional[Any]:
+    """The ``before_publish`` run of ``workflow_id`` to reuse for this entity and version.
+
+    A succeeded run first, else a paused one (the newest of either); None when
+    there is neither. Only a run of the gate's current definition counts: its
+    stored ``gate_digest`` is ``digest`` (``publish_gate_digest``). A run of an
+    earlier definition, or one stored before runs had a digest, doesn't.
+    """
+    runs = [
+        row for row, context in _publish_gate_runs(
+            db, workflow_id, entity_type, entity_id, version, _REUSED_GATE_RUN_STATUSES,
+        )
+        if context.get('gate_digest') == digest
+    ]
+    runs.sort(key=lambda r: _REUSED_GATE_RUN_STATUSES.index(r.status))  # stable: newest first
+    return runs[0] if runs else None
+
+
+def _close_superseded_gate_runs(
+    db: Session, workflow_id: str, entity_type: str, entity_id: str, version: Optional[str],
+    digest: str, *, closed_by: Optional[str],
+) -> List[str]:
+    """End the open runs of a gate for this entity and version that a new run replaces.
+
+    The gate allows one open run per entity and version (``uq_wf_exec_open_gate_run``),
+    so before a new one starts:
+
+    - a paused run of an earlier definition of the gate (its digest differs) is
+      cancelled, without its ``on_fail``, and its open approval requests are marked
+      handled (``superseded``): approving it would no longer let the version through;
+    - a run still pending or running after ``_STALE_GATE_RUN_AFTER`` (left over
+      from a crash) is failed.
+
+    A pending or running run younger than that is a publication's run in progress:
+    it is left alone (a new run then conflicts with it and reuses it). Flushed, not
+    committed. Returns the ids of the runs ended.
+    """
+    import json
+    from datetime import timezone as _tz
+    from src.common.timestamps import utc_now
+    from src.common.workflow_approvals import open_execution_approvals
+    from src.db_models.process_workflows import OPEN_GATE_RUN_STATUSES
+
+    now = utc_now()
+    ended: List[str] = []
+    for row, context in _publish_gate_runs(
+        db, workflow_id, entity_type, entity_id, version, OPEN_GATE_RUN_STATUSES,
+    ):
+        if row.status == ExecutionStatus.PAUSED.value:
+            if context.get('gate_digest') == digest:
+                continue
+            row.status = ExecutionStatus.CANCELLED.value
+            row.error_message = 'Superseded: the gate was edited after this run started'
+            for notification in open_execution_approvals(db, row.id):
+                try:
+                    payload = json.loads(notification.action_payload or '{}')
+                except (TypeError, ValueError):
+                    continue
+                if not isinstance(payload, dict) or payload.get('execution_id') != row.id:
+                    continue
+                payload.update({
+                    'handled': True, 'decision': 'superseded', 'handled_by': closed_by,
+                    'handled_at': now.isoformat(),
+                })
+                notification.action_payload = json.dumps(payload)
+                notification.read = True
+        else:
+            started = row.started_at
+            if started is not None and started.tzinfo is None:
+                started = started.replace(tzinfo=_tz.utc)  # SQLite keeps no zone
+            if started is not None and now - started < _STALE_GATE_RUN_AFTER:
+                continue
+            row.status = ExecutionStatus.FAILED.value
+            row.error_message = 'Stale: the gate run did not finish'
+        row.finished_at = now
+        ended.append(row.id)
+    if ended:
+        db.flush()
+        logger.info(
+            f"Ended {len(ended)} superseded or stale before_publish run(s) of workflow "
+            f"{workflow_id} for {entity_type} '{entity_id}' version {version!r}: {ended}"
+        )
+    return ended
+
+
+def _open_publish_gate_run(db: Session, workflow_id: str, gate_key: str) -> Optional[Any]:
+    """The open run of a gate with this ``gate_key`` (the one a new run conflicted with)."""
+    from src.db_models.process_workflows import OPEN_GATE_RUN_STATUSES, WorkflowExecutionDb
+
+    return (
+        db.query(WorkflowExecutionDb)
+        .filter(
+            WorkflowExecutionDb.workflow_id == workflow_id,
+            WorkflowExecutionDb.gate_key == gate_key,
+            WorkflowExecutionDb.status.in_(OPEN_GATE_RUN_STATUSES),
+        )
+        .populate_existing()
+        .first()
+    )
 
 
 def _publish_gate_applies(

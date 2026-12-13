@@ -11,7 +11,7 @@ from datetime import datetime, timezone
 
 from sqlalchemy import (
     event, inspect, text, Column, String, Text, Boolean, Integer, ForeignKey, func, TIMESTAMP,
-    Float,
+    Float, Index,
 )
 from sqlalchemy.orm import relationship
 
@@ -159,6 +159,19 @@ class WorkflowStepDb(Base):
         return f"<WorkflowStepDb(id='{self.id}', step_id='{self.step_id}', type='{self.step_type}')>"
 
 
+# The runs ``uq_wf_exec_open_gate_run`` keeps to one per gate and key: those not ended
+# yet (the statuses of ``ExecutionStatus``). Migration t4 builds the same index.
+OPEN_GATE_RUN_STATUSES = ('pending', 'running', 'paused')
+OPEN_GATE_RUN_PREDICATE = (
+    "gate_key IS NOT NULL AND status IN ('pending', 'running', 'paused')"
+)
+
+
+def publish_gate_run_key(entity_type, entity_id, entity_version) -> str:
+    """The ``gate_key`` of a before_publish run: the entity and the version it is for."""
+    return json.dumps([str(entity_type), str(entity_id), entity_version])
+
+
 class WorkflowExecutionDb(Base):
     """Store workflow execution history."""
     __tablename__ = 'workflow_executions'
@@ -192,6 +205,20 @@ class WorkflowExecutionDb(Base):
     
     # Who triggered it
     triggered_by = Column(String(255), nullable=True)
+
+    # A before_publish gate run (#996): the entity and version it is for
+    # (``publish_gate_run_key``), None for every other run. At most one open run
+    # per gate and key (``uq_wf_exec_open_gate_run``), so two publications at
+    # the same time can't both start one.
+    gate_key = Column(String(512), nullable=True)
+
+    __table_args__ = (
+        Index(
+            'uq_wf_exec_open_gate_run', 'workflow_id', 'gate_key', unique=True,
+            postgresql_where=text(OPEN_GATE_RUN_PREDICATE),
+            sqlite_where=text(OPEN_GATE_RUN_PREDICATE),
+        ),
+    )
 
     # Relationships
     workflow = relationship("ProcessWorkflowDb", back_populates="executions")

@@ -744,6 +744,9 @@ class TriggerContext(BaseModel):
 
     # before_publish: the version the gate run is for; a run approves that version only
     entity_version: Optional[str] = None
+    # before_publish: the digest of the gate's definition the run ran (``publish_gate_digest``);
+    # editing the gate's steps makes earlier runs of it count no more
+    gate_digest: Optional[str] = None
 
     # before_update: the entity's tags and the pending tag removals after the
     # gates that already ran, so the next gate starts from them (not stored)

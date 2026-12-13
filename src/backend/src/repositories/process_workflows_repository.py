@@ -9,6 +9,7 @@ from datetime import timedelta
 from typing import Dict, List, Optional
 from sqlalchemy.orm import Session, joinedload
 from sqlalchemy import and_, func, or_
+from sqlalchemy.exc import IntegrityError
 
 from src.common.timestamps import utc_now
 from src.db_models.process_workflows import (
@@ -16,6 +17,7 @@ from src.db_models.process_workflows import (
     WorkflowStepDb,
     WorkflowExecutionDb,
     WorkflowStepExecutionDb,
+    publish_gate_run_key,
 )
 from src.models.process_workflows import (
     ProcessWorkflowCreate,
@@ -30,6 +32,15 @@ from src.models.process_workflows import (
 from src.common.logging import get_logger
 
 logger = get_logger(__name__)
+
+
+class OpenGateRunExistsError(Exception):
+    """A ``before_publish`` gate already has an open run for this entity and version."""
+
+    def __init__(self, workflow_id: str, gate_key: str):
+        super().__init__(f"Workflow {workflow_id} already has an open gate run for {gate_key}")
+        self.workflow_id = workflow_id
+        self.gate_key = gate_key
 
 
 class ProcessWorkflowRepository:
@@ -404,14 +415,34 @@ class WorkflowExecutionRepository:
         db: Session,
         execution: WorkflowExecutionCreate,
     ) -> WorkflowExecutionDb:
-        """Create a new execution."""
+        """Create a new execution.
+
+        A ``before_publish`` gate run (#996) also gets its ``gate_key``. It is
+        inserted in a savepoint: when another open run of the gate has the same
+        key (``uq_wf_exec_open_gate_run``, e.g. a concurrent publication started
+        it), only that insert is undone and ``OpenGateRunExistsError`` is raised.
+        """
+        context = execution.trigger_context
+        gate_key = None
+        if context is not None and context.trigger_type == TriggerType.BEFORE_PUBLISH:
+            gate_key = publish_gate_run_key(
+                context.entity_type, context.entity_id, context.entity_version,
+            )
         db_execution = WorkflowExecutionDb(
             workflow_id=execution.workflow_id,
-            trigger_context=execution.trigger_context.model_dump_json() if execution.trigger_context else None,
+            trigger_context=context.model_dump_json() if context else None,
             triggered_by=execution.triggered_by,
             status='running',
+            gate_key=gate_key,
         )
-        db.add(db_execution)
+        if gate_key is None:
+            db.add(db_execution)
+        else:
+            try:
+                with db.begin_nested():
+                    db.add(db_execution)
+            except IntegrityError as e:
+                raise OpenGateRunExistsError(execution.workflow_id, gate_key) from e
         db.commit()
         db.refresh(db_execution)
         return db_execution

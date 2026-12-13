@@ -333,13 +333,33 @@ def test_a_stale_running_run_is_not_reused(db_session, products):
         _publish(products, db_session, product)
     (run,) = _runs(db_session, gate.id)
     run.status = ExecutionStatus.RUNNING.value  # e.g. the process stopped mid-run
+    run.started_at = run.started_at - timedelta(hours=1)
     db_session.commit()
 
     with pytest.raises(PublishBlockedError):
         _publish(products, db_session, product)
 
-    statuses = sorted(r.status for r in _runs(db_session, gate.id))
-    assert statuses == [ExecutionStatus.PAUSED.value, ExecutionStatus.RUNNING.value]
+    stale, new = _runs(db_session, gate.id)
+    assert (stale.id, stale.status) == (run.id, ExecutionStatus.FAILED.value)
+    assert new.status == ExecutionStatus.PAUSED.value
+
+
+def test_a_running_run_in_progress_is_reused_not_started_again(db_session, products):
+    """A run younger than the stale limit is another publication's, still running."""
+    gate = _gate(db_session)
+    product = _product(db_session)
+    with pytest.raises(PublishBlockedError):
+        _publish(products, db_session, product)
+    (run,) = _runs(db_session, gate.id)
+    run.status = ExecutionStatus.RUNNING.value
+    db_session.commit()
+
+    with pytest.raises(PublishBlockedError) as blocked:
+        _publish(products, db_session, product)
+
+    assert [r.id for r in _runs(db_session, gate.id)] == [run.id]
+    (reason,) = blocked.value.params["reasons"]
+    assert reason["code"] == "execution_status" and reason["params"] == {"status": "running"}
 
 
 def test_a_succeeded_run_wins_over_a_newer_failed_or_paused_one(db_session, products):
@@ -430,3 +450,148 @@ def test_publish_product_with_no_publish_move_starts_no_gate_run(db_session, pro
 
     assert not isinstance(error.value, PublishBlockedError)
     assert _runs(db_session, gate.id) == []
+
+
+# --- One open run per gate, entity and version; edits invalidate earlier runs ------
+
+def _approvals(db, execution_id):
+    from src.common.workflow_approvals import execution_approvals
+
+    return [n for n in execution_approvals(db, execution_id)
+            if json.loads(n.action_payload or '{}').get('execution_id') == execution_id]
+
+
+def _edit_gate(db, gate, **changes):
+    from src.models.process_workflows import ProcessWorkflowUpdate
+
+    WorkflowsManager(db).update_workflow(gate.id, ProcessWorkflowUpdate(**changes))
+    db.commit()
+
+
+def test_a_second_publication_that_conflicts_reuses_the_open_run(
+    db_session, products, monkeypatch,
+):
+    """As when two publications run at the same time: both find no run to reuse, the
+    second one's insert hits ``uq_wf_exec_open_gate_run`` and it reuses the first run."""
+    import src.common.workflow_triggers as triggers
+
+    gate = _gate(db_session)
+    product = _product(db_session)
+    with pytest.raises(PublishBlockedError):
+        _publish(products, db_session, product)
+    (first,) = _runs(db_session, gate.id)
+    monkeypatch.setattr(triggers, "_reusable_publish_gate_run", lambda *a, **k: None)
+
+    with pytest.raises(PublishBlockedError) as blocked:
+        _publish(products, db_session, product)
+
+    assert [r.id for r in _runs(db_session, gate.id)] == [first.id]
+    assert len(_approvals(db_session, first.id)) == 1
+    (reason,) = blocked.value.params["reasons"]
+    assert reason["code"] == "waiting_for_approval"
+    assert first.gate_key == json.dumps(["data_product", product.id, "1.0.0"])
+
+
+def test_the_index_allows_one_open_run_per_gate_entity_and_version(db_session):
+    from sqlalchemy.exc import IntegrityError
+
+    gate = _gate(db_session)
+    key = json.dumps(["data_product", str(uuid.uuid4()), "1.0.0"])
+
+    def run(status, gate_key=key):
+        db_session.add(WorkflowExecutionDb(
+            id=str(uuid.uuid4()), workflow_id=gate.id, status=status, gate_key=gate_key,
+        ))
+        db_session.flush()
+
+    run(ExecutionStatus.SUCCEEDED.value)
+    run(ExecutionStatus.FAILED.value)
+    run(ExecutionStatus.PAUSED.value)
+    run(ExecutionStatus.PAUSED.value, json.dumps(["data_product", str(uuid.uuid4()), "1.0.0"]))
+    run(ExecutionStatus.PAUSED.value, None)
+    run(ExecutionStatus.PAUSED.value, None)
+    with pytest.raises(IntegrityError):
+        run(ExecutionStatus.RUNNING.value)
+    db_session.rollback()
+
+
+def test_editing_the_gate_invalidates_an_earlier_approval(db_session, products):
+    gate = _gate(db_session)
+    product = _product(db_session)
+    with pytest.raises(PublishBlockedError):
+        _publish(products, db_session, product)
+    (approved,) = _runs(db_session, gate.id)
+    _decide(db_session, approved.id, True)
+    # Who approves changes: the earlier approval no longer lets the version through
+    _edit_gate(db_session, gate, steps=[WorkflowStepCreate(
+        step_id="sign_off", name="CRO sign-off", step_type=StepType.APPROVAL,
+        config={"approvers": "risk@example.com"},
+    )])
+
+    with pytest.raises(PublishBlockedError):
+        _publish(products, db_session, product)
+
+    old, new = _runs(db_session, gate.id)
+    assert (old.id, old.status) == (approved.id, ExecutionStatus.SUCCEEDED.value)
+    assert new.status == ExecutionStatus.PAUSED.value
+    assert json.loads(new.trigger_context)["gate_digest"] != json.loads(
+        old.trigger_context)["gate_digest"]
+    db_session.refresh(product)
+    assert product.publication_scope == "none"
+
+
+def test_an_edit_that_keeps_the_steps_keeps_the_approval(db_session, products):
+    gate = _gate(db_session)
+    product = _product(db_session)
+    with pytest.raises(PublishBlockedError):
+        _publish(products, db_session, product)
+    (approved,) = _runs(db_session, gate.id)
+    _decide(db_session, approved.id, True)
+    _edit_gate(db_session, gate, name=f"{gate.name} (renamed)", description="Reworded")
+
+    assert _publish(products, db_session, product).publication_scope == "organization"
+    assert [r.id for r in _runs(db_session, gate.id)] == [approved.id]
+
+
+def test_a_run_stored_without_a_digest_counts_no_more(db_session, products):
+    """Runs from before gate digests (this PR's earlier builds) aren't reused."""
+    gate = _gate(db_session)
+    product = _product(db_session)
+    with pytest.raises(PublishBlockedError):
+        _publish(products, db_session, product)
+    (approved,) = _runs(db_session, gate.id)
+    _decide(db_session, approved.id, True)
+    context = json.loads(approved.trigger_context)
+    context.pop("gate_digest")
+    approved.trigger_context = json.dumps(context)
+    db_session.commit()
+
+    with pytest.raises(PublishBlockedError):
+        _publish(products, db_session, product)
+    assert len(_runs(db_session, gate.id)) == 2
+
+
+def test_a_waiting_run_of_an_earlier_definition_is_closed(db_session, products):
+    gate = _gate(db_session)
+    product = _product(db_session)
+    with pytest.raises(PublishBlockedError):
+        _publish(products, db_session, product)
+    (waiting,) = _runs(db_session, gate.id)
+    _edit_gate(db_session, gate, steps=[WorkflowStepCreate(
+        step_id="sign_off", name="CRO sign-off", step_type=StepType.APPROVAL,
+        config={"approvers": "risk@example.com"},
+    )])
+
+    with pytest.raises(PublishBlockedError):
+        _publish(products, db_session, product)
+
+    db_session.expire_all()
+    old, new = _runs(db_session, gate.id)
+    assert (old.id, old.status) == (waiting.id, ExecutionStatus.CANCELLED.value)
+    assert old.finished_at is not None
+    (closed,) = _approvals(db_session, old.id)
+    payload = json.loads(closed.action_payload)
+    assert payload["handled"] is True and payload["decision"] == "superseded"
+    assert new.status == ExecutionStatus.PAUSED.value
+    (open_request,) = _approvals(db_session, new.id)
+    assert open_request.recipient == "risk@example.com"

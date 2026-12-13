@@ -278,6 +278,7 @@ The `TriggerRegistry` provides a centralized interface for firing events and exe
 | Before Create | `before_create` | **Pre-creation validation** - blocks creation if workflow fails |
 | Before Update | `before_update` | **Pre-update validation** - blocks update if workflow fails |
 | Before Status Change | `before_status_change` | **Status gate** - blocks a product or contract status transition if workflow fails |
+| Before Publish | `before_publish` | **Publish gate** - blocks a product or contract publication until the workflow has succeeded for the current version (see [Publish gates](#publish-gates-before_publish)) |
 | On Create | `on_create` | Entity is created (post-creation) |
 | On Update | `on_update` | Entity is modified (post-update) |
 | On Delete | `on_delete` | Entity is deleted |
@@ -288,6 +289,14 @@ The `TriggerRegistry` provides a centralized interface for firing events and exe
 > **Pre-Creation vs Post-Creation Triggers:** Use `before_create`/`before_update` for inline validation that must pass before an entity is saved. Use `on_create`/`on_update` for asynchronous actions like notifications or tagging that run after the entity is already persisted.
 
 > **Scheduled and Manual:** a `scheduled` workflow runs on its Quartz cron (`trigger.schedule`, in `trigger.timezone`), each slot at most once across app instances; see the [Workflow Authoring Guide](/user-docs/workflow-authoring-guide) for the rules ([#941](https://github.com/databrickslabs/ontos/issues/941)). A `manual` workflow is started from the **Run** action in the row menu of the Workflows list (or with `POST /api/workflows/{id}/execute`); it asks for the entity type and the entity.
+
+### Publish gates (`before_publish`)
+
+A `before_publish` workflow runs whenever a data product or data contract goes from unpublished to published, on every publish path (set publication scope, publish, an approved publish request, a workflow's publish step), before anything is written ([#996](https://github.com/databrickslabs/ontos/issues/996)). The publication goes through only when each gate that applies has a succeeded run for the entity's current `version`; otherwise it is refused with `409 publish_blocked` and one reason per gate.
+
+- **One run per version.** A run waiting for its approval is reused, not started again. With no run, or only failed, cancelled or stale ones (for example a rejected approval), a new run starts. A gate has at most one open run (pending, running or paused) per entity and version: the database refuses a second one (`uq_wf_exec_open_gate_run`, on `workflow_executions.gate_key`), so when two publications of the same entity run at the same time, the second one reuses the first one's run, and there is one approval request. A run still pending or running 15 minutes after it started is left over from a crash: it is failed and a new run starts.
+- **Editing a gate invalidates its earlier runs.** Each run stores a digest of the gate's definition (`gate_digest` in its trigger context): its steps, with their ids, types, configuration and links, in order. A run counts only while the gate still has that digest. After an edit of the steps (another approver, another rule), earlier runs of the version, succeeded ones included, no longer let it through, and the next publication starts a new run. A paused run of the earlier definition is closed then (cancelled, without its `on_fail`; its open approval requests are marked handled with decision `superseded`). Renaming the gate, changing its description, scope, `on_error` or layout, or switching it off and on, keeps its runs valid.
+- **The gates evaluate as the requester.** The run's user (`user_email`, `triggered_by`) is whoever asked for the publication, for products and contracts alike: the publisher, or, when a publish request is approved, its requester (as if they had published it themselves), not the approver. With no recorded request, the approver publishes it themselves and the gates run for them.
 
 ### Entity Types
 

@@ -594,7 +594,24 @@
     "release_not_approved": "Für dieses Release ist nicht festgehalten, was genehmigt wurde — setzen Sie es in den Entwurf zurück, kompilieren Sie es neu und lassen Sie es erneut prüfen",
     "agreement_not_active": "Dieses Release stellt eine Vereinbarung bereit, die nicht mehr aktiv ist ({{names}}) — verwerfen Sie es",
     "manage_grant": "{{rule}}: 'ontos:manage' wird zu MANAGE kompiliert — der Empfänger kann darauf Berechtigungen erteilen und entziehen",
-    "prohibition_target_unenforceable": "{{rule}}: {{targets}} lässt sich nicht exakt zuordnen — nennen Sie den Katalog, das Schema oder das Objekt"
+    "prohibition_target_unenforceable": "{{rule}}: {{targets}} lässt sich nicht exakt zuordnen — nennen Sie den Katalog, das Schema oder das Objekt",
+    "adds_withheld": "{{system}}-Ziele sind experimentell und ausgeschaltet: {{count}} neue Berechtigung(en) zurückgehalten, nicht übertragen: {{names}}",
+    "connection_user_names_padded": "user_names-Werte dürfen nicht mit einem Leerzeichen beginnen oder enden: {{principals}}",
+    "permission_no_assignee": "Eine Berechtigung braucht einen Empfänger (verwende '{{everyone}}', um alle Beteiligten zu berechtigen)",
+    "prohibition_empty_target": "{{rule}}: Das Ziel hat keine Mitglieder — das Verbot verweigert nichts, bis es welche gibt",
+    "prohibition_matches_nothing": "{{rule}}: {{targets}} nennt kein Unity-Catalog-Objekt — die Spaltenmaske würde auf nichts angewendet",
+    "prohibition_wildcard_target": "Verbots-Ziele dürfen keine Platzhalter verwenden — nenne das Objekt oder eine Asset-Sammlung",
+    "release_out_of_date": "Die Policy-Freigabe ist veraltet — ihre gewünschten Berechtigungen haben sich seit der Kompilierung geändert. Bitte neu kompilieren",
+    "release_stale_sources": "Quell-Policies sind nicht mehr aktiv ({{sources}}) — erstelle stattdessen eine neue Freigabe",
+    "release_superseded": "Freigabe #{{sequence}} wurde nach dieser angewendet — diese Freigabe ist veraltet und würde das Grant Ledger zurückrollen. Verwirf sie und erstelle eine neue Freigabe",
+    "securable_missing": "{{kind}} {{name}} existiert nicht in Unity Catalog",
+    "securable_unverified": "Konnte nicht prüfen, dass {{kind}} {{name}} existiert ({{cause}})",
+    "set_operator_no_values": "'{{operator}}' benötigt mindestens einen Wert",
+    "subject_not_offer": "Nur ein Angebot kann Bedingungen für eine Entität festlegen",
+    "system_disabled": "{{system}}-Ziele sind experimentell und ausgeschaltet: Ein Administrator muss sie aktivieren, bevor sie genutzt werden können",
+    "target_disabled": "{{system}}-Ziele sind experimentell und ausgeschaltet; nicht kompiliert: {{refs}}",
+    "user_name_collision": "Mehrere Principals ergeben den Snowflake-Benutzer {{user}}: {{principals}}",
+    "wildcard_target": "{{rule}}: {{target}} — Platzhalter werden nicht unterstützt; nenne jedes Objekt einzeln"
   },
   "profile": {
     "actions": {

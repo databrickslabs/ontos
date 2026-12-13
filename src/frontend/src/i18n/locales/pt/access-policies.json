@@ -594,7 +594,24 @@
     "release_not_approved": "Esta versão não tem registro do que foi aprovado — devolva-a para rascunho, recompile-a e revise-a novamente",
     "agreement_not_active": "Esta versão provisiona um Acordo que não está mais ativo ({{names}}) — descarte-a",
     "manage_grant": "{{rule}}: 'ontos:manage' é compilado como MANAGE — o beneficiário pode conceder e revogar privilégios nele",
-    "prohibition_target_unenforceable": "{{rule}}: {{targets}} não pode ser associado com exatidão — indique o catálogo, o esquema ou o objeto"
+    "prohibition_target_unenforceable": "{{rule}}: {{targets}} não pode ser associado com exatidão — indique o catálogo, o esquema ou o objeto",
+    "adds_withheld": "Os destinos {{system}} são experimentais e estão desativados: {{count}} nova(s) concessão(ões) retida(s), não enviada(s): {{names}}",
+    "connection_user_names_padded": "Os valores de user_names não podem começar ou terminar com espaço: {{principals}}",
+    "permission_no_assignee": "Uma permissão precisa de um atribuído (use '{{everyone}}' para conceder a todas as partes)",
+    "prohibition_empty_target": "{{rule}}: o destino não tem membros — a proibição não nega nada até que tenha alguns",
+    "prohibition_matches_nothing": "{{rule}}: {{targets}} não nomeia nenhum objeto do Unity Catalog — a máscara de coluna não se aplicaria a nada",
+    "prohibition_wildcard_target": "Os destinos de uma proibição não podem usar curingas — nomeie o objeto ou uma coleção de ativos",
+    "release_out_of_date": "A versão da política está desatualizada: as concessões desejadas mudaram desde que foi compilada. Recompile-a",
+    "release_stale_sources": "As políticas de origem não estão mais ativas ({{sources}}) — crie uma nova versão em vez de usar esta",
+    "release_superseded": "A versão #{{sequence}} foi aplicada depois desta — esta versão está obsoleta e reverteria o Grant Ledger. Descarte-a e crie uma nova",
+    "securable_missing": "{{kind}} {{name}} não existe no Unity Catalog",
+    "securable_unverified": "Não foi possível verificar se {{kind}} {{name}} existe ({{cause}})",
+    "set_operator_no_values": "'{{operator}}' precisa de pelo menos um valor",
+    "subject_not_offer": "Só uma Oferta pode definir os termos de uma entidade",
+    "system_disabled": "Os destinos {{system}} são experimentais e estão desativados: um administrador precisa habilitá-los para usá-los",
+    "target_disabled": "Os destinos {{system}} são experimentais e estão desativados; não compilados: {{refs}}",
+    "user_name_collision": "Vários principais resultam no usuário Snowflake {{user}}: {{principals}}",
+    "wildcard_target": "{{rule}}: {{target}} — curingas não são suportados; nomeie cada objeto"
   },
   "profile": {
     "actions": {

@@ -14,6 +14,11 @@
     "rule"
   ],
   "access_policy_error": null,
+  "adds_withheld": [
+    "count",
+    "names",
+    "system"
+  ],
   "agreement_not_active": [
     "names"
   ],
@@ -43,7 +48,12 @@
     "allowed"
   ],
   "connection_user_names": [],
-  "connection_user_names_collide": [],
+  "connection_user_names_collide": [
+    "principals"
+  ],
+  "connection_user_names_padded": [
+    "principals"
+  ],
   "connection_views": [],
   "constraint_no_left_operand": [],
   "constraint_no_operator": [],
@@ -181,8 +191,14 @@
     "action",
     "assignee"
   ],
+  "permission_no_assignee": [
+    "everyone"
+  ],
   "policy_conflict_invalid": [
     "policy"
+  ],
+  "prohibition_empty_target": [
+    "rule"
   ],
   "prohibition_inactive": [
     "at",
@@ -199,6 +215,10 @@
   "prohibition_inexact_target": [
     "reason",
     "rule"
+  ],
+  "prohibition_matches_nothing": [
+    "rule",
+    "targets"
   ],
   "prohibition_scheduled": [
     "at",
@@ -220,6 +240,7 @@
     "rule",
     "securable"
   ],
+  "prohibition_wildcard_target": [],
   "recompile_draft_only": [],
   "ref_not_active": [
     "kind",
@@ -236,7 +257,14 @@
   "release_not_approved": [],
   "release_not_found": [],
   "release_number": [],
+  "release_out_of_date": [],
   "release_separation_of_duties": [],
+  "release_stale_sources": [
+    "sources"
+  ],
+  "release_superseded": [
+    "sequence"
+  ],
   "release_transition": [
     "from",
     "to"
@@ -258,7 +286,12 @@
     "system",
     "targets"
   ],
+  "securable_missing": null,
+  "securable_unverified": null,
   "separation_of_duties": [],
+  "set_operator_no_values": [
+    "operator"
+  ],
   "snowflake_future_precedence": [
     "count"
   ],
@@ -274,7 +307,15 @@
   "subject_not_found": [
     "id"
   ],
+  "subject_not_offer": [],
   "subject_offer_only": [],
+  "system_disabled": [
+    "system"
+  ],
+  "target_disabled": [
+    "refs",
+    "system"
+  ],
   "target_key_invalid": [],
   "target_key_locked": [],
   "target_key_taken": [
@@ -338,7 +379,15 @@
   "used_by_active": [
     "names"
   ],
+  "user_name_collision": [
+    "principals",
+    "user"
+  ],
   "version_exists": [
     "version"
+  ],
+  "wildcard_target": [
+    "rule",
+    "target"
   ]
 }

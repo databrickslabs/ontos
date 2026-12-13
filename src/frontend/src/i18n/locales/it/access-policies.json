@@ -594,7 +594,24 @@
     "release_not_approved": "Per questa release non risulta cosa sia stato approvato — riportala in bozza, ricompilala e falla rivedere",
     "agreement_not_active": "Questa release fornisce un Accordo non più attivo ({{names}}) — scartala",
     "manage_grant": "{{rule}}: 'ontos:manage' viene compilato in MANAGE — il beneficiario può concedere e revocare privilegi su di esso",
-    "prohibition_target_unenforceable": "{{rule}}: {{targets}} non può essere associato con esattezza — indica il catalogo, lo schema o l'oggetto"
+    "prohibition_target_unenforceable": "{{rule}}: {{targets}} non può essere associato con esattezza — indica il catalogo, lo schema o l'oggetto",
+    "adds_withheld": "I target {{system}} sono sperimentali e disattivati: {{count}} nuova/e concessione/i trattenuta/e, non inviate: {{names}}",
+    "connection_user_names_padded": "I valori di user_names non devono iniziare o finire con uno spazio: {{principals}}",
+    "permission_no_assignee": "Un permesso richiede un assegnatario (usa '{{everyone}}' per concederlo a tutte le parti)",
+    "prohibition_empty_target": "{{rule}}: il target non ha membri — il divieto non nega nulla finché non ne ha",
+    "prohibition_matches_nothing": "{{rule}}: {{targets}} non indica alcun oggetto Unity Catalog — la maschera di colonna non si applicherebbe a nulla",
+    "prohibition_wildcard_target": "I target di un divieto non possono usare caratteri jolly — indica l'oggetto o una raccolta di asset",
+    "release_out_of_date": "Il rilascio della policy è obsoleto: le concessioni previste sono cambiate dopo la compilazione. Ricompilalo",
+    "release_stale_sources": "Le policy di origine non sono più attive ({{sources}}) — crea un nuovo rilascio invece di usare questo",
+    "release_superseded": "Il rilascio #{{sequence}} è stato applicato dopo questo — questo rilascio è obsoleto e riporterebbe indietro il Grant Ledger. Scartalo e creane uno nuovo",
+    "securable_missing": "{{kind}} {{name}} non esiste in Unity Catalog",
+    "securable_unverified": "Impossibile verificare che {{kind}} {{name}} esista ({{cause}})",
+    "set_operator_no_values": "'{{operator}}' richiede almeno un valore",
+    "subject_not_offer": "Solo un'Offerta può definire i termini per un'entità",
+    "system_disabled": "I target {{system}} sono sperimentali e disattivati: un amministratore deve abilitarli per usarli",
+    "target_disabled": "I target {{system}} sono sperimentali e disattivati; non compilati: {{refs}}",
+    "user_name_collision": "Più principal risultano nell'utente Snowflake {{user}}: {{principals}}",
+    "wildcard_target": "{{rule}}: {{target}} — i caratteri jolly non sono supportati; indica ogni oggetto"
   },
   "profile": {
     "actions": {

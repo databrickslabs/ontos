@@ -594,7 +594,24 @@
     "release_not_approved": "このリリースには承認内容の記録がありません — 下書きに戻し、再コンパイルして、もう一度レビューしてください",
     "agreement_not_active": "このリリースは有効でなくなったアグリーメント（{{names}}）をプロビジョニングします — 破棄してください",
     "manage_grant": "{{rule}}: 'ontos:manage' は MANAGE にコンパイルされます — 付与先はその権限を付与・取り消しできます",
-    "prohibition_target_unenforceable": "{{rule}}: {{targets}} は正確に照合できません — カタログ、スキーマ、またはオブジェクトを指定してください"
+    "prohibition_target_unenforceable": "{{rule}}: {{targets}} は正確に照合できません — カタログ、スキーマ、またはオブジェクトを指定してください",
+    "adds_withheld": "{{system}} ターゲットは実験的機能で無効です: 新しい付与 {{count}} 件を保留し、適用していません: {{names}}",
+    "connection_user_names_padded": "user_names の値は先頭または末尾にスペースを含めてはいけません: {{principals}}",
+    "permission_no_assignee": "権限には割り当て先が必要です（'{{everyone}}' と書くと全員に付与されます）",
+    "prohibition_empty_target": "{{rule}}: ターゲットにメンバーがいないため、メンバーが追加されるまで禁止は何も拒否しません",
+    "prohibition_matches_nothing": "{{rule}}: {{targets}} は Unity Catalog のオブジェクトを指していません — 列マスクは何にも適用されません",
+    "prohibition_wildcard_target": "禁止のターゲットにワイルドカードは使えません — オブジェクトまたはアセットのコレクションを指定してください",
+    "release_out_of_date": "ポリシーリリースは古くなっています — コンパイル後に必要な付与が変わりました。再コンパイルしてください",
+    "release_stale_sources": "ソースポリシーが有効でなくなりました（{{sources}}）— このリリースは使わず、新しいリリースを作成してください",
+    "release_superseded": "リリース #{{sequence}} がこの後に適用されました — このリリースは古く、Grant Ledger を巻き戻してしまいます。破棄して新しいリリースを作成してください",
+    "securable_missing": "{{kind}} {{name}} は Unity Catalog に存在しません",
+    "securable_unverified": "{{kind}} {{name}} の存在を確認できませんでした（{{cause}}）",
+    "set_operator_no_values": "'{{operator}}' には少なくとも 1 つの値が必要です",
+    "subject_not_offer": "エンティティの利用条件を定義できるのは Offer だけです",
+    "system_disabled": "{{system}} ターゲットは実験的機能で無効です: 使用するには管理者が有効にする必要があります",
+    "target_disabled": "{{system}} ターゲットは実験的機能で無効です。コンパイルされていません: {{refs}}",
+    "user_name_collision": "複数のプリンシパルが Snowflake ユーザー {{user}} になります: {{principals}}",
+    "wildcard_target": "{{rule}}: {{target}} — ワイルドカードはサポートされていません。各オブジェクトを指定してください"
   },
   "profile": {
     "actions": {

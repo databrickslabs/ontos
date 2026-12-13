@@ -121,30 +121,41 @@ async def _is_admin(request: Request, user: Any) -> bool:
 async def _subject_guard(request: Request, db: Any, user: Any) -> Any:
     """Who may make an Offer the terms of a Data Product: an Access Policies admin, or the
     product's owners — a member of its owner team or of its project (membership-based, no
-    substring-admin shortcut)."""
+    substring-admin shortcut). A deleted product (``None``) is for admins only.
+
+    The caller's team memberships are looked up once per request, on first use, and reused by every
+    check the returned callable makes (an update can check both the old and the new product).
+    """
+    from src.common.config import get_settings
+    from src.controller.projects_manager import projects_manager
+    from src.controller.teams_manager import teams_manager
     email = _email(user)
     is_admin = await _is_admin(request, user)
     try:
         groups = list(getattr(user, "groups", None) or []) if email else []
     except Exception:  # pragma: no cover - auth backends vary per env
         groups = []
+    team_ids: Optional[set] = None
+    project_member: dict = {}
 
     def can_manage(product: Any) -> bool:
+        nonlocal team_ids
         if is_admin:
             return True
-        if not email:
+        if product is None or not email:
             return False
         try:
-            from src.controller.teams_manager import teams_manager
-            if product.owner_team_id and any(str(getattr(t, "id", "")) == str(product.owner_team_id)
-                                             for t in teams_manager.get_teams_for_user(db, email, groups)):
+            if team_ids is None:
+                team_ids = {str(t.id) for t in teams_manager.get_teams_for_user(db, email, groups)}
+            if product.owner_team_id and str(product.owner_team_id) in team_ids:
                 return True
             if product.project_id:
-                from src.common.config import get_settings
-                from src.controller.projects_manager import projects_manager
-                return bool(projects_manager.is_user_project_member(
-                    db=db, user_identifier=email, user_groups=groups or [],
-                    project_id=str(product.project_id), settings=get_settings()))
+                pid = str(product.project_id)
+                if pid not in project_member:
+                    project_member[pid] = bool(projects_manager.is_user_project_member(
+                        db=db, user_identifier=email, user_groups=groups or [],
+                        project_id=pid, settings=get_settings()))
+                return project_member[pid]
         except Exception:  # pragma: no cover - fail closed
             logger.exception("Ownership check for Offer subject failed")
         return False
@@ -310,7 +321,8 @@ async def fulfill_agreement_duty(entity_id: str, request: Request, db: DBSession
     except AccessPolicyError as e:
         raise _http(e)
     # Duties are per party: one party's acceptance can unlock its own permissions while others stay gated.
-    if access_agreements.unlocked_permissions(db, row) > unlocked_before:
+    # auto_deliver holds a self-approved Agreement back (it ships with the next reviewed policy release)
+    if access_agreements.unlocked_permissions(db, row) > unlocked_before or not access_agreements.open_duties(row):
         access_agreements.auto_deliver(db, [row], _email(current_user), revoke=False)
     return access_agreements.duty_status(db, row, _email(current_user), is_admin)
 
@@ -358,7 +370,7 @@ async def list_compile_targets(db: DBSessionDep, delivery_service: Any = Depends
     """Targets releases can compile for, the available adapters, and the Delivery Modes enabled in Settings."""
     modes = [m.value for m in delivery_service.get_active_modes()] if delivery_service else []
     return {"targets": [t.to_dict() for t in releases.targets(db)],
-            "systems": [a.describe() for a in pt.adapters()], "delivery_modes": modes}
+            "systems": [a.describe() for a in pt.adapters() if pt.adapter_enabled(a.system)], "delivery_modes": modes}
 
 
 # Endpoints below that call the Databricks SDK (grants, object-kind lookups) are plain ``def``
@@ -456,7 +468,7 @@ def release_live_diff(release_id: str, db: DBSessionDep,
     if gm is None:
         raise HTTPException(status_code=503, detail="Grant manager is not configured")
     try:
-        return releases.live_diff(db, release_id, gm.get_grants)
+        return releases.live_diff(db, release_id, gm.get_grants, gm.get_abac_policies)
     except AccessPolicyError as e:
         raise _http(e)
 

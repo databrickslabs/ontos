@@ -12,7 +12,7 @@ from typing import Any, Dict
 from fastapi import Request
 
 from src.common.authorization import is_user_feature_admin, resolve_effective_permissions
-from src.common.features import FeatureAccessLevel
+from src.common.features import ACCESS_LEVEL_ORDER, FeatureAccessLevel
 from src.common.logging import get_logger
 from src.common.product_read_rule import (
     is_product_read_admin,
@@ -107,6 +107,9 @@ SCOPE_FEATURES = {
 # Scopes that also grant Read-write on their feature; every other scope is Read-only.
 # Only Authority Resolution has a write scope today (the ARF tools' authority:write).
 _WRITE_SCOPES = {"authority:write", "authority:*"}
+# Scopes that grant Use on their feature (Authority Resolution: resolve and record for
+# others, no authoring). Read-write scopes above include Use.
+_USE_SCOPES = {"authority:use"}
 
 
 # ``search:read`` reads the features the search index covers (#1871): products,
@@ -119,10 +122,11 @@ SEARCH_SCOPE_FEATURES = (
 
 def scope_read_levels(scopes: Any) -> Dict[str, FeatureAccessLevel]:
     """The level each feature a token scope names gets: Read-only for
-    ``<prefix>:read``, ``<prefix>:write`` or ``<prefix>:*``, and Read-write on
-    Authority Resolution for ``authority:write`` / ``authority:*``. ``*`` names
-    every feature (Read-only, Authority Resolution Read-write). ``search:read``
-    names the searchable features (Read-only)."""
+    ``<prefix>:read``, ``<prefix>:write`` or ``<prefix>:*``, Use on Authority
+    Resolution for ``authority:use``, and Read-write on Authority Resolution for
+    ``authority:write`` / ``authority:*``. Where a token names a feature twice, the
+    higher level wins. ``*`` names every feature (Read-only, Authority Resolution
+    Read-write). ``search:read`` names the searchable features (Read-only)."""
     levels: Dict[str, FeatureAccessLevel] = {}
     for scope in scopes or []:
         scope = str(scope)
@@ -137,8 +141,14 @@ def scope_read_levels(scopes: Any) -> Dict[str, FeatureAccessLevel]:
         feature = SCOPE_FEATURES.get(scope.split(":", 1)[0])
         if not feature:
             continue
-        level = FeatureAccessLevel.READ_WRITE if scope in _WRITE_SCOPES else FeatureAccessLevel.READ_ONLY
-        if levels.get(feature) != FeatureAccessLevel.READ_WRITE:
+        if scope in _WRITE_SCOPES:
+            level = FeatureAccessLevel.READ_WRITE
+        elif scope in _USE_SCOPES:
+            level = FeatureAccessLevel.USE
+        else:
+            level = FeatureAccessLevel.READ_ONLY
+        current = levels.get(feature, FeatureAccessLevel.NONE)
+        if ACCESS_LEVEL_ORDER[level] > ACCESS_LEVEL_ORDER[current]:
             levels[feature] = level
     return levels
 

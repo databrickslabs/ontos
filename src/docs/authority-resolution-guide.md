@@ -175,21 +175,22 @@ A resolve takes the AR (id or slug), the decision parameters and a **context**, 
 | `no_authority` | No active AR matches, or the context is outside the AR's scope. A missing context key counts as outside scope. Defer to a human. |
 | `conflict` | The AR is misconfigured: a parameter the AR needs is missing (for example `ctx.threshold`), a rule is malformed, the prerequisite chain has a cycle, or a prerequisite itself resolves to a conflict. The caller cannot fix it by sending more context. Escalate to the AR owner: fix the AR, do not retry with more context. |
 
-The response lists the scope checks (`scope_check`), the prerequisite relations walked (`prerequisite_chain`) and where each value came from (`resolved_refs`). A resolve is recorded only for a caller with write access (see [Permissions](#permissions)).
+The response lists the scope checks (`scope_check`), the prerequisite relations walked (`prerequisite_chain`) and where each value came from (`resolved_refs`). A resolve is recorded only for a caller with Use (see [Permissions](#permissions)).
 
-`fact_gaps` lists why a fact a rule read could not be read, as codes (`no_schema`, `no_identity`, `identity_unverified`, `no_entitlement`, `no_role`, `read_failed`). The [ADM schema setup](/user-docs/authority-resolution-adm-setup#facts-available-to-checks) explains each code. Who sees what: the codes about the person (`no_identity`, `identity_unverified`, `no_entitlement`, `no_role`) and the reason of a check that read that person's facts go only to a caller with Read-write, or to the person the request names (`actor_identity` is the caller). Anyone else gets those codes left out and a generic reason, so a Read-only caller can't probe another person's identity link or entitlement; `no_schema` and `read_failed` stay visible, because they are about the AR's setup. The verdict itself is always returned, and the recorded decision keeps everything. `reads_facts` in the result (and on each prerequisite hop) says whether a person's facts were read. The decisions list on the AR applies the same rule per decision.
+`fact_gaps` lists why a fact a rule read could not be read, as codes (`no_schema`, `no_identity`, `identity_unverified`, `no_entitlement`, `no_role`, `read_failed`). The [ADM schema setup](/user-docs/authority-resolution-adm-setup#facts-available-to-checks) explains each code. Who sees what: the codes about the person (`no_identity`, `identity_unverified`, `no_entitlement`, `no_role`) and the reason of a check that read that person's facts go only to a caller with Use, or to the person the request names (`actor_identity` is the caller). Anyone else gets those codes left out and a generic reason, so a Read-only caller can't probe another person's identity link or entitlement; `no_schema` and `read_failed` stay visible, because they are about the AR's setup. The verdict itself is always returned, and the recorded decision keeps everything. `reads_facts` in the result (and on each prerequisite hop) says whether a person's facts were read. The decisions list on the AR applies the same rule per decision.
 
 Context adds keys to the request but never overrides a typed field the caller set (for example `value` or `action`). `ctx.*` values come only from the AR's domain-context parameters: request keys in the `ctx`, `req`, `ref_` and `policy_ref` namespaces are dropped.
 
 ## Permissions
 
-The feature is `authority-resolution` in Settings › Roles. Four levels:
+The feature is `authority-resolution` in Settings › Roles. Five levels:
 
 | Level | What it can do |
 |-------|----------------|
 | **None** | No access. |
-| **Read-only** | View ARs, policy references, decisions and DNA runs. Resolve. A resolve is not recorded. |
-| **Read-write** | Everything in Read-only, plus: author drafts, run DNA, re-evaluate maturity, start and submit reviews and affirmations, record resolves, use the MCP write tools. |
+| **Read-only** | View ARs, policy references, decisions and DNA runs. Resolve and test only as yourself: the actor must be you (a blank actor means you). A resolve is not recorded. Naming anyone else is refused, and the refusal names the level Use. |
+| **Use** | Everything in Read-only, but resolve for anyone and record the resolve, and see the fact details of the people a resolve reads. No authoring, DNA runs, reviews or affirmations, and no test of someone else's draft. Use is not granted by default. |
+| **Read-write** | Everything in Use, plus: author drafts, run DNA, re-evaluate maturity, start and submit reviews and affirmations, test any AR, use the MCP write tools. |
 | **Admin** | Everything in Read-write, plus: activate and retire, set the DNA ceiling, set `app_sp` references, set the shared ADM schema and per-AR overrides, set the policy-basis enforcement (app-wide and per AR), record or withdraw a basis exception, delete ARs, recompute all. |
 
 Separation of duties applies on top of these levels (see above).
@@ -205,7 +206,7 @@ Default grants for new installs, and the grant migration for existing installs:
 | Data Producer | Read-only |
 | Data Consumer | Read-only |
 
-The migration fills a level only where the role has none. It does not overwrite a level an administrator set.
+The migration fills a level only where the role has none. It does not overwrite a level an administrator set. No role gets Use by default: give it to agent service principals and to roles that resolve decisions for other people (Settings › Roles).
 
 ## Not a security boundary
 
@@ -223,7 +224,7 @@ The `actor_identity` an agent passes is a **claim**. Ontos checks it against `so
 - **No AR chains yet.** Chains of relations, document extraction and signed decision tokens are 1.3.0.
 - **Policy references are metadata.** Only the policy-basis gate reads their validity (see [Policy references](#policy-references)). Enforcing them through approval and lifecycle gates is 1.3.0.
 - **Maximum age is not triggered by roles or entitlements.** A change to an ADM role or entitlement does not re-measure an AR; only the maximum age and a policy-reference change do. Role and entitlement events are 1.3.0.
-- **Fact gaps fail closed.** Facts that are absent or fail to read are UNKNOWN at resolve time, and a rule that reads one does not pass. Gap codes are returned as `fact_gaps` in the resolve result and in MCP output (see the [ADM schema setup](/user-docs/authority-resolution-adm-setup#facts-available-to-checks)); the codes about the person only to a Read-write caller or that person. The fact reads of one resolve share a 10-second budget of their own; a read past it is `read_failed`.
+- **Fact gaps fail closed.** Facts that are absent or fail to read are UNKNOWN at resolve time, and a rule that reads one does not pass. Gap codes are returned as `fact_gaps` in the resolve result and in MCP output (see the [ADM schema setup](/user-docs/authority-resolution-adm-setup#facts-available-to-checks)); the codes about the person only to a caller with Use or that person. The fact reads of one resolve share a 10-second budget of their own; a read past it is `read_failed`.
 - **Three or more dimensions are bars, not a radar chart.**
 - **Translations are pending** for non-English locales. Strings without a translation show the English text.
 

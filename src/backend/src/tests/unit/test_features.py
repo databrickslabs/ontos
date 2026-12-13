@@ -33,10 +33,11 @@ class TestFeatures:
         """Test access level ordering."""
         assert ACCESS_LEVEL_ORDER[FeatureAccessLevel.NONE] == 0
         assert ACCESS_LEVEL_ORDER[FeatureAccessLevel.READ_ONLY] == 1
-        assert ACCESS_LEVEL_ORDER[FeatureAccessLevel.FILTERED] == 2
-        assert ACCESS_LEVEL_ORDER[FeatureAccessLevel.READ_WRITE] == 3
-        assert ACCESS_LEVEL_ORDER[FeatureAccessLevel.FULL] == 4
-        assert ACCESS_LEVEL_ORDER[FeatureAccessLevel.ADMIN] == 5
+        assert ACCESS_LEVEL_ORDER[FeatureAccessLevel.USE] == 2
+        assert ACCESS_LEVEL_ORDER[FeatureAccessLevel.FILTERED] == 3
+        assert ACCESS_LEVEL_ORDER[FeatureAccessLevel.READ_WRITE] == 4
+        assert ACCESS_LEVEL_ORDER[FeatureAccessLevel.FULL] == 5
+        assert ACCESS_LEVEL_ORDER[FeatureAccessLevel.ADMIN] == 6
 
     def test_access_level_ordering_comparison(self):
         """Test that higher access levels have higher order values."""
@@ -58,7 +59,7 @@ class TestFeatures:
         levels = get_all_access_levels()
         assert levels is not None
         assert isinstance(levels, list)
-        assert len(levels) == 6
+        assert len(levels) == 7
         assert FeatureAccessLevel.NONE in levels
         assert FeatureAccessLevel.ADMIN in levels
 

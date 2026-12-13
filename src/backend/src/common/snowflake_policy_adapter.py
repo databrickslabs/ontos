@@ -260,7 +260,7 @@ class SnowflakeAdapter(TargetAdapter):
             problems.append("views must be a list of object names")
         return problems
 
-    def render_sql(self, diff: uc.GrantDiff) -> List[str]:
+    def render_sql(self, diff: uc.GrantDiff, target: Any = None) -> List[str]:
         """Runbook / CI script, fail-safe order: memberships off, revokes, roles, grants, memberships on.
 
         A membership is revoked by the NAME it was granted to. On a mapping change (same login and role, new NAME)

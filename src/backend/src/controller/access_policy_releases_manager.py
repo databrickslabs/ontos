@@ -107,10 +107,6 @@ def _ledger_grant(row: AccessGrantLedgerDb) -> uc.UCGrant:
                       row.spec)
 
 
-def _key(row: Any) -> uc.GrantKey:
-    return _ledger_grant(row).key
-
-
 def _settled(resolved: Any, grant: uc.UCGrant) -> uc.UCGrant:
     """The grant with the identity its target stamps on it (a Snowflake membership's rendered NAME)."""
     return resolved.adapter.settle(grant, resolved)
@@ -422,7 +418,9 @@ class PolicyReleaseManager:
 
     def _remaining(self, db: Session, row: AccessPolicyReleaseDb) -> Tuple[List[uc.UCGrant], List[uc.UCGrant], List[uc.UCGrant]]:
         """Changes not yet reflected in the ledger (all of them on first delivery; the rest on re-delivery)."""
-        have = {_key(r) for r in self.active_ledger(db, row.target)}
+        resolved = self.resolve(db, row.target, include_deprecated=True)
+        # Ledger rows are settled like the release's entries (a legacy membership row gets its stamped NAME).
+        have = {_settled(resolved, _ledger_grant(r)).key for r in self.active_ledger(db, row.target)}
         ch = row.changes or {}
         adds = [g for g in (uc.UCGrant.from_dict(d) for d in ch.get("add") or []) if g.key not in have]
         removes = [g for g in (uc.UCGrant.from_dict(d) for d in ch.get("remove") or []) if g.key in have]

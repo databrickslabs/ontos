@@ -249,3 +249,20 @@ def test_a_target_saved_with_duplicate_logins_reports_a_compile_error():
     issues = [i for i in plan.to_dict()["issues"] if i["code"] == "target_connection"]
     assert issues and issues[0]["severity"] == "error" and "twice" in issues[0]["message"]
 
+
+
+def test_render_sql_takes_the_target_like_every_adapter():
+    # Agreement releases call render_sql(diff, target) on whichever adapter the target resolves to.
+    diff = uc.GrantDiff(remove=[uc.UCGrant("alice@x.com", sf.KIND_ROLE, "r", "USAGE", None, False, [], False, None)])
+    assert SF.render_sql(diff, _target_with({})) == SF.render_sql(diff)
+
+
+def test_legacy_ledger_row_settles_to_the_key_of_a_stored_release_entry():
+    # _remaining compares settled ledger keys with release entries: a row stored before NAMEs must match.
+    plan = _plan({"permission": [{"target": "snowflake:db.s.t", "action": "read", "assignee": "user:alice@x.com"}]})
+    SF.own_plan(plan)
+    after = _target_with({"user_names": {"alice@x.com": "Alice.X"}})
+    legacy = [dataclasses.replace(g, spec=None) for g in SF.build(plan, None, target=_target_with({}))
+              if g.spec]
+    stored = [g for g in SF.build(plan, None, target=after) if g.spec]
+    assert [SF.settle(g, after).key for g in legacy] == [g.key for g in stored]

@@ -511,6 +511,23 @@ def test_fulfilments_count_only_against_the_terms_they_were_made_for():
     assert odrl.fulfilment_split(rec, None) == (set(), set())
 
 
+def test_a_fulfilment_made_before_1777_stays_with_the_grants_user_assignee():
+    """#1777 made inform / attribute grantee duties. Their records from before were admin fulfilments with no
+    stored party: they still count for the grant's only user assignee; with several assignees, only for the one
+    who fulfilled it (anyone else, or no match, stays open: fail closed)."""
+    from src.common import odrl
+    h = "terms-1"
+    legacy = {"action": "inform", "fulfilled_by": "admin@example.com", "party": "", "terms_hash": h}
+    assert odrl.fulfilment_split([legacy], h, ["user:ana@example.com"]) == (set(), {("inform", "user:ana@example.com")})
+    assert odrl.fulfilment_split([legacy], h, ["user:ana@example.com", "user:ben@example.com"]) == (set(), set())
+    ben = {**legacy, "fulfilled_by": "Ben@Example.com"}
+    assert odrl.fulfilment_split([ben], h, ["user:ana@example.com", "user:ben@example.com"]) == (
+        set(), {("inform", "user:ben@example.com")})
+    assert odrl.fulfilment_split([legacy], h, []) == (set(), set())
+    # Without the grant's assignees, the fulfiller is the party (the pre-#1777 reader).
+    assert odrl.fulfilment_split([legacy], h) == (set(), {("inform", "user:admin@example.com")})
+
+
 
 def test_check_access_a_products_unbound_offer_terms_bind_agreements_not_set_grants():
     """#1194 review: Check Access matches the compiler — a subject's Offer binds every Agreement, an Offer

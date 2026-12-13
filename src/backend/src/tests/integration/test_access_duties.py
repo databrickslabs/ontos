@@ -86,6 +86,22 @@ def test_fulfilled_duties_make_the_grant_compile_and_check_access_allow(policies
     assert policies.check_access(db_session, req)["verdict"] == "allow"
 
 
+def test_an_inform_fulfilled_by_an_admin_before_1777_still_unlocks_the_grantee(policies, db_session: Session):
+    """#1777 moved inform to the grantee. A pre-#1777 admin fulfilment (no stored party) must not revoke the
+    grantee's live grant on the next release: it still counts for the Agreement's only user assignee."""
+    from src.common import odrl
+    agreement = _agreement_with_duties(policies, db_session, [{"action": "inform"}])
+    assert _select(policies, db_session) == []
+    terms = access_agreements._terms(db_session, agreement)
+    agreement.fulfilled_duties = [{"action": "inform", "fulfilled_by": APPROVER, "party": "", "note": None,
+                                   "fulfilled_at": "2026-12-01T00:00:00Z", "terms_hash": odrl.terms_hash(terms),
+                                   "terms_version": agreement.version}]
+    db_session.flush()
+    assert [g["principal"] for g in _select(policies, db_session)] == [GRANTEE]
+    status = {d["action"]: d for d in access_agreements.duty_status(db_session, agreement, GRANTEE, False)}
+    assert status["inform"]["fulfilled"] and status["inform"]["parties"][0]["fulfilled"]
+
+
 def test_duties_only_on_agreements(policies, db_session: Session):
     s = policies.create(db_session, KIND_POLICY, AccessPolicyCreate(
         name="S", rules={"permission": [{"target": "uc:x", "action": "read", "duty": [{"action": "inform"}]}]}), OWNER)

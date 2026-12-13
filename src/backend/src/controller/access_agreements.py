@@ -543,7 +543,7 @@ def duty_status(db: Session, agreement: AccessPolicyDb, viewer: Optional[str], i
                 actions.append(d["action"])
     me = (viewer or "").strip().lower()
     my_party = f"user:{me}" if me else ""
-    user_assignees = {odrl.duty_party(r.get("assignee")) for r in perms} - {None}
+    user_assignees = odrl.user_assignees(doc)
     is_assignee = bool(me) and (my_party in user_assignees or me in _assignee_emails(agreement))
     active = agreement.status == STATUS_ACTIVE
     out = []
@@ -554,7 +554,7 @@ def duty_status(db: Session, agreement: AccessPolicyDb, viewer: Optional[str], i
         if _assignee_only(a):
             by_party = {}
             for rec in recs:
-                by_party.setdefault(odrl.fulfilment_party(rec), rec)
+                by_party.setdefault(odrl.fulfilment_party(rec, user_assignees), rec)
             seen: List[str] = []
             for r in mine:
                 party = odrl.duty_party(r.get("assignee"))

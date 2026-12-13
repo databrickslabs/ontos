@@ -734,11 +734,26 @@ def terms_hash(doc: Dict[str, Any]) -> str:
     return hashlib.sha256(json.dumps(terms, sort_keys=True, default=str, separators=(",", ":")).encode()).hexdigest()
 
 
-def fulfilment_party(rec: Dict[str, Any]) -> str:
-    """The party a party-keyed fulfilment record unlocks (``user:<email>``), or "" when unclear."""
-    party = rec.get("party") or (("user:" + str(rec.get("fulfilled_by") or "").strip().lower())
-                                 if rec.get("fulfilled_by") else "")
-    return party if party and party != "user:" else ""
+def user_assignees(doc: Dict[str, Any]) -> List[str]:
+    """The user parties (``user:<email>``) the doc's permissions are assigned to, sorted."""
+    parties = {duty_party(r.get("assignee")) for r in doc.get("permission") or [] if isinstance(r, dict)}
+    return sorted(p for p in parties if p)
+
+
+def fulfilment_party(rec: Dict[str, Any], assignees: Optional[Sequence[str]] = None) -> str:
+    """The party a party-keyed fulfilment record unlocks (``user:<email>``), or "" when unclear.
+
+    A record with no stored party predates it: an acceptance from before #1195, or an inform / attribute
+    fulfilment from before #1777, when those were admin duties. It belongs to its fulfiller when the fulfiller
+    is one of the grant's user ``assignees``; otherwise to the grant's only user assignee. With several
+    assignees and no match it stays "" (fail closed: each one has to fulfil it again). Without ``assignees``
+    the fulfiller is the party."""
+    if rec.get("party"):
+        return rec["party"] if rec["party"] != "user:" else ""
+    fulfiller = ("user:" + str(rec.get("fulfilled_by") or "").strip().lower()) if rec.get("fulfilled_by") else ""
+    if not fulfiller or fulfiller == "user:" or assignees is None or fulfiller in assignees:
+        return "" if fulfiller == "user:" else fulfiller
+    return assignees[0] if len(assignees) == 1 else ""
 
 
 def valid_fulfilments(records: Any, current_terms: Optional[str]) -> List[Dict[str, Any]]:
@@ -752,19 +767,20 @@ def valid_fulfilments(records: Any, current_terms: Optional[str]) -> List[Dict[s
             if isinstance(rec, dict) and rec.get("action") and rec.get("terms_hash") == current_terms]
 
 
-def fulfilment_split(records: Any, current_terms: Optional[str]) -> Tuple[Set[str], Set[Tuple[str, str]]]:
+def fulfilment_split(records: Any, current_terms: Optional[str],
+                     assignees: Optional[Sequence[str]] = None) -> Tuple[Set[str], Set[Tuple[str, str]]]:
     """Recorded duty fulfilments that still count, as (policy-level action names, (action, party) pairs).
 
     A record carries ``action``, ``fulfilled_by``, ``terms_hash`` and, for a party-keyed duty, ``party``.
     Only records made against ``current_terms`` count (:func:`valid_fulfilments`). A record without a
-    stored party was made by its assignee, so the party is the one who fulfilled it. Anything unclear
-    stays unfulfilled (fail closed)."""
+    stored party is attributed by :func:`fulfilment_party` against the grant's user ``assignees``.
+    Anything unclear stays unfulfilled (fail closed)."""
     policy: Set[str] = set()
     parties: Set[Tuple[str, str]] = set()
     for rec in valid_fulfilments(records, current_terms):
         action = term_key(rec["action"]) or rec["action"]
         if action in ASSIGNEE_DUTIES:
-            party = fulfilment_party(rec)
+            party = fulfilment_party(rec, assignees)
             if party:
                 parties.add((action, party))
         else:

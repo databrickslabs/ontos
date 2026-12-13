@@ -157,8 +157,8 @@ class SnowflakeAdapter(TargetAdapter):
         key = target.key if target is not None else ""
         connection = (target.connection if target is not None else None) or {}
         views = {str(v).strip().lower() for v in connection.get("views") or []}
-        # A membership is keyed by the user's Snowflake NAME as rendered now, not by the Ontos login:
-        # when the mapping changes, the old NAME's membership is revoked and the new one granted.
+        # A membership keeps the login as its principal and stores the NAME it was granted to in its spec
+        # (uc.MEMBER_NAME_KEY): when the mapping changes, the old NAME's membership is revoked and the new one granted.
         for problem in self.validate_connection(connection):
             # Targets saved before validation existed: report it here, not let a duplicate key win silently.
             plan.issue(SEVERITY_ERROR, "target_connection", problem)
@@ -278,6 +278,7 @@ class SnowflakeAdapter(TargetAdapter):
         that never existed aborts the script, and only the statements after the revoke are at risk.
         """
         out: List[str] = []
+        # Memberships are keyed by the login but revoked and re-granted by the NAME in their spec (see build).
         memberships = [g for g in diff.remove if g.securable_type == KIND_ROLE]
         members_on = [g for g in diff.add if g.securable_type == KIND_ROLE]
         granted = {(g.principal, g.securable_name) for g in members_on}

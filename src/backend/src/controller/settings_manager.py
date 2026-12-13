@@ -40,7 +40,7 @@ from src.models.settings import JobCluster, AppRole, AppRoleCreate, AppRoleUpdat
 from src.models.workflow_installations import WorkflowInstallation
 from src.common.features import (
     get_feature_config, FeatureAccessLevel, get_all_access_levels, APP_FEATURES,
-    ACCESS_LEVEL_ORDER, is_known_nav_id,
+    ACCESS_LEVEL_ORDER, is_known_nav_id, RETIRED_FEATURE_IDS,
 )
 from src.common.logging import get_logger
 from src.common.llm_client import is_model_service_name, log_legacy_target, resolve_llm_target
@@ -2241,10 +2241,6 @@ class SettingsManager(ThreadBoundDb):
         FEATURE_ID_MIGRATIONS = {
             'security': 'security-features',
         }
-        # Retired features: dropped, deliberately not mapped. The Entitlements mockups never granted
-        # anything; Access Policies push real grants, so inheriting their Admin level would escalate.
-        RETIRED_FEATURE_IDS = {'entitlements', 'entitlements-sync'}
-
         try:
             feature_permissions_raw = json.loads(role_db.feature_permissions or '{}') # Handle None
             # Apply feature ID migrations for renamed features

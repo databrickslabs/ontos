@@ -127,6 +127,26 @@ def securable_kind(name: str, resolve_object_kind: Optional[ObjectKindResolver] 
     return kind if kind in (KIND_TABLE, KIND_VOLUME, KIND_FUNCTION, KIND_MODEL) else KIND_TABLE
 
 
+def verify_securable(plan: EntitlementPlan, resolve_object_kind: Any, name: str, source: Any = None) -> None:
+    """Report a securable that doesn't exist (error) or can't be verified (warning).
+
+    Only resolvers that expose ``check`` (the workspace-backed one) are verified; plain callables
+    and no resolver skip the check. One issue per securable, however many rules reference it.
+    """
+    check = getattr(resolve_object_kind, "check", None)
+    if not check:
+        return
+    parts = name.split(".")
+    for depth in range(1, len(parts) + 1):
+        problem = check(".".join(parts[:depth]))
+        if not problem:
+            continue
+        severity, code, message = problem
+        if not any(i.code == code and i.message == message for i in plan.issues):
+            plan.issue(severity, code, message, source)
+        return
+
+
 def parse_iso(value: Optional[str]) -> Optional[datetime]:
     """ISO 8601 (``...Z`` allowed) → aware UTC datetime; None for empty / unparseable."""
     if not value:
@@ -183,6 +203,7 @@ def build_grants(plan: EntitlementPlan, resolve_object_kind: Optional[ObjectKind
     for e in plan.entitlements:
         name = e.securable[len(odrl.UC_PREFIX):]
         kind = securable_kind(name, resolve_object_kind)
+        verify_securable(plan, resolve_object_kind, name, e.source)
         privileges = PRIVILEGE_MAP.get(e.action, {}).get(kind)
         if not privileges:
             if e.source:
@@ -193,6 +214,11 @@ def build_grants(plan: EntitlementPlan, resolve_object_kind: Optional[ObjectKind
             broad_warned.add(e.source.policy_uid)
             plan.issue(SEVERITY_WARNING, "broad_grant",
                        f"{e.source.label()}: 'use' compiles to ALL PRIVILEGES", e.source)
+        if e.action == "ontos:manage" and e.source and ("manage", e.source.policy_uid) not in broad_warned:
+            broad_warned.add(("manage", e.source.policy_uid))
+            plan.issue(SEVERITY_WARNING, "manage_grant",
+                       f"{e.source.label()}: 'manage' compiles to MANAGE — the grantee can change grants and "
+                       "drop the object", e.source)
         principal = uc_principal(e.principal)
         src = e.source.to_dict() if e.source else None
         for priv in privileges:
@@ -402,6 +428,7 @@ def build_abac(plan: EntitlementPlan, abac: Any,
         for securable in rule.securables:
             name = securable[len(odrl.UC_PREFIX):]
             kind = securable_kind(name, resolve_object_kind)
+            verify_securable(plan, resolve_object_kind, name, rule.source)
             if kind not in _ABAC_ON:
                 # The rule relied on this restriction (a mask replaced a deny, a filter narrows a
                 # grant): not being able to build it must block the release, never fail open.

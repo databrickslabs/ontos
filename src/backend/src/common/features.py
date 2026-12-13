@@ -9,6 +9,11 @@ class FeatureAccessLevel(str, Enum):
     FULL = "Full"           # Full access within the feature scope (potentially includes config)
     ADMIN = "Admin"         # Full access + administrative actions (e.g., delete glossary, manage feature settings)
 
+# Retired features (#1206): their stored role grants are dropped, deliberately not mapped. The
+# Entitlements mockups never granted anything; Access Policies push real grants, so inheriting
+# their Admin level would escalate. The v81 migration keeps its own frozen copy of these ids.
+RETIRED_FEATURE_IDS = frozenset({'entitlements', 'entitlements-sync'})
+
 # Define the order of access levels from lowest to highest
 ACCESS_LEVEL_ORDER: Dict[FeatureAccessLevel, int] = {
     FeatureAccessLevel.NONE: 0,

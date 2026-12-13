@@ -364,6 +364,8 @@ def test_mcp_resolve_tool_forwards_context(monkeypatch):
     from src.tools import authority_resolution as tools_mod
     seen = {}
     monkeypatch.setattr(tools_mod._manager, "resolve", lambda db, ar, req, **kw: seen.setdefault("req", req))
+    # The app-SP chain check reads the AR; there is none here (#859 review).
+    monkeypatch.setattr(tools_mod._manager, "require_admin_for_app_sp", lambda *a, **k: None)
     ctx = SimpleNamespace(db=None, semantic_models_manager=None, obo_workspace_client_factory=None)
     asyncio.run(tools_mod.ResolveAuthorityTool().execute(ctx, ar_id="tp", value=1, context={"market": "DE"}))
     assert seen["req"]["market"] == "DE" and seen["req"]["value"] == 1
@@ -447,6 +449,8 @@ def test_context_never_overrides_typed_fields(monkeypatch):
     from src.tools import authority_resolution as tools_mod
     seen = {}
     monkeypatch.setattr(tools_mod._manager, "resolve", lambda db, ar, r, **kw: seen.setdefault("req", r))
+    # The app-SP chain check reads the AR; there is none here (#859 review).
+    monkeypatch.setattr(tools_mod._manager, "require_admin_for_app_sp", lambda *a, **k: None)
     ctx = SimpleNamespace(db=None, semantic_models_manager=None, obo_workspace_client_factory=None)
     asyncio.run(tools_mod.ResolveAuthorityTool().execute(ctx, ar_id="tp", value=900, context={"value": 1}))
     assert seen["req"]["value"] == 900

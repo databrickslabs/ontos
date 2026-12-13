@@ -10,9 +10,9 @@ from pathlib import Path
 
 import pytest
 import yaml
-from sqlalchemy import create_engine, text
+from sqlalchemy import create_engine, inspect as sa_inspect, text
 
-from src.common.features import FeatureAccessLevel
+from src.common.features import ACCESS_LEVEL_ORDER, FeatureAccessLevel, get_feature_config
 from src.controller.settings_manager import DEFAULT_ROLE_PERMISSIONS
 
 BACKEND = Path(__file__).resolve().parents[3]
@@ -67,10 +67,37 @@ def test_the_snapshots_are_todays_seed_without_access_policies():
 
 # --- Which rows match a seeded definition ---------------------------------------------------
 
-@pytest.mark.parametrize('index', [0, 1, 2])
-def test_each_seeded_definition_matches(index):
+def _as_the_seeder_wrote(desired):
+    """The row ensure_default_roles_exist stores for a role definition: every known feature,
+    the desired level when it's allowed, else NONE, else the lowest allowed level."""
+    row = {}
+    for feature, config in get_feature_config().items():
+        allowed = config.get('allowed_levels', [])
+        level = FeatureAccessLevel(desired.get(feature, FeatureAccessLevel.NONE.value))
+        if level not in allowed:
+            level = (FeatureAccessLevel.NONE if FeatureAccessLevel.NONE in allowed
+                     else min(allowed, key=lambda lvl: ACCESS_LEVEL_ORDER.get(lvl, 0)))
+        row[feature] = level.value
+    return row
+
+
+_CONCEPTS = {'semantic-models': 'Read/Write', 'term-mapping': 'Read/Write'}
+
+
+@pytest.mark.parametrize('seed, concepts', [
+    ('code', True), ('yaml', True), ('yaml', False), ('code', False),
+])
+def test_a_row_as_the_seeder_wrote_it_matches(seed, concepts):
+    # development's definitions, stored as the seeder stores them (access-policies, unknown
+    # to development, comes out as 'None'), with or without the ac1/ac2 concept grants
     mig = _migration()
-    assert mig.steward_matches_seeded_definition(dict(mig.STEWARD_SEEDED_DEFINITIONS[index]))
+    desired = dict(mig._SEED_CODE if seed == 'code' else mig._SEED_YAML)
+    if concepts:
+        desired.update(_CONCEPTS)
+    row = _as_the_seeder_wrote(desired)
+    assert row.get('access-policies', 'None') == 'None'
+    assert mig.steward_matches_seeded_definition(row)
+    assert mig.steward_granted(row)['access-policies'] == 'Read/Write'
 
 
 @pytest.mark.parametrize('extra', [
@@ -128,9 +155,8 @@ def _fp(conn, role_id):
 
 
 def _code_seeded_row():
-    # What development's seeder stored from the code default: access-grants at its lowest level
-    return {**_migration()._SEED_CODE, 'semantic-models': 'Read/Write', 'term-mapping': 'Read/Write',
-            'access-grants': 'Read-only'}
+    # What development's seeder stored from the code default
+    return _as_the_seeder_wrote({**_migration()._SEED_CODE, **_CONCEPTS})
 
 
 def test_a_seeded_steward_gets_access_policies_read_write(conn):
@@ -142,7 +168,7 @@ def test_a_seeded_steward_gets_access_policies_read_write(conn):
 
 def test_a_yaml_seeded_steward_after_ab3_and_ak4_gets_it_too(conn):
     mig = _migration()
-    row = {**mig._SEED_YAML, 'compliance': 'Read/Write', 'authority-resolution': 'Read/Write'}
+    row = {**_as_the_seeder_wrote(mig._SEED_YAML), 'compliance': 'Read/Write', 'authority-resolution': 'Read/Write'}
     _add(conn, 'yaml', 'Data Steward', row)
     mig.grant_steward_access_policies(conn)
     assert _fp(conn, 'yaml') == {**row, 'access-policies': 'Read/Write'}
@@ -176,7 +202,21 @@ def test_other_roles_and_unreadable_rows_are_unchanged(conn):
     assert conn.execute(text("SELECT feature_permissions FROM app_roles WHERE id = 'broken'")).scalar() == 'not json'
 
 
+def test_the_grant_stamps_updated_at():
+    engine = create_engine('sqlite://')
+    with engine.begin() as connection:
+        connection.execute(text(
+            "CREATE TABLE app_roles (id TEXT PRIMARY KEY, name TEXT, feature_permissions TEXT, updated_at TIMESTAMP)"
+        ))
+        connection.execute(text("INSERT INTO app_roles VALUES ('s', 'Data Steward', :fp, '2000-01-01 00:00:00')"),
+                           {'fp': json.dumps(_code_seeded_row())})
+        _migration().grant_steward_access_policies(connection)
+        stamped = connection.execute(text("SELECT updated_at FROM app_roles WHERE id = 's'")).scalar()
+    assert not str(stamped).startswith('2000-')
+
+
 def test_no_roles_table_is_a_no_op():
     engine = create_engine('sqlite://')
     with engine.begin() as connection:
         _migration().grant_steward_access_policies(connection)
+        assert not sa_inspect(connection).has_table('app_roles')

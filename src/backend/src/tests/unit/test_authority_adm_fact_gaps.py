@@ -112,7 +112,8 @@ def test_a_failed_read_is_recorded_as_read_failed(db_session, monkeypatch):
 def test_the_resolve_result_names_the_fact_gaps_to_the_caller(db_session):
     mgr = AuthorityResolutionManager()
     rel = _active_ar(mgr, db_session)
-    result = mgr.resolve(db_session, rel.id, {"actor_identity": "a@x"}, record=False)
+    result = mgr.resolve(db_session, rel.id, {"actor_identity": "a@x"}, record=False,
+                         disclose_fact_gaps=True)
     assert result["verdict"] == "indeterminate"
     assert result["fact_gaps"] == ["no_schema"]
 

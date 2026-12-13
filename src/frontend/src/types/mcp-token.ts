@@ -76,6 +76,11 @@ export const MCP_SCOPE_CATEGORIES = {
   'Analytics': [
     { value: 'analytics:read', label: 'Analytics', description: 'Get schemas, explore catalogs, execute queries' },
   ],
+  'Authority Resolution': [
+    { value: 'authority:read', label: 'Read Authority', description: 'Look up Authority Relations and decisions; resolve a decision as yourself' },
+    { value: 'authority:use', label: 'Use Authority', description: 'Resolve decisions for anyone and record them (needs the Use level)' },
+    { value: 'authority:write', label: 'Write Authority', description: 'Recompute DNA-Coefficients; also records decisions' },
+  ],
   'Other': [
     { value: 'search:read', label: 'Global Search', description: 'Read-only search of published data products and contracts, domains, tags and semantic models' },
     { value: 'costs:read', label: 'Costs', description: 'View data product cost information' },

@@ -72,7 +72,9 @@ _SQL_KIND = {KIND_CATALOG: "CATALOG", KIND_SCHEMA: "SCHEMA", KIND_TABLE: "TABLE"
 # Resolves the kind of a 3-part name (table/view → "table", volume, function, model).
 ObjectKindResolver = Callable[[str], Optional[str]]
 
-GrantKey = Tuple[str, str, str, str]
+GrantKey = Tuple[str, ...]
+# spec entry on a membership grant: the platform NAME the login was rendered to (part of its key)
+MEMBER_NAME_KEY = "member_name"
 
 
 @dataclass
@@ -92,7 +94,10 @@ class UCGrant:
 
     @property
     def key(self) -> GrantKey:
-        return (self.principal, self.securable_type, self.securable_name, self.privilege)
+        # A membership is keyed by the NAME it was rendered to: a changed mapping is a different grant.
+        name = (self.spec or {}).get(MEMBER_NAME_KEY)
+        base: GrantKey = (self.principal, self.securable_type, self.securable_name, self.privilege)
+        return base + (name,) if name else base
 
     def to_dict(self) -> Dict[str, Any]:
         out = {"principal": self.principal, "securable_type": self.securable_type,

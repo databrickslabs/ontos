@@ -140,6 +140,10 @@ class TargetAdapter:
               target: Optional["ResolvedTarget"] = None) -> List[uc.UCGrant]:
         raise NotImplementedError
 
+    def settle(self, grant: uc.UCGrant, target: Optional["ResolvedTarget"] = None) -> uc.UCGrant:
+        """Stamp platform identity the ledger must carry (e.g. a membership's rendered NAME). Default: none."""
+        return grant
+
     def render_sql(self, diff: uc.GrantDiff, target: Optional["ResolvedTarget"] = None) -> List[str]:
         raise NotImplementedError
 

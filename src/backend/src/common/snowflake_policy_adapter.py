@@ -31,7 +31,9 @@ Indirect (Git, for the customer's CI) or Manual (runbook).
 """
 from __future__ import annotations
 
+import dataclasses
 import hashlib
+from collections import Counter
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from src.common import odrl
@@ -106,7 +108,7 @@ def role_for(principal: str, target_key: str = "") -> Tuple[str, Optional[str]]:
     low = principal.lower()
     if low.startswith("group:"):
         return principal.split(":", 1)[1].upper(), None
-    user = principal.split(":", 1)[1] if ":" in principal else principal
+    user = odrl.strip_principal_prefix(principal)  # the same lower-case login derived_role hashes
     return derived_role(principal, target_key), user
 
 
@@ -147,7 +149,9 @@ class SnowflakeAdapter(TargetAdapter):
         views = {str(v).strip().lower() for v in connection.get("views") or []}
         # A membership is keyed by the user's Snowflake NAME as rendered now, not by the Ontos login:
         # when the mapping changes, the old NAME's membership is revoked and the new one granted.
-        user_name = user_name_for(connection)
+        for problem in self.validate_connection(connection):
+            # Targets saved before validation existed: report it here, not let a duplicate key win silently.
+            plan.issue(SEVERITY_ERROR, "target_connection", problem)
         acc = uc.GrantAccumulator()
         add = acc.add
         for e in plan.entitlements:
@@ -173,14 +177,40 @@ class SnowflakeAdapter(TargetAdapter):
                 add(role, "database:schemas:future", parts[0], "USAGE", e.expires_at, True, src)
             if user:
                 # Explicit, not implied: Ontos made the derived role, so the membership is revoked with it.
-                add(user_name(user), KIND_ROLE, role, PRIV_MEMBER, e.expires_at, False, src)
+                add(user, KIND_ROLE, role, PRIV_MEMBER, e.expires_at, False, src)
         self._future_precedence(acc, plan)
         if any(_kind(self.native_name(e.securable)) == KIND_TABLE and self.native_name(e.securable) not in views
                for e in plan.entitlements):
             plan.issue(SEVERITY_INFO, "snowflake_objects_as_tables",
                        "Snowflake objects are granted as tables; list views in the target's connection "
                        "('views') so they are granted ON VIEW")
-        return acc.sorted()
+        grants = acc.sorted()
+        user_name = user_name_for(connection)
+        for g in grants:
+            if g.securable_type == KIND_ROLE:
+                g.spec = {uc.MEMBER_NAME_KEY: user_name(g.principal)}
+        self._check_names(plan, grants)
+        return grants
+
+    def settle(self, grant: uc.UCGrant, target: Any = None) -> uc.UCGrant:
+        """A membership carries the NAME it renders to now: ledger rows and releases stored before NAMEs were kept."""
+        if grant.securable_type != KIND_ROLE or (grant.spec or {}).get(uc.MEMBER_NAME_KEY):
+            return grant
+        connection = (target.connection if target is not None else None) or {}
+        name = user_name_for(connection)(grant.principal)
+        return dataclasses.replace(grant, spec={**(grant.spec or {}), uc.MEMBER_NAME_KEY: name})
+
+    @staticmethod
+    def _check_names(plan: EntitlementPlan, grants: List[uc.UCGrant]) -> None:
+        """Two logins rendering to one NAME would share one membership: an explicit map value, or an unmapped login."""
+        logins: Dict[str, set] = {}
+        for g in grants:
+            if g.securable_type == KIND_ROLE:
+                logins.setdefault(g.spec[uc.MEMBER_NAME_KEY], set()).add(g.principal)
+        for name, who in sorted(logins.items()):
+            if len(who) > 1:
+                plan.issue(SEVERITY_ERROR, "user_name_collision",
+                           f"Several principals render to the Snowflake user {name}: {', '.join(sorted(who))}")
 
     @staticmethod
     def _future_precedence(acc: uc.GrantAccumulator, plan: EntitlementPlan) -> None:
@@ -211,13 +241,15 @@ class SnowflakeAdapter(TargetAdapter):
                 isinstance(k, str) and isinstance(v, str) and v.strip() for k, v in names.items())):
             problems.append("user_names must map each principal to its Snowflake user NAME (text)")
         elif isinstance(names, dict):
-            keys = [k.strip().lower() for k in names]
-            dup_keys = sorted({k for k in keys if keys.count(k) > 1})
+            padded = sorted(k for k, v in names.items() if v != v.strip())
+            if padded:
+                problems.append(f"user_names values must not start or end with a space: {', '.join(padded)}")
+            logins = Counter(k.strip().lower() for k in names)
+            dup_keys = sorted(k for k, n in logins.items() if n > 1)
             if dup_keys:
                 # Logins match case-insensitively: one of the entries would win silently.
                 problems.append(f"user_names lists principals twice (case-insensitively): {', '.join(dup_keys)}")
-            values = [v.strip() for v in names.values()]
-            shared = sorted({v for v in values if values.count(v) > 1})
+            shared = sorted(v for v, n in Counter(v.strip() for v in names.values()).items() if n > 1)
             if shared:
                 problems.append(f"user_names maps several principals to one NAME: {', '.join(shared)}")
         case = connection.get("user_name_case")
@@ -228,19 +260,26 @@ class SnowflakeAdapter(TargetAdapter):
             problems.append("views must be a list of object names")
         return problems
 
-    def render_sql(self, diff: uc.GrantDiff, target: Any = None) -> List[str]:
-        """Runbook / CI script, fail-safe order: memberships off, revokes, roles, grants, memberships on."""
-        user = _quote_user  # memberships carry the rendered NAME (see build)
+    def render_sql(self, diff: uc.GrantDiff) -> List[str]:
+        """Runbook / CI script, fail-safe order: memberships off, revokes, roles, grants, memberships on.
+
+        A membership is revoked by the NAME it was granted to. On a mapping change (same login and role, new NAME)
+        the new NAME is granted first and the old one revoked last: REVOKE ROLE has no IF EXISTS form, so a NAME
+        that never existed aborts the script, and only the statements after the revoke are at risk.
+        """
         out: List[str] = []
-        members_off = [g for g in diff.remove if g.securable_type == KIND_ROLE]
+        memberships = [g for g in diff.remove if g.securable_type == KIND_ROLE]
         members_on = [g for g in diff.add if g.securable_type == KIND_ROLE]
-        names = sorted({user(g.principal) for g in members_off + members_on})
+        granted = {(g.principal, g.securable_name) for g in members_on}
+        renamed = [g for g in memberships if (g.principal, g.securable_name) in granted]
+        members_off = [g for g in memberships if (g.principal, g.securable_name) not in granted]
+        names = sorted({_quote_user(_member_name(g)) for g in memberships + members_on})
         if names:
             # One rendered (quoted) name per comment line; control characters can't end a comment.
             out.append("-- Quoted user names are case-sensitive: check each with SHOW USERS LIKE '<name>'"
                        " (map exceptions in the target connection's user_names):")
             out += [f"--   {_comment_safe(n)}" for n in names]
-        out += [f"REVOKE ROLE {ident(g.securable_name)} FROM USER {user(g.principal)};" for g in members_off]
+        out += [f"REVOKE ROLE {ident(g.securable_name)} FROM USER {_quote_user(_member_name(g))};" for g in members_off]
         for verb, prep, grants in (("REVOKE", "FROM", diff.remove), ("GRANT", "TO", diff.add)):
             objects = [g for g in grants if g.securable_type != KIND_ROLE]
             if verb == "GRANT":
@@ -250,9 +289,9 @@ class SnowflakeAdapter(TargetAdapter):
                 privs = ", ".join(item["privileges"])
                 out.append(f"{verb} {privs} ON {_on_clause(item['securable_type'], item['securable_name'])} "
                            f"{prep} ROLE {ident(item['principal'])};")
-        out += [f"GRANT ROLE {ident(g.securable_name)} TO USER {user(g.principal)};" for g in members_on]
+        out += [f"GRANT ROLE {ident(g.securable_name)} TO USER {_quote_user(_member_name(g))};" for g in members_on]
+        out += [f"REVOKE ROLE {ident(g.securable_name)} FROM USER {_quote_user(_member_name(g))};" for g in renamed]
         return out
-
 
 USER_NAME_CASES = ("as_is", "upper")
 
@@ -266,6 +305,11 @@ def _quote_user(name: str) -> str:
     return '"' + name.replace('"', '""') + '"'
 
 
+def _member_name(grant: uc.UCGrant) -> str:
+    """The NAME a membership was granted to (stamped by build or settle); the login for an unstamped one."""
+    return (grant.spec or {}).get(uc.MEMBER_NAME_KEY) or grant.principal
+
+
 def user_name_for(connection: Optional[Dict[str, Any]] = None) -> Callable[[str], str]:
     """``login → Snowflake user NAME`` (unquoted) for a target connection (the map is read once).
 
@@ -277,7 +321,7 @@ def user_name_for(connection: Optional[Dict[str, Any]] = None) -> Callable[[str]
     """
     connection = connection or {}
     raw = connection.get("user_names")
-    names = {k.strip().lower(): v for k, v in raw.items()
+    names = {k.strip().lower(): v.strip() for k, v in raw.items()
              if isinstance(k, str) and isinstance(v, str) and v.strip()} if isinstance(raw, dict) else {}
     upper = str(connection.get("user_name_case") or "").lower() == "upper"
 
@@ -286,13 +330,3 @@ def user_name_for(connection: Optional[Dict[str, Any]] = None) -> Callable[[str]
         return mapped if mapped is not None else (login.upper() if upper else login)
     return name
 
-
-def user_renderer(connection: Optional[Dict[str, Any]] = None) -> Callable[[str], str]:
-    """``login → quoted Snowflake user NAME`` for a target connection (see :func:`user_name_for`)."""
-    name = user_name_for(connection)
-    return lambda login: _quote_user(name(login))
-
-
-def ident_user(login: str, connection: Optional[Dict[str, Any]] = None) -> str:
-    """A user's exact Snowflake ``NAME``, quoted (see :func:`user_renderer`)."""
-    return user_renderer(connection)(login)

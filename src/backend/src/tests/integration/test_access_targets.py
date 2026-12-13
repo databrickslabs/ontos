@@ -405,3 +405,16 @@ def test_cron_matcher():
     assert not pt.cron_due("0 0 6 ? * 2", last, last.replace(day=25, hour=7))
     assert pt.cron_due("0 0 6 ? * 2", last, last.replace(day=26, hour=6))
     assert pt.cron_due("0 6 * * MON", last, last.replace(day=26, hour=6))
+
+
+def test_a_mapping_change_after_approval_sends_the_release_back_for_recompile(policies, rm, db_session: Session):
+    _policy(policies, db_session, {"permission": [
+        {"target": "snowflake:analytics.sales.orders", "action": "read", "assignee": "user:alice@x.com"}]}, "SF user")
+    sf = _target(policies, db_session, "sf-prod", system="snowflake")
+    r = rm.create_release(db_session, "sf-prod", AUTHOR)
+    rm.change_status(db_session, r.id, "under_review", AUTHOR)
+    rm.change_status(db_session, r.id, "approved", APPROVER)
+    sf.connection = {"user_names": {"alice@x.com": "Alice.X"}}  # an active target is edited only via a new version
+    db_session.flush()
+    with pytest.raises(AccessPolicyError, match="recompile"):
+        rm.deliver(db_session, r.id, ADMIN, Delivery([DeliveryMode.MANUAL]))

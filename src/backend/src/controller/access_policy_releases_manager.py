@@ -108,7 +108,12 @@ def _ledger_grant(row: AccessGrantLedgerDb) -> uc.UCGrant:
 
 
 def _key(row: Any) -> uc.GrantKey:
-    return (row.principal, row.securable_type, row.securable_name, row.privilege)
+    return _ledger_grant(row).key
+
+
+def _settled(resolved: Any, grant: uc.UCGrant) -> uc.UCGrant:
+    """The grant with the identity its target stamps on it (a Snowflake membership's rendered NAME)."""
+    return resolved.adapter.settle(grant, resolved)
 
 
 def abac_config() -> Any:
@@ -231,6 +236,10 @@ class PolicyReleaseManager:
     def _fingerprint(self, db: Session, target: str) -> str:
         keys = sorted(f"{r.principal}|{r.securable_type}|{r.securable_name}|{r.privilege}|{r.expires_at or ''}"
                       for r in self.active_ledger(db, target))
+        # A changed platform mapping (Snowflake user_names) makes releases compiled before it stale too.
+        connection = self.resolve(db, target, include_deprecated=True).connection
+        if connection:
+            keys.append("connection|" + json.dumps(connection, sort_keys=True, default=str))
         return hashlib.sha256("\n".join(keys).encode()).hexdigest()
 
     # ------------------------------------------------------------ compile
@@ -280,7 +289,7 @@ class PolicyReleaseManager:
         # The object-kind resolver reads Unity Catalog: only meaningful for UC names.
         grants = adapter.build(plan, abac, resolve_object_kind if adapter.system == pt.BUILTIN_UC.adapter.system
                                else None, target=resolved)
-        tracked = [_ledger_grant(r) for r in self.active_ledger(db, target)]
+        tracked = [_settled(resolved, _ledger_grant(r)) for r in self.active_ledger(db, target)]
         desired = {g.key for g in grants}
         outside = [g for g in tracked if not adapter.grant_in_scope(g, resolved.scope)]
         # A parent USE grant that an out-of-scope grant of the same principal still needs isn't
@@ -303,7 +312,7 @@ class PolicyReleaseManager:
                        f"{len(expiring)} time-bound grant(s) are outside the target's scope; they stay tracked "
                        "here until they expire and are revoked")
         changes = diff.to_dict()
-        changes["sql"] = adapter.render_sql(diff, resolved)
+        changes["sql"] = adapter.render_sql(diff)
         ir = plan.to_dict()
         return {
             "target": target,
@@ -504,7 +513,7 @@ class PolicyReleaseManager:
         preexisting, live_checked = self._preexisting(adds, get_grants, resolved.adapter)
         diff = uc.GrantDiff(add=adds, remove=removes, untrack=untracks)
         changes = diff.to_dict()
-        changes["sql"] = resolved.adapter.render_sql(diff, resolved)
+        changes["sql"] = resolved.adapter.render_sql(diff)
         # Indirect mode serializes this snapshot, so the Git artifact matches what Direct/Manual ship.
         entity = SimpleNamespace(
             id=row.id, name=f"{row.target}-release-{row.sequence}", target=row.target, sequence=row.sequence,
@@ -603,7 +612,8 @@ class PolicyReleaseManager:
 
         def keys(ch: Dict[str, Any], cat: str) -> set:
             return {(g["principal"], g["securable_type"], g["securable_name"], g["privilege"],
-                     g.get("expires_at") if cat == "update" else None) for g in ch.get(cat) or []}
+                     g.get("expires_at") if cat == "update" else None,
+                     (g.get("spec") or {}).get(uc.MEMBER_NAME_KEY)) for g in ch.get(cat) or []}
 
         if any(not keys(new, cat) <= keys(old, cat) for cat in ("add", "remove", "update", "untrack")):
             raise AccessPolicyError("The Grant Ledger changed since this release was compiled and the release "
@@ -628,7 +638,16 @@ class PolicyReleaseManager:
 
     def _apply_to_ledger(self, db: Session, row: AccessPolicyReleaseDb, adds: List[uc.UCGrant],
                          removes: List[uc.UCGrant], untracks: List[uc.UCGrant], preexisting: set) -> None:
-        active = {_key(r): r for r in self.active_ledger(db, row.target)}
+        resolved = self.resolve(db, row.target, include_deprecated=True)
+        active: Dict[uc.GrantKey, AccessGrantLedgerDb] = {}
+        for r in self.active_ledger(db, row.target):
+            stamped = _settled(resolved, _ledger_grant(r))
+            if stamped.spec != r.spec:
+                r.spec = stamped.spec  # rows kept before a membership carried its NAME get it on first write
+            active[stamped.key] = r
+        adds = [_settled(resolved, g) for g in adds]
+        removes = [_settled(resolved, g) for g in removes]
+        untracks = [_settled(resolved, g) for g in untracks]
         now = _now()
         for status, grants in ((LEDGER_REVOKED, removes), (LEDGER_RELEASED, untracks)):
             for g in grants:
@@ -652,7 +671,7 @@ class PolicyReleaseManager:
             # Scoped releases only touch their own expiry updates — never unreleased policy edits.
             refresh = (row.changes or {}).get("update") or []
         for d in refresh:
-            g = uc.UCGrant.from_dict(d)
+            g = _settled(resolved, uc.UCGrant.from_dict(d))
             r = active.get(g.key)
             if r is not None:
                 r.expires_at, r.sources, r.implied = g.expires_at, g.sources, g.implied
@@ -687,18 +706,19 @@ class PolicyReleaseManager:
             return self.deliver(db, retry.id, user, delivery_service)
         # Grants already in a delivered revocation awaiting confirmation aren't shipped twice,
         # but grants that expired since get a release of their own.
-        pending = {(g["principal"], g["securable_type"], g["securable_name"], g["privilege"])
+        pending = {_settled(resolved, uc.UCGrant.from_dict(g)).key
                    for r in open_revocations
                    for g in (r.changes or {}).get("remove", []) + (r.changes or {}).get("untrack", [])}
-        expired = [r for r in expired if _key(r) not in pending]
+        expired = [r for r in expired if _settled(resolved, _ledger_grant(r)).key not in pending]
         if not expired:
             return open_revocations[0] if open_revocations else None
-        expired_keys = {_key(r) for r in expired}
-        remaining = [_ledger_grant(r) for r in self.active_ledger(db, target) if _key(r) not in expired_keys]
-        gone = sorted((_ledger_grant(r) for r in expired), key=lambda g: g.key)
+        tracked = [_settled(resolved, _ledger_grant(r)) for r in self.active_ledger(db, target)]
+        expired_keys = {_settled(resolved, _ledger_grant(r)).key for r in expired}
+        remaining = [g for g in tracked if g.key not in expired_keys]
+        gone = sorted((g for g in tracked if g.key in expired_keys), key=lambda g: g.key)
         diff = uc.GrantDiff(remove=[g for g in gone if not g.preexisting], untrack=[g for g in gone if g.preexisting])
         changes = diff.to_dict()
-        changes["sql"] = resolved.adapter.render_sql(diff, resolved)
+        changes["sql"] = resolved.adapter.render_sql(diff)
         row = AccessPolicyReleaseDb(
             target=target, release_kind=KIND_REVOCATION, status=R_APPROVED,
             notes=f"Automatic revocation of {len(expired)} expired grant(s)",

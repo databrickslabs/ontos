@@ -83,6 +83,8 @@ def run_query(
 
     A statement without a result set (DDL) returns no rows. Chunks are followed until the
     result ends or ``max_rows`` is reached; the returned rows then carry ``truncated=True``.
+    ``timeout_s`` bounds the polling and the chunk fetches; the submit call itself is one
+    HTTP request the SDK bounds.
     """
     if not warehouse_id:
         raise AdmQueryError("No SQL warehouse is configured for the ADM schema.", code=ADM_NO_WAREHOUSE)
@@ -105,7 +107,8 @@ def run_query(
             logger.warning("ADM statement %s still %s after %.0fs", statement_id, state, timeout_s)
             _cancel(stmt, statement_id)
             raise AdmQueryError("The ADM statement timed out.", code=ADM_QUERY_TIMEOUT)
-        sleep(poll_s)
+        # Never sleep past the deadline: a resolve passes only the budget it has left.
+        sleep(min(poll_s, max(0.0, deadline - clock())))
         try:
             resp = stmt.get_statement(statement_id)
         except Exception as exc:
@@ -119,6 +122,9 @@ def run_query(
     data: List[Any] = list(getattr(result, "data_array", None) or [])
     next_index = getattr(result, "next_chunk_index", None)
     while next_index is not None and len(data) < max_rows:
+        if clock() >= deadline:
+            logger.warning("ADM statement %s: result chunks still coming after %.0fs", statement_id, timeout_s)
+            raise AdmQueryError("The ADM statement timed out.", code=ADM_QUERY_TIMEOUT)
         try:
             chunk = stmt.get_statement_result_chunk_n(statement_id, next_index)
         except Exception as exc:

@@ -39,7 +39,7 @@ from src.common.compliance_dsl import evaluate_rule_strict
 from src.common import authority_rule as arule
 from src.common import mcp_resolver
 from src.common import adm
-from src.common.adm_sql import ADM_RESULT_TRUNCATED, AdmQueryError, run_query
+from src.common.adm_sql import ADM_QUERY_TIMEOUT, ADM_RESULT_TRUNCATED, AdmQueryError, run_query
 from src.controller import authority_adm_manager as adm_manager
 from src.controller.authority_adm_manager import AuthorityAdmManager, AdmNonconformantError, workspace_and_warehouse
 from src.controller import authority_policy_manager as apol
@@ -254,6 +254,10 @@ RESOLVER_AUTH_OBO = "obo"
 RESOLVER_AUTH_APP_SP = "app_sp"
 _RESOLVER_AUTH_VALUES = (RESOLVER_AUTH_OBO, RESOLVER_AUTH_APP_SP)
 RESOLVE_BUDGET_S = 10.0
+# Poll interval for the ADM fact reads inside a resolve (they share its budget).
+RESOLVE_ADM_POLL_S = 0.2
+# The budget of a resolve's ADM fact reads, apart from the MCP calls' RESOLVE_BUDGET_S.
+RESOLVE_FACTS_BUDGET_S = 10.0
 # Criteria see each materialised ref as ``obj.ref_<field_path>``; callers may
 # not supply keys in this namespace.
 REF_KEY_PREFIX = "ref_"
@@ -371,6 +375,75 @@ def principal_matches(principal: Optional[str], principal_type: Optional[str], u
     return any(i and str(i).strip().casefold() == want for i in ids)
 
 
+def may_see_fact_gaps(actor_identity: Optional[str], user: Any, caller_can_write: bool) -> bool:
+    """Whether a caller may see why a person's facts couldn't be read, and what they were (#1659 review).
+
+    The gap codes, the reason a fact check gave and the facts digest tell whether that person
+    has a verified identity link and a current entitlement. A Read-write caller sees them, and
+    so does the person the request names; anyone else gets them withheld (:func:`withhold_fact_gaps`).
+    """
+    return bool(caller_can_write) or principal_matches(actor_identity, "user", user)
+
+
+# The gap codes that are about the person resolved. no_schema and read_failed are about the
+# AR's setup and stay visible, so an agent can still tell a misconfigured AR from a denial.
+PERSON_FACT_GAPS = frozenset({"no_identity", "identity_unverified", "no_entitlement", "no_role"})
+# With one of these nobody's facts were read, so the reason says nothing about the person.
+SETUP_FACT_GAPS = frozenset({"no_schema", "read_failed"})
+FACTS_WITHHELD_REASON = (
+    "This decision read a person's facts; the details are shown only to a Read-write caller "
+    "or to the person resolved."
+)
+
+
+def read_person_facts(facts: Optional["FactsRead"]) -> bool:
+    """Whether a resolve read the person's facts (not when the schema is missing or the read failed)."""
+    return facts is not None and not (set(facts.gaps) & SETUP_FACT_GAPS)
+
+
+def _reads_facts(value: Dict[str, Any]) -> bool:
+    """A result, hop or stored decision whose reason may rest on a person's facts."""
+    if value.get("reads_facts"):
+        return True
+    provenance = value.get("provenance") if isinstance(value.get("provenance"), dict) else {}
+    facts = provenance.get("facts")
+    if isinstance(facts, dict) and not (set(facts.get("gaps") or []) & SETUP_FACT_GAPS):
+        return True
+    hops = list(value.get("prerequisite_chain") or []) + list(provenance.get("chain") or [])
+    return any(isinstance(h, dict) and h.get("reads_facts") for h in hops)
+
+
+def withhold_fact_gaps(value: Any) -> Any:
+    """``value`` (a resolve result, or a stored decision's reason and provenance) without what
+    a caller who isn't the person, and has only Read-only, may not see about that person's facts.
+
+    The person codes go from ``fact_gaps`` and ``facts.gaps``, ``facts.values_digest`` goes
+    (with no identity the values are all empty, so the digest would be a known constant),
+    ``fact.*`` names go from ``missing_fields``, and every reason that may rest on a fact read
+    becomes :data:`FACTS_WITHHELD_REASON`. The verdict stays: it is what a resolve answers.
+    """
+    if isinstance(value, list):
+        return [withhold_fact_gaps(item) for item in value]
+    if not isinstance(value, dict):
+        return value
+    out: Dict[str, Any] = {}
+    for key, item in value.items():
+        if key == "fact_gaps" and isinstance(item, list):
+            out[key] = [g for g in item if g not in PERSON_FACT_GAPS]
+        elif key == "facts" and isinstance(item, dict):
+            facts = {k: v for k, v in item.items() if k != "values_digest"}
+            if "gaps" in item:
+                facts["gaps"] = [g for g in item.get("gaps") or [] if g not in PERSON_FACT_GAPS]
+            out[key] = facts
+        elif key == "missing_fields" and isinstance(item, list):
+            out[key] = [f for f in item if not str(f).startswith(f"{arule.NS_FACT}.")]
+        else:
+            out[key] = withhold_fact_gaps(item)
+    if "reason" in out and _reads_facts(value):
+        out["reason"] = FACTS_WITHHELD_REASON
+    return out
+
+
 @dataclass
 class _ResolveCtx:
     semantic_models_manager: Optional[Any] = None
@@ -387,6 +460,12 @@ class _ResolveCtx:
     # Concept-label equivalents per context value, shared by every hop of one
     # resolve (each lookup reads the semantic graph).
     equivalents: Dict[str, set] = field(default_factory=dict)
+    # The ADM fact reads have their own budget, apart from the MCP calls' (#1659 review),
+    # one clock time so every hop reads the same facts, and a cache: the hops of a chain
+    # read the same identity links and delegations for the same actor.
+    facts_deadline: Optional[Deadline] = None
+    facts_now: Optional[datetime] = None
+    adm_cache: Dict[str, List[Dict[str, Any]]] = field(default_factory=dict)
 
 
 class _ListPrefetch:
@@ -2994,14 +3073,24 @@ class AuthorityResolutionManager(SearchableAsset):
             return relation.adm_schema_override
         return self._adm.shared_schema(db) if shared_schema is _UNSET else shared_schema
 
-    def _adm_query(self, sql: str, *, allow_truncated: bool = False) -> List[Dict[str, Any]]:
+    def _adm_query(
+        self, sql: str, *, allow_truncated: bool = False, deadline: Optional[Deadline] = None,
+    ) -> List[Dict[str, Any]]:
         """Run one ADM statement as the app service principal (polled, see ``adm_sql``).
 
         A read that hit the row cap fails closed unless the caller can use a partial read
-        (the sample does, and records the truncation in its basis).
+        (the sample does, and records the truncation in its basis). With a ``deadline`` (a
+        resolve), the statement gets only the budget that is left and is polled briefly, so
+        the fact reads can't hold a resolve past ``RESOLVE_BUDGET_S`` (#1659 review).
         """
+        timing: Dict[str, float] = {}
+        if deadline is not None:
+            left = deadline.remaining()
+            if left <= 0:
+                raise AdmQueryError("The ADM read ran past the resolve budget.", code=ADM_QUERY_TIMEOUT)
+            timing = {"timeout_s": left, "poll_s": RESOLVE_ADM_POLL_S}
         ws, warehouse_id = workspace_and_warehouse()
-        rows = run_query(sql, ws=ws, warehouse_id=warehouse_id)
+        rows = run_query(sql, ws=ws, warehouse_id=warehouse_id, **timing)
         if rows.truncated and not allow_truncated:
             raise AdmQueryError("The ADM read was truncated.", code=ADM_RESULT_TRUNCATED)
         return rows
@@ -3195,7 +3284,10 @@ class AuthorityResolutionManager(SearchableAsset):
                 count(code)
         return gaps
 
-    def _facts_for(self, db: Session, relation: AuthorityRelationDb, req: Dict[str, Any]) -> Optional[FactsRead]:
+    def _facts_for(
+        self, db: Session, relation: AuthorityRelationDb, req: Dict[str, Any],
+        rctx: Optional[_ResolveCtx] = None,
+    ) -> Optional[FactsRead]:
         """The resolve-time ``fact.*`` namespace, read only when the AR's rules name one.
 
         ``None`` = no rule reads a fact (nothing to read). Otherwise a :class:`FactsRead`: the
@@ -3209,24 +3301,34 @@ class AuthorityResolutionManager(SearchableAsset):
         schema = self.effective_schema(db, relation)
         if not schema:
             return FactsRead({}, ["no_schema"])
-        now = self._now()
+        now = (rctx.facts_now if rctx is not None else None) or self._now()
         now = now if now.tzinfo else now.replace(tzinfo=timezone.utc)
+        if rctx is not None:
+            rctx.facts_now = now
+
+        def query(sql: str) -> List[Dict[str, Any]]:
+            if rctx is None:
+                return self._adm_query(sql)
+            if sql not in rctx.adm_cache:
+                rctx.adm_cache[sql] = self._adm_query(sql, deadline=rctx.facts_deadline)
+            return rctx.adm_cache[sql]
+
         caller = req.get("actor_identity")
         try:
             entity: Optional[str] = None
             if caller:
-                _, entity_by_alias = adm.identity_index(self._adm_query(
+                _, entity_by_alias = adm.identity_index(query(
                     adm.identity_links_sql(schema, as_of=now, aliases=[str(caller)])))
                 entity = entity_by_alias.get(str(caller))
             entitlements: List[Dict[str, Any]] = []
             delegations: List[Dict[str, Any]] = []
             roles: List[Dict[str, Any]] = []
             if entity and relation.actor_role:
-                entitlements = self._adm_query(adm.entitlements_sql(schema, entity_id=entity, role_id=relation.actor_role, as_of=now))
+                entitlements = query(adm.entitlements_sql(schema, entity_id=entity, role_id=relation.actor_role, as_of=now))
             if relation.actor_role:
-                roles = self._adm_query(adm.roles_sql(schema, role_id=relation.actor_role, as_of=now))
+                roles = query(adm.roles_sql(schema, role_id=relation.actor_role, as_of=now))
             if entity:
-                delegations = self._adm_query(adm.delegations_sql(schema, entity_id=entity, as_of=now))
+                delegations = query(adm.delegations_sql(schema, entity_id=entity, as_of=now))
         except CodedValueError as exc:
             logger.warning("ADM facts unavailable for AR %s (%s); facts are unknown", relation.id, exc.code)
             return FactsRead({}, ["read_failed"])
@@ -3828,6 +3930,7 @@ class AuthorityResolutionManager(SearchableAsset):
         obo_ws_factory: Optional[Callable[[], Any]] = None,
         app_ws_factory: Optional[Callable[[], Any]] = None,
         mcp_client_factory: Optional[Callable[..., Any]] = None,
+        disclose_fact_gaps: bool = False,
     ) -> Dict[str, Any]:
         """Deterministically resolve a decision against an AR (by id or slug).
 
@@ -3855,6 +3958,10 @@ class AuthorityResolutionManager(SearchableAsset):
         ``resolver_auth``). All MCP calls in one resolve, prerequisites
         included, share a ``RESOLVE_BUDGET_S`` deadline; an MCP failure or
         timeout makes that AR's verdict ``no_authority``.
+
+        ``disclose_fact_gaps``: the result names why the facts couldn't be read only when
+        the caller may see that (:func:`may_see_fact_gaps`); otherwise ``fact_gaps`` is empty.
+        The recorded decision keeps them either way.
         """
         rctx = _ResolveCtx(
             semantic_models_manager=semantic_models_manager,
@@ -3862,6 +3969,7 @@ class AuthorityResolutionManager(SearchableAsset):
             app_ws_factory=app_ws_factory,
             mcp_client_factory=mcp_client_factory or McpHttpClient,
             deadline=Deadline(RESOLVE_BUDGET_S),
+            facts_deadline=Deadline(RESOLVE_FACTS_BUDGET_S),
             write_cache=record,
         )
         rctx.now = self._now()
@@ -3874,7 +3982,7 @@ class AuthorityResolutionManager(SearchableAsset):
         # Top-level only: the verdict's three-function status (one definition hash, read once).
         if out.get("relation_id"):
             out["tri_functional"] = self.tri_functional(db, out["relation_id"])
-        return out
+        return out if disclose_fact_gaps else withhold_fact_gaps(out)
 
     def test_relation(
         self,
@@ -4046,7 +4154,7 @@ class AuthorityResolutionManager(SearchableAsset):
             if blocker is not None:
                 # Attributed to the prerequisite that blocked: the caller supplies the same request
                 # fields, and the parent says which upstream AR needs them, and why.
-                out["blocked_by"] = {k: blocker[k] for k in ("slug", "verdict", "reason")}
+                out["blocked_by"] = {k: blocker[k] for k in ("slug", "verdict", "reason", "reads_facts")}
                 if blocker["missing_fields"]:
                     out["missing_fields"] = blocker["missing_fields"]
                 if blocker["reason_code"]:
@@ -4073,7 +4181,7 @@ class AuthorityResolutionManager(SearchableAsset):
             )
             out["resolver_failure"] = True
             return out
-        facts_read = self._facts_for(db, relation, req)
+        facts_read = self._facts_for(db, relation, req, rctx=rctx)
         facts = facts_read.values if facts_read is not None else None
         verdict, reason, own_pending, decision_code, missing_fields = self._decide(
             relation, req, resolved_refs, policy_label, policy_ref, facts=facts)
@@ -4158,6 +4266,9 @@ class AuthorityResolutionManager(SearchableAsset):
                 "verdict": inner["verdict"],
                 "reason": inner.get("reason"),
                 "required": e.required,
+                # Its reason may rest on a person's facts (its own read, or a hop below it).
+                "reads_facts": bool(inner.get("reads_facts") or any(
+                    h.get("reads_facts") for h in inner.get("prerequisite_chain") or [])),
             }
             if inner.get("missing_fields"):
                 hop["missing_fields"] = list(inner["missing_fields"])
@@ -4197,6 +4308,7 @@ class AuthorityResolutionManager(SearchableAsset):
                     "missing_fields": list(inner.get("missing_fields") or []),
                     "reason_code": inner.get("reason_code"),
                     "fact_gaps": list(inner.get("fact_gaps") or []),
+                    "reads_facts": hop["reads_facts"],
                 }
                 return blocked, reason, chain, blocker
         return None, None, chain, None
@@ -4310,6 +4422,8 @@ class AuthorityResolutionManager(SearchableAsset):
             "policy": policy or None,
             # Why a fact-based check couldn't read its facts (codes only, no personal data).
             "fact_gaps": list(facts.gaps) if facts is not None else [],
+            # Whether the verdict rests on a person's facts (what withhold_fact_gaps hides).
+            "reads_facts": read_person_facts(facts),
             # Internal (popped by ``resolve``): this AR's own duties, without the
             # ones inherited from prerequisites (the walker records those per hop).
             "own_pending_duties": own_pending_duties or [],
@@ -4481,6 +4595,8 @@ class AuthorityResolutionManager(SearchableAsset):
 
             unmet: List[str] = []
             head_key = slug or relation.id
+            # Each candidate's walk gets its own fact budget (the reads it repeats are cached).
+            rctx.facts_deadline = Deadline(RESOLVE_FACTS_BUDGET_S)
             _, _, chain, _ = self._walk_prerequisites(
                 db, relation.id, head_key, req, {head_key}, require_active=True, rctx=rctx,
             )

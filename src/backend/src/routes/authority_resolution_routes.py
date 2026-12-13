@@ -43,6 +43,8 @@ from src.controller.authority_resolution_manager import (
     AR_REVIEW_APPROVE,
     AuthorityPermissionError,
     AuthorityResolutionManager,
+    may_see_fact_gaps,
+    withhold_fact_gaps,
 )
 from src.controller.authorization_manager import AuthorizationManager
 from src.models.authority_resolution import (
@@ -491,10 +493,12 @@ def resolve(
     except AuthorityPermissionError as e:
         raise _failure("resolve", e)
     obo, app_sp = _ws_factories(request)
+    req = _resolve_req_dict(payload)
     return manager.resolve(
-        db, relation_id, _resolve_req_dict(payload), record=record,
+        db, relation_id, req, record=record,
         semantic_models_manager=_semantic_models_manager(request),
         obo_ws_factory=obo, app_ws_factory=app_sp,
+        disclose_fact_gaps=may_see_fact_gaps(req.get("actor_identity"), user, can_write),
     )
 
 
@@ -516,10 +520,15 @@ def test_resolve(
     signer (#1780). An ``app_sp`` AR is dry-run only by an Admin (B2).
     """
     obo, app_sp = _ws_factories(request)
+    req = _resolve_req_dict(payload)
+    can_write = _may(request, user, auth_manager, FEATURE_ID, READ_WRITE)
     try:
         return manager.test_relation(
-            db, relation_id, _resolve_req_dict(payload),
-            caller_can_write=_may(request, user, auth_manager, FEATURE_ID, READ_WRITE),
+            db, relation_id, req,
+            caller_can_write=can_write,
+            # A dry run is either Read-write or the caller as the signer (#1780), so the
+            # caller may see the fact details (#1659 review).
+            disclose_fact_gaps=True,
             caller_is_admin=_may(request, user, auth_manager, FEATURE_ID, ADMIN),
             caller_identity=user.email,
             semantic_models_manager=_semantic_models_manager(request),
@@ -533,22 +542,33 @@ def test_resolve(
 async def list_decisions(
     relation_id: str,
     db: DBSessionDep,
+    request: Request,
     source: Optional[str] = Query(None),
+    user: UserInfo = Depends(get_user_details_from_sdk),
+    auth_manager: AuthorizationManager = Depends(get_auth_manager),
     _: bool = Depends(PermissionChecker(FEATURE_ID, READ_ONLY)),
 ):
     from src.repositories.authority_resolution_repository import authority_decision_repo
     rows = authority_decision_repo.list_for_relation(db, relation_id=relation_id, source=source)
-    return [
-        {
-            "id": d.id, "source": d.source, "verdict": d.verdict, "reason": d.reason,
+    can_write = _may(request, user, auth_manager, FEATURE_ID, READ_WRITE)
+
+    def shown(d):
+        # What a fact read found about a person: only for a Read-write caller or that person (#1659 review).
+        record = {"reason": d.reason, "provenance": d.provenance}
+        return record if may_see_fact_gaps(d.actor_identity, user, can_write) else withhold_fact_gaps(record)
+
+    out = []
+    for d in rows:
+        record = shown(d)
+        out.append({
+            "id": d.id, "source": d.source, "verdict": d.verdict, "reason": record["reason"],
             "actor_identity": d.actor_identity, "action": d.action, "object_id": d.object_id,
             "relation_version": d.relation_version, "divergence_magnitude": d.divergence_magnitude,
             # The prerequisite chain, resolved refs, scope check and cited policy the verdict rested on.
-            "provenance": d.provenance,
+            "provenance": record["provenance"],
             "created_at": d.created_at,
-        }
-        for d in rows
-    ]
+        })
+    return out
 
 
 @router.get("/authority/relations/{relation_id}/dna-runs")

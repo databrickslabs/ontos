@@ -325,3 +325,62 @@ def test_prohibition_on_empty_collection_is_a_warning_not_an_error():
 def test_prohibition_on_non_uc_target_still_matches_nothing_error():
     plan = _compile(_policy({"prohibition": [{"target": "urn:x:thing", "action": "read", "assignee": "group:g"}]}))
     assert plan.has_errors and any(i.code == "prohibition_matches_nothing" for i in plan.issues)
+
+
+def _fake_ws(catalog_error=None):
+    """Workspace stub: catalogs.get raises ``catalog_error``; everything else is missing unless set."""
+    from types import SimpleNamespace
+
+    from databricks.sdk.errors import NotFound
+
+    def getter(error=None):
+        def get(*_args, **_kwargs):
+            raise error or NotFound("RESOURCE_DOES_NOT_EXIST: not found")
+        return get
+
+    return SimpleNamespace(
+        catalogs=SimpleNamespace(get=getter(catalog_error)),
+        schemas=SimpleNamespace(get=lambda *a, **k: None),
+        tables=SimpleNamespace(get=getter()), volumes=SimpleNamespace(read=getter()),
+        functions=SimpleNamespace(get=getter()), registered_models=SimpleNamespace(get=getter()))
+
+
+def _read_orders_plan():
+    return _compile(_policy({"permission": [{"target": "uc:main.sales.orders", "action": "read", "assignee": "group:analysts"}]}))
+
+
+def test_missing_catalog_is_a_blocking_error_naming_the_catalog():
+    from databricks.sdk.errors import NotFound
+
+    from src.controller.access_policy_releases_manager import uc_object_kind_resolver
+
+    plan = _read_orders_plan()
+    uc.build_grants(plan, uc_object_kind_resolver(_fake_ws(NotFound("RESOURCE_DOES_NOT_EXIST: catalog main"))))
+    assert plan.has_errors
+    assert [(i.severity, i.code, i.message) for i in plan.issues] == [
+        ("error", "securable_missing", "catalog main does not exist in Unity Catalog")]
+
+
+def test_permission_denied_on_catalog_is_an_unverified_warning_not_an_error():
+    from databricks.sdk.errors import PermissionDenied
+
+    from src.controller.access_policy_releases_manager import uc_object_kind_resolver
+
+    plan = _read_orders_plan()
+    uc.build_grants(plan, uc_object_kind_resolver(_fake_ws(PermissionDenied("permission denied"))))
+    assert not plan.has_errors
+    assert [(i.severity, i.code) for i in plan.issues] == [("warning", "securable_unverified")]
+
+
+def test_existing_securables_raise_no_existence_issue():
+    from types import SimpleNamespace
+
+    from src.controller.access_policy_releases_manager import uc_object_kind_resolver
+
+    ws = _fake_ws()
+    ws.catalogs = SimpleNamespace(get=lambda *a, **k: None)
+    ws.tables = SimpleNamespace(get=lambda *a, **k: None)
+    plan = _read_orders_plan()
+    grants = uc.build_grants(plan, uc_object_kind_resolver(ws))
+    assert plan.issues == []
+    assert ("analysts", "table", "main.sales.orders", "SELECT") in _keys(grants)

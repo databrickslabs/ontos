@@ -30,7 +30,7 @@ from sqlalchemy.orm import Session
 from src.common import policy_targets as pt
 from src.common import uc_policy_adapter as uc
 from src.common.logging import get_logger
-from src.common.odrl_compiler import PolicyInput, compile_policies
+from src.common.odrl_compiler import SEVERITY_ERROR, SEVERITY_WARNING, PolicyInput, compile_policies
 from src.controller.access_policies_manager import (
     KIND_ASSET_COLLECTION,
     KIND_AUDIENCE,
@@ -991,14 +991,53 @@ class PolicyReleaseManager:
         }
 
 
-def uc_object_kind_resolver(ws: Any) -> uc.ObjectKindResolver:
-    """Resolve 3-part UC names to table / volume / function / model via the SDK (cached; defaults to table)."""
-    cache: Dict[str, Optional[str]] = {}
+def _is_not_found(exc: Exception) -> bool:
+    if any(c.__name__ == "NotFound" for c in type(exc).__mro__):
+        return True
+    msg = str(exc)
+    return "RESOURCE_DOES_NOT_EXIST" in msg or "does not exist" in msg
 
-    def resolve(name: str) -> Optional[str]:
-        if name in cache:
-            return cache[name]
+
+class UCSecurableResolver:
+    """Workspace-backed UC lookups for one compile: name → object kind, plus existence checks.
+
+    Callable as the ``ObjectKindResolver`` (3-part names → table / volume / function / model,
+    defaulting to table). ``check(name)`` returns ``(severity, code, message)`` when a catalog,
+    schema or object can't be confirmed to exist, else None. Results are cached per instance.
+    """
+
+    def __init__(self, ws: Any):
+        self._ws = ws
+        self._kinds: Dict[str, Optional[str]] = {}
+        self._problems: Dict[str, Optional[Tuple[str, str, str]]] = {}
+
+    def __call__(self, name: str) -> Optional[str]:
+        if name not in self._kinds:
+            self._probe_object(name)
+        return self._kinds[name]
+
+    def check(self, name: str) -> Optional[Tuple[str, str, str]]:
+        if name not in self._problems:
+            depth = len(name.split("."))
+            if depth == 1:
+                self._probe_container(name, uc.KIND_CATALOG, lambda: self._ws.catalogs.get(name))
+            elif depth == 2:
+                self._probe_container(name, uc.KIND_SCHEMA, lambda: self._ws.schemas.get(name))
+            else:
+                self._probe_object(name)
+        return self._problems[name]
+
+    def _probe_container(self, name: str, kind: str, fetch: Callable[[], Any]) -> None:
+        try:
+            fetch()
+            self._problems[name] = None
+        except Exception as e:
+            self._problems[name] = _securable_problem(kind, name, [e])
+
+    def _probe_object(self, name: str) -> None:
+        ws = self._ws
         kind: Optional[str] = None
+        errors: List[Exception] = []
         for k, fn in ((uc.KIND_TABLE, lambda: ws.tables.get(name)),
                       (uc.KIND_VOLUME, lambda: ws.volumes.read(name)),
                       (uc.KIND_FUNCTION, lambda: ws.functions.get(name)),
@@ -1007,9 +1046,22 @@ def uc_object_kind_resolver(ws: Any) -> uc.ObjectKindResolver:
                 fn()
                 kind = k
                 break
-            except Exception:
-                continue
-        cache[name] = kind
-        return kind
-    return resolve
+            except Exception as e:
+                errors.append(e)
+        self._kinds[name] = kind
+        self._problems[name] = None if kind else _securable_problem("object", name, errors)
+
+
+def _securable_problem(kind: str, name: str, errors: List[Exception]) -> Tuple[str, str, str]:
+    if all(_is_not_found(e) for e in errors):
+        return (SEVERITY_ERROR, "securable_missing",
+                f"{kind} {name} does not exist in Unity Catalog")
+    cause = next(type(e).__name__ for e in errors if not _is_not_found(e))
+    return (SEVERITY_WARNING, "securable_unverified",
+            f"could not verify that {kind} {name} exists ({cause})")
+
+
+def uc_object_kind_resolver(ws: Any) -> uc.ObjectKindResolver:
+    """Resolve 3-part UC names to table / volume / function / model via the SDK (cached; defaults to table)."""
+    return UCSecurableResolver(ws)
 

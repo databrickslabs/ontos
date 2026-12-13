@@ -675,7 +675,10 @@ def _compile_permission(rule: Dict[str, Any], src: RuleRef, parties: _Parties, a
 
     def satisfied(duty_action: Any) -> bool:
         if duty_action in odrl.ASSIGNEE_DUTIES:
-            return party is not None and (duty_action, party) in (fulfilled_parties or set())
+            if party is None:
+                # A group / SP permission: only the grandfathered admin duties count, as the reader does (odrl.py).
+                return duty_action in odrl.LEGACY_ADMIN_DUTIES and duty_action in (fulfilled or set())
+            return (duty_action, party) in (fulfilled_parties or set())
         return duty_action in (fulfilled or set())
     open_duties = [d.get("action") or "?" for d in rule.get("duty") or [] if not satisfied(d.get("action"))]
     if open_duties:

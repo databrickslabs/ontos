@@ -138,3 +138,12 @@ def test_rows_without_fulfilments_and_a_second_run_are_no_ops(conn):
     _run(conn)
     assert _duties(conn, 'a') == once
     assert _duties(conn, 'none') is None
+
+
+def test_the_backfill_refuses_offline_sql_generation(monkeypatch):
+    """A --sql run has no rows to read: it must fail loudly, not emit a script that skips the stamp."""
+    from alembic import context as alembic_context
+    migration = _migration()
+    monkeypatch.setattr(alembic_context, 'is_offline_mode', lambda: True)
+    with pytest.raises(RuntimeError, match='run it online'):
+        migration.upgrade()

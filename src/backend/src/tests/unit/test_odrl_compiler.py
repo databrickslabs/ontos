@@ -365,3 +365,20 @@ def test_manage_is_flagged():
     grants = uc.build_grants(plan)
     assert ("a", "schema", "main.sales", "MANAGE") in _keys(grants)
     assert any(i.code == "manage_grant" and i.severity == "warning" for i in plan.issues)
+
+
+def test_a_group_grant_keeps_a_grandfathered_admin_duty_fulfilment_at_compile_time():
+    """Pre-#1777 inform fulfilments are grandfathered for group / SP grants: the release must not drop them."""
+    policy = _policy({"permission": [{"target": "uc:main.sales", "action": "read", "assignee": "group:analysts",
+                                      "duty": [{"action": "inform"}]}]})
+    policy.fulfilled_duties = {"inform"}
+    plan = _compile(policy)
+    assert len(plan.entitlements) == 1
+    assert plan.gated == []
+
+
+def test_a_user_grant_is_not_unlocked_by_a_policy_level_admin_duty_fulfilment():
+    policy = _policy({"permission": [{"target": "uc:main.sales", "action": "read", "assignee": "user:ana@x.com",
+                                      "duty": [{"action": "inform"}]}]})
+    policy.fulfilled_duties = {"inform"}
+    assert _compile(policy).entitlements == []

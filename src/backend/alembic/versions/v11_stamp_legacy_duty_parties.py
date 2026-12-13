@@ -12,7 +12,7 @@ Create Date: 2026-12-13
 import logging
 
 import sqlalchemy as sa
-from alembic import op
+from alembic import context, op
 
 revision = 'v11_stamp_legacy_duty_parties'
 down_revision = 'v10_release_approved_changes'
@@ -107,6 +107,10 @@ def backfill_legacy_duty_parties(conn) -> None:
 
 
 def upgrade() -> None:
+    if context.is_offline_mode():
+        # The backfill reads the stored fulfilments: a --sql script has no rows to read, and silently skipping
+        # would leave live grants gated on the next release. Run it online.
+        raise RuntimeError('v11_stamp_legacy_duty_parties backfills stored data: run it online, not with --sql')
     backfill_legacy_duty_parties(op.get_bind())
 
 

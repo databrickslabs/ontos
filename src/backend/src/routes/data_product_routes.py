@@ -616,6 +616,21 @@ async def handle_certify_product(
         raise HTTPException(status_code=500, detail="Failed to handle certification request")
 
 
+def _open_publication_requester(change_log_manager, db, product_id: str):
+    """Who made the product's publication request, unless it was denied since; or None."""
+    requested = change_log_manager.get_changes_for_entity(
+        db, "data_product", product_id, limit=1, action="publication_requested",
+    )
+    if not requested:
+        return None
+    denied = change_log_manager.get_changes_for_entity(
+        db, "data_product", product_id, limit=1, action="publication_denied",
+    )
+    if denied and denied[0].timestamp >= requested[0].timestamp:
+        return None
+    return requested[0].username
+
+
 @router.post('/data-products/{product_id}/handle-publish')
 async def handle_publish_product(
     product_id: str,
@@ -670,11 +685,8 @@ async def handle_publish_product(
 
         # Same checks and triggers as set-publication-scope. The before_publish gates
         # (#996) run for the requester, as if they published it themselves (as for a
-        # contract's publish request); the approver when no request is recorded.
-        requested = change_log_manager.get_changes_for_entity(
-            db, "data_product", product_id, limit=1, action="publication_requested",
-        )
-        requester = (requested[0].username if requested else None) or username
+        # contract's publish request); the approver when no open request is recorded.
+        requester = _open_publication_requester(change_log_manager, db, product_id) or username
         try:
             product_db = manager.set_publication_scope(
                 product_id, scope, username, db=db, gate_user=requester,

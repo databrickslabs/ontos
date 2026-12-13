@@ -30,7 +30,7 @@ _OPEN = "gate_key IS NOT NULL AND status IN ('pending', 'running', 'paused')"
 
 
 def upgrade() -> None:
-    op.add_column('workflow_executions', sa.Column('gate_key', sa.String(512), nullable=True))
+    op.add_column('workflow_executions', sa.Column('gate_key', sa.Text(), nullable=True))
     op.create_index(
         'uq_wf_exec_open_gate_run', 'workflow_executions', ['workflow_id', 'gate_key'],
         unique=True, postgresql_where=sa.text(_OPEN), sqlite_where=sa.text(_OPEN),

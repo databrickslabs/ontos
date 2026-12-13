@@ -3591,9 +3591,12 @@ class EntityActionStepHandler(StepHandler):
         if wf_type is None:
             return None
         inputs = {**publish_gate_inputs(db_entity), 'entity_id': str(entity_id)}
+        # For the requester (#996): after an approval, resume_workflow puts the
+        # approver in ``context.user_email``; the trigger keeps who asked
+        trigger = getattr(context, 'trigger_context', None)
+        requester = getattr(trigger, 'user_email', None) or context.user_email
         try:
-            run_publish_gates(self._db, entity_type=wf_type, user_email=context.user_email,
-                              **inputs)
+            run_publish_gates(self._db, entity_type=wf_type, user_email=requester, **inputs)
         except ValueError as e:
             return _rule_step_error(e)
         return None

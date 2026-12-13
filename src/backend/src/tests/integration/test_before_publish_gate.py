@@ -595,3 +595,47 @@ def test_a_waiting_run_of_an_earlier_definition_is_closed(db_session, products):
     assert new.status == ExecutionStatus.PAUSED.value
     (open_request,) = _approvals(db_session, new.id)
     assert open_request.recipient == "risk@example.com"
+
+
+def test_a_conflict_with_a_run_that_has_finished_uses_its_outcome(
+    db_session, products, monkeypatch,
+):
+    """The concurrent publication's run failed at once: this one is blocked by it, not let
+    through as a gate error (a fail_open gate would skip it)."""
+    import src.common.workflow_triggers as triggers
+    from src.repositories.process_workflows_repository import OpenGateRunExistsError
+
+    gate = _gate(db_session, steps=[WorkflowStepCreate(
+        step_id="no", name="Blocked", step_type=StepType.FAIL, config={"message": "Not yet"},
+    )])
+    product = _product(db_session)
+    with pytest.raises(PublishBlockedError):
+        _publish(products, db_session, product)
+    (failed,) = _runs(db_session, gate.id)
+    assert failed.status == ExecutionStatus.FAILED.value
+
+    def conflict(*args, **kwargs):
+        raise OpenGateRunExistsError(gate.id, failed.gate_key)
+
+    monkeypatch.setattr(WorkflowExecutor, "execute_workflow", conflict)
+    with pytest.raises(PublishBlockedError) as blocked:
+        _publish(products, db_session, product)
+
+    assert [r.id for r in _runs(db_session, gate.id)] == [failed.id]
+    assert blocked.value.params["reasons"][0]["workflow"] == gate.name
+
+
+def test_a_gate_run_is_not_retried(client, db_session, products):
+    gate = _gate(db_session, steps=[WorkflowStepCreate(
+        step_id="no", name="Blocked", step_type=StepType.FAIL, config={"message": "Not yet"},
+    )])
+    product = _product(db_session)
+    with pytest.raises(PublishBlockedError):
+        _publish(products, db_session, product)
+    (failed,) = _runs(db_session, gate.id)
+
+    response = client.post(f"/api/workflows/executions/{failed.id}/retry")
+
+    assert response.status_code == 409, response.text
+    # Refused before the reset (a refusal rolls the test's rows back, so it isn't read here)
+    assert response.json()["detail"]["code"] == "publish_gate_run_retry"

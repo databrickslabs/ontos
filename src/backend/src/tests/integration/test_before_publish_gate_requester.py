@@ -96,6 +96,32 @@ class TestProductPublishRequest:
         assert response.json()['publication_scope'] == 'organization'
         assert _gate_user(db_session, gate.id) == (REQUESTER, REQUESTER)
 
+    def test_a_denied_request_is_no_longer_the_requester(self, client, db_session):
+        from datetime import timedelta
+        from src.db_models.change_log import ChangeLogDb
+
+        gate = _gate(db_session, EntityType.DATA_PRODUCT, approval=False)
+        product = _product(db_session)
+        for action in ('publication_requested', 'publication_denied'):
+            change_log_manager.log_change_with_details(
+                db_session, entity_type='data_product', entity_id=product.id,
+                action=action, username=REQUESTER if action.endswith('requested') else 'x',
+                details={},
+            )
+        db_session.commit()
+        requested, denied = (
+            db_session.query(ChangeLogDb).filter(ChangeLogDb.entity_id == product.id,
+                                                 ChangeLogDb.action == a).one()
+            for a in ('publication_requested', 'publication_denied')
+        )
+        denied.timestamp = requested.timestamp + timedelta(minutes=1)
+        db_session.commit()
+
+        response = self._handle(client, product.id)
+
+        assert response.status_code == 200, response.text
+        assert _gate_user(db_session, gate.id) == ('test_user', 'test_user')
+
     def test_without_a_request_the_gates_run_for_the_approver(self, client, db_session):
         gate = _gate(db_session, EntityType.DATA_PRODUCT, approval=False)
         product = _product(db_session)
@@ -129,4 +155,26 @@ class TestContractPublishRequest:
                 db_session, MagicMock(), contract.id, 'approver@example.com', 'approve',
             )
 
+        assert _gate_user(db_session, gate.id) == (REQUESTER, REQUESTER)
+
+
+class TestWorkflowPublishStep:
+    def test_the_gates_run_for_the_requester_not_the_reviewer(self, db_session):
+        """An approved Publication Request Review resumes with the reviewer as the step's
+        user; the gates still run for who asked (the trigger's user)."""
+        from types import SimpleNamespace
+        from src.common.workflow_executor import EntityActionStepHandler
+
+        gate = _gate(db_session, EntityType.DATA_PRODUCT, approval=False)
+        product = _product(db_session)
+        context = SimpleNamespace(
+            user_email='reviewer@example.com', entity_name=product.name,
+            trigger_context=SimpleNamespace(user_email=REQUESTER, trigger_type='on_request_publish'),
+        )
+
+        refusal = EntityActionStepHandler(db_session, {'action': 'publish'})._publish_gates_refusal(
+            'data_product', product.id, product, context,
+        )
+
+        assert refusal is None
         assert _gate_user(db_session, gate.id) == (REQUESTER, REQUESTER)

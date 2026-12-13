@@ -210,7 +210,7 @@ class WorkflowExecutionDb(Base):
     # (``publish_gate_run_key``), None for every other run. At most one open run
     # per gate and key (``uq_wf_exec_open_gate_run``), so two publications at
     # the same time can't both start one.
-    gate_key = Column(String(512), nullable=True)
+    gate_key = Column(Text, nullable=True)
 
     __table_args__ = (
         Index(

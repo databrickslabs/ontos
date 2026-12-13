@@ -530,13 +530,13 @@ class TriggerRegistry:
                     except OpenGateRunExistsError as conflict:
                         # A concurrent publication started its run first: reuse that one
                         # (one run, one approval request)
-                        current = _open_publish_gate_run(self._db, workflow.id, conflict.gate_key)
+                        current = _conflicting_gate_run(self._db, workflow.id, conflict.gate_key)
                         if current is None:
                             raise
                         logger.info(
                             f"before_publish gate '{workflow.name}' for {entity_type.value} "
-                            f"'{entity_id}' version {entity_version!r}: reusing the open run "
-                            f"{current.id} a concurrent publication started"
+                            f"'{entity_id}' version {entity_version!r}: reusing the run "
+                            f"{current.id} ({current.status}) a concurrent publication started"
                         )
                         executions.append(executor._db_to_model(current, workflow.name))
                         continue
@@ -1962,8 +1962,8 @@ def _close_superseded_gate_runs(
       from a crash) is failed.
 
     A pending or running run younger than that is a publication's run in progress:
-    it is left alone (a new run then conflicts with it and reuses it). Flushed, not
-    committed. Returns the ids of the runs ended.
+    it is left alone (a new run then conflicts with it and reuses it). Committed,
+    like the gate runs themselves. Returns the ids of the runs ended.
     """
     import json
     from datetime import timezone as _tz
@@ -2005,7 +2005,9 @@ def _close_superseded_gate_runs(
         row.finished_at = now
         ended.append(row.id)
     if ended:
-        db.flush()
+        # Committed, as gate runs are: the closure stands even when this publication
+        # then reuses a concurrent one's run and is refused (its request rolls back)
+        db.commit()
         logger.info(
             f"Ended {len(ended)} superseded or stale before_publish run(s) of workflow "
             f"{workflow_id} for {entity_type} '{entity_id}' version {version!r}: {ended}"
@@ -2013,20 +2015,27 @@ def _close_superseded_gate_runs(
     return ended
 
 
-def _open_publish_gate_run(db: Session, workflow_id: str, gate_key: str) -> Optional[Any]:
-    """The open run of a gate with this ``gate_key`` (the one a new run conflicted with)."""
+def _conflicting_gate_run(db: Session, workflow_id: str, gate_key: str) -> Optional[Any]:
+    """The run of a gate with this ``gate_key`` that a new run conflicted with.
+
+    The open one; when it has finished meanwhile (the concurrent publication's run
+    failed or succeeded at once), the newest run with that key, so its outcome
+    decides: a failed run blocks, as it would have without the race.
+    """
     from src.db_models.process_workflows import OPEN_GATE_RUN_STATUSES, WorkflowExecutionDb
 
-    return (
+    runs = (
         db.query(WorkflowExecutionDb)
         .filter(
             WorkflowExecutionDb.workflow_id == workflow_id,
             WorkflowExecutionDb.gate_key == gate_key,
-            WorkflowExecutionDb.status.in_(OPEN_GATE_RUN_STATUSES),
         )
+        .order_by(WorkflowExecutionDb.started_at.desc(), WorkflowExecutionDb.id.desc())
         .populate_existing()
-        .first()
+        .all()
     )
+    open_runs = [r for r in runs if r.status in OPEN_GATE_RUN_STATUSES]
+    return (open_runs or runs or [None])[0]
 
 
 def _publish_gate_applies(

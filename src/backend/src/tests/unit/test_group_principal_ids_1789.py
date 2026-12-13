@@ -387,6 +387,21 @@ class TestTeamGroupIds:
         for m in members:
             self._assert_override_stored(db_session.get(TeamMemberDb, m.id), role)
 
+        # Changing only the override of a group entry keeps its ids
+        from src.models.teams import TeamMemberUpdate
+
+        approvers = next(m for m in members if m.member_identifier == 'approvers')
+        TeamsManager().update_team_member(
+            db_session, team.id, approvers.id, TeamMemberUpdate(app_role_override=None), 'admin',
+        )
+        updated = TeamsManager().update_team_member(
+            db_session, team.id, approvers.id, TeamMemberUpdate(app_role_override=role.name), 'admin',
+        )
+        assert (updated.member_group_id, updated.member_group_external_id, updated.app_role_override) == (
+            '1001', EXT, role.name,
+        )
+        self._assert_override_stored(db_session.get(TeamMemberDb, approvers.id), role)
+
         # Dropping the override leaves the group's ids alone
         members = TeamsManager().replace_team_members(db_session, team.id, [
             TeamMemberCreate(member_type=MemberType.GROUP, member_identifier='approvers'),

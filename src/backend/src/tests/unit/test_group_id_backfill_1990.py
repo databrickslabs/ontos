@@ -302,14 +302,33 @@ class TestNoWorkspaceReadAtStartup:
         def _no_read():
             pytest.fail('the workspace was read at startup')
 
+        from src.db_models.settings import AppRoleDb
+        from src.repositories.settings_repository import app_role_repo
+
+        # After #1503 the Admin Team is seeded only once the Admin role exists, and its
+        # override is stored by that role's id; before it, by the name 'Admin'.
+        admin_role = db_session.query(AppRoleDb).filter(AppRoleDb.name == 'Admin').first()
+        if admin_role is None:
+            admin_role = AppRoleDb(name='Admin')
+            db_session.add(admin_role)
+            db_session.flush()
+
         set_group_directory(GroupDirectory(client_factory=_no_read))
         fake = SimpleNamespace(
             _db=db_session,
             _settings=SimpleNamespace(APP_ADMIN_DEFAULT_GROUPS=json.dumps(['approvers'])),
+            app_role_repo=app_role_repo,
         )
 
         SettingsManager.ensure_default_team_and_project(fake)
 
         team = db_session.query(TeamDb).filter(TeamDb.name == 'Admin Team').one()
         rows = db_session.query(TeamMemberDb).filter(TeamMemberDb.team_id == team.id).all()
-        assert [(r.member_identifier, r.member_group_id) for r in rows] == [('approvers', None)]
+        assert [(r.member_identifier, r.member_group_id, r.member_group_external_id) for r in rows] == [
+            ('approvers', None, None),
+        ]
+        # The override is stored next to the (empty) group ids, as the team code stores it
+        if 'app_role_override_id' in TeamMemberDb.__table__.columns:
+            assert rows[0].app_role_override_id == admin_role.id
+        else:
+            assert rows[0].app_role_override == 'Admin'

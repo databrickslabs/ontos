@@ -2,9 +2,10 @@
 
 The Entitlements and Entitlements Sync mockups are retired (#1206). The code already ignores
 their feature keys when it reads a role; this removes them from the stored Settings > Roles
-rows so the keys don't linger in the database.
+rows so the keys don't linger in the database. It also removes their ids from each role's
+hidden_nav_features.
 
-Only those two keys are deleted, from each row that has them. Every other key, and every
+Only those two ids are deleted, from each row that has them. Every other key and id, and every
 row without them, is left as it is. A row that isn't readable JSON is logged and skipped.
 Running it again changes nothing.
 
@@ -20,7 +21,7 @@ import json
 import logging
 
 import sqlalchemy as sa
-from alembic import op
+from alembic import context, op
 
 revision = 'v81_drop_retired_entitlements'
 down_revision = 'v8_access_drift_reports'
@@ -51,10 +52,35 @@ def _drop_retired_keys(conn) -> None:
         )
 
 
+def _drop_retired_nav_ids(conn) -> None:
+    rows = conn.execute(sa.text("SELECT id, hidden_nav_features FROM app_roles")).fetchall()
+    for role_id, raw in rows:
+        try:
+            current = json.loads(raw or '[]')
+        except (TypeError, ValueError):
+            logger.warning("Role %s: hidden nav features aren't readable; retired ids left unchanged.", role_id)
+            continue
+        if not isinstance(current, list) or not any(item in current for item in RETIRED_FEATURE_IDS):
+            continue
+        kept = [item for item in current if item not in RETIRED_FEATURE_IDS]
+        conn.execute(
+            sa.text("UPDATE app_roles SET hidden_nav_features = :hn WHERE id = :id"),
+            {'hn': json.dumps(kept), 'id': role_id},
+        )
+
+
 def upgrade() -> None:
-    _drop_retired_keys(op.get_bind())
+    # The change reads the roles, so it needs a live connection: `alembic upgrade --sql`
+    # emits nothing for it (the SQL script can't branch on the stored rows).
+    if context.is_offline_mode():
+        return
+    conn = op.get_bind()
+    if not sa.inspect(conn).has_table('app_roles'):
+        return
+    _drop_retired_keys(conn)
+    _drop_retired_nav_ids(conn)
 
 
 def downgrade() -> None:
-    # The keys are not restored (see the module docstring).
+    # The keys and ids are not restored (see the module docstring).
     pass

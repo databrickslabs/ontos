@@ -578,7 +578,24 @@
     "release_not_approved": "Cette version ne garde aucune trace de ce qui a été approuvé — renvoyez-la en brouillon, recompilez-la et faites-la relire",
     "agreement_not_active": "Cette version provisionne un Accord qui n'est plus actif ({{names}}) — abandonnez-la",
     "manage_grant": "{{rule}} : 'ontos:manage' devient MANAGE — le bénéficiaire peut accorder et révoquer des privilèges dessus",
-    "prohibition_target_unenforceable": "{{rule}} : {{targets}} ne peut pas être associé exactement — indiquez le catalogue, le schéma ou l'objet"
+    "prohibition_target_unenforceable": "{{rule}} : {{targets}} ne peut pas être associé exactement — indiquez le catalogue, le schéma ou l'objet",
+    "adds_withheld": "Les cibles {{system}} sont expérimentales et désactivées : {{count}} nouvel(les) octroi(s) retenu(s), non transmis : {{names}}",
+    "connection_user_names_padded": "Les valeurs de user_names ne doivent pas commencer ou se terminer par un espace : {{principals}}",
+    "permission_no_assignee": "Une permission nécessite un assigné (utilisez '{{everyone}}' pour l'accorder à toutes les parties)",
+    "prohibition_empty_target": "{{rule}} : la cible n'a aucun membre — l'interdiction ne refuse rien tant qu'elle n'en a pas",
+    "prohibition_matches_nothing": "{{rule}} : {{targets}} ne désigne aucun objet Unity Catalog — le masque de colonne ne s'appliquerait à rien",
+    "prohibition_wildcard_target": "Les cibles d'une interdiction ne peuvent pas utiliser de caractères génériques — nommez l'objet ou une collection d'actifs",
+    "release_out_of_date": "La version de la politique est périmée : ses octrois attendus ont changé depuis sa compilation. Recompilez-la",
+    "release_stale_sources": "Les politiques sources ne sont plus actives ({{sources}}) — créez une nouvelle version au lieu d'utiliser celle-ci",
+    "release_superseded": "La version n°{{sequence}} a été appliquée après celle-ci — cette version est périmée et ferait reculer le Grant Ledger. Abandonnez-la et créez-en une nouvelle",
+    "securable_missing": "{{kind}} {{name}} n'existe pas dans Unity Catalog",
+    "securable_unverified": "Impossible de vérifier que {{kind}} {{name}} existe ({{cause}})",
+    "set_operator_no_values": "'{{operator}}' nécessite au moins une valeur",
+    "subject_not_offer": "Seule une Offre peut définir les conditions d'une entité",
+    "system_disabled": "Les cibles {{system}} sont expérimentales et désactivées : un administrateur doit les activer pour les utiliser",
+    "target_disabled": "Les cibles {{system}} sont expérimentales et désactivées ; non compilées : {{refs}}",
+    "user_name_collision": "Plusieurs principaux correspondent à l'utilisateur Snowflake {{user}} : {{principals}}",
+    "wildcard_target": "{{rule}} : {{target}} — les caractères génériques ne sont pas pris en charge ; nommez chaque objet"
   },
   "profile": {
     "actions": {

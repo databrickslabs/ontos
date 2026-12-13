@@ -260,6 +260,8 @@ class _Parties:
         if ref is None:
             # No assignee is not "everyone": name the party, or say everyone explicitly (#1085 review).
             return PartySet(inexact="no assignee — name the party, or write 'everyone' explicitly")
+        if isinstance(ref, str) and ref.strip().lower() == odrl.EVERYONE_REF:
+            return PartySet(everyone=True)
         if depth > 8:
             return PartySet(inexact="collection nesting too deep")
         if isinstance(ref, dict):
@@ -333,6 +335,7 @@ class AssetSet:
     foreign: Set[str] = field(default_factory=set)
     # Securables of another platform than the one being compiled.
     elsewhere: Set[str] = field(default_factory=set)
+    wildcards: Set[str] = field(default_factory=set)
     inexact: Optional[str] = None
 
 
@@ -345,7 +348,7 @@ def canonical_securable(ref: str) -> Optional[str]:
     if name.endswith(".*"):
         name = name[:-2]
     parts = [p for p in name.split(".") if p]
-    if not parts or len(parts) > 3:
+    if not parts or len(parts) > 3 or any("*" in p for p in parts):
         return None
     return prefix + ".".join(p.lower() for p in parts)
 
@@ -405,6 +408,8 @@ class _Assets:
                 out.elsewhere.add(c)
             elif c:
                 out.securables.add(c)
+            elif m.startswith(odrl.UC_PREFIX) and "*" in m:
+                out.wildcards.add(m)
             else:
                 out.foreign.add(m)
         return out
@@ -633,6 +638,17 @@ def _apply_abac_semantics(plan: EntitlementPlan, kept: List[Entitlement], candid
         items = [e for e in cell if not covered(e)]
         if not items:
             continue  # Unfiltered access already granted: no filter (permissions add up).
+        # A row filter is applied TO its grantee and narrows whoever holds that grantee's access. Another
+        # principal's unconditional grant on the same table (``everyone`` included) would be narrowed too:
+        # gate the filtered rule rather than filter away access others hold unconditionally.
+        holders = sorted({u.principal for u in unconditional if principal_key(u.principal) != pkey and
+                          securable_covers(u.securable, securable) and odrl.action_covers(u.action, items[0].action)})
+        if holders:
+            for e in items:
+                if e.source:
+                    plan.gated.append(GatedRule(e.source, GATE_ABAC, f"a row filter for {e.principal} on {e.securable} "
+                                                f"would also narrow {', '.join(holders)} (unconditional access)"))
+            continue  # Withheld: never an unfiltered grant, never a filter that over-narrows.
         regions = sorted({e.row_filter for e in items})
         if len(regions) > 1:
             for e in items:
@@ -715,6 +731,10 @@ def _compile_permission(rule: Dict[str, Any], src: RuleRef, parties: _Parties, a
     if asset.inexact:
         plan.gated.append(GatedRule(src, GATE_ABAC, asset.inexact))
         return []
+    for w in sorted(asset.wildcards):
+        plan.issue(SEVERITY_ERROR, "wildcard_target",
+                   f"{src.label()}: {w} — wildcards are not supported; name each securable", src,
+                   params={"rule": src.label(), "target": w})
     for f in sorted(asset.foreign):
         plan.issue(SEVERITY_WARNING, "foreign_target", f"{src.label()}: {f} is not a Unity Catalog or Snowflake securable — skipped", src, params={"rule": src.label(), "target": f})
 
@@ -785,6 +805,13 @@ def _compile_prohibition(rule: Dict[str, Any], src: RuleRef, conflict: str, part
             plan.issue(SEVERITY_ERROR, "prohibition_inexact",
                        f"{src.label()}: {reason}; a column mask must name its principals and securables", src, params={"rule": src.label(), "reason": reason})
             return None
+        if not asset.securables:
+            # Fail closed: a mask that matches no securable (non-platform or wildcard target) protects nothing.
+            what = ", ".join(sorted(asset.foreign)) or "its target"
+            plan.issue(SEVERITY_ERROR, "prohibition_matches_nothing",
+                       f"{src.label()}: {what} names no Unity Catalog securable — the column mask would apply to nothing", src,
+                       params={"rule": src.label(), "targets": what})
+            return None
         key, _, value = str(column_tag).partition("=")
         plan.abac.append(AbacRule("column_mask", sorted(party.principals), sorted(asset.securables),
                                   key.strip(), value.strip() or None, None, src, conflict))
@@ -801,7 +828,11 @@ def _compile_prohibition(rule: Dict[str, Any], src: RuleRef, conflict: str, part
     asset = assets.resolve(rule.get("target"))
     # A target the platform can't match exactly (a wildcard left in the name, a non-UC reference) would deny
     # nothing: refuse it, never let it lapse silently (#1085 review).
-    loose = sorted(asset.foreign) + sorted(x for x in asset.securables if "*" in x)
+    for w in sorted(asset.wildcards):
+        plan.issue(SEVERITY_ERROR, "wildcard_target",
+                   f"{src.label()}: {w} — wildcards are not supported; name each securable", src,
+                   params={"rule": src.label(), "target": w})
+    loose = sorted(asset.foreign) + sorted(asset.wildcards) + sorted(x for x in asset.securables if "*" in x)
     if loose:
         plan.issue(SEVERITY_ERROR, "prohibition_target_unenforceable",
                    f"{src.label()}: {', '.join(loose)} can't be matched exactly — name the catalog, schema or object",
@@ -811,7 +842,12 @@ def _compile_prohibition(rule: Dict[str, Any], src: RuleRef, conflict: str, part
         if reason:
             plan.issue(SEVERITY_ERROR, "prohibition_inexact_assignee" if what == "assignee" else "prohibition_inexact_target",
                        f"{src.label()}: {what} — {reason}; a prohibition must be exact to be enforced", src, params={"rule": src.label(), "reason": reason})
-    if party.inexact or asset.inexact:
+    if party.inexact or asset.inexact or asset.wildcards:
+        return None
+    if not asset.securables:
+        # An empty collection protects nothing but over-grants nothing: warn, don't block the release.
+        plan.issue(SEVERITY_WARNING, "prohibition_empty_target",
+                   f"{src.label()}: the target has no members — the prohibition denies nothing until it has some", src, params={"rule": src.label()})
         return None
     return _Prohibition(party, action, set(asset.securables), src, conflict, scheduled)
 

@@ -11,8 +11,8 @@ For what the verdicts mean and how ARs are authored, read the [Authority Resolut
 | Tool | Scope | Feature level | Purpose |
 |------|-------|---------------|---------|
 | `resolve_authority` | `authority:read` or `authority:use` | Read-only (self only); Use to resolve for others and record | Resolve a decision against one AR. |
-| `find_authority_for_concept` | `authority:read` | Read-only | Find which AR governs a decision about a business concept. |
-| `get_authority_relation` | `authority:read` | Read-only | Fetch one AR: status, maturity, DNA-Coefficient (decision-log only), affirmations. |
+| `find_authority_for_concept` | `authority:read` (or `authority:use`, `authority:write`) | Read-only; dry runs only as the caller below Use | Find which AR governs a decision about a business concept. |
+| `get_authority_relation` | `authority:read` (or `authority:use`, `authority:write`) | Read-only | Fetch one AR: status, maturity, DNA-Coefficient (decision-log only), affirmations. |
 | `compute_dna_coefficient` | `authority:write` | Read-write | Recompute the DNA-Coefficient (decision-log only) of an AR from its evidence. |
 
 ### `resolve_authority`
@@ -118,11 +118,11 @@ Re-evaluates the AR's criteria against the observed decisions in its evidence sl
 
 ## Scopes and levels
 
-An MCP token carries scopes. Matching is exact: a token's scope list must contain the tool's scope, or `*`, or the wildcard `<prefix>:*`. `authority:write` does **not** imply `authority:read`.
+An MCP token carries scopes. Matching is exact: a token's scope list must contain the tool's scope, or `*`, or the wildcard `<prefix>:*`. `authority:use` and `authority:write` each also cover `authority:read` for the authority read tools, so a token with only `authority:use` can resolve and look relations up. `authority:write` does **not** cover the other tools' read scopes.
 
 - `authority:read` lets a token call the three read tools.
-- `authority:use` lets a token call `resolve_authority` and record its decisions (with the Use level). It does not need `authority:read`.
-- `authority:write` lets a token call `compute_dna_coefficient` and record resolves.
+- `authority:use` lets a token call `resolve_authority` and record its decisions (with the Use level), and call the read tools too.
+- `authority:write` lets a token call the read tools and `compute_dna_coefficient`, and record resolves.
 - `authority:*` includes all of these.
 - `*` includes everything.
 

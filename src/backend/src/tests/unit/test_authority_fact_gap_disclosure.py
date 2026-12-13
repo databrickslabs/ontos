@@ -2,7 +2,7 @@
 
 The gap codes, the reason a fact check gave and the facts digest say whether a person has a
 verified identity link and a current entitlement. A Read-only caller who resolves for someone
-else gets them withheld: only a Read-write caller or the person the request names sees them.
+else gets them withheld: only a caller with Use or the person the request names sees them.
 The recorded decision keeps them. The codes about the AR's setup (no_schema, read_failed)
 stay visible. The fact reads of a resolve have their own budget, apart from the MCP calls',
 and the reads a chain repeats are cached.
@@ -211,3 +211,100 @@ def test_the_mcp_resolve_shows_the_details_only_to_use_or_the_person(
     writer = asyncio.run(tool.execute(_tool_ctx(db_session, FeatureAccessLevel.READ_WRITE, "me@x"),
                                       ar_id=rel.id, actor_identity="a@x"))
     assert writer.success and writer.data["fact_gaps"] == ["identity_unverified"]
+
+
+# ---------------------------------------------------------------- the fact budget
+
+def test_a_fact_read_past_the_budget_fails_closed_without_a_statement(monkeypatch):
+    calls = []
+    monkeypatch.setattr(arm, "workspace_and_warehouse", lambda: (object(), "wh"))
+    monkeypatch.setattr(arm, "run_query", lambda *a, **k: calls.append(k) or AdmRows([]))
+    with pytest.raises(AdmQueryError) as exc:
+        AuthorityResolutionManager()._adm_query("SELECT 1", deadline=Deadline(0))
+    assert exc.value.code == ADM_QUERY_TIMEOUT
+    assert calls == []
+
+
+def test_a_fact_read_gets_only_the_budget_that_is_left(monkeypatch):
+    calls = []
+    monkeypatch.setattr(arm, "workspace_and_warehouse", lambda: (object(), "wh"))
+    monkeypatch.setattr(arm, "run_query", lambda *a, **k: calls.append(k) or AdmRows([]))
+    AuthorityResolutionManager()._adm_query("SELECT 1", deadline=Deadline(3.0))
+    assert 0 < calls[0]["timeout_s"] <= 3.0
+    assert calls[0]["poll_s"] == RESOLVE_ADM_POLL_S
+    AuthorityResolutionManager()._adm_query("SELECT 1")   # outside a resolve: the defaults
+    assert "timeout_s" not in calls[1] and "poll_s" not in calls[1]
+
+
+def test_the_fact_reads_have_their_own_budget_apart_from_the_mcp_calls(db_session, monkeypatch):
+    seen = []
+    real = AuthorityResolutionManager._facts_for
+
+    def spy(self, db, relation, req, rctx=None):
+        seen.append(rctx)
+        return real(self, db, relation, req, rctx=rctx)
+
+    monkeypatch.setattr(AuthorityResolutionManager, "_facts_for", spy)
+    mgr = AuthorityResolutionManager()
+    rel = _fact_ar(mgr, db_session, "gap-budget")
+    mgr.resolve(db_session, rel.id, {"actor_identity": "a@x"}, record=False)
+    rctx = seen[0]
+    assert isinstance(rctx.facts_deadline, Deadline) and rctx.facts_deadline is not rctx.deadline
+    assert rctx.facts_deadline.remaining() > 0
+
+
+def test_a_chain_reads_the_same_identity_links_once(db_session, unverified):
+    mgr = AuthorityResolutionManager()
+    _fact_ar(mgr, db_session, "gap-cache-pre")
+    head = _fact_ar(mgr, db_session, "gap-cache-head",
+                    prerequisites=[PrerequisiteInput(prerequisite_family_slug="gap-cache-pre")])
+    mgr.resolve(db_session, head.id, {"actor_identity": "a@x"}, record=False)
+    identity_reads = [q for q in unverified if "`source_identity_map`" in q]
+    assert len(identity_reads) == 1
+
+
+def test_run_query_never_sleeps_past_its_deadline():
+    sleeps, now = [], [0.0]
+
+    class Stmt:
+        def execute_statement(self, **kw):
+            return SimpleNamespace(statement_id="s", status=SimpleNamespace(state="PENDING"))
+
+        def get_statement(self, sid):
+            return SimpleNamespace(statement_id=sid, status=SimpleNamespace(state="RUNNING"))
+
+        def cancel_execution(self, sid):
+            pass
+
+    def sleep(s):
+        sleeps.append(s)
+        now[0] += s
+
+    with pytest.raises(AdmQueryError) as exc:
+        run_query("SELECT 1", ws=SimpleNamespace(statement_execution=Stmt()), warehouse_id="wh",
+                  timeout_s=0.5, poll_s=0.2, sleep=sleep, clock=lambda: now[0])
+    assert exc.value.code == ADM_QUERY_TIMEOUT
+    assert sum(sleeps) == pytest.approx(0.5)
+    assert all(s <= 0.2 for s in sleeps)
+
+
+def test_run_query_stops_fetching_chunks_at_its_deadline():
+    now = [0.0]
+
+    class Stmt:
+        def execute_statement(self, **kw):
+            cols = [SimpleNamespace(name="x", type_name=SimpleNamespace(value="STRING"))]
+            return SimpleNamespace(
+                statement_id="s", status=SimpleNamespace(state="SUCCEEDED"),
+                manifest=SimpleNamespace(schema=SimpleNamespace(columns=cols)),
+                result=SimpleNamespace(data_array=[["a"]], next_chunk_index=1),
+            )
+
+        def get_statement_result_chunk_n(self, sid, index):
+            now[0] += 1.0   # every chunk takes a second
+            return SimpleNamespace(data_array=[["b"]], next_chunk_index=index + 1)
+
+    with pytest.raises(AdmQueryError) as exc:
+        run_query("SELECT 1", ws=SimpleNamespace(statement_execution=Stmt()), warehouse_id="wh",
+                  timeout_s=2.5, sleep=lambda s: None, clock=lambda: now[0])
+    assert exc.value.code == ADM_QUERY_TIMEOUT

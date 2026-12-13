@@ -24,7 +24,6 @@ failure is logged and never blocks approving or revoking a grant.
 """
 import contextlib
 import threading
-import uuid
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional

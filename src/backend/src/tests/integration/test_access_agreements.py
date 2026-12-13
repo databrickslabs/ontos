@@ -582,3 +582,22 @@ def test_hold_is_not_recorded_when_auto_delivery_is_off(product, db_session: Ses
     _, grant = _approve(db_session, product)
     access_agreements.auto_deliver(db_session, [_agreement(db_session, grant)], ADMIN, revoke=False)
     assert held == []
+
+
+def test_failing_revocations_do_not_starve_stuck_provision_recovery(db_session: Session, monkeypatch):
+    from src.controller.access_policy_releases_manager import (
+        R_FAILED,
+        SWEEP_RETRY_LIMIT,
+        PolicyReleaseManager,
+    )
+    rm = PolicyReleaseManager(AccessPoliciesManager(attribute_sources=[]))
+    for _ in range(SWEEP_RETRY_LIMIT):
+        _open_revocation(db_session, rm, R_FAILED)
+    recovered = []
+    monkeypatch.setattr(PolicyReleaseManager, "_stuck_provisions",
+                        lambda self, db, target, now: [SimpleNamespace(id="stuck")])
+    monkeypatch.setattr(PolicyReleaseManager, "_recover_provision",
+                        lambda self, db, row, *a, **k: recovered.append(row.id))
+    monkeypatch.setattr(PolicyReleaseManager, "deliver", lambda self, db, rid, *a, **k: None)
+    rm.revoke_expired(db_session, "uc", ADMIN, _delivery(FakeGrants()))
+    assert recovered == ["stuck"]

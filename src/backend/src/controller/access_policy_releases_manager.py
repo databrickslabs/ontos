@@ -546,11 +546,13 @@ class PolicyReleaseManager:
                                     AccessPolicyReleaseDb.release_kind.in_((KIND_REVOCATION, KIND_AGREEMENT)),
                                     AccessPolicyReleaseDb.status.in_((R_APPROVED, R_DELIVERED, R_FAILED)))
                             .order_by(AccessPolicyReleaseDb.sequence.asc()).all())
+        # A failed or undelivered revocation is retried even when nothing new expired (a revoked Agreement's
+        # grant never expires); an update-only agreement revocation counts too (gap C5).
         retries = [r for r in open_revocations
                    if _is_revocation(r) and r.status in (R_APPROVED, R_FAILED) and not is_in_flight(r.id)]
+        # Each budget is its own: failing revocations must not starve stuck provision recovery.
         stuck = self._stuck_provisions(db, target, now)
-        budget = SWEEP_RETRY_LIMIT
-        retries, stuck = retries[:budget], stuck[:max(0, budget - len(retries))]
+        retries, stuck = retries[:SWEEP_RETRY_LIMIT], stuck[:SWEEP_RETRY_LIMIT]
         expired = self.expired_grants(db, target, now)
         if not (retries or stuck or expired):
             return None

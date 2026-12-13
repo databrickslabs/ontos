@@ -10,8 +10,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Textarea } from '@/components/ui/textarea';
 import DomainMultiSelector from '@/components/ui/domain-multi-selector';
-import TagSelector from '@/components/ui/tag-selector';
-import type { AssignedTag } from '@/components/ui/tag-chip';
+import TagSelector, { toTagSelections, type TagSelection } from '@/components/ui/tag-selector';
 import { useApi } from '@/hooks/use-api';
 import { useToast } from '@/hooks/use-toast';
 import { useTeams } from '@/hooks/use-teams';
@@ -48,10 +47,9 @@ interface Props {
 const NONE = '__none__';
 const DELIVERY_MODES: DeliveryModeKey[] = ['direct', 'indirect', 'manual'];
 
-function normalizeTags(tags: (string | AssignedTag)[]) {
-  return tags.map((tag) =>
-    typeof tag === 'string' ? tag : tag.fully_qualified_name || { tag_id: tag.tag_id, assigned_value: tag.assigned_value },
-  );
+// The payload keeps its shape: a tag FQN, or the FQN with the value it was given.
+function normalizeTags(tags: TagSelection[]) {
+  return tags.map((tag) => (tag.value === undefined ? tag.fqn : { fully_qualified_name: tag.fqn, assigned_value: tag.value }));
 }
 
 export default function AccessEntityFormDialog({ kind, open, onOpenChange, entity, onSaved }: Props) {
@@ -72,7 +70,7 @@ export default function AccessEntityFormDialog({ kind, open, onOpenChange, entit
   const [projectId, setProjectId] = useState('');
   const [domainIds, setDomainIds] = useState<string[]>([]);
   const [primaryDomainId, setPrimaryDomainId] = useState<string | null>(null);
-  const [tags, setTags] = useState<(string | AssignedTag)[]>([]);
+  const [tags, setTags] = useState<TagSelection[]>([]);
   const [personalDraft, setPersonalDraft] = useState(false);
   // Policy
   const [policyType, setPolicyType] = useState<OdrlPolicyType>('Set');
@@ -125,7 +123,7 @@ export default function AccessEntityFormDialog({ kind, open, onOpenChange, entit
     setProjectId(entity?.project_id || '');
     setDomainIds((entity?.domains || []).map((d) => String(d.domain_id)));
     setPrimaryDomainId(String((entity?.domains || []).find((d) => d.is_primary)?.domain_id ?? '') || null);
-    setTags(entity?.tags || []);
+    setTags(toTagSelections(entity?.tags || []));
     setPersonalDraft(false);
     if (kind === 'policy') {
       const p = entity as AccessPolicy | undefined;

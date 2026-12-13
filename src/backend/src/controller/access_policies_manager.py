@@ -329,14 +329,26 @@ class AccessPoliciesManager:
             raise AccessPolicyError("Only an Offer can state the terms for an entity")
         if entity_type not in SUBJECT_ENTITY_TYPES or not entity_id:
             raise AccessPolicyError(f"A policy subject needs a type ({', '.join(SUBJECT_ENTITY_TYPES)}) and an id")
+        AccessPoliciesManager._authorize_subject(db, entity_id, can_manage)
+        return {"subject_entity_type": entity_type, "subject_entity_id": entity_id}
+
+    @staticmethod
+    def _authorize_subject(db: Session, entity_id: str, can_manage: Optional[Callable[[Any], bool]],
+                           *, allow_missing: bool = False) -> Any:
+        """Fetch the product behind a subject and apply the owner check: the one place both paths go through.
+
+        A missing product is a 404 for a new subject. ``allow_missing`` is for the subject an existing Offer
+        already has (unlinking or moving it, when the product was deleted): the check then runs on ``None``,
+        and the guard answers for Access Policies admins only, so it fails closed.
+        """
         from src.repositories.data_products_repository import data_product_repo
         product = data_product_repo.get(db, entity_id)
-        if product is None:
+        if product is None and not allow_missing:
             raise AccessPolicyError(f"Data product '{entity_id}' not found", 404)
         if can_manage is not None and not can_manage(product):
             raise AccessPolicyError("Only the product's owners (owner team / project) or an admin can state its "
                                     "terms of use", 403)
-        return {"subject_entity_type": entity_type, "subject_entity_id": entity_id}
+        return product
 
     def offers_for(self, db: Session, entity_type: str, entity_id: str, *, active_only: bool = True) -> List[AccessPolicyDb]:
         """Offers (terms of use) stated for an entity; with inactive ones, one row per version family."""
@@ -381,31 +393,52 @@ class AccessPoliciesManager:
         if content_keys & set(data) and row.status not in EDITABLE_STATUSES:
             raise AccessPolicyError(
                 f"A {row.status} {self.spec(kind).label.lower()} can't be edited — create a new version instead.", 409)
+        # Validate everything first (the subject's product lookup reads the session, which would flush any
+        # change made so far): a refused update must leave the stored policy as it was.
+        policy_type, conflict, inherit_from = row.policy_type, row.conflict, row.inherit_from
+        subject: Optional[Dict[str, Optional[str]]] = None
+        body: Optional[Dict[str, Any]] = None
+        if kind == KIND_POLICY:
+            indexed_before = (row.policy_type, row.inherit_from, row.body)
+            if "policy_type" in data and data["policy_type"]:
+                if data["policy_type"] not in odrl.POLICY_TYPES:
+                    raise AccessPolicyError(f"Unsupported policy type '{data['policy_type']}'")
+                policy_type = data["policy_type"]
+            if "conflict" in data and data["conflict"]:
+                if data["conflict"] not in odrl.CONFLICT_TERMS:
+                    raise AccessPolicyError(f"Unknown conflict strategy '{data['conflict']}'")
+                conflict = data["conflict"]
+            if "inherit_from" in data and data["inherit_from"] is not None:
+                inherit_from = data["inherit_from"]
+            if {"subject_entity_type", "subject_entity_id", "policy_type"} & set(data):
+                new_type, new_id = (data.get("subject_entity_type", row.subject_entity_type),
+                                    data.get("subject_entity_id", row.subject_entity_id))
+                if policy_type != "Offer":
+                    # Only Offers state terms for an entity: as on create, a subject supplied for any other type is
+                    # refused; an Offer turned into another type just loses its subject.
+                    if data.get("subject_entity_type") or data.get("subject_entity_id"):
+                        raise AccessPolicyError("Only an Offer can state the terms for an entity")
+                    new_type = new_id = None
+                if (new_type, new_id) != (row.subject_entity_type, row.subject_entity_id):
+                    # Unlinking or moving an existing subject is a change of the current product's terms too.
+                    if row.subject_entity_id:
+                        self._authorize_subject(db, row.subject_entity_id, can_manage_subject, allow_missing=True)
+                    subject = self._subject(db, policy_type, new_type, new_id, can_manage_subject)
+            if "rules" in data and data["rules"] is not None:
+                body = self._normalize_rules(policy_type, conflict, inherit_from or [], data["rules"])
         for f in ("name", "description", "owner_team_id", "project_id", "change_summary"):
             if f in data:
                 setattr(row, f, data[f])
         if kind == KIND_POLICY:
-            if "policy_type" in data and data["policy_type"]:
-                if data["policy_type"] not in odrl.POLICY_TYPES:
-                    raise AccessPolicyError(f"Unsupported policy type '{data['policy_type']}'")
-                row.policy_type = data["policy_type"]
-            if "conflict" in data and data["conflict"]:
-                if data["conflict"] not in odrl.CONFLICT_TERMS:
-                    raise AccessPolicyError(f"Unknown conflict strategy '{data['conflict']}'")
-                row.conflict = data["conflict"]
-            if "inherit_from" in data and data["inherit_from"] is not None:
-                row.inherit_from = data["inherit_from"]
-            if {"subject_entity_type", "subject_entity_id", "policy_type"} & set(data):
-                new_type, new_id = (data.get("subject_entity_type", row.subject_entity_type),
-                                    data.get("subject_entity_id", row.subject_entity_id))
-                if row.policy_type != "Offer":
-                    new_type = new_id = None  # Only Offers state terms for an entity.
-                changed = (new_type, new_id) != (row.subject_entity_type, row.subject_entity_id)
-                subj = self._subject(db, row.policy_type, new_type, new_id, can_manage_subject if changed else None)
-                row.subject_entity_type, row.subject_entity_id = subj["subject_entity_type"], subj["subject_entity_id"]
-            if "rules" in data and data["rules"] is not None:
-                row.body = self._normalize_rules(row.policy_type, row.conflict, row.inherit_from or [], data["rules"])
-            self._rebuild_index(db, row)
+            row.policy_type, row.conflict, row.inherit_from = policy_type, conflict, inherit_from
+            if subject is not None:
+                row.subject_entity_type, row.subject_entity_id = subject["subject_entity_type"], subject["subject_entity_id"]
+            if body is not None:
+                row.body = body
+            # The term index reads the body, policy_type and inherit_from: a metadata-only edit
+            # (name, description, tags, owners, domains) leaves it as it is.
+            if (row.policy_type, row.inherit_from, row.body) != indexed_before:
+                self._rebuild_index(db, row)
         else:
             if "members" in data and data["members"] is not None:
                 row.members = _clean_members(data["members"])

@@ -332,3 +332,48 @@ class TestNoWorkspaceReadAtStartup:
             assert rows[0].app_role_override_id == admin_role.id
         else:
             assert rows[0].app_role_override == 'Admin'
+
+
+class TestUpgradeLeavesItToTheBackfill:
+    """Lars's decision on #1990: ``t3_group_principal_ids`` only adds the columns."""
+
+    @staticmethod
+    def _migration():
+        import importlib.util
+        from pathlib import Path
+
+        path = Path(__file__).resolve().parents[3] / 'alembic' / 'versions' / 't3_group_principal_ids.py'
+        spec = importlib.util.spec_from_file_location('t3_group_principal_ids_backfill', path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+
+    def test_without_a_workspace_client_the_upgrade_is_instant_and_the_first_lookup_backfills(
+        self, db_session, name_only, monkeypatch,
+    ):
+        import time
+
+        from alembic.migration import MigrationContext
+        from alembic.operations import Operations
+
+        from src.common import workspace_client
+
+        def _no_client():
+            raise ValueError('default auth: cannot configure default credentials')
+
+        monkeypatch.setattr(workspace_client, 'get_directory_lookup_client', _no_client)
+        monkeypatch.setattr(workspace_client, 'get_workspace_client', _no_client, raising=False)
+        migration = self._migration()
+
+        started = time.monotonic()
+        with Operations.context(MigrationContext.configure(db_session.connection())):
+            migration.upgrade()
+        assert time.monotonic() - started < 1.0
+
+        # The upgrade left the group name-only
+        assert _ids(db_session, name_only) == (None, None)
+
+        # The first lookup in the app stores its ids
+        set_group_directory(GroupDirectory(client_factory=_ws))
+        assert _owners(db_session) == ['ana@x.com', 'ben@x.com']
+        assert _ids(db_session, name_only) == ('1001', EXT)

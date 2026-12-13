@@ -27,8 +27,10 @@ later under the same name is another group.
   ``member_group_external_id`` columns next to ``member_identifier``.
 
 The ids are looked up when the principal is saved (a workflow, a team member) and,
-for the rows stored before, by migration ``t3_group_principal_ids``. A group the
-workspace can't be read for, or doesn't have, is stored by its name only.
+for a team's group stored before by its name only, on its first lookup through
+``GroupDirectory`` (the lazy backfill). Migration ``t3_group_principal_ids`` only
+adds the columns; it doesn't read the workspace. A group the workspace can't be
+read for, or doesn't have, is stored by its name only.
 """
 
 import re

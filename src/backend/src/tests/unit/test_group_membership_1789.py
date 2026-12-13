@@ -519,34 +519,3 @@ class TestBellReadsHaveOneDeadline:
         assert directory.id_verdict(['u1@x.com'], 'g1', deadline=clock.now - 1) is None
         ws.groups.list.assert_not_called()
         ws.groups.get.assert_not_called()
-
-
-def test_the_migration_lookup_keeps_trying_after_a_failed_name(monkeypatch):
-    """t3's backfill: one transient error must not leave every later group name-only
-    (a back-off as long as the lookup budget would)."""
-    import importlib.util
-    from pathlib import Path
-
-    from src.common import workspace_client
-
-    ws = _ws({'groups': [{'id': '1001', 'displayName': 'approvers', 'members': []}]})
-    real_list = ws.groups.list.side_effect
-    calls = {'n': 0}
-
-    def _flaky(**kw):
-        calls['n'] += 1
-        if calls['n'] == 1:
-            raise RuntimeError('timeout')
-        return real_list(**kw)
-
-    ws.groups.list.side_effect = _flaky
-    monkeypatch.setattr(workspace_client, 'get_directory_lookup_client', lambda: ws)
-    path = Path(__file__).resolve().parents[3] / 'alembic' / 'versions' / 't3_group_principal_ids.py'
-    spec = importlib.util.spec_from_file_location('t3_group_principal_ids_review', path)
-    migration = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(migration)
-
-    lookup = migration._workspace_lookup()
-
-    assert lookup('approvers') is None
-    assert lookup('approvers') == ('1001', None)

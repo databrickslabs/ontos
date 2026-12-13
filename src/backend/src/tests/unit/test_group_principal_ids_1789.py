@@ -4,8 +4,8 @@
   workspace has one, its IdP id (``externalId``), next to its display name:
   ``group:<name>;id=..;ext=..`` in workflow steps, two columns on team members.
 - Matching prefers the id and falls back to the name.
-- Rows stored before are resolved by migration ``t3_group_principal_ids``; a group
-  that can't be resolved stays name-only, with a warning.
+- Migration ``t3_group_principal_ids`` only adds the columns: rows stored before
+  stay name-only until the lazy backfill or their next save.
 - ``is_user_admin`` matches an email in ``APP_ADMIN_DEFAULT_GROUPS`` explicitly.
 - The directory reads don't stall on an unreachable workspace (#1865's review).
 """
@@ -531,65 +531,51 @@ class TestMigration:
         's5': 'not json {group:',
     }
 
-    @staticmethod
-    def _lookup(name):
-        return {'approvers': ('1001', EXT), 'sales, emea': ('7', None)}.get(name.lower())
-
     def test_it_revises_the_head_it_was_written_on(self, migration):
         assert migration.revision == _MIGRATION
         assert migration.down_revision == 'v111_merge_t2_outbox'
         assert len(migration.revision) <= 32
 
-    def test_resolves_team_groups_and_step_principals_and_warns_for_the_rest(
-        self, tmp_path, migration, monkeypatch, caplog,
-    ):
-        monkeypatch.setattr(migration, '_workspace_lookup', lambda: self._lookup)
+    def test_it_adds_the_columns_and_changes_no_row(self, tmp_path, migration, monkeypatch):
+        """Lars's decision on #1990: no workspace lookup in the migration."""
+        from src.common import workspace_client
+
+        monkeypatch.setattr(
+            workspace_client, 'get_directory_lookup_client',
+            lambda: pytest.fail('the migration must not read the workspace'),
+        )
         engine = create_engine(f"sqlite:///{tmp_path / 't3.db'}")
         with engine.begin() as conn:
             _seed(conn, self.STEPS)
-            with caplog.at_level(logging.WARNING, logger='alembic.runtime.migration'):
-                _apply(conn, migration.upgrade)
+            before = {r[0]: r[1] for r in conn.execute(sa.text("SELECT id, config FROM workflow_steps"))}
+            _apply(conn, migration.upgrade)
 
-            members = dict((r[0], (r[1], r[2])) for r in conn.execute(sa.text(
-                "SELECT id, member_group_id, member_group_external_id FROM team_members"
-            )))
-            configs = {r[0]: r[1] for r in conn.execute(sa.text("SELECT id, config FROM workflow_steps"))}
+            columns = {c['name'] for c in sa.inspect(conn).get_columns('team_members')}
+            members = [tuple(r) for r in conn.execute(sa.text(
+                "SELECT member_group_id, member_group_external_id FROM team_members"
+            ))]
+            after = {r[0]: r[1] for r in conn.execute(sa.text("SELECT id, config FROM workflow_steps"))}
 
-        assert members == {'m1': ('1001', EXT), 'm2': (None, None), 'm3': (None, None)}
-        assert json.loads(configs['s1']) == {
-            # A resolved principal is written without its surrounding spaces
-            'approvers': f'requester,group:approvers;id=1001;ext={EXT},group:Sales%2C EMEA;id=7',
-            'require_all': False,
-        }
-        assert json.loads(configs['s2']) == self.STEPS['s2']
-        assert json.loads(configs['s3']) == self.STEPS['s3']
-        assert json.loads(configs['s4']) == self.STEPS['s4']
-        assert configs['s5'] == self.STEPS['s5']
-        assert 'Group gone not resolved' in caplog.text
+        assert {'member_group_id', 'member_group_external_id'} <= columns
+        assert members == [(None, None)] * 3
+        assert after == before
 
-    def test_without_a_workspace_everything_stays_name_only(self, tmp_path, migration, monkeypatch, caplog):
-        monkeypatch.setattr(migration, '_workspace_lookup', lambda: None)
-        engine = create_engine(f"sqlite:///{tmp_path / 't3n.db'}")
-        with engine.begin() as conn:
-            _seed(conn, self.STEPS)
-            with caplog.at_level(logging.WARNING, logger='alembic.runtime.migration'):
-                _apply(conn, migration.upgrade)
-            members = [r[0] for r in conn.execute(sa.text("SELECT member_group_id FROM team_members"))]
-            configs = {r[0]: r[1] for r in conn.execute(sa.text("SELECT id, config FROM workflow_steps"))}
-
-        assert members == [None, None, None]
-        assert json.loads(configs['s1']) == self.STEPS['s1']
-        assert 'Group approvers not resolved' in caplog.text
-
-    def test_upgrade_again_downgrade_and_upgrade_again(self, tmp_path, migration, monkeypatch):
-        monkeypatch.setattr(migration, '_workspace_lookup', lambda: self._lookup)
+    def test_upgrade_again_downgrade_and_upgrade_again(self, tmp_path, migration):
         engine = create_engine(f"sqlite:///{tmp_path / 't3r.db'}")
         with engine.begin() as conn:
             _seed(conn, self.STEPS)
             _apply(conn, migration.upgrade)
-            first = {r[0]: r[1] for r in conn.execute(sa.text("SELECT id, config FROM workflow_steps"))}
+            # Ids stored by the app after the upgrade (a save, the lazy backfill)
+            conn.execute(sa.text(
+                "UPDATE team_members SET member_group_id = '1001' WHERE id = 'm1'"
+            ))
+            conn.execute(sa.text("UPDATE workflow_steps SET config = :c WHERE id = 's1'"), {'c': json.dumps(
+                {'approvers': f'requester,group:approvers;id=1001;ext={EXT},group:Sales%2C EMEA;id=7'},
+            )})
             _apply(conn, migration.upgrade)  # a retried upgrade: nothing changes
-            assert {r[0]: r[1] for r in conn.execute(sa.text("SELECT id, config FROM workflow_steps"))} == first
+            assert conn.execute(sa.text(
+                "SELECT member_group_id FROM team_members WHERE id = 'm1'"
+            )).scalar() == '1001'
 
             _apply(conn, migration.downgrade)
             columns = {c['name'] for c in sa.inspect(conn).get_columns('team_members')}
@@ -600,6 +586,12 @@ class TestMigration:
             _apply(conn, migration.upgrade)
             columns = {c['name'] for c in sa.inspect(conn).get_columns('team_members')}
             assert {'member_group_id', 'member_group_external_id'} <= columns
+
+    def test_no_team_members_table_is_left_alone(self, tmp_path, migration):
+        engine = create_engine(f"sqlite:///{tmp_path / 't3e.db'}")
+        with engine.begin() as conn:
+            _apply(conn, migration.upgrade)
+            assert 'team_members' not in sa.inspect(conn).get_table_names()
 
     def test_the_migration_reads_ids_the_way_the_app_does(self, migration):
         """Its own copy of the suffix rule matches ``group_principals``."""
@@ -698,7 +690,6 @@ class TestMigrationReviewFixes:
         import io
 
         monkeypatch.setattr(migration, '_offline', lambda: True)
-        monkeypatch.setattr(migration, '_workspace_lookup', lambda: pytest.fail('no lookup offline'))
         buf = io.StringIO()
         ctx = MigrationContext.configure(dialect_name='postgresql', opts={'as_sql': True, 'output_buffer': buf})
         with Operations.context(ctx):
@@ -708,24 +699,3 @@ class TestMigrationReviewFixes:
         sql = buf.getvalue()
         assert 'ADD COLUMN member_group_id' in sql and 'ADD COLUMN member_group_external_id' in sql
         assert 'DROP COLUMN member_group_id' in sql
-
-    def test_lookups_stop_after_the_budget(self, migration, caplog):
-        calls, clock = [], _Clock()
-
-        def lookup(name):
-            calls.append(name)
-            clock.now += 40
-            return ('1', None)
-
-        resolve = migration._Resolver(lookup, budget=60, clock=clock)
-        with caplog.at_level(logging.WARNING, logger='alembic.runtime.migration'):
-            results = [resolve(n) for n in ('a', 'b', 'c', 'd')]
-
-        assert calls == ['a', 'b']
-        assert results == [('1', None), ('1', None), None, None]
-        assert 'lookups stopped' in caplog.text
-
-    def test_a_capitalised_prefix_is_left_alone(self, migration):
-        resolve = migration._Resolver(lambda name: ('1', None))
-        assert migration._with_ids('GROUP:approvers', resolve) == 'GROUP:approvers'
-        assert migration._with_ids('group:approvers', resolve) == 'group:approvers;id=1'

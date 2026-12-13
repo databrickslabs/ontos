@@ -25,6 +25,7 @@ from src.db_models.compliance import CompliancePolicyDb
 from src.models.authority_resolution import AuthorityRelationCreate
 from src.repositories.authority_resolution_repository import authority_dna_run_repo
 RO = FeatureAccessLevel.READ_ONLY
+USE = FeatureAccessLevel.USE
 RW = FeatureAccessLevel.READ_WRITE
 ADMIN = FeatureAccessLevel.ADMIN
 FEATURE = "authority-resolution"
@@ -239,6 +240,12 @@ def test_authority_scope_maps_to_the_feature():
     assert scope_read_levels(["authority:*"]) == {FEATURE: RW}
     assert scope_read_levels(["authority:read", "authority:write"]) == {FEATURE: RW}
     assert scope_read_levels(["authority:write", "authority:read"]) == {FEATURE: RW}
+    # authority:use is Use; the higher level wins whatever the order of the scopes.
+    assert scope_read_levels(["authority:use"]) == {FEATURE: USE}
+    assert scope_read_levels(["authority:read", "authority:use"]) == {FEATURE: USE}
+    assert scope_read_levels(["authority:use", "authority:read"]) == {FEATURE: USE}
+    assert scope_read_levels(["authority:use", "authority:write"]) == {FEATURE: RW}
+    assert scope_read_levels(["authority:write", "authority:use"]) == {FEATURE: RW}
     assert scope_read_levels(["search:read"]) == {f: RO for f in (
         "data-products", "data-contracts", "data-domains", "tags", "semantic-models")}
 
@@ -248,9 +255,9 @@ def _ctx(db, caller):
     return ToolContext(db=db, settings=MagicMock(), caller=caller)
 
 
-def _caller(level):
+def _caller(level, email=None):
     from src.tools.base import ToolCaller
-    return ToolCaller(email=None, auth_path="test", permissions={FEATURE: level} if level else {})
+    return ToolCaller(email=email, auth_path="test", permissions={FEATURE: level} if level else {})
 
 
 @pytest.fixture
@@ -265,26 +272,56 @@ def inline_threadpool(monkeypatch):
     return artools
 
 
-def test_resolve_authority_records_only_for_a_write_capable_caller(db_session, inline_threadpool):
+def test_resolve_authority_records_only_for_a_use_capable_caller(db_session, inline_threadpool):
     from src.tools.authority_resolution import ResolveAuthorityTool
     mgr = AuthorityResolutionManager()
     rel = _active_ar(mgr, db_session, "levels-mcp-resolve")
     tool = ResolveAuthorityTool()
 
-    read_only = asyncio.run(tool.execute(_ctx(db_session, _caller(RO)), ar_id=rel.id, actor_identity="a"))
+    # Read-only resolves as itself and is not recorded.
+    read_only = asyncio.run(tool.execute(
+        _ctx(db_session, _caller(RO, "a@x")), ar_id=rel.id, actor_identity="a@x"))
     assert read_only.success and read_only.data["verdict"] == VERDICT_APPROVED
     db_session.commit()
     assert db_session.query(AuthorityDecisionDb).filter_by(relation_id=rel.id).count() == 0
 
-    no_caller = asyncio.run(tool.execute(_ctx(db_session, None), ar_id=rel.id, actor_identity="a"))
-    assert no_caller.success
-    db_session.commit()
-    assert db_session.query(AuthorityDecisionDb).filter_by(relation_id=rel.id).count() == 0
-
-    writer = asyncio.run(tool.execute(_ctx(db_session, _caller(RW)), ar_id=rel.id, actor_identity="a"))
-    assert writer.success
+    # Use records for anyone.
+    user = asyncio.run(tool.execute(_ctx(db_session, _caller(USE, "u@x")), ar_id=rel.id, actor_identity="a@x"))
+    assert user.success
     db_session.commit()
     assert db_session.query(AuthorityDecisionDb).filter_by(relation_id=rel.id).count() == 1
+
+    writer = asyncio.run(tool.execute(_ctx(db_session, _caller(RW, "w@x")), ar_id=rel.id, actor_identity="a@x"))
+    assert writer.success
+    db_session.commit()
+    assert db_session.query(AuthorityDecisionDb).filter_by(relation_id=rel.id).count() == 2
+
+
+def test_resolve_authority_refuses_a_read_only_caller_for_someone_else(db_session, inline_threadpool):
+    from src.tools.authority_resolution import ResolveAuthorityTool
+    mgr = AuthorityResolutionManager()
+    rel = _active_ar(mgr, db_session, "levels-mcp-others")
+    tool = ResolveAuthorityTool()
+
+    other = asyncio.run(tool.execute(
+        _ctx(db_session, _caller(RO, "ro@x")), ar_id=rel.id, actor_identity="someone.else@x"))
+    assert other.success is False
+    assert other.error_code == "authority_permission_denied"
+    assert "Use" in other.error
+
+    # A blank actor becomes the caller, matched case-insensitively.
+    blank = asyncio.run(tool.execute(_ctx(db_session, _caller(RO, "RO@x")), ar_id=rel.id))
+    assert blank.success
+    own = asyncio.run(tool.execute(_ctx(db_session, _caller(RO, "RO@x")), ar_id=rel.id, actor_identity="ro@X"))
+    assert own.success
+
+    # A caller without an email (API key) names nobody, and no caller is refused.
+    anonymous = asyncio.run(tool.execute(_ctx(db_session, _caller(RO)), ar_id=rel.id, actor_identity="a@x"))
+    assert anonymous.success is False
+    no_caller = asyncio.run(tool.execute(_ctx(db_session, None), ar_id=rel.id, actor_identity="a@x"))
+    assert no_caller.success is False
+    db_session.commit()
+    assert db_session.query(AuthorityDecisionDb).filter_by(relation_id=rel.id).count() == 0
 
 
 def test_compute_tool_needs_read_write_on_the_feature(db_session):
@@ -618,9 +655,13 @@ def test_set_status_needs_admin_to_take_an_ar_into_or_out_of_service(db_session)
     assert exc.value.params["reason"] == "transition_not_allowed"
 
 
-def test_resolve_route_records_by_default_for_write_callers_only(monkeypatch):
-    """#6: default record follows the caller's write capability, as MCP does."""
-    from fastapi import HTTPException
+def _route_user(email):
+    from src.models.users import UserInfo
+    return UserInfo(email=email, username=email, user=email, ip=None)
+
+
+def _resolve_as(monkeypatch, held, *, user_email="ro@x", actor=None, record=None):
+    """Call the resolve route as a caller holding the levels in ``held``; returns what the manager got."""
     import src.routes.authority_resolution_routes as routes
     from src.models.authority_resolution import ResolveRequest
 
@@ -628,23 +669,68 @@ def test_resolve_route_records_by_default_for_write_callers_only(monkeypatch):
 
     def spy(db, ar_ref, req, record=True, **kwargs):
         seen["record"] = record
+        seen["actor"] = req.get("actor_identity")
         return {"verdict": "approved"}
 
     monkeypatch.setattr(routes.manager, "resolve", spy)
     monkeypatch.setattr(routes.manager, "require_admin_for_app_sp", lambda *a, **k: None)
-    request = MagicMock()
-    cases = [(True, None, True), (False, None, False), (True, False, False), (True, True, True)]
-    for can_write, arg, expected in cases:
-        monkeypatch.setattr(routes, "_may", lambda *a, **k: can_write)
-        routes.resolve("ar", db=None, request=request, user=None, auth_manager=None,
-                       payload=ResolveRequest(), record=arg)
-        assert seen["record"] is expected, (can_write, arg)
+    def has(request, user, am, fid, level):
+        from src.common.features import ACCESS_LEVEL_ORDER
+        return any(ACCESS_LEVEL_ORDER[h] >= ACCESS_LEVEL_ORDER[level] for h in held)
 
-    monkeypatch.setattr(routes, "_may", lambda *a, **k: False)
+    monkeypatch.setattr(routes, "_may", has)
+    routes.resolve("ar", db=None, request=MagicMock(), user=_route_user(user_email), auth_manager=None,
+                   payload=ResolveRequest(actor_identity=actor), record=record)
+    return seen
+
+
+def test_resolve_route_records_by_default_for_use_callers_only(monkeypatch):
+    """#6 and Use: the default record follows the Use level, as MCP does."""
+    from fastapi import HTTPException
+    assert _resolve_as(monkeypatch, {USE}, actor="someone.else@x")["record"] is True
+    assert _resolve_as(monkeypatch, {USE}, actor="someone.else@x", record=False)["record"] is False
+    assert _resolve_as(monkeypatch, {RW}, actor="someone.else@x")["record"] is True
+    assert _resolve_as(monkeypatch, {RO}, actor="ro@x")["record"] is False
+    assert _resolve_as(monkeypatch, {RO}, actor="ro@x", record=False)["record"] is False
+
+    # A Read-only caller can't ask to record, even as themselves: 403 naming Use.
     with pytest.raises(HTTPException) as exc:
-        routes.resolve("ar", db=None, request=request, user=None, auth_manager=None,
-                       payload=ResolveRequest(), record=True)
+        _resolve_as(monkeypatch, {RO}, actor="ro@x", record=True)
     assert exc.value.status_code == 403
+    assert exc.value.detail["params"]["required_level"] == "Use"
+
+
+def test_resolve_route_lets_read_only_resolve_only_as_the_caller(monkeypatch):
+    from fastapi import HTTPException
+
+    # Blank actor becomes the caller's email (the same rule as the #1780 self dry-run).
+    assert _resolve_as(monkeypatch, {RO}, actor=None)["actor"] == "ro@x"
+    assert _resolve_as(monkeypatch, {RO}, actor="RO@X")["actor"] == "RO@X"
+
+    with pytest.raises(HTTPException) as exc:
+        _resolve_as(monkeypatch, {RO}, actor="someone.else@x")
+    assert exc.value.status_code == 403
+    assert exc.value.detail["code"] == "authority_permission_denied"
+    assert exc.value.detail["params"] == {"required_level": "Use"}
+
+    # Use and above resolve for anyone and keep the actor they name.
+    assert _resolve_as(monkeypatch, {USE}, actor="someone.else@x")["actor"] == "someone.else@x"
+    assert _resolve_as(monkeypatch, {RW}, actor="someone.else@x")["actor"] == "someone.else@x"
+    assert _resolve_as(monkeypatch, {RW}, actor=None)["actor"] is None
+
+
+def test_authority_levels_order_use_between_read_only_and_read_write():
+    from src.common.features import ACCESS_LEVEL_ORDER, APP_FEATURES
+    assert ACCESS_LEVEL_ORDER[RO] < ACCESS_LEVEL_ORDER[USE] < ACCESS_LEVEL_ORDER[RW]
+    assert ACCESS_LEVEL_ORDER[FeatureAccessLevel.FILTERED] < ACCESS_LEVEL_ORDER[RW]
+    assert ACCESS_LEVEL_ORDER[USE] < ACCESS_LEVEL_ORDER[FeatureAccessLevel.FILTERED]
+    assert APP_FEATURES[FEATURE]["allowed_levels"] == [
+        FeatureAccessLevel.NONE, RO, USE, RW, ADMIN,
+    ]
+    # Use is offered on no other feature.
+    for feature_id, config in APP_FEATURES.items():
+        if feature_id != FEATURE:
+            assert USE not in config["allowed_levels"], feature_id
 
 
 def test_token_scope_caps_recording(db_session):
@@ -652,8 +738,8 @@ def test_token_scope_caps_recording(db_session):
     from src.tools.authority_resolution import _may_record
     from src.tools.base import ToolCaller, ToolContext
 
-    def ctx(scopes):
-        caller = ToolCaller(email="rw@x", auth_path="t", permissions={FEATURE: RW}, token_scopes=scopes)
+    def ctx(scopes, level=RW):
+        caller = ToolCaller(email="rw@x", auth_path="t", permissions={FEATURE: level}, token_scopes=scopes)
         return ToolContext(db=db_session, settings=MagicMock(), caller=caller)
 
     assert _may_record(ctx(("authority:read",))) is False
@@ -663,8 +749,15 @@ def test_token_scope_caps_recording(db_session):
     assert _may_record(ctx(("*",))) is True
     assert _may_record(ctx(None)) is True  # Ask Ontos: no token restriction
 
+    # Use records with the authority:use scope, and only with it (or a write scope).
+    assert _may_record(ctx(("authority:use",), level=USE)) is True
+    assert _may_record(ctx(("authority:read",), level=USE)) is False
+    assert _may_record(ctx(("authority:use",), level=RO)) is False
+
     read_only_user = ToolCaller(email="ro@x", auth_path="t", permissions={FEATURE: RO}, token_scopes=None)
     assert _may_record(ToolContext(db=db_session, settings=MagicMock(), caller=read_only_user)) is False
+    use_user = ToolCaller(email="u@x", auth_path="t", permissions={FEATURE: USE}, token_scopes=None)
+    assert _may_record(ToolContext(db=db_session, settings=MagicMock(), caller=use_user)) is True
 
 
 def test_read_scoped_forwarded_user_token_never_records_through_the_handler(monkeypatch, db_session):

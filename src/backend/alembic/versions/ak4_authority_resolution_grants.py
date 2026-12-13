@@ -67,8 +67,10 @@ _GRANTS: Dict[str, str] = {
     'Data Consumer': 'Read-only',
 }
 
-# FeatureAccessLevel values and their order (features.ACCESS_LEVEL_ORDER).
-_LEVEL_RANK = {'None': 0, 'Read-only': 1, 'Filtered': 2, 'Read/Write': 3, 'Full': 4, 'Admin': 5}
+# FeatureAccessLevel values and their order (features.ACCESS_LEVEL_ORDER). 'Use' (the
+# Authority Resolution level, above Read-only and below Read/Write) is compared only
+# against Read-only and Read/Write here, so its rank just has to sit between them.
+_LEVEL_RANK = {'None': 0, 'Read-only': 1, 'Use': 2, 'Filtered': 2, 'Read/Write': 3, 'Full': 4, 'Admin': 5}
 
 # Each non-admin role as DEFAULT_ROLE_PERMISSIONS seeded it before ARF (the code default,
 # used when the roles file is missing).

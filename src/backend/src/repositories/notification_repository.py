@@ -89,6 +89,11 @@ def _is_decided_approval():
     return and_(NotificationDb.action_type == 'workflow_approval', _is_decided())
 
 
+def _like_escaped(value: str) -> str:
+    """``value`` as a literal in a LIKE pattern (escape character ``\\``)."""
+    return value.replace('\\', '\\\\').replace('%', '\\%').replace('_', '\\_')
+
+
 def _addressed_to(keys: Optional[RecipientKeys]):
     """Rows that may be addressed to the user: the user, a group or role they are in, or a
     broadcast. ``keys=None`` selects the rows with no recipient (no user to match)."""
@@ -107,9 +112,14 @@ def _addressed_to(keys: Optional[RecipientKeys]):
     if keys.groups:
         # Group recipients are matched ignoring case and surrounding spaces
         groups = sorted({without_whitespace(group) for group in keys.groups})
-        clauses.append(
-            func.lower(_without_json_whitespace(NotificationDb.recipient)).in_(groups)
-        )
+        recipient = func.lower(_without_json_whitespace(NotificationDb.recipient))
+        clauses.append(recipient.in_(groups))
+        # A row stored with the group's ids (``group:<name>;id=..``, #1789) for a group
+        # named by its name: the row check decides (the id first), the prefilter only
+        # must not drop it, whatever its age
+        for group in groups:
+            if group.startswith('group:') and ';id=' not in group:
+                clauses.append(recipient.like(f'{_like_escaped(group)};id=%', escape='\\'))
     if keys.role_ids:
         clauses.append(NotificationDb.recipient_role_id.in_(sorted(keys.role_ids)))
     # Broadcast: no recipient and no app role it names (a role that no longer exists included)

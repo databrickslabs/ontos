@@ -48,6 +48,15 @@ _PREFIX = 'group:'
 # strips it)
 _ID_CHARS = r'[A-Za-z0-9._-]+'
 _ID_SUFFIX_RE = re.compile(rf';id={_ID_CHARS}(?:;ext={_ID_CHARS})?$')
+# The same suffix on a ``group:`` principal inside a stored value: a notification's
+# recipient, its action payload, a paused step's resolved targets (JSON)
+_ID_IN_TEXT_RE = re.compile(rf'(group:[^",;\]]*?);id={_ID_CHARS}(?:;ext={_ID_CHARS})?(?=$|[",\]])')
+# Where the app copies a step's principals to, with their ids
+_COPIES = (
+    ('notifications', 'recipient'),
+    ('notifications', 'action_payload'),
+    ('workflow_step_executions', 'result_data'),
+)
 
 
 def _columns(bind) -> set:
@@ -83,8 +92,10 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    """Drop the team columns and the ids saved into step configs since the upgrade
-    (names are kept), so the code before it reads them as plain names."""
+    """Drop the team columns and the ids stored since the upgrade (names are kept):
+    in step configs and where the app copied a step's principals to (notification
+    recipients and payloads, paused steps' targets), so the code before it reads
+    them as plain names and pending group approvals still reach their group."""
     if _offline():
         for column in _COLUMNS:
             op.drop_column(_TEAM_MEMBERS, column)
@@ -114,6 +125,19 @@ def downgrade() -> None:
                 bind.execute(
                     sa.text("UPDATE workflow_steps SET config = :config WHERE id = :id"),
                     {'config': json.dumps(changed), 'id': row_id},
+                )
+    for table, column in _COPIES:
+        if table not in tables:
+            continue
+        rows = bind.execute(sa.text(
+            f"SELECT id, {column} FROM {table} WHERE {column} LIKE '%group:%;id=%'"
+        )).fetchall()
+        for row_id, value in rows:
+            stripped = _ID_IN_TEXT_RE.sub(r'\1', value or '')
+            if stripped != value:
+                bind.execute(
+                    sa.text(f"UPDATE {table} SET {column} = :value WHERE id = :id"),
+                    {'value': stripped, 'id': row_id},
                 )
     if _TEAM_MEMBERS in tables:
         existing = _columns(bind)

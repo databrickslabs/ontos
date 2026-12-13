@@ -106,6 +106,12 @@ class TestGroupPrincipalStrings:
 
         assert with_group_ids_in_spec(spec, resolved) == 'group:approvers;id=999'
 
+    def test_a_stored_id_wins_over_a_looked_up_one_for_the_same_name(self):
+        """Isaac review: the name-only copy first must not replace the stored id."""
+        resolve = {'a': GroupRef('a', '1')}
+        assert with_group_ids_in_spec('group:a,group:a;id=999', resolve) == 'group:a;id=999'
+        assert with_group_ids_in_spec('group:a;id=999,group:a', resolve) == 'group:a;id=999'
+
     def test_only_principal_keys_of_a_step_config_change(self):
         config = {'approvers': 'group:approvers', 'message': 'group:approvers', 'timeout_days': 3}
         out = with_group_ids_in_config(config, {'approvers': GroupRef('approvers', '1001')})
@@ -201,6 +207,29 @@ class TestRecipientMatchingPrefersTheId:
         groups = membership.recipient_keys().groups
         assert f'group:{self.ROW.lower()}' in groups
         assert 'group:others' not in groups
+
+
+    def test_the_prefilter_selects_old_rows_stored_with_ids_for_a_token_group(self, db_session):
+        """Isaac review: a token group's history row stored with ids, outside the newest
+        rows ``group_recipient_names`` looks at, still reaches the bell's row check."""
+        from src.db_models.notifications import NotificationDb
+        from src.repositories.notification_repository import notification_repo
+
+        recipients = {
+            'n-old': f'group:Approvers;id=1001;ext={EXT}',
+            'n-pct': 'group:sales%2C emea;id=7',
+            'n-like': 'group:salesX2C emea;id=8',  # ``%`` is not a wildcard
+            'n-other': 'group:approvers-emea;id=2',
+            'n-prefix': 'group:approvers;idx=1',
+        }
+        for row_id, recipient in recipients.items():
+            db_session.add(NotificationDb(id=row_id, type='info', title='t', recipient=recipient))
+        db_session.flush()
+        keys = _RecipientMembership(_user('eve@x.com', ['approvers', 'Sales%2C EMEA']), []).recipient_keys()
+
+        rows = notification_repo.get_addressed_to(db_session, keys=keys, history_limit=100)
+
+        assert {r.id for r in rows} & set(recipients) == {'n-old', 'n-pct'}
 
 
 # ----- no stall (#1865's review), on the directory --------------------------
@@ -586,6 +615,34 @@ class TestMigration:
             _apply(conn, migration.upgrade)
             columns = {c['name'] for c in sa.inspect(conn).get_columns('team_members')}
             assert {'member_group_id', 'member_group_external_id'} <= columns
+
+    def test_the_downgrade_strips_the_ids_the_app_copied_from_a_step(self, tmp_path, migration):
+        """A pending group approval created after the upgrade still reaches its group
+        when the code before it reads the rows (Isaac review of item 7)."""
+        engine = create_engine(f"sqlite:///{tmp_path / 't3d.db'}")
+        target = f'group:approvers;id=1001;ext={EXT}'
+        payload = json.dumps({'approver': target, 'others': ['group:Sales%2C EMEA;id=7', 'ana@x.com']})
+        result = json.dumps({'resolved_targets': [[target, None], ['bob@x.com', None]]})
+        with engine.begin() as conn:
+            _seed(conn, {})
+            conn.execute(sa.text(
+                "CREATE TABLE notifications (id VARCHAR PRIMARY KEY, recipient VARCHAR, action_payload VARCHAR)"
+            ))
+            conn.execute(sa.text("CREATE TABLE workflow_step_executions (id VARCHAR PRIMARY KEY, result_data TEXT)"))
+            _apply(conn, migration.upgrade)
+            conn.execute(sa.text("INSERT INTO notifications VALUES ('n1', :r, :p), ('n2', 'ana@x.com', NULL)"),
+                         {'r': target, 'p': payload})
+            conn.execute(sa.text("INSERT INTO workflow_step_executions VALUES ('e1', :d)"), {'d': result})
+
+            _apply(conn, migration.downgrade)
+
+            rows = {r[0]: (r[1], r[2]) for r in conn.execute(sa.text("SELECT * FROM notifications"))}
+            data = conn.execute(sa.text("SELECT result_data FROM workflow_step_executions")).scalar()
+
+        assert rows['n1'][0] == 'group:approvers'
+        assert json.loads(rows['n1'][1]) == {'approver': 'group:approvers', 'others': ['group:Sales%2C EMEA', 'ana@x.com']}
+        assert rows['n2'] == ('ana@x.com', None)
+        assert json.loads(data) == {'resolved_targets': [['group:approvers', None], ['bob@x.com', None]]}
 
     def test_no_team_members_table_is_left_alone(self, tmp_path, migration):
         engine = create_engine(f"sqlite:///{tmp_path / 't3e.db'}")

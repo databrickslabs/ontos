@@ -349,31 +349,63 @@ class TestUpgradeLeavesItToTheBackfill:
         return module
 
     def test_without_a_workspace_client_the_upgrade_is_instant_and_the_first_lookup_backfills(
-        self, db_session, name_only, monkeypatch,
+        self, tmp_path, monkeypatch,
     ):
+        """On a database of its own whose ``team_members`` predates t3 (no id columns)."""
         import time
 
+        import sqlalchemy as sa
         from alembic.migration import MigrationContext
         from alembic.operations import Operations
+        from sqlalchemy.orm import Session
 
-        from src.common import workspace_client
+        from src.common import database, workspace_client
+
+        asked = []
 
         def _no_client():
+            asked.append('client')
             raise ValueError('default auth: cannot configure default credentials')
 
         monkeypatch.setattr(workspace_client, 'get_directory_lookup_client', _no_client)
-        monkeypatch.setattr(workspace_client, 'get_workspace_client', _no_client, raising=False)
-        migration = self._migration()
+        monkeypatch.setattr(workspace_client, 'get_workspace_client', _no_client)
+        engine = sa.create_engine(f"sqlite:///{tmp_path / 't3_backfill.db'}")
+        database.Base.metadata.create_all(engine)
+        with engine.begin() as conn:
+            for column in ('member_group_id', 'member_group_external_id'):
+                conn.execute(sa.text(f'ALTER TABLE team_members DROP COLUMN {column}'))
+            conn.execute(sa.text(
+                "INSERT INTO teams (id, name, created_by, updated_by, created_at, updated_at) "
+                "VALUES ('t-1990', 'owners', 't', 't', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)"
+            ))
+            conn.execute(sa.text(
+                "INSERT INTO team_members (id, team_id, member_type, member_identifier, added_by, "
+                "created_at, updated_at) VALUES ('m-1990', 't-1990', 'group', 'approvers', 't', "
+                "CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)"
+            ))
 
-        started = time.monotonic()
-        with Operations.context(MigrationContext.configure(db_session.connection())):
-            migration.upgrade()
-        assert time.monotonic() - started < 1.0
+            started = time.monotonic()
+            with Operations.context(MigrationContext.configure(conn)):
+                self._migration().upgrade()
+            assert time.monotonic() - started < 1.0
+            assert asked == []  # no workspace client was even asked for
 
-        # The upgrade left the group name-only
-        assert _ids(db_session, name_only) == (None, None)
+            columns = {c['name'] for c in sa.inspect(conn).get_columns('team_members')}
+            assert {'member_group_id', 'member_group_external_id'} <= columns
+            assert conn.execute(sa.text(
+                "SELECT member_group_id, member_group_external_id FROM team_members"
+            )).one() == (None, None)
 
         # The first lookup in the app stores its ids
-        set_group_directory(GroupDirectory(client_factory=_ws))
-        assert _owners(db_session) == ['ana@x.com', 'ben@x.com']
-        assert _ids(db_session, name_only) == ('1001', EXT)
+        with Session(engine) as db:
+            product = DataProductDb(id=PRODUCT, owner_team_id='t-1990')
+            for attr, value in (('name', 'P'), ('status', 'draft'), ('version', '1.0.0')):
+                if hasattr(DataProductDb, attr):
+                    setattr(product, attr, value)
+            db.add(product)
+            db.flush()
+            set_group_directory(GroupDirectory(client_factory=_ws))
+
+            assert _owners(db) == ['ana@x.com', 'ben@x.com']
+            member = db.get(TeamMemberDb, 'm-1990')
+            assert _ids(db, member) == ('1001', EXT)

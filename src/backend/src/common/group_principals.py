@@ -139,10 +139,16 @@ def with_group_ids_in_spec(spec: Any, resolve: Dict[str, GroupRef]) -> Any:
 
     ``resolve`` maps a name as written in the spec (lowercased) to its looked-up
     ref. A principal with ids keeps them; one not in ``resolve`` stays name-only.
-    The same principal twice (with and without ids) is kept once.
+    The same principal twice (with and without ids) is kept once, with the ids
+    it was stored with (not ones looked up again, which may be a namesake's).
     """
     if not isinstance(spec, str) or GROUP_PRINCIPAL_PREFIX not in spec:
         return spec
+    stored = set()
+    for raw in spec.split(','):
+        ref = parse_group_principal(raw.strip())
+        if ref is not None and ref.group_id:
+            stored.add(ref.name.strip().lower())
     segments: List[str] = []
     seen = set()
     for raw in spec.split(','):
@@ -151,6 +157,8 @@ def with_group_ids_in_spec(spec: Any, resolve: Dict[str, GroupRef]) -> Any:
             continue
         ref = parse_group_principal(segment)
         if ref is not None:
+            if not ref.group_id and ref.name.strip().lower() in stored:
+                continue  # the occurrence with its stored ids is kept
             if not ref.group_id:
                 found = resolve.get(ref.name.strip().lower())
                 if found is not None and found.group_id:

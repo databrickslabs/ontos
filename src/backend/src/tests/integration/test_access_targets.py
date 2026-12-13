@@ -381,7 +381,7 @@ def test_drift_notifications_follow_the_drift_not_the_ledger(policies, rm, db_se
     assert len(sent) == 2
 
 
-def test_reconcile_not_for_unreadable_platforms_and_due_by_cron(policies, rm, db_session: Session):
+def test_reconcile_not_for_unreadable_platforms_and_due_by_cron(policies, rm, db_session: Session, snowflake_on):
     _shipped(policies, rm, db_session, reconcile_schedule="0 0 6 * * ?")
     _target(policies, db_session, "sf", system="snowflake", modes=["manual"])
     with pytest.raises(AccessPolicyError):

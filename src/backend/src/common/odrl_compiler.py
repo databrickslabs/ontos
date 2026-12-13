@@ -209,7 +209,7 @@ class _Parties:
         return self._dir_cache
 
     def resolve(self, ref: Any, depth: int = 0) -> PartySet:
-        if ref is None:
+        if ref is None or (isinstance(ref, str) and ref.strip().lower() == odrl.EVERYONE_REF):
             return PartySet(everyone=True)
         if depth > 8:
             return PartySet(inexact="collection nesting too deep")
@@ -280,6 +280,7 @@ class AssetSet:
     securables: Set[str] = field(default_factory=set)
     # Refs the UC compile can't target (non-UC IRIs).
     foreign: Set[str] = field(default_factory=set)
+    wildcards: Set[str] = field(default_factory=set)
     inexact: Optional[str] = None
 
 
@@ -291,7 +292,7 @@ def canonical_securable(ref: str) -> Optional[str]:
     if name.endswith(".*"):
         name = name[:-2]
     parts = [p for p in name.split(".") if p]
-    if not parts or len(parts) > 3:
+    if not parts or len(parts) > 3 or any("*" in p for p in parts):
         return None
     return odrl.UC_PREFIX + ".".join(p.lower() for p in parts)
 
@@ -340,6 +341,8 @@ class _Assets:
             c = canonical_securable(m)
             if c:
                 out.securables.add(c)
+            elif m.startswith(odrl.UC_PREFIX) and "*" in m:
+                out.wildcards.add(m)
             else:
                 out.foreign.add(m)
         return out
@@ -536,6 +539,9 @@ def _compile_permission(rule: Dict[str, Any], src: RuleRef, parties: _Parties, a
     if asset.inexact:
         plan.gated.append(GatedRule(src, GATE_ABAC, asset.inexact))
         return []
+    for w in sorted(asset.wildcards):
+        plan.issue(SEVERITY_ERROR, "wildcard_target",
+                   f"{src.label()}: {w} — wildcards are not supported; name each securable", src)
     for f in sorted(asset.foreign):
         plan.issue(SEVERITY_WARNING, "foreign_target", f"{src.label()}: {f} is not a Unity Catalog securable — skipped", src)
 
@@ -572,7 +578,27 @@ def _compile_prohibition(rule: Dict[str, Any], src: RuleRef, conflict: str, part
         if reason:
             plan.issue(SEVERITY_ERROR, "prohibition_inexact",
                        f"{src.label()}: {what} — {reason}; a prohibition must be exact to be enforced", src)
-    if party.inexact or asset.inexact:
+    for w in sorted(asset.wildcards):
+        plan.issue(SEVERITY_ERROR, "wildcard_target",
+                   f"{src.label()}: {w} — wildcards are not supported; name each securable", src)
+    if party.inexact or asset.inexact or asset.wildcards:
+        return None
+    if asset.securables and asset.foreign:
+        # Fail closed: a partial deny would silently skip the non-Unity Catalog members.
+        plan.issue(SEVERITY_ERROR, "prohibition_inexact",
+                   f"{src.label()}: {', '.join(sorted(asset.foreign))} is not a Unity Catalog securable — "
+                   "a prohibition must be exact to be enforced", src)
+        return None
+    if not asset.securables:
+        if asset.foreign:
+            # Fail closed: a deny that matches no Unity Catalog securable (non-platform target) protects nothing.
+            plan.issue(SEVERITY_ERROR, "prohibition_matches_nothing",
+                       f"{src.label()}: {', '.join(sorted(asset.foreign))} names no Unity Catalog securable — "
+                       "the prohibition would deny nothing", src)
+        else:
+            # An empty collection protects nothing but over-grants nothing: warn, don't block the release.
+            plan.issue(SEVERITY_WARNING, "prohibition_empty_target",
+                       f"{src.label()}: the target has no members — the prohibition denies nothing until it has some", src)
         return None
     return _Prohibition(party, action, set(asset.securables), src, conflict, scheduled)
 

@@ -22,6 +22,11 @@ it as an Access Policy makes it part of the one permission model:
 Everything here is best-effort from the Access Grants flow's point of view: a
 failure is logged and never blocks approving or revoking a grant.
 """
+import contextlib
+import threading
+import uuid
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
 from sqlalchemy.orm import Session
@@ -36,6 +41,7 @@ from src.controller.access_policies_manager import (
     STATUS_RETIRED,
     AccessPoliciesManager,
 )
+from src.controller.access_policy_releases_manager import mark_in_flight, unmark_in_flight
 from src.db_models.access_policies import AccessPolicyDb, AccessPolicyReleaseDb
 
 logger = get_logger(__name__)
@@ -43,6 +49,8 @@ logger = get_logger(__name__)
 KIND_AGREEMENT_RELEASE = "agreement"
 # Body key recording an admin's override of self-approval (explicit, so it never depends on string matching).
 SELF_APPROVED_KEY = "selfApproved"
+# Target the grant flow records when the entity has no UC securable: it grants nothing by design.
+FALLBACK_TARGET_PREFIX = "urn:ontos:"
 
 # Access Grant permission level → profile actions. Levels are cumulative: write implies read.
 PERMISSION_ACTIONS = {"READ": ("read",), "WRITE": ("read", "modify"), "MANAGE": ("read", "modify", "ontos:manage")}
@@ -61,6 +69,38 @@ def _uc_name(value: Optional[str], depth: int) -> Optional[str]:
     if len(parts) != depth or not all(p.strip() and "*" not in p and " " not in p.strip() for p in parts):
         return None
     return ".".join(p.strip() for p in parts)
+
+
+def _is_fallback_target(target: Any) -> bool:
+    """The ``urn:ontos:<entity-type>:<id>`` placeholder (asset collections have their own IRI prefix)."""
+    return (isinstance(target, str) and target.startswith(FALLBACK_TARGET_PREFIX)
+            and not target.startswith(odrl.ASSET_COLLECTION_IRI_PREFIX))
+
+
+def _target_kind(target: Any) -> str:
+    if isinstance(target, dict):
+        return "inline collection"
+    if isinstance(target, str) and target.startswith(odrl.ASSET_COLLECTION_IRI_PREFIX):
+        return "asset collection"
+    return "unsupported target"
+
+
+def _is_shortening(new_expires: Optional[str], ledger_expires: Optional[str]) -> bool:
+    """Whether a compiled expiry ends the grant earlier than the ledger does (no expiry = forever)."""
+    new = uc.parse_iso(new_expires)
+    if new is None:
+        return False
+    old = uc.parse_iso(ledger_expires)
+    return old is None or new < old
+
+
+def _utc_iso(value: Optional[datetime]) -> Optional[str]:
+    """An aware UTC ISO-8601 value ('Z'). A naive datetime is UTC (the database stores UTC)."""
+    if value is None:
+        return None
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
 
 
 def entity_targets(db: Session, entity_type: str, entity_id: str) -> List[str]:
@@ -97,14 +137,14 @@ class AgreementService:
         return db.query(AccessPolicyDb).filter(AccessPolicyDb.access_grant_id == str(grant_id)).all()
 
     def create_for_grant(self, db: Session, grant: Any, *, requested_by: Optional[str],
-                         approved_by: Optional[str]) -> AccessPolicyDb:
+                         approved_by: Optional[str], self_approved: bool = False) -> AccessPolicyDb:
         """Record an approved Access Grant as an active ``odrl:Agreement``."""
         targets = entity_targets(db, grant.entity_type, grant.entity_id)
         if not targets:
             # Keep the deal on record; the compiler reports the non-UC target and grants nothing.
-            targets = [f"urn:ontos:{grant.entity_type}:{grant.entity_id}"]
+            targets = [f"{FALLBACK_TARGET_PREFIX}{grant.entity_type}:{grant.entity_id}"]
         actions = PERMISSION_ACTIONS.get(str(grant.permission_level).upper(), ("read",))
-        expires = grant.expires_at.isoformat().replace("+00:00", "Z") if grant.expires_at else None
+        expires = _utc_iso(grant.expires_at)
         constraint = [{"leftOperand": "dateTime", "operator": "lteq", "rightOperand": expires}] if expires else []
         rules = {"permission": [
             {"target": t, "action": a, "assignee": f"user:{grant.grantee_email}",
@@ -141,6 +181,7 @@ class AgreementService:
                     notes.append("ontos:obtainApproval fulfilled by the Access Grant approval")
             if any(p.get("duty") for p in body["permission"]):
                 notes.append("open duties from the product's terms — access is granted once they are fulfilled")
+        body[SELF_APPROVED_KEY] = bool(self_approved)
         terms = "; terms from " + ", ".join(f"{o.name} v{o.version}" for o in offers) if offers else ""
         row = AccessPolicyDb(
             name=f"Agreement: {grant.grantee_email} → {label}",
@@ -174,7 +215,7 @@ class AgreementService:
     # ------------------------------------------------------------ delivery
 
     def prepare_release(self, db: Session, agreements: List[AccessPolicyDb], user: Optional[str], *,
-                        revoke: bool = False) -> Optional[AccessPolicyReleaseDb]:
+                        revoke: bool = False, release_id: Optional[str] = None) -> Optional[AccessPolicyReleaseDb]:
         """An auto-approved release with only these Agreements' changes (None if there is nothing to ship).
 
         Uses the regular compile-vs-ledger diff and keeps the entries whose provenance includes one
@@ -195,25 +236,56 @@ class AgreementService:
                     if any(s.get("policy_uid") in uids for s in g.sources or [])]
 
         if revoke:
-            # Removed grants no longer carry the (retired) Agreement in the compile: match on the ledger's provenance.
-            scoped = uc.GrantDiff(remove=mine("remove"), untrack=mine("untrack"))
+            # A retired Agreement is gone from the compile: match removals on the ledger's provenance, and the
+            # expiry shrink of a grant another source still wants the same way (its compiled sources lack us).
+            held = {(r.principal, r.securable_type, r.securable_name, r.privilege): r.expires_at
+                    for r in rm.active_ledger(db, uc.TARGET_UC)
+                    if any(s.get("policy_uid") in uids for s in r.sources or [])}
+            # Only a shorter expiry ships (fail closed): an extension or a source-only change would carry
+            # unreleased policy edits along, so those wait for the next reviewed policy release.
+            shrink = [g for g in (uc.UCGrant.from_dict(d) for d in changes.get("update") or [])
+                      if g.key in held and _is_shortening(g.expires_at, held[g.key])]
+            scoped = uc.GrantDiff(remove=mine("remove"), untrack=mine("untrack"), update=shrink)
         else:
             scoped = uc.GrantDiff(add=mine("add"), update=mine("update"))
         if scoped.empty:
+            if revoke:
+                self._note_unresolved(db, agreements, user)
             return None
         out = scoped.to_dict()
         out["sql"] = uc.render_sql(scoped)
         names = ", ".join(a.name for a in agreements)
         row = rm._insert(db, AccessPolicyReleaseDb(
+            **({"id": release_id} if release_id else {}),
             target=uc.TARGET_UC, release_kind=KIND_AGREEMENT_RELEASE, status=R_APPROVED,
             notes=f"{'Revocation of' if revoke else 'Provisioning'} {names}",
-            plan={"compiled_at": compiled["plan"]["compiled_at"]},
+            # The direction is explicit: a renewal (update-only) is a provision, not a revocation.
+            plan={"compiled_at": compiled["plan"]["compiled_at"], "direction": "revoke" if revoke else "provision"},
             changes=out, issues=[], ledger_fingerprint=compiled["ledger_fingerprint"],
             source_policies=[{"id": a.id, "uid": a.uid, "name": a.name, "version": a.version} for a in agreements],
             created_by=user, submitted_by=agreements[0].submitted_by, approved_by=agreements[0].approved_by,
         ))
         rm._log_timeline(db, row, f"Release #{row.sequence} created for {names}", user)
         return row
+
+    def _note_unresolved(self, db: Session, agreements: List[AccessPolicyDb], user: Optional[str]) -> None:
+        """A revocation found nothing to ship, but an Agreement names targets the compile can't resolve.
+
+        A retired Agreement is not compiled at all, so look at its own targets. Its grants may be
+        unknown to the ledger match, so say so on the record (fail closed: nothing is silently skipped).
+        """
+        for a in agreements:
+            # The deliberate urn:ontos fallback grants nothing by design: it is not an unresolved target.
+            reasons = sorted({_target_kind(r.get("target")) for r in (a.body or {}).get("permission") or []
+                              if not (isinstance(r.get("target"), str) and r["target"].startswith(odrl.UC_PREFIX))
+                              and not _is_fallback_target(r.get("target"))})
+            if not reasons:
+                continue
+            msg = (f"Revocation not shipped: the targets could not be resolved to UC securables "
+                   f"({'; '.join(reasons)}) — check the Grant Ledger and the next policy release")
+            logger.warning("Agreement %s: %s", a.id, msg)
+            self.policies._log_timeline(db, KIND_POLICY, a.id, msg, user)
+        db.flush()
 
     def deliver(self, db: Session, agreements: List[AccessPolicyDb], user: Optional[str], delivery_service: Any, *,
                 revoke: bool = False) -> Optional[AccessPolicyReleaseDb]:
@@ -339,14 +411,15 @@ def _delivery_service() -> Any:
         return None
 
 
-def on_grant_approved(db: Session, grant: Any, requested_by: Optional[str], approved_by: Optional[str]) -> Optional[AccessPolicyDb]:
+def on_grant_approved(db: Session, grant: Any, requested_by: Optional[str], approved_by: Optional[str], *,
+                      self_approved: bool = False) -> Optional[AccessPolicyDb]:
     """Called inside the approval transaction. Never raises."""
     try:
         with db.begin_nested():
             agreement = AgreementService().create_for_grant(db, grant, requested_by=requested_by,
-                                                            approved_by=approved_by)
+                                                            approved_by=approved_by, self_approved=self_approved)
     except Exception as e:
-        logger.error("Could not record Agreement for Access Grant %s: %s", getattr(grant, 'id', '?'), e, exc_info=True)
+        logger.error("Could not record Agreement for Access Grant %s: %s", getattr(grant, "id", "?"), e, exc_info=True)
         return None
     _notify_open_duties(db, agreement)  # never raises
     return agreement
@@ -362,6 +435,18 @@ def on_grant_ended(db: Session, grant_id: Any, user: Optional[str], reason: str)
         return []
 
 
+# Off by default in tests (set in conftest): the request's Agreement delivery then runs inline and deterministically.
+_inline_delivery = False
+# One worker serialises every agreement delivery (no thread per decision, no pile-up of pooled sessions).
+_executor: Optional[ThreadPoolExecutor] = None
+_executor_lock = threading.Lock()
+
+
+def set_inline_delivery(inline: bool) -> None:
+    global _inline_delivery
+    _inline_delivery = inline
+
+
 def is_self_approved(agreement: AccessPolicyDb) -> bool:
     """An admin's override of self-approval: the requester approved their own request.
 
@@ -374,6 +459,45 @@ def is_self_approved(agreement: AccessPolicyDb) -> bool:
     from src.controller.access_grants_manager import is_own_request
 
     return is_own_request(agreement.submitted_by, [agreement.approved_by])
+
+
+def deliver_after_commit(db: Session, agreements: List[AccessPolicyDb], user: Optional[str], *, revoke: bool) -> None:
+    """Ship the Agreements' release off the request's commit path (a daemon thread with its own session).
+
+    Call after the grant transaction committed. The platform calls can be slow and must not hold up the
+    request; a failure is logged, never raised.
+    """
+    if not agreements:
+        return
+    if _inline_delivery:
+        auto_deliver(db, agreements, user, revoke=revoke)
+        return
+    try:
+        ids = [a.id for a in agreements]
+        global _executor
+        with _executor_lock:
+            if _executor is None:
+                _executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="agreement-delivery")
+            _executor.submit(_deliver_in_background, ids, user, revoke)
+    except Exception as e:
+        logger.error("Could not start the agreement delivery in the background: %s", e, exc_info=True)
+
+
+def _deliver_in_background(agreement_ids: List[Any], user: Optional[str], revoke: bool) -> None:
+    """Thread body: a fresh session, the Agreements reloaded by id. Never raises."""
+    db = None
+    try:
+        from src.common.database import get_session_factory
+
+        db = get_session_factory()()
+        rows = db.query(AccessPolicyDb).filter(AccessPolicyDb.id.in_(agreement_ids)).all()
+        auto_deliver(db, rows, user, revoke=revoke)
+    except Exception as e:
+        logger.error("Background agreement delivery failed: %s", e, exc_info=True)
+    finally:
+        if db is not None:
+            with contextlib.suppress(Exception):
+                db.close()
 
 
 def _hold_self_approved(db: Session, agreements: List[AccessPolicyDb], user: Optional[str]) -> List[AccessPolicyDb]:
@@ -398,20 +522,31 @@ def auto_deliver(db: Session, agreements: List[AccessPolicyDb], user: Optional[s
     instead of being rolled back while some grants may already be live. A self-approved grant is
     held back (provisioning only: revocations always ship).
     """
-    settings = get_settings()
-    enabled = settings.ACCESS_AGREEMENTS_AUTO_REVOKE if revoke else settings.ACCESS_AGREEMENTS_AUTO_DELIVER
-    if not agreements or not enabled:
-        return
-    if not revoke:
-        try:
-            agreements = _hold_self_approved(db, agreements, user)
-        except Exception as e:
-            # Fail closed: if the hold cannot be recorded, nothing is provisioned.
-            db.rollback()
-            logger.error("Could not hold self-approved agreements; skipping provisioning: %s", e, exc_info=True)
-            return
+    try:
         if not agreements:
             return
+        settings = get_settings()
+        enabled = settings.ACCESS_AGREEMENTS_AUTO_REVOKE if revoke else settings.ACCESS_AGREEMENTS_AUTO_DELIVER
+        if not enabled:
+            return
+        if not revoke:
+            try:
+                agreements = _hold_self_approved(db, agreements, user)
+            except Exception as e:
+                # Fail closed: if the hold cannot be recorded, nothing is provisioned.
+                db.rollback()
+                logger.error("Could not hold self-approved agreements; skipping provisioning: %s", e, exc_info=True)
+                return
+        if not agreements:
+            return
+        _ship_agreement_release(db, agreements, user, revoke=revoke)
+    except Exception as e:
+        logger.error("Agreement auto-delivery failed: %s", e, exc_info=True)
+        with contextlib.suppress(Exception):
+            db.rollback()
+
+
+def _ship_agreement_release(db: Session, agreements: List[AccessPolicyDb], user: Optional[str], *, revoke: bool) -> None:
     from src.controller.access_policy_releases_manager import R_FAILED, PolicyReleaseManager
 
     service = _delivery_service()
@@ -423,31 +558,36 @@ def auto_deliver(db: Session, agreements: List[AccessPolicyDb], user: Optional[s
         db.commit()
         logger.warning("Agreement %s not delivered: no Delivery Mode available — a policy release is needed", what)
         return
+    # Marked in flight before the row is committed, so the sweep never re-delivers it while this runs.
+    release_id = str(uuid.uuid4())
+    mark_in_flight(release_id)
     try:
-        row = AgreementService().prepare_release(db, agreements, user, revoke=revoke)
-        db.commit()
-    except Exception as e:
-        db.rollback()
-        logger.error("Could not prepare the agreement release: %s", e, exc_info=True)
-        return
-    if row is None:
-        return
-    release_id = row.id
-    try:
-        PolicyReleaseManager().deliver(db, release_id, user, service)
-        db.commit()
-    except Exception as e:
-        db.rollback()
-        logger.error("Agreement release %s failed during delivery: %s", release_id, e, exc_info=True)
         try:
-            failed = db.get(AccessPolicyReleaseDb, release_id)
-            if failed is not None:
-                failed.status = R_FAILED
-                PolicyReleaseManager()._log_timeline(
-                    db, failed, "Delivery failed partway — re-deliver it, then check the live state", user)
-                db.commit()
-        except Exception:  # pragma: no cover - best-effort bookkeeping
+            row = AgreementService().prepare_release(db, agreements, user, revoke=revoke, release_id=release_id)
+            db.commit()
+        except Exception as e:
             db.rollback()
+            logger.error("Could not prepare the agreement release: %s", e, exc_info=True)
+            return
+        if row is None:
+            return
+        try:
+            PolicyReleaseManager().deliver(db, release_id, user, service)
+            db.commit()
+        except Exception as e:
+            db.rollback()
+            logger.error("Agreement release %s failed during delivery: %s", release_id, e, exc_info=True)
+            try:
+                failed = db.get(AccessPolicyReleaseDb, release_id)
+                if failed is not None:
+                    failed.status = R_FAILED
+                    PolicyReleaseManager()._log_timeline(
+                        db, failed, "Delivery failed partway — re-deliver it, then check the live state", user)
+                    db.commit()
+            except Exception:  # pragma: no cover - best-effort bookkeeping
+                db.rollback()
+    finally:
+        unmark_in_flight(release_id)
 
 
 def open_duties(agreement: AccessPolicyDb) -> List[str]:

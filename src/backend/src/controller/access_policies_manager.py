@@ -399,6 +399,7 @@ class AccessPoliciesManager:
         subject: Optional[Dict[str, Optional[str]]] = None
         body: Optional[Dict[str, Any]] = None
         if kind == KIND_POLICY:
+            indexed_before = (row.policy_type, row.inherit_from, row.body)
             if "policy_type" in data and data["policy_type"]:
                 if data["policy_type"] not in odrl.POLICY_TYPES:
                     raise AccessPolicyError(f"Unsupported policy type '{data['policy_type']}'")
@@ -434,7 +435,10 @@ class AccessPoliciesManager:
                 row.subject_entity_type, row.subject_entity_id = subject["subject_entity_type"], subject["subject_entity_id"]
             if body is not None:
                 row.body = body
-            self._rebuild_index(db, row)
+            # The term index reads the body, policy_type and inherit_from: a metadata-only edit
+            # (name, description, tags, owners, domains) leaves it as it is.
+            if (row.policy_type, row.inherit_from, row.body) != indexed_before:
+                self._rebuild_index(db, row)
         else:
             if "members" in data and data["members"] is not None:
                 row.members = _clean_members(data["members"])

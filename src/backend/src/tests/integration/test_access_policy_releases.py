@@ -10,8 +10,14 @@ from src.controller.access_policies_manager import (
     AccessPoliciesManager,
     AccessPolicyError,
 )
-from src.controller.access_policy_releases_manager import PolicyReleaseManager
+from src.controller.access_policy_releases_manager import (
+    KIND_REVOCATION,
+    R_APPLIED,
+    PolicyReleaseManager,
+)
 from src.controller.delivery_service import DeliveryMode, DeliveryService
+from src.db_models.access_policies import AccessPolicyReleaseDb
+from src.db_models.comments import CommentDb
 from src.models.access_policies import AccessPolicyCreate
 
 AUTHOR = "author@example.com"
@@ -209,7 +215,7 @@ class LiveGrants(FakeGrants):
 
 
 def test_grants_that_existed_before_ontos_are_never_revoked(policies, rm, db_session: Session):
-    p = _active_policy(policies, db_session, {"permission": [{"target": "uc:main.sales.orders", "action": "read"}]})
+    p = _active_policy(policies, db_session, {"permission": [{"target": "uc:main.sales.orders", "action": "read", "assignee": "everyone"}]})
     grants = LiveGrants({("catalog", "main"): [{"principal": "account users", "privileges": ["USE_CATALOG"]}],
                          ("schema", "main.sales"): [], ("table", "main.sales.orders"): []})
     rm.deliver(db_session, _approved_release(rm, db_session).id, ADMIN, Delivery([DeliveryMode.DIRECT], grants))
@@ -287,6 +293,7 @@ def test_applying_a_release_keeps_delivered_releases_confirmable(policies, rm, d
     rm.deliver(db_session, draft.id, ADMIN, Delivery([DeliveryMode.DIRECT], FakeGrants()))
     db_session.refresh(delivered)
     assert delivered.status == "delivered"
+    # Its artifact may still be applied (CI, runbook): confirming it stays allowed, without rolling the ledger back.
     assert rm.confirm_applied(db_session, delivered.id, ADMIN).status == "applied"
 
 
@@ -319,3 +326,147 @@ def test_manual_delivery_does_not_commit_the_request(policies, rm, db_session: S
     r = rm.deliver(db_session, release.id, ADMIN, svc)
     assert r.status == "delivered" and commits == []
     assert r.delivery_results[-1]["results"][0]["success"] is True
+
+
+# ------------------------------------------------------------ stale sources, SoD on the last editor, ledger order
+
+EDITOR = "editor@example.com"
+OTHER_RULE = {"permission": [{"target": "uc:other", "action": "read", "assignee": "group:x"}]}
+
+
+def test_stale_source_policy_blocks_approval(policies, rm, db_session: Session):
+    p = _active_policy(policies, db_session, SALES)
+    r = rm.create_release(db_session, "uc", AUTHOR)
+    rm.change_status(db_session, r.id, "under_review", AUTHOR)
+    policies.change_status(db_session, KIND_POLICY, p.id, "deprecated", AUTHOR)
+    with pytest.raises(AccessPolicyError) as e:
+        rm.change_status(db_session, r.id, "approved", APPROVER)
+    assert e.value.status_code == 409 and "no longer active" in str(e.value)
+
+
+def test_stale_source_policy_blocks_first_and_re_delivery(policies, rm, db_session: Session):
+    p = _active_policy(policies, db_session, SALES)
+    approved = _approved_release(rm, db_session)
+    policies.change_status(db_session, KIND_POLICY, p.id, "deprecated", AUTHOR)
+    with pytest.raises(AccessPolicyError) as e:
+        rm.deliver(db_session, approved.id, ADMIN, Delivery([DeliveryMode.INDIRECT], git=FakeGit()))
+    assert e.value.status_code == 409 and approved.status == "approved"
+
+    # Re-delivery: a release delivered while its source was still in force is refused once it isn't.
+    policies.change_status(db_session, KIND_POLICY, p.id, "active", AUTHOR)
+    git = FakeGit()
+    delivered = rm.deliver(db_session, approved.id, ADMIN, Delivery([DeliveryMode.INDIRECT], git=git))
+    assert delivered.status == "delivered"
+    policies.change_status(db_session, KIND_POLICY, p.id, "deprecated", AUTHOR)
+    with pytest.raises(AccessPolicyError) as e:
+        rm.deliver(db_session, delivered.id, ADMIN, Delivery([DeliveryMode.INDIRECT], git=FakeGit()))
+    assert e.value.status_code == 409 and len(git.saved) == 1
+
+
+def test_last_recompiler_cannot_approve_but_an_admin_may(policies, rm, db_session: Session):
+    _active_policy(policies, db_session, SALES)
+    r = rm.create_release(db_session, "uc", AUTHOR)
+    rm.recompile(db_session, r.id, EDITOR)
+    rm.change_status(db_session, r.id, "under_review", AUTHOR)
+    with pytest.raises(AccessPolicyError) as e:
+        rm.change_status(db_session, r.id, "approved", EDITOR)
+    assert e.value.status_code == 403
+    assert rm.change_status(db_session, r.id, "approved", EDITOR, is_admin=True).approved_by == EDITOR
+
+
+def test_overtaken_release_confirms_without_refreshing_its_stale_snapshot(policies, rm, db_session: Session):
+    _active_policy(policies, db_session, SALES)
+    old = rm.deliver(db_session, _approved_release(rm, db_session).id, ADMIN, Delivery([DeliveryMode.INDIRECT], git=FakeGit()))
+    _active_policy(policies, db_session, OTHER_RULE, name="Other")
+    newer = rm.create_release(db_session, "uc", AUTHOR)
+    rm.change_status(db_session, newer.id, "under_review", AUTHOR)
+    rm.change_status(db_session, newer.id, "approved", APPROVER)
+    rm.deliver(db_session, newer.id, ADMIN, Delivery([DeliveryMode.DIRECT], FakeGrants()))
+    # Its artifact may really be applied in UC: confirming applies its adds to the ledger...
+    assert rm.confirm_applied(db_session, old.id, ADMIN).status == "applied"
+    assert {x["securable_name"] for x in rm.ledger(db_session, "uc")} >= {"other", "main.sales.orders"}
+    # ...but a stale delivery is still refused, so it can't ship a rollback to UC.
+    with pytest.raises(AccessPolicyError) as e:
+        rm.deliver(db_session, old.id, ADMIN, Delivery([DeliveryMode.INDIRECT], git=FakeGit()))
+    assert e.value.status_code == 409
+
+
+def test_applied_revocation_does_not_block_confirming_an_older_policy_release(policies, rm, db_session: Session):
+    _active_policy(policies, db_session, SALES)
+    old = rm.deliver(db_session, _approved_release(rm, db_session).id, ADMIN, Delivery([DeliveryMode.INDIRECT], git=FakeGit()))
+    rm._insert(db_session, AccessPolicyReleaseDb(
+        target="uc", release_kind=KIND_REVOCATION, status=R_APPLIED, plan={"grants": []}, changes={}, issues=[],
+        source_policies=[], ledger_fingerprint="x"))
+    assert rm.confirm_applied(db_session, old.id, ADMIN).status == "applied"
+
+
+class RefusedRevokes(FakeGrants):
+    def apply_revoke(self, data, dry_run=False):
+        self.calls.append(("revoke", data["principal"], data["securable_name"], tuple(data["privileges"])))
+        return {"success": False, "error": "PERMISSION_DENIED"}
+
+
+def test_overtaken_failed_revocation_does_not_block_the_expiry_sweep(policies, rm, db_session: Session):
+    _active_policy(policies, db_session, {"permission": [{
+        "target": "uc:main.sales", "action": "read", "assignee": "group:temps",
+        "constraint": [{"leftOperand": "dateTime", "operator": "lteq", "rightOperand": "2099-01-01T00:00:00Z"}]}]})
+    rm.deliver(db_session, _approved_release(rm, db_session).id, ADMIN, Delivery([DeliveryMode.DIRECT], FakeGrants()))
+    later = datetime(2099, 1, 2, tzinfo=timezone.utc)
+    broken = RefusedRevokes()
+    failed = rm.revoke_expired(db_session, "uc", "system", Delivery([DeliveryMode.DIRECT], broken), now=later)
+    assert failed.status == "failed"
+    _active_policy(policies, db_session, OTHER_RULE, name="Other")
+    newer = rm.create_release(db_session, "uc", AUTHOR)
+    rm.change_status(db_session, newer.id, "under_review", AUTHOR)
+    rm.change_status(db_session, newer.id, "approved", APPROVER)
+    rm.deliver(db_session, newer.id, ADMIN, Delivery([DeliveryMode.DIRECT], FakeGrants()))
+    db_session.refresh(failed)
+    assert failed.status == "failed"
+    # The overtaken failed revocation is never retried (a re-granted grant must not be revoked by it); the sweep
+    # ships a fresh revocation for the still-expired grants instead.
+    sweep = rm.revoke_expired(db_session, "uc", "system", Delivery([DeliveryMode.DIRECT], FakeGrants()), now=later)
+    assert sweep.id != failed.id and sweep.status == "applied"
+
+
+def test_pre_upgrade_draft_without_recorded_recompiler_still_blocks_its_editor(policies, rm, db_session: Session):
+    _active_policy(policies, db_session, SALES)
+    r = rm.create_release(db_session, "uc", AUTHOR)
+    rm.recompile(db_session, r.id, EDITOR)
+    # A draft recompiled before the plan carried 'recompiled_by': only the timeline records the editor.
+    r.plan = {k: v for k, v in r.plan.items() if k != "recompiled_by"}
+    db_session.flush()
+    rm.change_status(db_session, r.id, "under_review", AUTHOR)
+    with pytest.raises(AccessPolicyError) as e:
+        rm.change_status(db_session, r.id, "approved", EDITOR)
+    assert e.value.status_code == 403
+
+
+def test_recompiler_is_recorded_in_the_plan_not_the_timeline(policies, rm, db_session: Session):
+    _active_policy(policies, db_session, SALES)
+    r = rm.create_release(db_session, "uc", AUTHOR)
+    rm.recompile(db_session, r.id, EDITOR)
+    assert r.plan["recompiled_by"] == EDITOR
+    # Timeline comments are editable and can be lost: the SoD record must not depend on them.
+    db_session.query(CommentDb).filter(CommentDb.entity_id == r.id).delete()
+    rm.change_status(db_session, r.id, "under_review", AUTHOR)
+    with pytest.raises(AccessPolicyError) as e:
+        rm.change_status(db_session, r.id, "approved", EDITOR)
+    assert e.value.status_code == 403
+
+
+def test_fresh_recompile_that_differs_from_the_reviewed_plan_blocks_approval(policies, rm, db_session: Session, monkeypatch):
+    _active_policy(policies, db_session, SALES)
+    r = rm.create_release(db_session, "uc", AUTHOR)
+    rm.change_status(db_session, r.id, "under_review", AUTHOR)
+    original = rm.compile
+
+    def drifted(db, target, **kw):
+        out = original(db, target, **kw)
+        extra = dict(out["plan"]["grants"][0], principal="user:new@example.com")
+        out["plan"] = {**out["plan"], "grants": out["plan"]["grants"] + [extra]}
+        return out
+
+    monkeypatch.setattr(rm, "compile", drifted)
+    with pytest.raises(AccessPolicyError) as e:
+        rm.change_status(db_session, r.id, "approved", APPROVER)
+    assert e.value.status_code == 409 and "out of date" in str(e.value)

@@ -3,7 +3,9 @@ from datetime import datetime, timezone
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
+import pytest
 from databricks.sdk.service.catalog import PolicyType, SecurableType
+from databricks.sdk.service.sql import StatementState
 
 from src.common import uc_policy_adapter as uc
 from src.common.odrl_compiler import AbacConfig, PolicyInput, compile_policies
@@ -24,8 +26,16 @@ def _mask_spec():
     return row.spec
 
 
-def _ws_with_rows(rows):
-    res = SimpleNamespace(result=SimpleNamespace(data_array=rows) if rows is not None else None)
+@pytest.fixture(autouse=True)
+def _fresh_tag_cache():
+    arm._column_tag_cache.clear()  # verdicts are cached across compiles
+    yield
+    arm._column_tag_cache.clear()
+
+
+def _ws_with_rows(rows, state=StatementState.SUCCEEDED):
+    res = SimpleNamespace(status=SimpleNamespace(state=state),
+                          result=SimpleNamespace(data_array=rows) if rows is not None else None)
     ws = MagicMock()
     ws.statement_execution.execute_statement.return_value = res
     return ws
@@ -64,7 +74,7 @@ def test_tag_checker_counts_tagged_columns(monkeypatch):
     check = _checker(monkeypatch, _ws_with_rows([["0"]]))
     assert check("main.sales.orders", "region") is False
     check = _checker(monkeypatch, _ws_with_rows([["2"]]))
-    assert check("main.sales.orders", "region") is True
+    assert check("main.sales.customers", "region") is True
 
 
 def test_tag_checker_sends_parameters_not_the_tag_into_the_sql(monkeypatch):
@@ -84,13 +94,19 @@ def test_tag_checker_fails_closed_when_the_result_is_empty(monkeypatch):
         assert check("main.sales.orders", "region") is None  # can't tell, not "no tagged column"
 
 
-def test_tag_checker_error_is_none_and_cached(monkeypatch):
+def test_tag_checker_fails_closed_when_the_statement_did_not_succeed(monkeypatch):
+    for state in (StatementState.PENDING, StatementState.FAILED, None):
+        check = _checker(monkeypatch, _ws_with_rows([["0"]], state=state))
+        assert check("main.sales.orders", "region") is None
+
+
+def test_tag_checker_error_is_none_and_not_cached(monkeypatch):
     ws = MagicMock()
     ws.statement_execution.execute_statement.side_effect = RuntimeError("warehouse down")
     check = _checker(monkeypatch, ws)
     assert check("main.sales.orders", "region") is None
     assert check("main.sales.orders", "region") is None
-    assert ws.statement_execution.execute_statement.call_count == 1  # the failure is cached per (table, tag)
+    assert ws.statement_execution.execute_statement.call_count == 2  # "can't tell" is asked again, not cached
 
 
 def test_tag_checker_caches_verdicts_per_table_and_tag(monkeypatch):

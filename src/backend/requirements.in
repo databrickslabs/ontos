@@ -8,7 +8,7 @@ flask-cors>=6.0.5
 flask>=3.0.0,<3.1
 python-dotenv>=1.2.4
 databricks-sdk>=0.167.0
-databricks-sql-connector>=4.5.0
+databricks-sql-connector>=4.10.0
 # Gradio 4.44.0 in the Databricks Apps image requires pandas below 3.
 # Ontos does not import pandas directly; keep the transitive dependency on the
 # managed-image-compatible line.

@@ -348,14 +348,15 @@ def principal_matches(principal: Optional[str], principal_type: Optional[str], u
     return any(i and str(i).strip().casefold() == want for i in ids)
 
 
-def may_see_fact_gaps(actor_identity: Optional[str], user: Any, caller_can_write: bool) -> bool:
+def may_see_fact_gaps(actor_identity: Optional[str], user: Any, caller_can_use: bool) -> bool:
     """Whether a caller may see why a person's facts couldn't be read, and what they were (#1659 review).
 
     The gap codes, the reason a fact check gave and the facts digest tell whether that person
-    has a verified identity link and a current entitlement. A Read-write caller sees them, and
-    so does the person the request names; anyone else gets them withheld (:func:`withhold_fact_gaps`).
+    has a verified identity link and a current entitlement. A caller with Use sees them (Use
+    resolves and records for others, so it needs the facts behind a verdict), and so does the
+    person the request names; anyone else gets them withheld (:func:`withhold_fact_gaps`).
     """
-    return bool(caller_can_write) or principal_matches(actor_identity, "user", user)
+    return bool(caller_can_use) or principal_matches(actor_identity, "user", user)
 
 
 # The gap codes that are about the person resolved. no_schema and read_failed are about the

@@ -1,13 +1,14 @@
 """API routes for the Authority Resolution feature (ARF).
 
-Permission levels on ``authority-resolution`` (None / Read-only / Read-write /
-Admin):
+Permission levels on ``authority-resolution`` (None / Read-only / Use /
+Read-write / Admin):
 
 * Read-only: view ARs, versions, decisions, DNA runs, criteria, review context
-  and tracking; resolve (a decision is recorded only when the caller asks for it
-  and holds Read-write).
+  and tracking; resolve only as themselves (the actor must be the caller).
+* Use: resolve for anyone and record the decision, and see a person's fact
+  details. No authoring, no DNA runs, no reviews or affirmations.
 * Read-write: author drafts, new versions, compute the DNA-Coefficient, start
-  and submit reviews and affirmations, test an AR, record decisions.
+  and submit reviews and affirmations, test an AR.
 * Admin: activate or retire an AR, delete an AR, set or change the DNA ceiling,
   the recompute schedule or an ``app_sp`` MCP identity, recompute every AR.
 
@@ -41,6 +42,7 @@ from src.controller.authority_resolution_manager import (
     AuthorityPermissionError,
     AuthorityResolutionManager,
     may_see_fact_gaps,
+    principal_matches,
     withhold_fact_gaps,
 )
 from src.controller.authorization_manager import AuthorizationManager
@@ -68,6 +70,7 @@ COMPLIANCE_FEATURE_ID = "compliance"
 READ_ONLY = FeatureAccessLevel.READ_ONLY
 READ_WRITE = FeatureAccessLevel.READ_WRITE
 ADMIN = FeatureAccessLevel.ADMIN
+USE = FeatureAccessLevel.USE
 
 AUTHORITY_FAILED_CODE = "authority_failed"
 AUTHORITY_FAILED_MESSAGE = "The request failed (error id {errorId}). See the server log."
@@ -389,35 +392,43 @@ def resolve(
     auth_manager: AuthorizationManager = Depends(get_auth_manager),
     payload: ResolveRequest = Body(default=ResolveRequest()),
     record: Optional[bool] = Query(
-        None, description="Record the decision. Default: recorded for a Read-write caller, never for Read-only.",
+        None, description="Record the decision. Default: recorded for a caller with Use, never for Read-only.",
     ),
     _: bool = Depends(PermissionChecker(FEATURE_ID, READ_ONLY)),
 ):
     """Resolve a decision.
 
-    ``record`` defaults to the caller's write capability, the same rule the MCP
-    tool applies: a Read-write caller's resolve writes a decision row, a
-    Read-only caller's never does. A write-capable caller can pass
-    ``record=false`` to get the verdict without a row. ``record=true`` from a
-    caller without Read-write is refused with 403 (S14).
+    A Use caller (Read-write includes Use) resolves for anyone. ``record`` defaults
+    to the caller holding Use, the same rule the MCP tool applies: a Use caller's
+    resolve writes a decision row, a Read-only caller's never does. A Use caller can
+    pass ``record=false`` to get the verdict without a row. ``record=true`` from a
+    caller without Use is refused with 403 naming the required level Use (S14).
+
+    A Read-only caller resolves only as themselves: a blank ``actor_identity``
+    becomes the caller, and any other actor is refused with 403 naming Use.
     """
-    can_write = _may(request, user, auth_manager, FEATURE_ID, READ_WRITE)
+    can_use = _may(request, user, auth_manager, FEATURE_ID, USE)
+    req = _resolve_req_dict(payload)
+    if not can_use:
+        if not (req.get("actor_identity") or "").strip():
+            req["actor_identity"] = user.email
+        if not principal_matches(req.get("actor_identity"), "user", user):
+            raise _denied(USE)
     if record is None:
-        record = can_write
-    elif record and not can_write:
-        raise _denied(READ_WRITE)
+        record = can_use
+    elif record and not can_use:
+        raise _denied(USE)
     try:
         manager.require_admin_for_app_sp(
             db, relation_id, caller_is_admin=_may(request, user, auth_manager, FEATURE_ID, ADMIN))
     except AuthorityPermissionError as e:
         raise _failure("resolve", e)
     obo, app_sp = _ws_factories(request)
-    req = _resolve_req_dict(payload)
     return manager.resolve(
         db, relation_id, req, record=record,
         semantic_models_manager=_semantic_models_manager(request),
         obo_ws_factory=obo, app_ws_factory=app_sp,
-        disclose_fact_gaps=may_see_fact_gaps(req.get("actor_identity"), user, can_write),
+        disclose_fact_gaps=may_see_fact_gaps(req.get("actor_identity"), user, can_use),
     )
 
 
@@ -440,11 +451,12 @@ def test_resolve(
     obo, app_sp = _ws_factories(request)
     req = _resolve_req_dict(payload)
     can_write = _may(request, user, auth_manager, FEATURE_ID, READ_WRITE)
+    can_use = _may(request, user, auth_manager, FEATURE_ID, USE)
     try:
         return manager.test_relation(
             db, relation_id, req,
             caller_can_write=can_write,
-            disclose_fact_gaps=may_see_fact_gaps(req.get("actor_identity"), user, can_write),
+            disclose_fact_gaps=may_see_fact_gaps(req.get("actor_identity"), user, can_use),
             caller_is_admin=_may(request, user, auth_manager, FEATURE_ID, ADMIN),
             semantic_models_manager=_semantic_models_manager(request),
             obo_ws_factory=obo, app_ws_factory=app_sp,
@@ -465,12 +477,12 @@ async def list_decisions(
 ):
     from src.repositories.authority_resolution_repository import authority_decision_repo
     rows = authority_decision_repo.list_for_relation(db, relation_id=relation_id, source=source)
-    can_write = _may(request, user, auth_manager, FEATURE_ID, READ_WRITE)
+    can_use = _may(request, user, auth_manager, FEATURE_ID, USE)
 
     def shown(d):
-        # What a fact read found about a person: only for a Read-write caller or that person (#1659 review).
+        # What a fact read found about a person: only for a caller with Use or that person (#1659 review).
         record = {"reason": d.reason, "provenance": d.provenance}
-        return record if may_see_fact_gaps(d.actor_identity, user, can_write) else withhold_fact_gaps(record)
+        return record if may_see_fact_gaps(d.actor_identity, user, can_use) else withhold_fact_gaps(record)
 
     out = []
     for d in rows:

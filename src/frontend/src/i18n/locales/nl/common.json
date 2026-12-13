@@ -773,6 +773,7 @@
       "admin": "Beheerderstoegang",
       "readWrite": "Lees-/schrijftoegang",
       "readOnly": "Alleen-lezen toegang",
+      "use": "Gebruikstoegang",
       "none": "Geen toegang",
       "unknown": "Onbekende toegang"
     }

@@ -19,31 +19,43 @@ from starlette.concurrency import run_in_threadpool
 
 from src.common.features import FeatureAccessLevel
 from src.tools.base import BaseTool, ToolContext, ToolResult, tool_failure
-from src.controller.authority_resolution_manager import AuthorityResolutionManager, may_see_fact_gaps
+from src.controller.authority_resolution_manager import (
+    AuthorityPermissionError,
+    AuthorityResolutionManager,
+    may_see_fact_gaps,
+    principal_matches,
+)
 
 _manager = AuthorityResolutionManager()
 
 FEATURE_ID = "authority-resolution"
 
 
-# Token scopes that let a call write Authority Resolution data.
-_WRITE_SCOPES = ("*", "authority:*", "authority:write")
+# Token scopes that let a call record an Authority Resolution decision.
+_RECORD_SCOPES = ("*", "authority:*", "authority:use", "authority:write")
 
 
 def _may_record(ctx: Any) -> bool:
-    """Whether this caller's resolve may write a decision row (S14).
+    """Whether this caller's resolve may write a decision row (S14, Use).
 
-    Records only when both hold: the token permits writes (no token restriction,
-    i.e. Ask Ontos, or a token scoped ``authority:write`` / ``authority:*`` / ``*``),
-    and the caller holds Read-write on the feature. A read-scoped token never
-    records, even for a user with Read-write. Fails closed when there is no caller.
+    Records only when both hold: the token permits recording (no token restriction,
+    i.e. Ask Ontos, or a token scoped ``authority:use`` / ``authority:write`` /
+    ``authority:*`` / ``*``), and the caller holds Use on the feature (Read-write
+    includes it). A read-scoped token never records, even for a user with Use or
+    Read-write. Fails closed when there is no caller.
     """
     caller = getattr(ctx, "caller", None)
     if caller is None:
         return False
-    if caller.token_scopes is not None and not any(s in _WRITE_SCOPES for s in caller.token_scopes):
+    if caller.token_scopes is not None and not any(s in _RECORD_SCOPES for s in caller.token_scopes):
         return False
-    return caller.has_level(FEATURE_ID, FeatureAccessLevel.READ_WRITE)
+    return caller.has_level(FEATURE_ID, FeatureAccessLevel.USE)
+
+
+def _resolves_for_others(ctx: Any) -> bool:
+    """Whether this caller may resolve for any actor: Use on the feature (Read-write includes it)."""
+    caller = getattr(ctx, "caller", None)
+    return caller is not None and caller.has_level(FEATURE_ID, FeatureAccessLevel.USE)
 
 
 def _app_sp_workspace_client():
@@ -74,12 +86,15 @@ class ResolveAuthorityTool(BaseTool):
         "The response lists the scope checks "
         "(scope_check), the prerequisite ARs walked (prerequisite_chain) and where "
         "each AR field value came from (resolved_refs). The decision is recorded "
-        "only for a caller with write access (authority:write); a read-only caller "
-        "gets the verdict without a record."
+        "only for a caller with the Use level (token scope authority:use or "
+        "authority:write). A Read-only caller resolves only as itself: actor_identity "
+        "must be the caller (blank means the caller), and the verdict comes back without "
+        "a record. Resolving for anyone else needs Use; otherwise the call is refused "
+        "naming the required level Use."
     )
     parameters = {
         "ar_id": {"type": "string", "description": "Authority Relation id or slug to resolve against."},
-        "actor_identity": {"type": "string", "description": "The principal signing off / making the decision."},
+        "actor_identity": {"type": "string", "description": "The principal signing off / making the decision. Read-only callers may only name themselves; blank means the caller."},
         "action": {"type": "string", "description": "The governed action (e.g. approve)."},
         "object_id": {"type": "string", "description": "Identifier of the object the decision acts on."},
         "value": {"type": "number", "description": "The decision's numeric value (e.g. discount fraction) for threshold checks."},
@@ -89,6 +104,8 @@ class ResolveAuthorityTool(BaseTool):
     }
     required_params = ["ar_id"]
     required_scope = "authority:read"
+    # A Use-scoped token resolves too, without also carrying authority:read.
+    alternative_scopes = ("authority:use",)
     required_permission = (FEATURE_ID, FeatureAccessLevel.READ_ONLY)
     category = "authority"
 
@@ -96,8 +113,21 @@ class ResolveAuthorityTool(BaseTool):
         ar_id = kwargs.get("ar_id")
         if not ar_id:
             return ToolResult(success=False, error="ar_id is required")
+        actor = kwargs.get("actor_identity")
+        caller = getattr(ctx, "caller", None)
+        if not _resolves_for_others(ctx):
+            # Read-only resolves as the caller only: a blank actor becomes the caller, and
+            # any other actor needs Use. A caller without an email (API key) names nobody.
+            if not (actor or "").strip() and caller is not None and caller.email:
+                actor = caller.email
+            if caller is None or not principal_matches(actor, "user", caller):
+                refusal = AuthorityPermissionError(
+                    "Resolving for someone else needs the Use level on Authority Resolution.",
+                    required_level=FeatureAccessLevel.USE.value,
+                )
+                return ToolResult(success=False, **tool_failure("resolve_authority", refusal))
         req = {
-            "actor_identity": kwargs.get("actor_identity"),
+            "actor_identity": actor,
             "action": kwargs.get("action"),
             "object_id": kwargs.get("object_id"),
             "value": kwargs.get("value"),
@@ -113,15 +143,13 @@ class ResolveAuthorityTool(BaseTool):
         # Resolves may make blocking MCP/HTTP calls; keep them off the event loop.
         try:
             # A chain that resolves as the app SP runs only for an Admin (#859 review).
-            caller = getattr(ctx, "caller", None)
             is_admin = bool(caller is not None and caller.has_level(FEATURE_ID, FeatureAccessLevel.ADMIN))
             _manager.require_admin_for_app_sp(ctx.db, ar_id, caller_is_admin=is_admin)
-            # The fact gap codes only for a Read-write caller or the person resolved (#1659 review).
-            can_write = bool(caller is not None and caller.has_level(FEATURE_ID, FeatureAccessLevel.READ_WRITE))
+            # The fact gap codes only for a caller with Use or the person resolved (#1659 review).
             result = await run_in_threadpool(
                 _manager.resolve,
                 ctx.db, ar_id, req,
-                disclose_fact_gaps=may_see_fact_gaps(req.get("actor_identity"), caller, can_write),
+                disclose_fact_gaps=may_see_fact_gaps(req.get("actor_identity"), caller, _resolves_for_others(ctx)),
                 record=_may_record(ctx),
                 semantic_models_manager=ctx.semantic_models_manager,
                 obo_ws_factory=ctx.obo_workspace_client_factory,

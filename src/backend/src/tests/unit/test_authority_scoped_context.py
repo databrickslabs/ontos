@@ -360,6 +360,14 @@ def test_criteria_validate_route_reads_params_and_context():
     assert out["passed"] is True
 
 
+def _use_caller():
+    """A caller holding Use on Authority Resolution (the resolve tool refuses others below it)."""
+    from src.common.features import FeatureAccessLevel
+    from src.tools.base import ToolCaller
+    return ToolCaller(email=None, auth_path="test",
+                      permissions={"authority-resolution": FeatureAccessLevel.USE})
+
+
 def test_mcp_resolve_tool_forwards_context(monkeypatch):
     from src.tools import authority_resolution as tools_mod
     monkeypatch.setattr(tools_mod._manager, "require_admin_for_app_sp", lambda *a, **k: None)
@@ -367,7 +375,8 @@ def test_mcp_resolve_tool_forwards_context(monkeypatch):
     monkeypatch.setattr(tools_mod._manager, "resolve", lambda db, ar, req, **kw: seen.setdefault("req", req))
     # The app-SP chain check reads the AR; there is none here (#859 review).
     monkeypatch.setattr(tools_mod._manager, "require_admin_for_app_sp", lambda *a, **k: None)
-    ctx = SimpleNamespace(db=None, semantic_models_manager=None, obo_workspace_client_factory=None)
+    ctx = SimpleNamespace(db=None, semantic_models_manager=None, obo_workspace_client_factory=None,
+                          caller=_use_caller())
     asyncio.run(tools_mod.ResolveAuthorityTool().execute(ctx, ar_id="tp", value=1, context={"market": "DE"}))
     assert seen["req"]["market"] == "DE" and seen["req"]["value"] == 1
 
@@ -453,7 +462,8 @@ def test_context_never_overrides_typed_fields(monkeypatch):
     monkeypatch.setattr(tools_mod._manager, "resolve", lambda db, ar, r, **kw: seen.setdefault("req", r))
     # The app-SP chain check reads the AR; there is none here (#859 review).
     monkeypatch.setattr(tools_mod._manager, "require_admin_for_app_sp", lambda *a, **k: None)
-    ctx = SimpleNamespace(db=None, semantic_models_manager=None, obo_workspace_client_factory=None)
+    ctx = SimpleNamespace(db=None, semantic_models_manager=None, obo_workspace_client_factory=None,
+                          caller=_use_caller())
     asyncio.run(tools_mod.ResolveAuthorityTool().execute(ctx, ar_id="tp", value=900, context={"value": 1}))
     assert seen["req"]["value"] == 900
 

@@ -4,6 +4,7 @@ from typing import List, Dict, Type
 class FeatureAccessLevel(str, Enum):
     NONE = "None"           # No access
     READ_ONLY = "Read-only" # Can view data, cannot modify
+    USE = "Use"             # Authority Resolution only: resolves and records decisions for others; no authoring
     READ_WRITE = "Read/Write" # Can view and modify data within the feature
     FILTERED = "Filtered"   # Read/Write access, but only to a subset of data (e.g., based on domain) - Requires specific implementation per feature
     FULL = "Full"           # Full access within the feature scope (potentially includes config)
@@ -13,10 +14,11 @@ class FeatureAccessLevel(str, Enum):
 ACCESS_LEVEL_ORDER: Dict[FeatureAccessLevel, int] = {
     FeatureAccessLevel.NONE: 0,
     FeatureAccessLevel.READ_ONLY: 1,
-    FeatureAccessLevel.FILTERED: 2, # Filtered is higher than read-only
-    FeatureAccessLevel.READ_WRITE: 3,
-    FeatureAccessLevel.FULL: 4,
-    FeatureAccessLevel.ADMIN: 5,
+    FeatureAccessLevel.USE: 2,      # Above read-only, below read/write (Authority Resolution)
+    FeatureAccessLevel.FILTERED: 3, # Filtered is higher than read-only
+    FeatureAccessLevel.READ_WRITE: 4,
+    FeatureAccessLevel.FULL: 5,
+    FeatureAccessLevel.ADMIN: 6,
 }
 
 # Define which levels are generally applicable. Specific features might restrict further.
@@ -35,6 +37,15 @@ READ_ONLY_FULL_LEVELS = [
 ]
 ADMIN_ONLY_LEVELS = [
     FeatureAccessLevel.NONE,
+    FeatureAccessLevel.ADMIN,
+]
+# Authority Resolution: Use (resolve and record decisions for others) sits between
+# Read-only and Read/Write. No other feature offers it.
+AUTHORITY_RESOLUTION_LEVELS = [
+    FeatureAccessLevel.NONE,
+    FeatureAccessLevel.READ_ONLY,
+    FeatureAccessLevel.USE,
+    FeatureAccessLevel.READ_WRITE,
     FeatureAccessLevel.ADMIN,
 ]
 # Levels for "implicit" cross-cutting features that every authenticated user
@@ -138,7 +149,7 @@ APP_FEATURES: Dict[str, Dict[str, str | List[FeatureAccessLevel]]] = {
     },
     'authority-resolution': {
         'name': 'Authority Resolution',
-        'allowed_levels': READ_WRITE_ADMIN_LEVELS,  # Stewards author ARs, admins manage
+        'allowed_levels': AUTHORITY_RESOLUTION_LEVELS,  # Stewards author ARs, Use resolves and records for others, admins manage
         'group': GROUP_GOVERN,
     },
     'entitlements-sync': {

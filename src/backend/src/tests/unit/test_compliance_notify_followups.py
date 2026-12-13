@@ -652,7 +652,7 @@ class TestReviewPassFollowUps:
         from src.common.notification_audience import _team_role_ids
         from src.db_models.settings import AppRoleDb
 
-        with patch('src.controller.teams_manager.TeamsManager.get_team_rows_for_user',
+        with patch('src.common.notification_audience._team_override_rows',
                    side_effect=RuntimeError('boom')):
             assert _team_role_ids(db_session, 'writer@example.com', ['writers']) == []
         assert db_session.query(AppRoleDb).count() >= 0  # the session still runs queries

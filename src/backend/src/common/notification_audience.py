@@ -66,10 +66,27 @@ class NotifyAudience:
 Violation = Tuple[str, Dict[str, str]]
 
 
+def _team_override_rows(manager, db: Session, user: str, groups: List[str]):
+    """The team entries ``team_role_overrides`` reads, as this tree's TeamsManager provides them.
+
+    With team overrides stored by role id (#1453) that is the member entries with an override
+    (``get_role_override_members_for_user``); before, the team rows with their members
+    (``get_team_rows_for_user``). ``team_role_overrides`` takes the same shape as its tree's
+    lookup, so this module works with either.
+    """
+    lookup = getattr(manager, 'get_role_override_members_for_user', None)
+    if lookup is None:
+        lookup = manager.get_team_rows_for_user
+    return lookup(db, user, groups)
+
+
 def _team_role_ids(db: Session, email: Optional[str], groups: List[str]) -> List[str]:
     """The app roles the user's team entries override to (``team_role_overrides``), read
     from the database. In a savepoint: on Postgres a failed query would otherwise abort
-    the run's transaction. A failed lookup grants no team role, as on the request path."""
+    the run's transaction. A failed lookup grants no team role, as on the request path.
+
+    The values are what ``effective_permissions_for`` takes for team roles: role ids once
+    overrides are stored by id (#1453), role names before."""
     from src.common.team_role_override import team_role_overrides
     from src.controller.teams_manager import TeamsManager
 
@@ -78,7 +95,7 @@ def _team_role_ids(db: Session, email: Optional[str], groups: List[str]) -> List
         return []
     try:
         with db.begin_nested():
-            return team_role_overrides(TeamsManager().get_team_rows_for_user(db, user, groups), user, groups)
+            return team_role_overrides(_team_override_rows(TeamsManager(), db, user, groups), user, groups)
     except Exception:
         logger.warning("Team role lookup failed for the NOTIFY audience of %s", user, exc_info=True)
         return []
@@ -134,14 +151,17 @@ def audience_for(
     group_set = {g.lower() for g in group_list}
     email_norm = (email or '').strip().lower() or None
     role_ids = set()
+    id_by_name: Dict[str, str] = {}
     for role in db.query(AppRoleDb).all():
+        id_by_name[role.name] = str(role.id)
         role_groups = {g.lower() for g in json_list(role.assigned_groups)}
         role_users = {u.lower() for u in json_list(role.assigned_users)}
         if group_set & role_groups or (email_norm and email_norm in role_users):
             role_ids.add(str(role.id))
-    # The roles a team entry gives the user count too, as for their permissions
+    # The roles a team entry gives the user count too, as for their permissions. Recipients
+    # allow role ids; a team override stored by name (before #1453) is mapped to its id.
     team_roles = _team_role_ids(db, email, group_list)
-    role_ids.update(str(r) for r in team_roles)
+    role_ids.update(id_by_name.get(str(r), str(r)) for r in team_roles)
     if admin is None:
         admin = feature_admin_offline(db, email, group_list, team_roles)
     return NotifyAudience(email=email, is_admin=bool(admin), role_ids=frozenset(role_ids))

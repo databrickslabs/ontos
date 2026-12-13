@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Loader2, Pencil, Plus, Trash2 } from 'lucide-react';
+import { Pencil, Plus, Trash2 } from 'lucide-react';
 
+import { ActionSpinner } from '@/components/ui/action-spinner';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -14,6 +15,7 @@ import {
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { TableSkeleton } from '@/components/common/list-view-skeleton';
 import { PrincipalPicker } from '@/components/common/principal-picker';
 import { GROUP_PRINCIPAL_PREFIX, workflowPrincipalValue } from '@/lib/workflow-principals';
 import { Switch } from '@/components/ui/switch';
@@ -159,11 +161,8 @@ export default function NotificationRecipientsSettings() {
   };
 
   if (loading) {
-    return (
-      <div className="flex justify-center py-8">
-        <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
-      </div>
-    );
+    // The recipients table while it loads: name, targets, allowed roles, status, actions
+    return <TableSkeleton columns={5} rows={3} />;
   }
 
   return (
@@ -313,7 +312,7 @@ export default function NotificationRecipientsSettings() {
           <DialogFooter>
             <Button variant="outline" onClick={closeDialog}>{t('common:actions.cancel')}</Button>
             <Button onClick={save} disabled={saving || !form?.name.trim()}>
-              {saving && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+              {saving && <ActionSpinner className="mr-2 h-4 w-4" />}
               {t('common:actions.save')}
             </Button>
           </DialogFooter>

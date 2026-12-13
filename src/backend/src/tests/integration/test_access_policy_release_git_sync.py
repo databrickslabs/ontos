@@ -91,10 +91,9 @@ def test_a_later_direct_only_redelivery_does_not_change_what_sync_all_writes(pol
     git = FakeGit()
     release = rm.deliver(db_session, _approved_release(rm, db_session).id, ADMIN,
                          Delivery([DeliveryMode.INDIRECT], git=git))
-    # A Direct-only re-delivery that re-based the release: new plan and source policies, no Git write
+    # A Direct-only re-delivery after the release was edited: no Git write (a re-based plan or
+    # non-active source would now be refused, fail closed, so only the notes change here)
     row = db_session.get(AccessPolicyReleaseDb, release.id)
-    row.plan = {"grants": [], "ir": {}}
-    row.source_policies = [{"id": "another", "name": "Another"}]
     row.notes = "edited later"
     rm.deliver(db_session, release.id, ADMIN, Delivery([DeliveryMode.DIRECT], FakeGrants()))
     _reloaded(db_session)

@@ -17,6 +17,7 @@ from src.common.authorization import (
     PermissionChecker,
     enforce_feature_permission,
     get_user_details_from_sdk,
+    can_waive_separation_of_duties,
     is_ontos_admin,
     user_has_feature_level,
 )
@@ -1923,7 +1924,8 @@ def _assert_caller_authorized_for_execution(
     nor a shared role or group row whose ``decided_by_users`` names the caller
     (they decided the step through another target, #1552).
 
-    ``own_access_request_allowed``: an admin may decide their own access request (the
+    ``own_access_request_allowed``: a workspace admin or a direct Ontos admin
+    (``can_waive_separation_of_duties``) may decide their own access request (the
     override is audited by the caller); anyone else gets ``own_access_request_approval``.
 
     ``rows`` and ``pending_step``: what the caller already read (the execution's
@@ -2346,10 +2348,14 @@ async def _handle_workflow_approval(
             rows=approval_rows,
         )
 
-        # An access request: an Ontos admin may decide their own and grant more than
-        # was requested (the rule of the Access Grants page too); audited as an override
+        # An access request: a workspace admin or a direct Ontos admin may decide their
+        # own (can_waive_separation_of_duties), an Ontos admin may grant more than was
+        # requested (the rules of the Access Grants page too); audited as overrides
         access_request_id = _access_request_of_execution(db, execution_id)
         access_admin = bool(access_request_id) and is_ontos_admin(request, current_user)
+        access_waiver = bool(access_request_id) and can_waive_separation_of_duties(
+            request, current_user,
+        )
 
         # Per-execution authorization (PR K). Raises 403 if the caller
         # isn't a recipient/role-member of any approval notification for
@@ -2359,7 +2365,7 @@ async def _handle_workflow_approval(
             notifications_manager=notifications_manager,
             execution_id=execution_id,
             user_info=current_user,
-            own_access_request_allowed=access_admin,
+            own_access_request_allowed=access_waiver,
             rows=approval_rows,
         )
 
@@ -2377,7 +2383,7 @@ async def _handle_workflow_approval(
 
             access_manager = _access_grants_manager(request, notifications_manager)
             access_row = _lock_pending_access_request(db, access_manager, access_request_id)
-            if access_admin and _is_own_access_request(db, execution_id, current_user):
+            if access_waiver and _is_own_access_request(db, execution_id, current_user):
                 overridden.append(OVERRIDE_SELF_APPROVAL)
             if approved:
                 access_terms = _checked_access_terms(

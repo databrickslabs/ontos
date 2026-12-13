@@ -2481,7 +2481,7 @@ async def handle_workflow_approval(
 
         db.commit()
         # Agreements recorded by the decision: delivered after the commit, as on the page path (#1772).
-        access_agreements.auto_deliver(db, agreements, user_email, revoke=False)
+        access_agreements.deliver_after_commit(db, agreements, user_email, revoke=False)
         if access_decision:
             try:
                 access_manager.mark_request_notifications_handled(db, access_row.id)

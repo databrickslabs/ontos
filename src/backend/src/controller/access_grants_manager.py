@@ -463,7 +463,7 @@ class AccessGrantsManager:
         # Refresh request
         db.refresh(request)
         request_response = AccessGrantRequestResponse.model_validate(request)
-        access_agreements.auto_deliver(db, agreements, decided_by, revoke=False)
+        access_agreements.deliver_after_commit(db, agreements, decided_by, revoke=False)
 
         return AccessDecision(request_response, grant, overridden)
     
@@ -824,7 +824,7 @@ class AccessGrantsManager:
                 )
         if reconciled:
             db.commit()
-            access_agreements.auto_deliver(db, agreements, "workflow", revoke=False)
+            access_agreements.deliver_after_commit(db, agreements, "workflow", revoke=False)
             for row in reconciled:
                 self._mark_request_notifications_handled(db, row)
         return len(reconciled)
@@ -974,7 +974,7 @@ class AccessGrantsManager:
         
         ended = access_agreements.on_grant_ended(db, grant.id, revoked_by, reason or "Access Grant revoked")
         db.commit()
-        access_agreements.auto_deliver(db, ended, revoked_by, revoke=True)
+        access_agreements.deliver_after_commit(db, ended, revoked_by, revoke=True)
         
         # Notify the grantee
         self._notify_grant_revoked(db, grant, reason)
@@ -1141,7 +1141,7 @@ class AccessGrantsManager:
                 results["warnings_sent"] += 1
         
         db.commit()
-        access_agreements.auto_deliver(db, ended_agreements, "system", revoke=True)
+        access_agreements.deliver_after_commit(db, ended_agreements, "system", revoke=True)
         
         logger.info(
             f"Expiration check complete: {results['expired_marked']} expired, "

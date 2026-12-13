@@ -101,6 +101,15 @@ def _key(row: Any) -> uc.GrantKey:
     return (row.principal, row.securable_type, row.securable_name, row.privilege)
 
 
+def _is_revocation(row: AccessPolicyReleaseDb) -> bool:
+    """A revocation release, or an Agreement release that only removes / stops tracking / shrinks grants."""
+    if row.release_kind == KIND_REVOCATION:
+        return True
+    ch = row.changes or {}
+    return (row.release_kind == KIND_AGREEMENT and not ch.get("add")
+            and bool(ch.get("remove") or ch.get("untrack") or ch.get("update")))
+
+
 class PolicyReleaseManager:
     def __init__(self, policies: Optional[AccessPoliciesManager] = None):
         self.policies = policies or AccessPoliciesManager()
@@ -492,19 +501,21 @@ class PolicyReleaseManager:
                        now: Optional[datetime] = None) -> Optional[AccessPolicyReleaseDb]:
         """Ship a revocation release for every expired ledger grant (auto-approved: revocation is mandatory)."""
         self._target(target)
-        expired = self.expired_grants(db, target, now)
-        if not expired:
-            return None
-        # Validate delivery before writing anything, so a misconfiguration leaves no orphaned release.
-        self._delivery_modes(delivery_service, None)
         open_revocations = (db.query(AccessPolicyReleaseDb)
                             .filter(AccessPolicyReleaseDb.target == target,
                                     # Agreement revocations awaiting confirmation cover grants too.
                                     AccessPolicyReleaseDb.release_kind.in_((KIND_REVOCATION, KIND_AGREEMENT)),
                                     AccessPolicyReleaseDb.status.in_((R_APPROVED, R_DELIVERED, R_FAILED)))
                             .order_by(AccessPolicyReleaseDb.sequence.desc()).all())
+        # A failed or undelivered revocation is retried even when nothing new expired (a revoked Agreement's
+        # grant never expires); an update-only agreement revocation counts too (gap C5).
         retry = next((r for r in open_revocations
-                      if r.release_kind == KIND_REVOCATION and r.status in (R_APPROVED, R_FAILED)), None)
+                      if _is_revocation(r) and r.status in (R_APPROVED, R_FAILED)), None)
+        expired = self.expired_grants(db, target, now)
+        if not expired and retry is None:
+            return None
+        # Validate delivery before writing anything, so a misconfiguration leaves no orphaned release.
+        self._delivery_modes(delivery_service, None)
         if retry is not None:
             # Finish the undelivered / failed one first; the next sweep covers anything newer.
             return self.deliver(db, retry.id, user, delivery_service)

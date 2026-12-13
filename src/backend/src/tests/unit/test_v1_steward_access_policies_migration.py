@@ -1,7 +1,8 @@
-"""Upgraded installs give the seeded Data Steward access-policies Read/Write, as fresh ones do.
+"""Upgraded installs give the seeded roles access-policies, as fresh ones do.
 
-v1_access_policies grants the seeded level to a Data Steward row that still equals a
-seeded definition (the rule of ab3/ab4); a row an admin changed is left alone.
+v1_access_policies grants the seeded level to a row of Data Steward (Read/Write), Data
+Governance Officer and Security Officer (Admin) that still equals a seeded definition of
+its role (the rule of ab3/ab4); a row an admin changed is left alone.
 """
 import importlib.util
 import json
@@ -18,10 +19,11 @@ from src.controller.settings_manager import DEFAULT_ROLE_PERMISSIONS
 BACKEND = Path(__file__).resolve().parents[3]
 _MIGRATION = BACKEND / 'alembic' / 'versions' / 'v1_access_policies.py'
 
-# Steward keys this test doesn't compare with the snapshots: access-policies is the grant,
-# the others are owned by other 1.2 PRs (ODRL retires entitlements*, #1537 raises compliance,
-# #1975 the concept features, ARF adds authority-resolution), so the test holds whichever
-# of them is merged.
+ROLES = ('Data Steward', 'Data Governance Officer', 'Security Officer')
+
+# Keys this test doesn't compare with the snapshots: access-policies is the grant, the others
+# are owned by other 1.2 PRs (ODRL retires entitlements*, #1537 raises compliance, #1975 the
+# concept features, ARF adds authority-resolution), so the test holds whichever of them is merged.
 _NOT_COMPARED = {
     'access-policies', 'entitlements', 'entitlements-sync', 'authority-resolution',
     'semantic-models', 'term-mapping', 'compliance',
@@ -35,13 +37,13 @@ def _migration():
     return module
 
 
-def _yaml_steward_fp():
+def _yaml_fp(role):
     roles = yaml.safe_load((BACKEND / 'src' / 'data' / 'settings.yaml').read_text())['roles']
-    return next(r for r in roles if r['name'] == 'Data Steward')['feature_permissions']
+    return next(r for r in roles if r['name'] == role)['feature_permissions']
 
 
-def _code_steward_fp():
-    return {k: v.value for k, v in DEFAULT_ROLE_PERMISSIONS['Data Steward'].items()}
+def _code_fp(role):
+    return {k: v.value for k, v in DEFAULT_ROLE_PERMISSIONS[role].items()}
 
 
 def _without(fp, keys=_NOT_COMPARED):
@@ -50,19 +52,20 @@ def _without(fp, keys=_NOT_COMPARED):
 
 # --- The grant is what a fresh install seeds ----------------------------------------------
 
-def test_the_grant_is_the_seeded_steward_level_in_code_and_yaml():
+@pytest.mark.parametrize('role', ROLES)
+def test_the_grant_is_the_seeded_level_in_code_and_yaml(role):
     mig = _migration()
-    assert mig.GRANT_LEVEL == FeatureAccessLevel.READ_WRITE.value
-    assert DEFAULT_ROLE_PERMISSIONS['Data Steward']['access-policies'] == FeatureAccessLevel.READ_WRITE
-    assert _yaml_steward_fp()['access-policies'] == mig.GRANT_LEVEL
+    assert mig._GRANT_LEVELS[role] == DEFAULT_ROLE_PERMISSIONS[role]['access-policies'].value
+    assert _yaml_fp(role)['access-policies'] == mig._GRANT_LEVELS[role]
 
 
-def test_the_snapshots_are_todays_seed_without_access_policies():
+@pytest.mark.parametrize('role', ROLES)
+def test_the_snapshots_are_todays_seed_without_access_policies(role):
     # Today's seed is development's plus access-policies (and other 1.2 PRs' keys)
     mig = _migration()
-    assert _without(_code_steward_fp()) == _without(mig._SEED_CODE)
-    assert _without(_yaml_steward_fp()) == _without(mig._SEED_YAML)
-    assert 'access-policies' not in mig._SEED_CODE and 'access-policies' not in mig._SEED_YAML
+    assert _without(_code_fp(role)) == _without(mig._SEED_CODE[role])
+    assert _without(_yaml_fp(role)) == _without(mig._SEED_YAML[role])
+    assert 'access-policies' not in mig._SEED_CODE[role] and 'access-policies' not in mig._SEED_YAML[role]
 
 
 # --- Which rows match a seeded definition ---------------------------------------------------
@@ -81,23 +84,29 @@ def _as_the_seeder_wrote(desired):
     return row
 
 
-_CONCEPTS = {'semantic-models': 'Read/Write', 'term-mapping': 'Read/Write'}
+def _seeder_row(role, seed, concepts):
+    mig = _migration()
+    desired = dict(mig._SEED_CODE[role] if seed == 'code' else mig._SEED_YAML[role])
+    if concepts:
+        desired.update(mig._CONCEPT_GRANTS.get(role, {}))
+    return _as_the_seeder_wrote(desired)
 
 
-@pytest.mark.parametrize('seed, concepts', [
-    ('code', True), ('yaml', True), ('yaml', False), ('code', False),
+@pytest.mark.parametrize('role, seed, concepts', [
+    ('Data Steward', 'code', True), ('Data Steward', 'yaml', True),
+    ('Data Steward', 'yaml', False), ('Data Steward', 'code', False),
+    ('Data Governance Officer', 'code', True), ('Data Governance Officer', 'yaml', True),
+    ('Data Governance Officer', 'yaml', False), ('Data Governance Officer', 'code', False),
+    ('Security Officer', 'code', False), ('Security Officer', 'yaml', False),
 ])
-def test_a_row_as_the_seeder_wrote_it_matches(seed, concepts):
+def test_a_row_as_the_seeder_wrote_it_matches(role, seed, concepts):
     # development's definitions, stored as the seeder stores them (access-policies, unknown
     # to development, comes out as 'None'), with or without the ac1/ac2 concept grants
     mig = _migration()
-    desired = dict(mig._SEED_CODE if seed == 'code' else mig._SEED_YAML)
-    if concepts:
-        desired.update(_CONCEPTS)
-    row = _as_the_seeder_wrote(desired)
+    row = _seeder_row(role, seed, concepts)
     assert row.get('access-policies', 'None') == 'None'
-    assert mig.steward_matches_seeded_definition(row)
-    assert mig.steward_granted(row)['access-policies'] == 'Read/Write'
+    assert mig.matches_seeded_definition(role, row)
+    assert mig.granted(role, row)['access-policies'] == mig._GRANT_LEVELS[role]
 
 
 @pytest.mark.parametrize('extra', [
@@ -109,27 +118,44 @@ def test_a_row_as_the_seeder_wrote_it_matches(seed, concepts):
     {'compliance': 'Read/Write', 'authority-resolution': 'Read/Write',
      'semantic-models': 'Read/Write', 'term-mapping': 'Read/Write'},
 ])
-def test_keys_other_migrations_write_still_match(extra):
+def test_keys_other_migrations_write_still_match_the_steward(extra):
     # A yaml-seeded row without concept grants, after other 1.2 migrations ran first
     mig = _migration()
-    assert mig.steward_matches_seeded_definition({**mig.STEWARD_SEEDED_DEFINITIONS[2], **extra})
+    assert mig.matches_seeded_definition('Data Steward', {**mig._seeded_definitions('Data Steward')[2], **extra})
 
 
-@pytest.mark.parametrize('change', [
-    {'data-products': 'Read-only'},      # a permission taken away
-    {'security-features': 'Admin'},      # a permission added
-    {'compliance': 'Admin'},             # not the level ab3 gives
-    {'authority-resolution': 'Admin'},   # not the level ak4 gives
+@pytest.mark.parametrize('role, extra', [
+    ('Data Governance Officer', {'authority-resolution': 'Admin'}),    # ak4 (ARF)
+    ('Data Governance Officer', {'authority-resolution': 'None'}),
+    ('Security Officer', {'authority-resolution': 'Read-only'}),       # ak4 (ARF)
+    ('Security Officer', {'authority-resolution': 'None'}),
 ])
-def test_an_admin_changed_row_does_not_match(change):
+def test_ak4_keys_match_at_the_level_ak4_gives_each_role(role, extra):
     mig = _migration()
-    assert not mig.steward_matches_seeded_definition({**mig.STEWARD_SEEDED_DEFINITIONS[0], **change})
+    assert mig.matches_seeded_definition(role, {**mig._seeded_definitions(role)[2], **extra})
+
+
+@pytest.mark.parametrize('role, change', [
+    ('Data Steward', {'data-products': 'Read-only'}),      # a permission taken away
+    ('Data Steward', {'security-features': 'Admin'}),      # a permission added
+    ('Data Steward', {'compliance': 'Admin'}),             # not the level ab3 gives
+    ('Data Steward', {'authority-resolution': 'Admin'}),   # not the level ak4 gives
+    ('Data Governance Officer', {'data-products': 'Read/Write'}),
+    ('Data Governance Officer', {'security-features': 'Read-only'}),
+    ('Data Governance Officer', {'compliance': 'Read/Write'}),  # ab3 is the Steward's, not the DGO's
+    ('Security Officer', {'security-features': 'Read-only'}),
+    ('Security Officer', {'authority-resolution': 'Admin'}),   # ak4 gives Read-only, not Admin
+    ('Security Officer', {'compliance': 'Admin'}),
+])
+def test_an_admin_changed_row_does_not_match(role, change):
+    mig = _migration()
+    assert not mig.matches_seeded_definition(role, {**mig._seeded_definitions(role)[0], **change})
 
 
 def test_features_a_row_lacks_are_not_compared():
     mig = _migration()
-    row = {k: v for k, v in mig.STEWARD_SEEDED_DEFINITIONS[0].items() if k != 'data-catalog'}
-    assert mig.steward_matches_seeded_definition(row)
+    row = {k: v for k, v in mig._seeded_definitions('Data Steward')[0].items() if k != 'data-catalog'}
+    assert mig.matches_seeded_definition('Data Steward', row)
 
 
 # --- The upgrade on a database --------------------------------------------------------------
@@ -154,42 +180,67 @@ def _fp(conn, role_id):
                                    {'id': role_id}).scalar())
 
 
-def _code_seeded_row():
-    # What development's seeder stored from the code default
-    return _as_the_seeder_wrote({**_migration()._SEED_CODE, **_CONCEPTS})
+def _code_seeded_row(role):
+    # What development's seeder stored from the code default, with the concept grants
+    return _seeder_row(role, 'code', True)
 
 
 def test_a_seeded_steward_gets_access_policies_read_write(conn):
     mig = _migration()
-    _add(conn, 'code', 'Data Steward', _code_seeded_row())
-    mig.grant_steward_access_policies(conn)
-    assert _fp(conn, 'code') == {**_code_seeded_row(), 'access-policies': 'Read/Write'}
+    _add(conn, 'code', 'Data Steward', _code_seeded_row('Data Steward'))
+    mig.grant_access_policies(conn)
+    assert _fp(conn, 'code') == {**_code_seeded_row('Data Steward'), 'access-policies': 'Read/Write'}
 
 
 def test_a_yaml_seeded_steward_after_ab3_and_ak4_gets_it_too(conn):
     mig = _migration()
-    row = {**_as_the_seeder_wrote(mig._SEED_YAML), 'compliance': 'Read/Write', 'authority-resolution': 'Read/Write'}
+    row = {**_seeder_row('Data Steward', 'yaml', False), 'compliance': 'Read/Write', 'authority-resolution': 'Read/Write'}
     _add(conn, 'yaml', 'Data Steward', row)
-    mig.grant_steward_access_policies(conn)
+    mig.grant_access_policies(conn)
     assert _fp(conn, 'yaml') == {**row, 'access-policies': 'Read/Write'}
+
+
+def test_an_untouched_schema_grants_all_three_seeded_roles(conn):
+    mig = _migration()
+    _add(conn, 'steward', 'Data Steward', _code_seeded_row('Data Steward'))
+    _add(conn, 'dgo', 'Data Governance Officer', _code_seeded_row('Data Governance Officer'))
+    _add(conn, 'so', 'Security Officer', _seeder_row('Security Officer', 'yaml', False))
+    mig.grant_access_policies(conn)
+    assert _fp(conn, 'steward')['access-policies'] == 'Read/Write'
+    assert _fp(conn, 'dgo')['access-policies'] == 'Admin'
+    assert _fp(conn, 'so')['access-policies'] == 'Admin'
+
+
+def test_an_admin_edited_dgo_is_left_alone_and_logged(conn, caplog):
+    mig = _migration()
+    row = {**_code_seeded_row('Data Governance Officer'), 'data-products': 'Read/Write'}
+    _add(conn, 'edited', 'Data Governance Officer', row)
+    with caplog.at_level(logging.WARNING, logger='alembic.runtime.migration'):
+        mig.grant_access_policies(conn)
+    assert _fp(conn, 'edited') == row
+    assert 'Data Governance Officer role edited was changed by an admin' in caplog.text
+    assert 'set Access Policies to Admin' in caplog.text
 
 
 def test_an_admin_changed_steward_is_left_alone_and_logged(conn, caplog):
     mig = _migration()
-    row = {**_code_seeded_row(), 'data-products': 'Read-only'}
+    row = {**_code_seeded_row('Data Steward'), 'data-products': 'Read-only'}
     _add(conn, 'edited', 'Data Steward', row)
     with caplog.at_level(logging.WARNING, logger='alembic.runtime.migration'):
-        mig.grant_steward_access_policies(conn)
+        mig.grant_access_policies(conn)
     assert _fp(conn, 'edited') == row
     assert 'was changed by an admin' in caplog.text
 
 
-@pytest.mark.parametrize('level', ['Read/Write', 'Admin'])
-def test_a_steward_already_at_the_grant_or_above_is_unchanged(conn, level):
+@pytest.mark.parametrize('role, level', [
+    ('Data Steward', 'Read/Write'), ('Data Steward', 'Admin'),
+    ('Data Governance Officer', 'Admin'), ('Security Officer', 'Admin'),
+])
+def test_a_role_already_at_the_grant_or_above_is_unchanged(conn, role, level):
     mig = _migration()
-    row = {**_code_seeded_row(), 'access-policies': level}
-    _add(conn, 'has', 'Data Steward', row)
-    mig.grant_steward_access_policies(conn)
+    row = {**_code_seeded_row(role), 'access-policies': level}
+    _add(conn, 'has', role, row)
+    mig.grant_access_policies(conn)
     assert _fp(conn, 'has') == row
 
 
@@ -197,7 +248,7 @@ def test_other_roles_and_unreadable_rows_are_unchanged(conn):
     mig = _migration()
     _add(conn, 'consumer', 'Data Consumer', {'data-products': 'Read-only'})
     _add(conn, 'broken', 'Data Steward', 'not json')
-    mig.grant_steward_access_policies(conn)
+    mig.grant_access_policies(conn)
     assert _fp(conn, 'consumer') == {'data-products': 'Read-only'}
     assert conn.execute(text("SELECT feature_permissions FROM app_roles WHERE id = 'broken'")).scalar() == 'not json'
 
@@ -209,8 +260,8 @@ def test_the_grant_stamps_updated_at():
             "CREATE TABLE app_roles (id TEXT PRIMARY KEY, name TEXT, feature_permissions TEXT, updated_at TIMESTAMP)"
         ))
         connection.execute(text("INSERT INTO app_roles VALUES ('s', 'Data Steward', :fp, '2000-01-01 00:00:00')"),
-                           {'fp': json.dumps(_code_seeded_row())})
-        _migration().grant_steward_access_policies(connection)
+                           {'fp': json.dumps(_code_seeded_row('Data Steward'))})
+        _migration().grant_access_policies(connection)
         stamped = connection.execute(text("SELECT updated_at FROM app_roles WHERE id = 's'")).scalar()
     assert not str(stamped).startswith('2000-')
 
@@ -218,5 +269,5 @@ def test_the_grant_stamps_updated_at():
 def test_no_roles_table_is_a_no_op():
     engine = create_engine('sqlite://')
     with engine.begin() as connection:
-        _migration().grant_steward_access_policies(connection)
+        _migration().grant_access_policies(connection)
         assert not sa_inspect(connection).has_table('app_roles')

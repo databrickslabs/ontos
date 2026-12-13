@@ -60,6 +60,12 @@ def test_everyone_maps_to_account_users_and_empty_audience_grants_nothing():
     assert _keys(grants) == {("account users", "catalog", "main", "BROWSE")}
 
 
+def test_explicit_everyone_assignee_is_the_everyone_sentinel_not_a_group():
+    plan = _compile(_policy({"permission": [{"target": "uc:main.sales", "action": "read", "assignee": "everyone"}]}))
+    assert {e.principal for e in plan.entitlements} == {"everyone"}
+    assert {g.principal for g in uc.build_grants(plan)} == {"account users"}
+
+
 def test_full_prohibition_removes_grant_across_policies():
     allow = _policy({"permission": [{"target": "uc:main.hr.salaries", "action": "read", "assignee": "user:ana@example.com"}]})
     deny = _policy({"prohibition": [{"target": "uc:main.hr", "action": "use", "assignee": "user:ana@example.com"}]},

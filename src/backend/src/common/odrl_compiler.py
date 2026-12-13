@@ -207,7 +207,7 @@ class _Parties:
         return self._dir_cache
 
     def resolve(self, ref: Any, depth: int = 0) -> PartySet:
-        if ref is None:
+        if ref is None or (isinstance(ref, str) and ref.strip().lower() == odrl.EVERYONE_REF):
             return PartySet(everyone=True)
         if depth > 8:
             return PartySet(inexact="collection nesting too deep")

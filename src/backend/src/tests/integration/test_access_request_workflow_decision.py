@@ -742,8 +742,9 @@ class TestSeparationOfDutiesWaiver:
     def test_the_waiver_does_not_widen_the_terms(
         self, client, as_user, db_session, workspace_admin_groups,
     ):
-        """Granting more than was requested stays an Ontos admin's override."""
-        request_id = _request_access(client, as_user, permission='READ', days=30)
+        """Granting more than was requested stays an Ontos admin's override, also on the
+        workspace admin's own request (the waiver applies, the terms check still refuses)."""
+        request_id = _request_access(client, as_user, permission='READ', days=30, identity=WANDA)
 
         response, untouched = _refused_before_any_change(
             lambda: _handle(client, as_user, request_id, True, WANDA, permission_level='MANAGE'))

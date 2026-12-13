@@ -28,6 +28,8 @@ RULE = {"permission": {"constraint": [CEILING], "duty": []}, "prohibition": []}
 
 
 def _complete(mgr, db, slug, *, scope=MARKET_DE, rule=RULE, params=None, criteria=None):
+    # Evidence reads only allow-listed catalogs (#859 review); these ARs read from "c".
+    mgr.set_evidence_allowed_catalogs(db, ["c"], caller_is_admin=True)
     rel = mgr.create_relation(db, AuthorityRelationCreate(
         name=f"Merge {slug}", slug=slug, object_id="dp-1",
         justification_chain={"policy_id": "p"},

@@ -2654,7 +2654,7 @@ async def retry_execution(
     Resets the execution state and re-runs all steps.
     """
     stored = workflow_execution_repo.get(db, execution_id)
-    if stored is not None and stored.gate_key is not None:
+    if getattr(stored, "gate_key", None) is not None:
         # A before_publish gate run (#996) is for one entity version and gate definition,
         # and one may be open per version: publishing again starts the new run
         raise HTTPException(status_code=409, detail={

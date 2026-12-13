@@ -119,14 +119,23 @@ def test_a_failing_notification_does_not_hide_the_agreement(policies, db_session
     access_agreements._notify_open_duties(db_session, AccessPolicyDb(name="A", body={}))  # must not raise
 
 
-def test_the_fulfil_route_does_not_auto_deliver_a_self_approved_agreement(agreement, db_session: Session, monkeypatch):
+def _held_notes(db_session: Session, agreement) -> list:
+    from src.db_models.comments import CommentDb
+    return [c.comment for c in db_session.query(CommentDb).filter(CommentDb.entity_id == str(agreement.id)).all()]
+
+
+def test_the_fulfil_route_holds_a_self_approved_agreement_in_auto_deliver(agreement, db_session: Session, monkeypatch):
     import asyncio
     from types import SimpleNamespace
 
+    from src.common.config import get_settings
+    from src.controller.access_agreements import AgreementService
     from src.models.access_policies import DutyFulfillRequest
     from src.routes import access_policies_routes as routes
     shipped = []
-    monkeypatch.setattr(access_agreements, "auto_deliver", lambda db, rows, user, revoke: shipped.append(rows))
+    monkeypatch.setattr(get_settings(), "ACCESS_AGREEMENTS_AUTO_DELIVER", True, raising=False)
+    monkeypatch.setattr(access_agreements, "_delivery_service", lambda: SimpleNamespace(get_active_modes=lambda: ["direct"]))
+    monkeypatch.setattr(AgreementService, "prepare_release", lambda self, db, rows, user, **k: shipped.append(rows))
     monkeypatch.setattr(access_agreements, "fulfill_duty", lambda db, row, action, email, admin, note: row)
     monkeypatch.setattr(access_agreements, "open_duties", lambda row: [])
 
@@ -143,7 +152,8 @@ def test_the_fulfil_route_does_not_auto_deliver_a_self_approved_agreement(agreem
         agreement.submitted_by, agreement.approved_by = GRANTEE, approver
         asyncio.run(routes.fulfill_agreement_duty("id", SimpleNamespace(), db_session, SimpleNamespace(email=GRANTEE), payload))
 
-    fulfil(GRANTEE)  # self-approved: held back
+    fulfil(f" {GRANTEE.upper()} ")  # self-approved (stripped, case-insensitive): held, with a timeline note
     assert shipped == []
-    fulfil(APPROVER)  # an ordinary approval: delivered once the duties are done
+    assert any("not delivered automatically" in n for n in _held_notes(db_session, agreement))
+    fulfil(APPROVER)  # an ordinary approval: shipped once the duties are done
     assert len(shipped) == 1

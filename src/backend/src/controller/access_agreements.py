@@ -41,6 +41,8 @@ from src.db_models.access_policies import AccessPolicyDb, AccessPolicyReleaseDb
 logger = get_logger(__name__)
 
 KIND_AGREEMENT_RELEASE = "agreement"
+# Body key recording an admin's override of self-approval (explicit, so it never depends on string matching).
+SELF_APPROVED_KEY = "selfApproved"
 
 # Access Grant permission level → profile actions. Levels are cumulative: write implies read.
 PERMISSION_ACTIONS = {"READ": ("read",), "WRITE": ("read", "modify"), "MANAGE": ("read", "modify", "ontos:manage")}
@@ -360,17 +362,50 @@ def on_grant_ended(db: Session, grant_id: Any, user: Optional[str], reason: str)
         return []
 
 
+def is_self_approved(agreement: AccessPolicyDb) -> bool:
+    """An admin's override of self-approval: the requester approved their own request.
+
+    The explicit flag written at creation wins. Rows without it fall back to the requester / approver
+    identity check (stripped, case-insensitive).
+    """
+    flag = (agreement.body or {}).get(SELF_APPROVED_KEY)
+    if flag is not None:
+        return bool(flag)
+    from src.controller.access_grants_manager import is_own_request
+
+    return is_own_request(agreement.submitted_by, [agreement.approved_by])
+
+
+def _hold_self_approved(db: Session, agreements: List[AccessPolicyDb], user: Optional[str]) -> List[AccessPolicyDb]:
+    """A self-approved grant is recorded but ships with the next reviewed policy release, not on its own."""
+    held = [a for a in agreements if is_self_approved(a)]
+    if not held:
+        return agreements
+    for a in held:
+        AgreementService().policies._log_timeline(
+            db, KIND_POLICY, a.id,
+            "Self-approved (admin override of self-approval): not delivered automatically — "
+            "it ships with the next reviewed policy release", user)
+    db.commit()
+    return [a for a in agreements if not is_self_approved(a)]
+
+
 def auto_deliver(db: Session, agreements: List[AccessPolicyDb], user: Optional[str], *, revoke: bool) -> None:
     """After the grant transaction committed: ship one agreement-scoped release if enabled. Never raises.
 
     The release row is committed *before* anything reaches the platform: if delivery then fails
     halfway, the release is kept as ``failed`` (re-deliverable; GRANT / REVOKE are idempotent)
-    instead of being rolled back while some grants may already be live.
+    instead of being rolled back while some grants may already be live. A self-approved grant is
+    held back (provisioning only: revocations always ship).
     """
     settings = get_settings()
     enabled = settings.ACCESS_AGREEMENTS_AUTO_REVOKE if revoke else settings.ACCESS_AGREEMENTS_AUTO_DELIVER
     if not agreements or not enabled:
         return
+    if not revoke:
+        agreements = _hold_self_approved(db, agreements, user)
+        if not agreements:
+            return
     from src.controller.access_policy_releases_manager import R_FAILED, PolicyReleaseManager
 
     service = _delivery_service()

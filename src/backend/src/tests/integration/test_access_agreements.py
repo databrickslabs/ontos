@@ -248,3 +248,32 @@ def test_failed_auto_delivery_keeps_the_release_as_failed(product, db_session: S
     from src.db_models.access_policies import AccessPolicyReleaseDb
     rows = db_session.query(AccessPolicyReleaseDb).filter(AccessPolicyReleaseDb.release_kind == "agreement").all()
     assert [r.status for r in rows] == ["failed"]
+
+
+def _auto_deliver_on(monkeypatch, shipped):
+    from src.common.config import get_settings
+    monkeypatch.setattr(get_settings(), "ACCESS_AGREEMENTS_AUTO_DELIVER", True, raising=False)
+    monkeypatch.setattr(access_agreements, "_delivery_service", lambda: _delivery(FakeGrants()))
+    monkeypatch.setattr(AgreementService, "prepare_release", lambda self, db, rows, user, **k: shipped.append(rows))
+
+
+def test_auto_deliver_holds_a_self_approved_agreement_with_a_timeline_note(product, db_session: Session, monkeypatch):
+    from src.db_models.comments import CommentDb
+    shipped = []
+    _, grant = _approve(db_session, product)  # approved before delivery is on, so only the call below is observed
+    _auto_deliver_on(monkeypatch, shipped)
+    agreement = db_session.query(AccessPolicyDb).filter(AccessPolicyDb.access_grant_id == str(grant.id)).one()
+    agreement.approved_by = f"  {REQUESTER.upper()} "  # requester approved their own request
+    access_agreements.auto_deliver(db_session, [agreement], ADMIN, revoke=False)
+    assert shipped == []
+    notes = [c.comment for c in db_session.query(CommentDb).filter(CommentDb.entity_id == str(agreement.id)).all()]
+    assert any("not delivered automatically" in n for n in notes)
+
+
+def test_auto_deliver_ships_an_agreement_that_is_not_self_approved(product, db_session: Session, monkeypatch):
+    shipped = []
+    _, grant = _approve(db_session, product)
+    _auto_deliver_on(monkeypatch, shipped)
+    agreement = db_session.query(AccessPolicyDb).filter(AccessPolicyDb.access_grant_id == str(grant.id)).one()
+    access_agreements.auto_deliver(db_session, [agreement], ADMIN, revoke=False)
+    assert shipped == [[agreement]]

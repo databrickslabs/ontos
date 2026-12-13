@@ -422,9 +422,23 @@ def test_overtaken_failed_revocation_does_not_block_the_expiry_sweep(policies, r
     rm.deliver(db_session, newer.id, ADMIN, Delivery([DeliveryMode.DIRECT], FakeGrants()))
     db_session.refresh(failed)
     assert failed.status == "failed"
-    # The overtaken failed revocation is retried rather than stacked: its grants are still expired and in the ledger.
+    # The overtaken failed revocation is never retried (a re-granted grant must not be revoked by it); the sweep
+    # ships a fresh revocation for the still-expired grants instead.
     sweep = rm.revoke_expired(db_session, "uc", "system", Delivery([DeliveryMode.DIRECT], FakeGrants()), now=later)
-    assert sweep.id == failed.id and sweep.status == "applied"
+    assert sweep.id != failed.id and sweep.status == "applied"
+
+
+def test_pre_upgrade_draft_without_recorded_recompiler_still_blocks_its_editor(policies, rm, db_session: Session):
+    _active_policy(policies, db_session, SALES)
+    r = rm.create_release(db_session, "uc", AUTHOR)
+    rm.recompile(db_session, r.id, EDITOR)
+    # A draft recompiled before the plan carried 'recompiled_by': only the timeline records the editor.
+    r.plan = {k: v for k, v in r.plan.items() if k != "recompiled_by"}
+    db_session.flush()
+    rm.change_status(db_session, r.id, "under_review", AUTHOR)
+    with pytest.raises(AccessPolicyError) as e:
+        rm.change_status(db_session, r.id, "approved", EDITOR)
+    assert e.value.status_code == 403
 
 
 def test_recompiler_is_recorded_in_the_plan_not_the_timeline(policies, rm, db_session: Session):

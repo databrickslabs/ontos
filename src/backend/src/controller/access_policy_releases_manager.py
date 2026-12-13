@@ -226,6 +226,16 @@ class PolicyReleaseManager:
         return row
 
     @staticmethod
+    def _last_recompiler(db: Session, row: AccessPolicyReleaseDb) -> Optional[str]:
+        """Fallback for drafts recompiled before the recompiler was stored in the plan (timeline is the record)."""
+        from src.db_models.comments import CommentDb
+        last = (db.query(CommentDb)
+                .filter(CommentDb.entity_type == ENTITY_TYPE_RELEASE, CommentDb.entity_id == row.id,
+                        CommentDb.comment.startswith(RECOMPILED_PREFIX))
+                .order_by(CommentDb.created_at.desc()).first())
+        return last.created_by if last else None
+
+    @staticmethod
     def _stale_sources(db: Session, row: AccessPolicyReleaseDb) -> List[str]:
         """Source policies of a policy release that are no longer in force (deprecated, retired or deleted)."""
         sources = row.source_policies or []
@@ -251,9 +261,7 @@ class PolicyReleaseManager:
                         AccessPolicyReleaseDb.status == R_APPLIED).scalar())
 
     def _refuse_if_superseded(self, db: Session, row: AccessPolicyReleaseDb) -> None:
-        """Delivering an older policy release after a newer one was applied would ship a stale plan to live UC."""
-        if row.release_kind != KIND_POLICY_RELEASE:
-            return
+        """Delivering or confirming an older release after a newer policy release was applied would roll the ledger back."""
         newer = self._newer_applied(db, row)
         if newer is not None:
             raise AccessPolicyError(f"Release #{newer} was applied after this one — this release is stale "
@@ -291,8 +299,8 @@ class PolicyReleaseManager:
             row.submitted_by = user
         if new_status == R_APPROVED:
             # The last recompiler produced the content, so they are treated like the author.
-            authors = {(row.created_by or "").lower(), (row.submitted_by or "").lower(),
-                       ((row.plan or {}).get("recompiled_by") or "").lower()}
+            recompiler = (row.plan or {}).get("recompiled_by") or self._last_recompiler(db, row)
+            authors = {(row.created_by or "").lower(), (row.submitted_by or "").lower(), (recompiler or "").lower()}
             if not is_admin and user and user.lower() in authors:
                 raise AccessPolicyError("Separation of duties: the author, submitter or last editor can't approve this release", 403)
             self._refuse_stale_sources(db, row)
@@ -543,6 +551,8 @@ class PolicyReleaseManager:
                                     AccessPolicyReleaseDb.release_kind == KIND_REVOCATION,
                                     AccessPolicyReleaseDb.status.in_((R_APPROVED, R_DELIVERED, R_FAILED)))
                             .order_by(AccessPolicyReleaseDb.sequence.desc()).all())
+        # A revocation a newer applied policy release overtook is stale: it can't be delivered or confirmed any more.
+        open_revocations = [r for r in open_revocations if self._newer_applied(db, r) is None]
         retry = next((r for r in open_revocations if r.status in (R_APPROVED, R_FAILED)), None)
         if retry is not None:
             # Finish the undelivered / failed one first; the next sweep covers anything newer.

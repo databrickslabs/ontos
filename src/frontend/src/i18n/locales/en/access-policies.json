@@ -579,7 +579,24 @@
     "release_not_approved": "This release has no record of what was approved — send it back to draft, recompile and review it again",
     "agreement_not_active": "This release provisions an Agreement that is no longer active ({{names}}) — discard it",
     "manage_grant": "{{rule}}: 'ontos:manage' compiles to MANAGE — the grantee can grant and revoke privileges on it",
-    "prohibition_target_unenforceable": "{{rule}}: {{targets}} can't be matched exactly — name the catalog, schema or object"
+    "prohibition_target_unenforceable": "{{rule}}: {{targets}} can't be matched exactly — name the catalog, schema or object",
+    "adds_withheld": "{{system}} targets are experimental and off: {{count}} new grant(s) withheld, not shipped: {{names}}",
+    "connection_user_names_padded": "user_names values must not start or end with a space: {{principals}}",
+    "permission_no_assignee": "A permission needs an assignee (use '{{everyone}}' to grant every party)",
+    "prohibition_empty_target": "{{rule}}: the target has no members — the prohibition denies nothing until it has some",
+    "prohibition_matches_nothing": "{{rule}}: {{targets}} names no Unity Catalog securable — the column mask would apply to nothing",
+    "prohibition_wildcard_target": "Prohibition targets can't use wildcards — name the securable or an asset collection",
+    "release_out_of_date": "Policy release is out of date — its desired grants changed since it was compiled. Recompile it",
+    "release_stale_sources": "Source policies are no longer active ({{sources}}) — create a new release instead of using this one",
+    "release_superseded": "Release #{{sequence}} was applied after this one — this release is stale and would roll the Grant Ledger back. Discard it and create a new release",
+    "securable_missing": "{{kind}} {{name}} does not exist in Unity Catalog",
+    "securable_unverified": "Could not verify that {{kind}} {{name}} exists ({{cause}})",
+    "set_operator_no_values": "'{{operator}}' needs at least one value",
+    "subject_not_offer": "Only an Offer can state the terms for an entity",
+    "system_disabled": "{{system}} targets are experimental and off: an administrator must enable them to use them",
+    "target_disabled": "{{system}} targets are experimental and off; not compiled: {{refs}}",
+    "user_name_collision": "Several principals render to the Snowflake user {{user}}: {{principals}}",
+    "wildcard_target": "{{rule}}: {{target}} — wildcards are not supported; name each securable"
   },
   "profile": {
     "actions": {

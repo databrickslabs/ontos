@@ -14,6 +14,7 @@ Pure module: no DB, no SDK.
 """
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass, field
 from typing import Any, Dict, FrozenSet, Iterable, List, Optional, Sequence, Tuple
 
@@ -143,6 +144,10 @@ class TargetAdapter:
               target: Optional["ResolvedTarget"] = None) -> List[uc.UCGrant]:
         raise NotImplementedError
 
+    def settle(self, grant: uc.UCGrant, target: Optional["ResolvedTarget"] = None) -> uc.UCGrant:
+        """Stamp platform identity the ledger must carry (e.g. a membership's rendered NAME). Default: none."""
+        return grant
+
     def render_sql(self, diff: uc.GrantDiff, target: Optional["ResolvedTarget"] = None) -> List[str]:
         raise NotImplementedError
 
@@ -183,6 +188,47 @@ _ADAPTERS: Dict[str, TargetAdapter] = {}
 def register_adapter(adapter: TargetAdapter) -> TargetAdapter:
     _ADAPTERS[adapter.system] = adapter
     return adapter
+
+
+# Adapters that are experimental in this release: their targets can be created and activated only when
+# their setting is on. Lookups stay ungated: an existing target still revokes, expires, delivers and diffs.
+EXPERIMENTAL_ADAPTERS = {"snowflake": "ACCESS_POLICIES_SNOWFLAKE_ENABLED"}
+_TRUE = ("1", "true", "t", "yes", "y", "on")
+
+
+def _env_flag(flag: str) -> bool:
+    """Parse a boolean environment variable the way pydantic does (case-insensitive); unknown values are off."""
+    return os.environ.get(flag, "").strip().lower() in _TRUE
+
+
+def adapter_enabled(system: str) -> bool:
+    flag = EXPERIMENTAL_ADAPTERS.get(system)
+    if flag is None:
+        return True
+    try:
+        from src.common.config import get_settings
+        return bool(getattr(get_settings(), flag, False))
+    except RuntimeError:  # settings not initialised (a pure use of this module): the environment
+        return _env_flag(flag)
+
+
+def disabled_reason(system: str) -> Optional[str]:
+    """Why a system's target can't be created or activated although the system exists (None if usable)."""
+    flag = EXPERIMENTAL_ADAPTERS.get(system)
+    if flag is None or adapter_enabled(system):
+        return None
+    return f"{system.capitalize()} targets are experimental and off: set {flag}=true to use them"
+
+
+def system_problem(system: str, *, check_enabled: bool = True) -> Optional[str]:
+    """Why ``system`` can't back a new or activated target (None if it can): disabled or unknown."""
+    if check_enabled and (reason := disabled_reason(system)):
+        return reason
+    _ensure_builtin_adapters()
+    if system in _ADAPTERS:
+        return None
+    names = ", ".join(a.system for a in adapters())
+    return f"Unknown system '{system}' (available: {names})"
 
 
 def get_adapter(system: str) -> Optional[TargetAdapter]:

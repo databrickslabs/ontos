@@ -130,6 +130,16 @@ def setup_test_database(temp_audit_log_dir): # Add temp_audit_log_dir dependency
 
 
 @pytest.fixture(autouse=True)
+def _agreement_delivery_inline():
+    """Agreement delivery after a grant decision runs inline in tests (no background thread)."""
+    from src.controller import access_agreements
+
+    access_agreements.set_inline_delivery(True)
+    yield
+    access_agreements.set_inline_delivery(False)
+
+
+@pytest.fixture(autouse=True)
 def _fresh_lifecycle_cache():
     """The lifecycle service caches the stage groups per process: a group another
     test stored (and rolled back) must not leak into the next test."""

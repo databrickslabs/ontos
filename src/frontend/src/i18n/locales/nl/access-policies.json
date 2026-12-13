@@ -579,7 +579,24 @@
     "release_not_approved": "Van deze release is niet vastgelegd wat er is goedgekeurd — zet hem terug naar concept, compileer opnieuw en laat hem opnieuw beoordelen",
     "agreement_not_active": "Deze release richt een overeenkomst in die niet meer actief is ({{names}}) — verwijder hem",
     "manage_grant": "{{rule}}: 'ontos:manage' wordt MANAGE — de ontvanger kan er rechten op toekennen en intrekken",
-    "prohibition_target_unenforceable": "{{rule}}: {{targets}} is niet exact te koppelen — noem de catalogus, het schema of het object"
+    "prohibition_target_unenforceable": "{{rule}}: {{targets}} is niet exact te koppelen — noem de catalogus, het schema of het object",
+    "adds_withheld": "{{system}}-targets zijn experimenteel en uitgeschakeld: {{count}} nieuwe toekenning(en) ingehouden, niet doorgevoerd: {{names}}",
+    "connection_user_names_padded": "user_names-waarden mogen niet beginnen of eindigen met een spatie: {{principals}}",
+    "permission_no_assignee": "Een recht heeft een toegewezene nodig (gebruik '{{everyone}}' om het aan alle partijen toe te kennen)",
+    "prohibition_empty_target": "{{rule}}: het target heeft geen leden — het verbod weigert niets totdat er leden zijn",
+    "prohibition_matches_nothing": "{{rule}}: {{targets}} verwijst naar geen Unity Catalog-object — het kolommasker zou op niets van toepassing zijn",
+    "prohibition_wildcard_target": "Targets van een verbod kunnen geen wildcards gebruiken — noem het object of een asset-verzameling",
+    "release_out_of_date": "De beleidsrelease is verouderd: de gewenste toekenningen zijn veranderd sinds de compilatie. Compileer opnieuw",
+    "release_stale_sources": "Brontbeleid is niet meer actief ({{sources}}) — maak een nieuwe release in plaats van deze te gebruiken",
+    "release_superseded": "Release #{{sequence}} is na deze toegepast — deze release is verouderd en zou het Grant Ledger terugdraaien. Verwerp hem en maak een nieuwe release",
+    "securable_missing": "{{kind}} {{name}} bestaat niet in Unity Catalog",
+    "securable_unverified": "Kon niet verifiëren dat {{kind}} {{name}} bestaat ({{cause}})",
+    "set_operator_no_values": "'{{operator}}' heeft minstens één waarde nodig",
+    "subject_not_offer": "Alleen een Aanbieding kan de voorwaarden voor een entiteit vastleggen",
+    "system_disabled": "{{system}}-targets zijn experimenteel en uitgeschakeld: een beheerder moet ze inschakelen om ze te gebruiken",
+    "target_disabled": "{{system}}-targets zijn experimenteel en uitgeschakeld; niet gecompileerd: {{refs}}",
+    "user_name_collision": "Meerdere principals worden de Snowflake-gebruiker {{user}}: {{principals}}",
+    "wildcard_target": "{{rule}}: {{target}} — wildcards worden niet ondersteund; noem elk object afzonderlijk"
   },
   "profile": {
     "actions": {

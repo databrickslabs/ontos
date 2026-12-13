@@ -227,6 +227,7 @@ class GroupDirectory:
 
     def member_user_names(
         self, groups: Iterable[GroupSpec], *, complete_only: bool = False,
+        on_resolved: Optional[Callable[[GroupRef], None]] = None,
     ) -> List[str]:
         """User names of the members of the groups, at any depth, each once.
 
@@ -234,6 +235,12 @@ class GroupDirectory:
         nobody (``[]``), not the members found: a caller that falls back when nobody
         resolves (owner approvals, #1784) then does, rather than reaching part of the
         members only. A group the workspace doesn't have adds nobody either way.
+
+        ``on_resolved``: called with the ids of a group given by its name only, once
+        the workspace has its group of that name (also read in part), so the caller
+        can store them (the lazy backfill of name-only team groups, #1990). Not called
+        for a group that couldn't be read: it stays name-only, and the next lookup
+        after the back-off tries again.
 
         The groups are read within ``EXPANSION_DEADLINE_SECONDS`` together (a step
         waits for them): a group not read by then counts as not read in full.
@@ -245,6 +252,16 @@ class GroupDirectory:
             ref = _as_ref(spec)
             lookup = self._lookup(ref.name, ref.group_id, deadline)
             group = lookup.members
+            if on_resolved is not None and not ref.group_id and group is not None:
+                resolved = ref.with_ids(group.group_id, group.external_id)
+                if resolved.group_id:
+                    try:
+                        on_resolved(resolved)
+                    except Exception:
+                        # Storing the ids is best effort: never the membership answer
+                        logger.warning(
+                            "Could not keep the ids of group %s", ref.name, exc_info=True,
+                        )
             if complete_only and (lookup.failed or (group is not None and not group.complete)):
                 logger.warning(
                     "Group %s could not be read in full: its members are not used", ref.name,

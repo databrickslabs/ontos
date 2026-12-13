@@ -1153,7 +1153,9 @@ def _entity_owner_emails(db: Session, context: 'StepContext') -> List[str]:
     )
 
 
-def _group_member_user_names(groups: List[Any]) -> List[str]:
+def _group_member_user_names(
+    groups: List[Any], on_resolved: Optional[Callable[[Any], None]] = None,
+) -> List[str]:
     """User names of the members of the groups, nested groups included (#1789).
 
     ``groups`` are names or ``GroupRef``s (with their stored ids, read by id first).
@@ -1161,10 +1163,13 @@ def _group_member_user_names(groups: List[Any]) -> List[str]:
     read in full, the groups add nobody, not part of their members: the caller then
     falls back to the stewards and admins (#1865 review). The reads have short
     timeouts and a deadline, so the step (and its DB session) doesn't wait long.
+    ``on_resolved`` gets the ids of a name-only group found by its name (#1990).
     """
     from src.common.group_membership import get_group_directory
 
-    return get_group_directory().member_user_names(groups, complete_only=True)
+    return get_group_directory().member_user_names(
+        groups, complete_only=True, on_resolved=on_resolved,
+    )
 
 
 def _with_group_owner_members(
@@ -1174,18 +1179,28 @@ def _with_group_owner_members(
 
     A group is not a user: the approval addressed to it would reach nobody, and
     ``resolve_owner_emails`` skips it. Its members are the owners instead.
+
+    A group the team stores by its name only gets the ids found on this lookup
+    (lazy backfill, #1990), so the next lookup reads it by id. A group that
+    couldn't be read stays name-only and is tried again after the back-off.
     """
-    from src.repositories.entity_owners_repository import resolve_owner_group_names
+    from src.repositories.entity_owners_repository import (
+        resolve_owner_group_names,
+        store_owner_group_ids,
+    )
 
     group_names = resolve_owner_group_names(db, entity_type, entity_id)
     if not group_names:
         return list(emails)
+    resolved: List[Any] = []
     merged = list(emails)
     seen = {email.lower() for email in merged}
-    for user_name in _group_member_user_names(group_names):
+    for user_name in _group_member_user_names(group_names, on_resolved=resolved.append):
         if user_name.lower() not in seen:
             seen.add(user_name.lower())
             merged.append(user_name)
+    if resolved:
+        store_owner_group_ids(db, entity_type, entity_id, resolved)
     return merged
 
 

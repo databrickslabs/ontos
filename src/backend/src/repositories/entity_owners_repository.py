@@ -1,7 +1,7 @@
 """Who owns a data product or data contract, as notification recipients."""
 from datetime import date
 
-from sqlalchemy import func
+from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 
 from src.common.logging import get_logger
@@ -134,19 +134,13 @@ def resolve_owner_group_names(db: Session, entity_type: str, entity_id: str) -> 
     Only the groups listed in the team, with their stored ids when known (#1789);
     the caller resolves their members in the workspace, by id first, nested groups
     included (``GroupDirectory``). Read-only (``resolve_owner_emails`` skips group
-    members, #1784).
+    members, #1784); a group's ids found on its lookup are stored with
+    ``store_owner_group_ids`` (#1990).
     """
     from src.common.group_principals import GroupRef
-    from src.db_models.data_contracts import DataContractDb
-    from src.db_models.data_products import DataProductDb
     from src.db_models.teams import TeamMemberDb
 
-    raw_type = (entity_type or '').strip().lower()
-    kind = _ENTITY_KINDS.get(raw_type.replace(' ', ''), raw_type)
-    if kind not in ('data_product', 'data_contract'):
-        return []
-    model = DataProductDb if kind == 'data_product' else DataContractDb
-    owner_team_id = db.query(model.owner_team_id).filter(model.id == entity_id).scalar()
+    owner_team_id = _owner_team_id(db, entity_type, entity_id)
     if not owner_team_id:
         return []
     rows = (
@@ -167,6 +161,72 @@ def resolve_owner_group_names(db: Session, entity_type: str, entity_id: str) -> 
         key = (group_id or '').strip() or name.lower()
         refs.setdefault(key, GroupRef(name, group_id or None, external_id or None))
     return list(refs.values())
+
+
+def _owner_team_id(db: Session, entity_type: str, entity_id: str) -> str | None:
+    """The owner team of a data product or contract; ``None`` for anything else."""
+    from src.db_models.data_contracts import DataContractDb
+    from src.db_models.data_products import DataProductDb
+
+    raw_type = (entity_type or '').strip().lower()
+    kind = _ENTITY_KINDS.get(raw_type.replace(' ', ''), raw_type)
+    if kind not in ('data_product', 'data_contract'):
+        return None
+    model = DataProductDb if kind == 'data_product' else DataContractDb
+    return db.query(model.owner_team_id).filter(model.id == entity_id).scalar() or None
+
+
+def store_owner_group_ids(db: Session, entity_type: str, entity_id: str, refs: list) -> int:
+    """Store the looked-up ids of the owner team's name-only groups (lazy backfill, #1990).
+
+    A team group stored by its name only (the startup Admin Team, demo data, rows
+    the migration couldn't resolve) gets its workspace id and IdP id on its first
+    lookup (``GroupDirectory``), not at startup. Later lookups read it by id, so a
+    rename keeps its members. ``refs`` are the ``GroupRef``s found by name, with
+    their ids. Only rows still without an id are written; a row with one keeps it.
+
+    Best effort: the write runs in a savepoint of ``db``, so a failure leaves the
+    rows name-only (tried again on the next lookup) and the caller's transaction
+    intact. Returns the number of rows written.
+    """
+    from src.db_models.teams import TeamMemberDb
+
+    refs = [r for r in refs or [] if getattr(r, 'group_id', None) and (r.name or '').strip()]
+    if not refs:
+        return 0
+    written = 0
+    try:
+        owner_team_id = _owner_team_id(db, entity_type, entity_id)
+        if not owner_team_id:
+            return 0
+        with db.begin_nested():
+            for ref in refs:
+                written += (
+                    db.query(TeamMemberDb)
+                    .filter(TeamMemberDb.team_id == owner_team_id)
+                    .filter(TeamMemberDb.member_type == 'group')
+                    .filter(func.lower(func.trim(TeamMemberDb.member_identifier)) == ref.name.strip().lower())
+                    .filter(or_(TeamMemberDb.member_group_id.is_(None), TeamMemberDb.member_group_id == ''))
+                    .update(
+                        {
+                            TeamMemberDb.member_group_id: ref.group_id,
+                            TeamMemberDb.member_group_external_id: ref.external_id,
+                        },
+                        synchronize_session='fetch',
+                    )
+                )
+    except Exception:
+        logger.warning(
+            "Could not store the ids of the owner groups of %s %s: they stay name-only",
+            entity_type, entity_id, exc_info=True,
+        )
+        return 0
+    if written:
+        logger.info(
+            "Stored the workspace ids of %d name-only owner group(s) of %s %s",
+            written, entity_type, entity_id,
+        )
+    return written
 
 
 def resolve_domain_owner_emails(db: Session, entity_type: str, entity_id: str) -> list[str]:

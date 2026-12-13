@@ -527,6 +527,9 @@ def test_resolve(
     obo, app_sp = _ws_factories(request)
     req = _resolve_req_dict(payload)
     can_write = _may(request, user, auth_manager, FEATURE_ID, READ_WRITE)
+    if not can_write and user.email and principal_matches(req.get("actor_identity"), "user", user):
+        # A Read-only caller may name themselves by username too; the self dry run is keyed on the email.
+        req["actor_identity"] = user.email
     try:
         return manager.test_relation(
             db, relation_id, req,

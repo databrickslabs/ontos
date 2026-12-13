@@ -768,6 +768,27 @@ def test_resolve_route_lets_read_only_resolve_only_as_the_caller(monkeypatch):
     assert _resolve_as(monkeypatch, {RW}, actor=None)["actor"] is None
 
 
+def test_read_only_test_route_matches_the_signer_by_username_too(monkeypatch):
+    """A Read-only caller's dry run is keyed on the email, so a username signer is canonicalized to it."""
+    import src.routes.authority_resolution_routes as routes
+    from src.models.authority_resolution import ResolveRequest
+
+    seen = {}
+
+    def spy(db, relation_id, req, **kwargs):
+        seen["actor"] = req.get("actor_identity")
+        return {"verdict": "approved"}
+
+    monkeypatch.setattr(routes.manager, "test_relation", spy)
+    monkeypatch.setattr(routes, "_may", lambda *a, **k: False)
+    user = _route_user("ro@x")
+    user.username = "ro-user"
+    user.user = "ro-user"
+    routes.test_resolve("ar", db=None, request=MagicMock(), user=user, auth_manager=None,
+                        payload=ResolveRequest(actor_identity="RO-USER"))
+    assert seen["actor"] == "ro@x"
+
+
 def test_authority_levels_order_use_between_read_only_and_read_write():
     from src.common.features import ACCESS_LEVEL_ORDER, APP_FEATURES
     assert ACCESS_LEVEL_ORDER[RO] < ACCESS_LEVEL_ORDER[USE] < ACCESS_LEVEL_ORDER[RW]

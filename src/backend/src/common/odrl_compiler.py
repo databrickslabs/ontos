@@ -733,7 +733,8 @@ def _compile_permission(rule: Dict[str, Any], src: RuleRef, parties: _Parties, a
         return []
     for w in sorted(asset.wildcards):
         plan.issue(SEVERITY_ERROR, "wildcard_target",
-                   f"{src.label()}: {w} — wildcards are not supported; name each securable", src)
+                   f"{src.label()}: {w} — wildcards are not supported; name each securable", src,
+                   params={"rule": src.label(), "target": w})
     for f in sorted(asset.foreign):
         plan.issue(SEVERITY_WARNING, "foreign_target", f"{src.label()}: {f} is not a Unity Catalog or Snowflake securable — skipped", src, params={"rule": src.label(), "target": f})
 
@@ -808,7 +809,8 @@ def _compile_prohibition(rule: Dict[str, Any], src: RuleRef, conflict: str, part
             # Fail closed: a mask that matches no securable (non-platform or wildcard target) protects nothing.
             what = ", ".join(sorted(asset.foreign)) or "its target"
             plan.issue(SEVERITY_ERROR, "prohibition_matches_nothing",
-                       f"{src.label()}: {what} names no Unity Catalog securable — the column mask would apply to nothing", src)
+                       f"{src.label()}: {what} names no Unity Catalog securable — the column mask would apply to nothing", src,
+                       params={"rule": src.label(), "targets": what})
             return None
         key, _, value = str(column_tag).partition("=")
         plan.abac.append(AbacRule("column_mask", sorted(party.principals), sorted(asset.securables),
@@ -826,7 +828,11 @@ def _compile_prohibition(rule: Dict[str, Any], src: RuleRef, conflict: str, part
     asset = assets.resolve(rule.get("target"))
     # A target the platform can't match exactly (a wildcard left in the name, a non-UC reference) would deny
     # nothing: refuse it, never let it lapse silently (#1085 review).
-    loose = sorted(asset.foreign) + sorted(x for x in asset.securables if "*" in x)
+    for w in sorted(asset.wildcards):
+        plan.issue(SEVERITY_ERROR, "wildcard_target",
+                   f"{src.label()}: {w} — wildcards are not supported; name each securable", src,
+                   params={"rule": src.label(), "target": w})
+    loose = sorted(asset.foreign) + sorted(asset.wildcards) + sorted(x for x in asset.securables if "*" in x)
     if loose:
         plan.issue(SEVERITY_ERROR, "prohibition_target_unenforceable",
                    f"{src.label()}: {', '.join(loose)} can't be matched exactly — name the catalog, schema or object",
@@ -836,9 +842,6 @@ def _compile_prohibition(rule: Dict[str, Any], src: RuleRef, conflict: str, part
         if reason:
             plan.issue(SEVERITY_ERROR, "prohibition_inexact_assignee" if what == "assignee" else "prohibition_inexact_target",
                        f"{src.label()}: {what} — {reason}; a prohibition must be exact to be enforced", src, params={"rule": src.label(), "reason": reason})
-    for w in sorted(asset.wildcards):
-        plan.issue(SEVERITY_ERROR, "wildcard_target",
-                   f"{src.label()}: {w} — wildcards are not supported; name each securable", src, params={"rule": src.label(), "target": w})
     if party.inexact or asset.inexact or asset.wildcards:
         return None
     if not asset.securables:

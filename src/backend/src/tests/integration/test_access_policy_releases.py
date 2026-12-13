@@ -484,7 +484,7 @@ def test_a_policy_edited_after_approval_is_not_delivered(policies, rm, db_sessio
     grants = FakeGrants()
     with pytest.raises(AccessPolicyError) as e:
         rm.deliver(db_session, r.id, ADMIN, Delivery([DeliveryMode.DIRECT], grants))
-    assert e.value.code == "ledger_changed" and grants.calls == []
+    assert e.value.code == "release_stale_sources" and grants.calls == []
 
 
 def test_a_rebase_never_drops_an_approved_expiry(policies, rm, db_session: Session):
@@ -502,7 +502,7 @@ def test_a_rebase_never_drops_an_approved_expiry(policies, rm, db_session: Sessi
         policies.change_status(db_session, KIND_POLICY, v2.id, st, who)
     with pytest.raises(AccessPolicyError) as e:
         rm.deliver(db_session, r.id, ADMIN, Delivery([DeliveryMode.DIRECT], FakeGrants()))
-    assert e.value.code == "ledger_changed"
+    assert e.value.code == "release_stale_sources"
     assert rm.ledger(db_session, "uc") == []
 
 
@@ -591,7 +591,7 @@ def test_stale_source_policy_blocks_first_and_re_delivery(policies, rm, db_sessi
     assert e.value.status_code == 409 and approved.status == "approved"
 
     # Re-delivery: a release delivered while its source was still in force is refused once it isn't.
-    policies.change_status(db_session, KIND_POLICY, p.id, "active", AUTHOR)
+    policies.change_status(db_session, KIND_POLICY, p.id, "active", APPROVER)
     git = FakeGit()
     delivered = rm.deliver(db_session, approved.id, ADMIN, Delivery([DeliveryMode.INDIRECT], git=git))
     assert delivered.status == "delivered"

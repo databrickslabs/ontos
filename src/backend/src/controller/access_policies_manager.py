@@ -380,7 +380,8 @@ class AccessPoliciesManager:
         ``can_manage`` omitted = not re-checked (internal callers)."""
         if can_manage is None or getattr(row, "policy_type", None) != "Offer" or not row.subject_entity_id:
             return
-        self._subject(db, "Offer", row.subject_entity_type, row.subject_entity_id, can_manage)
+        # The stated product may be gone (deleted): only an Access Policies admin can then unlink or change the Offer.
+        self._authorize_subject(db, row.subject_entity_id, can_manage, allow_missing=True)
 
     def offers_for(self, db: Session, entity_type: str, entity_id: str, *, active_only: bool = True) -> List[AccessPolicyDb]:
         """Offers (terms of use) stated for an entity; with inactive ones, one row per version family."""

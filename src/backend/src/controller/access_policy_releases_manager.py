@@ -400,9 +400,10 @@ class PolicyReleaseManager:
                        f"{len(expiring)} time-bound grant(s) are outside the target's scope; they stay tracked "
                        "here until they expire and are revoked", params={"count": len(expiring)})
         if withheld:
+            names = ", ".join(g.securable_name for g in withheld[:5]) + (" …" if len(withheld) > 5 else "")
             plan.issue("warning", "adds_withheld",
-                       f"{pt.disabled_reason(adapter.system)}; {len(withheld)} new grant(s) withheld, not shipped: "
-                       f"{', '.join(g.securable_name for g in withheld[:5])}{' …' if len(withheld) > 5 else ''}")
+                       f"{pt.disabled_reason(adapter.system)}; {len(withheld)} new grant(s) withheld, not shipped: {names}",
+                       params={"system": adapter.system, "count": len(withheld), "names": names})
         changes = diff.to_dict()
         changes["sql"] = adapter.render_sql(diff)
         ir = plan.to_dict()
@@ -428,7 +429,7 @@ class PolicyReleaseManager:
             refs = [r for r in lost if (a := pt.adapter_for_ref(r)) and a.system in off]
             plan.issue("warning", "target_disabled",
                        f"{reason}; not compiled: {', '.join(refs[:5])}{' …' if len(refs) > 5 else ''}",
-                       params={"system": off[0], "refs": ", ".join(refs[:5]), "more": max(0, len(refs) - 5)})
+                       params={"system": off[0], "refs": ", ".join(refs[:5]) + (" …" if len(refs) > 5 else "")})
         rest = [r for r in lost if not ((a := pt.adapter_for_ref(r)) and a.system in off)]
         if rest:
             plan.issue("warning", "no_target_more" if len(rest) > 5 else "no_target",
@@ -503,7 +504,8 @@ class PolicyReleaseManager:
         stale = self._stale_sources(db, row)
         if stale:
             raise AccessPolicyError("Source policies are no longer active (" + ", ".join(map(str, stale[:5]))
-                                    + ") — create a new release instead of using this one", 409)
+                                    + ") — create a new release instead of using this one", 409,
+                                    code="release_stale_sources", params={"sources": ", ".join(map(str, stale[:5]))})
 
     @staticmethod
     def _newer_applied(db: Session, row: AccessPolicyReleaseDb) -> Optional[int]:
@@ -518,7 +520,8 @@ class PolicyReleaseManager:
         newer = self._newer_applied(db, row)
         if newer is not None:
             raise AccessPolicyError(f"Release #{newer} was applied after this one — this release is stale "
-                                    "and would roll the Grant Ledger back. Discard it and create a new release", 409)
+                                    "and would roll the Grant Ledger back. Discard it and create a new release", 409,
+                                    code="release_superseded", params={"sequence": newer})
 
     @staticmethod
     def _desired(plan: Optional[Dict[str, Any]]) -> List[Tuple[Tuple[str, ...], str]]:
@@ -533,7 +536,7 @@ class PolicyReleaseManager:
         fresh = self.compile(db, row.target, resolve_object_kind=resolve_object_kind, include_deprecated=True)
         if self._desired(fresh["plan"]) != self._desired(row.plan):
             raise AccessPolicyError("Policy release is out of date — its desired grants changed since it was "
-                                    "compiled. Recompile it", 409)
+                                    "compiled. Recompile it", 409, code="release_out_of_date")
 
     # ------------------------------------------------------------ lifecycle
 
@@ -688,8 +691,10 @@ class PolicyReleaseManager:
         # Revocation / agreement releases are computed against the ledger at delivery time
         # (``_remaining``), so a moved ledger never makes them stale; policy releases are re-based.
         resolved = self.resolve(db, row.target, include_deprecated=True)
-        self._refuse_stale_sources(db, row)
-        self._refuse_if_out_of_date(db, row, resolve_object_kind)
+        # A failed release is re-based below instead: what was since retired is dropped, never re-shipped.
+        if row.status != R_FAILED:
+            self._refuse_stale_sources(db, row)
+            self._refuse_if_out_of_date(db, row, resolve_object_kind)
         if row.status in (R_APPROVED, R_DELIVERED, R_FAILED):
             # A failed or delivered release is re-shipped from its stored diff: re-base it too, so what was
             # since retired or revoked is never pushed again (Isaac review).
@@ -1335,21 +1340,21 @@ class UCSecurableResolver:
     """Workspace-backed UC lookups for one compile: name → object kind, plus existence checks.
 
     Callable as the ``ObjectKindResolver`` (3-part names → table / volume / function / model,
-    defaulting to table). ``check(name)`` returns ``(severity, code, message)`` when a catalog,
+    defaulting to table). ``check(name)`` returns ``(severity, message, params)`` when a catalog,
     schema or object can't be confirmed to exist, else None. Results are cached per instance.
     """
 
     def __init__(self, ws: Any):
         self._ws = ws
         self._kinds: Dict[str, Optional[str]] = {}
-        self._problems: Dict[str, Optional[Tuple[str, str, str]]] = {}
+        self._problems: Dict[str, Optional[Tuple[str, str, Dict[str, Any]]]] = {}
 
     def __call__(self, name: str) -> Optional[str]:
         if name not in self._kinds:
             self._probe_object(name)
         return self._kinds[name]
 
-    def check(self, name: str) -> Optional[Tuple[str, str, str]]:
+    def check(self, name: str) -> Optional[Tuple[str, str, Dict[str, Any]]]:
         if name not in self._problems:
             depth = len(name.split("."))
             if depth == 1:
@@ -1385,13 +1390,12 @@ class UCSecurableResolver:
         self._problems[name] = None if kind else _securable_problem("object", name, errors)
 
 
-def _securable_problem(kind: str, name: str, errors: List[Exception]) -> Tuple[str, str, str]:
+def _securable_problem(kind: str, name: str, errors: List[Exception]) -> Tuple[str, str, Dict[str, Any]]:
     if all(_is_not_found(e) for e in errors):
-        return (SEVERITY_ERROR, "securable_missing",
-                f"{kind} {name} does not exist in Unity Catalog")
+        return (SEVERITY_ERROR, f"{kind} {name} does not exist in Unity Catalog", {"kind": kind, "name": name})
     cause = next(type(e).__name__ for e in errors if not _is_not_found(e))
-    return (SEVERITY_WARNING, "securable_unverified",
-            f"could not verify that {kind} {name} exists ({cause})")
+    return (SEVERITY_WARNING, f"could not verify that {kind} {name} exists ({cause})",
+            {"kind": kind, "name": name, "cause": cause})
 
 
 def uc_object_kind_resolver(ws: Any) -> uc.ObjectKindResolver:

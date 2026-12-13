@@ -335,7 +335,7 @@ def test_a_target_saved_with_duplicate_logins_reports_a_compile_error():
     plan = _plan({"permission": [{"target": "snowflake:db.s.t", "action": "read", "assignee": "user:jane@x.com"}]})
     SF.own_plan(plan)
     SF.build(plan, None, target=_target_with({"user_names": {"Jane@X.com": "J1", "jane@x.com": "J2"}}))
-    issues = [i for i in plan.to_dict()["issues"] if i["code"] == "target_connection"]
+    issues = [i for i in plan.to_dict()["issues"] if i["code"] == "connection_user_names_collide"]
     assert issues and issues[0]["severity"] == "error" and "twice" in issues[0]["message"]
 
 

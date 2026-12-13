@@ -374,10 +374,10 @@ def test_manage_is_flagged():
 
 def test_prohibition_matching_no_uc_securable_blocks_the_release():
     plan = _compile(_policy({"prohibition": [{"target": "urn:x:thing", "action": "read", "assignee": "group:analysts"}]}))
-    assert plan.has_errors and any(i.code == "prohibition_matches_nothing" for i in plan.issues)
+    assert plan.has_errors and any(i.code == "prohibition_target_unenforceable" for i in plan.issues)
     # A wildcard is a malformed target, reported as such rather than as "matches nothing".
     plan = _compile(_policy({"prohibition": [{"target": "uc:*", "action": "read", "assignee": "group:analysts"}]}))
-    assert plan.has_errors and any(i.code == "wildcard_target" for i in plan.issues)
+    assert plan.has_errors and any(i.code == "prohibition_target_unenforceable" for i in plan.issues)
 
 
 def test_catalog_wildcard_prohibition_is_an_enforced_catalog_deny():
@@ -396,7 +396,7 @@ def test_prohibition_mixing_uc_and_foreign_members_is_a_blocking_error():
     # A partial deny would silently skip the foreign member: prohibitions must be exact.
     cols = {COL: odrl.CollectionDef(COL, "Mixed", members=["uc:main.hr", "urn:x:thing"])}
     plan = _compile(_policy({"prohibition": [{"target": COL, "action": "read", "assignee": "group:g"}]}), collections=cols)
-    assert plan.has_errors and any(i.code == "prohibition_inexact" for i in plan.issues)
+    assert plan.has_errors and any(i.code == "prohibition_target_unenforceable" for i in plan.issues)
 
 
 def test_wildcard_uc_target_is_a_compile_error_not_a_foreign_skip():
@@ -417,7 +417,7 @@ def test_prohibition_on_empty_collection_is_a_warning_not_an_error():
 
 def test_prohibition_on_non_uc_target_still_matches_nothing_error():
     plan = _compile(_policy({"prohibition": [{"target": "urn:x:thing", "action": "read", "assignee": "group:g"}]}))
-    assert plan.has_errors and any(i.code == "prohibition_matches_nothing" for i in plan.issues)
+    assert plan.has_errors and any(i.code == "prohibition_target_unenforceable" for i in plan.issues)
 
 
 def _fake_ws(catalog_error=None):

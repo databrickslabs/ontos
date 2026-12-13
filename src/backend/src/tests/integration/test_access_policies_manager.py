@@ -234,7 +234,7 @@ def test_the_author_cannot_activate_or_approve_their_own_version_unless_waived(m
     """#1776 rule on policy activation: the author or submitter can't approve or activate. A waiver (workspace
     admin or direct Ontos Admin, decided by the route) lets them, and the waiver is on the timeline."""
     from src.db_models.comments import CommentDb
-    p = _policy(mgr, db_session, {"permission": [{"target": "uc:main.sales", "action": "read"}]})
+    p = _policy(mgr, db_session, {"permission": [{"target": "uc:main.sales", "action": "read", "assignee": "everyone"}]})
     mgr.change_status(db_session, KIND_POLICY, p.id, "under_review", USER)
     with pytest.raises(AccessPolicyError) as e:
         mgr.change_status(db_session, KIND_POLICY, p.id, "approved", USER)

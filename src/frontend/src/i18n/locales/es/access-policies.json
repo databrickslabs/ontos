@@ -578,7 +578,24 @@
     "release_not_approved": "Esta versión no tiene constancia de lo que se aprobó — devuélvala a borrador, vuelva a compilarla y revísela de nuevo",
     "agreement_not_active": "Esta versión aprovisiona un acuerdo que ya no está activo ({{names}}) — descártela",
     "manage_grant": "{{rule}}: 'ontos:manage' se compila como MANAGE — el beneficiario puede conceder y revocar privilegios sobre él",
-    "prohibition_target_unenforceable": "{{rule}}: {{targets}} no se puede asociar con exactitud — indique el catálogo, el esquema o el objeto"
+    "prohibition_target_unenforceable": "{{rule}}: {{targets}} no se puede asociar con exactitud — indique el catálogo, el esquema o el objeto",
+    "adds_withheld": "Los destinos de {{system}} son experimentales y están desactivados: {{count}} concesión(es) nueva(s) retenida(s), no enviadas: {{names}}",
+    "connection_user_names_padded": "Los valores de user_names no deben empezar ni terminar con un espacio: {{principals}}",
+    "permission_no_assignee": "Un permiso necesita un asignado (usa '{{everyone}}' para concederlo a todas las partes)",
+    "prohibition_empty_target": "{{rule}}: el destino no tiene miembros — la prohibición no deniega nada hasta que los tenga",
+    "prohibition_matches_nothing": "{{rule}}: {{targets}} no nombra ningún objeto de Unity Catalog — la máscara de columna no se aplicaría a nada",
+    "prohibition_wildcard_target": "Los destinos de una prohibición no pueden usar comodines — nombra el objeto o una colección de activos",
+    "release_out_of_date": "La versión de la política está desactualizada: sus concesiones deseadas cambiaron desde que se compiló. Vuelve a compilarla",
+    "release_stale_sources": "Las políticas de origen ya no están activas ({{sources}}) — crea una nueva versión en lugar de usar esta",
+    "release_superseded": "La versión #{{sequence}} se aplicó después de esta — esta versión está obsoleta y revertiría el Grant Ledger. Descártala y crea una nueva",
+    "securable_missing": "{{kind}} {{name}} no existe en Unity Catalog",
+    "securable_unverified": "No se pudo verificar que {{kind}} {{name}} exista ({{cause}})",
+    "set_operator_no_values": "'{{operator}}' necesita al menos un valor",
+    "subject_not_offer": "Solo una Oferta puede establecer las condiciones de una entidad",
+    "system_disabled": "Los destinos de {{system}} son experimentales y están desactivados: un administrador debe habilitarlos para usarlos",
+    "target_disabled": "Los destinos de {{system}} son experimentales y están desactivados; no compilados: {{refs}}",
+    "user_name_collision": "Varios principales se convierten en el usuario de Snowflake {{user}}: {{principals}}",
+    "wildcard_target": "{{rule}}: {{target}} — los comodines no se admiten; nombra cada objeto"
   },
   "profile": {
     "actions": {

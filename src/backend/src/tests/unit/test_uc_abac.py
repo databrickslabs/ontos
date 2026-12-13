@@ -342,7 +342,7 @@ def test_a_mask_matching_no_uc_securable_is_an_error_not_a_mask():
 
 def test_a_row_filter_never_narrows_another_principals_unconditional_grant():
     # account users hold read on the table unconditionally: a filter TO group:eu would narrow them too.
-    everyone = {**_perm("uc:main.sales.orders"), "assignee": None}  # no assignee = everyone
+    everyone = {**_perm("uc:main.sales.orders"), "assignee": "everyone"}  # explicit: no assignee grants nobody
     plan = _plan({"permission": [_perm("uc:main.sales.orders", "EU"), everyone]})
     assert plan.abac == [] and [e.principal for e in plan.entitlements] == ["everyone"]
     assert [(g.gate, g.reason) for g in plan.gated if g.gate == "abac"] and "would also narrow everyone" in plan.gated[0].reason

@@ -38,6 +38,8 @@ import dataclasses
 import hashlib
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
+from collections import Counter
+
 from src.common import odrl
 from src.common import uc_policy_adapter as uc
 from src.common.odrl_compiler import (
@@ -263,13 +265,15 @@ class SnowflakeAdapter(TargetAdapter):
                                              "connection_user_names_padded", {"principals": ", ".join(padded)}))
             # Two keys that differ only in case would silently drop one mapping; two principals on one NAME
             # would grant one user another's memberships (#1247 review). Both are refused.
-            folded = [k.strip().lower() for k in names]
-            if len(set(folded)) != len(folded):
-                problems.append(odrl.Problem("user_names has principals that differ only in case",
-                                             "connection_user_names_collide"))
-            elif len(set(v.strip() for v in names.values())) != len(names.values()):
-                problems.append(odrl.Problem("user_names maps two principals to the same Snowflake user NAME",
-                                             "connection_user_names_collide"))
+            logins = Counter(k.strip().lower() for k in names)
+            dup_keys = sorted(k for k, n in logins.items() if n > 1)
+            if dup_keys:
+                problems.append(odrl.Problem(f"user_names lists principals twice (case-insensitively): {', '.join(dup_keys)}",
+                                             "connection_user_names_collide", {"principals": ", ".join(dup_keys)}))
+            shared = sorted(v for v, n in Counter(v.strip() for v in names.values()).items() if n > 1)
+            if shared:
+                problems.append(odrl.Problem(f"user_names maps several principals to one NAME: {', '.join(shared)}",
+                                             "connection_user_names_collide", {"principals": ", ".join(shared)}))
         case = connection.get("user_name_case")
         if case is not None and str(case).lower() not in USER_NAME_CASES:
             problems.append(odrl.Problem(f"user_name_case must be one of: {', '.join(USER_NAME_CASES)}",

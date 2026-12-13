@@ -146,9 +146,12 @@ def verify_securable(plan: EntitlementPlan, resolve_object_kind: Any, name: str,
         problem = check(".".join(parts[:depth]))
         if not problem:
             continue
-        severity, code, message = problem
-        if not any(i.code == code and i.message == message for i in plan.issues):
-            plan.issue(severity, code, message, source)
+        severity, message, params = problem
+        if not any(i.message == message for i in plan.issues):
+            if severity == SEVERITY_ERROR:
+                plan.issue(SEVERITY_ERROR, "securable_missing", message, source, params=params)
+            else:
+                plan.issue(SEVERITY_WARNING, "securable_unverified", message, source, params=params)
         return
 
 

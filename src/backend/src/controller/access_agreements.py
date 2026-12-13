@@ -480,9 +480,9 @@ class AgreementService:
             # A grant another policy or Agreement still wants stays, but the ledger must stop crediting the ended
             # Agreement: its expiry and provenance move to what still wants it (#1193 review) — otherwise the
             # other side's expiry or revocation would never find it, and the ended Agreement's longer expiry lived on.
-            from src.controller.access_policy_releases_manager import _key
+            from src.controller.access_policy_releases_manager import _ledger_grant
 
-            ledger = {_key(r): r for r in rm.active_ledger(db, target.key)}
+            ledger = {_ledger_grant(r).key: r for r in rm.active_ledger(db, target.key)}
             removed = {g.key for g in mine("remove") + mine("untrack")}
 
             def credited(g: uc.UCGrant) -> bool:

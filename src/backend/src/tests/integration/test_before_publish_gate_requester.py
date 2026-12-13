@@ -1,0 +1,132 @@
+"""The ``before_publish`` gates of an approved publish request run for its requester (#996).
+
+For products and contracts alike: the gates evaluate as the requester, as if they had
+published the entity themselves, not as the approver who decides the request. With no
+request recorded, the approver publishes it themselves and the gates run for them.
+"""
+import json
+import uuid
+from unittest.mock import MagicMock
+
+import pytest
+
+from src.controller.change_log_manager import change_log_manager
+from src.controller.workflows_manager import WorkflowsManager
+from src.db_models.data_contracts import DataContractDb
+from src.db_models.data_products import DataProductDb
+from src.db_models.process_workflows import ProcessWorkflowDb, WorkflowExecutionDb
+from src.models.process_workflows import (
+    EntityType, ProcessWorkflowCreate, ScopeType, StepType, TriggerType, WorkflowScope,
+    WorkflowStepCreate, WorkflowTrigger,
+)
+
+REQUESTER = 'requester@example.com'
+
+
+def _drop_publish_gates(db):
+    for row in db.query(ProcessWorkflowDb).all():
+        if '"before_publish"' in (row.trigger_config or ''):
+            db.delete(row)
+    db.commit()
+
+
+@pytest.fixture(autouse=True)
+def no_leftover_gates(db_session):
+    _drop_publish_gates(db_session)
+    yield
+    db_session.rollback()
+    _drop_publish_gates(db_session)
+
+
+def _gate(db, entity_type, *, approval=True):
+    """A gate with an approval step, or one that passes at once (``approval=False``: a
+    route's 409 rolls the request's writes back, the gate run included)."""
+    step = WorkflowStepCreate(
+        step_id='sign_off', name='Sign-off', step_type=StepType.APPROVAL,
+        config={'approvers': 'cro@example.com'},
+    ) if approval else WorkflowStepCreate(step_id='ok', name='OK', step_type=StepType.PASS)
+    workflow = WorkflowsManager(db).create_workflow(ProcessWorkflowCreate(
+        name=f'Pre-publish {uuid.uuid4().hex[:6]}',
+        trigger=WorkflowTrigger(type=TriggerType.BEFORE_PUBLISH, entity_types=[entity_type]),
+        scope=WorkflowScope(type=ScopeType.ALL),
+        steps=[step],
+    ))
+    db.commit()
+    return workflow
+
+
+def _gate_user(db, workflow_id):
+    """Who the gate's only run ran for: the trigger context's user and ``triggered_by``."""
+    db.expire_all()
+    (run,) = db.query(WorkflowExecutionDb).filter(
+        WorkflowExecutionDb.workflow_id == workflow_id,
+    ).all()
+    return json.loads(run.trigger_context)['user_email'], run.triggered_by
+
+
+def _product(db):
+    row = DataProductDb(
+        id=str(uuid.uuid4()), name=f'risk-{uuid.uuid4().hex[:6]}', version='1.0.0',
+        status='active', api_version='v1.0.0', kind='DataProduct', publication_scope='none',
+    )
+    db.add(row)
+    db.commit()
+    return row
+
+
+class TestProductPublishRequest:
+    @staticmethod
+    def _handle(client, product_id):
+        return client.post(f'/api/data-products/{product_id}/handle-publish',
+                           json={'approved': True, 'scope': 'organization'})
+
+    def test_the_gates_run_for_the_requester(self, client, db_session):
+        gate = _gate(db_session, EntityType.DATA_PRODUCT, approval=False)
+        product = _product(db_session)
+        change_log_manager.log_change_with_details(
+            db_session, entity_type='data_product', entity_id=product.id,
+            action='publication_requested', username=REQUESTER,
+            details={'scope': 'organization', 'justification': 'Quarterly reporting'},
+        )
+        db_session.commit()
+
+        response = self._handle(client, product.id)
+
+        assert response.status_code == 200, response.text
+        assert response.json()['publication_scope'] == 'organization'
+        assert _gate_user(db_session, gate.id) == (REQUESTER, REQUESTER)
+
+    def test_without_a_request_the_gates_run_for_the_approver(self, client, db_session):
+        gate = _gate(db_session, EntityType.DATA_PRODUCT, approval=False)
+        product = _product(db_session)
+
+        response = self._handle(client, product.id)
+
+        assert response.status_code == 200, response.text
+        assert _gate_user(db_session, gate.id) == ('test_user', 'test_user')
+
+
+class TestContractPublishRequest:
+    def test_the_gates_run_for_the_requester(self, db_session):
+        from src.common.workflow_triggers import PublishBlockedError
+        from src.controller.data_contracts_manager import DataContractsManager
+
+        gate = _gate(db_session, EntityType.DATA_CONTRACT)
+        contract = DataContractDb(
+            id=str(uuid.uuid4()), name=f'c-{uuid.uuid4().hex[:6]}', version='1.0.0',
+            status='active', publication_scope='none',
+        )
+        db_session.add(contract)
+        change_log_manager.log_change_with_details(
+            db_session, entity_type='data_contract', entity_id=contract.id,
+            action='publish_requested', username=REQUESTER,
+            details={'requester_email': REQUESTER, 'requested_scope': 'organization'},
+        )
+        db_session.commit()
+
+        with pytest.raises(PublishBlockedError):
+            DataContractsManager(data_dir=None).handle_publish_response(
+                db_session, MagicMock(), contract.id, 'approver@example.com', 'approve',
+            )
+
+        assert _gate_user(db_session, gate.id) == (REQUESTER, REQUESTER)

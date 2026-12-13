@@ -668,9 +668,17 @@ async def handle_publish_product(
         if scope not in valid_scopes:
             raise HTTPException(status_code=422, detail=f"Invalid scope. Must be one of: {valid_scopes}")
 
-        # Same checks and triggers as set-publication-scope.
+        # Same checks and triggers as set-publication-scope. The before_publish gates
+        # (#996) run for the requester, as if they published it themselves (as for a
+        # contract's publish request); the approver when no request is recorded.
+        requested = change_log_manager.get_changes_for_entity(
+            db, "data_product", product_id, limit=1, action="publication_requested",
+        )
+        requester = (requested[0].username if requested else None) or username
         try:
-            product_db = manager.set_publication_scope(product_id, scope, username, db=db)
+            product_db = manager.set_publication_scope(
+                product_id, scope, username, db=db, gate_user=requester,
+            )
         except ValueError as e:
             raise HTTPException(status_code=409, detail=str(e))
 

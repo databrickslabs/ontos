@@ -145,6 +145,9 @@ class SnowflakeAdapter(TargetAdapter):
         key = target.key if target is not None else ""
         connection = (target.connection if target is not None else None) or {}
         views = {str(v).strip().lower() for v in connection.get("views") or []}
+        # A membership is keyed by the user's Snowflake NAME as rendered now, not by the Ontos login:
+        # when the mapping changes, the old NAME's membership is revoked and the new one granted.
+        user_name = user_name_for(connection)
         acc = uc.GrantAccumulator()
         add = acc.add
         for e in plan.entitlements:
@@ -170,7 +173,7 @@ class SnowflakeAdapter(TargetAdapter):
                 add(role, "database:schemas:future", parts[0], "USAGE", e.expires_at, True, src)
             if user:
                 # Explicit, not implied: Ontos made the derived role, so the membership is revoked with it.
-                add(user, KIND_ROLE, role, PRIV_MEMBER, e.expires_at, False, src)
+                add(user_name(user), KIND_ROLE, role, PRIV_MEMBER, e.expires_at, False, src)
         self._future_precedence(acc, plan)
         if any(_kind(self.native_name(e.securable)) == KIND_TABLE and self.native_name(e.securable) not in views
                for e in plan.entitlements):
@@ -207,6 +210,16 @@ class SnowflakeAdapter(TargetAdapter):
         if names is not None and not (isinstance(names, dict) and all(
                 isinstance(k, str) and isinstance(v, str) and v.strip() for k, v in names.items())):
             problems.append("user_names must map each principal to its Snowflake user NAME (text)")
+        elif isinstance(names, dict):
+            keys = [k.strip().lower() for k in names]
+            dup_keys = sorted({k for k in keys if keys.count(k) > 1})
+            if dup_keys:
+                # Logins match case-insensitively: one of the entries would win silently.
+                problems.append(f"user_names lists principals twice (case-insensitively): {', '.join(dup_keys)}")
+            values = [v.strip() for v in names.values()]
+            shared = sorted({v for v in values if values.count(v) > 1})
+            if shared:
+                problems.append(f"user_names maps several principals to one NAME: {', '.join(shared)}")
         case = connection.get("user_name_case")
         if case is not None and str(case).lower() not in USER_NAME_CASES:
             problems.append(f"user_name_case must be one of: {', '.join(USER_NAME_CASES)}")
@@ -217,7 +230,7 @@ class SnowflakeAdapter(TargetAdapter):
 
     def render_sql(self, diff: uc.GrantDiff, target: Any = None) -> List[str]:
         """Runbook / CI script, fail-safe order: memberships off, revokes, roles, grants, memberships on."""
-        user = user_renderer((target.connection if target is not None else None) or {})
+        user = _quote_user  # memberships carry the rendered NAME (see build)
         out: List[str] = []
         members_off = [g for g in diff.remove if g.securable_type == KIND_ROLE]
         members_on = [g for g in diff.add if g.securable_type == KIND_ROLE]
@@ -249,8 +262,12 @@ def _comment_safe(text: str) -> str:
     return "".join(c if c.isprintable() else "?" for c in text)
 
 
-def user_renderer(connection: Optional[Dict[str, Any]] = None) -> Callable[[str], str]:
-    """``login → quoted Snowflake user NAME`` for a target connection (the map is read once).
+def _quote_user(name: str) -> str:
+    return '"' + name.replace('"', '""') + '"'
+
+
+def user_name_for(connection: Optional[Dict[str, Any]] = None) -> Callable[[str], str]:
+    """``login → Snowflake user NAME`` (unquoted) for a target connection (the map is read once).
 
     The connection's ``user_names`` entry wins (keys matched case-insensitively); else the login
     as Ontos knows it, upper-cased when ``user_name_case`` is ``upper``. Malformed settings are
@@ -264,12 +281,16 @@ def user_renderer(connection: Optional[Dict[str, Any]] = None) -> Callable[[str]
              if isinstance(k, str) and isinstance(v, str) and v.strip()} if isinstance(raw, dict) else {}
     upper = str(connection.get("user_name_case") or "").lower() == "upper"
 
-    def render(login: str) -> str:
-        name = names.get(login.strip().lower())
-        if name is None:
-            name = login.upper() if upper else login
-        return '"' + name.replace('"', '""') + '"'
-    return render
+    def name(login: str) -> str:
+        mapped = names.get(login.strip().lower())
+        return mapped if mapped is not None else (login.upper() if upper else login)
+    return name
+
+
+def user_renderer(connection: Optional[Dict[str, Any]] = None) -> Callable[[str], str]:
+    """``login → quoted Snowflake user NAME`` for a target connection (see :func:`user_name_for`)."""
+    name = user_name_for(connection)
+    return lambda login: _quote_user(name(login))
 
 
 def ident_user(login: str, connection: Optional[Dict[str, Any]] = None) -> str:

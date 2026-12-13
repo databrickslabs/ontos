@@ -54,9 +54,9 @@ def test_user_names_follow_the_target_connection():
     plan = _plan({"permission": [{"target": "snowflake:db.s.t", "action": "read", "assignee": "user:jane@x.com"},
                                  {"target": "snowflake:db.s.t", "action": "read", "assignee": "user:bob@x.com"}]})
     SF.own_plan(plan)
-    diff = uc.diff_grants(SF.build(plan, None), [])
     target = pt.ResolvedTarget(key="sf", label="SF", adapter=SF, connection={
         "user_names": {"Jane@X.com": "Jane.Doe@X.com"}, "user_name_case": "upper"})
+    diff = uc.diff_grants(SF.build(plan, None, target=target), [])
     sql = SF.render_sql(diff, target)
     assert any(s.endswith('TO USER "Jane.Doe@X.com";') for s in sql)  # explicit map wins, case-insensitive key
     assert any(s.endswith('TO USER "BOB@X.COM";') for s in sql)
@@ -163,3 +163,20 @@ def test_platform_scoped_compile_skips_other_platforms_issues():
                             asset_collections={}, directory=lambda: [], owns=SF.owns)
     assert not plan.has_errors and [e.securable for e in plan.entitlements] == ["snowflake:db.s.t"]
     assert plan.elsewhere == {"uc:main.s.t", "uc:main.s"}
+
+
+def test_a_changed_user_mapping_revokes_the_name_the_grant_was_made_to():
+    plan = _plan({"permission": [{"target": "snowflake:db.s.t", "action": "read", "assignee": "user:alice@x.com"}]})
+    SF.own_plan(plan)
+    before = pt.ResolvedTarget(key="sf", label="SF", adapter=SF, connection={})
+    after = pt.ResolvedTarget(key="sf", label="SF", adapter=SF, connection={"user_names": {"alice@x.com": "Alice@X.com"}})
+    ledger = SF.build(plan, None, target=before)
+    sql = SF.render_sql(uc.diff_grants(SF.build(plan, None, target=after), ledger), after)
+    assert any(s.endswith('FROM USER "alice@x.com";') for s in sql)
+    assert any(s.endswith('TO USER "Alice@X.com";') for s in sql)
+
+
+def test_user_names_reject_a_principal_listed_twice_and_several_principals_to_one_name():
+    assert any("twice" in p for p in SF.validate_connection({"user_names": {"Jane@X.com": "J1", "jane@x.com": "J2"}}))
+    assert any("one NAME" in p for p in SF.validate_connection({"user_names": {"a@x.com": "SAME", "b@x.com": "SAME"}}))
+    assert SF.validate_connection({"user_names": {"a@x.com": "A", "b@x.com": "B"}}) == []

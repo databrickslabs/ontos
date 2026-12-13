@@ -19,6 +19,7 @@ class SearchGlossaryTermsTool(BaseTool):
     """Search the knowledge graph for business concepts, terms, and definitions."""
     
     name = "search_glossary_terms"
+    alternative_scopes = ("search:read",)  # #1871
     category = "semantic"
     description = "Search the knowledge graph for business concepts, terms, and definitions from ontologies and taxonomies."
     parameters = {

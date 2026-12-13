@@ -137,19 +137,6 @@
       "primaryDomain": "Primärer Bereich",
       "additionalDomain": "Zusätzlicher Bereich",
       "noneAssigned": "Keine zugewiesen."
-    },
-    "linkedAssets": {
-      "title": "Verknüpfte Assets",
-      "description": "Assets (Datenprodukte, Verträge usw.), die über semantische Beziehungen mit diesem Datenbereich verknüpft sind.",
-      "empty": "Keine verknüpften Assets gefunden",
-      "countBadge": "{{count}} insgesamt",
-      "columns": {
-        "name": "Asset-Name",
-        "type": "Typ",
-        "unknownType": "Unbekannt",
-        "path": "Pfad",
-        "domain": "Bereich"
-      }
     }
   },
   "toasts": {

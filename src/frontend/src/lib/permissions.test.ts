@@ -61,5 +61,23 @@ describe('permissions', () => {
       expect(userHasApprovalPrivilege(ApprovalEntity.CONTRACTS, null, roles, null)).toBe(false);
       expect(userHasApprovalPrivilege(ApprovalEntity.CONTRACTS, undefined, roles, null)).toBe(false);
     });
+
+    it('grants when the role is assigned directly to the user email (case-insensitive, #196/#760)', () => {
+      const byUser: AppRole[] = [
+        role({
+          id: 'by-user',
+          assigned_groups: [],
+          assigned_users: ['Steward@Example.com '],
+          approval_privileges: { [ApprovalEntity.CONTRACTS]: true },
+        }),
+      ];
+      expect(
+        userHasApprovalPrivilege(ApprovalEntity.CONTRACTS, [], byUser, null, 'steward@example.com'),
+      ).toBe(true);
+      expect(
+        userHasApprovalPrivilege(ApprovalEntity.CONTRACTS, [], byUser, null, 'other@example.com'),
+      ).toBe(false);
+      expect(userHasApprovalPrivilege(ApprovalEntity.CONTRACTS, [], byUser, null)).toBe(false);
+    });
   });
 });

@@ -137,19 +137,6 @@
       "primaryDomain": "Dominio principal",
       "additionalDomain": "Dominio adicional",
       "noneAssigned": "Ninguno asignado."
-    },
-    "linkedAssets": {
-      "title": "Activos vinculados",
-      "description": "Activos (productos de datos, contratos, etc.) vinculados a este dominio de datos mediante relaciones semánticas.",
-      "empty": "No se encontraron activos vinculados",
-      "countBadge": "{{count}} en total",
-      "columns": {
-        "name": "Nombre del activo",
-        "type": "Tipo",
-        "unknownType": "Desconocido",
-        "path": "Ruta",
-        "domain": "Dominio"
-      }
     }
   },
   "toasts": {

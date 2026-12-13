@@ -280,7 +280,7 @@ def update_reviewed_asset_status(
 
     try:
         logger.info(f"Updating status for asset ID: {asset_id} in request {request_id} to {asset_update.status}")
-        updated_asset = manager.update_reviewed_asset_status(request_id=request_id, asset_id=asset_id, asset_update=asset_update)
+        updated_asset = manager.update_reviewed_asset_status(request_id=request_id, asset_id=asset_id, update_data=asset_update)
         if updated_asset is None:
             # Distinguish between request not found and asset not found in request
             request_exists = manager.get_review_request(request_id=request_id)

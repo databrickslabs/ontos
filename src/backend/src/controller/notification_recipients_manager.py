@@ -13,7 +13,9 @@ from sqlalchemy.orm import Session
 
 from src.common.api_errors import CodedValueError
 from src.common.compliance_recipient_refs import references, rename_references
-from src.common.notification_audience import ENTITY_DEPENDENT_TOKENS, NotifyAudience, normalized
+from src.common.notification_audience import (
+    ENTITY_DEPENDENT_TOKENS, OWNER_TOKENS, NotifyAudience, normalized,
+)
 from src.common.logging import get_logger
 from src.common.timestamps import utc_now
 from src.db_models.compliance import CompliancePolicyDb
@@ -72,14 +74,19 @@ def _clean_targets(targets: List[str]) -> List[str]:
         target = (raw or '').strip()
         if not target:
             continue
+        key = normalized(target)
         if (
             len(target) > _MAX_TARGET_LENGTH
             or ',' in target
-            or normalized(target) in ENTITY_DEPENDENT_TOKENS
+            # The entity's owners are allowed: admins curate recipients, so one may
+            # reach a group UC owner (the notifier's curated path); the other
+            # entity-dependent tokens name a workflow's people, not an entity's
+            or (key in ENTITY_DEPENDENT_TOKENS and key not in OWNER_TOKENS)
             or target.lower().startswith(('business:', 'recipient:'))
         ):
             raise NotificationRecipientTargetError(
-                f"'{target}' can't be a target: targets are fixed emails, groups or roles",
+                f"'{target}' can't be a target: targets are emails, groups, roles "
+                "or the entity's owners",
                 target=target,
             )
         if target not in cleaned:

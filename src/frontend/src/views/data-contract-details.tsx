@@ -73,6 +73,7 @@ import PublicationScopeBadge from '@/components/common/publication-scope-badge'
 import { DirectCertifyDialog, DirectPublishDialog } from '@/components/common/direct-lifecycle-dialogs'
 import type { CertificationLevel, PublicationScope } from '@/types/lifecycle'
 import { userHasApprovalPrivilege } from '@/lib/permissions'
+import { contractActionVisibility } from '@/lib/action-visibility'
 import { ApprovalEntity } from '@/types/settings'
 import { apiErrorOf, statusChangeErrorText } from '@/lib/status-change-error'
 import { odcsApiVersionErrorText } from '@/lib/odcs-api-version-error'
@@ -316,7 +317,8 @@ export default function DataContractDetails() {
     ApprovalEntity.CONTRACTS,
     userInfo?.groups,
     availableRoles,
-    appliedRoleId
+    appliedRoleId,
+    userInfo?.email
   )
 
   // Computed properties for status-based editability
@@ -326,6 +328,14 @@ export default function DataContractDetails() {
   const isPersonalDraft = contract?.draftOwnerId != null
   // Contract is read-only if it's not editable and not a personal draft
   const isReadOnly = !canEditInPlace
+  // Header actions: status AND the caller's permission (#1730)
+  const contractActions = contractActionVisibility({
+    status: contract?.status,
+    canWrite: canWriteContracts,
+    canApprove: canApproveContractLifecycle,
+    canEditInPlace,
+    isPersonalDraft,
+  })
 
   // View mode state for filtering sections - initialize from localStorage
   const [viewMode, setViewMode] = useState<ViewMode>(() => {
@@ -1774,7 +1784,7 @@ export default function DataContractDetails() {
         </div>
         <div className="flex items-center gap-2">
           {/* Lifecycle actions */}
-          {contract && (['proposed','under_review'].includes((contract.status || '').toLowerCase())) && (
+          {contract && contractActions.approveReject && (
             <>
               <Button size="sm" variant="outline" onClick={handleApprove}>{t('data-contracts:detailsView.header.approve', 'Approve')}</Button>
               <Button size="sm" variant="destructive" onClick={handleReject}>{t('data-contracts:detailsView.header.reject', 'Reject')}</Button>
@@ -1828,25 +1838,25 @@ export default function DataContractDetails() {
             </>
           )}
           {/* Clone for editing (for active+ contracts) */}
-          {!canEditInPlace && !isPersonalDraft && (
+          {contractActions.cloneForEditing && (
             <Button variant="outline" onClick={handleCloneForEditing} size="sm">
               <CopyPlus className="mr-2 h-4 w-4" /> {t('data-contracts:detailsView.header.cloneForEditing', 'Clone for Editing')}
             </Button>
           )}
           {/* Create new version (for any contract) */}
-          {!isPersonalDraft && (
+          {contractActions.newVersion && (
             <Button variant="outline" onClick={handleCreateNewVersion} size="sm">
               <CopyPlus className="mr-2 h-4 w-4" /> {t('data-contracts:detailsView.header.createNewVersion', 'Create New Version')}
             </Button>
           )}
           {/* Edit metadata only if editable */}
-          {canEditInPlace && (
+          {contractActions.editMetadata && (
             <Button variant="outline" onClick={() => setIsBasicFormOpen(true)} size="sm">
               <Pencil className="mr-2 h-4 w-4" /> {t('data-contracts:detailsView.header.editMetadata', 'Edit Metadata')}
             </Button>
           )}
           <Button variant="outline" onClick={exportOdcs} size="sm"><Download className="mr-2 h-4 w-4" /> {t('data-contracts:detailsView.header.exportOdcs', 'Export ODCS')}</Button>
-          {canEditInPlace && (
+          {contractActions.delete && (
             <Button variant="destructive" onClick={handleDelete} size="sm"><Trash2 className="mr-2 h-4 w-4" /> {t('common:actions.delete', 'Delete')}</Button>
           )}
         </div>

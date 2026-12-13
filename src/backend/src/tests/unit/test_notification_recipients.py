@@ -202,13 +202,40 @@ class TestAudience:
                                feature_permissions=json.dumps({'compliance': 'Admin'}))
         db_session.add(team_admin)
         db_session.flush()
-        member = SimpleNamespace(member_type='user', member_identifier='member@example.com',
-                                 app_role_override=team_admin.name)
-        team = SimpleNamespace(members=[member])
-        with patch('src.controller.teams_manager.TeamsManager.get_team_rows_for_user', return_value=[team]):
+        with patch('src.common.notification_audience._team_override_rows',
+                   return_value=_team_override_rows_for('member@example.com', team_admin)):
             audience = audience_for(db_session, 'member@example.com', [])
         assert audience.is_admin
         assert violations(db_session, "Anyone Else", audience) == []
+
+    def test_a_team_role_allows_its_recipients_by_role_id(self, db_session, roles):
+        # Recipients allow role ids; the team override counts as the role's id, whether
+        # overrides are stored by id (#1453) or by name
+        _recipient(db_session, 'Privacy', [roles['security']])
+        with patch('src.common.notification_audience._team_override_rows',
+                   return_value=_team_override_rows_for('member@example.com', roles['security'])):
+            audience = audience_for(db_session, 'member@example.com', [])
+        assert str(roles['security'].id) in audience.role_ids
+        assert violations(db_session, "recipient:Privacy", audience) == []
+
+    def test_a_team_override_stored_in_the_database_makes_an_admin(self, db_session, roles):
+        # No patch: the team entry is read through this tree's TeamsManager (by role id after
+        # #1453, by role name before)
+        from src.db_models.teams import TeamDb, TeamMemberDb
+
+        team_admin = AppRoleDb(name=f'NR Team Admin {uuid.uuid4().hex[:8]}', assigned_groups=json.dumps([]),
+                               feature_permissions=json.dumps({'compliance': 'Admin'}))
+        team = TeamDb(name=f'nr-team-{uuid.uuid4().hex[:8]}', created_by='test', updated_by='test')
+        db_session.add_all([team_admin, team])
+        db_session.flush()
+        override = ({'app_role_override_id': str(team_admin.id)} if hasattr(TeamMemberDb, 'app_role_override_id')
+                    else {'app_role_override': team_admin.name})
+        db_session.add(TeamMemberDb(team_id=team.id, member_type='user', member_identifier='member@example.com',
+                                    added_by='test', **override))
+        db_session.flush()
+        audience = audience_for(db_session, 'member@example.com', [])
+        assert audience.is_admin
+        assert str(team_admin.id) in audience.role_ids
 
     def test_self_is_matched_without_case(self, db_session, roles):
         assert violations(db_session, "Self", _steward(db_session)) == []
@@ -224,6 +251,40 @@ class TestAudience:
         db_session.flush()
         audience = audience_for(db_session, 'by-email@example.com', [])
         assert audience.role_ids == frozenset({str(roles['steward'].id)})
+
+
+def _team_override_rows_for(email: str, role: AppRoleDb) -> list:
+    """A user's team entry overriding to ``role``, in the shape this tree's
+    ``team_role_overrides`` reads: member entries with a role id once overrides are stored
+    by id (#1453, ``get_role_override_members_for_user``), team rows with members before."""
+    from src.controller.teams_manager import TeamsManager
+
+    member = SimpleNamespace(member_type='user', member_identifier=email,
+                             app_role_override=role.name, app_role_override_id=str(role.id))
+    if hasattr(TeamsManager, 'get_role_override_members_for_user'):
+        return [member]
+    return [SimpleNamespace(members=[member])]
+
+
+class TestTeamOverrideLookup:
+    """``_team_override_rows`` uses the lookup this tree's TeamsManager has (#1453 renamed it)."""
+
+    def test_member_entries_when_overrides_are_stored_by_id(self):
+        from src.common.notification_audience import _team_override_rows
+
+        manager = MagicMock(spec=['get_role_override_members_for_user', 'get_team_rows_for_user'])
+        manager.get_role_override_members_for_user.return_value = ['member-row']
+        assert _team_override_rows(manager, 'db', 'u@example.com', ['g']) == ['member-row']
+        manager.get_role_override_members_for_user.assert_called_once_with('db', 'u@example.com', ['g'])
+        manager.get_team_rows_for_user.assert_not_called()
+
+    def test_team_rows_before_that(self):
+        from src.common.notification_audience import _team_override_rows
+
+        manager = MagicMock(spec=['get_team_rows_for_user'])
+        manager.get_team_rows_for_user.return_value = ['team-row']
+        assert _team_override_rows(manager, 'db', 'u@example.com', ['g']) == ['team-row']
+        manager.get_team_rows_for_user.assert_called_once_with('db', 'u@example.com', ['g'])
 
 
 # --- Run time -------------------------------------------------------------
@@ -262,6 +323,18 @@ class TestRunTime:
         assert db_session.query(NotificationDb).count() == 0
         results = [r for r in run.results if r.details_json]
         assert json.loads(results[0].details_json)['actions'][0]['code'] == 'notify_recipient_not_allowed'
+
+    def test_a_failed_audience_lookup_fails_only_the_notify_actions(self, db_session, roles):
+        # The run carries on: the rule is checked and only NOTIFY keeps the empty audience
+        policy = _policy(db_session, _rule('group:Anyone Else'), author_email='boss@example.com',
+                         author_groups=(ADMIN_GROUP,))
+        with patch('src.controller.compliance_manager.audience_for', side_effect=RuntimeError('boom')):
+            run = _run(db_session, policy)
+
+        assert run.status == 'succeeded'
+        assert db_session.query(NotificationDb).count() == 0
+        results = [r for r in run.results if r.details_json]
+        assert json.loads(results[0].details_json)['actions'][0]['code'] == 'notify_target_not_allowed'
 
     def test_a_disabled_recipient_fails_with_a_reason(self, db_session, roles):
         _recipient(db_session, 'Data Stewards', [roles['steward']], is_active=False)
@@ -497,10 +570,11 @@ class TestRecipientRoutes:
         names = [r['name'] for r in http.client.get('/api/compliance/notification-recipients/available').json()]
         assert names == ['Data Stewards']
 
-    def test_a_target_that_depends_on_the_entity_is_refused(self, db_session):
+    def test_a_target_that_depends_on_the_run_is_refused(self, db_session):
+        # The entity's owners may be targets (admins curate recipients); a run's people may not
         with pytest.raises(NotificationRecipientTargetError):
             NotificationRecipientsManager().create(
-                db_session, NotificationRecipientCreate(name='Owners', targets=['entity_owner']), username='admin',
+                db_session, NotificationRecipientCreate(name='Requesters', targets=['requester']), username='admin',
             )
 
     def test_names_are_unique_without_case_and_safe_for_the_dsl(self, db_session):
@@ -526,7 +600,7 @@ class TestRecipientRoutes:
         created = manager.create(db_session, NotificationRecipientCreate(name='Privacy', targets=['x@example.com']), username='a')
         with pytest.raises(NotificationRecipientTargetError):
             manager.update(
-                db_session, created.id, NotificationRecipientUpdate(name='Renamed', targets=['owner'], is_active=False),
+                db_session, created.id, NotificationRecipientUpdate(name='Renamed', targets=['requester'], is_active=False),
                 username='b',
             )
         # Validation runs before any attribute is set, so the row is untouched even before a rollback

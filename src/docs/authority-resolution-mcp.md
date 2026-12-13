@@ -10,7 +10,7 @@ For what the verdicts mean and how ARs are authored, read the [Authority Resolut
 
 | Tool | Scope | Feature level | Purpose |
 |------|-------|---------------|---------|
-| `resolve_authority` | `authority:read` | Read-only | Resolve a decision against one AR. |
+| `resolve_authority` | `authority:read` or `authority:use` | Read-only (self only); Use to resolve for others and record | Resolve a decision against one AR. |
 | `find_authority_for_concept` | `authority:read` | Read-only | Find which AR governs a decision about a business concept. |
 | `get_authority_relation` | `authority:read` | Read-only | Fetch one AR: status, maturity, DNA-Coefficient, affirmations. |
 | `compute_dna_coefficient` | `authority:write` | Read-write | Recompute the DNA-Coefficient of an AR from its evidence. |
@@ -68,7 +68,7 @@ Response (abridged; the fields below are the ones a caller acts on):
 }
 ```
 
-`fact_gaps` lists why a fact a rule read could not be read (`no_schema`, `no_identity`, `identity_unverified`, `no_entitlement`, `no_role`, `read_failed`). A denial caused by such a gap is explained by these codes. Who sees what: the codes about the person (`no_identity`, `identity_unverified`, `no_entitlement`, `no_role`) and the reason of a check that read that person's facts go only to a caller with Read-write, or to the person the request names (`actor_identity` is the caller). Anyone else gets those codes left out and a generic reason, so a Read-only caller can't probe another person's identity link or entitlement; `no_schema` and `read_failed` stay visible, because they are about the AR's setup. The verdict itself is always returned, and the recorded decision keeps everything. `reads_facts` in the result (and on each prerequisite hop) says whether a person's facts were read.
+`fact_gaps` lists why a fact a rule read could not be read (`no_schema`, `no_identity`, `identity_unverified`, `no_entitlement`, `no_role`, `read_failed`). A denial caused by such a gap is explained by these codes. Who sees what: the codes about the person (`no_identity`, `identity_unverified`, `no_entitlement`, `no_role`) and the reason of a check that read that person's facts go only to a caller with Use, or to the person the request names (`actor_identity` is the caller). Anyone else gets those codes left out and a generic reason, so a Read-only caller can't probe another person's identity link or entitlement; `no_schema` and `read_failed` stay visible, because they are about the AR's setup. The verdict itself is always returned, and the recorded decision keeps everything. `reads_facts` in the result (and on each prerequisite hop) says whether a person's facts were read.
 
 Whether a decision was recorded is not in the body. A recorded resolve appears in the AR's decision list (`GET /api/authority/relations/{relation_id}/decisions`).
 
@@ -120,23 +120,24 @@ Re-evaluates the AR's criteria against the observed decisions in its evidence sl
 An MCP token carries scopes. Matching is exact: a token's scope list must contain the tool's scope, or `*`, or the wildcard `<prefix>:*`. `authority:write` does **not** imply `authority:read`.
 
 - `authority:read` lets a token call the three read tools.
-- `authority:write` lets a token call `compute_dna_coefficient`.
-- `authority:*` includes both.
+- `authority:use` lets a token call `resolve_authority` and record its decisions (with the Use level). It does not need `authority:read`.
+- `authority:write` lets a token call `compute_dna_coefficient` and record resolves.
+- `authority:*` includes all of these.
 - `*` includes everything.
 
-Scopes only narrow what a token may do. The user behind the token also needs the feature level (Read-only for the read tools, Read-write for the write tool). See the [Permissions section](/user-docs/authority-resolution-guide#permissions) of the guide.
+Scopes only narrow what a token may do. The user behind the token also needs the feature level (Read-only for the read tools, Use to resolve for others or record, Read-write for the write tool). See the [Permissions section](/user-docs/authority-resolution-guide#permissions) of the guide.
 
 ## Recording a decision
 
 `resolve_authority` returns a verdict for every caller. It **records** the decision (a row in the decision log) only when all three hold:
 
-1. The token can call the tool: it has `authority:read`, `authority:*` or `*`.
-2. The token allows writes: no token restriction (Ask Ontos), or the token has `authority:write`, `authority:*` or `*`.
-3. The user has **Read-write** on `authority-resolution`.
+1. The token can call the tool: it has `authority:read`, `authority:use`, `authority:*` or `*`.
+2. The token allows recording: no token restriction (Ask Ontos), or the token has `authority:use`, `authority:write`, `authority:*` or `*`.
+3. The user has **Use** on `authority-resolution` (Read-write includes it).
 
-So a recorded resolve needs `authority:read` **and** `authority:write` (or `authority:*`, or `*`), plus the Read-write level. A read-scoped token never records, even for a Read-write user.
+So a recorded resolve needs a token that can record (`authority:use` or `authority:write`, or `authority:*`, or `*`) and the Use level. A read-scoped token never records, even for a user with Use or Read-write.
 
-A read-scoped token never records, even for a user with Read-write. A read-only caller gets the verdict without a record. A caller can also pass `record=false` on the REST route to get a verdict without a row.
+A read-only caller resolves only as itself: `actor_identity` must be the caller (a blank one means the caller, matched by email or username). A read-only caller gets the verdict without a record, and naming anyone else is refused with a 403 that names the required level Use. A caller can also pass `record=false` on the REST route to get a verdict without a row.
 
 ## Identity
 

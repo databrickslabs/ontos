@@ -72,6 +72,8 @@ def _clean_targets(targets: List[str]) -> List[str]:
             # entity-dependent tokens name a workflow's people, not an entity's
             or (key in ENTITY_DEPENDENT_TOKENS and key not in OWNER_TOKENS)
             or target.lower().startswith(('business:', 'recipient:'))
+            # A prefix without a name resolves to nobody at run time
+            or (target.lower().startswith(('group:', 'user:')) and not target.split(':', 1)[1].strip())
         ):
             raise NotificationRecipientTargetError(
                 f"'{target}' can't be a target: targets are emails, groups, roles "

@@ -394,6 +394,11 @@ def viewer_run_fields(run: ComplianceRunDb, counts: Dict[str, int]) -> Dict[str,
     }
 
 
+# The fields a YAML load writes that re-author a policy when they change (the API's
+# _POLICY_FIELDS, without failure_message, which the load doesn't write)
+_YAML_AUTHORED_FIELDS = ('name', 'description', 'rule', 'category', 'severity', 'is_active')
+
+
 def _notify_audience_of(db: Session, policy) -> Optional[NotifyAudience]:
     """The NOTIFY audience of ``policy``'s author, or None when it can't be resolved.
 
@@ -446,8 +451,10 @@ class ComplianceManager:
                 # Upsert by id
                 existing = db.get(CompliancePolicyDb, str(model.id))
                 if existing:
-                    if existing.rule != model.rule:
-                        # The new rule has no recorded author; its NOTIFY targets are refused until one saves it
+                    if any(getattr(existing, f) != getattr(model, f) for f in _YAML_AUTHORED_FIELDS):
+                        # The changed policy has no recorded author (as for a save through the API,
+                        # whose notifications these fields title); its NOTIFY targets are refused
+                        # until one saves it
                         existing.rule_author_email = None
                         existing.rule_author_groups = None
                     existing.name = model.name

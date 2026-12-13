@@ -151,3 +151,43 @@ def test_the_audience_read_in_its_own_session_lets_an_admin_notify(pg):
         db.commit()
     with pg() as other:
         assert [n.recipient for n in other.query(NotificationDb).all()] == ['ops@example.com']
+
+
+@pytest.mark.parametrize('failing_call', [1, 2], ids=['checking-the-target', 'resolving-the-recipient'])
+def test_a_db_error_in_a_recipient_lookup_leaves_the_run_session_usable(pg, failing_call):
+    """The run-time lookups of a Notification Recipient (the target check, then its
+    resolution) run in savepoints: a failed query fails that NOTIFY, the run finishes."""
+    from src.db_models.notification_recipients import NotificationRecipientDb
+    from src.repositories.notification_recipient_repository import notification_recipient_repo
+
+    policy_id = _seed(pg)
+    with pg() as db:
+        db.add(NotificationRecipientDb(
+            id=str(uuid.uuid4()), name='Ops', targets=json.dumps(['ops@example.com']),
+            allowed_role_ids='[]', is_active=True,
+        ))
+        db.get(CompliancePolicyDb, policy_id).rule = RULE.replace(
+            "'ops@example.com'", "'recipient:Ops'")
+        db.commit()
+
+    real = notification_recipient_repo.get_by_name
+    calls = []
+
+    def get_by_name(db, name):
+        calls.append(name)
+        if len(calls) == failing_call:
+            db.execute(text('SELECT * FROM no_such_table_for_the_recipient'))
+        return real(db, name)
+
+    with pg() as db:
+        with patch.object(notification_recipient_repo, 'get_by_name', side_effect=get_by_name):
+            run = _run(db, policy_id)
+
+        assert run.status == 'succeeded'
+        assert (run.failure_count, run.success_count) == (2, 0)
+        assert db.execute(text('SELECT 1')).scalar() == 1
+        actions = _actions(run)
+        assert len(actions) == 2
+        # The entity whose lookup failed fails its NOTIFY; the run carries on
+        assert not actions[0]['success']
+        db.commit()

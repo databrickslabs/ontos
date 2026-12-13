@@ -947,6 +947,12 @@ def _notify_recipients(parser: Parser) -> str:
             name = parser.advance().value
         else:
             name = parser.expect(TokenType.IDENTIFIER).value
+            if parser.current().type == TokenType.DOT:
+                # recipient:team.a would name 'team' and drop the rest
+                raise parser.error(
+                    "Quote a recipient name that isn't one word of letters, digits and "
+                    "underscores: recipient:'name'"
+                )
         if not name.strip():
             raise parser.error("Recipient name must not be empty")
         return f'recipient:{name.strip()}'

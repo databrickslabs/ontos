@@ -138,8 +138,27 @@ def _author(current_user) -> tuple:
 _POLICY_FIELDS = ('name', 'description', 'failure_message', 'rule', 'is_active', 'severity', 'category')
 
 
+# What the edit form sends for a column stored empty (NULL): '' for the texts, and its
+# defaults for the selects (compliance-policy-details.tsx)
+_FORM_DEFAULTS = {'category': 'general', 'severity': 'medium'}
+
+
+def _unchanged(field: str, stored, sent) -> bool:
+    """Whether the form's value ``sent`` is the stored value, an empty one shown as the form shows it."""
+    if stored == sent:
+        return True
+    if stored not in (None, ''):
+        return False
+    if sent in (None, ''):
+        return True
+    default = _FORM_DEFAULTS.get(field)
+    return default is not None and isinstance(sent, str) and sent.lower() == default
+
+
 def _policy_changed(existing, policy: CompliancePolicy) -> bool:
-    return any(getattr(existing, field) != getattr(policy, field) for field in _POLICY_FIELDS)
+    return not all(
+        _unchanged(field, getattr(existing, field), getattr(policy, field)) for field in _POLICY_FIELDS
+    )
 
 
 class LlmCheckAdminRequiredError(CodedValueError):

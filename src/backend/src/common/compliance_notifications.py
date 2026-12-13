@@ -312,7 +312,9 @@ class ComplianceRunNotifier:
         key = f'{RECIPIENT_PREFIX}{name.strip().lower()}'
         if key in self._cache:
             return self._cache[key]
-        recipient = notification_recipient_repo.get_by_name(self._db, name)
+        # A failed lookup must not abort the run's transaction (Postgres)
+        with self._db.begin_nested():
+            recipient = notification_recipient_repo.get_by_name(self._db, name)
         if recipient is None:
             raise ActionError(
                 'notify_recipient_not_found', f"Notification recipient '{name}' does not exist", recipient=name,
@@ -382,7 +384,9 @@ class ComplianceRunNotifier:
                 "NOTIFY skipped: the permissions of the policy's author couldn't be read in this run",
             )
         if recipients not in self._checked:
-            self._checked[recipients] = violations(self._db, recipients, self._audience)
+            # Reads the recipients: a failed lookup must not abort the run's transaction (Postgres)
+            with self._db.begin_nested():
+                self._checked[recipients] = violations(self._db, recipients, self._audience)
         for code, _target, params in self._checked[recipients]:
             raise ActionError(code, violation_text(code, params), **params)
         resolved = self._resolve(recipients, context)

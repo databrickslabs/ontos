@@ -1613,13 +1613,15 @@ async def test_find_authority_for_concept_tool(db_session):
     from unittest.mock import MagicMock
     from src.controller.authority_resolution_manager import AuthorityResolutionManager
     from src.tools.authority_resolution import FindAuthorityForConceptTool
-    from src.tools.base import ToolContext
+    from src.common.features import FeatureAccessLevel
+    from src.tools.base import ToolCaller, ToolContext
 
     mgr = AuthorityResolutionManager()
     _concept_ar(mgr, db_session, slug="tool-tp")
     db_session.commit()
     tool = FindAuthorityForConceptTool()
-    ctx = ToolContext(db=db_session, settings=MagicMock())
+    caller = ToolCaller(email="u@x", auth_path="test", permissions={"authority-resolution": FeatureAccessLevel.READ_ONLY})
+    ctx = ToolContext(db=db_session, settings=MagicMock(), caller=caller)
     ok = await tool.execute(ctx, concept_iri=TP_IRI, context={"market": "DE"})
     assert ok.success and ok.data["resolved"] == "tool-tp"
     missing = await tool.execute(ctx)

@@ -24,6 +24,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 from sqlalchemy.orm import Session
 
 from src.common.api_errors import CodedValueError, client_failure
+from src.common.features import FeatureAccessLevel
 from src.common.review_access import AUTHORITY_RELATION_FQN_PREFIX, authority_relation_fqn
 from src.common.timestamps import utc_now
 from src.common.logging import get_logger
@@ -342,6 +343,43 @@ def principal_matches(principal: Optional[str], principal_type: Optional[str], u
         return any(str(g).strip().casefold() == want for g in (getattr(user, "groups", None) or []))
     ids = {getattr(user, k, None) for k in ("email", "username", "user")}
     return any(i and str(i).strip().casefold() == want for i in ids)
+
+
+def caller_identity(caller: Any) -> Optional[str]:
+    """The identity a caller acts under: the email, else the username, else the user name."""
+    for key in ("email", "username", "user"):
+        value = getattr(caller, key, None)
+        if value and str(value).strip():
+            return str(value).strip()
+    return None
+
+
+def resolve_actor(caller: Any, actor: Any, *, may_use: bool) -> Optional[str]:
+    """The actor a resolve, test or concept lookup acts for (#1294 round 2).
+
+    A non-text actor is refused (coded). A caller with Use may name anyone and a blank actor
+    stays as given. Any other caller resolves only as themselves: a blank actor becomes the
+    caller's identity (email, else username), and a named actor must be the caller, matched
+    case-insensitively on email or username; the canonical identity comes back. Naming anyone
+    else raises AuthorityPermissionError naming the level Use.
+    """
+    if actor is not None and not isinstance(actor, str):
+        raise AuthorityInvalidError("The actor identity must be text.", field="actor_identity")
+    if may_use:
+        return actor
+    me = caller_identity(caller)
+    if me is None:
+        raise AuthorityPermissionError(
+            "Resolving as a caller needs an identity; this caller has none.",
+            required_level=FeatureAccessLevel.USE.value,
+        )
+    named = (actor or "").strip()
+    if named and not principal_matches(named, "user", caller):
+        raise AuthorityPermissionError(
+            "Resolving for someone else needs the Use level on Authority Resolution.",
+            required_level=FeatureAccessLevel.USE.value,
+        )
+    return me
 
 
 @dataclass

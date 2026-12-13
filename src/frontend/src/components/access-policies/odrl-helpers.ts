@@ -6,6 +6,8 @@ import type { OdrlConstraint, OdrlRef, OdrlRule, OdrlRules, RuleKind } from '@/t
 import { ASSET_COLLECTION_IRI_PREFIX, AUDIENCE_IRI_PREFIX } from '@/types/access-policy';
 
 export const RULE_KINDS: RuleKind[] = ['permission', 'prohibition', 'obligation'];
+// The explicit assignee for "every party": a permission without one grants nobody (the backend rejects it).
+export const EVERYONE_REF = 'everyone';
 export const LIST_OPERATORS = ['isAnyOf', 'isAllOf', 'isNoneOf'];
 
 /** Actions offered for data rules vs. duty/obligation rules. */
@@ -91,14 +93,15 @@ export function rulesToForm(rules: OdrlRules | undefined): FormRule[] | null {
       if (subs?.some((d) => d.constraint?.length || d.target || d.assignee || d.assigner || d.consequence?.length || d.uid)) return null;
       const target = (r.target as string) || '';
       const assignee = (r.assignee as string) || '';
+      const everyone = !assignee || assignee.trim().toLowerCase() === EVERYONE_REF;
       out.push({
         key: newRuleKey(),
         kind,
         action: r.action || '',
         targetMode: target.startsWith(ASSET_COLLECTION_IRI_PREFIX) ? 'collection' : 'asset',
         target,
-        assigneeMode: !assignee ? 'everyone' : assignee.startsWith(AUDIENCE_IRI_PREFIX) ? 'audience' : 'principal',
-        assignee,
+        assigneeMode: everyone ? 'everyone' : assignee.startsWith(AUDIENCE_IRI_PREFIX) ? 'audience' : 'principal',
+        assignee: everyone ? '' : assignee,
         constraints,
         duties: (subs || []).map((d) => d.action || '').filter(Boolean),
         uid: r.uid,
@@ -114,7 +117,8 @@ export function formToRules(rules: FormRule[]): OdrlRules {
     const rule: OdrlRule = { action: r.action };
     if (r.uid) rule.uid = r.uid;
     if (r.target.trim()) rule.target = r.target.trim();
-    if (r.assigneeMode !== 'everyone' && r.assignee.trim()) rule.assignee = r.assignee.trim();
+    if (r.assigneeMode === 'everyone') rule.assignee = EVERYONE_REF;
+    else if (r.assignee.trim()) rule.assignee = r.assignee.trim();
     const cons = r.constraints.filter((c) => c.leftOperand && c.value.trim()).map(formToConstraint);
     if (cons.length) rule.constraint = cons;
     if (r.duties.length) {

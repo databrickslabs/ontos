@@ -140,6 +140,12 @@ OPERATORS: Dict[str, str] = {
     "isAllOf": "is all of", "isAnyOf": "is any of", "isNoneOf": "is none of",
 }
 
+# The explicit assignee for "every party". A permission must name its assignee: an omitted one
+# grants nobody (an Offer is exempt: its terms name nobody). A prohibition without one denies everyone.
+EVERYONE_REF = "everyone"
+# Set-valued operators: an empty right operand can't be satisfied (it would match every value).
+SET_OPERATORS = ("isAllOf", "isAnyOf", "isNoneOf", "hasPart", "isPartOf")
+
 
 def profile_vocabulary() -> Dict[str, Any]:
     """The Ontos ODRL profile as a JSON-friendly dict (for the UI and MCP)."""
@@ -420,6 +426,8 @@ def _validate_constraint(c: Dict[str, Any], path: str, issues: List[Issue], subj
         issues.append(Issue("error", path, "Constraint is missing operator"))
     elif op not in OPERATORS:
         issues.append(Issue("error", path, f"Unknown operator '{op}'"))
+    elif op in SET_OPERATORS and "rightOperand" in c and not _as_list(c.get("rightOperand")):
+        issues.append(Issue("error", path, f"'{op}' needs at least one value"))
     has_ro, has_ref = "rightOperand" in c, "rightOperandReference" in c
     if has_ro == has_ref:
         issues.append(Issue("error", path, "Constraint needs exactly one of rightOperand / rightOperandReference"))
@@ -441,6 +449,14 @@ def _validate_ref(ref: Any, path: str, kind: str, issues: List[Issue],
             issues.append(Issue("error", path, f"Unknown {kind} collection source '{ref['source']}'"))
         for i, c in enumerate(ref.get("refinement") or []):
             _validate_constraint(c, f"{path}.refinement[{i}]", issues, "party" if kind == "party" else "asset")
+
+
+def _has_wildcard(target: Any) -> bool:
+    if isinstance(target, str):
+        return "*" in target
+    if isinstance(target, list):
+        return any(_has_wildcard(t) for t in target)
+    return False
 
 
 def validate_policy(
@@ -474,6 +490,12 @@ def validate_policy(
             issues.append(Issue("error", f"{path}.assigner", f"An {norm['type']} needs an assigner on every rule"))
         if norm["type"] == "Agreement" and kind != "duty" and r.get("assignee") is None:
             issues.append(Issue("error", f"{path}.assignee", "An Agreement needs an assignee on every rule"))
+        elif norm["type"] != "Offer" and kind == "permission" and r.get("assignee") is None:
+            issues.append(Issue("error", f"{path}.assignee",
+                                f"A permission needs an assignee (use '{EVERYONE_REF}' to grant every party)"))
+        if kind == "prohibition" and _has_wildcard(r.get("target")):
+            issues.append(Issue("error", f"{path}.target",
+                                "Prohibition targets can't use wildcards — name the securable or an asset collection"))
         _validate_ref(r.get("target"), f"{path}.target", "asset", issues, known_asset)
         _validate_ref(r.get("assignee"), f"{path}.assignee", "party", issues, known_party)
         _validate_ref(r.get("assigner"), f"{path}.assigner", "party", issues, None)
@@ -568,8 +590,9 @@ def compare(left: Any, operator: str, right: Any) -> bool:
         return bool(rs) and rs <= ls
     if operator == "isNoneOf":
         return not (ls & rs)
-    if operator in ("hasPart",):
-        return rs <= ls
+    if operator == "hasPart":
+        # "has all of nothing" would hold for every value: an empty list never matches.
+        return bool(rs) and rs <= ls
     if operator in ("isPartOf",):
         return bool(ls) and ls <= rs
     if operator in ("gt", "gteq", "lt", "lteq"):
@@ -685,7 +708,9 @@ class Resolver:
     def party_matches(self, ref: Any, req: AccessRequest, trail: List[str], depth: int = 0,
                       fail_closed: bool = False) -> bool:
         if ref is None:
-            return True  # No assignee: the rule applies to every party.
+            return True  # No assignee: a prohibition or an Offer applies to every party (evaluate skips permissions).
+        if isinstance(ref, str) and ref.strip().lower() == EVERYONE_REF:
+            return True
         if depth > 8:
             return False
         if isinstance(ref, dict):
@@ -878,6 +903,8 @@ def evaluate(
                 fail_closed = kind == "prohibition"
                 if not resolver.asset_matches(rule.get("target"), request, trail, fail_closed=fail_closed):
                     continue
+                if kind == "permission" and rule.get("assignee") is None and not is_offer:
+                    continue  # No assignee: an authoring gap (a validation error), never "everyone".
                 if not resolver.party_matches(rule.get("assignee"), request, trail, fail_closed=fail_closed):
                     continue
                 cons = list(rule.get("constraint") or []) + list(rule.get("action_refinement") or [])

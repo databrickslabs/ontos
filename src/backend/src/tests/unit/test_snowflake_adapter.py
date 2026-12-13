@@ -1,10 +1,64 @@
 """Snowflake target adapter (P4b): roles for principals, ALL + FUTURE grants for containers."""
+import dataclasses
+import pytest
+
 from src.common import policy_targets as pt
 from src.common import snowflake_policy_adapter as sf
 from src.common import uc_policy_adapter as uc
 from src.common.odrl_compiler import PolicyInput, compile_policies
 
-SF = pt.get_adapter("snowflake")
+SF = sf.SnowflakeAdapter()
+
+
+@pytest.fixture(autouse=True)
+def _snowflake_enabled(monkeypatch):
+    """Snowflake is experimental in the beta (off by default): these tests exercise it."""
+    from src.common.config import get_settings
+    monkeypatch.setattr(get_settings(), "ACCESS_POLICIES_SNOWFLAKE_ENABLED", True, raising=False)
+
+
+def test_off_by_default_the_registry_stays_ungated_and_only_creating_a_target_is_blocked(monkeypatch):
+    from src.common.config import get_settings
+    monkeypatch.setattr(get_settings(), "ACCESS_POLICIES_SNOWFLAKE_ENABLED", False, raising=False)
+    assert pt.get_adapter("snowflake") is not None and "snowflake" in [a.system for a in pt.adapters()]
+    assert pt.adapter_for_ref("snowflake:db.s.t") is not None
+    assert "experimental" in pt.disabled_reason("snowflake")
+    assert "experimental" in pt.system_problem("snowflake")
+    assert pt.system_problem("snowflake", check_enabled=False) is None
+    assert pt.system_problem("nope").startswith("Unknown system 'nope' (available: ")
+    assert pt.get_adapter("uc") is not None and pt.disabled_reason("uc") is None
+
+
+def test_off_by_default_the_snowflake_compile_still_builds_its_own_refs(monkeypatch):
+    from src.common.config import get_settings
+    monkeypatch.setattr(get_settings(), "ACCESS_POLICIES_SNOWFLAKE_ENABLED", False, raising=False)
+    plan = _plan({"permission": [{"target": "snowflake:db.s.t", "action": "read", "assignee": "group:g"}]})
+    grants = pt.get_adapter("snowflake").build(plan, [])
+    assert "db.s.t" in {g.securable_name for g in grants}
+    # The Unity Catalog compile drops the Snowflake refs.
+    plan = _plan({"permission": [{"target": "snowflake:db.s.t", "action": "read", "assignee": "group:g"}]})
+    pt.get_adapter("uc").own_plan(plan)
+    assert plan.entitlements == []
+
+
+@pytest.mark.parametrize("raw,on", [("true", True), ("TRUE", True), ("1", True), ("yes", True), ("On", True),
+                                    ("t", True), ("y", True), ("enabled", False), ("2", False), ("", False)])
+def test_settings_not_initialised_fallback_parses_the_env_like_pydantic(monkeypatch, raw, on):
+    import src.common.config as cfg
+
+    def not_initialised():
+        raise RuntimeError("settings not initialised")
+
+    monkeypatch.setattr(cfg, "get_settings", not_initialised)
+    monkeypatch.setenv("ACCESS_POLICIES_SNOWFLAKE_ENABLED", raw)
+    assert pt.adapter_enabled("snowflake") is on
+
+
+def test_role_and_user_identifiers_are_quoted_and_escaped():
+    from src.common.snowflake_policy_adapter import _quote_user, ident_role
+    assert ident_role("eu.analysts") == '"EU.ANALYSTS"'
+    assert _quote_user("a@x.com") == '"a@x.com"'  # a NAME is kept as mapped, case included
+    assert ident_role('we"ird') == '"WE""IRD"' and _quote_user('we"ird') == '"we""ird"'
 
 
 def _plan(rules, policy_type="Set"):
@@ -60,7 +114,7 @@ def test_user_names_follow_the_target_connection():
     sql = SF.render_sql(diff, target)
     assert any(s.endswith('TO USER "Jane.Doe@X.com";') for s in sql)  # explicit map wins, case-insensitive key
     assert any(s.endswith('TO USER "BOB@X.COM";') for s in sql)
-    assert sf.ident_user('a"b') == '"a""b"'
+    assert sf._quote_user('a"b') == '"a""b"'
     assert '--   "Jane.Doe@X.com"' in sql  # the check names what the script grants to
 
 
@@ -78,7 +132,7 @@ def test_connection_settings_are_validated_and_malformed_ones_ignored():
     assert SF.validate_connection({"user_names": {"a@x.com": "A@X.com"}, "user_name_case": "upper", "views": []}) == []
     problems = SF.validate_connection({"user_names": ["A@X.com"], "user_name_case": "title", "views": "v"})
     assert len(problems) == 3
-    assert sf.ident_user("a@x.com", {"user_names": ["oops"]}) == '"a@x.com"'  # never crashes a release
+    assert sf.user_name_for({"user_names": ["oops"]})("a@x.com") == "a@x.com"  # never crashes a release
     assert pt.get_adapter("uc").validate_connection({"anything": 1}) == []
 
 
@@ -120,7 +174,8 @@ def test_adapter_module_imports_first_in_a_fresh_interpreter():
     root = Path(__file__).resolve().parents[3]
     out = subprocess.run([sys.executable, "-c", "import src.common.snowflake_policy_adapter as m; "
                           "from src.common import policy_targets as pt; assert pt.get_adapter('snowflake')"],
-                         cwd=root, capture_output=True, text=True)
+                         cwd=root, capture_output=True, text=True,
+                         env={**__import__("os").environ, "ACCESS_POLICIES_SNOWFLAKE_ENABLED": "true"})
     assert out.returncode == 0, out.stderr
 
 
@@ -200,3 +255,112 @@ def test_a_user_name_mapping_change_revokes_from_the_user_who_holds_the_role():
     gone = SF.render_sql(uc.diff_grants([], ledger), pt.ResolvedTarget(key="sf", label="SF", adapter=SF, connection={
         "user_names": {"alice@x.com": "ALICE@X.COM"}}))
     assert f'REVOKE ROLE {sf.ident(role)} FROM USER "Alice@X.com";' in gone
+
+def test_a_changed_user_mapping_revokes_the_name_the_grant_was_made_to():
+    plan = _plan({"permission": [{"target": "snowflake:db.s.t", "action": "read", "assignee": "user:alice@x.com"}]})
+    SF.own_plan(plan)
+    before = pt.ResolvedTarget(key="sf", label="SF", adapter=SF, connection={})
+    after = pt.ResolvedTarget(key="sf", label="SF", adapter=SF, connection={"user_names": {"alice@x.com": "Alice@X.com"}})
+    ledger = SF.build(plan, None, target=before)
+    sql = SF.render_sql(uc.diff_grants(SF.build(plan, None, target=after), ledger))
+    assert any(s.endswith('FROM USER "alice@x.com";') for s in sql)
+    assert any(s.endswith('TO USER "Alice@X.com";') for s in sql)
+
+
+def test_user_names_reject_a_principal_listed_twice_and_several_principals_to_one_name():
+    assert any("twice" in p for p in SF.validate_connection({"user_names": {"Jane@X.com": "J1", "jane@x.com": "J2"}}))
+    assert any("one NAME" in p for p in SF.validate_connection({"user_names": {"a@x.com": "SAME", "b@x.com": "SAME"}}))
+    assert SF.validate_connection({"user_names": {"a@x.com": "A", "b@x.com": "B"}}) == []
+
+
+def _target_with(connection):
+    return pt.ResolvedTarget(key="sf", label="SF", adapter=SF, connection=connection)
+
+
+def test_membership_keeps_the_login_as_principal_and_stores_the_name():
+    plan = _plan({"permission": [{"target": "snowflake:db.s.t", "action": "read", "assignee": "user:alice@x.com"}]})
+    SF.own_plan(plan)
+    grants = SF.build(plan, None, target=_target_with({"user_names": {"alice@x.com": "Alice.X"}}))
+    members = [g for g in grants if g.spec]
+    assert [(g.principal, g.spec[uc.MEMBER_NAME_KEY]) for g in members] == [("alice@x.com", "Alice.X")]
+
+
+def test_mapping_change_grants_the_new_name_before_revoking_the_old_one():
+    plan = _plan({"permission": [{"target": "snowflake:db.s.t", "action": "read", "assignee": "user:alice@x.com"}]})
+    SF.own_plan(plan)
+    ledger = SF.build(plan, None, target=_target_with({}))
+    after = _target_with({"user_names": {"alice@x.com": "Alice.X"}})
+    diff = uc.diff_grants(SF.build(plan, None, target=after), ledger)
+    assert [g.spec[uc.MEMBER_NAME_KEY] for g in diff.add if g.spec] == ["Alice.X"]
+    assert [g.spec[uc.MEMBER_NAME_KEY] for g in diff.remove if g.spec] == ["alice@x.com"]
+    sql = SF.render_sql(diff)
+    new = next(i for i, line in enumerate(sql) if line.endswith('TO USER "Alice.X";'))
+    old = next(i for i, line in enumerate(sql) if line.endswith('FROM USER "alice@x.com";'))
+    assert new < old == len(sql) - 1  # the old NAME's revoke runs last, after the corrected grant
+
+
+def test_rows_without_a_stored_name_render_through_the_current_mapping():
+    plan = _plan({"permission": [{"target": "snowflake:db.s.t", "action": "read", "assignee": "user:alice@x.com"}]})
+    SF.own_plan(plan)
+    after = _target_with({"user_names": {"alice@x.com": "Alice.X"}})
+    legacy = [dataclasses.replace(g, spec=None) for g in SF.build(plan, None, target=_target_with({}))]  # pre-change rows
+    ledger = [SF.settle(g, after) for g in legacy]
+    assert uc.diff_grants(SF.build(plan, None, target=after), ledger).to_dict()["remove"] == []  # no churn
+    assert any(line.endswith('FROM USER "Alice.X";') for line in SF.render_sql(uc.diff_grants([], ledger)))
+
+
+def test_case_variants_of_one_login_share_one_membership():
+    plan = _plan({"permission": [{"target": "snowflake:db.s.t", "action": "read", "assignee": "user:Jane@X.com"},
+                                 {"target": "snowflake:db.s.u", "action": "read", "assignee": "user:jane@x.com"}]})
+    SF.own_plan(plan)
+    members = [g for g in SF.build(plan, None, target=_target_with({})) if g.spec]
+    assert [g.principal for g in members] == ["jane@x.com"]
+
+
+def test_a_mapped_name_equal_to_another_principals_rendered_name_is_an_error():
+    plan = _plan({"permission": [{"target": "snowflake:db.s.t", "action": "read", "assignee": "user:a@x.com"},
+                                 {"target": "snowflake:db.s.t", "action": "read", "assignee": "user:b@x.com"}]})
+    SF.own_plan(plan)
+    SF.build(plan, None, target=_target_with({"user_names": {"a@x.com": "B@X.COM"}, "user_name_case": "upper"}))
+    issues = [i for i in plan.to_dict()["issues"] if i["code"] == "user_name_collision"]
+    assert issues and issues[0]["severity"] == "error" and "B@X.COM" in issues[0]["message"]
+
+
+def test_padded_user_names_are_rejected_so_validation_and_rendering_agree():
+    assert any("space" in p for p in SF.validate_connection({"user_names": {"a@x.com": " A@X.com"}}))
+    assert any("space" in p for p in SF.validate_connection({"user_names": {"a@x.com": "A@X.com "}}))
+
+
+def test_a_target_saved_with_duplicate_logins_reports_a_compile_error():
+    plan = _plan({"permission": [{"target": "snowflake:db.s.t", "action": "read", "assignee": "user:jane@x.com"}]})
+    SF.own_plan(plan)
+    SF.build(plan, None, target=_target_with({"user_names": {"Jane@X.com": "J1", "jane@x.com": "J2"}}))
+    issues = [i for i in plan.to_dict()["issues"] if i["code"] == "connection_user_names_collide"]
+    assert issues and issues[0]["severity"] == "error" and "twice" in issues[0]["message"]
+
+
+
+def test_render_sql_takes_the_target_like_every_adapter():
+    # Agreement releases call render_sql(diff, target) on whichever adapter the target resolves to.
+    diff = uc.GrantDiff(remove=[uc.UCGrant("alice@x.com", sf.KIND_ROLE, "r", "USAGE", None, False, [], False, None)])
+    assert SF.render_sql(diff, _target_with({})) == SF.render_sql(diff)
+
+
+def test_legacy_ledger_row_settles_to_the_key_of_a_stored_release_entry():
+    # _remaining compares settled ledger keys with release entries: a row stored before NAMEs must match.
+    plan = _plan({"permission": [{"target": "snowflake:db.s.t", "action": "read", "assignee": "user:alice@x.com"}]})
+    SF.own_plan(plan)
+    after = _target_with({"user_names": {"alice@x.com": "Alice.X"}})
+    legacy = [dataclasses.replace(g, spec=None) for g in SF.build(plan, None, target=_target_with({}))
+              if g.spec]
+    stored = [g for g in SF.build(plan, None, target=after) if g.spec]
+    assert [SF.settle(g, after).key for g in legacy] == [g.key for g in stored]
+
+
+def test_a_role_with_dots_in_its_name_is_one_identifier():
+    assert sf.ident_role('EU.ANALYSTS') == '"EU.ANALYSTS"' and sf.ident_role('a"b') == '"A""B"'
+    plan = _plan({"permission": [{"target": "snowflake:db.s.t", "action": "read", "assignee": "group:eu.analysts"}]})
+    SF.own_plan(plan)
+    sql = SF.render_sql(uc.diff_grants(SF.build(plan, None), []))
+    assert 'GRANT SELECT ON TABLE "DB"."S"."T" TO ROLE "EU.ANALYSTS";' in sql
+    assert not any('"EU"."ANALYSTS"' in s for s in sql)

@@ -157,6 +157,12 @@ OPERATORS: Dict[str, str] = {
     "isAllOf": "is all of", "isAnyOf": "is any of", "isNoneOf": "is none of",
 }
 
+# The explicit assignee for "every party". A permission must name its assignee: an omitted one
+# grants nobody (an Offer is exempt: its terms name nobody). A prohibition without one denies everyone.
+EVERYONE_REF = "everyone"
+# Set-valued operators: an empty right operand can't be satisfied (it would match every value).
+SET_OPERATORS = ("isAllOf", "isAnyOf", "isNoneOf", "hasPart", "isPartOf")
+
 
 def profile_vocabulary() -> Dict[str, Any]:
     """The Ontos ODRL profile as a JSON-friendly dict (for the UI and MCP)."""
@@ -567,6 +573,8 @@ def _validate_constraint(c: Dict[str, Any], path: str, issues: List[Issue], subj
         issues.append(Issue("error", path, "Constraint is missing operator", "constraint_no_operator"))
     elif op not in OPERATORS:
         issues.append(Issue("error", path, f"Unknown operator '{op}'", "unknown_operator", {"operator": op}))
+    elif op in SET_OPERATORS and "rightOperand" in c and not _operand_values(c.get("rightOperand")):
+        issues.append(Issue("error", path, f"'{op}' needs at least one value", "set_operator_no_values", {"operator": op}))
     has_ro, has_ref = "rightOperand" in c, "rightOperandReference" in c
     if has_ro == has_ref:
         issues.append(Issue("error", path, "Constraint needs exactly one of rightOperand / rightOperandReference", "constraint_right_operand"))
@@ -588,6 +596,21 @@ def _validate_ref(ref: Any, path: str, kind: str, issues: List[Issue],
             issues.append(Issue("error", path, f"Unknown {kind} collection source '{ref['source']}'", "unknown_collection_source", {"kind": kind, "ref": ref['source']}))
         for i, c in enumerate(ref.get("refinement") or []):
             _validate_constraint(c, f"{path}.refinement[{i}]", issues, "party" if kind == "party" else "asset")
+
+
+def _has_wildcard(target: Any) -> bool:
+    if isinstance(target, str):
+        return "*" in target
+    if isinstance(target, list):
+        return any(_has_wildcard(t) for t in target)
+    if isinstance(target, dict):
+        return any(_has_wildcard(target.get(k)) for k in ("source", "uid", "members"))
+    return False
+
+
+def _operand_values(right: Any) -> List[Any]:
+    """The right operand's values, without blank strings (an empty string is no value)."""
+    return [v for v in _as_list(right) if not (isinstance(v, str) and not v.strip())]
 
 
 def validate_policy(
@@ -619,8 +642,16 @@ def validate_policy(
             issues.append(Issue("error", f"{path}.target", f"A {kind} needs a target asset", "rule_no_target", {"kind": kind}))
         if norm["type"] in ("Offer", "Agreement") and kind != "duty" and r.get("assigner") is None:
             issues.append(Issue("error", f"{path}.assigner", f"An {norm['type']} needs an assigner on every rule", "rule_no_assigner", {"type": norm['type']}))
-        if norm["type"] == "Agreement" and kind != "duty" and r.get("assignee") is None:
+        if norm["type"] == "Agreement" and kind != "duty" and not r.get("assignee"):
             issues.append(Issue("error", f"{path}.assignee", "An Agreement needs an assignee on every rule", "rule_no_assignee"))
+        elif norm["type"] != "Offer" and kind == "permission" and not r.get("assignee"):
+            issues.append(Issue("error", f"{path}.assignee",
+                                f"A permission needs an assignee (use '{EVERYONE_REF}' to grant every party)",
+                                "permission_no_assignee", {"everyone": EVERYONE_REF}))
+        if kind == "prohibition" and _has_wildcard(r.get("target")):
+            issues.append(Issue("error", f"{path}.target",
+                                "Prohibition targets can't use wildcards — name the securable or an asset collection",
+                                "prohibition_wildcard_target"))
         _validate_ref(r.get("target"), f"{path}.target", "asset", issues, known_asset)
         _validate_ref(r.get("assignee"), f"{path}.assignee", "party", issues, known_party)
         _validate_ref(r.get("assigner"), f"{path}.assigner", "party", issues, None)
@@ -734,11 +765,33 @@ def terms_hash(doc: Dict[str, Any]) -> str:
     return hashlib.sha256(json.dumps(terms, sort_keys=True, default=str, separators=(",", ":")).encode()).hexdigest()
 
 
+def user_assignees(doc: Dict[str, Any]) -> List[str]:
+    """The user parties (``user:<email>``) the doc's permissions are assigned to, sorted."""
+    parties = {duty_party(r.get("assignee")) for r in doc.get("permission") or [] if isinstance(r, dict)}
+    return sorted(p for p in parties if p)
+
+
+# Duties that were admin duties before #1777 (fulfilled by an Access Policies admin, with no stored party).
+# Their party-less records from then count for the permissions a user doesn't hold (group / SP assignees,
+# which #1777 now refuses at save), grandfathered so a live grant isn't revoked on the next release. For a
+# user's permission they're ignored: the migration (v11) stamps each with its one user assignee, and an
+# ambiguous one stays unattributed (fail closed: each assignee has to fulfil it again).
+LEGACY_ADMIN_DUTIES = frozenset({"attribute", "inform"})
+
+
 def fulfilment_party(rec: Dict[str, Any]) -> str:
-    """The party a party-keyed fulfilment record unlocks (``user:<email>``), or "" when unclear."""
-    party = rec.get("party") or (("user:" + str(rec.get("fulfilled_by") or "").strip().lower())
-                                 if rec.get("fulfilled_by") else "")
-    return party if party and party != "user:" else ""
+    """The party a party-keyed fulfilment record unlocks (``user:<email>``), or "" when unclear.
+
+    The stored party is normalised (stripped, lower-cased). A record without one is an acceptance from before
+    #1195 (acknowledgeTerms, its fulfiller) or an inform / attribute fulfilment from before #1777, which is
+    unattributed here (see LEGACY_ADMIN_DUTIES)."""
+    party = str(rec.get("party") or "").strip().lower()
+    if party:
+        return party if party != "user:" else ""
+    if (term_key(rec.get("action")) or rec.get("action")) != "ontos:acknowledgeTerms":
+        return ""
+    fulfiller = str(rec.get("fulfilled_by") or "").strip().lower()
+    return "user:" + fulfiller if fulfiller else ""
 
 
 def valid_fulfilments(records: Any, current_terms: Optional[str]) -> List[Dict[str, Any]]:
@@ -756,9 +809,9 @@ def fulfilment_split(records: Any, current_terms: Optional[str]) -> Tuple[Set[st
     """Recorded duty fulfilments that still count, as (policy-level action names, (action, party) pairs).
 
     A record carries ``action``, ``fulfilled_by``, ``terms_hash`` and, for a party-keyed duty, ``party``.
-    Only records made against ``current_terms`` count (:func:`valid_fulfilments`). A record without a
-    stored party was made by its assignee, so the party is the one who fulfilled it. Anything unclear
-    stays unfulfilled (fail closed)."""
+    Only records made against ``current_terms`` count (:func:`valid_fulfilments`). A party-less inform /
+    attribute record from before #1777 counts at policy level, for non-user permissions only (see
+    LEGACY_ADMIN_DUTIES). Anything else unclear stays unfulfilled (fail closed)."""
     policy: Set[str] = set()
     parties: Set[Tuple[str, str]] = set()
     for rec in valid_fulfilments(records, current_terms):
@@ -767,9 +820,12 @@ def fulfilment_split(records: Any, current_terms: Optional[str]) -> Tuple[Set[st
             party = fulfilment_party(rec)
             if party:
                 parties.add((action, party))
+            elif action in LEGACY_ADMIN_DUTIES:
+                policy.add(action)
         else:
             policy.add(action)
     return policy, parties
+
 
 VERDICT_ALLOW = "allow"
 VERDICT_DENY = "deny"
@@ -813,8 +869,9 @@ def compare(left: Any, operator: str, right: Any) -> bool:
         return bool(rs) and rs <= ls
     if operator == "isNoneOf":
         return not (ls & rs)
-    if operator in ("hasPart",):
-        return rs <= ls
+    if operator == "hasPart":
+        # "has all of nothing" would hold for every value: an empty list never matches.
+        return bool(rs) and rs <= ls
     if operator in ("isPartOf",):
         return bool(ls) and ls <= rs
     if operator in ("gt", "gteq", "lt", "lteq"):
@@ -938,8 +995,10 @@ class Resolver:
     # -- parties
     def party_matches(self, ref: Any, req: AccessRequest, trail: List[str], depth: int = 0,
                       fail_closed: bool = False) -> bool:
-        if ref is None:
-            return True  # No assignee: the rule applies to every party.
+        if ref is None or ref == "":
+            return True  # No assignee: a prohibition or an Offer applies to every party (evaluate skips permissions).
+        if isinstance(ref, str) and ref.strip().lower() == EVERYONE_REF:
+            return True
         if depth > 8:
             return False
         if isinstance(ref, dict):
@@ -1098,7 +1157,9 @@ def _duties_done_for(rule: Dict[str, Any], pol: Dict[str, Any]) -> Set[str]:
     permission; a party-keyed duty (acknowledgeTerms, attribute, inform) counts only for the permission's own
     user assignee. A caller can't assert fulfilment: only what was recorded counts (#1195)."""
     party = duty_party(rule.get("assignee"))
-    done = set(pol.get("fulfilledDuties") or []) - ASSIGNEE_DUTIES
+    done = set(pol.get("fulfilledDuties") or [])
+    if party:
+        done -= ASSIGNEE_DUTIES
     for item in pol.get("fulfilledParties") or []:
         if party and item.get("party") == party and item.get("action"):
             done.add(item["action"])
@@ -1154,6 +1215,8 @@ def evaluate(
                 fail_closed = kind == "prohibition"
                 if not resolver.asset_matches(rule.get("target"), request, trail, fail_closed=fail_closed):
                     continue
+                if kind == "permission" and not rule.get("assignee") and not is_offer:
+                    continue  # No assignee: an authoring gap (a validation error), never "everyone".
                 if not resolver.party_matches(rule.get("assignee"), request, trail, fail_closed=fail_closed):
                     continue
                 cons = list(rule.get("constraint") or []) + list(rule.get("action_refinement") or [])

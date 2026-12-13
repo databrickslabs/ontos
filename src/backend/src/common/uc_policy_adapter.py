@@ -72,7 +72,9 @@ _SQL_KIND = {KIND_CATALOG: "CATALOG", KIND_SCHEMA: "SCHEMA", KIND_TABLE: "TABLE"
 # Resolves the kind of a 3-part name (table/view → "table", volume, function, model).
 ObjectKindResolver = Callable[[str], Optional[str]]
 
-GrantKey = Tuple[str, str, str, str]
+GrantKey = Tuple[str, ...]
+# spec entry on a membership grant: the platform NAME the login was rendered to (part of its key)
+MEMBER_NAME_KEY = "member_name"
 
 
 @dataclass
@@ -92,7 +94,10 @@ class UCGrant:
 
     @property
     def key(self) -> GrantKey:
-        return (self.principal, self.securable_type, self.securable_name, self.privilege)
+        # A membership is keyed by the NAME it was rendered to: a changed mapping is a different grant.
+        name = (self.spec or {}).get(MEMBER_NAME_KEY)
+        base: GrantKey = (self.principal, self.securable_type, self.securable_name, self.privilege)
+        return base + (name,) if name else base
 
     def to_dict(self) -> Dict[str, Any]:
         out = {"principal": self.principal, "securable_type": self.securable_type,
@@ -125,6 +130,29 @@ def securable_kind(name: str, resolve_object_kind: Optional[ObjectKindResolver] 
         return KIND_SCHEMA
     kind = resolve_object_kind(name) if resolve_object_kind else None
     return kind if kind in (KIND_TABLE, KIND_VOLUME, KIND_FUNCTION, KIND_MODEL) else KIND_TABLE
+
+
+def verify_securable(plan: EntitlementPlan, resolve_object_kind: Any, name: str, source: Any = None) -> None:
+    """Report a securable that doesn't exist (error) or can't be verified (warning).
+
+    Only resolvers that expose ``check`` (the workspace-backed one) are verified; plain callables
+    and no resolver skip the check. One issue per securable, however many rules reference it.
+    """
+    check = getattr(resolve_object_kind, "check", None)
+    if not check:
+        return
+    parts = name.split(".")
+    for depth in range(1, len(parts) + 1):
+        problem = check(".".join(parts[:depth]))
+        if not problem:
+            continue
+        severity, message, params = problem
+        if not any(i.message == message for i in plan.issues):
+            if severity == SEVERITY_ERROR:
+                plan.issue(SEVERITY_ERROR, "securable_missing", message, source, params=params)
+            else:
+                plan.issue(SEVERITY_WARNING, "securable_unverified", message, source, params=params)
+        return
 
 
 def parse_iso(value: Optional[str]) -> Optional[datetime]:
@@ -183,6 +211,7 @@ def build_grants(plan: EntitlementPlan, resolve_object_kind: Optional[ObjectKind
     for e in plan.entitlements:
         name = e.securable[len(odrl.UC_PREFIX):]
         kind = securable_kind(name, resolve_object_kind)
+        verify_securable(plan, resolve_object_kind, name, e.source)
         privileges = PRIVILEGE_MAP.get(e.action, {}).get(kind)
         if not privileges:
             if e.source:
@@ -196,8 +225,8 @@ def build_grants(plan: EntitlementPlan, resolve_object_kind: Optional[ObjectKind
         if e.action == "ontos:manage" and e.source and ("manage", e.source.policy_uid) not in broad_warned:
             broad_warned.add(("manage", e.source.policy_uid))
             plan.issue(SEVERITY_WARNING, "manage_grant",
-                       f"{e.source.label()}: 'ontos:manage' compiles to MANAGE — the grantee can grant and revoke "
-                       "privileges on it", e.source, params={"rule": e.source.label()})
+                       f"{e.source.label()}: 'manage' compiles to MANAGE — the grantee can change grants and "
+                       "drop the object", e.source, params={"rule": e.source.label()})
         principal = uc_principal(e.principal)
         src = e.source.to_dict() if e.source else None
         for priv in privileges:
@@ -407,6 +436,7 @@ def build_abac(plan: EntitlementPlan, abac: Any,
         for securable in rule.securables:
             name = securable[len(odrl.UC_PREFIX):]
             kind = securable_kind(name, resolve_object_kind)
+            verify_securable(plan, resolve_object_kind, name, rule.source)
             if kind not in _ABAC_ON:
                 # The rule relied on this restriction (a mask replaced a deny, a filter narrows a
                 # grant): not being able to build it must block the release, never fail open.

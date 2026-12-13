@@ -5,6 +5,7 @@ from types import SimpleNamespace
 import pytest
 from sqlalchemy.orm import Session
 
+from src.common import odrl
 from src.controller import access_agreements
 from src.controller.access_agreements import AgreementService, entity_targets
 from src.controller.access_grants_manager import AccessGrantsManager
@@ -598,3 +599,398 @@ def test_publishing_a_port_through_a_product_update_extends_the_agreement(db_ses
             "asset_identifier": "main.launch.orders", "status": "active"}]}, db=db_session, user=ADMIN)
     db_session.refresh(agreement)
     assert [p["target"] for p in agreement.body["permission"]] == ["uc:main.launch.orders"]
+
+def _auto_deliver_on(monkeypatch, shipped):
+    from src.common.config import get_settings
+    monkeypatch.setattr(get_settings(), "ACCESS_AGREEMENTS_AUTO_DELIVER", True, raising=False)
+    monkeypatch.setattr(access_agreements, "_delivery_service", lambda: _delivery(FakeGrants()))
+    monkeypatch.setattr(AgreementService, "prepare_releases", lambda self, db, rows, user, **k: shipped.append(rows) or [])
+
+
+def test_auto_deliver_holds_a_self_approved_agreement_with_a_timeline_note(product, db_session: Session, monkeypatch):
+    from src.db_models.comments import CommentDb
+    shipped = []
+    _, grant = _approve(db_session, product)  # approved before delivery is on, so only the call below is observed
+    _auto_deliver_on(monkeypatch, shipped)
+    agreement = db_session.query(AccessPolicyDb).filter(AccessPolicyDb.access_grant_id == str(grant.id)).one()
+    agreement.approved_by = f"  {REQUESTER.upper()} "  # requester approved their own request
+    agreement.body = {**agreement.body, access_agreements.SELF_APPROVED_KEY: True}  # recorded at creation
+    access_agreements.auto_deliver(db_session, [agreement], ADMIN, revoke=False)
+    assert shipped == []
+    notes = [c.comment for c in db_session.query(CommentDb).filter(CommentDb.entity_id == str(agreement.id)).all()]
+    assert any("not delivered automatically" in n for n in notes)
+
+
+def test_auto_deliver_ships_an_agreement_that_is_not_self_approved(product, db_session: Session, monkeypatch):
+    shipped = []
+    _, grant = _approve(db_session, product)
+    _auto_deliver_on(monkeypatch, shipped)
+    agreement = db_session.query(AccessPolicyDb).filter(AccessPolicyDb.access_grant_id == str(grant.id)).one()
+    access_agreements.auto_deliver(db_session, [agreement], ADMIN, revoke=False)
+    assert shipped == [[agreement]]
+
+
+def test_auto_deliver_fails_closed_when_the_self_approval_hold_cannot_be_recorded(product, db_session: Session, monkeypatch):
+    shipped = []
+    _, grant = _approve(db_session, product)
+    _auto_deliver_on(monkeypatch, shipped)
+    agreement = db_session.query(AccessPolicyDb).filter(AccessPolicyDb.access_grant_id == str(grant.id)).one()
+
+    def boom(*args, **kwargs):
+        raise RuntimeError("db went away")
+
+    monkeypatch.setattr(access_agreements, "_hold_self_approved", boom)
+    access_agreements.auto_deliver(db_session, [agreement], ADMIN, revoke=False)  # never raises
+    assert shipped == []
+
+
+# ------------------------------------------------------------ review fixes (C11, C7, C8, self-approval, expiry shrink, retry)
+
+def _timeline(db, entity_id):
+    from src.db_models.comments import CommentDb
+    return [c.comment for c in db.query(CommentDb).filter(CommentDb.entity_id == str(entity_id)).all()]
+
+
+def test_revocation_of_an_unresolvable_agreement_is_noted_not_silently_skipped(product, db_session: Session):
+    policies = AccessPoliciesManager(attribute_sources=[])
+    collection = AccessPolicyDb(name="Collection Agreement", status="retired", policy_type="Agreement", conflict="perm",
+                                inherit_from=[], body=policies._normalize_rules("Agreement", "perm", [], {"permission": [{
+                                    "target": odrl.ASSET_COLLECTION_IRI_PREFIX + "orders", "action": "read",
+                                    "assignee": f"user:{REQUESTER}"}]}))
+    db_session.add(collection)
+    db_session.flush()
+    assert AgreementService(policies).prepare_release(db_session, [collection], ADMIN, revoke=True) is None
+    assert any("could not be resolved" in m for m in _timeline(db_session, collection.id))
+
+
+def test_revocation_ships_a_grant_whose_agreement_moved_to_a_collection_target(product, db_session: Session):
+    policies = AccessPoliciesManager(attribute_sources=[])
+    _, grant = _approve(db_session, product)
+    agreement = _agreement(db_session, grant)
+    AgreementService(policies).deliver(db_session, [agreement], ADMIN, _delivery(FakeGrants()))
+    # A later version targets an unresolvable collection; the grant it delivered must still be revoked
+    agreement.body = policies._normalize_rules("Agreement", "perm", [], {"permission": [{
+        "target": odrl.ASSET_COLLECTION_IRI_PREFIX + "orders", "action": "read", "assignee": f"user:{REQUESTER}"}]})
+    AgreementService(policies).retire_for_grant(db_session, grant.id, ADMIN, "revoked")
+    grants = FakeGrants()
+    rev = AgreementService(policies).deliver(db_session, [agreement], ADMIN, _delivery(grants), revoke=True)
+    assert rev is not None and ("revoke", "ana@example.com", "main.sales.orders", ("SELECT",)) in grants.calls
+
+
+def test_naive_expiry_becomes_an_aware_utc_value(product, db_session: Session):
+    import re
+    from datetime import datetime
+    grant = SimpleNamespace(id=uuid.uuid4(), grantee_email=REQUESTER, entity_type="data_product", entity_id=product.id,
+                            entity_name=product.name, permission_level="READ", expires_at=datetime(2099, 1, 2, 3, 4, 5))
+    row = AgreementService(AccessPoliciesManager(attribute_sources=[])).create_for_grant(
+        db_session, grant, requested_by=REQUESTER, approved_by=ADMIN)
+    right = row.body["permission"][0]["constraint"][0]["rightOperand"]
+    assert right == "2099-01-02T03:04:05Z"
+    assert re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z", right)
+
+
+def test_self_approved_grant_is_recorded_but_not_delivered_automatically(product, db_session: Session, monkeypatch):
+    from src.common.config import get_settings
+    from src.db_models.access_policies import AccessPolicyReleaseDb
+    monkeypatch.setattr(get_settings(), "ACCESS_AGREEMENTS_AUTO_DELIVER", True, raising=False)
+    grants = FakeGrants()
+    monkeypatch.setattr(access_agreements, "_delivery_service", lambda: _delivery(grants))
+    req = AccessGrantRequestDb(requester_email=ADMIN, entity_type="data_product", entity_id=product.id,
+                               entity_name=product.name, requested_duration_days=30, permission_level="READ", status="pending")
+    db_session.add(req)
+    db_session.flush()
+    AccessGrantsManager().decide_request(db_session, ADMIN, AccessGrantHandlePayload(request_id=req.id, approved=True),
+                                         admin=True)
+    agreement = db_session.query(AccessPolicyDb).filter(AccessPolicyDb.access_grant_id.isnot(None)).one()
+    assert agreement.status == "active" and agreement.submitted_by == agreement.approved_by == ADMIN
+    assert db_session.query(AccessPolicyReleaseDb).filter(AccessPolicyReleaseDb.release_kind == "agreement").count() == 0
+    assert grants.calls == []
+    assert any("ships with the next reviewed policy release" in m for m in _timeline(db_session, agreement.id))
+    # The next reviewed policy release carries it
+    rel = PolicyReleaseManager(AccessPoliciesManager(attribute_sources=[])).create_release(db_session, "uc", ADMIN)
+    assert any(g["principal"] == "admin@example.com" for g in rel.changes["add"])
+
+
+def test_agreement_delivery_runs_off_the_request_path(product, db_session: Session, monkeypatch):
+    sent, inline = [], []
+    monkeypatch.setattr(access_agreements, "_inline_delivery", False)
+    monkeypatch.setattr(access_agreements, "_executor", None)
+    monkeypatch.setattr(access_agreements, "_deliver_in_background", lambda ids, user, revoke: sent.append((ids, revoke)))
+    monkeypatch.setattr(access_agreements, "auto_deliver", lambda *a, **k: inline.append(1))
+    _, grant = _approve(db_session, product)
+    sent.clear()
+    access_agreements.deliver_after_commit(db_session, [_agreement(db_session, grant)], ADMIN, revoke=False)
+    access_agreements._executor.shutdown(wait=True)  # one worker: everything queued has run once it returns
+    assert sent == [([_agreement(db_session, grant).id], False)] and inline == []
+
+
+def test_agreement_deliveries_are_serialised_on_one_worker(monkeypatch):
+    import threading
+    monkeypatch.setattr(access_agreements, "_inline_delivery", False)
+    monkeypatch.setattr(access_agreements, "_executor", None)
+    active, peak, lock = [0], [0], threading.Lock()
+
+    def slow(ids, user, revoke):
+        with lock:
+            active[0] += 1
+            peak[0] = max(peak[0], active[0])
+        threading.Event().wait(0.02)
+        with lock:
+            active[0] -= 1
+    monkeypatch.setattr(access_agreements, "_deliver_in_background", slow)
+    for i in range(5):
+        access_agreements.deliver_after_commit(None, [SimpleNamespace(id=i)], ADMIN, revoke=False)
+    access_agreements._executor.shutdown(wait=True)
+    assert peak[0] == 1
+
+
+def test_background_delivery_never_raises(monkeypatch):
+    from src.common import database
+
+    def no_factory():
+        raise RuntimeError("no session factory")
+    monkeypatch.setattr(database, "get_session_factory", no_factory)
+    assert access_agreements._deliver_in_background(["x"], ADMIN, False) is None
+
+
+def test_auto_deliver_never_raises_when_no_delivery_mode_bookkeeping_fails(product, db_session: Session, monkeypatch):
+    from src.common.config import get_settings
+    _, grant = _approve(db_session, product)
+    monkeypatch.setattr(get_settings(), "ACCESS_AGREEMENTS_AUTO_DELIVER", True, raising=False)
+    monkeypatch.setattr(access_agreements, "_delivery_service", lambda: None)
+    monkeypatch.setattr(db_session, "commit", lambda: (_ for _ in ()).throw(RuntimeError("commit down")))
+    access_agreements.auto_deliver(db_session, [_agreement(db_session, grant)], ADMIN, revoke=False)
+
+
+def test_revocation_shrinks_the_expiry_another_source_still_wants(product, db_session: Session):
+    from datetime import datetime, timedelta, timezone
+    policies = AccessPoliciesManager(attribute_sources=[])
+    soon = (datetime.now(timezone.utc) + timedelta(days=10)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    later = (datetime.now(timezone.utc) + timedelta(days=60)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    _, grant = _approve(db_session, product, duration=60)  # the Agreement keeps the grant until day 60
+    other = AccessPolicyDb(name="Short read", status="active", policy_type="Set", conflict="prohibit", body=policies._normalize_rules(
+        "Set", "prohibit", [], {"permission": [{"target": "uc:main.sales.orders", "action": "read", "assignee": f"user:{REQUESTER}",
+                                               "constraint": [{"leftOperand": "dateTime", "operator": "lteq", "rightOperand": soon}]}]}))
+    db_session.add(other)
+    db_session.flush()
+    rm = PolicyReleaseManager(policies)
+    agreement = _agreement(db_session, grant)
+    AgreementService(policies).deliver(db_session, [agreement], ADMIN, _delivery(FakeGrants()))
+    select = [x for x in rm.ledger(db_session, "uc") if x["privilege"] == "SELECT"][0]
+    assert select["expires_at"].startswith(later[:10])  # the Agreement's expiry wins while it is in force
+    AgreementService(policies).retire_for_grant(db_session, grant.id, ADMIN, "revoked")
+    rev = AgreementService(policies).deliver(db_session, [agreement], ADMIN, _delivery(FakeGrants()), revoke=True)
+    assert rev is not None and rev.changes["update"]
+    select = [x for x in rm.ledger(db_session, "uc") if x["privilege"] == "SELECT"][0]
+    assert select["expires_at"] == soon
+
+
+def test_failed_update_only_agreement_revocation_is_retried_by_the_sweep(product, db_session: Session):
+    from src.controller.access_policy_releases_manager import KIND_AGREEMENT, R_FAILED
+    from src.db_models.access_policies import AccessPolicyReleaseDb
+    policies = AccessPoliciesManager(attribute_sources=[])
+    rm = PolicyReleaseManager(policies)
+    failed = AccessPolicyReleaseDb(
+        target="uc", release_kind=KIND_AGREEMENT, status=R_FAILED, notes="Revocation of x", plan={}, issues=[],
+        changes={"add": [], "remove": [], "untrack": [], "update": [{"principal": "ana@example.com", "securable_type": "table",
+                                                                       "securable_name": "main.sales.orders",
+                                                                       "privilege": "SELECT", "expires_at": None,
+                                                                       "implied": False, "sources": [], "preexisting": False}]},
+        source_policies=[], ledger_fingerprint="")
+    rm._insert(db_session, failed)
+    out = rm.revoke_expired(db_session, "uc", "system", _delivery(FakeGrants()))
+    assert out is not None and out.id == failed.id
+    assert len(failed.delivery_results or []) == 1
+
+
+def _open_revocation(db, rm, status, *, kind="revocation", direction=None, update=None, created_ago=None):
+    from datetime import datetime, timedelta, timezone
+
+    from src.controller.access_policy_releases_manager import R_APPROVED, R_FAILED  # noqa: F401
+    from src.db_models.access_policies import AccessPolicyReleaseDb
+    changes = {"add": [], "remove": [], "untrack": [], "update": update or []}
+    row = rm._insert(db, AccessPolicyReleaseDb(
+        target="uc", release_kind=kind, status=status, notes="test", issues=[], source_policies=[],
+        plan={"direction": direction} if direction else {}, changes=changes, ledger_fingerprint=""))
+    if created_ago is not None:
+        row.created_at = datetime.now(timezone.utc) - timedelta(minutes=created_ago)
+        db.flush()
+    return row
+
+
+def _expired_ledger_grant(db):
+    from src.db_models.access_policies import AccessGrantLedgerDb
+    db.add(AccessGrantLedgerDb(target="uc", principal="ana@example.com", securable_type="table",
+                               securable_name="main.sales.orders", privilege="SELECT", implied=False,
+                               expires_at="2000-01-01T00:00:00Z", sources=[], status="active", preexisting=False))
+    db.flush()
+
+
+def test_sweep_retries_every_open_revocation_oldest_first_and_still_ships_new_expiries(db_session: Session, monkeypatch):
+    from src.controller.access_policy_releases_manager import R_FAILED, PolicyReleaseManager
+    from src.db_models.access_policies import AccessPolicyReleaseDb
+    rm = PolicyReleaseManager(AccessPoliciesManager(attribute_sources=[]))
+    old = _open_revocation(db_session, rm, R_FAILED)
+    newer = _open_revocation(db_session, rm, R_FAILED)
+    _expired_ledger_grant(db_session)
+    calls = []
+
+    def fake_deliver(self, db, release_id, user, ds, *a, **k):
+        calls.append(release_id)
+        if release_id == old.id:
+            raise RuntimeError("platform down")  # one failing release must not block the others
+        return db.get(AccessPolicyReleaseDb, release_id)
+    monkeypatch.setattr(PolicyReleaseManager, "deliver", fake_deliver)
+    out = rm.revoke_expired(db_session, "uc", ADMIN, _delivery(FakeGrants()))
+    assert calls[:2] == [old.id, newer.id]  # oldest first, the failure isolated
+    assert len(calls) == 3 and out.id == calls[2] and out.notes.startswith("Automatic revocation")
+
+
+def test_sweep_skips_revocations_this_process_is_shipping(db_session: Session, monkeypatch):
+    from src.controller.access_policy_releases_manager import (
+        R_FAILED,
+        PolicyReleaseManager,
+        mark_in_flight,
+        unmark_in_flight,
+    )
+    rm = PolicyReleaseManager(AccessPoliciesManager(attribute_sources=[]))
+    busy = _open_revocation(db_session, rm, R_FAILED)
+    calls = []
+    monkeypatch.setattr(PolicyReleaseManager, "deliver", lambda self, db, rid, *a, **k: calls.append(rid))
+    mark_in_flight(busy.id)
+    try:
+        assert rm.revoke_expired(db_session, "uc", ADMIN, _delivery(FakeGrants())) is None
+    finally:
+        unmark_in_flight(busy.id)
+    assert calls == []
+
+
+def test_sweep_caps_retries_per_run(db_session: Session, monkeypatch):
+    from src.controller.access_policy_releases_manager import (
+        R_FAILED,
+        SWEEP_RETRY_LIMIT,
+        PolicyReleaseManager,
+    )
+    rm = PolicyReleaseManager(AccessPoliciesManager(attribute_sources=[]))
+    for _ in range(SWEEP_RETRY_LIMIT + 3):
+        _open_revocation(db_session, rm, R_FAILED)
+    calls = []
+    monkeypatch.setattr(PolicyReleaseManager, "deliver", lambda self, db, rid, *a, **k: calls.append(rid))
+    rm.revoke_expired(db_session, "uc", ADMIN, _delivery(FakeGrants()))
+    assert len(calls) == SWEEP_RETRY_LIMIT
+
+
+def test_sweep_redelivers_a_stuck_provision_and_discards_one_whose_agreement_ended(product, db_session: Session, monkeypatch):
+    from src.controller.access_policy_releases_manager import R_APPROVED, PolicyReleaseManager
+    from src.db_models.access_policies import AccessPolicyReleaseDb
+    policies = AccessPoliciesManager(attribute_sources=[])
+    rm = PolicyReleaseManager(policies)
+    _, live_grant = _approve(db_session, product)
+    live = _agreement(db_session, live_grant)
+    _, ended_grant = _approve(db_session, product)
+    ended = _agreement(db_session, ended_grant)
+    AgreementService(policies).retire_for_grant(db_session, ended_grant.id, ADMIN, "revoked")
+
+    def provision(agreement, ago):
+        row = _open_revocation(db_session, rm, R_APPROVED, kind="agreement", direction="provision", created_ago=ago)
+        row.source_policies = [{"id": agreement.id, "uid": agreement.uid, "name": agreement.name, "version": agreement.version}]
+        db_session.flush()
+        return row
+    stuck = provision(live, 10)
+    fresh = provision(live, 0)  # a worker may still be shipping it: not stuck yet
+    dead = provision(ended, 10)
+    calls = []
+    monkeypatch.setattr(PolicyReleaseManager, "deliver", lambda self, db, rid, *a, **k: calls.append(rid))
+    rm.revoke_expired(db_session, "uc", ADMIN, _delivery(FakeGrants()))
+    assert calls == [stuck.id]
+    assert db_session.get(AccessPolicyReleaseDb, dead.id).status == "discarded"
+    assert any("Agreement has ended" in m for m in _timeline(db_session, dead.id))
+    assert db_session.get(AccessPolicyReleaseDb, fresh.id).status == R_APPROVED
+
+
+def test_renewal_provision_is_not_retried_as_a_revocation(db_session: Session, monkeypatch):
+    from src.controller.access_policy_releases_manager import R_FAILED, PolicyReleaseManager
+    rm = PolicyReleaseManager(AccessPoliciesManager(attribute_sources=[]))
+    renewal = _open_revocation(db_session, rm, R_FAILED, kind="agreement", direction="provision", update=[{
+        "principal": "ana@example.com", "securable_type": "table", "securable_name": "main.sales.orders",
+        "privilege": "SELECT", "expires_at": "2999-01-01T00:00:00Z", "implied": False, "sources": [], "preexisting": False}])
+    calls = []
+    monkeypatch.setattr(PolicyReleaseManager, "deliver", lambda self, db, rid, *a, **k: calls.append(rid))
+    assert rm.revoke_expired(db_session, "uc", ADMIN, _delivery(FakeGrants())) is None
+    assert calls == [] and renewal.delivery_results is None
+
+
+def test_shrink_ships_only_a_shorter_expiry(db_session: Session):
+    from src.controller.access_agreements import _is_shortening
+    assert _is_shortening("2026-01-10T00:00:00Z", "2026-02-01T00:00:00Z")
+    assert _is_shortening("2026-01-10T00:00:00Z", None)  # forever -> an end date
+    assert not _is_shortening("2026-03-01T00:00:00Z", "2026-02-01T00:00:00Z")  # extension
+    assert not _is_shortening(None, "2026-02-01T00:00:00Z")  # dropping the expiry is an extension
+    assert not _is_shortening("2026-02-01T00:00:00Z", "2026-02-01T00:00:00Z")  # source-only change
+
+
+def test_revoking_a_fallback_target_agreement_is_not_flagged_as_unshipped(product, db_session: Session):
+    from src.db_models.access_policies import AccessPolicyDb
+    policies = AccessPoliciesManager(attribute_sources=[])
+    body = policies._normalize_rules("Agreement", "prohibit", [], {"permission": [
+        {"target": "urn:ontos:data_product:abc", "action": "read", "assignee": f"user:{REQUESTER}"}]})
+    row = AccessPolicyDb(name="Agreement: fallback", status="retired", policy_type="Agreement", conflict="prohibit",
+                         inherit_from=[], body=body, access_grant_id="g-fallback", submitted_by=REQUESTER, approved_by=ADMIN)
+    db_session.add(row)
+    db_session.flush()
+    assert AgreementService(policies).deliver(db_session, [row], ADMIN, _delivery(FakeGrants()), revoke=True) is None
+    assert not any("Revocation not shipped" in m for m in _timeline(db_session, row.id))
+
+
+def test_self_approval_is_held_by_the_explicit_flag_or_the_identity_fallback(product, db_session: Session, monkeypatch):
+    from src.common.config import get_settings
+    from src.db_models.access_policies import AccessPolicyDb
+    monkeypatch.setattr(get_settings(), "ACCESS_AGREEMENTS_AUTO_DELIVER", True, raising=False)
+    grants = FakeGrants()
+    monkeypatch.setattr(access_agreements, "_delivery_service", lambda: _delivery(grants))
+    _, grant = _approve(db_session, product)
+    grants.calls.clear()
+    service = AgreementService()
+    # Admin override through a username: the strings differ, the explicit flag still holds it.
+    held = service.create_for_grant(db_session, grant, requested_by="ana", approved_by="Ana@Example.com", self_approved=True)
+    assert access_agreements.is_self_approved(held)
+    access_agreements.auto_deliver(db_session, [held], "Ana@Example.com", revoke=False)
+    assert grants.calls == []
+    assert any("not delivered automatically" in m for m in _timeline(db_session, held.id))
+    # Rows without the flag (older) fall back to the identity check: stripped and case-insensitive.
+    legacy = service.create_for_grant(db_session, grant, requested_by=" Ana@Example.com ", approved_by=" ana@example.com ")
+    legacy.body = {k: v for k, v in legacy.body.items() if k != access_agreements.SELF_APPROVED_KEY}
+    assert access_agreements.is_self_approved(legacy)
+    # An explicit False wins over identical strings.
+    plain = service.create_for_grant(db_session, grant, requested_by="ana", approved_by="ana@example.com")
+    assert not access_agreements.is_self_approved(plain)
+    assert isinstance(plain, AccessPolicyDb)
+
+
+def test_hold_is_not_recorded_when_auto_delivery_is_off(product, db_session: Session, monkeypatch):
+    from src.common.config import get_settings
+    monkeypatch.setattr(get_settings(), "ACCESS_AGREEMENTS_AUTO_DELIVER", False, raising=False)
+    held = []
+    monkeypatch.setattr(access_agreements, "_hold_self_approved", lambda *a, **k: held.append(1) or [])
+    _, grant = _approve(db_session, product)
+    access_agreements.auto_deliver(db_session, [_agreement(db_session, grant)], ADMIN, revoke=False)
+    assert held == []
+
+
+def test_failing_revocations_do_not_starve_stuck_provision_recovery(db_session: Session, monkeypatch):
+    from src.controller.access_policy_releases_manager import (
+        R_FAILED,
+        SWEEP_RETRY_LIMIT,
+        PolicyReleaseManager,
+    )
+    rm = PolicyReleaseManager(AccessPoliciesManager(attribute_sources=[]))
+    for _ in range(SWEEP_RETRY_LIMIT):
+        _open_revocation(db_session, rm, R_FAILED)
+    recovered = []
+    monkeypatch.setattr(PolicyReleaseManager, "_stuck_provisions",
+                        lambda self, db, target, now: [SimpleNamespace(id="stuck")])
+    monkeypatch.setattr(PolicyReleaseManager, "_recover_provision",
+                        lambda self, db, row, *a, **k: recovered.append(row.id))
+    monkeypatch.setattr(PolicyReleaseManager, "deliver", lambda self, db, rid, *a, **k: None)
+    rm.revoke_expired(db_session, "uc", ADMIN, _delivery(FakeGrants()))
+    assert recovered == ["stuck"]

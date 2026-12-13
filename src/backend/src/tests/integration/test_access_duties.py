@@ -86,6 +86,92 @@ def test_fulfilled_duties_make_the_grant_compile_and_check_access_allow(policies
     assert policies.check_access(db_session, req)["verdict"] == "allow"
 
 
+def _legacy_record(db, agreement, action, by, party=None):
+    """A fulfilment recorded against the Agreement's current terms; ``party`` omitted = pre-#1195 / pre-#1777."""
+    from src.common import odrl
+    rec = {"action": action, "fulfilled_by": by, "note": None, "fulfilled_at": "2026-12-01T00:00:00Z",
+           "terms_hash": odrl.terms_hash(access_agreements._terms(db, agreement)), "terms_version": agreement.version}
+    if party is not None:
+        rec["party"] = party
+    agreement.fulfilled_duties = [*(agreement.fulfilled_duties or []), rec]
+    db.flush()
+
+
+def _status(db, agreement, viewer):
+    return {d["action"]: d for d in access_agreements.duty_status(db, agreement, viewer, False)}
+
+
+def test_a_stamped_inform_unlocks_only_its_grantee_on_a_multi_permission_agreement(policies, db_session: Session):
+    """Only one permission carries inform; the other user's permission has no duty. The migration stamps the
+    pre-#1777 admin record with the grantee, so the grantee's inform is done and Bob's permission is untouched."""
+    agreement = _hand_agreement(policies, db_session, [
+        {"target": "uc:main.sales.orders", "action": "read", "assignee": f"user:{GRANTEE}",
+         "duty": [{"action": "inform"}]},
+        {"target": "uc:main.sales.customers", "action": "read", "assignee": f"user:{BOB}"},
+    ])
+    _legacy_record(db_session, agreement, "inform", APPROVER, party=f"user:{GRANTEE}")
+    status = _status(db_session, agreement, GRANTEE)
+    assert status["inform"]["fulfilled"] and [p["party"] for p in status["inform"]["parties"]] == [f"user:{GRANTEE}"]
+
+
+def test_an_unstamped_legacy_inform_does_not_unlock_a_user_permission(policies, db_session: Session):
+    """Ambiguous (several user assignees, or unmigrated): the record is unattributed, so nobody's inform is done."""
+    agreement = _hand_agreement(policies, db_session, [
+        {"target": "uc:main.sales.orders", "action": "read", "assignee": f"user:{GRANTEE}", "duty": [{"action": "inform"}]},
+        {"target": "uc:main.sales.customers", "action": "read", "assignee": f"user:{BOB}", "duty": [{"action": "inform"}]},
+    ])
+    _legacy_record(db_session, agreement, "inform", APPROVER)
+    status = _status(db_session, agreement, GRANTEE)
+    assert not status["inform"]["fulfilled"] and status["inform"]["can_fulfill"]
+
+
+def test_a_legacy_admin_inform_keeps_counting_for_a_group_permission(policies, db_session: Session):
+    """#1777 refuses new group consumer duties, but one saved before it is grandfathered: its party-less legacy
+    inform still counts for the group permission (not revoking a live grant), and it's never fulfilled per party."""
+    from src.common import odrl
+    agreement = _hand_agreement(policies, db_session, [
+        {"target": "uc:main.sales.orders", "action": "read", "assignee": f"user:{GRANTEE}"}])
+    agreement.body = {"permission": [{"assigner": f"user:{OWNER}", "target": "uc:main.sales.orders", "action": "read",
+                                      "assignee": "group:finance", "duty": [{"action": "inform"}]}]}
+    db_session.flush()
+    _legacy_record(db_session, agreement, "inform", APPROVER)
+    status = _status(db_session, agreement, GRANTEE)
+    assert status["inform"]["fulfilled"] and status["inform"]["parties"][0]["fulfilled"]
+    assert odrl._duties_done_for({"assignee": "group:finance"}, {"fulfilledDuties": ["inform"]}) == {"inform"}
+
+
+def test_an_acknowledgement_from_a_non_assignee_does_not_count(policies, db_session: Session):
+    """acknowledgeTerms is the assignee's own acceptance: a party-less record made by someone else is no one's."""
+    agreement = _hand_agreement(policies, db_session, [
+        {"target": "uc:main.sales.orders", "action": "read", "assignee": f"user:{GRANTEE}", "duty": _ACK}])
+    _legacy_record(db_session, agreement, "ontos:acknowledgeTerms", BOB)
+    status = _status(db_session, agreement, GRANTEE)
+    assert not status["ontos:acknowledgeTerms"]["fulfilled"] and status["ontos:acknowledgeTerms"]["can_fulfill"]
+
+
+def test_a_pre_1195_acceptance_without_a_party_key_is_its_fulfillers(policies, db_session: Session):
+    agreement = _hand_agreement(policies, db_session, [
+        {"target": "uc:main.sales.orders", "action": "read", "assignee": f"user:{GRANTEE}", "duty": _ACK}])
+    _legacy_record(db_session, agreement, "ontos:acknowledgeTerms", GRANTEE.upper())
+    assert _status(db_session, agreement, GRANTEE)["ontos:acknowledgeTerms"]["fulfilled"]
+
+
+def test_a_set_parents_inform_is_attributed_by_the_stamped_party(policies, db_session: Session):
+    """Inherited from an active Set whose inform permission names Bob: only Bob's acceptance counts, not Ana's."""
+    parent = policies.create(db_session, KIND_POLICY, AccessPolicyCreate(
+        name="Set terms", policy_type="Set",
+        rules={"permission": [{"target": "uc:main.sales", "action": "read", "assignee": f"user:{BOB}",
+                                "duty": [{"action": "inform"}]}]}), OWNER)
+    _activate(policies, db_session, parent)
+    agreement = _hand_agreement(policies, db_session, [
+        {"target": "uc:main.sales.orders", "action": "read", "assignee": f"user:{GRANTEE}"},
+        {"target": "uc:main.sales.customers", "action": "read", "assignee": f"user:{BOB}"},
+    ], inherit_from=[parent.uid])
+    _legacy_record(db_session, agreement, "inform", APPROVER, party=f"user:{BOB}")
+    assert [p["party"] for p in _status(db_session, agreement, GRANTEE)["inform"]["parties"]] == [f"user:{BOB}"]
+    assert _status(db_session, agreement, BOB)["inform"]["fulfilled"]
+
+
 def test_duties_only_on_agreements(policies, db_session: Session):
     s = policies.create(db_session, KIND_POLICY, AccessPolicyCreate(
         name="S", rules={"permission": [{"target": "uc:x", "action": "read", "duty": [{"action": "inform"}]}]}), OWNER)
@@ -335,7 +421,6 @@ def test_extending_an_agreement_to_a_published_port_keeps_accepted_terms(policie
     assert access_agreements.open_duties(db_session, agreement) == []
     assert sorted(g["securable_name"] for g in _select(policies, db_session)) == ["main.sales.orders", "main.sales.returns"]
 
-
 def test_isaac_review_party_duty_edge_cases(policies, db_session: Session):
     """#1777 review: a metadata edit of an older policy isn't refused (only a terms edit is); an inherited duty is
     reported by validate and blocks activation even when the parent was a draft at save; a blank assignee counts
@@ -368,3 +453,45 @@ def test_isaac_review_party_duty_edge_cases(policies, db_session: Session):
 
     assert odrl.party_duty_issues({"permission": [{"assignee": "  ", "duty": _ACK}]}) == []
     assert odrl.party_duty_issues({"permission": [{"assignee": "group:g", "duty": [{"action": {"x": 1}}]}]}) == []
+
+
+def _held_notes(db_session: Session, agreement) -> list:
+    from src.db_models.comments import CommentDb
+    return [c.comment for c in db_session.query(CommentDb).filter(CommentDb.entity_id == str(agreement.id)).all()]
+
+
+def test_the_fulfil_route_holds_a_self_approved_agreement_in_auto_deliver(agreement, db_session: Session, monkeypatch):
+    import asyncio
+    from types import SimpleNamespace
+
+    from src.common.config import get_settings
+    from src.controller.access_agreements import AgreementService
+    from src.models.access_policies import DutyFulfillRequest
+    from src.routes import access_policies_routes as routes
+    shipped = []
+    monkeypatch.setattr(get_settings(), "ACCESS_AGREEMENTS_AUTO_DELIVER", True, raising=False)
+    monkeypatch.setattr(access_agreements, "_delivery_service", lambda: SimpleNamespace(get_active_modes=lambda: ["direct"]))
+    monkeypatch.setattr(AgreementService, "prepare_releases", lambda self, db, rows, user, **k: shipped.append(rows) or [])
+    monkeypatch.setattr(access_agreements, "fulfill_duty", lambda db, row, action, email, admin, note: row)
+    monkeypatch.setattr(access_agreements, "open_duties", lambda row: [])
+
+    async def party(*a, **k):
+        return agreement
+
+    async def admin(*a, **k):
+        return False
+    monkeypatch.setattr(routes, "_agreement_for_party", party)
+    monkeypatch.setattr(routes, "_is_admin", admin)
+    payload = DutyFulfillRequest(action="ontos:acknowledgeTerms")
+
+    def fulfil(approver):
+        agreement.submitted_by, agreement.approved_by = GRANTEE, approver
+        asyncio.run(routes.fulfill_agreement_duty("id", SimpleNamespace(), db_session, SimpleNamespace(email=GRANTEE), payload))
+
+    agreement.body = {**agreement.body, access_agreements.SELF_APPROVED_KEY: True}  # recorded at creation
+    fulfil(f" {GRANTEE.upper()} ")  # self-approved (stripped, case-insensitive): held, with a timeline note
+    assert shipped == []
+    assert any("not delivered automatically" in n for n in _held_notes(db_session, agreement))
+    agreement.body = {**agreement.body, access_agreements.SELF_APPROVED_KEY: False}  # an ordinary approval
+    fulfil(APPROVER)  # an ordinary approval: shipped once the duties are done
+    assert len(shipped) == 1

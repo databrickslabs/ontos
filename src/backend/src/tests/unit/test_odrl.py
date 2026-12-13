@@ -5,6 +5,8 @@ to the Ontos profile vocabulary.
 """
 from datetime import datetime, timezone
 
+import pytest
+
 from src.common import odrl
 from src.common.odrl import AccessRequest, CollectionDef, Resolver
 
@@ -93,7 +95,7 @@ def test_validation_unknown_action_and_operand():
 
 def test_valid_policy_has_no_errors():
     issues = odrl.validate_policy({"uid": "p", "profile": odrl.ONTOS_PROFILE, "conflict": "prohibit",
-                                   "permission": [{"target": "uc:a", "action": "read"}]})
+                                   "permission": [{"assignee": "everyone", "target": "uc:a", "action": "read"}]})
     assert [i for i in issues if i.severity == "error"] == []
 
 
@@ -101,7 +103,7 @@ def test_valid_policy_has_no_errors():
 
 def test_included_action_inherits_permission_and_uc_hierarchy():
     # Permission on `use` of a schema covers `read` of a table below it (§2.4 + UC inheritance).
-    pol = _pol({"uid": "p", "conflict": "prohibit", "permission": [{"target": "uc:main.sales", "action": "use"}]})
+    pol = _pol({"uid": "p", "conflict": "prohibit", "permission": [{"assignee": "everyone", "target": "uc:main.sales", "action": "use"}]})
     d = odrl.evaluate([pol], _req())
     assert d.verdict == "allow"
     assert odrl.evaluate([pol], _req(asset="uc:main.hr.people")).verdict == "not_applicable"
@@ -109,7 +111,7 @@ def test_included_action_inherits_permission_and_uc_hierarchy():
 
 def test_conflict_strategies():
     # §2.10: perm / prohibit / invalid on a permission vs prohibition clash.
-    base = {"uid": "p", "permission": [{"target": "uc:main.sales", "action": "use"}],
+    base = {"uid": "p", "permission": [{"assignee": "everyone", "target": "uc:main.sales", "action": "use"}],
             "prohibition": [{"target": "uc:main.sales.orders", "action": "read"}]}
     assert odrl.evaluate([_pol({**base, "conflict": "perm"})], _req()).verdict == "allow"
     assert odrl.evaluate([_pol({**base, "conflict": "prohibit"})], _req()).verdict == "deny"
@@ -118,7 +120,7 @@ def test_conflict_strategies():
 
 
 def test_any_deny_wins_across_policies():
-    allow = _pol({"uid": "a", "conflict": "prohibit", "permission": [{"target": "uc:main", "action": "read"}]})
+    allow = _pol({"uid": "a", "conflict": "prohibit", "permission": [{"assignee": "everyone", "target": "uc:main", "action": "read"}]})
     deny = _pol({"uid": "b", "conflict": "prohibit", "prohibition": [{"target": "uc:main.sales", "action": "read"}]})
     assert odrl.evaluate([allow, deny], _req()).verdict == "deny"
 
@@ -147,7 +149,7 @@ def test_asset_collection_refinement_by_domain_and_tag():
                         ]}])
     resolver = Resolver(asset_collections={pii.uid: pii})
     pol = _pol({"uid": "p", "conflict": "prohibit", "prohibition": [{"target": pii.uid, "action": "use"}],
-                "permission": [{"target": "uc:main", "action": "read"}]})
+                "permission": [{"assignee": "everyone", "target": "uc:main", "action": "read"}]})
     sensitive = _req(asset_attributes={"ontos:domain": ["Sales"], "ontos:classification": "PII"})
     assert odrl.evaluate([pol], sensitive, resolver).verdict == "deny"
     public = _req(asset_attributes={"ontos:domain": ["Sales"], "ontos:classification": "public"})
@@ -155,14 +157,14 @@ def test_asset_collection_refinement_by_domain_and_tag():
 
 
 def test_datetime_constraint_and_missing_context():
-    pol = _pol({"uid": "p", "conflict": "prohibit", "permission": [{
+    pol = _pol({"uid": "p", "conflict": "prohibit", "permission": [{"assignee": "everyone",
         "target": "uc:main", "action": "read",
         "constraint": [{"leftOperand": "dateTime", "operator": "lteq", "rightOperand": {"@value": "2030-12-31", "@type": "xsd:date"}}]}]})
     early = datetime(2029, 1, 1, tzinfo=timezone.utc)
     late = datetime(2031, 1, 1, tzinfo=timezone.utc)
     assert odrl.evaluate([pol], _req(), now=early).verdict == "allow"
     assert odrl.evaluate([pol], _req(), now=late).verdict == "not_applicable"
-    purpose = _pol({"uid": "q", "conflict": "prohibit", "permission": [{
+    purpose = _pol({"uid": "q", "conflict": "prohibit", "permission": [{"assignee": "everyone",
         "target": "uc:main", "action": "read",
         "constraint": [{"leftOperand": "purpose", "operator": "eq", "rightOperand": "analytics"}]}]})
     d = odrl.evaluate([purpose], _req())
@@ -173,7 +175,7 @@ def test_datetime_constraint_and_missing_context():
 
 
 def test_duties_make_permission_conditional():
-    pol = _pol({"uid": "p", "conflict": "prohibit", "permission": [{
+    pol = _pol({"uid": "p", "conflict": "prohibit", "permission": [{"assignee": "everyone",
         "target": "uc:main", "action": "read", "duty": [{"action": "ontos:acknowledgeTerms"}]}]})
     d = odrl.evaluate([pol], _req())
     assert d.verdict == "conditional" and d.pending_duties == ["ontos:acknowledgeTerms"]
@@ -181,7 +183,7 @@ def test_duties_make_permission_conditional():
 
 
 def test_logical_xone():
-    pol = _pol({"uid": "p", "conflict": "prohibit", "permission": [{
+    pol = _pol({"uid": "p", "conflict": "prohibit", "permission": [{"assignee": "everyone",
         "target": "uc:main", "action": "read",
         "constraint": [{"xone": {"@list": [
             {"leftOperand": "spatial", "operator": "eq", "rightOperand": "EU"},
@@ -296,3 +298,108 @@ def test_offer_permission_is_conditional_not_allow():
                                                    "assigner": "user:owner@x.com"}]})
     d = odrl.evaluate([offer], odrl.AccessRequest(principal="ana@x.com", action="read", asset="uc:main.sales.t"))
     assert d.verdict == odrl.VERDICT_CONDITIONAL and d.pending_duties == [odrl.OFFER_DUTY]
+
+
+# ------------------------------------------- fail-closed rules (the #1084 review)
+
+@pytest.mark.parametrize("target", ["uc:main.*", "uc:*", ["uc:main.sales", "uc:main.*"]])
+def test_wildcard_prohibition_target_is_a_validation_error(target):
+    issues = odrl.validate_policy({"uid": "p", "type": "Set", "permission": [], "prohibition": [
+        {"assignee": "everyone", "target": target, "action": "read"}]})
+    assert any(i.severity == "error" and i.path.endswith("target") for i in issues)
+
+
+def test_wildcard_permission_target_stays_valid():
+    issues = odrl.validate_policy({"uid": "p", "type": "Set", "permission": [
+        {"assignee": "everyone", "target": "uc:main.*", "action": "read"}]})
+    assert not [i for i in issues if i.severity == "error"]
+
+
+@pytest.mark.parametrize("op", ["isAllOf", "isAnyOf", "isNoneOf", "hasPart", "isPartOf"])
+@pytest.mark.parametrize("right", [[], {"@list": []}])
+def test_set_operator_without_values_is_a_validation_error(op, right):
+    issues = odrl.validate_policy({"uid": "p", "type": "Set", "permission": [{
+        "assignee": "everyone", "target": "uc:main.s.t", "action": "read",
+        "constraint": [{"leftOperand": "ontos:domain", "operator": op, "rightOperand": right}]}]})
+    assert any(i.severity == "error" and "needs at least one value" in i.message for i in issues)
+
+
+@pytest.mark.parametrize("op", ["hasPart", "isAllOf"])
+def test_hasPart_and_isAllOf_with_no_values_never_match(op):
+    assert odrl.compare(["a", "b"], op, []) is False
+    assert odrl.compare([], op, []) is False
+
+
+def test_hasPart_still_matches_a_superset_and_not_a_subset():
+    assert odrl.compare(["a", "b"], "hasPart", ["a"]) is True
+    assert odrl.compare(["a"], "hasPart", ["a", "b"]) is False
+
+
+def test_hasPart_with_no_values_never_grants_in_evaluation():
+    def pol(op, right):
+        return _pol({"uid": "p", "conflict": "prohibit", "permission": [{
+            "assignee": "everyone", "target": "uc:main", "action": "read",
+            "constraint": [{"leftOperand": "ontos:domain", "operator": op, "rightOperand": right}]}]})
+    attrs = {"ontos:domain": ["Sales"]}
+    assert odrl.evaluate([pol("hasPart", [])], _req(asset_attributes=attrs)).verdict == "not_applicable"
+    assert odrl.evaluate([pol("hasPart", ["Sales"])], _req(asset_attributes=attrs)).verdict == "allow"
+
+
+def test_a_permission_without_assignee_grants_nobody():
+    pol = _pol({"uid": "p", "conflict": "prohibit", "permission": [{"target": "uc:main.sales", "action": "read"}]})
+    assert odrl.evaluate([pol], _req()).verdict == "not_applicable"
+
+
+def test_explicit_everyone_permission_grants_every_party():
+    pol = _pol({"uid": "p", "conflict": "prohibit", "permission": [{
+        "assignee": "everyone", "target": "uc:main.sales", "action": "read"}]})
+    assert odrl.evaluate([pol], _req(principal="anyone@example.com")).verdict == "allow"
+
+
+def test_a_prohibition_without_assignee_denies_everyone():
+    pol = _pol({"uid": "p", "conflict": "prohibit",
+                "permission": [{"assignee": "everyone", "target": "uc:main", "action": "read"}],
+                "prohibition": [{"target": "uc:main.sales", "action": "read"}]})
+    assert odrl.evaluate([pol], _req(principal="ana@example.com")).verdict == "deny"
+
+
+def test_an_offer_without_assignee_still_applies_as_an_offer():
+    offer = _pol({"@type": "Offer", "uid": "o", "conflict": "prohibit", "permission": [{
+        "target": "uc:main.sales", "action": "read", "assigner": "org:sales"}]})
+    d = odrl.evaluate([offer], _req())
+    assert d.verdict == "conditional" and odrl.OFFER_DUTY in d.pending_duties
+
+
+def test_a_permission_without_assignee_is_a_validation_error_except_on_an_offer():
+    set_issues = odrl.validate_policy({"uid": "p", "type": "Set", "permission": [{"target": "uc:a", "action": "read"}]})
+    assert any(i.severity == "error" and i.path.endswith("assignee") for i in set_issues)
+    offer_issues = odrl.validate_policy({"@type": "Offer", "uid": "p", "permission": [{
+        "target": "uc:a", "action": "read", "assigner": "org:sales"}]})
+    assert not any(i.path.endswith("assignee") for i in offer_issues)
+
+
+@pytest.mark.parametrize("right", ["", ["  "], [""]])
+def test_set_operator_with_only_blank_values_is_a_validation_error(right):
+    issues = odrl.validate_policy({"uid": "p", "type": "Set", "permission": [{
+        "assignee": "everyone", "target": "uc:main.s.t", "action": "read",
+        "constraint": [{"leftOperand": "ontos:domain", "operator": "isAnyOf", "rightOperand": right}]}]})
+    assert any(i.severity == "error" and "needs at least one value" in i.message for i in issues)
+
+
+def test_a_blank_assignee_on_a_permission_is_a_validation_error():
+    issues = odrl.validate_policy({"uid": "p", "type": "Set", "permission": [
+        {"assignee": "", "target": "uc:a", "action": "read"}]})
+    assert any(i.severity == "error" and i.path.endswith("assignee") for i in issues)
+
+
+def test_a_blank_assignee_on_a_prohibition_denies_everyone():
+    pol = _pol({"uid": "p", "conflict": "prohibit",
+                "permission": [{"assignee": "everyone", "target": "uc:main", "action": "read"}],
+                "prohibition": [{"assignee": "", "target": "uc:main.sales", "action": "read"}]})
+    assert odrl.evaluate([pol], _req(principal="ana@example.com")).verdict == "deny"
+
+
+def test_wildcard_inside_an_inline_prohibition_collection_is_a_validation_error():
+    issues = odrl.validate_policy({"uid": "p", "type": "Set", "permission": [], "prohibition": [
+        {"assignee": "everyone", "target": {"members": ["uc:main.*"]}, "action": "read"}]})
+    assert any(i.severity == "error" and i.path.endswith("target") for i in issues)

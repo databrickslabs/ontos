@@ -511,21 +511,54 @@ def test_fulfilments_count_only_against_the_terms_they_were_made_for():
     assert odrl.fulfilment_split(rec, None) == (set(), set())
 
 
-def test_a_fulfilment_made_before_1777_stays_with_the_grants_user_assignee():
-    """#1777 made inform / attribute grantee duties. Their records from before were admin fulfilments with no
-    stored party: they still count for the grant's only user assignee; with several assignees, only for the one
-    who fulfilled it (anyone else, or no match, stays open: fail closed)."""
+def test_a_legacy_inform_or_attribute_is_unattributed_and_only_grandfathered_for_non_user_permissions():
+    """#1777 made inform / attribute grantee duties. A party-less record from before was an admin's fulfilment:
+    the migration stamps it with the one user assignee (v11); an ambiguous one stays unattributed (fail closed),
+    and it counts at policy level only, which user permissions ignore (see _duties_done_for)."""
     from src.common import odrl
     h = "terms-1"
     legacy = {"action": "inform", "fulfilled_by": "admin@example.com", "party": "", "terms_hash": h}
-    assert odrl.fulfilment_split([legacy], h, ["user:ana@example.com"]) == (set(), {("inform", "user:ana@example.com")})
-    assert odrl.fulfilment_split([legacy], h, ["user:ana@example.com", "user:ben@example.com"]) == (set(), set())
-    ben = {**legacy, "fulfilled_by": "Ben@Example.com"}
-    assert odrl.fulfilment_split([ben], h, ["user:ana@example.com", "user:ben@example.com"]) == (
-        set(), {("inform", "user:ben@example.com")})
-    assert odrl.fulfilment_split([legacy], h, []) == (set(), set())
-    # Without the grant's assignees, the fulfiller is the party (the pre-#1777 reader).
-    assert odrl.fulfilment_split([legacy], h) == (set(), {("inform", "user:admin@example.com")})
+    assert odrl.fulfilment_split([legacy], h) == ({"inform"}, set())
+    assert odrl._duties_done_for({"assignee": "user:ana@example.com"}, {"fulfilledDuties": ["inform"]}) == set()
+    assert odrl._duties_done_for({"assignee": "group:finance"}, {"fulfilledDuties": ["inform"]}) == {"inform"}
+    stamped = {**legacy, "party": "  User:Ana@Example.com "}
+    assert odrl.fulfilment_split([stamped], h) == (set(), {("inform", "user:ana@example.com")})
+    assert odrl.fulfilment_split([legacy], None) == (set(), set())
+
+
+def test_an_acknowledgement_is_its_fulfillers_only():
+    """acknowledgeTerms keeps fulfiller == party for a party-less (pre-#1195) record; it never falls back to the
+    grant's assignee, so one made by someone else unlocks nobody's permission."""
+    from src.common import odrl
+    h = "terms-1"
+    ack = {"action": "ontos:acknowledgeTerms", "fulfilled_by": "Bob@Example.com", "party": "", "terms_hash": h}
+    assert odrl.fulfilment_split([ack], h) == (set(), {("ontos:acknowledgeTerms", "user:bob@example.com")})
+    assert odrl._duties_done_for({"assignee": "user:ana@example.com"},
+                                 {"fulfilledParties": [{"action": "ontos:acknowledgeTerms",
+                                                        "party": "user:bob@example.com"}]}) == set()
+    assert odrl.fulfilment_split([{**ack, "fulfilled_by": ""}], h) == (set(), set())
+
+
+def test_a_record_without_the_party_key_is_read_the_same_way():
+    """Records from before #1195 have no ``party`` key at all."""
+    from src.common import odrl
+    h = "terms-1"
+    no_key = {"action": "ontos:acknowledgeTerms", "fulfilled_by": "ana@example.com", "terms_hash": h}
+    assert odrl.fulfilment_split([no_key], h) == (set(), {("ontos:acknowledgeTerms", "user:ana@example.com")})
+    assert odrl.fulfilment_split([{**no_key, "action": "inform"}], h) == ({"inform"}, set())
+
+
+def test_a_multi_permission_agreement_with_one_inform_keeps_the_other_users_permissions_closed():
+    """Only one permission carries inform: a stamped record unlocks that user's permission alone."""
+    from src.common import odrl
+    h = "terms-1"
+    stamped = {"action": "inform", "fulfilled_by": "admin@example.com", "party": "user:ana@example.com", "terms_hash": h}
+    policy, parties = odrl.fulfilment_split([stamped], h)
+    assert odrl._duties_done_for({"assignee": "user:ana@example.com"}, {"fulfilledParties": [
+        {"action": a, "party": p} for a, p in parties]}) == {"inform"}
+    assert odrl._duties_done_for({"assignee": "user:bob@example.com"}, {"fulfilledParties": [
+        {"action": a, "party": p} for a, p in parties]}) == set()
+    assert policy == set()
 
 
 

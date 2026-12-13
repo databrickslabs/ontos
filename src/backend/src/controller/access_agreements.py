@@ -543,8 +543,7 @@ def duty_status(db: Session, agreement: AccessPolicyDb, viewer: Optional[str], i
                 actions.append(d["action"])
     me = (viewer or "").strip().lower()
     my_party = f"user:{me}" if me else ""
-    user_assignees = odrl.user_assignees(doc)
-    is_assignee = bool(me) and (my_party in user_assignees or me in _assignee_emails(agreement))
+    is_assignee = bool(me) and my_party in odrl.user_assignees(doc)
     active = agreement.status == STATUS_ACTIVE
     out = []
     for a in actions:
@@ -554,7 +553,9 @@ def duty_status(db: Session, agreement: AccessPolicyDb, viewer: Optional[str], i
         if _assignee_only(a):
             by_party = {}
             for rec in recs:
-                by_party.setdefault(odrl.fulfilment_party(rec, user_assignees), rec)
+                by_party.setdefault(odrl.fulfilment_party(rec), rec)
+            # A legacy admin fulfilment counts for the permissions a user doesn't hold (see odrl.LEGACY_ADMIN_DUTIES).
+            legacy = next((rec for rec in recs if not odrl.fulfilment_party(rec)), None) if a in odrl.LEGACY_ADMIN_DUTIES else None
             seen: List[str] = []
             for r in mine:
                 party = odrl.duty_party(r.get("assignee"))
@@ -562,7 +563,7 @@ def duty_status(db: Session, agreement: AccessPolicyDb, viewer: Optional[str], i
                 if key in seen:
                     continue
                 seen.append(key)
-                rec = by_party.get(party) if party else None
+                rec = by_party.get(party) if party else legacy
                 parties.append({"party": key, "fulfilled": rec is not None, "can_be_fulfilled": party is not None,
                                 "fulfilled_by": (rec or {}).get("fulfilled_by"),
                                 "fulfilled_at": (rec or {}).get("fulfilled_at")})
@@ -628,7 +629,7 @@ def fulfill_duty(db: Session, agreement: AccessPolicyDb, action: str, user: Opti
                                 code="duty_assignee_only" if _assignee_only(action) else "duty_admin_only",
                                 params={"action": action})
     # Party-keyed for an assignee-only duty: it unlocks the fulfilling assignee's permissions only (#1195).
-    party = f"user:{(user or '').lower()}" if action in ASSIGNEE_DUTIES else ""
+    party = f"user:{(user or '').strip().lower()}" if action in ASSIGNEE_DUTIES else ""
     agreement.fulfilled_duties = list(agreement.fulfilled_duties or []) + [{
         "action": action, "fulfilled_by": user, "party": party, "note": note,
         "fulfilled_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),

@@ -211,10 +211,10 @@ def log_timeline(db: Session, entity_type: str, entity_id: str, message: str, us
 
 # ------------------------------------------------------------------- the manager
 
-def _fulfilment_doc(records: List[Any], current_terms: str, assignees: Optional[List[str]] = None) -> Dict[str, Any]:
+def _fulfilment_doc(records: List[Any], current_terms: str) -> Dict[str, Any]:
     """The fulfilment keys of a policy doc: policy-level names (admin duties) and party-keyed pairs (#1195),
-    counting only the records made against ``current_terms``. ``assignees`` attribute party-less records."""
-    policy_actions, parties = odrl.fulfilment_split(records, current_terms, assignees)
+    counting only the records made against ``current_terms``."""
+    policy_actions, parties = odrl.fulfilment_split(records, current_terms)
     return {"fulfilledDuties": sorted(policy_actions),
             "fulfilledParties": [{"action": a, "party": p} for a, p in sorted(parties)]}
 
@@ -831,7 +831,7 @@ class AccessPoliciesManager:
         """The policy as compiled and evaluated: the resolved terms plus the fulfilments that still count —
         only those recorded against these exact terms (an edit, here or in an inherited policy, voids them)."""
         doc, errors = self._terms_doc(db, policy)
-        doc.update(_fulfilment_doc(policy.fulfilled_duties or [], odrl.terms_hash(doc), odrl.user_assignees(doc)))
+        doc.update(_fulfilment_doc(policy.fulfilled_duties or [], odrl.terms_hash(doc)))
         return doc, errors
 
     def principal_attributes(self, db: Session, principal: str) -> Dict[str, List[str]]:

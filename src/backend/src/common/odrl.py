@@ -740,20 +740,27 @@ def user_assignees(doc: Dict[str, Any]) -> List[str]:
     return sorted(p for p in parties if p)
 
 
-def fulfilment_party(rec: Dict[str, Any], assignees: Optional[Sequence[str]] = None) -> str:
+# Duties that were admin duties before #1777 (fulfilled by an Access Policies admin, with no stored party).
+# Their party-less records from then count for the permissions a user doesn't hold (group / SP assignees,
+# which #1777 now refuses at save), grandfathered so a live grant isn't revoked on the next release. For a
+# user's permission they're ignored: the migration (v11) stamps each with its one user assignee, and an
+# ambiguous one stays unattributed (fail closed: each assignee has to fulfil it again).
+LEGACY_ADMIN_DUTIES = frozenset({"attribute", "inform"})
+
+
+def fulfilment_party(rec: Dict[str, Any]) -> str:
     """The party a party-keyed fulfilment record unlocks (``user:<email>``), or "" when unclear.
 
-    A record with no stored party predates it: an acceptance from before #1195, or an inform / attribute
-    fulfilment from before #1777, when those were admin duties. It belongs to its fulfiller when the fulfiller
-    is one of the grant's user ``assignees``; otherwise to the grant's only user assignee. With several
-    assignees and no match it stays "" (fail closed: each one has to fulfil it again). Without ``assignees``
-    the fulfiller is the party."""
-    if rec.get("party"):
-        return rec["party"] if rec["party"] != "user:" else ""
-    fulfiller = ("user:" + str(rec.get("fulfilled_by") or "").strip().lower()) if rec.get("fulfilled_by") else ""
-    if not fulfiller or fulfiller == "user:" or assignees is None or fulfiller in assignees:
-        return "" if fulfiller == "user:" else fulfiller
-    return assignees[0] if len(assignees) == 1 else ""
+    The stored party is normalised (stripped, lower-cased). A record without one is an acceptance from before
+    #1195 (acknowledgeTerms, its fulfiller) or an inform / attribute fulfilment from before #1777, which is
+    unattributed here (see LEGACY_ADMIN_DUTIES)."""
+    party = str(rec.get("party") or "").strip().lower()
+    if party:
+        return party if party != "user:" else ""
+    if (term_key(rec.get("action")) or rec.get("action")) != "ontos:acknowledgeTerms":
+        return ""
+    fulfiller = str(rec.get("fulfilled_by") or "").strip().lower()
+    return "user:" + fulfiller if fulfiller else ""
 
 
 def valid_fulfilments(records: Any, current_terms: Optional[str]) -> List[Dict[str, Any]]:
@@ -767,25 +774,27 @@ def valid_fulfilments(records: Any, current_terms: Optional[str]) -> List[Dict[s
             if isinstance(rec, dict) and rec.get("action") and rec.get("terms_hash") == current_terms]
 
 
-def fulfilment_split(records: Any, current_terms: Optional[str],
-                     assignees: Optional[Sequence[str]] = None) -> Tuple[Set[str], Set[Tuple[str, str]]]:
+def fulfilment_split(records: Any, current_terms: Optional[str]) -> Tuple[Set[str], Set[Tuple[str, str]]]:
     """Recorded duty fulfilments that still count, as (policy-level action names, (action, party) pairs).
 
     A record carries ``action``, ``fulfilled_by``, ``terms_hash`` and, for a party-keyed duty, ``party``.
-    Only records made against ``current_terms`` count (:func:`valid_fulfilments`). A record without a
-    stored party is attributed by :func:`fulfilment_party` against the grant's user ``assignees``.
-    Anything unclear stays unfulfilled (fail closed)."""
+    Only records made against ``current_terms`` count (:func:`valid_fulfilments`). A party-less inform /
+    attribute record from before #1777 counts at policy level, for non-user permissions only (see
+    LEGACY_ADMIN_DUTIES). Anything else unclear stays unfulfilled (fail closed)."""
     policy: Set[str] = set()
     parties: Set[Tuple[str, str]] = set()
     for rec in valid_fulfilments(records, current_terms):
         action = term_key(rec["action"]) or rec["action"]
         if action in ASSIGNEE_DUTIES:
-            party = fulfilment_party(rec, assignees)
+            party = fulfilment_party(rec)
             if party:
                 parties.add((action, party))
+            elif action in LEGACY_ADMIN_DUTIES:
+                policy.add(action)
         else:
             policy.add(action)
     return policy, parties
+
 
 VERDICT_ALLOW = "allow"
 VERDICT_DENY = "deny"
@@ -1114,7 +1123,9 @@ def _duties_done_for(rule: Dict[str, Any], pol: Dict[str, Any]) -> Set[str]:
     permission; a party-keyed duty (acknowledgeTerms, attribute, inform) counts only for the permission's own
     user assignee. A caller can't assert fulfilment: only what was recorded counts (#1195)."""
     party = duty_party(rule.get("assignee"))
-    done = set(pol.get("fulfilledDuties") or []) - ASSIGNEE_DUTIES
+    done = set(pol.get("fulfilledDuties") or [])
+    if party:
+        done -= ASSIGNEE_DUTIES
     for item in pol.get("fulfilledParties") or []:
         if party and item.get("party") == party and item.get("action"):
             done.add(item["action"])

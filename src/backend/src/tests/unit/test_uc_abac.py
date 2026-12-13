@@ -333,3 +333,56 @@ def test_tag_values_and_constants_are_escaped_for_databricks_sql():
     assert row.spec["match_condition"] == "has_tag_value('pii', 'x\\\\\\') OR has_tag(\\'y')"
     [flt] = uc.build_abac(_plan({"permission": [_region("read", region=evil)]}), ABAC)
     assert "USING COLUMNS (c, 'x\\\\\\') OR has_tag(\\'y')" in uc.abac_create_sql(flt.spec)
+
+def test_a_mask_matching_no_uc_securable_is_an_error_not_a_mask():
+    plan = _plan({"prohibition": [{**MASK["prohibition"][0], "target": "https://example.com/orders"}]})
+    assert plan.abac == [] and [i.code for i in plan.issues if i.severity == "error"] == ["prohibition_matches_nothing"]
+    assert "column_mask" not in [i.code for i in plan.issues]
+
+
+def test_a_row_filter_never_narrows_another_principals_unconditional_grant():
+    # account users hold read on the table unconditionally: a filter TO group:eu would narrow them too.
+    everyone = {**_perm("uc:main.sales.orders"), "assignee": "everyone"}  # explicit: no assignee grants nobody
+    plan = _plan({"permission": [_perm("uc:main.sales.orders", "EU"), everyone]})
+    assert plan.abac == [] and [e.principal for e in plan.entitlements] == ["everyone"]
+    assert [(g.gate, g.reason) for g in plan.gated if g.gate == "abac"] and "would also narrow everyone" in plan.gated[0].reason
+    # Another named group with an unconditional grant on the same table is the same case.
+    plan = _plan({"permission": [_perm("uc:main.sales.orders", "EU"), _perm("uc:main.sales.orders", principal="group:ops")]})
+    assert plan.abac == [] and [e.principal for e in plan.entitlements] == ["group:ops"]
+    # The grantee's own unconditional access still needs no filter (permissions add up).
+    plan = _plan({"permission": [_perm("uc:main.sales.orders", "EU"), _perm("uc:main.sales.orders")]})
+    assert plan.abac == [] and {e.row_filter for e in plan.entitlements} == {None}
+
+
+def test_column_tag_checker_caches_across_compiles_and_treats_unfinished_statements_as_unknown(monkeypatch):
+    import src.controller.access_policy_releases_manager as arm
+    import src.controller.grant_manager as gm
+    from databricks.sdk.service.sql import StatementState
+    from types import SimpleNamespace as NS
+
+    state = {"s": StatementState.SUCCEEDED, "rows": [["1"]]}
+    calls = []
+
+    class Statements:
+        def execute_statement(self, **kw):
+            calls.append(kw)
+            data = NS(data_array=state["rows"]) if state["rows"] is not None else None
+            return NS(status=NS(state=state["s"]), result=data)
+
+    clock = {"t": 1000.0}
+    monkeypatch.setattr(gm, "get_grant_manager", lambda: NS(workspace_client=NS(statement_execution=Statements())))
+    monkeypatch.setattr(arm, "time", NS(monotonic=lambda: clock["t"]))
+    monkeypatch.setattr(arm, "_column_tag_cache", {})
+    check = arm.column_tag_checker(NS(DATABRICKS_WAREHOUSE_ID="wh"))
+
+    assert check("main.sales.orders", "region") is True and check("main.sales.orders", "region") is True
+    assert len(calls) == 1  # a second compile reuses the verdict
+    clock["t"] += arm.COLUMN_TAG_CACHE_TTL_SECONDS + 1
+    assert check("main.sales.orders", "region") is True and len(calls) == 2  # expired: re-queried
+
+    state.update(s=StatementState.FAILED, rows=[["0"]])
+    assert check("main.sales.oi", "pii") is None  # a failed statement is unknown, not "no tagged column"
+    state.update(s=StatementState.PENDING, rows=None)
+    assert check("main.sales.oi", "pii") is None
+    state.update(s=StatementState.SUCCEEDED, rows=[["0"]])
+    assert check("main.sales.oi", "pii") is False  # unknown verdicts are not cached

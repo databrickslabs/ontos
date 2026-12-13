@@ -421,7 +421,6 @@ def test_extending_an_agreement_to_a_published_port_keeps_accepted_terms(policie
     assert access_agreements.open_duties(db_session, agreement) == []
     assert sorted(g["securable_name"] for g in _select(policies, db_session)) == ["main.sales.orders", "main.sales.returns"]
 
-
 def test_isaac_review_party_duty_edge_cases(policies, db_session: Session):
     """#1777 review: a metadata edit of an older policy isn't refused (only a terms edit is); an inherited duty is
     reported by validate and blocks activation even when the parent was a draft at save; a blank assignee counts
@@ -454,3 +453,45 @@ def test_isaac_review_party_duty_edge_cases(policies, db_session: Session):
 
     assert odrl.party_duty_issues({"permission": [{"assignee": "  ", "duty": _ACK}]}) == []
     assert odrl.party_duty_issues({"permission": [{"assignee": "group:g", "duty": [{"action": {"x": 1}}]}]}) == []
+
+
+def _held_notes(db_session: Session, agreement) -> list:
+    from src.db_models.comments import CommentDb
+    return [c.comment for c in db_session.query(CommentDb).filter(CommentDb.entity_id == str(agreement.id)).all()]
+
+
+def test_the_fulfil_route_holds_a_self_approved_agreement_in_auto_deliver(agreement, db_session: Session, monkeypatch):
+    import asyncio
+    from types import SimpleNamespace
+
+    from src.common.config import get_settings
+    from src.controller.access_agreements import AgreementService
+    from src.models.access_policies import DutyFulfillRequest
+    from src.routes import access_policies_routes as routes
+    shipped = []
+    monkeypatch.setattr(get_settings(), "ACCESS_AGREEMENTS_AUTO_DELIVER", True, raising=False)
+    monkeypatch.setattr(access_agreements, "_delivery_service", lambda: SimpleNamespace(get_active_modes=lambda: ["direct"]))
+    monkeypatch.setattr(AgreementService, "prepare_releases", lambda self, db, rows, user, **k: shipped.append(rows) or [])
+    monkeypatch.setattr(access_agreements, "fulfill_duty", lambda db, row, action, email, admin, note: row)
+    monkeypatch.setattr(access_agreements, "open_duties", lambda row: [])
+
+    async def party(*a, **k):
+        return agreement
+
+    async def admin(*a, **k):
+        return False
+    monkeypatch.setattr(routes, "_agreement_for_party", party)
+    monkeypatch.setattr(routes, "_is_admin", admin)
+    payload = DutyFulfillRequest(action="ontos:acknowledgeTerms")
+
+    def fulfil(approver):
+        agreement.submitted_by, agreement.approved_by = GRANTEE, approver
+        asyncio.run(routes.fulfill_agreement_duty("id", SimpleNamespace(), db_session, SimpleNamespace(email=GRANTEE), payload))
+
+    agreement.body = {**agreement.body, access_agreements.SELF_APPROVED_KEY: True}  # recorded at creation
+    fulfil(f" {GRANTEE.upper()} ")  # self-approved (stripped, case-insensitive): held, with a timeline note
+    assert shipped == []
+    assert any("not delivered automatically" in n for n in _held_notes(db_session, agreement))
+    agreement.body = {**agreement.body, access_agreements.SELF_APPROVED_KEY: False}  # an ordinary approval
+    fulfil(APPROVER)  # an ordinary approval: shipped once the duties are done
+    assert len(shipped) == 1

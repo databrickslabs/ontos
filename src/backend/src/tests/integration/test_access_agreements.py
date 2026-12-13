@@ -265,6 +265,7 @@ def test_auto_deliver_holds_a_self_approved_agreement_with_a_timeline_note(produ
     _auto_deliver_on(monkeypatch, shipped)
     agreement = db_session.query(AccessPolicyDb).filter(AccessPolicyDb.access_grant_id == str(grant.id)).one()
     agreement.approved_by = f"  {REQUESTER.upper()} "  # requester approved their own request
+    agreement.body = {**agreement.body, access_agreements.SELF_APPROVED_KEY: True}  # recorded at creation
     access_agreements.auto_deliver(db_session, [agreement], ADMIN, revoke=False)
     assert shipped == []
     notes = [c.comment for c in db_session.query(CommentDb).filter(CommentDb.entity_id == str(agreement.id)).all()]

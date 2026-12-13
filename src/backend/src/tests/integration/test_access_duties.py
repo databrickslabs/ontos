@@ -152,8 +152,10 @@ def test_the_fulfil_route_holds_a_self_approved_agreement_in_auto_deliver(agreem
         agreement.submitted_by, agreement.approved_by = GRANTEE, approver
         asyncio.run(routes.fulfill_agreement_duty("id", SimpleNamespace(), db_session, SimpleNamespace(email=GRANTEE), payload))
 
+    agreement.body = {**agreement.body, access_agreements.SELF_APPROVED_KEY: True}  # recorded at creation
     fulfil(f" {GRANTEE.upper()} ")  # self-approved (stripped, case-insensitive): held, with a timeline note
     assert shipped == []
     assert any("not delivered automatically" in n for n in _held_notes(db_session, agreement))
+    agreement.body = {**agreement.body, access_agreements.SELF_APPROVED_KEY: False}  # an ordinary approval
     fulfil(APPROVER)  # an ordinary approval: shipped once the duties are done
     assert len(shipped) == 1

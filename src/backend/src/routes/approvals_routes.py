@@ -186,10 +186,12 @@ async def get_approvals_queue(
     * A product: the caller has data-products read and may read the product by
       id (``_caller_can_read_product``: published, data-products admin, owner,
       or pending reviewer of an open review or approval).
-    * A contract: the caller has data-contracts read; ``GET
-      /api/data-contracts/{id}`` has no gate beyond it.
+    * A contract: the caller has data-contracts read and may read the contract
+      by id (``readable_contract``: published, data-contracts admin, or elevated
+      for its version family as draft owner or owning-team member).
     """
     from src.common.authorization import has_feature_permission
+    from src.routes.data_contracts_routes import contract_read_scope, get_data_contracts_manager
     from src.routes.data_product_routes import _caller_can_read_product
 
     # A failing check (5xx) propagates: it must not read as "no access" (403).
@@ -208,10 +210,17 @@ async def get_approvals_queue(
             request, db, current_user, None, product,
         )
 
+    # The same read rule as GET /api/data-contracts/{id}, so a listed contract opens.
+    contract_scope = await contract_read_scope(request, db, current_user) if reads_contracts else None
+    contracts_manager = get_data_contracts_manager(request) if reads_contracts else None
+
+    def can_see_contract(contract) -> bool:
+        return reads_contracts and contracts_manager.can_read_contract(db, contract, **contract_scope)
+
     try:
         return manager.get_approvals_queue(
             db,
-            can_see_contract=lambda contract: reads_contracts,
+            can_see_contract=can_see_contract,
             can_see_product=can_see_product,
         )
     except Exception:

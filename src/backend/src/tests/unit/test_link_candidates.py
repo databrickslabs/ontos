@@ -42,6 +42,18 @@ class _FakeAuthManager:
         return ACCESS_LEVEL_ORDER[held] >= ACCESS_LEVEL_ORDER[level]
 
 
+class _FakeAssets:
+    """``resolve_accessible_asset_ids`` of the assets manager: the ids a scoped caller opens."""
+
+    def __init__(self, accessible_ids=()):
+        self.accessible_ids = list(accessible_ids)
+        self.calls = []
+
+    def resolve_accessible_asset_ids(self, db, *, data_products_manager, is_admin):
+        self.calls.append(is_admin)
+        return list(self.accessible_ids)
+
+
 class _FakeSemanticModels:
     """The two calls link-candidates makes for OntologyConcept."""
 
@@ -84,6 +96,7 @@ def make_client(db_session):
         app.state.settings_manager = None
         app.state.teams_manager = None
         app.state.semantic_models_manager = _FakeSemanticModels(concepts)
+        app.state.assets_manager = _FakeAssets()
         app.state.data_products_manager = DataProductsManager(
             db=db_session, ws_client=MagicMock(spec=WorkspaceClient))
         app.state.data_contracts_manager = DataContractsManager(data_dir=Path("/tmp"))
@@ -108,12 +121,14 @@ def _domains(db_session, *names):
 
 
 def _assets(db_session, type_name, *names):
+    """Assets of a new type, by name; returns ``{name: id}``."""
     asset_type = AssetTypeDb(name=type_name, category="data")
     db_session.add(asset_type)
     db_session.flush()
-    for name in names:
-        db_session.add(AssetDb(name=name, asset_type_id=asset_type.id, status="active"))
+    rows = [AssetDb(name=name, asset_type_id=asset_type.id, status="active") for name in names]
+    db_session.add_all(rows)
     db_session.commit()
+    return {row.name: row.id for row in rows}
 
 
 def _candidates(client, **params):
@@ -202,10 +217,15 @@ class TestConcepts:
         ).status_code == 403
 
 
+RW = FeatureAccessLevel.READ_WRITE
+# assets READ_WRITE reads every asset (asset_access: producers and admins)
+ASSET_WRITE = {**ALL_READ, "assets": RW}
+
+
 class TestAssets:
     def test_asset_types_match_by_label_or_local_name(self, make_client, db_session):
         _assets(db_session, "Logical Attribute", "customer_id", "order_id")
-        client, _ = make_client()
+        client, _ = make_client(permissions=ASSET_WRITE)
 
         by_local = _candidates(client, target_type="LogicalAttribute")
         by_label = _candidates(client, target_type="Logical Attribute")
@@ -216,11 +236,37 @@ class TestAssets:
     def test_generic_asset_target_lists_assets_of_every_type(self, make_client, db_session):
         _assets(db_session, "Table", "orders")
         _assets(db_session, "View", "orders_v")
-        client, _ = make_client()
+        client, _ = make_client(permissions=ASSET_WRITE)
 
         names = {c["name"] for c in _candidates(client, target_type="Asset")["candidates"]}
 
         assert names == {"orders", "orders_v"}
+
+    @pytest.mark.parametrize("target_type", ["Asset", "Table"])
+    def test_an_asset_reader_gets_only_assets_they_may_open(self, make_client, db_session, target_type):
+        """assets READ_ONLY reads only assets linked to an accessible data product,
+        as the asset list does: an unlinked asset is neither listed nor counted."""
+        ids = _assets(db_session, "Table", "linked_orders", "unlinked_orders")
+        client, app = make_client()  # assets READ_ONLY
+        app.state.assets_manager.accessible_ids = [ids["linked_orders"]]
+
+        data = _candidates(client, target_type=target_type, query="orders")
+
+        assert ([c["name"] for c in data["candidates"]], data["total"]) == (["linked_orders"], 1)
+        assert app.state.assets_manager.calls == [False]
+
+    def test_an_asset_reader_with_no_accessible_asset_gets_none(self, make_client, db_session):
+        _assets(db_session, "Table", "orders")
+        client, _ = make_client()  # assets READ_ONLY, nothing linked
+
+        assert _candidates(client, target_type="Asset") == {"candidates": [], "total": 0}
+
+    def test_without_the_data_products_service_an_asset_reader_gets_none(self, make_client, db_session):
+        _assets(db_session, "Table", "orders")
+        client, app = make_client()
+        app.state.data_products_manager = None  # fail closed, as the asset list
+
+        assert _candidates(client, target_type="Asset") == {"candidates": [], "total": 0}
 
     def test_asset_candidates_need_asset_read_access(self, make_client, db_session):
         _assets(db_session, "Table", "orders")

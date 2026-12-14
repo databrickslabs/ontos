@@ -199,6 +199,11 @@ PrincipalDirectory = Callable[[], Iterable[Tuple[str, Dict[str, List[str]]]]]
 
 # --------------------------------------------------------------- party sets
 
+# Why a rule with no assignee resolves to nobody (#1085 review). The compiler reports it under its own
+# codes (assignee_missing, prohibition_no_assignee), not as an inexact party.
+NO_ASSIGNEE = "no assignee"
+
+
 @dataclass
 class PartySet:
     principals: Set[str] = field(default_factory=set)
@@ -259,7 +264,7 @@ class _Parties:
     def resolve(self, ref: Any, depth: int = 0) -> PartySet:
         if ref is None:
             # No assignee is not "everyone": name the party, or say everyone explicitly (#1085 review).
-            return PartySet(inexact="no assignee — name the party, or write 'everyone' explicitly")
+            return PartySet(inexact=NO_ASSIGNEE)
         if isinstance(ref, str) and ref.strip().lower() == odrl.EVERYONE_REF:
             return PartySet(everyone=True)
         if depth > 8:
@@ -731,7 +736,11 @@ def _compile_permission(rule: Dict[str, Any], src: RuleRef, parties: _Parties, a
         return []
 
     party = parties.resolve(rule.get("assignee"))
-    if party.inexact:
+    if party.inexact == NO_ASSIGNEE:
+        plan.issue(SEVERITY_WARNING, "assignee_missing",
+                   f"{src.label()}: no assignee, so nothing is granted — name the party, or write '{odrl.EVERYONE_REF}'",
+                   src, params={"rule": src.label(), "everyone": odrl.EVERYONE_REF})
+    elif party.inexact:
         plan.issue(SEVERITY_WARNING, "assignee_inexact",
                    f"{src.label()}: {party.inexact} — only the resolvable principals are granted", src, params={"rule": src.label(), "reason": party.inexact})
     asset = assets.resolve(rule.get("target"))
@@ -784,6 +793,12 @@ def _single_eq(constraints: List[Dict[str, Any]], operand: str) -> Optional[Any]
     return value if isinstance(value, (str, int, float)) and str(value).strip() else None
 
 
+def _no_prohibition_assignee(plan: EntitlementPlan, src: RuleRef) -> None:
+    plan.issue(SEVERITY_ERROR, "prohibition_no_assignee",
+               f"{src.label()}: a prohibition needs an assignee — name the party, or write '{odrl.EVERYONE_REF}' to deny every party",
+               src, params={"rule": src.label(), "everyone": odrl.EVERYONE_REF})
+
+
 def _compile_prohibition(rule: Dict[str, Any], src: RuleRef, conflict: str, parties: _Parties, assets: _Assets,
                          now: datetime, plan: EntitlementPlan,
                          abac: Optional[AbacConfig] = None) -> Optional[_Prohibition]:
@@ -807,6 +822,9 @@ def _compile_prohibition(rule: Dict[str, Any], src: RuleRef, conflict: str, part
     if column_tag is not None and not rule.get("action_refinement") and action == "read":
         party = parties.resolve(rule.get("assignee"))
         asset = assets.resolve(rule.get("target"))
+        if party.inexact == NO_ASSIGNEE:
+            _no_prohibition_assignee(plan, src)
+            return None
         if party.inexact or asset.inexact or party.everyone:
             reason = party.inexact or asset.inexact or "a column mask for everyone needs explicit principals"
             plan.issue(SEVERITY_ERROR, "prohibition_inexact",
@@ -846,7 +864,9 @@ def _compile_prohibition(rule: Dict[str, Any], src: RuleRef, conflict: str, part
                    src, params={"rule": src.label(), "targets": ", ".join(loose)})
         return None
     for what, reason in (("assignee", party.inexact), ("target", asset.inexact)):
-        if reason:
+        if what == "assignee" and reason == NO_ASSIGNEE:
+            _no_prohibition_assignee(plan, src)
+        elif reason:
             plan.issue(SEVERITY_ERROR, "prohibition_inexact_assignee" if what == "assignee" else "prohibition_inexact_target",
                        f"{src.label()}: {what} — {reason}; a prohibition must be exact to be enforced", src, params={"rule": src.label(), "reason": reason})
     if party.inexact or asset.inexact or asset.wildcards:

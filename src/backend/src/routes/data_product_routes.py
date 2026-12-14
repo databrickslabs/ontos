@@ -617,17 +617,22 @@ async def handle_certify_product(
 
 
 def _open_publication_requester(change_log_manager, db, product_id: str):
-    """Who made the product's publication request, unless it was denied since; or None."""
+    """Who made the product's publication request, unless it was decided since; or None.
+
+    The latest request is open until an approval (``publication_approved``) or a
+    denial (``publication_denied``) is logged after it.
+    """
     requested = change_log_manager.get_changes_for_entity(
         db, "data_product", product_id, limit=1, action="publication_requested",
     )
     if not requested:
         return None
-    denied = change_log_manager.get_changes_for_entity(
-        db, "data_product", product_id, limit=1, action="publication_denied",
-    )
-    if denied and denied[0].timestamp >= requested[0].timestamp:
-        return None
+    for closing in ("publication_denied", "publication_approved"):
+        decided = change_log_manager.get_changes_for_entity(
+            db, "data_product", product_id, limit=1, action=closing,
+        )
+        if decided and decided[0].timestamp >= requested[0].timestamp:
+            return None
     return requested[0].username
 
 
@@ -694,6 +699,16 @@ async def handle_publish_product(
         except ValueError as e:
             raise HTTPException(status_code=409, detail=str(e))
 
+        # The request is decided: a later handle-publish without a new request runs
+        # the gates for its approver, not for this request's requester
+        change_log_manager.log_change_with_details(
+            db,
+            entity_type="data_product",
+            entity_id=product_id,
+            action="publication_approved",
+            username=username,
+            details={"scope": scope},
+        )
         audit_manager.log_action(
             db=db,
             username=username,

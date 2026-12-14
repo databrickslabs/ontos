@@ -530,7 +530,9 @@ class TriggerRegistry:
                     except OpenGateRunExistsError as conflict:
                         # A concurrent publication started its run first: reuse that one
                         # (one run, one approval request)
-                        current = _conflicting_gate_run(self._db, workflow.id, conflict.gate_key)
+                        current = _conflicting_gate_run(
+                            self._db, workflow.id, conflict.gate_key, digest,
+                        )
                         if current is None:
                             raise
                         logger.info(
@@ -2048,13 +2050,21 @@ def _close_superseded_gate_runs(
     return ended
 
 
-def _conflicting_gate_run(db: Session, workflow_id: str, gate_key: str) -> Optional[Any]:
+def _conflicting_gate_run(
+    db: Session, workflow_id: str, gate_key: str, digest: Optional[str],
+) -> Optional[Any]:
     """The run of a gate with this ``gate_key`` that a new run conflicted with.
 
-    The open one; when it has finished meanwhile (the concurrent publication's run
-    failed or succeeded at once), the newest run with that key, so its outcome
-    decides: a failed run blocks, as it would have without the race.
+    Only a run of the gate's current definition counts (its ``gate_digest`` is
+    ``digest``), as on the normal path (``_reusable_publish_gate_run``). The open
+    one; when it has finished meanwhile (the concurrent publication's run failed
+    or succeeded at once), the newest finished one, so its outcome decides: a
+    failed run blocks, as it would have without the race. None when no run of the
+    current definition has the key (e.g. the open run is a young one of an earlier
+    definition): the conflict is then a gate error, handled by the gate's
+    ``on_error`` mode.
     """
+    import json
     from src.db_models.process_workflows import OPEN_GATE_RUN_STATUSES, WorkflowExecutionDb
 
     runs = (
@@ -2067,6 +2077,15 @@ def _conflicting_gate_run(db: Session, workflow_id: str, gate_key: str) -> Optio
         .populate_existing()
         .all()
     )
+
+    def current_definition(run: Any) -> bool:
+        try:
+            context = json.loads(run.trigger_context or '{}')
+        except (TypeError, ValueError):
+            return False
+        return isinstance(context, dict) and context.get('gate_digest') == digest
+
+    runs = [r for r in runs if current_definition(r)]
     open_runs = [r for r in runs if r.status in OPEN_GATE_RUN_STATUSES]
     return (open_runs or runs or [None])[0]
 
@@ -2101,6 +2120,26 @@ def _publish_scope_covers(
     return True
 
 
+def _gate_run_session(db: Session) -> Session:
+    """A session of its own for the ``before_publish`` gate runs of ``db``'s request.
+
+    On the same bind as ``db``: in the app that's the engine, so the runs get a
+    connection and transaction of their own, and committing them leaves the
+    caller's pending writes alone. (Tests bind ``db`` to a connection with an open
+    transaction; the gate session then joins it, as the test sessions do.)
+    """
+    return Session(bind=db.get_bind(), autoflush=False, expire_on_commit=False)
+
+
+def _commit_gate_runs(gate_db: Session) -> None:
+    """Commit the gate session's runs; when that fails, roll it back and log it."""
+    try:
+        gate_db.commit()
+    except Exception as e:
+        logger.error(f"Could not commit the before_publish gate runs: {e}", exc_info=True)
+        gate_db.rollback()
+
+
 def run_publish_gates(
     db: Session,
     *,
@@ -2120,6 +2159,11 @@ def run_publish_gates(
     one refuses the publication (``PublishGateEvaluationError``), a ``fail_open``
     one lets it proceed. When the gates can't even be listed, the ``fail_closed``
     ones are read straight from the workflows table, as for status gates.
+
+    The gates run in a session of their own (``_gate_run_session``): their runs,
+    approval requests and closed superseded runs are committed there, and stand
+    when the publication is then refused. The caller's pending writes stay in the
+    caller's transaction: a gate never commits them.
     """
     event = TriggerEvent(
         trigger_type=TriggerType.BEFORE_PUBLISH,
@@ -2129,17 +2173,23 @@ def run_publish_gates(
         entity_data=entity_data,
         user_email=user_email,
     )
+    gate_db = _gate_run_session(db)
     try:
-        passed, executions = get_trigger_registry(db).before_publish(
-            entity_type, entity_id, entity_version=entity_version, entity_name=entity_name,
-            entity_data=entity_data, user_email=user_email, project_id=project_id,
-        )
+        try:
+            passed, executions = get_trigger_registry(gate_db).before_publish(
+                entity_type, entity_id, entity_version=entity_version, entity_name=entity_name,
+                entity_data=entity_data, user_email=user_email, project_id=project_id,
+            )
+            gate_db.commit()
+        except PublishGateEvaluationError:
+            _commit_gate_runs(gate_db)  # the runs that did run stand
+            raise
     except PublishGateEvaluationError:
         raise
     except Exception as e:
         # Listing the gates or checking their scope raised (a ValueError too)
         report_gate_error(event, e)
-        _recover_session_after_gate_error(db)
+        _recover_session_after_gate_error(gate_db)
         try:
             closed = _fail_closed_gate_names(db, event, project_id)
         except Exception as lookup_err:
@@ -2152,6 +2202,8 @@ def run_publish_gates(
         if closed:
             raise PublishGateEvaluationError(closed) from e
         return
+    finally:
+        gate_db.close()
     if not passed:
         try:
             blocked = PublishBlockedError(executions)

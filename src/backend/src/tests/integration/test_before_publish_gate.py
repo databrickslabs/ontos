@@ -639,3 +639,114 @@ def test_a_gate_run_is_not_retried(client, db_session, products):
     assert response.status_code == 409, response.text
     # Refused before the reset (a refusal rolls the test's rows back, so it isn't read here)
     assert response.json()["detail"]["code"] == "publish_gate_run_retry"
+
+
+# --- R6: the gate runs are isolated from the caller's transaction ------------------------
+
+
+def _pass_gate(db, **kwargs):
+    return _gate(db, steps=[WorkflowStepCreate(
+        step_id="ok", name="Always passes", step_type=StepType.PASS)], **kwargs)
+
+
+@pytest.mark.parametrize("blocking", [False, True])
+def test_the_gates_do_not_commit_the_callers_pending_writes(db_session, blocking):
+    """The gate runs commit in their own session: the caller's staged change stays its own
+    (a refused publication can still roll it back)."""
+    from src.common.workflow_triggers import publish_gate_inputs
+
+    gate = _gate(db_session) if blocking else _pass_gate(db_session)
+    product = _product(db_session)
+    staged = DataContractDb(id=str(uuid.uuid4()), name="staged-by-the-caller", version="1.0.0",
+                            status="draft", publication_scope="none")
+    db_session.add(staged)
+
+    if blocking:
+        with pytest.raises(PublishBlockedError):
+            run_publish_gates(db_session, entity_type=EntityType.DATA_PRODUCT,
+                              user_email=PUBLISHER, **publish_gate_inputs(product))
+    else:
+        run_publish_gates(db_session, entity_type=EntityType.DATA_PRODUCT,
+                          user_email=PUBLISHER, **publish_gate_inputs(product))
+
+    assert staged in db_session.new  # never flushed, never committed by the gates
+    (run,) = _runs(db_session, gate.id)  # the gate's own run is stored
+    expected = ExecutionStatus.PAUSED if blocking else ExecutionStatus.SUCCEEDED
+    assert run.status == expected.value
+
+
+def test_an_unrelated_integrity_error_is_not_a_gate_run_conflict(db_session):
+    """Only ``uq_wf_exec_open_gate_run`` means "another publication's run is open": a
+    constraint error of another pending row surfaces as itself."""
+    from sqlalchemy.exc import IntegrityError
+    from src.models.process_workflows import TriggerContext, WorkflowExecution
+    from src.repositories.process_workflows_repository import (
+        OpenGateRunExistsError, workflow_execution_repo,
+    )
+
+    gate = _gate(db_session)
+    product = _product(db_session)
+    db_session.add(DataProductDb(  # the same primary key: fails when flushed
+        id=product.id, name="duplicate", version="1.0.0", status="active",
+        api_version="v1.0.0", kind="DataProduct", publication_scope="none",
+    ))
+    execution = WorkflowExecution(
+        id="pending", workflow_id=gate.id, status=ExecutionStatus.RUNNING,
+        triggered_by=PUBLISHER,
+        trigger_context=TriggerContext(
+            entity_type="data_product", entity_id=product.id, entity_version="1.0.0",
+            trigger_type=TriggerType.BEFORE_PUBLISH, user_email=PUBLISHER,
+        ),
+    )
+
+    with pytest.raises(IntegrityError) as raised:
+        workflow_execution_repo.create(db_session, execution)
+
+    assert not isinstance(raised.value, OpenGateRunExistsError)
+    db_session.rollback()
+
+
+def test_is_open_gate_run_conflict_tells_the_gate_index_from_other_errors():
+    from types import SimpleNamespace as NS
+    from sqlalchemy.exc import IntegrityError
+    from src.repositories.process_workflows_repository import is_open_gate_run_conflict
+
+    def error(message, constraint=None):
+        orig = Exception(message)
+        if constraint is not None:
+            orig.diag = NS(constraint_name=constraint)
+        return IntegrityError("INSERT", {}, orig)
+
+    assert is_open_gate_run_conflict(error(
+        "UNIQUE constraint failed: workflow_executions.workflow_id, workflow_executions.gate_key"))
+    assert is_open_gate_run_conflict(error("duplicate key", constraint="uq_wf_exec_open_gate_run"))
+    assert not is_open_gate_run_conflict(error("duplicate key", constraint="data_products_pkey"))
+    assert not is_open_gate_run_conflict(error("UNIQUE constraint failed: data_products.id"))
+    assert not is_open_gate_run_conflict(error("FOREIGN KEY constraint failed"))
+
+
+def test_a_conflict_never_reuses_a_run_of_an_earlier_gate_definition(
+    db_session, products, monkeypatch,
+):
+    """The conflict path applies the current-digest rule of the normal path: a succeeded
+    run of the gate's earlier definition doesn't let the version through."""
+    from src.repositories.process_workflows_repository import OpenGateRunExistsError
+
+    gate = _pass_gate(db_session, on_error="fail_closed")
+    product = _product(db_session)
+    _publish(products, db_session, product)
+    (earlier,) = _runs(db_session, gate.id)
+    assert earlier.status == ExecutionStatus.SUCCEEDED.value
+    products.set_publication_scope(product.id, "none", PUBLISHER, db=db_session)
+    _edit_gate(db_session, gate, steps=[WorkflowStepCreate(
+        step_id="ok2", name="Still passes, edited", step_type=StepType.PASS)])
+
+    def conflict(*args, **kwargs):
+        raise OpenGateRunExistsError(gate.id, earlier.gate_key)
+
+    monkeypatch.setattr(WorkflowExecutor, "execute_workflow", conflict)
+    with pytest.raises(PublishGateEvaluationError):
+        _publish(products, db_session, product)
+
+    db_session.refresh(product)
+    assert product.publication_scope == "none"

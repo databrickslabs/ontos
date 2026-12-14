@@ -6973,6 +6973,15 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
                 if change.action == "publish_requested":
                     requester_email = change.details.get("requester_email")
                     requested_scope = change.details.get("requested_scope") or "organization"
+                    # As for a product (#996): a request decided since (approved or
+                    # denied) is closed, so the gates then run for the approver
+                    for closing in ("publish_approve", "publish_deny"):
+                        decided = change_log_manager.get_changes_for_entity(
+                            db, "data_contract", contract_id, action=closing, limit=1,
+                        )
+                        if decided and decided[0].timestamp >= change.timestamp:
+                            requester_email = None
+                            break
                     break
         except Exception:
             pass

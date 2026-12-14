@@ -178,3 +178,76 @@ class TestWorkflowPublishStep:
 
         assert refusal is None
         assert _gate_user(db_session, gate.id) == (REQUESTER, REQUESTER)
+
+
+# --- R6: a decided request no longer names who the gates run for -------------------------
+
+
+def _set_later(db, entity_id, earlier_action, later_action):
+    """Put ``later_action``'s change-log entry a minute after ``earlier_action``'s."""
+    from datetime import timedelta
+    from src.db_models.change_log import ChangeLogDb
+
+    earlier, later = (
+        db.query(ChangeLogDb).filter(ChangeLogDb.entity_id == entity_id,
+                                     ChangeLogDb.action == a).one()
+        for a in (earlier_action, later_action)
+    )
+    later.timestamp = earlier.timestamp + timedelta(minutes=1)
+    db.commit()
+
+
+class TestAPublicationRequestIsClosedOnApproval:
+    def test_an_approved_product_request_is_no_longer_open(self, client, db_session):
+        """After its approval, a later handle-publish without a new request (the product was
+        unpublished meanwhile) runs the gates for its approver, not the old requester."""
+        from src.routes.data_product_routes import _open_publication_requester
+
+        _gate(db_session, EntityType.DATA_PRODUCT, approval=False)
+        product = _product(db_session)
+        change_log_manager.log_change_with_details(
+            db_session, entity_type='data_product', entity_id=product.id,
+            action='publication_requested', username=REQUESTER, details={'scope': 'organization'},
+        )
+        db_session.commit()
+        assert _open_publication_requester(change_log_manager, db_session, product.id) == REQUESTER
+
+        response = client.post(f'/api/data-products/{product.id}/handle-publish',
+                               json={'approved': True, 'scope': 'organization'})
+
+        assert response.status_code == 200, response.text
+        _set_later(db_session, product.id, 'publication_requested', 'publication_approved')
+        assert _open_publication_requester(change_log_manager, db_session, product.id) is None
+
+
+class TestContractRequestDeniedSince:
+    def test_a_denied_contract_request_is_no_longer_the_requester(self, db_session):
+        """As for a product: the latest request, denied since, runs the gates as the approver."""
+        from src.common.workflow_triggers import PublishBlockedError
+        from src.controller.data_contracts_manager import DataContractsManager
+
+        gate = _gate(db_session, EntityType.DATA_CONTRACT)
+        contract = DataContractDb(
+            id=str(uuid.uuid4()), name=f'c-{uuid.uuid4().hex[:6]}', version='1.0.0',
+            status='active', publication_scope='none',
+        )
+        db_session.add(contract)
+        change_log_manager.log_change_with_details(
+            db_session, entity_type='data_contract', entity_id=contract.id,
+            action='publish_requested', username=REQUESTER,
+            details={'requester_email': REQUESTER, 'requested_scope': 'organization'},
+        )
+        change_log_manager.log_change_with_details(
+            db_session, entity_type='data_contract', entity_id=contract.id,
+            action='publish_deny', username='approver@example.com',
+            details={'approver_email': 'approver@example.com', 'decision': 'deny'},
+        )
+        db_session.commit()
+        _set_later(db_session, contract.id, 'publish_requested', 'publish_deny')
+
+        with pytest.raises(PublishBlockedError):
+            DataContractsManager(data_dir=None).handle_publish_response(
+                db_session, MagicMock(), contract.id, 'approver@example.com', 'approve',
+            )
+
+        assert _gate_user(db_session, gate.id) == ('approver@example.com', 'approver@example.com')

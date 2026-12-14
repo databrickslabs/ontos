@@ -43,6 +43,26 @@ class OpenGateRunExistsError(Exception):
         self.gate_key = gate_key
 
 
+def is_open_gate_run_conflict(error: IntegrityError) -> bool:
+    """Whether ``error`` is a violation of ``uq_wf_exec_open_gate_run`` and nothing else.
+
+    PostgreSQL names the index (in the message and in ``diag.constraint_name``).
+    SQLite doesn't name it but lists its columns.
+    """
+    original = getattr(error, 'orig', None)
+    constraint = getattr(getattr(original, 'diag', None), 'constraint_name', None)
+    if constraint:
+        return constraint == 'uq_wf_exec_open_gate_run'
+    message = str(original if original is not None else error)
+    if 'uq_wf_exec_open_gate_run' in message:
+        return True
+    return (
+        'UNIQUE constraint failed' in message
+        and 'workflow_executions.workflow_id' in message
+        and 'workflow_executions.gate_key' in message
+    )
+
+
 class ProcessWorkflowRepository:
     """Repository for ProcessWorkflow operations."""
 
@@ -438,10 +458,15 @@ class WorkflowExecutionRepository:
         if gate_key is None:
             db.add(db_execution)
         else:
+            # Flush what the session already holds first, so only this insert is in the
+            # savepoint: a constraint error of another pending row is not a gate conflict
+            db.flush()
             try:
                 with db.begin_nested():
                     db.add(db_execution)
             except IntegrityError as e:
+                if not is_open_gate_run_conflict(e):
+                    raise
                 raise OpenGateRunExistsError(execution.workflow_id, gate_key) from e
         db.commit()
         db.refresh(db_execution)

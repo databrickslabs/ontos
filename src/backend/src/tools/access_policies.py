@@ -172,6 +172,7 @@ class PreviewAccessReleaseTool(BaseTool):
     }
     required_params: List[str] = []
     required_scope = "access-policies:read"
+    required_permission = ("access-policies", FeatureAccessLevel.READ_ONLY)  # as the REST reads (#1772)
 
     async def execute(self, ctx: ToolContext, target: str = "uc", **_: Any) -> ToolResult:
         from src.controller.access_policy_releases_manager import PolicyReleaseManager, uc_object_kind_resolver
@@ -207,6 +208,7 @@ class ListAccessGrantsTool(BaseTool):
     }
     required_params: List[str] = []
     required_scope = "access-policies:read"
+    required_permission = ("access-policies", FeatureAccessLevel.READ_ONLY)  # as the REST reads (#1772)
 
     async def execute(self, ctx: ToolContext, target: str = "uc", principal: Optional[str] = None,
                       status: str = "active", **_: Any) -> ToolResult:

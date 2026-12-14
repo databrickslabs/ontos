@@ -473,7 +473,7 @@ def test_the_fulfil_route_holds_a_self_approved_agreement_in_auto_deliver(agreem
     monkeypatch.setattr(access_agreements, "_delivery_service", lambda: SimpleNamespace(get_active_modes=lambda: ["direct"]))
     monkeypatch.setattr(AgreementService, "prepare_releases", lambda self, db, rows, user, **k: shipped.append(rows) or [])
     monkeypatch.setattr(access_agreements, "fulfill_duty", lambda db, row, action, email, admin, note: row)
-    monkeypatch.setattr(access_agreements, "open_duties", lambda row: [])
+    monkeypatch.setattr(access_agreements, "open_duties", lambda db, row: [])  # same signature as the real one
 
     async def party(*a, **k):
         return agreement

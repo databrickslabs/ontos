@@ -118,7 +118,8 @@ class AuthorityRelationCreate(BaseModel):
     name: str
     description: Optional[str] = None
     slug: Optional[str] = None
-    # ARF tuple
+    # ARF tuple. It describes whom and what the AR covers; resolve doesn't compare it with
+    # the request. A check does that, e.g. ``ASSERT obj.actor_identity IN ['a@x.com']``.
     actor_role: Optional[str] = None
     actor_identity: Optional[str] = None
     actor_since: Optional[datetime] = None

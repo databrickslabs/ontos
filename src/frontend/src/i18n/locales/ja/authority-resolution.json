@@ -804,6 +804,7 @@
     "duplicateVersion": "バージョン {{version}} はこのファミリーに既に存在します。別のバージョンを指定してください。",
     "invalidVersion": "バージョンは X.Y.Z 形式で指定してください(例: 2.0.0)。",
     "selfAffirmation": "この定義を作成または最後に編集したのはあなたのため、承認できません。",
+    "duplicateAffirmer": "この定義は別の参加者としてすでに承認済みです。この承認は別の人が行う必要があります。",
     "permissionDenied": "この操作を行う権限がありません。",
     "dnaMaxRange": "0 から 1 の間の値を入力してください。",
     "statusConflict": {

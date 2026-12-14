@@ -11,11 +11,15 @@ from src.common import authority_rule as arule
 from src.common.compliance_dsl import evaluate_rule_strict
 
 
-def _holds(constraint, request, params):
+def _obj(request, params):
     # ``policy_ref`` is required from the policy stack on; the coercion is the same either way.
     extra = {"policy_ref": arule.UNCITED_POLICY_REF} if "policy_ref" in inspect.signature(
         arule.evaluation_object).parameters else {}
-    obj = arule.evaluation_object(request, params, **extra)
+    return arule.evaluation_object(request, params, **extra)
+
+
+def _holds(constraint, request, params):
+    obj = _obj(request, params)
     return evaluate_rule_strict("ASSERT " + arule.constraint_expression(constraint), obj).passed
 
 
@@ -68,14 +72,12 @@ def test_a_prohibition_on_a_deny_list_reference_denies_the_listed_object():
     rule = {"permission": {"constraint": [], "duty": []}, "prohibition": [{"constraint": [
         {"leftOperand": "arf:object_id", "operator": "isAnyOf", "rightOperandReference": "ctx.blocked"}]}]}
     (crit,) = arule.compile_rule(rule)
-    extra = {"policy_ref": arule.UNCITED_POLICY_REF} if "policy_ref" in inspect.signature(
-        arule.evaluation_object).parameters else {}
-    obj = arule.evaluation_object({"object_id": "1234"}, {"blocked": ["1234"]}, **extra)
+    obj = _obj({"object_id": "1234"}, {"blocked": ["1234"]})
     assert evaluate_rule_strict(crit.rule, obj).passed is False
 
 
 def test_a_boolean_never_equals_a_number_under_strict_evaluation():
-    obj = arule.evaluation_object({"flag": True}, {"one": 1})
+    obj = _obj({"flag": True}, {"one": 1})
     assert evaluate_rule_strict("ASSERT obj.flag = ctx.one", obj).passed is False
     assert evaluate_rule_strict("ASSERT obj.flag IN [1]", obj).passed is False
 

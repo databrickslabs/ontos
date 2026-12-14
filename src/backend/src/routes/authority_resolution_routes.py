@@ -360,7 +360,9 @@ async def change_status(
     try:
         relation = manager.set_status(
             db, relation_id, payload.status, caller_is_admin=is_admin,
-            caller=getattr(user, "email", None), sod_waiver=is_sod_waiver(request, user),
+            # Both ids: created_by stores the username, which isn't always the email.
+            caller=[getattr(user, "email", None), getattr(user, "username", None)],
+            sod_waiver=is_sod_waiver(request, user),
         )
     except Exception as e:
         raise _failure("set_status", e, coded_status=400)

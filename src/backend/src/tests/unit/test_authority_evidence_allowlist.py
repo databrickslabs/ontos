@@ -1,8 +1,8 @@
 """Evidence SQL reads only allow-listed catalogs (#859 review; Lars's decision).
 
-The list is an app setting, empty by default, so no evidence table is readable until an
-admin lists its catalog. The save refuses a table outside the list, and the run refuses it
-again. Only an Admin changes the list.
+The list is an app setting, empty by default, and no route or screen fills it: table
+evidence stays off in this release. The save refuses a table outside the list, and the run
+refuses it again. Only an Admin changes the list (the manager call the tests use).
 """
 import pytest
 
@@ -27,6 +27,13 @@ def test_by_default_no_evidence_catalog_is_readable(db_session):
         mgr.refuse_unlisted_evidence(db_session, "hr.payroll.salaries")
     assert exc.value.code == "authority_evidence_source_refused"
     assert isinstance(exc.value, AuthorityPermissionError)
+    # The refusal doesn't send the author to a setting that doesn't exist.
+    assert "settings" not in str(exc.value)
+
+
+def test_no_route_changes_the_evidence_catalogs():
+    from src.routes.authority_resolution_routes import router
+    assert not [r.path for r in router.routes if "catalog" in getattr(r, "path", "")]
 
 
 def test_an_admin_allow_lists_a_catalog_and_only_that_catalog_is_readable(db_session):

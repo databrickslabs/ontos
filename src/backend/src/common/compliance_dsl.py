@@ -894,12 +894,16 @@ def _parse_assert(rule: str) -> Tuple[str, ASTNode]:
     return assert_part, Parser(tokens).parse_expression()
 
 
-def evaluate_rule_on_object(rule: str, obj: Dict[str, Any]) -> Tuple[bool, Optional[str]]:
+def evaluate_rule_on_object(
+    rule: str, obj: Dict[str, Any], *, strict: bool = False,
+) -> Tuple[bool, Optional[str]]:
     """Evaluate a Compliance DSL rule against a single object.
 
     Args:
         rule: DSL rule string
         obj: Object to evaluate against
+        strict: Fail a rule with input after its last clause (``parse_rule``
+            with ``strict``) instead of evaluating only the leading expression
 
     Returns:
         Tuple of (passed, error_message)
@@ -916,6 +920,8 @@ def evaluate_rule_on_object(rule: str, obj: Dict[str, Any]) -> Tuple[bool, Optio
         # Extract ASSERT clause
         if 'ASSERT' not in rule:
             return False, "Rule must contain ASSERT clause"
+        if strict:
+            parse_rule(rule, strict=True)
 
         assert_part, ast = _parse_assert(rule)
 

@@ -95,8 +95,11 @@ def test_a_compliance_edit_or_delete_does_not_change_the_ar(db_session):
 def test_template_registry_has_the_three_plain_field_checks():
     keys = [t.key for t in list_templates()]
     assert keys == ["mfa_required", "no_sod_conflict", "amount_within_threshold", "no_self_grant"]
+    from src.common.authority_resolution_dna import rule_parse_error
     for t in list_templates():
         assert t.rule.startswith("ASSERT ")
+        # Strictly: a template with an unparsed tail would check only its leading part.
+        assert rule_parse_error(t.rule) is None, t.key
         assert get_template(t.key) is t
     assert get_template("nope") is None
 

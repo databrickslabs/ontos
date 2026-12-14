@@ -39,6 +39,19 @@ def test_the_author_cannot_activate_their_version(db_session):
     assert isinstance(exc.value, AuthorityPermissionError)  # the route answers 403 for this type
 
 
+def test_the_author_is_recognised_by_username_when_it_isnt_their_email(db_session):
+    """``created_by`` stores the username; in mock mode that's ``localdev`` while the email is
+    ``localdev@example.com``. Comparing only the email let the author activate."""
+    mgr = AuthorityResolutionManager()
+    rel = _ar(mgr, db_session, "act-username", author="localdev")
+    with pytest.raises(AuthorityActivationAuthorError):
+        mgr.set_status(db_session, rel.id, "active", caller_is_admin=False,
+                       caller=["localdev@example.com", "localdev"])
+    # The email alone isn't the author, so it goes on to the activation gates.
+    with pytest.raises(AuthorityStatusError):
+        mgr.set_status(db_session, rel.id, "active", caller_is_admin=False, caller="localdev@example.com")
+
+
 def test_another_read_write_user_may_try_to_activate(db_session):
     """The author check and the admin check pass; the activation gates then refuse for the missing measurement."""
     mgr = AuthorityResolutionManager()

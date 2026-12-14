@@ -35,6 +35,8 @@ export function authorityErrorMessage(
       return t('errors.invalidVersion');
     case 'authority_self_affirmation':
       return t('errors.selfAffirmation');
+    case 'authority_duplicate_affirmer':
+      return t('errors.duplicateAffirmer');
     case 'authority_permission_denied':
       return t('errors.permissionDenied');
     case 'adm_schema_not_configured':

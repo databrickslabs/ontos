@@ -1429,25 +1429,6 @@
       "data_product_type_default_inactive": "\"{{key}}\" não pode ser padrão e inativo ao mesmo tempo. Torne outro tipo o padrão primeiro."
     }
   },
-  "delivery": {
-    "description": "Configure como as alterações de governança são propagadas para sistemas externos. Vários modos podem estar ativos simultaneamente.",
-    "direct": {
-      "description": "Aplicar alterações diretamente no Unity Catalog via SDK (GRANTs, atribuições de tags).",
-      "dryRun": "Modo de simulação (registrar alterações sem aplicar)",
-      "label": "Modo direto"
-    },
-    "indirect": {
-      "description": "Persistir alterações como arquivos YAML em um repositório Git para integração com CI/CD.",
-      "gitInfo": "Configure o repositório Git na guia Git. As alterações serão exportadas para o UC Volume configurado em /git-export/.",
-      "label": "Modo indireto"
-    },
-    "manual": {
-      "description": "Gerar notificações para que administradores apliquem as alterações manualmente em sistemas externos.",
-      "label": "Modo manual"
-    },
-    "saveButton": "Configurações de entrega salvas com sucesso",
-    "title": "Modos de entrega"
-  },
   "certificationLevels": {
     "title": "Níveis de certificação",
     "description": "Defina os níveis de certificação disponíveis para produtos de dados, contratos e ativos.",
@@ -1544,13 +1525,16 @@
       "iconLabel": "Ícone",
       "colorLabel": "Cor",
       "previewLabel": "Pré-visualização",
-      "levelNamePreview": "Nome do nível"
+      "levelNamePreview": "Nome do nível",
+      "entityTypeHelp": "O padrão se aplica a qualquer tipo sem escada própria (produtos de dados e contratos). Os tipos que definem seus próprios níveis (p. ex. Relações de Autoridade) ignoram o Padrão."
     },
     "entityTypes": {
       "all": "Produtos e contratos de dados",
       "Asset": "Ativos (tabelas, views e metric views)",
       "DataProduct": "Produtos de dados",
-      "DataContract": "Contratos de dados"
+      "DataContract": "Contratos de dados",
+      "AuthorityRelation": "Relações de Autoridade",
+      "default": "Padrão"
     },
     "delete": {
       "title": "Excluir nível de maturidade?",
@@ -1573,7 +1557,15 @@
       "loaded_other": "{{count}} níveis de ativo criados",
       "alreadyLoaded": "Já existem níveis de ativos: nada foi alterado",
       "loadFailed": "Não foi possível carregar os níveis padrão de ativos"
-    }
+    },
+    "noLevelsForKind": "Nenhum nível de maturidade para este tipo. Altere o filtro ou adicione um.",
+    "filter": {
+      "allKinds": "Todos"
+    },
+    "noPoliciesAvailable": "Nenhuma política disponível",
+    "descriptionPerKind": "Defina a escada de maturidade por tipo de entidade (produtos de dados, contratos, relações de autoridade). Cada nível é controlado por políticas de conformidade; a ordenação é por tipo.",
+    "levelCount_one": "{{count}} nível",
+    "levelCount_other": "{{count}} níveis"
   },
   "directory": {
     "title": "Diretório",

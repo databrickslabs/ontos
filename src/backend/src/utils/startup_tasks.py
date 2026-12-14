@@ -801,6 +801,7 @@ async def startup_event_handler(app: FastAPI):
             with session_factory() as db_session:
                 certification_levels_repo.seed_defaults(db_session)
                 maturity_repo.seed_defaults(db_session)
+                maturity_repo.seed_authority_defaults(db_session)
                 lifecycle_stage_groups_repo.seed_defaults(db_session)
                 db_session.commit()
                 from src.controller.lifecycle_service import lifecycle_service

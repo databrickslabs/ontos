@@ -769,7 +769,7 @@ class TestReadLevel:
             'data-products', 'data-contracts', 'data-domains', 'tags', 'semantic-models'}
         assert set(scope_read_levels(['*'])) == {
             'data-products', 'data-contracts', 'data-domains', 'teams', 'projects',
-            'semantic-models', 'tags'}
+            'semantic-models', 'tags', 'authority-resolution'}
         # search:read reads the searchable features (#1871); analytics:read names none.
         assert scope_read_levels(['search:read', 'analytics:read']) == {
             'data-products': ro, 'data-contracts': ro, 'data-domains': ro,

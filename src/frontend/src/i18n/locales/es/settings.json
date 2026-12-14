@@ -1411,25 +1411,6 @@
       "data_product_type_default_inactive": "\"{{key}}\" no puede ser predeterminado e inactivo a la vez. Establezca primero otro tipo como predeterminado."
     }
   },
-  "delivery": {
-    "description": "Configura cómo se propagan los cambios de gobernanza a los sistemas externos. Varios modos pueden estar activos simultáneamente.",
-    "direct": {
-      "description": "Aplica los cambios directamente a Unity Catalog mediante el SDK (GRANT, asignaciones de etiquetas).",
-      "dryRun": "Modo de prueba (registra los cambios sin aplicarlos)",
-      "label": "Modo directo"
-    },
-    "indirect": {
-      "description": "Conserva los cambios como archivos YAML en un repositorio de Git para la integración de CI/CD.",
-      "gitInfo": "Configura el repositorio de Git en la pestaña Git. Los cambios se exportarán al volumen de UC configurado en /git-export/.",
-      "label": "Modo indirecto"
-    },
-    "manual": {
-      "description": "Genera notificaciones para que los administradores apliquen los cambios manualmente en los sistemas externos.",
-      "label": "Modo manual"
-    },
-    "saveButton": "Configuración de entrega guardada correctamente",
-    "title": "Modos de entrega"
-  },
   "certificationLevels": {
     "title": "Niveles de certificación",
     "description": "Define los niveles de certificación disponibles para los productos de datos, los contratos y los activos.",
@@ -1526,13 +1507,16 @@
       "iconLabel": "Icono",
       "colorLabel": "Color",
       "previewLabel": "Vista previa",
-      "levelNamePreview": "Nombre del nivel"
+      "levelNamePreview": "Nombre del nivel",
+      "entityTypeHelp": "Predeterminado se aplica a cualquier tipo sin escala propia (productos de datos y contratos). Los tipos que definen sus propios niveles (p. ej. Relaciones de autoridad) ignoran Predeterminado."
     },
     "entityTypes": {
       "all": "Productos y contratos de datos",
       "Asset": "Activos (tablas, vistas y vistas de métricas)",
       "DataProduct": "Productos de datos",
-      "DataContract": "Contratos de datos"
+      "DataContract": "Contratos de datos",
+      "AuthorityRelation": "Relaciones de autoridad",
+      "default": "Predeterminado"
     },
     "delete": {
       "title": "¿Eliminar el nivel de madurez?",
@@ -1555,7 +1539,15 @@
       "loaded_other": "{{count}} niveles de activo creados",
       "alreadyLoaded": "Ya existen niveles de activos: no se cambió nada",
       "loadFailed": "No se pudieron cargar los niveles predeterminados de activos"
-    }
+    },
+    "noLevelsForKind": "No hay niveles de madurez para este tipo. Cambie el filtro o agregue uno.",
+    "filter": {
+      "allKinds": "Todos"
+    },
+    "noPoliciesAvailable": "No hay políticas disponibles",
+    "descriptionPerKind": "Defina la escala de madurez por tipo de entidad (productos de datos, contratos, relaciones de autoridad). Cada nivel está controlado por políticas de cumplimiento; el orden es por tipo.",
+    "levelCount_one": "{{count}} nivel",
+    "levelCount_other": "{{count}} niveles"
   },
   "directory": {
     "title": "Directorio",

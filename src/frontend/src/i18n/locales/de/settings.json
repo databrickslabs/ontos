@@ -1411,25 +1411,6 @@
       "data_product_type_default_inactive": "„{{key}}“ kann nicht gleichzeitig Standard und inaktiv sein. Legen Sie zuerst einen anderen Typ als Standard fest."
     }
   },
-  "delivery": {
-    "description": "Konfigurieren Sie, wie Governance-Änderungen an externe Systeme weitergegeben werden. Mehrere Modi können gleichzeitig aktiv sein.",
-    "direct": {
-      "description": "Änderungen direkt über das SDK auf Unity Catalog anwenden (GRANTs, Tag-Zuweisungen).",
-      "dryRun": "Testlauf-Modus (Änderungen protokollieren, ohne sie anzuwenden)",
-      "label": "Direkter Modus"
-    },
-    "indirect": {
-      "description": "Änderungen als YAML-Dateien in einem Git-Repository für die CI/CD-Integration speichern.",
-      "gitInfo": "Konfigurieren Sie das Git-Repository im Git-Tab. Änderungen werden in das konfigurierte UC-Volume unter /git-export/ exportiert.",
-      "label": "Indirekter Modus"
-    },
-    "manual": {
-      "description": "Benachrichtigungen für Administratoren erstellen, um Änderungen in externen Systemen manuell anzuwenden.",
-      "label": "Manueller Modus"
-    },
-    "saveButton": "Zustellungseinstellungen erfolgreich gespeichert",
-    "title": "Zustellungsmodi"
-  },
   "certificationLevels": {
     "title": "Zertifizierungsstufen",
     "description": "Definieren Sie die Zertifizierungsstufen, die für Datenprodukte, Verträge und Assets verfügbar sind.",
@@ -1526,13 +1507,16 @@
       "iconLabel": "Symbol",
       "colorLabel": "Farbe",
       "previewLabel": "Vorschau",
-      "levelNamePreview": "Stufenname"
+      "levelNamePreview": "Stufenname",
+      "entityTypeHelp": "Standard gilt für jede Art ohne eigene Stufenfolge (Datenprodukte & Verträge). Arten mit eigenen Stufen (z. B. Authority Relations) ignorieren Standard."
     },
     "entityTypes": {
       "all": "Datenprodukte und Datenverträge",
       "Asset": "Assets (Tabellen, Views und Metric Views)",
       "DataProduct": "Datenprodukte",
-      "DataContract": "Datenverträge"
+      "DataContract": "Datenverträge",
+      "AuthorityRelation": "Authority Relations",
+      "default": "Standard"
     },
     "delete": {
       "title": "Reifegradstufe löschen?",
@@ -1555,7 +1539,15 @@
       "loaded_other": "{{count}} Asset-Stufen erstellt",
       "alreadyLoaded": "Asset-Stufen sind bereits vorhanden: nichts wurde geändert",
       "loadFailed": "Die Standardstufen für Assets konnten nicht geladen werden"
-    }
+    },
+    "noLevelsForKind": "Keine Reifegradstufen für diese Art. Ändern Sie den Filter oder fügen Sie eine hinzu.",
+    "filter": {
+      "allKinds": "Alle"
+    },
+    "noPoliciesAvailable": "Keine Richtlinien verfügbar",
+    "descriptionPerKind": "Definieren Sie die Reifegradstufenfolge pro Entitätsart (Datenprodukte, Verträge, Authority Relations). Jede Stufe wird durch Compliance-Richtlinien abgesichert; die Reihenfolge gilt pro Art.",
+    "levelCount_one": "{{count}} Stufe",
+    "levelCount_other": "{{count}} Stufen"
   },
   "directory": {
     "title": "Verzeichnis",

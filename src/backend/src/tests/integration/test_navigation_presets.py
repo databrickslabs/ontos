@@ -107,12 +107,15 @@ class TestApplyAndUndo:
         assert after['Data Consumer']['home_sections'] == ['JOURNEY']
         assert after['Data Consumer']['hidden_nav_features'] == [
             'marketplace', 'data-contracts', 'data-products', 'my-products',
-            'catalog-commander',
+            'authority-resolution', 'catalog-commander',
         ]
         steward = after['Data Steward']['hidden_nav_features']
         assert 'data-asset-reviews' not in steward and 'compliance' in steward
+        # Stewards author ARs (Read/Write) and the Governance Officer is Admin on it
+        assert 'authority-resolution' not in steward
         officer = after['Data Governance Officer']['hidden_nav_features']
         assert 'compliance' not in officer and 'master-data' in officer
+        assert 'authority-resolution' not in officer
         # Roles the preset doesn't name stay as they were.
         for name in ('Admin', 'Data Producer', 'Security Officer'):
             assert after[name]['hidden_nav_features'] == before[name]['hidden_nav_features']

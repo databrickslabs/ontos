@@ -1429,25 +1429,6 @@
       "data_product_type_default_inactive": "\"{{key}}\" can't be both the default and inactive. Make another type the default first."
     }
   },
-  "delivery": {
-    "description": "Configure how governance changes are propagated to external systems. Multiple modes can be active simultaneously.",
-    "direct": {
-      "description": "Apply changes directly to Unity Catalog via SDK (GRANTs, tag assignments).",
-      "dryRun": "Dry-run mode (log changes without applying)",
-      "label": "Direct Mode"
-    },
-    "indirect": {
-      "description": "Persist changes as YAML files in a Git repository for CI/CD integration.",
-      "gitInfo": "Configure Git repository in the Git tab. Changes will be exported to the configured UC Volume under /git-export/.",
-      "label": "Indirect Mode"
-    },
-    "manual": {
-      "description": "Generate notifications for admins to apply changes manually in external systems.",
-      "label": "Manual Mode"
-    },
-    "saveButton": "Delivery settings saved successfully",
-    "title": "Delivery Modes"
-  },
   "certificationLevels": {
     "title": "Certification Levels",
     "description": "Define the certification levels available for data products, contracts, and assets.",
@@ -1544,13 +1525,16 @@
       "iconLabel": "Icon",
       "colorLabel": "Color",
       "previewLabel": "Preview",
-      "levelNamePreview": "Level Name"
+      "levelNamePreview": "Level Name",
+      "entityTypeHelp": "Default applies to any kind without its own ladder (data products & contracts). Kinds that define their own levels (e.g. Authority Relations) ignore Default."
     },
     "entityTypes": {
       "all": "Data products and contracts",
       "Asset": "Assets (tables, views and metric views)",
       "DataProduct": "Data Products",
-      "DataContract": "Data Contracts"
+      "DataContract": "Data Contracts",
+      "AuthorityRelation": "Authority Relations",
+      "default": "Default"
     },
     "delete": {
       "title": "Delete maturity level?",
@@ -1573,7 +1557,15 @@
       "loaded_other": "{{count}} asset levels created",
       "alreadyLoaded": "Asset levels exist already: nothing was changed",
       "loadFailed": "The default asset levels could not be loaded"
-    }
+    },
+    "noLevelsForKind": "No maturity levels for this kind. Change the filter or add one.",
+    "filter": {
+      "allKinds": "All"
+    },
+    "noPoliciesAvailable": "No policies available",
+    "descriptionPerKind": "Define the maturity ladder per entity kind (data products, contracts, authority relations). Each level is gated by compliance policies; ordering is per kind.",
+    "levelCount_one": "{{count}} level",
+    "levelCount_other": "{{count}} levels"
   },
   "directory": {
     "title": "Directory",

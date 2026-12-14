@@ -1,4 +1,8 @@
 {
+  "productAccess": {
+    "notOwnerTitle": "所有者ではありません",
+    "notOwnerMessage": "この製品は閲覧できますが、編集はできません。編集できるのは、所有チーム、そのプロジェクトのメンバー、ドラフトの所有者、またはデータ製品の管理者のみです。"
+  },
   "title": "データ製品",
   "subtitle": "データ製品を管理",
   "newProduct": "新規データ製品",
@@ -24,7 +28,7 @@
     "noEdit": "データ製品を編集する権限がありません。",
     "noDelete": "データ製品を削除する権限がありません。",
     "noBulkDelete": "一括削除の権限がありません。",
-    "noGenieSpace": "Genie Spaceを作成する権限がありません。",
+    "noGenieSpace": "Genie Agentを作成する権限がありません。",
     "noUpload": "データ製品をアップロードする権限がありません。"
   },
   "bulk": {
@@ -35,8 +39,8 @@
     "deleteErrorCount": "{{count}}個の製品を削除できませんでした。最初のエラー: {{error}}",
     "requestAccessTitle": "選択項目のアクセスをリクエスト",
     "requestAccess": "アクセスをリクエスト ({{count}})",
-    "createGenieSpaceTitle": "選択項目からGenie Spaceを作成",
-    "createGenieSpace": "Genie Spaceを作成 ({{count}})",
+    "createGenieSpaceTitle": "選択項目からGenie Agentを作成",
+    "createGenieSpace": "Genie Agentを作成 ({{count}})",
     "deleteTitle": "選択項目を削除",
     "deleteSelected": "選択項目を削除 ({{count}})"
   },
@@ -79,12 +83,12 @@
   "genie": {
     "noSelection": "選択なし",
     "selectAtLeastOne": "少なくとも1つのデータ製品を選択してください。",
-    "createConfirm": "選択した{{count}}個の製品にGenie Spaceを作成しますか？",
-    "initiating": "Genie Space開始中",
-    "requestingCreation": "{{count}}個の製品のGenie Space作成をリクエスト中...",
+    "createConfirm": "選択した{{count}}個の製品にGenie Agentを作成しますか？",
+    "initiating": "Genie Agent開始中",
+    "requestingCreation": "{{count}}個の製品のGenie Agent作成をリクエスト中...",
     "requestSubmitted": "リクエスト送信完了",
-    "willBeNotified": "Genie Space作成が開始されました。通知されます。",
-    "creationError": "Genie Space作成の開始に失敗しました。"
+    "willBeNotified": "Genie Agent作成が開始されました。通知されます。",
+    "creationError": "Genie Agent作成の開始に失敗しました。"
   },
   "navigation": {
     "error": "ナビゲーションエラー",
@@ -232,7 +236,7 @@
     "actions": {
       "requestAccess": "リクエスト...",
       "certify": "認定",
-      "createGenieSpace": "Genie Spaceを作成",
+      "createGenieSpace": "Genie Agentを作成",
       "cloneForEditing": "編集用に複製",
       "commitChanges": "変更をコミット",
       "discardDraft": "下書きを破棄",
@@ -360,8 +364,8 @@
       "iriLinkedMessage": "IRI をデータ製品にリンクしました。",
       "iriRemovedTitle": "削除しました",
       "iriRemovedMessage": "IRI リンクを削除しました。",
-      "genieSpaceRequesting": "Genie Space の作成をリクエスト中...",
-      "genieSpaceInitiated": "Genie Space の作成が開始されました。"
+      "genieSpaceRequesting": "Genie Agent の作成をリクエスト中...",
+      "genieSpaceInitiated": "Genie Agent の作成が開始されました。"
     },
     "confirms": {
       "deleteProduct": "データ製品 \"{{name}}\" を削除しますか？",
@@ -371,7 +375,7 @@
       "deleteManagementPort": "この管理ポートを削除しますか？",
       "deleteSupportChannel": "このサポートチャネルを削除しますか？",
       "unlinkContract": "このデリバラブルから契約のリンクを解除しますか？",
-      "createGenieSpace": "\"{{name}}\" の Genie Space を作成しますか？"
+      "createGenieSpace": "\"{{name}}\" の Genie Agent を作成しますか？"
     },
     "contractDangling": "契約はもう存在しません"
   },
@@ -679,7 +683,8 @@
     },
     "errors": {
       "cannotRequest": "「{{requestType}}」はステータス {{productStatus}} のプロダクトでは利用できません。",
-      "failedToSubmit": "リクエストの送信に失敗しました"
+      "failedToSubmit": "リクエストの送信に失敗しました",
+      "notProductOwner": "このプロダクトのレビューを依頼できるのは、プロダクトのオーナーまたは管理者のみです。"
     },
     "toast": {
       "statusChanged": "ステータスを変更しました",
@@ -794,7 +799,7 @@
     },
     "hints": {
       "deliveryMethodHint": "このデリバラブルが消費者にデータを提供する方法（例: テーブルアクセス、サービングエンドポイント）",
-      "onlyActiveContracts": "アクティブ／承認済み／認定済みの契約のみを表示しています",
+      "onlyActiveContracts": "アクティブ／承認済みの契約のみを表示しています",
       "containsPiiHint": "このデリバラブルには個人を特定できる情報が含まれていますか？",
       "autoApproveHint": "このデリバラブルのアクセスリクエストを自動的に承認しますか？",
       "afterCreation": "このデリバラブルを作成した後、詳細ページからアセット（テーブル、ビュー、データセットなど）をリンクできます。"
@@ -1009,7 +1014,28 @@
     "required": "必須",
     "advisory": "推奨",
     "overTime": "成熟度の推移",
-    "retry": "再試行"
+    "retry": "再試行",
+    "currentLevel": "現在のレベル",
+    "nextLevel": "次のレベル",
+    "belowFirstLevel": "最初のレベル未満",
+    "topLevelReached": "最高レベルに到達済み",
+    "noLevels": "この種類の成熟度レベルはまだ定義されていません。",
+    "gateStatus": {
+      "pass": "合格",
+      "fail": "不合格",
+      "warn": "未達成"
+    }
+  },
+  "maturityGateCodes": {
+    "maturity_uc_table_client_unavailable": "Unity Catalog に接続できないため、テーブル {{tableName}} のフィールドがありません。",
+    "maturity_uc_table_unreadable": "テーブル {{tableName}} は Unity Catalog から読み取れないため、そのフィールドは不足しています。",
+    "maturity_uc_table_read_failed": "テーブル {{tableName}} を Unity Catalog から読み取れなかったため、フィールドがありません。",
+    "maturity_gate_error": "ゲート {{gateName}} を評価できませんでした。詳細はサーバーログにあります。",
+    "maturity_level_partial": "このレベルはテーブル {{tableName}} を必要としないゲートだけで判定しています。アセットはより高いレベルに達している可能性があります。"
+  },
+  "maturityResult": {
+    "notStored": "今計算した結果で、保存されていません。履歴には保存済みの評価が表示されます。この結果を保存するには再評価してください。",
+    "notEvaluated": "未評価"
   },
   "createDialog": {
     "editTitle": "データ製品のメタデータを編集",
@@ -1061,7 +1087,7 @@
     "contractLabel": "契約:",
     "productNameLabel": "製品名 *",
     "productNamePlaceholder": "例: 顧客分析製品",
-    "productTypeLabel": "製品タイプ *",
+    "productTypeLabel": "製品タイプ",
     "productTypePlaceholder": "製品タイプを選択",
     "versionLabel": "バージョン *",
     "versionPlaceholder": "例: v1.0.0",
@@ -1073,8 +1099,8 @@
     "errors": {
       "nameRequired": "製品名は必須です",
       "versionRequired": "バージョンは必須です",
-      "typeRequired": "製品タイプは必須です",
-      "createError": "契約からの製品作成に失敗しました"
+      "createError": "契約からの製品作成に失敗しました",
+      "unknown_data_product_type": "製品タイプ「{{key}}」は存在しないか、無効化されています。別のタイプを選択してください。"
     },
     "messages": {
       "productCreated": "製品を作成しました",
@@ -1126,8 +1152,8 @@
     "exportSuccessfulDesc": "{{filename}} をダウンロードしました",
     "exportFailed": "エクスポートに失敗しました",
     "exportFailedDesc": "データ製品のエクスポートに失敗しました",
-    "exportDescription": "「エクスポート」をクリックすると、この製品が ODPS v1.0.0 準拠の JSON ファイルとしてダウンロードされます。移植性のため、監査フィールド（created_at, updated_at）は除外されます。",
-    "exportAsJson": "JSON としてエクスポート",
+    "exportDescription": "「エクスポート」をクリックすると、この製品が ODPS v1.0.0 の YAML ファイルとしてダウンロードされます。保存済みの製品から生成されるため、再インポートで復元できます。",
+    "exportAsJson": "YAML としてエクスポート",
     "currentProduct": "現在の製品",
     "unnamed": "名前なし",
     "noProductDesc": "製品が選択されていません。エクスポートするには、製品の詳細ページからこのダイアログを開いてください。"
@@ -1182,5 +1208,12 @@
     "colSubscriber": "購読者",
     "colSubscribed": "購読日",
     "colReason": "理由"
+  },
+  "dataProductType": {
+    "source-aligned": "ソース指向",
+    "aggregate": "集約",
+    "consumer-aligned": "コンシューマー指向",
+    "source": "ソース",
+    "sink": "シンク"
   }
 }

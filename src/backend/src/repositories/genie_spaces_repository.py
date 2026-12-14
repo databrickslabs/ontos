@@ -1,7 +1,7 @@
 """
-Genie Spaces Repository
+Genie Agents Repository
 
-This module implements the repository layer for Genie Spaces CRUD operations.
+This module implements the repository layer for Genie Agents CRUD operations.
 """
 
 from sqlalchemy.orm import Session
@@ -17,11 +17,11 @@ logger = get_logger(__name__)
 
 
 class GenieSpaceRepository(CRUDBase[GenieSpaceDb, GenieSpaceCreate, GenieSpaceUpdate]):
-    """Repository for Genie Space CRUD operations."""
+    """Repository for Genie Agent CRUD operations."""
 
     def get_by_space_id(self, db: Session, space_id: str) -> Optional[GenieSpaceDb]:
         """
-        Get Genie Space by Databricks space_id.
+        Get Genie Agent by Databricks space_id.
 
         Args:
             db: Database session
@@ -30,17 +30,17 @@ class GenieSpaceRepository(CRUDBase[GenieSpaceDb, GenieSpaceCreate, GenieSpaceUp
         Returns:
             GenieSpaceDb object or None if not found
         """
-        logger.debug(f"Fetching Genie Space with space_id: {space_id}")
+        logger.debug(f"Fetching Genie Agent with space_id: {space_id}")
         try:
             return db.query(GenieSpaceDb).filter(GenieSpaceDb.space_id == space_id).first()
         except Exception as e:
-            logger.error(f"Error fetching Genie Space by space_id {space_id}: {e}", exc_info=True)
+            logger.error(f"Error fetching Genie Agent by space_id {space_id}: {e}", exc_info=True)
             db.rollback()
             raise
 
     def get_by_product_ids(self, db: Session, product_ids: List[str]) -> List[GenieSpaceDb]:
         """
-        Get all Genie Spaces containing any of the given product IDs.
+        Get all Genie Agents containing any of the given product IDs.
 
         Args:
             db: Database session
@@ -49,20 +49,20 @@ class GenieSpaceRepository(CRUDBase[GenieSpaceDb, GenieSpaceCreate, GenieSpaceUp
         Returns:
             List of GenieSpaceDb objects
         """
-        logger.debug(f"Fetching Genie Spaces for product_ids: {product_ids}")
+        logger.debug(f"Fetching Genie Agents for product_ids: {product_ids}")
         try:
             # PostgreSQL array overlap operator
             return db.query(GenieSpaceDb).filter(
                 func.jsonb_exists_any(GenieSpaceDb.product_ids, product_ids)
             ).all()
         except Exception as e:
-            logger.error(f"Error fetching Genie Spaces by product_ids: {e}", exc_info=True)
+            logger.error(f"Error fetching Genie Agents by product_ids: {e}", exc_info=True)
             db.rollback()
             raise
 
     def get_by_created_by(self, db: Session, user_email: str, limit: int = 100) -> List[GenieSpaceDb]:
         """
-        Get all Genie Spaces created by a user.
+        Get all Genie Agents created by a user.
 
         Args:
             db: Database session
@@ -72,19 +72,19 @@ class GenieSpaceRepository(CRUDBase[GenieSpaceDb, GenieSpaceCreate, GenieSpaceUp
         Returns:
             List of GenieSpaceDb objects ordered by created_at desc
         """
-        logger.debug(f"Fetching Genie Spaces created by: {user_email}")
+        logger.debug(f"Fetching Genie Agents created by: {user_email}")
         try:
             return db.query(GenieSpaceDb).filter(
                 GenieSpaceDb.created_by == user_email
             ).order_by(GenieSpaceDb.created_at.desc()).limit(limit).all()
         except Exception as e:
-            logger.error(f"Error fetching Genie Spaces by user {user_email}: {e}", exc_info=True)
+            logger.error(f"Error fetching Genie Agents by user {user_email}: {e}", exc_info=True)
             db.rollback()
             raise
 
     def get_active_spaces(self, db: Session, limit: int = 100) -> List[GenieSpaceDb]:
         """
-        Get all active Genie Spaces.
+        Get all active Genie Agents.
 
         Args:
             db: Database session
@@ -93,13 +93,13 @@ class GenieSpaceRepository(CRUDBase[GenieSpaceDb, GenieSpaceCreate, GenieSpaceUp
         Returns:
             List of active GenieSpaceDb objects
         """
-        logger.debug("Fetching active Genie Spaces")
+        logger.debug("Fetching active Genie Agents")
         try:
             return db.query(GenieSpaceDb).filter(
                 GenieSpaceDb.status == "active"
             ).order_by(GenieSpaceDb.created_at.desc()).limit(limit).all()
         except Exception as e:
-            logger.error(f"Error fetching active Genie Spaces: {e}", exc_info=True)
+            logger.error(f"Error fetching active Genie Agents: {e}", exc_info=True)
             db.rollback()
             raise
 

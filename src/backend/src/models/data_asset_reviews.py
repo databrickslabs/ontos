@@ -65,6 +65,11 @@ class AssetType(str, Enum):
     # Knowledge system assets
     KNOWLEDGE_CONCEPT = "knowledge_concept"
     KNOWLEDGE_COLLECTION = "knowledge_collection"
+
+    # Bulk RDF-upload changeset awaiting ONE aggregate approval (P3).
+    # FQN format: concept-changeset://{preview_token} — the reviewed-asset id is
+    # the held UploadPreviewDb token, which is what apply-on-approval needs.
+    CONCEPT_CHANGESET = "concept_changeset"
     
     # Generic/external
     EXTERNAL = "external"
@@ -156,6 +161,13 @@ class AssetAnalysisResponse(BaseModel):
     # Security metadata for two-phased verification
     phase1_passed: bool = Field(True, description="Whether the security check (phase 1) passed.")
     render_as_markdown: bool = Field(True, description="Whether the content is safe to render as markdown (phase 1 passed).")
+    notice_code: Optional[str] = Field(
+        None,
+        description=(
+            "Code of a notice the UI shows in the user's language, e.g. "
+            "llm_analysis_refused when the model refused to analyze the content."
+        ),
+    )
     
     class Config:
         populate_by_name = True

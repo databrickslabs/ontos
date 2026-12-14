@@ -56,6 +56,7 @@ const ASSET_TYPE_ICONS: Record<string, React.ElementType> = {
   Dataset: Database,
   Table: Table2,
   View: Eye,
+  'Metric View': Eye,
   'Delivery Channel': Radio,
   Dashboard: LayoutDashboard,
   Notebook: BookOpen,
@@ -179,7 +180,7 @@ export function AssetSelector({
   const [searchResults, setSearchResults] = useState<AssetSearchResult[]>([]);
   const [searchLoading, setSearchLoading] = useState(false);
   const searchInputRef = useRef<HTMLInputElement>(null);
-  const debounceRef = useRef<ReturnType<typeof setTimeout>>();
+  const debounceRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
   // Browse mode state
   const [assetTypes, setAssetTypes] = useState<AssetTypeRead[]>([]);
@@ -190,7 +191,7 @@ export function AssetSelector({
   const [browseLoading, setBrowseLoading] = useState(false);
   const [browseFilter, setBrowseFilter] = useState('');
   const browseFilterRef = useRef<HTMLInputElement>(null);
-  const browseDebounceRef = useRef<ReturnType<typeof setTimeout>>();
+  const browseDebounceRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
   const groupedTypes = useMemo(() => {
     const filtered = targetAssetTypes && targetAssetTypes.length > 0
@@ -251,7 +252,7 @@ export function AssetSelector({
   const fetchAssetTypes = useCallback(async () => {
     setTypesLoading(true);
     try {
-      const response = await apiGet<AssetTypeRead[]>('/api/asset-types?limit=100');
+      const response = await apiGet<AssetTypeRead[]>('/api/asset-types');
       if (!response.error && Array.isArray(response.data)) {
         setAssetTypes(response.data.filter(t => t.status === 'active'));
       }

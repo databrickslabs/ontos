@@ -9,6 +9,7 @@ import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
 import { Loader2, AlertCircle, SparklesIcon } from 'lucide-react';
 import { useApi } from '@/hooks/use-api';
+import { serverErrorText, USER_TOKEN_REQUIRED_CODE } from '@/lib/server-error-text';
 import { useToast } from "@/hooks/use-toast";
 import {
     ReviewedAsset,
@@ -28,6 +29,8 @@ import { RelativeDate } from '@/components/common/relative-date';
 import { PrismAsyncLight as SyntaxHighlighterBase } from 'react-syntax-highlighter';
 import sql from 'react-syntax-highlighter/dist/esm/languages/prism/sql';
 import python from 'react-syntax-highlighter/dist/esm/languages/prism/python';
+import scala from 'react-syntax-highlighter/dist/esm/languages/prism/scala';
+import r from 'react-syntax-highlighter/dist/esm/languages/prism/r';
 import { oneLight } from 'react-syntax-highlighter/dist/esm/styles/prism';
 import ReactMarkdown from 'react-markdown';
 import LLMConsentDialog, { hasLLMConsent } from '@/components/common/llm-consent-dialog';
@@ -39,6 +42,10 @@ import MetricViewDefinitionPanel from '@/components/data-asset-reviews/metric-vi
 // Register languages (using base import which has the static method)
 SyntaxHighlighterBase.registerLanguage('sql', sql);
 SyntaxHighlighterBase.registerLanguage('python', python);
+SyntaxHighlighterBase.registerLanguage('scala', scala);
+SyntaxHighlighterBase.registerLanguage('r', r);
+// Languages a reported definition language may be highlighted in; others fall back
+const HIGHLIGHTED_LANGUAGES = new Set(['sql', 'python', 'scala', 'r']);
 
 // Type workaround for react-syntax-highlighter compatibility with React 18
 const SyntaxHighlighter = SyntaxHighlighterBase as React.ComponentType<any>;
@@ -55,8 +62,23 @@ interface AssetReviewEditorProps {
     reviewClosed?: boolean; // Review approved, denied or cancelled
 }
 
+// Notices the backend sends as `notice_code`: the i18n key under
+// `editor.aiNotices`, and whether the notice replaces the summary text.
+const AI_NOTICES: Record<string, { key: string; replacesSummary: boolean }> = {
+    llm_analysis_refused: { key: 'analysisRefused', replacesSummary: false },
+    // The refusal itself is never shown: it can quote the security-check prompt
+    llm_safety_check_refused: { key: 'safetyCheckRefused', replacesSummary: true },
+};
+
 // Helper function to check API response
-const checkApiResponse = <T,>(response: { data?: T | { detail?: string }, error?: string | null | undefined }, name: string): T => {
+const checkApiResponse = <T,>(
+    response: { data?: T | { detail?: string }, error?: string | null, errorCode?: string | null },
+    name: string,
+): T => {
+    // A missing user token is already in the user's language: show it as is
+    if (response.error && response.errorCode === USER_TOKEN_REQUIRED_CODE) {
+        throw new Error(response.error);
+    }
     if (response.error) throw new Error(`${name} fetch failed: ${response.error}`);
     if (response.data && typeof response.data === 'object' && 'detail' in response.data && typeof response.data.detail === 'string') {
         throw new Error(`${name} fetch failed: ${response.data.detail}`);
@@ -85,6 +107,8 @@ export default function AssetReviewEditor({
 
     // Content State
     const [definition, setDefinition] = useState<AssetDefinition | null>(null);
+    // Language the backend reports for the definition (sql, python, scala, r)
+    const [definitionLanguage, setDefinitionLanguage] = useState<string | null>(null);
     const [preview, setPreview] = useState<TablePreview | null>(null);
     const [metricView, setMetricView] = useState<MetricViewDefinition | null>(null);
     const [isLoadingContent, setIsLoadingContent] = useState(false);
@@ -123,10 +147,13 @@ export default function AssetReviewEditor({
 
     // Fetch content based on asset type
     useEffect(() => {
+        // A slower fetch for an asset the reviewer has since left must not overwrite the current one
+        let current = true;
         const fetchContent = async () => {
             setIsLoadingContent(true);
             setContentError(null);
             setDefinition(null);
+            setDefinitionLanguage(null);
             setPreview(null);
             setMetricView(null);
             setAnalysisResult(null); // Reset analysis when asset changes
@@ -136,30 +163,37 @@ export default function AssetReviewEditor({
                 if (asset.asset_type === AssetType.VIEW || asset.asset_type === AssetType.FUNCTION || asset.asset_type === AssetType.NOTEBOOK) {
                     const response = await fetch(`/api/data-asset-reviews/${requestId}/assets/${asset.id}/definition`);
                     if (!response.ok) {
-                        const errorText = await response.text();
+                        const errorBody = await response.text();
+                        const errorText = serverErrorText(errorBody) ?? errorBody;
                         throw new Error(errorText || t('data-asset-reviews:editor.messages.fetchDefinitionFailed', { status: response.status }));
                     }
                     const textDefinition = await response.text();
+                    if (!current) return;
                     setDefinition(textDefinition);
+                    setDefinitionLanguage(response.headers.get('X-Definition-Language'));
                 } else if (asset.asset_type === AssetType.METRIC) {
                     // A metric view: its source, dimensions and measures
                     const response = await get<MetricViewDefinition>(`/api/data-asset-reviews/${requestId}/assets/${asset.id}/metric-view`);
+                    if (!current) return;
                     setMetricView(checkApiResponse(response, 'Metric View Definition'));
                 } else if (asset.asset_type === AssetType.TABLE) {
                     // Fetch table preview
                     const response = await get<TablePreview>(`/api/data-asset-reviews/${requestId}/assets/${asset.id}/preview?limit=50`);
+                    if (!current) return;
                     const previewData = checkApiResponse(response, 'Table Preview');
                     setPreview(previewData);
                 }
             } catch (err: any) {
+                if (!current) return;
                 console.error('Error fetching asset content:', err);
                 setContentError(err.message || t('data-asset-reviews:editor.messages.loadContentFailed'));
             } finally {
-                setIsLoadingContent(false);
+                if (current) setIsLoadingContent(false);
             }
         };
 
         fetchContent();
+        return () => { current = false; };
     }, [requestId, asset.id, asset.asset_type, get]); // Re-fetch if asset changes
 
     const handleSaveReview = async () => {
@@ -226,6 +260,14 @@ export default function AssetReviewEditor({
         }
     };
 
+    const analysisNotice = analysisResult?.notice_code
+        ? AI_NOTICES[analysisResult.notice_code]
+        : undefined;
+    const analysisNoticeText = analysisNotice
+        ? t(`data-asset-reviews:editor.aiNotices.${analysisNotice.key}`)
+        : null;
+    const showSummary = !analysisNotice?.replacesSummary;
+
     // --- Render Content --- //
     const renderAssetContent = () => {
         if (isLoadingContent) {
@@ -240,7 +282,8 @@ export default function AssetReviewEditor({
         }
 
         if (definition !== null) {
-            const language = (asset.asset_type === AssetType.FUNCTION || asset.asset_type === AssetType.NOTEBOOK) ? 'python' : 'sql';
+            const language = (definitionLanguage && HIGHLIGHTED_LANGUAGES.has(definitionLanguage) ? definitionLanguage : null)
+                ?? ((asset.asset_type === AssetType.FUNCTION || asset.asset_type === AssetType.NOTEBOOK) ? 'python' : 'sql');
             return (
                 <div className="border rounded text-sm"> 
                     <SyntaxHighlighter
@@ -481,8 +524,13 @@ export default function AssetReviewEditor({
                                 </p>
                             </CardHeader>
                             <CardContent>
+                                {analysisNoticeText && (
+                                    <p className="mb-2 text-sm text-muted-foreground">
+                                        {analysisNoticeText}
+                                    </p>
+                                )}
                                 {/* Render as plain text if security check failed */}
-                                {!analysisResult.render_as_markdown ? (
+                                {!showSummary ? null : !analysisResult.render_as_markdown ? (
                                     <div className="p-3 bg-muted rounded-md font-mono text-xs whitespace-pre-wrap">
                                         {analysisResult.analysis_summary}
                                     </div>

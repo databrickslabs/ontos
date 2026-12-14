@@ -2,7 +2,7 @@ import json
 import os
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Optional, List, Set, Any
+from typing import Optional, List, Set, Any, Literal
 from uuid import uuid4
 
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile, Depends, Request, Body, Query, BackgroundTasks
@@ -19,6 +19,7 @@ from src.common.dependencies import (
     CurrentUserDep,
     AuditCurrentUserDep,
     NotificationsManagerDep,
+    DataAssetReviewManagerDep,
 )
 from src.repositories.data_contracts_repository import data_contract_repo
 from src.db_models.data_contracts import (
@@ -61,6 +62,7 @@ from src.common.authorization import has_feature_permission
 from src.common.manager_dependencies import get_auth_manager
 from src.controller.authorization_manager import AuthorizationManager
 from src.common.api_errors import CodedValueError
+from src.common.errors import ConflictError, NotFoundError
 from src.common.features import FeatureAccessLevel
 from src.common.lifecycle_status import check_status_unchanged
 from src.controller.lifecycle_fields import contract_status_audit, LifecycleFieldError
@@ -72,7 +74,7 @@ from src.models.notifications import NotificationType, Notification
 from src.models.data_asset_reviews import AssetType, ReviewedAssetStatus
 from src.common.deployment_dependencies import get_deployment_policy_manager
 from src.controller.deployment_policy_manager import DeploymentPolicyManager
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, EmailStr, Field
 import uuid
 import yaml
 
@@ -152,6 +154,202 @@ async def readable_contract(
     if contract is None or not manager.can_read_contract(db, contract, **scope):
         raise HTTPException(status_code=404, detail="Contract not found")
     return contract
+
+
+class ContractDriftCheckRequest(BaseModel):
+    connection_id: uuid.UUID = Field(..., description="Connection to fetch the live asset schema from")
+    asset_fqn: Optional[str] = Field(
+        None,
+        description="Asset FQN to compare; if omitted, resolved from the contract's linked table.",
+    )
+
+
+class ContractDriftAdoptRequest(ContractDriftCheckRequest):
+    mode: Literal["new_version", "in_place"] = Field(..., description="'new_version' or 'in_place'")
+    bump_override: Optional[Literal["major", "minor", "patch"]] = Field(
+        None, description="Optional 'major'|'minor'|'patch'; may not weaken the required bump."
+    )
+
+
+class ContractDriftReviewRequest(ContractDriftCheckRequest):
+    reviewer_email: EmailStr = Field(..., description="Email of the steward who should review the drift")
+
+
+def _fetch_live_schema_info(request: Request, db, connection_id: uuid.UUID, asset_fqn: str):
+    """Resolve a connector for the connection and return the asset's SchemaInfo.
+
+    Same connector resolution as the schema importer's metadata endpoint.
+    """
+    from src.controller.connections_manager import ConnectionsManager
+    from src.common.config import get_settings
+    from src.common.workspace_client import get_obo_workspace_client
+
+    settings = get_settings()
+    ws = None
+    try:
+        ws = get_obo_workspace_client(request, settings)
+    except Exception:
+        pass
+    connections_mgr = ConnectionsManager(db=db, workspace_client=ws)
+    connector = connections_mgr.get_connector_for_connection(connection_id)
+    if not connector:
+        raise HTTPException(status_code=404, detail="Connection not found or connector unavailable")
+    metadata = connector.get_asset_metadata(asset_fqn)
+    if not metadata or not metadata.schema_info:
+        raise HTTPException(status_code=404, detail="No live schema available for the asset")
+    return metadata.schema_info
+
+
+def _build_drift_manager(manager: DataContractsManager, reviews_manager=None):
+    from src.controller.contract_drift_manager import ContractDriftManager
+    return ContractDriftManager(contracts_manager=manager, asset_reviews_manager=reviews_manager)
+
+
+def _resolve_drift_asset(drift, db, contract_id: str, asset_fqn: Optional[str]):
+    resolved = drift.resolve_asset(db, contract_id, asset_fqn)
+    if not resolved:
+        raise HTTPException(status_code=400, detail="No asset_fqn provided and no table linked to the contract")
+    return resolved
+
+
+@router.post('/data-contracts/{contract_id}/check-drift')
+async def check_contract_drift(
+    contract_id: str,
+    payload: ContractDriftCheckRequest,
+    request: Request,
+    db: DBSessionDep,
+    _contract: DataContractDb = Depends(readable_contract),
+    manager: DataContractsManager = Depends(get_data_contracts_manager),
+    _: bool = Depends(PermissionChecker('data-contracts', FeatureAccessLevel.READ_ONLY)),
+    _import: bool = Depends(PermissionChecker('schema-importer', FeatureAccessLevel.READ_ONLY)),
+):
+    """Compare a contract against the live catalog schema and report the diff.
+
+    Returns the change analysis (version_bump, breaking/feature/fix lists, summary,
+    schema_object); version_bump == 'none' means no drift. Reading the live schema
+    needs the schema importer's access, as its metadata endpoint does.
+    """
+    drift = _build_drift_manager(manager)
+    asset_fqn, schema_object_id = _resolve_drift_asset(drift, db, contract_id, payload.asset_fqn)
+    schema_info = _fetch_live_schema_info(request, db, payload.connection_id, asset_fqn)
+    try:
+        return drift.analyze_contract_drift(
+            db, contract_id, schema_info, asset_fqn=asset_fqn, schema_object_id=schema_object_id
+        )
+    except NotFoundError:
+        raise HTTPException(status_code=404, detail="Contract not found")
+    except ConflictError as e:
+        # Our own messages (no matching schema object, ambiguous target).
+        raise HTTPException(status_code=409, detail=str(e))
+
+
+@router.post('/data-contracts/{contract_id}/create-drift-review')
+async def create_contract_drift_review(
+    contract_id: str,
+    payload: ContractDriftReviewRequest,
+    request: Request,
+    db: DBSessionDep,
+    audit_manager: AuditManagerDep,
+    current_user: AuditCurrentUserDep,
+    _contract: DataContractDb = Depends(readable_contract),
+    manager: DataContractsManager = Depends(get_data_contracts_manager),
+    reviews_manager: DataAssetReviewManagerDep = None,
+    _: bool = Depends(PermissionChecker('data-contracts', FeatureAccessLevel.READ_WRITE)),
+    _import: bool = Depends(PermissionChecker('schema-importer', FeatureAccessLevel.READ_ONLY)),
+    _reviews: bool = Depends(PermissionChecker('data-asset-reviews', FeatureAccessLevel.READ_WRITE)),
+):
+    """Detect drift and open an Asset Review for a steward (deduped if one is open)."""
+    drift = _build_drift_manager(manager, reviews_manager)
+    asset_fqn, schema_object_id = _resolve_drift_asset(drift, db, contract_id, payload.asset_fqn)
+    schema_info = _fetch_live_schema_info(request, db, payload.connection_id, asset_fqn)
+    success = False
+    details = {"contract_id": contract_id, "asset_fqn": asset_fqn, "reviewer": str(payload.reviewer_email)}
+    try:
+        analysis = drift.analyze_contract_drift(
+            db, contract_id, schema_info, asset_fqn=asset_fqn, schema_object_id=schema_object_id
+        )
+        if analysis.get("version_bump", "none") == "none":
+            success = True
+            return {"drift": False, "review_id": None, "reason": None, "analysis": analysis}
+        created = drift.create_drift_review(
+            db, contract_id, asset_fqn, analysis,
+            reviewer_email=str(payload.reviewer_email), requester_email=current_user.email,
+        )
+        success = True
+        details["review_id"] = created["review_id"]
+        return {"drift": True, **created, "analysis": analysis}
+    except NotFoundError:
+        details["error"] = "Contract not found"
+        raise HTTPException(status_code=404, detail="Contract not found")
+    except ConflictError as e:
+        details["error"] = str(e)
+        raise HTTPException(status_code=409, detail=str(e))
+    finally:
+        audit_manager.log_action(
+            db=db, username=current_user.username if current_user else 'anonymous',
+            ip_address=request.client.host if request.client else None,
+            feature='data-contracts', action='CREATE_DRIFT_REVIEW', success=success, details=details,
+        )
+
+
+@router.post('/data-contracts/{contract_id}/adopt-drift')
+async def adopt_contract_drift(
+    contract_id: str,
+    payload: ContractDriftAdoptRequest,
+    request: Request,
+    db: DBSessionDep,
+    audit_manager: AuditManagerDep,
+    current_user: AuditCurrentUserDep,
+    _contract: DataContractDb = Depends(readable_contract),
+    manager: DataContractsManager = Depends(get_data_contracts_manager),
+    _: bool = Depends(PermissionChecker('data-contracts', FeatureAccessLevel.READ_WRITE)),
+    _import: bool = Depends(PermissionChecker('schema-importer', FeatureAccessLevel.READ_ONLY)),
+):
+    """Adopt drifted schema as a new version or in place (severity-gated)."""
+    if _contract.project_id:
+        from src.controller.projects_manager import projects_manager
+        from src.common.config import get_settings
+        if not projects_manager.is_user_project_member(
+            db=db,
+            user_identifier=current_user.email,
+            user_groups=current_user.groups or [],
+            project_id=_contract.project_id,
+            settings=get_settings(),
+        ):
+            raise HTTPException(status_code=403, detail="You must be a member of the project to edit this contract")
+    drift = _build_drift_manager(manager)
+    asset_fqn, schema_object_id = _resolve_drift_asset(drift, db, contract_id, payload.asset_fqn)
+    schema_info = _fetch_live_schema_info(request, db, payload.connection_id, asset_fqn)
+    success = False
+    details = {"contract_id": contract_id, "mode": payload.mode, "asset_fqn": asset_fqn}
+    try:
+        result = drift.adopt_drift(
+            db, contract_id, schema_info,
+            mode=payload.mode, bump_override=payload.bump_override,
+            current_user=current_user.username if current_user else None,
+            asset_fqn=asset_fqn, schema_object_id=schema_object_id,
+        )
+        success = True
+        details["version_bump"] = result.get("version_bump")
+        details["new_version"] = result.get("new_version")
+        return result
+    except ConflictError as e:
+        # Our own policy messages (breaking, lifecycle, bump, target).
+        details["error"] = str(e)
+        raise HTTPException(status_code=409, detail=str(e))
+    except NotFoundError:
+        details["error"] = "Contract not found"
+        raise HTTPException(status_code=404, detail="Contract not found")
+    except ValueError:
+        logger.exception("Drift adoption failed for contract %s", contract_id)
+        details["error"] = "Drift could not be adopted"
+        raise HTTPException(status_code=400, detail="Drift could not be adopted")
+    finally:
+        audit_manager.log_action(
+            db=db, username=current_user.username if current_user else 'anonymous',
+            ip_address=request.client.host if request.client else None,
+            feature='data-contracts', action='ADOPT_DRIFT', success=success, details=details,
+        )
 
  
 

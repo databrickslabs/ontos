@@ -1828,6 +1828,221 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
 
         return odcs
 
+    # Property fields owned by the catalog: drift adoption takes these from the
+    # live schema and leaves everything a steward curated untouched. The primary
+    # key is only catalog-owned when the catalog reports one (UC constraints are
+    # optional), so a curated key is not erased by a table without a constraint.
+    _DRIFT_CATALOG_FIELDS = ("logicalType", "physicalType", "required", "primaryKey", "primaryKeyPosition")
+
+    @staticmethod
+    def _drift_columns(schema_info: Any, api_version: Optional[str]) -> List[Dict[str, Any]]:
+        """The live columns of a connector ``SchemaInfo`` as ODCS property fields.
+
+        Connector types are normalized to ODCS logical types for the contract's
+        ``api_version`` (UC reports STRING/LONG, BigQuery the field mode), the same
+        mapping the schema importer applies.
+        """
+        from src.common.odcs_logical_types import odcs_column_logical_type
+
+        pk_names = list(getattr(schema_info, "primary_key", None) or [])
+        # ODCS positions are 1-based, as the contract editor writes them.
+        pk_position = {name: idx + 1 for idx, name in enumerate(pk_names)}
+        columns: List[Dict[str, Any]] = []
+        for col in list(getattr(schema_info, "columns", None) or []):
+            name = getattr(col, "name", None)
+            if not name:
+                continue
+            physical = getattr(col, "data_type", None)
+            fields: Dict[str, Any] = {
+                "name": name,
+                "logicalType": odcs_column_logical_type(
+                    getattr(col, "logical_type", None), physical, api_version
+                ),
+            }
+            if physical:
+                fields["physicalType"] = physical
+            # A non-nullable column is treated as required (ODCS semantics).
+            fields["required"] = not bool(getattr(col, "nullable", True))
+            if pk_names:
+                fields["primaryKey"] = name in pk_position
+                fields["primaryKeyPosition"] = pk_position.get(name, -1)
+            columns.append(fields)
+        return columns
+
+    def resolve_drift_target(
+        self,
+        db,
+        contract_id: str,
+        asset_fqn: Optional[str] = None,
+        schema_object_id: Optional[str] = None,
+    ) -> SchemaObjectDb:
+        """The schema object of the contract that describes the asset.
+
+        By the linked schema object id when known; else the object whose physical
+        name is the FQN, or whose name is the table name; else the only object.
+        Never guesses: an FQN that matches nothing, or several objects with no
+        FQN, raise ConflictError rather than diffing (and overwriting) an
+        unrelated table.
+        """
+        objects = db.query(SchemaObjectDb).filter(SchemaObjectDb.contract_id == contract_id).all()
+        if schema_object_id:
+            for obj in objects:
+                if obj.id == schema_object_id:
+                    return obj
+        if asset_fqn:
+            fqn = asset_fqn.lower()
+            table = fqn.rsplit(".", 1)[-1]
+            for obj in objects:
+                if (obj.physical_name or "").lower() == fqn:
+                    return obj
+            for obj in objects:
+                if (obj.name or "").lower() == table or (obj.physical_name or "").lower().rsplit(".", 1)[-1] == table:
+                    return obj
+            raise ConflictError(f"No schema object in the contract matches '{asset_fqn}'.")
+        if len(objects) == 1:
+            return objects[0]
+        if not objects:
+            raise ConflictError("The contract has no schema object to compare.")
+        raise ConflictError("The contract has several schema objects; pass the asset FQN to compare.")
+
+    def build_candidate_odcs_from_schema_info(
+        self,
+        contract_db: DataContractDb,
+        schema_info: Any,
+        db_session=None,
+        target_object_name: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Build an ODCS-shaped candidate contract from a live asset's schema.
+
+        Starts from the contract's own ODCS (``build_odcs_from_db``), so metadata
+        and other schema objects match, and changes only the target schema object
+        (see ``resolve_drift_target``): its properties follow the live columns,
+        with the catalog-owned fields taken from the catalog and every curated
+        field (description, classification, quality, tags...) kept. The analyzer
+        then attributes differences to real catalog drift alone.
+        """
+        import copy
+
+        odcs = self.build_odcs_from_db(contract_db, db_session)
+        objects = [o for o in (odcs.get("schema") or []) if isinstance(o, dict)]
+        idx = next(
+            (i for i, o in enumerate(objects) if o.get("name") == target_object_name),
+            0 if len(objects) == 1 else None,
+        )
+        if idx is None:
+            raise ConflictError("No schema object in the contract matches the asset.")
+        target = copy.deepcopy(objects[idx])
+        existing = {p.get("name"): p for p in (target.get("properties") or []) if isinstance(p, dict)}
+
+        properties: List[Dict[str, Any]] = []
+        for live in self._drift_columns(schema_info, contract_db.api_version):
+            prop = copy.deepcopy(existing.get(live["name"], {"name": live["name"]}))
+            for field in self._DRIFT_CATALOG_FIELDS:
+                if field in live:
+                    prop[field] = live[field]
+            properties.append(prop)
+        target["properties"] = properties
+        objects[idx] = target
+        odcs["schema"] = objects
+        return odcs
+
+    def catalog_field_drift(
+        self, db, target: SchemaObjectDb, schema_info: Any, api_version: Optional[str]
+    ) -> List[str]:
+        """Changes to catalog-owned fields the change analyzer does not compare.
+
+        The analyzer diffs logical types and required flags only; a physical type
+        change (INT to BIGINT) or a new or dropped primary key is still drift.
+        """
+        existing = {
+            p.name: p
+            for p in db.query(SchemaPropertyDb)
+            .filter(SchemaPropertyDb.object_id == target.id, SchemaPropertyDb.parent_property_id.is_(None))
+            .all()
+        }
+        changes: List[str] = []
+        for live in self._drift_columns(schema_info, api_version):
+            prop = existing.get(live["name"])
+            if prop is None:
+                continue
+            # Only against a recorded physical type: a contract that never stated
+            # one has nothing to drift from.
+            if "physicalType" in live and prop.physical_type and prop.physical_type.lower() != live["physicalType"].lower():
+                changes.append(
+                    f"Physical type of {target.name}.{prop.name}: {prop.physical_type} -> {live['physicalType']}"
+                )
+            if "primaryKey" in live and bool(prop.primary_key) != live["primaryKey"]:
+                state = "added to" if live["primaryKey"] else "removed from"
+                changes.append(f"{target.name}.{prop.name} {state} the primary key")
+        return changes
+
+    def apply_schema_drift(
+        self,
+        db,
+        contract_id: str,
+        schema_info: Any,
+        target_object_name: str,
+        new_version: Optional[str] = None,
+        change_summary: Optional[str] = None,
+        current_user: Optional[str] = None,
+    ) -> DataContractDb:
+        """Apply a live asset's schema to the contract's target schema object.
+
+        Updates the existing property rows rather than recreating them, so their
+        ids, quality checks, authoritative definitions, custom properties and the
+        semantic links and comments keyed by property id survive. Matched columns
+        get the catalog-owned fields, new columns are added, and dropped columns
+        are removed. Other schema objects are untouched. The target is named, as
+        a new version's clone has new schema object ids. The caller owns the
+        in-place-vs-new-version policy.
+        """
+        contract = data_contract_repo.get(db, id=contract_id)
+        if not contract:
+            raise ValueError("Contract not found")
+        target = (
+            db.query(SchemaObjectDb)
+            .filter(SchemaObjectDb.contract_id == contract_id, SchemaObjectDb.name == target_object_name)
+            .first()
+        )
+        if target is None:
+            raise ConflictError(f"Schema object '{target_object_name}' not found in the contract.")
+
+        top_level = (
+            db.query(SchemaPropertyDb)
+            .filter(SchemaPropertyDb.object_id == target.id, SchemaPropertyDb.parent_property_id.is_(None))
+            .all()
+        )
+        existing = {p.name: p for p in top_level}
+        live_columns = self._drift_columns(schema_info, contract.api_version)
+        live_names = {c["name"] for c in live_columns}
+
+        for position, live in enumerate(live_columns):
+            prop = existing.get(live["name"])
+            if prop is None:
+                prop = SchemaPropertyDb(object_id=target.id, name=live["name"])
+                db.add(prop)
+            prop.logical_type = live["logicalType"]
+            if "physicalType" in live:
+                prop.physical_type = live["physicalType"]
+            prop.required = live["required"]
+            if "primaryKey" in live:
+                prop.primary_key = live["primaryKey"]
+                prop.primary_key_position = live["primaryKeyPosition"]
+            prop.position = position
+        for name, prop in existing.items():
+            if name not in live_names:
+                db.delete(prop)
+
+        if new_version:
+            contract.version = new_version
+        if change_summary:
+            contract.change_summary = change_summary
+        if current_user:
+            contract.updated_by = current_user
+        db.add(contract)
+        db.flush()
+        return contract
+
     # --- App startup data loader ---
     def _resolve_team_name_to_id(self, db, team_name: str) -> Optional[str]:
         """Helper method to resolve team name to team UUID."""

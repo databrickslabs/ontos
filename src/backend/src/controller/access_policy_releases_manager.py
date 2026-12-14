@@ -233,14 +233,17 @@ def column_tag_checker(settings: Any) -> Any:
 def _is_revocation(row: AccessPolicyReleaseDb) -> bool:
     """A revocation release, or an Agreement release whose direction is revoke.
 
-    The direction is stored when the release is prepared. Rows without it (older) fall back to the shape:
+    The purpose (or, on older rows, the direction) is stored when the release is prepared. Rows without
+    either fall back to the shape:
     an Agreement release that only removes / stops tracking / shrinks grants.
     """
     if row.release_kind == KIND_REVOCATION:
         return True
     if row.release_kind != KIND_AGREEMENT:
         return False
-    direction = (row.plan or {}).get("direction")
+    plan = row.plan or {}
+    # Agreement releases store their purpose (access_agreements.PURPOSE_*); older rows a direction
+    direction = {"revocation": "revoke", "provisioning": "provision"}.get(plan.get("purpose"), plan.get("direction"))
     if direction in ("revoke", "provision"):
         return direction == "revoke"
     ch = row.changes or {}

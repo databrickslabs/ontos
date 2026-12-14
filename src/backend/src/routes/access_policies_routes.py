@@ -332,7 +332,7 @@ async def fulfill_agreement_duty(entity_id: str, request: Request, db: DBSession
         raise _http(e)
     # Duties are per party: one party's acceptance can unlock its own permissions while others stay gated.
     # auto_deliver holds a self-approved Agreement back (it ships with the next reviewed policy release)
-    if access_agreements.unlocked_permissions(db, row) > unlocked_before or not access_agreements.open_duties(row):
+    if access_agreements.unlocked_permissions(db, row) > unlocked_before or not access_agreements.open_duties(db, row):
         access_agreements.auto_deliver(db, [row], _email(current_user), revoke=False)
     return access_agreements.duty_status(db, row, _email(current_user), is_admin,
                                                  access_agreements._terms(db, row))

@@ -853,7 +853,14 @@ async def get_concept_details_by_iri(
         payload = _get_concept_details_payload(manager, concept_iri)
         concept = payload.get('concept') if isinstance(payload, dict) else None
         if isinstance(concept, dict):
-            concept['viewer_is_author'] = manager.is_concept_author(concept_iri, current_user.email)
+            # Only enables an optional action: a failure here must not cost the page.
+            try:
+                concept['viewer_is_author'] = manager.is_concept_author(
+                    concept_iri, current_user.email, concept=concept
+                )
+            except Exception:
+                logger.warning("Could not tell whether the caller authored %s", concept_iri, exc_info=True)
+                concept['viewer_is_author'] = False
         return payload
     except HTTPException:
         raise
@@ -2203,16 +2210,25 @@ async def submit_concept_for_review_by_iri(
     """Submit a concept for review.
 
     Writers may submit any draft. Read-only users may submit a draft they
-    authored (its owners, or its creator when it has none): the author asks
-    for the review, the reviewer decides (#1783).
+    authored (its owners, or its creator when it has none) in an editable
+    collection: the author asks for the review, the reviewer decides (#1783).
     """
     if not await has_feature_permission(
         'semantic-models', FeatureAccessLevel.READ_WRITE, user_details, request
     ):
-        if not manager.is_concept_author(concept_iri, current_user.email):
+        concept = manager.get_concept(concept_iri)
+        if not manager.is_concept_author(concept_iri, current_user.email, concept=concept):
             raise HTTPException(
                 status_code=403,
                 detail="Only the concept's author or a writer can submit it for review",
+            )
+        # The page offers the request only in an editable collection; so does the API.
+        collection_iri = (concept or {}).get('source_context')
+        collection = manager.get_collection(collection_iri) if collection_iri else None
+        if collection and not collection.get('is_editable'):
+            raise HTTPException(
+                status_code=403,
+                detail="This concept's collection is not editable",
             )
     return await _submit_concept_for_review_payload(
         manager, concept_iri, request, current_user.email
@@ -2223,7 +2239,7 @@ async def submit_concept_for_review_by_iri(
 async def suggest_review_principals(
     db: DBSessionDep,
     q: str = Query('', max_length=200, description="Case-insensitive part of the e-mail or name"),
-    limit: int = Query(50, ge=1, le=200),
+    limit: int = Query(50, ge=1, le=1000),
     _: bool = Depends(PermissionChecker('semantic-models', FeatureAccessLevel.READ_ONLY)),
 ) -> List[dict]:
     """Users to suggest as a reviewer: team members and active business owners (#1783).

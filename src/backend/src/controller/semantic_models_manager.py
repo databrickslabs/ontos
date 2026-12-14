@@ -6150,32 +6150,44 @@ class SemanticModelsManager(SearchableAsset):
             )
             return {"governed": False, "workflow_names": [], "workflow_count": 0}
 
-    def is_concept_author(self, concept_iri: str, user_email: Optional[str]) -> bool:
+    def is_concept_author(
+        self,
+        concept_iri: str,
+        user_email: Optional[str],
+        concept: Optional[Dict[str, Any]] = None,
+    ) -> bool:
         """Whether ``user_email`` authored this concept, so may request its review without write access (#1783).
 
         The concept's Business Owners (the Owners panel, ``business_term``) are
         its authors; a concept without any is authored by its creator.
+        ``concept`` is the concept already loaded by the caller (only its
+        ``created_by`` is read); without it the concept is loaded here.
+        Owner and creator identifiers compare without a ``urn:user:`` prefix.
         Read-only: changes nothing.
         """
         from src.db_models.business_owners import BusinessOwnerDb
 
-        existing = self.get_concept(concept_iri)
-        if not user_email or not existing:
+        if not user_email:
+            return False
+        existing = concept if concept is not None else self.get_concept(concept_iri)
+        if not existing:
             return False
 
         def _email(value: Any) -> str:
             text = str(value or "").strip()
-            return text[len("urn:user:"):] if text.lower().startswith("urn:user:") else text
+            return text[len("urn:user:"):].strip() if text.lower().startswith("urn:user:") else text
 
         me = _email(user_email).lower()
+        if not me:
+            return False
         owners = [
-            email.strip().lower()
+            owner
             for (email,) in self._db.query(BusinessOwnerDb.user_email).filter(
                 BusinessOwnerDb.object_type == "business_term",
                 BusinessOwnerDb.object_id == concept_iri,
                 BusinessOwnerDb.is_active.is_(True),
             ).all()
-            if email
+            if (owner := _email(email).lower())
         ]
         if owners:
             return me in owners

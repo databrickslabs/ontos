@@ -368,3 +368,61 @@ def test_a_removed_business_owner_does_not_author_the_concept(client, smm, db_se
     # an inactive owner doesn't count, so the creator is the author again
     assert smm.is_concept_author(iri, "former@example.com") is False
     assert smm.is_concept_author(iri, creator) is True
+
+
+def test_an_owner_stored_as_a_user_urn_authors_the_concept(client, smm, db_session):
+    """#1895 review: owner identifiers compare without ``urn:user:``, like the caller's."""
+    iri = _make_draft_concept(client, "Urn Owner")
+    _business_owner(db_session, iri, "urn:user:Owner@Example.com")
+
+    assert smm.is_concept_author(iri, "owner@example.com") is True
+    assert smm.is_concept_author(iri, "urn:user:owner@example.com") is True
+    assert smm.is_concept_author(iri, "other@example.com") is False
+
+
+def test_the_author_check_reuses_the_loaded_concept(client, smm, db_session, monkeypatch):
+    """#1895 review: the detail GET passes its concept, so it isn't loaded twice."""
+    iri = _make_draft_concept(client, "Loaded Once")
+    concept = smm.get_concept(iri)
+
+    def _no_reload(*_a, **_k):
+        raise AssertionError("get_concept called again")
+
+    monkeypatch.setattr(smm, "get_concept", _no_reload)
+    assert smm.is_concept_author(iri, concept["created_by"], concept=concept) is True
+
+
+def test_a_failing_author_check_does_not_cost_the_concept_page(client, smm, monkeypatch):
+    """#1895 review: the flag defaults to False; the detail GET still answers."""
+    iri = _make_draft_concept(client, "Still Shown")
+
+    def _boom(*_a, **_k):
+        raise RuntimeError("owners table unavailable")
+
+    monkeypatch.setattr(smm, "is_concept_author", _boom)
+    r = client.get("/api/semantic-models/concepts/by-iri", params={"iri": iri})
+    assert r.status_code == 200, r.text
+    assert r.json()["concept"]["viewer_is_author"] is False
+
+
+@pytest.mark.parametrize("editable, status", [(True, 200), (False, 403)])
+def test_a_read_only_author_submits_only_in_an_editable_collection(
+    client, smm, db_session, monkeypatch, editable, status,
+):
+    """#1895 review: the API refuses what the page hides (a non-editable collection)."""
+    from src.routes import semantic_models_routes
+
+    iri = _make_draft_concept(client, f"Editable {editable}")
+    concept = smm.get_concept(iri)
+    if not editable:
+        smm.update_collection(concept["source_context"], is_editable=False)
+
+    async def _read_only(*_a, **_k):
+        return False
+
+    monkeypatch.setattr(semantic_models_routes, "has_feature_permission", _read_only)
+    r = client.post(
+        "/api/knowledge/concepts/by-iri/submit-review", params={"iri": iri}, json={},
+    )
+    assert r.status_code == status, r.text
+    assert (smm.get_concept(iri)["status"] == "draft") is (not editable)

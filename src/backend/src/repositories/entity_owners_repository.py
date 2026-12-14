@@ -177,48 +177,69 @@ def suggest_user_principals(db: Session, query: str, limit: int) -> list[dict]:
     de-duplicated by e-mail, at most ``limit``. Returns ``{email, display_name}``.
 
     Team rows carry only the e-mail, so a team member's display name comes
-    from their business-owner rows. Every name is gathered before the filter
-    and the limit, so a team member keeps it however many members come
-    first, and is found by it.
+    from their active business-owner rows: a member keeps it however many
+    members come first, and is found by it. The database filters and
+    de-duplicates, so each query reads at most ``limit`` users per source
+    rather than every ownership row.
     """
+    from sqlalchemy import or_
     from src.db_models.business_owners import BusinessOwnerDb
     from src.db_models.teams import TeamMemberDb
 
+    if limit <= 0:
+        return []
     needle = (query or '').strip().lower()
-    emails: dict[str, str] = {}  # lower-cased e-mail -> e-mail, in suggestion order
-    names: dict[str, str] = {}  # lower-cased e-mail -> first non-empty display name
+    pattern = '%' + needle.replace('\\', '\\\\').replace('%', '\\%').replace('_', '\\_') + '%'
 
-    def _collect(email: str | None, name: str | None) -> None:
-        email = (email or '').strip()
-        if not email:
-            return
-        key = email.lower()
-        emails.setdefault(key, email)
-        name = (name or '').strip()
-        if name and key not in names:
-            names[key] = name
+    owner_key = func.lower(func.trim(BusinessOwnerDb.user_email))
+    owner_name = func.nullif(func.trim(BusinessOwnerDb.user_name), '')
+    active_owner = BusinessOwnerDb.is_active.is_(True)
 
-    for (identifier,) in (
-        db.query(TeamMemberDb.member_identifier)
-        .filter(TeamMemberDb.member_type == 'user')
-        .order_by(TeamMemberDb.member_identifier)
-        .all()
-    ):
-        _collect(identifier, None)
-    for email, name in (
-        db.query(BusinessOwnerDb.user_email, BusinessOwnerDb.user_name)
-        .filter(BusinessOwnerDb.is_active.is_(True))
-        .order_by(BusinessOwnerDb.user_email)
-        .all()
-    ):
-        _collect(email, name)
+    member_key = func.lower(func.trim(TeamMemberDb.member_identifier))
+    members_q = (
+        db.query(func.min(func.trim(TeamMemberDb.member_identifier)))
+        .filter(TeamMemberDb.member_type == 'user', func.trim(TeamMemberDb.member_identifier) != '')
+    )
+    owners_q = (
+        db.query(func.min(func.trim(BusinessOwnerDb.user_email)), func.max(owner_name))
+        .filter(active_owner, func.trim(BusinessOwnerDb.user_email) != '')
+    )
+    if needle:
+        named_like = (
+            db.query(owner_key)
+            .filter(active_owner, func.lower(owner_name).like(pattern, escape='\\'))
+        )
+        members_q = members_q.filter(or_(
+            member_key.like(pattern, escape='\\'), member_key.in_(named_like),
+        ))
+        owners_q = owners_q.filter(or_(
+            owner_key.like(pattern, escape='\\'), func.lower(owner_name).like(pattern, escape='\\'),
+        ))
+    members = [e for (e,) in members_q.group_by(member_key).order_by(member_key).limit(limit).all()]
+    owners = owners_q.group_by(owner_key).order_by(owner_key).limit(limit + len(members)).all()
+
+    names = {email.lower(): name for email, name in owners if name}
+    member_keys = [e.lower() for e in members]
+    missing = [k for k in member_keys if k not in names]
+    if missing:
+        # Names of members whose own rows didn't match the query (or the cap)
+        for key, name in (
+            db.query(owner_key, func.max(owner_name))
+            .filter(active_owner, owner_key.in_(missing))
+            .group_by(owner_key)
+            .all()
+        ):
+            if name:
+                names[key] = name
 
     found: list[dict] = []
-    for key, email in emails.items():
+    seen: set[str] = set()
+    for email in [*members, *(email for email, _ in owners)]:
+        key = email.lower()
+        if key in seen:
+            continue
+        seen.add(key)
+        found.append({'email': email, 'display_name': names.get(key) or email})
         if len(found) >= limit:
             break
-        name = names.get(key) or email
-        if needle and needle not in key and needle not in name.lower():
-            continue
-        found.append({'email': email, 'display_name': name})
     return found

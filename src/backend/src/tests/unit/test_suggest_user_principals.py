@@ -73,3 +73,29 @@ def test_the_limit_still_caps_the_answer(db_session):
     _seed(db_session, ['ann@x.com', 'bob@x.com'], [('zed@x.com', 'Zed Owner', True)])
 
     assert [p['email'] for p in suggest_user_principals(db_session, '', 1)] == ['ann@x.com']
+
+
+def test_a_member_beyond_the_owner_rows_keeps_the_name_and_owners_fill_up(db_session):
+    """Many owner rows per user count once; members first, then other owners."""
+    _seed(db_session, ['ann@x.com'],
+          [('ann@x.com', 'Ann Author', True)] * 3 + [('zed@x.com', 'Zed Owner', True)] * 3)
+
+    assert suggest_user_principals(db_session, '', 5) == [
+        {'email': 'ann@x.com', 'display_name': 'Ann Author'},
+        {'email': 'zed@x.com', 'display_name': 'Zed Owner'},
+    ]
+
+
+def test_a_member_found_by_e_mail_still_shows_the_name(db_session):
+    _seed(db_session, ['ann@x.com'], [('ann@x.com', 'Ann Author', True)])
+
+    assert suggest_user_principals(db_session, 'ANN@', 5) == [
+        {'email': 'ann@x.com', 'display_name': 'Ann Author'},
+    ]
+
+
+def test_wildcards_in_the_query_match_literally(db_session):
+    _seed(db_session, ['a_b@x.com', 'axb@x.com'], [('pct@x.com', '100% Owner', True)])
+
+    assert [p['email'] for p in suggest_user_principals(db_session, 'a_b', 5)] == ['a_b@x.com']
+    assert [p['email'] for p in suggest_user_principals(db_session, '0%', 5)] == ['pct@x.com']

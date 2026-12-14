@@ -8,6 +8,7 @@ read access to policies, audiences and the Ontos ODRL profile.
 from typing import Any, Dict, List, Optional, Tuple
 
 from src.common import odrl
+from src.common.features import FeatureAccessLevel
 from src.common.logging import get_logger
 from src.tools.base import BaseTool, ToolContext, ToolResult, tool_failure
 
@@ -60,6 +61,7 @@ class CheckAccessTool(BaseTool):
     }
     required_params = ["principal", "action", "asset"]
     required_scope = "access-policies:read"
+    required_permission = ("access-policies", FeatureAccessLevel.READ_ONLY)  # as the REST reads (#1772)
 
     async def execute(self, ctx: ToolContext, principal: str = "", action: str = "", asset: str = "",
                       principal_groups: Optional[List[str]] = None, asset_attributes: Optional[Dict[str, Any]] = None,
@@ -91,6 +93,7 @@ class ListAccessPoliciesTool(BaseTool):
     }
     required_params: List[str] = []
     required_scope = "access-policies:read"
+    required_permission = ("access-policies", FeatureAccessLevel.READ_ONLY)  # as the REST reads (#1772)
 
     async def execute(self, ctx: ToolContext, status: Optional[str] = None, **_: Any) -> ToolResult:
         from src.controller.access_policies_manager import KIND_POLICY
@@ -117,6 +120,7 @@ class GetAccessPolicyTool(BaseTool):
     parameters = {"policy_id": {"type": "string", "description": "Access Policy id (UUID)."}}
     required_params = ["policy_id"]
     required_scope = "access-policies:read"
+    required_permission = ("access-policies", FeatureAccessLevel.READ_ONLY)  # as the REST reads (#1772)
 
     async def execute(self, ctx: ToolContext, policy_id: str = "", **_: Any) -> ToolResult:
         from src.controller.access_policies_manager import KIND_POLICY, AccessPolicyError
@@ -146,6 +150,7 @@ class GetOdrlProfileTool(BaseTool):
     parameters: Dict[str, Any] = {}
     required_params: List[str] = []
     required_scope = "access-policies:read"
+    required_permission = ("access-policies", FeatureAccessLevel.READ_ONLY)  # as the REST reads (#1772)
 
     async def execute(self, ctx: ToolContext, **_: Any) -> ToolResult:
         return ToolResult(success=True, data=odrl.profile_vocabulary())
@@ -167,6 +172,7 @@ class PreviewAccessReleaseTool(BaseTool):
     }
     required_params: List[str] = []
     required_scope = "access-policies:read"
+    required_permission = ("access-policies", FeatureAccessLevel.READ_ONLY)  # as the REST reads (#1772)
 
     async def execute(self, ctx: ToolContext, target: str = "uc", **_: Any) -> ToolResult:
         from src.controller.access_policy_releases_manager import PolicyReleaseManager, uc_object_kind_resolver
@@ -202,6 +208,7 @@ class ListAccessGrantsTool(BaseTool):
     }
     required_params: List[str] = []
     required_scope = "access-policies:read"
+    required_permission = ("access-policies", FeatureAccessLevel.READ_ONLY)  # as the REST reads (#1772)
 
     async def execute(self, ctx: ToolContext, target: str = "uc", principal: Optional[str] = None,
                       status: str = "active", **_: Any) -> ToolResult:

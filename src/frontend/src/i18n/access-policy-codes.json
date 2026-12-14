@@ -26,6 +26,10 @@
     "reason",
     "rule"
   ],
+  "assignee_missing": [
+    "everyone",
+    "rule"
+  ],
   "audience_empty": [],
   "broad_grant": [
     "rule"
@@ -219,6 +223,10 @@
   "prohibition_matches_nothing": [
     "rule",
     "targets"
+  ],
+  "prohibition_no_assignee": [
+    "everyone",
+    "rule"
   ],
   "prohibition_scheduled": [
     "at",

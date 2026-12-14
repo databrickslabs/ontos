@@ -175,25 +175,28 @@ def suggest_user_principals(db: Session, query: str, limit: int) -> list[dict]:
 
     Matches ``query`` case-insensitively on the e-mail or the display name,
     de-duplicated by e-mail, at most ``limit``. Returns ``{email, display_name}``.
+
+    Team rows carry only the e-mail, so a team member's display name comes
+    from their business-owner rows. Every name is gathered before the filter
+    and the limit, so a team member keeps it however many members come
+    first, and is found by it.
     """
     from src.db_models.business_owners import BusinessOwnerDb
     from src.db_models.teams import TeamMemberDb
 
     needle = (query or '').strip().lower()
-    found: dict[str, dict] = {}
+    emails: dict[str, str] = {}  # lower-cased e-mail -> e-mail, in suggestion order
+    names: dict[str, str] = {}  # lower-cased e-mail -> first non-empty display name
 
-    def _offer(email: str | None, name: str | None) -> None:
+    def _collect(email: str | None, name: str | None) -> None:
         email = (email or '').strip()
-        if not email or len(found) >= limit:
+        if not email:
             return
         key = email.lower()
-        if key in found:
-            if name and found[key]['display_name'] == found[key]['email']:
-                found[key]['display_name'] = name
-            return
-        if needle and needle not in key and needle not in (name or '').lower():
-            return
-        found[key] = {'email': email, 'display_name': name or email}
+        emails.setdefault(key, email)
+        name = (name or '').strip()
+        if name and key not in names:
+            names[key] = name
 
     for (identifier,) in (
         db.query(TeamMemberDb.member_identifier)
@@ -201,13 +204,21 @@ def suggest_user_principals(db: Session, query: str, limit: int) -> list[dict]:
         .order_by(TeamMemberDb.member_identifier)
         .all()
     ):
-        _offer(identifier, None)
+        _collect(identifier, None)
     for email, name in (
         db.query(BusinessOwnerDb.user_email, BusinessOwnerDb.user_name)
         .filter(BusinessOwnerDb.is_active.is_(True))
         .order_by(BusinessOwnerDb.user_email)
         .all()
     ):
-        _offer(email, name)
-    return list(found.values())
+        _collect(email, name)
 
+    found: list[dict] = []
+    for key, email in emails.items():
+        if len(found) >= limit:
+            break
+        name = names.get(key) or email
+        if needle and needle not in key and needle not in name.lower():
+            continue
+        found.append({'email': email, 'display_name': name})
+    return found

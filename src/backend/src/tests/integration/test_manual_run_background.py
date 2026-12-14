@@ -48,6 +48,22 @@ def background_sessions(db_session, monkeypatch):
     )
 
 
+@pytest.fixture
+def queued_runs(background_sessions, monkeypatch):
+    """The runs wait in a list until the test starts them, after the answer (#1899 review)."""
+    queue = []
+    monkeypatch.setattr(
+        workflows_routes, '_submit_manual_run', lambda fn, *args: queue.append((fn, args)),
+    )
+
+    def run_all():
+        while queue:
+            fn, args = queue.pop(0)
+            fn(*args)
+
+    return run_all
+
+
 def _workflow(db_session, step_id='slow'):
     now = datetime.utcnow()
     wf_id = str(uuid.uuid4())
@@ -86,7 +102,7 @@ def _execute(client, wf_id, *, wait=None):
 
 
 def test_a_background_run_answers_202_before_its_slow_step_finishes(
-    client, db_session, monkeypatch, background_sessions,
+    client, db_session, monkeypatch, queued_runs,
 ):
     wf_id = _workflow(db_session)
     ran = _slow_step(monkeypatch)
@@ -97,7 +113,11 @@ def test_a_background_run_answers_202_before_its_slow_step_finishes(
     body = resp.json()
     assert body['status'] == 'running'
     assert resp.headers['location'] == f"/api/workflows/executions/{body['id']}"
-    # The answer was built before the step ran; the run then carried on
+    # Answered with no step run yet; the run carries on after the answer
+    assert ran == []
+    polled = client.get(f"/api/workflows/executions/{body['id']}")
+    assert polled.json()['status'] == 'running'
+    queued_runs()
     assert ran == ['slow']
 
     final = client.get(f"/api/workflows/executions/{body['id']}")
@@ -184,4 +204,119 @@ def test_a_background_resume_of_a_run_that_is_not_paused_is_refused(
     )
 
     assert resp.status_code == 404, resp.text
+    assert started == []
+
+
+def _paused_execution(db_session, wf_id):
+    from src.db_models.process_workflows import WorkflowExecutionDb
+
+    paused = WorkflowExecutionDb(
+        id=str(uuid.uuid4()), workflow_id=wf_id, status='paused', current_step_id='slow',
+        trigger_context=json.dumps({'entity_type': 'data_contract', 'entity_id': 'c-1', 'trigger_type': 'manual'}),
+        triggered_by='resume@example.com',
+    )
+    db_session.add(paused)
+    db_session.commit()
+    return paused.id
+
+
+def test_a_background_resume_that_does_nothing_is_logged(
+    client, db_session, monkeypatch, background_sessions, caplog,
+):
+    """#1899 review: a resume answered 202 that resumes nothing says so in the log."""
+    wf_id = _workflow(db_session)
+    execution_id = _paused_execution(db_session, wf_id)
+    monkeypatch.setattr(WorkflowExecutor, 'resume_workflow', lambda self, **k: None)
+
+    with caplog.at_level('WARNING'):
+        resp = client.post(
+            f'/api/workflows/executions/{execution_id}/resume', params={'wait': 'false'},
+            json={'approved': True},
+        )
+
+    assert resp.status_code == 202, resp.text
+    assert any('did nothing' in r.getMessage() and execution_id in r.getMessage() for r in caplog.records)
+    # Its state is left as it was
+    assert client.get(f'/api/workflows/executions/{execution_id}').json()['status'] == 'paused'
+
+
+def test_closing_the_notices_after_a_resume_does_not_fail_the_run(
+    client, db_session, monkeypatch, background_sessions,
+):
+    """#1899 review: the resume committed; a failure closing the notices keeps the run."""
+    from src.db_models.process_workflows import WorkflowExecutionDb
+
+    wf_id = _workflow(db_session)
+    execution_id = _paused_execution(db_session, wf_id)
+
+    def resumed(self, *, execution_id, **_k):
+        row = db_session.get(WorkflowExecutionDb, execution_id)
+        row.status = 'running'
+        db_session.commit()
+        return row
+
+    def notices_fail(*_a, **_k):
+        raise RuntimeError('notifications table locked')
+
+    monkeypatch.setattr(WorkflowExecutor, 'resume_workflow', resumed)
+    monkeypatch.setattr(workflows_routes, '_mark_step_notifications_handled', notices_fail)
+
+    resp = client.post(
+        f'/api/workflows/executions/{execution_id}/resume', params={'wait': 'false'},
+        json={'approved': True},
+    )
+
+    assert resp.status_code == 202, resp.text
+    assert client.get(f'/api/workflows/executions/{execution_id}').json()['status'] == 'running'
+
+
+def test_a_background_retry_of_a_deleted_workflow_says_so(
+    db_session, monkeypatch, background_sessions,
+):
+    """#1899 review: the workflow deleted between the 202 answer and the run."""
+    from src.db_models.process_workflows import WorkflowExecutionDb
+
+    wf_id = _workflow(db_session)
+    reset = WorkflowExecutionDb(
+        id=str(uuid.uuid4()), workflow_id=wf_id, status='running',
+        trigger_context=json.dumps({'entity_type': 'data_contract', 'entity_id': 'c-1', 'trigger_type': 'manual'}),
+        triggered_by='retry@example.com',
+    )
+    db_session.add(reset)
+    db_session.commit()
+    monkeypatch.setattr(workflows_routes.process_workflow_repo, 'get', lambda *_a, **_k: None)
+
+    workflows_routes._run_retry_in_background(
+        wf_id, reset.id, {}, 'data_contract', 'c-1', None, 'retry@example.com', None,
+    )
+
+    db_session.refresh(reset)
+    assert reset.status == 'failed'
+    assert 'deleted' in reset.error_message
+
+
+def test_the_run_starts_only_after_its_audit_record(
+    client, db_session, monkeypatch, background_sessions,
+):
+    """#1899 review: a request failing before the answer hasn't started the run."""
+    wf_id = _workflow(db_session)
+    started = []
+    monkeypatch.setattr(workflows_routes, '_submit_manual_run', lambda fn, *a: started.append(fn))
+
+    from src.app import app
+    from src.common.manager_dependencies import get_audit_manager
+
+    class _FailingAudit:
+        def log_action(self, *a, **k):
+            raise RuntimeError('audit store unavailable')
+
+    app.dependency_overrides[get_audit_manager] = lambda: _FailingAudit()
+    try:
+        try:
+            resp = _execute(client, wf_id, wait=False)
+            assert resp.status_code == 500, resp.text
+        except RuntimeError:
+            pass  # a client that re-raises server errors
+    finally:
+        app.dependency_overrides.pop(get_audit_manager, None)
     assert started == []

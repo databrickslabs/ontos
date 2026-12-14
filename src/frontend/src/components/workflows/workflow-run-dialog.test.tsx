@@ -120,7 +120,9 @@ describe('WorkflowRunDialog', () => {
       for (let i = 0; i < 8; i++) await tick();
       const ex1Polls = () => api.get.mock.calls.filter(([u]) => String(u).endsWith('/ex-1')).length;
       expect(ex1Polls()).toBe(5);
-      expect(screen.getByRole('alert')).toHaveTextContent('The workflow could not be started.');
+      expect(screen.getByRole('alert')).toHaveTextContent(
+        'The run was started, but its progress could not be loaded.',
+      );
 
       // Close and reopen the (still mounted) dialog, start another run
       rerender(<WorkflowRunDialog {...props} open={false} />);

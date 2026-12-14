@@ -247,7 +247,8 @@ export function WorkflowRunDialog({
         {result ? (
           <div className="space-y-3 py-2" data-testid="run-result">
             {pollFailures >= RUN_POLL_FAILURES && (
-              <p className="text-sm text-destructive" role="alert">{t('workflows:runDialog.failed')}</p>
+              // The run did start; only following it failed
+              <p className="text-sm text-destructive" role="alert">{t('workflows:runDialog.followFailed')}</p>
             )}
             <div className="flex items-center gap-2">
               <span className="text-sm font-medium">{t('workflows:runDialog.resultStatus')}</span>

@@ -5,6 +5,7 @@ Provides CRUD operations for workflow definitions and execution management.
 """
 
 import json
+import threading
 from typing import Any, Callable, Collection, Dict, List, Optional, Union
 from concurrent.futures import ThreadPoolExecutor
 
@@ -1198,6 +1199,7 @@ async def duplicate_workflow(
 _MANUAL_RUN_WORKERS = 4
 _manual_runs = ThreadPoolExecutor(max_workers=_MANUAL_RUN_WORKERS, thread_name_prefix='manual-run')
 _manual_run_factory = None
+_manual_run_factory_lock = threading.Lock()
 
 
 def _submit_manual_run(fn, *args) -> None:
@@ -1208,12 +1210,14 @@ def _submit_manual_run(fn, *args) -> None:
 def _manual_run_session_factory():
     """The session factory of the manual runs: a dedicated engine, or the app's in tests."""
     global _manual_run_factory
-    if _manual_run_factory is None:
-        created = create_dedicated_session_factory(_MANUAL_RUN_WORKERS + 1, 'manual_workflow_runs')
-        if created is None:
-            return get_session_factory()
-        _manual_run_factory = created[0]
-    return _manual_run_factory
+    # One engine for all workers: two runs starting together must not each build one
+    with _manual_run_factory_lock:
+        if _manual_run_factory is None:
+            created = create_dedicated_session_factory(_MANUAL_RUN_WORKERS + 1, 'manual_workflow_runs')
+            if created is None:
+                return get_session_factory()
+            _manual_run_factory = created[0]
+        return _manual_run_factory
 
 
 def _accepted(content: Dict[str, Any], execution_id: str) -> JSONResponse:
@@ -1225,14 +1229,17 @@ def _accepted(content: Dict[str, Any], execution_id: str) -> JSONResponse:
     )
 
 
-def _fail_stranded_execution(session: Session, execution_id: str) -> None:
+def _fail_stranded_execution(
+    session: Session, execution_id: str,
+    message: str = "The run stopped unexpectedly. See the server log.",
+) -> None:
     """A background run that raised before it finished: mark its record failed, not running for ever."""
     try:
         session.rollback()
         stored = workflow_execution_repo.get(session, execution_id)
         if stored and stored.status in (ExecutionStatus.PENDING.value, ExecutionStatus.RUNNING.value):
             stored.status = ExecutionStatus.FAILED.value
-            stored.error_message = "The run stopped unexpectedly. See the server log."
+            stored.error_message = message
             stored.finished_at = utc_now()
             session.commit()
     except Exception:
@@ -1266,6 +1273,13 @@ def _run_retry_in_background(
     session = _manual_run_session_factory()()
     try:
         workflow = process_workflow_repo.get(session, workflow_id)
+        if workflow is None:
+            # Deleted after the retry was answered: say so rather than "stopped unexpectedly"
+            logger.warning("Background retry of execution %s: workflow %s is gone", execution_id, workflow_id)
+            _fail_stranded_execution(
+                session, execution_id, "The workflow was deleted before the retry ran.",
+            )
+            return
         WorkflowExecutor(session).execute_workflow(
             workflow, entity, entity_type=entity_type, entity_id=entity_id,
             entity_name=entity_name, user_email=user_email, trigger_context=trigger_context,
@@ -1285,24 +1299,42 @@ def _resume_in_background(
     """Resume a paused execution and close its approval notices, on its own session (#1716)."""
     session = _manual_run_session_factory()()
     try:
-        result = WorkflowExecutor(session).resume_workflow(
-            execution_id=execution_id,
-            step_result=approved,
-            result_data={
-                'message': message,
-                'reason': reason,
-                'decision': 'approved' if approved else 'rejected',
-            },
-            user_email=user_email,
-        )
-        if result:
+        try:
+            result = WorkflowExecutor(session).resume_workflow(
+                execution_id=execution_id,
+                step_result=approved,
+                result_data={
+                    'message': message,
+                    'reason': reason,
+                    'decision': 'approved' if approved else 'rejected',
+                },
+                user_email=user_email,
+            )
+        except Exception:
+            logger.exception("Background resume of execution %s failed", execution_id)
+            _fail_stranded_execution(session, execution_id)
+            return
+        if not result:
+            # Answered 202 already: another decision took it first, or it's no
+            # longer resumable. The execution keeps its state; say why in the log.
+            logger.warning(
+                "Background resume of execution %s did nothing: not paused any more, "
+                "or its workflow or step is gone", execution_id,
+            )
+            return
+        # The resume has committed its progress: a failure closing the notices
+        # must not mark the advancing run failed
+        try:
             _mark_step_notifications_handled(
                 session, execution_id, decided_step, approved, user_email, only_ids=open_before,
             )
             session.commit()
-    except Exception:
-        logger.exception("Background resume of execution %s failed", execution_id)
-        _fail_stranded_execution(session, execution_id)
+        except Exception:
+            session.rollback()
+            logger.exception(
+                "Background resume of execution %s: could not close its approval notices",
+                execution_id,
+            )
     finally:
         session.close()
 
@@ -1350,12 +1382,6 @@ async def execute_workflow(
         pending = executor.start_execution_record(
             workflow, trigger_context=trigger_context, triggered_by=user_email,
         )
-        _submit_manual_run(
-            _run_manual_execution_in_background,
-            workflow, pending.id,
-            {'id': entity_id, 'name': entity_name, 'type': entity_type.value},
-            entity_type.value, entity_id, entity_name, user_email, trigger_context,
-        )
         audit_manager.log_action(
             db=db,
             username=current_user.username if current_user else 'unknown',
@@ -1364,6 +1390,13 @@ async def execute_workflow(
             action='EXECUTE',
             success=True,
             details={'workflow_id': workflow_id, 'execution_id': pending.id, 'entity_type': entity_type.value, 'entity_id': entity_id, 'background': True}
+        )
+        # Last: a request that fails before here hasn't started a run its retry would repeat
+        _submit_manual_run(
+            _run_manual_execution_in_background,
+            workflow, pending.id,
+            {'id': entity_id, 'name': entity_name, 'type': entity_type.value},
+            entity_type.value, entity_id, entity_name, user_email, trigger_context,
         )
         return _accepted(pending.model_dump(mode='json'), pending.id)
     
@@ -1620,10 +1653,6 @@ async def resume_workflow_execution(
                     status_code=404,
                     detail="Execution not found or not in paused state"
                 )
-            _submit_manual_run(
-                _resume_in_background, execution_id, approved, message, reason,
-                user_email, decided_step, open_before,
-            )
             audit_manager.log_action(
                 db=db,
                 username=current_user.username if current_user else 'unknown',
@@ -1632,6 +1661,10 @@ async def resume_workflow_execution(
                 action='RESUME_EXECUTION',
                 success=True,
                 details={'execution_id': execution_id, 'approved': approved, 'background': True}
+            )
+            _submit_manual_run(
+                _resume_in_background, execution_id, approved, message, reason,
+                user_email, decided_step, open_before,
             )
             return _accepted({
                 'execution_id': execution_id,
@@ -2863,11 +2896,6 @@ async def retry_execution(
         entity_data = trigger_data.get('entity_data', {}) or {}
 
         if not wait:
-            _submit_manual_run(
-                _run_retry_in_background, workflow.id, execution_id, entity_data,
-                trigger_data.get('entity_type', 'unknown'), trigger_data.get('entity_id', ''),
-                trigger_data.get('entity_name'), trigger_data.get('user_email'), trigger_context,
-            )
             audit_manager.log_action(
                 db=db,
                 username=current_user.username if current_user else 'unknown',
@@ -2876,6 +2904,11 @@ async def retry_execution(
                 action='RETRY_EXECUTION',
                 success=True,
                 details={'execution_id': execution_id, 'background': True}
+            )
+            _submit_manual_run(
+                _run_retry_in_background, workflow.id, execution_id, entity_data,
+                trigger_data.get('entity_type', 'unknown'), trigger_data.get('entity_id', ''),
+                trigger_data.get('entity_name'), trigger_data.get('user_email'), trigger_context,
             )
             return _accepted({
                 'execution_id': execution_id,

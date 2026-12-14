@@ -750,3 +750,58 @@ def test_a_conflict_never_reuses_a_run_of_an_earlier_gate_definition(
 
     db_session.refresh(product)
     assert product.publication_scope == "none"
+
+
+def test_a_young_open_run_of_an_earlier_definition_blocks_even_a_fail_open_gate(
+    db_session, products,
+):
+    """The gate was edited while a run of its earlier definition is still running: no run of
+    the current definition can start yet. That run decides nothing, and the publication is
+    blocked, not let through as a fail_open gate error."""
+    gate = _pass_gate(db_session, on_error="fail_open")
+    product = _product(db_session)
+    key = json.dumps(["data_product", product.id, "1.0.0"])
+    earlier = WorkflowExecutionDb(
+        workflow_id=gate.id, status=ExecutionStatus.RUNNING.value, gate_key=key,
+        triggered_by=PUBLISHER,
+        trigger_context=json.dumps({
+            "trigger_type": "before_publish", "entity_type": "data_product",
+            "entity_id": product.id, "entity_version": "1.0.0", "gate_digest": "earlier",
+        }),
+    )
+    db_session.add(earlier)
+    db_session.commit()
+
+    with pytest.raises(PublishBlockedError):
+        _publish(products, db_session, product)
+
+    db_session.refresh(product)
+    assert product.publication_scope == "none"
+    assert [r.id for r in _runs(db_session, gate.id)] == [earlier.id]
+
+
+def test_a_failed_commit_of_the_gate_runs_keeps_the_publication_blocked(db_session, monkeypatch):
+    """The gates blocked: a commit error of their runs afterwards must not turn that into a
+    gate error, which a fail_open gate would let through."""
+    import src.common.workflow_triggers as triggers
+    from src.common.workflow_triggers import publish_gate_inputs
+    from src.models.process_workflows import WorkflowExecution
+
+    product = _product(db_session)
+    blocked = WorkflowExecution(workflow_id="gate", workflow_name="Sign-off",
+                                status=ExecutionStatus.PAUSED, triggered_by=PUBLISHER)
+
+    class Registry:
+        def before_publish(self, *args, **kwargs):
+            return False, [blocked]
+
+    gate_db = MagicMock()
+    gate_db.commit.side_effect = RuntimeError("commit failed")
+    monkeypatch.setattr(triggers, "_gate_run_session", lambda db: gate_db)
+    monkeypatch.setattr(triggers, "get_trigger_registry", lambda db: Registry())
+
+    with pytest.raises(PublishBlockedError):
+        run_publish_gates(db_session, entity_type=EntityType.DATA_PRODUCT,
+                          user_email=PUBLISHER, **publish_gate_inputs(product))
+    gate_db.rollback.assert_called()
+    gate_db.close.assert_called_once()

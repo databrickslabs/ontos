@@ -251,3 +251,34 @@ class TestContractRequestDeniedSince:
             )
 
         assert _gate_user(db_session, gate.id) == ('approver@example.com', 'approver@example.com')
+
+
+class TestContractRequestDeniedThenApproved:
+    def test_the_requester_is_still_told_when_a_denied_request_is_approved(self, db_session):
+        """Closing the decided request changes who the gates run for, not who is notified."""
+        from src.controller.data_contracts_manager import DataContractsManager
+
+        gate = _gate(db_session, EntityType.DATA_CONTRACT, approval=False)
+        contract = DataContractDb(
+            id=str(uuid.uuid4()), name=f'c-{uuid.uuid4().hex[:6]}', version='1.0.0',
+            status='active', publication_scope='none',
+        )
+        db_session.add(contract)
+        for action, user in (('publish_requested', REQUESTER), ('publish_deny', 'approver@example.com')):
+            change_log_manager.log_change_with_details(
+                db_session, entity_type='data_contract', entity_id=contract.id,
+                action=action, username=user,
+                details={'requester_email': REQUESTER, 'requested_scope': 'organization'},
+            )
+        db_session.commit()
+        _set_later(db_session, contract.id, 'publish_requested', 'publish_deny')
+        notifications = MagicMock()
+
+        DataContractsManager(data_dir=None).handle_publish_response(
+            db_session, notifications, contract.id, 'approver@example.com', 'approve',
+        )
+
+        assert _gate_user(db_session, gate.id) == ('approver@example.com', 'approver@example.com')
+        recipients = [c.kwargs['notification'].recipient
+                      for c in notifications.create_notification.call_args_list]
+        assert REQUESTER in recipients

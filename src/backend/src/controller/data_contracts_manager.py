@@ -6965,6 +6965,7 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
         
         # Resolve requester and requested publication scope from change log (one pass)
         requester_email = None
+        request_open = False  # the latest request isn't decided yet (approved or denied)
         requested_scope = "organization"
         try:
             from src.controller.change_log_manager import change_log_manager
@@ -6975,13 +6976,15 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
                     requested_scope = change.details.get("requested_scope") or "organization"
                     # As for a product (#996): a request decided since (approved or
                     # denied) is closed, so the gates then run for the approver
-                    for closing in ("publish_approve", "publish_deny"):
-                        decided = change_log_manager.get_changes_for_entity(
-                            db, "data_contract", contract_id, action=closing, limit=1,
+                    request_open = not any(
+                        decided and decided[0].timestamp >= change.timestamp
+                        for decided in (
+                            change_log_manager.get_changes_for_entity(
+                                db, "data_contract", contract_id, action=closing, limit=1,
+                            )
+                            for closing in ("publish_approve", "publish_deny")
                         )
-                        if decided and decided[0].timestamp >= change.timestamp:
-                            requester_email = None
-                            break
+                    )
                     break
         except Exception:
             pass
@@ -6996,8 +6999,9 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
                 from src.common.workflow_triggers import publish_gate_inputs, run_publish_gates
                 from src.models.process_workflows import EntityType as WFEntityType
                 # For the requester, as if they published it themselves
+                gate_user = requester_email if request_open else None
                 run_publish_gates(db, entity_type=WFEntityType.DATA_CONTRACT,
-                                  user_email=requester_email or approver_email,
+                                  user_email=gate_user or approver_email,
                                   **publish_gate_inputs(contract))
             contract.publication_scope = requested_scope
             if not was_effectively_published:

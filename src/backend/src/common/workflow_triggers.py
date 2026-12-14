@@ -2059,10 +2059,10 @@ def _conflicting_gate_run(
     ``digest``), as on the normal path (``_reusable_publish_gate_run``). The open
     one; when it has finished meanwhile (the concurrent publication's run failed
     or succeeded at once), the newest finished one, so its outcome decides: a
-    failed run blocks, as it would have without the race. None when no run of the
-    current definition has the key (e.g. the open run is a young one of an earlier
-    definition): the conflict is then a gate error, handled by the gate's
-    ``on_error`` mode.
+    failed run blocks, as it would have without the race. When the only run with
+    the key is an open one of an earlier definition, that one: it blocks (an open
+    run never passes) and is never reused to let the version through. None when no
+    run has the key: the conflict is then a gate error (the gate's ``on_error``).
     """
     import json
     from src.db_models.process_workflows import OPEN_GATE_RUN_STATUSES, WorkflowExecutionDb
@@ -2085,9 +2085,16 @@ def _conflicting_gate_run(
             return False
         return isinstance(context, dict) and context.get('gate_digest') == digest
 
-    runs = [r for r in runs if current_definition(r)]
-    open_runs = [r for r in runs if r.status in OPEN_GATE_RUN_STATUSES]
-    return (open_runs or runs or [None])[0]
+    current = [r for r in runs if current_definition(r)]
+    open_current = [r for r in current if r.status in OPEN_GATE_RUN_STATUSES]
+    if open_current or current:
+        return (open_current or current)[0]
+    # Only an open run of an earlier definition (young, so it wasn't closed as stale):
+    # it decides nothing, but while it is open no run of the current one can start. An
+    # open run never counts as passed, so returning it blocks this publication; the
+    # next attempt after it has ended starts a run of the current definition.
+    open_other = [r for r in runs if r.status in OPEN_GATE_RUN_STATUSES]
+    return open_other[0] if open_other else None
 
 
 def _publish_gate_applies(
@@ -2180,7 +2187,9 @@ def run_publish_gates(
                 entity_type, entity_id, entity_version=entity_version, entity_name=entity_name,
                 entity_data=entity_data, user_email=user_email, project_id=project_id,
             )
-            gate_db.commit()
+            # The outcome is decided: a failed commit of the runs is logged, and it doesn't
+            # turn a blocked publication into a gate error (which fail_open would pass)
+            _commit_gate_runs(gate_db)
         except PublishGateEvaluationError:
             _commit_gate_runs(gate_db)  # the runs that did run stand
             raise

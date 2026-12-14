@@ -38,6 +38,7 @@ import type {
   DomainSyncNode,
   SyncAction,
 } from '@/types/domain-sync';
+import { errorText } from '@/lib/error-text';
 
 const TOP_LEVEL = '__top__';
 
@@ -144,7 +145,7 @@ export default function SyncDomainsView() {
         setPreview(resp.data);
       }
     } catch (err) {
-      toast({ title: t('data-domains:sync.toasts.previewFailed'), description: String(err), variant: 'destructive' });
+      toast({ title: t('data-domains:sync.toasts.previewFailed'), description: errorText(err), variant: 'destructive' });
     } finally {
       setIsPreviewing(false);
     }
@@ -168,7 +169,7 @@ export default function SyncDomainsView() {
         fetchDomains();
       }
     } catch (err) {
-      toast({ title: t('data-domains:sync.toasts.syncFailed'), description: String(err), variant: 'destructive' });
+      toast({ title: t('data-domains:sync.toasts.syncFailed'), description: errorText(err), variant: 'destructive' });
     } finally {
       setIsApplying(false);
     }

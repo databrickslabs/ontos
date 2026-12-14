@@ -26,6 +26,7 @@ class SearchTagsTool(BaseTool):
     """Search for tags via the shared, tokenized search index."""
 
     name = "search_tags"
+    alternative_scopes = ("search:read",)  # #1871
     category = "tags"
     description = (
         "Search tags by name, namespace or description (tags categorize any app object). "

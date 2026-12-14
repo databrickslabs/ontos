@@ -2341,13 +2341,13 @@ async def create_genie_space_from_products(
 
     try:
         await manager.initiate_genie_space_creation(request_body, current_user, db=db)
-        return {"message": "Genie Space creation process initiated. You will be notified upon completion."}
+        return {"message": "Genie Agent creation process initiated. You will be notified upon completion."}
     except RuntimeError as e:
-        logger.error("Runtime error initiating Genie Space creation", exc_info=True)
-        raise HTTPException(status_code=500, detail="Failed to initiate Genie Space creation")
+        logger.error("Runtime error initiating Genie Agent creation", exc_info=True)
+        raise HTTPException(status_code=500, detail="Failed to initiate Genie Agent creation")
     except Exception as e:
-        logger.error(f"Unexpected error initiating Genie Space creation: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail="Failed to initiate Genie Space creation.")
+        logger.error(f"Unexpected error initiating Genie Agent creation: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail="Failed to initiate Genie Agent creation.")
 
 @router.get('/data-products/{product_id}/import-team-members', response_model=list)
 async def get_team_members_for_import(

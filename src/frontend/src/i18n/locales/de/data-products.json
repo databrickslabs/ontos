@@ -28,7 +28,7 @@
     "noEdit": "Sie haben keine Berechtigung, Datenprodukte zu bearbeiten.",
     "noDelete": "Sie haben keine Berechtigung, Datenprodukte zu löschen.",
     "noBulkDelete": "Sie haben keine Berechtigung für Massenlöschung.",
-    "noGenieSpace": "Sie haben keine Berechtigung, Genie Spaces zu erstellen.",
+    "noGenieSpace": "Sie haben keine Berechtigung, Genie Agents zu erstellen.",
     "noUpload": "Sie haben keine Berechtigung, Datenprodukte hochzuladen."
   },
   "bulk": {
@@ -39,8 +39,8 @@
     "deleteErrorCount": "{{count}} Produkt(e) konnten nicht gelöscht werden. Erster Fehler: {{error}}",
     "requestAccessTitle": "Zugriff für Auswahl anfordern",
     "requestAccess": "Zugriff anfordern ({{count}})",
-    "createGenieSpaceTitle": "Genie Space aus Auswahl erstellen",
-    "createGenieSpace": "Genie Space erstellen ({{count}})",
+    "createGenieSpaceTitle": "Genie Agent aus Auswahl erstellen",
+    "createGenieSpace": "Genie Agent erstellen ({{count}})",
     "deleteTitle": "Auswahl löschen",
     "deleteSelected": "Auswahl löschen ({{count}})"
   },
@@ -83,12 +83,12 @@
   "genie": {
     "noSelection": "Keine Auswahl",
     "selectAtLeastOne": "Bitte wählen Sie mindestens ein Datenprodukt aus.",
-    "createConfirm": "Genie Space für {{count}} ausgewählte(s) Produkt(e) erstellen?",
-    "initiating": "Genie Space wird initiiert",
-    "requestingCreation": "Genie Space Erstellung für {{count}} Produkt(e) wird angefordert...",
+    "createConfirm": "Genie Agent für {{count}} ausgewählte(s) Produkt(e) erstellen?",
+    "initiating": "Genie Agent wird initiiert",
+    "requestingCreation": "Genie Agent Erstellung für {{count}} Produkt(e) wird angefordert...",
     "requestSubmitted": "Anfrage gesendet",
-    "willBeNotified": "Genie Space Erstellung initiiert. Sie werden benachrichtigt.",
-    "creationError": "Fehler beim Starten der Genie Space Erstellung."
+    "willBeNotified": "Genie Agent Erstellung initiiert. Sie werden benachrichtigt.",
+    "creationError": "Fehler beim Starten der Genie Agent Erstellung."
   },
   "navigation": {
     "error": "Navigationsfehler",
@@ -236,7 +236,7 @@
     "actions": {
       "requestAccess": "Anfordern...",
       "certify": "Zertifizieren",
-      "createGenieSpace": "Genie Space erstellen",
+      "createGenieSpace": "Genie Agent erstellen",
       "cloneForEditing": "Zum Bearbeiten klonen",
       "commitChanges": "Änderungen committen",
       "discardDraft": "Entwurf verwerfen",
@@ -364,8 +364,8 @@
       "iriLinkedMessage": "IRI mit Datenprodukt verknüpft.",
       "iriRemovedTitle": "Entfernt",
       "iriRemovedMessage": "IRI-Verknüpfung entfernt.",
-      "genieSpaceRequesting": "Genie Space Erstellung wird angefordert...",
-      "genieSpaceInitiated": "Genie Space Erstellung initiiert."
+      "genieSpaceRequesting": "Genie Agent Erstellung wird angefordert...",
+      "genieSpaceInitiated": "Genie Agent Erstellung initiiert."
     },
     "confirms": {
       "deleteProduct": "Datenprodukt \"{{name}}\" löschen?",
@@ -375,7 +375,7 @@
       "deleteManagementPort": "Diesen Management-Port löschen?",
       "deleteSupportChannel": "Diesen Support-Kanal löschen?",
       "unlinkContract": "Vertragsverknüpfung mit diesem Deliverable lösen?",
-      "createGenieSpace": "Einen Genie Space für \"{{name}}\" erstellen?"
+      "createGenieSpace": "Einen Genie Agent für \"{{name}}\" erstellen?"
     },
     "contractDangling": "Vertrag existiert nicht mehr"
   },

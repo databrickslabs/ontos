@@ -58,6 +58,12 @@ describe('authorityErrorMessage', () => {
     }
   });
 
+  it('maps a second affirmation by the same person to translated text', () => {
+    const text = authorityErrorMessage(t, 'raw', 'authority_duplicate_affirmer');
+    expect(text).toBe(i18n.t('authority-resolution:errors.duplicateAffirmer'));
+    expect(text).not.toBe('raw');
+  });
+
   it('falls back to the server message for an unknown status reason or code', () => {
     expect(authorityErrorMessage(t, 'server text', 'authority_status_conflict', { reason: 'new_reason' })).toBe('server text');
     expect(authorityErrorMessage(t, 'server text', 'authority_invalid')).toBe('server text');

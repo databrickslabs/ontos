@@ -14,11 +14,10 @@ See docs/plans/nebw-contract-drift.md.
 """
 from __future__ import annotations
 
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Optional, Tuple
 
 from sqlalchemy.orm import Session
 
-from src.db_models.data_contracts import DataContractDb
 from src.db_models.entity_relationships import EntityRelationshipDb
 from src.repositories.data_contracts_repository import data_contract_repo
 from src.common.errors import ConflictError, NotFoundError
@@ -26,8 +25,13 @@ from src.common.logging import get_logger
 
 logger = get_logger(__name__)
 
-# Relationship types that link an Asset to the Contract it implements.
-_CONTRACT_ASSET_REL_TYPES = ("implementsContract", "governedBy")
+# Relationship type that links a physical table asset to the contract it
+# implements (Table --implementsContract--> DataContract). governedBy links a
+# Dataset, not a table, so it does not name a schema to compare.
+_CONTRACT_ASSET_REL_TYPE = "implementsContract"
+
+# Title prefix of the Asset Reviews opened from detected drift (used to dedup).
+_DRIFT_REVIEW_TITLE = "Schema drift"
 
 
 class DriftAdoptionMode:
@@ -44,6 +48,50 @@ class ContractDriftManager:
         self._reviews = asset_reviews_manager
 
     # ------------------------------------------------------------------
+    # Asset resolution
+    # ------------------------------------------------------------------
+
+    def find_linked_asset(self, db: Session, contract_id: str) -> Optional[Tuple[str, Optional[str]]]:
+        """``(fqn, schema_object_id)`` of a table that implements the contract.
+
+        The oldest link wins, so the choice is stable; the link's
+        ``schema_object_id`` names the schema object it implements. For a
+        contract with several tables, callers should pass the asset FQN.
+        """
+        from src.repositories.assets_repository import asset_repo
+
+        links = (
+            db.query(EntityRelationshipDb)
+            .filter(
+                EntityRelationshipDb.target_id == contract_id,
+                EntityRelationshipDb.target_type == "DataContract",
+                EntityRelationshipDb.relationship_type == _CONTRACT_ASSET_REL_TYPE,
+            )
+            .order_by(EntityRelationshipDb.created_at, EntityRelationshipDb.id)
+            .all()
+        )
+        for rel in links:
+            asset = asset_repo.get(db, rel.source_id)
+            fqn = asset and (asset.location or asset.name)
+            if fqn:
+                return fqn, (rel.properties or {}).get("schema_object_id")
+        return None
+
+    def find_linked_asset_fqn(self, db: Session, contract_id: str) -> Optional[str]:
+        """The FQN of a table that implements the contract (see ``find_linked_asset``)."""
+        found = self.find_linked_asset(db, contract_id)
+        return found[0] if found else None
+
+    def resolve_asset(
+        self, db: Session, contract_id: str, asset_fqn: Optional[str]
+    ) -> Optional[Tuple[str, Optional[str]]]:
+        """The asset to compare: the caller's FQN, else the linked table."""
+        if asset_fqn:
+            linked = self.find_linked_asset(db, contract_id)
+            return asset_fqn, (linked[1] if linked and linked[0].lower() == asset_fqn.lower() else None)
+        return self.find_linked_asset(db, contract_id)
+
+    # ------------------------------------------------------------------
     # Drift detection
     # ------------------------------------------------------------------
 
@@ -53,44 +101,36 @@ class ContractDriftManager:
         contract_id: str,
         schema_info: Any,
         asset_fqn: Optional[str] = None,
+        schema_object_id: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Compare a contract against a live asset ``SchemaInfo``.
 
         Returns the compare_contracts result dict (version_bump, breaking/feature/
-        fix lists, schema_changes, summary). ``version_bump == "none"`` means no
-        drift.
+        fix lists, schema_changes, summary) plus ``schema_object``, the compared
+        object. Physical type and primary key changes, which the analyzer does not
+        compare, are added as fixes (at least a patch). ``version_bump == "none"``
+        means no drift.
         """
         contract = data_contract_repo.get_with_all(db, id=contract_id)
         if not contract:
             raise NotFoundError(f"Contract not found: {contract_id}")
+        target = self._contracts.resolve_drift_target(db, contract_id, asset_fqn, schema_object_id)
 
         current = self._contracts.build_odcs_from_db(contract, db)
         candidate = self._contracts.build_candidate_odcs_from_schema_info(
-            contract, schema_info, db, asset_fqn=asset_fqn
+            contract, schema_info, db, target_object_name=target.name
         )
-        return self._contracts.compare_contracts(current, candidate)
+        analysis = self._contracts.compare_contracts(current, candidate)
 
-    def find_linked_asset_fqn(self, db: Session, contract_id: str) -> Optional[str]:
-        """Return the FQN of an Asset that implements/ is governed by the contract."""
-        rel = (
-            db.query(EntityRelationshipDb)
-            .filter(
-                EntityRelationshipDb.target_id == contract_id,
-                EntityRelationshipDb.target_type == "DataContract",
-                EntityRelationshipDb.relationship_type.in_(_CONTRACT_ASSET_REL_TYPES),
-            )
-            .first()
-        )
-        if not rel:
-            return None
-        # The source of the relationship is the asset; its FQN is stored on the
-        # asset record's location/name. Resolve lazily to avoid a hard import cycle.
-        from src.repositories.assets_repository import asset_repo
-
-        asset = asset_repo.get(db, rel.source_id)
-        if not asset:
-            return None
-        return asset.location or asset.name
+        extra = self._contracts.catalog_field_drift(db, target, schema_info, contract.api_version)
+        if extra:
+            analysis["fixes"] = list(analysis.get("fixes") or []) + extra
+            if analysis.get("version_bump", "none") == "none":
+                analysis["version_bump"] = "patch"
+                analysis["change_type"] = "fix"
+                analysis["summary"] = "; ".join(extra)
+        analysis["schema_object"] = target.name
+        return analysis
 
     # ------------------------------------------------------------------
     # Review creation from detected drift
@@ -99,7 +139,11 @@ class ContractDriftManager:
     # Review statuses that are still "open" (a new drift review would be a dup).
     _OPEN_REVIEW_STATUSES = ("queued", "in_review", "needs_review")
 
-    def _has_open_review_for_asset(self, db: Session, asset_fqn: str) -> bool:
+    def _has_open_drift_review(self, db: Session, contract_id: str, asset_fqn: str) -> bool:
+        """Whether a drift review for this contract and asset is still open.
+
+        Other open reviews of the asset (a certification, say) do not count.
+        """
         from src.db_models.data_asset_reviews import DataAssetReviewRequestDb, ReviewedAssetDb
 
         exists = (
@@ -108,6 +152,8 @@ class ContractDriftManager:
             .filter(
                 ReviewedAssetDb.asset_fqn == asset_fqn,
                 DataAssetReviewRequestDb.status.in_(self._OPEN_REVIEW_STATUSES),
+                DataAssetReviewRequestDb.title.like(f"{_DRIFT_REVIEW_TITLE}:%"),
+                DataAssetReviewRequestDb.notes.like(f"%contract {contract_id}.%"),
             )
             .first()
         )
@@ -121,18 +167,19 @@ class ContractDriftManager:
         analysis: Dict[str, Any],
         reviewer_email: str,
         requester_email: str,
-    ) -> Optional[str]:
+    ) -> Dict[str, Any]:
         """Create an Asset Review for detected drift, unless one is already open.
 
-        Returns the new review request id, or None when a matching open review
-        already exists (dedup) or the reviews manager is not wired.
+        Returns ``{"review_id": ..., "reason": ...}``: the new review's id, or
+        None with the reason (an open drift review exists, or no reviews manager
+        is wired).
         """
         if self._reviews is None:
             logger.warning("No asset_reviews_manager configured; skipping drift review creation")
-            return None
-        if self._has_open_review_for_asset(db, asset_fqn):
+            return {"review_id": None, "reason": "Asset reviews are not available"}
+        if self._has_open_drift_review(db, contract_id, asset_fqn):
             logger.info("Open drift review already exists for %s; skipping", asset_fqn)
-            return None
+            return {"review_id": None, "reason": "An open drift review already exists for this asset"}
 
         from src.models.data_asset_reviews import DataAssetReviewRequestCreate
 
@@ -148,15 +195,19 @@ class ContractDriftManager:
             if items:
                 notes_lines.append(f"{label}: " + "; ".join(items))
 
+        suffix = f" ({bump})"
+        title = f"{_DRIFT_REVIEW_TITLE}: {asset_fqn}"
+        # DataAssetReviewRequestCreate.title is capped at 200 characters.
+        title = title[: 200 - len(suffix)] + suffix
         request = DataAssetReviewRequestCreate(
             requester_email=requester_email,
             reviewer_email=reviewer_email,
             asset_fqns=[asset_fqn],
-            title=f"Schema drift: {asset_fqn} ({bump})",
+            title=title,
             notes="\n".join(notes_lines),
         )
         created = self._reviews.create_review_request(request, db=db)
-        return getattr(created, "id", None)
+        return {"review_id": getattr(created, "id", None), "reason": None}
 
     # ------------------------------------------------------------------
     # Adoption
@@ -183,6 +234,22 @@ class ContractDriftManager:
             )
         return bump_override
 
+    def _discard_clone(self, db: Session, clone_id: str) -> None:
+        """Remove a new version whose drift could not be applied.
+
+        The clone is committed before the drift is applied, so a failure would
+        otherwise leave a version with the old schema behind.
+        """
+        try:
+            db.rollback()
+            clone = data_contract_repo.get(db, id=clone_id)
+            if clone is not None:
+                db.delete(clone)
+                db.commit()
+        except Exception:
+            logger.exception("Could not discard clone %s after a failed drift adoption", clone_id)
+            db.rollback()
+
     def adopt_drift(
         self,
         db: Session,
@@ -192,27 +259,32 @@ class ContractDriftManager:
         bump_override: Optional[str] = None,
         current_user: Optional[str] = None,
         asset_fqn: Optional[str] = None,
+        schema_object_id: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Adopt drifted schema into the contract.
 
         - ``new_version``: clone the contract to a bumped version, then apply the
           drifted schema to the clone (status draft).
-        - ``in_place``: replace the existing contract's schema and bump its version.
-          Rejected when the diff is breaking (major) — breaking changes must go to
-          a new version so existing consumers are not silently broken — and when
-          the contract's lifecycle stage requires versioning (past draft), the
-          same rule the contract update route applies.
+        - ``in_place``: apply the drifted schema to the existing contract and bump
+          its version. Rejected when the diff is breaking (major) — breaking
+          changes must go to a new version so existing consumers are not silently
+          broken — and when the contract's lifecycle stage requires versioning
+          (past draft), the same rule the contract update route applies.
 
-        Either way the drift is applied to the existing property rows, so curated
-        property metadata and everything keyed by property id is kept.
+        Either way the drift is applied to the existing property rows of the
+        compared schema object, so curated property metadata and everything keyed
+        by property id is kept. The changed contract is reindexed for search.
         """
         contract = data_contract_repo.get_with_all(db, id=contract_id)
         if not contract:
             raise NotFoundError(f"Contract not found: {contract_id}")
 
-        analysis = self.analyze_contract_drift(db, contract_id, schema_info, asset_fqn=asset_fqn)
+        analysis = self.analyze_contract_drift(
+            db, contract_id, schema_info, asset_fqn=asset_fqn, schema_object_id=schema_object_id
+        )
         if analysis.get("version_bump", "none") == "none":
             raise ConflictError("No drift detected; nothing to adopt.")
+        target_name = analysis["schema_object"]
 
         is_breaking = analysis.get("change_type") == "breaking" or analysis.get("version_bump") == "major"
         if mode == DriftAdoptionMode.IN_PLACE and is_breaking:
@@ -227,14 +299,16 @@ class ContractDriftManager:
                     f"A contract in status '{contract.status}' is versioned, not edited in place; "
                     "adopt the drift as a new version."
                 )
+        if mode not in (DriftAdoptionMode.NEW_VERSION, DriftAdoptionMode.IN_PLACE):
+            raise ConflictError(f"Unknown adoption mode: {mode}")
 
         bump = self._resolve_bump(analysis, bump_override)
         summary = analysis.get("summary") or "Adopted schema drift from source catalog"
+        new_version = self._contracts._calculate_next_version(contract.version, bump)
 
         if mode == DriftAdoptionMode.NEW_VERSION:
-            new_version = self._contracts._calculate_next_version(contract.version, bump)
             # Deep-clone to the bumped version (copies the old schema + lineage),
-            # then overwrite the clone's schema with the drifted one.
+            # then apply the drift to the clone's copy of the schema object.
             new_contract = self._contracts.clone_contract_for_new_version(
                 db,
                 contract_id=contract_id,
@@ -242,39 +316,38 @@ class ContractDriftManager:
                 change_summary=summary,
                 current_user=current_user,
             )
-            self._contracts.apply_schema_drift(
-                db,
-                contract_id=new_contract.id,
-                schema_info=schema_info,
-                asset_fqn=asset_fqn,
-                change_summary=summary,
-                current_user=current_user,
-            )
-            return {
-                "mode": mode,
-                "version_bump": bump,
-                "new_version": new_version,
-                "contract_id": new_contract.id,
-                "analysis": analysis,
-            }
-
-        if mode == DriftAdoptionMode.IN_PLACE:
-            new_version = self._contracts._calculate_next_version(contract.version, bump)
-            self._contracts.apply_schema_drift(
+            try:
+                updated = self._contracts.apply_schema_drift(
+                    db,
+                    contract_id=new_contract.id,
+                    schema_info=schema_info,
+                    target_object_name=target_name,
+                    change_summary=summary,
+                    current_user=current_user,
+                )
+                db.commit()
+            except Exception:
+                self._discard_clone(db, new_contract.id)
+                raise
+            result_id = new_contract.id
+        else:
+            updated = self._contracts.apply_schema_drift(
                 db,
                 contract_id=contract_id,
                 schema_info=schema_info,
-                asset_fqn=asset_fqn,
+                target_object_name=target_name,
                 new_version=new_version,
                 change_summary=summary,
                 current_user=current_user,
             )
-            return {
-                "mode": mode,
-                "version_bump": bump,
-                "new_version": new_version,
-                "contract_id": contract_id,
-                "analysis": analysis,
-            }
+            result_id = contract_id
 
-        raise ConflictError(f"Unknown adoption mode: {mode}")
+        self._contracts._update_search_index(updated, db)
+        return {
+            "mode": mode,
+            "version_bump": bump,
+            "new_version": new_version,
+            "contract_id": result_id,
+            "schema_object": target_name,
+            "analysis": analysis,
+        }

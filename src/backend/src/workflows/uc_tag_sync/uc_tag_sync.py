@@ -128,6 +128,21 @@ def slugify_iri(iri: str) -> str:
     return re.sub(r"[^a-z0-9-]", "-", last.lower()).strip('-')
 
 
+# Governed-tag key under which a domain is written for Databricks Discover.
+# Mirrors src.common.governed_tags.DOMAIN_TAG_KEY — inlined because this job
+# ships to the cluster as a single standalone file and cannot import app code.
+DOMAIN_TAG_KEY = "databricks_domain"
+
+
+def domain_tag_value(domain_name: str, parent_name: Optional[str] = None) -> Optional[str]:
+    """Discover governed-tag value: ``{domain}`` or ``{parent}/{subdomain}``."""
+    if not domain_name:
+        return None
+    if parent_name:
+        return f"{parent_name}/{domain_name}"
+    return domain_name
+
+
 def qualify_uc_name(physical_name: str, default_catalog: Optional[str], default_schema: Optional[str]) -> Optional[str]:
     if not physical_name:
         return None
@@ -183,6 +198,9 @@ class DatasetTagInfo:
     asset_maturity_order: Optional[int] = None
     # Additional (non-primary) domain names for the chosen domain source.
     additional_domain_names: List[str] = field(default_factory=list)
+    # Parent domain name of the primary domain, when it is a subdomain. Used to
+    # build the Discover governed-tag value (``{parent}/{subdomain}``).
+    domain_parent_name: Optional[str] = None
     # Internal: the domain is the product's (the contract or asset has none of its own).
     domain_from_product: bool = False
 
@@ -266,6 +284,7 @@ def read_contracts_and_links(engine: Engine, limit: Optional[int] = None) -> Lis
                el.label AS schema_semantic_label,
                d.id AS domain_id,
                d.name AS domain_name,
+               dpar.name AS domain_parent_name,
                (SELECT array_agg(dd.name ORDER BY dd.name)
                   FROM entity_domain_associations eda2
                   JOIN data_domains dd ON dd.id = eda2.domain_id
@@ -277,6 +296,7 @@ def read_contracts_and_links(engine: Engine, limit: Optional[int] = None) -> Lis
                p.version AS product_version,
                p.status AS product_status,
                pd.name AS product_domain,
+               pdpar.name AS product_domain_parent_name,
                (SELECT array_agg(dd.name ORDER BY dd.name)
                   FROM entity_domain_associations eda3
                   JOIN data_domains dd ON dd.id = eda3.domain_id
@@ -293,6 +313,7 @@ def read_contracts_and_links(engine: Engine, limit: Optional[int] = None) -> Lis
          AND eda.entity_id = c.id
          AND eda.is_primary = TRUE
         LEFT JOIN data_domains d ON d.id = eda.domain_id
+        LEFT JOIN data_domains dpar ON dpar.id = d.parent_id
         LEFT JOIN data_product_output_ports op ON op.contract_id = c.id AND op.asset_identifier = o.physical_name
         LEFT JOIN data_products p ON op.product_id = p.id
         LEFT JOIN entity_domain_associations pda
@@ -300,6 +321,7 @@ def read_contracts_and_links(engine: Engine, limit: Optional[int] = None) -> Lis
          AND pda.entity_id = p.id
          AND pda.is_primary = TRUE
         LEFT JOIN data_domains pd ON pd.id = pda.domain_id
+        LEFT JOIN data_domains pdpar ON pdpar.id = pd.parent_id
         """
         + " ORDER BY c.id, o.id, p.id, el.iri"
         + (" LIMIT :limit" if limit else "")
@@ -329,8 +351,10 @@ def build_dataset_tag_infos(rows: List[Dict[str, Any]], default_catalog: Optiona
                 "product_status": r.get("product_status"),
                 "domain_id": r.get("domain_id"),
                 "domain_name": r.get("domain_name"),
+                "domain_parent_name": r.get("domain_parent_name"),
                 "contract_additional_domains": r.get("contract_additional_domains") or [],
                 "product_domain": r.get("product_domain"),
+                "product_domain_parent_name": r.get("product_domain_parent_name"),
                 "product_additional_domains": r.get("product_additional_domains") or [],
                 "semantic_links": [],
             },
@@ -366,10 +390,12 @@ def build_dataset_tag_infos(rows: List[Dict[str, Any]], default_catalog: Optiona
         # domains follow whichever source supplied the primary domain.
         domain_id = data.get("domain_id")
         domain_name = data.get("domain_name")
+        domain_parent_name = data.get("domain_parent_name")
         additional_domains = list(data.get("contract_additional_domains") or [])
         domain_from_product = not domain_name and bool(data.get("product_domain"))
         if domain_from_product:
             domain_name = data.get("product_domain")
+            domain_parent_name = data.get("product_domain_parent_name")
             additional_domains = list(data.get("product_additional_domains") or [])
 
         semantic_links = [
@@ -395,6 +421,7 @@ def build_dataset_tag_infos(rows: List[Dict[str, Any]], default_catalog: Optiona
                 domain_name=str(domain_name) if domain_name else None,
                 semantic_links=semantic_links,
                 additional_domain_names=[str(n) for n in additional_domains if n],
+                domain_parent_name=str(domain_parent_name) if domain_parent_name else None,
                 domain_from_product=domain_from_product,
             )
         )
@@ -418,6 +445,7 @@ def read_assets_and_links(engine: Engine, limit: Optional[int] = None) -> List[D
                at.name       AS asset_type_name,
                d.id          AS domain_id,
                d.name        AS domain_name,
+               dpar.name     AS domain_parent_name,
                (SELECT array_agg(dd.name ORDER BY dd.name)
                   FROM entity_domain_associations eda2
                   JOIN data_domains dd ON dd.id = eda2.domain_id
@@ -433,6 +461,7 @@ def read_assets_and_links(engine: Engine, limit: Optional[int] = None) -> List[D
                p.version     AS product_version,
                p.status      AS product_status,
                pd.name       AS product_domain,
+               pdpar.name    AS product_domain_parent_name,
                (SELECT array_agg(dd.name ORDER BY dd.name)
                   FROM entity_domain_associations eda3
                   JOIN data_domains dd ON dd.id = eda3.domain_id
@@ -448,6 +477,7 @@ def read_assets_and_links(engine: Engine, limit: Optional[int] = None) -> List[D
          AND ada.entity_id = a.id::text
          AND ada.is_primary = TRUE
         LEFT JOIN data_domains d ON d.id = ada.domain_id
+        LEFT JOIN data_domains dpar ON dpar.id = d.parent_id
         LEFT JOIN entity_relationships er
           ON er.source_id = a.id::text
          AND er.source_type IN ('Table', 'View', 'MetricView', 'Metric View')
@@ -463,6 +493,7 @@ def read_assets_and_links(engine: Engine, limit: Optional[int] = None) -> List[D
          AND pda.entity_id = p.id
          AND pda.is_primary = TRUE
         LEFT JOIN data_domains pd ON pd.id = pda.domain_id
+        LEFT JOIN data_domains pdpar ON pdpar.id = pd.parent_id
         LEFT JOIN entity_semantic_links esl
           ON esl.entity_id = a.id::text
          AND esl.entity_type = 'asset'
@@ -500,8 +531,10 @@ def build_asset_tag_infos(rows: List[Dict[str, Any]], default_catalog: Optional[
                 "product_status": r.get("product_status"),
                 "domain_id": r.get("domain_id"),
                 "domain_name": r.get("domain_name"),
+                "domain_parent_name": r.get("domain_parent_name"),
                 "asset_additional_domains": r.get("asset_additional_domains") or [],
                 "product_domain": r.get("product_domain"),
+                "product_domain_parent_name": r.get("product_domain_parent_name"),
                 "product_additional_domains": r.get("product_additional_domains") or [],
                 "semantic_links": [],
             },
@@ -533,10 +566,12 @@ def build_asset_tag_infos(rows: List[Dict[str, Any]], default_catalog: Optional[
 
         domain_id = data.get("domain_id")
         domain_name = data.get("domain_name")
+        domain_parent_name = data.get("domain_parent_name")
         additional_domains = list(data.get("asset_additional_domains") or [])
         domain_from_product = not domain_name and bool(data.get("product_domain"))
         if domain_from_product:
             domain_name = data.get("product_domain")
+            domain_parent_name = data.get("product_domain_parent_name")
             additional_domains = list(data.get("product_additional_domains") or [])
 
         semantic_links = [
@@ -560,6 +595,7 @@ def build_asset_tag_infos(rows: List[Dict[str, Any]], default_catalog: Optional[
                 product_status=str(data.get("product_status") or "") or None,
                 domain_id=str(domain_id) if domain_id else None,
                 domain_name=str(domain_name) if domain_name else None,
+                domain_parent_name=str(domain_parent_name) if domain_parent_name else None,
                 semantic_links=semantic_links,
                 asset_id=str(data.get("asset_id") or "") or None,
                 asset_type_name=str(data.get("asset_type_name") or "") or None,
@@ -719,6 +755,7 @@ def read_output_ports_without_contract(
                p.version AS product_version,
                p.status AS product_status,
                pd.name AS product_domain,
+               pdpar.name AS product_domain_parent_name,
                (SELECT array_agg(dd.name ORDER BY dd.name)
                   FROM entity_domain_associations eda3
                   JOIN data_domains dd ON dd.id = eda3.domain_id
@@ -732,6 +769,7 @@ def read_output_ports_without_contract(
          AND pda.entity_id = p.id
          AND pda.is_primary = TRUE
         LEFT JOIN data_domains pd ON pd.id = pda.domain_id
+        LEFT JOIN data_domains pdpar ON pdpar.id = pd.parent_id
         WHERE (op.contract_id IS NULL OR op.contract_id = '')
           AND op.asset_identifier IS NOT NULL
           AND (op.asset_type IS NULL OR op.asset_type = ''
@@ -768,6 +806,7 @@ def build_output_port_tag_infos(
                 product_status=str(r.get("product_status") or "") or None,
                 domain_id=None,
                 domain_name=str(r.get("product_domain") or "") or None,
+                domain_parent_name=str(r.get("product_domain_parent_name") or "") or None,
                 semantic_links=[],
                 additional_domain_names=[
                     str(n) for n in (r.get("product_additional_domains") or []) if n
@@ -942,7 +981,7 @@ def merge_dataset_tag_infos(
     by_fqn: Dict[str, DatasetTagInfo] = {}
     deciding_product: Dict[str, DatasetTagInfo] = {}
     deciding_contract: Dict[str, DatasetTagInfo] = {}
-    owned_domain: Dict[str, Tuple[Optional[str], str, List[str]]] = {}
+    owned_domain: Dict[str, Tuple[Optional[str], str, List[str], Optional[str]]] = {}
     sources = (list(contract_datasets), list(asset_datasets), list(direct_datasets or []))
 
     # UC names are case-insensitive: key (and parent aggregation) on lower case so the
@@ -976,7 +1015,7 @@ def merge_dataset_tag_infos(
         if d.domain_name and not d.domain_from_product:
             seen = owned_domain.get(d.fqn)
             if seen is None:
-                owned_domain[d.fqn] = (d.domain_id, d.domain_name, list(d.additional_domain_names))
+                owned_domain[d.fqn] = (d.domain_id, d.domain_name, list(d.additional_domain_names), d.domain_parent_name)
             elif d.domain_name == seen[1]:
                 seen[2].extend(n for n in d.additional_domain_names if n not in seen[2])
 
@@ -1005,13 +1044,16 @@ def merge_dataset_tag_infos(
         merged.contract_version, merged.contract_status = c.contract_version, c.contract_status
         # A domain the contract or asset owns wins; else the deciding product's (if any).
         if fqn in owned_domain:
-            domain_id, domain_name, additional = owned_domain[fqn]
+            domain_id, domain_name, additional, domain_parent_name = owned_domain[fqn]
         elif p.domain_from_product:
             domain_id, domain_name = p.domain_id, p.domain_name
+            domain_parent_name = p.domain_parent_name
             additional = list(p.additional_domain_names)
         else:
-            domain_id, domain_name, additional = None, None, []
+            domain_id, domain_name, additional, domain_parent_name = None, None, [], None
         merged.domain_id, merged.domain_name = domain_id, domain_name
+        # The governed domain tag is ``{parent}/{subdomain}``: the parent follows the domain
+        merged.domain_parent_name = domain_parent_name
         merged.additional_domain_names = additional
         merged.domain_from_product = fqn not in owned_domain and p.domain_from_product
 
@@ -2534,7 +2576,18 @@ def build_desired_for_dataset(d: DatasetTagInfo, tag_sync_configs: List[Dict[str
                     desired[tag_key] = tag_value
 
         elif entity_type == "data_domain":
-            if d.domain_name:
+            # When governed-tag domain sync is enabled, represent the domain as the
+            # Discover governed tag (key ``databricks_domain``, value ``{domain}`` or
+            # ``{parent}/{subdomain}``) instead of the plain configurable tag. This
+            # replaces the plain ontos_data_domain_name tag (nebw #3).
+            if config.get("use_governed_domain_tag") and d.domain_name:
+                value = domain_tag_value(d.domain_name, d.domain_parent_name)
+                if value:
+                    desired[DOMAIN_TAG_KEY] = value
+                # Additional domains cannot share the single governed-tag key (one
+                # value per key per securable), so they are intentionally not emitted
+                # here; the primary domain designates the Discover domain.
+            elif d.domain_name:
                 variables = build_variables_for_dataset(d)
                 tag_key = format_tag_string(tag_key_format, variables)
                 tag_value = format_tag_string(tag_value_format, variables)

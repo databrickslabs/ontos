@@ -9,7 +9,7 @@ All models follow the ODPS v1.0.0 structure with Databricks-specific extensions 
 
 from sqlalchemy import Column, String, Integer, DateTime, Text, Boolean, func, ForeignKey, Date, UniqueConstraint, event
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
-from sqlalchemy.orm import relationship
+from sqlalchemy.orm import backref, relationship
 from uuid import uuid4
 
 from src.common.database import Base
@@ -28,6 +28,12 @@ class DataProductDb(Base):
     api_version = Column(String, nullable=False, default="v1.0.0")
     kind = Column(String, nullable=False, default="DataProduct")
     status = Column(String, nullable=False, index=True)  # proposed, draft, active, deprecated, retired
+    # Lifecycle Stage Group (#1213); ``status`` holds a stage key of it. NULL = the
+    # entity type's default group.
+    lifecycle_stage_group_id = Column(
+        String, ForeignKey('lifecycle_stage_groups.id', ondelete='RESTRICT'),
+        nullable=True, index=True,
+    )
 
     # ==================== ODPS v1.0.0 Optional Fields ====================
     name = Column(String, nullable=True, index=True)
@@ -86,6 +92,23 @@ class DataProductDb(Base):
     certified_by = Column(String, nullable=True)
     certification_expires_at = Column(DateTime(timezone=True), nullable=True)
     certification_notes = Column(Text, nullable=True)
+
+    # ==================== Deprecation lifecycle ====================
+    deprecation_reason = Column(Text, nullable=True)
+    sunset_date = Column(Date, nullable=True)
+    replacement_product_id = Column(String, nullable=True)
+    deprecated_at = Column(DateTime(timezone=True), nullable=True)
+
+    # ==================== Product Type ====================
+    # Optional; RESTRICT keeps a type from being deleted while products use it.
+    product_type_id = Column(
+        PG_UUID(as_uuid=True),
+        ForeignKey('data_product_types.id', ondelete='RESTRICT'),
+        nullable=True,
+        index=True,
+    )
+    # Loaded with the product so reads (API, ODPS export) don't query per product.
+    product_type = relationship("DataProductTypeDb", lazy="selectin")
 
     # ==================== Maturity ====================
     maturity_level_order = Column(Integer, nullable=True)
@@ -416,7 +439,13 @@ class DataProductSubscriptionDb(Base):
     on_behalf_of_value = Column(String(255), nullable=True)
 
     # Relationship to product
-    product = relationship("DataProductDb", backref="subscriptions")
+    # The FK is ON DELETE CASCADE in the database (see the af278821247a migration), so
+    # the ORM must not try to null out product_id (NOT NULL) when a product is deleted:
+    # passive_deletes lets the database remove the subscription rows.
+    product = relationship(
+        "DataProductDb",
+        backref=backref("subscriptions", cascade="all, delete-orphan", passive_deletes=True),
+    )
 
     # Unique constraint: one subscription per user per product
     __table_args__ = (

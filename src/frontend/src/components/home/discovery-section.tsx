@@ -22,17 +22,18 @@ interface DiscoverySectionProps {
 }
 
 export default function DiscoverySection({ maxItems = 12 }: DiscoverySectionProps) {
-  const { t } = useTranslation('home');
+  const { t } = useTranslation(['home', 'common']);
   const { domains, loading: domainsLoading, getDomainName } = useDomains();
   const [selectedDomainId, setSelectedDomainId] = useState<string | null>(null);
   const [selectedDomainDetails, setSelectedDomainDetails] = useState<DataDomain | null>(null);
   const [domainLoading, setDomainLoading] = useState<boolean>(false);
-  const [domainError, setDomainError] = useState<string | null>(null);
+  // Translated at render, so a language switch updates it
+  const [domainError, setDomainError] = useState<'forbidden' | 'failed' | null>(null);
   const [exactMatchesOnly, setExactMatchesOnly] = useState<boolean>(false);
   const [matchSets, setMatchSets] = useState<{ ids: Set<string>; namesLower: Set<string> } | null>(null);
   const [graphFadeIn, setGraphFadeIn] = useState<boolean>(false);
   const [allProducts, setAllProducts] = useState<DataProduct[]>([]);
-  const [productsLoading, setProductsLoading] = useState<boolean>(false);
+  const [productsLoading, setProductsLoading] = useState<boolean>(true);
   const [productsError, setProductsError] = useState<string | null>(null);
   const [infoProductId, setInfoProductId] = useState<string | null>(null);
   const [infoProductTitle, setInfoProductTitle] = useState<string | undefined>(undefined);
@@ -57,19 +58,25 @@ export default function DiscoverySection({ maxItems = 12 }: DiscoverySectionProp
         setProductsLoading(true);
         // Fetch only published (ACTIVE) products for marketplace discovery
         const resp = await fetch('/api/data-products/published');
+        // 403: the role cannot read data products; show the empty state, not an error.
+        if (resp.status === 403) {
+          setAllProducts([]);
+          setProductsError(null);
+          return;
+        }
         if (!resp.ok) throw new Error(`HTTP error! status: ${resp.status}`);
         const data = await resp.json();
         setAllProducts(Array.isArray(data) ? data : []);
         setProductsError(null);
-      } catch (e: any) {
-        setProductsError(e.message || t('discoverySection.error'));
+      } catch {
+        setProductsError(t('discoverySection.error'));
         setAllProducts([]);
       } finally {
         setProductsLoading(false);
       }
     };
     loadProducts();
-  }, []);
+  }, [t]);
 
   // Fetch user's subscribed products
   const loadSubscribedProducts = useCallback(async () => {
@@ -125,16 +132,22 @@ export default function DiscoverySection({ maxItems = 12 }: DiscoverySectionProp
       setDomainLoading(true);
       setDomainError(null);
       const resp = await fetch(`/api/data-domains/${domainId}`);
-      if (!resp.ok) throw new Error(`HTTP error! status: ${resp.status}`);
+      // 403: the role cannot read data domains; a neutral state, not an error.
+      if (resp.status === 403) {
+        setDomainError('forbidden');
+        setSelectedDomainDetails(null);
+        return;
+      }
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
       const data: DataDomain = await resp.json();
       setSelectedDomainDetails(data);
-    } catch (e: any) {
-      setDomainError(e.message || t('discoverySection.error'));
+    } catch {
+      setDomainError('failed');
       setSelectedDomainDetails(null);
     } finally {
       setDomainLoading(false);
     }
-  }, [t]);
+  }, []);
 
   // Load selected domain details whenever selection changes
   useEffect(() => {
@@ -264,10 +277,18 @@ export default function DiscoverySection({ maxItems = 12 }: DiscoverySectionProp
 
         {domainsLoading || domainLoading ? (
           <SkeletonBlock height="h-[220px]" className="rounded-lg" />
+        ) : domainError === 'forbidden' ? (
+          <div
+            style={{ height: 220, margin: 'auto' }}
+            className={'border rounded-lg overflow-hidden bg-muted/20 w-full flex items-center'
+              + ' justify-center text-muted-foreground'}
+          >
+            {t('discoveryDomainGraph.unavailable')}
+          </div>
         ) : domainError ? (
           <div style={{ height: 220, margin: 'auto' }} className="border rounded-lg overflow-hidden bg-muted/20 w-full flex items-center justify-center">
             <Alert variant="destructive" className="m-0 border-0 bg-transparent">
-              <AlertDescription>{domainError}</AlertDescription>
+              <AlertDescription>{t('discoveryDomainGraph.error')}</AlertDescription>
             </Alert>
           </div>
         ) : selectedDomainDetails ? (
@@ -289,7 +310,7 @@ export default function DiscoverySection({ maxItems = 12 }: DiscoverySectionProp
         <div className="mb-6">
           <div className="flex items-center gap-2 mb-3">
             <Bell className="h-5 w-5 text-primary" />
-            <span className="font-medium">My Subscriptions ({subscribedProducts.length})</span>
+            <span className="font-medium">{t('discoverySection.mySubscriptions', { count: subscribedProducts.length })}</span>
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
             {subscribedProducts.slice(0, 4).map(p => {
@@ -331,7 +352,7 @@ export default function DiscoverySection({ maxItems = 12 }: DiscoverySectionProp
                         )}
                       </div>
                       <div className="text-xs text-muted-foreground mb-2 truncate">
-                        Owner: {owner}
+                        {t('discoverySection.owner')}: {owner}
                       </div>
                       <Button
                         variant="outline"
@@ -340,7 +361,7 @@ export default function DiscoverySection({ maxItems = 12 }: DiscoverySectionProp
                         asChild
                       >
                         <Link to={p.id ? `/data-products/${p.id}` : '/data-products'}>
-                          Manage
+                          {t('discoverySection.manage')}
                         </Link>
                       </Button>
                     </CardContent>
@@ -352,7 +373,7 @@ export default function DiscoverySection({ maxItems = 12 }: DiscoverySectionProp
           {subscribedProducts.length > 4 && (
             <div className="text-center mt-3">
               <Link to="/data-products" className="text-sm text-primary hover:underline">
-                View all {subscribedProducts.length} subscribed products →
+                {t('discoverySection.viewAllSubscribed', { count: subscribedProducts.length })} →
               </Link>
             </div>
           )}
@@ -429,7 +450,7 @@ export default function DiscoverySection({ maxItems = 12 }: DiscoverySectionProp
                           )}
                         </div>
                         <div className="text-xs text-muted-foreground mb-2 truncate">
-                          Owner: {owner}
+                          {t('discoverySection.owner')}: {owner}
                         </div>
                         {subscribedProductIds.has(p.id || '') ? (
                           <Button
@@ -439,7 +460,7 @@ export default function DiscoverySection({ maxItems = 12 }: DiscoverySectionProp
                             disabled
                           >
                             <Bell className="h-3.5 w-3.5 mr-1" />
-                            Subscribed
+                            {t('discoverySection.subscribed')}
                           </Button>
                         ) : (
                           <Button
@@ -452,7 +473,7 @@ export default function DiscoverySection({ maxItems = 12 }: DiscoverySectionProp
                               handleSubscribeClick(p);
                             }}
                           >
-                            Subscribe
+                            {t('discoverySection.subscribe')}
                           </Button>
                         )}
                       </CardContent>
@@ -500,7 +521,7 @@ export default function DiscoverySection({ maxItems = 12 }: DiscoverySectionProp
             if (!open) setSelectedProduct(null);
           }}
           productId={selectedProduct.id || ''}
-          productName={selectedProduct.name || 'Unknown Product'}
+          productName={selectedProduct.name || t('discoverySection.unknownProduct')}
           onSuccess={handleSubscriptionSuccess}
         />
       )}

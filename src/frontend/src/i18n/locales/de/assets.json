@@ -1,0 +1,423 @@
+{
+  "title": "Assets",
+  "subtitle": "Katalogisierte Objekte mit Identität, Metadaten und Beziehungen.",
+  "addNew": "Asset hinzufügen",
+  "editAsset": "Asset bearbeiten",
+  "deleteAsset": "Asset löschen",
+  "table": {
+    "name": "Name",
+    "description": "Beschreibung",
+    "type": "Typ",
+    "platform": "Plattform",
+    "location": "Speicherort",
+    "status": "Status",
+    "tags": "Tags",
+    "relationships": "Beziehungen",
+    "lastUpdated": "Zuletzt aktualisiert",
+    "actions": "Aktionen"
+  },
+  "statuses": {
+    "active": "Aktiv",
+    "deprecated": "Veraltet",
+    "archived": "Archiviert"
+  },
+  "permissions": {
+    "deniedView": "Sie haben keine Berechtigung, Assets anzuzeigen.",
+    "deniedCreate": "Sie haben keine Berechtigung, Assets zu erstellen.",
+    "deniedEdit": "Sie haben keine Berechtigung, Assets zu bearbeiten.",
+    "deniedDelete": "Sie haben keine Berechtigung, Assets zu löschen.",
+    "permissionDenied": "Zugriff verweigert"
+  },
+  "messages": {
+    "errorFetching": "Fehler beim Abrufen der Assets",
+    "errorDeleting": "Fehler beim Löschen des Assets",
+    "deleted": "Asset gelöscht",
+    "deletedSuccess": "Das Asset wurde erfolgreich gelöscht.",
+    "errorLoadingData": "Fehler beim Laden der Daten"
+  },
+  "descriptionSync": {
+    "notInSync": "Nicht synchron mit Unity Catalog.",
+    "warningTitle": "In Ontos gespeichert, nicht in Unity Catalog",
+    "warnings": {
+      "uc_description_permission_denied": "Unity Catalog hat die Änderung der Beschreibung von {{object}} abgelehnt (Berechtigungen SELECT und MODIFY oder Eigentümerschaft erforderlich).",
+      "uc_description_object_not_found": "{{object}} wurde in Unity Catalog nicht gefunden, oder Sie haben keinen Zugriff darauf; daher wurde die Beschreibung dort nicht geschrieben.",
+      "uc_description_user_token_required": "Die Anfrage hatte kein Databricks-Benutzertoken, daher wurde die Beschreibung von {{object}} nicht in Unity Catalog geschrieben.",
+      "uc_description_no_warehouse": "Es ist kein SQL Warehouse konfiguriert, daher wurde die Beschreibung von {{object}} nicht in Unity Catalog geschrieben.",
+      "uc_description_write_failed": "Das Schreiben der Beschreibung von {{object}} in Unity Catalog ist fehlgeschlagen.",
+      "uc_description_import_write_limit": "Dieser Import hat sein Limit von {{limit}} in Unity Catalog versuchten Zeilen erreicht, daher wurde die Beschreibung von {{object}} dort nicht geschrieben.",
+      "uc_description_import_writes_failed": "Die Assets wurden importiert, aber ihre Beschreibungen konnten nicht in Unity Catalog geschrieben werden.",
+      "uc_description_existing_comment": "Unity Catalog hat bereits einen anderen Kommentar zu {{object}}, daher wurde die Beschreibung dort nicht geschrieben. Setzen Sie die Beschreibung auf diesen Kommentar oder ändern Sie den Kommentar in Unity Catalog und speichern Sie erneut.",
+      "uc_description_write_unverified": "Die Beschreibung von {{object}} wurde in Unity Catalog geschrieben, aber der Kommentar konnte zur Prüfung nicht erneut gelesen werden. Speichern Sie erneut, um sie zu prüfen.",
+      "uc_description_unsupported_text": "Die Beschreibung von {{object}} enthält ein Zeichen, das Unity Catalog nicht speichern kann, daher wurde sie dort nicht geschrieben.",
+      "uc_description_import_time_budget": "Dieser Import hat seine Zeit für Schreibvorgänge in Unity Catalog aufgebraucht, daher wurde die Beschreibung von {{object}} dort nicht geschrieben.",
+      "uc_description_import_writes_uc": "Die Beschreibung von {{object}} wird in Unity Catalog geschrieben. Gibt es dort bereits einen anderen Kommentar, bleibt er erhalten und die Zeile erhält eine Warnung.",
+      "uc_description_import_replaces_uc": "Die Beschreibung von {{object}} ersetzt ihren Kommentar in Unity Catalog, der die vorherige Ontos-Beschreibung ist.",
+      "uc_description_import_keeps_uc": "Unity Catalog hat einen anderen Kommentar zu {{object}}, daher behält der Import ihn und schreibt die Beschreibung dort nicht."
+    }
+  },
+  "descriptionReset": {
+    "action": "Unity-Catalog-Kommentar verwenden",
+    "title": "Unity-Catalog-Kommentar als Beschreibung verwenden",
+    "description": "Ersetzt die Beschreibung in Ontos durch den Kommentar, den Unity Catalog zu {{object}} hat.",
+    "descriptionLoading": "Liest den Kommentar mit Ihren Berechtigungen aus Unity Catalog.",
+    "loading": "Unity Catalog wird gelesen...",
+    "inOntos": "In Ontos (wird ersetzt)",
+    "inUnityCatalog": "In Unity Catalog",
+    "empty": "(leer)",
+    "alreadyInSync": "Die Beschreibung entspricht bereits dem Unity-Catalog-Kommentar.",
+    "ucEmpty": "Unity Catalog hat zu diesem Objekt keinen Kommentar, es gibt also nichts zu übernehmen. Die Ontos-Beschreibung bleibt erhalten.",
+    "replaceNote": "Die bisherige Beschreibung bleibt im Änderungsprotokoll erhalten.",
+    "confirm": "Beschreibung ersetzen",
+    "confirmInSync": "Als synchron markieren",
+    "toast": {
+      "done": "Beschreibung ersetzt",
+      "unchanged": "Beschreibung unverändert"
+    },
+    "errors": {
+      "generic": "Der Kommentar konnte nicht aus Unity Catalog gelesen werden.",
+      "user_token_required": "Zum Lesen von Unity Catalog ist Ihre Databricks-Anmeldung nötig, und diese Anfrage enthielt keine.",
+      "user_client_unavailable": "Ihre Databricks-Sitzung konnte nicht zum Lesen von Unity Catalog verwendet werden.",
+      "uc_reset_permission_denied": "Sie dürfen {{object}} in Unity Catalog nicht lesen. Die Berechtigung SELECT auf der Tabelle ist erforderlich.",
+      "uc_reset_object_not_found": "{{object}} wurde in Unity Catalog nicht gefunden, oder Sie haben keinen Zugriff darauf.",
+      "uc_reset_unavailable": "Unity Catalog konnte für {{object}} nicht gelesen werden. Versuchen Sie es gleich noch einmal.",
+      "uc_reset_metric_view": "{{object}} ist eine Metric View: Ihre Beschreibung stammt aus der Definition, nicht aus einem Kommentar.",
+      "uc_reset_not_applicable": "{{object}} ist keine Tabelle, View oder Spalte in Unity Catalog.",
+      "uc_reset_uc_changed": "Der Unity-Catalog-Kommentar zu {{object}} hat sich geändert, seit Sie ihn gesehen haben. Öffnen Sie den Dialog erneut, um den neuen zu sehen."
+    },
+    "warnings": {
+      "uc_description_empty": "Unity Catalog hat keinen Kommentar zu {{object}}, daher wurde die Beschreibung in Ontos beibehalten."
+    }
+  },
+  "descriptionHistory": {
+    "title": "Beschreibungsverlauf",
+    "none": "Die Beschreibung wurde noch nicht geändert.",
+    "loading": "Verlauf wird geladen...",
+    "loadError": "Der Beschreibungsverlauf konnte nicht geladen werden.",
+    "unknownUser": "Unbekannter Benutzer",
+    "empty": "(leer)",
+    "before": "Vorher",
+    "after": "Nachher",
+    "restoreAfter": "Neuen Text wiederherstellen",
+    "restoreBefore": "Vorherigen Text wiederherstellen",
+    "restoreBeforeUnavailable": "Dies war die erste Beschreibung, daher gibt es keinen vorherigen Text zum Wiederherstellen.",
+    "restored": "Beschreibung wiederhergestellt",
+    "restoreFailed": "Die Beschreibung wurde nicht wiederhergestellt",
+    "showMore": "{{count}} weitere anzeigen",
+    "sources": {
+      "manual": "Bearbeitung",
+      "uc_import": "Unity-Catalog-Import",
+      "bulk_import": "Dateiimport (CSV/XLSX)",
+      "uc_reset": "Unity-Catalog-Kommentar",
+      "restore": "Wiederherstellung"
+    },
+    "errors": {
+      "description_history_entry_not_found": "Diese Änderung ist nicht im Verlauf dieses Assets."
+    }
+  },
+  "descriptionDrift": {
+    "changedInUc": "In Unity Catalog geändert",
+    "columnsChangedInUc": "In Unity Catalog geänderte Spalten: {{count}}",
+    "compare": "Mit Unity Catalog vergleichen",
+    "title": "Mit Unity Catalog vergleichen",
+    "description": "Vergleicht die Beschreibungen von {{object}} und seinen Spalten mit den Unity-Catalog-Kommentaren, gelesen mit Ihren Berechtigungen.",
+    "descriptionLoading": "Liest die Kommentare mit Ihren Berechtigungen aus Unity Catalog.",
+    "loading": "Unity Catalog wird gelesen...",
+    "empty": "(leer)",
+    "noDifferences": "Die Beschreibungen entsprechen den Unity-Catalog-Kommentaren.",
+    "differences": "Abweichende Beschreibungen: {{count}}",
+    "selectAll": "Alle auswählen",
+    "selectNone": "Auswahl aufheben",
+    "select": "{{name}} auswählen",
+    "colName": "Name",
+    "colOntos": "In Ontos",
+    "colUc": "In Unity Catalog",
+    "changedBadge": "In Unity Catalog geändert",
+    "ucEmptyRow": "Unity Catalog hat hier keinen Kommentar, es gibt also nichts zu übernehmen.",
+    "truncated": "Es werden nur die ersten 1000 Spalten aufgelistet.",
+    "replaceNote": "Die ausgewählten Beschreibungen in Ontos werden ersetzt; die bisherigen bleiben im Änderungsprotokoll.",
+    "objectTypes": {
+      "table": "Tabelle",
+      "view": "View",
+      "column": "Spalte"
+    },
+    "errors": {
+      "uc_reset_field_not_in_table": "{{object}} gehört nicht zu dieser Tabelle.",
+      "asset_not_found": "Dieses Asset existiert nicht mehr.",
+      "uc_reset_failed": "Die Beschreibungen konnten nicht zurückgesetzt werden, und keine wurde geändert. Versuchen Sie es erneut."
+    },
+    "resetSelected": "Ausgewählte zurücksetzen ({{count}})",
+    "toast": {
+      "done": "Ersetzte Beschreibungen: {{count}}",
+      "failed": "Nicht ersetzt: {{count}}. Die Gründe stehen im Dialog."
+    }
+  },
+  "deleteDialog": {
+    "title": "Asset löschen?",
+    "description": "Diese Aktion kann nicht rückgängig gemacht werden. Dies löscht das Asset und alle seine Beziehungen dauerhaft.",
+    "cancel": "Abbrechen",
+    "delete": "Löschen"
+  },
+  "emptyState": {
+    "title": "Noch keine Assets registriert",
+    "description": "Registrieren Sie Ihr erstes Asset, um mit der Katalogisierung zu beginnen."
+  },
+  "cascadeDelete": {
+    "title": "Asset löschen",
+    "hasChildrenDescription": "\"{{name}}\" hat untergeordnete Assets. Wählen Sie aus, welche gelöscht werden sollen.",
+    "confirmDescription": "Möchten Sie \"{{name}}\" wirklich löschen? Diese Aktion kann nicht rückgängig gemacht werden.",
+    "loadingRelated": "Verwandte Assets werden geladen...",
+    "childrenWarning": "Beim Löschen eines übergeordneten Assets werden auch die ausgewählten untergeordneten Assets gelöscht.",
+    "selectedCount": "{{checked}} von {{total}} Asset(s) ausgewählt",
+    "selectAll": "Alle auswählen",
+    "selectNone": "Keine auswählen",
+    "deleteButtonOne": "Asset löschen",
+    "deleteButtonMany": "{{count}} Assets löschen",
+    "loadPreviewError": "Löschvorschau konnte nicht geladen werden",
+    "deletedTitle": "Assets gelöscht",
+    "deletedDescription_one": "{{count}} Asset erfolgreich gelöscht.",
+    "deletedDescription_other": "{{count}} Assets erfolgreich gelöscht.",
+    "failedTitle": "Einige Löschvorgänge sind fehlgeschlagen",
+    "failedDescription_one": "{{count}} Asset konnte nicht gelöscht werden.",
+    "failedDescription_other": "{{count}} Assets konnten nicht gelöscht werden.",
+    "deleteFailedTitle": "Löschen fehlgeschlagen"
+  },
+  "importExport": {
+    "titleImportExport": "Asset-Import / -Export",
+    "titleExport": "Asset-Export",
+    "descriptionImportExport": "Exportieren Sie Assets nach CSV/Excel zur Offline-Bearbeitung oder importieren Sie Assets aus einer Datei.",
+    "descriptionExport": "Exportieren Sie Assets nach CSV/Excel zur Offline-Ansicht.",
+    "exportSettings": "Export-Einstellungen",
+    "format": "Format",
+    "formatCsv": "CSV",
+    "formatXlsx": "Excel (.xlsx)",
+    "scope": "Geltungsbereich",
+    "selectedScope_one": "{{count}} ausgewähltes Asset",
+    "selectedScope_other": "{{count}} ausgewählte Assets",
+    "allAssetTypes": "Alle Asset-Typen",
+    "exporting": "Wird exportiert...",
+    "exportAssets": "Assets exportieren",
+    "downloadTemplate": "Vorlage herunterladen",
+    "exportHelp1": "Die Exportdatei enthält alle Felder für jedes Asset. Sie können sie offline bearbeiten und erneut importieren.",
+    "exportHelp2": "Die Vorlage stellt eine leere Datei mit korrekten Spaltenüberschriften und einer Beispielzeile bereit.",
+    "importHelp": {
+      "properties": "In der Spalte properties belässt eine leere Zelle die gespeicherten Eigenschaften des Assets; mit {} werden sie gelöscht. Ein Wert ersetzt die öffentlichen Eigenschaften, die von Ontos selbst verwalteten bleiben erhalten."
+    },
+    "selectFile": "Datei auswählen",
+    "preview": "Vorschau",
+    "rows_one": "{{count}} Zeile",
+    "rows_other": "{{count}} Zeilen",
+    "willCreate": "{{count}} erstellen",
+    "willUpdate": "{{count}} aktualisieren",
+    "errorsCount": "{{count}} Fehler",
+    "tableRow": "Zeile",
+    "tableAction": "Aktion",
+    "actionLabels": {
+      "create": "Erstellen",
+      "update": "Aktualisieren",
+      "skip": "Überspringen",
+      "error": "Fehler"
+    },
+    "importingAssets": "Assets werden importiert...",
+    "importComplete": "Import abgeschlossen: {{created}} erstellt, {{updated}} aktualisiert, {{errors}} Fehler.",
+    "importing": "Wird importiert...",
+    "importAssets_one": "{{count}} Asset importieren",
+    "importAssets_other": "{{count}} Assets importieren",
+    "toast": {
+      "exportSuccessTitle": "Export erfolgreich",
+      "exportSuccessDescription": "{{filename}} heruntergeladen",
+      "exportFailedTitle": "Export fehlgeschlagen",
+      "templateDownloadedTitle": "Vorlage heruntergeladen",
+      "downloadFailedTitle": "Download fehlgeschlagen",
+      "previewFailedTitle": "Vorschau fehlgeschlagen",
+      "importSuccessTitle": "Import erfolgreich",
+      "importErrorsTitle": "Import mit Fehlern abgeschlossen",
+      "importSummary": "Erstellt: {{created}}, Aktualisiert: {{updated}}, Fehler: {{errors}}",
+      "importFailedTitle": "Import fehlgeschlagen"
+    }
+  },
+  "detail": {
+    "nullValue": "null",
+    "yes": "Ja",
+    "no": "Nein",
+    "properties": "Eigenschaften",
+    "conceptLinked": "Konzept mit Asset verknüpft.",
+    "linkConceptError": "Konzept konnte nicht verknüpft werden",
+    "removed": "Entfernt",
+    "conceptLinkRemoved": "Konzeptverknüpfung entfernt.",
+    "removeLinkError": "Verknüpfung konnte nicht entfernt werden",
+    "loadError": "Asset konnte nicht geladen werden",
+    "notFound": "Asset nicht gefunden",
+    "viewInHierarchy": "In Hierarchie anzeigen",
+    "manageLineage": "Lineage verwalten",
+    "linkedConcepts": "Verknüpfte Geschäftskonzepte",
+    "businessDefinition": "Geschäftsdefinition",
+    "definition": "Definition",
+    "synonyms": "Synonyme",
+    "examples": "Beispiele",
+    "logicalModel": "Logisches Modell",
+    "supertype": "Supertyp",
+    "policyDetails": "Richtliniendetails",
+    "policyType": "Richtlinientyp",
+    "enforcement": "Durchsetzung",
+    "content": "Inhalt",
+    "domains": "Bereiche",
+    "allRelationships": "Alle Entitätsbeziehungen",
+    "ratingsReviews": "Bewertungen & Rezensionen",
+    "tabs": {
+      "overview": "Übersicht",
+      "relationships": "Beziehungen",
+      "lineage": "Lineage",
+      "impact": "Auswirkungsanalyse"
+    },
+    "metricView": {
+      "title": "Metric View",
+      "loading": "Metric View wird geladen",
+      "loadError": "Die Definition der Metric View konnte nicht geladen werden.",
+      "userTokenRequired": "Diese Metric View wird mit Ihrem eigenen Zugriff aus Unity Catalog gelesen, und Ihre Databricks-Anmeldung ist in dieser Sitzung nicht verfügbar.",
+      "state": {
+        "drift": {
+          "label": "Definition",
+          "in_sync": "Entspricht der Baseline",
+          "drifted": "Seit der Baseline geändert",
+          "unknown": "Nicht verglichen",
+          "driftedHint": "Die Definition in Unity Catalog weicht von der Baseline in Ontos ab. Ontos ändert sie nicht.",
+          "unknownHint": "Die Definition konnte nicht mit der Baseline verglichen werden."
+        },
+        "baseline": {
+          "recorded": "Baseline am {{date}} aus der ersten gelesenen Definition erfasst; noch keine Änderung genehmigt.",
+          "approved": "Baseline am {{date}} genehmigt.",
+          "none": "Noch keine Baseline.",
+          "digest": "Digest {{digest}}"
+        },
+        "lastChecked": "Geprüft am {{date}}",
+        "refresh": {
+          "label": "Aktualisierung",
+          "succeeded": "Erfolgreich",
+          "failed": "Fehlgeschlagen",
+          "running": "Läuft",
+          "canceled": "Abgebrochen",
+          "unknown": "Unbekannt",
+          "lastStarted": "Letzte Aktualisierung gestartet am {{date}}",
+          "schedule": "Zeitplan: {{schedule}}",
+          "noSchedule": "Kein Zeitplan: Aktualisierungen werden manuell gestartet.",
+          "openPipeline": "Pipeline öffnen",
+          "failedTitle": "Die letzte Aktualisierung ist fehlgeschlagen",
+          "failedHint": "Prüfen Sie die Pipeline auf die Ursache.",
+          "notAvailable": "Der Aktualisierungsstatus konnte nicht gelesen werden."
+        }
+      },
+      "changeRequests": {
+        "title": "Änderungsanfragen",
+        "propose": "Änderung vorschlagen",
+        "empty": "Noch keine Änderungsanfragen.",
+        "loadError": "Die Änderungsanfragen konnten nicht geladen werden.",
+        "requestedBy": "Angefragt von {{user}} am {{date}}",
+        "decidedBy": "Entschieden von {{user}} am {{date}}",
+        "inReview": "Wartet auf Genehmigung: Die Genehmiger wurden benachrichtigt.",
+        "delivered": "Ausgeliefert ({{modes}}). Wird zur Baseline, sobald Unity Catalog diese Definition hat.",
+        "applied": "Am {{date}} in Unity Catalog angewendet: Diese Definition ist jetzt die Baseline.",
+        "statement": "Auszuführende Anweisung",
+        "submit": "Zur Prüfung einreichen",
+        "cancel": "Anfrage abbrechen",
+        "status": {
+          "draft": "Entwurf",
+          "in_review": "In Prüfung",
+          "approved": "Genehmigt",
+          "rejected": "Abgelehnt",
+          "delivered": "Ausgeliefert",
+          "failed": "Auslieferung fehlgeschlagen",
+          "cancelled": "Abgebrochen"
+        },
+        "deliveryModes": {
+          "indirect": "Dateien in Git",
+          "manual": "Benachrichtigung der Eigentümer"
+        },
+        "securedKinds": {
+          "row_filter": "Zeilenfilter",
+          "column_mask": "Spaltenmaske",
+          "abac_policy": "ABAC-Richtlinie"
+        },
+        "dialog": {
+          "title": "Änderung der Definition vorschlagen",
+          "description": "Bearbeiten Sie die YAML-Definition der Metric View. Die Änderung wird geprüft und genehmigt, bevor sie ausgeliefert wird; Ontos wendet sie nicht in Unity Catalog an.",
+          "definition": "YAML-Definition",
+          "justification": "Begründung",
+          "justificationPlaceholder": "Warum ist diese Änderung nötig?",
+          "saveDraft": "Als Entwurf speichern",
+          "saveAndSubmit": "Speichern und zur Prüfung einreichen"
+        },
+        "errors": {
+          "generic": "Die Aktion ist fehlgeschlagen."
+        },
+        "codes": {
+          "metric_view_definition_invalid_yaml": "Das YAML ist ungültig (Zeile {{line}}, Spalte {{column}}).",
+          "metric_view_definition_invalid": "Die Definition ist keine gültige Metric-View-Definition.",
+          "metric_view_definition_source_missing": "Die Definition hat keine Source.",
+          "metric_view_definition_dollar_quote": "Die Definition darf kein $$ enthalten: Sie wird zwischen $$ ausgeliefert.",
+          "metric_view_duplicate_field": "Der Feldname {{field}} wird mehrfach verwendet.",
+          "metric_view_definition_unchanged": "Die vorgeschlagene Definition entspricht der aktuellen.",
+          "metric_view_base_unreadable": "Die aktuelle Definition kann nicht gelesen werden, daher kann keine Änderung dazu vorgeschlagen werden.",
+          "metric_view_base_stale": "Die Metric View hat sich in Unity Catalog geändert, seit dieser Entwurf geschrieben wurde. Schreiben Sie einen neuen Entwurf.",
+          "metric_view_owner_changed": "Der Eigentümer dieser materialisierten Metric View hat sich seit dem Entwurf geändert. Schreiben Sie einen neuen Entwurf.",
+          "metric_view_materialized_group_owner": "Eine materialisierte Metric View kann keiner Gruppe gehören ({{owner}}).",
+          "metric_view_materialized_source_secured": "Eine materialisierte Metric View kann die Source {{source}} nicht verwenden: Sie hat eine {{kind}}.",
+          "metric_view_change_request_not_found": "Die Änderungsanfrage wurde nicht gefunden.",
+          "metric_view_change_request_not_requester": "Nur der Antragsteller kann das tun.",
+          "metric_view_change_request_not_draft": "Nur ein Entwurf kann eingereicht werden.",
+          "metric_view_change_request_not_cancellable": "Diese Änderungsanfrage kann nicht mehr abgebrochen werden.",
+          "metric_view_change_no_approval": "Kein aktiver Workflow verlangt eine Genehmigung dieser Änderung, daher bleibt sie ein Entwurf. Ein Admin kann unter Workflows einen aktivieren.",
+          "metric_view_not_found": "Die Metric View wurde in Unity Catalog nicht gefunden, oder der Zugriff wurde verweigert.",
+          "user_token_required": "Zum Lesen von Unity Catalog ist Ihre Databricks-Anmeldung nötig.",
+          "user_client_unavailable": "Ihre Databricks-Verbindung konnte nicht erstellt werden.",
+          "own_change_request_approval": "Der Antragsteller kann seine eigene Änderungsanfrage nicht genehmigen.",
+          "metric_view_delivery_git_unavailable": "Das Git-Repository für die indirekte Auslieferung ist nicht verfügbar.",
+          "metric_view_delivery_write_failed": "Die Definition konnte nicht in das Git-Repository geschrieben werden.",
+          "metric_view_delivery_restore_failed": "Die Definition konnte nicht in das Git-Repository geschrieben werden, und diese Dateien konnten nicht wiederhergestellt werden: {{files}}.",
+          "metric_view_delivery_notification_failed": "Die Eigentümer konnten nicht benachrichtigt werden.",
+          "metric_view_delivery_no_recipient": "Niemand konnte benachrichtigt werden, die Anweisung auszuführen.",
+          "metric_view_delivery_failed": "Die Änderung konnte nicht ausgeliefert werden.",
+          "metric_view_linked_field_removed": "Das Feld {{field}} hat Konzeptverknüpfungen ({{links}}) und wird entfernt.",
+          "metric_view_source_not_checked": "Die Source {{source}} konnte nicht auf Zeilenfilter, Spaltenmasken und ABAC-Richtlinien geprüft werden."
+        }
+      }
+    }
+  },
+  "explorer": {
+    "title": "Asset-Explorer",
+    "subtitle": "Durchsuchen und verwalten Sie alle verwalteten Assets über {{types}} Typen hinweg ({{count}} Assets insgesamt)",
+    "assetTypes": "Asset-Typen",
+    "typesAcrossCategories": "{{types}} Typen über {{categories}} Kategorien",
+    "allAssets": "Alle Assets",
+    "assetsCount_one": "{{count}} Asset",
+    "assetsCount_other": "{{count}} Assets",
+    "schemaImporter": "Schema-Importer",
+    "importExport": "Import / Export",
+    "exportSelected": "{{count}} ausgewählte exportieren",
+    "addType": "{{type}} hinzufügen",
+    "deleteSelectedAssets": "Ausgewählte Assets löschen",
+    "adminRequired": "Admin-Zugriff erforderlich",
+    "deleteCountSelected": "{{count}} ausgewählte löschen",
+    "viewDetails": "Details anzeigen",
+    "previewMetadata": "Metadaten-Vorschau",
+    "inParent": "in {{parent}}",
+    "noAccessView": "Sie haben keinen Zugriff, um Assets anzuzeigen.",
+    "loadTypesError": "Asset-Typen konnten nicht geladen werden",
+    "errorLoadingAssets": "Fehler beim Laden der Assets",
+    "adminRequiredDelete": "Admin-Zugriff zum Löschen von Assets erforderlich",
+    "confirmBulkDelete_one": "Möchten Sie {{count}} Asset wirklich löschen? Diese Aktion kann nicht rückgängig gemacht werden.",
+    "confirmBulkDelete_other": "Möchten Sie {{count}} Assets wirklich löschen? Diese Aktion kann nicht rückgängig gemacht werden.",
+    "assetsDeletedTitle": "Assets gelöscht",
+    "deletedCount_one": "{{count}} Asset erfolgreich gelöscht.",
+    "deletedCount_other": "{{count}} Assets erfolgreich gelöscht.",
+    "someFailedTitle": "Einige Löschvorgänge sind fehlgeschlagen",
+    "failedCountDetail_one": "{{count}} Asset konnte nicht gelöscht werden: {{error}}",
+    "failedCountDetail_other": "{{count}} Assets konnten nicht gelöscht werden: {{error}}",
+    "categories": {
+      "data": "Daten-Assets",
+      "analytics": "Analytics",
+      "integration": "Integration",
+      "system": "Systeme",
+      "custom": "Benutzerdefiniert"
+    }
+  }
+}

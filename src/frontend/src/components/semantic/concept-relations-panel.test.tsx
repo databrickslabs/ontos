@@ -79,6 +79,24 @@ const sampleNeighbors = [
     stepIri: 'http://example.org/onto#someSubject',
     stepIsResource: true,
   },
+  // ontos:* governance metadata -- internal, must NOT appear as relations
+  // (this is what showed the confusing "version -> 1.0.0" / "status -> draft").
+  {
+    direction: 'outgoing',
+    predicate: 'http://ontos.app/ontology#version',
+    display: '1.0.0',
+    displayType: 'literal',
+    stepIri: null,
+    stepIsResource: false,
+  },
+  {
+    direction: 'outgoing',
+    predicate: 'http://ontos.app/ontology#status',
+    display: 'draft',
+    displayType: 'literal',
+    stepIri: null,
+    stepIsResource: false,
+  },
 ]
 
 describe('ConceptRelationsPanel', () => {
@@ -95,6 +113,26 @@ describe('ConceptRelationsPanel', () => {
     }
     return { ...render(<ConceptRelationsPanel {...props} />), props }
   }
+
+  it('announces a skeleton while the initial relation request is pending', async () => {
+    let resolveRequest: (value: { data: typeof sampleNeighbors }) => void
+    mockGet.mockReturnValue(
+      new Promise((resolve) => {
+        resolveRequest = resolve
+      }),
+    )
+
+    renderPanel()
+
+    expect(screen.getByTestId('concept-relations-loading')).toHaveAttribute('role', 'status')
+    expect(screen.getByText('semantic-models:relations.loading')).toHaveClass('sr-only')
+    expect(screen.queryByText(/No concept-to-concept relations/)).not.toBeInTheDocument()
+
+    resolveRequest!({ data: sampleNeighbors })
+    await waitFor(() => {
+      expect(screen.queryByTestId('concept-relations-loading')).not.toBeInTheDocument()
+    })
+  })
 
   it('renders only meaningful relations (drops rdf:type, label, predicate-direction)', async () => {
     renderPanel()
@@ -117,6 +155,9 @@ describe('ConceptRelationsPanel', () => {
     // Filtered ones are absent
     expect(screen.queryByText(/owl#Class/)).not.toBeInTheDocument()
     expect(screen.queryByText('Atmospheric Measurement')).not.toBeInTheDocument()
+    // ontos:* governance metadata is hidden (no raw "version 1.0.0"/"status draft" rows)
+    expect(screen.queryByText('1.0.0')).not.toBeInTheDocument()
+    expect(screen.queryByText('draft')).not.toBeInTheDocument()
   })
 
   it('shows total count and outgoing/incoming breakdown in the header', async () => {
@@ -149,7 +190,40 @@ describe('ConceptRelationsPanel', () => {
     mockGet.mockResolvedValue({ data: [] })
     renderPanel()
     await waitFor(() => {
-      expect(screen.getByText(/No relations found\./i)).toBeInTheDocument()
+      expect(screen.getByText(/No concept-to-concept relations yet/i)).toBeInTheDocument()
     })
+  })
+
+  it('shows prefLabel / rdfs:label instead of IRI local names (#1616)', async () => {
+    mockGet.mockResolvedValue({
+      data: [
+        {
+          direction: 'outgoing',
+          predicate: 'http://example.org/onto#containsSubstance',
+          predicateLabels: { rdfsLabel: { en: 'contains substance' } },
+          display: 'http://example.org/onto#BiogenicCarbon',
+          displayLabels: { prefLabel: { pt: 'Carbono biogenico' } },
+          displayType: 'resource',
+          stepIri: 'http://example.org/onto#BiogenicCarbon',
+          stepIsResource: true,
+        },
+        {
+          direction: 'outgoing',
+          predicate: 'http://example.org/onto#unlabelled',
+          display: 'http://example.org/onto#NoLabel',
+          displayType: 'resource',
+          stepIri: 'http://example.org/onto#NoLabel',
+          stepIsResource: true,
+        },
+      ],
+    })
+    renderPanel()
+
+    expect(await screen.findByText('Carbono biogenico')).toBeInTheDocument()
+    expect(screen.getByText('contains substance')).toBeInTheDocument()
+    expect(screen.queryByText('BiogenicCarbon')).not.toBeInTheDocument()
+    expect(screen.queryByText('containsSubstance')).not.toBeInTheDocument()
+    // No label: the local name is still the fallback
+    expect(screen.getByText('NoLabel')).toBeInTheDocument()
   })
 })

@@ -13,7 +13,24 @@ import json
 import uuid
 from fastapi.testclient import TestClient
 
+from src.db_models.data_domains import DataDomain
 from src.models.data_domains import DataDomainRead
+
+
+def seed_domain(db_session, name, parent=None):
+    """Store a domain row directly.
+
+    Creating a child through POST binds the parent id as a ``uuid.UUID`` to a
+    String column, which SQLite rejects (#1051); the GET routes are what these
+    tests exercise.
+    """
+    domain = DataDomain(
+        id=str(uuid.uuid4()), name=name, parent_id=parent.id if parent else None,
+        created_by="test@example.com",
+    )
+    db_session.add(domain)
+    db_session.flush()
+    return domain
 
 
 class TestDataDomainsRoutes:
@@ -153,7 +170,9 @@ class TestDataDomainsRoutes:
 
         # Assert
         assert response.status_code == 404
-        assert "not found" in response.json()["detail"].lower()
+        detail = response.json()["detail"]
+        assert detail["code"] == "domain_parent_not_found"
+        assert detail["params"]["parentId"] == sample_domain_data["parent_id"]
 
     def test_create_domain_validation_error(self, client):
         """Test that invalid data returns 422 validation error."""
@@ -221,35 +240,54 @@ class TestDataDomainsRoutes:
         # Assert
         assert response.status_code == 404
 
-    def test_get_domain_includes_hierarchy_info(self, client):
+    def test_get_domain_includes_hierarchy_info(self, client, db_session):
         """Test that domain includes parent and children information."""
         # Arrange - Create hierarchy
-        parent_response = client.post("/api/data-domains", json={
-            "name": "Parent Domain",
-        })
-        parent_id = parent_response.json()["id"]
-
-        client.post("/api/data-domains", json={
-            "name": "Child 1",
-            "parent_id": parent_id,
-        })
-
-        client.post("/api/data-domains", json={
-            "name": "Child 2",
-            "parent_id": parent_id,
-        })
+        parent = seed_domain(db_session, "Parent Domain")
+        child = seed_domain(db_session, "Child 1", parent)
+        seed_domain(db_session, "Child 2", parent)
 
         # Act - Get parent domain
-        response = client.get(f"/api/data-domains/{parent_id}")
+        response = client.get(f"/api/data-domains/{parent.id}")
 
         # Assert
+        assert response.status_code == 200
         data = response.json()
         assert data["children_count"] == 2
-        assert len(data["children_info"]) == 2
+        assert {c["name"] for c in data["children_info"]} == {"Child 1", "Child 2"}
+
+        child_data = client.get(f"/api/data-domains/{child.id}").json()
+        assert child_data["parent_id"] == parent.id
+        assert child_data["parent_name"] == "Parent Domain"
+        assert child_data["parent_info"]["name"] == "Parent Domain"
 
     # =================================================================
     # PUT /api/data-domains/{domain_id} - Update Domain
     # =================================================================
+
+    def test_create_domain_refuses_a_value_outside_the_tag_list_with_a_coded_422(self, client, db_session):
+        """A tag value outside possible_values answers 422 with a code, not a 500 (#1494)."""
+        from src.db_models.tags import TagDb
+        from src.repositories.tags_repository import tag_namespace_repo
+
+        namespace = tag_namespace_repo.get_or_create_default_namespace(db_session, user_email="test@example.com")
+        suffix = uuid.uuid4().hex[:8]
+        db_session.add(TagDb(
+            name=f"classification_{suffix}", namespace_id=namespace.id, status="active",
+            possible_values=["public", "confidential"],
+        ))
+        db_session.commit()
+
+        response = client.post("/api/data-domains", json={
+            "name": f"Refused {suffix}",
+            "tags": [{"tag_fqn": f"default/classification_{suffix}", "assigned_value": "secret"}],
+        })
+
+        assert response.status_code == 422
+        detail = response.json()["detail"]
+        assert detail["code"] == "tag_value_not_allowed"
+        assert detail["params"]["value"] == "secret"
+        assert detail["params"]["allowed"] == ["public", "confidential"]
 
     def test_update_domain_success(
         self, client, db_session, sample_domain_data, verify_audit_log
@@ -354,7 +392,73 @@ class TestDataDomainsRoutes:
 
         # Assert
         assert response.status_code == 400
-        assert "circular" in response.json()["detail"].lower()
+        assert response.json()["detail"]["code"] == "domain_parent_cycle"
+
+    def test_update_domain_own_parent_refused(self, client, sample_domain_data):
+        """A domain cannot be its own parent."""
+        domain_id = client.post("/api/data-domains", json=sample_domain_data).json()["id"]
+
+        response = client.put(f"/api/data-domains/{domain_id}", json={"parent_id": domain_id})
+
+        assert response.status_code == 400
+        assert response.json()["detail"]["code"] == "domain_parent_cycle"
+
+    def test_update_domain_deep_descendant_as_parent_refused(self, client):
+        """The whole ancestor chain is checked, not only the direct parent."""
+        ids = []
+        for name in ("Root", "Mid", "Leaf"):
+            body = {"name": name}
+            if ids:
+                body["parent_id"] = ids[-1]
+            ids.append(client.post("/api/data-domains", json=body).json()["id"])
+
+        response = client.put(f"/api/data-domains/{ids[0]}", json={"parent_id": ids[2]})
+
+        assert response.status_code == 400
+        assert response.json()["detail"]["code"] == "domain_parent_cycle"
+
+    @staticmethod
+    def _seed_stored_loop(db_session):
+        """A -> B -> A, written directly as older versions could store it (no check)."""
+        a = seed_domain(db_session, "Loop A")
+        b = seed_domain(db_session, "Loop B", parent=a)
+        a.parent_id = b.id
+        db_session.flush()
+        return a, b
+
+    def test_update_domain_parent_under_stored_loop_is_refused(self, client, db_session):
+        """A parent whose ancestors already loop is refused with a code, not walked forever."""
+        a, _ = self._seed_stored_loop(db_session)
+        other = seed_domain(db_session, "Outside")
+
+        response = client.put(f"/api/data-domains/{other.id}", json={"parent_id": a.id})
+
+        assert response.status_code == 409
+        detail = response.json()["detail"]
+        assert detail["code"] == "domain_hierarchy_cycle"
+        assert detail["params"]["parentId"] == a.id
+
+    def test_update_domain_under_stored_loop_keeps_unchanged_parent(self, client, db_session):
+        """Editing a domain whose parent is in a stored loop still works if the parent stays."""
+        a, _ = self._seed_stored_loop(db_session)
+        child = seed_domain(db_session, "Child", parent=a)
+
+        response = client.put(
+            f"/api/data-domains/{child.id}", json={"name": "Child 2", "parent_id": a.id}
+        )
+
+        assert response.status_code == 200
+        assert response.json()["name"] == "Child 2"
+
+    def test_update_domain_with_nonexistent_parent_is_404(self, client, sample_domain_data):
+        domain_id = client.post("/api/data-domains", json=sample_domain_data).json()["id"]
+
+        response = client.put(
+            f"/api/data-domains/{domain_id}", json={"parent_id": str(uuid.uuid4())}
+        )
+
+        assert response.status_code == 404
+        assert response.json()["detail"]["code"] == "domain_parent_not_found"
 
     def test_update_domain_requires_write_permission(
         self, client, mock_test_user, sample_domain_data
@@ -390,15 +494,17 @@ class TestDataDomainsRoutes:
         # Act
         response = client.delete(f"/api/data-domains/{domain_id}")
 
-        # Assert
-        assert response.status_code == 204
+        # Assert - the route answers 200 with the deleted domain
+        assert response.status_code == 200
+        assert response.json()["id"] == domain_id
+
+        # Verify audit log (before the 404 below: an error response rolls back
+        # the request session, which in this harness is the test's transaction)
+        verify_audit_log("data-domains", "DELETE", success=True)
 
         # Verify deletion
         get_response = client.get(f"/api/data-domains/{domain_id}")
         assert get_response.status_code == 404
-
-        # Verify audit log
-        verify_audit_log("data-domains", "DELETE", success=True)
 
     def test_delete_domain_not_found(self, client):
         """Test deleting non-existent domain returns 404."""
@@ -409,26 +515,29 @@ class TestDataDomainsRoutes:
         # Assert
         assert response.status_code == 404
 
-    def test_delete_domain_with_children_fails(self, client):
-        """Test that deleting domain with children fails."""
+    def test_delete_domain_cascades_to_children(self, client, db_session):
+        """Deleting a parent also deletes its children (cascade, see #520).
+
+        Deletion is only blocked when the domain or a descendant is an entity's
+        primary domain; children alone do not block it.
+        """
         # Arrange - Create parent with child
-        parent_response = client.post("/api/data-domains", json={
-            "name": "Parent",
-        })
-        parent_id = parent_response.json()["id"]
+        parent = seed_domain(db_session, "Parent")
+        child = seed_domain(db_session, "Child", parent)
+        parent_id, child_id = parent.id, child.id
 
-        client.post("/api/data-domains", json={
-            "name": "Child",
-            "parent_id": parent_id,
-        })
+        impact = client.get(f"/api/data-domains/{parent_id}/deletion-impact")
+        assert impact.status_code == 200
+        assert impact.json()["deletable"] is True
 
-        # Act - Try to delete parent
+        # Act - Delete parent
         response = client.delete(f"/api/data-domains/{parent_id}")
 
         # Assert
-        # Should fail or return specific status code
-        assert response.status_code in [400, 409]
-        assert "children" in response.json()["detail"].lower() or "child" in response.json()["detail"].lower()
+        assert response.status_code == 200
+        remaining = {d["id"] for d in client.get("/api/data-domains").json()}
+        assert parent_id not in remaining
+        assert child_id not in remaining
 
     def test_delete_domain_requires_admin_permission(
         self, client, mock_test_user, sample_domain_data
@@ -448,151 +557,83 @@ class TestDataDomainsRoutes:
         assert response.status_code == 403
 
     # =================================================================
-    # GET /api/data-domains/roots - Get Root Domains
+    # Hierarchy - read from GET /api/data-domains and GET /api/data-domains/{id}
+    # (the API has no /roots, /hierarchy, /path or /children routes)
     # =================================================================
 
-    def test_get_root_domains(self, client):
-        """Test GET /api/data-domains/roots returns only root domains."""
+    def test_get_root_domains(self, client, db_session):
+        """Root domains are the listed domains without a parent."""
         # Arrange - Create hierarchy
-        parent_response = client.post("/api/data-domains", json={
-            "name": "Parent",
-        })
-        parent_id = parent_response.json()["id"]
-
-        client.post("/api/data-domains", json={
-            "name": "Child",
-            "parent_id": parent_id,
-        })
-
-        client.post("/api/data-domains", json={
-            "name": "Another Root",
-        })
+        parent = seed_domain(db_session, "Parent")
+        seed_domain(db_session, "Child", parent)
+        seed_domain(db_session, "Another Root")
 
         # Act
-        response = client.get("/api/data-domains/roots")
+        response = client.get("/api/data-domains")
 
         # Assert
         assert response.status_code == 200
-        data = response.json()
-        assert len(data) == 2
-        names = [d["name"] for d in data]
-        assert "Parent" in names
-        assert "Another Root" in names
-        assert "Child" not in names
+        roots = {d["name"] for d in response.json() if d["parent_id"] is None}
+        assert roots == {"Parent", "Another Root"}
 
-    # =================================================================
-    # GET /api/data-domains/hierarchy - Get Domain Hierarchy
-    # =================================================================
-
-    def test_get_domain_hierarchy(self, client):
-        """Test GET /api/data-domains/hierarchy returns tree structure."""
+    def test_get_domain_hierarchy(self, client, db_session):
+        """The domain list carries the parent links that make up the tree."""
         # Arrange - Create multi-level hierarchy
-        root_response = client.post("/api/data-domains", json={
-            "name": "Root",
-        })
-        root_id = root_response.json()["id"]
-
-        child1_response = client.post("/api/data-domains", json={
-            "name": "Child 1",
-            "parent_id": root_id,
-        })
-        child1_id = child1_response.json()["id"]
-
-        client.post("/api/data-domains", json={
-            "name": "Grandchild",
-            "parent_id": child1_id,
-        })
-
-        client.post("/api/data-domains", json={
-            "name": "Child 2",
-            "parent_id": root_id,
-        })
+        root = seed_domain(db_session, "Root")
+        child1 = seed_domain(db_session, "Child 1", root)
+        seed_domain(db_session, "Grandchild", child1)
+        seed_domain(db_session, "Child 2", root)
 
         # Act
-        response = client.get("/api/data-domains/hierarchy")
+        response = client.get("/api/data-domains")
 
         # Assert
         assert response.status_code == 200
-        data = response.json()
-        assert isinstance(data, list)
-        # Should return hierarchical structure
+        by_id = {d["id"]: d for d in response.json()}
+        parent_of = {
+            d["name"]: by_id[d["parent_id"]]["name"] if d["parent_id"] else None
+            for d in by_id.values()
+        }
+        assert parent_of == {
+            "Root": None, "Child 1": "Root", "Child 2": "Root", "Grandchild": "Child 1",
+        }
+        assert by_id[root.id]["children_count"] == 2
 
-    # =================================================================
-    # GET /api/data-domains/{domain_id}/path - Get Domain Path
-    # =================================================================
-
-    def test_get_domain_path(self, client):
-        """Test GET /api/data-domains/{id}/path returns full path from root."""
+    def test_get_domain_path(self, client, db_session):
+        """Following parent_info from a domain gives its full path from the root."""
         # Arrange - Create hierarchy
-        root_response = client.post("/api/data-domains", json={
-            "name": "Root",
-        })
-        root_id = root_response.json()["id"]
+        root = seed_domain(db_session, "Root")
+        child = seed_domain(db_session, "Child", root)
+        grandchild = seed_domain(db_session, "Grandchild", child)
 
-        child_response = client.post("/api/data-domains", json={
-            "name": "Child",
-            "parent_id": root_id,
-        })
-        child_id = child_response.json()["id"]
-
-        grandchild_response = client.post("/api/data-domains", json={
-            "name": "Grandchild",
-            "parent_id": child_id,
-        })
-        grandchild_id = grandchild_response.json()["id"]
-
-        # Act
-        response = client.get(f"/api/data-domains/{grandchild_id}/path")
+        # Act - walk up from the grandchild
+        path = []
+        current = client.get(f"/api/data-domains/{grandchild.id}").json()
+        while True:
+            path.insert(0, current["name"])
+            if not current["parent_info"]:
+                break
+            current = client.get(f"/api/data-domains/{current['parent_info']['id']}").json()
 
         # Assert
-        assert response.status_code == 200
-        data = response.json()
-        assert isinstance(data, list)
-        assert len(data) == 3
-        assert data[0]["name"] == "Root"
-        assert data[1]["name"] == "Child"
-        assert data[2]["name"] == "Grandchild"
+        assert path == ["Root", "Child", "Grandchild"]
 
-    # =================================================================
-    # GET /api/data-domains/{domain_id}/children - Get Child Domains
-    # =================================================================
-
-    def test_get_child_domains(self, client):
-        """Test GET /api/data-domains/{id}/children returns direct children."""
+    def test_get_child_domains(self, client, db_session):
+        """children_info lists the direct children only."""
         # Arrange - Create parent with children
-        parent_response = client.post("/api/data-domains", json={
-            "name": "Parent",
-        })
-        parent_id = parent_response.json()["id"]
-
-        child1_response = client.post("/api/data-domains", json={
-            "name": "Child 1",
-            "parent_id": parent_id,
-        })
-        child1_id = child1_response.json()["id"]
-
-        client.post("/api/data-domains", json={
-            "name": "Child 2",
-            "parent_id": parent_id,
-        })
-
+        parent = seed_domain(db_session, "Parent")
+        child1 = seed_domain(db_session, "Child 1", parent)
+        seed_domain(db_session, "Child 2", parent)
         # Create grandchild (should not be included)
-        client.post("/api/data-domains", json={
-            "name": "Grandchild",
-            "parent_id": child1_id,
-        })
+        seed_domain(db_session, "Grandchild", child1)
 
         # Act
-        response = client.get(f"/api/data-domains/{parent_id}/children")
+        response = client.get(f"/api/data-domains/{parent.id}")
 
         # Assert
         assert response.status_code == 200
-        data = response.json()
-        assert len(data) == 2
-        names = [d["name"] for d in data]
-        assert "Child 1" in names
-        assert "Child 2" in names
-        assert "Grandchild" not in names  # Only direct children
+        names = {d["name"] for d in response.json()["children_info"]}
+        assert names == {"Child 1", "Child 2"}  # Only direct children
 
     # =================================================================
     # Error Scenarios

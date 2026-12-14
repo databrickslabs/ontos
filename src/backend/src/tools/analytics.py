@@ -7,9 +7,10 @@ and exploring Unity Catalog schemas.
 
 from typing import Any, Dict, Optional
 
+from src.common.features import FeatureAccessLevel
 from src.common.logging import get_logger
 from src.common.sql_validator import SQLValidator, validate_and_prepare_query
-from src.tools.base import BaseTool, ToolContext, ToolResult
+from src.tools.base import BaseTool, ToolContext, ToolResult, tool_failure
 
 logger = get_logger(__name__)
 
@@ -28,6 +29,10 @@ class GetTableSchemaTool(BaseTool):
     }
     required_params = ["table_fqn"]
     required_scope = "analytics:read"
+    # Same level as the Catalog Commander routes (GET /api/catalogs/...); the tool
+    # reads Unity Catalog as the user, so an API key alone is refused.
+    required_permission = ("catalog-commander", FeatureAccessLevel.READ_ONLY)
+    requires_user_identity = True
     
     def __init__(self):
         self._sql_validator = SQLValidator(max_row_limit=1000)
@@ -75,10 +80,9 @@ class GetTableSchemaTool(BaseTool):
             )
             
         except Exception as e:
-            logger.error(f"[get_table_schema] FAILED for {table_fqn}: {type(e).__name__}: {e}", exc_info=True)
-            return ToolResult(
+                        return ToolResult(
                 success=False,
-                error=f"{type(e).__name__}: {str(e)}",
+                **tool_failure(f"get_table_schema {table_fqn}", e),
                 data={"table_fqn": table_fqn}
             )
 
@@ -101,6 +105,10 @@ class ExecuteAnalyticsQueryTool(BaseTool):
     }
     required_params = ["sql", "explanation"]
     required_scope = "analytics:read"
+    # Same level as the Catalog Commander routes (GET /api/catalogs/...); the tool
+    # reads Unity Catalog as the user, so an API key alone is refused.
+    required_permission = ("catalog-commander", FeatureAccessLevel.READ_ONLY)
+    requires_user_identity = True
     
     async def execute(
         self,
@@ -176,8 +184,7 @@ class ExecuteAnalyticsQueryTool(BaseTool):
             )
             
         except Exception as e:
-            logger.error(f"[execute_analytics_query] FAILED: {type(e).__name__}: {e}", exc_info=True)
-            return ToolResult(success=False, error=f"{type(e).__name__}: {str(e)}")
+            return ToolResult(success=False, **tool_failure("execute_analytics_query", e))
 
 
 class ExploreCatalogSchemaTool(BaseTool):
@@ -202,6 +209,10 @@ class ExploreCatalogSchemaTool(BaseTool):
     }
     required_params = ["catalog", "schema"]
     required_scope = "analytics:read"
+    # Same level as the Catalog Commander routes (GET /api/catalogs/...); the tool
+    # reads Unity Catalog as the user, so an API key alone is refused.
+    required_permission = ("catalog-commander", FeatureAccessLevel.READ_ONLY)
+    requires_user_identity = True
     
     async def execute(
         self,
@@ -284,10 +295,9 @@ class ExploreCatalogSchemaTool(BaseTool):
             )
             
         except Exception as e:
-            logger.error(f"[explore_catalog_schema] FAILED for {catalog}.{schema}: {type(e).__name__}: {e}", exc_info=True)
-            return ToolResult(
+                        return ToolResult(
                 success=False,
-                error=f"{type(e).__name__}: {str(e)}",
+                **tool_failure(f"explore_catalog_schema {catalog}.{schema}", e),
                 data={"catalog": catalog, "schema": schema}
             )
 

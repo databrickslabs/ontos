@@ -1,4 +1,7 @@
 import { useState, useEffect } from 'react';
+import { useTranslation } from 'react-i18next';
+import { Link } from 'react-router-dom';
+import { appEntityAssetLink } from '@/lib/app-entity-asset';
 import { Button } from '@/components/ui/button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from '@/components/ui/textarea';
@@ -6,12 +9,14 @@ import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
 import { Loader2, AlertCircle, SparklesIcon } from 'lucide-react';
 import { useApi } from '@/hooks/use-api';
+import { serverErrorText, USER_TOKEN_REQUIRED_CODE } from '@/lib/server-error-text';
 import { useToast } from "@/hooks/use-toast";
 import {
     ReviewedAsset,
     ReviewedAssetStatus,
     AssetType,
     AssetDefinition,
+    MetricViewDefinition,
     TablePreview,
     ReviewedAssetUpdate,
     AssetAnalysisResponse
@@ -24,15 +29,22 @@ import { RelativeDate } from '@/components/common/relative-date';
 import { PrismAsyncLight as SyntaxHighlighterBase } from 'react-syntax-highlighter';
 import sql from 'react-syntax-highlighter/dist/esm/languages/prism/sql';
 import python from 'react-syntax-highlighter/dist/esm/languages/prism/python';
+import scala from 'react-syntax-highlighter/dist/esm/languages/prism/scala';
+import r from 'react-syntax-highlighter/dist/esm/languages/prism/r';
 import { oneLight } from 'react-syntax-highlighter/dist/esm/styles/prism';
 import ReactMarkdown from 'react-markdown';
 import LLMConsentDialog, { hasLLMConsent } from '@/components/common/llm-consent-dialog';
 import MdmMatchReview from '@/components/mdm/mdm-match-review';
 import TermMappingSuggestionReview from '@/components/term-mapping/suggestion-review';
+import MetricViewDefinitionPanel from '@/components/data-asset-reviews/metric-view-definition';
 
 // Register languages (using base import which has the static method)
 SyntaxHighlighterBase.registerLanguage('sql', sql);
 SyntaxHighlighterBase.registerLanguage('python', python);
+SyntaxHighlighterBase.registerLanguage('scala', scala);
+SyntaxHighlighterBase.registerLanguage('r', r);
+// Languages a reported definition language may be highlighted in; others fall back
+const HIGHLIGHTED_LANGUAGES = new Set(['sql', 'python', 'scala', 'r']);
 
 // Type workaround for react-syntax-highlighter compatibility with React 18
 const SyntaxHighlighter = SyntaxHighlighterBase as React.ComponentType<any>;
@@ -48,8 +60,23 @@ interface AssetReviewEditorProps {
     totalCount?: number; // Total assets in review
 }
 
+// Notices the backend sends as `notice_code`: the i18n key under
+// `editor.aiNotices`, and whether the notice replaces the summary text.
+const AI_NOTICES: Record<string, { key: string; replacesSummary: boolean }> = {
+    llm_analysis_refused: { key: 'analysisRefused', replacesSummary: false },
+    // The refusal itself is never shown: it can quote the security-check prompt
+    llm_safety_check_refused: { key: 'safetyCheckRefused', replacesSummary: true },
+};
+
 // Helper function to check API response
-const checkApiResponse = <T,>(response: { data?: T | { detail?: string }, error?: string | null | undefined }, name: string): T => {
+const checkApiResponse = <T,>(
+    response: { data?: T | { detail?: string }, error?: string | null, errorCode?: string | null },
+    name: string,
+): T => {
+    // A missing user token is already in the user's language: show it as is
+    if (response.error && response.errorCode === USER_TOKEN_REQUIRED_CODE) {
+        throw new Error(response.error);
+    }
     if (response.error) throw new Error(`${name} fetch failed: ${response.error}`);
     if (response.data && typeof response.data === 'object' && 'detail' in response.data && typeof response.data.detail === 'string') {
         throw new Error(`${name} fetch failed: ${response.data.detail}`);
@@ -71,12 +98,16 @@ export default function AssetReviewEditor({
     currentIndex,
     totalCount,
 }: AssetReviewEditorProps) {
+    const { t } = useTranslation(['data-asset-reviews', 'common']);
     const { get, put, post } = api;
     const { toast } = useToast();
 
     // Content State
     const [definition, setDefinition] = useState<AssetDefinition | null>(null);
+    // Language the backend reports for the definition (sql, python, scala, r)
+    const [definitionLanguage, setDefinitionLanguage] = useState<string | null>(null);
     const [preview, setPreview] = useState<TablePreview | null>(null);
+    const [metricView, setMetricView] = useState<MetricViewDefinition | null>(null);
     const [isLoadingContent, setIsLoadingContent] = useState(false);
     const [contentError, setContentError] = useState<string | null>(null);
 
@@ -113,11 +144,15 @@ export default function AssetReviewEditor({
 
     // Fetch content based on asset type
     useEffect(() => {
+        // A slower fetch for an asset the reviewer has since left must not overwrite the current one
+        let current = true;
         const fetchContent = async () => {
             setIsLoadingContent(true);
             setContentError(null);
             setDefinition(null);
+            setDefinitionLanguage(null);
             setPreview(null);
+            setMetricView(null);
             setAnalysisResult(null); // Reset analysis when asset changes
             setAnalysisError(null);
 
@@ -125,26 +160,37 @@ export default function AssetReviewEditor({
                 if (asset.asset_type === AssetType.VIEW || asset.asset_type === AssetType.FUNCTION || asset.asset_type === AssetType.NOTEBOOK) {
                     const response = await fetch(`/api/data-asset-reviews/${requestId}/assets/${asset.id}/definition`);
                     if (!response.ok) {
-                        const errorText = await response.text();
-                        throw new Error(errorText || `Failed to fetch definition (${response.status})`);
+                        const errorBody = await response.text();
+                        const errorText = serverErrorText(errorBody) ?? errorBody;
+                        throw new Error(errorText || t('data-asset-reviews:editor.messages.fetchDefinitionFailed', { status: response.status }));
                     }
                     const textDefinition = await response.text();
+                    if (!current) return;
                     setDefinition(textDefinition);
+                    setDefinitionLanguage(response.headers.get('X-Definition-Language'));
+                } else if (asset.asset_type === AssetType.METRIC) {
+                    // A metric view: its source, dimensions and measures
+                    const response = await get<MetricViewDefinition>(`/api/data-asset-reviews/${requestId}/assets/${asset.id}/metric-view`);
+                    if (!current) return;
+                    setMetricView(checkApiResponse(response, 'Metric View Definition'));
                 } else if (asset.asset_type === AssetType.TABLE) {
                     // Fetch table preview
                     const response = await get<TablePreview>(`/api/data-asset-reviews/${requestId}/assets/${asset.id}/preview?limit=50`);
+                    if (!current) return;
                     const previewData = checkApiResponse(response, 'Table Preview');
                     setPreview(previewData);
                 }
             } catch (err: any) {
+                if (!current) return;
                 console.error('Error fetching asset content:', err);
-                setContentError(err.message || 'Failed to load asset content');
+                setContentError(err.message || t('data-asset-reviews:editor.messages.loadContentFailed'));
             } finally {
-                setIsLoadingContent(false);
+                if (current) setIsLoadingContent(false);
             }
         };
 
         fetchContent();
+        return () => { current = false; };
     }, [requestId, asset.id, asset.asset_type, get]); // Re-fetch if asset changes
 
     const handleSaveReview = async () => {
@@ -158,11 +204,11 @@ export default function AssetReviewEditor({
         try {
             const response = await put<ReviewedAsset>(`/api/data-asset-reviews/${requestId}/assets/${asset.id}/status`, payload);
             const updatedAsset = checkApiResponse(response, 'Update Asset Status');
-            toast({ title: 'Success', description: `Review for ${asset.asset_fqn} saved.` });
+            toast({ title: t('common:toast.success'), description: t('data-asset-reviews:editor.messages.reviewSaved', { fqn: asset.asset_fqn }) });
             onReviewSave(updatedAsset);
         } catch (err: any) {
             // Display error related to saving the review, not to be confused with contentError
-            toast({ title: 'Error Saving Review', description: `Failed to save review: ${err.message}`, variant: 'destructive' });
+            toast({ title: t('data-asset-reviews:editor.messages.saveErrorTitle'), description: t('data-asset-reviews:editor.messages.saveError', { error: err.message }), variant: 'destructive' });
         } finally {
             setIsSaving(false);
         }
@@ -172,8 +218,8 @@ export default function AssetReviewEditor({
         // Check if LLM is enabled
         if (!llmConfig || !llmConfig.enabled) {
             toast({
-                title: 'AI Features Disabled',
-                description: 'AI-powered analysis is currently disabled in settings.',
+                title: t('data-asset-reviews:editor.messages.aiDisabledTitle'),
+                description: t('data-asset-reviews:editor.messages.aiDisabled'),
                 variant: 'destructive'
             });
             return;
@@ -202,26 +248,39 @@ export default function AssetReviewEditor({
             );
             const result = checkApiResponse(response, 'AI Analysis');
             setAnalysisResult(result);
-            toast({ title: 'AI Analysis Complete', description: 'Review summary generated.' });
+            toast({ title: t('data-asset-reviews:editor.messages.aiCompleteTitle'), description: t('data-asset-reviews:editor.messages.aiComplete') });
         } catch (err: any) {
-            setAnalysisError(err.message || 'Failed to perform AI analysis.');
-            toast({ title: 'AI Analysis Error', description: err.message, variant: 'destructive' });
+            setAnalysisError(err.message || t('data-asset-reviews:editor.messages.aiFailed'));
+            toast({ title: t('data-asset-reviews:editor.messages.aiErrorTitle'), description: err.message, variant: 'destructive' });
         } finally {
             setIsAnalyzing(false);
         }
     };
+
+    const analysisNotice = analysisResult?.notice_code
+        ? AI_NOTICES[analysisResult.notice_code]
+        : undefined;
+    const analysisNoticeText = analysisNotice
+        ? t(`data-asset-reviews:editor.aiNotices.${analysisNotice.key}`)
+        : null;
+    const showSummary = !analysisNotice?.replacesSummary;
 
     // --- Render Content --- //
     const renderAssetContent = () => {
         if (isLoadingContent) {
             return <div className="flex justify-center items-center h-40"><Loader2 className="h-8 w-8 animate-spin text-primary" /></div>;
         }
-        if (contentError && !definition && !preview) { 
+        if (contentError && !definition && !preview && !metricView) { 
              return <Alert variant="destructive"><AlertCircle className="h-4 w-4" /><AlertDescription>{contentError}</AlertDescription></Alert>;
         }
 
+        if (metricView !== null) {
+            return <MetricViewDefinitionPanel definition={metricView} />;
+        }
+
         if (definition !== null) {
-            const language = (asset.asset_type === AssetType.FUNCTION || asset.asset_type === AssetType.NOTEBOOK) ? 'python' : 'sql';
+            const language = (definitionLanguage && HIGHLIGHTED_LANGUAGES.has(definitionLanguage) ? definitionLanguage : null)
+                ?? ((asset.asset_type === AssetType.FUNCTION || asset.asset_type === AssetType.NOTEBOOK) ? 'python' : 'sql');
             return (
                 <div className="border rounded text-sm"> 
                     <SyntaxHighlighter
@@ -259,10 +318,24 @@ export default function AssetReviewEditor({
         }
 
         if (asset.asset_type === AssetType.MODEL) {
-            return <p className="text-sm text-muted-foreground">Model review details not yet implemented.</p>;
+            return <p className="text-sm text-muted-foreground">{t('data-asset-reviews:editor.modelReviewNotImplemented')}</p>;
         }
 
-        return <p className="text-sm text-muted-foreground">No preview or definition available for this asset type, or content is still loading.</p>;
+        // A data product or contract is reviewed on its own page
+        const entityLink = appEntityAssetLink(asset);
+        if (entityLink) {
+            return (
+                <Button asChild variant="outline" size="sm">
+                    <Link to={entityLink}>
+                        {asset.asset_type === AssetType.DATA_PRODUCT
+                            ? t('data-asset-reviews:editor.openDataProduct')
+                            : t('data-asset-reviews:editor.openDataContract')}
+                    </Link>
+                </Button>
+            );
+        }
+
+        return <p className="text-sm text-muted-foreground">{t('data-asset-reviews:editor.noPreviewAvailable')}</p>;
     };
 
     // Handle MDM Match assets with specialized component
@@ -323,28 +396,28 @@ export default function AssetReviewEditor({
         <div className="px-1 pb-1">
              {/* Asset Details */}
              <div>
-                 <h4 className="font-medium text-lg mb-2">Asset Details</h4>
-                 <p className="text-sm"><span className="font-semibold">FQN:</span> <span className="font-mono text-xs">{asset.asset_fqn}</span></p>
-                 <p className="text-sm"><span className="font-semibold">Type:</span> <Badge variant="secondary">{asset.asset_type}</Badge></p>
+                 <h4 className="font-medium text-lg mb-2">{t('data-asset-reviews:editor.assetDetails')}</h4>
+                 <p className="text-sm"><span className="font-semibold">{t('data-asset-reviews:editor.fqnLabel')}</span> <span className="font-mono text-xs">{asset.asset_fqn}</span></p>
+                 <p className="text-sm"><span className="font-semibold">{t('data-asset-reviews:editor.typeLabel')}</span> <Badge variant="secondary">{asset.asset_type}</Badge></p>
              </div>
 
             {/* Content Viewer */}
             <div className="space-y-2 mt-6">
-                 <h4 className="font-medium text-lg">Content Preview / Definition</h4>
+                 <h4 className="font-medium text-lg">{t('data-asset-reviews:editor.contentPreview')}</h4>
                 {renderAssetContent()}
             </div>
 
             {/* Review Form */}
             <div className="space-y-3 mt-6 border-t">
-                <h4 className="font-medium text-lg">Your Review</h4>
+                <h4 className="font-medium text-lg">{t('data-asset-reviews:editor.yourReview')}</h4>
                 <div className="grid grid-cols-4 items-center gap-4">
-                    <Label htmlFor="asset-status" className="text-right">Status *</Label>
+                    <Label htmlFor="asset-status" className="text-right">{t('data-asset-reviews:editor.statusLabel')}</Label>
                      <Select
                         value={currentStatus}
                         onValueChange={(value) => setCurrentStatus(value as ReviewedAssetStatus)}
                     >
                         <SelectTrigger id="asset-status" className="col-span-3">
-                            <SelectValue placeholder="Set status" />
+                            <SelectValue placeholder={t('data-asset-reviews:editor.statusPlaceholder')} />
                         </SelectTrigger>
                         <SelectContent>
                             {Object.values(ReviewedAssetStatus).map((status) => (
@@ -354,12 +427,12 @@ export default function AssetReviewEditor({
                     </Select>
                 </div>
                  <div className="grid grid-cols-4 items-start gap-4">
-                    <Label htmlFor="comments" className="text-right pt-2">Comments</Label>
+                    <Label htmlFor="comments" className="text-right pt-2">{t('data-asset-reviews:details.comments')}</Label>
                     <Textarea
                         id="comments"
                         value={comments}
                         onChange={(e) => setComments(e.target.value)}
-                        placeholder="Add your review comments here..."
+                        placeholder={t('data-asset-reviews:editor.commentsPlaceholder')}
                         className="col-span-3 min-h-[80px]"
                     />
                 </div>
@@ -372,14 +445,14 @@ export default function AssetReviewEditor({
                  {/* Save button is added here, within the form section */}
                  <div className="flex justify-end pt-2">
                      <Button onClick={handleSaveReview} disabled={isSaving}>
-                        {isSaving && <Loader2 className="mr-2 h-4 w-4 animate-spin" />} Save Review
+                        {isSaving && <Loader2 className="mr-2 h-4 w-4 animate-spin" />} {t('data-asset-reviews:editor.saveReview')}
                      </Button>
                  </div>
             </div>
             {/* Button for automated checks (placeholder) */}
              {asset.asset_type === AssetType.TABLE && (
                  <div className="pt-4 border-t">
-                    <Button variant="outline" disabled>Run Automated Checks (Not Implemented)</Button>
+                    <Button variant="outline" disabled>{t('data-asset-reviews:editor.runAutomatedChecks')}</Button>
                 </div>
              )}
 
@@ -387,15 +460,15 @@ export default function AssetReviewEditor({
             {llmConfig && llmConfig.enabled && (asset.asset_type === AssetType.VIEW || asset.asset_type === AssetType.FUNCTION || asset.asset_type === AssetType.NOTEBOOK) && (
                 <div className="mt-6 border-t space-y-3">
                     <h4 className="font-medium text-lg flex items-center">
-                        <SparklesIcon className="w-5 h-5 mr-2 text-purple-500" /> AI Assisted Review
+                        <SparklesIcon className="w-5 h-5 mr-2 text-purple-500" /> {t('data-asset-reviews:editor.aiAssistedReview')}
                     </h4>
                     <Button
                         onClick={handleAiAnalysisClick}
                         disabled={isAnalyzing || isLoadingContent || !definition}
-                        title={!definition && !isLoadingContent ? "Asset content (definition) must be loaded to run AI analysis." : ""}
+                        title={!definition && !isLoadingContent ? t('data-asset-reviews:editor.aiContentRequired') : ""}
                     >
                         {isAnalyzing && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-                        {analysisResult ? 'Re-run AI Analysis' : 'Run AI Analysis'}
+                        {analysisResult ? t('data-asset-reviews:editor.rerunAiAnalysis') : t('data-asset-reviews:editor.runAiAnalysis')}
                     </Button>
                     {analysisError && (
                         <Alert variant="destructive">
@@ -407,19 +480,24 @@ export default function AssetReviewEditor({
                         <Card className="mt-2">
                             <CardHeader className="pb-2">
                                 <CardTitle className="text-base">
-                                    AI Analysis Summary
+                                    {t('data-asset-reviews:editor.aiAnalysisSummary')}
                                     {!analysisResult.phase1_passed && (
-                                        <Badge variant="destructive" className="ml-2">Security Warning</Badge>
+                                        <Badge variant="destructive" className="ml-2">{t('data-asset-reviews:editor.securityWarning')}</Badge>
                                     )}
                                 </CardTitle>
                                 <p className="text-xs text-muted-foreground">
-                                    Model: {analysisResult.model_used || 'N/A'} |
-                                    Generated: <RelativeDate date={analysisResult.timestamp} />
+                                    {t('data-asset-reviews:editor.modelLabel')}: {analysisResult.model_used || t('common:states.notAvailable')} |
+                                    {t('data-asset-reviews:editor.generatedLabel')}: <RelativeDate date={analysisResult.timestamp} />
                                 </p>
                             </CardHeader>
                             <CardContent>
+                                {analysisNoticeText && (
+                                    <p className="mb-2 text-sm text-muted-foreground">
+                                        {analysisNoticeText}
+                                    </p>
+                                )}
                                 {/* Render as plain text if security check failed */}
-                                {!analysisResult.render_as_markdown ? (
+                                {!showSummary ? null : !analysisResult.render_as_markdown ? (
                                     <div className="p-3 bg-muted rounded-md font-mono text-xs whitespace-pre-wrap">
                                         {analysisResult.analysis_summary}
                                     </div>

@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta
+from datetime import timedelta
 from pathlib import Path
 from typing import Dict, List, Optional, Any
 import json
@@ -14,7 +14,9 @@ from databricks.sdk.service import jobs, compute
 from databricks.sdk.service.jobs import RunLifeCycleState, RunResultState
 from sqlalchemy.orm import Session
 
+from src.common.timestamps import utc_now
 from src.common.logging import get_logger
+from src.common.thread_session import ThreadBoundDb
 from src import __version__
 from src.repositories.workflow_installations_repository import workflow_installation_repo
 from src.repositories.workflow_job_runs_repository import workflow_job_run_repo
@@ -25,7 +27,74 @@ from src.models.workflow_configurations import WorkflowParameterDefinition, Work
 logger = get_logger(__name__)
 
 
-class JobsManager:
+def add_missing_mapped_entries(
+    configuration: Dict[str, Any], definitions: List[WorkflowParameterDefinition]
+) -> Dict[str, Any]:
+    """Add the YAML default entries with a ``mapping`` id that a saved list lacks.
+
+    A ``tag_sync_configs`` default entry with a ``mapping`` id (for example the
+    ``lifecycle_status`` entries of ``uc_tag_sync``) is a named mapping: a saved list
+    that has no entry with the same ``entity_type`` and ``mapping`` gets a copy of the
+    default appended. So a configuration saved before the mapping existed gets it
+    without a manual edit; an entry kept but disabled stays disabled. Entries without
+    a ``mapping`` id are never added. Returns a new dict; the input isn't changed.
+    """
+    result = dict(configuration)
+    for definition in definitions:
+        if definition.type != 'tag_sync_configs' or not isinstance(definition.default, list):
+            continue
+        saved = result.get(definition.name)
+        if not isinstance(saved, list):
+            continue
+        present = {
+            (entry.get('entity_type'), entry.get('mapping'))
+            for entry in saved
+            if isinstance(entry, dict) and entry.get('mapping')
+        }
+        missing = [
+            dict(entry) for entry in definition.default
+            if isinstance(entry, dict) and entry.get('mapping')
+            and (entry.get('entity_type'), entry.get('mapping')) not in present
+        ]
+        if missing:
+            result[definition.name] = [*saved, *missing]
+    return result
+
+
+
+# Task arguments of the LLM job parameters (a job installed before them lacks them)
+LLM_TASK_ARGUMENTS = ['--llm_enabled', '--llm_endpoint', '--llm_check_max_calls_per_run']
+# sync_installed_workflow: the installed job's tasks don't match its definition
+JOB_SHAPE_UNEXPECTED = 'job_shape_unexpected'
+
+
+def _task_arguments(wf_def: Dict[str, Any], flags: List[str]) -> Dict[str, List[tuple]]:
+    """Per task key, the (flag, value) pairs of ``flags`` in the definition's Python tasks."""
+    found: Dict[str, List[tuple]] = {}
+    for task in wf_def.get('tasks') or []:
+        args = ((task or {}).get('spark_python_task') or {}).get('parameters') or []
+        pairs = [
+            (args[i], args[i + 1]) for i in range(len(args) - 1) if args[i] in flags
+        ]
+        if pairs:
+            found[task.get('task_key')] = pairs
+    return found
+
+
+def _llm_job_parameters(settings: Any) -> Dict[str, str]:
+    """The LLM settings a job needs, as job parameters (the job sets them as env vars).
+
+    An empty value keeps the job's own env: the call budget is sent only when the
+    app's settings have one (``COMPLIANCE_LLM_CHECK_MAX_CALLS_PER_RUN``, #1486).
+    """
+    budget = getattr(settings, 'COMPLIANCE_LLM_CHECK_MAX_CALLS_PER_RUN', None)
+    return {
+        'llm_enabled': 'true' if getattr(settings, 'LLM_ENABLED', False) else 'false',
+        'llm_endpoint': str(getattr(settings, 'LLM_ENDPOINT', None) or ''),
+        'llm_check_max_calls_per_run': '' if budget is None else str(budget),
+    }
+
+class JobsManager(ThreadBoundDb):
     def __init__(self, db: Session, ws_client: WorkspaceClient, *, workflows_root: Optional[Path] = None, notifications_manager=None, settings=None, workspace_deployer=None):
         self._db = db
         self._client = ws_client
@@ -69,12 +138,21 @@ class JobsManager:
         # Sort by name alphabetically
         return sorted(items, key=lambda x: x["name"].lower())
 
-    def install_workflow(self, workflow_id: str, *, job_cluster_id: Optional[str] = None) -> int:
-        # Deploy workflow code to workspace if deployer is configured
+    def _deploy_workflow_code(self, workflow_id: str, wf_def: Dict[str, Any]) -> None:
+        """Deploy the workflow's code to the workspace if a deployer is configured."""
         if self._workspace_deployer:
             workflow_dir = self._workflows_root / workflow_id
             if workflow_dir.exists():
-                self._workspace_deployer.deploy_workflow(workflow_id, workflow_dir)
+                python_package_dir = (
+                    self._workflows_root.parent
+                    if wf_def.get('deploy_backend_source')
+                    else None
+                )
+                self._workspace_deployer.deploy_workflow(
+                    workflow_id,
+                    workflow_dir,
+                    python_package_dir=python_package_dir,
+                )
                 logger.info(f"Deployed workflow '{workflow_id}' to workspace")
         elif self._settings and self._settings.WORKSPACE_DEPLOYMENT_PATH:
             logger.error(
@@ -83,7 +161,9 @@ class JobsManager:
                 f"The job will be created but will fail at runtime."
             )
 
+    def install_workflow(self, workflow_id: str, *, job_cluster_id: Optional[str] = None) -> int:
         wf_def = self._get_workflow_definition(workflow_id, job_cluster_id=job_cluster_id)
+        self._deploy_workflow_code(workflow_id, wf_def)
 
         # Build job settings kwargs from workflow definition
         tasks = self._build_tasks_from_definition(wf_def)
@@ -158,15 +238,9 @@ class JobsManager:
             job_settings_kwargs['continuous'] = jobs.Continuous(pause_status=jobs.PauseStatus.UNPAUSED)
 
         if 'parameters' in wf_def:
-            params = wf_def['parameters']
-            if isinstance(params, dict):
-                # Convert dict to list of JobParameter objects with default values
-                job_settings_kwargs['parameters'] = [
-                    jobs.JobParameter(name=key, default=str(value))
-                    for key, value in params.items()
-                ]
-            else:
-                job_settings_kwargs['parameters'] = params
+            job_settings_kwargs['parameters'] = self._build_persisted_job_parameters(
+                workflow_id, wf_def
+            )
 
         if 'tags' in wf_def:
             job_settings_kwargs['tags'] = wf_def['tags']
@@ -199,14 +273,15 @@ class JobsManager:
                 # Use host as workspace identifier since DATABRICKS_WORKSPACE_ID doesn't exist
                 workspace_id = self._settings.DATABRICKS_HOST
 
+            now = utc_now()
             installation = WorkflowInstallation(
                 workflow_id=workflow_id,
                 name=wf_def.get('name', workflow_id),
                 job_id=job_id,
                 workspace_id=workspace_id,
                 status='installed',
-                installed_at=datetime.utcnow(),
-                updated_at=datetime.utcnow()
+                installed_at=now,
+                updated_at=now
             )
             workflow_installation_repo.create(self._db, obj_in=installation)
             self._db.commit()
@@ -214,12 +289,24 @@ class JobsManager:
             # Wake the polling thread: it may have parked itself after confirming
             # zero installations. None forces a DB re-check on the next cycle.
             self._has_installations = None
+            self._mark_enable_requests_handled(workflow_id)
         except Exception as e:
             logger.error(f"Failed to persist installation record for workflow '{workflow_id}': {e}")
             self._db.rollback()
             # Don't fail the installation if DB persist fails, but log it
 
         return job_id
+
+    def _mark_enable_requests_handled(self, workflow_id: str) -> None:
+        """Installing the job decides the users' requests to enable it: the ``handled``
+        marker takes them out of My actions and lets a later ask through the dedup once the
+        job is removed again (#1527 review). The handle path commits, and rolls back and
+        logs on an error, so it never fails the installation."""
+        if not self._notifications_manager:
+            return
+        self._notifications_manager.handle_actionable_notification(
+            self._db, 'handle_job_enable_request', {'workflow_id': workflow_id},
+        )
 
     def update_workflow(self, workflow_id: str, job_id: int, *, job_cluster_id: Optional[str] = None) -> None:
         wf_def = self._get_workflow_definition(workflow_id, job_cluster_id=job_cluster_id)
@@ -276,15 +363,9 @@ class JobsManager:
             job_settings.continuous = jobs.Continuous(pause_status=jobs.PauseStatus.UNPAUSED)
         
         if 'parameters' in wf_def:
-            params = wf_def['parameters']
-            if isinstance(params, dict):
-                # Convert dict to list of JobParameter objects with default values
-                job_settings.parameters = [
-                    jobs.JobParameter(name=key, default=str(value))
-                    for key, value in params.items()
-                ]
-            else:
-                job_settings.parameters = params
+            job_settings.parameters = self._build_persisted_job_parameters(
+                workflow_id, wf_def
+            )
         
         if 'tags' in wf_def:
             job_settings.tags = wf_def['tags']
@@ -423,9 +504,17 @@ class JobsManager:
             workflow_id: Workflow identifier
             
         Returns:
-            Configuration dict or None if not found
+            Configuration dict or None if not found. Named mappings of the YAML defaults
+            that the saved configuration lacks are added (see add_missing_mapped_entries).
         """
-        return workflow_configuration_repo.get_configuration_dict(self._db, workflow_id=workflow_id)
+        saved = workflow_configuration_repo.get_configuration_dict(
+            self._db, workflow_id=workflow_id
+        )
+        if saved is None:
+            return None
+        return add_missing_mapped_entries(
+            saved, self.get_workflow_parameter_definitions(workflow_id)
+        )
     
     def update_workflow_configuration(self, workflow_id: str, configuration: Dict[str, Any]) -> WorkflowConfiguration:
         """Update workflow configuration in database.
@@ -443,10 +532,120 @@ class JobsManager:
             configuration=configuration
         )
         self._db.commit()
+
+        self.refresh_installed_job_parameters(workflow_id)
         
         # Return as Pydantic model
         config_dict = workflow_configuration_repo.get_configuration_dict(self._db, workflow_id=workflow_id)
         return WorkflowConfiguration(workflow_id=workflow_id, configuration=config_dict or {})
+
+    def refresh_installed_job_parameters(self, workflow_id: str) -> bool:
+        """Write the effective parameters into the installed job's defaults.
+
+        A Databricks schedule starts the job directly and therefore does not pass
+        through run_job(), where Ontos normally injects saved configuration and
+        app parameters. Keeping the installed job defaults in sync gives scheduled
+        runs the same effective parameters as manual runs. Returns whether an
+        installed job was updated.
+        """
+        installation = workflow_installation_repo.get_by_workflow_id(
+            self._db, workflow_id=workflow_id
+        )
+        if installation is None:
+            return False
+        wf_def = self._get_workflow_definition(workflow_id, job_cluster_id=None)
+        if 'parameters' not in wf_def:
+            return False
+        self._client.jobs.update(
+            job_id=int(installation.job_id),
+            new_settings=jobs.JobSettings(
+                parameters=self._build_persisted_job_parameters(workflow_id, wf_def)
+            ),
+        )
+        return True
+
+    def sync_installed_workflow(
+        self, workflow_id: str, *, required_arguments: List[str],
+    ) -> Optional[str]:
+        """Give the installed job the current parameters, and old tasks the new arguments.
+
+        A job installed by an older version lacks the task arguments the
+        definition added since (``required_arguments``, each followed by its
+        value in the definition). Then the workflow's code is redeployed and
+        those arguments are appended to the tasks copied from the job as it
+        is, so the user's changes (cluster, retries, timeouts, other tasks)
+        stay. A job whose tasks don't match the definition (a task missing, not
+        a Python script task, or a task list ``jobs.get`` cut off) is not
+        rewritten: only its parameters are, and
+        ``JOB_SHAPE_UNEXPECTED`` is returned. Returns None otherwise (also when
+        the workflow isn't installed). Databricks errors are raised.
+        """
+        installation = workflow_installation_repo.get_by_workflow_id(
+            self._db, workflow_id=workflow_id
+        )
+        if installation is None:
+            return None
+        job_id = int(installation.job_id)
+        wf_def = self._get_workflow_definition(workflow_id, job_cluster_id=None)
+        wanted = _task_arguments(wf_def, required_arguments)
+        job = self._client.jobs.get(job_id=job_id)
+        tasks = list(getattr(job.settings, 'tasks', None) or [])
+        by_key = {getattr(t, 'task_key', None): t for t in tasks}
+        # has_more: over 100 tasks, the list is cut; an update must never write part of it
+        if getattr(job, 'has_more', False) or not wanted or any(
+            getattr(by_key.get(key), 'spark_python_task', None) is None for key in wanted
+        ):
+            logger.warning(
+                "Installed job %s of workflow '%s' doesn't have the tasks of its definition; "
+                "only its parameters are updated", job_id, workflow_id,
+            )
+            self.refresh_installed_job_parameters(workflow_id)
+            return JOB_SHAPE_UNEXPECTED
+
+        changed = False
+        for key, pairs in wanted.items():
+            python_task = by_key[key].spark_python_task
+            current = list(python_task.parameters or [])
+            missing = [p for p in pairs if p[0] not in current]
+            if missing:
+                python_task.parameters = current + [x for pair in missing for x in pair]
+                changed = True
+        if not changed:
+            self.refresh_installed_job_parameters(workflow_id)
+            return None
+
+        # The installed script predates the arguments: deploy the current one
+        self._deploy_workflow_code(workflow_id, wf_def)
+        self._client.jobs.update(
+            job_id=job_id,
+            new_settings=jobs.JobSettings(
+                tasks=tasks,
+                parameters=self._build_persisted_job_parameters(workflow_id, wf_def),
+            ),
+        )
+        return None
+
+    def _build_persisted_job_parameters(
+        self, workflow_id: str, wf_def: Dict[str, Any]
+    ) -> Any:
+        """Build job defaults that also work when Databricks starts a schedule.
+
+        YAML defaults define the parameter set. Saved user configuration and
+        auto-detected app database values replace those defaults, matching the
+        parameters supplied by :meth:`run_job` for an Ontos-initiated run.
+        """
+        params = wf_def.get('parameters')
+        if not isinstance(params, dict):
+            return params
+
+        effective = self.get_merged_job_parameters(workflow_id)
+        return [
+            jobs.JobParameter(
+                name=name,
+                default=effective.get(name, str(yaml_default)),
+            )
+            for name, yaml_default in params.items()
+        ]
     
     def get_merged_job_parameters(self, workflow_id: str, ad_hoc_params: Optional[Dict[str, str]] = None) -> Dict[str, str]:
         """Merge saved configuration with ad-hoc parameters for job execution.
@@ -505,6 +704,9 @@ class JobsManager:
                 # Telemetry parameters for WorkspaceClient identification
                 'product_name': 'ontos',
                 'product_version': __version__,
+                # The app's effective LLM settings (Settings > LLM over the env), for
+                # the LLM_CHECK rules of compliance runs
+                **_llm_job_parameters(self._settings),
             }
             # Only inject if workflow YAML defines these parameters
             try:
@@ -589,6 +791,21 @@ class JobsManager:
         else:
             # Derive from __file__ (works when app runs in workspace)
             base_path = str(Path(__file__).parent.parent)
+
+        if wf.get('deploy_backend_source'):
+            parameters = wf.setdefault('parameters', {})
+            if isinstance(parameters, dict):
+                if self._settings and self._settings.WORKSPACE_DEPLOYMENT_PATH:
+                    backend_source_path = f"{base_path}/{workflow_id}/backend_src.zip"
+                else:
+                    # Both non-deployment base paths name the ``src`` package directory:
+                    # WORKSPACE_APP_PATH is configured as ``.../src/backend/src``; the
+                    # fallback derives ``.../backend/src`` from this file at
+                    # ``.../backend/src/controller/jobs_manager.py``. ``from src.*``
+                    # therefore needs exactly their parent, ``.../src/backend`` or
+                    # ``.../backend``, on sys.path.
+                    backend_source_path = str(Path(base_path).parent)
+                parameters['backend_source_path'] = backend_source_path
 
         # Helper: detect URI scheme like file:, dbfs:, s3:, etc.
         def _has_scheme(path: str) -> bool:
@@ -719,7 +936,7 @@ class JobsManager:
                 "status": "RUNNING"
             },
             target_roles=["Admin"],  # Only notify admins
-            created_at=datetime.utcnow()
+            created_at=utc_now()
         )
         
         # Create notification via notifications manager
@@ -799,7 +1016,7 @@ class JobsManager:
                 title=title,
                 message=message,
                 data=data,
-                updated_at=datetime.utcnow()
+                updated_at=utc_now()
             )
             
             self._notifications_manager.update_notification(notification_id, update, db=self._db)
@@ -860,6 +1077,43 @@ class JobsManager:
         except Exception as e:
             logger.error(f"Failed to list active runs for job {job_id}: {e}")
             return None
+
+    # Run states before the tasks start: such a run reads the app database after anything
+    # committed now. A RUNNING run may have read it already, so it isn't in this list.
+    _NOT_STARTED_RUN_STATES = (
+        RunLifeCycleState.QUEUED,
+        RunLifeCycleState.PENDING,
+        RunLifeCycleState.BLOCKED,
+        RunLifeCycleState.WAITING_FOR_RETRY,
+    )
+
+    def get_not_started_run_id(self, job_id: int) -> Optional[int]:
+        """Return the id of a run of the job that hasn't started its tasks yet, if any.
+
+        Asks the Jobs API: ``workflow_job_runs`` is only refreshed by the background
+        poll, so it can miss a run just requested or show a started run as PENDING.
+        """
+        for run in self._client.jobs.list_runs(job_id=job_id, active_only=True):
+            if run.state and run.state.life_cycle_state in self._NOT_STARTED_RUN_STATES:
+                return int(run.run_id)
+        return None
+
+    def run_workflow_unless_pending(self, workflow_id: str) -> Optional[int]:
+        """Run an installed workflow's job, unless one of its runs hasn't started yet.
+
+        Returns the new run id, or None when the workflow isn't installed or a run
+        that will see the current data is already waiting. Saved configuration and
+        database parameters are injected as for a manual run.
+        """
+        installation = workflow_installation_repo.get_by_workflow_id(
+            self._db, workflow_id=workflow_id
+        )
+        if installation is None or installation.status != 'installed':
+            return None
+        job_id = int(installation.job_id)
+        if self.get_not_started_run_id(job_id) is not None:
+            return None
+        return self.run_job(job_id=job_id, job_name=workflow_id, workflow_id=workflow_id)
 
     def pause_job(self, job_id: int) -> None:
         """Pause a scheduled/continuous job by setting pause_status to PAUSED."""
@@ -1085,7 +1339,7 @@ class JobsManager:
                         # every cycle), and combined with the change-gated upserts
                         # a quiet cycle results in zero Lakebase writes.
                         backfill_days = self._settings.JOB_POLLING_BACKFILL_DAYS if self._settings else 7
-                        backfill_floor_ms = int((datetime.utcnow() - timedelta(days=backfill_days)).timestamp() * 1000)
+                        backfill_floor_ms = int((utc_now() - timedelta(days=backfill_days)).timestamp() * 1000)
                         start_time_from = backfill_floor_ms
                         if installation.last_polled_at:
                             # 2x the poll interval of overlap comfortably covers
@@ -1267,7 +1521,7 @@ class JobsManager:
                     "error_type": "job_failure"
                 },
                 target_roles=["Admin"],
-                created_at=datetime.utcnow()
+                created_at=utc_now()
             )
 
             self._notifications_manager.create_notification(notification, db=db)
@@ -1299,4 +1553,3 @@ class JobsManager:
                 logger.info(f"Triggered {len(executions)} workflow(s) for job success (run {run_id})")
         except Exception as e:
             logger.error(f"Failed to trigger workflow for job success: {e}", exc_info=True)
-

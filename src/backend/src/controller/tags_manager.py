@@ -1,4 +1,4 @@
-from typing import List, Optional, Union
+from typing import Dict, List, Optional, Union
 from uuid import UUID
 
 from sqlalchemy import func
@@ -17,7 +17,7 @@ from src.models.tags import (
     AssignedTagCreate, AssignedTag,
     DEFAULT_NAMESPACE_NAME, TAG_NAMESPACE_SEPARATOR
 )
-from src.db_models.tags import TagDb, TagNamespaceDb # For type hints
+from src.db_models.tags import EntityTagAssociationDb, TagDb, TagNamespaceDb
 
 from src.common.search_interfaces import SearchableAsset, SearchIndexItem
 from src.common.search_registry import searchable_asset
@@ -98,7 +98,7 @@ class TagsManager(DeliveryMixin, SearchableAsset):
         db_namespace = self._namespace_repo.get_by_name(db, name=name)
         return TagNamespace.from_orm(db_namespace) if db_namespace else None
 
-    def list_namespaces(self, db: Session, *, skip: int = 0, limit: int = 100) -> List[TagNamespace]:
+    def list_namespaces(self, db: Session, *, skip: int = 0, limit: Optional[int] = None) -> List[TagNamespace]:
         db_namespaces = self._namespace_repo.get_multi(db, skip=skip, limit=limit)
         return [TagNamespace.from_orm(ns) for ns in db_namespaces]
 
@@ -165,11 +165,73 @@ class TagsManager(DeliveryMixin, SearchableAsset):
         return False
 
     # --- Entity Tagging Methods (generic across entity types) ---
+    @staticmethod
+    def _check_possible_value(tag_db: TagDb, value: Optional[str]) -> None:
+        """Refuse a value outside the tag's possible_values (422). ``None`` keeps the
+        stored value and ``""`` clears it, so neither is checked."""
+        allowed = tag_db.possible_values or []
+        if value and allowed and value not in allowed:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail={
+                    "code": "tag_value_not_allowed",
+                    "message": f"Value '{value}' is not one of the possible values of tag '{tag_db.name}'.",
+                    "params": {"tag": tag_db.name, "value": value, "allowed": list(allowed)},
+                },
+            )
+
+    def check_assigned_values(
+        self, db: Session, tags: List[Any], *, entity_id: Optional[str] = None, entity_type: Optional[str] = None,
+    ) -> None:
+        """Refuse out-of-list values before anything is written. Takes FQN strings, dicts
+        or AssignedTagCreate; entries that don't parse are left to the caller's own handling.
+        With an entity, a value the entity already stores is not checked again (#1421)."""
+        stored: Dict[UUID, Optional[str]] = {}
+        if entity_id is not None and entity_type is not None:
+            stored = {
+                t.tag_id: t.assigned_value
+                for t in self.list_assigned_tags(db, entity_id=str(entity_id), entity_type=entity_type)
+            }
+        for tag_in in tags:
+            try:
+                if isinstance(tag_in, str):
+                    tag_in = AssignedTagCreate(tag_fqn=tag_in)
+                elif isinstance(tag_in, dict):
+                    tag_in = AssignedTagCreate(**tag_in)
+            except (ValueError, TypeError):
+                continue
+            if not tag_in.assigned_value:
+                continue
+            tag_db = (
+                self._tag_repo.get(db, id=tag_in.tag_id) if tag_in.tag_id
+                else self._tag_repo.get_by_fully_qualified_name(db, fqn=tag_in.tag_fqn) if tag_in.tag_fqn
+                else None
+            )
+            if tag_db and stored.get(tag_db.id) != tag_in.assigned_value:
+                self._check_possible_value(tag_db, tag_in.assigned_value)
+
     def list_assigned_tags(self, db: Session, *, entity_id: str, entity_type: str) -> List[AssignedTag]:
         return self._entity_assoc_repo.get_assigned_tags_for_entity(db, entity_id=entity_id, entity_type=entity_type)
 
-    def set_tags_for_entity(self, db: Session, *, entity_id: str, entity_type: str, tags: List[AssignedTagCreate], user_email: Optional[str]) -> List[AssignedTag]:
+    def list_assigned_tags_for_entities(
+        self, db: Session, *, entity_ids: List[str], entity_type: str,
+    ) -> Dict[str, List[AssignedTag]]:
+        """Tags of several entities in one query: ``{entity_id: [AssignedTag, ...]}``."""
+        return self._entity_assoc_repo.get_assigned_tags_for_entities(db, entity_ids=entity_ids, entity_type=entity_type)
+
+    def set_tags_for_entity(
+        self, db: Session, *, entity_id: str, entity_type: str,
+        tags: List[AssignedTagCreate], user_email: Optional[str], commit: bool = True,
+    ) -> List[AssignedTag]:
+        """Replace the tags of an entity. With ``commit=False`` (a batch import,
+        inside the savepoint of the entity) the change is only flushed."""
+        self.check_assigned_values(db, tags, entity_id=str(entity_id), entity_type=entity_type)
+        before = {t.tag_id: t.assigned_value for t in self.list_assigned_tags(db, entity_id=str(entity_id), entity_type=entity_type)}
         ns_repo = self._namespace_repo
+        # Clearing is logged only when there was something to clear (#1435).
+        had_tags = not tags and db.query(EntityTagAssociationDb.id).filter_by(
+            entity_id=entity_id, entity_type=entity_type,
+        ).first() is not None
         assigned = self._entity_assoc_repo.set_tags_for_entity(
             db,
             entity_id=entity_id,
@@ -180,33 +242,59 @@ class TagsManager(DeliveryMixin, SearchableAsset):
             ns_repo=ns_repo,
         )
         
-        # Log to change log for timeline
-        if tags:
+        # Log to change log for timeline, only when the set of tags or values
+        # changed; clearing is logged only when there was something to clear (#1435).
+        changed = before != {t.tag_id: t.assigned_value for t in assigned}
+        if (tags and changed) or had_tags:
             try:
                 from src.controller.change_log_manager import change_log_manager
                 tag_names = [t.tag_fqn if hasattr(t, 'tag_fqn') else str(t) for t in tags[:5]]
                 tag_summary = ", ".join(tag_names)
                 if len(tags) > 5:
                     tag_summary += f", ... ({len(tags)} total)"
-                change_log_manager.log_change_with_details(
-                    db,
-                    entity_type=entity_type,
-                    entity_id=str(entity_id),
-                    action="TAGS_SET",
-                    username=user_email,
-                    details={
-                        "tag_count": len(tags),
-                        "tags": tag_summary,
-                        "summary": f"Tags updated: {tag_summary}" + (f" by {user_email}" if user_email else ""),
-                    },
-                )
+                details = {
+                    "tag_count": len(tags),
+                    "tags": tag_summary,
+                    "summary": (f"Tags updated: {tag_summary}" if tags else "Tags cleared")
+                               + (f" by {user_email}" if user_email else ""),
+                }
+                if commit:
+                    change_log_manager.log_change_with_details(
+                        db, entity_type=entity_type, entity_id=str(entity_id),
+                        action="TAGS_SET", username=user_email, details=details,
+                    )
+                else:
+                    # A failed write mustn't abort the caller's transaction (Postgres)
+                    with db.begin_nested():
+                        change_log_manager.log_change_with_details(
+                            db, entity_type=entity_type, entity_id=str(entity_id),
+                            action="TAGS_SET", username=user_email, details=details,
+                            commit=False,
+                        )
             except Exception as log_err:
                 logger.warning(f"Failed to log change for tag set: {log_err}")
-        
-        db.commit()
+
+        if commit:
+            db.commit()
+        else:
+            db.flush()
         return assigned
 
-    def add_tag_to_entity(self, db: Session, *, entity_id: str, entity_type: str, tag_id: UUID, assigned_value: Optional[str], user_email: Optional[str]) -> AssignedTag:
+    def add_tag_to_entity(
+        self, db: Session, *, entity_id: str, entity_type: str, tag_id: UUID,
+        assigned_value: Optional[str], user_email: Optional[str], commit: bool = True,
+    ) -> AssignedTag:
+        """Assign a tag to an entity. With ``commit=False`` (inside the caller's
+        transaction: a workflow step's savepoint, a contract update) the change is
+        only flushed."""
+        tag_to_assign = self._tag_repo.get(db, id=tag_id)
+        if tag_to_assign:
+            self._check_possible_value(tag_to_assign, assigned_value)
+        previous = (
+            db.query(EntityTagAssociationDb.assigned_value)
+            .filter_by(entity_id=entity_id, entity_type=entity_type, tag_id=tag_id)
+            .first()
+        )
         assoc = self._entity_assoc_repo.add_tag_to_entity(
             db,
             entity_id=entity_id,
@@ -221,25 +309,25 @@ class TagsManager(DeliveryMixin, SearchableAsset):
         ns = self._namespace_repo.get(db, id=tag_db.namespace_id) if tag_db and tag_db.namespace_id else None
         tag_fqn = f"{(ns.name if ns else DEFAULT_NAMESPACE_NAME)}{TAG_NAMESPACE_SEPARATOR}{tag_db.name}"
         
-        # Log to change log for timeline
-        try:
-            from src.controller.change_log_manager import change_log_manager
-            change_log_manager.log_change_with_details(
-                db,
-                entity_type=entity_type,
-                entity_id=str(entity_id),
-                action="TAG_ASSIGN",
-                username=user_email,
+        # Log to change log for timeline, with the stored value, and only when the
+        # assignment changed: re-adding a tag without a value keeps it (#1420)
+        stored_value = assoc.assigned_value
+        if previous is None or previous[0] != stored_value:
+            self._log_tag_change(db, commit, entity_type=entity_type, entity_id=str(entity_id),
+                action="TAG_ASSIGN", username=user_email,
                 details={
                     "tag": tag_fqn,
-                    "assigned_value": assigned_value,
-                    "summary": f"Tag '{tag_fqn}' assigned" + (f" with value '{assigned_value}'" if assigned_value else "") + (f" by {user_email}" if user_email else ""),
+                    "assigned_value": stored_value,
+                    "summary": f"Tag '{tag_fqn}' assigned"
+                    + (f" with value '{stored_value}'" if stored_value else "")
+                    + (f" by {user_email}" if user_email else ""),
                 },
             )
-        except Exception as log_err:
-            logger.warning(f"Failed to log change for tag assign: {log_err}")
-        
-        db.commit()
+
+        if commit:
+            db.commit()
+        else:
+            db.flush()
         
         return AssignedTag(
             tag_id=tag_db.id,
@@ -253,7 +341,11 @@ class TagsManager(DeliveryMixin, SearchableAsset):
             assigned_at=assoc.assigned_at,
         )
 
-    def remove_tag_from_entity(self, db: Session, *, entity_id: str, entity_type: str, tag_id: UUID, user_email: Optional[str] = None) -> bool:
+    def remove_tag_from_entity(
+        self, db: Session, *, entity_id: str, entity_type: str, tag_id: UUID,
+        user_email: Optional[str] = None, commit: bool = True,
+    ) -> bool:
+        """Remove a tag from an entity; ``commit=False`` only flushes (as ``add_tag_to_entity``)."""
         # Get tag info before removal for change log
         tag_db = self._tag_repo.get(db, id=tag_id)
         tag_fqn = None
@@ -264,23 +356,36 @@ class TagsManager(DeliveryMixin, SearchableAsset):
         ok = self._entity_assoc_repo.remove_tag_from_entity(db, entity_id=entity_id, entity_type=entity_type, tag_id=tag_id)
         if ok:
             # Log to change log for timeline
-            try:
-                from src.controller.change_log_manager import change_log_manager
-                change_log_manager.log_change_with_details(
-                    db,
-                    entity_type=entity_type,
-                    entity_id=str(entity_id),
-                    action="TAG_REMOVE",
-                    username=user_email,
-                    details={
-                        "tag": tag_fqn or str(tag_id),
-                        "summary": f"Tag '{tag_fqn or str(tag_id)}' removed" + (f" by {user_email}" if user_email else ""),
-                    },
-                )
-            except Exception as log_err:
-                logger.warning(f"Failed to log change for tag removal: {log_err}")
-            db.commit()
+            self._log_tag_change(db, commit, entity_type=entity_type, entity_id=str(entity_id),
+                action="TAG_REMOVE", username=user_email,
+                details={
+                    "tag": tag_fqn or str(tag_id),
+                    "summary": f"Tag '{tag_fqn or str(tag_id)}' removed"
+                    + (f" by {user_email}" if user_email else ""),
+                },
+            )
+            if commit:
+                db.commit()
+            else:
+                db.flush()
         return ok
+
+    @staticmethod
+    def _log_tag_change(db: Session, commit: bool, **entry: Any) -> None:
+        """A change-log entry of a tag change; a failed write is only logged.
+
+        With ``commit=False`` it is written in a savepoint, so a failed write doesn't
+        abort the caller's transaction (Postgres), and isn't committed here.
+        """
+        from src.controller.change_log_manager import change_log_manager
+        try:
+            if commit:
+                change_log_manager.log_change_with_details(db, **entry)
+            else:
+                with db.begin_nested():
+                    change_log_manager.log_change_with_details(db, **entry, commit=False)
+        except Exception as log_err:
+            logger.warning(f"Failed to log change for {entry.get('action')}: {log_err}")
 
     def get_or_create_default_namespace(self, db: Session, *, user_email: Optional[str]) -> TagNamespaceDb:
         """Ensures the default namespace exists, creating it if necessary."""
@@ -337,7 +442,7 @@ class TagsManager(DeliveryMixin, SearchableAsset):
 
     def list_tags(
         self, db: Session, *, 
-        skip: int = 0, limit: int = 100, 
+        skip: int = 0, limit: Optional[int] = None, 
         namespace_id: Optional[UUID] = None,
         namespace_name: Optional[str] = None, 
         name_contains: Optional[str] = None,
@@ -423,11 +528,11 @@ class TagsManager(DeliveryMixin, SearchableAsset):
         db_perm = self._permission_repo.get(db, id=perm_id)
         return TagNamespacePermission.from_orm(db_perm) if db_perm else None
 
-    def list_permissions_for_namespace(self, db: Session, *, namespace_id: UUID, skip: int = 0, limit: int = 100) -> List[TagNamespacePermission]:
+    def list_permissions_for_namespace(self, db: Session, *, namespace_id: UUID, skip: int = 0, limit: Optional[int] = None) -> List[TagNamespacePermission]:
         # Add skip/limit to repository method if needed, for now fetching all for a namespace.
         db_perms = self._permission_repo.get_permissions_for_namespace(db, namespace_id=namespace_id)
         # Apply skip/limit here if repo doesn't support it directly for this specific query
-        return [TagNamespacePermission.from_orm(p) for p in db_perms[skip : skip + limit]]
+        return [TagNamespacePermission.from_orm(p) for p in db_perms[skip : skip + limit if limit is not None else None]]
 
     def update_namespace_permission(self, db: Session, *, perm_id: UUID, perm_in: TagNamespacePermissionUpdate, user_email: Optional[str]) -> Optional[TagNamespacePermission]:
         db_perm = self._permission_repo.get(db, id=perm_id)

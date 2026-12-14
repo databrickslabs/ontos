@@ -81,10 +81,22 @@ class EntityRelationshipsManager:
     # ------------------------------------------------------------------
 
     def _normalize_relationship_type(self, relationship_type: str) -> str:
-        """Accept both local names ('hasDataset') and full IRIs."""
-        if relationship_type.startswith("http://") or relationship_type.startswith("https://"):
+        """Accept both local names ('hasDataset') and full IRIs.
+
+        User-defined relationships live under urn:ontos:custom-property:; a bare
+        local name resolves to one when no built-in ONTOS property has that name.
+        """
+        if relationship_type.startswith(("http://", "https://", "urn:")):
             return relationship_type
-        return f"{ONTOS_NS}{relationship_type}"
+        builtin = f"{ONTOS_NS}{relationship_type}"
+        custom = f"{self._osm.CUSTOM_PROPERTY_NS}{relationship_type}"
+        from rdflib import URIRef, RDF, OWL
+        graph = self._osm._graph
+        if (URIRef(builtin), RDF.type, OWL.ObjectProperty) not in graph and (
+            URIRef(custom), RDF.type, OWL.ObjectProperty
+        ) in graph:
+            return custom
+        return builtin
 
     def _normalize_entity_type(self, entity_type: str) -> str:
         """Accept local names ('DataProduct'), asset type names ('Metric View') and IRIs."""

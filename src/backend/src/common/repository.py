@@ -58,6 +58,19 @@ class CRUDBase(Generic[ModelType, CreateSchemaType, UpdateSchemaType]):
             return coerce_uuid(id)
         return id
 
+    def prepare_create_id(self, obj_in_data: Dict[str, Any]) -> Dict[str, Any]:
+        """A copy of create data with an optional caller-provided id made usable.
+
+        A null id is dropped so the column default (str(uuid4())) still fires;
+        a supplied id is coerced to the primary key column's type.
+        """
+        data = dict(obj_in_data)
+        if data.get("id") is None:
+            data.pop("id", None)
+        else:
+            data["id"] = self._normalize_id(data["id"])
+        return data
+
     def get(self, db: Session, id: Any) -> Optional[ModelType]:
         logger.debug(f"Fetching {self.model.__name__} with id: {id}")
         try:
@@ -85,10 +98,7 @@ class CRUDBase(Generic[ModelType, CreateSchemaType, UpdateSchemaType]):
             obj_in_data = obj_in
         else:
             obj_in_data = obj_in.dict()
-        # An optional caller-provided id of None must not override the column
-        # default (str(uuid4())); drop it so the DB-side default still fires.
-        if obj_in_data.get("id", "_missing_") is None:
-            obj_in_data.pop("id", None)
+        obj_in_data = self.prepare_create_id(obj_in_data)
         db_obj = self.model(**obj_in_data)  # type: ignore
         try:
             db.add(db_obj)

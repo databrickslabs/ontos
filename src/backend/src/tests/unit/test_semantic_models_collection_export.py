@@ -67,3 +67,26 @@ class TestCollectionExport:
         """A genuinely missing collection still raises (→ 404 at the route)."""
         with pytest.raises(ValueError):
             manager.export_collection_as_turtle("urn:glossary:does-not-exist")
+
+    def test_export_leaves_out_superseded_concept_versions(self, manager, db_session):
+        """Triples owned by a non-current concept version must not be exported."""
+        from src.db_models.concept_versions import ConceptVersionDb
+        from src.db_models.rdf_triples import RdfTripleDb
+
+        iri = self._create_glossary_with_concept(manager)
+        old = ConceptVersionDb(iri=f"{iri}#customer", version=1, is_current=False)
+        db_session.add(old)
+        db_session.flush()
+        db_session.add(RdfTripleDb(
+            subject_uri=f"{iri}#customer",
+            predicate_uri="http://www.w3.org/2004/02/skos/core#prefLabel",
+            object_value="SupersededCustomerLabel",
+            object_is_uri=False,
+            context_name=iri,
+            concept_version_id=old.id,
+        ))
+        db_session.flush()
+
+        ttl = manager.export_collection_as_turtle(iri)
+        assert "Customer" in ttl
+        assert "SupersededCustomerLabel" not in ttl

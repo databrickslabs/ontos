@@ -257,7 +257,7 @@ class RdfTriplesRepository(CRUDBase[RdfTripleDb, dict, dict]):
         """
         return db.query(RdfTripleDb).all()
 
-    def list_current(self, db: Session) -> List[RdfTripleDb]:
+    def list_current(self, db: Session, context_name: Optional[str] = None) -> List[RdfTripleDb]:
         """Get the current-only triples for building the served hot graph (P0-2).
 
         A triple is current when EITHER:
@@ -271,9 +271,11 @@ class RdfTriplesRepository(CRUDBase[RdfTripleDb, dict, dict]):
 
         Mirrors the ``rdf_triples_current`` DB view (migration
         ``m2_rdf_triples_current``) so the two stay in lockstep.
+
+        ``context_name`` narrows the result to one context (e.g. a collection export).
         """
         # Outer join to concept_version; keep rows that are unowned OR current.
-        return (
+        query = (
             db.query(RdfTripleDb)
             .outerjoin(
                 ConceptVersionDb,
@@ -285,8 +287,10 @@ class RdfTriplesRepository(CRUDBase[RdfTripleDb, dict, dict]):
                     ConceptVersionDb.is_current.is_(True),
                 )
             )
-            .all()
         )
+        if context_name is not None:
+            query = query.filter(RdfTripleDb.context_name == context_name)
+        return query.all()
 
     def list_by_subject(self, db: Session, subject_uri: str) -> List[RdfTripleDb]:
         """Get all triples with a given subject."""

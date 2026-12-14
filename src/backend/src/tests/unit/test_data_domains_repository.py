@@ -517,3 +517,31 @@ class TestDataDomainRepository:
         # Assert - parent_id stored as string
         assert isinstance(child.parent_id, str)
         assert child.parent_id == parent.id
+
+
+class TestCallerProvidedIdPaths:
+    """Every create path honours (and guards) an optional caller-provided id."""
+
+    def test_crudbase_create_stringifies_uuid_and_keeps_caller_dict(self, db_session: Session):
+        from src.common.repository import CRUDBase
+
+        provided_id = uuid.uuid4()
+        data = {"id": provided_id, "name": "Base Path Domain", "created_by": "t"}
+        result = CRUDBase(DataDomain).create(db_session, obj_in=data)
+        assert result.id == str(provided_id)
+        assert data["id"] == provided_id  # caller's dict untouched
+
+    def test_create_domain_internal_uses_and_guards_id(self, db_session: Session):
+        from src.common.errors import ConflictError
+        from src.controller.data_domains_manager import DataDomainManager
+
+        manager = DataDomainManager(repository=data_domain_repo)
+        provided_id = uuid.uuid4()
+        created = manager.create_domain_internal(
+            db_session, DataDomainCreate(name="Internal Id Domain", id=provided_id), "t", perform_commit=False
+        )
+        assert created.id == str(provided_id)
+        with pytest.raises(ConflictError):
+            manager.create_domain_internal(
+                db_session, DataDomainCreate(name="Internal Dup", id=provided_id), "t", perform_commit=False
+            )

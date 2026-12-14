@@ -138,15 +138,7 @@ class DataDomainManager(DeliveryMixin, SearchableAsset):
         if db_obj_data.get('parent_id') is not None:
             db_obj_data['parent_id'] = str(db_obj_data['parent_id'])
 
-        # Optional caller-provided UUID (API only). Drop a null id so the column
-        # default generates one; otherwise stringify it (String PK) and reject
-        # collisions up front for a clear error instead of an IntegrityError.
-        if db_obj_data.get('id') is None:
-            db_obj_data.pop('id', None)
-        else:
-            db_obj_data['id'] = str(db_obj_data['id'])
-            if self.repository.get(db, db_obj_data['id']):
-                raise ConflictError(f"Data domain with id '{db_obj_data['id']}' already exists.")
+        db_obj_data = self._apply_requested_id(db, db_obj_data)
 
         # Tags are now handled by TagsManager - no serialization needed
         # Saved once the row exists; values are checked first, so a refused value writes nothing.
@@ -524,6 +516,16 @@ class DataDomainManager(DeliveryMixin, SearchableAsset):
             logger.exception(f"Error deleting data domain {domain_id}: {e}")
             raise
 
+    def _apply_requested_id(self, db: Session, db_obj_data: Dict) -> Dict:
+        """Make an optional caller-provided UUID (API only) usable for the insert.
+
+        Collisions are rejected up front for a clear error instead of an IntegrityError.
+        """
+        db_obj_data = self.repository.prepare_create_id(db_obj_data)
+        if 'id' in db_obj_data and self.repository.get(db, db_obj_data['id']):
+            raise ConflictError(f"Data domain with id '{db_obj_data['id']}' already exists.")
+        return db_obj_data
+
     def create_domain_internal(self, db: Session, domain_in: DataDomainCreate, current_user_id: str, perform_commit: bool = True, log_change: bool = False) -> DataDomain:
         """Internal method to create domain."""
         if domain_in.parent_id:
@@ -537,6 +539,7 @@ class DataDomainManager(DeliveryMixin, SearchableAsset):
 
         db_obj_data = domain_in.model_dump(exclude_unset=True, exclude={'tags'})
         db_obj_data['created_by'] = current_user_id
+        db_obj_data = self._apply_requested_id(db, db_obj_data)
         # Tags are now handled by TagsManager - no serialization needed
         
         db_domain = DataDomain(**db_obj_data)

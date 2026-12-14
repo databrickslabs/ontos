@@ -6548,7 +6548,9 @@ class SemanticModelsManager(SearchableAsset):
         graph.bind("rdfs", RDFS)
         graph.bind("ontos", ONTOS)
 
-        db_triples = rdf_triples_repo.list_by_context(self._db, collection_iri)
+        # Current versions only, like the served graph: history triples of
+        # superseded concept versions must not leak into the export.
+        db_triples = rdf_triples_repo.list_current(self._db, context_name=collection_iri)
         if db_triples:
             for triple in db_triples:
                 subj = URIRef(triple.subject_uri)

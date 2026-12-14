@@ -161,6 +161,12 @@ class OntologySchemaManager:
             return type_iri.replace(":/", "://", 1)
         return f"{str(ONTOS)}{type_iri}"
 
+    def _resolve_class_iri(self, type_iri: str) -> str:
+        """Like resolve_type_iri, but keeps urn: IRIs (user ontologies, glossaries) as-is."""
+        if type_iri.startswith("urn:"):
+            return type_iri
+        return self.resolve_type_iri(type_iri)
+
     # ------------------------------------------------------------------
     # Entity Types
     # ------------------------------------------------------------------
@@ -435,6 +441,10 @@ class OntologySchemaManager:
 
     def _class_exists(self, class_iri: str) -> bool:
         """Whether an IRI denotes a known class in the ontology graph."""
+        # Datatypes (xsd:string, rdfs:Literal) appear as ranges of datatype
+        # properties but are not classes an ObjectProperty may point at.
+        if class_iri.startswith(str(XSD)) or class_iri == str(RDFS.Literal):
+            return False
         cls = URIRef(class_iri)
         # A class is anything declared as owl:Class / rdfs:Class, annotated with a
         # model tier, or already used as the domain/range of a property.
@@ -450,12 +460,22 @@ class OntologySchemaManager:
             return True
         return False
 
-    def _mint_property_iri(self, property_name: str) -> str:
-        """Mint a unique custom property IRI from a local name."""
+    def _mint_property_iri(self, db, property_name: str) -> str:
+        """Mint a unique custom property IRI from a local name.
+
+        Checks the persisted triples as well as the graph, which may be stale in
+        this worker; add_triple ignores conflicts, so a reused IRI would silently
+        merge two relationships.
+        """
+        from src.repositories.rdf_triples_repository import rdf_triples_repo
+
         base = f"{self.CUSTOM_PROPERTY_NS}{property_name}"
         candidate = base
         suffix = 2
-        while (URIRef(candidate), RDF.type, OWL.ObjectProperty) in self._graph:
+        while (
+            (URIRef(candidate), RDF.type, OWL.ObjectProperty) in self._graph
+            or rdf_triples_repo.list_by_subject(db, candidate)
+        ):
             candidate = f"{base}-{suffix}"
             suffix += 1
         return candidate
@@ -514,20 +534,21 @@ class OntologySchemaManager:
         """
         from src.repositories.rdf_triples_repository import rdf_triples_repo
 
-        source_iri = self.resolve_type_iri(data.source_type_iri)
-        target_iri = self.resolve_type_iri(data.target_type_iri)
+        source_iri = self._resolve_class_iri(data.source_type_iri)
+        target_iri = self._resolve_class_iri(data.target_type_iri)
 
         if not self._class_exists(source_iri):
             raise ValueError(f"Unknown source type: {source_iri}")
         if not self._class_exists(target_iri):
             raise ValueError(f"Unknown target type: {target_iri}")
 
-        property_name = data.property_name or _slugify_property_name(data.label)
+        # A caller-supplied name is slugified too, so the minted IRI stays valid.
+        property_name = _slugify_property_name(data.property_name or data.label)
         if not property_name:
             raise ValueError("Could not derive a property name from the label")
 
         db = self._smm._db
-        property_iri = self._mint_property_iri(property_name)
+        property_iri = self._mint_property_iri(db, property_name)
 
         triples = [
             (property_iri, str(RDF.type), str(OWL.ObjectProperty), True, ""),
@@ -541,19 +562,24 @@ class OntologySchemaManager:
         if data.inverse_label:
             triples.append((property_iri, str(ONTOS.inverseLabel), data.inverse_label, False, ""))
 
-        for subj, pred, obj, is_uri, lang in triples:
-            rdf_triples_repo.add_triple(
-                db,
-                subject_uri=subj,
-                predicate_uri=pred,
-                object_value=obj,
-                object_is_uri=is_uri,
-                object_language=lang,
-                context_name=self.CUSTOM_RELATIONSHIP_CONTEXT,
-                source_type="custom-relationship",
-                source_identifier=property_iri,
-                created_by=created_by,
-            )
+        try:
+            for subj, pred, obj, is_uri, lang in triples:
+                rdf_triples_repo.add_triple(
+                    db,
+                    subject_uri=subj,
+                    predicate_uri=pred,
+                    object_value=obj,
+                    object_is_uri=is_uri,
+                    object_language=lang,
+                    context_name=self.CUSTOM_RELATIONSHIP_CONTEXT,
+                    source_type="custom-relationship",
+                    source_identifier=property_iri,
+                    created_by=created_by,
+                )
+            db.commit()
+        except Exception:
+            db.rollback()
+            raise
 
         self._smm.rebuild_graph_from_enabled()
         return self._relationship_definition(property_iri)
@@ -586,23 +612,28 @@ class OntologySchemaManager:
         if data.display_context is not None:
             updates.append((str(ONTOS.uiDisplayContext), data.display_context))
 
-        for predicate, value in updates:
-            rdf_triples_repo.remove_by_subject_predicate(
-                db,
-                subject_uri=property_iri,
-                predicate_uri=predicate,
-                context_name=self.CUSTOM_RELATIONSHIP_CONTEXT,
-            )
-            rdf_triples_repo.add_triple(
-                db,
-                subject_uri=property_iri,
-                predicate_uri=predicate,
-                object_value=value,
-                object_is_uri=False,
-                context_name=self.CUSTOM_RELATIONSHIP_CONTEXT,
-                source_type="custom-relationship",
-                source_identifier=property_iri,
-            )
+        try:
+            for predicate, value in updates:
+                rdf_triples_repo.remove_by_subject_predicate(
+                    db,
+                    subject_uri=property_iri,
+                    predicate_uri=predicate,
+                    context_name=self.CUSTOM_RELATIONSHIP_CONTEXT,
+                )
+                rdf_triples_repo.add_triple(
+                    db,
+                    subject_uri=property_iri,
+                    predicate_uri=predicate,
+                    object_value=value,
+                    object_is_uri=False,
+                    context_name=self.CUSTOM_RELATIONSHIP_CONTEXT,
+                    source_type="custom-relationship",
+                    source_identifier=property_iri,
+                )
+            db.commit()
+        except Exception:
+            db.rollback()
+            raise
 
         self._smm.rebuild_graph_from_enabled()
         return self._relationship_definition(property_iri)
@@ -615,11 +646,30 @@ class OntologySchemaManager:
         if not self._is_custom_property(db, property_iri):
             raise ValueError(f"Not a user-defined relationship: {property_iri}")
 
-        rdf_triples_repo.remove_by_subject(
-            db,
-            subject_uri=property_iri,
-            context_name=self.CUSTOM_RELATIONSHIP_CONTEXT,
+        # Entity links typed with this property would be left pointing at an
+        # undefined predicate; make the caller remove them first.
+        from src.db_models.entity_relationships import EntityRelationshipDb
+
+        in_use = (
+            db.query(EntityRelationshipDb)
+            .filter(EntityRelationshipDb.relationship_type == property_iri)
+            .count()
         )
+        if in_use:
+            raise ValueError(
+                f"Relationship {property_iri} is used by {in_use} entity link(s); remove them first."
+            )
+
+        try:
+            rdf_triples_repo.remove_by_subject(
+                db,
+                subject_uri=property_iri,
+                context_name=self.CUSTOM_RELATIONSHIP_CONTEXT,
+            )
+            db.commit()
+        except Exception:
+            db.rollback()
+            raise
         self._smm.rebuild_graph_from_enabled()
 
     # ------------------------------------------------------------------

@@ -4,7 +4,7 @@ These models represent entity type definitions, field schemas, and
 relationship rules extracted from the RDF ontology by OntologySchemaService.
 """
 
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Literal, Optional
 from pydantic import BaseModel, Field
 
 
@@ -91,6 +91,11 @@ class AssetTypeSyncResult(BaseModel):
     errors: List[str] = Field(default_factory=list)
 
 
+# Allowed values of the ontos:cardinality / ontos:uiDisplayContext annotations.
+Cardinality = Literal["0..1", "1..1", "0..*", "1..*"]
+DisplayContext = Literal["detail-page", "sidebar", "tab", "inline"]
+
+
 class RelationshipDefinitionCreate(BaseModel):
     """Payload to create a user-defined relationship (object property).
 
@@ -106,13 +111,13 @@ class RelationshipDefinitionCreate(BaseModel):
         None,
         description="Optional local name for the property; derived from the label if omitted.",
     )
-    cardinality: str = Field("0..*", description="Cardinality constraint (0..1, 1..1, 0..*, 1..*)")
-    display_context: str = Field("tab", description="Where to render: detail-page, sidebar, tab, inline")
+    cardinality: Cardinality = Field("0..*", description="Cardinality constraint (0..1, 1..1, 0..*, 1..*)")
+    display_context: DisplayContext = Field("tab", description="Where to render: detail-page, sidebar, tab, inline")
 
 
 class RelationshipDefinitionUpdate(BaseModel):
     """Editable attributes of a user-defined relationship. Domain/range are immutable."""
     label: Optional[str] = Field(None, min_length=1)
     inverse_label: Optional[str] = None
-    cardinality: Optional[str] = None
-    display_context: Optional[str] = None
+    cardinality: Optional[Cardinality] = None
+    display_context: Optional[DisplayContext] = None

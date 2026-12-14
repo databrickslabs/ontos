@@ -453,8 +453,13 @@ class TestWithoutRequireAll:
 REQUESTER = 'requester@example.com'
 
 
-def _paused_with_notice(client, as_user, db_session, approvers, require_all=True):
-    """Paused at an approval whose ``on_fail`` tells the requester, then fails."""
+def _paused_with_notice(
+    client, as_user, db_session, approvers, require_all=True, on_fail='tell',
+):
+    """Paused at an approval whose ``on_fail`` tells the requester, then fails.
+
+    ``on_fail='approve'``: a failure asks the same step again (a new round).
+    """
     from src.db_models.process_workflows import WorkflowExecutionDb
 
     as_user(ADMIN)
@@ -466,7 +471,7 @@ def _paused_with_notice(client, as_user, db_session, approvers, require_all=True
             {
                 'step_id': 'approve', 'name': 'Approve', 'step_type': 'approval',
                 'config': {'approvers': approvers, 'require_all': require_all},
-                'on_pass': 'ok', 'on_fail': 'tell',
+                'on_pass': 'ok', 'on_fail': on_fail,
             },
             {
                 'step_id': 'tell', 'name': 'Tell the requester', 'step_type': 'notification',
@@ -626,6 +631,41 @@ class TestAdminCancel:
         assert len(_requester_notices(db_session)) == 1
         assert _unread_recipients(db_session, execution_id) == set()
         assert 'decisions' not in _approval_records(db_session, execution_id)[-1]
+
+    def test_a_loop_back_round_opened_by_the_cancel_stays_open(
+        self, client, as_user, db_session,
+    ):
+        """Mikhail's review of #1861: ``on_fail`` asks the same step again, so the
+        cancel opens a new round. Only the cancelled round's notification is handled."""
+        from src.db_models.notifications import NotificationDb
+
+        execution_id = _paused_with_notice(
+            client, as_user, db_session, 'ana@example.com', on_fail='approve',
+        )
+        first_round = {
+            n.id for n in db_session.query(NotificationDb).filter_by(
+                action_type='workflow_approval', recipient='ana@example.com',
+            ).all()
+            if json.loads(n.action_payload or '{}').get('execution_id') == execution_id
+        }
+
+        response = _cancel(client, as_user, ADMIN, execution_id)
+
+        assert response.status_code == 200, response.text
+        assert response.json()['status'] == 'paused'
+        db_session.expire_all()
+        rounds = {
+            n.id: json.loads(n.action_payload or '{}') for n in db_session.query(
+                NotificationDb,
+            ).filter_by(action_type='workflow_approval', recipient='ana@example.com').all()
+            if json.loads(n.action_payload or '{}').get('execution_id') == execution_id
+        }
+        assert len(first_round) == 1 and len(rounds) == 2
+        assert all(rounds[i]['decision'] == 'cancelled' for i in first_round)
+        new_round = [p for i, p in rounds.items() if i not in first_round]
+        assert not new_round[0].get('handled')
+        # Ana can still decide the new round
+        assert _decide(client, as_user, ANA, execution_id).json()['status'] == 'succeeded'
 
     def test_someone_who_is_not_an_admin_cannot_cancel(self, client, as_user, db_session):
         execution_id = _paused_with_notice(

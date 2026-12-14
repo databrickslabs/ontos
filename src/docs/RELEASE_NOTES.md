@@ -1,6 +1,6 @@
 # Release Notes - v1.1.1
 
-Ontos v1.1.1 is a patch release on v1.1.0 with 88 bug fixes. It adds no new features. Upgrading from v1.1.0 runs database migrations automatically.
+Ontos v1.1.1 is a patch release on v1.1.0 with 90 bug fixes. It adds no new features. Upgrading from v1.1.0 runs database migrations automatically.
 
 ## ⚠️ Upgrade notes
 

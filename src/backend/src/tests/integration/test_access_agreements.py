@@ -211,6 +211,9 @@ def test_renewal_ships_the_later_expiry(product, db_session: Session):
     _, second = _approve(db_session, product, duration=60)
     release = AgreementService(policies).deliver(db_session, [_agreement(db_session, second)], ADMIN, _delivery(FakeGrants()))
     assert release is not None and release.changes["update"]
+    # An update-only renewal is a provision by its stored purpose, not a revocation by its shape (sweep, recovery)
+    from src.controller.access_policy_releases_manager import _is_revocation
+    assert release.plan["purpose"] == access_agreements.PURPOSE_PROVISION and not _is_revocation(release)
     rm = PolicyReleaseManager(policies)
     select = [x for x in rm.ledger(db_session, "uc") if x["privilege"] == "SELECT"][0]
     assert select["expires_at"].startswith(second.expires_at.date().isoformat())

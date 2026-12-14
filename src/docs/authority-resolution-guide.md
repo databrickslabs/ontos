@@ -39,6 +39,8 @@ An **Authority Relation (AR)** is a versioned statement of authority. It has the
 
 A relation can name prerequisite relations. A resolve walks them first.
 
+The actor, action and object describe whom and what the AR covers. A resolve doesn't compare them with the request; the checks do. To limit who may decide, write a check, for example `obj.actor_identity IN ['a@example.com']`.
+
 ## Lifecycle of an Authority Relation
 
 An AR version moves through these statuses:
@@ -94,6 +96,8 @@ In the AR editor, **Add check** offers three sources:
 3. **Copy from Compliance.** Copies any visible Compliance Check's rule into the AR, with a "copied from" note. There is **no live link**: a later change to the Compliance Check does not reach the AR. This needs Compliance read permission. AR authors need no Compliance permission for the other two sources.
 
 "Save to the Compliance library" arrives in 1.3.0.
+
+A check must be one complete rule. Text after a complete expression is refused on save: `obj.value <= 0.15 obj.escalated = TRUE` would otherwise check only `obj.value <= 0.15`. A stored check like that makes a resolve answer `conflict` until it is fixed. A number and its text form are the same value in a check (`'1234'` equals `1234`), so a list such as `ctx.blocked` matches an `object_id` whichever form either side has.
 
 ### Templates
 

@@ -246,3 +246,26 @@ def test_a_failed_re_read_keeps_the_conflict(clock):
     # and isn't retried before the TTL passes again
     _resolve_by_email(ws, manager, lena, UPN)
     assert _re_reads(ws, LIVIA) == 1
+
+
+def test_every_scim_match_of_an_email_is_recorded():
+    """Isaac review: a second match carries the identifier too, so it stays ambiguous."""
+    ws = MagicMock()
+    ws.users.list.return_value = iter([
+        _scim_user(LENA, SHARED, [UPN]),
+        _scim_user(LIVIA, SHARED, ["livia.b@innio.com"]),
+    ])
+    UsersManager(ws_client=ws).get_user_details_by_email(user_email=SHARED, real_ip=None)
+
+    assert known_identifiers(SHARED) == {SHARED}
+    assert known_identifiers(UPN) == {UPN}
+    assert known_identifiers("livia.b@innio.com") == {"livia.b@innio.com"}
+
+
+def test_a_user_without_a_scim_id_is_not_recorded():
+    """Isaac review: no user_name fallback key, so nobody conflicts with themselves."""
+    ws = MagicMock()
+    ws.users.list.return_value = iter([_scim_user(None, UPN, ["lena@jenbacher.com"])])
+    UsersManager(ws_client=ws).get_user_details_by_email(user_email=UPN, real_ip=None)
+
+    assert known_identifiers(UPN) == {UPN}

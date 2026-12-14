@@ -24,8 +24,8 @@ def role_matches(role, user_group_set: Set[str], user_email_norm: Optional[str])
     from ``normalize_email``. Both sides are stripped and compared case-insensitively;
     ``(x or '')`` guards against None entries in dirty data (a None element would raise
     on .lower()). The email also matches through the user's other identifiers
-    (SCIM userName/UPN, other SCIM emails, the proxy email), so a user stored by UPN
-    is found by their first SCIM email and the other way round (#1842).
+    (SCIM userName/UPN and the other SCIM emails, see ``common.user_identity``), so a
+    user stored by UPN is found by their first SCIM email and the other way round (#1842).
     """
     role_groups = {(g or '').lower() for g in (role.assigned_groups or [])}
     if user_group_set.intersection(role_groups):

@@ -52,7 +52,11 @@ class UsersManager:
         conflict ends once SCIM no longer lists the identifier for them (#1890).
         A failed re-read keeps the conflict: it fails closed.
         """
-        key = databricks_user.id or databricks_user.user_name
+        # The SCIM id only: a user_name fallback could record one person under
+        # two keys, and they would conflict with themselves.
+        key = getattr(databricks_user, "id", None)
+        if not key:
+            return
         register_user_identifiers(key, self._identifiers_of(databricks_user))
         lookup = self._ws_client or client
         if lookup is None:
@@ -165,13 +169,12 @@ class UsersManager:
             )
             
             databricks_user: DatabricksUser | None = None
+            other_matches: List[DatabricksUser] = []
             try:
                 databricks_user = next(user_iterator)
-                try:
-                    next(user_iterator)
+                other_matches = list(user_iterator)
+                if other_matches:
                     logger.warning(f"UsersManager: Multiple users found via SDK for email {user_email}. Using the first one.")
-                except StopIteration:
-                    pass # Expected: only one user
             except StopIteration:
                 logger.warning(f"UsersManager: User with email {user_email} not found in Databricks workspace via SDK.")
                 raise NotFound(f"User with email {user_email} not found via SDK.") 
@@ -195,6 +198,10 @@ class UsersManager:
                 group_names = [user_email]
 
             self._register_identifiers(databricks_user)
+            # The other matches carry the same identifier: recording them keeps
+            # it ambiguous instead of the first user's alone (#1842)
+            for other in other_matches:
+                self._register_identifiers(other)
 
             # Map DatabricksUser fields to UserInfo model
             user_info_response = UserInfo(

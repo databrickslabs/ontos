@@ -65,6 +65,21 @@ def test_a_permission_with_no_assignee_grants_nothing_not_everyone():
     plan = _compile(_policy({"permission": [{"target": "uc:main", "action": "ontos:browse"}]}))
     assert uc.build_grants(plan) == []
     assert not plan.entitlements and (plan.gated or plan.issues)
+    [issue] = [i for i in plan.issues if i.code == "assignee_missing"]
+    assert issue.params["everyone"] == "everyone" and "nothing is granted" in issue.message
+
+
+def test_a_prohibition_with_no_assignee_blocks_with_its_own_message():
+    abac = AbacConfig(mask_function="gov.abac.mask")
+    for rule, config in (({"target": "uc:main.sales", "action": "use"}, None),
+                         ({"target": "uc:main.sales", "action": "read",  # a column mask needs its principals too
+                           "constraint": [{"leftOperand": "ontos:columnTag", "operator": "eq", "rightOperand": "pii=ssn"}]},
+                          abac)):
+        plan = compile_policies([_policy({"prohibition": [rule]})], {}, {}, None, now=NOW, abac=config)
+        codes = [i.code for i in plan.issues]
+        assert plan.has_errors and codes.count("prohibition_no_assignee") == 1
+        assert "prohibition_inexact_assignee" not in codes and "prohibition_inexact" not in codes
+        assert not any("no assignee —" in i.message for i in plan.issues)  # the reason isn't nested in another message
 
 def test_explicit_everyone_assignee_is_the_everyone_sentinel_not_a_group():
     plan = _compile(_policy({"permission": [{"target": "uc:main.sales", "action": "read", "assignee": "everyone"}]}))

@@ -805,6 +805,7 @@
     "invalidVersion": "La versión debe tener el formato X.Y.Z, por ejemplo 2.0.0.",
     "selfAffirmation": "Creaste o editaste por última vez esta definición, así que no puedes confirmarla.",
     "policyAuthorSoD": "Creaste la Authority Policy que cita esta relación, así que no puedes afirmarla. Un administrador del espacio de trabajo o un administrador de Ontos puede dispensar esto dejando constancia.",
+    "duplicateAffirmer": "Ya confirmaste esta definición como otro participante. Otra persona debe confirmar esta.",
     "permissionDenied": "No tienes permiso para esta acción.",
     "dnaMaxRange": "Introduce un valor entre 0 y 1.",
     "statusConflict": {

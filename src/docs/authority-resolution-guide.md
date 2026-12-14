@@ -39,6 +39,8 @@ An **Authority Relation (AR)** is a versioned statement of authority. It has the
 
 A relation can name prerequisite relations. A resolve walks them first.
 
+The actor, action and object describe whom and what the AR covers. A resolve doesn't compare them with the request; the checks do. To limit who may decide, write a check, for example `obj.actor_identity IN ['a@example.com']`.
+
 ## Lifecycle of an Authority Relation
 
 An AR version moves through these statuses:
@@ -64,7 +66,7 @@ Rules that apply across the lifecycle:
 
 ## Review and affirmations
 
-Before an admin can activate a version, the named reviewers must affirm it. By default the affirmations must also cover all three functions: an affirmer whose function (the affirmation's role category) is business, one whose function is technical, and one whose function is governance. An admin can relax this in the Authority Resolution settings (`authority_require_three_functions`), and then the approvals alone are enough. A resolve reports `tri_functional`: whether every function has affirmed the current definition. Activation refused for missing functions names them (`functions_missing`).
+Before an admin can activate a version, the named reviewers must affirm it. By default the affirmations must also cover all three functions: an affirmer whose function (the affirmation's role category) is business, one whose function is technical, and one whose function is governance. An admin can relax this in the Authority Resolution settings (`authority_require_three_functions`), and then the approvals alone are enough. A resolve reports `tri_functional`: whether every function has affirmed the current definition. It is a report, not a gate: an active version keeps resolving, and the gate is the activation. Each function needs a different person: one user who matches several participant rows (by email, username or group) can affirm only one of them. Activation refused for missing functions names them (`functions_missing`).
 
 1. The author starts a **review** from the AR detail view. Each named reviewer receives a notification.
 2. A reviewer opens the review, reads the definition and the DNA result, and submits an outcome. Submitting approves the reviewer's **Asset Review** (the review runs on the `authority-relation-review-request` workflow). The request completes once every reviewer has submitted.
@@ -94,6 +96,8 @@ In the AR editor, **Add check** offers three sources:
 3. **Copy from Compliance.** Copies any visible Compliance Check's rule into the AR, with a "copied from" note. There is **no live link**: a later change to the Compliance Check does not reach the AR. This needs Compliance read permission. AR authors need no Compliance permission for the other two sources.
 
 "Save to the Compliance library" arrives in 1.3.0.
+
+A check must be one complete rule. Text after a complete expression is refused on save: `obj.value <= 0.15 obj.escalated = TRUE` would otherwise check only `obj.value <= 0.15`. A stored check like that makes a resolve answer `conflict` until it is fixed. A number and its text form are the same value in a check (`'1234'` equals `1234`), so a list such as `ctx.blocked` matches an `object_id` whichever form either side has.
 
 ### Templates
 
@@ -169,7 +173,7 @@ A resolve takes the AR (id or slug), the decision parameters and a **context**, 
 | Verdict | Meaning |
 |---------|---------|
 | `approved` | Every check and the scope passed; no duty is pending. |
-| `conditional` | Permitted once the listed `pending_duties` are fulfilled (for example, a co-approval). |
+| `conditional` | Permitted once the listed `pending_duties` are fulfilled (for example, a co-approval). Ontos reports the duties; it doesn't hold the action back. The caller must not act until they are fulfilled. To refuse instead, use `strict` policy-basis enforcement. |
 | `denied` | A check failed. The response gives the reason. |
 | `indeterminate` | Not approved and not refused. A request field a rule reads was absent, so the rule could not be decided. `missing_fields` names the fields. Supply them and resolve again, or escalate. An unanswered prohibition or constraint lands here, not in `denied`. |
 | `no_authority` | No active AR matches, or the context is outside the AR's scope. A missing context key counts as outside scope. Defer to a human. |

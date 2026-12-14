@@ -791,6 +791,9 @@ class Evaluator:
         if self.strict and (left is UNKNOWN or right is UNKNOWN):
             return UNKNOWN
 
+        if self.strict and op in (TokenType.EQ, TokenType.NEQ):
+            same = _same_value(left, right)
+            return same if op == TokenType.EQ else not same
         if op in (TokenType.EQ, TokenType.NEQ):
             # Python considers bool a subclass of int, but DSL booleans must not
             # compare equal to numeric entity values such as 1 or 0.
@@ -820,6 +823,8 @@ class Evaluator:
         if op == TokenType.IN:
             if not isinstance(right, list):
                 raise self.error("IN operator requires list on right side")
+            if self.strict:
+                return any(_same_value(left, item) for item in right)
             return left in right
 
         if op == TokenType.CONTAINS:
@@ -898,18 +903,44 @@ class RuleOutcome(NamedTuple):
     message: Optional[str]
 
 
+_NUMERIC_TEXT_RE = re.compile(r"^\s*-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?\s*$")
+
+
+def _same_value(a: Any, b: Any) -> bool:
+    """Equality under strict (ARF) evaluation: a number equals its text form.
+
+    ARF reads a numeric-looking request value as a number but keeps identity fields
+    (``object_id``, ``actor_identity``, ``action``) as text, and a parameter may be
+    stored either way. ``'1234'`` and ``1234`` are therefore the same value, so a
+    deny-list holds whichever form each side has (#1491 review). A boolean never
+    equals a number.
+    """
+    if (type(a) is bool) != (type(b) is bool) and any(type(x) in (int, float) for x in (a, b)):
+        return False
+    if a == b:
+        return True
+    for num, text in ((a, b), (b, a)):
+        if type(num) in (int, float) and isinstance(text, str) and _NUMERIC_TEXT_RE.match(text):
+            return float(text) == float(num)
+    return False
+
+
 def _parse_assert(rule: str) -> Tuple[str, ASTNode]:
     assert_part = rule.split('ASSERT', 1)[1].strip()
     tokens = Lexer(assert_part).tokenize()
     return assert_part, Parser(tokens).parse_expression()
 
 
-def evaluate_rule_on_object(rule: str, obj: Dict[str, Any]) -> Tuple[bool, Optional[str]]:
+def evaluate_rule_on_object(
+    rule: str, obj: Dict[str, Any], *, strict: bool = False,
+) -> Tuple[bool, Optional[str]]:
     """Evaluate a Compliance DSL rule against a single object.
 
     Args:
         rule: DSL rule string
         obj: Object to evaluate against
+        strict: Fail a rule with input after its last clause (``parse_rule``
+            with ``strict``) instead of evaluating only the leading expression
 
     Returns:
         Tuple of (passed, error_message)
@@ -926,6 +957,8 @@ def evaluate_rule_on_object(rule: str, obj: Dict[str, Any]) -> Tuple[bool, Optio
         # Extract ASSERT clause
         if 'ASSERT' not in rule:
             return False, "Rule must contain ASSERT clause"
+        if strict:
+            parse_rule(rule, strict=True)
 
         assert_part, ast = _parse_assert(rule)
 
@@ -954,10 +987,13 @@ def evaluate_rule_strict(rule: str, obj: Dict[str, Any]) -> RuleOutcome:
     for the caller to decide: a constraint or check is not satisfied, a prohibition
     ``NOT(when)`` denies (an authority gate can't approve on an undecidable prohibition,
     unlike ODRL's "a prohibition that doesn't apply"), and a duty stays unfulfilled.
+    Input after the expression fails the rule (``parse_rule`` with ``strict``): it would
+    otherwise check only the leading part.
     """
     try:
         if 'ASSERT' not in rule:
             return RuleOutcome(False, (), "Rule must contain ASSERT clause")
+        parse_rule(rule, strict=True)
         assert_part, ast = _parse_assert(rule)
         evaluator = Evaluator(obj, strict=True)
         result = evaluator.evaluate(ast)

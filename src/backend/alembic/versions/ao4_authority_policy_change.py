@@ -10,7 +10,7 @@ effect). ``authority_policies.definition_changed_at`` records that time.
 
 Upgrade
 - Adds ``authority_policies.definition_changed_at`` (nullable) and backfills it from ``created_at``
-  (falling back to ``created_at``).
+  (not ``updated_at``, which also moves on title, summary or url edits).
 
 Downgrade
 - Drops the column.

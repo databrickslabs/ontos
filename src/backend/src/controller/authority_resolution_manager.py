@@ -21,7 +21,7 @@ import re
 import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple, Union
 
 from sqlalchemy.orm import Session
 
@@ -165,6 +165,12 @@ class AuthoritySelfAffirmationError(AuthorityPermissionError):
     """The signed-in user created, or last changed, the definition they would affirm (B4)."""
 
     code = "authority_self_affirmation"
+
+
+class AuthorityDuplicateAffirmerError(AuthorityPermissionError):
+    """The signed-in user already affirmed another participant row of this definition (#1827 review)."""
+
+    code = "authority_duplicate_affirmer"
 
 
 def client_failure_text(tag: str, exc: BaseException) -> str:
@@ -374,6 +380,19 @@ def principal_matches(principal: Optional[str], principal_type: Optional[str], u
         return any(str(g).strip().casefold() == want for g in (getattr(user, "groups", None) or []))
     ids = {getattr(user, k, None) for k in ("email", "username", "user")}
     return any(i and str(i).strip().casefold() == want for i in ids)
+
+
+def affirmer_id(user: Any, fallback: Optional[str] = None) -> Optional[str]:
+    """One id per person for an affirmation: the email, else the username (casefolded).
+
+    A user can match participant rows named by their email, their username or a group
+    (:func:`principal_matches`); the affirmation stores this id, so they count once.
+    """
+    for value in (getattr(user, "email", None), getattr(user, "username", None),
+                  getattr(user, "user", None), fallback):
+        if value and str(value).strip():
+            return str(value).strip().casefold()
+    return None
 
 
 def may_see_fact_gaps(actor_identity: Optional[str], user: Any, caller_can_use: bool) -> bool:
@@ -2278,11 +2297,12 @@ class AuthorityResolutionManager(SearchableAsset):
         if not principal_matches(aff.principal, aff.principal_type, user):
             raise AuthorityNotNamedError("Only the named participant can record this affirmation.")
         relation = authority_relation_repo.get(db, aff.relation_id)
-        if relation is not None and self._is_definition_author(relation, affirmed_by):
+        who = [getattr(user, "email", None), getattr(user, "username", None), affirmed_by]
+        if relation is not None and self._is_definition_author(relation, who):
             raise AuthoritySelfAffirmationError(
                 "The creator or last editor of this definition cannot affirm it.",
             )
-        if relation is not None and self._is_cited_policy_author(db, relation, affirmed_by):
+        if relation is not None and self._is_cited_policy_author(db, relation, who):
             if not sod_waiver:
                 raise AuthorityPolicyAuthorError(
                     "Separation of duties: you created the Authority Policy this relation cites, so you "
@@ -2293,33 +2313,55 @@ class AuthorityResolutionManager(SearchableAsset):
                 f"Separation of duties waived: {affirmed_by} affirmed as the author of the cited "
                 "Authority Policy (break-glass).",
             )
+        affirmer = affirmer_id(user, affirmed_by)
+        current = self.definition_hash(db, relation) if relation is not None else None
+        # One person, one affirmation of a definition: a user named on several rows (by email,
+        # username or a group) can't affirm a second one, or one person could cover two functions.
+        other = next((a for a in self._approvers(db, aff.relation_id)
+                      if a.id != aff.id and a.affirmed and a.definition_hash == current
+                      and (a.affirmed_by or "").strip().casefold() == affirmer), None)
+        if affirmer and other is not None:
+            raise AuthorityDuplicateAffirmerError(
+                "You already affirmed this definition as another participant "
+                f"({other.role or other.role_category or other.principal}); another person must affirm this one.",
+            )
         return authority_affirmation_repo.update(db, db_obj=aff, obj_in={
-            "affirmed": True, "affirmed_by": affirmed_by, "affirmed_at": self._now(), "notes": notes,
-            "definition_hash": self.definition_hash(db, relation) if relation is not None else None,
+            "affirmed": True, "affirmed_by": affirmer or affirmed_by, "affirmed_at": self._now(), "notes": notes,
+            "definition_hash": current,
         })
 
     @staticmethod
-    def _is_cited_policy_author(db: Session, relation: AuthorityRelationDb, user: Optional[str]) -> bool:
-        """True when ``user`` created the Authority Policy the relation cites (#1294, option b)."""
+    def _is_cited_policy_author(
+        db: Session, relation: AuthorityRelationDb, user: Union[str, Sequence[Optional[str]], None],
+    ) -> bool:
+        """True when ``user`` (one id, or the email and username of one person) created the
+        Authority Policy the relation cites (#1294, option b)."""
         policy_id = getattr(relation, "authority_policy_id", None)
-        if not user or not policy_id:
+        ids = [user] if isinstance(user, str) else list(user or ())
+        who = {i.strip().casefold() for i in ids if i and i.strip()}
+        if not who or not policy_id:
             return False
         policy = authority_policy_repo.get(db, policy_id)
         if policy is None or not policy.created_by:
             return False
-        return policy.created_by.strip().casefold() == user.strip().casefold()
+        return policy.created_by.strip().casefold() in who
 
     @staticmethod
-    def _is_definition_author(relation: AuthorityRelationDb, user: Optional[str]) -> bool:
-        """True when ``user`` created this AR version or last changed its definition (B4)."""
-        if not user:
-            return False
-        who = user.strip().casefold()
-        return who in {
+    def _is_definition_author(
+        relation: AuthorityRelationDb, user: Union[str, Sequence[Optional[str]], None],
+    ) -> bool:
+        """True when ``user`` created this AR version or last changed its definition (B4).
+
+        ``user`` is one identifier or several for the same person (email and username):
+        ``created_by`` stores the username, which isn't always the email.
+        """
+        ids = [user] if isinstance(user, str) else list(user or ())
+        who = {i.strip().casefold() for i in ids if i and i.strip()}
+        return bool(who & {
             (value or "").strip().casefold()
             for value in (getattr(relation, "created_by", None), getattr(relation, "definition_edited_by", None))
             if value
-        }
+        })
 
     @staticmethod
     def _approvers(db: Session, relation_id: str,
@@ -2377,14 +2419,19 @@ class AuthorityResolutionManager(SearchableAsset):
     def _distinct_functions(affirmed: List[AuthorityAffirmationDb]) -> List[str]:
         """The functions the affirmers cover, each by a different person (#1827 review).
 
-        One principal covers one function, however many rows they hold: a maximum matching
-        between the functions and the principals who affirmed as them (augmenting paths).
-        Tri-functional needs three different people.
+        People are told apart by who affirmed (``affirmed_by``, the :func:`affirmer_id`), not
+        by the row's principal: one user can match rows named by their email, their username
+        and a group. One person covers one function, however many rows they affirmed: a
+        maximum matching between the functions and the people who affirmed as them
+        (augmenting paths). Tri-functional needs three different people.
         """
         functions = list(authority_dna.AFFIRMATION_FUNCTIONS)
+
+        def person(a: Any) -> str:
+            return (getattr(a, "affirmed_by", None) or a.principal or "").strip().casefold()
+
         options: Dict[str, List[str]] = {
-            f: sorted({(a.principal or "").strip().casefold() for a in affirmed
-                       if a.role_category == f and (a.principal or "").strip()})
+            f: sorted({person(a) for a in affirmed if a.role_category == f and person(a)})
             for f in functions
         }
         function_of: Dict[str, str] = {}
@@ -3497,7 +3544,7 @@ class AuthorityResolutionManager(SearchableAsset):
 
     def set_status(
         self, db: Session, relation_id: str, status: str, caller_is_admin: bool = False,
-        caller: Optional[str] = None, sod_waiver: bool = False,
+        caller: Union[str, Sequence[Optional[str]], None] = None, sod_waiver: bool = False,
     ) -> Optional[AuthorityRelationDb]:
         """Move an AR to another status. Returns None when the AR does not exist.
 
@@ -3521,9 +3568,10 @@ class AuthorityResolutionManager(SearchableAsset):
                     "Separation of duties: you authored this version, so you can't activate it. "
                     "Another Read-write user can, or a workspace admin or an Ontos Admin can waive this.",
                 )
+            who = caller if isinstance(caller, str) else next((c for c in caller if c), None)
             self._log_timeline(
                 db, relation_id,
-                f"Separation of duties waived: {caller} activated the version they authored (break-glass).",
+                f"Separation of duties waived: {who} activated the version they authored (break-glass).",
             )
         if status not in _ALLOWED_STATUSES:
             raise AuthorityInvalidError(f"Unknown status '{status}' — expected one of {_ALLOWED_STATUSES}.")

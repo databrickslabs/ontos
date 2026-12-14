@@ -29,6 +29,8 @@ interface Props {
   // Inheritance support (for Data Products and Datasets)
   contractIds?: string[];
   maxLevelInheritance?: number;
+  /** Extra content shown under the title (e.g. status, scope and quality of a product) */
+  headerExtra?: React.ReactNode;
 }
 
 // Replace image references in markdown to target our document content endpoint.
@@ -94,6 +96,7 @@ export default function EntityInfoDialog({
   onGoToDetails,
   contractIds,
   maxLevelInheritance = 99,
+  headerExtra,
 }: Props) {
   const { t } = useTranslation(['metadata', 'common']);
   // Use merged if we have contract IDs, otherwise use direct
@@ -210,6 +213,14 @@ export default function EntityInfoDialog({
               </span>
             )}
           </DialogTitle>
+          {headerExtra && (
+            <div
+              className="flex items-center gap-2 flex-wrap text-sm"
+              data-testid="info-dialog-extra"
+            >
+              {headerExtra}
+            </div>
+          )}
         </DialogHeader>
 
         <div className="flex-1 overflow-y-auto px-6">

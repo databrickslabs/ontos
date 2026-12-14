@@ -132,6 +132,54 @@ def _seed_default_workflows() -> None:
         logger.info("Default workflows seeded: %s", counts)
     except Exception as e:
         logger.warning("Failed seeding default workflows: %s", e, exc_info=True)
+    _warn_changed_workflow_branching()
+
+
+def _warn_changed_workflow_branching() -> None:
+    """Log stored workflows whose Pass/Fail links or gate conditionals changed meaning."""
+    try:
+        from src.common.database import get_session_factory
+        with get_session_factory()() as db:
+            warned = workflows_routes.get_workflows_manager(db).log_branching_warnings()
+        if warned:
+            logger.warning("%d workflow(s) have branching that changed meaning, see above", warned)
+    except Exception as e:
+        logger.warning("Failed checking workflow branching: %s", e, exc_info=True)
+
+
+def _warn_team_role_overrides_to_review() -> None:
+    """Log the team entries whose role overrides admins should review after #1245.
+
+    - Group entries with a role override: they now apply to every member of the
+      group, not only to users also listed on the team by name.
+    - User entries with a role override whose identifier has no ``@``: usually a
+      group saved as a user entry, which now applies only to a user with that
+      exact identifier, not to the group's members.
+
+    One line each lists the entries (team, identifier, role) with a count. Nothing
+    is changed.
+    """
+    try:
+        from src.common.database import get_session_factory
+        from src.controller.teams_manager import teams_manager as _teams_manager
+        with get_session_factory()() as db:
+            groups = _teams_manager.group_role_override_entries(db)
+            users = _teams_manager.user_role_override_entries_without_email(db)
+        if groups:
+            logger.warning(
+                "%d team group entries with a role override apply to every member of the group "
+                "(team, group, role): %s. Review them in Settings > Teams.",
+                len(groups), groups,
+            )
+        if users:
+            logger.warning(
+                "%d team user entries with a role override have no email-like identifier and apply only "
+                "to a user with that identifier (team, identifier, role): %s. If they name a group, "
+                "change their type to group in Settings > Teams.",
+                len(users), users,
+            )
+    except Exception as e:
+        logger.warning("Failed checking team role overrides: %s", e, exc_info=True)
 
 
 # Application Startup Event
@@ -174,11 +222,13 @@ async def startup_event():
     try:
         from src.repositories.certification_levels_repository import certification_levels_repo
         from src.repositories.maturity_repository import maturity_repo
+        from src.repositories.tags_repository import seed_default_tags
         from src.common.database import get_session_factory
         _sf = get_session_factory()
         with _sf() as _db:
             certification_levels_repo.seed_defaults(_db)
             maturity_repo.seed_defaults(_db)
+            seed_default_tags(_db)
             _db.commit()
         logger.info("Reference data seed step complete.")
     except Exception as e:
@@ -187,6 +237,10 @@ async def startup_event():
     _seed_default_workflows()
 
     initialize_managers(app)  # Soft-fails internally for ws_client; sets health["ws_ok"]
+    _warn_team_role_overrides_to_review()  # after the Admin Team is seeded
+    # Access workflow decisions that couldn't be recorded on their request (#1687)
+    from src.controller.access_grants_manager import reconcile_workflow_decisions_now
+    reconcile_workflow_decisions_now()
     
     # Initialize Git service for indirect delivery mode
     try:

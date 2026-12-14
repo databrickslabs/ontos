@@ -230,5 +230,12 @@
       "title": "Product geactiveerd",
       "description": "Het dataproduct '{{productName}}' is geactiveerd en is nu beschikbaar voor gebruik."
     }
+  },
+  "complianceRun": {
+    "title": "Compliance: {{policyName}}",
+    "summary": "Beleid {{policyName}}: {{failedCount}} mislukt, {{passedCount}} geslaagd.",
+    "failedEntities": "Mislukt: {{names}}",
+    "passedEntities": "Geslaagd: {{names}}",
+    "namesWithMore": "{{names}} en nog {{count}}"
   }
 }

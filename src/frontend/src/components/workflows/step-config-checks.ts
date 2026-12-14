@@ -76,6 +76,12 @@ export function workflowValidationIssueText(issue: WorkflowValidationIssue, t: T
         fields: Array.isArray(params.fields) ? params.fields.join(', ') : '',
         defaultValue: fallback,
       });
+    case 'assign_tag_value_source_unknown':
+      return t('workflows:designer.validationIssues.assignTagValueSourceUnknown', {
+        step: params.step,
+        source: params.source,
+        defaultValue: fallback,
+      });
     default:
       if (!(issue.code.startsWith('condition_') || issue.code.startsWith('script_'))) {
         // An error the designer has no text for: the backend's English text.

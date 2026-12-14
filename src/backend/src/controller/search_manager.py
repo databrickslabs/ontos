@@ -1,6 +1,6 @@
 from __future__ import annotations # Ensure forward references work
 from dataclasses import dataclass
-from typing import Any, Dict, List, Optional, Iterable, TYPE_CHECKING
+from typing import Any, Dict, List, Optional, Iterable, Set, TYPE_CHECKING
 import re
 
 # Import Search Interfaces
@@ -26,6 +26,13 @@ from src.controller.search_backend import create_backend, PostgresBackend
 
 from src.common.logging import get_logger
 logger = get_logger(__name__)
+
+# Assets follow their own read rule in search (``SearchManager._apply_asset_visibility``).
+ASSETS_FEATURE_ID = "assets"
+ASSET_ENTITY_TYPE = "asset"
+# Assets are indexed as ``asset::<id>``, typed ``asset-<asset type>``.
+ASSET_ITEM_PREFIX = "asset::"
+ASSET_TYPE_PREFIX = "asset-"
 
 
 @dataclass
@@ -139,6 +146,17 @@ class SearchManager:
             return
         self._backend.upsert([item])
 
+    def upsert_items(self, items: List[SearchIndexItem]) -> None:
+        """Insert or update several items in one backend call; disabled items are removed."""
+        enabled: List[SearchIndexItem] = []
+        for item in items:
+            if self._is_item_enabled(item):
+                enabled.append(item)
+            else:
+                self._backend.remove(item.id)
+        if enabled:
+            self._backend.upsert(enabled)
+
     def remove_item(self, item_id: str) -> None:
         """Remove an item from the active backend's index. No-op if not found."""
         self._backend.remove(item_id)
@@ -166,7 +184,9 @@ class SearchManager:
         query: str, 
         auth_manager: AuthorizationManager, 
         user: UserInfo, 
-        team_role_override: Optional[str] = None
+        team_role_override: Optional[str] = None,
+        effective_permissions: Optional[Dict[str, FeatureAccessLevel]] = None,
+        types: Optional[Iterable[str]] = None,
     ) -> List[SearchIndexItem]:
         """
         Performs a configurable search on indexed items.
@@ -187,6 +207,12 @@ class SearchManager:
             auth_manager: AuthorizationManager for permission checking
             user: Current user info
             team_role_override: Optional team role override
+            effective_permissions: The user's resolved permissions
+                (``resolve_effective_permissions``). When given, they're used as
+                they are and ``team_role_override`` is ignored.
+            types: Keep only items of these index types. Applied to the candidates
+                before the candidate limit, in every backend; permission filtering
+                is unchanged.
             
         Returns:
             List of matching SearchIndexItem, sorted by relevance
@@ -201,7 +227,10 @@ class SearchManager:
         # Postgres backend: candidates come from the DB (ranked), then the SAME
         # per-item permission check is applied in Python — no auth logic in SQL.
         if self._uses_postgres():
-            return self._search_postgres(query_stripped, auth_manager, user, team_role_override)
+            return self._search_postgres(
+                query_stripped, auth_manager, user, team_role_override, effective_permissions,
+                types,
+            )
 
         config = self.config
         matches: List[SearchMatch] = []
@@ -210,10 +239,17 @@ class SearchManager:
         if query_stripped.lower().startswith('tag:'):
             tag_pattern = query_stripped[4:].strip()  # Extract pattern after 'tag:'
             matches = self._filter_by_tag(tag_pattern, config)
+            if types is not None:
+                wanted = set(types)
+                matches = [m for m in matches if m.item.type in wanted]
         else:
             # Normal search: tokenized scoring via the shared scorer, then wrapped
             # in SearchMatch so downstream permission-filtering and ranking are unchanged.
-            for scored in search_scoring.score_and_rank(self.index, query_stripped, config):
+            candidates = self.index
+            if types is not None:
+                wanted = set(types)
+                candidates = [i for i in candidates if i.type in wanted]
+            for scored in search_scoring.score_and_rank(candidates, query_stripped, config):
                 matches.append(SearchMatch(
                     item=scored.item,
                     matched_field="",
@@ -222,14 +258,16 @@ class SearchManager:
                     match_quality=1.0,
                 ))
 
-        # Filter based on permissions using AuthorizationManager
-        if not user.groups:
+        # Filter based on permissions using AuthorizationManager. Resolved permissions
+        # also cover email and team roles, so only the group-based fallback needs groups.
+        if effective_permissions is None and not user.groups:
              logger.warning(f"User {user.username} has no groups, returning empty search results.")
              return []
              
         filtered_matches: List[SearchMatch] = []
         try:
-             effective_permissions = auth_manager.get_user_effective_permissions(user.groups, team_role_override)
+             if effective_permissions is None:
+                 effective_permissions = auth_manager.get_user_effective_permissions(user.groups, team_role_override)
              for match in matches:
                  if auth_manager.has_permission(effective_permissions, match.item.feature_id, FeatureAccessLevel.READ_ONLY):
                      filtered_matches.append(match)
@@ -246,7 +284,9 @@ class SearchManager:
         # Project search leaks names the list hides (same feature permission, but
         # the list filters by team-domain membership). Apply the same visibility
         # here so search isn't a side-channel (#919 review).
+        results = self._apply_entity_read_rules(results, auth_manager, effective_permissions, user)
         results = self._apply_project_visibility(results, user)
+        results = self._apply_asset_visibility(results, auth_manager, effective_permissions)
 
         logger.info(
             f"Search for '{query}' returned {len(results)} results "
@@ -260,19 +300,22 @@ class SearchManager:
         auth_manager: AuthorizationManager,
         user: UserInfo,
         team_role_override: Optional[str],
+        effective_permissions: Optional[Dict[str, FeatureAccessLevel]] = None,
+        types: Optional[Iterable[str]] = None,
     ) -> List[SearchIndexItem]:
         """REST search via the Postgres backend: DB-ranked candidates, then the
         existing per-item permission filter (reused verbatim — no SQL auth)."""
         REST_CANDIDATE_LIMIT = 200
-        candidates = self._backend.search_items(query, limit=REST_CANDIDATE_LIMIT)
+        candidates = self._backend.search_items(query, limit=REST_CANDIDATE_LIMIT, types=types)
 
-        if not user.groups:
+        if effective_permissions is None and not user.groups:
             logger.warning(f"User {user.username} has no groups, returning empty search results.")
             return []
         try:
-            effective_permissions = auth_manager.get_user_effective_permissions(
-                user.groups, team_role_override
-            )
+            if effective_permissions is None:
+                effective_permissions = auth_manager.get_user_effective_permissions(
+                    user.groups, team_role_override
+                )
         except Exception as e:
             logger.error(f"Error checking permissions during search for user {user.username}: {e}", exc_info=True)
             return []
@@ -281,12 +324,24 @@ class SearchManager:
             item for item in candidates
             if auth_manager.has_permission(effective_permissions, item.feature_id, FeatureAccessLevel.READ_ONLY)
         ]
+        results = self._apply_entity_read_rules(results, auth_manager, effective_permissions, user)
         results = self._apply_project_visibility(results, user)
+        results = self._apply_asset_visibility(results, auth_manager, effective_permissions)
         logger.info(
             f"Postgres search for '{query}' returned {len(results)} results "
             f"after permission filtering for user {user.username}."
         )
         return results
+
+    def known_types(self) -> set:
+        """Index types a REST ``types`` filter may name: the configured asset types plus
+        the types that currently have documents."""
+        known = set(self.config.asset_types.keys())
+        try:
+            known.update(self._backend.indexed_types())
+        except Exception as e:
+            logger.warning(f"Could not list indexed search types: {e}")
+        return known
 
     def _apply_project_visibility(self, results: List[SearchIndexItem], user: UserInfo) -> List[SearchIndexItem]:
         """Hide `project::` items the caller cannot see on the list page.
@@ -335,6 +390,90 @@ class SearchManager:
             or ('::' in (item.id or '') and item.id.split('::', 1)[1] in visible)
         ]
 
+    @staticmethod
+    def asset_of_item(item: SearchIndexItem) -> Optional[str]:
+        """The id of the asset whose read rule applies to an index item, or None.
+
+        An asset (``asset::<id>``), and an item stored on an asset, such as a
+        document imported for it (``extra_data.entity_type`` is ``asset``, in any
+        casing): its text is the asset's data.
+        """
+        item_id = getattr(item, 'id', '') or ''
+        if item_id.startswith(ASSET_ITEM_PREFIX):
+            return item_id[len(ASSET_ITEM_PREFIX):]
+        extra = getattr(item, 'extra_data', None) or {}
+        if str(extra.get('entity_type') or '').strip().lower() == ASSET_ENTITY_TYPE:
+            return str(extra.get('entity_id'))
+        return None
+
+    def _manager_of(self, cls):
+        return next((m for m in self.searchable_managers if isinstance(m, cls)), None)
+
+    def readable_asset_ids(self, db, *, data_products_manager=None) -> Set[str]:
+        """Ids of the assets a user without ``assets`` READ_WRITE may read.
+
+        The rule of ``GET /api/assets/{id}`` (``AssetsManager.resolve_accessible_asset_ids``):
+        the assets linked to a published Data Product or its output ports. One
+        lookup for all the assets of a result set. Fails closed: without the
+        managers, or when the lookup raises, no asset is readable.
+        """
+        from src.controller.assets_manager import AssetsManager
+        from src.controller.data_products_manager import DataProductsManager
+
+        assets_manager = self._manager_of(AssetsManager)
+        products = data_products_manager or self._manager_of(DataProductsManager)
+        if assets_manager is None or products is None:
+            logger.warning("Asset read rule unavailable in search; leaving out asset results")
+            return set()
+        try:
+            ids = assets_manager.resolve_accessible_asset_ids(
+                db, data_products_manager=products, is_admin=False,
+            )
+        except Exception:
+            logger.exception("Asset read rule failed in search; leaving out asset results")
+            return set()
+        return {str(i) for i in ids or []}
+
+    def _apply_asset_visibility(
+        self,
+        results: List[SearchIndexItem],
+        auth_manager: AuthorizationManager,
+        effective_permissions: Optional[Dict[str, FeatureAccessLevel]],
+    ) -> List[SearchIndexItem]:
+        """Leave out assets, and items stored on assets, the user may not read.
+
+        ``assets`` READ_WRITE reads every asset; others only the assets of the
+        asset read rule (``readable_asset_ids``), as ``GET /api/assets/{id}`` and
+        the asset's documents route. Otherwise the feature check alone would
+        hand the full text of an asset's imported documents to every ``assets``
+        reader. Fails closed.
+        """
+        if not any(self.asset_of_item(item) is not None for item in results):
+            return results
+        try:
+            reads_every_asset = effective_permissions is not None and auth_manager.has_permission(
+                effective_permissions, ASSETS_FEATURE_ID, FeatureAccessLevel.READ_WRITE,
+            )
+        except Exception:
+            logger.exception("Assets permission check failed in search; leaving out asset results")
+            reads_every_asset = False
+        if reads_every_asset:
+            return results
+        readable: Set[str] = set()
+        try:
+            from src.common.database import get_session_factory
+            session_factory = get_session_factory()
+            if session_factory:
+                with session_factory() as db:
+                    readable = self.readable_asset_ids(db)
+        except Exception:
+            logger.exception("Asset read rule failed in search; leaving out asset results")
+            readable = set()
+        return [
+            item for item in results
+            if (asset_id := self.asset_of_item(item)) is None or asset_id in readable
+        ]
+
     def query_index(
         self,
         query: str,
@@ -345,21 +484,28 @@ class SearchManager:
         offset: int = 0,
         include_facets: bool = True,
         fields: Optional[List[str]] = None,
+        allowed_ids_by_type: Optional[Dict[str, Iterable[str]]] = None,
+        allowed_features: Optional[Iterable[str]] = None,
     ) -> Dict[str, Any]:
         """MCP entry point: paginated/faceted search via the active backend.
 
-        Scope-based access only (no per-user permission filtering) — the MCP
-        layer enforces token scopes. Returns the ``search_scoring.search_index``
-        result shape regardless of backend.
+        The caller's rules come in as arguments (the assistant tools pass the
+        read rules, ``src.tools.read_access``). Returns the
+        ``search_scoring.search_index`` result shape regardless of backend.
+        ``allowed_features`` keeps only rows of those features.
 
         ``include_facets=False`` saves the facet-computation pass when the
         caller only wants records. ``fields=[...]`` narrows each result row to
         the requested keys (plus ``id``) so "then fetch details" flows don't
-        pay for description/tags/owner they won't use.
+        pay for description/tags/owner they won't use. ``allowed_ids_by_type``
+        (index type -> the only index ids kept for that type, e.g. the products
+        the caller may read) applies before pagination and facets.
         """
         return self._backend.search(
             query, type_filter=type_filter, filters=filters,
             limit=limit, offset=offset, include_facets=include_facets, fields=fields,
+            allowed_ids_by_type=allowed_ids_by_type,
+            allowed_features=allowed_features,
         )
 
     def _filter_by_tag(
@@ -516,3 +662,15 @@ class SearchManager:
     def get_config(self) -> SearchConfig:
         """Get the current search configuration."""
         return self.config
+
+    def _apply_entity_read_rules(self, results, auth_manager, effective_permissions, user):
+        """Leave out products and contracts the caller can't read by id (drafts...)."""
+        from src.common.app_state import get_app_state_manager
+        from src.common.search_entity_visibility import apply_entity_read_rules
+        from src.controller.data_contracts_manager import DataContractsManager
+
+        return apply_entity_read_rules(
+            results, auth_manager, effective_permissions, user,
+            contracts_manager=self._manager_of(DataContractsManager),
+            notifications_manager=get_app_state_manager('notifications_manager'),
+        )

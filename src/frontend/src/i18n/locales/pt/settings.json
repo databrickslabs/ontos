@@ -137,7 +137,8 @@
       },
       "volume": {
         "label": "Volume",
-        "placeholder": "app_files"
+        "placeholder": "app_files",
+        "invalid": "\"{{value}}\" não indica um volume do Unity Catalog. Use /Volumes/<catalog>/<schema>/<volume>, <catalog>.<schema>.<volume> ou o nome de um volume; um nome simples precisa de catálogo e schema sem pontos, barras ou espaços."
       }
     },
     "instanceIdentity": {
@@ -595,6 +596,7 @@
       "title": "Usando tokens MCP",
       "description": "Tokens MCP permitem que assistentes de IA interajam com sua plataforma de governança de dados. Cada token tem escopos específicos que controlam quais ferramentas podem ser acessadas.",
       "endpoint": "Endpoint:",
+      "endpointAlias": "(alias legado: /api/mcp)",
       "header": "Cabeçalho:"
     },
     "createDialog": {

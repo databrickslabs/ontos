@@ -1,4 +1,8 @@
 {
+  "productAccess": {
+    "notOwnerTitle": "Kein Eigentümer",
+    "notOwnerMessage": "Sie können dieses Produkt ansehen, aber nicht bearbeiten. Nur das zuständige Team, Mitglieder seines Projekts, der Eigentümer des Entwurfs oder ein Datenprodukt-Administrator können es bearbeiten."
+  },
   "title": "Datenprodukte",
   "subtitle": "Verwalten Sie Ihre Datenprodukte",
   "newProduct": "Neues Datenprodukt",
@@ -679,7 +683,8 @@
     },
     "errors": {
       "cannotRequest": "\"{{requestType}}\" ist für ein Produkt mit Status {{productStatus}} nicht verfügbar.",
-      "failedToSubmit": "Anfrage konnte nicht gesendet werden"
+      "failedToSubmit": "Anfrage konnte nicht gesendet werden",
+      "notProductOwner": "Nur die Eigentümer des Produkts oder ein Administrator können seine Prüfung anfordern."
     },
     "toast": {
       "statusChanged": "Status geändert",

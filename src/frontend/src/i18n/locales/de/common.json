@@ -6,9 +6,11 @@
     "loading": "Laden...",
     "cancel": "Abbrechen",
     "close": "Schließen",
+    "openMenu": "Menü öffnen",
     "delete": "Löschen",
     "deleteSelected": "Ausgewählte löschen ({{count}})",
     "edit": "Bearbeiten",
+    "rename": "Umbenennen",
     "add": "Hinzufügen",
     "create": "Erstellen",
     "update": "Aktualisieren",
@@ -41,6 +43,7 @@
     "discard": "Verwerfen",
     "apply": "Anwenden",
     "select": "Auswählen",
+    "done": "Fertig",
     "remove": "Entfernen",
     "link": "Verknüpfen",
     "unlink": "Verknüpfung lösen",
@@ -355,7 +358,10 @@
       "data_asset_review": "Asset-Prüfung",
       "job": "Job",
       "subscription": "Abonnement",
-      "user": "Benutzer"
+      "user": "Benutzer",
+      "ontology_concept": "Konzept",
+      "ontology_collection": "Sammlung",
+      "concept_changeset": "Konzept-Änderungssatz"
     },
     "stepTypes": {
       "validation": "Validierung",
@@ -395,6 +401,11 @@
     "assignedSuccess": "Owner erfolgreich zugewiesen.",
     "errorAssigning": "Fehler beim Zuweisen des Owners",
     "ownerUserAria": "Owner-Benutzer"
+  },
+  "assignOwnerRole": {
+    "noRoles": "Es sind keine Geschäftsrollen konfiguriert. Bitten Sie einen Administrator, eine anzulegen.",
+    "ownerBadge": "Eigentümer",
+    "notOwnerHint": "Eigentümer mit dieser Rolle erhalten keine Eigentümer-Genehmigungen oder -Benachrichtigungen. Wählen Sie dafür Data Owner oder Owner."
   },
   "versionFamily": {
     "countBadge_one": "{{count}} Version",
@@ -472,7 +483,13 @@
     "selectRelTypePrompt": "Wählen Sie einen Beziehungstyp aus, um Zielentitäten zu finden",
     "createRelationship": "Beziehung erstellen",
     "relationshipCreated": "Beziehung erstellt",
-    "assetFallback": "Asset"
+    "assetFallback": "Asset",
+    "conceptRelationshipHint": "„{{relationship}}“ verknüpft dieses Element als Beziehung mit einem Konzept: Sie erscheint unter Beziehungen und in der Lineage. Damit das Konzept in den Details dieses Elements und auf der Konzeptseite unter {{conceptSection}} erscheint, verwenden Sie stattdessen {{section}}.",
+    "targetNotPickable": "{{type}} kann hier nicht ausgewählt werden. Es wird auf einer eigenen Seite verwaltet.",
+    "noAccessToTarget": "Sie haben keinen Zugriff auf {{type}}. Bitten Sie einen Administrator um Lesezugriff, um darauf zu verknüpfen."
+  },
+  "assetFormStoredProperties": {
+    "loadError": "Die gespeicherten Eigenschaften des Assets konnten nicht geladen werden, daher kann es hier nicht gespeichert werden. Schließen Sie den Dialog und versuchen Sie es erneut."
   },
   "assetForm": {
     "groups": {
@@ -559,16 +576,25 @@
     "removeConfirm": "Möchten Sie diese Beziehung wirklich entfernen? Diese Aktion kann nicht rückgängig gemacht werden."
   },
   "entityVersionPicker": {
-    "selectPlaceholder": "{{kind}} auswählen…",
     "latestSuffix": "{{name}} (neueste)",
     "pinVersionTitle": "Eine bestimmte Version anheften",
     "pinVersion": "Version anheften",
     "followLatestTitle": "Immer der neuesten sichtbaren Version der Familie folgen",
     "followLatest": "Neueste verfolgen",
-    "searchPlaceholder": "{{kind}} suchen…",
     "loading": "Wird geladen…",
-    "noMatching": "Keine passenden {{kind}}.",
     "unnamed": "(unbenannt)"
+  },
+  "entityVersionPickerKinds": {
+    "contract": {
+      "select": "Vertrag auswählen…",
+      "search": "Verträge suchen…",
+      "noMatching": "Keine passenden Verträge."
+    },
+    "product": {
+      "select": "Produkt auswählen…",
+      "search": "Produkte suchen…",
+      "noMatching": "Keine passenden Produkte."
+    }
   },
   "entityTree": {
     "title": "Verwandte Entitäten",
@@ -632,6 +658,8 @@
   "edit": "Bearbeiten",
   "error": "Fehler",
   "home": "Startseite",
+  "loading": "Wird geladen…",
+  "optional": "(optional)",
   "refresh": "Aktualisieren",
   "retry": "Erneut versuchen",
   "save": "Speichern",

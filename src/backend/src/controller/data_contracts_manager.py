@@ -57,7 +57,10 @@ def _upsert_custom_property(data: dict, prop: str, value) -> None:
 import yaml
 from sqlalchemy.orm import Session
 
+from src.controller.entity_data_cleanup import remove_entity_data
+from src.common.timestamps import utc_now
 from src.models.import_results import BatchImportResult, ImportItemResult
+from src.models.tags import DEFAULT_NAMESPACE_NAME, TAG_NAMESPACE_SEPARATOR
 from src.common.entity_kind import classify_import_entity, describe_import_entity
 from src.common.api_errors import CodedValueError
 from src.common.lifecycle_status import (
@@ -121,6 +124,10 @@ from src.utils.property_custom_properties import (
     stable_ids_by_property,
 )
 from src.repositories.teams_repository import team_repo
+from src.utils.odcs_type_options import (
+    EDITOR_UNSENT_OPTIONS, nests_type_options, read_type_options, split_type_options,
+    valid_type_options, without_option_properties,
+)
 from src.repositories.entity_domain_association_repository import entity_domain_repo
 from src.controller.domain_export_adapter import (
     domain_export_adapter,
@@ -131,8 +138,18 @@ from src.controller.domain_export_adapter import (
 from src.common.logging import get_logger
 from src.common.delivery_mixin import DeliveryMixin
 from src.common.api_errors import CodedValueError
+from src.common.odcs_api_version import normalized_api_version
 
 logger = get_logger(__name__)
+
+
+class InvalidTagEntryError(CodedValueError):
+    """A contract update whose ``tags`` has an entry that is neither a string nor an object."""
+
+    code = 'invalid_tag_entry'
+
+    def __init__(self, index: int):
+        super().__init__(f"tags[{index}] must be a string or an object", index=index)
 
 
 class InvalidVersionFormatError(CodedValueError):
@@ -240,7 +257,7 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
         if status is not None:
             contract.status = status
 
-        contract.updated_at = datetime.utcnow()
+        contract.updated_at = utc_now()
         return contract
 
     def delete_contract(self, contract_id: str) -> bool:
@@ -470,13 +487,16 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
         description = str(description_usage) if description_usage else ""
 
         tag_names: List[str] = []
+        legacy_names: List[str] = []
 
-        # 1. Legacy ODCS tags (DataContractTagDb) -- still uses selectin, lightweight
+        # 1. Legacy ODCS tags (DataContractTagDb) -- still uses selectin, lightweight.
+        # Added after the unified tags, skipping names those already cover (#1484:
+        # an upload writes each file tag to both stores).
         try:
             if getattr(contract_db_obj, 'tags', None):
                 for t in contract_db_obj.tags:
                     if getattr(t, 'name', None):
-                        tag_names.append(t.name)
+                        legacy_names.append(t.name)
         except Exception:
             pass
 
@@ -496,6 +516,8 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
                         tag_names.append(tag.fully_qualified_name)
             except Exception as tag_err:
                 logger.debug(f"Could not load unified tags for contract {contract_id}: {tag_err}")
+        covered = set(tag_names) | {n.split(TAG_NAMESPACE_SEPARATOR, 1)[-1] for n in tag_names}
+        tag_names.extend(n for n in legacy_names if n not in covered)
 
         # Owner/team: resolve the native owning team, then fall back to the ODCS-supplied team
         # (team-object name + member names) so a contract whose owner_team_id is unset is still
@@ -653,7 +675,8 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
         status = odcs.get('status') or 'draft'
         owner = odcs.get('owner') or (current_username or 'unknown')
         kind = odcs.get('kind') or 'DataContract'
-        api_version = odcs.get('apiVersion') or 'v3.0.1'
+        # The ODCS spelling ('3.0.2' -> 'v3.0.2'), as the REST models store it
+        api_version = normalized_api_version(odcs.get('apiVersion')) or 'v3.0.1'
         description = odcs.get('description') or {}
 
         # Try to resolve owner as team name
@@ -676,12 +699,16 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
         )
         created = data_contract_repo.create(db=db, obj_in=db_obj)  # type: ignore[arg-type]
 
-        # tags
+        # tags: the ODCS tag rows (read by the ODCS export) and the tag
+        # assignments the contract page shows (#1484)
         tags = odcs.get('tags') or []
         if isinstance(tags, list):
             for t in tags:
                 if isinstance(t, str):
                     db.add(DataContractTagDb(contract_id=created.id, name=t))
+            self._assign_tags_on_create(
+                db, created.id, [t for t in tags if isinstance(t, str)], current_username,
+            )
         # roles
         for r in odcs.get('roles', []) or []:
             if isinstance(r, dict) and r.get('role'):
@@ -974,15 +1001,23 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
 
         return members_list
 
-    def build_odcs_from_db(self, db_obj: DataContractDb, db_session=None) -> Dict[str, Any]:
+    def build_odcs_from_db(
+        self, db_obj: DataContractDb, db_session=None, for_export: bool = False,
+    ) -> Dict[str, Any]:
+        """The contract as ODCS. ``for_export`` leaves out the stored options ODCS
+        v3.1 doesn't define (``timezone`` on a date, ``customFormat``); the update
+        path reads the stored values with it off, so a save keeps them."""
         odcs: Dict[str, Any] = {
             'id': db_obj.id,
             'kind': db_obj.kind or 'DataContract',
-            'apiVersion': db_obj.api_version or 'v3.1.0',
+            # The ODCS spelling: a row stored before the spelling fix may hold '3.0.2'
+            'apiVersion': normalized_api_version(db_obj.api_version) or 'v3.1.0',
             'name': db_obj.name,
             'version': db_obj.version,
             'status': db_obj.status,
         }
+        # The version checks below read the exported value, not the stored one
+        api_version = odcs['apiVersion']
         
         # Apply multi-domain fields via the export adapter: primary name in `domain`,
         # additional domains under customProperties.additionalDomains, plus app round-trip
@@ -1135,14 +1170,36 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
                                 prop_dict['examples'] = prop.examples
                         if prop.critical_data_element is not None:
                             prop_dict['criticalDataElement'] = prop.critical_data_element
+                        option_props: List[Dict[str, Any]] = []
+                        logical_type_options = None
                         if prop.logical_type_options_json:
                             try:
                                 logical_type_options = json.loads(prop.logical_type_options_json)
-                                prop_dict.update(logical_type_options)  # Merge constraints into property
+                                if for_export:
+                                    if prop.logical_type == 'date':
+                                        # ODCS v3.1 has no timezone on a date
+                                        logical_type_options.pop('timezone', None)
+                                    # customFormat is not an ODCS key
+                                    logical_type_options.pop('customFormat', None)
                             except (json.JSONDecodeError, TypeError):
-                                pass
-                        if prop.items_logical_type:
-                            prop_dict['itemType'] = prop.items_logical_type
+                                logical_type_options = None
+                        if not isinstance(logical_type_options, dict):
+                            logical_type_options = {}
+                        if nests_type_options(api_version):
+                            # ODCS v3.x: logicalTypeOptions, items.logicalType and
+                            # ontos.* custom properties (utils/odcs_type_options)
+                            if prop.items_logical_type:
+                                logical_type_options['itemType'] = prop.items_logical_type
+                            nested, item_type, option_props = split_type_options(
+                                prop.logical_type, logical_type_options, api_version)
+                            if nested:
+                                prop_dict['logicalTypeOptions'] = nested
+                            if item_type:
+                                prop_dict['items'] = {'logicalType': item_type}
+                        else:  # older contracts: the options on the property, as before
+                            prop_dict.update(logical_type_options)
+                            if prop.items_logical_type:
+                                prop_dict['itemType'] = prop.items_logical_type
 
                         # Add missing ODCS property-level fields
 
@@ -1186,6 +1243,9 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
                         # Property-level custom properties
                         if prop.custom_properties:
                             prop_dict['customProperties'] = odcs_custom_properties(prop.custom_properties)
+                        if option_props:
+                            prop_dict['customProperties'] = [
+                                *(prop_dict.get('customProperties') or []), *option_props]
 
                         # Property-level quality rules - filter from schema object's quality checks
                         # Quality checks are stored at schema level with property_id linking to specific columns
@@ -1197,7 +1257,7 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
                             if property_quality_checks:
                                 quality = []
                                 for check in property_quality_checks:
-                                    quality_dict = odcs_quality_check(check, db_obj.api_version)
+                                    quality_dict = odcs_quality_check(check, api_version)
                                     quality.append(quality_dict)
                                 prop_dict['quality'] = quality
 
@@ -1228,7 +1288,7 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
                         # Property-level checks have property_id set and are exported with their properties
                         if check.property_id is not None:
                             continue
-                        quality_dict = odcs_quality_check(check, db_obj.api_version)
+                        quality_dict = odcs_quality_check(check, api_version)
                         quality.append(quality_dict)
                     schema_dict['quality'] = quality
 
@@ -1316,7 +1376,6 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
             )
 
         if members_list:
-            api_version = db_obj.api_version or 'v3.1.0'
             tm = getattr(db_obj, 'team_metadata', None)
             if api_version >= 'v3.1.0' and tm:
                 team_obj: Dict[str, Any] = {}
@@ -1462,6 +1521,10 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
         # detect/rebind. ontosOriginalId (provenance) rides along in the rebuilt properties.
         _upsert_custom_property(odcs, ONTOS_ENTITY_ID_PROPERTY, db_obj.id)
 
+        # No native domain linked: the imported root `domain` goes back out as `domain`
+        if db_session is not None:
+            domain_export_adapter.surface_original_domain(odcs, db_session)
+
         # Build authoritative definitions
         if hasattr(db_obj, 'authoritative_defs') and db_obj.authoritative_defs:
             auth_defs = []
@@ -1475,9 +1538,22 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
                 auth_defs.append(ad_item)
             odcs['authoritativeDefinitions'] = auth_defs
 
-        # Legacy support for tags and roles
-        if hasattr(db_obj, 'tags') and db_obj.tags:
-            odcs['tags'] = [t.name for t in db_obj.tags]
+        # Tags: the tag assignments the contract page shows (#1484), a name in the
+        # default namespace written without it, plus the ODCS tag rows that couldn't
+        # be assigned (a name the tag pattern rejects, or a namespace that doesn't
+        # exist). The other ODCS rows aren't used: imports, the ODCS tag routes and
+        # migration t1 mirror them onto the assignments, and a tag removed on the page
+        # keeps its row. Without a session only the ODCS rows can be read.
+        legacy_tag_names = [t.name.strip() for t in (getattr(db_obj, 'tags', None) or []) if t.name and t.name.strip()]
+        if db_session is not None:
+            exported_tags = self._odcs_tag_names(db_session, db_obj.id)
+            for name in legacy_tag_names:
+                if name not in exported_tags and not self._is_assignable_tag_name(db_session, name):
+                    exported_tags.append(name)
+            if exported_tags:
+                odcs['tags'] = exported_tags
+        elif legacy_tag_names:
+            odcs['tags'] = legacy_tag_names
             
         if hasattr(db_obj, 'roles') and db_obj.roles:
             roles = []
@@ -1671,34 +1747,78 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
             logger.warning(f"Domain resolution failed: {e}")
             return None
 
+    def _primary_within_stored_domains(
+        self, db, contract_id: str, data_dict: dict,
+    ) -> tuple[List[str], Optional[str]]:
+        """(stored domain ids, new primary) for an update that sends only primaryDomainId.
+
+        Raises ValueError when that domain is not one of the contract's domains.
+        """
+        from src.common import contract_domain_fields as dom
+
+        field, requested = dom.sent_domain_field(data_dict, dom.PRIMARY_DOMAIN_KEYS)
+        primary = self._resolve_domain(db, domain_id=dom.domain_identifier(field, requested))
+        stored = [
+            d.domain_id for d in entity_domain_repo.get_domains_for_entity(
+                db, entity_type="data_contract", entity_id=contract_id,
+            )
+        ]
+        if primary not in stored:
+            raise dom.PrimaryDomainNotAssignedError(primary)
+        return stored, primary
+
     def _resolve_domain_assignment(self, db, data_dict: dict) -> tuple[List[str], Optional[str]]:
         """Resolve a contract payload's domain assignment to (domain_ids, primary_domain_id).
 
-        Preference order:
-        1. ``domain_ids`` (list of IDs) + optional ``primary_domain_id``.
-        2. Legacy single ``domainId`` (ID) or ``domain`` (name) → single primary.
-        Each ID is validated (and names resolved) via ``_resolve_domain``.
+        A field counts as sent when its key is present with a non-null value, so ``[]``
+        and ``""`` are values, not absence. Precedence:
+
+        1. ``domainIds`` / ``domain_ids`` (a list) with an optional ``primaryDomainId``.
+           When ``domainIds`` is sent, the legacy ``domainId`` / ``domain`` are ignored:
+           ``domainIds: []`` clears the assignment.
+        2. ``primaryDomainId`` alone (without ``domainIds``) wins over the legacy
+           ``domainId`` / ``domain`` as the single domain.
+        3. Legacy single ``domainId`` (ID) or ``domain`` (name) → single primary.
+
+        A blank identifier (``""``, in any of those fields, the ``domain`` name included)
+        is refused with ``invalid_domain_identifier``. A ``primaryDomainId`` that is not one
+        of the ``domainIds`` (``[]`` included) is refused with ``primary_domain_not_in_domains``,
+        as when it is sent alone. Each ID is validated via ``_resolve_domain``: an unknown
+        id is refused. A legacy ``domain`` name that matches no domain is not: the contract
+        is left without that domain, silently (by design since #851).
         """
-        raw_ids = data_dict.get('domain_ids') or data_dict.get('domainIds')
-        if isinstance(raw_ids, list) and raw_ids:
+        from src.common import contract_domain_fields as dom
+
+        sent_ids = dom.sent_domain_field(data_dict, dom.DOMAIN_IDS_KEYS)
+        sent_primary = dom.sent_domain_field(data_dict, dom.PRIMARY_DOMAIN_KEYS)
+        sent_legacy = dom.sent_domain_field(data_dict, dom.LEGACY_DOMAIN_ID_KEYS)
+        # Validate every sent identifier first, so a blank one never clears silently.
+        primary_id = dom.domain_identifier(*sent_primary) if sent_primary else None
+        legacy_id = dom.domain_identifier(*sent_legacy) if sent_legacy else None
+        sent_name = dom.sent_domain_field(data_dict, dom.LEGACY_DOMAIN_NAME_KEYS)
+        legacy_name = dom.domain_identifier(*sent_name) if sent_name else None
+
+        if sent_ids:
+            field, raw_ids = sent_ids
+            if not isinstance(raw_ids, list):
+                raise dom.InvalidDomainIdentifierError(field)
             resolved = []
             for did in raw_ids:
-                rid = self._resolve_domain(db, domain_id=str(did))
-                if rid:
+                rid = self._resolve_domain(db, domain_id=dom.domain_identifier(field, did))
+                if rid and rid not in resolved:
                     resolved.append(rid)
-            primary = data_dict.get('primary_domain_id') or data_dict.get('primaryDomainId')
-            if primary:
-                primary = self._resolve_domain(db, domain_id=str(primary))
-            if primary not in resolved:
-                primary = resolved[0] if resolved else None
-            return resolved, primary
+            primary = self._resolve_domain(db, domain_id=primary_id) if primary_id else None
+            if primary and primary not in resolved:
+                raise dom.PrimaryDomainNotAssignedError(primary)
+            return resolved, primary or (resolved[0] if resolved else None)
 
-        # Legacy single-domain fallback.
         single = None
-        if data_dict.get('domainId'):
-            single = self._resolve_domain(db, domain_id=data_dict.get('domainId'))
-        elif data_dict.get('domain'):
-            single = self._resolve_domain(db, domain_name=data_dict.get('domain'))
+        if primary_id:
+            single = self._resolve_domain(db, domain_id=primary_id)
+        elif legacy_id:
+            single = self._resolve_domain(db, domain_id=legacy_id)
+        elif legacy_name:
+            single = self._resolve_domain(db, domain_name=legacy_name)
         return ([single], single) if single else ([], None)
 
     def _create_schema_objects(
@@ -1778,7 +1898,14 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
                 else:
                     prop_dict = prop_data
 
-                logical_type_options = {}
+                logical_type_options = read_type_options(prop_dict)
+                # ontos.* custom properties are type options, not custom properties;
+                # an array's items.logicalType is its item type
+                prop_dict = {**prop_dict, **{
+                    key: without_option_properties(prop_dict[key])
+                    for key in ('customProperties', 'custom_properties') if key in prop_dict}}
+                if prop_dict.get('itemType') is None and logical_type_options.get('itemType'):
+                    prop_dict['itemType'] = logical_type_options['itemType']
                 for field in ['minLength', 'maxLength', 'pattern']:
                     if prop_dict.get(field) is not None:
                         logical_type_options[field] = prop_dict[field]
@@ -1791,6 +1918,10 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
                 for field in ['itemType', 'minItems', 'maxItems']:
                     if prop_dict.get(field) is not None:
                         logical_type_options[field] = prop_dict[field]
+                for field in EDITOR_UNSENT_OPTIONS:  # flat as the contract API shows them
+                    if prop_dict.get(field) is not None:
+                        logical_type_options[field] = prop_dict[field]
+                logical_type_options = valid_type_options(logical_type_options)
 
                 examples_json = None
                 if prop_dict.get('examples'):
@@ -2243,6 +2374,192 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
                         )
                         db.add(prop_db)
     
+    @staticmethod
+    def _tag_creates(tags_data) -> list:
+        """Tag assignments from a payload's or an ODCS file's ``tags`` (FQN strings or dicts)."""
+        from src.models.tags import AssignedTagCreate
+
+        tag_creates = []
+        for tag in tags_data or []:
+            try:
+                if isinstance(tag, str):
+                    if tag.strip():
+                        tag_creates.append(AssignedTagCreate(tag_fqn=tag.strip()))
+                elif isinstance(tag, dict):
+                    tag_creates.append(AssignedTagCreate(**tag))
+                elif hasattr(tag, 'model_dump'):
+                    tag_creates.append(AssignedTagCreate(**tag.model_dump()))
+            except (ValueError, TypeError) as e:  # pydantic's ValidationError is a ValueError
+                logger.warning("Skipping unreadable tag %r: %s", tag, e)
+        return tag_creates
+
+    def _assign_tags_on_create(self, db, contract_id: str, tags_data, current_user: Optional[str]) -> None:
+        """Assign the tags a contract is created or imported with, in the caller's transaction (#1484).
+
+        Tags resolve as on update: an unknown name is created, an unknown id is
+        skipped. Each tag has its own savepoint, so one that can't be assigned
+        doesn't stop the others: a name the tag pattern rejects (ODCS tags are free
+        text, see _is_assignable_tag_name) or in a namespace that doesn't exist is
+        skipped and logged. A database error propagates, as in the version copy (#1490),
+        so it fails the create; the tag that caused it is not skipped.
+        """
+        tag_creates = self._tag_creates(tags_data)
+        if not tag_creates:
+            return
+
+        # Flush the create's own rows first, so their errors surface as themselves
+        # and not as a tag failure (begin_nested flushes before its SAVEPOINT).
+        db.flush()
+        assigned: List[str] = []
+        for tag in tag_creates:
+            try:
+                with db.begin_nested():
+                    assigned.append(self._assign_one_tag(db, contract_id, tag, current_user))
+            except ValueError as e:  # pydantic's ValidationError, an unknown id or namespace
+                logger.warning("Skipping tag %r of contract %s: %s", tag.tag_fqn or tag.tag_id, contract_id, e)
+        if not assigned:
+            return
+
+        # One TAGS_SET entry for the timeline, as the tag write of an update logs. In a
+        # savepoint, so a failed log can't abort the create (see TagsManager.set_tags_for_entity).
+        from src.controller.change_log_manager import change_log_manager
+        summary = ", ".join(assigned[:5]) + (f", ... ({len(assigned)} total)" if len(assigned) > 5 else "")
+        try:
+            with db.begin_nested():
+                change_log_manager.log_change_with_details(
+                    db, entity_type="data_contract", entity_id=str(contract_id), action="TAGS_SET",
+                    username=current_user,
+                    details={
+                        "tag_count": len(assigned),
+                        "tags": summary,
+                        "summary": f"Tags updated: {summary}" + (f" by {current_user}" if current_user else ""),
+                    },
+                    commit=False,
+                )
+        except Exception as log_err:
+            logger.warning("Failed to log change for tags of new contract %s: %s", contract_id, log_err)
+
+    @staticmethod
+    def _default_namespace(db, current_user: Optional[str]):
+        """The default tag namespace, created with a flush if missing.
+
+        Startup seeds it. get_or_create_default_namespace commits, which would end the
+        create's transaction, so a missing one is created here.
+        """
+        from src.models.tags import TagNamespaceCreate
+        from src.repositories.tags_repository import tag_namespace_repo
+
+        namespace = tag_namespace_repo.get_by_name(db, name=DEFAULT_NAMESPACE_NAME)
+        if namespace is None:
+            namespace = tag_namespace_repo.create(
+                db,
+                obj_in=TagNamespaceCreate(name=DEFAULT_NAMESPACE_NAME, description="Default system namespace"),
+                user_email=current_user,
+            )
+            db.flush()
+        return namespace
+
+    @staticmethod
+    def _assign_one_tag(db, contract_id: str, tag, current_user: Optional[str]) -> str:
+        """Assign one tag to a contract and return its fully qualified name.
+
+        Raises ValueError for a tag that can't be assigned (an unknown id, a namespace
+        that doesn't exist, a name the tag pattern rejects).
+        """
+        from src.repositories.tags_repository import entity_tag_repo, tag_repo
+
+        if tag.tag_id:
+            tag_db = tag_repo.get(db, id=tag.tag_id)
+            if tag_db is None:
+                raise ValueError(f"no tag with id {tag.tag_id}")
+        elif tag.tag_fqn:
+            parts = tag.tag_fqn.split(TAG_NAMESPACE_SEPARATOR, 1)
+            tag_db = tag_repo.find_or_create_tag(
+                db,
+                tag_name=parts[-1],
+                namespace_name=parts[0] if len(parts) > 1 else None,
+                user_email=current_user,
+                default_namespace_id=DataContractsManager._default_namespace(db, current_user).id,
+            )
+            db.flush()
+        else:
+            raise ValueError("the tag has neither an id nor a name")
+
+        entity_tag_repo.add_tag_to_entity(
+            db,
+            entity_id=str(contract_id),
+            entity_type="data_contract",
+            tag_id=tag_db.id,
+            assigned_value=tag.assigned_value,
+            assigned_by=current_user,
+        )
+        db.flush()
+        namespace_name = tag_db.namespace.name if getattr(tag_db, "namespace", None) else DEFAULT_NAMESPACE_NAME
+        return f"{namespace_name}{TAG_NAMESPACE_SEPARATOR}{tag_db.name}"
+
+    def add_odcs_tag_assignment(self, db, contract_id: str, name: str, current_user: Optional[str]) -> None:
+        """Mirror an ODCS tag row onto the tag assignments the page shows (#1484).
+
+        Used by the ODCS tag routes, so a tag added there is shown on the page and
+        exported. A name that can't be assigned is skipped, as on import.
+        """
+        if name and name.strip():
+            self._assign_tags_on_create(db, contract_id, [name.strip()], current_user)
+
+    def remove_odcs_tag_assignment(self, db, contract_id: str, name: str) -> None:
+        """Remove the tag assignment an ODCS tag row was mirrored to (see add_odcs_tag_assignment)."""
+        from src.repositories.tags_repository import entity_tag_repo, tag_repo
+
+        if not name or not name.strip():
+            return
+        fqn = name.strip() if TAG_NAMESPACE_SEPARATOR in name else f"{DEFAULT_NAMESPACE_NAME}{TAG_NAMESPACE_SEPARATOR}{name.strip()}"
+        tag = tag_repo.get_by_fully_qualified_name(db, fqn=fqn)
+        if tag is not None:
+            entity_tag_repo.remove_tag_from_entity(
+                db, entity_id=str(contract_id), entity_type="data_contract", tag_id=tag.id,
+            )
+            # Sessions don't autoflush: a later read of the contract's tags (a rename
+            # adds the new name next) must not see the removed one.
+            db.flush()
+
+    @staticmethod
+    def _is_assignable_tag_name(db, name: str) -> bool:
+        """True when an ODCS tag name can be assigned (#1484): its namespace exists (a bare
+        name is in the default namespace) and its tag name passes TagBase's pattern.
+
+        The import, the ODCS export and the ODCS tag routes use this one test. Migration
+        t1 applies the same pattern to the rows it backfills.
+        """
+        from src.models.tags import TagBase
+        from src.repositories.tags_repository import tag_namespace_repo
+
+        namespace, tag_name = (
+            name.split(TAG_NAMESPACE_SEPARATOR, 1) if TAG_NAMESPACE_SEPARATOR in name else ("", name)
+        )
+        # An empty namespace is the default one, as on import; the default one is seeded at startup.
+        if namespace not in ("", DEFAULT_NAMESPACE_NAME) and tag_namespace_repo.get_by_name(db, name=namespace) is None:
+            return False
+        try:
+            TagBase(name=tag_name)
+        except ValueError:
+            return False
+        return True
+
+    @staticmethod
+    def _odcs_tag_names(db, contract_id: str) -> List[str]:
+        """ODCS ``tags`` strings from a contract's tag assignments (default-namespace names bare)."""
+        from src.repositories.tags_repository import entity_tag_repo
+
+        names = []
+        for tag in entity_tag_repo.get_assigned_tags_for_entity(
+            db, entity_id=str(contract_id), entity_type="data_contract",
+        ):
+            if tag.namespace_name == DEFAULT_NAMESPACE_NAME:
+                names.append(tag.tag_name)
+            else:
+                names.append(tag.fully_qualified_name)
+        return names
+
     def _create_tags(self, db, contract_id: str, tags: List[str]):
         """Create tags from ODCS tags array."""
         for tag in tags:
@@ -2474,6 +2791,8 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
                 self._create_team_members(db, created.id, team_data)
             self._create_team_metadata(db, created.id, team_raw)
 
+            self._assign_tags_on_create(db, created.id, data_dict.get('tags'), current_user)
+
             db.commit()
             db.refresh(created)
             
@@ -2568,15 +2887,38 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
             
             # Extract tags (handled separately)
             tags_data = data_dict.get('tags')
+            if isinstance(tags_data, list):
+                # Refuse a list with an unreadable entry; applying the readable
+                # subset would silently drop the others from the stored tags.
+                for i, tag in enumerate(tags_data):
+                    if not isinstance(tag, (str, dict)):
+                        raise InvalidTagEntryError(i)
             
             # Determine whether the caller supplied a domain assignment (multi-domain).
+            from src.common import contract_domain_fields as dom
+
             domains_provided = any(
-                k in data_dict and data_dict.get(k) is not None
-                for k in ('domain_ids', 'domainIds', 'primary_domain_id', 'primaryDomainId', 'domainId', 'domain')
+                data_dict.get(k) is not None
+                for k in (*dom.DOMAIN_IDS_KEYS, *dom.PRIMARY_DOMAIN_KEYS,
+                          *dom.LEGACY_DOMAIN_ID_KEYS, *dom.LEGACY_DOMAIN_NAME_KEYS)
             )
-            resolved_domain_ids, resolved_primary_domain_id = (
-                self._resolve_domain_assignment(db, data_dict) if domains_provided else ([], None)
+            lone_primary = (
+                dom.sent_domain_field(data_dict, dom.PRIMARY_DOMAIN_KEYS) is not None
+            ) and all(
+                data_dict.get(k) is None
+                for k in (*dom.DOMAIN_IDS_KEYS, *dom.LEGACY_DOMAIN_ID_KEYS,
+                          *dom.LEGACY_DOMAIN_NAME_KEYS)
             )
+            if lone_primary:
+                # primaryDomainId alone moves the primary within the stored domains
+                resolved_domain_ids, resolved_primary_domain_id = (
+                    self._primary_within_stored_domains(db, contract_id, data_dict)
+                )
+            else:
+                resolved_domain_ids, resolved_primary_domain_id = (
+                    self._resolve_domain_assignment(db, data_dict)
+                    if domains_provided else ([], None)
+                )
 
             # Extract description fields from nested dict or flat keys
             description = data_dict.get('description')
@@ -2748,15 +3090,23 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
                         elif isinstance(tag, dict):
                             tag_creates.append(AssignedTagCreate(**tag))
                     
-                    # Set tags for the contract entity
-                    self._tags_manager.set_tags_for_entity(
-                        db,
-                        entity_id=contract_id,
-                        entity_type="data_contract",
-                        tags=tag_creates,
-                        user_email=current_user
-                    )
-                    logger.info(f"Successfully updated {len(tag_creates)} tags for contract {contract_id}")
+                    # An explicit [] removes every tag (#1435); a list whose entries
+                    # couldn't be read keeps the current ones, as for products.
+                    if tags_data and not tag_creates:
+                        logger.warning("No readable tag in the update of contract %s; its tags are kept", contract_id)
+                    else:
+                        # Set tags for the contract entity inside a savepoint: a failed
+                        # write is rolled back on its own and the update's transaction stays usable.
+                        with db.begin_nested():
+                            self._tags_manager.set_tags_for_entity(
+                                db,
+                                entity_id=contract_id,
+                                entity_type="data_contract",
+                                tags=tag_creates,
+                                user_email=current_user,
+                                commit=False,
+                            )
+                        logger.info(f"Successfully updated {len(tag_creates)} tags for contract {contract_id}")
                 except Exception as e:
                     logger.error(f"Failed to update tags for contract {contract_id}: {e}")
                     # Don't fail the entire update if tags fail
@@ -2885,6 +3235,7 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
 
         # Remove domain assignments, then perform deletion
         entity_domain_repo.remove_all_for_entity(db, entity_type="data_contract", entity_id=contract_id)
+        remove_entity_data(db, entity_type="data_contract", entity_id=contract_id)
         data_contract_repo.remove(db=db, id=contract_id)
         
         # Log to change log for timeline
@@ -3042,7 +3393,11 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
             status_val = normalize_new_status(parsed_odcs.get('status'), CONTRACT_STATUSES)
             owner_val = parsed_odcs.get('owner') or current_user or 'system'
             kind_val = parsed_odcs.get('kind', 'DataContract')
-            api_version_val = parsed_odcs.get('apiVersion') or parsed_odcs.get('api_version', 'v3.1.0')
+            # The ODCS spelling ('3.0.2' -> 'v3.0.2'), as the REST models store it. A value
+            # outside ODCS is kept: the import only warns (ODCS validation above)
+            api_version_val = normalized_api_version(
+                parsed_odcs.get('apiVersion') or parsed_odcs.get('api_version')
+            ) or 'v3.1.0'
             
             # Extract description fields
             description = parsed_odcs.get('description', {})
@@ -3050,7 +3405,22 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
                 description = {"purpose": description}
             elif not isinstance(description, dict):
                 description = {}
-            
+
+            # v3.1.0 also allows authoritativeDefinitions inside `description` (the export
+            # writes them there): they are contract-level definitions too
+            desc_auth_defs = description.get('authoritativeDefinitions')
+            if isinstance(desc_auth_defs, list) and desc_auth_defs:
+                root_auth_defs = parsed_odcs.get('authoritativeDefinitions')
+                root_auth_defs = list(root_auth_defs) if isinstance(root_auth_defs, list) else []
+                known = {
+                    (d.get('url'), d.get('type')) for d in root_auth_defs if isinstance(d, dict)
+                }
+                root_auth_defs += [
+                    d for d in desc_auth_defs
+                    if isinstance(d, dict) and (d.get('url'), d.get('type')) not in known
+                ]
+                parsed_odcs['authoritativeDefinitions'] = root_auth_defs
+
             # Reconcile the domain assignment from the parsed payload: best-effort ID→name
             # (authoritative ontosDomainId key first, then legacy keys, then the standard
             # `domain` name). No match → unassigned unless create_missing_domains is set (#851).
@@ -3188,10 +3558,12 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
             if isinstance(servers_data, list) and servers_data:
                 self._create_servers(db, created.id, servers_data)
             
-            # Create tags if present
+            # Create tags if present: the ODCS tag rows (read by the ODCS export)
+            # and the tag assignments the contract page shows (#1484)
             tags = parsed_odcs.get('tags', [])
             if isinstance(tags, list) and tags:
                 self._create_tags(db, created.id, tags)
+                self._assign_tags_on_create(db, created.id, tags, current_user)
             
             # Create roles if present
             roles = parsed_odcs.get('roles', [])
@@ -4153,7 +4525,82 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
             db.rollback()
             logger.error(f"Error deleting property authoritative definition: {e}", exc_info=True)
             raise
-    
+
+    # --- Workflow Triggers of a Contract Change ---
+    # Run by the REST routes and the assistant tools alike: the blocking
+    # before_update gates before an update; on_create / on_update / on_delete
+    # once the change succeeded (not blocking, a failing workflow only logged).
+
+    @staticmethod
+    def run_update_gates(
+        db: Session, contract: Any, changes: Dict[str, Any], user_email: Optional[str]
+    ) -> tuple[bool, List[Any]]:
+        """Run the before_update gates of an update; ``(passed, executions)``.
+
+        ``changes`` are the fields sent. A gate that raises is logged and lets
+        the update proceed (``(True, [])``).
+        """
+        from src.common.workflow_triggers import get_trigger_registry
+        from src.models.process_workflows import EntityType
+        try:
+            return get_trigger_registry(db).before_update(
+                entity_type=EntityType.DATA_CONTRACT,
+                entity_id=str(contract.id),
+                entity_name=getattr(contract, 'name', None),
+                entity_data=changes,
+                user_email=user_email,
+            )
+        except Exception as e:
+            logger.warning(f"before_update trigger failed for contract {contract.id}: {e}")
+            return True, []
+
+    @staticmethod
+    def fire_create_trigger(db: Session, contract: Any, user_email: Optional[str]) -> None:
+        """Fire on_create for a contract just created."""
+        from src.common.workflow_triggers import fire_trigger_safe
+        from src.models.process_workflows import EntityType
+        fire_trigger_safe(
+            db, "on_create",
+            entity_type=EntityType.DATA_CONTRACT,
+            entity_id=str(contract.id),
+            entity_name=contract.name,
+            entity_data={
+                "contract_id": str(contract.id), "name": contract.name,
+                "status": getattr(contract, 'status', 'draft'),
+            },
+            user_email=user_email,
+        )
+
+    @staticmethod
+    def fire_update_trigger(
+        db: Session, contract_id: str, contract: Any, changes: Dict[str, Any],
+        user_email: Optional[str],
+    ) -> None:
+        """Fire on_update for a contract just updated; ``changes`` are the fields sent."""
+        from src.common.workflow_triggers import fire_trigger_safe
+        from src.models.process_workflows import EntityType
+        fire_trigger_safe(
+            db, "on_update",
+            entity_type=EntityType.DATA_CONTRACT,
+            entity_id=contract_id,
+            entity_name=getattr(contract, 'name', None),
+            entity_data=changes,
+            user_email=user_email,
+        )
+
+    @staticmethod
+    def fire_delete_trigger(db: Session, contract_id: str, user_email: Optional[str]) -> None:
+        """Fire on_delete for a contract just deleted."""
+        from src.common.workflow_triggers import fire_trigger_safe
+        from src.models.process_workflows import EntityType
+        fire_trigger_safe(
+            db, "on_delete",
+            entity_type=EntityType.DATA_CONTRACT,
+            entity_id=contract_id,
+            entity_data={"contract_id": contract_id},
+            user_email=user_email,
+        )
+
     # --- Workflow Transition Methods ---
     
     def transition_status(
@@ -4279,7 +4726,6 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
         from src.db_models.data_contracts import DataProfilingRunDb
         from src.repositories.workflow_installations_repository import workflow_installation_repo
         from src.common.config import get_settings
-        from datetime import datetime
         from uuid import uuid4
         import json
         
@@ -4313,7 +4759,7 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
             source='dqx',
             schema_names=json.dumps(schema_names),
             status='pending',
-            started_at=datetime.utcnow(),
+            started_at=utc_now(),
             triggered_by=triggered_by
         )
         db.add(run)
@@ -4441,7 +4887,15 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
         contract = data_contract_repo.get(db, id=contract_id)
         if not contract:
             raise ValueError("Contract not found")
-        
+
+        # Only the contract's own runs (the route answers 404 otherwise)
+        from src.db_models.data_contracts import DataProfilingRunDb
+        run = db.query(DataProfilingRunDb.id).filter(
+            DataProfilingRunDb.id == run_id, DataProfilingRunDb.contract_id == contract_id
+        ).first()
+        if not run:
+            raise ValueError("Profile run not found")
+
         suggestions = suggested_quality_checks_repo.get_by_profile_run_id(db, run_id)
         
         result = []
@@ -4827,11 +5281,17 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
                 )
 
             # Clone all nested entities
-            # Tags
+            # Tags: the ODCS tag rows, and the tag assignments the page shows
+            # with their values (#1484)
             if source_contract.tags:
                 cloned_tags = cloner.clone_tags(source_contract.tags, new_contract.id)
                 for tag_data in cloned_tags:
                     db.add(DataContractTagDb(**tag_data))
+            from src.repositories.tags_repository import entity_tag_repo
+            entity_tag_repo.copy_tags_for_entity(
+                db, source_id=str(source_contract.id), target_id=str(new_contract.id),
+                entity_type="data_contract", assigned_by=current_user or "system",
+            )
             
             # Servers
             if source_contract.servers:
@@ -5316,8 +5776,9 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
     ) -> DataContractDb:
         """Create a new version of a contract with basic metadata cloning.
         
-        This is a lightweight version creation that only clones core metadata
-        without nested entities. For a complete deep clone, use clone_contract_for_new_version().
+        This is a lightweight version creation that clones core metadata, the
+        domain assignments and the tag assignments, without nested entities.
+        For a complete deep clone, use clone_contract_for_new_version().
         
         Args:
             db: Database session
@@ -5375,6 +5836,12 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
                 primary_domain_id=next((d.domain_id for d in original_domains if d.is_primary), None),
                 assigned_by=current_user,
             )
+        # Copy the tags the page shows, with their values, as for domains (#1484).
+        from src.repositories.tags_repository import entity_tag_repo
+        entity_tag_repo.copy_tags_for_entity(
+            db, source_id=str(original.id), target_id=str(clone.id),
+            entity_type="data_contract", assigned_by=current_user,
+        )
 
         db.commit()
         db.refresh(clone)
@@ -5414,7 +5881,6 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
         Raises:
             ValueError: If contract not found or invalid status
         """
-        from datetime import datetime
         from src.common.workflow_triggers import (
             get_trigger_registry, request_submitted_message, request_workflow_outcome,
         )
@@ -5453,7 +5919,7 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
         )
         self._update_search_index(contract, db)
         
-        now = datetime.utcnow()
+        now = utc_now()
         request_id = str(uuid4())
 
         # NOTE: a proposed contract surfaces to stewards through two real paths,
@@ -5615,7 +6081,6 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
         Raises:
             ValueError: If contract not found, invalid status, or already published
         """
-        from datetime import datetime
         from src.common.workflow_triggers import (
             get_trigger_registry, request_submitted_message, request_workflow_outcome,
         )
@@ -5633,7 +6098,7 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
         if pub_scope != "none":
             raise ValueError("Contract is already published to marketplace.")
         
-        now = datetime.utcnow()
+        now = utc_now()
         request_id = str(uuid4())
         
         # Fire the ON_REQUEST_PUBLISH trigger
@@ -5716,7 +6181,6 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
         Raises:
             ValueError: If contract not found or deployment policy violated
         """
-        from datetime import datetime
         from src.models.notifications import NotificationType, Notification
         
         contract = data_contract_repo.get(db, id=contract_id)
@@ -5745,7 +6209,7 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
                 f"{catalog}{('.' + database_schema) if database_schema else ''}"
             )
         
-        now = datetime.utcnow()
+        now = utc_now()
         
         # Change log entry
         from src.controller.change_log_manager import change_log_manager
@@ -5865,7 +6329,6 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
         Raises:
             ValueError: If contract not found, invalid decision, or invalid status
         """
-        from datetime import datetime
         from src.models.notifications import NotificationType, Notification
         
         contract = data_contract_repo.get(db, id=contract_id)
@@ -5877,7 +6340,7 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
             raise ValueError("Decision must be 'approve', 'reject', or 'clarify'")
         
         from_status = (contract.status or '').lower()
-        now = datetime.utcnow()
+        now = utc_now()
         
         # Update contract status based on decision, through transition_status
         # so the lifecycle check and the before_status_change gates run
@@ -6151,7 +6614,6 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
         Raises:
             ValueError: If contract not found or invalid decision
         """
-        from datetime import datetime
         from src.models.notifications import NotificationType, Notification
         
         contract = data_contract_repo.get(db, id=contract_id)
@@ -6162,7 +6624,7 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
         if decision not in ('approve', 'deny'):
             raise ValueError("Decision must be 'approve' or 'deny'")
         
-        now = datetime.utcnow()
+        now = utc_now()
         response_message = f"Deploy decision '{decision}' recorded successfully"
         result = {"message": response_message}
         
@@ -6289,7 +6751,7 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
         if target_status_lower not in allowed_transitions:
             raise ValueError(f"Invalid transition from '{current_status}' to '{target_status}'")
         
-        now = datetime.utcnow()
+        now = utc_now()
         
         # Create notification for the requester
         requester_note = Notification(
@@ -6370,7 +6832,6 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
         Raises:
             ValueError: If contract not found or invalid decision
         """
-        from datetime import datetime
         from src.models.notifications import NotificationType, Notification
         
         contract = data_contract_repo.get(db, id=contract_id)
@@ -6382,7 +6843,7 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
             raise ValueError("Decision must be 'approve', 'deny', or 'clarify'")
         
         from_status = (contract.status or 'draft').lower()
-        now = datetime.utcnow()
+        now = utc_now()
         
         # Apply status change if approved
         if decision == 'approve':
@@ -6565,6 +7026,87 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
                 elevated.add(fid)
         return elevated
 
+    @staticmethod
+    def _visible_to_non_admin(contract, elevated_families: Set[str]) -> bool:
+        """The list's per-row rule for a caller who isn't a feature admin (PRD #442).
+
+        A published row (active/deprecated) is visible to everyone; any other
+        status only when the caller is elevated for the row's version family.
+        """
+        from src.common.version_visibility import is_admin_only_status, is_visible_consumer
+
+        if (contract.version_family_id or contract.id) in elevated_families:
+            return True
+        return not is_admin_only_status(contract) and is_visible_consumer(contract)
+
+    @staticmethod
+    def _is_others_personal_draft(contract, caller_email: Optional[str]) -> bool:
+        """Whether ``contract`` is another user's personal draft (tier 1, PRD #442).
+
+        A personal draft is a row in ``draft`` status with a ``draft_owner_id``;
+        only its owner reads it, even inside an elevated family. The owner stamp
+        doesn't hide a row in any other status: an active or deprecated contract
+        that still carries it is published, and readable by everyone.
+        """
+        status = (contract.status or "").strip().lower()
+        return (
+            status == "draft"
+            and bool(contract.draft_owner_id)
+            and contract.draft_owner_id != caller_email
+        )
+
+    def readable_contracts(
+        self,
+        db,
+        contracts,
+        *,
+        is_admin: bool,
+        caller_email: Optional[str],
+        caller_team_ids: Optional[Set[str]],
+    ) -> list:
+        """The rows of ``contracts`` the caller may read by id, in their order.
+
+        Same rule as the list (:meth:`_query_contracts`): feature admins read
+        everything; for anyone else a contract is readable when it is published
+        or when the caller is elevated for its version family (draft owner or
+        owning-team member of any version). On top of the list, another user's
+        personal draft (see :meth:`_is_others_personal_draft`) is never readable.
+        """
+        if is_admin:
+            return list(contracts)
+        candidates = [
+            c for c in contracts if not self._is_others_personal_draft(c, caller_email)
+        ]
+        if all(self._visible_to_non_admin(c, set()) for c in candidates):
+            return candidates
+        family_ids = {c.version_family_id or c.id for c in candidates}
+        family_rows = db.query(DataContractDb).filter(
+            DataContractDb.version_family_id.in_(family_ids)
+            | DataContractDb.id.in_(family_ids)
+        ).all()
+        elevated = self._elevated_contract_families(
+            db, family_rows, caller_email=caller_email, caller_team_ids=caller_team_ids
+        )
+        return [c for c in candidates if self._visible_to_non_admin(c, elevated)]
+
+    def can_read_contract(
+        self,
+        db,
+        contract,
+        *,
+        is_admin: bool,
+        caller_email: Optional[str],
+        caller_team_ids: Optional[Set[str]],
+    ) -> bool:
+        """Whether the caller may read ``contract`` by id (see :meth:`readable_contracts`)."""
+        return bool(self.readable_contracts(
+            db,
+            [contract],
+            is_admin=is_admin,
+            caller_email=caller_email,
+            caller_team_ids=caller_team_ids,
+        ))
+
     def _query_contracts(
         self,
         db,
@@ -6590,8 +7132,6 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
         from src.common.version_visibility import (
             collapse_by_family,
             family_counts as compute_family_counts,
-            is_admin_only_status,
-            is_visible_consumer,
         )
 
         wanted_domain_ids = list(domain_ids or [])
@@ -6609,7 +7149,7 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
                     (DataContractDb.project_id == project_id) |
                     (DataContractDb.project_id.is_(None))
                 )
-            contracts = query.limit(500).all()
+            contracts = query.all()
         else:
             contracts = data_contract_repo.get_multi(
                 db,
@@ -6634,10 +7174,7 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
         # consumer-visibility rule. Admins bypass.
         if not is_admin:
             contracts = [
-                c
-                for c in contracts
-                if (c.version_family_id or c.id) in elevated_families
-                or (not is_admin_only_status(c) and is_visible_consumer(c))
+                c for c in contracts if self._visible_to_non_admin(c, elevated_families)
             ]
 
         # Optional status filter (e.g. ?status=draft). Applied after the

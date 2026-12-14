@@ -1,4 +1,8 @@
 {
+  "productAccess": {
+    "notOwnerTitle": "Non proprietario",
+    "notOwnerMessage": "Puoi visualizzare questo prodotto ma non modificarlo. Solo il team proprietario, i membri del suo progetto, il proprietario della bozza o un amministratore dei prodotti dati possono modificarlo."
+  },
   "title": "Prodotti Dati",
   "subtitle": "Gestisci i tuoi prodotti dati",
   "newProduct": "Nuovo Prodotto Dati",
@@ -679,7 +683,8 @@
     },
     "errors": {
       "cannotRequest": "\"{{requestType}}\" non è disponibile per un prodotto con stato {{productStatus}}.",
-      "failedToSubmit": "Impossibile inviare la richiesta"
+      "failedToSubmit": "Impossibile inviare la richiesta",
+      "notProductOwner": "Solo i proprietari del prodotto o un amministratore possono richiederne la revisione."
     },
     "toast": {
       "statusChanged": "Stato modificato",

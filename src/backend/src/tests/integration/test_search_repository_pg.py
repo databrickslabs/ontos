@@ -153,3 +153,51 @@ def test_replace_all_rebuild_removes_stale(seeded):
     out = repo.search(seeded, "*")
     assert out["total_count"] == 1
     assert out["results"][0]["id"] == "99"
+
+
+def test_allowed_ids_apply_before_pagination_and_facets(seeded):
+    """Only the listed ids of a restricted type are kept, in pages, counts and facets."""
+    out = repo.search(seeded, "*", type_filter="data-product", limit=1,
+                      allowed_ids_by_type={"data-product": ["product::1"]})
+    assert out["total_count"] == 1
+    assert out["has_more"] is False
+    assert [r["id"] for r in out["results"]] == ["1"]
+    assert out["facets"]["status"] == {"active": 1}
+
+    # Other types are not restricted; an empty list hides the whole type.
+    everything = repo.search(seeded, "*", allowed_ids_by_type={
+        "data-product": ["product::1", "product::unknown"], "data-contract": []})
+    assert everything["total_count"] == 1
+    assert everything["facets"]["type"] == {"data-product": 1}
+
+
+def test_a_type_prefix_key_restricts_every_type_with_the_prefix(pg_session):
+    """``asset-*`` covers ``asset-table`` and ``asset-view``, not other types (#1637)."""
+    repo.upsert_documents(pg_session, [
+        _item("asset::1", "asset-table", "assets", "Orders table"),
+        _item("asset::2", "asset-view", "assets", "Orders view"),
+        _item("product::1", "data-product", "data-products", "Orders product"),
+    ])
+    pg_session.flush()
+
+    out = repo.search(pg_session, "*", allowed_ids_by_type={"asset-*": ["asset::2"]})
+    assert sorted(r["id"] for r in out["results"]) == ["1", "2"]
+    assert out["facets"]["type"] == {"asset-view": 1, "data-product": 1}
+
+
+def test_search_index_items_types_filter_applies_before_limit(pg_session):
+    """250 better-ranked glossary terms must not crowd the product out of the limit."""
+    repo.upsert_documents(pg_session, [
+        _item(f"term::{i}", "glossary-term", "glossary", "customer customer", "customer")
+        for i in range(250)
+    ] + [
+        _item("product::p1", "data-product", "data-products", "Shoppers 360", "about customer"),
+    ])
+    pg_session.flush()
+    plain = repo.search_index_items(pg_session, "customer", limit=200)
+    assert "product::p1" not in [i.id for i in plain]
+    typed = repo.search_index_items(pg_session, "customer", limit=200, types=["data-product"])
+    assert [i.id for i in typed] == ["product::p1"]
+    tagged = repo.search_index_items(pg_session, "tag:x", types=["data-product"])
+    assert tagged == []
+    assert set(repo.indexed_types(pg_session)) == {"glossary-term", "data-product"}

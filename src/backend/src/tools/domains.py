@@ -6,11 +6,24 @@ Tools for searching, creating, updating, and deleting data domains.
 
 from typing import Any, Dict, List, Optional
 from uuid import UUID
+from src.common.features import FeatureAccessLevel
 
 from src.common.logging import get_logger
+from src.tools import read_access
 from src.tools.base import BaseTool, ToolContext, ToolResult, tool_failure
 
 logger = get_logger(__name__)
+
+
+def _commit_earlier_work(ctx: ToolContext) -> None:
+    """Commit what earlier tool calls of this request left pending, before a domain write.
+
+    The chat and MCP requests share one session across their tool calls, and some
+    tools leave their (reported as done) writes for the commit at the end of the
+    request. A failed domain write rolls back to release the hierarchy lock: done
+    first, the rollback drops only this tool's own work.
+    """
+    ctx.db.commit()
 
 
 class SearchDomainsTool(BaseTool):
@@ -62,6 +75,8 @@ class SearchDomainsTool(BaseTool):
                 type_filter="data-domain",
                 limit=limit,
                 offset=offset,
+                # No domains without Read-only on data-domains, as GET /api/data-domains.
+                allowed_features=read_access.allowed_features(ctx),
             )
             logger.info(
                 f"[search_domains] SUCCESS: returned {data['returned']} of "
@@ -106,7 +121,13 @@ class GetDomainTool(BaseTool):
     ) -> ToolResult:
         """Get a data domain by ID."""
         logger.info(f"[get_domain] Starting - domain_id={domain_id}")
-        
+        not_found = ToolResult(success=False, error=f"Data domain '{domain_id}' not found")
+        hidden = read_access.without_read_level(
+            ctx, self.name, read_access.DOMAINS_FEATURE, not_found, domain_id
+        )
+        if hidden:
+            return hidden
+
         try:
             from src.db_models.data_domains import DataDomain
             
@@ -167,6 +188,7 @@ class CreateDomainTool(BaseTool):
     }
     required_params = ["name"]
     required_scope = "domains:write"
+    required_permission = ("data-domains", FeatureAccessLevel.READ_WRITE)
     
     async def execute(
         self,
@@ -184,6 +206,7 @@ class CreateDomainTool(BaseTool):
             from src.controller.data_domains_manager import DataDomainManager
             
             manager = DataDomainManager(repository=data_domain_repo)
+            _commit_earlier_work(ctx)
             
             domain_create = DataDomainCreate(
                 name=name,
@@ -213,6 +236,8 @@ class CreateDomainTool(BaseTool):
             )
             
         except Exception as e:
+            # Only this tool's work is pending: drop it and release the hierarchy lock
+            ctx.db.rollback()
             return ToolResult(success=False, **tool_failure("create_domain", e))
 
 
@@ -242,6 +267,7 @@ class UpdateDomainTool(BaseTool):
     }
     required_params = ["domain_id"]
     required_scope = "domains:write"
+    required_permission = ("data-domains", FeatureAccessLevel.READ_WRITE)
     
     async def execute(
         self,
@@ -260,6 +286,7 @@ class UpdateDomainTool(BaseTool):
             from src.controller.data_domains_manager import DataDomainManager
             
             manager = DataDomainManager(repository=data_domain_repo)
+            _commit_earlier_work(ctx)
             
             update_data: Dict[str, Any] = {}
             if name is not None:
@@ -285,6 +312,7 @@ class UpdateDomainTool(BaseTool):
             )
             
             if not updated:
+                ctx.db.rollback()
                 return ToolResult(
                     success=False,
                     error=f"Domain '{domain_id}' not found"
@@ -305,6 +333,8 @@ class UpdateDomainTool(BaseTool):
             )
             
         except Exception as e:
+            # Only this tool's work is pending: drop it and release the hierarchy lock
+            ctx.db.rollback()
             return ToolResult(success=False, **tool_failure("update_domain", e))
 
 
@@ -322,6 +352,7 @@ class DeleteDomainTool(BaseTool):
     }
     required_params = ["domain_id"]
     required_scope = "domains:write"
+    required_permission = ("data-domains", FeatureAccessLevel.ADMIN)
     
     async def execute(
         self,
@@ -336,6 +367,7 @@ class DeleteDomainTool(BaseTool):
             from src.controller.data_domains_manager import DataDomainManager
             
             manager = DataDomainManager(repository=data_domain_repo)
+            _commit_earlier_work(ctx)
             
             deleted = manager.delete_domain(
                 db=ctx.db,
@@ -344,6 +376,7 @@ class DeleteDomainTool(BaseTool):
             )
             
             if not deleted:
+                ctx.db.rollback()
                 return ToolResult(
                     success=False,
                     error=f"Domain '{domain_id}' not found or could not be deleted"
@@ -362,4 +395,6 @@ class DeleteDomainTool(BaseTool):
             )
             
         except Exception as e:
+            # Only this tool's work is pending: drop it and release the hierarchy lock
+            ctx.db.rollback()
             return ToolResult(success=False, **tool_failure("delete_domain", e))

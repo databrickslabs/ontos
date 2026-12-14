@@ -58,7 +58,8 @@
     "failed": "Reprovados",
     "showFailed": "Mostrar reprovados",
     "showAll": "Mostrar todos",
-    "empty": "-"
+    "empty": "-",
+    "actions": "Ações"
   },
   "policyDetails": {
     "backToList": "Voltar para a lista",
@@ -175,5 +176,26 @@
     "rule_parse_failed": "Não foi possível interpretar a regra: {{detail}}",
     "workspace_client_unavailable": "O workspace Databricks não está disponível e esta regra verifica objetos do Unity Catalog, por isso não pôde ser executada.",
     "tags_load_failed": "Não foi possível carregar as tags das entidades {{entityType}}, por isso a regra não pôde ser avaliada."
+  },
+  "actionOutcomes": {
+    "status": {
+      "done": "Concluída",
+      "failed": "Falhou"
+    },
+    "types": {
+      "ASSIGN_TAG": "Atribuir tag {{target}}",
+      "REMOVE_TAG": "Remover tag {{target}}",
+      "NOTIFY": "Notificar {{target}}"
+    },
+    "errors": {
+      "tag_manager_unavailable": "Não é possível alterar tags nesta execução",
+      "tag_not_found": "Tag {{tag}} não encontrada",
+      "tag_value_not_allowed": "O valor {{value}} não é permitido para {{tag}} (permitidos: {{allowed}})",
+      "tag_entity_type_unsupported": "Não é possível definir tags em entidades {{entityType}}",
+      "tag_entity_without_id": "A entidade não tem id",
+      "notification_manager_unavailable": "As notificações não estão disponíveis nesta execução",
+      "notify_no_recipients": "{{recipients}} não corresponde a nenhum destinatário",
+      "action_failed": "A ação falhou"
+    }
   }
 }

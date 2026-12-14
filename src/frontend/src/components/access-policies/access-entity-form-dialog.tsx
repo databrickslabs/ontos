@@ -10,7 +10,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Textarea } from '@/components/ui/textarea';
 import DomainMultiSelector from '@/components/ui/domain-multi-selector';
-import TagSelector, { toTagSelections, type TagSelection } from '@/components/ui/tag-selector';
+import TagSelector, { toTagPayload, toTagSelections, type TagSelection } from '@/components/ui/tag-selector';
 import { useApi } from '@/hooks/use-api';
 import { useToast } from '@/hooks/use-toast';
 import { useTeams } from '@/hooks/use-teams';
@@ -41,11 +41,6 @@ interface Props {
 }
 
 const NONE = '__none__';
-
-// The payload keeps its shape: a tag FQN, or the FQN with the value it was given.
-function normalizeTags(tags: TagSelection[]) {
-  return tags.map((tag) => (tag.value === undefined ? tag.fqn : { fully_qualified_name: tag.fqn, assigned_value: tag.value }));
-}
 
 export default function AccessEntityFormDialog({ kind, open, onOpenChange, entity, onSaved }: Props) {
   const { t } = useTranslation(['access-policies', 'common']);
@@ -188,7 +183,7 @@ export default function AccessEntityFormDialog({ kind, open, onOpenChange, entit
       project_id: projectId || null,
       domain_ids: domainIds,
       primary_domain_id: primaryDomainId,
-      tags: normalizeTags(tags),
+      tags: toTagPayload(tags),
     };
     if (!isEdit) {
       base.version = version || '1.0.0';

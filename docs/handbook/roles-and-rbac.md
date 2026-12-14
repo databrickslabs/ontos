@@ -278,8 +278,11 @@ For local development and customer demos, Ontos supports a runtime
 persona switch:
 
 - Set `TEST_USER_TOKEN` in the backend environment.
-- The frontend exposes a persona picker (from
-  `data/test_personas.yaml`).
+- The frontend exposes a persona picker. The persona list comes from
+  `data/test_personas.yaml`, unless an override file exists at
+  `{DATABRICKS_VOLUME}/config/test_personas.yaml` (same schema), which then
+  fully replaces it — letting DABs-from-git deployers customize personas at
+  runtime without a repo change or restart (see below).
 - Each request from the frontend carries `X-Test-Token`,
   `X-Test-User-Email`, and optional `X-Test-User-Groups` headers.
 - The backend resolves the identity from these headers instead of OBO
@@ -289,8 +292,42 @@ The default persona set covers Admin, Data Governance Officer, Data
 Steward, Data Producer, Data Consumer, Security Officer, and an
 empty-groups "anon" persona for exercising fully-denied paths.
 
-Leave `TEST_USER_TOKEN` unset in production. When it is unset, the
-persona headers are ignored and normal OBO resolution applies.
+Leave `TEST_USER_TOKEN` unset in production: the app refuses to start when it
+(or `MOCK_USER_DETAILS`) is set and `ENV` is anything but `DEV` or a value that
+starts with `LOCAL` (an unset `ENV` is `PROD`), so a demo or test deployment that
+uses personas sets `ENV=DEV`. When it is unset, the persona headers are ignored and normal OBO resolution applies.
+
+**Customizing personas in a DABs deployment.** To change the persona list of a
+deployed app without editing the git repo, upload a YAML file (same schema as
+`data/test_personas.yaml`) to `{DATABRICKS_VOLUME}/config/test_personas.yaml`
+on the app's Unity Catalog Volume. When present it fully replaces the bundled
+list; when absent the bundled list is used. Edits are picked up at runtime
+(within a short cache TTL) — no rebuild or restart. Note this only controls
+*which* personas appear; enabling impersonation still requires
+`TEST_USER_TOKEN`, which is opt-in and off by default for deployed apps (see
+CONTRIBUTING.md for wiring it through a secret resource on a dev/test
+deployment).
+
+**Showing who is acting.** While a persona is active, the header shows a
+persona chip instead of the user avatar: avatar, name, title and a TEST badge,
+plus a stripe in the persona's colour along the top of the header. Switching
+shows a "Now viewing Ontos as …" toast, and **Alt + ]** / **Alt + [** cycle
+through the personas (outside dialogs and code editors; *Stop acting* in the
+menu returns to your own identity). *Presenter size* in the user menu (or `?presenter=1` in
+the URL) enlarges the chip for projectors and recordings. The chip steps down to
+name only, then avatar only, when the header gets narrow (e.g. with the Ask
+Ontos panel open). Each persona may set:
+
+| Field | Purpose | Default |
+|---|---|---|
+| `display_name` | Name in the chip | `label` up to " — " |
+| `title` | Line under the name | `label` after " — " |
+| `color` | Accent colour, `#rgb` or `#rrggbb` | derived from `id` |
+| `avatar` | `data:image/...` URI, `https://` URL, or a `.svg`/`.png`/`.jpg`/`.webp`/`.gif` file name under `{DATABRICKS_VOLUME}/config/avatars/` | initials on the colour |
+
+Avatar files are served by `GET /api/test/personas/{id}/avatar`, which, like the
+persona list, returns 404 unless `TEST_USER_TOKEN` is set. The trigger carries
+`data-persona-id` as a stable hook for Playwright and screenshots.
 
 #### Role override (impersonation) {#role-override}
 

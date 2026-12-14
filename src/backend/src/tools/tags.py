@@ -6,77 +6,102 @@ Tools for managing tags and assigning them to app objects.
 
 from typing import Any, Dict, List, Optional
 from uuid import UUID
+from src.common.features import FeatureAccessLevel
+from src.tools import read_access
 
 from src.common.logging import get_logger
-from src.tools.base import BaseTool, ToolContext, ToolResult
+from src.tools.base import (
+    ANY_CALLER,
+    BaseTool,
+    ToolContext,
+    ToolResult,
+    permission_refusal,
+    tool_failure,
+)
 
 logger = get_logger(__name__)
 
 
 class SearchTagsTool(BaseTool):
-    """Search for tags by name or namespace."""
-    
+    """Search for tags via the shared, tokenized search index."""
+
     name = "search_tags"
+    alternative_scopes = ("search:read",)  # #1871
     category = "tags"
-    description = "Search for tags by name, namespace, or description. Tags are used to categorize and label any app object."
+    description = (
+        "Search tags by name, namespace or description (tags categorize any app object). "
+        "Use FEW BROAD terms, not full sentences — each term is matched independently. "
+        "Narrow with the 'namespace' filter and page with 'offset'. Leave 'query' empty "
+        "(or '*') to list tags; the response is always paginated and includes "
+        "'total_count', 'has_more' and 'facets'."
+    )
     parameters = {
         "query": {
             "type": "string",
-            "description": "Search query for tags (e.g., 'pii', 'customer', 'sensitive')"
+            "description": "Search terms (e.g., 'pii', 'customer'). Empty or '*' lists all tags."
         },
         "namespace": {
             "type": "string",
-            "description": "Optional filter by namespace name"
+            "description": "Optional filter by namespace name."
+        },
+        "limit": {
+            "type": "integer",
+            "description": "Max results to return (default: 25, max: 100)."
+        },
+        "offset": {
+            "type": "integer",
+            "description": "Number of results to skip for pagination (default: 0)."
         }
     }
     required_params = ["query"]
     required_scope = "tags:read"
-    
+    required_permission = ANY_CALLER
+
     async def execute(
         self,
         ctx: ToolContext,
-        query: str,
-        namespace: Optional[str] = None
+        query: str = "",
+        namespace: Optional[str] = None,
+        limit: int = 25,
+        offset: int = 0,
     ) -> ToolResult:
-        """Search for tags."""
-        logger.info(f"[search_tags] Starting - query='{query}', namespace={namespace}")
-        
+        """Search tags over the shared in-memory index."""
+        logger.info(f"[search_tags] Starting - query='{query}', namespace={namespace}, limit={limit}, offset={offset}")
+
+        if not ctx.search_manager:
+            logger.warning("[search_tags] FAILED: search_manager is None")
+            return ToolResult(success=False, error="Search not available", data={"tags": []})
+
         try:
-            from src.controller.tags_manager import TagsManager
-            
-            tags_manager = TagsManager()
-            
-            # List all tags with optional namespace filter
-            tags = tags_manager.list_tags(
-                ctx.db,
-                name_contains=query if query != '*' else None,
-                namespace_name=namespace,
-                limit=100
+            # Tag index items store the namespace under extra_data['category'].
+            data = ctx.search_manager.query_index(
+                query,
+                type_filter="tag",
+                filters={"category": namespace},
+                limit=limit,
+                offset=offset,
+                # No tags without Read-only on tags, as GET /api/tags.
+                allowed_features=read_access.allowed_features(ctx),
             )
-            
-            result_tags = []
-            for tag in tags:
-                result_tags.append({
-                    "id": str(tag.id),
-                    "name": tag.name,
-                    "fully_qualified_name": tag.fully_qualified_name,
-                    "namespace_name": tag.namespace_name,
-                    "description": tag.description,
-                    "status": tag.status.value if tag.status else None
-                })
-            
-            logger.info(f"[search_tags] SUCCESS: Found {len(result_tags)} tags")
+            logger.info(
+                f"[search_tags] SUCCESS: returned {data['returned']} of {data['total_count']} matching tags"
+            )
             return ToolResult(
                 success=True,
                 data={
-                    "tags": result_tags[:20],
-                    "total_found": len(result_tags)
-                }
+                    "tags": data["results"],
+                    "total_found": data["total_count"],
+                    "returned": data["returned"],
+                    "offset": data["offset"],
+                    "limit": data["limit"],
+                    "has_more": data["has_more"],
+                    "facets": data["facets"],
+                    "query": query,
+                },
             )
-            
+
         except Exception as e:
-            logger.error(f"[search_tags] FAILED: {type(e).__name__}: {e}", exc_info=True)
-            return ToolResult(success=False, error=f"{type(e).__name__}: {str(e)}", data={"tags": []})
+            return ToolResult(success=False, **tool_failure("search_tags", e), data={"tags": []})
 
 
 class GetTagTool(BaseTool):
@@ -97,6 +122,7 @@ class GetTagTool(BaseTool):
     }
     required_params = []
     required_scope = "tags:read"
+    required_permission = ANY_CALLER
     
     async def execute(
         self,
@@ -112,7 +138,13 @@ class GetTagTool(BaseTool):
                 success=False,
                 error="Either tag_id or fqn must be provided"
             )
-        
+        hidden = read_access.without_read_level(
+            ctx, self.name, read_access.TAGS_FEATURE,
+            ToolResult(success=False, error="Tag not found"), tag_id or fqn,
+        )
+        if hidden:
+            return hidden
+
         try:
             from src.controller.tags_manager import TagsManager
             
@@ -147,8 +179,7 @@ class GetTagTool(BaseTool):
             )
             
         except Exception as e:
-            logger.error(f"[get_tag] FAILED: {type(e).__name__}: {e}", exc_info=True)
-            return ToolResult(success=False, error=f"{type(e).__name__}: {str(e)}")
+            return ToolResult(success=False, **tool_failure("get_tag", e))
 
 
 class CreateTagTool(BaseTool):
@@ -186,6 +217,7 @@ class CreateTagTool(BaseTool):
     }
     required_params = ["name"]
     required_scope = "tags:write"
+    required_permission = ("tags", FeatureAccessLevel.READ_WRITE)
     
     async def execute(
         self,
@@ -221,6 +253,13 @@ class CreateTagTool(BaseTool):
             # Auto-create namespace if it doesn't exist
             existing_ns = tags_manager.get_namespace_by_name(ctx.db, name=final_namespace)
             if not existing_ns and final_namespace != "default":
+                # Creating a namespace is an admin action on the REST API
+                # (POST /api/tags/namespaces).
+                refusal = permission_refusal(
+                    ctx, "tags", FeatureAccessLevel.ADMIN, "create_tag"
+                )
+                if refusal:
+                    return refusal
                 logger.info(f"[create_tag] Auto-creating namespace '{final_namespace}'")
                 ns_create = TagNamespaceCreate(name=final_namespace, description=f"Auto-created namespace for {final_namespace} tags")
                 tags_manager.create_namespace(ctx.db, namespace_in=ns_create, user_email="llm-assistant")
@@ -252,8 +291,7 @@ class CreateTagTool(BaseTool):
             )
             
         except Exception as e:
-            logger.error(f"[create_tag] FAILED: {type(e).__name__}: {e}", exc_info=True)
-            return ToolResult(success=False, error=f"{type(e).__name__}: {str(e)}")
+            return ToolResult(success=False, **tool_failure("create_tag", e))
 
 
 class UpdateTagTool(BaseTool):
@@ -283,6 +321,7 @@ class UpdateTagTool(BaseTool):
     }
     required_params = ["tag_id"]
     required_scope = "tags:write"
+    required_permission = ("tags", FeatureAccessLevel.READ_WRITE)
     
     async def execute(
         self,
@@ -343,8 +382,7 @@ class UpdateTagTool(BaseTool):
             )
             
         except Exception as e:
-            logger.error(f"[update_tag] FAILED: {type(e).__name__}: {e}", exc_info=True)
-            return ToolResult(success=False, error=f"{type(e).__name__}: {str(e)}")
+            return ToolResult(success=False, **tool_failure("update_tag", e))
 
 
 class DeleteTagTool(BaseTool):
@@ -361,6 +399,7 @@ class DeleteTagTool(BaseTool):
     }
     required_params = ["tag_id"]
     required_scope = "tags:write"
+    required_permission = ("tags", FeatureAccessLevel.ADMIN)
     
     async def execute(
         self,
@@ -398,8 +437,7 @@ class DeleteTagTool(BaseTool):
             )
             
         except Exception as e:
-            logger.error(f"[delete_tag] FAILED: {type(e).__name__}: {e}", exc_info=True)
-            return ToolResult(success=False, error=f"{type(e).__name__}: {str(e)}")
+            return ToolResult(success=False, **tool_failure("delete_tag", e))
 
 
 class ListEntityTagsTool(BaseTool):
@@ -421,6 +459,7 @@ class ListEntityTagsTool(BaseTool):
     }
     required_params = ["entity_type", "entity_id"]
     required_scope = "tags:read"
+    required_permission = ANY_CALLER
     
     async def execute(
         self,
@@ -436,7 +475,13 @@ class ListEntityTagsTool(BaseTool):
             
             tags_manager = TagsManager()
             
-            assigned_tags = tags_manager.list_assigned_tags(
+            # Without Read-only on tags (as the REST GET), or for an entity the
+            # caller can't read, the answer is the one for a missing entity (no tags).
+            unreadable = (
+                not read_access.has_feature_read_level(ctx, read_access.TAGS_FEATURE)
+                or read_access.entity_is_unreadable(ctx, entity_type, entity_id)
+            )
+            assigned_tags = [] if unreadable else tags_manager.list_assigned_tags(
                 ctx.db,
                 entity_id=entity_id,
                 entity_type=entity_type
@@ -455,7 +500,7 @@ class ListEntityTagsTool(BaseTool):
                 })
             
             logger.info(f"[list_entity_tags] SUCCESS: Found {len(result_tags)} tags for {entity_type}:{entity_id}")
-            return ToolResult(
+            result = ToolResult(
                 success=True,
                 data={
                     "entity_type": entity_type,
@@ -464,10 +509,10 @@ class ListEntityTagsTool(BaseTool):
                     "total_count": len(result_tags)
                 }
             )
+            return read_access.denied(ctx, self.name, result, [entity_id] if unreadable else [])
             
         except Exception as e:
-            logger.error(f"[list_entity_tags] FAILED: {type(e).__name__}: {e}", exc_info=True)
-            return ToolResult(success=False, error=f"{type(e).__name__}: {str(e)}", data={"tags": []})
+            return ToolResult(success=False, **tool_failure("list_entity_tags", e), data={"tags": []})
 
 
 class AssignTagToEntityTool(BaseTool):
@@ -497,6 +542,7 @@ class AssignTagToEntityTool(BaseTool):
     }
     required_params = ["entity_type", "entity_id", "tag_id"]
     required_scope = "tags:write"
+    required_permission = ("tags", FeatureAccessLevel.READ_WRITE)
     
     async def execute(
         self,
@@ -508,7 +554,14 @@ class AssignTagToEntityTool(BaseTool):
     ) -> ToolResult:
         """Assign a tag to an entity."""
         logger.info(f"[assign_tag_to_entity] Starting - entity_type={entity_type}, entity_id={entity_id}, tag_id={tag_id}")
-        
+        # An entity of a product or contract the caller can't read is answered
+        # like a missing one.
+        refusal = read_access.unreadable_target(
+            ctx, self.name, entity_type, entity_id, f"{entity_type} '{entity_id}' not found"
+        )
+        if refusal:
+            return refusal
+
         try:
             from src.controller.tags_manager import TagsManager
             
@@ -538,8 +591,7 @@ class AssignTagToEntityTool(BaseTool):
             )
             
         except Exception as e:
-            logger.error(f"[assign_tag_to_entity] FAILED: {type(e).__name__}: {e}", exc_info=True)
-            return ToolResult(success=False, error=f"{type(e).__name__}: {str(e)}")
+            return ToolResult(success=False, **tool_failure("assign_tag_to_entity", e))
 
 
 class RemoveTagFromEntityTool(BaseTool):
@@ -565,6 +617,7 @@ class RemoveTagFromEntityTool(BaseTool):
     }
     required_params = ["entity_type", "entity_id", "tag_id"]
     required_scope = "tags:write"
+    required_permission = ("tags", FeatureAccessLevel.READ_WRITE)
     
     async def execute(
         self,
@@ -575,7 +628,14 @@ class RemoveTagFromEntityTool(BaseTool):
     ) -> ToolResult:
         """Remove a tag from an entity."""
         logger.info(f"[remove_tag_from_entity] Starting - entity_type={entity_type}, entity_id={entity_id}, tag_id={tag_id}")
-        
+        # An entity of a product or contract the caller can't read is answered
+        # like a missing one.
+        refusal = read_access.unreadable_target(
+            ctx, self.name, entity_type, entity_id, f"{entity_type} '{entity_id}' not found"
+        )
+        if refusal:
+            return refusal
+
         try:
             from src.controller.tags_manager import TagsManager
             
@@ -608,6 +668,5 @@ class RemoveTagFromEntityTool(BaseTool):
             )
             
         except Exception as e:
-            logger.error(f"[remove_tag_from_entity] FAILED: {type(e).__name__}: {e}", exc_info=True)
-            return ToolResult(success=False, error=f"{type(e).__name__}: {str(e)}")
+            return ToolResult(success=False, **tool_failure("remove_tag_from_entity", e))
 

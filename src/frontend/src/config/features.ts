@@ -32,6 +32,11 @@ import {
     showInLanding?: boolean;
     /** When set, permission checks use this feature ID instead of `id`. */
     permissionId?: string;
+    /**
+     * The id of the role's "show in navigation" flag when it differs from the permission id
+     * (Marketplace and My Products have their own flags but follow the Products permission).
+     */
+    navId?: string;
   }
   
   export const features: FeatureConfig[] = [
@@ -46,6 +51,7 @@ import {
       maturity: 'ga',
       showInLanding: false,
       permissionId: 'data-products',
+      navId: 'marketplace',
     },
     {
       id: 'search',
@@ -82,7 +88,7 @@ import {
       id: 'concepts',
       name: 'Concepts',
       path: '/concepts',
-      description: 'Browse, search, and manage business concepts, collections, and hierarchies.',
+      description: 'Browse, search, and manage business concepts, schemes, and hierarchies.',
       icon: Network,
       group: 'Build',
       maturity: 'ga',
@@ -118,6 +124,8 @@ import {
       group: 'Build',
       maturity: 'ga',
       showInLanding: false,
+      permissionId: 'data-products',
+      navId: 'my-products',
     },
     {
       id: 'my-requests',
@@ -223,14 +231,47 @@ import {
       return feature?.name || pathSegment;
   };
   
+  /**
+   * The id of the role flag that shows or hides a menu entry: its own `navId`, else its
+   * permission id, else its id.
+   */
+  export const getNavFeatureId = (feature: FeatureConfig): string =>
+    feature.navId || feature.permissionId || feature.id;
+
+  /**
+   * Menu entries with their own flag (`navId`) -> the feature whose access level decides
+   * whether they can show. Mirrors NAV_ENTRY_FEATURES of the backend.
+   */
+  export const NAV_ENTRY_FEATURES: Readonly<Record<string, string>> = Object.fromEntries(
+    features
+      .filter((feature) => feature.navId)
+      .map((feature) => [feature.navId as string, feature.permissionId || feature.id]),
+  );
+
+  /**
+   * Whether the user's roles hide this entry from the menus (#1325). Visibility only:
+   * the page stays reachable by link when the user has access.
+   */
+  export const isHiddenInNav = (
+      feature: FeatureConfig,
+      hiddenFeatures: ReadonlySet<string> | readonly string[] = [],
+  ): boolean => {
+      const id = getNavFeatureId(feature);
+      return hiddenFeatures instanceof Set
+          ? hiddenFeatures.has(id)
+          : (hiddenFeatures as readonly string[]).includes(id);
+  };
+
   // Helper function to group features for navigation
   export const getNavigationGroups = (
-      allowedMaturities: FeatureMaturity[] = ['ga']
+      allowedMaturities: FeatureMaturity[] = ['ga'],
+      hiddenFeatures: ReadonlySet<string> | readonly string[] = [],
     ): { name: FeatureGroup; items: FeatureConfig[] }[] => {
       const grouped: { [key in FeatureGroup]?: FeatureConfig[] } = {};
   
       features
         .filter((feature) => allowedMaturities.includes(feature.maturity))
+        .filter((feature) => !isHiddenInNav(feature, hiddenFeatures))
         .forEach((feature) => {
           if (!grouped[feature.group]) {
             grouped[feature.group] = [];
@@ -250,10 +291,12 @@ import {
   
   // Helper function to get features for landing pages (Home, About)
   export const getLandingPageFeatures = (
-      allowedMaturities: FeatureMaturity[] = ['ga']
+      allowedMaturities: FeatureMaturity[] = ['ga'],
+      hiddenFeatures: ReadonlySet<string> | readonly string[] = [],
   ): FeatureConfig[] => {
       return features.filter(
           (feature) =>
           feature.showInLanding && allowedMaturities.includes(feature.maturity)
+          && !isHiddenInNav(feature, hiddenFeatures)
       );
   };

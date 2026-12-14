@@ -5,18 +5,27 @@ Bridges external connectors with persisted Ontos assets.  Provides browse,
 preview, and import operations.
 """
 
-from typing import Any, Dict, List, Optional
+import threading
+from typing import Any, Callable, Dict, List, Optional
 from uuid import UUID
 
 from sqlalchemy.orm import Session
 
+from src.common.ontology_type_names import canonical_type_name
 from src.common.logging import get_logger
 from src.connectors.base import AssetConnector, ListAssetsOptions
 from src.controller.connections_manager import ConnectionsManager
+from src.controller.asset_description_history import SOURCE_UC_IMPORT, description_source
+from src.controller.uc_description_baseline import make_baseline
 from src.controller.assets_manager import AssetsManager
+from src.controller.metric_view_consistency_manager import (
+    STORE_KEY as METRIC_VIEW_PROPERTY, build_stored_metric_view, store_metric_view,
+)
 from src.db_models.assets import AssetDb
 from src.db_models.connections import ConnectionDb
 from src.models.assets import (
+    DESCRIPTION_BASELINE_PROPERTY,
+    METRIC_VIEW_ASSET_TYPE,
     AssetCreate,
     AssetRelationshipCreate,
     AssetStatus,
@@ -34,8 +43,19 @@ from src.models.schema_import import (
 from src.db_models.entity_relationships import EntityRelationshipDb
 from src.repositories.assets_repository import asset_repo, asset_type_repo
 from src.repositories.connections_repository import connections_repo
+from src.repositories.app_settings_repository import app_settings_repo
 
 logger = get_logger(__name__)
+
+# Persisted app_settings key (and bounds) for the per-path child fetch limit.
+# The bounds mirror the connector contract (ListAssetsOptions: 1..10000).
+# The default matches Settings.SCHEMA_IMPORT_CHILD_LIMIT and preserves the
+# historic hardcoded value; the runtime source of truth is the persisted
+# app_settings row (written by SettingsManager), read here per request.
+_CHILD_LIMIT_SETTING_KEY = "SCHEMA_IMPORT_CHILD_LIMIT"
+_CHILD_LIMIT_DEFAULT = 500
+_CHILD_LIMIT_MIN = 1
+_CHILD_LIMIT_MAX = 10000
 
 
 # ---------------------------------------------------------------------------
@@ -50,6 +70,7 @@ _TYPE_MAP: Dict[str, tuple] = {
     UnifiedAssetType.UC_TABLE.value: ("Table", "hasTable"),
     UnifiedAssetType.UC_VIEW.value: ("View", "hasView"),
     UnifiedAssetType.UC_MATERIALIZED_VIEW.value: ("View", "hasView"),
+    UnifiedAssetType.UC_METRIC.value: (METRIC_VIEW_ASSET_TYPE, "hasView"),
     UnifiedAssetType.UC_STREAMING_TABLE.value: ("Table", "hasTable"),
     UnifiedAssetType.UC_FUNCTION.value: ("System", "hasPart"),
     UnifiedAssetType.UC_MODEL.value: ("ML Model", "hasPart"),
@@ -92,6 +113,7 @@ _LEAF_ASSET_TYPES = {
     UnifiedAssetType.UC_TABLE.value,
     UnifiedAssetType.UC_VIEW.value,
     UnifiedAssetType.UC_MATERIALIZED_VIEW.value,
+    UnifiedAssetType.UC_METRIC.value,
     UnifiedAssetType.UC_STREAMING_TABLE.value,
     UnifiedAssetType.BQ_TABLE.value,
     UnifiedAssetType.BQ_VIEW.value,
@@ -119,6 +141,27 @@ class SchemaImportManager:
     ):
         self._connections = connections_manager
         self._assets = assets_manager
+
+    def _child_limit(self, db: Session) -> int:
+        """Resolve the per-path child fetch limit.
+
+        Precedence: persisted General Setting (SCHEMA_IMPORT_CHILD_LIMIT) →
+        module default (500, matching Settings.SCHEMA_IMPORT_CHILD_LIMIT). The
+        value is clamped to the connector contract's 1..10000 range so a
+        stale/invalid persisted value can never violate ListAssetsOptions.
+        """
+        raw = app_settings_repo.get_by_key(db, _CHILD_LIMIT_SETTING_KEY)
+        if raw is None:
+            limit = _CHILD_LIMIT_DEFAULT
+        else:
+            try:
+                limit = int(raw)
+            except (ValueError, TypeError):
+                logger.warning(
+                    f"Invalid {_CHILD_LIMIT_SETTING_KEY} value '{raw}'; falling back to {_CHILD_LIMIT_DEFAULT}"
+                )
+                limit = _CHILD_LIMIT_DEFAULT
+        return max(_CHILD_LIMIT_MIN, min(_CHILD_LIMIT_MAX, limit))
 
     # ------------------------------------------------------------------
     # Browse
@@ -148,6 +191,10 @@ class SchemaImportManager:
             browse_error_detail = str(exc)
             containers = []
 
+        # Sort containers alphabetically (case-insensitive) so the tree is
+        # scannable regardless of the order the connector/API returns them.
+        containers = sorted(containers, key=lambda c: (c.get("name") or "").lower())
+
         for c in containers:
             nodes.append(BrowseNode(
                 name=c.get("name", ""),
@@ -159,9 +206,23 @@ class SchemaImportManager:
             ))
 
         # Also list leaf assets at this path
+        child_limit = self._child_limit(db)
+        truncated = False
         try:
-            options = ListAssetsOptions(path=path or "", limit=500)
+            options = ListAssetsOptions(path=path or "", limit=child_limit)
             assets = connector.list_assets(options=options)
+            # A full page back from the connector means there may be more leaf
+            # assets than the configured limit — signal truncation to the UI.
+            # Only when this level is a *leaf-asset* level, though: at container
+            # levels (catalogs → schemas) list_containers already returned the
+            # complete, unbounded set and this list_assets call just re-lists the
+            # same containers (deduped below), so a full page here is not real
+            # truncation. Guarding on `not containers` avoids that false positive.
+            if not containers and len(assets) >= child_limit:
+                truncated = True
+            # Sort leaf assets alphabetically within their group; container
+            # nodes stay first (above), columns keep metadata order (below).
+            assets = sorted(assets, key=lambda a: (a.name or "").lower())
             container_paths = {n.path for n in nodes}
             for asset in assets:
                 if asset.identifier in container_paths:
@@ -211,6 +272,8 @@ class SchemaImportManager:
             nodes=nodes,
             error=browse_error,
             error_detail=browse_error_detail,
+            truncated=truncated,
+            truncated_at=child_limit if truncated else None,
         )
 
     # ------------------------------------------------------------------
@@ -259,8 +322,18 @@ class SchemaImportManager:
         db: Session,
         request: ImportRequest,
         current_user_id: str,
+        progress_callback: Optional[Callable[[int, int, "ImportResult"], None]] = None,
+        cancel_event: Optional["threading.Event"] = None,
     ) -> ImportResult:
-        """Import selected resources (and nested children) as Ontos assets."""
+        """Import selected resources (and nested children) as Ontos assets.
+
+        Args:
+            progress_callback: optional ``(processed, total, result)`` hook invoked
+                as assets are created, so an async caller can persist live progress.
+            cancel_event: optional ``threading.Event``; when set, the creation loop
+                stops early and the (partial) result is returned. The caller inspects
+                the event to record a ``cancelled`` status.
+        """
         connector = self._connections.get_connector_for_connection(request.connection_id)
         if connector is None:
             raise ValueError(f"Connection '{request.connection_id}' not found or connector unavailable")
@@ -302,7 +375,21 @@ class SchemaImportManager:
         metadata_cache: Dict[str, Any] = {}
 
         # 2. Create assets (parents before children — items are in BFS order)
+        total_items = len(preview_items)
+        processed = 0
+        if progress_callback:
+            progress_callback(0, total_items, result)
+
         for item in preview_items:
+            # Cooperative cancellation: stop before starting the next item.
+            if cancel_event is not None and cancel_event.is_set():
+                logger.info("Import cancelled after %d/%d items", processed, total_items)
+                break
+
+            processed += 1
+            if progress_callback:
+                progress_callback(processed, total_items, result)
+
             # Skip items the user explicitly excluded
             if item.path in excluded:
                 continue
@@ -323,6 +410,36 @@ class SchemaImportManager:
                 continue
 
             if not item.will_create:
+                if item.asset_type == METRIC_VIEW_ASSET_TYPE and item.existing_asset_id:
+                    # Unity Catalog reports a metric view here: convert a legacy View
+                    # asset (no-op when it already is a Metric View). In a savepoint and
+                    # without committing, so a failure drops only this conversion and the
+                    # import goes on; the conversion is committed with the import.
+                    try:
+                        with db.begin_nested():
+                            self._assets.retype_asset(
+                                db, asset_id=item.existing_asset_id, from_type="View",
+                                to_type=METRIC_VIEW_ASSET_TYPE, current_user_id=current_user_id,
+                                commit=False,
+                            )
+                    except Exception:
+                        logger.error("Failed to convert the View asset at %s to a Metric View",
+                                     item.path, exc_info=True)
+                        message = "The existing View asset could not be converted to a Metric View."
+                        result.errors += 1
+                        result.error_messages.append(f"{item.path}: {message}")
+                        result.items.append(ImportResultItem(
+                            path=item.path,
+                            name=item.name,
+                            asset_type=item.asset_type,
+                            action="error",
+                            asset_id=item.existing_asset_id,
+                            error=message,
+                            parent_path=item.parent_path,
+                        ))
+                        # Still a View: no relationships are wired to it as a Metric View
+                        continue
+                    self._refresh_metric_view(db, connector, item)
                 result.skipped += 1
                 result.items.append(ImportResultItem(
                     path=item.path,
@@ -398,9 +515,9 @@ class SchemaImportManager:
                 target_type = path_to_type.get(item.path, "Asset")
                 try:
                     existing = db.query(EntityRelationshipDb).filter(
-                        EntityRelationshipDb.source_type == source_type,
+                        EntityRelationshipDb.source_type == canonical_type_name(source_type),
                         EntityRelationshipDb.source_id == str(source_id),
-                        EntityRelationshipDb.target_type == target_type,
+                        EntityRelationshipDb.target_type == canonical_type_name(target_type),
                         EntityRelationshipDb.target_id == str(target_id),
                         EntityRelationshipDb.relationship_type == rel_type,
                     ).first()
@@ -440,7 +557,7 @@ class SchemaImportManager:
                         existing = db.query(EntityRelationshipDb).filter(
                             EntityRelationshipDb.source_type == "System",
                             EntityRelationshipDb.source_id == str(system_asset_id),
-                            EntityRelationshipDb.target_type == item.asset_type,
+                            EntityRelationshipDb.target_type == canonical_type_name(item.asset_type),
                             EntityRelationshipDb.target_id == str(target_id),
                             EntityRelationshipDb.relationship_type == rel_type,
                         ).first()
@@ -458,6 +575,24 @@ class SchemaImportManager:
                         logger.debug(f"Entity relationship System -> {item.path}: {exc}")
 
         return result
+
+    def _refresh_metric_view(
+        self, db: Session, connector: AssetConnector, item: ImportPreviewItem,
+    ) -> None:
+        """Store the current spec and fingerprints on a re-imported Metric View (#1263).
+
+        In a savepoint: a failure is logged and leaves the stored ones as they were.
+        """
+        try:
+            meta = connector.get_asset_metadata(item.path)
+            spec = (meta.properties or {}).get(METRIC_VIEW_PROPERTY) if meta else None
+            asset = asset_repo.get(db, id=item.existing_asset_id)
+            if spec and asset is not None:
+                with db.begin_nested():
+                    store_metric_view(db, asset, spec)
+        except Exception:
+            logger.warning("Could not refresh the metric view fingerprints of %s",
+                           item.path, exc_info=True)
 
     # ------------------------------------------------------------------
     # Ancestor expansion
@@ -647,6 +782,18 @@ class SchemaImportManager:
                         db, name=metadata.name, asset_type_id=at_db.id,
                         platform=platform, location=path,
                     )
+                if existing is None and ontos_type_name == METRIC_VIEW_ASSET_TYPE:
+                    # A metric view imported as a View before the Metric View type
+                    # existed is reused, and execute_import converts it. Without the
+                    # seeded Metric View type it stays (or is imported as) a View.
+                    view_db = _get_asset_type_db("View")
+                    legacy = view_db and asset_repo.get_by_identity(
+                        db, name=metadata.name, asset_type_id=view_db.id,
+                        platform=platform, location=path,
+                    )
+                    existing = legacy or None
+                    if not at_db:
+                        ontos_type_name = "View"
 
                 items.append(ImportPreviewItem(
                     path=path,
@@ -695,7 +842,7 @@ class SchemaImportManager:
 
         if should_recurse:
             try:
-                options = ListAssetsOptions(path=path, limit=500)
+                options = ListAssetsOptions(path=path, limit=self._child_limit(db))
                 children = connector.list_assets(options=options)
                 for child in children:
                     if child.identifier in seen_paths or child.identifier == path:
@@ -757,6 +904,7 @@ class SchemaImportManager:
 
         properties: Dict[str, Any] = {}
         description = None
+        uc_comment_read = False  # the description is what Unity Catalog held just now
 
         if item.asset_type == "Column":
             parent_path = item.parent_path or ".".join(item.path.split(".")[:-1])
@@ -765,6 +913,7 @@ class SchemaImportManager:
             )
             if col_info:
                 description = col_info.description
+                uc_comment_read = True
                 properties = {
                     "data_type": col_info.data_type,
                     "logical_type": col_info.logical_type,
@@ -784,6 +933,7 @@ class SchemaImportManager:
                     if _metadata_cache is not None:
                         _metadata_cache[item.path] = meta
                     description = meta.description
+                    uc_comment_read = True
                     if meta.schema_info:
                         properties["schema"] = {
                             "column_count": meta.schema_info.column_count,
@@ -807,8 +957,19 @@ class SchemaImportManager:
                         properties["source_tags"] = meta.tags
                     properties["source_path"] = item.path
                     properties["connector_type"] = connector.connector_type
+                    if item.asset_type == METRIC_VIEW_ASSET_TYPE:
+                        # The parsed spec and its measure fingerprints (#1263)
+                        stored = build_stored_metric_view(
+                            (meta.properties or {}).get(METRIC_VIEW_PROPERTY))
+                        if stored:
+                            properties[METRIC_VIEW_PROPERTY] = stored
             except Exception as exc:
                 logger.debug(f"Could not fetch metadata for '{item.path}': {exc}")
+
+        if (uc_comment_read and connector.connector_type == "databricks"
+                and item.asset_type in ("Table", "View", "Column")):
+            # What Unity Catalog holds now, to tell a later change there (drift)
+            properties = {**properties, DESCRIPTION_BASELINE_PROPERTY: make_baseline(description)}
 
         asset_in = AssetCreate(
             name=item.name,
@@ -820,7 +981,9 @@ class SchemaImportManager:
             status=AssetStatus.ACTIVE,
         )
 
-        return self._assets.create_asset(db, asset_in=asset_in, current_user_id=current_user_id)
+        with description_source(SOURCE_UC_IMPORT):
+            return self._assets.create_asset(
+                db, asset_in=asset_in, current_user_id=current_user_id)
 
     @staticmethod
     def _find_column_in_cache(
@@ -853,6 +1016,7 @@ class SchemaImportManager:
             "Schema": "hasSchema",
             "Table": "hasTable",
             "View": "hasView",
+            METRIC_VIEW_ASSET_TYPE: "hasView",
             "Column": "hasColumn",
             "Dataset": "hasDataset",
             "ML Model": "hasPart",
@@ -880,6 +1044,7 @@ _DISPLAY_TYPE_MAP: Dict[str, str] = {
     UnifiedAssetType.UC_TABLE.value: "table",
     UnifiedAssetType.UC_VIEW.value: "view",
     UnifiedAssetType.UC_MATERIALIZED_VIEW.value: "view",
+    UnifiedAssetType.UC_METRIC.value: "metric",
     UnifiedAssetType.UC_STREAMING_TABLE.value: "table",
     UnifiedAssetType.UC_FUNCTION.value: "function",
     UnifiedAssetType.UC_MODEL.value: "model",
@@ -945,6 +1110,7 @@ def _has_children(asset_type: Optional[UnifiedAssetType]) -> bool:
         UnifiedAssetType.UC_TABLE.value,
         UnifiedAssetType.UC_VIEW.value,
         UnifiedAssetType.UC_MATERIALIZED_VIEW.value,
+        UnifiedAssetType.UC_METRIC.value,
         UnifiedAssetType.UC_STREAMING_TABLE.value,
         UnifiedAssetType.UC_FUNCTION.value,
         # BigQuery leaves with column-bearing metadata

@@ -2,13 +2,17 @@ import json
 import os
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Optional, List, Set
+from typing import Optional, List, Set, Any
 from uuid import uuid4
 
-from fastapi import APIRouter, File, HTTPException, UploadFile, Depends, Request, Body, Query, BackgroundTasks
+from fastapi import APIRouter, File, Form, HTTPException, UploadFile, Depends, Request, Body, Query, BackgroundTasks
 from fastapi.responses import JSONResponse
 
-from src.controller.data_contracts_manager import DataContractsManager
+from src.controller.data_contracts_manager import (
+    DataContractsManager,
+    DeployRequestAlreadyDecidedError,
+    InvalidVersionFormatError,
+)
 from src.common.dependencies import (
     DBSessionDep,
     AuditManagerDep,
@@ -50,10 +54,20 @@ from src.models.data_contracts_api import (
     DataContractCommentCreate,
     DataContractCommentRead,
 )
+from src.common.api_errors import CodedValueError, InvalidStatusTransitionError
 from src.common.odcs_validation import validate_odcs_contract, ODCSValidationError
-from src.common.authorization import PermissionChecker, ApprovalChecker
+from src.common.authorization import PermissionChecker, ApprovalChecker, user_has_feature_level, user_can_adopt_entity_ids_for
+from src.common.authorization import has_feature_permission
+from src.common.manager_dependencies import get_auth_manager
+from src.controller.authorization_manager import AuthorizationManager
+from src.common.api_errors import CodedValueError
 from src.common.features import FeatureAccessLevel
+from src.common.lifecycle_status import check_status_unchanged
+from src.controller.lifecycle_fields import contract_status_audit, LifecycleFieldError
 from src.common.file_security import sanitize_filename, sanitize_filename_for_header
+from src.models.import_results import BatchImportResult, ImportItemResult
+from src.models.data_products import DeprecationPayload
+from src.common.upload_limits import read_uploads_capped
 from src.models.notifications import NotificationType, Notification
 from src.models.data_asset_reviews import AssetType, ReviewedAssetStatus
 from src.common.deployment_dependencies import get_deployment_policy_manager
@@ -83,10 +97,67 @@ def get_jobs_manager(request: Request):
     """Retrieves the JobsManager instance from app.state."""
     return getattr(request.app.state, 'jobs_manager', None)
 
+
+async def contract_read_scope(
+    request: Request, db: DBSessionDep, current_user: CurrentUserDep
+) -> dict:
+    """The caller's inputs to the contract read rule (PRD #442).
+
+    Admin comes from the role-aware check, not just workspace-group membership:
+    a user whose admin rights come from an Ontos role sees every contract, as
+    in the data-products listing. The owning teams are resolved for everyone
+    else so the manager can tell whether the caller is elevated for a family.
+    """
+    from src.common.authorization import is_user_feature_admin
+
+    user_groups = current_user.groups if current_user else []
+    caller_email = current_user.email if current_user else None
+    is_admin = await is_user_feature_admin(
+        user_email=caller_email,
+        user_groups=user_groups,
+        feature_id='data-contracts',
+        request=request,
+    )
+    caller_team_ids: Set[str] = set()
+    if not is_admin and current_user:
+        try:
+            from src.controller.teams_manager import teams_manager
+            user_teams = teams_manager.get_teams_for_user(db, caller_email, user_groups)
+            caller_team_ids = {t.id for t in user_teams if getattr(t, "id", None)}
+        except Exception:
+            # Best-effort: a failed team lookup downgrades the caller to
+            # consumer visibility, which is the safe fail-closed default.
+            logger.exception(
+                "Failed to resolve teams for %s; falling back to consumer visibility",
+                caller_email,
+            )
+    return {
+        "is_admin": is_admin,
+        "caller_email": caller_email,
+        "caller_team_ids": caller_team_ids,
+    }
+
+
+async def readable_contract(
+    contract_id: str,
+    db: DBSessionDep,
+    scope: dict = Depends(contract_read_scope),
+    manager: DataContractsManager = Depends(get_data_contracts_manager),
+) -> DataContractDb:
+    """The path's contract, when the caller may read it (the same rule as the list).
+
+    A contract the caller can't read answers the same 404 as a missing one.
+    """
+    contract = data_contract_repo.get(db, id=contract_id)
+    if contract is None or not manager.can_read_contract(db, contract, **scope):
+        raise HTTPException(status_code=404, detail="Contract not found")
+    return contract
+
  
 
 @router.get('/data-contracts', response_model=list[DataContractSummary])
 async def get_contracts(
+    request: Request,
     db: DBSessionDep,
     domain_id: Optional[str] = None,
     domain_ids: Optional[str] = None,
@@ -110,37 +181,16 @@ async def get_contracts(
     is already permitted to see.
     """
     try:
-        # Check if user is admin
-        from src.common.authorization import is_user_admin
-        from src.common.config import get_settings
-        settings = get_settings()
-        user_groups = current_user.groups if current_user else []
-        is_admin = is_user_admin(user_groups, settings)
+        # Role-aware admin and the caller's owning teams: the same read scope
+        # as the single-contract routes (see ``contract_read_scope``).
+        scope = await contract_read_scope(request, db, current_user)
 
         logger.info(
-            f"User {current_user.email if current_user else 'unknown'} fetching contracts "
-            f"(project_id: {project_id}, domain_id: {domain_id}, is_admin: {is_admin}, "
-            f"include_history: {include_history})"
+            "User %s fetching contracts (project_id: %s, domain_id: %s, is_admin: %s, "
+            "include_history: %s)",
+            current_user.email if current_user else 'unknown',
+            project_id, domain_id, scope['is_admin'], include_history,
         )
-
-        # Resolve the caller's owning teams once so the manager can compute
-        # elevated visibility for their contracts (PRD #442 role-aware rank).
-        caller_email = current_user.email if current_user else None
-        caller_team_ids: Set[str] = set()
-        if not is_admin and current_user:
-            try:
-                from src.controller.teams_manager import teams_manager
-                user_teams = teams_manager.get_teams_for_user(
-                    db, caller_email, user_groups
-                )
-                caller_team_ids = {t.id for t in user_teams if getattr(t, "id", None)}
-            except Exception:
-                # Best-effort: a failed team lookup downgrades the caller to
-                # consumer visibility, which is the safe fail-closed default.
-                logger.exception(
-                    f"Failed to resolve teams for {caller_email}; "
-                    "falling back to consumer visibility"
-                )
 
         domain_ids_list = [d.strip() for d in domain_ids.split(",") if d.strip()] if domain_ids else None
         result = manager.list_contracts_from_db(
@@ -149,10 +199,8 @@ async def get_contracts(
             domain_ids=domain_ids_list,
             project_id=project_id,
             status=status,
-            is_admin=is_admin,
             include_history=include_history,
-            caller_email=caller_email,
-            caller_team_ids=caller_team_ids,
+            **scope,
         )
         return result
     except Exception as e:
@@ -175,7 +223,8 @@ async def get_contract(
     contract_id: str,
     db: DBSessionDep,
     manager: DataContractsManager = Depends(get_data_contracts_manager),
-    _: bool = Depends(PermissionChecker('data-contracts', FeatureAccessLevel.READ_ONLY))
+    _: bool = Depends(PermissionChecker('data-contracts', FeatureAccessLevel.READ_ONLY)),
+    _contract: DataContractDb = Depends(readable_contract),
 ):
     """Get a specific data contract with full ODCS structure"""
     contract = data_contract_repo.get_with_all(db, id=contract_id)
@@ -186,6 +235,101 @@ async def get_contract(
 
 
 # --- Lifecycle Transition Endpoints (minimal) ---
+
+def _decide_waiting_review_workflows(
+    db, contract_id: str, approved: bool, user_email: Optional[str],
+) -> int:
+    """Pass a review decided on the contract page on to its review workflows.
+
+    A review request starts the contract's ``on_request_review`` workflows,
+    which pause at an approval step. Approving or rejecting the contract on
+    its page decides the same review, so those executions are resumed with
+    that decision (their remaining steps, e.g. telling the requester, run)
+    and their approval notifications are marked handled. Otherwise they stay
+    paused and keep asking for an approval that was already given (#963).
+
+    Returns the number of executions resumed. A failure is logged and does
+    not undo the status change.
+    """
+    from src.common.workflow_executor import WorkflowExecutor
+    from src.db_models.process_workflows import WorkflowExecutionDb, WorkflowStepDb
+    from src.models.process_workflows import TriggerType
+    from src.routes.workflows_routes import _mark_step_notifications_handled
+
+    # The text filters (quoted values, so another id that contains this one
+    # doesn't match) and the join on the current approval step narrow the
+    # candidates in SQL; the JSON checks below are the exact ones.
+    paused = db.query(WorkflowExecutionDb).join(
+        WorkflowStepDb,
+        (WorkflowStepDb.workflow_id == WorkflowExecutionDb.workflow_id)
+        & (WorkflowStepDb.step_id == WorkflowExecutionDb.current_step_id),
+    ).filter(
+        WorkflowExecutionDb.status == 'paused',
+        WorkflowStepDb.step_type == 'approval',
+        WorkflowExecutionDb.trigger_context.contains(json.dumps(contract_id)),
+        WorkflowExecutionDb.trigger_context.contains(
+            json.dumps(TriggerType.ON_REQUEST_REVIEW.value)
+        ),
+    ).all()
+    waiting = []
+    for execution in paused:
+        try:
+            context = json.loads(execution.trigger_context or '{}')
+        except ValueError:
+            continue
+        if (
+            context.get('entity_type') == 'data_contract'
+            and context.get('entity_id') == contract_id
+            and context.get('trigger_type') == TriggerType.ON_REQUEST_REVIEW.value
+        ):
+            waiting.append((execution.id, execution.current_step_id))
+
+    resumed = 0
+    decision = 'approved' if approved else 'rejected'
+    for execution_id, step_id in waiting:
+        try:
+            WorkflowExecutor(db).resume_workflow(
+                execution_id=execution_id,
+                step_result=approved,
+                # `decided_on` is the stable code; the message is the English
+                # fallback shown where no translation exists.
+                result_data={
+                    'decision': decision,
+                    'decided_on': 'contract_page',
+                    'message': f'Review {decision} on the contract page',
+                    'reason': f'Review {decision} on the contract page',
+                },
+                user_email=user_email,
+            )
+            _mark_step_notifications_handled(db, execution_id, step_id, approved, user_email)
+            db.commit()
+            resumed += 1
+        except Exception:
+            # The status change is already committed; only this resume is undone.
+            db.rollback()
+            logger.exception(
+                "Could not resume review workflow execution %s of contract %s",
+                execution_id, contract_id,
+            )
+    return resumed
+
+
+class InvalidReviewDecisionError(CodedValueError):
+    """A contract approved or rejected while its status no longer allows it.
+
+    The message is the one these routes always answered with; the code and the
+    statuses let the UI say it in the user's language.
+    """
+
+    code = 'invalid_status_transition'
+
+    def __init__(self, from_status: Optional[str], to_status: str):
+        super().__init__(
+            f"Invalid transition from {from_status} to {to_status.upper()}",
+            fromStatus=(from_status or '').lower(),
+            toStatus=to_status,
+        )
+
 
 @router.post('/data-contracts/{contract_id}/approve')
 async def approve_contract(
@@ -204,15 +348,27 @@ async def approve_contract(
         if not contract:
             raise HTTPException(status_code=404, detail="Contract not found")
         from_status = (contract.status or '').lower()
-        if from_status not in ('proposed', 'under_review'):
-            raise HTTPException(status_code=409, detail=f"Invalid transition from {contract.status} to APPROVED")
+        # A review decision: from a review-category stage, to the stage the
+        # named action resolves in the contract's lifecycle (409 when none)
+        from src.controller.lifecycle_service import lifecycle_service
+        if not lifecycle_service.awaits_review_decision(db, 'data_contract', contract):
+            raise InvalidReviewDecisionError(contract.status, 'approved')
+        try:
+            target_status = lifecycle_service.resolve_action(
+                db, 'data_contract', contract, 'approve'
+            )
+        except InvalidStatusTransitionError:
+            raise InvalidReviewDecisionError(contract.status, 'approved')
         
         # Business logic now in manager
         updated = manager.transition_status(
             db=db,
             contract_id=contract_id,
-            new_status='approved',
+            new_status=target_status,
             current_user=current_user.username if current_user else None
+        )
+        _decide_waiting_review_workflows(
+            db, contract_id, True, current_user.email if current_user else None,
         )
         
         # Audit
@@ -255,15 +411,27 @@ async def reject_contract(
         if not contract:
             raise HTTPException(status_code=404, detail="Contract not found")
         from_status = (contract.status or '').lower()
-        if from_status not in ('proposed', 'under_review'):
-            raise HTTPException(status_code=409, detail=f"Invalid transition from {contract.status} to DRAFT")
+        # A review decision: from a review-category stage, to the stage the
+        # named action resolves in the contract's lifecycle (409 when none)
+        from src.controller.lifecycle_service import lifecycle_service
+        if not lifecycle_service.awaits_review_decision(db, 'data_contract', contract):
+            raise InvalidReviewDecisionError(contract.status, 'draft')
+        try:
+            target_status = lifecycle_service.resolve_action(
+                db, 'data_contract', contract, 'reject'
+            )
+        except InvalidStatusTransitionError:
+            raise InvalidReviewDecisionError(contract.status, 'draft')
         
         # Business logic now in manager (ODCS: rejected contracts return to draft)
         updated = manager.transition_status(
             db=db,
             contract_id=contract_id,
-            new_status='draft',
+            new_status=target_status,
             current_user=current_user.username if current_user else None
+        )
+        _decide_waiting_review_workflows(
+            db, contract_id, False, current_user.email if current_user else None,
         )
         
         # Audit
@@ -287,7 +455,8 @@ async def reject_contract(
         raise HTTPException(status_code=500, detail="Failed to reject contract")
 
 
-class ChangeStatusPayload(BaseModel):
+class ChangeStatusPayload(DeprecationPayload):
+    """Target status; the deprecation fields are used when it is ``deprecated``."""
     new_status: str
 
 
@@ -305,15 +474,8 @@ async def change_contract_status(
     """
     Change contract status. Validates transition is allowed per ODCS lifecycle.
     
-    Valid transitions:
-    - draft → proposed, deprecated
-    - proposed → draft, under_review, deprecated
-    - under_review → draft, approved, deprecated
-    - approved → active, draft, deprecated
-    - active → certified, deprecated
-    - certified → deprecated, active
-    - deprecated → retired, active
-    - retired → (terminal state, no transitions)
+    Valid transitions: the contract's lifecycle stage group (``lifecycle_service``).
+    Certification is a separate field (``/certify``), not a status.
     """
     try:
         contract = data_contract_repo.get(db, id=contract_id)
@@ -327,18 +489,22 @@ async def change_contract_status(
             db=db,
             contract_id=contract_id,
             new_status=new_status,
-            current_user=current_user.username if current_user else None
+            current_user=current_user.username if current_user else None,
+            deprecation=payload.deprecation_details(),
         )
         
         # Audit
+        audit_action, audit_details = contract_status_audit(
+            updated, contract_id, from_status, new_status
+        )
         audit_manager.log_action(
             db=db,
             username=current_user.username if current_user else 'anonymous',
             ip_address=request.client.host if request.client else None,
             feature='data-contracts',
-            action='CHANGE_STATUS',
+            action=audit_action,
             success=True,
-            details={'contract_id': contract_id, 'from': from_status, 'to': updated.status}
+            details=audit_details,
         )
         return {'status': updated.status, 'from': from_status, 'to': updated.status}
     except ValueError as e:
@@ -372,6 +538,9 @@ class RequestStatusChangePayload(BaseModel):
     target_status: str
     justification: str
     current_status: Optional[str] = None
+    # Requested deprecation: sunset date (YYYY-MM-DD, UTC) and replacement contract
+    sunset_date: Optional[str] = None
+    replacement_id: Optional[str] = None
 
 
 class HandleStatusChangePayload(BaseModel):
@@ -555,7 +724,9 @@ async def request_status_change(
             target_status=payload.target_status,
             justification=payload.justification,
             requester_email=current_user.email if current_user else None,
-            current_user=current_user.username if current_user else None
+            current_user=current_user.username if current_user else None,
+            sunset_date=payload.sunset_date,
+            replacement_id=payload.replacement_id,
         )
         
         # Audit
@@ -575,6 +746,11 @@ async def request_status_change(
         
         return result
         
+    except CodedValueError as e:
+        # The app's own refusal (e.g. a replacement that doesn't exist): its
+        # code, never the 404 of a missing contract
+        logger.info("Refused status change request for contract_id=%s: %s", contract_id, e)
+        raise HTTPException(status_code=400, detail=str(e)) from e
     except ValueError as e:
         logger.error("Request status change validation error for contract_id=%s: %s", contract_id, e)
         error_status = 404 if "not found" in str(e).lower() else (403 if "denied" in str(e).lower() or "permission" in str(e).lower() else 409)
@@ -599,7 +775,14 @@ class HandlePublishPayload(BaseModel):
 class HandleDeployPayload(BaseModel):
     decision: str  # 'approve', 'deny'
     message: Optional[str] = None
-    execute_deployment: bool = False  # If true, actually trigger deployment
+    execute_deployment: bool = Field(
+        False,
+        description=(
+            "Ignored. Approving a deployment request records the decision and doesn't "
+            "deploy anything; when true, the response has a 'deployment_not_available' "
+            "warning."
+        ),
+    )
 
 
 @router.post('/data-contracts/{contract_id}/handle-review')
@@ -642,6 +825,10 @@ async def handle_steward_review_response(
         
     except ValueError as e:
         logger.error("Handle review validation error for contract_id=%s: %s", contract_id, e)
+        if isinstance(e, CodedValueError):
+            # e.g. a before_status_change gate refused the decision: send its
+            # code and parameters so the UI can explain it
+            raise HTTPException(status_code=409, detail=str(e))
         error_status = 404 if "not found" in str(e).lower() else (400 if "must be" in str(e).lower() else 409)
         raise HTTPException(status_code=error_status, detail="Invalid review response")
     except HTTPException:
@@ -821,6 +1008,11 @@ async def handle_contract_certification(
         db.commit()
         db.refresh(contract_db)
 
+        # As the direct certify route: entities downstream inherit the level
+        from src.controller.certification_propagator import propagate_certification
+        propagate_certification(db, "DataContract", contract_id)
+        db.commit()
+
         from src.common.workflow_triggers import fire_trigger_safe
         from src.models.process_workflows import EntityType
         fire_trigger_safe(
@@ -884,7 +1076,8 @@ async def certify_contract_direct(
         if not contract_db:
             raise HTTPException(status_code=404, detail="Contract not found")
 
-        if (contract_db.status or "").lower() != "active":
+        from src.controller.lifecycle_service import lifecycle_service
+        if lifecycle_service.category_of(db, 'data_contract', contract_db) != 'active':
             raise HTTPException(
                 status_code=409,
                 detail=f"Contract must be active to certify. Current status: {contract_db.status}",
@@ -1014,49 +1207,26 @@ async def set_contract_publication_scope(
     manager: DataContractsManager = Depends(get_data_contracts_manager),
     _: bool = Depends(PermissionChecker("data-contracts", FeatureAccessLevel.READ_WRITE)),
 ):
-    """Set publication scope. Contract must be active or approved."""
+    """Set publication scope. Contract must be active or approved to publish.
+
+    Fires on_publish when the contract gets published and on_unpublish when it
+    is unpublished.
+    """
     scope = body.get("scope", "none")
     valid_scopes = ["none", "domain", "organization", "external"]
     if scope not in valid_scopes:
         raise HTTPException(status_code=422, detail=f"Invalid scope. Must be one of: {valid_scopes}")
 
     try:
-        contract_db = data_contract_repo.get(db, id=contract_id)
-        if not contract_db:
+        if not data_contract_repo.get(db, id=contract_id):
             raise HTTPException(status_code=404, detail="Contract not found")
 
-        st = (contract_db.status or "").lower()
-        if scope != "none" and st not in ("active", "approved"):
-            raise HTTPException(
-                status_code=409,
-                detail=f"Contract must be active or approved to publish. Current status: {contract_db.status}",
+        try:
+            contract_db = manager.set_publication_scope(
+                db, contract_id, scope, current_user.username if current_user else None
             )
-
-        was_published = (contract_db.publication_scope or "none").lower() != "none"
-
-        if scope != "none":
-            contract_db.publication_scope = scope
-            contract_db.published_at = datetime.now(timezone.utc)
-            contract_db.published_by = current_user.username if current_user else None
-        else:
-            contract_db.publication_scope = "none"
-            contract_db.published_at = None
-            contract_db.published_by = None
-        db.add(contract_db)
-        db.commit()
-        db.refresh(contract_db)
-
-        # Fire on_unpublish trigger when transitioning from published to unpublished
-        if scope == "none" and was_published:
-            from src.common.workflow_triggers import fire_trigger_safe
-            from src.models.process_workflows import EntityType
-            fire_trigger_safe(
-                db, "on_unpublish",
-                entity_type=EntityType.DATA_CONTRACT,
-                entity_id=contract_id,
-                entity_name=contract_db.name,
-                user_email=current_user.username if current_user else None,
-            )
+        except ValueError as e:
+            raise HTTPException(status_code=409, detail=str(e))
 
         audit_manager.log_action(
             db=db,
@@ -1083,6 +1253,17 @@ async def set_contract_publication_scope(
         raise HTTPException(status_code=500, detail="Failed to set publication scope")
 
 
+def _deploy_request_already_decided() -> HTTPException:
+    return HTTPException(
+        status_code=409,
+        # code: translated by the UI (data-contracts:deployRequest.errors.*)
+        detail={
+            'code': DeployRequestAlreadyDecidedError.code,
+            'message': "This deployment request has already been decided.",
+        },
+    )
+
+
 @router.post('/data-contracts/{contract_id}/handle-deploy')
 async def handle_deploy_request_response(
     contract_id: str,
@@ -1095,21 +1276,42 @@ async def handle_deploy_request_response(
     manager: DataContractsManager = Depends(get_data_contracts_manager),
     _: bool = Depends(PermissionChecker('data-contracts', FeatureAccessLevel.READ_WRITE)),
 ):
-    """Handle a deployment request decision (approve/deny). Optionally executes deployment."""
+    """Record a deployment request decision (approve/deny).
+
+    Only an approver of the contract's deployment request (a recipient of its
+    notification, e.g. the Admin role) other than its requester decides it,
+    once; others get 403, a second decision 409 (also when two decide at the
+    same time: the manager re-checks under a row lock). A request an
+    ``on_request_deploy`` workflow handles has no such notification: its
+    approval step decides it (``POST /api/workflows/handle-approval``), so it
+    is refused here for everyone. Nothing is deployed. ``execute_deployment`` is accepted and
+    ignored with a warning in the response.
+    """
+    access = manager.deploy_request_access(db, notifications, contract_id, current_user)
+    if access == 'decided':
+        raise _deploy_request_already_decided()
+    if access != 'pending':
+        raise HTTPException(
+            status_code=403,
+            # code: translated by the UI (data-contracts:deployRequest.errors.*)
+            detail={
+                'code': 'deploy_request_not_an_approver',
+                'message': "Only the approvers of this deployment request can decide it.",
+            },
+        )
+    if manager.is_own_deploy_request(db, contract_id, current_user):
+        raise HTTPException(
+            status_code=403,
+            # code: translated by the UI (data-contracts:deployRequest.errors.*)
+            detail={
+                'code': 'deploy_request_own_request',
+                'message': "You can't decide your own deployment request.",
+            },
+        )
     try:
-        # Get jobs manager for deployment execution
-        jobs_manager = None
-        try:
-            from src.common.dependencies import get_jobs_manager
-            jobs_manager = request.app.state.jobs_manager
-        except Exception:
-            logger.warning("Jobs manager not available")
-        
-        # Business logic now in manager
         result = manager.handle_deploy_response(
             db=db,
             notifications_manager=notifications,
-            jobs_manager=jobs_manager,
             contract_id=contract_id,
             approver_email=current_user.email,
             decision=payload.decision,
@@ -1126,11 +1328,17 @@ async def handle_deploy_request_response(
             feature='data-contracts',
             action=f'DEPLOY_{payload.decision.upper()}',
             success=True,
-            details={'contract_id': contract_id, 'decision': payload.decision, 'deployed': payload.execute_deployment}
+            details={
+                'contract_id': contract_id, 'decision': payload.decision, 'deployed': False,
+                'execute_deployment_ignored': payload.execute_deployment,
+            }
         )
         
         return result
         
+    except DeployRequestAlreadyDecidedError:
+        # Another decision took it between the check above and the row lock
+        raise _deploy_request_already_decided()
     except ValueError as e:
         logger.error("Handle deploy validation error for contract_id=%s: %s", contract_id, e)
         error_status = 404 if "not found" in str(e).lower() else (400 if "must be" in str(e).lower() else 409)
@@ -1154,18 +1362,42 @@ async def handle_status_change_response(
     manager: DataContractsManager = Depends(get_data_contracts_manager),
     _: bool = Depends(PermissionChecker('data-contracts', FeatureAccessLevel.READ_WRITE)),
 ):
-    """Handle a status change request decision (approve/deny/clarify)."""
+    """Handle a status change request decision (approve/deny/clarify).
+
+    Deprecating a certified contract this way needs Admin on data contracts
+    (certified guard).
+    """
+    from src.controller.certified_deprecation_guard import (
+        approved_status_change, handle_decision_refusal, pending_request_id, record_decision,
+    )
+    by_admin = await has_feature_permission(
+        'data-contracts', FeatureAccessLevel.ADMIN, current_user, request,
+    )
+    # Counts for the certified guard only as an admin's approval of a pending
+    # request made by someone else
+    refusal = handle_decision_refusal(
+        db, 'data_contract', contract_id, payload.target_status, by_admin,
+        current_user.email if current_user else None,
+        current_user.username if current_user else None,
+    )
+    request_id = pending_request_id(db, 'data_contract', contract_id)
     try:
-        result = manager.handle_status_change_response(
-            db=db,
-            notifications_manager=notifications,
-            contract_id=contract_id,
-            approver_email=current_user.email if current_user else None,
-            decision=payload.decision,
-            target_status=payload.target_status,
-            requester_email=payload.requester_email,
-            message=payload.message,
-            current_user=current_user.username if current_user else None
+        with approved_status_change('data_contract', contract_id, refusal):
+            result = manager.handle_status_change_response(
+                db=db,
+                notifications_manager=notifications,
+                contract_id=contract_id,
+                approver_email=current_user.email if current_user else None,
+                decision=payload.decision,
+                target_status=payload.target_status,
+                requester_email=payload.requester_email,
+                message=payload.message,
+                current_user=current_user.username if current_user else None
+            )
+        # The decision ends the request it was about
+        record_decision(
+            db, 'data_contract', contract_id, request_id, payload.decision,
+            current_user.username if current_user else None,
         )
         
         # Audit
@@ -1185,9 +1417,16 @@ async def handle_status_change_response(
         
         return result
         
+    except LifecycleFieldError as e:
+        # The requested deprecation no longer holds (e.g. its replacement is
+        # gone): 400 with the code, never the 404 of a missing contract
+        logger.info("Refused status change decision for contract_id=%s: %s", contract_id, e)
+        raise HTTPException(status_code=400, detail=str(e)) from e
     except ValueError as e:
         logger.error("Handle status change validation error for contract_id=%s: %s", contract_id, e)
         error_status = 404 if "not found" in str(e).lower() else (400 if "must be" in str(e).lower() else 409)
+        from src.controller.certified_deprecation_guard import guard_refusal_status
+        error_status = guard_refusal_status(e, error_status)
         raise HTTPException(status_code=error_status, detail=str(e))
     except HTTPException:
         raise
@@ -1245,22 +1484,17 @@ async def create_contract(
         success = True
         created_contract_id = created.id
 
-        # Fire on_create workflow trigger
-        from src.common.workflow_triggers import fire_trigger_safe
-        from src.models.process_workflows import EntityType
-        fire_trigger_safe(
-            db, "on_create",
-            entity_type=EntityType.DATA_CONTRACT,
-            entity_id=str(created.id),
-            entity_name=created.name,
-            entity_data={"contract_id": str(created.id), "name": created.name, "status": getattr(created, 'status', 'draft')},
-            user_email=current_user.email if current_user else None,
-        )
+        # Fire on_create workflow trigger (shared with the assistant tools)
+        manager.fire_create_trigger(db, created, current_user.email if current_user else None)
 
         # Load with relationships for response
         created_with_relations = data_contract_repo.get_with_all(db, id=created.id)
         return manager._build_contract_api_model(db, created_with_relations)
 
+    except CodedValueError as e:
+        # A status that isn't a lifecycle status (src.common.lifecycle_status)
+        details_for_audit["exception"] = {"type": type(e).__name__, "message": str(e)}
+        raise HTTPException(status_code=400, detail=str(e)) from e
     except ValueError as e:
         logger.error("Validation error creating contract: %s", e)
         details_for_audit["exception"] = {"type": "ValueError", "message": str(e)}
@@ -1311,6 +1545,10 @@ async def update_contract(
         db_obj = data_contract_repo.get(db, id=contract_id)
         if not db_obj:
             raise HTTPException(status_code=404, detail="Contract not found")
+
+        # Before the before_update workflows run: a status change goes through
+        # change-status (the manager checks it again for the other callers).
+        check_status_unchanged(db_obj.status, contract_data.status)
             
         if db_obj.project_id:
             from src.controller.projects_manager import projects_manager
@@ -1331,7 +1569,11 @@ async def update_contract(
                 )
 
         # Check if versioning is required for non-draft contracts
-        if db_obj.status and db_obj.status.lower() != 'draft':
+        # A contract that isn't edited in place (past draft and the review awaiting
+        # its decision) is versioned
+        from src.controller.lifecycle_service import lifecycle_service
+        if db_obj.status and \
+                not lifecycle_service.editable_in_place(db, 'data_contract', db_obj):
             # Check if caller explicitly forced the update
             force_update = request.headers.get('X-Force-Update') == 'true'
             
@@ -1371,33 +1613,18 @@ async def update_contract(
                         )
                         # Continue with update - admin override in effect
 
-        # Run before_update workflow validation
-        try:
-            from src.common.workflow_triggers import get_trigger_registry
-            from src.models.process_workflows import EntityType
-            trigger_registry = get_trigger_registry(db)
-            pre_passed, pre_executions = trigger_registry.before_update(
-                entity_type=EntityType.DATA_CONTRACT,
-                entity_id=contract_id,
-                entity_name=getattr(db_obj, 'name', None),
-                entity_data=contract_data.model_dump(exclude_unset=True),
-                user_email=current_user.email if current_user else None,
+        # Run before_update workflow validation (shared with the assistant tools)
+        pre_passed, pre_executions = manager.run_update_gates(
+            db, db_obj, contract_data.model_dump(exclude_unset=True),
+            current_user.email if current_user else None,
+        )
+        if not pre_passed:
+            from src.common.workflow_triggers import UpdateBlockedError
+            blocked = UpdateBlockedError(
+                pre_executions,
+                workflows=[{'workflow_name': exe.workflow_name, 'status': exe.status.value} for exe in pre_executions],
             )
-            if not pre_passed:
-                raise HTTPException(
-                    status_code=400,
-                    detail={
-                        'message': 'Pre-update validation failed',
-                        'workflows': [
-                            {'workflow_name': exe.workflow_name, 'status': exe.status.value}
-                            for exe in pre_executions
-                        ],
-                    }
-                )
-        except HTTPException:
-            raise
-        except Exception as e:
-            logger.warning(f"before_update trigger failed for contract {contract_id}: {e}")
+            raise HTTPException(status_code=400, detail=str(blocked)) from blocked
 
         # Business logic now in manager (delivery handled via DeliveryMixin)
         updated = manager.update_contract_with_relations(
@@ -1406,26 +1633,26 @@ async def update_contract(
             contract_data=contract_data,
             current_user=current_user.username if current_user else None,
             background_tasks=background_tasks,
+            # The gates' tag steps write their changes with the update
+            gate_executions=pre_executions,
         )
 
         success = True
 
-        # Fire on_update workflow trigger
-        from src.common.workflow_triggers import fire_trigger_safe
-        from src.models.process_workflows import EntityType
-        fire_trigger_safe(
-            db, "on_update",
-            entity_type=EntityType.DATA_CONTRACT,
-            entity_id=contract_id,
-            entity_name=getattr(updated, 'name', None),
-            entity_data=contract_data.model_dump(exclude_unset=True),
-            user_email=current_user.email if current_user else None,
+        # Fire on_update workflow trigger (shared with the assistant tools)
+        manager.fire_update_trigger(
+            db, contract_id, updated, contract_data.model_dump(exclude_unset=True),
+            current_user.email if current_user else None,
         )
 
         # Load with relationships for full response
         updated_with_relations = data_contract_repo.get_with_all(db, id=contract_id)
         return manager._build_contract_api_model(db, updated_with_relations)
 
+    except CodedValueError as e:
+        # A status change sent with the update (src.common.lifecycle_status)
+        details_for_audit["exception"] = {"type": type(e).__name__, "message": str(e)}
+        raise HTTPException(status_code=400, detail=str(e)) from e
     except ValueError as e:
         logger.error("Validation error updating contract %s: %s", contract_id, e)
         details_for_audit["exception"] = {"type": "ValueError", "message": str(e)}
@@ -1479,16 +1706,8 @@ async def delete_contract(
         success = True
         response_status_code = 204
 
-        # Fire on_delete workflow trigger
-        from src.common.workflow_triggers import fire_trigger_safe
-        from src.models.process_workflows import EntityType
-        fire_trigger_safe(
-            db, "on_delete",
-            entity_type=EntityType.DATA_CONTRACT,
-            entity_id=contract_id,
-            entity_data={"contract_id": contract_id},
-            user_email=current_user.email if current_user else None,
-        )
+        # Fire on_delete workflow trigger (shared with the assistant tools)
+        manager.fire_delete_trigger(db, contract_id, current_user.email if current_user else None)
 
         return None
     except ValueError as e:
@@ -1519,78 +1738,135 @@ async def delete_contract(
             details=details_for_audit,
         )
 
-@router.post('/data-contracts/upload')
+def _owner_restorer(request, audit_manager, auth_manager, current_user):
+    """Business owners an Ontos export wrote (ontosOwners) are assigned on import
+    only with the permission and the audit of POST /api/business-owners."""
+    from src.utils.contract_owners import OwnerRestorer
+
+    def audit(details):
+        audit_manager.log_action(
+            db=None, username=current_user.username if current_user else "anonymous",
+            ip_address=request.client.host if request.client else None,
+            feature="business-owners", action="ASSIGN_OWNER", success=True, details=details,
+        )
+
+    allowed = user_has_feature_level(
+        auth_manager, current_user, 'business-owners', FeatureAccessLevel.READ_WRITE, request)
+    return OwnerRestorer(allowed=allowed, audit=audit)
+
+
+@router.post('/data-contracts/upload', response_model=BatchImportResult)
 async def upload_contract(
     request: Request,
     db: DBSessionDep,
     audit_manager: AuditManagerDep,
     current_user: AuditCurrentUserDep,
-    file: UploadFile = File(...),
+    files: List[UploadFile] = File(...),
+    create_missing_domains: bool = Form(False),
+    adopt_ids: bool = Form(False),
+    on_duplicate: str = Form("skip"),
     manager: DataContractsManager = Depends(get_data_contracts_manager),
+    auth_manager: AuthorizationManager = Depends(get_auth_manager),
     _: bool = Depends(PermissionChecker('data-contracts', FeatureAccessLevel.READ_WRITE)),
 ):
-    """Upload a contract file and parse it into normalized ODCS structure"""
-    # SECURITY: Sanitize filename for safe logging and processing
-    raw_filename = file.filename or "uploaded_contract"
-    safe_filename = sanitize_filename(raw_filename, default="uploaded_contract")
-    
+    """Upload one or more contract files (each single-entity or an ODCS array).
+
+    Every file may hold a single ODCS object or a top-level array of them; all
+    entities across all files are imported in one operation and reported via a
+    truthful `BatchImportResult` summary. A single bad entity is recorded as a
+    failed item and never aborts the batch.
+
+    `create_missing_domains` is the opt-in "Create missing domains" toggle (#851),
+    applied per-upload to every entity in the batch (default off).
+    """
     success = False
     details_for_audit = {
-        "params": {"filename": safe_filename},
+        "params": {"filenames": [sanitize_filename(f.filename or "uploaded_contract", default="uploaded_contract") for f in files]},
     }
-    created_contract_id = None
 
     try:
-        # Read file content
-        contract_text = (await file.read()).decode('utf-8')
-        
-        # Parse file using manager (use sanitized filename)
-        parsed = manager.parse_uploaded_file(
-            file_content=contract_text,
-            filename=safe_filename,
-            content_type=file.content_type or 'application/json'
+        # The "create missing domains" toggle creates top-level domains, so it
+        # requires data-domains write on top of the contract-write permission —
+        # otherwise a contract-writer could create domains they cannot manage (#851 review).
+        if create_missing_domains and not user_has_feature_level(
+            auth_manager, current_user, 'data-domains', FeatureAccessLevel.READ_WRITE, request
+        ):
+            raise HTTPException(
+                status_code=403,
+                detail="Creating missing domains on import requires 'data-domains' write permission. "
+                       "Re-run with the toggle off, or ask an administrator.",
+            )
+        # Validate on_duplicate at the route (#853 review item 3): a typo in a bare
+        # form string must not silently fall through to the "new" branch.
+        if on_duplicate not in ("skip", "new"):
+            raise HTTPException(
+                status_code=400,
+                detail=f"on_duplicate must be 'skip' or 'new' (got {on_duplicate!r}).",
+            )
+        # ID adoption is gated on the new 'Adopt entity IDs on import' app-role
+        # privilege (OR feature-Admin). Non-privileged callers silently fall back to
+        # a generated UUID + ontosOriginalId provenance (#853 review item 1).
+        effective_adopt_ids = adopt_ids and user_can_adopt_entity_ids_for(
+            auth_manager, current_user, 'data-contracts'
         )
-        
-        # Validate ODCS (optional, log warnings)
-        validation_warnings = manager.validate_odcs(parsed, strict=False)
-        for warning in validation_warnings[:5]:
-            logger.warning(warning)
-        
-        # Create contract with all nested entities using manager
-        created = manager.create_from_upload(
-            db=db,
-            parsed_odcs=parsed,
-            current_user=current_user.username if current_user else None
+        details_for_audit["adopt_ids"] = {"requested": adopt_ids, "effective": effective_adopt_ids}
+        # Feature-admins may see the existing row's id/name on a skipped duplicate;
+        # others get a generic skip so the response isn't an existence oracle.
+        reveal_dup_detail = user_has_feature_level(
+            auth_manager, current_user, 'data-contracts', FeatureAccessLevel.ADMIN, request
         )
-        
-        success = True
-        created_contract_id = created.id
 
-        # Load with relationships for response
-        created_with_relations = data_contract_repo.get_with_all(db, id=created.id)
-        result = manager._build_contract_api_model(db, created_with_relations)
+        capped = await read_uploads_capped(
+            files,
+            sanitize=lambda n: sanitize_filename(n or "uploaded_contract", default="uploaded_contract"),
+        )
+        # Decode per file (not up front): a single non-UTF-8 file is recorded as a
+        # failed item and never aborts the batch, mirroring the per-entity policy.
+        file_inputs: List[tuple] = []
+        decode_failures: List[str] = []
+        for safe_filename, raw, content_type in capped:
+            try:
+                contract_text = raw.decode('utf-8')
+            except UnicodeDecodeError:
+                decode_failures.append(safe_filename)
+                continue
+            file_inputs.append((safe_filename, contract_text, content_type or 'application/json'))
+
+        result = manager.create_contracts_from_files(
+            db=db,
+            files=file_inputs,
+            current_user=current_user.username if current_user else None,
+            create_missing_domains=create_missing_domains,
+            adopt_ids=effective_adopt_ids,
+            on_duplicate=on_duplicate,
+            reveal_dup_detail=reveal_dup_detail,
+            owner_restorer=_owner_restorer(request, audit_manager, auth_manager, current_user),
+        )
+        for safe_filename in decode_failures:
+            result.add(ImportItemResult(
+                index=result.total, source_file=safe_filename, status="failed",
+                message="File is not valid UTF-8 text (expected an ODCS .yaml, .yml or .json file).",
+            ))
+
+        # Success = at least one entity created (partial success still 200 with detail).
+        success = result.created > 0
+        details_for_audit["summary"] = {"created": result.created, "skipped": result.skipped, "failed": result.failed}
+        if result.created_ids:
+            details_for_audit["created_resource_ids"] = result.created_ids
         return result
 
-    except ValueError as e:
-        logger.error("Validation error uploading contract: %s", e)
-        details_for_audit["exception"] = {"type": "ValueError", "message": str(e)}
-        raise HTTPException(status_code=400, detail={
-            "message": "Invalid contract data",
-            "error": str(e),
-        })
     except HTTPException as http_exc:
         details_for_audit["exception"] = {"type": "HTTPException", "status_code": http_exc.status_code, "detail": http_exc.detail}
         raise
     except Exception as e:
         logger.exception("Upload failed")
         details_for_audit["exception"] = {"type": type(e).__name__, "message": str(e)}
+        # Do not echo raw exception text to the client — it can leak SQL/internal
+        # detail. The full traceback is in the server logs above.
         raise HTTPException(status_code=500, detail={
-            "message": "Upload failed",
-            "error": f"{type(e).__name__}: {e}",
+            "message": "Upload failed. See server logs for details.",
         })
     finally:
-        if created_contract_id:
-            details_for_audit["created_resource_id"] = created_contract_id
         audit_manager.log_action(
             db=db,
             username=current_user.username if current_user else "anonymous",
@@ -1617,65 +1893,72 @@ async def get_odcs_schema(_perm: bool = Depends(PermissionChecker('data-contract
         raise HTTPException(status_code=500, detail="Failed to load schema file")
 
 
-@router.post('/data-contracts/odcs/import')
+@router.post('/data-contracts/odcs/import', response_model=BatchImportResult)
 async def import_odcs_json(
     request: Request,
     db: DBSessionDep,
     audit_manager: AuditManagerDep,
     current_user: AuditCurrentUserDep,
-    body: dict = Body(...),
+    body: Any = Body(...),
+    create_missing_domains: bool = Query(False),
+    adopt_ids: bool = Query(False),
+    on_duplicate: str = Query("skip"),
     manager: DataContractsManager = Depends(get_data_contracts_manager),
+    auth_manager: AuthorizationManager = Depends(get_auth_manager),
     _: bool = Depends(PermissionChecker('data-contracts', FeatureAccessLevel.READ_WRITE)),
 ):
-    """Import an ODCS contract from a pasted JSON object."""
+    """Import ODCS contract(s) from a pasted JSON object or array."""
     success = False
     details_for_audit: dict = {"params": {"source": "paste"}}
-    created_contract_id = None
 
     try:
+        if create_missing_domains and not user_has_feature_level(
+            auth_manager, current_user, 'data-domains', FeatureAccessLevel.READ_WRITE, request
+        ):
+            raise HTTPException(
+                status_code=403,
+                detail="Creating missing domains on import requires 'data-domains' write permission. "
+                       "Re-run with the toggle off, or ask an administrator.",
+            )
+        if on_duplicate not in ("skip", "new"):
+            raise HTTPException(
+                status_code=400,
+                detail=f"on_duplicate must be 'skip' or 'new' (got {on_duplicate!r}).",
+            )
+        effective_adopt_ids = adopt_ids and user_can_adopt_entity_ids_for(
+            auth_manager, current_user, 'data-contracts'
+        )
+        details_for_audit["adopt_ids"] = {"requested": adopt_ids, "effective": effective_adopt_ids}
+        reveal_dup_detail = user_has_feature_level(
+            auth_manager, current_user, 'data-contracts', FeatureAccessLevel.ADMIN, request
+        )
         contract_text = json.dumps(body)
-
-        parsed = manager.parse_uploaded_file(
-            file_content=contract_text,
-            filename="paste.json",
-            content_type="application/json",
-        )
-
-        validation_warnings = manager.validate_odcs(parsed, strict=False)
-        for warning in validation_warnings[:5]:
-            logger.warning(warning)
-
-        created = manager.create_from_upload(
+        result = manager.create_contracts_from_files(
             db=db,
-            parsed_odcs=parsed,
+            files=[("paste.json", contract_text, "application/json")],
             current_user=current_user.username if current_user else None,
+            create_missing_domains=create_missing_domains,
+            adopt_ids=effective_adopt_ids,
+            on_duplicate=on_duplicate,
+            reveal_dup_detail=reveal_dup_detail,
+            owner_restorer=_owner_restorer(request, audit_manager, auth_manager, current_user),
         )
 
-        success = True
-        created_contract_id = created.id
+        success = result.created > 0
+        details_for_audit["summary"] = {"created": result.created, "skipped": result.skipped, "failed": result.failed}
+        if result.created_ids:
+            details_for_audit["created_resource_ids"] = result.created_ids
+        return result
 
-        created_with_relations = data_contract_repo.get_with_all(db, id=created.id)
-        return manager._build_contract_api_model(db, created_with_relations)
-
-    except ValueError as e:
-        logger.error("Validation error importing ODCS JSON: %s", e)
-        details_for_audit["exception"] = {"type": "ValueError", "message": str(e)}
-        raise HTTPException(status_code=400, detail={
-            "message": "Invalid contract data",
-            "error": str(e),
-        })
     except HTTPException:
         raise
     except Exception as e:
         logger.exception("ODCS JSON import failed")
         details_for_audit["exception"] = {"type": type(e).__name__, "message": str(e)}
         raise HTTPException(status_code=500, detail={
-            "message": "Import failed",
-            "error": f"{type(e).__name__}: {e}",
+            "message": "Import failed. See server logs for details.",
         })
     finally:
-        if created_contract_id:
-            details_for_audit["created_resource_id"] = created_contract_id
         audit_manager.log_action(
             db=db,
             username=current_user.username if current_user else "anonymous",
@@ -1693,7 +1976,8 @@ async def import_odcs_json(
 async def get_contract_schemas(
     contract_id: str,
     db: DBSessionDep,
-    _: bool = Depends(PermissionChecker('data-contracts', FeatureAccessLevel.READ_ONLY))
+    _: bool = Depends(PermissionChecker('data-contracts', FeatureAccessLevel.READ_ONLY)),
+    _contract: DataContractDb = Depends(readable_contract),
 ):
     """List schema objects for a contract (names + property counts, no properties loaded)."""
     from sqlalchemy import func as sa_func
@@ -1814,13 +2098,15 @@ async def get_schema_properties(
     db: DBSessionDep,
     skip: int = 0,
     limit: int = 50,
-    _: bool = Depends(PermissionChecker('data-contracts', FeatureAccessLevel.READ_ONLY))
+    _: bool = Depends(PermissionChecker('data-contracts', FeatureAccessLevel.READ_ONLY)),
+    _contract: DataContractDb = Depends(readable_contract),
 ):
     """Get paginated properties for a specific schema object.
 
     Use limit=0 to return all properties without pagination (e.g. for the edit dialog).
     """
     from sqlalchemy import func as sa_func
+    from src.utils.property_custom_properties import SCHEMA_PROPERTY_ORDER
 
     schema_obj = (
         db.query(SchemaObjectDb)
@@ -1835,11 +2121,13 @@ async def get_schema_properties(
     query = (
         db.query(SchemaPropertyDb)
         .filter(SchemaPropertyDb.object_id == schema_obj.id)
-        .order_by(SchemaPropertyDb.name)
+        .order_by(*SCHEMA_PROPERTY_ORDER)  # the contract's column order
     )
     if limit > 0:
         query = query.offset(skip).limit(limit)
     props = query.all()
+    from src.utils.property_custom_properties import custom_properties_by_property, decode_value
+    custom_props = custom_properties_by_property(db, [p.id for p in props])
 
     items = []
     for p in props:
@@ -1856,22 +2144,25 @@ async def get_schema_properties(
             "physicalType": p.physical_type,
             "required": p.required,
             "unique": p.unique,
-            "primaryKey": p.primary_key,
+            # Rows stored before `primary_key` was set only have the position
+            "primaryKey": bool(p.primary_key) or (p.primary_key_position is not None and p.primary_key_position >= 0),
             "primaryKeyPosition": p.primary_key_position,
             "partitioned": p.partitioned,
             "partitionKeyPosition": p.partition_key_position,
             "classification": p.classification,
-            "description": p.transform_description,
+            "description": p.description,
+            "physicalName": p.physical_name,
             "businessName": p.business_name,
             "criticalDataElement": p.critical_data_element,
             "examples": p.examples,
             "transformLogic": p.transform_logic,
             "transformSourceObjects": p.transform_source_objects,
             "transformDescription": p.transform_description,
+            "tags": decode_value(p.tags) if p.tags else None,
             "encryptedName": p.encrypted_name,
-            # ODCS v3.2.0: property semanticType (column|measure|dimension)
+            # ODCS v3.2.0 semanticType (column|measure|dimension)
             "semanticType": p.semantic_type,
-            "itemType": p.items_logical_type,
+            "customProperties": custom_props.get(p.id, {}),
         }
         # Keep flat option keys (existing string/number/date constraint editors
         # read them at the top level) AND expose the nested logicalTypeOptions
@@ -1885,14 +2176,20 @@ async def get_schema_properties(
 
 
 @router.get('/data-contracts/{contract_id}/odcs/export')
-async def export_odcs(contract_id: str, db: DBSessionDep, manager: DataContractsManager = Depends(get_data_contracts_manager), _: bool = Depends(PermissionChecker('data-contracts', FeatureAccessLevel.READ_ONLY))):
+async def export_odcs(
+    contract_id: str,
+    db: DBSessionDep,
+    manager: DataContractsManager = Depends(get_data_contracts_manager),
+    _: bool = Depends(PermissionChecker('data-contracts', FeatureAccessLevel.READ_ONLY)),
+    _contract: DataContractDb = Depends(readable_contract),
+):
     try:
         from fastapi.responses import Response
 
         db_obj = data_contract_repo.get_with_all(db, id=contract_id)
         if not db_obj:
             raise HTTPException(status_code=404, detail="Contract not found")
-        odcs = manager.build_odcs_from_db(db_obj, db)
+        odcs = manager.build_odcs_from_db(db_obj, db, for_export=True)
 
         # Convert to YAML format for ODCS compliance
         yaml_content = yaml.dump(odcs, default_flow_style=False, allow_unicode=True, sort_keys=False)
@@ -1909,9 +2206,11 @@ async def export_odcs(contract_id: str, db: DBSessionDep, manager: DataContracts
                 'Content-Type': 'application/x-yaml; charset=utf-8'
             }
         )
+    except HTTPException:
+        raise
     except Exception as e:
-        logger.exception("Failed to list versions for contract %s", contract_id)
-        raise HTTPException(status_code=500, detail="Failed to list versions")
+        logger.exception("Failed to export contract %s as ODCS", contract_id)
+        raise HTTPException(status_code=500, detail="Failed to export the contract")
 
 @router.post('/data-contracts/{contract_id}/link-assets', response_model=dict)
 async def auto_link_contract_schema_to_assets(
@@ -1945,6 +2244,7 @@ async def get_contract_entity_relationships(
     db: DBSessionDep,
     manager: DataContractsManager = Depends(get_data_contracts_manager),
     _: bool = Depends(PermissionChecker('data-contracts', FeatureAccessLevel.READ_ONLY)),
+    _contract: DataContractDb = Depends(readable_contract),
 ):
     """Get entity relationships involving this contract (incoming governedBy, etc.)."""
     try:
@@ -2014,7 +2314,12 @@ async def add_comment(
 
 
 @router.get('/data-contracts/{contract_id}/comments', response_model=list[DataContractCommentRead])
-async def list_comments(contract_id: str, db: DBSessionDep, _: bool = Depends(PermissionChecker('data-contracts', FeatureAccessLevel.READ_ONLY))):
+async def list_comments(
+    contract_id: str,
+    db: DBSessionDep,
+    _: bool = Depends(PermissionChecker('data-contracts', FeatureAccessLevel.READ_ONLY)),
+    _contract: DataContractDb = Depends(readable_contract),
+):
     try:
         comments = db.query(DataContractCommentDb).filter(DataContractCommentDb.contract_id == contract_id).order_by(DataContractCommentDb.created_at.asc()).all()
         return [
@@ -2150,7 +2455,8 @@ async def get_profile_runs(
     db: DBSessionDep,
     manager: DataContractsManager = Depends(get_data_contracts_manager),
     jobs_manager = Depends(get_jobs_manager),
-    _: bool = Depends(PermissionChecker('data-contracts', FeatureAccessLevel.READ_ONLY))
+    _: bool = Depends(PermissionChecker('data-contracts', FeatureAccessLevel.READ_ONLY)),
+    _contract: DataContractDb = Depends(readable_contract),
 ):
     """Get profiling runs for a contract with suggestion counts."""
     try:
@@ -2174,7 +2480,8 @@ async def get_suggestions(
     run_id: str,
     db: DBSessionDep,
     manager: DataContractsManager = Depends(get_data_contracts_manager),
-    _: bool = Depends(PermissionChecker('data-contracts', FeatureAccessLevel.READ_ONLY))
+    _: bool = Depends(PermissionChecker('data-contracts', FeatureAccessLevel.READ_ONLY)),
+    _contract: DataContractDb = Depends(readable_contract),
 ):
     """Get quality check suggestions for a profiling run."""
     try:
@@ -2303,7 +2610,8 @@ async def reject_suggestions(
 async def get_custom_properties(
     contract_id: str,
     db: DBSessionDep,
-    _: bool = Depends(PermissionChecker('data-contracts', FeatureAccessLevel.READ_ONLY))
+    _: bool = Depends(PermissionChecker('data-contracts', FeatureAccessLevel.READ_ONLY)),
+    _contract: DataContractDb = Depends(readable_contract),
 ):
     """Get all custom properties for a contract."""
     from src.repositories.data_contracts_repository import custom_property_repo
@@ -2456,7 +2764,8 @@ async def delete_custom_property(
 async def get_support_channels(
     contract_id: str,
     db: DBSessionDep,
-    _: bool = Depends(PermissionChecker('data-contracts', FeatureAccessLevel.READ_ONLY))
+    _: bool = Depends(PermissionChecker('data-contracts', FeatureAccessLevel.READ_ONLY)),
+    _contract: DataContractDb = Depends(readable_contract),
 ):
     """Get all support channels for a contract."""
     from src.repositories.data_contracts_repository import support_channel_repo
@@ -2612,7 +2921,8 @@ async def delete_support_channel(
 async def get_pricing(
     contract_id: str,
     db: DBSessionDep,
-    _: bool = Depends(PermissionChecker('data-contracts', FeatureAccessLevel.READ_ONLY))
+    _: bool = Depends(PermissionChecker('data-contracts', FeatureAccessLevel.READ_ONLY)),
+    _contract: DataContractDb = Depends(readable_contract),
 ):
     """Get pricing for a contract (returns empty object if not set)."""
     from src.repositories.data_contracts_repository import pricing_repo
@@ -2695,7 +3005,8 @@ async def update_pricing(
 async def get_roles(
     contract_id: str,
     db: DBSessionDep,
-    _: bool = Depends(PermissionChecker('data-contracts', FeatureAccessLevel.READ_ONLY))
+    _: bool = Depends(PermissionChecker('data-contracts', FeatureAccessLevel.READ_ONLY)),
+    _contract: DataContractDb = Depends(readable_contract),
 ):
     """Get all roles for a contract (with nested properties)."""
     from src.repositories.data_contracts_repository import role_repo
@@ -2896,7 +3207,8 @@ async def delete_role(
 async def get_contract_authoritative_definitions(
     contract_id: str,
     db: DBSessionDep,
-    _: bool = Depends(PermissionChecker('data-contracts', FeatureAccessLevel.READ_ONLY))
+    _: bool = Depends(PermissionChecker('data-contracts', FeatureAccessLevel.READ_ONLY)),
+    _contract: DataContractDb = Depends(readable_contract),
 ):
     """Get all authoritative definitions for a contract."""
     from src.repositories.data_contracts_repository import contract_authoritative_definition_repo
@@ -3064,7 +3376,8 @@ async def get_schema_authoritative_definitions(
     contract_id: str,
     schema_id: str,
     db: DBSessionDep,
-    _: bool = Depends(PermissionChecker('data-contracts', FeatureAccessLevel.READ_ONLY))
+    _: bool = Depends(PermissionChecker('data-contracts', FeatureAccessLevel.READ_ONLY)),
+    _contract: DataContractDb = Depends(readable_contract),
 ):
     """Get all authoritative definitions for a schema object.
     
@@ -3082,18 +3395,16 @@ async def get_schema_authoritative_definitions(
     try:
         # Check if schema_id is a UUID or a name
         uuid_pattern = re.compile(r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$', re.I)
-        actual_schema_id = schema_id
-        
-        if not uuid_pattern.match(schema_id):
-            # Treat as schema name, look up the actual ID
-            schema_obj = db.query(SchemaObjectDb).filter(
-                SchemaObjectDb.contract_id == contract_id,
-                SchemaObjectDb.name == schema_id
-            ).first()
-            if not schema_obj:
-                raise HTTPException(status_code=404, detail=f"Schema '{schema_id}' not found")
-            actual_schema_id = schema_obj.id
-        
+        by_id = bool(uuid_pattern.match(schema_id))
+        # Either way the schema must belong to this contract
+        schema_obj = db.query(SchemaObjectDb).filter(
+            SchemaObjectDb.contract_id == contract_id,
+            (SchemaObjectDb.id if by_id else SchemaObjectDb.name) == schema_id,
+        ).first()
+        if not schema_obj:
+            raise HTTPException(status_code=404, detail=f"Schema '{schema_id}' not found")
+        actual_schema_id = schema_obj.id
+
         definitions = schema_authoritative_definition_repo.get_by_schema(db=db, schema_id=actual_schema_id)
         return [AuthoritativeDefinitionRead.model_validate(d).model_dump() for d in definitions]
     except HTTPException:
@@ -3257,7 +3568,8 @@ async def get_property_authoritative_definitions(
     schema_id: str,
     property_id: str,
     db: DBSessionDep,
-    _: bool = Depends(PermissionChecker('data-contracts', FeatureAccessLevel.READ_ONLY))
+    _: bool = Depends(PermissionChecker('data-contracts', FeatureAccessLevel.READ_ONLY)),
+    _contract: DataContractDb = Depends(readable_contract),
 ):
     """Get all authoritative definitions for a schema property."""
     from src.repositories.data_contracts_repository import property_authoritative_definition_repo
@@ -3266,6 +3578,15 @@ async def get_property_authoritative_definitions(
     contract = data_contract_repo.get(db, id=contract_id)
     if not contract:
         raise HTTPException(status_code=404, detail="Contract not found")
+
+    # The property must belong to one of this contract's schema objects
+    owned = db.query(SchemaPropertyDb.id).join(
+        SchemaObjectDb, SchemaPropertyDb.object_id == SchemaObjectDb.id
+    ).filter(
+        SchemaPropertyDb.id == property_id, SchemaObjectDb.contract_id == contract_id
+    ).first()
+    if not owned:
+        raise HTTPException(status_code=404, detail="Property not found")
 
     try:
         definitions = property_authoritative_definition_repo.get_by_property(db=db, property_id=property_id)
@@ -3430,7 +3751,8 @@ async def delete_property_authoritative_definition(
 async def get_contract_tags(
     contract_id: str,
     db: DBSessionDep,
-    _: bool = Depends(PermissionChecker('data-contracts', FeatureAccessLevel.READ_ONLY))
+    _: bool = Depends(PermissionChecker('data-contracts', FeatureAccessLevel.READ_ONLY)),
+    _contract: DataContractDb = Depends(readable_contract),
 ):
     """Get all tags for a specific contract."""
     from src.repositories.data_contracts_repository import contract_tag_repo
@@ -3457,6 +3779,7 @@ async def create_contract_tag(
     audit_manager: AuditManagerDep,
     current_user: AuditCurrentUserDep,
     tag_data: dict = Body(...),
+    manager: DataContractsManager = Depends(get_data_contracts_manager),
     _: bool = Depends(PermissionChecker('data-contracts', FeatureAccessLevel.READ_WRITE))
 ):
     """Create a new tag for a contract."""
@@ -3474,6 +3797,10 @@ async def create_contract_tag(
 
         # Create tag
         new_tag = contract_tag_repo.create_tag(db=db, contract_id=contract_id, name=tag_create.name)
+        # Shown on the page and exported through the tag assignments (#1484)
+        manager.add_odcs_tag_assignment(
+            db, contract_id, tag_create.name, current_user.username if current_user else None,
+        )
         db.commit()
 
         # Audit log
@@ -3507,6 +3834,7 @@ async def update_contract_tag(
     audit_manager: AuditManagerDep,
     current_user: AuditCurrentUserDep,
     tag_data: dict = Body(...),
+    manager: DataContractsManager = Depends(get_data_contracts_manager),
     _: bool = Depends(PermissionChecker('data-contracts', FeatureAccessLevel.READ_WRITE))
 ):
     """Update a contract tag."""
@@ -3525,6 +3853,9 @@ async def update_contract_tag(
         if tag_update.name is None:
             raise HTTPException(status_code=400, detail="Tag name is required for update")
 
+        existing_tag = db.query(DataContractTagDb).filter(DataContractTagDb.id == tag_id).first()
+        old_name = existing_tag.name if existing_tag else None
+
         # Update tag
         updated_tag = contract_tag_repo.update_tag(db=db, tag_id=tag_id, name=tag_update.name)
         if not updated_tag:
@@ -3533,6 +3864,13 @@ async def update_contract_tag(
         # Verify tag belongs to the contract
         if updated_tag.contract_id != contract_id:
             raise HTTPException(status_code=400, detail="Tag does not belong to this contract")
+
+        # Move the tag assignment with the rename (#1484)
+        if old_name != tag_update.name:
+            manager.remove_odcs_tag_assignment(db, contract_id, old_name)
+            manager.add_odcs_tag_assignment(
+                db, contract_id, tag_update.name, current_user.username if current_user else None,
+            )
 
         db.commit()
 
@@ -3568,6 +3906,7 @@ async def delete_contract_tag(
     db: DBSessionDep,
     audit_manager: AuditManagerDep,
     current_user: AuditCurrentUserDep,
+    manager: DataContractsManager = Depends(get_data_contracts_manager),
     _: bool = Depends(PermissionChecker('data-contracts', FeatureAccessLevel.READ_WRITE))
 ):
     """Delete a contract tag."""
@@ -3587,11 +3926,14 @@ async def delete_contract_tag(
         if tag.contract_id != contract_id:
             raise HTTPException(status_code=400, detail="Tag does not belong to this contract")
 
+        tag_name = tag.name
+
         # Delete tag
         success = contract_tag_repo.delete_tag(db=db, tag_id=tag_id)
         if not success:
             raise HTTPException(status_code=404, detail="Tag not found")
 
+        manager.remove_odcs_tag_assignment(db, contract_id, tag_name)  # #1484
         db.commit()
 
         # Audit log
@@ -3621,27 +3963,25 @@ async def delete_contract_tag(
 async def get_contract_versions(
     contract_id: str,
     db: DBSessionDep,
-    current_user: AuditCurrentUserDep,
     manager: DataContractsManager = Depends(get_data_contracts_manager),
-    _: bool = Depends(PermissionChecker('data-contracts', FeatureAccessLevel.READ_ONLY))
+    _: bool = Depends(PermissionChecker('data-contracts', FeatureAccessLevel.READ_ONLY)),
+    _contract: DataContractDb = Depends(readable_contract),
+    scope: dict = Depends(contract_read_scope),
 ):
-    """Get every visible version of a contract's family, newest first.
+    """Get every version of a contract's family the caller may read, newest first.
 
     Grouped by ``version_family_id`` (PRD #442): one indexed equality
     lookup returns every member, regardless of which clone path produced
-    them. Personal drafts owned by other users are hidden.
+    them. Each version is filtered by the same read rule as the list.
     """
     try:
-        from src.common.authorization import is_user_admin
-        from src.common.config import get_settings
-        user_email = current_user.username if current_user else None
-        is_admin = is_user_admin(current_user.groups if current_user else [], get_settings())
         contracts = manager.get_contract_versions(
             db=db,
             contract_id=contract_id,
-            user_email=user_email,
-            is_admin=is_admin,
+            user_email=scope["caller_email"],
+            is_admin=scope["is_admin"],
         )
+        contracts = manager.readable_contracts(db, contracts, **scope)
 
         # Map directly to a shape matching the frontend VersionSelector's
         # ContractVersion type — keeps the response tight and skips the
@@ -3795,6 +4135,9 @@ async def clone_contract_for_new_version(
         from src.models.data_contracts_api import DataContractRead
         return DataContractRead.model_validate(new_contract, from_attributes=True).model_dump()
 
+    except InvalidVersionFormatError as e:
+        # Sent with its code and the version, so the page can say it in the user's language
+        raise HTTPException(status_code=400, detail=str(e)) from e
     except ValueError as e:
         logger.error("Validation error cloning contract %s: %s", contract_id, e)
         raise HTTPException(status_code=400, detail="Invalid contract data")
@@ -3912,14 +4255,24 @@ async def get_contract_version_history(
     contract_id: str,
     db: DBSessionDep,
     manager: DataContractsManager = Depends(get_data_contracts_manager),
-    _: bool = Depends(PermissionChecker('data-contracts', FeatureAccessLevel.READ_ONLY))
+    _: bool = Depends(PermissionChecker('data-contracts', FeatureAccessLevel.READ_ONLY)),
+    _contract: DataContractDb = Depends(readable_contract),
+    scope: dict = Depends(contract_read_scope),
 ):
-    """Get version history lineage for a contract with parent-child relationships."""
+    """Get version history lineage for a contract with parent-child relationships.
+
+    The parent, children and siblings follow the same read rule as the list.
+    """
     try:
         from src.models.data_contracts_api import DataContractRead
 
         # Business logic now in manager
         history = manager.get_version_history(db=db, contract_id=contract_id)
+        parent = history["parent"]
+        if parent is not None and not manager.can_read_contract(db, parent, **scope):
+            history["parent"] = None
+        for key in ("children", "siblings"):
+            history[key] = manager.readable_contracts(db, history[key], **scope)
 
         # Convert database objects to API models. `from_attributes=True` is required
         # so Pydantic v2 propagates ORM-attribute validation into nested config models
@@ -4062,7 +4415,8 @@ async def get_diff_from_parent(
     contract_id: str,
     db: DBSessionDep,
     manager: DataContractsManager = Depends(get_data_contracts_manager),
-    _: bool = Depends(PermissionChecker('data-contracts', FeatureAccessLevel.READ_ONLY))
+    _: bool = Depends(PermissionChecker('data-contracts', FeatureAccessLevel.READ_ONLY)),
+    _contract: DataContractDb = Depends(readable_contract),
 ):
     """Compare a contract to its parent and get version suggestion.
     
@@ -4230,6 +4584,7 @@ def _relationship_db_to_dict(rel) -> dict:
         pass
     result = {
         'id': rel.id,
+        'stableId': rel.stable_id,  # the ODCS id (v3.2.0); `id` is the row id
         'type': rel.relationship_type,
         'to': to_val,
     }
@@ -4257,7 +4612,8 @@ async def list_schema_relationships(
     contract_id: str,
     schema_id: str,
     db: DBSessionDep,
-    _: bool = Depends(PermissionChecker('data-contracts', FeatureAccessLevel.READ_ONLY))
+    _: bool = Depends(PermissionChecker('data-contracts', FeatureAccessLevel.READ_ONLY)),
+    _contract: DataContractDb = Depends(readable_contract),
 ):
     schema_obj = db.query(SchemaObjectDb).filter(
         SchemaObjectDb.id == schema_id,
@@ -4359,11 +4715,15 @@ async def list_property_relationships(
     schema_id: str,
     prop_id: str,
     db: DBSessionDep = None,
-    _: bool = Depends(PermissionChecker('data-contracts', FeatureAccessLevel.READ_ONLY))
+    _: bool = Depends(PermissionChecker('data-contracts', FeatureAccessLevel.READ_ONLY)),
+    _contract: DataContractDb = Depends(readable_contract),
 ):
-    prop = db.query(SchemaPropertyDb).filter(
+    prop = db.query(SchemaPropertyDb).join(
+        SchemaObjectDb, SchemaPropertyDb.object_id == SchemaObjectDb.id
+    ).filter(
         SchemaPropertyDb.id == prop_id,
-        SchemaPropertyDb.object_id == schema_id
+        SchemaPropertyDb.object_id == schema_id,
+        SchemaObjectDb.contract_id == contract_id,
     ).first()
     if not prop:
         raise HTTPException(404, "Property not found")
@@ -4457,7 +4817,8 @@ async def delete_property_relationship(
 async def get_team_metadata(
     contract_id: str,
     db: DBSessionDep = None,
-    _: bool = Depends(PermissionChecker('data-contracts', FeatureAccessLevel.READ_ONLY))
+    _: bool = Depends(PermissionChecker('data-contracts', FeatureAccessLevel.READ_ONLY)),
+    _contract: DataContractDb = Depends(readable_contract),
 ):
     contract = data_contract_repo.get(db, id=contract_id)
     if not contract:

@@ -5,6 +5,7 @@ from datetime import datetime
 from databricks.sdk import WorkspaceClient
 from fastapi import APIRouter, Depends, HTTPException, status, Body, Request, BackgroundTasks, Query
 from sqlalchemy.orm import Session
+from starlette.concurrency import run_in_threadpool
 
 from ..common.workspace_client import get_workspace_client
 from ..controller.settings_manager import SettingsManager
@@ -21,21 +22,28 @@ from ..common.dependencies import (
     CurrentUserDep,
     DBSessionDep,
 )
-from ..common.authorization import get_user_details_from_sdk
+from ..common.authorization import PermissionChecker, get_user_details_from_sdk
 from ..common.manager_dependencies import get_auth_manager
-from ..controller.authorization_manager import AuthorizationManager
+from ..controller.authorization_manager import AuthorizationManager, normalize_email, role_matches
 from ..models.users import UserInfo
 from ..models.settings import HandleRoleRequest
 from ..models.notifications import Notification, NotificationType
 from ..controller.notifications_manager import NotificationsManager
 from ..common.config import get_settings
-from ..common.sanitization import sanitize_markdown_input
+from ..common.sanitization import coerce_hex_color, sanitize_markdown_input
 from ..common.search_config_loader import get_search_config_loader
-from ..common.authorization import PermissionChecker
+from ..common.authorization import (
+    PermissionChecker,
+    enforce_feature_permission,
+    has_feature_permission,
+    require_demo_admin_or_setup_token,
+)
 from ..common.features import FeatureAccessLevel
+from ..common.api_errors import CodedValueError
 
 # Configure logging
 from src.common.logging import get_logger, redact_sensitive_keys
+from src.common.llm_client import resolve_llm_target
 logger = get_logger(__name__)
 
 
@@ -43,15 +51,60 @@ router = APIRouter(prefix="/api", tags=["Settings"])
 
 SETTINGS_FEATURE_ID = "settings" # Define a feature ID for settings
 ROLE_NOT_FOUND = "Role not found"
+UI_SETTINGS_KEY_PREFIX = "ui_"
+
+
+async def require_settings_write(
+    request: Request,
+    user_details: UserInfo = Depends(get_user_details_from_sdk),
+) -> None:
+    """Gate ``PUT /api/settings`` per key: ``ui_*`` keys (UI customization and branding)
+    need ``settings-ui`` READ_WRITE, every other key ``settings-general`` READ_WRITE.
+
+    A payload with both kinds needs both; one with no keys needs ``settings-general``.
+    """
+    payload = await request.json()
+    keys = list(payload) if isinstance(payload, dict) else []
+    needs_ui = any(str(k).startswith(UI_SETTINGS_KEY_PREFIX) for k in keys)
+    needs_general = not keys or any(
+        not str(k).startswith(UI_SETTINGS_KEY_PREFIX) for k in keys
+    )
+    if needs_general:
+        await enforce_feature_permission(
+            'settings-general', FeatureAccessLevel.READ_WRITE, user_details, request
+        )
+    if needs_ui:
+        await enforce_feature_permission(
+            'settings-ui', FeatureAccessLevel.READ_WRITE, user_details, request
+        )
+
 
 @router.get('/settings')
 async def get_settings_route(
+    request: Request,
+    user_details: UserInfo = Depends(get_user_details_from_sdk),
     manager: SettingsManager = Depends(get_settings_manager),
-    _: bool = Depends(PermissionChecker('settings-general', FeatureAccessLevel.READ_ONLY)),
 ):
-    """Get all settings including available job clusters"""
+    """Get all settings including available job clusters.
+
+    ``settings-general`` Read-only gets everything. A caller with only ``settings-ui``
+    Read-only gets just the ``ui_*`` keys, which the UI Customization page loads.
+    """
+    if await has_feature_permission(
+        'settings-general', FeatureAccessLevel.READ_ONLY, user_details, request
+    ):
+        ui_only = False
+    else:
+        await enforce_feature_permission(
+            'settings-ui', FeatureAccessLevel.READ_ONLY, user_details, request
+        )
+        ui_only = True
     try:
         settings_data = manager.get_settings() # Renamed variable to avoid conflict
+        if ui_only:
+            return {
+                k: v for k, v in settings_data.items() if k.startswith(UI_SETTINGS_KEY_PREFIX)
+            }
         return settings_data
     except Exception as e:
         logger.error("Error getting settings", exc_info=True)
@@ -66,9 +119,22 @@ async def update_settings(
     current_user: AuditCurrentUserDep,
     settings_payload: dict, # Renamed to avoid conflict with module
     manager: SettingsManager = Depends(get_settings_manager),
-    _: bool = Depends(PermissionChecker('settings-general', FeatureAccessLevel.READ_WRITE)),
+    _: None = Depends(require_settings_write),
+    user_details: UserInfo = Depends(get_user_details_from_sdk),
+    auth_manager: AuthorizationManager = Depends(get_auth_manager),
 ):
-    """Update settings"""
+    """Update settings (UI customization keys need settings-ui, the rest settings-general)"""
+    # Turning on the Unity Catalog description write-back changes what every user's
+    # save writes to Unity Catalog, so only an admin may turn it on. (Turning it off,
+    # or saving it unchanged, needs only READ_WRITE: the form always sends the value.)
+    if 'uc_description_writeback_enabled' in settings_payload and not isinstance(
+            settings_payload['uc_description_writeback_enabled'], bool):
+        raise HTTPException(
+            status_code=400, detail="uc_description_writeback_enabled must be true or false")
+    if settings_payload.get('uc_description_writeback_enabled') is True \
+            and not manager.uc_description_writeback_enabled:
+        await PermissionChecker('settings-general', FeatureAccessLevel.ADMIN)(
+            request, user_details, auth_manager)
     success = False
     details = {}
     try:
@@ -92,10 +158,33 @@ async def update_settings(
             details['enabled_jobs'] = settings_payload.get('enabled_jobs')
         if 'allow_job_enablement_requests' in settings_payload:
             details['allow_job_enablement_requests'] = settings_payload.get('allow_job_enablement_requests')
+        if 'schema_import_child_limit' in settings_payload:
+            details['schema_import_child_limit'] = settings_payload.get('schema_import_child_limit')
+        if 'uc_description_writeback_enabled' in settings_payload:
+            details['uc_description_writeback_enabled'] = settings_payload.get(
+                'uc_description_writeback_enabled')
+        if 'uc_description_import_write_limit' in settings_payload:
+            details['uc_description_import_write_limit'] = settings_payload.get(
+                'uc_description_import_write_limit')
+        # The Git token itself never goes to the audit log, only what happened to it.
+        if settings_payload.get('git_password'):
+            details['git_password'] = 'set'
+        elif settings_payload.get('git_password_clear'):
+            details['git_password'] = 'cleared'
 
-        updated = manager.update_settings(settings_payload)
+        if 'ontos_instance_id' in settings_payload:
+            details['ontos_instance_id'] = settings_payload.get('ontos_instance_id')
+        if 'ontos_instance_name' in settings_payload:
+            details['ontos_instance_name'] = settings_payload.get('ontos_instance_name')
+
+        # Off the event loop: a save can install, remove or update Databricks jobs and
+        # deploy their code, all blocking calls. It uses its own DB session there.
+        updated, warnings = await run_in_threadpool(
+            manager.update_settings_off_loop, settings_payload,
+        )
         success = True
-        return updated.to_dict()
+        # Saved, with what didn't apply ({code, params, message}; the UI translates the code)
+        return {**updated.to_dict(), 'warnings': warnings}
     except ValueError as e:
         # Validation errors from manager (e.g. invalid branding URL, name too long)
         logger.warning(f"Settings validation error: {e}")
@@ -124,6 +213,8 @@ async def get_llm_config(_current_user: CurrentUserDep):
         return {
             "enabled": app_settings.LLM_ENABLED,
             "endpoint": app_settings.LLM_ENDPOINT,
+            # model_service (Unity Gateway) or serving_endpoint (legacy, deprecated)
+            "target_kind": resolve_llm_target(app_settings).kind,
             "disclaimer_text": sanitize_markdown_input(app_settings.LLM_DISCLAIMER_TEXT) if app_settings.LLM_DISCLAIMER_TEXT else None,
             # Do not expose system_prompt or injection_check_prompt to frontend
         }
@@ -144,6 +235,10 @@ async def get_ui_customization(_current_user: CurrentUserDep):
     - app_display_name: Global application display name (overrides default product name)
     - app_short_name: Optional short/abbreviated name for compact UI surfaces
     - favicon_url: URL to custom favicon image
+    - app_tagline: Optional subtitle shown next to the name (sidebar, home)
+    - custom_logo_dark_url: Optional logo for dark mode (falls back to custom_logo_url)
+    - theme: primary/accent colors (#rrggbb) for light and dark mode; invalid -> None
+    - show_powered_by: Show "powered by Ontos" in the sidebar while a custom brand is set
     """
     try:
         app_settings = get_settings()
@@ -155,6 +250,15 @@ async def get_ui_customization(_current_user: CurrentUserDep):
             "app_display_name": app_settings.UI_APP_DISPLAY_NAME,
             "app_short_name": app_settings.UI_APP_SHORT_NAME,
             "favicon_url": app_settings.UI_FAVICON_URL,
+            "app_tagline": app_settings.UI_APP_TAGLINE,
+            "custom_logo_dark_url": app_settings.UI_CUSTOM_LOGO_DARK_URL,
+            "theme": {
+                "primary": coerce_hex_color(app_settings.UI_THEME_PRIMARY),
+                "primary_dark": coerce_hex_color(app_settings.UI_THEME_PRIMARY_DARK),
+                "accent": coerce_hex_color(app_settings.UI_THEME_ACCENT),
+                "accent_dark": coerce_hex_color(app_settings.UI_THEME_ACCENT_DARK),
+            },
+            "show_powered_by": app_settings.UI_SHOW_POWERED_BY,
         }
     except Exception as e:
         logger.error("Error getting UI customization settings", exc_info=True)
@@ -216,7 +320,8 @@ async def list_roles(
     Ontos admins (members of an AppRole with ``is_admin=True``) receive the
     full role catalog — required for the admin role-switcher impersonation
     path and for Settings admin UI. Non-admins receive only roles whose
-    ``assigned_groups`` intersect their own groups (case-insensitive); this
+    ``assigned_groups`` intersect their own groups or whose ``assigned_users``
+    hold their email (case-insensitive, #1713); this
     is the set they may legitimately switch to via the membership-scoped
     role switcher, and avoids leaking the full role catalog (see #404).
 
@@ -229,18 +334,15 @@ async def list_roles(
     """
     try:
         roles = manager.list_app_roles()
-        if auth_manager.is_user_ontos_admin(user_details.groups):
+        if auth_manager.is_user_ontos_admin(user_details.groups, user_details.email):
             return roles
 
         user_group_set = {(g or '').lower() for g in (user_details.groups or [])}
-        if not user_group_set:
+        user_email_norm = normalize_email(user_details.email)
+        if not user_group_set and not user_email_norm:
             return []
-        scoped: List[AppRole] = []
-        for role in roles:
-            role_groups = {(g or '').lower() for g in (role.assigned_groups or [])}
-            if role_groups and role_groups.intersection(user_group_set):
-                scoped.append(role)
-        return scoped
+        # Roles the user holds by group or by assigned user (#1713)
+        return [r for r in roles if role_matches(r, user_group_set, user_email_norm)]
     except Exception as e:
         logger.error("Error listing roles", exc_info=True)
         raise HTTPException(status_code=500, detail="Failed to list roles")
@@ -288,6 +390,10 @@ async def create_role(
             details["created_role_id"] = str(created_role.id)
         
         return created_role
+    except CodedValueError as e:
+        # Coded refusals (e.g. unknown hidden_nav_features) keep their code and params.
+        details["exception"] = str(e)
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e)) from e
     except ValueError as e:
         logger.warning("Validation error creating role '%s': %s", role_data.name, e)
         details["exception"] = str(e)
@@ -352,6 +458,9 @@ async def update_role(
         success = True
         
         return updated_role
+    except CodedValueError as e:
+        details["exception"] = str(e)
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e)) from e
     except ValueError as e:
         logger.warning("Validation error updating role %s: %s", role_id, e)
         details["exception"] = str(e)
@@ -471,10 +580,7 @@ async def load_demo_data(
     audit_manager: AuditManagerDep,
     current_user: AuditCurrentUserDep,
     manager: SettingsManager = Depends(get_settings_manager),
-    # NOTE: intentionally NOT gated by PermissionChecker — invoked from the
-    # Swagger UI during demo setup, which does not propagate app-level auth
-    # headers. Tracked for a follow-up that introduces a Swagger-friendly
-    # admin path. Edge auth still blocks anonymous callers in prod.
+    access_via: str = Depends(require_demo_admin_or_setup_token),
     preset: str = Query(
         default="retail",
         description=(
@@ -497,7 +603,9 @@ async def load_demo_data(
     """
     success = False
     preset_slug = (preset or "").strip().lower()
-    details: Dict[str, Any] = {"action": "load_demo_data", "preset": preset_slug}
+    details: Dict[str, Any] = {
+        "action": "load_demo_data", "preset": preset_slug, "via": access_via,
+    }
 
     if preset_slug not in DEMO_DATA_PRESETS:
         raise HTTPException(
@@ -644,24 +752,40 @@ async def clear_demo_data(
     audit_manager: AuditManagerDep,
     current_user: AuditCurrentUserDep,
     manager: SettingsManager = Depends(get_settings_manager),
-    # NOTE: intentionally NOT gated by PermissionChecker — see load_demo_data
-    # above. Swagger-driven demo teardown; gate added in a follow-up.
+    dry_run: bool = Query(
+        default=False,
+        description=(
+            "List what would be deleted, and what blocks the clear, without changing anything."
+        ),
+    ),
+    access_via: str = Depends(require_demo_admin_or_setup_token),
 ):
     """
     Clear all demo data from the database.
-    
-    This endpoint is Admin-only and removes all demo data that was loaded
-    via the /settings/demo-data/load endpoint.
-    
-    WARNING: This will delete all data with IDs matching the demo data patterns.
+
+    Deletes the rows inserted by the demo packs, together with the rows that
+    are part of them and were added later, also by users (e.g. subscriptions
+    to a demo product, runs and results of a demo compliance policy, custom
+    properties of a demo product). Comments posted on a demo entity are not
+    linked to it by a foreign key and are left in place.
+
+    User data that refers to demo rows (an asset of a demo asset type, a tag in
+    a demo tag namespace, a product owned by a demo team, ...) is never deleted
+    or detached: if there is any, nothing is deleted and the response (409)
+    lists it per table with row ids. The clear is all or nothing.
+
+    With `dry_run=true`, returns the rows that would be deleted per table
+    (`would_delete`), how many of them were added later as parts of demo rows
+    (`added_later`, per table), and the rows that would block the clear,
+    without changing anything.
     """
     success = False
-    details = {"action": "clear_demo_data"}
-    
+    details = {"action": "clear_demo_data", "dry_run": dry_run, "via": access_via}
+
     try:
         from pathlib import Path
-        from sqlalchemy import bindparam, text
         from src.utils.demo_data_sql import parse_demo_inserts
+        from src.utils.demo_data_cleanup import plan_demo_clear, run_demo_clear
 
         # Derive the teardown directly from the demo packs instead of maintaining a
         # hand-written prefix list. The prefix list silently drifted from the packs
@@ -692,57 +816,95 @@ async def clear_demo_data(
                 agg[key] = []
                 order.append(key)
             agg[key].extend(ins.pk_values)
+        demo = [
+            (table_name, pk_column, list(dict.fromkeys(agg[(table_name, pk_column)])))
+            for table_name, pk_column in order
+        ]
 
-        # Wrap each statement in a SAVEPOINT so that a single failing DELETE (e.g.
-        # against a table dropped by a later migration) does not poison the
-        # surrounding transaction and silently abort all subsequent deletes.
-        deleted_counts: Dict[str, int] = {}
-        skipped: List[Dict[str, str]] = []
-        for table_name, pk_column in order:
-            ids = list(dict.fromkeys(agg[(table_name, pk_column)]))  # dedup, keep order
-            stmt = text(
-                f"DELETE FROM {table_name} WHERE {pk_column}::text IN :ids"
-            ).bindparams(bindparam("ids", expanding=True))
-            try:
-                with db.begin_nested():
-                    result = db.execute(stmt, {"ids": ids})
-                rowcount = result.rowcount or 0
-                if rowcount > 0:
-                    deleted_counts[table_name] = deleted_counts.get(table_name, 0) + rowcount
-            except Exception as e:
-                err_short = str(e).splitlines()[0][:200]
-                logger.warning(
-                    f"Delete statement FAILED ({table_name}): {err_short}"
-                )
-                skipped.append({
-                    "table": table_name,
-                    "error": err_short,
-                })
+        plan = plan_demo_clear(db, demo)
+        blocking = plan.blocking_report()
+        details["blocking"] = [
+            {k: v for k, v in b.items() if k != "ids"} for b in blocking
+        ]
 
+        if dry_run:
+            would_delete = plan.deletes_report(db)
+            total = sum(len(ids) for ids in would_delete.values())
+            # Rows added after the demo was loaded that are part of demo rows
+            # (a subscription to a demo product, a run of a demo policy): they
+            # go with them, so the dry run names them apart.
+            added_later = {t: len(rows) for t, rows in sorted(plan.dependents.items()) if rows}
+            added_later_count = sum(added_later.values())
+            success = True
+            details["would_delete_counts"] = {t: len(ids) for t, ids in would_delete.items()}
+            blocking_count = sum(b['count'] for b in blocking)
+            return {
+                "status": "dry_run",
+                # code + params for clients to translate; message is the English fallback
+                "code": "demo_clear_dry_run",
+                "params": {
+                    "would_delete": total, "added_later": added_later_count,
+                    "blocking": blocking_count,
+                },
+                "message": (
+                    f"Clearing would delete {total} records"
+                    + (f", {added_later_count} of them added after the demo was loaded "
+                       f"as parts of demo records (e.g. subscriptions to demo products)"
+                       if added_later_count else "")
+                    + (f"; {blocking_count} records of user data refer to "
+                       f"demo data and would block it." if blocking else ".")
+                ),
+                "would_delete": would_delete,
+                "added_later": added_later,
+                "blocking": blocking,
+            }
+
+        if blocking:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail={
+                    "code": "demo_clear_blocked",
+                    "params": {"blocking": sum(b['count'] for b in blocking)},
+                    "message": (
+                        "Demo data was not cleared: these records were not created by the demo "
+                        "but refer to demo data. Delete them, or move them off the demo data, "
+                        "and clear again. Nothing was deleted."
+                    ),
+                    "blocking": blocking,
+                },
+            )
+
+        # One transaction: if any delete fails, nothing is deleted
+        deleted_counts = run_demo_clear(db, plan)
         db.commit()
 
         success = True
         details["deleted_counts"] = deleted_counts
-        details["skipped"] = skipped
-
         total_deleted = sum(deleted_counts.values())
-        skipped_msg = f", {len(skipped)} statements skipped" if skipped else ""
-        logger.info(f"Demo data cleared. Deleted {total_deleted} records{skipped_msg}.")
+        logger.info(f"Demo data cleared. Deleted {total_deleted} records.")
 
         return {
-            "status": "success" if not skipped else "partial",
-            "message": f"Demo data cleared. Deleted {total_deleted} records{skipped_msg}.",
+            "status": "success",
+            "code": "demo_clear_succeeded",
+            "params": {"deleted": total_deleted},
+            "message": f"Demo data cleared. Deleted {total_deleted} records.",
             "deleted_counts": deleted_counts,
-            "skipped": skipped,
         }
-        
+
+    except HTTPException:
+        db.rollback()
+        raise
     except Exception as e:
         logger.error("Error clearing demo data", exc_info=True)
         details["exception"] = str(e)
         db.rollback()
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Failed to clear demo data: {str(e)}"
+            detail={
+                "code": "demo_clear_failed",
+                "params": {"error": str(e)},
+                "message": f"Failed to clear demo data; nothing was deleted: {str(e)}",
+            },
         )
     finally:
         background_tasks.add_task(
@@ -796,7 +958,20 @@ async def save_compliance_mapping(
     manager: SettingsManager = Depends(get_settings_manager),
     _: bool = Depends(PermissionChecker('compliance', FeatureAccessLevel.ADMIN)),
 ):
-    """Persist compliance mapping to YAML."""
+    """Persist compliance mapping to YAML.
+
+    422 ``compliance_mapping_policy_uses_llm_check`` when it names a policy with
+    LLM_CHECK: self-service evaluates it without a model, so it would refuse every
+    object of that type.
+    """
+    from src.controller.self_service_manager import (
+        MappingPolicyUsesLlmCheckError, refuse_llm_check_in_mapping,
+    )
+
+    try:
+        refuse_llm_check_in_mapping(db, payload)
+    except MappingPolicyUsesLlmCheckError as e:
+        raise HTTPException(status_code=422, detail=str(e)) from e
     try:
         from src.common.config import get_config_manager
         cfg = get_config_manager()
@@ -1106,10 +1281,12 @@ async def clone_git_repository(
     manager: SettingsManager = Depends(get_settings_manager),
     _: bool = Depends(PermissionChecker('settings-git', FeatureAccessLevel.READ_WRITE)),
 ):
-    """Clone the Git repository to the UC Volume.
+    """Clone the Git repository to the export location.
     
     This is an explicit admin action to initialize the Git repository.
-    The repository will be cloned to {DATABRICKS_VOLUME}/git-export/.
+    The repository is cloned to {DATABRICKS_VOLUME}/git-export/, or to a
+    local working copy whose exports are written there when the volume
+    isn't mounted (Databricks Apps).
     """
     success = False
     details = {"action": "clone_git_repository"}
@@ -1125,10 +1302,15 @@ async def clone_git_repository(
             return result.to_dict()
         else:
             details["error"] = result.error_message
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=result.error_message or "Failed to clone repository"
-            )
+            message = result.error_message or "Failed to clone repository"
+            detail: Any = message
+            if result.error_code:
+                detail = {
+                    "code": result.error_code,
+                    "message": message,
+                    "params": result.error_params or {},
+                }
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=detail)
     except RuntimeError as e:
         details["exception"] = str(e)
         raise HTTPException(status_code=400, detail=str(e))

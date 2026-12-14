@@ -1,21 +1,36 @@
 from datetime import datetime
 from pathlib import Path
-from typing import Dict, List, Optional, Any
+from typing import Dict, List, Optional, Any, Tuple
 import json
+import threading
+import re
 import uuid
 import yaml
 
 from databricks.sdk import WorkspaceClient
 from pydantic import ValidationError
 from sqlalchemy.orm import Session
-from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.exc import DBAPIError, SQLAlchemyError
 from sqlalchemy import func
 
-from src.common.config import Settings
+from src.common.timestamps import utc_now
+from src.common.instance_identity import (
+    INSTANCE_ID_SETTING_KEY,
+    INSTANCE_NAME_SETTING_KEY,
+    validate_instance_id,
+    validate_instance_name,
+)
+from types import SimpleNamespace
+
+from src.common.config import (
+    Settings, canonical_volume_value, is_local_volume_path, resolve_volume,
+)
 from src.common.sanitization import (
     APP_SHORT_NAME_MAX_LEN,
+    APP_TAGLINE_MAX_LEN,
     sanitize_app_display_name,
     validate_branding_url,
+    validate_hex_color,
 )
 from typing import TYPE_CHECKING
 if TYPE_CHECKING:
@@ -23,8 +38,14 @@ if TYPE_CHECKING:
 from src.models.notifications import NotificationType, Notification
 from src.models.settings import JobCluster, AppRole, AppRoleCreate, AppRoleUpdate, HomeSection, ApprovalEntity
 from src.models.workflow_installations import WorkflowInstallation
-from src.common.features import get_feature_config, FeatureAccessLevel, get_all_access_levels, APP_FEATURES, ACCESS_LEVEL_ORDER
+from src.common.features import (
+    get_feature_config, FeatureAccessLevel, get_all_access_levels, APP_FEATURES,
+    ACCESS_LEVEL_ORDER, is_known_nav_id,
+)
 from src.common.logging import get_logger
+from src.common.llm_client import is_model_service_name, log_legacy_target, resolve_llm_target
+from src.common.thread_session import ThreadBoundDb, thread_session
+from src.common.api_errors import CodedValueError
 from src.repositories.settings_repository import app_role_repo, role_hierarchy_repo
 from src.repositories.workflow_installations_repository import workflow_installation_repo
 from src.repositories.app_settings_repository import app_settings_repo
@@ -35,6 +56,12 @@ from src.db_models.teams import TeamDb, TeamMemberDb
 from src.db_models.projects import ProjectDb
 
 logger = get_logger(__name__)
+
+
+class RoleNavFeatureUnknownError(CodedValueError):
+    """A role hides feature ids that don't exist in the feature configuration."""
+
+    code = 'role_nav_feature_unknown'
 
 # Define the path for storing roles configuration
 # ROLES_YAML_PATH = Path("api/data/app_roles.yaml")
@@ -88,6 +115,10 @@ DEFAULT_ROLE_PERMISSIONS = {
         'teams': FeatureAccessLevel.READ_ONLY,
         'projects': FeatureAccessLevel.READ_ONLY,
         'business-glossary': FeatureAccessLevel.ADMIN,
+        # Concepts (Concept Browser) + Enrich (Term Mapping). The DGO is the
+        # concept APPROVER/certifier, so ADMIN on both.
+        'semantic-models': FeatureAccessLevel.ADMIN,
+        'term-mapping': FeatureAccessLevel.ADMIN,
         'compliance': FeatureAccessLevel.ADMIN,
         'process-workflows': FeatureAccessLevel.READ_ONLY,  # View workflows, Admin manages
         'estate-manager': FeatureAccessLevel.ADMIN,
@@ -107,6 +138,12 @@ DEFAULT_ROLE_PERMISSIONS = {
         'teams': FeatureAccessLevel.READ_ONLY,
         'projects': FeatureAccessLevel.READ_ONLY,
         'business-glossary': FeatureAccessLevel.READ_WRITE,
+        # Concepts (Concept Browser) + Enrich (Term Mapping). The Data Steward is
+        # the concept CURATOR/AUTHOR: create, edit, submit for review, map to
+        # assets. READ_WRITE (not ADMIN) so they can't certify or bypass the
+        # review gate — that's the DGO/Admin's job.
+        'semantic-models': FeatureAccessLevel.READ_WRITE,
+        'term-mapping': FeatureAccessLevel.READ_WRITE,
         'compliance': FeatureAccessLevel.READ_ONLY,
         'process-workflows': FeatureAccessLevel.READ_ONLY,  # View workflows, Admin manages
         'data-asset-reviews': FeatureAccessLevel.READ_WRITE,
@@ -121,6 +158,8 @@ DEFAULT_ROLE_PERMISSIONS = {
         'teams': FeatureAccessLevel.READ_ONLY,
         'projects': FeatureAccessLevel.READ_ONLY,
         'business-glossary': FeatureAccessLevel.READ_ONLY,
+        # Consumers browse concepts read-only.
+        'semantic-models': FeatureAccessLevel.READ_ONLY,
         'process-workflows': FeatureAccessLevel.READ_ONLY,  # View workflows, Admin manages
         'catalog-commander': FeatureAccessLevel.READ_ONLY,
         'comments': FeatureAccessLevel.READ_WRITE,  # All users can comment
@@ -133,6 +172,8 @@ DEFAULT_ROLE_PERMISSIONS = {
         'teams': FeatureAccessLevel.READ_WRITE,
         'projects': FeatureAccessLevel.READ_WRITE,
         'business-glossary': FeatureAccessLevel.READ_ONLY,
+        # Producers reference concepts when building products — browse read-only.
+        'semantic-models': FeatureAccessLevel.READ_ONLY,
         'process-workflows': FeatureAccessLevel.READ_ONLY,  # View workflows, Admin manages
         'catalog-commander': FeatureAccessLevel.READ_ONLY,
         'comments': FeatureAccessLevel.READ_WRITE,  # All users can comment
@@ -148,12 +189,27 @@ DEFAULT_ROLE_PERMISSIONS = {
     },
 }
 
-class SettingsManager:
+class SettingsManager(ThreadBoundDb):
     def __init__(self, db: Session, settings: Settings, workspace_client: Optional[WorkspaceClient] = None):
         """Inject database session, settings, and optional workspace client."""
         self._db = db
         self._settings = settings # Store settings
         self._client = workspace_client
+        # Environment default of "Powered by", before any stored override is applied
+        self._env_show_powered_by = getattr(settings, 'UI_SHOW_POWERED_BY', True)
+        # DATABRICKS_VOLUME as loaded at startup (environment or .env), before any stored
+        # override is applied: what clearing the override returns to
+        # (in its canonical form, so an old '//Volumes/c/s/v' resolves as a volume)
+        self._startup_volume: Optional[str] = canonical_volume_value(
+            getattr(settings, 'DATABRICKS_VOLUME', None))
+        if self._startup_volume and self._startup_volume != getattr(
+                settings, 'DATABRICKS_VOLUME', None):
+            self._settings.DATABRICKS_VOLUME = self._startup_volume
+        # LLM_ENDPOINT as loaded at startup (the app resource or .env), before any stored
+        # override is applied: what clearing the override returns to
+        startup_llm = getattr(settings, 'LLM_ENDPOINT', None)
+        self._startup_llm_endpoint: Optional[str] = (
+            startup_llm.strip() or None if isinstance(startup_llm, str) else None)
         # Available jobs derive from workflows on disk
         self._available_jobs: List[str] = []
         self._installations: Dict[str, WorkflowInstallation] = {}
@@ -200,6 +256,32 @@ class SettingsManager:
         # after the initial JobsManager creation above
         self._reinitialize_workspace_deployer()
 
+    def _update_instance_identity(self, settings: dict) -> None:
+        """Validate and persist ontos_instance_id / ontos_instance_name from a settings payload."""
+        # Instance identity: a blank value clears the override and reverts to the
+        # env/derived default; otherwise the value is validated and persisted.
+        if 'ontos_instance_id' in settings:
+            value = validate_instance_id(settings.get('ontos_instance_id'))
+            if value:
+                app_settings_repo.set(self._db, INSTANCE_ID_SETTING_KEY, value)
+                self._settings.ONTOS_INSTANCE_ID = value
+            else:
+                app_settings_repo.delete(self._db, INSTANCE_ID_SETTING_KEY)
+                self._settings.ONTOS_INSTANCE_ID = self._settings.instance_id_default
+            logger.info(f"Updated {INSTANCE_ID_SETTING_KEY} to: {self._settings.ONTOS_INSTANCE_ID}")
+
+        if 'ontos_instance_name' in settings:
+            value = validate_instance_name(settings.get('ontos_instance_name'))
+            if value:
+                app_settings_repo.set(self._db, INSTANCE_NAME_SETTING_KEY, value)
+                self._settings.ONTOS_INSTANCE_NAME = value
+            else:
+                app_settings_repo.delete(self._db, INSTANCE_NAME_SETTING_KEY)
+                self._settings.ONTOS_INSTANCE_NAME = self._settings.instance_name_default
+            logger.info(
+                f"Updated {INSTANCE_NAME_SETTING_KEY} to: {self._settings.ONTOS_INSTANCE_NAME}"
+            )
+
     def _load_persisted_settings(self) -> None:
         """Load persisted settings from database and apply to in-memory Settings."""
         try:
@@ -210,7 +292,45 @@ class SettingsManager:
             if 'WORKSPACE_DEPLOYMENT_PATH' in all_settings and all_settings['WORKSPACE_DEPLOYMENT_PATH'] is not None:
                 self._settings.WORKSPACE_DEPLOYMENT_PATH = all_settings['WORKSPACE_DEPLOYMENT_PATH']
                 logger.debug(f"Loaded WORKSPACE_DEPLOYMENT_PATH from database: {all_settings['WORKSPACE_DEPLOYMENT_PATH']}")
+
+            # SCHEMA_IMPORT_ASYNC_THRESHOLD (item count at/above which the importer offers a background run)
+            if all_settings.get('SCHEMA_IMPORT_ASYNC_THRESHOLD') is not None:
+                try:
+                    self._settings.SCHEMA_IMPORT_ASYNC_THRESHOLD = int(all_settings['SCHEMA_IMPORT_ASYNC_THRESHOLD'])
+                    logger.debug(f"Loaded SCHEMA_IMPORT_ASYNC_THRESHOLD from database: {all_settings['SCHEMA_IMPORT_ASYNC_THRESHOLD']}")
+                except (ValueError, TypeError):
+                    logger.warning(f"Invalid SCHEMA_IMPORT_ASYNC_THRESHOLD in database: {all_settings['SCHEMA_IMPORT_ASYNC_THRESHOLD']}")
+
+            # SCHEMA_IMPORT_CHILD_LIMIT (Schema Importer per-path fetch cap)
+            if all_settings.get('SCHEMA_IMPORT_CHILD_LIMIT') is not None:
+                try:
+                    self._settings.SCHEMA_IMPORT_CHILD_LIMIT = int(all_settings['SCHEMA_IMPORT_CHILD_LIMIT'])
+                    logger.debug(f"Loaded SCHEMA_IMPORT_CHILD_LIMIT from database: {all_settings['SCHEMA_IMPORT_CHILD_LIMIT']}")
+                except (ValueError, TypeError):
+                    logger.warning(f"Invalid SCHEMA_IMPORT_CHILD_LIMIT in database: {all_settings['SCHEMA_IMPORT_CHILD_LIMIT']}")
             
+            # Instance identity overrides (win over env and derived defaults)
+            # An invalid stored value (edited by hand in the database) is skipped, as with
+            # the other persisted settings, and the env/derived default stays in effect.
+            if all_settings.get(INSTANCE_ID_SETTING_KEY):
+                try:
+                    self._settings.ONTOS_INSTANCE_ID = (
+                        validate_instance_id(all_settings[INSTANCE_ID_SETTING_KEY], 'stored')
+                        or self._settings.ONTOS_INSTANCE_ID
+                    )
+                    logger.debug(f"Loaded {INSTANCE_ID_SETTING_KEY} from database")
+                except ValueError as e:
+                    logger.error(f"Ignoring the stored {INSTANCE_ID_SETTING_KEY}: {e}")
+            if all_settings.get(INSTANCE_NAME_SETTING_KEY):
+                try:
+                    self._settings.ONTOS_INSTANCE_NAME = (
+                        validate_instance_name(all_settings[INSTANCE_NAME_SETTING_KEY], 'stored')
+                        or self._settings.ONTOS_INSTANCE_NAME
+                    )
+                    logger.debug(f"Loaded {INSTANCE_NAME_SETTING_KEY} from database")
+                except ValueError as e:
+                    logger.error(f"Ignoring the stored {INSTANCE_NAME_SETTING_KEY}: {e}")
+
             # Databricks Unity Catalog settings
             if 'DATABRICKS_CATALOG' in all_settings and all_settings['DATABRICKS_CATALOG']:
                 self._settings.DATABRICKS_CATALOG = all_settings['DATABRICKS_CATALOG']
@@ -221,8 +341,13 @@ class SettingsManager:
                 logger.debug(f"Loaded DATABRICKS_SCHEMA from database: {all_settings['DATABRICKS_SCHEMA']}")
             
             if 'DATABRICKS_VOLUME' in all_settings and all_settings['DATABRICKS_VOLUME']:
-                self._settings.DATABRICKS_VOLUME = all_settings['DATABRICKS_VOLUME']
-                logger.debug(f"Loaded DATABRICKS_VOLUME from database: {all_settings['DATABRICKS_VOLUME']}")
+                # Stored values from before the canonical form (e.g. '//Volumes/c/s/v') are
+                # normalised on load, as `_validate_volume_settings` skips unchanged values
+                self._settings.DATABRICKS_VOLUME = (
+                    canonical_volume_value(all_settings['DATABRICKS_VOLUME'])
+                    or all_settings['DATABRICKS_VOLUME'])
+                logger.debug(
+                    f"Loaded DATABRICKS_VOLUME from database: {self._settings.DATABRICKS_VOLUME}")
             
             # Audit log directory
             if 'APP_AUDIT_LOG_DIR' in all_settings and all_settings['APP_AUDIT_LOG_DIR']:
@@ -235,8 +360,10 @@ class SettingsManager:
                 logger.debug(f"Loaded LLM_ENABLED from database: {self._settings.LLM_ENABLED}")
             
             if 'LLM_ENDPOINT' in all_settings and all_settings['LLM_ENDPOINT'] is not None:
+                env_endpoint = self._settings.LLM_ENDPOINT
                 self._settings.LLM_ENDPOINT = all_settings['LLM_ENDPOINT']
                 logger.debug(f"Loaded LLM_ENDPOINT from database: {all_settings['LLM_ENDPOINT']}")
+                self._warn_saved_legacy_llm_endpoint(env_endpoint)
             
             if 'LLM_SYSTEM_PROMPT' in all_settings and all_settings['LLM_SYSTEM_PROMPT'] is not None:
                 self._settings.LLM_SYSTEM_PROMPT = all_settings['LLM_SYSTEM_PROMPT']
@@ -255,6 +382,18 @@ class SettingsManager:
             if 'ALLOW_JOB_ENABLEMENT_REQUESTS' in all_settings and all_settings['ALLOW_JOB_ENABLEMENT_REQUESTS'] is not None:
                 self._settings.ALLOW_JOB_ENABLEMENT_REQUESTS = all_settings['ALLOW_JOB_ENABLEMENT_REQUESTS'].lower() == 'true'
                 logger.debug(f"Loaded ALLOW_JOB_ENABLEMENT_REQUESTS from database: {self._settings.ALLOW_JOB_ENABLEMENT_REQUESTS}")
+
+            # Write asset descriptions to Unity Catalog
+            stored = all_settings.get('UC_DESCRIPTION_WRITEBACK_ENABLED')
+            if stored is not None:
+                self._settings.UC_DESCRIPTION_WRITEBACK_ENABLED = stored.lower() == 'true'
+            stored = all_settings.get('UC_DESCRIPTION_IMPORT_WRITE_LIMIT')
+            if stored is not None:
+                try:
+                    self._settings.UC_DESCRIPTION_IMPORT_WRITE_LIMIT = int(stored)
+                except (ValueError, TypeError):
+                    logger.warning("Invalid UC_DESCRIPTION_IMPORT_WRITE_LIMIT in database: %s",
+                                   stored)
 
             # Delivery mode settings
             if 'DELIVERY_MODE_DIRECT' in all_settings and all_settings['DELIVERY_MODE_DIRECT'] is not None:
@@ -296,8 +435,11 @@ class SettingsManager:
                 logger.debug(f"Loaded UI_I18N_ENABLED from database: {self._settings.UI_I18N_ENABLED}")
             
             if 'UI_CUSTOM_LOGO_URL' in all_settings and all_settings['UI_CUSTOM_LOGO_URL'] is not None:
-                self._settings.UI_CUSTOM_LOGO_URL = all_settings['UI_CUSTOM_LOGO_URL']
-                logger.debug("Loaded UI_CUSTOM_LOGO_URL from database")
+                if self._usable_stored_image(
+                    'UI_CUSTOM_LOGO_URL', all_settings['UI_CUSTOM_LOGO_URL']
+                ):
+                    self._settings.UI_CUSTOM_LOGO_URL = all_settings['UI_CUSTOM_LOGO_URL']
+                    logger.debug("Loaded UI_CUSTOM_LOGO_URL from database")
             
             if 'UI_ABOUT_CONTENT' in all_settings and all_settings['UI_ABOUT_CONTENT'] is not None:
                 self._settings.UI_ABOUT_CONTENT = all_settings['UI_ABOUT_CONTENT']
@@ -317,8 +459,25 @@ class SettingsManager:
                 logger.debug("Loaded UI_APP_SHORT_NAME from database")
 
             if 'UI_FAVICON_URL' in all_settings and all_settings['UI_FAVICON_URL'] is not None:
-                self._settings.UI_FAVICON_URL = all_settings['UI_FAVICON_URL']
-                logger.debug("Loaded UI_FAVICON_URL from database")
+                if self._usable_stored_image('UI_FAVICON_URL', all_settings['UI_FAVICON_URL']):
+                    self._settings.UI_FAVICON_URL = all_settings['UI_FAVICON_URL']
+                    logger.debug("Loaded UI_FAVICON_URL from database")
+
+            for key in self._BRANDING_EXTRA_KEYS:
+                if all_settings.get(key) is None:
+                    continue
+                if key == 'UI_CUSTOM_LOGO_DARK_URL' and not self._usable_stored_image(
+                    key, all_settings[key]
+                ):
+                    continue
+                setattr(self._settings, key, all_settings[key])
+                logger.debug("Loaded %s from database", key)
+
+            if all_settings.get('UI_SHOW_POWERED_BY') is not None:
+                self._settings.UI_SHOW_POWERED_BY = (
+                    all_settings['UI_SHOW_POWERED_BY'].lower() == 'true'
+                )
+                logger.debug("Loaded UI_SHOW_POWERED_BY from database")
 
             # Connector configurations are now managed via the `connections`
             # table and loaded by ConnectionsManager at startup.
@@ -339,8 +498,8 @@ class SettingsManager:
         When role_id is None, the override is cleared and the user's actual group-based
         permissions are used. This stores state in-memory for the backend process lifetime.
 
-        Defense-in-depth: when caller_is_admin is False, the target role_id must intersect
-        with caller_groups (i.e., the user must be a member of a group assigned to that role).
+        Defense-in-depth: when caller_is_admin is False, the user must hold the target role:
+        a group of caller_groups assigned to it, or the user's email in its assigned_users (#1713).
         Admins retain the impersonation power and may set any role_id. Clearing the override
         (role_id=None) is always allowed.
 
@@ -362,11 +521,12 @@ class SettingsManager:
 
         # Membership validation for non-admin callers
         if not caller_is_admin:
+            from src.controller.authorization_manager import normalize_email, role_matches
+
             group_set = {(g or '').lower() for g in (caller_groups or [])}
-            role_groups = {(g or '').lower() for g in (role.assigned_groups or [])}
-            if not group_set or not role_groups.intersection(group_set):
+            if not role_matches(role, group_set, normalize_email(user_email)):
                 raise PermissionError(
-                    f"User is not a member of any group assigned to role '{role.name}'"
+                    f"User is not assigned to role '{role.name}' by group or by user"
                 )
 
         self._applied_role_overrides[user_email] = role_id
@@ -405,20 +565,27 @@ class SettingsManager:
             raise ValueError(f"Role with id '{role_id}' not found")
         return role.feature_permissions or {}
 
-    def get_canonical_role_for_groups(self, user_groups: Optional[List[str]]) -> Optional[AppRole]:
+    def get_canonical_role_for_groups(
+        self, user_groups: Optional[List[str]], user_email: Optional[str] = None
+    ) -> Optional[AppRole]:
         """Map a user's groups to the closest configured AppRole.
 
         Algorithm:
-        1) Try direct match via assigned_groups intersection (pick highest-weight role).
+        1) Try direct match via assigned_groups intersection, or the user's email in
+           assigned_users (pick highest-weight role).
         2) If no matches, compute effective permissions from groups and choose the role
            whose permissions are closest (minimum sum of absolute level differences per feature).
         3) Heuristic: if any group contains 'admin' (case-insensitive), prefer Admin role by name.
         """
-        if not user_groups:
+        from src.controller.authorization_manager import normalize_email, role_matches
+
+        user_email_norm = normalize_email(user_email)
+        if not user_groups and not user_email_norm:
             return None
 
         roles = self.list_app_roles()
-        user_group_set = set(user_groups)
+        user_group_set = set(user_groups or [])
+        user_group_lower = {(g or '').lower() for g in user_group_set}
 
         # 3) Admin heuristic first for better UX in local dev
         try:
@@ -434,8 +601,7 @@ class SettingsManager:
         best_weight = -1
         for role in roles:
             try:
-                role_groups = set(role.assigned_groups or [])
-                if not role_groups.intersection(user_group_set):
+                if not role_matches(role, user_group_lower, user_email_norm):
                     continue
                 weight = sum(ACCESS_LEVEL_ORDER.get(level, 0) for level in (role.feature_permissions or {}).values())
                 if weight > best_weight:
@@ -445,12 +611,17 @@ class SettingsManager:
                 continue
         if best_role:
             return best_role
+        # Without groups there is nothing to compare; an email only counts by direct match
+        if not user_group_set:
+            return None
 
         # 2) Distance-based fallback using effective permissions
         try:
             from src.controller.authorization_manager import AuthorizationManager
             auth = AuthorizationManager(self)
-            effective = auth.get_user_effective_permissions(list(user_group_set))
+            effective = auth.get_user_effective_permissions(
+                list(user_group_set), user_email=user_email
+            )
             # Normalize feature set
             feature_ids = set(get_feature_config().keys())
             def level_of(perms: Dict[str, FeatureAccessLevel], fid: str) -> int:
@@ -1229,6 +1400,11 @@ class SettingsManager:
             return self._jobs.list_available_workflows()
         return []
 
+    @property
+    def uc_description_writeback_enabled(self) -> bool:
+        """Whether saves write asset descriptions to Unity Catalog (the admin setting)."""
+        return bool(self._settings.UC_DESCRIPTION_WRITEBACK_ENABLED)
+
     def get_settings(self) -> dict:
         """Get current settings"""
         # Refresh available jobs from filesystem to reflect changes
@@ -1249,6 +1425,15 @@ class SettingsManager:
             'available_workflows': available,
             'current_settings': self._settings.to_dict(),
             'workspace_deployment_path': self._settings.WORKSPACE_DEPLOYMENT_PATH,
+            # Schema Importer: threshold at/above which a background import is offered
+            'schema_import_async_threshold': self._settings.SCHEMA_IMPORT_ASYNC_THRESHOLD,
+            # Schema Importer per-path child fetch limit
+            'schema_import_child_limit': self._settings.SCHEMA_IMPORT_CHILD_LIMIT,
+            # Instance identity (effective values + the defaults used when no override is set)
+            'ontos_instance_id': self._settings.ONTOS_INSTANCE_ID,
+            'ontos_instance_name': self._settings.ONTOS_INSTANCE_NAME,
+            'ontos_instance_id_default': self._settings.instance_id_default,
+            'ontos_instance_name_default': self._settings.instance_name_default,
             # Databricks Unity Catalog settings
             'databricks_catalog': self._settings.DATABRICKS_CATALOG,
             'databricks_schema': self._settings.DATABRICKS_SCHEMA,
@@ -1258,12 +1443,16 @@ class SettingsManager:
             # LLM settings
             'llm_enabled': self._settings.LLM_ENABLED,
             'llm_endpoint': self._settings.LLM_ENDPOINT,
+            'llm_target': resolve_llm_target(self._settings).as_public_dict(),
             'llm_system_prompt': self._settings.LLM_SYSTEM_PROMPT,
             'llm_disclaimer_text': self._settings.LLM_DISCLAIMER_TEXT,
             # Tag display settings
             'tag_display_format': tag_display_format,
             # Background job enablement requests
             'allow_job_enablement_requests': self._settings.ALLOW_JOB_ENABLEMENT_REQUESTS,
+            # Write asset descriptions to Unity Catalog (as the user)
+            'uc_description_writeback_enabled': self._settings.UC_DESCRIPTION_WRITEBACK_ENABLED,
+            'uc_description_import_write_limit': self._settings.UC_DESCRIPTION_IMPORT_WRITE_LIMIT,
             # Delivery mode settings
             'delivery_mode_direct': self._settings.DELIVERY_MODE_DIRECT,
             'delivery_mode_indirect': self._settings.DELIVERY_MODE_INDIRECT,
@@ -1273,6 +1462,7 @@ class SettingsManager:
             'git_repo_url': self._settings.GIT_REPO_URL,
             'git_branch': self._settings.GIT_BRANCH,
             'git_username': self._settings.GIT_USERNAME,
+            'git_password_set': bool(self._settings.GIT_PASSWORD),
             # UI Customization settings
             'ui_i18n_enabled': self._settings.UI_I18N_ENABLED,
             'ui_custom_logo_url': self._settings.UI_CUSTOM_LOGO_URL,
@@ -1281,28 +1471,89 @@ class SettingsManager:
             'ui_app_display_name': self._settings.UI_APP_DISPLAY_NAME,
             'ui_app_short_name': self._settings.UI_APP_SHORT_NAME,
             'ui_favicon_url': self._settings.UI_FAVICON_URL,
+            **{key.lower(): getattr(self._settings, key) for key in self._BRANDING_EXTRA_KEYS},
+            'ui_show_powered_by': self._settings.UI_SHOW_POWERED_BY,
         }
 
-    def update_settings(self, settings: dict) -> Settings:
-        """Update settings"""
-        # Persist configured cluster ID string; do not scan clusters
-        desired_cluster_id: Optional[str] = settings.get('job_cluster_id')
-        desired_enabled: List[str] = settings.get('enabled_jobs', []) or []
-        
-        logger.info(f"SettingsManager.update_settings received cluster_id: {desired_cluster_id}")
-        logger.info(f"SettingsManager.update_settings current stored cluster_id: {self._settings.job_cluster_id}")
+    @staticmethod
+    def _usable_stored_image(key: str, value: str) -> bool:
+        """False (with a warning) for a stored branding image the checks now refuse.
 
-        # Handle workspace_deployment_path BEFORE workflow changes so the deployer
-        # is initialized when install_workflow runs
-        if 'workspace_deployment_path' in settings:
-            new_path = settings.get('workspace_deployment_path')
-            if new_path == '':
-                new_path = None
-            app_settings_repo.set(self._db, 'WORKSPACE_DEPLOYMENT_PATH', new_path)
-            self._settings.WORKSPACE_DEPLOYMENT_PATH = new_path
-            logger.info(f"Updated WORKSPACE_DEPLOYMENT_PATH to: {new_path}")
-            self._reinitialize_workspace_deployer()
+        A value saved before the checks was loaded as it was, and the Settings form sends
+        it back on every save, so one the checks refuse would block every UI save.
+        """
+        try:
+            validate_branding_url(value, field=key.lower())
+        except ValueError:
+            logger.warning(
+                "Ignoring the stored %s: it is not an http(s) URL or a /branding/ or "
+                "/static/ path; set it again in Settings > UI", key,
+            )
+            return False
+        return True
 
+    # Branding keys stored like the other UI_* settings (env default, DB override).
+    _BRANDING_EXTRA_KEYS = (
+        'UI_APP_TAGLINE', 'UI_CUSTOM_LOGO_DARK_URL',
+        'UI_THEME_PRIMARY', 'UI_THEME_PRIMARY_DARK',
+        'UI_THEME_ACCENT', 'UI_THEME_ACCENT_DARK',
+    )
+
+    @staticmethod
+    def _clean_branding_value(key: str, value: Any) -> Optional[str]:
+        """Validate one of ``_BRANDING_EXTRA_KEYS``; raises ``ValueError`` (-> 400)."""
+        field = key.lower()
+        if key == 'UI_APP_TAGLINE':
+            return sanitize_app_display_name(value, max_len=APP_TAGLINE_MAX_LEN, field=field)
+        if key == 'UI_CUSTOM_LOGO_DARK_URL':
+            return validate_branding_url(value or None, field=field)
+        return validate_hex_color(value or None, field=field)
+
+    def _validate_ui_settings(self, settings: dict) -> dict:
+        """Clean every UI customization value present in ``settings`` (nothing is written).
+
+        Raises ``ValueError`` (-> 400) on the first invalid one.
+        """
+        cleaned: dict = {}
+        if 'ui_custom_logo_url' in settings:
+            cleaned['ui_custom_logo_url'] = validate_branding_url(
+                settings.get('ui_custom_logo_url') or None, field='custom logo URL'
+            )
+        if 'ui_app_display_name' in settings:
+            cleaned['ui_app_display_name'] = sanitize_app_display_name(
+                settings.get('ui_app_display_name'), field='application display name'
+            )
+        if 'ui_app_short_name' in settings:
+            cleaned['ui_app_short_name'] = sanitize_app_display_name(
+                settings.get('ui_app_short_name'),
+                max_len=APP_SHORT_NAME_MAX_LEN,
+                field='application short name',
+            )
+        if 'ui_favicon_url' in settings:
+            cleaned['ui_favicon_url'] = validate_branding_url(
+                settings.get('ui_favicon_url') or None, field='favicon URL'
+            )
+        for key in self._BRANDING_EXTRA_KEYS:
+            if key.lower() in settings:
+                cleaned[key.lower()] = self._clean_branding_value(key, settings.get(key.lower()))
+        if 'ui_show_powered_by' in settings:
+            value = settings.get('ui_show_powered_by')
+            if value is not None and not isinstance(value, bool):
+                raise ValueError("ui_show_powered_by must be true, false or null")
+            cleaned['ui_show_powered_by'] = value
+        return cleaned
+
+    # Settings the Git service reads: its remote and its export location.
+    _GIT_SETTING_ATTRS = (
+        'GIT_REPO_URL', 'GIT_BRANCH', 'GIT_USERNAME', 'GIT_PASSWORD',
+        'DATABRICKS_CATALOG', 'DATABRICKS_SCHEMA', 'DATABRICKS_VOLUME',
+    )
+
+    def _git_setting_values(self) -> tuple:
+        return tuple(getattr(self._settings, attr, None) for attr in self._GIT_SETTING_ATTRS)
+
+    def _apply_job_changes(self, desired_enabled: List[str], desired_cluster_id: Optional[str]) -> None:
+        """Install and remove Databricks jobs so the installed set matches ``desired_enabled``."""
         # Compute job enable/disable delta against current state from DB (source of truth)
         try:
             enabled_installations = workflow_installation_repo.get_all_installed(self._db)
@@ -1443,11 +1694,229 @@ class SettingsManager:
             error_summary = f"Failed to update {len(errors)} workflow(s): " + "; ".join(errors)
             raise RuntimeError(error_summary)
 
+    def _env_llm_endpoint(self) -> Optional[str]:
+        """The LLM_ENDPOINT the app started with: what applies once the override is cleared."""
+        return self._startup_llm_endpoint
+
+    def _env_volume(self) -> Optional[str]:
+        """The volume the app started with (environment or .env): what applies once the
+        override is cleared."""
+        return self._startup_volume
+
+    def _validate_volume_settings(self, settings: dict) -> None:
+        """Refuse a volume, catalog or schema that can't name a Unity Catalog volume.
+
+        Runs ``resolve_volume`` (a local directory passes as is) on the values the save
+        would leave in effect and raises its ``VolumeInvalidError`` (a coded
+        ``ValueError``, answered as a 400 with the code and params). Nothing is written
+        yet when it raises.
+
+        Only the form of the value is checked, with no workspace call, so a save also
+        works when the workspace can't be reached. A volume that doesn't exist is only
+        found when it is used. The check runs only when the volume, catalog or schema
+        changes: the General form sends all three on every save, and a value stored
+        before this check must not block saving other settings, a catalog or a schema
+        included (a stored volume name does use them, so it is checked again).
+        """
+        keys = ('databricks_catalog', 'databricks_schema', 'databricks_volume')
+        if not any(key in settings for key in keys):
+            return
+        # An empty catalog or schema keeps the one in effect, as the save below does;
+        # an empty volume clears the override and the environment value applies.
+        current = {key: getattr(self._settings, key.upper()) for key in keys}
+        candidate = {key: (settings.get(key) or None) if key in settings else None for key in keys}
+        candidate['databricks_volume'] = canonical_volume_value(candidate['databricks_volume'])
+        effective = {key: candidate[key] or current[key] for key in keys}
+        if 'databricks_volume' in settings and not candidate['databricks_volume']:
+            effective['databricks_volume'] = self._env_volume()
+        if effective == current:
+            return
+        volume = effective['databricks_volume']
+        # A volume this save leaves as it is and that doesn't use the catalog and schema
+        # (a path or a three-part name) can't be what makes the save fail
+        if volume == current['databricks_volume'] and re.search(r'[\s./]', volume or ''):
+            return
+        # A local directory (development) is exported to as it is, as resolve_git_paths
+        # does; a "/Volumes" path in any casing is not one and is checked below.
+        if is_local_volume_path(volume):
+            return
+        resolve_volume(SimpleNamespace(**{key.upper(): value for key, value in effective.items()}))
+
+    # Warnings of the installed compliance job sync, sent with the saved settings
+    COMPLIANCE_JOB_NOT_UPDATED = 'compliance_job_not_updated'
+    COMPLIANCE_JOB_SHAPE_UNEXPECTED = 'compliance_job_shape_unexpected'
+
+    def _refresh_llm_job_parameters(self) -> Optional[Dict[str, Any]]:
+        """Give the installed compliance job the new LLM settings; a warning if it couldn't.
+
+        Scheduled runs read them from the job's defaults, where they are written
+        when the job is installed or updated (LLM_CHECK rules). A job installed
+        before the job took LLM settings also gets their code and task arguments.
+        The settings are saved either way; the warning says what to do.
+        """
+        if not getattr(self, '_jobs', None):
+            return None
+        from src.controller.jobs_manager import JOB_SHAPE_UNEXPECTED, LLM_TASK_ARGUMENTS
+
+        try:
+            outcome = self._jobs.sync_installed_workflow(
+                'compliance_checks', required_arguments=LLM_TASK_ARGUMENTS,
+            )
+        except Exception as e:
+            logger.warning(
+                "Could not update the LLM settings of the installed compliance job: %s", e,
+            )
+            return {
+                'code': self.COMPLIANCE_JOB_NOT_UPDATED, 'params': {},
+                'message': "The Compliance Checks job could not be updated with the LLM "
+                           "settings (the app may lack permission on the job). Scheduled "
+                           "LLM_CHECK rules use the old settings until the job is reinstalled.",
+            }
+        if outcome == JOB_SHAPE_UNEXPECTED:
+            return {
+                'code': self.COMPLIANCE_JOB_SHAPE_UNEXPECTED, 'params': {},
+                'message': "The Compliance Checks job was changed in Databricks, so only its "
+                           "parameters were updated. If scheduled LLM_CHECK rules fail with "
+                           "llm_check_disabled, reinstall the job.",
+            }
+        return None
+
+    def _warn_saved_legacy_llm_endpoint(self, env_endpoint: Any) -> None:
+        """Log when the saved LLM_ENDPOINT override keeps the app on a legacy endpoint.
+
+        The value saved in Settings wins over the app's ``LLM_ENDPOINT``
+        environment value, so an app redeployed with a Unity Gateway model
+        service would still call the legacy endpoint saved before. The override
+        is kept (it is the admin's choice); this says what to change.
+        """
+        target = resolve_llm_target(self._settings)
+        if not target.deprecated:
+            return
+        env_target = (
+            env_endpoint.strip() if isinstance(env_endpoint, str) and env_endpoint.strip() else None
+        )
+        if env_target and is_model_service_name(env_target):
+            logger.warning(
+                "The LLM endpoint saved in Settings (%r) overrides the app's model service "
+                "%r and is a legacy serving endpoint. Clear it in Settings > General > AI "
+                "to use the model service, or save a model service there.",
+                target.model, env_target,
+            )
+        else:
+            log_legacy_target(target)
+
+    def _llm_job_values(self) -> Tuple[Any, Any]:
+        """The LLM settings the installed compliance job gets as parameters."""
+        return (
+            getattr(self._settings, 'LLM_ENABLED', None),
+            getattr(self._settings, 'LLM_ENDPOINT', None),
+        )
+
+    def update_settings(self, settings: dict) -> Settings:
+        """Update settings"""
+        return self.update_settings_with_warnings(settings)[0]
+
+    def update_settings_with_warnings(
+        self, settings: dict,
+    ) -> Tuple[Settings, List[Dict[str, Any]]]:
+        """Update settings; also what didn't apply, as ``{code, params, message}`` warnings.
+
+        The warnings are returned, not kept on this shared instance, so
+        concurrent saves don't see each other's.
+        """
+        warnings: List[Dict[str, Any]] = []
+        return self._update_settings(settings, warnings), warnings
+
+    # One settings save at a time: a save changes this instance and the installed jobs
+    _save_lock = threading.Lock()
+
+    def update_settings_off_loop(
+        self, settings: dict,
+    ) -> Tuple[Settings, List[Dict[str, Any]]]:
+        """``update_settings_with_warnings`` for a worker thread.
+
+        The save gets its own DB session (this manager's and the jobs manager's
+        ``_db`` on this thread), so it never shares the managers' Session with
+        handlers on the event loop; saves run one at a time.
+        """
+        from src.common.database import get_session_factory
+
+        with self._save_lock, thread_session(get_session_factory()):
+            return self.update_settings_with_warnings(settings)
+
+    def _update_settings(self, settings: dict, warnings: List[Dict[str, Any]]) -> Settings:
+        # Validate every UI customization value first, so a 400 leaves nothing changed.
+        ui = self._validate_ui_settings(settings)
+        self._validate_volume_settings(settings)
+        git_values_before = self._git_setting_values()
+        # Persist configured cluster ID string; do not scan clusters
+        cluster_in_payload = 'job_cluster_id' in settings
+        desired_cluster_id: Optional[str] = (
+            settings.get('job_cluster_id') if cluster_in_payload else self._settings.job_cluster_id
+        )
+        desired_enabled: List[str] = settings.get('enabled_jobs', []) or []
+        
+        logger.info(f"SettingsManager.update_settings received cluster_id: {desired_cluster_id}")
+        logger.info(f"SettingsManager.update_settings current stored cluster_id: {self._settings.job_cluster_id}")
+
+        # Handle workspace_deployment_path BEFORE workflow changes so the deployer
+        # is initialized when install_workflow runs
+        if 'workspace_deployment_path' in settings:
+            new_path = settings.get('workspace_deployment_path')
+            if new_path == '':
+                new_path = None
+            app_settings_repo.set(self._db, 'WORKSPACE_DEPLOYMENT_PATH', new_path)
+            self._settings.WORKSPACE_DEPLOYMENT_PATH = new_path
+            logger.info(f"Updated WORKSPACE_DEPLOYMENT_PATH to: {new_path}")
+            self._reinitialize_workspace_deployer()
+
+        # Schema Importer async threshold (positive integer)
+        if 'schema_import_async_threshold' in settings:
+            value = settings.get('schema_import_async_threshold')
+            try:
+                int_val = int(value)
+            except (ValueError, TypeError):
+                raise ValueError("schema_import_async_threshold must be a positive integer")
+            if int_val < 1:
+                raise ValueError("schema_import_async_threshold must be a positive integer")
+            app_settings_repo.set(self._db, 'SCHEMA_IMPORT_ASYNC_THRESHOLD', str(int_val))
+            self._settings.SCHEMA_IMPORT_ASYNC_THRESHOLD = int_val
+            logger.info(f"Updated SCHEMA_IMPORT_ASYNC_THRESHOLD to: {int_val}")
+
+        # Schema Importer per-path child fetch limit (bounded 1..10000 per the
+        # connector contract, ListAssetsOptions)
+        if 'schema_import_child_limit' in settings:
+            value = settings.get('schema_import_child_limit')
+            try:
+                int_val = int(value)
+            except (ValueError, TypeError):
+                raise ValueError("schema_import_child_limit must be an integer between 1 and 10000")
+            if not (1 <= int_val <= 10000):
+                raise ValueError("schema_import_child_limit must be between 1 and 10000")
+            app_settings_repo.set(self._db, 'SCHEMA_IMPORT_CHILD_LIMIT', str(int_val))
+            self._settings.SCHEMA_IMPORT_CHILD_LIMIT = int_val
+            logger.info(f"Updated SCHEMA_IMPORT_CHILD_LIMIT to: {int_val}")
+
+        self._update_instance_identity(settings)
+
+        # Jobs are reconciled only when the payload carries them: every other
+        # settings form (Git, General, UI customization, Delivery) saves only
+        # its own keys, and treating a missing `enabled_jobs` as an empty list
+        # used to uninstall every Databricks job. An explicit empty list (the
+        # Jobs screen with everything switched off) still removes them.
+        jobs_in_payload = 'enabled_jobs' in settings
+        if jobs_in_payload:
+            self._apply_job_changes(desired_enabled, desired_cluster_id)
+
         # Update stored settings after applying infra changes
-        self._settings.job_cluster_id = desired_cluster_id
-        self._settings.enabled_jobs = sorted(list(set(desired_enabled)))
-        self._settings.sync_enabled = settings.get('sync_enabled', False)
-        self._settings.sync_repository = settings.get('sync_repository')
+        if cluster_in_payload:
+            self._settings.job_cluster_id = desired_cluster_id
+        if jobs_in_payload:
+            self._settings.enabled_jobs = sorted(list(set(desired_enabled)))
+        if 'sync_enabled' in settings:
+            self._settings.sync_enabled = settings.get('sync_enabled', False)
+        if 'sync_repository' in settings:
+            self._settings.sync_repository = settings.get('sync_repository')
         self._settings.updated_at = datetime.utcnow()
         
         # Handle Databricks Unity Catalog settings
@@ -1464,9 +1933,10 @@ class SettingsManager:
             logger.info(f"Updated DATABRICKS_SCHEMA to: {value}")
         
         if 'databricks_volume' in settings:
-            value = settings.get('databricks_volume') or None
+            value = canonical_volume_value(settings.get('databricks_volume'))
             app_settings_repo.set(self._db, 'DATABRICKS_VOLUME', value)
-            self._settings.DATABRICKS_VOLUME = value or self._settings.DATABRICKS_VOLUME
+            # Clearing the override leaves what a restart would load: the environment value.
+            self._settings.DATABRICKS_VOLUME = value or self._env_volume()
             logger.info(f"Updated DATABRICKS_VOLUME to: {value}")
         
         # Handle audit log directory
@@ -1477,6 +1947,8 @@ class SettingsManager:
             logger.info(f"Updated APP_AUDIT_LOG_DIR to: {value}")
         
         # Handle LLM settings
+        # The General form always sends both: the installed job is synced only on a change
+        llm_values_before = self._llm_job_values()
         if 'llm_enabled' in settings:
             value = settings.get('llm_enabled')
             # Convert to string for storage, then back to bool
@@ -1485,10 +1957,17 @@ class SettingsManager:
             logger.info(f"Updated LLM_ENABLED to: {value}")
         
         if 'llm_endpoint' in settings:
-            value = settings.get('llm_endpoint') or None
+            value = (settings.get('llm_endpoint') or '').strip() or None
             app_settings_repo.set(self._db, 'LLM_ENDPOINT', value)
-            self._settings.LLM_ENDPOINT = value
+            # Clearing the override leaves what a restart would load: the environment value.
+            self._settings.LLM_ENDPOINT = value or self._env_llm_endpoint()
             logger.info(f"Updated LLM_ENDPOINT to: {value}")
+            log_legacy_target(resolve_llm_target(self._settings))
+
+        if self._llm_job_values() != llm_values_before:
+            warning = self._refresh_llm_job_parameters()
+            if warning:
+                warnings.append(warning)
         
         if 'llm_system_prompt' in settings:
             value = settings.get('llm_system_prompt') or None
@@ -1518,6 +1997,28 @@ class SettingsManager:
             app_settings_repo.set(self._db, 'ALLOW_JOB_ENABLEMENT_REQUESTS', str(value).lower() if value is not None else None)
             self._settings.ALLOW_JOB_ENABLEMENT_REQUESTS = bool(value) if value is not None else self._settings.ALLOW_JOB_ENABLEMENT_REQUESTS
             logger.info(f"Updated ALLOW_JOB_ENABLEMENT_REQUESTS to: {value}")
+
+        if 'uc_description_writeback_enabled' in settings:
+            raw = settings.get('uc_description_writeback_enabled')
+            if not isinstance(raw, bool):
+                raise ValueError("uc_description_writeback_enabled must be true or false")
+            value = raw
+            app_settings_repo.set(self._db, 'UC_DESCRIPTION_WRITEBACK_ENABLED', str(value).lower())
+            self._settings.UC_DESCRIPTION_WRITEBACK_ENABLED = value
+            logger.info("Updated UC_DESCRIPTION_WRITEBACK_ENABLED to: %s", value)
+
+        # Bulk import: most rows tried in Unity Catalog per import (1..10000), written or not
+        if 'uc_description_import_write_limit' in settings:
+            try:
+                int_val = int(settings.get('uc_description_import_write_limit'))
+            except (ValueError, TypeError):
+                raise ValueError(
+                    "uc_description_import_write_limit must be an integer between 1 and 10000")
+            if not (1 <= int_val <= 10000):
+                raise ValueError("uc_description_import_write_limit must be between 1 and 10000")
+            app_settings_repo.set(self._db, 'UC_DESCRIPTION_IMPORT_WRITE_LIMIT', str(int_val))
+            self._settings.UC_DESCRIPTION_IMPORT_WRITE_LIMIT = int_val
+            logger.info("Updated UC_DESCRIPTION_IMPORT_WRITE_LIMIT to: %s", int_val)
 
         # Handle delivery mode settings
         if 'delivery_mode_direct' in settings:
@@ -1563,11 +2064,19 @@ class SettingsManager:
             self._settings.GIT_USERNAME = value
             logger.info(f"Updated GIT_USERNAME")
         
-        if 'git_password' in settings:
-            value = settings.get('git_password') or None
+        # The token is write-only: the settings page never gets it back, so it
+        # sends an empty field when the user didn't retype it. An empty or
+        # missing value keeps the saved token; `git_password_clear` removes it.
+        # A new token in the same payload wins over a clear.
+        if settings.get('git_password'):
+            value = settings['git_password']
             app_settings_repo.set(self._db, 'GIT_PASSWORD', value)
             self._settings.GIT_PASSWORD = value
-            logger.info(f"Updated GIT_PASSWORD")
+            logger.info("Updated GIT_PASSWORD")
+        elif settings.get('git_password_clear'):
+            app_settings_repo.set(self._db, 'GIT_PASSWORD', None)
+            self._settings.GIT_PASSWORD = None
+            logger.info("Cleared GIT_PASSWORD")
         
         # UI Customization settings
         if 'ui_i18n_enabled' in settings:
@@ -1577,9 +2086,7 @@ class SettingsManager:
             logger.info(f"Updated UI_I18N_ENABLED to: {value}")
         
         if 'ui_custom_logo_url' in settings:
-            value = validate_branding_url(
-                settings.get('ui_custom_logo_url') or None, field='custom logo URL'
-            )
+            value = ui['ui_custom_logo_url']
             app_settings_repo.set(self._db, 'UI_CUSTOM_LOGO_URL', value)
             self._settings.UI_CUSTOM_LOGO_URL = value
             logger.info(f"Updated UI_CUSTOM_LOGO_URL")
@@ -1598,33 +2105,45 @@ class SettingsManager:
 
         # Branding (issue #240)
         if 'ui_app_display_name' in settings:
-            value = sanitize_app_display_name(
-                settings.get('ui_app_display_name'), field='application display name'
-            )
+            value = ui['ui_app_display_name']
             app_settings_repo.set(self._db, 'UI_APP_DISPLAY_NAME', value)
             self._settings.UI_APP_DISPLAY_NAME = value
             logger.info(f"Updated UI_APP_DISPLAY_NAME")
 
         if 'ui_app_short_name' in settings:
-            value = sanitize_app_display_name(
-                settings.get('ui_app_short_name'),
-                max_len=APP_SHORT_NAME_MAX_LEN,
-                field='application short name',
-            )
+            value = ui['ui_app_short_name']
             app_settings_repo.set(self._db, 'UI_APP_SHORT_NAME', value)
             self._settings.UI_APP_SHORT_NAME = value
             logger.info(f"Updated UI_APP_SHORT_NAME")
 
         if 'ui_favicon_url' in settings:
-            value = validate_branding_url(
-                settings.get('ui_favicon_url') or None, field='favicon URL'
-            )
+            value = ui['ui_favicon_url']
             app_settings_repo.set(self._db, 'UI_FAVICON_URL', value)
             self._settings.UI_FAVICON_URL = value
             logger.info(f"Updated UI_FAVICON_URL")
 
-        # Reinitialize Git service if any Git settings were changed
-        git_settings_changed = any(key in settings for key in ['git_repo_url', 'git_branch', 'git_username', 'git_password'])
+        for key in self._BRANDING_EXTRA_KEYS:
+            if key.lower() in settings:
+                value = ui[key.lower()]
+                app_settings_repo.set(self._db, key, value)
+                setattr(self._settings, key, value)
+                logger.info("Updated %s", key)
+
+        if 'ui_show_powered_by' in settings:
+            value = ui['ui_show_powered_by']
+            # null clears the override: the environment default applies again at once
+            app_settings_repo.set(
+                self._db, 'UI_SHOW_POWERED_BY', str(value).lower() if value is not None else None
+            )
+            self._settings.UI_SHOW_POWERED_BY = (
+                value if value is not None else self._env_show_powered_by
+            )
+            logger.info("Updated UI_SHOW_POWERED_BY to: %s", value)
+
+        # Reinitialize the Git service only when a value it reads changed. The
+        # export location comes from the volume settings, so they count too; the
+        # General settings form always sends them, so presence alone isn't a change.
+        git_settings_changed = self._git_setting_values() != git_values_before
         if git_settings_changed:
             try:
                 from src.common.git import reinitialize_git_service
@@ -1712,6 +2231,13 @@ class SettingsManager:
             logger.warning(f"Could not parse assigned_groups JSON for role ID {role_db.id}: {role_db.assigned_groups}")
             assigned_groups = []
 
+        # Individual user assignment (by email), parallel to assigned_groups (#196/#760)
+        try:
+            assigned_users = json.loads(getattr(role_db, 'assigned_users', '[]') or '[]')
+        except (json.JSONDecodeError, TypeError):
+            logger.warning(f"Could not parse assigned_users JSON for role ID {role_db.id}: {getattr(role_db, 'assigned_users', None)}")
+            assigned_users = []
+
         # Feature ID migrations (renamed features)
         FEATURE_ID_MIGRATIONS = {
             'security': 'security-features',
@@ -1749,6 +2275,20 @@ class SettingsManager:
         except (json.JSONDecodeError, TypeError, ValueError) as e:
             logger.warning(f"Could not parse or convert home_sections JSON for role ID {role_db.id}: {getattr(role_db, 'home_sections', None)}. Error: {e}")
             home_sections = []
+
+        # Feature ids hidden from this role's navigation (#1325). Ids dropped from the
+        # feature config later are filtered out so they never reach the API.
+        try:
+            hidden_raw = json.loads(getattr(role_db, 'hidden_nav_features', '[]') or '[]')
+            hidden_nav_features = [
+                f for f in hidden_raw if isinstance(f, str) and is_known_nav_id(f)
+            ] if isinstance(hidden_raw, list) else []
+        except (json.JSONDecodeError, TypeError) as e:
+            logger.warning(
+                "Could not parse hidden_nav_features JSON for role ID %s: %s",
+                role_db.id, e,
+            )
+            hidden_nav_features = []
 
         # Parse approval privileges
         try:
@@ -1788,11 +2328,14 @@ class SettingsManager:
             name=role_db.name,
             description=role_db.description,
             assigned_groups=assigned_groups,
+            assigned_users=assigned_users,
             feature_permissions=feature_permissions,
             home_sections=home_sections,
+            hidden_nav_features=hidden_nav_features,
             approval_privileges=approval_privileges,
             deployment_policy=deployment_policy,
             is_admin=getattr(role_db, 'is_admin', False),
+            can_adopt_entity_ids=getattr(role_db, 'can_adopt_entity_ids', False),
             requestable_by_roles=requestable_by_roles,
             approver_roles=approver_roles,
             # created_at=role_db.created_at, # Uncomment if needed
@@ -1826,8 +2369,15 @@ class SettingsManager:
             for feature_id, config in features_config.items()
         }
 
-    def list_app_roles(self) -> List[AppRole]:
-        """Lists all configured application roles from the database."""
+    def list_app_roles(self, _retry: bool = True) -> List[AppRole]:
+        """Lists all configured application roles from the database.
+
+        The manager's session lives as long as the app. When the database has
+        closed its connection (e.g. Lakebase dropping idle connections), the
+        first query fails: roll back, which releases the dead connection, and
+        retry once. Other database errors propagate, because an empty role list
+        would make every permission check answer 403.
+        """
         try:
             roles_db = self.app_role_repo.get_all_roles(db=self._db)
 
@@ -1883,9 +2433,12 @@ class SettingsManager:
 
             return [self._map_db_to_api(role_db) for role_db in roles_db]
         except SQLAlchemyError as e:
-            logger.error(f"Database error listing roles: {e}", exc_info=True)
             self._db.rollback()
-            return [] # Return empty list on error
+            if _retry and isinstance(e, DBAPIError) and e.connection_invalidated:
+                logger.warning("Database connection was closed; retrying role lookup: %s", e)
+                return self.list_app_roles(_retry=False)
+            logger.error("Database error listing roles: %s", e, exc_info=True)
+            raise
 
     def list_app_roles_for_approval(self, approval_entity: Optional[str] = None) -> List[AppRole]:
         """Lists app roles filtered by approval privilege for a given entity type.
@@ -1948,6 +2501,7 @@ class SettingsManager:
 
         # Validate permissions against allowed levels
         self._validate_permissions(role.feature_permissions)
+        self._validate_hidden_nav_features(role.hidden_nav_features)
 
         try:
             # Pass the Pydantic model directly to the repository
@@ -2023,6 +2577,22 @@ class SettingsManager:
                     f"Invalid access level '{level.value}' for feature '{feature_id}'. "
                     f"Allowed levels are: {allowed_str}"
                 )
+
+    @staticmethod
+    def _validate_hidden_nav_features(feature_ids: Optional[List[str]]) -> None:
+        """Refuse ids that are neither features nor menu entries with their own flag (#1325).
+
+        Unlike stale permission keys, these come straight from the role editor, so an
+        unknown id is a client error and is answered with a coded 400 instead of
+        being dropped silently. Search and My Requests have no feature id and can't
+        be hidden per role.
+        """
+        unknown = [fid for fid in (feature_ids or []) if not is_known_nav_id(fid)]
+        if unknown:
+            raise RoleNavFeatureUnknownError(
+                f"Unknown feature ids in hidden_nav_features: {', '.join(map(str, unknown))}",
+                feature_ids=unknown,
+            )
 
     def _queue_role_delivery(
         self,
@@ -2104,6 +2674,8 @@ class SettingsManager:
             user: Username of updater (for delivery tracking)
             background_tasks: Optional FastAPI BackgroundTasks for async delivery
         """
+        # No DB access needed: refuse before the try so nothing is rolled back.
+        self._validate_hidden_nav_features(role_update.hidden_nav_features)
         try:
             role_db = self.app_role_repo.get(db=self._db, id=role_id)
             if not role_db:
@@ -2185,27 +2757,40 @@ class SettingsManager:
             self._db.rollback()
             raise
 
-    def get_requestable_roles_for_user(self, user_groups: Optional[List[str]] = None) -> List[AppRole]:
+    def get_requestable_roles_for_user(
+        self,
+        user_groups: Optional[List[str]] = None,
+        user_email: Optional[str] = None,
+    ) -> List[AppRole]:
         """Get list of roles that the user can request based on their current role(s).
-        
+
         Args:
-            user_groups: List of groups the user belongs to. If None or empty, returns 
-                        roles requestable by users with no role.
-        
+            user_groups: List of groups the user belongs to. If None or empty (and no
+                        email match), returns roles requestable by users with no role.
+            user_email: Optional email; roles whose ``assigned_users`` contains it count
+                        as roles the user already holds (#196/#760), so they are excluded
+                        from the requestable list.
+
         Returns:
             List of AppRole objects that the user can request.
         """
         try:
-            # First, determine what role(s) the user currently has
+            # First, determine what role(s) the user currently has (by group OR email).
+            # `(x or '')` coalesces None entries in group/user lists rather than
+            # failing: this is an authorization read path, and raising on a single
+            # malformed row would lock the user out of the whole app. Empty strings
+            # never match a real group/email, so dirty data is simply ignored here.
+            user_group_set = set((g or '').lower() for g in (user_groups or []))
+            user_email_norm = (user_email or "").strip().lower() or None
             user_role_ids: List[str] = []
-            if user_groups:
+            if user_group_set or user_email_norm:
                 all_roles = self.list_app_roles()
                 for role in all_roles:
-                    if role.assigned_groups:
-                        # Check if any of the user's groups match the role's assigned groups
-                        if any(group in role.assigned_groups for group in user_groups):
-                            user_role_ids.append(str(role.id))
-            
+                    role_groups = set((g or '').lower() for g in (role.assigned_groups or []))
+                    role_users = set((u or '').lower() for u in (getattr(role, 'assigned_users', None) or []))
+                    if user_group_set.intersection(role_groups) or (user_email_norm and user_email_norm in role_users):
+                        user_role_ids.append(str(role.id))
+
             # Get roles requestable based on user's current roles
             requestable_role_ids: set = set()
             
@@ -2229,9 +2814,9 @@ class SettingsManager:
                 if role:
                     result.append(role)
             
-            logger.debug(f"User with groups {user_groups} can request {len(result)} roles")
+            logger.debug(f"User with groups {user_groups} / email {user_email} can request {len(result)} roles")
             return result
-            
+
         except Exception as e:
             logger.error(f"Error getting requestable roles for user: {e}", exc_info=True)
             return []
@@ -2257,18 +2842,24 @@ class SettingsManager:
             logger.error(f"Error getting approver role names for role {role_id}: {e}", exc_info=True)
             return []
 
-    def can_user_request_role(self, role_id: str, user_groups: Optional[List[str]] = None) -> bool:
+    def can_user_request_role(
+        self,
+        role_id: str,
+        user_groups: Optional[List[str]] = None,
+        user_email: Optional[str] = None,
+    ) -> bool:
         """Check if a user can request a specific role.
-        
+
         Args:
             role_id: ID of the role the user wants to request
             user_groups: List of groups the user belongs to
-            
+            user_email: Optional email for direct-assignment awareness (#196/#760)
+
         Returns:
             True if the user can request the role, False otherwise.
         """
         try:
-            requestable_roles = self.get_requestable_roles_for_user(user_groups)
+            requestable_roles = self.get_requestable_roles_for_user(user_groups, user_email=user_email)
             return any(str(role.id) == role_id for role in requestable_roles)
         except Exception as e:
             logger.error(f"Error checking if user can request role {role_id}: {e}", exc_info=True)
@@ -2303,7 +2894,6 @@ class SettingsManager:
             Exception: For notification/database errors
         """
         from uuid import uuid4
-        from datetime import datetime
         from ..models.notifications import Notification, NotificationType
 
         # 1. Get Role Name (for notification)
@@ -2341,12 +2931,53 @@ class SettingsManager:
             logger.error(f"Failed to log role request decision to change log: {e}", exc_info=True)
             # Don't fail the request if logging fails
 
-        # 3. Log decision (admin feedback only, no actual group assignment)
+        # 3. On approval, actually grant the role by adding the requester to the
+        #    role's assigned_users (#760/#311). This is the individual-user
+        #    assignment mechanism (#196) — the app cannot modify Databricks groups,
+        #    so email-based direct assignment is how an approved requester gains
+        #    access. Denial changes nothing.
         if request_data.approved:
-            logger.info(
-                f"Role request APPROVED for {request_data.requester_email} (Role: {role_name}). "
-                f"(Actual group assignment should be handled via external ITSM process)."
-            )
+            # Normalize consistently with the other assigned_users sites (strip →
+            # lower → empty becomes None).
+            email_norm = (request_data.requester_email or "").strip().lower() or None
+            try:
+                # Lock the role row for the read-modify-write so concurrent approvals
+                # to the SAME role serialize instead of clobbering each other's
+                # assigned_users (row lock on Postgres; a no-op but harmless on SQLite).
+                role_db = (
+                    db.query(AppRoleDb)
+                    .filter(AppRoleDb.id == str(request_data.role_id))
+                    .with_for_update()
+                    .first()
+                )
+                if not role_db:
+                    raise ValueError(f"Role with ID '{request_data.role_id}' not found for grant")
+                existing = json.loads(getattr(role_db, "assigned_users", "[]") or "[]")
+                emails = [e for e in existing if isinstance(e, str)]
+                already = bool(email_norm) and email_norm in {e.strip().lower() for e in emails}
+                if email_norm and not already:
+                    emails.append(email_norm)
+                    self.app_role_repo.update(db=db, db_obj=role_db, obj_in={"assigned_users": emails})
+                    db.commit()
+                    logger.info(f"Granted role '{role_name}' to '{email_norm}' via assigned_users (#760).")
+                    # Record the grant in the change log (who was granted what).
+                    try:
+                        change_log_manager.log_change_with_details(
+                            db=db,
+                            entity_type="app_role",
+                            entity_id=request_data.role_id,
+                            action="user_assigned",
+                            username="admin",
+                            details={"granted_email": email_norm, "role_name": role_name, "via": "role_request_approval"},
+                        )
+                    except Exception as cle:
+                        logger.error(f"Failed to change-log role grant: {cle}", exc_info=True)
+                else:
+                    logger.info(f"User '{email_norm}' already assigned to role '{role_name}'; no assignment change.")
+            except Exception as ge:
+                logger.error(f"Failed to grant role '{role_name}' to '{email_norm}': {ge}", exc_info=True)
+                # The grant is the whole point of approval — surface the failure.
+                raise
         else:
             logger.info(f"Role request DENIED for {request_data.requester_email} (Role: {role_name}).")
 
@@ -2363,7 +2994,7 @@ class SettingsManager:
 
             # Provide placeholder ID and created_at for Pydantic validation
             placeholder_id = str(uuid4())
-            now = datetime.utcnow()
+            now = utc_now()
 
             requester_notification = Notification(
                 id=placeholder_id,

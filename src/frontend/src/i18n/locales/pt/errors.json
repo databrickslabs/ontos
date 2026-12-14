@@ -1,0 +1,38 @@
+{
+  "notFound": {
+    "title": "404 - Página não encontrada",
+    "message": "A página que você procura não existe ou foi movida.",
+    "backHome": "Voltar para o início"
+  },
+  "unauthorized": {
+    "title": "401 - Não autorizado",
+    "message": "Você não tem permissão para acessar este recurso.",
+    "login": "Entrar"
+  },
+  "forbidden": {
+    "title": "403 - Acesso negado",
+    "message": "Você não tem as permissões necessárias para acessar esta página.",
+    "contact": "Entre em contato com o administrador para obter acesso."
+  },
+  "serverError": {
+    "title": "500 - Erro no servidor",
+    "message": "Algo deu errado do nosso lado. Tente novamente mais tarde.",
+    "retry": "Tentar novamente"
+  },
+  "generic": {
+    "title": "Erro",
+    "message": "Ocorreu um erro inesperado.",
+    "retry": "Tentar novamente"
+  },
+  "assetAccess": {
+    "readDenied": "Você não tem acesso a este ativo. Para vê-lo, é preciso acesso de leitura/escrita a Ativos ou acesso a um produto de dados ao qual ele pertença.",
+    "writeDenied": "Alterar as notas, links, documentos e custos de um ativo exige acesso de leitura/escrita a Ativos.",
+    "notFound": "Ativo '{{assetId}}' não encontrado."
+  },
+  "internalError": "Ocorreu um erro inesperado. Os detalhes estão no log do servidor (id do erro {{errorId}}).",
+  "userTokenRequired": "Esta solicitação precisa do seu token de acesso do Databricks, e nenhum foi recebido. Recarregue a página; se persistir, peça a um administrador para ativar a autorização de usuário do app.",
+  "subscription": {
+    "productNotSubscribable": "Não é possível assinar '{{productName}}': o status é '{{status}}'. Apenas produtos ativos aceitam novas assinaturas."
+  },
+  "tagValueNotAllowed": "\"{{value}}\" não é um valor permitido para a tag \"{{tag}}\". Permitidos: {{allowed}}."
+}

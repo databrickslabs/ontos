@@ -9,6 +9,7 @@ export interface MCPTokenCreate {
   name: string;
   scopes: string[];
   expires_days?: number | null;
+  is_keyless_default?: boolean;
 }
 
 export interface MCPTokenResponse {
@@ -30,6 +31,7 @@ export interface MCPTokenInfo {
   expires_at: string | null;
   is_active: boolean;
   is_expired: boolean;
+  is_keyless_default: boolean;
 }
 
 export interface MCPTokenList {
@@ -75,7 +77,7 @@ export const MCP_SCOPE_CATEGORIES = {
     { value: 'analytics:read', label: 'Analytics', description: 'Get schemas, explore catalogs, execute queries' },
   ],
   'Other': [
-    { value: 'search:read', label: 'Global Search', description: 'Search across all indexed entities' },
+    { value: 'search:read', label: 'Global Search', description: 'Read-only search of published data products and contracts, domains, tags and semantic models' },
     { value: 'costs:read', label: 'Costs', description: 'View data product cost information' },
   ],
   'Admin': [

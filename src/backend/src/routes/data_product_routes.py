@@ -3,7 +3,7 @@ from pathlib import Path
 from typing import List, Dict, Any, Optional
 
 import yaml
-from fastapi import APIRouter, HTTPException, UploadFile, File, Body, Depends, Request, BackgroundTasks, Query
+from fastapi import APIRouter, HTTPException, UploadFile, File, Form, Body, Depends, Request, BackgroundTasks, Query
 from fastapi.responses import JSONResponse
 from pydantic import ValidationError
 import json
@@ -19,6 +19,7 @@ from src.models.data_products import (
     SubscriptionResponse,
     SubscribersListResponse,
     ChangeStatusPayload,
+    DeprecationPayload,
     RequestStatusChangePayload,
     HandleStatusChangePayload,
     CommitDraftRequest,
@@ -28,7 +29,14 @@ from src.models.data_products import (
 from src.models.users import UserInfo
 from databricks.sdk.errors import PermissionDenied
 
-from src.common.authorization import PermissionChecker, ApprovalChecker
+from src.common.authorization import PermissionChecker, ApprovalChecker, user_has_feature_level, user_can_adopt_entity_ids_for
+from src.common.authorization import effective_permissions_for_request, has_feature_permission
+from src.common.manager_dependencies import get_auth_manager
+from src.controller.authorization_manager import AuthorizationManager
+from src.common.api_errors import CodedValueError, VersioningRequiredError
+from src.controller.lifecycle_fields import (
+    LifecycleFieldError, deprecation_audit_details, product_status_audit,
+)
 from src.common.features import FeatureAccessLevel
 from src.common.file_security import sanitize_filename
 
@@ -39,15 +47,21 @@ from src.common.dependencies import (
     AuditCurrentUserDep,
     ChangeLogManagerDep,
 )
-from src.common.workflow_triggers import get_trigger_registry, fire_trigger_safe
-from src.models.process_workflows import EntityType
+from src.common.workflow_triggers import request_submitted_message, request_workflow_outcome
 from src.models.notifications import NotificationType
+from src.models.import_results import BatchImportResult
+from src.common.upload_limits import read_uploads_capped
 from src.common.dependencies import NotificationsManagerDep, CurrentUserDep, DBSessionDep
 
 from src.common.logging import get_logger
 logger = get_logger(__name__)
 
 router = APIRouter(prefix="/api", tags=["Data Products"])
+
+
+def _deprecation_audit(payload: DeprecationPayload) -> dict:
+    """Deprecation details for the audit log."""
+    return deprecation_audit_details(payload.deprecation_details())
 
 DATA_PRODUCTS_FEATURE_ID = "data-products"
 
@@ -70,103 +84,90 @@ def _caller_can_read_product(request, db, current_user, manager, product) -> boo
     Published products (active/deprecated) are readable by any caller with
     data-products READ_ONLY — that's the catalog/marketplace contract.
     Unpublished products (draft/proposed/under_review/approved/...) are only
-    readable by data-products admins (incl. via an in-app role override) and
-    by owners (draft_owner / owning team / project member). This stops a
-    consumer from reading an unpublished product by its id (ONT-NEG-011).
-    Fails closed on error.
+    readable by data-products admins and owners (``_caller_owns_product``) and
+    by whoever can decide an open review or approval of it
+    (``caller_is_pending_reviewer``, #1117).
+    This stops a consumer from reading an unpublished product by its id
+    (ONT-NEG-011). The published and ownership rules live in
+    ``src.common.product_read_rule`` (shared with the assistant tools). Fails
+    closed on error; the database lookups run in savepoints, so a failed one
+    doesn't abort the caller's transaction (the approvals queue checks row
+    after row).
     """
+    from src.common import product_read_rule as rule
+
+    product_id = str(getattr(product, "id", "") or "")
     try:
-        from types import SimpleNamespace
-        from src.common.version_visibility import is_visible_consumer
-
-        # Normalize status (may be an enum on the API model) for the
-        # consumer-visibility check (active/deprecated are readable by all).
-        raw_status = getattr(product, "status", None)
-        status_str = raw_status.value if hasattr(raw_status, "value") else str(raw_status or "")
-        if is_visible_consumer(SimpleNamespace(status=status_str)):
+        if rule.is_published_product(product):
+            return True
+        if _caller_owns_product_or_denies(request, db, current_user, product):
             return True
 
-        product_id = str(getattr(product, "id", "") or "")
-        auth_manager = getattr(request.app.state, "authorization_manager", None)
-        settings_manager = getattr(request.app.state, "settings_manager", None)
-        caller_email = current_user.email if current_user else None
-        user_groups = current_user.groups if current_user else []
+        # Whoever can decide an open review or approval of this product can read
+        # it (#1117). Read only: no write route consults this gate.
+        from src.common.review_access import caller_is_pending_reviewer
 
-        if auth_manager and current_user:
-            applied_role_id = (
-                settings_manager.get_applied_role_override_for_user(caller_email)
-                if settings_manager else None
-            )
-            if applied_role_id and settings_manager:
-                eff = settings_manager.get_feature_permissions_for_role_id(applied_role_id)
-            else:
-                eff = auth_manager.get_user_effective_permissions(user_groups or [], None)
-            if auth_manager.has_permission(eff, DATA_PRODUCTS_FEATURE_ID, FeatureAccessLevel.ADMIN):
-                return True
-
-        # Non-admin: grant only if the caller genuinely OWNS *this* product.
-        #
-        # ONT-NEG-011 follow-up (PR #535 was ineffective): the prior fix
-        # resolved the caller's scope via ``projects_manager.get_user_projects``
-        # and then checked membership of ``manager.list_products(...)``. But
-        # ``get_user_projects`` treats *any* group whose name merely contains
-        # the substring "admin" (e.g. the ubiquitous workspace ``admins``
-        # group) as a global admin and returns EVERY project. A Data Consumer
-        # in such a group therefore got ``caller_project_ids`` = all projects,
-        # which matched the draft's ``project_id`` in ``list_products`` and
-        # leaked the draft. We must NOT trust that broad, substring-admin
-        # scope. Instead resolve the three ownership facts against THIS product
-        # only, using membership-based checks (no substring-admin shortcut):
-        #   * draft_owner_id == caller (creator ownership)
-        #   * owner_team_id in caller's real team memberships
-        #   * project_id where the caller is a genuine project member
-        from src.controller.teams_manager import teams_manager
-        from src.controller.projects_manager import projects_manager
-
-        if not caller_email:
-            return False
-
-        owner_email = getattr(product, "draft_owner_id", None)
-        if owner_email and str(owner_email).lower() == str(caller_email).lower():
-            return True
-
-        product_team_id = getattr(product, "owner_team_id", None)
-        if product_team_id:
-            try:
-                user_teams = teams_manager.get_teams_for_user(db, caller_email, user_groups)
-                if any(str(getattr(t, "id", None)) == str(product_team_id) for t in user_teams):
-                    return True
-            except Exception:
-                logger.exception(
-                    "Team-membership resolution failed for %s in product read gate",
-                    caller_email,
-                )
-
-        product_project_id = getattr(product, "project_id", None)
-        if product_project_id:
-            try:
-                from src.common.config import get_settings
-                # ``is_user_project_member`` uses configured admin groups
-                # (is_user_admin), not a substring match, and verifies real
-                # team membership of the project — so it does not over-grant.
-                if projects_manager.is_user_project_member(
-                    db=db,
-                    user_identifier=caller_email,
-                    user_groups=user_groups or [],
-                    project_id=str(product_project_id),
-                    settings=get_settings(),
-                ):
-                    return True
-            except Exception:
-                logger.exception(
-                    "Project-membership resolution failed for %s in product read gate",
-                    caller_email,
-                )
-
-        return False
+        return caller_is_pending_reviewer(
+            db,
+            current_user,
+            "data_product",
+            product_id,
+            getattr(request.app.state, "notifications_manager", None),
+        )
     except Exception:
         logger.exception("Product read gate failed for %s; denying", product_id)
         return False
+
+
+def _caller_owns_product_or_denies(request, db, current_user, product) -> bool:
+    """``_caller_owns_product``, False on error (fail closed)."""
+    try:
+        with db.begin_nested():
+            return _caller_owns_product(request, db, current_user, product)
+    except Exception:
+        logger.exception(
+            "Product ownership check failed for %s; denying", getattr(product, "id", None),
+        )
+        return False
+
+
+def _caller_owns_product(request, db, current_user, product) -> bool:
+    """Whether ``current_user`` is a data-products admin or an owner of ``product``.
+
+    Admin: data-products ADMIN, incl. via an in-app role override. Owner: the
+    draft owner, a member of the owning team, or a member of the product's
+    project (``src.common.product_read_rule``, membership resolved against this
+    product only, ONT-NEG-011). The read gate's ownership facts, also required
+    to request a review (whose named reviewer then reads the product, #1117).
+    May raise: callers fail closed.
+    """
+    from src.common import product_read_rule as rule
+
+    if rule.is_product_read_admin(request, current_user):
+        return True
+    return rule.caller_owns_product(
+        db,
+        product,
+        caller_email=current_user.email if current_user else None,
+        caller_groups=(current_user.groups if current_user else None) or [],
+    )
+
+
+def readable_product(
+    product_id: str,
+    request: Request,
+    db: DBSessionDep,
+    current_user: CurrentUserDep,
+    manager: DataProductsManager = Depends(get_data_products_manager),
+):
+    """The path's product, when the caller may read it (the rule of the product page).
+
+    A product the caller can't read answers the same 404 as a missing one.
+    """
+    product = manager.get_product(product_id)
+    if product is None or not _caller_can_read_product(request, db, current_user, manager, product):
+        raise HTTPException(status_code=404, detail="Data product not found")
+    return product
 
 
 # --- Lifecycle transitions (minimal) ---
@@ -344,7 +345,11 @@ async def publish_product(
         return {'status': updated_product.status}
     except ValueError as e:
         logger.error("Validation error publishing product %s: %s", product_id, e)
-        error_status = 409 if "Invalid transition" in str(e) else 400
+        # 409: the lifecycle has no (or no single) publish move from this stage
+        from src.common.api_errors import InvalidStatusTransitionError
+        from src.controller.lifecycle_service import LifecycleActionUnresolvedError
+        refused_move = isinstance(e, (InvalidStatusTransitionError, LifecycleActionUnresolvedError))
+        error_status = 409 if refused_move or "Invalid transition" in str(e) else 400
         raise HTTPException(status_code=error_status, detail=str(e))
     except HTTPException:
         raise
@@ -367,35 +372,25 @@ async def set_publication_scope(
     """
     Set publication scope for a data product.
     Body: { "scope": "none" | "domain" | "organization" | "external" }
-    Product must be active to publish.
+    Publishing applies the same checks as POST /publish (product active, every
+    output port with an approved / active contract) and fires on_publish;
+    "none" unpublishes and fires on_unpublish.
     """
-    from datetime import datetime, timezone
     scope = body.get("scope", "none")
     valid_scopes = ["none", "domain", "organization", "external"]
     if scope not in valid_scopes:
         raise HTTPException(status_code=422, detail=f"Invalid scope. Must be one of: {valid_scopes}")
 
     try:
-        product_db = manager._repo.get(db=db, id=product_id)
-        if not product_db:
+        if not manager._repo.get(db=db, id=product_id):
             raise HTTPException(status_code=404, detail="Data product not found")
 
-        if scope != "none" and product_db.status != "active":
-            raise HTTPException(
-                status_code=409,
-                detail=f"Product must be active to publish. Current status: {product_db.status}"
+        try:
+            product_db = manager.set_publication_scope(
+                product_id, scope, current_user.username if current_user else None, db=db
             )
-
-        product_db.publication_scope = scope
-        if scope != "none":
-            product_db.published_at = datetime.now(timezone.utc)
-            product_db.published_by = current_user.username if current_user else None
-        else:
-            product_db.published_at = None
-            product_db.published_by = None
-        db.add(product_db)
-        db.commit()
-        db.refresh(product_db)
+        except ValueError as e:
+            raise HTTPException(status_code=409, detail=str(e))
 
         audit_manager.log_action(
             db=db,
@@ -432,22 +427,9 @@ async def unpublish_product(
 ):
     """Remove a data product from the marketplace (set publication_scope to none)."""
     try:
-        product_db = manager._repo.get(db=db, id=product_id)
-        if not product_db:
+        # Unpublishes and fires on_unpublish
+        if not manager.unpublish_product(product_id, current_user.username, db=db):
             raise HTTPException(status_code=404, detail="Data product not found")
-
-        product_db.publication_scope = "none"
-        product_db.published_at = None
-        product_db.published_by = None
-        db.add(product_db)
-        db.commit()
-
-        get_trigger_registry(db).on_unpublish(
-            EntityType.DATA_PRODUCT,
-            product_id,
-            entity_name=product_db.name,
-            user_email=current_user.username,
-        )
 
         audit_manager.log_action(
             db=db,
@@ -510,26 +492,10 @@ async def request_certify_product(
             details={"certification_level": certification_level, "message": message},
         )
 
-        # Advance the lifecycle so the product surfaces in the review/approvals
-        # queue. A pre-review product (draft/sandbox) moves to 'proposed' on a
-        # successful certification request; products already in-flight keep their
-        # current status. Without this the documented draft -> proposed
-        # transition never happened (ONT-CUJ-019).
-        current_status = (product_db.status or 'draft').lower()
-        if current_status in ('draft', 'sandbox'):
-            manager.submit_for_review(product_id, username)
-
-        get_trigger_registry(db).on_request_certify(
-            EntityType.DATA_PRODUCT,
-            product_id,
-            entity_name=product_db.name,
-            entity_data={
-                "requested_certification_level": certification_level,
-                "message": message,
-                "requester": username,
-            },
-            user_email=username,
-            blocking=True,
+        # Moves a draft/sandbox product to 'proposed' (ONT-CUJ-019) and runs the
+        # on_request_certify workflows
+        manager.request_certification(
+            product_id, certification_level, message, username, db=db
         )
 
         audit_manager.log_action(
@@ -567,8 +533,6 @@ async def handle_certify_product(
     _: bool = Depends(ApprovalChecker('PRODUCTS')),
 ):
     """Approve or deny a certification request for a data product."""
-    from datetime import datetime, timezone
-
     if body.get("approved") is None:
         raise HTTPException(status_code=422, detail="approved is required")
 
@@ -605,7 +569,8 @@ async def handle_certify_product(
         if certification_level is None:
             raise HTTPException(status_code=422, detail="certification_level is required when approved is true")
 
-        if product_db.status not in ("active",):
+        from src.controller.lifecycle_service import lifecycle_service
+        if lifecycle_service.category_of(db, 'data_product', product_db) != 'active':
             raise HTTPException(
                 status_code=409,
                 detail=f"Product must be active to certify. Current status: {product_db.status}",
@@ -617,13 +582,10 @@ async def handle_certify_product(
         if not level:
             raise HTTPException(status_code=404, detail=f"Certification level {certification_level} not found")
 
-        product_db.certification_level = certification_level
-        product_db.certified_at = datetime.now(timezone.utc)
-        product_db.certified_by = username
-        product_db.certification_notes = notes
-        db.add(product_db)
-        db.commit()
-        db.refresh(product_db)
+        # Certifies, propagates downstream and fires on_certify
+        product_db = manager.certify_at_level(
+            product_id, certification_level, username, notes=notes, db=db
+        )
 
         audit_manager.log_action(
             db=db,
@@ -634,27 +596,6 @@ async def handle_certify_product(
             success=True,
             details={'product_id': product_id, 'certification_level': certification_level},
         )
-
-        from src.controller.certification_propagator import propagate_certification
-
-        propagate_certification(db, "DataProduct", product_id)
-        db.commit()
-
-        try:
-            get_trigger_registry(db).on_certify(
-                EntityType.DATA_PRODUCT,
-                product_id,
-                entity_name=product_db.name,
-                entity_data={
-                    "certification_level": certification_level,
-                    "notes": notes,
-                    "certified_by": username,
-                },
-                user_email=username,
-                blocking=False,
-            )
-        except Exception as trigger_err:
-            logger.warning("on_certify trigger error (non-fatal): %s", trigger_err)
 
         return {
             'certification_level': product_db.certification_level,
@@ -683,8 +624,6 @@ async def handle_publish_product(
     _: bool = Depends(ApprovalChecker('PRODUCTS')),
 ):
     """Approve or deny a publication request for a data product."""
-    from datetime import datetime, timezone
-
     if body.get("approved") is None:
         raise HTTPException(status_code=422, detail="approved is required")
 
@@ -724,23 +663,11 @@ async def handle_publish_product(
         if scope not in valid_scopes:
             raise HTTPException(status_code=422, detail=f"Invalid scope. Must be one of: {valid_scopes}")
 
-        if scope != "none" and product_db.status != "active":
-            raise HTTPException(
-                status_code=409,
-                detail=f"Product must be active to publish. Current status: {product_db.status}",
-            )
-
-        product_db.publication_scope = scope
-        if scope != "none":
-            product_db.published_at = datetime.now(timezone.utc)
-            product_db.published_by = username
-        else:
-            product_db.published_at = None
-            product_db.published_by = None
-
-        db.add(product_db)
-        db.commit()
-        db.refresh(product_db)
+        # Same checks and triggers as set-publication-scope.
+        try:
+            product_db = manager.set_publication_scope(product_id, scope, username, db=db)
+        except ValueError as e:
+            raise HTTPException(status_code=409, detail=str(e))
 
         audit_manager.log_action(
             db=db,
@@ -751,23 +678,6 @@ async def handle_publish_product(
             success=True,
             details={'product_id': product_id, 'scope': scope},
         )
-
-        try:
-            if scope != "none":
-                get_trigger_registry(db).on_publish(
-                    EntityType.DATA_PRODUCT,
-                    product_id,
-                    entity_name=product_db.name,
-                    entity_data={
-                        "publication_scope": scope,
-                        "published_by": username,
-                        "name": product_db.name,
-                    },
-                    user_email=username,
-                    blocking=False,
-                )
-        except Exception as trigger_err:
-            logger.warning("on_publish trigger error (non-fatal): %s", trigger_err)
 
         return {
             'publication_scope': product_db.publication_scope,
@@ -811,6 +721,16 @@ async def request_publish_product(
         if not product_db:
             raise HTTPException(status_code=404, detail="Data product not found")
 
+        # Same rule as set-publication-scope: only active-category products are published.
+        from src.controller.lifecycle_service import lifecycle_service
+        current_status = (product_db.status or "").lower()
+        if scope != "none" and \
+                lifecycle_service.category_of(db, 'data_product', product_db) != 'active':
+            raise HTTPException(
+                status_code=409,
+                detail=f"Product must be active to publish. Current status: {product_db.status}"
+            )
+
         change_log_manager.log_change_with_details(
             db,
             entity_type="data_product",
@@ -820,18 +740,11 @@ async def request_publish_product(
             details={"scope": scope, "justification": justification},
         )
 
-        get_trigger_registry(db).on_request_publish(
-            EntityType.DATA_PRODUCT,
-            product_id,
-            entity_name=product_db.name,
-            entity_data={
-                "requested_scope": scope,
-                "justification": justification,
-                "requester": username,
-            },
-            user_email=username,
-            blocking=True,
+        # Runs the on_request_publish workflows
+        executions = manager.request_publication(
+            product_id, scope, justification, username, current_status, db=db
         )
+        outcome = request_workflow_outcome(executions)
 
         audit_manager.log_action(
             db=db,
@@ -843,9 +756,17 @@ async def request_publish_product(
             details={"product_id": product_id, "scope": scope},
         )
 
+        failed = outcome.get("workflow_status") == "failed"
         return JSONResponse(
             status_code=202,
-            content={"status": "requested", "message": "Publication request submitted"},
+            content={
+                "status": "requested",
+                "message": (
+                    request_submitted_message("Publication", outcome) if failed
+                    else "Publication request submitted"
+                ),
+                **{k: v for k, v in outcome.items() if k != "workflow_triggered"},
+            },
         )
     except HTTPException:
         raise
@@ -871,7 +792,6 @@ async def certify_product(
     Requires active status. Certification is now a separate dimension from status.
     Body: { "certification_level": int, "notes": str? }
     """
-    from datetime import datetime, timezone
     certification_level = body.get("certification_level")
     if certification_level is None:
         raise HTTPException(status_code=422, detail="certification_level is required")
@@ -881,7 +801,8 @@ async def certify_product(
         if not product_db:
             raise HTTPException(status_code=404, detail="Data product not found")
 
-        if product_db.status not in ("active",):
+        from src.controller.lifecycle_service import lifecycle_service
+        if lifecycle_service.category_of(db, 'data_product', product_db) != 'active':
             raise HTTPException(
                 status_code=409,
                 detail=f"Product must be active to certify. Current status: {product_db.status}"
@@ -892,13 +813,12 @@ async def certify_product(
         if not level:
             raise HTTPException(status_code=404, detail=f"Certification level {certification_level} not found")
 
-        product_db.certification_level = certification_level
-        product_db.certified_at = datetime.now(timezone.utc)
-        product_db.certified_by = current_user.username if current_user else None
-        product_db.certification_notes = body.get("notes")
-        db.add(product_db)
-        db.commit()
-        db.refresh(product_db)
+        # Certifies, propagates downstream and fires on_certify
+        product_db = manager.certify_at_level(
+            product_id, certification_level,
+            current_user.username if current_user else None,
+            notes=body.get("notes"), db=db,
+        )
 
         audit_manager.log_action(
             db=db,
@@ -908,19 +828,6 @@ async def certify_product(
             action='CERTIFY',
             success=True,
             details={'product_id': product_id, 'certification_level': certification_level}
-        )
-
-        # Propagate certification to downstream entities
-        from src.controller.certification_propagator import propagate_certification
-        propagate_certification(db, "DataProduct", product_id)
-        db.commit()
-
-        get_trigger_registry(db).on_certify(
-            EntityType.DATA_PRODUCT,
-            product_id,
-            entity_name=product_db.name,
-            entity_data={"certification_level": product_db.certification_level},
-            user_email=current_user.username,
         )
 
         return {
@@ -953,21 +860,8 @@ async def decertify_product(
         if not product_db:
             raise HTTPException(status_code=404, detail="Data product not found")
 
-        old_level = product_db.certification_level
-        product_db.certification_level = None
-        product_db.certified_at = None
-        product_db.certified_by = None
-        product_db.certification_expires_at = None
-        product_db.certification_notes = None
-        db.add(product_db)
-        db.commit()
-
-        get_trigger_registry(db).on_decertify(
-            EntityType.DATA_PRODUCT,
-            product_id,
-            entity_name=product_db.name,
-            user_email=current_user.username,
-        )
+        # Removes the certification and fires on_decertify
+        old_level = manager.decertify_product(product_id, current_user.username, db=db)
 
         audit_manager.log_action(
             db=db,
@@ -995,15 +889,20 @@ async def deprecate_product(
     db: DBSessionDep,
     audit_manager: AuditManagerDep,
     current_user: AuditCurrentUserDep,
+    payload: DeprecationPayload = Body(default_factory=DeprecationPayload),
     manager: DataProductsManager = Depends(get_data_products_manager),
     _: bool = Depends(PermissionChecker(DATA_PRODUCTS_FEATURE_ID, FeatureAccessLevel.READ_WRITE))
 ):
     """
     Deprecate an active or certified product to signal it will be retired soon.
     ODPS lifecycle: active/certified → deprecated
+    Body: deprecation_reason (required), sunset_date, replacement_id.
     """
     try:
-        updated_product = manager.deprecate_product(product_id, current_user.username if current_user else None)
+        updated_product = manager.deprecate_product(
+            product_id, current_user.username if current_user else None,
+            deprecation=payload.deprecation_details(),
+        )
         
         audit_manager.log_action(
             db=db,
@@ -1012,13 +911,20 @@ async def deprecate_product(
             feature=DATA_PRODUCTS_FEATURE_ID,
             action='DEPRECATE',
             success=True,
-            details={'product_id': product_id, 'status': updated_product.status}
+            details={'product_id': product_id, 'status': updated_product.status,
+                     **_deprecation_audit(payload)},
         )
         
         return {'status': updated_product.status}
+    except LifecycleFieldError as e:
+        # Missing reason, past sunset date, unusable replacement: 400 with the
+        # code, as on change-status (409 stays for a status that can't deprecate)
+        logger.info("Refused deprecation of product %s: %s", product_id, e)
+        raise HTTPException(status_code=400, detail=str(e)) from e
     except ValueError as e:
         logger.error("Validation error deprecating product %s: %s", product_id, e)
-        raise HTTPException(status_code=409, detail=str(e))
+        from src.controller.certified_deprecation_guard import guard_refusal_status
+        raise HTTPException(status_code=guard_refusal_status(e, 409), detail=str(e))
     except HTTPException:
         raise
     except Exception as e:
@@ -1039,21 +945,42 @@ async def request_product_review(
     """
     Request a data steward review for a product.
     Transitions draft/sandbox → proposed → under_review with notifications.
+    The reviewer is optional: without one, the review workflow resolves it.
     """
     from pydantic import BaseModel
     
     class ReviewRequest(BaseModel):
-        reviewer_email: str
+        reviewer_email: Optional[str] = None
         message: Optional[str] = None
     
     try:
         body = await request.json()
         review_request = ReviewRequest(**body)
+
+        # The named reviewer reads the product while the review is open (#1117),
+        # so only its owners or an admin may request it. A caller who can't read
+        # the product gets the same 404 as reading it.
+        product = manager.get_product(product_id)
+        if not product:
+            raise HTTPException(status_code=404, detail="Data product not found")
+        if not _caller_owns_product_or_denies(request, db, current_user, product):
+            if not _caller_can_read_product(request, db, current_user, manager, product):
+                raise HTTPException(status_code=404, detail="Data product not found")
+            raise HTTPException(
+                status_code=403,
+                detail={
+                    'code': 'not_product_owner',
+                    'message': "Only the product's owners or an admin can request its review.",
+                },
+            )
         
         result = manager.request_review(
             product_id=product_id,
             reviewer_email=review_request.reviewer_email,
-            requester_email=current_user.username if current_user else "unknown",
+            # The review record needs an email; the username isn't always one
+            requester_email=(
+                (current_user.email or current_user.username) if current_user else "unknown"
+            ),
             message=review_request.message,
             current_user=current_user.username if current_user else None
         )
@@ -1080,12 +1007,17 @@ async def request_product_review(
 
 # --- Contract-Product Integration Endpoints ---
 
-@router.post('/data-products/from-contract', response_model=DataProduct, status_code=201)
+@router.post(
+    '/data-products/from-contract',
+    response_model=DataProduct,
+    response_model_by_alias=False,
+    status_code=201,
+)
 async def create_product_from_contract(
     contract_id: str = Body(..., embed=True),
     product_name: str = Body(..., embed=True),
-    product_type: str = Body(..., embed=True),
     version: str = Body(..., embed=True),
+    product_type: Optional[str] = Body(None, embed=True),
     output_port_name: Optional[str] = Body(None, embed=True),
     request: Request = None,
     db: DBSessionDep = None,
@@ -1098,27 +1030,18 @@ async def create_product_from_contract(
     Create a new Data Product from an existing Data Contract.
 
     The contract governs one output port of the product. Inherits domain_id,
-    owner_team_id, and project_id from the contract.
+    owner_team_id, and project_id from the contract. ``product_type`` must be
+    an active type key; when omitted, the default type is used.
     """
     try:
-        from src.models.data_products import DataProductType
-
-        # Convert product_type string to enum
-        try:
-            product_type_enum = DataProductType(product_type)
-        except ValueError:
-            raise HTTPException(
-                status_code=400,
-                detail=f"Invalid product_type: {product_type}. Must be one of: {[t.value for t in DataProductType]}"
-            )
-
         # Create product via manager
         created_product = manager.create_from_contract(
             contract_id=contract_id,
             product_name=product_name,
-            product_type=product_type_enum,
+            product_type=product_type,
             version=version,
-            output_port_name=output_port_name
+            output_port_name=output_port_name,
+            user_email=current_user.email if current_user else None,
         )
 
         # Log audit event
@@ -1133,21 +1056,25 @@ async def create_product_from_contract(
                 'product_id': created_product.id,
                 'contract_id': contract_id,
                 'product_name': product_name,
-                'product_type': product_type
+                'product_type': product_type,
             }
         )
 
-        logger.info(f"Created Data Product {created_product.id} from contract {contract_id}")
+        logger.info("Created Data Product %s from contract %s", created_product.id, contract_id)
         return created_product
 
+    except CodedValueError as e:
+        # Unknown or inactive product type; the message is safe to show
+        logger.warning("Rejected product type for contract %s: %s", contract_id, e)
+        raise HTTPException(status_code=400, detail=str(e)) from e
     except ValueError as e:
         logger.error("Validation error creating product from contract %s: %s", contract_id, e)
         raise HTTPException(status_code=400, detail="Invalid contract data for product creation")
     except HTTPException:
         raise
-    except Exception as e:
-        logger.exception(f"Error creating product from contract {contract_id}")
-        raise HTTPException(status_code=500, detail=f"Failed to create product from contract: {str(e)}")
+    except Exception:
+        logger.exception("Error creating product from contract %s", contract_id)
+        raise HTTPException(status_code=500, detail="Failed to create product from contract")
 
 
 @router.get('/data-products/by-contract/{contract_id}', response_model=List[DataProduct])
@@ -1238,89 +1165,23 @@ async def get_product_linked_assets(
     current_user: CurrentUserDep,
     skip: int = 0,
     limit: int = 200,
-    _: bool = Depends(PermissionChecker(DATA_PRODUCTS_FEATURE_ID, FeatureAccessLevel.READ_ONLY))
+    _: bool = Depends(PermissionChecker(DATA_PRODUCTS_FEATURE_ID, FeatureAccessLevel.READ_ONLY)),
+    product: Any = Depends(readable_product),
 ):
     """Return the assets linked to this Data Product via entity relationships.
 
     Issue #347 — gated by ``data-products`` only (NOT ``assets``), so Data
     Consumers can see Linked Assets in the DP detail view even when the
     ``assets`` feature is not granted to them. The caller's access to the
-    Data Product itself is the implicit authorization here.
+    Data Product itself is the authorization: the read rule of the product
+    page (``readable_product``: published, admin, owner or pending reviewer),
+    a product the caller can't read answering 404 like a missing one. It
+    used the owned-products listing, which answered 403 to a consumer on a
+    published product.
     """
-    from src.controller.assets_manager import assets_manager
+    from src.routes.assets_routes import get_assets_manager
 
-    # The PermissionChecker decorator above already verifies the caller has
-    # data-products:READ_ONLY at minimum. To prevent a Consumer from peeking
-    # at a DP they have no listing access to, additionally check that the
-    # DP is in the user's accessible set — unless they have admin-level
-    # data-products access (admins / data-product admins see all).
-    auth_manager = getattr(request.app.state, "authorization_manager", None)
-    settings_manager = getattr(request.app.state, "settings_manager", None)
-    is_dp_admin = False
-    try:
-        if auth_manager and current_user:
-            applied_role_id = None
-            if settings_manager:
-                applied_role_id = settings_manager.get_applied_role_override_for_user(
-                    current_user.email
-                )
-            if applied_role_id and settings_manager:
-                eff = settings_manager.get_feature_permissions_for_role_id(applied_role_id)
-            else:
-                eff = auth_manager.get_user_effective_permissions(current_user.groups or [], None)
-            is_dp_admin = auth_manager.has_permission(
-                eff, DATA_PRODUCTS_FEATURE_ID, FeatureAccessLevel.ADMIN
-            )
-    except Exception:
-        logger.exception("Failed to determine data-products admin level for DP-assets scoping")
-        is_dp_admin = False
-
-    if not is_dp_admin:
-        dpm = getattr(request.app.state, "data_products_manager", None)
-        if dpm is None:
-            raise HTTPException(status_code=503, detail="Data Products service unavailable")
-        # Compute caller's ownership scope so list_products returns the
-        # accessible set (instead of empty, which would 403 every DP for
-        # non-admins after the repository scoping change).
-        caller_email = current_user.email if current_user else None
-        user_groups = current_user.groups if current_user else []
-        caller_team_ids: list = []
-        caller_project_ids: list = []
-        try:
-            from src.controller.teams_manager import teams_manager
-            from src.controller.projects_manager import projects_manager
-
-            user_teams = teams_manager.get_teams_for_user(db, caller_email, user_groups)
-            caller_team_ids = [t.id for t in user_teams if getattr(t, "id", None)]
-            user_projects = projects_manager.get_user_projects(
-                db, caller_email, user_groups
-            )
-            caller_project_ids = [
-                p.id for p in user_projects.projects if getattr(p, "id", None)
-            ]
-        except Exception:
-            logger.exception(
-                f"Failed to resolve ownership scope for {caller_email} in DP-asset access; "
-                f"will fall back to draft-owner branch only"
-            )
-
-        try:
-            accessible = dpm.list_products(
-                skip=0,
-                limit=10_000,
-                is_admin=False,
-                caller_email=caller_email,
-                caller_team_ids=caller_team_ids,
-                caller_project_ids=caller_project_ids,
-            )
-            accessible_ids = {str(p.id) for p in accessible if getattr(p, "id", None)}
-        except Exception:
-            logger.exception("Failed to list products for DP-asset scoping")
-            raise HTTPException(status_code=500, detail="Failed to authorize DP access")
-        if product_id not in accessible_ids:
-            raise HTTPException(status_code=403, detail="Data Product not accessible")
-
-    # The DP membership check above is the authorization here, not the assets
+    # The product read rule above is the authorization here, not the assets
     # feature — so we ask the data-products manager for the asset linkage and
     # then list via AssetsManager with an explicit restriction.
     dpm = getattr(request.app.state, "data_products_manager", None)
@@ -1329,7 +1190,7 @@ async def get_product_linked_assets(
     asset_ids = list(dpm.list_linked_asset_ids_for_products(
         db, product_ids=[product_id],
     ))
-    return assets_manager.get_all_assets(
+    return get_assets_manager(request).get_all_assets(
         db=db, skip=skip, limit=limit, restrict_to_ids=asset_ids,
     )
 
@@ -1556,7 +1417,7 @@ async def get_published_products(
     Optional ``scope`` narrows results to a single publication scope (case-insensitive).
     """
     try:
-        published_products = manager.get_published_products(limit=10000, scope=scope)
+        published_products = manager.get_published_products(scope=scope)
         logger.info(
             f"Retrieved {len(published_products)} published data products (scope={scope or 'all'})"
         )
@@ -1574,7 +1435,7 @@ async def get_my_subscriptions(
     current_user: CurrentUserDep,
     manager: DataProductsManager = Depends(get_data_products_manager),
     skip: int = 0,
-    limit: int = 100
+    limit: Optional[int] = None
 ):
     """Get all data products the current user is subscribed to."""
     if not current_user or not current_user.username:
@@ -1588,139 +1449,97 @@ async def get_my_subscriptions(
     )
 
 
-@router.post("/data-products/upload", response_model=List[DataProduct], status_code=201)
+@router.post("/data-products/upload", response_model=BatchImportResult, status_code=200)
 async def upload_data_products(
     request: Request,
     db: DBSessionDep,
     audit_manager: AuditManagerDep,
     current_user: AuditCurrentUserDep,
-    file: UploadFile = File(...),
+    files: List[UploadFile] = File(...),
+    create_missing_domains: bool = Form(False),
+    adopt_ids: bool = Form(False),
+    on_duplicate: str = Form("skip"),
     manager: DataProductsManager = Depends(get_data_products_manager),
+    auth_manager: AuthorizationManager = Depends(get_auth_manager),
     _: bool = Depends(PermissionChecker(DATA_PRODUCTS_FEATURE_ID, FeatureAccessLevel.READ_WRITE))
 ):
-    # SECURITY: Sanitize filename for safe logging and validation
-    raw_filename = file.filename or "upload.bin"
-    safe_filename = sanitize_filename(raw_filename, default="upload.bin")
-    
-    # Validate file extension using sanitized filename
-    if not (safe_filename.lower().endswith('.yaml') or safe_filename.lower().endswith('.json')):
-        audit_manager.log_action(
-            db=db,
-            username=current_user.username,
-            ip_address=request.client.host if request.client else None,
-            feature=DATA_PRODUCTS_FEATURE_ID,
-            action="UPLOAD_BATCH",
-            success=False,
-            details={
-                "filename": safe_filename,
-                "error": "Invalid file type",
-                "params": { "filename_in_request": safe_filename },
-                "response_status_code": 400
-            }
-        )
-        raise HTTPException(status_code=400, detail="Invalid file type. Please upload a YAML or JSON file.")
+    """Upload one or more ODPS product files (each single-entity or an array).
+
+    Every file may hold a single product object or a top-level array of them; all
+    entities across all files are imported in one operation and reported via a
+    truthful `BatchImportResult` summary. Per-entity failures are captured as
+    failed items and never abort the batch.
+
+    `create_missing_domains` is the opt-in "Create missing domains" toggle (#851),
+    applied per-upload to every entity in the batch (default off).
+    """
+    safe_filenames = [sanitize_filename(f.filename or "upload.bin", default="upload.bin") for f in files]
 
     # Tracking for audit
     success = False
-    response_status_code = 500
-    created_products_for_response: List[DataProduct] = []
-    processing_errors_for_audit: List[Dict[str, Any]] = []
-    created_ids_for_audit: List[str] = []
-
     details_for_audit = {
-        "filename": safe_filename,
-        "params": { "filename_in_request": safe_filename },
+        "params": {"filenames": safe_filenames},
     }
 
     try:
-        # Read file content
-        # Read file content
-        content = await file.read()
-        if safe_filename.lower().endswith('.yaml'):
-            data = yaml.safe_load(content)
-        else:
-            import json
-            data = json.loads(content)
-            
-        data_list: List[Dict[str, Any]]
-        if isinstance(data, dict):
-            data_list = [data]
-        elif isinstance(data, list):
-            data_list = data
-        else:
-            response_status_code = 400
-            exc = HTTPException(status_code=response_status_code, detail="File must contain a JSON object/array or a YAML mapping/list of data product objects.")
-            details_for_audit["exception"] = {"type": "HTTPException", "status_code": exc.status_code, "detail": exc.detail}
-            raise exc
+        if create_missing_domains and not user_has_feature_level(
+            auth_manager, current_user, 'data-domains', FeatureAccessLevel.READ_WRITE, request
+        ):
+            raise HTTPException(
+                status_code=403,
+                detail="Creating missing domains on import requires 'data-domains' write permission. "
+                       "Re-run with the toggle off, or ask an administrator.",
+            )
+        if on_duplicate not in ("skip", "new"):
+            raise HTTPException(
+                status_code=400,
+                detail=f"on_duplicate must be 'skip' or 'new' (got {on_duplicate!r}).",
+            )
+        effective_adopt_ids = adopt_ids and user_can_adopt_entity_ids_for(
+            auth_manager, current_user, 'data-products'
+        )
+        details_for_audit["adopt_ids"] = {"requested": adopt_ids, "effective": effective_adopt_ids}
+        # Feature-admins may see the existing row's id/name on a skipped duplicate;
+        # others get a generic skip so the response isn't an existence oracle.
+        reveal_dup_detail = user_has_feature_level(
+            auth_manager, current_user, DATA_PRODUCTS_FEATURE_ID, FeatureAccessLevel.ADMIN, request
+        )
+        capped = await read_uploads_capped(
+            files,
+            sanitize=lambda n: sanitize_filename(n or "upload.bin", default="upload.bin"),
+        )
+        # The product parser handles raw bytes (YAML/JSON decode UTF-8 internally);
+        # we only need (filename, bytes), so drop the content_type.
+        file_inputs: List[tuple] = [(name, raw) for name, raw, _ in capped]
 
-        # Delegate to manager
-        created_products, errors_list = manager.upload_products_batch(content, file.filename)
+        result = manager.create_products_from_files(
+            file_inputs, user=current_user.username if current_user else None,
+            create_missing_domains=create_missing_domains,
+            adopt_ids=effective_adopt_ids,
+            on_duplicate=on_duplicate,
+            reveal_dup_detail=reveal_dup_detail,
+            workflow_user=current_user.email if current_user else None,
+        )
 
-        # Extract created IDs for audit
-        created_ids = [p.id for p in created_products if p and hasattr(p, 'id')]
+        success = result.created > 0
+        details_for_audit["summary"] = {"created": result.created, "skipped": result.skipped, "failed": result.failed}
+        if result.created_ids:
+            details_for_audit["created_resource_ids"] = result.created_ids
+        logger.info(
+            "Product upload: %d created, %d skipped, %d failed from %d file(s)",
+            result.created, result.skipped, result.failed, len(files),
+        )
+        return result
 
-        # Determine response status
-        if errors_list:
-            if created_products:
-                # Partial success
-                success = True
-                response_status_code = 422
-                logger.warning(
-                    f"Partial success: {len(created_products)} created, "
-                    f"{len(errors_list)} errors from file {file.filename}"
-                )
-                raise HTTPException(
-                    status_code=response_status_code,
-                    detail={
-                        "message": "Validation or creation errors occurred during upload.",
-                        "errors": errors_list,
-                        "created_count": len(created_products)
-                    }
-                )
-            else:
-                # Total failure
-                success = False
-                response_status_code = 422
-                raise HTTPException(
-                    status_code=response_status_code,
-                    detail={
-                        "message": "All items failed validation or creation.",
-                        "errors": errors_list
-                    }
-                )
-
-        # Complete success
-        success = True
-        response_status_code = 201
-        logger.info(f"Successfully created {len(created_products)} data products from uploaded file {safe_filename}")
-        return created_products
-
-    except ValueError as e:
-        # File parsing or format errors
-        success = False
-        response_status_code = 400
-        details_for_audit["exception"] = {"type": "ValueError", "message": str(e)}
-        logger.error(f"File processing error for {file.filename}: {e}")
-        raise HTTPException(status_code=response_status_code, detail=str(e))
     except HTTPException:
-        # Re-raise HTTP exceptions (from partial success handling above)
         raise
     except Exception as e:
-        # Unexpected errors
-        success = False
-        response_status_code = 500
-        error_msg = f"Unexpected error processing uploaded file: {e!s}"
         details_for_audit["exception"] = {"type": type(e).__name__, "message": str(e)}
-        logger.exception(error_msg)
-        raise HTTPException(status_code=response_status_code, detail=error_msg)
+        # Log the full detail; return a generic message so no SQL/internal text leaks.
+        logger.exception("Product upload failed")
+        raise HTTPException(status_code=500, detail="Upload failed. See server logs for details.")
     finally:
         # Audit logging
-        details_for_audit["response_status_code"] = response_status_code
-        if created_ids:
-            details_for_audit["created_resource_ids"] = created_ids
-        if errors_list:
-            details_for_audit["item_processing_errors"] = errors_list
-
         audit_manager.log_action(
             db=db,
             username=current_user.username,
@@ -1788,8 +1607,12 @@ async def get_data_products(
                 )
                 caller_team_ids = [t.id for t in user_teams if getattr(t, "id", None)]
 
+                from src.common.authorization import is_user_admin
+                from src.common.config import get_settings
+
                 user_projects = projects_manager.get_user_projects(
-                    db, caller_email, user_groups
+                    db, caller_email, user_groups,
+                    is_admin=is_user_admin(user_groups, get_settings()),
                 )
                 caller_project_ids = [
                     p.id for p in user_projects.projects if getattr(p, "id", None)
@@ -1809,9 +1632,8 @@ async def get_data_products(
             wanted_domains.add(domain_id)
 
         # The domain filter is applied in-process (domain_ids are attached per product
-        # by the manager), so a domain-filtered request must load the full candidate set
-        # rather than the default page — otherwise products assigned to the domain past
-        # the first page would be silently dropped.
+        # by the manager), so the manager must return the full candidate set — it
+        # does by default (no limit, #1295).
         list_kwargs = dict(
             project_id=project_id,
             is_admin=is_admin,
@@ -1820,8 +1642,6 @@ async def get_data_products(
             caller_project_ids=caller_project_ids,
             include_history=include_history,
         )
-        if wanted_domains:
-            list_kwargs["limit"] = 10000
         products = manager.list_products(**list_kwargs)
 
         if wanted_domains:
@@ -1836,7 +1656,12 @@ async def get_data_products(
         logger.exception(error_msg)
         raise HTTPException(status_code=500, detail=error_msg)
 
-@router.post('/data-products', response_model=DataProduct, status_code=201)
+@router.post(
+    '/data-products',
+    response_model=DataProduct,
+    response_model_by_alias=False,
+    status_code=201,
+)
 async def create_data_product(
     request: Request,
     background_tasks: BackgroundTasks,
@@ -1864,7 +1689,7 @@ async def create_data_product(
             validated_model = DataProduct(**validation_payload)
         except ValidationError as e:
             logger.error(f"Validation failed for payload (ID: {payload.get('id', 'N/A_Validation')}): {e}")
-            error_details = e.errors() if hasattr(e, 'errors') else str(e)
+            error_details = e.errors(include_context=False) if hasattr(e, 'errors') else str(e)
             details_for_audit["validation_error"] = error_details
             raise HTTPException(status_code=422, detail=error_details)
 
@@ -1888,18 +1713,12 @@ async def create_data_product(
                     detail="You must be a member of the project to create a product in it"
                 )
 
-        created_product_response = manager.create_product(payload, db=db, user=current_user.username if current_user else None)
-        success = True
-
-        # Fire on_create workflow trigger
-        fire_trigger_safe(
-            db, "on_create",
-            entity_type=EntityType.DATA_PRODUCT,
-            entity_id=str(created_product_response.id) if created_product_response else str(payload.get('id', '')),
-            entity_name=getattr(created_product_response, 'name', None),
-            entity_data={"product_id": str(created_product_response.id), "name": getattr(created_product_response, 'name', None)},
-            user_email=current_user.email if current_user else None,
+        # Fires the on_create workflows for the user's email
+        created_product_response = manager.create_product(
+            payload, db=db, user=current_user.username if current_user else None,
+            workflow_user=current_user.email if current_user else None,
         )
+        success = True
 
         if created_product_response and hasattr(created_product_response, 'id'):
             details_for_audit["created_resource_id"] = str(created_product_response.id)
@@ -1907,6 +1726,10 @@ async def create_data_product(
         logger.info(f"Successfully created data product with ID: {created_product_response.id if created_product_response else payload.get('id')}")
         return created_product_response
 
+    except CodedValueError as e:
+        # A status that isn't a lifecycle status (src.common.lifecycle_status)
+        details_for_audit["exception"] = {"type": type(e).__name__, "message": str(e)}
+        raise HTTPException(status_code=400, detail=str(e)) from e
     except HTTPException as http_exc:
         details_for_audit["exception"] = {"type": "HTTPException", "status_code": http_exc.status_code, "detail": http_exc.detail}
         raise
@@ -2067,7 +1890,12 @@ async def get_product_family_latest(
     }
 
 
-@router.post("/data-products/{product_id}/versions", response_model=DataProduct, status_code=201)
+@router.post(
+    "/data-products/{product_id}/versions",
+    response_model=DataProduct,
+    response_model_by_alias=False,
+    status_code=201,
+)
 async def create_data_product_version(
     product_id: str, # This is the original product ID
     request: Request, 
@@ -2159,7 +1987,9 @@ async def compare_product_versions(
         logger.error("Error comparing products", exc_info=True)
         raise HTTPException(status_code=500, detail="Failed to compare products")
 
-@router.put('/data-products/{product_id}', response_model=DataProduct)
+@router.put(
+    '/data-products/{product_id}', response_model=DataProduct, response_model_by_alias=False
+)
 async def update_data_product(
     product_id: str,
     request: Request,
@@ -2182,6 +2012,10 @@ async def update_data_product(
 
     Validates that users can only update products belonging to projects
     they are members of (if the product has a project_id).
+
+    publication_scope, published_at and published_by are read-only: they are
+    accepted in the body (so a GET body can be sent back as is) but ignored.
+    Use POST /data-products/{id}/publish, /set-publication-scope or /unpublish.
     """
     # Parse and validate JSON body
     try:
@@ -2192,7 +2026,7 @@ async def update_data_product(
         raise HTTPException(status_code=400, detail="Invalid JSON body.")
     except ValidationError as e:
         logger.error(f"Validation failed for PUT request body (ID: {product_id}): {e}")
-        raise HTTPException(status_code=422, detail=e.errors())
+        raise HTTPException(status_code=422, detail=e.errors(include_context=False))
 
     # Validate path ID matches body ID
     if product_id != product_update.id:
@@ -2215,53 +2049,6 @@ async def update_data_product(
 
     try:
         logger.info(f"Updating data product ID: {product_id}")
-
-        # Check if versioning is required for non-draft products
-        current_product_db = manager.get_product(product_id)
-        if current_product_db and current_product_db.status and current_product_db.status.lower() != 'draft':
-            # Check if caller explicitly forced the update
-            force_update = request.headers.get('X-Force-Update') == 'true'
-            
-            if not force_update:
-                # Analyze the impact of proposed changes
-                product_dict = product_update.model_dump(by_alias=True)
-                impact_analysis = manager.analyze_update_impact(
-                    product_id=product_id,
-                    proposed_changes=product_dict,
-                    db=db
-                )
-                
-                # Check if user is admin
-                from src.common.authorization import is_user_admin
-                from src.common.config import get_settings
-                settings = get_settings()
-                user_is_admin = is_user_admin(current_user.groups, settings)
-                
-                if impact_analysis['requires_versioning']:
-                    # If breaking changes and not admin, force new version
-                    if not user_is_admin:
-                        raise HTTPException(
-                            status_code=409,
-                            detail={
-                                "message": "Breaking changes detected - new version required",
-                                "requires_versioning": True,
-                                "change_analysis": impact_analysis['change_analysis'],
-                                "user_can_override": False,
-                                "recommended_action": "clone"
-                            }
-                        )
-                    else:
-                        # Admin can choose - return recommendation
-                        raise HTTPException(
-                            status_code=409,
-                            detail={
-                                "message": "Breaking changes detected - recommend new version",
-                                "requires_versioning": True,
-                                "change_analysis": impact_analysis['change_analysis'],
-                                "user_can_override": True,
-                                "recommended_action": "clone"
-                            }
-                        )
 
         # Delegate to manager (includes auth check)
         user_groups = current_user.groups or []
@@ -2297,16 +2084,10 @@ async def update_data_product(
         is_feature_admin = False
         try:
             auth_manager = getattr(request.app.state, "authorization_manager", None)
-            settings_manager = getattr(request.app.state, "settings_manager", None)
             if auth_manager and current_user:
-                applied_role_id = (
-                    settings_manager.get_applied_role_override_for_user(current_user.email)
-                    if settings_manager else None
+                eff = effective_permissions_for_request(
+                    request, current_user.email, user_groups or [], auth_manager,
                 )
-                if applied_role_id and settings_manager:
-                    eff = settings_manager.get_feature_permissions_for_role_id(applied_role_id)
-                else:
-                    eff = auth_manager.get_user_effective_permissions(user_groups, None)
                 is_feature_admin = auth_manager.has_permission(
                     eff, DATA_PRODUCTS_FEATURE_ID, FeatureAccessLevel.ADMIN
                 )
@@ -2316,6 +2097,15 @@ async def update_data_product(
                 "falling back to ownership cascade"
             )
 
+        # The manager refuses a breaking edit of a non-draft product (409 below)
+        # unless an admin forces it: an app admin or a data-products Admin, the
+        # same admins who may edit any product. Others get a new version.
+        from src.common.authorization import is_user_admin
+        from src.common.config import get_settings
+        user_is_admin = is_feature_admin or is_user_admin(current_user.groups, get_settings())
+        force_update = request.headers.get('X-Force-Update') == 'true' and user_is_admin
+
+        # Fires the on_update workflows (update_product)
         updated_product_response = manager.update_product_with_auth(
             product_id=product_id,
             product_data_dict=product_dict,
@@ -2325,6 +2115,8 @@ async def update_data_product(
             background_tasks=background_tasks,
             caller_team_ids=caller_team_ids,
             is_feature_admin=is_feature_admin,
+            force_update=force_update,
+            user_is_admin=user_is_admin,
         )
 
         if not updated_product_response:
@@ -2333,16 +2125,6 @@ async def update_data_product(
 
         success = True
         response_status_code = 200
-
-        # Fire on_update workflow trigger
-        fire_trigger_safe(
-            db, "on_update",
-            entity_type=EntityType.DATA_PRODUCT,
-            entity_id=product_id,
-            entity_name=getattr(updated_product_response, 'name', None),
-            entity_data=product_dict,
-            user_email=current_user.email if current_user else None,
-        )
 
         logger.info(f"Successfully updated data product with ID: {product_id}")
 
@@ -2357,6 +2139,20 @@ async def update_data_product(
         details_for_audit["exception"] = {"type": "PermissionError", "message": str(e)}
         logger.warning(f"Permission denied updating product {product_id}: {e}")
         raise HTTPException(status_code=403, detail=str(e))
+    except VersioningRequiredError as e:
+        success = False
+        response_status_code = 409
+        details_for_audit["exception"] = {"type": "VersioningRequiredError", "message": str(e)}
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "message": str(e),
+                "requires_versioning": True,
+                "change_analysis": e.change_analysis,
+                "user_can_override": e.user_can_override,
+                "recommended_action": "clone",
+            },
+        )
     except ValueError as e:
         # Validation errors from manager
         success = False
@@ -2410,7 +2206,11 @@ async def delete_data_product(
 
     try:
         logger.info(f"Received request to delete data product ID: {product_id}")
-        deleted = manager.delete_product(product_id, user=current_user.username if current_user else None)
+        # Fires the on_delete workflows for the user's email
+        deleted = manager.delete_product(
+            product_id, user=current_user.username if current_user else None, db=db,
+            workflow_user=current_user.email if current_user else None,
+        )
         if not deleted:
             response_status_code = 404
             exc = HTTPException(status_code=response_status_code, detail="Data product not found")
@@ -2420,15 +2220,6 @@ async def delete_data_product(
 
         success = True
         response_status_code = 204 # Standard for successful DELETE
-
-        # Fire on_delete workflow trigger
-        fire_trigger_safe(
-            db, "on_delete",
-            entity_type=EntityType.DATA_PRODUCT,
-            entity_id=product_id,
-            entity_data={"product_id": product_id},
-            user_email=current_user.email if current_user else None,
-        )
 
         logger.info(f"Successfully deleted data product with ID: {product_id}")
         # No response body for 204, so no updated_product_response or response_preview
@@ -2462,6 +2253,46 @@ async def delete_data_product(
             success=success,
             details=details_for_audit,
         )
+
+@router.get('/data-products/{product_id}/my-access')
+async def get_my_product_access(
+    request: Request,
+    db: DBSessionDep,
+    current_user: CurrentUserDep,
+    # The feature check first: without data-products the answer is 403 whether
+    # the id exists or not (no existence probe through the 404 of readable_product)
+    _: bool = Depends(PermissionChecker(DATA_PRODUCTS_FEATURE_ID, FeatureAccessLevel.READ_ONLY)),
+    auth_manager: AuthorizationManager = Depends(get_auth_manager),
+    product: Any = Depends(readable_product),
+) -> Dict[str, bool]:
+    """What the caller may do with a product they can read (#1613).
+
+    ``can_write``: data-products READ_WRITE plus the ownership rule of
+    ``PUT /data-products/{id}`` (an app admin, a data-products admin, the draft
+    owner, a member of the owning team or of the product's project). A reviewer who reads a
+    product under review without owning it gets ``false``. A UI hint only: the
+    write routes still check. Fails closed. A product the caller can't read
+    answers 404, like the product page.
+    """
+    can_write = False
+    try:
+        if user_has_feature_level(
+            auth_manager, current_user, DATA_PRODUCTS_FEATURE_ID,
+            FeatureAccessLevel.READ_WRITE, request=request,
+        ):
+            # As update_product_with_auth: configured app admins pass the ownership rule
+            from src.common.authorization import is_user_admin
+            from src.common.config import get_settings
+
+            can_write = is_user_admin(current_user.groups or [], get_settings()) or (
+                _caller_owns_product_or_denies(request, db, current_user, product)
+            )
+    except Exception:
+        logger.exception(
+            "Access check failed for product %s; denying", getattr(product, "id", None),
+        )
+    return {"can_write": bool(can_write)}
+
 
 @router.get('/data-products/{product_id}', response_model=Any)
 async def get_data_product(
@@ -2510,13 +2341,13 @@ async def create_genie_space_from_products(
 
     try:
         await manager.initiate_genie_space_creation(request_body, current_user, db=db)
-        return {"message": "Genie Space creation process initiated. You will be notified upon completion."}
+        return {"message": "Genie Agent creation process initiated. You will be notified upon completion."}
     except RuntimeError as e:
-        logger.error("Runtime error initiating Genie Space creation", exc_info=True)
-        raise HTTPException(status_code=500, detail="Failed to initiate Genie Space creation")
+        logger.error("Runtime error initiating Genie Agent creation", exc_info=True)
+        raise HTTPException(status_code=500, detail="Failed to initiate Genie Agent creation")
     except Exception as e:
-        logger.error(f"Unexpected error initiating Genie Space creation: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail="Failed to initiate Genie Space creation.")
+        logger.error(f"Unexpected error initiating Genie Agent creation: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail="Failed to initiate Genie Agent creation.")
 
 @router.get('/data-products/{product_id}/import-team-members', response_model=list)
 async def get_team_members_for_import(
@@ -2642,17 +2473,8 @@ async def unsubscribe_from_product(
             db=db
         )
 
+        # (unsubscribe fires the on_unsubscribe workflows)
         success = True
-
-        # Fire on_unsubscribe workflow trigger
-        fire_trigger_safe(
-            db, "on_unsubscribe",
-            entity_type=EntityType.SUBSCRIPTION,
-            entity_id=product_id,
-            entity_name=product_id,
-            entity_data={"product_id": product_id, "subscriber_email": current_user.username},
-            user_email=current_user.username,
-        )
 
         return result
 
@@ -2696,7 +2518,7 @@ async def get_product_subscribers(
     current_user: CurrentUserDep,
     manager: DataProductsManager = Depends(get_data_products_manager),
     skip: int = 0,
-    limit: int = 100,
+    limit: Optional[int] = None,
     _: bool = Depends(PermissionChecker(DATA_PRODUCTS_FEATURE_ID, FeatureAccessLevel.READ_WRITE))
 ):
     """Get all subscribers for a data product.
@@ -2724,7 +2546,11 @@ async def get_subscriber_count(
 
 # ==================== Versioned Editing Endpoints ====================
 
-@router.post('/data-products/{product_id}/clone-for-editing', response_model=DataProduct)
+@router.post(
+    '/data-products/{product_id}/clone-for-editing',
+    response_model=DataProduct,
+    response_model_by_alias=False,
+)
 async def clone_product_for_editing(
     product_id: str,
     request: Request,
@@ -2906,17 +2732,22 @@ async def change_product_status(
         updated_product = manager.transition_status(
             product_id=product_id,
             new_status=payload.new_status,
-            current_user=current_user.username
+            current_user=current_user.username,
+            deprecation=payload.deprecation_details(),
         )
         
+        audit_action, audit_details = product_status_audit(
+            product_id, payload.new_status, payload.deprecation_details(),
+            updated_product.status_category,
+        )
         audit_manager.log_action(
             db=db,
             username=current_user.username,
             ip_address=request.client.host if request.client else None,
             feature=DATA_PRODUCTS_FEATURE_ID,
-            action='CHANGE_STATUS',
+            action=audit_action,
             success=True,
-            details={'product_id': product_id, 'new_status': payload.new_status}
+            details=audit_details,
         )
         return {"message": f"Status changed to {payload.new_status}", "product": updated_product}
         
@@ -2951,8 +2782,10 @@ async def request_status_change(
             product_id=product_id,
             target_status=payload.target_status,
             justification=payload.justification,
-            requester_email=current_user.username,
-            current_user=current_user.username
+            requester_email=current_user.email or current_user.username,
+            current_user=current_user.username,
+            sunset_date=payload.sunset_date,
+            replacement_id=payload.replacement_id,
         )
         
         audit_manager.log_action(
@@ -2966,6 +2799,11 @@ async def request_status_change(
         )
         return result
         
+    except CodedValueError as e:
+        # The app's own refusal (e.g. a replacement that doesn't exist): its
+        # code, never the 404 of a missing product
+        logger.info("Refused status change request for product %s: %s", product_id, e)
+        raise HTTPException(status_code=400, detail=str(e)) from e
     except ValueError as e:
         logger.error(f"Request status change validation error for product {product_id}: {e}")
         error_status = 404 if "not found" in str(e).lower() else 400
@@ -2988,19 +2826,84 @@ async def handle_status_change_response(
     _: bool = Depends(PermissionChecker(DATA_PRODUCTS_FEATURE_ID, FeatureAccessLevel.READ_WRITE))
 ):
     """Handle a status change request decision (approve/deny/clarify).
-    
-    Only admins/owners can approve or deny status change requests.
+
+    Only admins/owners can approve or deny status change requests. Deprecating
+    a certified product this way needs Admin on data products (certified guard).
     """
+    from src.controller.certified_deprecation_guard import (
+        NO_PENDING_REQUEST,
+        NOT_ADMIN,
+        SELF_APPROVAL,
+        TARGET_MISMATCH,
+        approved_status_change,
+        handle_decision_refusal,
+        pending_request,
+        record_decision,
+    )
+    by_admin = await has_feature_permission(
+        DATA_PRODUCTS_FEATURE_ID, FeatureAccessLevel.ADMIN, current_user, request,
+    )
     try:
-        result = manager.handle_status_change_response(
-            db=db,
-            notifications_manager=notifications,
-            product_id=product_id,
-            approver_email=current_user.username,
-            decision=payload.decision,
-            target_status=payload.target_status,
-            message=payload.message,
-            current_user=current_user.username
+        refusal = handle_decision_refusal(
+            db, 'data_product', product_id, payload.target_status, by_admin,
+            current_user.email, current_user.username,
+        )
+        status_request = pending_request(db, 'data_product', product_id)
+    except Exception as e:
+        logger.exception(
+            "Failed to read pending status change request for product %s",
+            product_id,
+        )
+        raise HTTPException(
+            status_code=500,
+            detail="Failed to read pending status change request",
+        ) from e
+    from src.db_models.data_products import DataProductDb
+
+    product = db.get(DataProductDb, product_id)
+    is_certified_deprecation_approval = (
+        payload.decision.lower() == 'approve'
+        and payload.target_status.lower() == 'deprecated'
+        and product is not None
+        and product.certification_level is not None
+    )
+    # Certified deprecation approvals keep the guard's established coded 400
+    # refusals. Other direct decisions fail here before manager side effects.
+    if refusal and not is_certified_deprecation_approval:
+        refusal_responses = {
+            NOT_ADMIN: (403, "Admin permission required"),
+            NO_PENDING_REQUEST: (409, "No pending status change request"),
+            TARGET_MISMATCH: (409, "Target status does not match the pending request"),
+            SELF_APPROVAL: (403, "Requesters cannot decide their own status change request"),
+        }
+        status_code, detail = refusal_responses.get(
+            refusal, (403, "Status change decision refused"),
+        )
+        raise HTTPException(status_code=status_code, detail=detail)
+
+    requester = str((status_request or {}).get('requester_email') or '').strip()
+    payload_requester = str(payload.requester_email or '').strip()
+    if requester and payload_requester and requester.lower() != payload_requester.lower():
+        logger.warning(
+            "Ignoring requester mismatch for product status change %s; using stored requester",
+            product_id,
+        )
+    request_id = (status_request or {}).get('request_id')
+    try:
+        with approved_status_change('data_product', product_id, refusal):
+            result = manager.handle_status_change_response(
+                db=db,
+                notifications_manager=notifications,
+                product_id=product_id,
+                approver_email=current_user.username,
+                decision=payload.decision,
+                target_status=payload.target_status,
+                message=payload.message,
+                current_user=current_user.username,
+            )
+        # The decision ends the request it was about
+        record_decision(
+            db, 'data_product', product_id, request_id, payload.decision, current_user.username,
         )
         
         audit_manager.log_action(
@@ -3014,6 +2917,11 @@ async def handle_status_change_response(
         )
         return result
         
+    except CodedValueError as e:
+        # The app's own refusal (e.g. the requested replacement is gone): its
+        # code, never the 404 of a missing product
+        logger.info("Refused status change decision for product %s: %s", product_id, e)
+        raise HTTPException(status_code=400, detail=str(e)) from e
     except ValueError as e:
         logger.error(f"Handle status change validation error for product {product_id}: {e}")
         error_status = 404 if "not found" in str(e).lower() else 400

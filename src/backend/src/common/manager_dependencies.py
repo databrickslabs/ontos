@@ -23,13 +23,18 @@ from src.controller.comments_manager import CommentsManager
 from src.controller.jobs_manager import JobsManager
 from src.controller.workspace_manager import WorkspaceManager
 from src.controller.change_log_manager import ChangeLogManager
+from src.controller.estate_manager import EstateManager
 from src.controller.delivery_service import DeliveryService
 from src.controller.assets_manager import AssetsManager
+from src.controller.costs_manager import CostsManager
 from src.controller.business_roles_manager import BusinessRolesManager
 from src.controller.business_owners_manager import BusinessOwnersManager
 from src.controller.delivery_methods_manager import DeliveryMethodsManager
 from src.controller.ontology_generator_manager import OntologyGeneratorManager
 from src.controller.directory_manager import DirectoryManager
+from src.controller.navigation_presets_manager import (
+    NavigationPresetsManager, load_navigation_presets,
+)
 
 # Import other dependencies needed by these providers
 from src.common.database import get_db
@@ -47,6 +52,23 @@ def get_settings_manager(request: Request) -> SettingsManager:
         logger.critical("SettingsManager not found in application state during request!")
         raise HTTPException(status_code=503, detail="Settings service not configured.")
     return manager
+
+_navigation_presets = None
+
+
+def get_navigation_presets_manager(
+    settings_manager: SettingsManager = Depends(get_settings_manager),
+) -> NavigationPresetsManager:
+    """The navigation presets manager (#1325), built on the request's settings manager.
+
+    It has no state of its own: the preset files are read once per process, the roles and
+    the last-applied snapshot live in the database.
+    """
+    global _navigation_presets
+    if _navigation_presets is None:
+        _navigation_presets = load_navigation_presets()
+    return NavigationPresetsManager(settings_manager, presets=_navigation_presets)
+
 
 def get_auth_manager(request: Request) -> AuthorizationManager:
     manager = getattr(request.app.state, "authorization_manager", None) # Corrected attribute name
@@ -186,7 +208,14 @@ def get_change_log_manager(request: Request) -> ChangeLogManager:
         logger.info("Initialized ChangeLogManager and stored on app.state.change_log_manager")
     return manager
 
-# Add getters for Compliance, Estate, MDM, Security, Entitlements, Catalog Commander managers when they are added
+def get_estate_manager(request: Request) -> EstateManager:
+    manager = getattr(request.app.state, 'estate_manager', None)
+    if not manager:
+        logger.critical("EstateManager not found in application state!")
+        raise HTTPException(status_code=503, detail="Estate service not configured.")
+    return manager
+
+# Add getters for Compliance, MDM, Security, Entitlements, Catalog Commander managers when they are added
 
 def get_assets_manager(request: Request) -> AssetsManager:
     manager = getattr(request.app.state, 'assets_manager', None)
@@ -194,6 +223,10 @@ def get_assets_manager(request: Request) -> AssetsManager:
         logger.critical("AssetsManager not found in application state!")
         raise HTTPException(status_code=503, detail="Assets service not configured.")
     return manager
+
+def get_costs_manager() -> CostsManager:
+    """The costs routes' manager (stateless: a new one per request)."""
+    return CostsManager()
 
 def get_business_roles_manager(request: Request) -> BusinessRolesManager:
     manager = getattr(request.app.state, 'business_roles_manager', None)

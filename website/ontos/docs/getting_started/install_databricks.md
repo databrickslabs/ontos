@@ -35,7 +35,7 @@ To configure a new Lakebase instance that Ontos will use, refer to the process d
 | -------- | -------- | -------- |
 | SQL Warehouse    | DBSQL instance resource from the workspace. The value is mapped to the environment variable *DATABRICKS_WAREHOUSE_ID* | sql-warehouse   |
 | Database    | Lakebase PostgreSQL instance resource. The value is mapped to the environment variable *POSTGRES_HOST*   | database   |
-| Serving endpoint    | Foundation model serving endpoint. The value is mapped to the environment variable *LLM_ENDPOINT*   | serving-endpoint  |
+| Unity Gateway model service    | Model service for the AI features, *Can execute* (e.g. `system.ai.claude-sonnet-4-5`). The value is mapped to the environment variable *LLM_ENDPOINT*   | model-service  |
 
 :::warning
 
@@ -43,7 +43,8 @@ Make sure the parameter **PGSCHEMA** on the `app.yml` file corresponds to your L
 
 :::
 
-   6. Click on _Create App_ and review deployment in the app main page
+   6. Under *User authorization*, add the scopes listed in `src/manifest.yaml` (including `ai-gateway`, used to call the model service as the signed-in user, e.g. for ontology generation). See [AI Features (Unity Gateway)](https://github.com/databrickslabs/ontos/blob/development/CONFIGURING.md#ai-features-unity-gateway) for grants and for migrating an app that uses a serving endpoint.
+   7. Click on _Create App_ and review deployment in the app main page
 
 ![Create app](../assets/create_app.gif)
 
@@ -65,6 +66,20 @@ For a full reference and purpose of each environment configuration variable, ref
    5. Once the Deployment is complete, your application will be Available and Running on the URL shown in the Overview app page. 
 
 ![Configure app](../assets/app_config.gif)
+
+### Advanced: shipping a prebuilt frontend {#dbsetup_prebuilt}
+
+By default the Databricks Apps builder runs the frontend build (`npm ci` + `vite build`) via `src/scripts/build_static.sh`. In constrained environments that build can exceed the Apps build-time deadline. You can instead build the frontend locally and ship the bundle:
+
+1. Build the frontend locally so that `src/backend/static` contains the compiled assets (including `index.html`) — e.g. run `src/scripts/build_static.sh` on your machine.
+2. Make the skip an **explicit** choice, so a normal deploy still rebuilds:
+   - set `SKIP_FRONTEND_BUILD=1` in `app.yaml`, **or**
+   - write an empty marker file at `src/backend/static/.prebuilt`.
+3. Upload `src/backend/static` into the app's source folder in the workspace.
+
+:::warning
+`src/backend/static` is in `.gitignore`, and both `databricks sync` and bundle deploys skip gitignored files — so the prebuilt bundle will **not** reach the builder through the normal Git-folder or bundle flow. You must copy `src/backend/static` into the deployed source folder yourself (for example via the workspace file browser). If the skip is requested but `index.html` is missing, the build fails rather than starting an app with no UI.
+:::
 
 ## Next Steps
 

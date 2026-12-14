@@ -6,80 +6,99 @@ Tools for searching, creating, updating, and deleting data domains.
 
 from typing import Any, Dict, List, Optional
 from uuid import UUID
+from src.common.features import FeatureAccessLevel
 
 from src.common.logging import get_logger
-from src.tools.base import BaseTool, ToolContext, ToolResult
+from src.tools import read_access
+from src.tools.base import ANY_CALLER, BaseTool, ToolContext, ToolResult, tool_failure
 
 logger = get_logger(__name__)
 
 
+def _commit_earlier_work(ctx: ToolContext) -> None:
+    """Commit what earlier tool calls of this request left pending, before a domain write.
+
+    The chat and MCP requests share one session across their tool calls, and some
+    tools leave their (reported as done) writes for the commit at the end of the
+    request. A failed domain write rolls back to release the hierarchy lock: done
+    first, the rollback drops only this tool's own work.
+    """
+    ctx.db.commit()
+
+
 class SearchDomainsTool(BaseTool):
-    """Search for data domains by name or description."""
-    
+    """Search for data domains via the shared, tokenized search index."""
+
     name = "search_domains"
+    alternative_scopes = ("search:read",)  # #1871
     category = "organization"
-    description = "Search for data domains by name or description. Returns matching domains with their hierarchy information."
+    description = (
+        "Search data domains by name or description. Use FEW BROAD terms, not full "
+        "sentences — each term is matched independently and results are ranked by "
+        "relevance. Leave 'query' empty (or '*') to list domains; the response is always "
+        "paginated and includes 'total_count' and 'has_more'. Page with 'offset' instead "
+        "of broadening the query."
+    )
     parameters = {
         "query": {
             "type": "string",
-            "description": "Search query for domains (e.g., 'customer', 'finance')"
+            "description": "Search terms (e.g., 'customer', 'finance'). Empty or '*' lists all domains."
+        },
+        "limit": {
+            "type": "integer",
+            "description": "Max results to return (default: 25, max: 100)."
+        },
+        "offset": {
+            "type": "integer",
+            "description": "Number of results to skip for pagination (default: 0)."
         }
     }
     required_params = ["query"]
     required_scope = "domains:read"
-    
+    required_permission = ANY_CALLER
+
     async def execute(
         self,
         ctx: ToolContext,
-        query: str
+        query: str = "",
+        limit: int = 25,
+        offset: int = 0,
     ) -> ToolResult:
-        """Search for data domains."""
-        logger.info(f"[search_domains] Starting - query='{query}'")
-        
+        """Search data domains over the shared in-memory index."""
+        logger.info(f"[search_domains] Starting - query='{query}', limit={limit}, offset={offset}")
+
+        if not ctx.search_manager:
+            logger.warning("[search_domains] FAILED: search_manager is None")
+            return ToolResult(success=False, error="Search not available", data={"domains": []})
+
         try:
-            from src.db_models.data_domains import DataDomain
-            
-            domains_db = ctx.db.query(DataDomain).limit(500).all()
-            logger.debug(f"[search_domains] Found {len(domains_db)} total domains in database")
-            
-            if not domains_db:
-                return ToolResult(
-                    success=True,
-                    data={"domains": [], "total_found": 0, "message": "No data domains found"}
-                )
-            
-            query_lower = query.lower() if query and query != '*' else ''
-            filtered = []
-            
-            for d in domains_db:
-                if not query_lower:
-                    include = True
-                else:
-                    name_match = query_lower in (d.name or "").lower()
-                    desc_match = query_lower in (d.description or "").lower()
-                    include = name_match or desc_match
-                
-                if include:
-                    filtered.append({
-                        "id": str(d.id),
-                        "name": d.name,
-                        "description": d.description,
-                        "parent_id": str(d.parent_id) if d.parent_id else None,
-                        "created_at": d.created_at.isoformat() if d.created_at else None
-                    })
-            
-            logger.info(f"[search_domains] SUCCESS: Found {len(filtered)} matching domains")
+            data = ctx.search_manager.query_index(
+                query,
+                type_filter="data-domain",
+                limit=limit,
+                offset=offset,
+                # No domains without Read-only on data-domains, as GET /api/data-domains.
+                allowed_features=read_access.allowed_features(ctx),
+            )
+            logger.info(
+                f"[search_domains] SUCCESS: returned {data['returned']} of "
+                f"{data['total_count']} matching domains"
+            )
             return ToolResult(
                 success=True,
                 data={
-                    "domains": filtered[:20],
-                    "total_found": len(filtered)
-                }
+                    "domains": data["results"],
+                    "total_found": data["total_count"],
+                    "returned": data["returned"],
+                    "offset": data["offset"],
+                    "limit": data["limit"],
+                    "has_more": data["has_more"],
+                    "query": query,
+                },
             )
-            
+
         except Exception as e:
-            logger.error(f"[search_domains] FAILED: {type(e).__name__}: {e}", exc_info=True)
-            return ToolResult(success=False, error=f"{type(e).__name__}: {str(e)}", data={"domains": []})
+            return ToolResult(success=False, **tool_failure("search_domains", e), data={"domains": []})
 
 
 class GetDomainTool(BaseTool):
@@ -96,6 +115,7 @@ class GetDomainTool(BaseTool):
     }
     required_params = ["domain_id"]
     required_scope = "domains:read"
+    required_permission = ANY_CALLER
     
     async def execute(
         self,
@@ -104,7 +124,13 @@ class GetDomainTool(BaseTool):
     ) -> ToolResult:
         """Get a data domain by ID."""
         logger.info(f"[get_domain] Starting - domain_id={domain_id}")
-        
+        not_found = ToolResult(success=False, error=f"Data domain '{domain_id}' not found")
+        hidden = read_access.without_read_level(
+            ctx, self.name, read_access.DOMAINS_FEATURE, not_found, domain_id
+        )
+        if hidden:
+            return hidden
+
         try:
             from src.db_models.data_domains import DataDomain
             
@@ -140,8 +166,7 @@ class GetDomainTool(BaseTool):
             )
             
         except Exception as e:
-            logger.error(f"[get_domain] FAILED: {type(e).__name__}: {e}", exc_info=True)
-            return ToolResult(success=False, error=f"{type(e).__name__}: {str(e)}")
+            return ToolResult(success=False, **tool_failure("get_domain", e))
 
 
 class CreateDomainTool(BaseTool):
@@ -166,6 +191,7 @@ class CreateDomainTool(BaseTool):
     }
     required_params = ["name"]
     required_scope = "domains:write"
+    required_permission = ("data-domains", FeatureAccessLevel.READ_WRITE)
     
     async def execute(
         self,
@@ -183,6 +209,7 @@ class CreateDomainTool(BaseTool):
             from src.controller.data_domains_manager import DataDomainManager
             
             manager = DataDomainManager(repository=data_domain_repo)
+            _commit_earlier_work(ctx)
             
             domain_create = DataDomainCreate(
                 name=name,
@@ -212,8 +239,9 @@ class CreateDomainTool(BaseTool):
             )
             
         except Exception as e:
-            logger.error(f"[create_domain] FAILED: {type(e).__name__}: {e}", exc_info=True)
-            return ToolResult(success=False, error=f"{type(e).__name__}: {str(e)}")
+            # Only this tool's work is pending: drop it and release the hierarchy lock
+            ctx.db.rollback()
+            return ToolResult(success=False, **tool_failure("create_domain", e))
 
 
 class UpdateDomainTool(BaseTool):
@@ -242,6 +270,7 @@ class UpdateDomainTool(BaseTool):
     }
     required_params = ["domain_id"]
     required_scope = "domains:write"
+    required_permission = ("data-domains", FeatureAccessLevel.READ_WRITE)
     
     async def execute(
         self,
@@ -260,6 +289,7 @@ class UpdateDomainTool(BaseTool):
             from src.controller.data_domains_manager import DataDomainManager
             
             manager = DataDomainManager(repository=data_domain_repo)
+            _commit_earlier_work(ctx)
             
             update_data: Dict[str, Any] = {}
             if name is not None:
@@ -285,6 +315,7 @@ class UpdateDomainTool(BaseTool):
             )
             
             if not updated:
+                ctx.db.rollback()
                 return ToolResult(
                     success=False,
                     error=f"Domain '{domain_id}' not found"
@@ -305,8 +336,9 @@ class UpdateDomainTool(BaseTool):
             )
             
         except Exception as e:
-            logger.error(f"[update_domain] FAILED: {type(e).__name__}: {e}", exc_info=True)
-            return ToolResult(success=False, error=f"{type(e).__name__}: {str(e)}")
+            # Only this tool's work is pending: drop it and release the hierarchy lock
+            ctx.db.rollback()
+            return ToolResult(success=False, **tool_failure("update_domain", e))
 
 
 class DeleteDomainTool(BaseTool):
@@ -323,6 +355,7 @@ class DeleteDomainTool(BaseTool):
     }
     required_params = ["domain_id"]
     required_scope = "domains:write"
+    required_permission = ("data-domains", FeatureAccessLevel.ADMIN)
     
     async def execute(
         self,
@@ -337,6 +370,7 @@ class DeleteDomainTool(BaseTool):
             from src.controller.data_domains_manager import DataDomainManager
             
             manager = DataDomainManager(repository=data_domain_repo)
+            _commit_earlier_work(ctx)
             
             deleted = manager.delete_domain(
                 db=ctx.db,
@@ -345,6 +379,7 @@ class DeleteDomainTool(BaseTool):
             )
             
             if not deleted:
+                ctx.db.rollback()
                 return ToolResult(
                     success=False,
                     error=f"Domain '{domain_id}' not found or could not be deleted"
@@ -363,5 +398,6 @@ class DeleteDomainTool(BaseTool):
             )
             
         except Exception as e:
-            logger.error(f"[delete_domain] FAILED: {type(e).__name__}: {e}", exc_info=True)
-            return ToolResult(success=False, error=f"{type(e).__name__}: {str(e)}")
+            # Only this tool's work is pending: drop it and release the hierarchy lock
+            ctx.db.rollback()
+            return ToolResult(success=False, **tool_failure("delete_domain", e))

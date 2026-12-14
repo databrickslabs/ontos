@@ -2,7 +2,7 @@ import json
 import os
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Optional, List, Set, Any
+from typing import Optional, List, Set, Any, Literal
 from uuid import uuid4
 
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile, Depends, Request, Body, Query, BackgroundTasks
@@ -62,6 +62,7 @@ from src.common.authorization import has_feature_permission
 from src.common.manager_dependencies import get_auth_manager
 from src.controller.authorization_manager import AuthorizationManager
 from src.common.api_errors import CodedValueError
+from src.common.errors import ConflictError, NotFoundError
 from src.common.features import FeatureAccessLevel
 from src.common.lifecycle_status import check_status_unchanged
 from src.controller.lifecycle_fields import contract_status_audit, LifecycleFieldError
@@ -164,8 +165,8 @@ class ContractDriftCheckRequest(BaseModel):
 
 
 class ContractDriftAdoptRequest(ContractDriftCheckRequest):
-    mode: str = Field(..., description="'new_version' or 'in_place'")
-    bump_override: Optional[str] = Field(
+    mode: Literal["new_version", "in_place"] = Field(..., description="'new_version' or 'in_place'")
+    bump_override: Optional[Literal["major", "minor", "patch"]] = Field(
         None, description="Optional 'major'|'minor'|'patch'; may not weaken the required bump."
     )
 
@@ -210,6 +211,7 @@ async def check_contract_drift(
     db: DBSessionDep,
     audit_manager: AuditManagerDep,
     current_user: AuditCurrentUserDep,
+    _contract: DataContractDb = Depends(readable_contract),
     manager: DataContractsManager = Depends(get_data_contracts_manager),
     _: bool = Depends(PermissionChecker('data-contracts', FeatureAccessLevel.READ_ONLY)),
 ):
@@ -224,7 +226,7 @@ async def check_contract_drift(
         raise HTTPException(status_code=400, detail="No asset_fqn provided and none linked to the contract")
     schema_info = _fetch_live_schema_info(request, db, payload.connection_id, asset_fqn)
     try:
-        result = drift.analyze_contract_drift(db, contract_id, schema_info)
+        result = drift.analyze_contract_drift(db, contract_id, schema_info, asset_fqn=asset_fqn)
         return result
     except (ValueError, NotFoundError) as e:
         raise HTTPException(status_code=404, detail=str(e))
@@ -238,6 +240,7 @@ async def create_contract_drift_review(
     db: DBSessionDep,
     audit_manager: AuditManagerDep,
     current_user: AuditCurrentUserDep,
+    _contract: DataContractDb = Depends(readable_contract),
     manager: DataContractsManager = Depends(get_data_contracts_manager),
     reviews_manager: DataAssetReviewManagerDep = None,
     _: bool = Depends(PermissionChecker('data-contracts', FeatureAccessLevel.READ_WRITE)),
@@ -248,10 +251,10 @@ async def create_contract_drift_review(
     if not asset_fqn:
         raise HTTPException(status_code=400, detail="No asset_fqn provided and none linked to the contract")
     schema_info = _fetch_live_schema_info(request, db, payload.connection_id, asset_fqn)
-    analysis = drift.analyze_contract_drift(db, contract_id, schema_info)
+    analysis = drift.analyze_contract_drift(db, contract_id, schema_info, asset_fqn=asset_fqn)
     if analysis.get("version_bump", "none") == "none":
         return {"drift": False, "review_id": None, "analysis": analysis}
-    requester = current_user.username if current_user else "system"
+    requester = current_user.email if current_user else "system"
     review_id = drift.create_drift_review(
         db, contract_id, asset_fqn, analysis,
         reviewer_email=payload.reviewer_email, requester_email=requester,
@@ -267,10 +270,22 @@ async def adopt_contract_drift(
     db: DBSessionDep,
     audit_manager: AuditManagerDep,
     current_user: AuditCurrentUserDep,
+    _contract: DataContractDb = Depends(readable_contract),
     manager: DataContractsManager = Depends(get_data_contracts_manager),
     _: bool = Depends(PermissionChecker('data-contracts', FeatureAccessLevel.READ_WRITE)),
 ):
     """Adopt drifted schema as a new version or in place (severity-gated)."""
+    if _contract.project_id:
+        from src.controller.projects_manager import projects_manager
+        from src.common.config import get_settings
+        if not projects_manager.is_user_project_member(
+            db=db,
+            user_identifier=current_user.email,
+            user_groups=current_user.groups or [],
+            project_id=_contract.project_id,
+            settings=get_settings(),
+        ):
+            raise HTTPException(status_code=403, detail="You must be a member of the project to edit this contract")
     drift = _build_drift_manager(manager)
     asset_fqn = payload.asset_fqn or drift.find_linked_asset_fqn(db, contract_id)
     if not asset_fqn:
@@ -283,6 +298,7 @@ async def adopt_contract_drift(
             db, contract_id, schema_info,
             mode=payload.mode, bump_override=payload.bump_override,
             current_user=current_user.username if current_user else None,
+            asset_fqn=asset_fqn,
         )
         success = True
         details["version_bump"] = result.get("version_bump")

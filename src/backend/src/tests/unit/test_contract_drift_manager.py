@@ -24,7 +24,7 @@ def _contracts_manager():
 def _isolate_committed_contracts(db_session: Session):
     """Purge contracts after each test.
 
-    Adoption exercises ``clone_contract_for_new_version`` / ``replace_contract_schema``,
+    Adoption exercises ``clone_contract_for_new_version`` / ``apply_schema_drift``,
     which call ``db.commit()`` internally. That commits the shared in-memory
     connection's outer transaction, so the session-fixture's rollback no longer
     undoes rows created here — they would otherwise leak into later tests in the
@@ -66,12 +66,11 @@ def _schema_info(columns, primary_key=None):
     return SimpleNamespace(columns=columns, primary_key=primary_key or [], foreign_keys=[])
 
 
-@pytest.fixture
-def contract_with_schema(db_session: Session):
+def _make_contract(db_session: Session, status: str = "active", extra_objects=None):
     """A 1.0.0 contract with an 'orders' table: id (required), amount."""
     cm = _contracts_manager()
     cid = str(uuid.uuid4())
-    db_session.add(DataContractDb(id=cid, name="orders", version="1.0.0", status="active"))
+    db_session.add(DataContractDb(id=cid, name="orders", version="1.0.0", status=status))
     db_session.commit()
     cm._create_schema_objects(db_session, cid, [
         {
@@ -79,12 +78,23 @@ def contract_with_schema(db_session: Session):
             "properties": [
                 {"name": "id", "logicalType": "string", "required": True,
                  "primaryKey": True, "primaryKeyPosition": 0},
-                {"name": "amount", "logicalType": "number", "required": False},
+                {"name": "amount", "logicalType": "number", "required": False,
+                 "description": "Order total", "classification": "confidential"},
             ],
         }
-    ])
+    ] + list(extra_objects or []))
     db_session.commit()
     return cid
+
+
+@pytest.fixture
+def contract_with_schema(db_session: Session):
+    return _make_contract(db_session)
+
+
+@pytest.fixture
+def draft_contract(db_session: Session):
+    return _make_contract(db_session, status="draft")
 
 
 class TestDriftDetection:
@@ -144,7 +154,8 @@ class TestDriftAdoption:
         )
         assert {p.name for p in new_props} == {"id", "amount", "currency"}
 
-    def test_in_place_adoption_for_non_breaking(self, db_session, contract_with_schema):
+    def test_in_place_adoption_for_non_breaking(self, db_session, draft_contract):
+        contract_with_schema = draft_contract
         cm = _contracts_manager()
         drift = ContractDriftManager(cm)
         si = _schema_info(
@@ -271,3 +282,93 @@ class TestDriftReviewCreation:
             reviewer_email="s@example.com", requester_email="sys@example.com",
         )
         assert rid is None
+
+
+def _props(db_session, contract_id):
+    return {
+        p.name: p
+        for p in db_session.query(SchemaPropertyDb)
+        .join(SchemaObjectDb, SchemaPropertyDb.object_id == SchemaObjectDb.id)
+        .filter(SchemaObjectDb.contract_id == contract_id)
+        .all()
+    }
+
+
+_ADDED_CURRENCY = _schema_info(
+    [_col("id", "string", nullable=False), _col("amount", "number"), _col("currency", "string")],
+    primary_key=["id"],
+)
+
+
+class TestDriftKeepsCuratedSchema:
+    def test_in_place_refused_past_draft(self, db_session, contract_with_schema):
+        drift = ContractDriftManager(_contracts_manager())
+        with pytest.raises(ConflictError, match="versioned"):
+            drift.adopt_drift(
+                db_session, contract_with_schema, _ADDED_CURRENCY, mode=DriftAdoptionMode.IN_PLACE
+            )
+
+    def test_in_place_keeps_property_rows_and_curated_fields(self, db_session, draft_contract):
+        before = _props(db_session, draft_contract)
+        drift = ContractDriftManager(_contracts_manager())
+        drift.adopt_drift(db_session, draft_contract, _ADDED_CURRENCY, mode=DriftAdoptionMode.IN_PLACE)
+        db_session.commit()
+        after = _props(db_session, draft_contract)
+        assert set(after) == {"id", "amount", "currency"}
+        assert after["amount"].id == before["amount"].id
+        assert after["amount"].description == "Order total"
+        assert after["amount"].classification == "confidential"
+
+    def test_new_version_keeps_curated_fields(self, db_session, contract_with_schema):
+        drift = ContractDriftManager(_contracts_manager())
+        out = drift.adopt_drift(
+            db_session, contract_with_schema, _ADDED_CURRENCY, mode=DriftAdoptionMode.NEW_VERSION
+        )
+        db_session.commit()
+        props = _props(db_session, out["contract_id"])
+        assert set(props) == {"id", "amount", "currency"}
+        assert props["amount"].description == "Order total"
+
+    def test_curated_fields_are_not_reported_as_drift(self, db_session, contract_with_schema):
+        drift = ContractDriftManager(_contracts_manager())
+        same = _schema_info(
+            [_col("id", "string", nullable=False), _col("amount", "number")], primary_key=["id"]
+        )
+        assert drift.analyze_contract_drift(db_session, contract_with_schema, same)["version_bump"] == "none"
+
+    def test_other_schema_objects_are_left_alone(self, db_session):
+        cid = _make_contract(db_session, status="draft", extra_objects=[
+            {"name": "customers", "properties": [{"name": "cid", "logicalType": "string", "required": True}]},
+        ])
+        drift = ContractDriftManager(_contracts_manager())
+        analysis = drift.analyze_contract_drift(
+            db_session, cid, _ADDED_CURRENCY, asset_fqn="main.sales.orders"
+        )
+        assert analysis["version_bump"] == "minor"
+        drift.adopt_drift(
+            db_session, cid, _ADDED_CURRENCY, mode=DriftAdoptionMode.IN_PLACE, asset_fqn="main.sales.orders"
+        )
+        db_session.commit()
+        assert {"cid", "id", "amount", "currency"} == set(_props(db_session, cid))
+
+    def test_finds_asset_linked_by_entity_relationship(self, db_session, contract_with_schema):
+        from src.db_models.entity_relationships import EntityRelationshipDb
+        from src.db_models.assets import AssetDb, AssetTypeDb
+
+        asset_type = db_session.query(AssetTypeDb).filter(AssetTypeDb.name == "Table").first()
+        if not asset_type:
+            asset_type = AssetTypeDb(name="Table")
+            db_session.add(asset_type)
+            db_session.flush()
+        asset = AssetDb(name="orders", asset_type_id=asset_type.id, platform="databricks",
+                        location=f"main.sales.orders_{uuid.uuid4().hex[:6]}")
+        db_session.add(asset)
+        db_session.flush()
+        db_session.add(EntityRelationshipDb(
+            source_type="Table", source_id=str(asset.id),
+            target_type="DataContract", target_id=contract_with_schema,
+            relationship_type="implementsContract",
+        ))
+        db_session.flush()
+        drift = ContractDriftManager(_contracts_manager())
+        assert drift.find_linked_asset_fqn(db_session, contract_with_schema) == asset.location

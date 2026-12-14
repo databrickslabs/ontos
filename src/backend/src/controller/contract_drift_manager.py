@@ -52,6 +52,7 @@ class ContractDriftManager:
         db: Session,
         contract_id: str,
         schema_info: Any,
+        asset_fqn: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Compare a contract against a live asset ``SchemaInfo``.
 
@@ -64,7 +65,9 @@ class ContractDriftManager:
             raise NotFoundError(f"Contract not found: {contract_id}")
 
         current = self._contracts.build_odcs_from_db(contract, db)
-        candidate = self._contracts.build_candidate_odcs_from_schema_info(contract, schema_info, db)
+        candidate = self._contracts.build_candidate_odcs_from_schema_info(
+            contract, schema_info, db, asset_fqn=asset_fqn
+        )
         return self._contracts.compare_contracts(current, candidate)
 
     def find_linked_asset_fqn(self, db: Session, contract_id: str) -> Optional[str]:
@@ -73,7 +76,7 @@ class ContractDriftManager:
             db.query(EntityRelationshipDb)
             .filter(
                 EntityRelationshipDb.target_id == contract_id,
-                EntityRelationshipDb.target_type == "data_contract",
+                EntityRelationshipDb.target_type == "DataContract",
                 EntityRelationshipDb.relationship_type.in_(_CONTRACT_ASSET_REL_TYPES),
             )
             .first()
@@ -188,6 +191,7 @@ class ContractDriftManager:
         mode: str,
         bump_override: Optional[str] = None,
         current_user: Optional[str] = None,
+        asset_fqn: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Adopt drifted schema into the contract.
 
@@ -195,13 +199,18 @@ class ContractDriftManager:
           drifted schema to the clone (status draft).
         - ``in_place``: replace the existing contract's schema and bump its version.
           Rejected when the diff is breaking (major) — breaking changes must go to
-          a new version so existing consumers are not silently broken.
+          a new version so existing consumers are not silently broken — and when
+          the contract's lifecycle stage requires versioning (past draft), the
+          same rule the contract update route applies.
+
+        Either way the drift is applied to the existing property rows, so curated
+        property metadata and everything keyed by property id is kept.
         """
         contract = data_contract_repo.get_with_all(db, id=contract_id)
         if not contract:
             raise NotFoundError(f"Contract not found: {contract_id}")
 
-        analysis = self.analyze_contract_drift(db, contract_id, schema_info)
+        analysis = self.analyze_contract_drift(db, contract_id, schema_info, asset_fqn=asset_fqn)
         if analysis.get("version_bump", "none") == "none":
             raise ConflictError("No drift detected; nothing to adopt.")
 
@@ -210,9 +219,16 @@ class ContractDriftManager:
             raise ConflictError(
                 "Breaking changes cannot be adopted in place; create a new version."
             )
+        if mode == DriftAdoptionMode.IN_PLACE:
+            from src.controller.lifecycle_service import lifecycle_service
+
+            if contract.status and not lifecycle_service.editable_in_place(db, "data_contract", contract):
+                raise ConflictError(
+                    f"A contract in status '{contract.status}' is versioned, not edited in place; "
+                    "adopt the drift as a new version."
+                )
 
         bump = self._resolve_bump(analysis, bump_override)
-        candidate_odcs = self._contracts.build_candidate_odcs_from_schema_info(contract, schema_info, db)
         summary = analysis.get("summary") or "Adopted schema drift from source catalog"
 
         if mode == DriftAdoptionMode.NEW_VERSION:
@@ -226,10 +242,11 @@ class ContractDriftManager:
                 change_summary=summary,
                 current_user=current_user,
             )
-            self._contracts.replace_contract_schema(
+            self._contracts.apply_schema_drift(
                 db,
                 contract_id=new_contract.id,
-                schema_data=candidate_odcs.get("schema", []),
+                schema_info=schema_info,
+                asset_fqn=asset_fqn,
                 change_summary=summary,
                 current_user=current_user,
             )
@@ -243,10 +260,11 @@ class ContractDriftManager:
 
         if mode == DriftAdoptionMode.IN_PLACE:
             new_version = self._contracts._calculate_next_version(contract.version, bump)
-            self._contracts.replace_contract_schema(
+            self._contracts.apply_schema_drift(
                 db,
                 contract_id=contract_id,
-                schema_data=candidate_odcs.get("schema", []),
+                schema_info=schema_info,
+                asset_fqn=asset_fqn,
                 new_version=new_version,
                 change_summary=summary,
                 current_user=current_user,

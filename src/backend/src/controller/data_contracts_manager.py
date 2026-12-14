@@ -1828,94 +1828,159 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
 
         return odcs
 
+    # Property fields owned by the catalog: drift adoption takes these from the
+    # live schema and leaves everything a steward curated untouched.
+    _DRIFT_CATALOG_FIELDS = ("logicalType", "physicalType", "required", "primaryKey", "primaryKeyPosition")
+
+    @staticmethod
+    def _drift_columns(schema_info: Any) -> List[Dict[str, Any]]:
+        """The live columns of a connector ``SchemaInfo`` as ODCS property fields."""
+        pk_names = list(getattr(schema_info, "primary_key", None) or [])
+        pk_position = {name: idx for idx, name in enumerate(pk_names)}
+        columns: List[Dict[str, Any]] = []
+        for col in list(getattr(schema_info, "columns", None) or []):
+            name = getattr(col, "name", None)
+            if not name:
+                continue
+            fields: Dict[str, Any] = {"name": name}
+            logical = getattr(col, "logical_type", None)
+            physical = getattr(col, "data_type", None)
+            if logical:
+                fields["logicalType"] = logical
+            if physical:
+                fields["physicalType"] = physical
+            # A non-nullable column is treated as required (ODCS semantics).
+            fields["required"] = not bool(getattr(col, "nullable", True))
+            fields["primaryKey"] = name in pk_position
+            fields["primaryKeyPosition"] = pk_position.get(name, -1)
+            columns.append(fields)
+        return columns
+
+    @staticmethod
+    def _drift_target_index(names: List[tuple], asset_fqn: Optional[str]) -> Optional[int]:
+        """Index of the schema object that describes the asset.
+
+        ``names`` holds ``(name, physical_name)`` per schema object. Matches the
+        physical name to the FQN, then either name to the table name; else the
+        object whose name sorts first (schema objects are stored unordered, and
+        the ODCS build and the row update must pick the same one). None when the
+        contract has no schema objects.
+        """
+        if not names:
+            return None
+        if asset_fqn:
+            table = asset_fqn.rsplit(".", 1)[-1].lower()
+            for idx, (_, physical) in enumerate(names):
+                if physical and physical.lower() == asset_fqn.lower():
+                    return idx
+            for idx, (name, physical) in enumerate(names):
+                if (name or "").lower() == table or (physical or "").rsplit(".", 1)[-1].lower() == table:
+                    return idx
+        return min(range(len(names)), key=lambda i: ((names[i][0] or ""), (names[i][1] or "")))
+
     def build_candidate_odcs_from_schema_info(
         self,
         contract_db: DataContractDb,
         schema_info: Any,
         db_session=None,
+        asset_fqn: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Build an ODCS-shaped candidate contract from a live asset's schema.
 
-        Produces the same aliased dict shape that ``build_odcs_from_db`` emits and
-        that ``ContractChangeAnalyzer`` consumes, but with the schema/properties
-        taken from a connector ``SchemaInfo`` (columns + PK/FK) instead of the
-        stored contract. This lets drift detection diff the *current catalog
-        state* against the governing contract.
-
-        Non-schema metadata (version, status, descriptions, domains) is carried
-        over from ``contract_db`` unchanged so the analyzer attributes differences
-        to the schema alone, not to metadata churn.
+        Starts from the contract's own ODCS (``build_odcs_from_db``), so metadata
+        and other schema objects match, and changes only the schema object that
+        describes the asset: its properties follow the live columns, with the
+        catalog-owned fields taken from the catalog and every curated field
+        (description, classification, quality, tags...) kept. The analyzer then
+        attributes differences to real catalog drift alone.
         """
-        # Start from the contract's own ODCS so metadata matches; then replace
-        # the schema section with what the live asset reports.
-        odcs = self.build_odcs_from_db(contract_db, db_session)
+        import copy
 
-        columns = list(getattr(schema_info, "columns", None) or [])
-        pk_names = list(getattr(schema_info, "primary_key", None) or [])
-        pk_position = {name: idx for idx, name in enumerate(pk_names)}
+        odcs = self.build_odcs_from_db(contract_db, db_session)
+        schema = list(odcs.get("schema") or [])
+        objects = [o for o in schema if isinstance(o, dict)]
+        idx = self._drift_target_index(
+            [(o.get("name"), o.get("physicalName")) for o in objects], asset_fqn
+        )
+        if idx is None:
+            objects = [{"name": contract_db.name, "properties": []}]
+            idx = 0
+        target = copy.deepcopy(objects[idx])
+        existing = {p.get("name"): p for p in (target.get("properties") or []) if isinstance(p, dict)}
 
         properties: List[Dict[str, Any]] = []
-        for col in columns:
-            name = getattr(col, "name", None)
-            if not name:
-                continue
-            prop: Dict[str, Any] = {"name": name}
-            logical = getattr(col, "logical_type", None)
-            physical = getattr(col, "data_type", None)
-            if logical:
-                prop["logicalType"] = logical
-            if physical:
-                prop["physicalType"] = physical
-            # A non-nullable column is treated as required (ODCS semantics).
-            nullable = getattr(col, "nullable", True)
-            prop["required"] = not bool(nullable)
-            if name in pk_position:
-                prop["primaryKey"] = True
-                prop["primaryKeyPosition"] = pk_position[name]
-            else:
-                prop["primaryKey"] = False
-                prop["primaryKeyPosition"] = -1
+        for live in self._drift_columns(schema_info):
+            prop = copy.deepcopy(existing.get(live["name"], {"name": live["name"]}))
+            for field in self._DRIFT_CATALOG_FIELDS:
+                if field in live:
+                    prop[field] = live[field]
+                else:
+                    prop.pop(field, None)
             properties.append(prop)
-
-        # Preserve the existing schema object name(s) so the analyzer compares
-        # like-for-like; fall back to the contract name when none exist.
-        schema_name = None
-        existing_schema = odcs.get("schema") or []
-        if existing_schema and isinstance(existing_schema[0], dict):
-            schema_name = existing_schema[0].get("name")
-        schema_name = schema_name or contract_db.name
-
-        odcs["schema"] = [{"name": schema_name, "properties": properties}]
+        target["properties"] = properties
+        objects[idx] = target
+        odcs["schema"] = objects
         return odcs
 
-    def replace_contract_schema(
+    def apply_schema_drift(
         self,
         db,
         contract_id: str,
-        schema_data: List,
+        schema_info: Any,
+        asset_fqn: Optional[str] = None,
         new_version: Optional[str] = None,
         change_summary: Optional[str] = None,
         current_user: Optional[str] = None,
     ) -> DataContractDb:
-        """Replace a contract's schema objects in place from ODCS schema data.
+        """Apply a live asset's schema to the contract's matching schema object.
 
-        Deletes the contract's existing schema objects (properties/relationships
-        cascade) and recreates them via ``_create_schema_objects``. Optionally
-        bumps the version and records a change summary. Used by in-place drift
-        adoption; the caller is responsible for the in-place-vs-new-version policy.
+        Updates the existing property rows rather than recreating them, so their
+        ids, quality checks, authoritative definitions, custom properties and the
+        semantic links and comments keyed by property id survive. Matched columns
+        get the catalog-owned fields, new columns are added, and dropped columns
+        are removed. Other schema objects are untouched. The caller owns the
+        in-place-vs-new-version policy.
         """
         contract = data_contract_repo.get(db, id=contract_id)
         if not contract:
             raise ValueError("Contract not found")
 
-        # Remove existing schema objects; FK cascade removes properties, property
-        # relationships, and quality checks tied to them.
-        db.query(SchemaObjectDb).filter(SchemaObjectDb.contract_id == contract_id).delete(
-            synchronize_session=False
+        objects = (
+            db.query(SchemaObjectDb)
+            .filter(SchemaObjectDb.contract_id == contract_id)
+            .all()
         )
-        db.flush()
+        idx = self._drift_target_index([(o.name, o.physical_name) for o in objects], asset_fqn)
+        if idx is None:
+            target = SchemaObjectDb(contract_id=contract_id, name=contract.name, logical_type="object")
+            db.add(target)
+            db.flush()
+        else:
+            target = objects[idx]
 
-        self._create_schema_objects(db, contract_id, schema_data, current_user)
+        top_level = (
+            db.query(SchemaPropertyDb)
+            .filter(SchemaPropertyDb.object_id == target.id, SchemaPropertyDb.parent_property_id.is_(None))
+            .all()
+        )
+        existing = {p.name: p for p in top_level}
+        live_columns = self._drift_columns(schema_info)
+        live_names = {c["name"] for c in live_columns}
+
+        for position, live in enumerate(live_columns):
+            prop = existing.get(live["name"])
+            if prop is None:
+                prop = SchemaPropertyDb(object_id=target.id, name=live["name"])
+                db.add(prop)
+            prop.logical_type = live.get("logicalType")
+            prop.physical_type = live.get("physicalType")
+            prop.required = live["required"]
+            prop.primary_key = live["primaryKey"]
+            prop.primary_key_position = live["primaryKeyPosition"]
+            prop.position = position
+        for name, prop in existing.items():
+            if name not in live_names:
+                db.delete(prop)
 
         if new_version:
             contract.version = new_version

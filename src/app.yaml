@@ -39,6 +39,10 @@ env:
 
   - name: "LLM_ENABLED"
     value: "True"
+  # Three-part name of the Unity Gateway model service (resource "model-service"),
+  # e.g. system.ai.claude-sonnet-4-5; calls go to <host>/ai-gateway/mlflow/v1.
+  # A legacy serving endpoint still works: replace the resource with a
+  # serving_endpoint one named "model-service" (deprecated, see CONFIGURING.md).
   - name: "LLM_ENDPOINT"
-    valueFrom: "serving-endpoint"
+    valueFrom: "model-service"
   

@@ -21,11 +21,14 @@ Usage:
 
 from typing import Any, Callable, Optional, TYPE_CHECKING
 
+from sqlalchemy.orm import Session
+
 from src.common.logging import get_logger
 
 if TYPE_CHECKING:
     from fastapi import BackgroundTasks
     from src.controller.delivery_service import DeliveryChangeType
+    from src.models.import_results import ImportDeliveryResult
 
 logger = get_logger(__name__)
 
@@ -97,6 +100,37 @@ class DeliveryMixin:
             logger.warning(f"Failed to queue delivery for {self.DELIVERY_ENTITY_TYPE}: {e}")
             return False
     
+    def _queue_delivery_after_commit(
+        self,
+        db: Session,
+        entity: Any,
+        change_type: 'DeliveryChangeType',
+        user: Optional[str] = None,
+        on_outcome: Optional[Callable[['ImportDeliveryResult'], None]] = None,
+    ) -> None:
+        """Queue a changed entity in the delivery outbox, in ``db``'s transaction, and
+        deliver it once that transaction commits (synchronously, best effort).
+
+        For callers that write in a transaction they don't commit themselves (an
+        import): delivering before the commit would leave a Unity Catalog change
+        or a Git file behind for an entity a rollback removes. A rollback of the
+        transaction, or of the savepoint the entity was queued in, drops its outbox
+        rows too. ``on_outcome`` gets the outcome of the attempt after the commit,
+        inside the ``commit()`` call (not when no delivery mode is active); what it
+        doesn't deliver, the outbox retries.
+        """
+        from src.controller import delivery_outbox_manager as outbox
+
+        entity_id = self._get_entity_id(entity)
+        row_ids = outbox.queue(
+            db, entity_type=self.DELIVERY_ENTITY_TYPE, entity_id=entity_id,
+            change_type=change_type, user=user,
+        )
+        outbox.deliver_after_commit(
+            db, row_ids, on_outcome,
+            entity_label=f"{self.DELIVERY_ENTITY_TYPE} {entity_id}",
+        )
+
     def _get_entity_id(self, entity: Any) -> str:
         """Extract ID from an entity.
         
@@ -132,4 +166,3 @@ class DeliveryMixin:
             user=user,
             background_tasks=background_tasks,
         )
-

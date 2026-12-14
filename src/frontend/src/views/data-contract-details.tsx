@@ -1,5 +1,8 @@
 import { useEffect, useState, useCallback, useMemo } from 'react'
+import { buildContractMetadataUpdate } from '@/lib/contract-metadata-payload'
+import { contractDomainErrorText } from '@/lib/contract-domain-error'
 import { useParams, useNavigate, useLocation } from 'react-router-dom'
+import DeprecationNotice from '@/components/common/deprecation-notice'
 import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
 import { Button } from '@/components/ui/button'
@@ -70,8 +73,10 @@ import PublicationScopeBadge from '@/components/common/publication-scope-badge'
 import { DirectCertifyDialog, DirectPublishDialog } from '@/components/common/direct-lifecycle-dialogs'
 import type { CertificationLevel, PublicationScope } from '@/types/lifecycle'
 import { userHasApprovalPrivilege } from '@/lib/permissions'
+import { contractActionVisibility } from '@/lib/action-visibility'
 import { ApprovalEntity } from '@/types/settings'
 import { apiErrorOf, statusChangeErrorText } from '@/lib/status-change-error'
+import { odcsApiVersionErrorText } from '@/lib/odcs-api-version-error'
 
 // Status-based editability constants
 // Only draft/proposed contracts can be edited in place
@@ -269,6 +274,9 @@ export default function DataContractDetails() {
   const [schemaProperties, setSchemaProperties] = useState<Record<string, SchemaProperty[]>>({})
   const [schemaPropTotal, setSchemaPropTotal] = useState<Record<string, number>>({})
   const [schemaPropPage, setSchemaPropPage] = useState<Record<string, number>>({})
+  // Bumped by clearSchemaCache, so the selected schema's columns reload even
+  // when the cache is cleared after the contract itself was reloaded
+  const [schemaCacheVersion, setSchemaCacheVersion] = useState(0)
   const [loadingSchemaProps, setLoadingSchemaProps] = useState(false)
   const PROPS_PAGE_SIZE = 50
 
@@ -309,7 +317,8 @@ export default function DataContractDetails() {
     ApprovalEntity.CONTRACTS,
     userInfo?.groups,
     availableRoles,
-    appliedRoleId
+    appliedRoleId,
+    userInfo?.email
   )
 
   // Computed properties for status-based editability
@@ -319,6 +328,14 @@ export default function DataContractDetails() {
   const isPersonalDraft = contract?.draftOwnerId != null
   // Contract is read-only if it's not editable and not a personal draft
   const isReadOnly = !canEditInPlace
+  // Header actions: status AND the caller's permission (#1730)
+  const contractActions = contractActionVisibility({
+    status: contract?.status,
+    canWrite: canWriteContracts,
+    canApprove: canApproveContractLifecycle,
+    canEditInPlace,
+    isPersonalDraft,
+  })
 
   // View mode state for filtering sections - initialize from localStorage
   const [viewMode, setViewMode] = useState<ViewMode>(() => {
@@ -756,7 +773,7 @@ export default function DataContractDetails() {
   // Fetch authoritative definitions for the currently selected schema only
   useEffect(() => {
     fetchSelectedSchemaAuthDefs()
-  }, [contract?.schema, selectedSchemaIndex])
+  }, [contract?.schema, selectedSchemaIndex, schemaCacheVersion])
 
   // Lazy-load properties and schema-level semantic links for the currently selected schema
   useEffect(() => {
@@ -770,7 +787,7 @@ export default function DataContractDetails() {
       fetchSchemaSemanticLinks(schema.name)
     }
     fetchPropertySemanticLinks(schema.name)
-  }, [contract?.schema, selectedSchemaIndex, fetchSchemaProperties, fetchSchemaSemanticLinks, fetchPropertySemanticLinks])
+  }, [contract?.schema, selectedSchemaIndex, schemaCacheVersion, fetchSchemaProperties, fetchSchemaSemanticLinks, fetchPropertySemanticLinks])
 
   // Poll for profiling updates while profiling is running
   useEffect(() => {
@@ -933,19 +950,7 @@ export default function DataContractDetails() {
     console.log('[DEBUG] handleUpdateMetadata called with payload.owner_team_id:', payload.owner_team_id)
     console.log('[DEBUG] Full payload:', JSON.stringify(payload, null, 2))
     try {
-      const updatePayload = {
-        name: payload.name,
-        version: payload.version,
-        status: payload.status,
-        owner_team_id: payload.owner_team_id,
-        project_id: payload.project_id,
-        tenant: payload.tenant,
-        domainId: payload.domainId,
-        descriptionUsage: payload.description?.usage,
-        descriptionPurpose: payload.description?.purpose,
-        descriptionLimitations: payload.description?.limitations,
-        tags: payload.tags || [],
-      }
+      const updatePayload = buildContractMetadataUpdate(payload)
       console.log('[DEBUG] Update payload owner_team_id:', updatePayload.owner_team_id)
       console.log('[DEBUG] Sending update request:', JSON.stringify(updatePayload, null, 2))
       
@@ -985,7 +990,9 @@ export default function DataContractDetails() {
 
       if (!res.ok) {
         const body = await res.json().catch(() => null)
-        throw new Error(statusChangeErrorText(
+        const versionError = odcsApiVersionErrorText(body, t)
+        if (versionError) throw new Error(versionError)
+        throw new Error(contractDomainErrorText(body, t) ?? statusChangeErrorText(
           apiErrorOf(body, t('data-contracts:detailsView.errors.updateFailed', 'Update failed')),
           t,
           'data-contracts',
@@ -1019,6 +1026,7 @@ export default function DataContractDetails() {
     setAllSchemaProperties({})
     setSchemaLinks({})
     setSchemaAuthDefs({})
+    setSchemaCacheVersion(v => v + 1)
   }
 
   // Schema CRUD handlers
@@ -1410,7 +1418,15 @@ export default function DataContractDetails() {
         }
       }
       
-      if (!res.ok) throw new Error(t('data-contracts:detailsView.errors.updateFailed', 'Update failed'))
+      if (!res.ok) {
+        // A coded refusal (a before_update gate's, a lifecycle check's) in the user's language
+        const body = await res.json().catch(() => null)
+        throw new Error(statusChangeErrorText(
+          apiErrorOf(body, t('data-contracts:detailsView.errors.updateFailed', 'Update failed')),
+          t,
+          'data-contracts',
+        ))
+      }
       await fetchDetails()
       if (showToast) {
         toast({ title: t('data-contracts:detailsView.toast.updatedTitle', 'Updated'), description: t('data-contracts:detailsView.toast.contractUpdated', 'Contract updated successfully.') })
@@ -1463,6 +1479,8 @@ export default function DataContractDetails() {
             required: p.required,
             description: p.description,
             partitioned: p.partitioned,
+            primaryKey: p.primaryKey,
+            primaryKeyPosition: p.primaryKeyPosition,
           })),
         }
         await handleAddSchema(newSchema)
@@ -1768,7 +1786,7 @@ export default function DataContractDetails() {
         </div>
         <div className="flex items-center gap-2">
           {/* Lifecycle actions */}
-          {contract && (['proposed','under_review'].includes((contract.status || '').toLowerCase())) && (
+          {contract && contractActions.approveReject && (
             <>
               <Button size="sm" variant="outline" onClick={handleApprove}>{t('data-contracts:detailsView.header.approve', 'Approve')}</Button>
               <Button size="sm" variant="destructive" onClick={handleReject}>{t('data-contracts:detailsView.header.reject', 'Reject')}</Button>
@@ -1822,25 +1840,25 @@ export default function DataContractDetails() {
             </>
           )}
           {/* Clone for editing (for active+ contracts) */}
-          {!canEditInPlace && !isPersonalDraft && (
+          {contractActions.cloneForEditing && (
             <Button variant="outline" onClick={handleCloneForEditing} size="sm">
               <CopyPlus className="mr-2 h-4 w-4" /> {t('data-contracts:detailsView.header.cloneForEditing', 'Clone for Editing')}
             </Button>
           )}
           {/* Create new version (for any contract) */}
-          {!isPersonalDraft && (
+          {contractActions.newVersion && (
             <Button variant="outline" onClick={handleCreateNewVersion} size="sm">
               <CopyPlus className="mr-2 h-4 w-4" /> {t('data-contracts:detailsView.header.createNewVersion', 'Create New Version')}
             </Button>
           )}
           {/* Edit metadata only if editable */}
-          {canEditInPlace && (
+          {contractActions.editMetadata && (
             <Button variant="outline" onClick={() => setIsBasicFormOpen(true)} size="sm">
               <Pencil className="mr-2 h-4 w-4" /> {t('data-contracts:detailsView.header.editMetadata', 'Edit Metadata')}
             </Button>
           )}
           <Button variant="outline" onClick={exportOdcs} size="sm"><Download className="mr-2 h-4 w-4" /> {t('data-contracts:detailsView.header.exportOdcs', 'Export ODCS')}</Button>
-          {canEditInPlace && (
+          {contractActions.delete && (
             <Button variant="destructive" onClick={handleDelete} size="sm"><Trash2 className="mr-2 h-4 w-4" /> {t('common:actions.delete', 'Delete')}</Button>
           )}
         </div>
@@ -1901,6 +1919,13 @@ export default function DataContractDetails() {
           </div>
         </CardHeader>
         <CardContent className="space-y-3">
+          <DeprecationNotice
+            entityType="data_contract"
+            status={contract.status}
+            reason={contract.deprecation_reason}
+            sunsetDate={contract.sunset_date}
+            replacementId={contract.replacement_contract_id}
+          />
           <div className="grid md:grid-cols-3 gap-x-6 gap-y-2">
             <div className="flex items-center gap-2">
               <Label className="text-xs text-muted-foreground min-w-[4rem]">{t('data-contracts:detailsView.metadata.version', 'Version')}:</Label>
@@ -3194,6 +3219,9 @@ export default function DataContractDetails() {
           owner_team_id: contract.owner_team_id,
           project_id: (contract as any).project_id,
           domain: contract.domainId,
+          // The full assignment, so a metadata edit keeps the additional domains
+          domainIds: contract.domainIds,
+          primaryDomainId: contract.primaryDomainId ?? contract.domainId ?? null,
           tenant: contract.tenant,
           descriptionUsage: contract.description?.usage,
           descriptionPurpose: contract.description?.purpose,
@@ -3208,6 +3236,7 @@ export default function DataContractDetails() {
         onOpenChange={setIsSchemaFormOpen}
         initial={schemaFormInitial}
         onSubmit={editingSchemaIndex !== null ? handleUpdateSchema : handleAddSchema}
+        apiVersion={contract?.apiVersion}
       />
 
       <QualityRuleFormDialog
@@ -3285,12 +3314,14 @@ export default function DataContractDetails() {
         isOpen={isInferFromCatalogOpen}
         onOpenChange={setIsInferFromCatalogOpen}
         onInfer={handleInferFromCatalog}
+        apiVersion={contract?.apiVersion}
       />
 
       <InferFromAssetDialog
         isOpen={isInferFromAssetOpen}
         onOpenChange={setIsInferFromAssetOpen}
         onInfer={handleInferFromAsset}
+        apiVersion={contract?.apiVersion}
       />
 
       {contract && (

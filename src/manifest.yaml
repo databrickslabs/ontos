@@ -10,10 +10,11 @@ resource_specs:
     description: "SQL warehouse for the app to query datasets"
     sql_warehouse_spec:
       permission: "CAN_USE"
-  - name: "serving-endpoint"
-    description: "LLM serving endpoint for Ask Ontos"
-    serving_endpoint_spec:
-      permission: "CAN_QUERY"
+  - name: "model-service"
+    description: "Unity Gateway model service for the AI features (e.g. system.ai.claude-sonnet-4-5)"
+    uc_securable_spec:
+      securable_type: "MODEL_SERVICE"
+      permission: "EXECUTE"
   - name: "volume"
     description: "Volume for the app to store files"
     uc_securable_spec:
@@ -21,6 +22,7 @@ resource_specs:
       permission: "WRITE_VOLUME"
 user_api_scopes:
   - "sql"
+  - "ai-gateway"
   - "serving.serving-endpoints"
   - "files.files"
   - "dashboards.genie"

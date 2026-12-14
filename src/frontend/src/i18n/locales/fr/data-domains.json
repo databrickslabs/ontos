@@ -67,6 +67,11 @@
     "discardDescription": "Vous avez des modifications non enregistrées qui seront perdues si vous fermez cette boîte de dialogue. Êtes-vous sûr de vouloir les abandonner ?",
     "continueEditing": "Continuer la modification",
     "discardChanges": "Abandonner les modifications",
+    "parentErrors": {
+      "notFound": "Le domaine parent sélectionné n'existe plus.",
+      "cycle": "Un domaine ne peut pas être son propre parent ni le parent d'un de ses ancêtres.",
+      "existingCycle": "Les domaines au-dessus du domaine parent sélectionné forment déjà une boucle. Déplacez d'abord l'un d'eux sous un autre parent."
+    },
     "toasts": {
       "updated": "Domaine mis à jour",
       "created": "Domaine créé",
@@ -132,19 +137,6 @@
       "primaryDomain": "Domaine principal",
       "additionalDomain": "Domaine additionnel",
       "noneAssigned": "Aucun affecté."
-    },
-    "linkedAssets": {
-      "title": "Actifs liés",
-      "description": "Actifs (produits de données, contrats, etc.) liés à ce domaine de données par des relations sémantiques.",
-      "empty": "Aucun actif lié trouvé",
-      "countBadge": "{{count}} au total",
-      "columns": {
-        "name": "Nom de l'actif",
-        "type": "Type",
-        "unknownType": "Inconnu",
-        "path": "Chemin",
-        "domain": "Domaine"
-      }
     }
   },
   "toasts": {

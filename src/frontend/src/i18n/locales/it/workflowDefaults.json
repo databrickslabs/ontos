@@ -93,6 +93,12 @@
     "publicationRequestReview": {
       "end": "Il workflow di pubblicazione non è riuscito"
     },
+    "conceptReviewRequest": {
+      "rejected": "La revisione del concetto non è stata approvata"
+    },
+    "metricViewChangeRequest": {
+      "rejected": "La richiesta di modifica della metric view è stata rifiutata"
+    },
     "metadataGenerationReview": {
       "rejected": "Le descrizioni generate sono state rifiutate",
       "notApplied": "Impossibile applicare le descrizioni approvate"
@@ -124,12 +130,15 @@
     "request-publish": "Richiedi pubblicazione",
     "request-status-change": "Richiedi modifica dello stato",
     "before-status-change-default": "Gate di modifica dello stato (predefinito)",
+    "owner-deprecation-notice": "Avviso di obsolescenza ai responsabili",
+    "owner-retirement-notice": "Avviso di ritiro ai responsabili",
     "on-publish-notification": "Notifica di pubblicazione",
     "on-unpublish-notification": "Notifica di ritiro della pubblicazione",
     "certification-request-review": "Revisione delle richieste di certificazione",
     "publication-request-review": "Revisione delle richieste di pubblicazione",
     "first-access-welcome": "Benvenuto: condizioni d'uso",
     "on-request-access-grant-permissions-reference": "Riferimento: concedi SELECT UC al richiedente (on_request_access)",
+    "metric-view-change-request": "Richiesta di modifica della metric view",
     "metadata-generation-review": "Revisione della generazione di metadati"
   }
 }

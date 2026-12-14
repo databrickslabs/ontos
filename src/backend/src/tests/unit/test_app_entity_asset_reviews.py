@@ -102,3 +102,35 @@ def test_the_admins_are_asked_once_when_the_role_already_includes_them(db_sessio
 
     assert reviewer is None
     assert [c.args[0] for c in from_role.call_args_list] == ['Data Steward', 'Admin']
+
+
+def test_the_review_step_adds_the_review_to_search(db_session):
+    search_manager = MagicMock()
+    managers = {'search_manager': search_manager, 'notifications_manager': MagicMock()}
+    handler = CreateAssetReviewStepHandler(db_session, {'reviewer_role': 'DataSteward'})
+
+    with patch('src.common.app_state.get_app_state_manager', side_effect=managers.get):
+        result = handler.execute(_context(
+            'data_product', str(uuid.uuid4()), 'Customer 360',
+            entity_data={'reviewer_email': 'steward@example.com'},
+        ))
+
+    assert result.passed, result.error
+    item, = search_manager.upsert_item.call_args.args
+    assert item.id == f"review::{result.data['review_id']}"
+    assert item.title == 'Review of Customer 360'
+
+
+def test_a_search_failure_does_not_fail_the_review_step(db_session):
+    search_manager = MagicMock()
+    search_manager.upsert_item.side_effect = RuntimeError('index unavailable')
+    handler = CreateAssetReviewStepHandler(db_session, {'reviewer_role': 'DataSteward'})
+
+    with patch('src.common.app_state.get_app_state_manager', side_effect={'search_manager': search_manager}.get):
+        result = handler.execute(_context(
+            'data_product', str(uuid.uuid4()), 'Customer 360',
+            entity_data={'reviewer_email': 'steward@example.com'},
+        ))
+
+    assert result.passed, result.error
+    assert db_session.get(DataAssetReviewRequestDb, result.data['review_id']) is not None

@@ -1,15 +1,43 @@
 {
+  "statusChangeDecision": {
+    "approvedTitle": "Changement de statut approuvé",
+    "approved": "Votre demande de changement de statut de '{{name}}' vers '{{toStatus}}' a été approuvée par '{{approver}}'.",
+    "approvedWithMessage": "Votre demande de changement de statut de '{{name}}' vers '{{toStatus}}' a été approuvée par '{{approver}}'.\n\nMessage de l'approbateur : {{message}}",
+    "deniedTitle": "Changement de statut refusé",
+    "denied": "Votre demande de changement de statut de '{{name}}' vers '{{toStatus}}' a été refusée par '{{approver}}'.",
+    "deniedWithMessage": "Votre demande de changement de statut de '{{name}}' vers '{{toStatus}}' a été refusée par '{{approver}}'.\n\nMessage de l'approbateur : {{message}}",
+    "clarificationTitle": "Changement de statut : précisions requises",
+    "clarification": "Votre demande de changement de statut de '{{name}}' vers '{{toStatus}}' nécessite des précisions de la part de '{{approver}}'.",
+    "clarificationWithMessage": "Votre demande de changement de statut de '{{name}}' vers '{{toStatus}}' nécessite des précisions de la part de '{{approver}}'.\n\nMessage de l'approbateur : {{message}}"
+  },
+  "metricViewDrift": {
+    "title": "Définition de la metric view modifiée",
+    "description": "La définition de la metric view {{fqn}} dans Unity Catalog ne correspond plus à sa référence dans Ontos."
+  },
   "statusChangeNotApplied": {
     "title": "Changement de statut non appliqué",
     "statusChanged": "La demande de changement du statut de « {{fromStatus}} » à « {{toStatus}} » a été approuvée, mais le statut est maintenant « {{currentStatus}} » : le changement n'a donc pas été appliqué. Refaites la demande si elle est toujours nécessaire.",
     "refused": "Votre demande de changement du statut en « {{toStatus}} » a été approuvée, mais le changement n'a pas pu être appliqué : {{reason}}",
     "reviewNotApplied": "La revue du produit de données a été décidée, mais le passage à « {{toStatus}} » n'a pas pu être appliqué : {{reason}}"
   },
+  "approvalOverdue": {
+    "approverTitle": "Approbation en retard",
+    "approverDescription_one": "L'approbation de '{{name}}' attend depuis plus de {{count}} jour. Décidez-la dans Mes actions.",
+    "approverDescription_other": "L'approbation de '{{name}}' attend depuis plus de {{count}} jours. Décidez-la dans Mes actions.",
+    "requesterTitle": "Votre demande est toujours en attente",
+    "requesterDescription_one": "Votre demande pour '{{name}}' attend une décision depuis plus de {{count}} jour. Les approbateurs ont été relancés.",
+    "requesterDescription_other": "Votre demande pour '{{name}}' attend une décision depuis plus de {{count}} jours. Les approbateurs ont été relancés."
+  },
   "contractStatusNotChanged": {
     "title": "Statut du contrat inchangé",
     "notUnderReview": "Votre décision de revue a été enregistrée, mais le contrat n'a pas été passé à « {{toStatus}} » : le contrat n'est pas en revue (statut « {{currentStatus}} »)",
     "notApplied": "Votre décision de revue a été enregistrée, mais le contrat n'a pas été passé à « {{toStatus}} » : {{reason}}",
     "requesterNotApplied": "La revue de votre contrat a été décidée, mais le contrat n'a pas été passé à « {{toStatus}} » : {{reason}}"
+  },
+  "deleteRefused": {
+    "notDeletable": "Cette notification attend une réponse et ne peut pas être ignorée.",
+    "accessDenied": "Vous ne pouvez supprimer que vos propres notifications.",
+    "generic": "La notification n'a pas pu être supprimée."
   },
   "ui": {
     "tooltip": "Notifications",
@@ -80,6 +108,14 @@
         "title": "Données personnelles détectées",
         "message": "Données personnelles potentielles détectées : {{entity_type}} « {{entity_name}} ». Veuillez les examiner."
       },
+      "entity_deprecated": {
+        "title": "Avis d'obsolescence",
+        "message": "{{entity_type}} « {{entity_name}} » a été marqué comme obsolète."
+      },
+      "entity_retired": {
+        "title": "Avis de retrait",
+        "message": "{{entity_type}} « {{entity_name}} » a été retiré."
+      },
       "default": {
         "title": "Notification de workflow",
         "message": "Notification de workflow pour {{entity_name}}"
@@ -122,9 +158,7 @@
         "notify-rejected": "Votre demande d'accès a été refusée. Veuillez contacter un administrateur pour plus d'informations."
       },
       "status-change-request": {
-        "notify-requester": "Votre demande de changement de statut a été envoyée pour approbation.",
-        "notify-approved": "Votre demande de changement de statut a été approuvée.",
-        "notify-rejected": "Votre demande de changement de statut a été refusée."
+        "notify-requester": "Votre demande de changement de statut a été envoyée pour approbation."
       },
       "data-asset-review-request": {
         "notify-reviewer": "Une nouvelle demande de revue d'actif de données vous a été attribuée.",
@@ -171,6 +205,15 @@
         "notify-invalid": "La demande de publication de « {{entity_name}} » a été rejetée : seuls les contrats de données approuvés et les produits de données actifs peuvent être publiés.",
         "notify-error": "Une erreur s'est produite lors de la publication de « {{entity_name}} »."
       },
+      "concept-review-approval": {
+        "notify-approved": "Votre concept '{{entity_name}}' a été approuvé.",
+        "notify-rejected": "Votre concept '{{entity_name}}' a été renvoyé pour modifications. Veuillez lire le commentaire du réviseur et le soumettre à nouveau."
+      },
+      "metric-view-change-request": {
+        "notify-requester": "Votre modification de la metric view '{{entity_name}}' a été soumise pour approbation.",
+        "notify-approved": "Votre modification de la metric view '{{entity_name}}' a été approuvée et est en cours de livraison.",
+        "notify-rejected": "Votre modification de la metric view '{{entity_name}}' a été rejetée."
+      },
       "metadata-generation-review": {
         "notify-requester": "Vos descriptions générées ont été soumises pour revue.",
         "notify-approved": "Le réviseur a approuvé vos descriptions générées ; celles acceptées ont été appliquées dans Unity Catalog.",
@@ -200,8 +243,12 @@
         "data_asset_review": "Revue d'actif de données",
         "access_grant": "Octroi d'accès",
         "asset": "Actif",
-        "metadata_generation_run": "Exécution de génération",
-        "entity": "Entité"
+        "entity": "Entité",
+        "ontology_concept": "Concept",
+        "ontology_collection": "Schéma de concepts",
+        "concept_changeset": "Lot de modifications de concepts",
+        "metric_view": "Metric View",
+        "metadata_generation_run": "Exécution de génération"
       }
     },
     "approvalMessages": {
@@ -212,6 +259,50 @@
         "approval-gate": "Veuillez examiner la demande de publication pour {{entity_type}} « {{entity_name}} »."
       }
     }
+  },
+  "lifecycle": {
+    "deprecation": {
+      "title": "Produit obsolète",
+      "description": "Le produit de données « {{productName}} » a été marqué comme obsolète. Prévoyez la migration vers une alternative ou contactez le responsable."
+    },
+    "retirement": {
+      "title": "Produit retiré",
+      "description": "Le produit de données « {{productName}} » a été retiré et n'est plus disponible. Si vous l'utilisiez, migrez immédiatement vers une alternative."
+    },
+    "deletion": {
+      "title": "Produit supprimé",
+      "description": "Le produit de données « {{productName}} » a été supprimé."
+    },
+    "activation": {
+      "title": "Produit activé",
+      "description": "Le produit de données « {{productName}} » a été activé et est maintenant disponible."
+    },
+    "ownerNotice": {
+      "reason": "Motif : {{reason}}",
+      "sunsetDate": "Date de fin : {{sunsetDate}}",
+      "replacement": "Remplacement : {{replacementName}}",
+      "deprecatedVersion": "{{entity_type}} « {{entity_name}} » (version {{version}}) a été marqué comme obsolète.",
+      "retiredVersion": "{{entity_type}} « {{entity_name}} » (version {{version}}) a été retiré.",
+      "replacementVersion": "Remplacement : {{replacementName}} (version {{replacementVersion}})"
+    }
+  },
+  "complianceRun": {
+    "title": "Conformité : {{policyName}}",
+    "summary": "Politique {{policyName}} : {{failedCount}} en échec, {{passedCount}} réussies.",
+    "failedEntities": "En échec : {{names}}",
+    "passedEntities": "Réussies : {{names}}",
+    "namesWithMore": "{{names}} et {{count}} de plus"
+  },
+  "metricViewChangeManual": {
+    "title": "Appliquer la modification de la metric view",
+    "description": "La demande de modification de la metric view {{fqn}} a été approuvée. Exécutez cette instruction pour l’appliquer :\n\n{{ddl}}"
+  },
+  "metricViewChangeFailed": {
+    "title": "Modification de la metric view non livrée",
+    "description": "La demande de modification approuvée de la metric view {{fqn}} n’a pas pu être livrée."
+  },
+  "complianceRunVisibility": {
+    "notShown": "{{count}} que vous ne pouvez pas voir"
   },
   "metadataGeneration": {
     "reviewAssigned": {

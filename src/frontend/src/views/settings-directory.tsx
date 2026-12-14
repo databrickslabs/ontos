@@ -39,6 +39,7 @@ import type {
   DirectoryTestResult,
   UcHttpConnection,
 } from '@/types/directory';
+import { errorText } from '@/lib/error-text';
 
 // Provider options enabled in v1. Adding a new one only requires
 // extending this array and the form-state below; the manager picks
@@ -158,7 +159,7 @@ export default function SettingsDirectoryView() {
       toast({
         variant: 'destructive',
         title: t('directory.messages.saveFailed'),
-        description: err.message ?? String(err),
+        description: errorText(err),
       });
     } finally {
       setSaving(false);
@@ -183,7 +184,7 @@ export default function SettingsDirectoryView() {
       toast({
         variant: 'destructive',
         title: t('directory.messages.testFailed'),
-        description: err.message ?? String(err),
+        description: errorText(err),
       });
     } finally {
       setTesting(false);
@@ -212,7 +213,7 @@ export default function SettingsDirectoryView() {
       toast({
         variant: 'destructive',
         title: t('directory.messages.clearFailed'),
-        description: err.message ?? String(err),
+        description: errorText(err),
       });
     } finally {
       setSaving(false);

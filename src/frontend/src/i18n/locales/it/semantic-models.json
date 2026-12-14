@@ -9,9 +9,11 @@
   "searchPlaceholder": "Cerca termini...",
   "loading": "Caricamento modelli semantici...",
   "tabs": {
-    "collections": "Raccolte",
+    "collections": "Schemi di concetti",
     "concepts": "Concetti",
-    "graph": "Grafo"
+    "graph": "Grafo",
+    "define": "Definisci",
+    "explore": "Esplora"
   },
   "types": {
     "concept": "Concetto",
@@ -27,21 +29,27 @@
     "empty": "Nessuna entità collegata a questo concetto.",
     "removed": "Collegamento a \"{{label}}\" rimosso.",
     "removeFailed": "Impossibile rimuovere il collegamento.",
-    "removeAria": "Rimuovi entità collegata"
+    "removeAria": "Rimuovi entità collegata",
+    "open": "Apri",
+    "removeConfirmTitle": "Rimuovere questo collegamento?",
+    "removeConfirmBody": "Questa azione scollega \"{{label}}\" da questo concetto. L'entità stessa non viene eliminata."
   },
   "neighborhood": {
     "title": "Vicinato del concetto",
     "loading": "Caricamento del vicinato...",
     "empty": "Nessun concetto correlato.",
     "moreParents": "+{{count}} altri",
-    "moreChildren": "+{{count}} altri"
+    "moreChildren": "+{{count}} altri",
+    "list": "Elenco",
+    "graph": "Grafo"
   },
   "relations": {
     "title": "Relazioni",
     "loading": "Caricamento relazioni...",
     "empty": "Nessuna relazione trovata.",
     "outgoingTooltip": "Questo concetto → destinazione",
-    "incomingTooltip": "Origine → questo concetto"
+    "incomingTooltip": "Origine → questo concetto",
+    "viewLabel": "Vista delle relazioni"
   },
   "filters": {
     "allGlossaries": "Tutti i Glossari",
@@ -54,11 +62,30 @@
     "groupByDomain": "Raggruppa per Dominio",
     "allTypes": "Tutti i Tipi",
     "allScopes": "Tutti gli Ambiti",
-    "allCollections": "Tutte le Raccolte",
-    "labelLanguage": "Lingua Etichetta"
+    "allCollections": "Tutti gli Schemi di concetti",
+    "labelLanguage": "Lingua Etichetta",
+    "showSystemSources": "Mostra ontologie di sistema",
+    "groupByNone": "Nessuno",
+    "groupByScheme": "Schema",
+    "groupByDimSource": "Fonte",
+    "groupByDimDomain": "Dominio",
+    "noSourceFile": "Nessun file di origine",
+    "searchSchemes": "Cerca schemi...",
+    "sortBy": "Ordina per",
+    "sortName": "Nome",
+    "sortSize": "Dimensione",
+    "groupTypeGlossary": "GLOSSARI",
+    "groupTypeTaxonomy": "TASSONOMIE",
+    "groupTypeOntology": "ONTOLOGIE",
+    "groupTypeOther": "ALTRO",
+    "importedDisable": "Importato — impossibile eliminare",
+    "groupBy": "Raggruppa per",
+    "status": "Stato",
+    "showStatuses": "Mostra stati",
+    "statusHiddenNote": "{{count}} nascosti"
   },
   "groupBy": {
-    "collection": "Per Raccolta",
+    "collection": "Per Schema di concetti",
     "type": "Per Tipo",
     "flat": "Elenco Semplice"
   },
@@ -84,10 +111,10 @@
     "deleteConfirm": "Sei sicuro di voler eliminare questo termine?",
     "deleteSuccess": "Termine eliminato con successo",
     "deleteError": "Impossibile eliminare il termine",
-    "collectionCreated": "Raccolta creata con successo",
-    "collectionUpdated": "Raccolta aggiornata con successo",
-    "collectionDeleted": "Raccolta eliminata con successo",
-    "confirmDeleteCollection": "Sei sicuro di voler eliminare la raccolta \"{{name}}\"? Verranno eliminati tutti i concetti al suo interno.",
+    "collectionCreated": "Schema di concetti creato con successo",
+    "collectionUpdated": "Schema di concetti aggiornato con successo",
+    "collectionDeleted": "Schema di concetti eliminato con successo",
+    "confirmDeleteCollection": "Sei sicuro di voler eliminare lo schema di concetti \"{{name}}\"? Verranno eliminati tutti i concetti al suo interno.",
     "conceptCreated": "Concetto creato con successo",
     "conceptUpdated": "Concetto aggiornato con successo",
     "conceptDeleted": "Concetto eliminato con successo",
@@ -95,13 +122,18 @@
     "enterReviewerEmail": "Inserisci l'indirizzo email del revisore:",
     "conceptPromoted": "Concetto promosso con successo",
     "conceptMigrated": "Concetto migrato con successo",
-    "noCollections": "Nessuna raccolta trovata",
+    "noCollections": "Nessuno schema di concetti trovato",
     "noConceptsFound": "Nessun concetto trovato",
     "selectConcept": "Seleziona un concetto per visualizzarne i dettagli",
     "linkAdded": "Collegamento aggiunto con successo",
     "linkRemoved": "Collegamento rimosso con successo",
     "saveFailed": "Impossibile salvare il concetto",
-    "deleteConceptFailed": "Impossibile eliminare il concetto"
+    "deleteConceptFailed": "Impossibile eliminare il concetto",
+    "submitReview": "Inviato per revisione",
+    "submitReviewGoverned": "Inviato per la revisione — in attesa di approvazione.",
+    "changesRequested": "Rinviato al proprietario con il tuo commento.",
+    "withdrawReview": "Revisione ritirata",
+    "statusChanged": "Stato aggiornato"
   },
   "status": {
     "draft": "Bozza",
@@ -128,7 +160,8 @@
     "openIriAria": "Apri IRI",
     "linkedAssets": "Asset Collegati",
     "synonyms": "Sinonimi",
-    "relatedTerms": "Termini Correlati"
+    "relatedTerms": "Termini Correlati",
+    "title": "Dettagli"
   },
   "fields": {
     "definition": "Definizione",
@@ -142,7 +175,12 @@
     "scope": "Ambito",
     "concepts": "Concetti",
     "source": "Fonte",
-    "sourceUrl": "URL Fonte"
+    "sourceUrl": "URL Fonte",
+    "sourceFile": "Importato da",
+    "scheme": "Schema di concetti",
+    "created": "Creato",
+    "type": "Tipo",
+    "iri": "IRI"
   },
   "form": {
     "createTitle": "Crea Termine",
@@ -156,14 +194,14 @@
     "save": "Salva"
   },
   "collections": {
-    "title": "Raccolte",
+    "title": "Schemi di concetti",
     "glossary": "Glossario",
     "taxonomy": "Tassonomia",
     "ontology": "Ontologia"
   },
   "actions": {
     "createConcept": "Crea Concetto",
-    "createCollection": "Crea Raccolta"
+    "createCollection": "Crea Schema di concetti"
   },
   "badges": {
     "imported": "Importato",
@@ -197,6 +235,17 @@
     "linkEditor": {
       "title": "Crea Collegamento",
       "description": "Definisci una relazione tra due concetti"
+    },
+    "deleteScheme": {
+      "title": "Elimina schema",
+      "description": "Sei sicuro di voler eliminare \"{{label}}\"? Verranno eliminati tutti i concetti di questo schema e l'operazione non può essere annullata."
+    },
+    "deprecate": {
+      "title": "Depreca concetto",
+      "description": "Facoltativamente, specifica uno o più concetti successori per indicare da cosa è stato sostituito questo concetto.",
+      "successors": "Concetti successori",
+      "noSuccessors": "Nessuno selezionato",
+      "addSuccessor": "+ Aggiungi successore"
     }
   },
   "rdfSources": {
@@ -230,13 +279,55 @@
   "import": {
     "chooseFile": "Scegli file…",
     "file": "File",
-    "noEditableCollections": "Nessuna raccolta modificabile disponibile. Creane una prima.",
-    "selectCollection": "Seleziona una raccolta…",
+    "noEditableCollections": "Nessuno schema di concetti modificabile disponibile. Creane uno prima.",
+    "selectCollection": "Seleziona uno schema di concetti…",
     "submit": "Importa",
     "success": "Importazione riuscita",
     "supportedFormats": "Supportati: Turtle (.ttl), RDF/XML (.rdf, .xml), OWL (.owl), N-Triples (.nt), N3 (.n3), JSON-LD (.jsonld, .json)",
-    "targetCollection": "Raccolta di Destinazione",
-    "title": "Importa Concetti"
+    "targetCollection": "Schema di concetti di destinazione",
+    "title": "Importa Concetti",
+    "readOnlyHint": "Solo gli schemi di concetti modificabili possono ricevere importazioni. Gli schemi importati e di sistema sono di sola lettura.",
+    "descriptionMulti": "Trascina uno o più file di ontologia, poi scegli come importarli. Il file è solo un veicolo.",
+    "sourceFiles": "File di origine",
+    "addMoreFiles": "Aggiungi altri file…",
+    "chooseFiles": "Scegli file…",
+    "howLand": "Come devono essere importati?",
+    "oneScheme": "Un unico schema",
+    "oneSchemeDesc": "Unisci tutti i file in un unico schema di concetti.",
+    "oneSchemePerFile": "Uno schema per file",
+    "oneSchemePerFileDesc": "Ogni file diventa uno schema di concetti a sé.",
+    "perFileTodo": "L'opzione uno schema per file richiede un backend che crei uno schema per ciascun file; per ora tutti i file confluiscono nello schema qui sotto.",
+    "createNewScheme": "＋ Crea un nuovo schema…",
+    "newSchemeName": "Nome del nuovo schema (es. Ontologia finanziaria)",
+    "reconcileNote": "I termini sovrapposti o duplicati tra schemi vengono riconciliati in seguito nella Review Board. L'importazione si limita a caricare il grafo.",
+    "summary": "Importati {{files}} file, {{count}} triple in totale.",
+    "summaryPending": "Caricamento inviato per l'approvazione ({{files}} file)",
+    "fileOk": "{{count}} triple",
+    "filePending": "In attesa di approvazione",
+    "allFailed": "Nessun file è stato importato. Vedi gli errori per file qui sotto.",
+    "computingDiff": "Calcolo delle modifiche…",
+    "changelogTitle": "Modifiche applicate da {{file}}",
+    "previewTitle": "Modifiche da {{file}}",
+    "changelogSummary": "Modifica {{modified}}, aggiunge {{added}}, rimuove {{removed}} ({{unchanged}} invariati).",
+    "bucketModified": "Modificati (nuova versione)",
+    "bucketNew": "Nuovi",
+    "bucketRemoved": "Rimossi (deprecati, non eliminati)",
+    "stillReferenced": "usato da {{count}}",
+    "submitMulti": "Importa {{count}} file",
+    "conflict": {
+      "alreadyIn": "Già presente in {{scheme}}",
+      "mustChoose": "Seleziona come gestire i conflitti.",
+      "title": "Rilevati conflitti di IRI dei concetti",
+      "description": "I seguenti concetti esistono già in questo schema. Scegli come gestirli:",
+      "showLess": "Mostra meno",
+      "showAll": "Visualizza elenco dettagliato ({{count}})",
+      "update": "Aggiorna esistenti",
+      "updateDesc": "Sovrascrivi i concetti esistenti con le nuove definizioni",
+      "skip": "Importa solo i nuovi",
+      "skipDesc": "Salta gli IRI in conflitto e importa il resto"
+    },
+    "summaryToast": "Importati {{files}} file.",
+    "perFileNote": "Ogni file crea un nuovo schema con il nome del file. Non è necessario selezionare una destinazione."
   },
   "propertyTypes": {
     "object": "Proprietà Oggetto",
@@ -244,10 +335,10 @@
     "annotation": "Proprietà Annotazione"
   },
   "conceptEditor": {
-    "editTitle": "Modifica Concetto",
-    "createDescription": "Crea un nuovo termine o concetto nella raccolta.",
-    "collectionLabel": "Raccolta",
-    "selectCollectionPlaceholder": "Seleziona raccolta...",
+    "editTitle": "Modifica voce",
+    "createDescription": "Aggiungi una nuova voce a uno schema di concetti.",
+    "collectionLabel": "Schema di concetti",
+    "selectCollectionPlaceholder": "Seleziona schema di concetti...",
     "selectTypePlaceholder": "Seleziona tipo...",
     "label": "Etichetta",
     "labelPlaceholder": "es. Ricavi",
@@ -280,30 +371,42 @@
       "object": "Si riferisce ad altri concetti",
       "datatype": "Si riferisce a valori letterali",
       "annotation": "Annotazione di metadati"
-    }
+    },
+    "createTitle": "Crea voce",
+    "noFittingScheme": "Non esiste ancora uno schema di concetti modificabile per questo tipo di voce ({{kind}}). Creane uno prima.",
+    "parentConcept": "Concetto padre",
+    "addParent": "Aggiungi padre",
+    "subclassOf": "Sottoclasse di",
+    "selectClass": "Seleziona classe",
+    "removeParent": "Rimuovi {{name}}",
+    "selectSuperclass": "Seleziona superclasse",
+    "selectParentConcept": "Seleziona concetto padre",
+    "searchClasses": "Cerca classi...",
+    "searchConceptsInScheme": "Cerca concetti in questo schema di concetti..."
   },
   "collectionEditor": {
-    "editTitle": "Modifica Raccolta",
-    "createDescription": "Crea una nuova raccolta di glossario, tassonomia o ontologia.",
-    "editDescription": "Aggiorna le impostazioni della raccolta.",
+    "editTitle": "Modifica Schema di concetti",
+    "createDescription": "Crea un nuovo schema di concetti di glossario, tassonomia o ontologia.",
+    "editDescription": "Aggiorna le impostazioni dello schema di concetti.",
     "namePlaceholder": "es. Glossario Finanziario",
     "descriptionPlaceholder": "Descrizione facoltativa...",
-    "parentCollection": "Raccolta Genitore",
-    "noneRootCollection": "Nessuna (raccolta radice)",
+    "parentCollection": "Schema di concetti padre",
+    "noneRootCollection": "Nessuno (schema di concetti radice)",
     "editable": "Modificabile",
-    "editableHelp": "Consenti la creazione e la modifica di concetti in questa raccolta"
+    "editableHelp": "Consenti la creazione e la modifica di concetti in questo schema di concetti",
+    "createTitle": "Crea schema"
   },
   "promotion": {
     "promoteConcept": "Promuovi Concetto",
     "demoteConcept": "Retrocedi Concetto",
     "migrateConcept": "Migra Concetto",
     "move": "Sposta",
-    "toDifferentCollection": "in una raccolta diversa",
+    "toDifferentCollection": "in uno schema di concetti diverso",
     "actionLabel": "Azione",
     "promote": "Promuovi",
     "migrate": "Migra",
     "currentLocation": "Posizione Corrente",
-    "selectTargetPlaceholder": "Seleziona raccolta di destinazione...",
+    "selectTargetPlaceholder": "Seleziona schema di concetti di destinazione...",
     "newIri": "Nuovo IRI",
     "sourceConcept": "Concetto di Origine",
     "deprecateOriginal": "Deprecare l'originale (consigliato)",
@@ -312,8 +415,8 @@
     "promoteWarning": "I concetti promossi richiedono una nuova approvazione al nuovo livello di ambito."
   },
   "collectionTree": {
-    "readOnly": "Raccolta di sola lettura",
-    "noCollectionsYet": "Ancora nessuna raccolta"
+    "readOnly": "Schema di concetti di sola lettura",
+    "noCollectionsYet": "Ancora nessuno schema di concetti"
   },
   "knowledgeGraph": {
     "rootFilter": {
@@ -395,7 +498,7 @@
     "selectedCount": "{{count}} selezionati",
     "agentProgress": "Avanzamento dell'Agente",
     "generatedTurtle": "Turtle Generato",
-    "saveToCollection": "Salva nella Raccolta",
+    "saveToCollection": "Salva nello Schema di concetti",
     "empty": "(vuoto)",
     "agentExecutionLog": "Log di Esecuzione dell'Agente",
     "agentLogSummary": "{{iterations}} iterazione/i · {{promptTokens}} token di prompt · {{completionTokens}} token di completamento",
@@ -445,18 +548,231 @@
       "deleteFailed": "Eliminazione non riuscita",
       "turtleCopied": "Contenuto Turtle copiato negli appunti.",
       "saveFailed": "Salvataggio non riuscito",
-      "savedTitle": "Salvato nella raccolta",
+      "savedTitle": "Salvato nello schema di concetti",
       "savedDescription_one": "{{count}} tripla importata in \"{{name}}\".",
       "savedDescription_other": "{{count}} triple importate in \"{{name}}\"."
     },
     "saveDialog": {
-      "title": "Salva nella Raccolta di Concetti",
-      "description": "Crea una nuova raccolta di ontologie e importa le triple generate nel grafo della conoscenza.",
-      "nameLabel": "Nome Raccolta",
+      "title": "Salva nello Schema di concetti",
+      "description": "Crea un nuovo schema di concetti di ontologia e importa le triple generate nel grafo della conoscenza.",
+      "nameLabel": "Nome Schema di concetti",
       "namePlaceholder": "es. Ontologia del Dominio Cliente",
       "descriptionLabel": "Descrizione (facoltativa)",
-      "descriptionPlaceholder": "Descrivi lo scopo di questa raccolta di ontologie...",
+      "descriptionPlaceholder": "Descrivi lo scopo di questo schema di concetti di ontologia...",
       "importSummary": "Verranno importate {{classes}} classi e {{properties}} proprietà."
     }
+  },
+  "conceptSelect": {
+    "includeOtherSchemes": "Includi altri schemi di concetti",
+    "thisScheme": "Questo schema di concetti: {{label}}",
+    "noScheme": "Nessuno schema di concetti",
+    "noMatchesInScheme": "Nessuna corrispondenza in questo schema di concetti.",
+    "noClassesInScheme": "Questo schema di concetti non contiene ancora classi.",
+    "noConceptsInScheme": "Questo schema di concetti non contiene ancora concetti.",
+    "includeOtherSchemesHint": "Seleziona \"Includi altri schemi di concetti\" per scegliere da un altro schema."
+  },
+  "schemeSelect": {
+    "groupGlossary": "Glossari",
+    "groupTaxonomy": "Tassonomie",
+    "groupOntology": "Ontologie",
+    "inParent": "in {{parent}}"
+  },
+  "explore": {
+    "emptyTitle": "Ancora niente da esplorare",
+    "emptyBody": "Importa file o crea concetti nella scheda Define.",
+    "emptyCta": "Vai a Define"
+  },
+  "define": {
+    "requiresWrite": "Richiede accesso in scrittura",
+    "builds": "Produce",
+    "whatYouCanBuild": "Cosa puoi creare",
+    "rungs": {
+      "glossary": {"label": "Glossario", "blurb": "termini e definizioni condivisi", "vocab": "SKOS. skos:Concept con skos:prefLabel / skos:altLabel / skos:definition; piatto (nessuna gerarchia obbligatoria)."},
+      "taxonomy": {"label": "Tassonomia", "blurb": "termini in una gerarchia più ampia o più specifica", "vocab": "SKOS. skos:Concept organizzato con skos:broader / skos:narrower (skos:related per collegamenti trasversali)."},
+      "ontology": {"label": "Ontologia", "blurb": "relazioni tipizzate interpretabili da una macchina", "vocab": "OWL + RDFS. owl:Class con rdfs:subClassOf, owl:ObjectProperty / owl:DatatypeProperty con rdfs:domain / rdfs:range, owl:NamedIndividual. Etichette e definizioni continuano a usare SKOS."}
+    },
+    "buildState": {"active": "Questo percorso lo crea.", "file": "Viene creato se è presente nel file caricato.", "none": "Non viene creato da questo percorso."},
+    "vocabularyAria": "Vocabolario di {{label}}",
+    "schemeRdfNote": "Ogni schema è uno skos:ConceptScheme.",
+    "needsReview": "Da rivedere",
+    "running": "In esecuzione",
+    "startWith": "Inizia con…",
+    "author": {
+      "title": "Crea",
+      "tip": "Crea voci skos:Concept in un nuovo schema di concetti (skos:ConceptScheme). Man mano che lo schema matura, le voci possono essere tipizzate come owl:Class o come proprietà OWL.",
+      "desc": "Scrivi tu stesso i termini.",
+      "cta": "Nuovo schema di concetti",
+      "buildsNote": "Inizia come glossario e consolidalo nel tempo."
+    },
+    "generate": {
+      "title": "Genera",
+      "tip": "Un'intervista guidata redige un'ontologia OWL a partire dalle tue tabelle: classi (owl:Class, gerarchia tramite rdfs:subClassOf) e proprietà (owl:ObjectProperty / owl:DatatypeProperty). Ogni candidato riporta la propria fonte e viene salvato come Bozza per la revisione.",
+      "desc": "Rispondi ad alcune domande; Ontos redige lo schema.",
+      "cta": "Avvia la creazione guidata",
+      "buildsNote": "Salvato come Bozza per la revisione."
+    },
+    "import": {
+      "title": "Importa",
+      "tip": "Analizza file .ttl / .rdf / .owl / .n3 / .jsonld. Più file possono confluire in un unico schema oppure generare uno schema per file. Il grafo di origine viene conservato per l'esportazione round-trip.",
+      "desc": "Carica file RDF in uno schema.",
+      "cta": "Carica file",
+      "buildsNote": "* Qualunque cosa contenga il file. I termini importati restano in sola lettura."
+    },
+    "inProgress": "In corso",
+    "runsLoading": "Caricamento delle attività di creazione…",
+    "noInProgress": "Nessuna attività di creazione in corso. Inizia con uno dei percorsi qui sopra.",
+    "generatorRun": "Esecuzione del generatore",
+    "draftPending": "Bozza non ancora assegnata a uno schema di concetti.",
+    "stepCount": "{{count}} passaggi",
+    "review": "Rivedi",
+    "guided": {
+      "title": "Creazione guidata",
+      "subtitle": "Rispondi ad alcune domande. Le trasformiamo in un prompt per il generatore, che redige uno schema di concetti da rivedere prima di conservarlo. Al momento non viene salvato nulla.",
+      "domainLabel": "In quale dominio lavori?",
+      "domainsLoading": "Caricamento dei domini dati...",
+      "domainSelectLabel": "Dominio dati",
+      "domainSelectPlaceholder": "Scegli un dominio dati",
+      "noDomain": "Nessun dominio dati (inserisci il tuo)",
+      "noDomainsHint": "Nessun dominio dati ancora definito. Descrivi il tuo dominio con parole tue qui sotto.",
+      "domainPlaceholder": "es. Prezzi retail, Studi clinici, Logistica della flotta",
+      "questionsLabel": "A quali domande dovrebbe aiutare a rispondere? (facoltativo)",
+      "questionAria": "Domanda {{n}}",
+      "questionPlaceholder": "es. Quali clienti hanno abbandonato nell'ultimo trimestre?",
+      "removeQuestion": "Rimuovi la domanda {{n}}",
+      "addQuestion": "Aggiungi domanda",
+      "objectsLabel": "Con quali oggetti lavori? (facoltativo)",
+      "objectsPlaceholder": "es. Cliente, Ordine, Spedizione, Fattura",
+      "previewLabel": "Prompt per il generatore",
+      "continue": "Continua al generatore"
+    }
+  },
+  "lifecycle": {
+    "changeStatus": "Cambia stato",
+    "submitReview": "Invia per la revisione",
+    "withdrawReview": "Ritira revisione",
+    "approve": "Approva",
+    "requestChanges": "Richiedi modifiche",
+    "publish": "Pubblica",
+    "certify": "Certifica",
+    "deprecate": "Depreca",
+    "archive": "Archivia",
+    "request": "Richiedi",
+    "requestDialog": {
+      "describe": {
+        "submitReview": "Invia questo concetto per la revisione. Il revisore viene scelto nel passaggio successivo.",
+        "approve": "Approva questo concetto affinché possa essere pubblicato.",
+        "requestChanges": "Riporta questo concetto in bozza. Puoi aggiungere un commento nel passaggio successivo.",
+        "publish": "Pubblica questo concetto affinché altri possano trovarlo e utilizzarlo.",
+        "certify": "Contrassegna questo concetto come certificato, un riferimento attendibile.",
+        "deprecate": "Depreca questo concetto. Resta visibile ma viene segnalato come non più consigliato.",
+        "archive": "Archivia questo concetto. Viene ritirato e nascosto dall'uso normale.",
+        "generic": "Porta questo concetto allo stato {{status}}.",
+        "newVersion": "Salva una nuova versione di questo concetto. L'IRI resta invariato."
+      },
+      "createNewVersion": "Crea nuova versione",
+      "title": "Richiedi azione",
+      "descriptionWithLabel": "Scegli cosa vuoi fare con il concetto \"{{label}}\".",
+      "description": "Scegli cosa vuoi fare con questo concetto.",
+      "currentStatus": "Stato attuale: {{status}}.",
+      "pickerLabel": "Cosa vuoi richiedere?"
+    },
+    "requestReview": "Richiedi revisione"
+  },
+  "requestChanges": {
+    "title": "Richiedi modifiche",
+    "description": "Rinvia questo concetto al proprietario come bozza, con il tuo commento.",
+    "comment": "Commento per il proprietario",
+    "placeholder": "Cosa deve cambiare prima che possa essere approvato?",
+    "submit": "Rinvia"
+  },
+  "submitReview": {
+    "title": "Invia per la revisione",
+    "description": "Assegna un revisore facoltativo e aggiungi note.",
+    "reviewer": "Revisore (facoltativo)",
+    "reviewerPlaceholder": "Seleziona un revisore...",
+    "notes": "Note (facoltative)",
+    "notesPlaceholder": "Aggiungi contesto o istruzioni...",
+    "submit": "Invia",
+    "checking": "Verifica del flusso di approvazione…",
+    "governedBanner": "Questo concetto è regolato dal flusso di approvazione '{{workflow}}'. L'invio avvierà tale approvazione: il concetto passerà a In revisione e attenderà il via libera degli approvatori.",
+    "governedBannerMulti": "Questo concetto è regolato da {{count}} flussi di approvazione. L'invio avvierà tale approvazione: il concetto passerà a In revisione e attenderà il via libera degli approvatori.",
+    "ungovernedBanner": "Nessun flusso di approvazione associato. L'invio porta questo concetto direttamente a In revisione; qualsiasi utente con accesso in scrittura potrà quindi approvarlo."
+  },
+  "concept": {
+    "inReview": "In revisione",
+    "reviewerComment": "Commento del revisore",
+    "sparql": "SPARQL",
+    "sparqlTitle": "Query SPARQL",
+    "sparqlDescription": "Interroga il grafo della conoscenza. Precompilata con questo concetto."
+  },
+  "hierarchy": {
+    "title": "Gerarchia",
+    "parent": "Padre",
+    "children": "Figli",
+    "none": "Nessun concetto più ampio o più specifico.",
+    "viewLabel": "Vista gerarchica",
+    "list": "Elenco",
+    "graph": "Grafo"
+  },
+  "versionDiff": {
+    "compare": "Confronta"
+  },
+  "versionHistory": {
+    "title": "Cronologia versioni",
+    "saveNewVersion": "Salva nuova versione",
+    "saveDescription": "Modifica la definizione e salvala come nuova versione. La definizione precedente resta nella cronologia.",
+    "willCreate": "Verrà creata la v{{next}}.",
+    "whatChanged": "Cosa è cambiato?",
+    "notePlaceholder": "es. formulazione resa più chiara",
+    "saved": "Nuova versione salvata",
+    "current": "Corrente",
+    "previous": "Versione precedente",
+    "previousDefinition": "Definizione precedente:",
+    "noDefinition": "Nessuna definizione registrata per questa versione.",
+    "editedBy": "Modificato da {{who}} il {{when}}",
+    "unknownEditor": "qualcuno",
+    "none": "Nessuna versione precedente.",
+    "unavailable": "La cronologia delle versioni non è disponibile.",
+    "replacedBy": "Sostituito da {{label}}",
+    "saveNewVersionDraftLocked": "Disponibile dopo l'approvazione di questo concetto (la v1 deve essere approvata prima di una nuova versione).",
+    "readOnlyNote": "Il versionamento si applica agli schemi di concetti governati (modificabili). Questo concetto proviene da una fonte di sola lettura, quindi qui non è possibile salvare nuove versioni.",
+    "newVersion": "Nuova versione"
+  },
+  "columns": {
+    "fromFile": "da {{file}}",
+    "name": "Nome",
+    "kind": "Tipo",
+    "scheme": "Schema",
+    "mapping": "Mappatura",
+    "status": "Stato"
+  },
+  "summary": {
+    "copyFailed": "Impossibile copiare l'IRI.",
+    "status": "Stato",
+    "type": "Tipo",
+    "version": "Versione",
+    "copyIri": "Copia IRI"
+  },
+  "advanced": {
+    "turtle": "RDF (Turtle)"
+  },
+  "mapping": {
+    "assetAndProduct": "Asset + prodotto",
+    "asset": "Asset",
+    "product": "Prodotto",
+    "none": "Non mappato"
+  },
+  "bulk": {
+    "partial": "Completato con alcuni errori",
+    "statusResult": "{{label}}: {{ok}} aggiornati, {{failed}} saltati",
+    "selectAll": "Seleziona tutto",
+    "selected": "{{count}} selezionati",
+    "setStatus": "Imposta stato"
+  },
+  "search": {
+    "matchedLanguage": "corrispondenza: {{lang}}"
+  },
+  "collection": {
+    "typeTooltip": "Glossario, tassonomia e ontologia sono livelli di una scala di maturità, non strumenti diversi. Glossario = un elenco piatto di termini e definizioni condivisi. Tassonomia = termini organizzati in una gerarchia più ampia/più specifica. Ontologia = classi e proprietà formali su cui una macchina può ragionare. Scegli il livello in cui ti trovi oggi; potrai aggiungere struttura in seguito."
   }
 }

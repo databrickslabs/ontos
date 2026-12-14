@@ -83,6 +83,21 @@ def test_the_policy_author_check_ignores_case(db_session):
                    affirmed_by="Policy.Author@Example.com", user=_user("Policy.Author@Example.com"))
 
 
+def test_the_policy_author_is_recognised_by_username_when_it_isnt_their_email(db_session):
+    """The policy's created_by can be the username (``localdev``) while the email differs."""
+    mgr, pm = AuthorityResolutionManager(), AuthorityPolicyManager()
+    policy = pm.create_policy(db_session, AuthorityPolicyCreate(
+        policy_key="POL-USERNAME", title="Username policy", summary="Board-approved.",
+        clauses=[PolicyClause(ref="§7.1", title="Award", text="The CPO may award.")],
+    ), current_user="localdev")
+    db_session.commit()
+    rel = _relation_citing(mgr, db_session, policy.id, ["localdev@example.com"])
+    user = SimpleNamespace(email="localdev@example.com", username="localdev", user="localdev", groups=[])
+    with pytest.raises(AuthorityPolicyAuthorError):
+        mgr.affirm(db_session, _approver_id(mgr, db_session, rel, "localdev@example.com"),
+                   affirmed_by="localdev", user=user)
+
+
 def test_a_different_user_may_affirm_a_relation_citing_someone_elses_policy(db_session):
     mgr, pm = AuthorityResolutionManager(), AuthorityPolicyManager()
     policy = _policy(pm, db_session, key="POL-OTHER")

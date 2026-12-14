@@ -106,7 +106,7 @@ workflows:
         config:
           rule: |
             MATCH (obj:Object)
-            ASSERT obj.contract_id != '' OR obj.contracts != []
+            ASSERT obj.output_port_contract_count > 0
             ON_FAIL FAIL 'Data product must have at least one data contract'
         on_pass: "request-approval"
         on_fail: "notify-no-contract"
@@ -183,7 +183,7 @@ workflows:
         config:
           rule: |
             MATCH (obj:Object)
-            ASSERT obj.schema != '' AND obj.schema != '{}' AND obj.schema != '[]'
+            ASSERT obj.schema_object_count > 0
             ON_FAIL FAIL 'Data contract must have a schema defined'
         on_pass: "check-owner"
         on_fail: "notify-no-schema"
@@ -194,7 +194,7 @@ workflows:
         config:
           rule: |
             MATCH (obj:Object)
-            ASSERT obj.owner != '' OR HAS_TAG('owner')
+            ASSERT obj.has_owner = true OR HAS_TAG('owner')
             ON_FAIL FAIL 'Data contract must have an owner'
         on_pass: "success"
         on_fail: "auto-fix-owner"
@@ -287,16 +287,17 @@ workflows:
         - "table"
     scope:
       type: "all"
-    is_active: false  # Disabled by default - enable after configuring policies
+    is_active: false  # Disabled by default - select the policies, then enable
     is_default: true
     steps:
       - id: "naming-policy-check"
         name: "Check Naming Convention Policy"
         type: "policy_check"
         config:
-          # This policy_id should be replaced with an actual UUID from your compliance policies
-          # The UI allows selecting policies from a dropdown
-          policy_id: "naming-conventions"
+          # Select the compliance policy in the designer before enabling this workflow
+          # (it can't be enabled while a policy_check step has no existing policy).
+          # policy_name is only a hint for which policy to pick.
+          policy_id: ""
           policy_name: "Naming Conventions"
         on_pass: "tagging-policy-check"
         on_fail: "fail-naming"
@@ -305,7 +306,7 @@ workflows:
         name: "Check Required Tags Policy"
         type: "policy_check"
         config:
-          policy_id: "required-tags"
+          policy_id: ""  # Select a policy in the designer (hint: Required Tags)
           policy_name: "Required Tags"
         on_pass: "success"
         on_fail: "fail-tagging"
@@ -451,12 +452,13 @@ workflows:
         config:
           message: "Data contract review request was rejected"
 
-  # Data Contract Publish Request
-  - id: "contract-publish-request"
-    name: "Data Contract Publish Request"
-    description: "Handles requests to publish data contracts to the marketplace with approver authorization."
+  # Data Contract Deploy Request (publication requests are handled by
+  # Publication Request Review)
+  - id: "contract-deploy-request"
+    name: "Data Contract Deploy Request"
+    description: "Handles requests to deploy data contracts to Unity Catalog with approver authorization."
     trigger:
-      type: "on_request_publish"
+      type: "on_request_deploy"
       entity_types:
         - "data_contract"
     scope:
@@ -465,12 +467,12 @@ workflows:
     is_default: true
     steps:
       - id: "notify-requester"
-        name: "Confirm Publish Request Received"
+        name: "Confirm Deploy Request Received"
         type: "notification"
         config:
           recipients: "requester"
           template: "request_submitted"
-          custom_message: "Your request to publish the data contract to the marketplace has been submitted."
+          custom_message: "Your request to deploy the data contract '${entity_name}' to Unity Catalog has been submitted."
         on_pass: "request-approval"
 
       - id: "request-approval"
@@ -484,32 +486,32 @@ workflows:
         on_fail: "notify-rejected"
 
       - id: "notify-approved"
-        name: "Notify Publish Approved"
+        name: "Notify Deploy Approved"
         type: "notification"
         config:
           recipients: "requester"
           template: "request_approved"
-          custom_message: "Your data contract has been approved for publishing to the marketplace."
+          custom_message: "Your request to deploy the data contract '${entity_name}' has been approved."
         on_pass: "success"
 
       - id: "notify-rejected"
-        name: "Notify Publish Rejected"
+        name: "Notify Deploy Rejected"
         type: "notification"
         config:
           recipients: "requester"
           template: "request_rejected"
-          custom_message: "Your publish request has been denied. Please review the feedback."
+          custom_message: "Your request to deploy the data contract '${entity_name}' has been denied. Please review the feedback."
         on_pass: "fail-rejected"
 
       - id: "success"
-        name: "Publish Approved"
+        name: "Deploy Approved"
         type: "pass"
 
       - id: "fail-rejected"
-        name: "Publish Rejected"
+        name: "Deploy Rejected"
         type: "fail"
         config:
-          message: "Data contract publish request was rejected"
+          message: "Data contract deploy request was rejected"
 
   # Data Product Review Request
   - id: "product-review-request"
@@ -644,11 +646,12 @@ workflows:
   # Status Change Request (Generic)
   - id: "status-change-request"
     name: "Status Change Request"
-    description: "Handles status change requests for data products that require approval."
+    description: "Handles status change requests for data products and data contracts that require approval."
     trigger:
       type: "on_request_status_change"
       entity_types:
         - "data_product"
+        - "data_contract"
     scope:
       type: "all"
     is_active: true
@@ -670,16 +673,20 @@ workflows:
           approvers: "Admin"
           timeout_days: 5
           require_all: false
+          # "Request clarification": the approver asks the requester for more
+          # information; the product keeps its status
+          on_clarify: "notify-clarify"
         on_pass: "notify-approved"
         on_fail: "notify-rejected"
 
+      # The decision notices are built from the product, target status,
+      # approver and the approver's message (no custom_message)
       - id: "notify-approved"
         name: "Notify Status Change Approved"
         type: "notification"
         config:
           recipients: "requester"
-          template: "request_approved"
-          custom_message: "Your status change request has been approved."
+          template: "status_change_approved"
         on_pass: "success"
 
       - id: "notify-rejected"
@@ -687,12 +694,23 @@ workflows:
         type: "notification"
         config:
           recipients: "requester"
-          template: "request_rejected"
-          custom_message: "Your status change request has been denied."
+          template: "status_change_denied"
         on_pass: "fail-rejected"
+
+      - id: "notify-clarify"
+        name: "Notify Status Change Clarification Needed"
+        type: "notification"
+        config:
+          recipients: "requester"
+          template: "status_change_clarification"
+        on_pass: "clarification-requested"
 
       - id: "success"
         name: "Status Change Approved"
+        type: "pass"
+
+      - id: "clarification-requested"
+        name: "Clarification Requested"
         type: "pass"
 
       - id: "fail-rejected"
@@ -700,6 +718,69 @@ workflows:
         type: "fail"
         config:
           message: "Status change request was rejected"
+
+  # Metric View Definition Change Request (#1124). Approved by the asset's
+  # owners other than the requester, else by the Data Stewards and admins; the
+  # requester can't decide it. An approval delivers the change (Indirect: YAML
+  # and DDL in Git; Manual: the DDL to the owners); nothing is applied by Ontos.
+  - id: "metric-view-change-request"
+    name: "Metric View Change Request"
+    description: "Handles changes to the definition of a Unity Catalog metric view, approved by its owners before delivery."
+    trigger:
+      type: "on_request_definition_change"
+      entity_types:
+        - "metric_view"
+    scope:
+      type: "all"
+    is_active: true
+    is_default: true
+    steps:
+      - id: "notify-requester"
+        name: "Confirm Change Request Received"
+        type: "notification"
+        config:
+          recipients: "requester"
+          template: "request_submitted"
+          custom_message: "Your change to the metric view '${entity_name}' has been submitted for approval."
+        on_pass: "request-approval"
+
+      - id: "request-approval"
+        name: "Request Owner Approval"
+        type: "approval"
+        config:
+          approvers: "AssetOwner"
+          timeout_days: 5
+          require_all: false
+        on_pass: "notify-approved"
+        on_fail: "notify-rejected"
+
+      - id: "notify-approved"
+        name: "Notify Change Approved"
+        type: "notification"
+        config:
+          recipients: "requester"
+          template: "request_approved"
+          custom_message: "Your change to the metric view '${entity_name}' has been approved and is being delivered."
+        on_pass: "success"
+
+      - id: "notify-rejected"
+        name: "Notify Change Rejected"
+        type: "notification"
+        config:
+          recipients: "requester"
+          template: "request_rejected"
+          custom_message: "Your change to the metric view '${entity_name}' has been rejected."
+        on_pass: "fail-rejected"
+
+      - id: "success"
+        name: "Change Approved"
+        type: "pass"
+
+      - id: "fail-rejected"
+        name: "Change Rejected"
+        type: "fail"
+        config:
+          message: "Metric view change request was rejected"
 
   # =========================================================================
   # Data Asset Review Workflows
@@ -764,6 +845,69 @@ workflows:
         type: "fail"
         config:
           message: "Data asset review requires changes"
+
+  # =========================================================================
+  # Concept Review Workflow
+  # =========================================================================
+
+  # Concept Reviewer Approval (default)
+  # Fired by submit_concept_for_review (draft -> under_review). The approval
+  # decision is reflected onto the concept by the executor (approve ->
+  # approved; reject -> draft with the reason as the reviewer comment).
+  - id: "concept-review-approval"
+    name: "Concept Reviewer Approval (Default)"
+    description: "Routes concepts submitted for review to the chosen reviewer for approval and notifies the submitter of the decision."
+    trigger:
+      type: "on_request_status_change"
+      entity_types:
+        - "ontology_concept"
+      from_status: "draft"
+      to_status: "under_review"
+    scope:
+      type: "all"
+    is_active: true
+    is_default: true
+    steps:
+      - id: "request-approval"
+        name: "Request Reviewer Approval"
+        type: "approval"
+        config:
+          # 'reviewer' resolves to the reviewer picked at submit time
+          # (entity.reviewer_email); falls back to the Admin role when no
+          # reviewer was chosen.
+          approvers: "reviewer"
+          timeout_days: 7
+          require_all: false
+        on_pass: "notify-approved"
+        on_fail: "notify-rejected"
+
+      - id: "notify-approved"
+        name: "Notify Concept Approved"
+        type: "notification"
+        config:
+          recipients: "requester"
+          template: "request_approved"
+          custom_message: "Your concept '${entity_name}' has been approved."
+        on_pass: "success"
+
+      - id: "notify-rejected"
+        name: "Notify Concept Changes Requested"
+        type: "notification"
+        config:
+          recipients: "requester"
+          template: "request_rejected"
+          custom_message: "Your concept '${entity_name}' was sent back for changes. Please review the reviewer comment and resubmit."
+        on_pass: "fail-rejected"
+
+      - id: "success"
+        name: "Concept Approved"
+        type: "pass"
+
+      - id: "fail-rejected"
+        name: "Concept Changes Requested"
+        type: "fail"
+        config:
+          message: "Concept review was not approved"
 
   # =========================================================================
   # Project Access Request Workflow
@@ -1199,7 +1343,7 @@ workflows:
   # Publish/deploy request wizard (matches ON_REQUEST_PUBLISH)
   - id: "request-publish"
     name: "Request Publish"
-    description: "Wizard shown before submitting a publish or deployment request. Collects a reason."
+    description: "Wizard shown before submitting a publish request. Collects a reason."
     workflow_type: "approval"
     trigger:
       type: "for_request_publish"
@@ -1214,13 +1358,13 @@ workflows:
         type: "user_action"
         config:
           title: "Request publish"
-          description: "Provide a reason for your publish/deployment request."
+          description: "Provide a reason for your publish request."
           requires_input: true
           minimum_input_length: 10
           primary_field_id: "reason"
           required_fields:
             - id: "reason"
-              label: "Why are you requesting publish/deployment?"
+              label: "Why are you requesting publication?"
               type: "text"
               required: true
         on_pass: "done"
@@ -1282,6 +1426,99 @@ workflows:
     steps:
       - id: "success"
         name: "Transition Allowed"
+        type: "pass"
+
+  # =========================================================================
+  # Scheduled asset maturity evaluation (#1414 follow-up)
+  # =========================================================================
+  # Disabled by default. Activating it, like saving or running any workflow
+  # with an evaluate_asset_maturity step, needs write access to Settings (the
+  # permission of the bulk evaluation on Settings > Maturity Levels). Each run
+  # reads the Unity Catalog tables with the app's identity.
+
+  - id: "nightly-asset-maturity-evaluation"
+    name: "Nightly Asset Maturity Evaluation"
+    description: "Every night at 02:00 UTC, evaluates the maturity of every table, view and metric view asset. Set a catalog or schema on the step to narrow it."
+    trigger:
+      type: "scheduled"
+      schedule: "0 0 2 * * ?"
+      timezone: "UTC"
+    scope:
+      type: "all"
+    is_active: false
+    is_default: true
+    steps:
+      - id: "evaluate-assets"
+        name: "Evaluate Asset Maturity"
+        type: "evaluate_asset_maturity"
+        config: {}
+        on_pass: "success"
+
+      - id: "success"
+        name: "Evaluation Done"
+        type: "pass"
+
+  # =========================================================================
+  # Lifecycle Notices (deprecation lifecycle, #998)
+  # =========================================================================
+  # Disabled by default; an admin enables them. The on_status_change payload
+  # carries version, deprecation_reason, sunset_date, replacement_id,
+  # replacement_name and replacement_version, which the entity_deprecated /
+  # entity_retired templates show on their own lines when set (a
+  # custom_message can use ${entity.<field>}). The subscribers of a data
+  # product get the built-in subscriber notice either way; data contracts
+  # have no subscriber notice.
+
+  - id: "owner-deprecation-notice"
+    name: "Owner Deprecation Notice"
+    description: "Tells the owners of a data product or data contract that it was deprecated, with the reason, the sunset date and the replacement."
+    trigger:
+      type: "on_status_change"
+      to_status: "deprecated"
+      entity_types:
+        - "data_product"
+        - "data_contract"
+    scope:
+      type: "all"
+    is_active: false
+    is_default: true
+    steps:
+      - id: "notify-owners"
+        name: "Notify Owners"
+        type: "notification"
+        config:
+          recipients: "entity_owner"
+          template: "entity_deprecated"
+        on_pass: "success"
+
+      - id: "success"
+        name: "Notification Sent"
+        type: "pass"
+
+  - id: "owner-retirement-notice"
+    name: "Owner Retirement Notice"
+    description: "Tells the owners of a data product or data contract that it was retired, with the reason, the sunset date and the replacement of its deprecation."
+    trigger:
+      type: "on_status_change"
+      to_status: "retired"
+      entity_types:
+        - "data_product"
+        - "data_contract"
+    scope:
+      type: "all"
+    is_active: false
+    is_default: true
+    steps:
+      - id: "notify-owners"
+        name: "Notify Owners"
+        type: "notification"
+        config:
+          recipients: "entity_owner"
+          template: "entity_retired"
+        on_pass: "success"
+
+      - id: "success"
+        name: "Notification Sent"
         type: "pass"
 
   # =========================================================================
@@ -1370,9 +1607,9 @@ workflows:
         name: "Certification Approval"
         type: "approval"
         config:
-          approver_role: "data_steward"
+          approvers: "data_stewards"
           message: "Please review the certification request for ${entity_type} '${entity_name}'."
-          timeout_hours: 168
+          timeout_days: 7
         on_pass: "certify-entity"
         on_fail: "notify-denied"
 
@@ -1443,10 +1680,14 @@ workflows:
         name: "Validate Entity Status"
         type: "validation"
         config:
+          # The trigger entity is the request payload, which carries the
+          # entity status as `current_status`. Contracts can only be
+          # requested from `approved`, products only from `active`.
+          # Unpublishing (requested scope `none`) is allowed in any status.
           rule: |
             MATCH (obj:Object)
-            ASSERT obj.status == 'active'
-            ON_FAIL FAIL 'Entity must be in active status to be published'
+            ASSERT obj.requested_scope = 'none' OR obj.current_status IN ['approved', 'active']
+            ON_FAIL FAIL 'Only approved data contracts and active data products can be published'
         on_pass: "notify-owner"
         on_fail: "notify-invalid"
 
@@ -1464,9 +1705,9 @@ workflows:
         name: "Publication Approval"
         type: "approval"
         config:
-          approver_role: "data_steward"
+          approvers: "data_stewards"
           message: "Please review the publication request for ${entity_type} '${entity_name}'."
-          timeout_hours: 168
+          timeout_days: 7
         on_pass: "publish-entity"
         on_fail: "notify-denied"
 
@@ -1505,7 +1746,7 @@ workflows:
         config:
           recipients: "trigger_user"
           template: "error"
-          custom_message: "Publication request for '${entity_name}' was rejected: entity must be in active status."
+          custom_message: "Publication request for '${entity_name}' was rejected: only approved data contracts and active data products can be published."
         on_pass: "fail-end"
         on_fail: "fail-end"
 

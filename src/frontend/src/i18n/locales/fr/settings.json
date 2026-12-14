@@ -1,12 +1,103 @@
 {
+  "personaNav": {
+    "home": "Accueil",
+    "marketplace": "Place de marché",
+    "dataCatalog": "Catalogue de données",
+    "businessGlossary": "Navigateur de concepts",
+    "mySubscriptions": "Mes abonnements",
+    "accessRequests": "Demandes d'accès",
+    "dataProducts": "Produits de données",
+    "dataContracts": "Contrats de données",
+    "dataAssets": "Actifs de données",
+    "qualityCompliance": "Qualité et conformité",
+    "myConsumers": "Mes consommateurs",
+    "reviewsApprovals": "Révisions et approbations",
+    "assetExplorer": "Explorateur d'actifs",
+    "compliance": "Conformité",
+    "masterData": "Données de référence",
+    "catalogCommander": "Commandant de catalogue",
+    "domains": "Domaines",
+    "teams": "Équipes",
+    "ownership": "Propriété",
+    "policies": "Politiques",
+    "workflows": "Workflows",
+    "audit": "Journal d'audit",
+    "estateManager": "Gestionnaire de parc",
+    "searchConcepts": "Rechercher des concepts",
+    "viewGraph": "Voir le graphe",
+    "searchGraph": "Rechercher le graphe",
+    "assetTypes": "Types d'actifs",
+    "tags": "Étiquettes",
+    "entitlements": "Droits d'accès",
+    "securityFeatures": "Fonctionnalités de sécurité",
+    "entitlementsSync": "Synchronisation des droits",
+    "general": "Général",
+    "uiCustomization": "Personnalisation de l'interface",
+    "connectors": "Connecteurs",
+    "schemaImporter": "Importateur de schémas",
+    "jobs": "Jobs",
+    "deliveryModes": "Modes de livraison",
+    "git": "Intégration Git",
+    "appRoles": "Rôles d'application",
+    "businessRoles": "Rôles métier",
+    "businessOwners": "Propriétaires métier",
+    "searchSettings": "Paramètres de recherche",
+    "mcpSettings": "Paramètres MCP",
+    "collections": "Collections",
+    "rdfSources": "Sources RDF",
+    "about": "À propos",
+    "hierarchyBrowser": "Navigateur de hiérarchie"
+  },
+  "navGroups": {
+    "discover": "Découvrir",
+    "myData": "Mes données",
+    "build": "Construire",
+    "monitor": "Surveiller",
+    "tasks": "Tâches",
+    "catalog": "Catalogue",
+    "govern": "Gouverner",
+    "tools": "Outils",
+    "organize": "Organiser",
+    "standards": "Standards",
+    "oversight": "Supervision",
+    "advanced": "Avancé",
+    "accessControl": "Contrôle d'accès",
+    "monitoring": "Surveillance",
+    "configuration": "Configuration",
+    "automation": "Automatisation",
+    "access": "Accès",
+    "system": "Système"
+  },
+  "personas": {
+    "data_consumer": "Consommateur de données",
+    "data_producer": "Producteur de données",
+    "data_steward": "Gestionnaire de données",
+    "data_governance_officer": "Gouverneur de données",
+    "security_officer": "Responsable sécurité",
+    "administrator": "Administrateur"
+  },
+  "personaDescriptions": {
+    "data_consumer": "Parcourir et s'abonner aux produits de données",
+    "data_producer": "Construire, publier et surveiller les produits de données",
+    "data_steward": "Curer le catalogue et assurer la qualité des données",
+    "data_governance_officer": "Politiques, domaines et propriété",
+    "security_officer": "Contrôle d'accès et sécurité",
+    "administrator": "Configuration et gestion du système"
+  },
+  "personaSwitcher": {
+    "switchPersona": "Changer de persona",
+    "currentPersona": "Persona actuel"
+  },
   "title": "Paramètres",
   "tabs": {
     "general": "Général",
     "databricks": "Databricks",
     "git": "Git",
+    "delivery": "Modes de livraison",
     "jobs": "Jobs",
     "audit": "Journal d'audit",
     "businessRoles": "Rôles métier",
+    "deliveryMethods": "Méthodes de livraison",
     "assetTypes": "Types d'actifs",
     "dataDomains": "Domaines",
     "teams": "Équipes",
@@ -17,7 +108,12 @@
     "search": "Recherche",
     "mcpTokens": "Jetons MCP",
     "workflows": "Workflows",
-    "uiCustomization": "Personnalisation UI"
+    "uiCustomization": "Personnalisation UI",
+    "connectors": "Connecteurs",
+    "schemaImporter": "Importateur de schémas",
+    "dataProductTypes": "Types de produit de données",
+    "certificationLevels": "Niveaux de certification",
+    "maturityLevels": "Niveaux de maturité"
   },
   "accessDenied": {
     "title": "Accès refusé",
@@ -42,7 +138,31 @@
       },
       "volume": {
         "label": "Volume",
-        "placeholder": "app_files"
+        "placeholder": "app_files",
+        "invalid": "« {{value}} » ne désigne pas un volume Unity Catalog. Utilisez /Volumes/<catalog>/<schema>/<volume>, <catalog>.<schema>.<volume> ou un nom de volume ; un nom simple nécessite un catalogue et un schéma sans point, barre oblique ni espace."
+      }
+    },
+    "ucDescriptionWriteback": {
+      "title": "Descriptions des actifs",
+      "adminOnly": "Seul un administrateur peut activer cette option.",
+      "label": "Écrire les descriptions des actifs dans Unity Catalog",
+      "help": "L'enregistrement de la description d'une table, d'une vue ou d'une colonne Databricks définit aussi son commentaire Unity Catalog, en tant qu'utilisateur qui l'enregistre. Sans les permissions SELECT et MODIFY, la description est enregistrée uniquement dans Ontos et l'actif indique qu'il n'est pas synchronisé.",
+      "importLimit": {
+        "label": "Nombre max. de lignes tentées dans Unity Catalog par import en masse",
+        "help": "Un import CSV/XLSX tente au plus ce nombre de descriptions dans Unity Catalog (1–10000), qu'il les écrive, conserve un autre commentaire ou ignore une vue de métriques ; les lignes au-delà de la limite sont enregistrées dans Ontos avec un avertissement."
+      }
+    },
+    "instanceIdentity": {
+      "title": "Identité de l'instance",
+      "id": {
+        "label": "ID de l'instance",
+        "help": "Identifiant stable de cette instance Ontos, apposé sur les entités exportées. Par défaut : {{default}}. Videz le champ pour rétablir la valeur par défaut.",
+        "invalid": "Utilisez 1 à 128 lettres, chiffres, \".\", \"_\", \":\" ou \"-\", en commençant par une lettre ou un chiffre."
+      },
+      "name": {
+        "label": "Nom de l'instance",
+        "help": "Nom lisible de cette instance. Par défaut : {{default}}. Videz le champ pour rétablir la valeur par défaut.",
+        "invalid": "Utilisez 128 caractères au maximum, sans caractères de contrôle."
       }
     },
     "auditLog": {
@@ -63,9 +183,11 @@
         "label": "Activer les fonctionnalités IA"
       },
       "endpoint": {
-        "label": "Point de terminaison LLM",
-        "placeholder": "databricks-claude-sonnet-4-5",
-        "help": "Nom du point de terminaison de service Databricks pour le LLM."
+        "label": "Model service du LLM",
+        "placeholder": "system.ai.claude-sonnet-4-5",
+        "help": "Model service Unity Gateway, par son nom en trois parties (p. ex. system.ai.claude-sonnet-4-5). L'application a besoin de EXECUTE dessus.",
+        "legacy": "Il s'agit d'un point de terminaison de service hérité ; les points de terminaison pay-per-token hérités arrivent en fin de vie. Utilisez plutôt un model service Unity Gateway (catalog.schema.service).",
+        "legacyWithSuggestion": "Il s'agit d'un point de terminaison de service hérité ; les points de terminaison pay-per-token hérités arrivent en fin de vie. Utilisez plutôt le model service {{suggestion}}."
       },
       "systemPrompt": {
         "label": "Invite système",
@@ -82,6 +204,10 @@
     "messages": {
       "saveSuccess": "Paramètres enregistrés avec succès",
       "saveError": "Échec de l'enregistrement des paramètres"
+    },
+    "warnings": {
+      "compliance_job_not_updated": "Le job Compliance Checks n'a pas pu être mis à jour avec les paramètres LLM (l'app n'a peut-être pas les droits sur le job). Les règles LLM_CHECK planifiées utilisent les anciens paramètres jusqu'à la réinstallation du job.",
+      "compliance_job_shape_unexpected": "Le job Compliance Checks a été modifié dans Databricks, donc seuls ses paramètres ont été mis à jour. Si les règles LLM_CHECK planifiées échouent avec « fonctions LLM désactivées », réinstallez le job."
     }
   },
   "databricks": {
@@ -108,13 +234,64 @@
     "labels": {
       "repoUrl": "URL du dépôt",
       "branch": "Branche",
-      "token": "Token"
+      "token": "Token",
+      "username": "Nom d'utilisateur"
     },
     "placeholders": {
       "repoUrl": "https://github.com/votre-org/votre-repo.git",
       "branch": "main",
-      "token": "ghp_... ou similaire"
-    }
+      "token": "ghp_... ou similaire",
+      "username": "x-access-token",
+      "tokenSaved": "Enregistré. Laissez vide pour le conserver."
+    },
+    "cloneButton": "Cloner le dépôt",
+    "currentCommit": "Commit",
+    "diff": {
+      "collapseAll": "Tout réduire",
+      "commitAndPush": "Valider et pousser",
+      "commitMessage": "Message de commit (optionnel)",
+      "expandAll": "Tout développer",
+      "fileCount": "{{count}} fichier(s) modifié(s)",
+      "newFile": "Nouveau fichier",
+      "noChanges": "Aucune modification en attente",
+      "noDiff": "Aucune différence disponible",
+      "title": "Modifications en attente"
+    },
+    "errorTitle": "Erreur",
+    "lastSync": "Dernière synchronisation",
+    "messages": {
+      "cloneError": "Échec du clonage du dépôt",
+      "cloneSuccess": "Dépôt cloné avec succès",
+      "pullError": "Échec de la récupération des modifications",
+      "pullSuccess": "Dépôt mis à jour",
+      "pushError": "Échec de l'envoi des modifications",
+      "pushSuccess": "Modifications poussées avec succès",
+      "saveError": "Échec de l'enregistrement des paramètres Git",
+      "saveSuccess": "Paramètres Git enregistrés",
+      "tokenRemoved": "Jeton enregistré supprimé"
+    },
+    "pendingChanges": "Modifications en attente",
+    "pullButton": "Récupérer",
+    "pushButton": "Pousser",
+    "repoStatus": "État du dépôt",
+    "saveButton": "Enregistrer les paramètres",
+    "status": {
+      "cloned": "Cloné",
+      "cloning": "Clonage...",
+      "error": "Erreur",
+      "notCloned": "Non cloné",
+      "notConfigured": "Non configuré"
+    },
+    "viewChangesButton": "Voir les modifications",
+    "volumePath": "Chemin du volume",
+    "workingCopy": "Copie de travail",
+    "workingCopyNote": "Le volume n'est pas monté ici : la copie de travail est sur le disque local de l'app et chaque fichier exporté est aussi écrit dans le volume. Après un redémarrage de l'app, clonez à nouveau le dépôt : les commits poussés sont conservés sur le dépôt distant.",
+    "volumeSyncWarningTitle": "Export non écrit dans le volume",
+    "errors": {
+      "git_volume_invalid": "Le paramètre de volume « {{value}} » ne désigne pas un volume Unity Catalog. Utilisez /Volumes/<catalog>/<schema>/<volume>, <catalog>.<schema>.<volume> ou un nom de volume avec le catalogue et le schéma définis dans les paramètres généraux.",
+      "git_volume_sync_failed": "Impossible d'écrire {{path}} dans le volume. La modification est dans le dépôt et est poussée comme d'habitude ; vérifiez que l'app peut écrire dans le volume (WRITE VOLUME)."
+    },
+    "removeTokenButton": "Supprimer le jeton enregistré"
   },
   "nav": {
     "groups": {
@@ -146,7 +323,36 @@
     "saveButton": "Enregistrer la configuration",
     "messages": {
       "saveSuccess": "Paramètres enregistrés avec succès",
-      "saveError": "Échec de l'enregistrement des paramètres"
+      "saveError": "Échec de l'enregistrement des paramètres",
+      "statusFetchError": "Échec de la récupération des statuts des workflows",
+      "saveFailed": "Échec de l'enregistrement",
+      "startedRun": "Exécution démarrée",
+      "startFailed": "Échec du démarrage",
+      "stoppedRun": "Exécution arrêtée",
+      "stopFailed": "Échec de l'arrêt",
+      "pausedSchedule": "Planification mise en pause",
+      "pauseFailed": "Échec de la mise en pause",
+      "resumedSchedule": "Planification reprise",
+      "resumeFailed": "Échec de la reprise"
+    },
+    "aria": {
+      "history": "Historique",
+      "configure": "Configurer"
+    },
+    "configureTooltip": "Configurer les paramètres du workflow",
+    "table": {
+      "actions": "Actions",
+      "canceled": "Annulé",
+      "description": "Description",
+      "enabled": "Activé",
+      "failed": "Échoué",
+      "idle": "Inactif",
+      "name": "Nom",
+      "notInstalled": "Non installé",
+      "running": "En cours",
+      "status": "Statut",
+      "success": "Succès",
+      "timedOut": "Temps dépassé"
     }
   },
   "jobsActions": {
@@ -176,7 +382,10 @@
       "running": "En cours",
       "pending": "En attente",
       "unknown": "Inconnu"
-    }
+    },
+    "expandDetails": "Développer les détails",
+    "collapseDetails": "Réduire les détails",
+    "stateMessage": "Message d'état :"
   },
   "roles": {
     "title": "Contrôle d'accès basé sur les rôles",
@@ -194,7 +403,8 @@
     "dialog": {
       "createTitle": "Créer un rôle",
       "editTitle": "Modifier le rôle : {{name}}",
-      "description": "Définir le nom du rôle, les groupes assignés, les autorisations de fonctionnalité et les privilèges d'approbation."
+      "description": "Définir le nom du rôle, les groupes assignés, les autorisations de fonctionnalité et les privilèges d'approbation.",
+      "defaultRoleName": "Rôle"
     },
     "tabs": {
       "general": "Général",
@@ -214,17 +424,48 @@
     "privileges": {
       "homeSections": {
         "title": "Sections d'accueil",
-        "description": "Sélectionnez les sections qui apparaissent sur la page d'accueil pour les utilisateurs avec ce rôle."
+        "description": "Sélectionnez les sections qui apparaissent sur la page d'accueil pour les utilisateurs avec ce rôle.",
+        "labels": {
+          "JOURNEY": "Accueil par parcours",
+          "MARKETPLACE": "Accueil Marketplace"
+        },
+        "descriptions": {
+          "JOURNEY": "Remplace la page d'accueil complète par Trouver, Comprendre, Faire confiance, Publier et Maintenir. Elle ne peut pas être combinée avec d'autres sections.",
+          "MARKETPLACE": "Remplace la page d'accueil complète par le marketplace. Ne peut pas être combiné avec d'autres sections."
+        }
       },
       "approvalPrivileges": {
         "title": "Privilèges d'approbation",
         "description": "Accorder à ce rôle la capacité d'approuver des types spécifiques de demandes."
+      },
+      "allowedPersonas": {
+        "title": "Personas accessibles à ce rôle",
+        "description": "Sélectionnez les vues persona que les utilisateurs de ce rôle peuvent utiliser dans l'interface."
+      },
+      "adminRole": {
+        "title": "Rôle administrateur",
+        "description": "Marquez ce rôle comme rôle administrateur. Un seul rôle doit être marqué comme administrateur.",
+        "label": "Ceci est le rôle administrateur"
+      },
+      "importPrivileges": {
+        "title": "Privilèges d'importation",
+        "description": "Accordez à ce rôle des capacités au-delà des bascules d'importation par défaut.",
+        "adoptEntityIds": "Adopter les IDs d'entité à l'importation"
       }
     },
     "permissions": {
       "featurePermissions": {
         "title": "Autorisations de fonctionnalités",
         "description": "Configurer les niveaux d'accès pour chaque fonctionnalité de l'application."
+      },
+      "navigation": {
+        "help": "Les fonctionnalités non cochées n'apparaissent pas dans les menus de ce rôle (barre latérale, actions rapides de l'accueil, À propos). Masquer ne change que ce que les menus affichent, pas les autorisations : les pages restent accessibles par lien avec le même niveau d'accès.",
+        "accessColumn": "Niveau d'accès",
+        "column": "Afficher dans la navigation",
+        "showFeature": "Afficher {{feature}} dans la navigation",
+        "noAccessHint": "Aucun accès : la fonctionnalité n'apparaît pas dans les menus",
+        "adminHint": "Le rôle administrateur affiche toujours toutes les fonctionnalités",
+        "unknownFeatures": "Des fonctionnalités inconnues ne peuvent pas être masquées de la navigation : {{features}}"
       },
       "groups": {
         "discover": "Découvrir",
@@ -233,7 +474,18 @@
         "deploy": "Déployer",
         "settings": "Paramètres",
         "other": "Autres"
-      }
+      },
+      "crossCutting": "Arrière-plan",
+      "settingsSubGroups": {
+        "referenceData": "Données de référence",
+        "configuration": "Configuration",
+        "integrations": "Intégrations",
+        "operations": "Opérations",
+        "accessControl": "Contrôle d'accès"
+      },
+      "selectAccessPlaceholder": "Sélectionner l'accès",
+      "noLevels": "Aucun niveau",
+      "noFeaturesLoaded": "Aucune configuration de fonctionnalités chargée."
     },
     "deployment": {
       "title": "Politique de déploiement",
@@ -282,7 +534,111 @@
       "addRole": "Ajouter un rôle",
       "actions": "Actions",
       "editRole": "Modifier le rôle",
-      "deleteRole": "Supprimer le rôle"
+      "deleteRole": "Supprimer le rôle",
+      "cannotDeleteAdmin": "Impossible de supprimer le rôle Administrateur"
+    },
+    "messages": {
+      "loadFailed": "Échec du chargement de la configuration des rôles.",
+      "deleteFailed": "Échec de la suppression du rôle.",
+      "permissionDeniedTitle": "Permission refusée",
+      "cannotEditRoles": "Vous n'avez pas la permission de modifier les rôles.",
+      "cannotDeleteRoles": "Vous n'avez pas la permission de supprimer les rôles.",
+      "permissionsUpdatedTitle": "Permissions mises à jour",
+      "permissionsUpdated": "Permissions utilisateur et rôles disponibles actualisés.",
+      "refreshFailedTitle": "Échec de l'actualisation",
+      "refreshFailed": "Impossible d'actualiser les permissions/rôles : {{error}}",
+      "deleteConfirm": "Êtes-vous sûr de vouloir supprimer le rôle « {{name}} » ?",
+      "roleDeleted": "Rôle « {{name}} » supprimé.",
+      "roleCreated": "Rôle « {{name}} » créé.",
+      "roleUpdated": "Rôle « {{name}} » mis à jour.",
+      "saveErrorTitle": "Erreur d'enregistrement",
+      "unexpectedError": "Une erreur inattendue s'est produite.",
+      "unsavedChangesConfirm": "Vous avez des modifications non enregistrées. Êtes-vous sûr de vouloir fermer ?"
+    },
+    "confirmRequest": {
+      "title": "Traiter la demande d'accès au rôle",
+      "reviewPrompt": "Examinez la demande de <strong>{{email}}</strong> pour le rôle <strong>{{role}}</strong>.",
+      "requesterReasonLabel": "Raison du demandeur",
+      "messageLabel": "Message optionnel au demandeur",
+      "messagePlaceholder": "Indiquez une raison pour l'approbation ou le refus (optionnel)",
+      "deny": "Refuser la demande",
+      "approve": "Approuver la demande",
+      "approvedTitle": "Demande approuvée",
+      "deniedTitle": "Demande refusée",
+      "decisionSubmitted": "Décision soumise pour la demande de {{email}} concernant le rôle {{role}}.",
+      "submissionFailed": "Échec de la soumission",
+      "submissionFailedDescription": "Impossible de soumettre la décision."
+    },
+    "requestAccess": {
+      "title": "Demander l'accès à un rôle",
+      "description": "Soumettez une demande d'accès à ce rôle d'application. Veuillez fournir une raison détaillée pour votre demande.",
+      "roleLabel": "Rôle :",
+      "reasonLabel": "Raison de la demande d'accès au rôle *",
+      "reasonPlaceholder": "Veuillez expliquer pourquoi vous avez besoin de ce rôle. Incluez des détails sur vos responsabilités, les exigences du projet ou la justification métier...",
+      "reasonHelp": "Minimum de 10 caractères requis. Ces informations seront partagées avec les administrateurs.",
+      "reasonRequired": "Veuillez fournir une raison pour demander ce rôle",
+      "reasonTooShort": "Veuillez fournir une raison plus détaillée (au moins 10 caractères)",
+      "submittedTitle": "Demande soumise",
+      "submittedDescription": "Votre demande pour le rôle « {{role}} » a été soumise et vous serez informé de la décision.",
+      "submitFailed": "Échec de la soumission de la demande d'accès au rôle",
+      "sending": "Envoi de la demande...",
+      "send": "Envoyer la demande"
+    }
+  },
+  "navigationPresets": {
+    "title": "Préréglages de navigation",
+    "help": "Définissez les menus et la page d'accueil des rôles par défaut en une seule étape. Un préréglage ne modifie que ce que montrent les menus et la page d'accueil, jamais les niveaux d'accès. Les rôles sont reconnus par leur nom et restent modifiables ensuite.",
+    "loadFailed": "Impossible de charger les préréglages de navigation.",
+    "presets": {
+      "essentials": {
+        "name": "Essentiels",
+        "description": "Accueil par parcours et menu court : catalogue, assets et concepts, plus revues et conformité pour les stewards et la gouvernance."
+      },
+      "data-consumer": {
+        "name": "Consommateur de données",
+        "description": "Accueil Marketplace pour les consommateurs de données, avec Marketplace et Mes produits dans le menu."
+      }
+    },
+    "preview": {
+      "role": "Rôle",
+      "menu": "Menu après application",
+      "home": "Page d'accueil",
+      "status": "Statut",
+      "menuEmpty": "Aucune entrée de menu",
+      "homeUnchanged": "Inchangée",
+      "noAccess": "Non affiché : le rôle n'a pas accès à {{features}}."
+    },
+    "status": {
+      "changes": "Modifie",
+      "noChange": "Aucun changement",
+      "notFound": "Rôle introuvable"
+    },
+    "actions": {
+      "apply": "Appliquer le préréglage",
+      "undo": "Annuler le dernier préréglage"
+    },
+    "nothingToApply": "Tous les rôles correspondent déjà à ce préréglage.",
+    "lastApplied": "Dernière application : {{preset}} par {{user}}, {{date}}",
+    "unknownUser": "utilisateur inconnu",
+    "confirm": {
+      "applyTitle": "Appliquer le préréglage {{preset}} ?",
+      "applyDescription_one": "Cela modifie le menu et la page d'accueil de {{count}} rôle. Les niveaux d'accès ne changent pas et vous pourrez annuler ensuite.",
+      "applyDescription_other": "Cela modifie les menus et les pages d'accueil de {{count}} rôles. Les niveaux d'accès ne changent pas et vous pourrez annuler ensuite.",
+      "undoTitle": "Annuler le dernier préréglage ?",
+      "undoDescription_one": "Cela restaure le menu et la page d'accueil que {{preset}} a modifiés sur {{count}} rôle.",
+      "undoDescription_other": "Cela restaure les menus et les pages d'accueil que {{preset}} a modifiés sur {{count}} rôles."
+    },
+    "applied": "Préréglage {{preset}} appliqué",
+    "nothingChanged": "Rien à modifier",
+    "appliedSummary": "Modifiés : {{changed}}, inchangés : {{unchanged}}, introuvables : {{missing}}.",
+    "applyFailed": "Impossible d'appliquer le préréglage",
+    "undone": "Préréglage {{preset}} annulé",
+    "undoneSummary": "Restaurés : {{restored}}, introuvables : {{missing}}.",
+    "undoFailed": "Impossible d'annuler le préréglage",
+    "errors": {
+      "navigation_preset_nothing_to_undo": "Aucune application de préréglage à annuler.",
+      "navigation_preset_unknown": "Ce préréglage n'existe pas.",
+      "generic": "La requête a échoué. Réessayez."
     }
   },
   "mcpTokens": {
@@ -377,10 +733,14 @@
       "urlLabel": "URL du logo",
       "urlPlaceholder": "https://exemple.com/logo.svg",
       "help": "Entrez l'URL de votre logo personnalisé. Formats supportés: SVG, PNG, JPG. Taille recommandée: 40x40 pixels.",
-      "invalidUrl": "Veuillez entrer une URL HTTP ou HTTPS valide",
       "preview": "Aperçu:",
       "loadError": "Échec du chargement de l'image",
-      "openInNewTab": "Ouvrir dans un nouvel onglet"
+      "openInNewTab": "Ouvrir dans un nouvel onglet",
+      "previewAlt": "Aperçu du logo",
+      "darkUrlLabel": "URL du logo en mode sombre (facultatif)",
+      "darkUrlPlaceholder": "https://example.com/logo-dark.svg",
+      "darkUrlHelp": "Utilisé en mode sombre. Laissez vide pour utiliser le logo ci-dessus dans les deux modes.",
+      "invalidUrlOrPath": "Saisissez une URL HTTP ou HTTPS, ou un chemin de l’application commençant par /"
     },
     "about": {
       "title": "Contenu personnalisé de la page À propos",
@@ -399,10 +759,916 @@
       "help": "Entrez du CSS personnalisé pour remplacer le thème par défaut."
     },
     "saveButton": "Enregistrer les paramètres UI",
+    "errorCodes": {
+      "brandingPathTraversal": "Le chemin ne doit pas contenir de segments \"..\""
+    },
+    "loadFailed": {
+      "title": "Impossible de charger les paramètres actuels",
+      "description": "L'image de marque enregistrée n'a pas été chargée ; l'enregistrement est désactivé pour éviter de l'écraser par les valeurs par défaut. Rechargez la page pour réessayer."
+    },
     "messages": {
       "saveSuccess": "Paramètres de personnalisation enregistrés",
       "saveError": "Échec de l'enregistrement des paramètres",
       "reloadRequired": "Rechargez la page pour voir certains changements."
+    },
+    "branding": {
+      "help": "Le nom d'affichage remplace le nom du produit dans les textes de bienvenue/à propos/copilote et dans le titre de l'onglet du navigateur. Le nom du manifeste PWA et le titre de page statique définis au moment de la compilation ne sont pas mis à jour par ces paramètres.",
+      "displayNameHelp": "Laisser vide pour utiliser le nom de produit par défaut ({{defaultName}}). Maximum {{max}} caractères.",
+      "shortNamePlaceholder": "par ex. un acronyme pour une interface compacte",
+      "shortNameHelp": "Utilisé dans les espaces restreints (par ex. « Demander à {{shortName}} »). Utilise le nom d'affichage par défaut lorsqu'il est vide. Maximum {{max}} caractères.",
+      "displayNameLabel": "Nom d'affichage",
+      "shortNameLabel": "Nom court (optionnel)",
+      "title": "Image de marque",
+      "taglineLabel": "Slogan (facultatif)",
+      "taglineHelp": "Court sous-titre affiché sous le nom dans la barre latérale et sur la page d’accueil. {{max}} caractères maximum.",
+      "poweredByLabel": "Afficher « Powered by {{name}} » dans la barre latérale",
+      "poweredByHelp": "Affiché en bas de la barre latérale uniquement lorsqu’un nom d’affichage ou un logo personnalisé est défini."
+    },
+    "favicon": {
+      "previewAlt": "Aperçu du favicon",
+      "urlPlaceholder": "https://example.com/favicon.svg",
+      "help": "Appliqué à l'exécution à l'onglet du navigateur. La balise statique <link rel=\"icon\"> de l'index.html livré et le manifeste PWA ne sont pas mis à jour par ce paramètre.",
+      "loadError": "Échec du chargement de l'image",
+      "openInNewTab": "Ouvrir dans un nouvel onglet",
+      "preview": "Aperçu :",
+      "title": "Favicon du navigateur",
+      "urlLabel": "URL du favicon"
+    },
+    "theme": {
+      "title": "Couleurs du thème",
+      "help": "Choisissez la couleur principale (boutons, liens, anneau de focus) et la couleur d’accent (arrière-plans au survol et des éléments sélectionnés). Les couleurs du texte sont choisies automatiquement pour le contraste, et une couleur du mode sombre laissée vide est dérivée de la couleur claire.",
+      "primaryLight": "Couleur principale",
+      "primaryDark": "Couleur principale (mode sombre)",
+      "accentLight": "Couleur d’accent",
+      "accentDark": "Couleur d’accent (mode sombre)",
+      "pickerLabel": "{{field}} : sélecteur de couleur",
+      "hexPlaceholder": "#rrggbb",
+      "invalidColor": "Saisissez une couleur hexadécimale comme #2563eb",
+      "auto": "Automatique : {{color}} (dérivée de la couleur claire)",
+      "contrast": "Texte {{text}}, contraste {{ratio}}:1",
+      "textLight": "clair",
+      "textDark": "foncé",
+      "meetsAA": "AA",
+      "belowAA": "Inférieur à AA"
+    }
+  },
+  "connectors": {
+    "title": "Connexions",
+    "description": "Gérez les connexions aux plateformes de données externes pour la découverte d'actifs et la récupération de métadonnées.",
+    "addConnection": "Ajouter une connexion",
+    "testConnection": "Tester la connexion",
+    "editTitle": "Modifier la connexion",
+    "editDescription": "Mettre à jour les paramètres de connexion.",
+    "createTitle": "Nouvelle connexion",
+    "createDescription": "Configurer une nouvelle connexion à une plateforme de données externe.",
+    "deleteTitle": "Supprimer la connexion",
+    "deleteDescription": "Êtes-vous sûr de vouloir supprimer cette connexion ? Cette action ne peut pas être annulée.",
+    "columns": {
+      "name": "Nom",
+      "type": "Type",
+      "description": "Description",
+      "status": "Statut",
+      "updated": "Mis à jour"
+    },
+    "form": {
+      "connectorType": "Type de connecteur",
+      "name": "Nom",
+      "description": "Description",
+      "enabled": "Activé",
+      "isDefault": "Par défaut",
+      "systemAssetHelp": "Liez à un actif Système existant, ou laissez vide pour en créer un automatiquement lors du premier import.",
+      "connectorTypePlaceholder": "Sélectionner un type de connecteur...",
+      "namePlaceholder": "par ex. BQ Production - Analytics",
+      "descriptionPlaceholder": "Description optionnelle...",
+      "autoCreateOnImport": "Créer automatiquement au premier import",
+      "systemAsset": "Actif Système lié"
+    },
+    "bigquery": {
+      "configTitle": "Configuration BigQuery",
+      "ucConnectionName": "Nom de la connexion UC",
+      "ucConnectionNameHelp": "Optionnel. Fournit l'ID de projet GCP depuis les métadonnées de la connexion UC.",
+      "projectId": "ID de projet GCP",
+      "projectIdHelp": "Optionnel. Dérivé des identifiants s'il n'est pas défini.",
+      "location": "Emplacement",
+      "locationHelp": "par ex. US, EU, us-central1",
+      "authSectionTitle": "Authentification",
+      "authSectionHelp": "Stockez le JSON de la clé de compte de service GCP en tant que secret Databricks, puis référencez la portée et le nom de la clé ci-dessous.",
+      "secretScope": "Portée du secret",
+      "secretKey": "Clé du secret",
+      "credentialsPath": "Chemin du fichier d'identifiants",
+      "credentialsPathHelp": "Solution de repli pour le développement : chemin local vers un fichier JSON de clé de compte de service.",
+      "projectIdPlaceholder": "my-gcp-project",
+      "locationPlaceholder": "US",
+      "ucConnectionNamePlaceholder": "my-bigquery-connection",
+      "secretScopePlaceholder": "ontos-connectors",
+      "secretKeyPlaceholder": "bigquery-sa-key",
+      "credentialsPathPlaceholder": "/path/to/service-account-key.json"
+    },
+    "snowflake": {
+      "configTitle": "Configuration Snowflake",
+      "account": "Identifiant de compte",
+      "accountHelp": "par ex. myorg-myaccount ou xy12345.us-east-1",
+      "user": "Utilisateur",
+      "warehouse": "Warehouse",
+      "role": "Rôle",
+      "roleHelp": "Optionnel. Rôle à assumer pour les requêtes.",
+      "database": "Base de données par défaut",
+      "defaultSchema": "Schéma par défaut",
+      "accountPlaceholder": "myorg-myaccount",
+      "userPlaceholder": "ONTOS_SVC",
+      "warehousePlaceholder": "COMPUTE_WH",
+      "rolePlaceholder": "SYSADMIN",
+      "databasePlaceholder": "ANALYTICS",
+      "defaultSchemaPlaceholder": "PUBLIC"
+    },
+    "databricks": {
+      "systemNote": "Cette connexion est configurée automatiquement à partir des variables d'environnement et ne peut pas être modifiée."
+    },
+    "messages": {
+      "saveSuccess": "Connexion enregistrée",
+      "saveError": "Échec de l'enregistrement de la connexion",
+      "testSuccess": "Connexion réussie",
+      "testFailed": "Échec de la connexion",
+      "testError": "Erreur du test de connexion",
+      "deleteSuccess": "Connexion supprimée",
+      "testSuccessProject": "Projet : {{project}}",
+      "deleteFailed": "Échec de la suppression"
+    },
+    "badges": {
+      "system": "Système",
+      "default": "Par défaut"
+    }
+  },
+  "schemaImporter": {
+    "title": "Importateur de schémas",
+    "description": "Parcourez les systèmes distants et importez leur structure en tant qu'actifs {{appName}}."
+  },
+  "assetBulk": {
+    "title": "Import / Export d'actifs",
+    "description": "Exportez des actifs en CSV/Excel pour une édition hors ligne, ou importez des actifs depuis un fichier.",
+    "exportTab": "Exporter",
+    "importTab": "Importer",
+    "exportSettings": "Paramètres d'export",
+    "format": "Format",
+    "scope": "Portée",
+    "allAssetTypes": "Tous les types d'actifs",
+    "exportAssets": "Exporter les actifs",
+    "exporting": "Export en cours...",
+    "downloadTemplate": "Télécharger le modèle",
+    "exportSuccess": "Export réussi",
+    "exportFailed": "Échec de l'export",
+    "templateDownloaded": "Modèle téléchargé",
+    "selectFile": "Sélectionner un fichier",
+    "preview": "Aperçu",
+    "previewFailed": "Échec de l'aperçu",
+    "importButton": "Importer",
+    "importing": "Import en cours...",
+    "importAssets": "Importer {count} actif(s)",
+    "importSuccess": "Import réussi",
+    "importFailed": "Échec de l'import",
+    "importWithErrors": "Import terminé avec des erreurs",
+    "importComplete": "Import terminé : {created} créés, {updated} mis à jour, {errors} erreurs.",
+    "close": "Fermer",
+    "row": "Ligne",
+    "name": "Nom",
+    "type": "Type",
+    "action": "Action",
+    "message": "Message",
+    "create": "Créer",
+    "update": "Mettre à jour",
+    "skip": "Ignorer",
+    "error": "Erreur",
+    "importExport": "Import / Export",
+    "exportHelp": "Le fichier d'export inclut tous les champs de chaque actif. Vous pouvez le modifier hors ligne et le réimporter.",
+    "templateHelp": "Le modèle fournit un fichier vide avec les en-têtes corrects et une ligne d'exemple."
+  },
+  "workflows": {
+    "actions": {
+      "start": "Démarrer",
+      "stop": "Arrêter",
+      "pause": "Mettre en pause",
+      "unpause": "Reprendre"
+    }
+  },
+  "workflowConfig": {
+    "title": "Configurer {{name}}",
+    "description": "Définissez les paramètres de ce workflow. Ces valeurs seront utilisées lors de l'exécution du workflow.",
+    "loadError": "Échec du chargement de la configuration",
+    "saveError": "Échec de l'enregistrement de la configuration",
+    "saveSuccess": "Configuration du workflow enregistrée avec succès",
+    "selectOption": "Sélectionner une option",
+    "noParameters": "Aucun paramètre configurable pour ce workflow.",
+    "saveButton": "Enregistrer la configuration"
+  },
+  "tags": {
+    "enable": "Activer",
+    "title": "Étiquettes",
+    "description": "Gérez les espaces de noms d'étiquettes, configurez les paramètres d'affichage et organisez les étiquettes dans toute l'application.",
+    "columns": {
+      "group": "Groupe",
+      "accessLevel": "Niveau d'accès"
+    },
+    "display": {
+      "title": "Paramètres d'affichage des étiquettes",
+      "description": "Configurez la manière dont les étiquettes sont affichées dans toute l'application.",
+      "formatLabel": "Format d'affichage :",
+      "formatPlaceholder": "Sélectionner un format",
+      "short": "Court (nom de l'étiquette uniquement)",
+      "long": "Long (espace de noms/nom de l'étiquette)",
+      "help": "<strong>Court :</strong> Affiche uniquement le nom de l'étiquette (par ex. « pii »). <br/> <strong>Long :</strong> Affiche l'espace de noms et le nom de l'étiquette (par ex. « compliance/pii »)."
+    },
+    "namespaces": {
+      "title": "Espaces de noms d'étiquettes",
+      "description": "Organisez les étiquettes en espaces de noms logiques pour une meilleure gestion et de meilleures permissions.",
+      "add": "Ajouter un espace de noms",
+      "activeLabel": "Espace de noms actif :",
+      "selectPlaceholder": "Sélectionner un espace de noms"
+    },
+    "list": {
+      "description": "Gérez les étiquettes au sein de l'espace de noms sélectionné.",
+      "add": "Ajouter une étiquette"
+    },
+    "permissions": {
+      "title": "Permissions de l'espace de noms",
+      "description": "Contrôlez quels groupes peuvent accéder aux étiquettes de cet espace de noms et les modifier.",
+      "add": "Ajouter une permission"
+    },
+    "namespaceDialog": {
+      "editTitle": "Modifier l'espace de noms",
+      "createTitle": "Créer un espace de noms",
+      "editDescription": "Mettre à jour les détails de l'espace de noms.",
+      "createDescription": "Créer un nouvel espace de noms pour organiser les étiquettes.",
+      "namePlaceholder": "par ex. finance, marketing, ingénierie",
+      "descriptionPlaceholder": "Description optionnelle pour l'espace de noms"
+    },
+    "tagDialog": {
+      "editTitle": "Modifier l'étiquette",
+      "createTitle": "Créer une étiquette",
+      "editDescription": "Mettre à jour les détails de l'étiquette.",
+      "createDescription": "Créer une nouvelle étiquette dans l'espace de noms sélectionné.",
+      "namePlaceholder": "par ex. pii, sensitive, public",
+      "descriptionPlaceholder": "Décrivez ce que cette étiquette représente",
+      "versionPlaceholder": "par ex. v1.0, 2023.1",
+      "parentLabel": "Étiquette parente",
+      "possibleValuesLabel": "Valeurs possibles (tableau JSON)",
+      "possibleValuesHelp": "Optionnel. Tableau JSON des valeurs autorisées pour cette étiquette lorsqu'elle est attribuée à des entités.",
+      "statuses": {
+        "active": "Actif",
+        "draft": "Brouillon",
+        "candidate": "Candidat",
+        "deprecated": "Déprécié",
+        "inactive": "Inactif",
+        "retired": "Retiré"
+      }
+    },
+    "permissionDialog": {
+      "editTitle": "Modifier la permission",
+      "addTitle": "Ajouter une permission",
+      "editDescription": "Mettre à jour les détails de la permission.",
+      "addDescription": "Accorder l'accès à un groupe pour cet espace de noms.",
+      "groupLabel": "Groupe",
+      "groupPlaceholder": "par ex. data-engineers, analysts"
+    },
+    "accessLevels": {
+      "readOnly": "Lecture seule",
+      "readWrite": "Lecture/Écriture",
+      "admin": "Administrateur"
+    },
+    "deleteDialog": {
+      "title": "Supprimer {{type}}",
+      "description": "Êtes-vous sûr de vouloir supprimer « {{name}} » ? Cette action ne peut pas être annulée.",
+      "namespaceWarning": "Toutes les étiquettes et permissions de cet espace de noms seront également supprimées."
+    },
+    "toasts": {
+      "fetchNamespacesError": "Erreur lors de la récupération des espaces de noms",
+      "fetchTagsError": "Erreur lors de la récupération des étiquettes",
+      "fetchPermissionsError": "Erreur lors de la récupération des permissions",
+      "displayFormatUpdated": "Format d'affichage des étiquettes mis à jour",
+      "displayFormatError": "Erreur lors de l'enregistrement du format d'affichage",
+      "namespaceUpdated": "Espace de noms mis à jour avec succès",
+      "namespaceCreated": "Espace de noms créé avec succès",
+      "namespaceSaveError": "Erreur lors de l'enregistrement de l'espace de noms",
+      "tagUpdated": "Étiquette mise à jour avec succès",
+      "tagCreated": "Étiquette créée avec succès",
+      "tagSaveError": "Erreur lors de l'enregistrement de l'étiquette",
+      "permissionUpdated": "Permission mise à jour avec succès",
+      "permissionCreated": "Permission créée avec succès",
+      "permissionSaveError": "Erreur lors de l'enregistrement de la permission",
+      "deleteSuccess": "{{type}} supprimé avec succès",
+      "deleteError": "Erreur lors de la suppression de l'élément"
+    },
+    "syncConfigs": {
+      "errors": {
+        "empty": "La clé d'étiquette ne peut pas être vide",
+        "spaces": "La clé d'étiquette ne peut pas avoir d'espaces en début ou fin",
+        "invalidChar": "La clé d'étiquette ne peut pas contenir « {{char}} »"
+      },
+      "introBefore": "Configurez les métadonnées à synchroniser vers les étiquettes Unity Catalog et personnalisez les formats de clé/valeur des étiquettes. Utilisez",
+      "introAfter": "des espaces réservés pour les valeurs dynamiques.",
+      "invalidCharsBefore": "Les clés d'étiquettes UC ne peuvent pas contenir :",
+      "invalidCharsAfter": "ni avoir d'espaces en début ou fin",
+      "cardDescription": "Configurer le format d'étiquette pour {{type}}",
+      "availableVariables": "Variables disponibles",
+      "keyFormatLabel": "Format de clé d'étiquette",
+      "keyFormatPlaceholder": "par ex. ontos_{VARIABLE}",
+      "example": "Exemple :",
+      "valueFormatLabel": "Format de valeur d'étiquette",
+      "valueFormatPlaceholder": "par ex. {VARIABLE}",
+      "valueFormatHelp": "La valeur qui sera attribuée à l'étiquette",
+      "variables": {
+        "linkIri": "IRI complet du lien sémantique",
+        "linkLabel": "Label du lien sémantique",
+        "linkSlug": "IRI transformé en slug (par ex. « customer »)",
+        "domainId": "UUID du domaine",
+        "domainName": "Nom du domaine",
+        "contractId": "UUID du contrat",
+        "contractName": "Nom du contrat",
+        "contractVersion": "Version du contrat",
+        "contractStatus": "Statut du contrat",
+        "productId": "UUID du produit",
+        "productName": "Nom du produit",
+        "productVersion": "Version du produit",
+        "productStatus": "Statut du produit"
+      },
+      "lifecycle": {
+        "title": "Tag de statut du cycle de vie",
+        "descriptionProduct": "Ajoute à chaque table le statut du cycle de vie du produit de données qui l'utilise. Sur une table utilisée par plusieurs produits, le meilleur statut l'emporte (active d'abord, retired en dernier).",
+        "descriptionContract": "Ajoute à chaque table le statut du cycle de vie du contrat de données qui l'utilise. Sur une table utilisée par plusieurs contrats, le meilleur statut l'emporte (active d'abord, retired en dernier).",
+        "valueLabel": "Valeur du tag :",
+        "sharedKeyHint": "Lorsque les tags de statut du produit et du contrat sont activés avec la même clé, c'est le statut du produit qui est écrit."
+      },
+      "maturityThreshold": {
+        "variable": "true ou false : le numéro du niveau est au moins <order>",
+        "invalid": "Utilisez {ASSET.MATURITY_AT_LEAST:<ordre>} avec un numéro de niveau, par exemple {ASSET.MATURITY_AT_LEAST:1}."
+      },
+      "assetVariables": {
+        "assetId": "UUID de l'actif",
+        "assetType": "Nom du type d'actif (Table, View, ...)",
+        "assetFqn": "Nom de la table dans Unity Catalog (catalog.schema.table)",
+        "assetMaturity": "Nom du niveau de maturité d'un actif table ou vue (dernière évaluation)",
+        "assetMaturityOrder": "Numéro du niveau de maturité d'un actif table ou vue (1 = premier niveau)"
+      },
+      "maturity": {
+        "title": "Tag du niveau de maturité",
+        "description": "Ajoute à chaque actif table ou vue son niveau de maturité (dernière évaluation). Les tables sans niveau ne reçoivent pas de tag.",
+        "valueNeedsVariable": "Utilisez {ASSET.MATURITY} ou {ASSET.MATURITY_ORDER} dans la clé ou la valeur.",
+        "tablesOnlyHint": "Seules les tables et vues ayant un nom Unity Catalog reçoivent le tag, pas les schémas ni les catalogues. La sortie de l'exécution compte les actifs ignorés et la raison.",
+        "prefixHint": "Commencez la clé par le même préfixe que les autres clés actives (ontos_ par défaut), pour que le job puisse retirer le tag quand une table perd son niveau."
+      }
+    },
+    "entityPatterns": {
+      "intro": "Configurez des motifs d'étiquettes pour découvrir et importer des entités depuis Unity Catalog. Utilisez des expressions régulières pour faire correspondre les clés d'étiquettes et extraire les noms d'entités.",
+      "discoveryTitle": "Découverte de {{type}}",
+      "cardDescription": "Configurer des motifs pour découvrir les {{type}} à partir des étiquettes UC",
+      "filterPatternOptional": "Motif de filtre (optionnel)",
+      "filterHelp": "Filtrez éventuellement les objets à considérer en faisant correspondre des motifs d'étiquettes supplémentaires",
+      "filterSource": "Source du filtre",
+      "tagKey": "Clé d'étiquette",
+      "tagValue": "Valeur d'étiquette",
+      "filterPatternRegex": "Motif de filtre (regex)",
+      "keyPatternRequired": "Motif de clé (requis)",
+      "keyPatternHelp": "Motif regex pour faire correspondre les clés d'étiquettes qui identifient ce type d'entité",
+      "valueExtractionRequired": "Extraction de valeur (requis)",
+      "valueExtractionHelp": "Extraire le nom de {{type}} de l'étiquette correspondante",
+      "extractionSource": "Source d'extraction",
+      "extractionPatternLabel": "Motif d'extraction (regex avec groupe de capture)",
+      "extractionExampleBefore": "Utilisez des parenthèses () pour capturer le nom de {{type}}. Exemple :",
+      "extractionExampleAfter": "extrait « ABC » de « data-{{type}}-ABC »"
+    }
+  },
+  "search": {
+    "title": "Configuration de la recherche",
+    "description": "Configurez la manière dont la recherche globale indexe et classe les résultats parmi les différents types d'actifs.",
+    "unsavedChanges": "Vous avez des modifications non enregistrées. Enregistrez pour conserver votre configuration.",
+    "loadFailedAlert": "Échec du chargement de la configuration de recherche. Veuillez actualiser la page.",
+    "matchTypes": {
+      "prefix": "Préfixe (début de mot)",
+      "substring": "Sous-chaîne (n'importe où)",
+      "exact": "Correspondance exacte uniquement",
+      "fuzzy": "Approximatif (tolère les fautes de frappe)"
+    },
+    "sortFields": {
+      "matchPriority": "Priorité des champs (titre > description > étiquettes)",
+      "boostScore": "Score de pondération (pertinence pondérée)",
+      "titleAsc": "Titre (A → Z)",
+      "titleDesc": "Titre (Z → A)"
+    },
+    "assetTypes": {
+      "dataProduct": "Produits de données",
+      "dataContract": "Contrats de données",
+      "glossaryTerm": "Termes du glossaire",
+      "dataAssetReview": "Révisions d'actifs",
+      "tag": "Étiquettes",
+      "dataDomain": "Domaines de données"
+    },
+    "fieldEditor": {
+      "sourceBadge": "source : {{source}}",
+      "indexed": "Indexé",
+      "matchType": "Type de correspondance",
+      "priorityLabel": "Priorité (1-100)",
+      "priorityHelp": "Plus faible = plus important",
+      "boostLabel": "Pondération (0-10)",
+      "boostHelp": "Multiplicateur de score pour le classement"
+    },
+    "tabs": {
+      "defaultFields": "Champs par défaut",
+      "assetTypes": "Types d'actifs",
+      "ranking": "Classement"
+    },
+    "defaults": {
+      "description": "Ces paramètres s'appliquent par défaut à tous les types d'actifs. Chaque type d'actif peut remplacer ces paramètres."
+    },
+    "assetTypesTab": {
+      "description": "Configurez le comportement de recherche pour chaque type d'actif. Activez/désactivez l'indexation et personnalisez les champs supplémentaires.",
+      "enableIndexing": "Activer l'indexation",
+      "inheritDefaults": "Hériter des paramètres de champs par défaut",
+      "extraFieldsTitle": "Champs supplémentaires",
+      "extraFieldsDescription": "Champs supplémentaires spécifiques à ce type d'actif.",
+      "extraFieldsBadge": "+{{count}} champs supplémentaires"
+    },
+    "ranking": {
+      "description": "Configurez la manière dont les résultats de recherche sont triés. Les résultats correspondant aux champs de priorité plus élevée apparaissent en premier.",
+      "primarySort": "Tri principal",
+      "primarySortHelp": "Le critère principal utilisé pour ordonner les résultats.",
+      "secondarySort": "Tri secondaire (départage)",
+      "secondarySortHelp": "Utilisé lorsque les valeurs de tri principal sont égales.",
+      "tertiarySort": "Tri tertiaire",
+      "tertiarySortHelp": "Départage final pour les résultats aux valeurs principales et secondaires égales."
+    },
+    "buttons": {
+      "rebuildIndex": "Reconstruire l'index de recherche",
+      "save": "Enregistrer la configuration"
+    },
+    "messages": {
+      "loadErrorTitle": "Erreur lors du chargement de la configuration",
+      "loadErrorDescription": "Échec du chargement de la configuration de recherche. Veuillez réessayer.",
+      "saveSuccessTitle": "Configuration enregistrée",
+      "saveSuccessDescription": "La configuration de recherche a été mise à jour. Envisagez de reconstruire l'index pour appliquer les modifications.",
+      "saveErrorTitle": "Erreur lors de l'enregistrement de la configuration",
+      "saveErrorDescription": "Échec de l'enregistrement de la configuration de recherche. Veuillez réessayer.",
+      "rebuildSuccessTitle": "Index reconstruit",
+      "rebuildSuccessDescription": "Index de recherche reconstruit avec {{count}} éléments.",
+      "rebuildErrorTitle": "Erreur lors de la reconstruction de l'index",
+      "rebuildErrorDescription": "Échec de la reconstruction de l'index de recherche. Veuillez réessayer."
+    },
+    "matchType": {
+      "prefix": "Préfixe (début de mot)",
+      "substring": "Sous-chaîne (n'importe où)",
+      "exact": "Correspondance exacte uniquement",
+      "fuzzy": "Approximatif (tolère les fautes de frappe)"
+    },
+    "sortField": {
+      "matchPriority": "Priorité des champs (titre > description > étiquettes)",
+      "boostScore": "Score de pondération (pertinence pondérée)",
+      "titleAsc": "Titre (A → Z)",
+      "titleDesc": "Titre (Z → A)"
+    },
+    "assetType": {
+      "dataProduct": "Produits de données",
+      "dataContract": "Contrats de données",
+      "glossaryTerm": "Termes du glossaire",
+      "dataAssetReview": "Révisions d'actifs",
+      "tag": "Étiquettes",
+      "dataDomain": "Domaines de données"
+    }
+  },
+  "ontologyLibrary": {
+    "title": "Bibliothèque d'ontologies sectorielles",
+    "description": "Parcourez et importez des ontologies standards du secteur, organisées par domaine d'activité.",
+    "verticalsHeading": "Domaines d'activité",
+    "ontologiesHeading": "Ontologies",
+    "filterPlaceholder": "Filtrer...",
+    "noOntologiesFound": "Aucune ontologie trouvée",
+    "selectVertical": "Sélectionner un domaine d'activité",
+    "foundationBadge": "Fondation",
+    "licenseBadge": "Licence",
+    "modulesHeading": "Modules",
+    "website": "Site web",
+    "selectOntologyPrompt": "Sélectionnez une ontologie pour voir ses modules",
+    "noModulesAvailable": "Aucun module disponible",
+    "moduleCount_one": "{{count}} module",
+    "moduleCount_other": "{{count}} modules",
+    "footer": {
+      "selected_one": "Sélectionné : <strong>{{count}}</strong> module",
+      "selected_other": "Sélectionnés : <strong>{{count}}</strong> modules",
+      "selectedFrom_one": "Sélectionné : <strong>{{count}}</strong> module de {{ontology}}",
+      "selectedFrom_other": "Sélectionnés : <strong>{{count}}</strong> modules de {{ontology}}",
+      "selectPrompt": "Sélectionnez des modules à importer"
+    },
+    "license": {
+      "acceptLabel": "J'accepte les <terms>conditions de licence</terms> pour {{name}}{{license}}"
+    },
+    "buttons": {
+      "importing": "Import en cours...",
+      "import": "Importer les modules sélectionnés"
+    },
+    "messages": {
+      "loadVerticalsFailed": "Échec du chargement des domaines d'activité",
+      "loadOntologiesFailed": "Échec du chargement des ontologies",
+      "loadModulesFailed": "Échec du chargement des modules",
+      "noModulesTitle": "Aucun module sélectionné",
+      "noModulesDescription": "Veuillez sélectionner au moins un module à importer.",
+      "licenseRequiredTitle": "Accord de licence requis",
+      "licenseRequiredDescription": "Veuillez accepter les conditions de licence pour continuer.",
+      "importFailed": "Échec de l'import",
+      "importSuccessTitle": "Import réussi",
+      "importSuccessDescription": "{{count}} triplets importés en tant que « {{name}} »",
+      "warningTitle": "Avertissement",
+      "importErrorTitle": "Erreur d'import",
+      "importErrorDescription": "Échec de l'import de l'ontologie"
+    }
+  },
+  "deliveryOutbox": {
+    "title": "Modifications pas encore livrées",
+    "description": "Modifications enregistrées dans Ontos qu'un mode de livraison n'a pas encore livrées. Une livraison échouée est réessayée automatiquement, jusqu'à {{max}} tentatives.",
+    "empty": "Toutes les modifications ont été livrées.",
+    "loadError": "Impossible de charger les modifications pas encore livrées.",
+    "refresh": "Actualiser",
+    "deletedEntity": "(n'existe plus)",
+    "deliverAgain": "Livrer à nouveau",
+    "noRetry": "Plus de tentatives automatiques",
+    "attempts": "{{attempts}} sur {{max}}",
+    "columns": {
+      "entity": "Entité",
+      "change": "Modification",
+      "mode": "Mode",
+      "status": "Statut",
+      "reason": "Motif",
+      "attempts": "Tentatives",
+      "nextAttempt": "Prochaine tentative"
+    },
+    "status": {
+      "pending": "En attente",
+      "failed": "Échec",
+      "delivered": "Livré"
+    },
+    "mode": {
+      "direct": "Direct",
+      "indirect": "Indirect",
+      "manual": "Manuel"
+    },
+    "change": {
+      "product_create": "Produit de données créé",
+      "product_update": "Produit de données mis à jour"
+    },
+    "result": {
+      "delivered": "Livré.",
+      "skipped": "Rien à livrer : aucun mode actif ne s'applique.",
+      "pending": "En file d'attente : sera livré sous peu.",
+      "failed": "Toujours pas livré : {{reason}}",
+      "refused": "Impossible de le livrer à nouveau."
+    },
+    "reason": {
+      "delivery_git_unavailable": "Le dépôt Git n'est pas disponible. Vérifiez Paramètres > Git.",
+      "delivery_git_write_failed": "Le fichier n'a pas pu être écrit dans le dépôt Git.",
+      "delivery_entity_not_found": "L'entité n'existe plus.",
+      "delivery_entity_type_unsupported": "Ce type d'entité ne peut pas être livré à nouveau.",
+      "delivery_no_active_mode": "Aucun mode de livraison n'est actif.",
+      "delivery_failed": "La livraison a échoué. Les journaux du serveur contiennent les détails."
+    }
+  },
+  "delivery": {
+    "description": "Configurez la manière dont les modifications de gouvernance sont propagées vers les systèmes externes. Plusieurs modes peuvent être actifs simultanément.",
+    "direct": {
+      "description": "Appliquez les modifications directement à Unity Catalog via le SDK (GRANT, attributions d'étiquettes).",
+      "dryRun": "Mode simulation (journaliser les modifications sans les appliquer)",
+      "label": "Mode direct"
+    },
+    "indirect": {
+      "description": "Conservez les modifications sous forme de fichiers YAML dans un dépôt Git pour l'intégration CI/CD.",
+      "gitInfo": "Configurez le dépôt Git dans l'onglet Git. Les modifications seront exportées vers le volume UC configuré sous /git-export/.",
+      "label": "Mode indirect"
+    },
+    "manual": {
+      "description": "Générez des notifications pour que les administrateurs appliquent les modifications manuellement dans les systèmes externes.",
+      "label": "Mode manuel"
+    },
+    "saveButton": "Paramètres de livraison enregistrés avec succès",
+    "title": "Modes de livraison"
+  },
+  "dataProductTypes": {
+    "title": "Types de produit de données",
+    "description": "Définissez les types qu'un produit de données peut avoir. Les types intégrés peuvent être renommés ou désactivés, mais pas supprimés.",
+    "addType": "Ajouter un type",
+    "table": {
+      "label": "Libellé",
+      "key": "Clé",
+      "products": "Produits",
+      "active": "Actif"
+    },
+    "badges": {
+      "default": "Par défaut",
+      "builtIn": "Intégré",
+      "imported": "Importé"
+    },
+    "actions": {
+      "moveUp": "Monter {{name}}",
+      "moveDown": "Descendre {{name}}",
+      "toggleActive": "Actif : {{name}}",
+      "makeDefault": "Définir par défaut",
+      "makeDefaultFor": "Définir {{name}} par défaut",
+      "edit": "Modifier {{name}}",
+      "delete": "Supprimer {{name}}"
+    },
+    "emptyState": "Aucun type de produit de données pour l'instant. Cliquez sur « Ajouter un type » pour en créer un.",
+    "defaultCannotBeInactive": "Le type par défaut ne peut pas être désactivé. Définissez d'abord un autre type par défaut.",
+    "dialog": {
+      "editTitle": "Modifier le type de produit de données",
+      "createTitle": "Ajouter un type de produit de données",
+      "editDescription": "Modifiez l'affichage de ce type. La clé ne change pas.",
+      "createDescription": "Créez un type que les producteurs pourront choisir pour leurs produits de données."
+    },
+    "form": {
+      "label": "Libellé",
+      "labelPlaceholder": "p. ex. Golden Record",
+      "seededLabelHint": "Les types intégrés s'affichent traduits tant que vous ne modifiez pas le libellé.",
+      "key": "Clé",
+      "keyHint": "Mots en minuscules reliés par des tirets, p. ex. golden-record. Elle ne peut pas être modifiée ensuite et sert de valeur dans les fichiers ODPS.",
+      "keyImmutable": "La clé ne peut pas être modifiée.",
+      "color": "Couleur"
+    },
+    "delete": {
+      "title": "Supprimer le type de produit de données ?",
+      "description": "Voulez-vous vraiment supprimer « {{name}} » ? Cette action est irréversible."
+    },
+    "deleteBlocked": {
+      "seeded": "Les types intégrés ne peuvent pas être supprimés. Désactivez-le plutôt.",
+      "inUse_one": "Utilisé par {{count}} produit de données. Désactivez-le plutôt.",
+      "inUse_other": "Utilisé par {{count}} produits de données. Désactivez-le plutôt."
+    },
+    "messages": {
+      "updated": "Type de produit de données « {{name}} » mis à jour.",
+      "created": "Type de produit de données « {{name}} » créé.",
+      "deleted": "Type de produit de données « {{name}} » supprimé.",
+      "reorderFailed": "Échec de la réorganisation"
+    },
+    "errors": {
+      "data_product_type_not_found": "Ce type de produit de données n'existe plus.",
+      "data_product_type_key_exists": "Un type de produit de données avec la clé « {{key}} » existe déjà.",
+      "data_product_type_in_use_one": "« {{key}} » est utilisé par {{count}} produit de données. Désactivez-le au lieu de le supprimer.",
+      "data_product_type_in_use_other": "« {{key}} » est utilisé par {{count}} produits de données. Désactivez-le au lieu de le supprimer.",
+      "data_product_type_seeded": "« {{key}} » est un type intégré et ne peut pas être supprimé. Désactivez-le plutôt.",
+      "data_product_type_default_inactive": "« {{key}} » ne peut pas être à la fois par défaut et inactif. Définissez d'abord un autre type par défaut."
+    }
+  },
+  "delivery": {
+    "description": "Configurez la manière dont les modifications de gouvernance sont propagées vers les systèmes externes. Plusieurs modes peuvent être actifs simultanément.",
+    "direct": {
+      "description": "Appliquez les modifications directement à Unity Catalog via le SDK (GRANT, attributions d'étiquettes).",
+      "dryRun": "Mode simulation (journaliser les modifications sans les appliquer)",
+      "label": "Mode direct"
+    },
+    "indirect": {
+      "description": "Conservez les modifications sous forme de fichiers YAML dans un dépôt Git pour l'intégration CI/CD.",
+      "gitInfo": "Configurez le dépôt Git dans l'onglet Git. Les modifications seront exportées vers le volume UC configuré sous /git-export/.",
+      "label": "Mode indirect"
+    },
+    "manual": {
+      "description": "Générez des notifications pour que les administrateurs appliquent les modifications manuellement dans les systèmes externes.",
+      "label": "Mode manuel"
+    },
+    "saveButton": "Paramètres de livraison enregistrés avec succès",
+    "title": "Modes de livraison"
+  },
+  "certificationLevels": {
+    "title": "Niveaux de certification",
+    "description": "Définissez les niveaux de certification disponibles pour les produits de données, les contrats et les actifs.",
+    "addLevel": "Ajouter un niveau",
+    "table": {
+      "order": "Ordre",
+      "preview": "Aperçu"
+    },
+    "emptyState": "Aucun niveau de certification configuré. Cliquez sur « Ajouter un niveau » pour en créer un.",
+    "dialog": {
+      "editTitle": "Modifier le niveau de certification",
+      "createTitle": "Ajouter un niveau de certification",
+      "editDescription": "Mettre à jour les détails du niveau de certification.",
+      "createDescription": "Créer un nouveau niveau de certification."
+    },
+    "form": {
+      "namePlaceholder": "par ex. Or",
+      "descriptionPlaceholder": "Ce que ce niveau représente...",
+      "colorLabel": "Couleur",
+      "previewLabel": "Aperçu",
+      "levelNamePreview": "Nom du niveau"
+    },
+    "delete": {
+      "title": "Supprimer le niveau de certification ?",
+      "description": "Êtes-vous sûr de vouloir supprimer « {{name}} » ? Cette action est irréversible. Si des entités sont certifiées à ce niveau, la suppression sera bloquée."
+    },
+    "messages": {
+      "updated": "Niveau de certification « {{name}} » mis à jour.",
+      "created": "Niveau de certification « {{name}} » créé.",
+      "deleted": "Niveau de certification « {{name}} » supprimé.",
+      "cannotDeleteTitle": "Suppression impossible",
+      "reorderFailed": "Échec de la réorganisation"
+    }
+  },
+  "maturityBulkEvaluation": {
+    "title": "Évaluer tous les assets table, vue et vue de métriques",
+    "description": "Évalue chaque asset table, vue et vue de métriques du périmètre avec les niveaux Asset actuels. Un asset évalué depuis le début de l'exécution est ignoré, et une seule exécution à la fois.",
+    "catalog": "Catalogue (facultatif)",
+    "schema": "Schéma (facultatif)",
+    "start": "Évaluer les assets",
+    "running": "Évaluation : {{processed}} sur {{total}} assets",
+    "noAssetLevels": "Créez d'abord les niveaux Asset : sans eux, rien n'est évalué.",
+    "lastRun": "Dernière exécution",
+    "none": "Aucune exécution terminée pour l'instant.",
+    "scope": "Périmètre : {{scope}}",
+    "allCatalogs": "Tous les catalogues",
+    "startedBy": "Lancée par {{user}}",
+    "summary": "{{total}} assets : {{evaluated}} évalués, {{changed}} au niveau modifié, {{errors}} erreurs.",
+    "skipped": "Ignorés",
+    "errors": "Erreurs",
+    "state": {
+      "running": "En cours",
+      "completed": "Terminée",
+      "failed": "Échouée"
+    },
+    "codes": {
+      "maturity_bulk_skipped_evaluated_in_run": "Évalué depuis le début de l'exécution",
+      "maturity_bulk_skipped_not_found": "Asset introuvable",
+      "maturity_bulk_skipped_no_levels": "Aucun niveau Asset",
+      "maturity_bulk_skipped_asset_type": "Ni table, ni vue, ni vue de métriques",
+      "maturity_bulk_skipped_not_stored": "Non enregistré : la table n'a pas pu être lue",
+      "maturity_bulk_evaluation_failed": "Échec de l'évaluation (voir le journal du serveur)",
+      "maturity_bulk_run_failed": "L'exécution s'est arrêtée (voir le journal du serveur)",
+      "maturity_bulk_authentication_failed": "Arrêtée : Unity Catalog a refusé le jeton (il a peut-être expiré) ; relancez-la",
+      "maturity_bulk_run_in_progress": "Une évaluation en masse est déjà en cours.",
+      "maturity_bulk_scope_invalid": "Le périmètre n'est pas valide."
+    }
+  },
+  "maturityLevels": {
+    "title": "Niveaux de maturité",
+    "description": "Définissez l'échelle de maturité des produits de données et des contrats. Chaque niveau est conditionné par des politiques de conformité.",
+    "addLevel": "Ajouter un niveau",
+    "allTypes": "Produits et contrats",
+    "gateCount_one": "{{count}} condition",
+    "gateCount_other": "{{count}} conditions",
+    "complianceGates": "Conditions de politique de conformité",
+    "noDescription": "Aucune description",
+    "required": "Requis",
+    "advisory": "Consultatif",
+    "viewInCompliance": "Voir dans Conformité",
+    "selectPolicyPlaceholder": "Sélectionner une politique de conformité...",
+    "addGate": "Ajouter une condition",
+    "emptyState": "Aucun niveau de maturité configuré. Cliquez sur « Ajouter un niveau » pour en créer un.",
+    "dialog": {
+      "editTitle": "Modifier le niveau de maturité",
+      "createTitle": "Ajouter un niveau de maturité",
+      "editDescription": "Mettre à jour les détails du niveau de maturité.",
+      "createDescription": "Créer un nouveau niveau de maturité."
+    },
+    "form": {
+      "namePlaceholder": "par ex. Fiable",
+      "descriptionPlaceholder": "Ce que ce niveau représente...",
+      "entityTypeLabel": "Type d'entité",
+      "iconLabel": "Icône",
+      "colorLabel": "Couleur",
+      "previewLabel": "Aperçu",
+      "levelNamePreview": "Nom du niveau"
+    },
+    "entityTypes": {
+      "all": "Produits et contrats de données",
+      "Asset": "Actifs (tables, vues et vues de métriques)",
+      "DataProduct": "Produits de données",
+      "DataContract": "Contrats de données"
+    },
+    "delete": {
+      "title": "Supprimer le niveau de maturité ?",
+      "description": "Êtes-vous sûr de vouloir supprimer « {{name}} » ? Cette action est irréversible. Si des instantanés référencent ce niveau, la suppression sera bloquée."
+    },
+    "messages": {
+      "updated": "Niveau de maturité « {{name}} » mis à jour.",
+      "created": "Niveau de maturité « {{name}} » créé.",
+      "deleted": "Niveau de maturité « {{name}} » supprimé.",
+      "cannotDeleteTitle": "Suppression impossible"
+    },
+    "gateErrors": {
+      "maturity_gate_policy_uses_llm_check": "Cette politique utilise LLM_CHECK, qui n’est évalué que dans les exécutions de conformité ; un seuil de maturité ferait donc échouer chaque entité. Sélectionnez une politique sans LLM_CHECK."
+    },
+    "assetDefaults": {
+      "load": "Charger les niveaux par défaut des actifs",
+      "hint": "Ajoute une échelle par défaut pour les actifs table et vue (Prerequisite, 1 star, 2 stars, 3 stars) avec des politiques de gate d'exemple",
+      "loadedTitle": "Niveaux des actifs chargés",
+      "loaded_one": "{{count}} niveau d'actif créé",
+      "loaded_other": "{{count}} niveaux d'actif créés",
+      "alreadyLoaded": "Des niveaux d'actifs existent déjà : rien n'a été modifié",
+      "loadFailed": "Les niveaux par défaut des actifs n'ont pas pu être chargés"
+    }
+  },
+  "directory": {
+    "title": "Annuaire",
+    "intro": "Connectez un annuaire de principaux afin que les utilisateurs et les groupes puissent être sélectionnés dans toute l'application. La v1 prend en charge Microsoft Entra ID (via une connexion HTTP UC), une table Postgres / Lakebase, ou un fichier CSV local pour les tests et les démos.",
+    "providerLabel": "Fournisseur",
+    "providerPlaceholder": "Sélectionner un fournisseur…",
+    "providers": {
+      "entra": "Microsoft Entra ID",
+      "lakebase": "Table Lakebase",
+      "file": "Fichier CSV (test / démo)"
+    },
+    "testConnection": "Tester la connexion",
+    "statusLabel": "Statut :",
+    "configured": "Configuré ({{provider}})",
+    "notConfigured": "Non configuré",
+    "messages": {
+      "saveSuccess": "Paramètres d'annuaire enregistrés",
+      "saveFailed": "Échec de l'enregistrement",
+      "testSuccess": "Test d'annuaire réussi",
+      "testFailed": "Échec du test d'annuaire",
+      "unknownError": "Erreur inconnue",
+      "clearSuccess": "Paramètres d'annuaire effacés",
+      "clearFailed": "Échec de l'effacement"
+    },
+    "entra": {
+      "connectionLabel": "Connexion HTTP UC",
+      "loadingConnections": "Chargement des connexions…",
+      "noConnections": "Aucune connexion HTTP trouvée",
+      "selectConnection": "Sélectionner une connexion…",
+      "setupTitle": "Configuration de la connexion Entra ID",
+      "setupBody": "Créez une connexion HTTP Unity Catalog vers Microsoft Graph avec client_credentials. L'application d'entreprise de l'app doit disposer au minimum des portées applicatives <code>User.Read.All</code> et <code>GroupMember.Read.All</code> (ou <code>Group.Read.All</code>).",
+      "helpLabels": {
+        "tokenUrl": "URL du jeton",
+        "baseUrl": "URL de base",
+        "scope": "Portée",
+        "grantType": "Type d'octroi"
+      }
+    },
+    "lakebase": {
+      "tableLabel": "Table Lakebase",
+      "tablePlaceholder": "catalog.schema.table",
+      "tableHelp": "Nom complet d'une table Postgres sur la base de données Lakebase principale de l'app. Les segments d'identifiant ne doivent contenir que des lettres, des chiffres et des underscores.",
+      "schemaTitle": "Schéma requis",
+      "schemaBody": "Alimentez cette table depuis votre pipeline de synchronisation d'IdP. Les index sur les colonnes en minuscules sont facultatifs mais recommandés pour une recherche par préfixe réactive."
+    },
+    "file": {
+      "pathLabel": "Chemin du fichier CSV",
+      "pathPlaceholder": "/etc/ontos/principals.csv",
+      "pathHelp": "Chemin absolu vers un fichier CSV lisible par le processus de l'app. Relu automatiquement lorsque le mtime du fichier avance ; aucun redémarrage nécessaire.",
+      "formatTitle": "Format CSV",
+      "formatBody": "Colonnes requises : <code>type</code>, <code>id</code>, <code>display_name</code>. La colonne <code>sub_label</code> est facultative. <code>type</code> doit être <code>user</code> ou <code>group</code>."
+    }
+  },
+  "semanticModels": {
+    "page": {
+      "title": "Sources RDF",
+      "description": "Chargez et gérez les fichiers d'ontologie et de taxonomie RDF (RDFS, SKOS, OWL)."
+    },
+    "actions": {
+      "industryLibrary": "Bibliothèque sectorielle",
+      "uploading": "Chargement en cours...",
+      "refreshListTooltip": "Actualiser la liste"
+    },
+    "table": {
+      "sourceHeader": "Source",
+      "sizeHeader": "Taille",
+      "sizeKb": "{{value}} Ko",
+      "enabledHeader": "Activé",
+      "alwaysOn": "Toujours actif",
+      "viewContentTooltip": "Voir le contenu",
+      "deleteModelTooltip": "Supprimer le modèle"
+    },
+    "source": {
+      "unknown": "Inconnu",
+      "system": "Système",
+      "file": "Fichier",
+      "schema": "Schéma",
+      "upload": "Chargement"
+    },
+    "deleteDialog": {
+      "title": "Supprimer la source RDF",
+      "description": "Êtes-vous sûr de vouloir supprimer <strong>{{name}}</strong> ? Cette action ne peut pas être annulée et retirera le modèle du graphe sémantique."
+    },
+    "viewDialog": {
+      "titleFallback": "Voir l'ontologie",
+      "loadingContent": "Chargement du contenu...",
+      "noContent": "Aucun contenu disponible.",
+      "loadContentFailed": "Échec du chargement du contenu.",
+      "copied": "Copié !",
+      "copyToClipboard": "Copier dans le presse-papiers"
+    },
+    "messages": {
+      "loadModelsError": "Échec du chargement des modèles",
+      "graphRefreshed": "Graphe de connaissances actualisé avec succès",
+      "graphRefreshError": "Échec de l'actualisation du graphe de connaissances",
+      "uploadFailedTitle": "Échec du chargement",
+      "modelUploaded": "Modèle sémantique chargé avec succès",
+      "uploadErrorTitle": "Erreur de chargement",
+      "uploadFileError": "Échec du chargement du fichier",
+      "modelToggled": "Modèle {{state}} avec succès",
+      "enabledState": "activé",
+      "disabledState": "désactivé",
+      "updateModelError": "Échec de la mise à jour du modèle",
+      "loadContentError": "Échec du chargement du contenu",
+      "copyClipboardError": "Échec de la copie dans le presse-papiers",
+      "deleteFailedTitle": "Échec de la suppression",
+      "modelDeleted": "Modèle sémantique supprimé avec succès",
+      "deleteErrorTitle": "Erreur de suppression",
+      "deleteModelError": "Échec de la suppression du modèle",
+      "updateTitleError": "Échec de la mise à jour du titre",
+      "saveError": "Échec de l'enregistrement",
+      "clearTitleError": "Échec de l'effacement du titre",
+      "clearError": "Échec de l'effacement"
     }
   }
 }

@@ -41,6 +41,8 @@ export interface DocumentItem {
   content_type?: string | null; 
   size_bytes?: number | null; 
   storage_path: string; 
+  /** The volume file an imported Markdown document came from (none for uploads). */
+  source_path?: string | null;
   is_shared?: boolean;
   level?: number;
   inheritable?: boolean;
@@ -70,6 +72,8 @@ export interface MergedMetadataResponse {
   links: LinkItem[];
   documents: DocumentItem[];
   sources: Record<string, string>;
+  /** Display names of inheritance sources, keyed like `sources` values (`contract:<id>`, `asset:<id>`). */
+  source_names?: Record<string, string>;
 }
 
 export interface UseEntityMetadataResult {
@@ -87,6 +91,7 @@ export interface UseMergedMetadataResult {
   links: LinkItem[];
   documents: DocumentItem[];
   sources: Record<string, string>;
+  sourceNames: Record<string, string>;
   loading: boolean;
   error: string | null;
   refresh: () => Promise<void>;
@@ -117,11 +122,14 @@ export function useEntityMetadata(entityType: EntityKind, entityId: string | nul
     try {
       setLoading(true);
       setError(null);
+      // Metadata endpoints take the entity id as a query param (?entity_id=),
+      // not a path segment; the id may be an IRI so it must be URL-encoded.
+      const eid = encodeURIComponent(entityId);
       const [rt, li, docs, att] = await Promise.all([
-        fetch(`/api/entities/${entityType}/${entityId}/rich-texts`).then(r => r.ok ? r.json() : Promise.reject(new Error(`rich-texts ${r.status}`))),
-        fetch(`/api/entities/${entityType}/${entityId}/links`).then(r => r.ok ? r.json() : Promise.reject(new Error(`links ${r.status}`))),
-        fetch(`/api/entities/${entityType}/${entityId}/documents`).then(r => r.ok ? r.json() : Promise.reject(new Error(`documents ${r.status}`))),
-        fetch(`/api/entities/${entityType}/${entityId}/attachments`).then(r => r.ok ? r.json() : []),
+        fetch(`/api/entities/${entityType}/rich-texts?entity_id=${eid}`).then(r => r.ok ? r.json() : Promise.reject(new Error(`rich-texts ${r.status}`))),
+        fetch(`/api/entities/${entityType}/links?entity_id=${eid}`).then(r => r.ok ? r.json() : Promise.reject(new Error(`links ${r.status}`))),
+        fetch(`/api/entities/${entityType}/documents?entity_id=${eid}`).then(r => r.ok ? r.json() : Promise.reject(new Error(`documents ${r.status}`))),
+        fetch(`/api/entities/${entityType}/attachments?entity_id=${eid}`).then(r => r.ok ? r.json() : []),
       ]);
       setRichTexts(Array.isArray(rt) ? rt : []);
       setLinks(Array.isArray(li) ? li : []);
@@ -155,18 +163,22 @@ export function useEntityMetadata(entityType: EntityKind, entityId: string | nul
 }
 
 /**
- * Hook to fetch merged metadata with inheritance from contracts.
+ * Hook to fetch merged metadata with inheritance. The server resolves the
+ * sources (a contract's assets; a product's port contracts and assets);
+ * `contractIds` adds further contracts. Without `maxLevel` the server uses
+ * the product's max_level_inheritance.
  */
 export function useMergedMetadata(
   entityType: EntityKind, 
   entityId: string | null | undefined,
   contractIds?: string[],
-  maxLevel: number = 99
+  maxLevel?: number
 ): UseMergedMetadataResult {
   const [richTexts, setRichTexts] = useState<RichTextItem[]>([]);
   const [links, setLinks] = useState<LinkItem[]>([]);
   const [documents, setDocuments] = useState<DocumentItem[]>([]);
   const [sources, setSources] = useState<Record<string, string>>({});
+  const [sourceNames, setSourceNames] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -180,9 +192,12 @@ export function useMergedMetadata(
       if (contractIds && contractIds.length > 0) {
         params.set('contract_ids', contractIds.join(','));
       }
-      params.set('max_level', String(maxLevel));
+      if (maxLevel !== undefined) {
+        params.set('max_level', String(maxLevel));
+      }
+      params.set('entity_id', entityId);
       
-      const resp = await fetch(`/api/entities/${entityType}/${entityId}/metadata/merged?${params.toString()}`);
+      const resp = await fetch(`/api/entities/${entityType}/metadata/merged?${params.toString()}`);
       if (!resp.ok) throw new Error(`merged metadata ${resp.status}`);
       
       const data: MergedMetadataResponse = await resp.json();
@@ -190,12 +205,14 @@ export function useMergedMetadata(
       setLinks(data.links || []);
       setDocuments(data.documents || []);
       setSources(data.sources || {});
+      setSourceNames(data.source_names || {});
     } catch (e: any) {
       setError(e?.message || 'Failed to load merged metadata');
       setRichTexts([]);
       setLinks([]);
       setDocuments([]);
       setSources({});
+      setSourceNames({});
     } finally {
       setLoading(false);
     }
@@ -208,10 +225,11 @@ export function useMergedMetadata(
     links,
     documents,
     sources,
+    sourceNames,
     loading,
     error,
     refresh,
-  }), [richTexts, links, documents, sources, loading, error, refresh]);
+  }), [richTexts, links, documents, sources, sourceNames, loading, error, refresh]);
 }
 
 /**
@@ -269,7 +287,7 @@ export async function attachSharedAsset(
   assetId: string,
   levelOverride?: number
 ): Promise<MetadataAttachment> {
-  const resp = await fetch(`/api/entities/${entityType}/${entityId}/attachments`, {
+  const resp = await fetch(`/api/entities/${entityType}/attachments?entity_id=${encodeURIComponent(entityId)}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ 
@@ -291,7 +309,7 @@ export async function detachSharedAsset(
   assetType: 'rich_text' | 'link' | 'document',
   assetId: string
 ): Promise<void> {
-  const resp = await fetch(`/api/entities/${entityType}/${entityId}/attachments/${assetType}/${assetId}`, {
+  const resp = await fetch(`/api/entities/${entityType}/attachments/${assetType}/${encodeURIComponent(assetId)}?entity_id=${encodeURIComponent(entityId)}`, {
     method: 'DELETE',
   });
   if (!resp.ok && resp.status !== 404) throw new Error('Failed to detach shared asset');

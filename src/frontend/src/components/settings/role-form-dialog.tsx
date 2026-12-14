@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { useForm, Controller } from 'react-hook-form';
 import { useTranslation } from 'react-i18next';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogDescription } from '@/components/ui/dialog';
@@ -11,15 +11,25 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Loader2, AlertCircle } from 'lucide-react';
+import { homeSectionBlocked, normalizeHomeSections } from '@/lib/home-sections';
 import { AppRole, FeatureConfig, FeatureAccessLevel, HomeSection, ApprovalEntity, NO_ROLE_SENTINEL, PermissionGroup, PERMISSION_GROUP_ORDER } from '@/types/settings';
 import { useApi } from '@/hooks/use-api';
 import { useToast } from '@/hooks/use-toast';
 import { ACCESS_LEVEL_ORDER } from '../../lib/permissions';
-import { features as orderedFeatures } from '@/config/features'; // Import the ordered features
+// The ordered features (menu order)
+import {
+    features as orderedFeatures, getNavFeatureId, NAV_ENTRY_FEATURES,
+} from '@/config/features';
 import { usePermissions } from '@/stores/permissions-store';
 import { Checkbox } from '@/components/ui/checkbox';
 import { PrincipalPicker } from '@/components/common/principal-picker';
 import { normaliseAssignedGroups } from '@/lib/assigned-groups';
+import {
+    NAV_COLUMN_CLASS, RoleNavColumnHeader, RoleNavEntryRow, RoleNavVisibilityCell,
+    cleanHiddenNavFeatures, navEntriesOf, roleSaveErrorText,
+} from '@/components/settings/role-nav-visibility';
+
+const FEATURE_ROW_CLASS = 'flex items-center justify-between space-x-4 py-2';
 
 // Sub-groups within the Settings permission group mirror the Settings
 // sidebar layout (Reference Data → Configuration → Integrations →
@@ -47,8 +57,10 @@ const SETTINGS_SUB_GROUPS: SettingsSubGroup[] = [
             'settings-asset-types',
             'teams',
             'projects',
+            'settings-data-product-types',
             'settings-certification-levels',
             'settings-maturity-levels',
+            'settings-lifecycle-stage-groups',
         ],
     },
     {
@@ -143,7 +155,7 @@ const RoleFormDialog: React.FC<RoleFormDialogProps> = ({
 }) => {
     const { post, put } = useApi();
     const { toast } = useToast();
-    const { t } = useTranslation('settings');
+    const { t } = useTranslation(['settings', 'common']);
     const { availableRoles } = usePermissions();
     const isEditMode = !!initialRole;
     const [formError, setFormError] = useState<string | null>(null);
@@ -176,11 +188,14 @@ const RoleFormDialog: React.FC<RoleFormDialogProps> = ({
         name: initialRole?.name || '',
         description: initialRole?.description || '',
         assigned_groups: initialRole?.assigned_groups || [],
+        assigned_users: initialRole?.assigned_users || [],
         feature_permissions: initialRole?.feature_permissions || getDefaultPermissions(featuresConfig),
         home_sections: initialRole?.home_sections || [],
+        hidden_nav_features: initialRole?.hidden_nav_features || [],
         approval_privileges: normalizeApprovalPrivileges(initialRole?.approval_privileges),
         deployment_policy: normalizeDeploymentPolicy(initialRole?.deployment_policy),
         is_admin: initialRole?.is_admin || false,
+        can_adopt_entity_ids: initialRole?.can_adopt_entity_ids || false,
         requestable_by_roles: initialRole?.requestable_by_roles || [],
         approver_roles: initialRole?.approver_roles || [],
     } as AppRole;
@@ -190,8 +205,92 @@ const RoleFormDialog: React.FC<RoleFormDialogProps> = ({
         handleSubmit,
         control,
         reset,
+        watch,
         formState: { errors, isSubmitting, isDirty },
     } = useForm<AppRole>({ defaultValues });
+
+    // "Show in navigation" (#1325): only role features with a menu entry get the checkbox
+    // (Search and My Requests have no role feature id, settings pages no sidebar entry).
+    // Marketplace and My Products have their own flag, under the feature they depend on.
+    const navFeatureIds = useMemo(
+        () => new Set(
+            orderedFeatures
+                .filter(f => (f.permissionId || f.id) in featuresConfig)
+                .map(getNavFeatureId),
+        ),
+        [featuresConfig],
+    );
+    const watchedPermissions = watch('feature_permissions');
+    const watchedIsAdmin = Boolean(watch('is_admin'));
+    const watchedHomeSections = normalizeHomeSections(watch('home_sections'));
+    // The journey home can't be combined with other sections (see lib/home-sections).
+    const renderHomeSection = (section: HomeSection) => {
+        const blocked = homeSectionBlocked(watchedHomeSections, section);
+        const base = 'roles.privileges.homeSections';
+        const derived = section.replace('_', ' ').toLowerCase()
+            .replace(/\b\w/g, c => c.toUpperCase());
+        const description = t(`${base}.descriptions.${section}`, { defaultValue: '' });
+        return (
+            <label
+                key={section}
+                className={`flex items-start gap-2 text-sm ${blocked ? 'opacity-50' : ''}`}
+            >
+                <input
+                    type="checkbox"
+                    className="mt-1"
+                    {...register('home_sections')}
+                    value={section}
+                    disabled={blocked}
+                    defaultChecked={defaultValues.home_sections?.includes(section)}
+                />
+                <span>
+                    {t(`${base}.labels.${section}`, { defaultValue: derived })}
+                    {description && (
+                        <span className="block text-xs text-muted-foreground">{description}</span>
+                    )}
+                </span>
+            </label>
+        );
+    };
+    const hiddenOf = (value: unknown): string[] => (Array.isArray(value) ? value : []);
+    // Menu entries with their own flag (Marketplace, My Products) follow their feature's level.
+    const renderNavEntryRows = (featureId: string) => navEntriesOf(featureId).map(entry => (
+        <Controller
+            key={entry.navId}
+            name="hidden_nav_features"
+            control={control}
+            render={({ field }) => (
+                <RoleNavEntryRow
+                    entry={entry}
+                    level={watchedPermissions?.[featureId]}
+                    isAdminRole={watchedIsAdmin}
+                    hidden={hiddenOf(field.value)}
+                    onChange={field.onChange}
+                />
+            )}
+        />
+    ));
+    const renderNavCell = (featureId: string, label: string) => {
+        if (!navFeatureIds.has(featureId)) {
+            return <div className={NAV_COLUMN_CLASS} aria-hidden="true" />;
+        }
+        return (
+            <Controller
+                name="hidden_nav_features"
+                control={control}
+                render={({ field }) => (
+                    <RoleNavVisibilityCell
+                        featureId={featureId}
+                        label={label}
+                        level={watchedPermissions?.[featureId]}
+                        isAdminRole={watchedIsAdmin}
+                        hidden={Array.isArray(field.value) ? field.value : []}
+                        onChange={field.onChange}
+                    />
+                )}
+            />
+        );
+    };
 
     // Reset form when initialRole or isOpen changes
     useEffect(() => {
@@ -201,23 +300,29 @@ const RoleFormDialog: React.FC<RoleFormDialogProps> = ({
                 name: initialRole.name || '',
                 description: initialRole.description || '',
                 assigned_groups: initialRole.assigned_groups || [],
+                assigned_users: initialRole.assigned_users || [],
                 feature_permissions: initialRole.feature_permissions || getDefaultPermissions(featuresConfig),
                 home_sections: initialRole.home_sections || [],
+                hidden_nav_features: initialRole.hidden_nav_features || [],
                 approval_privileges: normalizeApprovalPrivileges(initialRole.approval_privileges),
                 deployment_policy: normalizeDeploymentPolicy(initialRole.deployment_policy),
                 is_admin: initialRole.is_admin || false,
+                can_adopt_entity_ids: initialRole.can_adopt_entity_ids || false,
                 requestable_by_roles: initialRole.requestable_by_roles || [],
                 approver_roles: initialRole.approver_roles || [],
-            } : { 
+            } : {
                 id: '', 
                 name: '', 
-                description: '', 
-                assigned_groups: [], 
+                description: '',
+                assigned_groups: [],
+                assigned_users: [],
                 feature_permissions: getDefaultPermissions(featuresConfig),
                 home_sections: [],
+                hidden_nav_features: [],
                 approval_privileges: {},
                 deployment_policy: null,
                 is_admin: false,
+                can_adopt_entity_ids: false,
                 requestable_by_roles: [],
                 approver_roles: [],
             };
@@ -246,13 +351,16 @@ const RoleFormDialog: React.FC<RoleFormDialogProps> = ({
             reset({ 
                 id: '', 
                 name: '', 
-                description: '', 
-                assigned_groups: [], 
+                description: '',
+                assigned_groups: [],
+                assigned_users: [],
                 feature_permissions: getDefaultPermissions(featuresConfig),
                 home_sections: [],
+                hidden_nav_features: [],
                 approval_privileges: {},
                 deployment_policy: null,
                 is_admin: false,
+                can_adopt_entity_ids: false,
                 requestable_by_roles: [],
                 approver_roles: [],
             } as AppRole);
@@ -262,7 +370,7 @@ const RoleFormDialog: React.FC<RoleFormDialogProps> = ({
     const handleCloseDialog = (open: boolean) => {
         if (!open) {
             if (isDirty) {
-                if (!confirm('You have unsaved changes. Are you sure you want to close?')) {
+                if (!confirm(t('roles.messages.unsavedChangesConfirm'))) {
                     return; // Prevent closing
                 }
             }
@@ -311,9 +419,17 @@ const RoleFormDialog: React.FC<RoleFormDialogProps> = ({
             };
         }
 
+        // A feature at None has no menu entry anyway: never store it as hidden.
+        const hiddenNavFeatures = cleanHiddenNavFeatures(
+            data.hidden_nav_features, data.feature_permissions, Object.keys(featuresConfig),
+            NAV_ENTRY_FEATURES,
+        );
+
         const basePayload: AppRole = {
             ...data,
+            hidden_nav_features: hiddenNavFeatures,
             assigned_groups: assignedGroupsArray,
+            assigned_users: Array.isArray(data.assigned_users) ? data.assigned_users : [],
             approval_privileges: cleanedApprovalPrivileges,
             deployment_policy: cleanedDeploymentPolicy,
         } as AppRole;
@@ -332,12 +448,18 @@ const RoleFormDialog: React.FC<RoleFormDialogProps> = ({
             }
 
             // Check for API errors (already formatted as string by useApi hook)
-            if (response.error) {
-                throw new Error(response.error);
+            const saveError = roleSaveErrorText(response, t);
+            if (saveError) {
+                throw new Error(saveError);
             }
 
             const savedRoleData = response.data as AppRole;
-            toast({ title: 'Success', description: `Role "${savedRoleData.name}" ${isEditMode ? 'updated' : 'created'}.` });
+            toast({
+                title: t('common:status.success'),
+                description: isEditMode
+                    ? t('roles.messages.roleUpdated', { name: savedRoleData.name })
+                    : t('roles.messages.roleCreated', { name: savedRoleData.name }),
+            });
             reset(savedRoleData, { keepDirty: false });
             onSubmitSuccess();
             setTimeout(() => {
@@ -346,9 +468,9 @@ const RoleFormDialog: React.FC<RoleFormDialogProps> = ({
 
         } catch (err: any) {
             console.error('Error submitting role form:', err);
-            const errorMsg = err.message || 'An unexpected error occurred.';
+            const errorMsg = err.message || t('roles.messages.unexpectedError');
             setFormError(errorMsg);
-            toast({ title: 'Save Error', description: errorMsg, variant: 'destructive' });
+            toast({ title: t('roles.messages.saveErrorTitle'), description: errorMsg, variant: 'destructive' });
         }
     };
 
@@ -357,7 +479,7 @@ const RoleFormDialog: React.FC<RoleFormDialogProps> = ({
             <DialogContent className="max-w-2xl max-h-[90vh] flex flex-col">
                 <DialogHeader>
                     <DialogTitle>
-                        {isEditMode ? t('roles.dialog.editTitle', { name: initialRole?.name || 'Role' }) : t('roles.dialog.createTitle')}
+                        {isEditMode ? t('roles.dialog.editTitle', { name: initialRole?.name || t('roles.dialog.defaultRoleName') }) : t('roles.dialog.createTitle')}
                     </DialogTitle>
                     <DialogDescription>
                         {t('roles.dialog.description')}
@@ -418,6 +540,29 @@ const RoleFormDialog: React.FC<RoleFormDialogProps> = ({
                                         {errors.assigned_groups && <p className="text-sm text-red-600 mt-1">{errors.assigned_groups.message}</p>}
                                         <p className="text-xs text-muted-foreground mt-1">{t('roles.general.assignedGroupsHelp')}</p>
                                     </div>
+
+                                    <div>
+                                        <Label htmlFor="assigned_users">{t('roles.general.assignedUsers', 'Assigned Users')}</Label>
+                                        <Controller
+                                            name="assigned_users"
+                                            control={control}
+                                            render={({ field }) => {
+                                                const value = Array.isArray(field.value) ? field.value : [];
+                                                return (
+                                                    <PrincipalPicker
+                                                        id="assigned_users"
+                                                        multiple
+                                                        accepts={['user']}
+                                                        value={value}
+                                                        onChange={(next) => field.onChange(next)}
+                                                        placeholder={t('roles.general.assignedUsersPlaceholder', 'Add users by email…')}
+                                                        aria-label={t('roles.general.assignedUsers', 'Assigned Users')}
+                                                    />
+                                                );
+                                            }}
+                                        />
+                                        <p className="text-xs text-muted-foreground mt-1">{t('roles.general.assignedUsersHelp', 'Individual users assigned to this role by email, in addition to any groups. Approving a role access request adds the requester here.')}</p>
+                                    </div>
                                 </div>
                             </ScrollArea>
                         </TabsContent>
@@ -431,17 +576,7 @@ const RoleFormDialog: React.FC<RoleFormDialogProps> = ({
                                         <h4 className="font-medium">{t('roles.privileges.homeSections.title')}</h4>
                                         <p className="text-xs text-muted-foreground">{t('roles.privileges.homeSections.description')}</p>
                                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                                            {Object.values(HomeSection).map(section => (
-                                                <label key={section} className="flex items-center gap-2 text-sm">
-                                                    <input
-                                                        type="checkbox"
-                                                        {...register('home_sections')}
-                                                        value={section}
-                                                        defaultChecked={defaultValues.home_sections?.includes(section)}
-                                                    />
-                                                    <span>{section.replace('_', ' ').toLowerCase().replace(/\b\w/g, c => c.toUpperCase())}</span>
-                                                </label>
-                                            ))}
+                                            {Object.values(HomeSection).map(renderHomeSection)}
                                         </div>
                                     </div>
 
@@ -461,6 +596,22 @@ const RoleFormDialog: React.FC<RoleFormDialogProps> = ({
                                                 </label>
                                             ))}
                                         </div>
+                                    </div>
+
+                                    {/* Import Privileges */}
+                                    <div className="space-y-3 pt-4 border-t">
+                                        <h4 className="font-medium">{t('roles.privileges.importPrivileges.title', 'Import Privileges')}</h4>
+                                        <p className="text-xs text-muted-foreground">
+                                            {t('roles.privileges.importPrivileges.description', 'Grant this role abilities beyond the default import toggles.')}
+                                        </p>
+                                        <label className="flex items-center gap-2 text-sm">
+                                            <input
+                                                type="checkbox"
+                                                {...register('can_adopt_entity_ids')}
+                                                defaultChecked={Boolean(defaultValues.can_adopt_entity_ids)}
+                                            />
+                                            <span>{t('roles.privileges.importPrivileges.adoptEntityIds', 'Adopt entity IDs on import')}</span>
+                                        </label>
                                     </div>
 
                                     {/* Admin Role Flag */}
@@ -491,6 +642,7 @@ const RoleFormDialog: React.FC<RoleFormDialogProps> = ({
                                     <div className="space-y-3">
                                         <h4 className="font-medium">{t('roles.permissions.featurePermissions.title')}</h4>
                                         <p className="text-xs text-muted-foreground">{t('roles.permissions.featurePermissions.description')}</p>
+                                        <RoleNavColumnHeader />
 
                                         {(() => {
                                             const orderedFeatureById = new Map(orderedFeatures.map(f => [f.id, f]));
@@ -579,7 +731,8 @@ const RoleFormDialog: React.FC<RoleFormDialogProps> = ({
                                                 const description = navFeature?.description ?? '';
                                                 const allowedLevels = Array.isArray(featureConf.allowed_levels) ? featureConf.allowed_levels : [];
                                                 return (
-                                                    <div key={featureId} className="flex items-center justify-between space-x-4 py-2">
+                                                    <React.Fragment key={featureId}>
+                                                    <div className={FEATURE_ROW_CLASS}>
                                                         <Label htmlFor={`permissions-${featureId}`} className="text-sm font-normal flex-1">
                                                             {label}
                                                             {description && <p className="text-xs text-muted-foreground">{description}</p>}
@@ -595,7 +748,7 @@ const RoleFormDialog: React.FC<RoleFormDialogProps> = ({
                                                                         disabled={allowedLevels.length === 0}
                                                                     >
                                                                         <SelectTrigger id={`permissions-${featureId}`} className="w-[180px]">
-                                                                            <SelectValue placeholder="Select access" />
+                                                                            <SelectValue placeholder={t('roles.permissions.selectAccessPlaceholder')} />
                                                                         </SelectTrigger>
                                                                         <SelectContent>
                                                                             {allowedLevels.length > 0 ? (
@@ -607,14 +760,17 @@ const RoleFormDialog: React.FC<RoleFormDialogProps> = ({
                                                                                         </SelectItem>
                                                                                     ))
                                                                             ) : (
-                                                                                <SelectItem value="none" disabled>No levels</SelectItem>
+                                                                                <SelectItem value="none" disabled>{t('roles.permissions.noLevels')}</SelectItem>
                                                                             )}
                                                                         </SelectContent>
                                                                     </Select>
                                                                 )}
                                                             />
                                                         </div>
+                                                        {renderNavCell(featureId, label)}
                                                     </div>
+                                                    {renderNavEntryRows(featureId)}
+                                                    </React.Fragment>
                                                 );
                                             };
 
@@ -715,7 +871,7 @@ const RoleFormDialog: React.FC<RoleFormDialogProps> = ({
                                             }
 
                                             if (Object.keys(featuresConfig).length === 0) {
-                                                return <p className="text-sm text-muted-foreground">No features configuration loaded.</p>;
+                                                return <p className="text-sm text-muted-foreground">{t('roles.permissions.noFeaturesLoaded')}</p>;
                                             }
                                             return sections;
                                         })()}

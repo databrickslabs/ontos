@@ -4,8 +4,11 @@ LLM Search Routes
 API endpoints for conversational LLM search functionality.
 
 Note: These routes do not use PermissionChecker, following the pattern of the
-existing /api/search endpoint. Access control is handled internally by the
-LLM tools which filter results based on user permissions.
+existing /api/search endpoint. The chat route resolves the caller once per
+request (``src.tools.caller``) and passes it to the tools: a tool that changes
+data runs only when the caller has the level its REST route requires, and the
+tools that read data products and contracts apply the same read rules as the
+REST routes (``src.tools.read_access``).
 """
 
 from typing import List, Optional
@@ -23,11 +26,30 @@ from src.models.llm_search import (
     SessionSummary, LLMSearchStatus
 )
 from src.models.users import UserInfo
+from src.controller.authorization_manager import normalize_email, role_matches
 from src.controller.llm_search_manager import LLMSearchManager
+from src.tools.caller import ASK_ONTOS_AUTH_PATH, resolve_tool_caller
 
 from src.common.logging import get_logger
 
 logger = get_logger(__name__)
+
+
+def _debug_allowed(request: Request, user: UserInfo) -> bool:
+    """Whether the caller may get the chat's debug info.
+
+    The debug info carries the tools' raw results, including the text of the
+    errors they hit, so it is only returned to Ontos admins. Anyone else who
+    sets ``debug`` gets the normal response. Any lookup error means no.
+    """
+    try:
+        auth_manager = getattr(request.app.state, "authorization_manager", None)
+        if auth_manager is None:
+            return False
+        return bool(auth_manager.is_user_ontos_admin(user.groups or [], user.email))
+    except Exception:
+        logger.warning("Could not check whether the caller may see chat debug info.", exc_info=True)
+        return False
 
 
 def _derive_effective_role_label(request: Request, user: UserInfo) -> Optional[str]:
@@ -38,8 +60,9 @@ def _derive_effective_role_label(request: Request, user: UserInfo) -> Optional[s
     1. Pull the ``AuthorizationManager`` + ``SettingsManager`` off
        ``request.app.state`` (the route doesn't take them as
        dependencies — keeping the chat endpoint footprint small).
-    2. Intersect ``user.groups`` (lowercase, case-insensitive) with
-       the ``assigned_groups`` of each configured app role.
+    2. Match each configured app role by ``user.groups`` (case-insensitive
+       intersection with ``assigned_groups``) or by ``user.email`` in
+       ``assigned_users``.
     3. If multiple roles match, join their names with commas in
        declaration order — the prompt is a tone hint, not an authz
        gate, so we don't need to pick a "winner".
@@ -70,13 +93,13 @@ def _derive_effective_role_label(request: Request, user: UserInfo) -> Optional[s
             logger.warning(f"Role-override lookup failed; falling back to groups: {e}")
 
         user_groups_lower = set(g.lower() for g in (user.groups or []))
-        if not user_groups_lower:
+        user_email_norm = normalize_email(user.email)
+        if not user_groups_lower and not user_email_norm:
             return None
 
         matched: List[str] = []
         for role in all_roles:
-            role_groups_lower = set(g.lower() for g in (role.assigned_groups or []))
-            if user_groups_lower & role_groups_lower:
+            if role_matches(role, user_groups_lower, user_email_norm):
                 matched.append(role.name)
 
         if not matched:
@@ -110,7 +133,7 @@ async def get_llm_search_manager(request: Request, db: DBSessionDep) -> LLMSearc
     search_manager = getattr(request.app.state, 'search_manager', None)
     
     # Get OBO workspace client - uses user's token for proper access control
-    # Falls back to SP client if OBO token not available (local dev)
+    # Without the user's token: 403, or the SP client with ENV=LOCAL / OBO_ALLOW_SP_FALLBACK
     obo_ws_client = get_obo_workspace_client(request, settings)
     
     # Create new instance for each request with current db session
@@ -203,17 +226,21 @@ async def chat(
             else None
         )
 
+        # The tools act for the chat's user, with the levels of the REST routes.
+        caller = await resolve_tool_caller(current_user, request, ASK_ONTOS_AUTH_PATH, db)
+
         # Note: manager already has OBO workspace client from get_llm_search_manager dependency
         response = await manager.chat(
             user_message=message.content,
             user_id=current_user.email,
             session_id=message.session_id,
-            debug=message.debug,
+            debug=bool(message.debug) and _debug_allowed(request, current_user),
             role=role_label,
             page_name=message.page_name,
             page_url=message.page_url,
             feature_id=message.feature_id,
             selected_entity=selected_entity_dict,
+            caller=caller,
         )
 
         success = True

@@ -28,6 +28,7 @@ import {
   useState,
 } from 'react';
 import { Loader2, Search, Users, User, UserSquare, X } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -62,6 +63,12 @@ type PrincipalKind = 'user' | 'group';
 interface CommonProps {
   /** Which principal types to accept. Defaults to both. */
   accepts?: PrincipalKind[];
+  /**
+   * When the directory can't be searched (not configured, or the caller may
+   * not use it), suggest the users of the Ontos teams the caller can read
+   * while they type (#1618). Users only; typing any value still works.
+   */
+  suggestKnownUsers?: boolean;
   /** Disables the entire control. */
   disabled?: boolean;
   /** Placeholder shown in the input when no selection exists. */
@@ -71,6 +78,11 @@ interface CommonProps {
   /** Optional aria-label when no surrounding <Label htmlFor=...> exists. */
   'aria-label'?: string;
   className?: string;
+  /**
+   * Value emitted for a principal picked from the directory. Defaults to
+   * its id; the Workflow Designer prefixes groups (``group:<name>``).
+   */
+  pickValue?: (p: Principal) => string;
 }
 
 type SingleProps = CommonProps & {
@@ -90,6 +102,8 @@ export type PrincipalPickerProps = SingleProps | MultiProps;
 // ----- helpers ----------------------------------------------------------------
 
 const DEFAULT_ACCEPTS: PrincipalKind[] = ['user', 'group'];
+
+const principalId = (p: Principal) => p.id;
 
 const ICON_FOR_TYPE: Record<PrincipalType, typeof User> = {
   user: User,
@@ -117,11 +131,14 @@ function useDebouncedValue<T>(value: T, delay: number): T {
 export function PrincipalPicker(props: PrincipalPickerProps) {
   const {
     accepts = DEFAULT_ACCEPTS,
+    suggestKnownUsers,
     disabled,
     placeholder,
     className,
     multiple,
+    pickValue = principalId,
   } = props as PrincipalPickerProps & { multiple?: boolean };
+  const { t } = useTranslation('common');
   const inputId = useId();
 
   const status = useDirectoryStore((s) => s.status);
@@ -141,8 +158,8 @@ export function PrincipalPicker(props: PrincipalPickerProps) {
   // underlying value is just the id string. Pre-existing values are NOT
   // resolved against the directory -- they render as plain badges.
   const [resolved, setResolved] = useState<Record<string, Principal>>({});
-  const remember = useCallback((p: Principal) => {
-    setResolved((prev) => (prev[p.id] ? prev : { ...prev, [p.id]: p }));
+  const remember = useCallback((key: string, p: Principal) => {
+    setResolved((prev) => (prev[key] ? prev : { ...prev, [key]: p }));
   }, []);
 
   // Normalise value to an array for the internal selection list.
@@ -172,11 +189,12 @@ export function PrincipalPicker(props: PrincipalPickerProps) {
 
   const addPrincipal = useCallback(
     (p: Principal) => {
-      if (selectedIds.includes(p.id)) return;
-      remember(p);
-      emit(multiple ? [...selectedIds, p.id] : [p.id]);
+      const value = pickValue(p);
+      if (selectedIds.includes(value)) return;
+      remember(value, p);
+      emit(multiple ? [...selectedIds, value] : [value]);
     },
-    [selectedIds, multiple, emit, remember],
+    [selectedIds, multiple, emit, remember, pickValue],
   );
 
   const addManual = useCallback(
@@ -196,6 +214,14 @@ export function PrincipalPicker(props: PrincipalPickerProps) {
   );
 
   const configured = !!status?.configured && !degraded;
+
+  const knownUsers = useDirectoryStore((s) => s.knownUsers);
+  const fetchKnownUsers = useDirectoryStore((s) => s.fetchKnownUsers);
+  const wantsKnownUsers =
+    !!suggestKnownUsers && loaded && !configured && accepts.includes('user');
+  useEffect(() => {
+    if (wantsKnownUsers && !knownUsers) void fetchKnownUsers();
+  }, [wantsKnownUsers, knownUsers, fetchKnownUsers]);
 
   // The dialog is only available in configured mode; we hoist its open
   // state up here so the trigger button can sit beside the input.
@@ -217,6 +243,7 @@ export function PrincipalPicker(props: PrincipalPickerProps) {
             disabled={disabled}
             accepts={accepts}
             selectedIds={selectedIds}
+            pickValue={pickValue}
             onPick={addPrincipal}
             onSearchFail={markDegraded}
             ariaLabel={props['aria-label']}
@@ -228,6 +255,9 @@ export function PrincipalPicker(props: PrincipalPickerProps) {
             disabled={disabled}
             onAdd={addManual}
             ariaLabel={props['aria-label']}
+            suggestions={wantsKnownUsers ? knownUsers ?? [] : []}
+            selectedIds={selectedIds}
+            onPick={addPrincipal}
           />
         )}
         {configured && (
@@ -237,8 +267,8 @@ export function PrincipalPicker(props: PrincipalPickerProps) {
             size="icon"
             disabled={disabled}
             onClick={() => setDialogOpen(true)}
-            title="Browse directory"
-            aria-label="Browse directory"
+            title={t('common:principalPicker.browseDirectory')}
+            aria-label={t('common:principalPicker.browseDirectory')}
           >
             <Search className="h-4 w-4" />
           </Button>
@@ -250,6 +280,7 @@ export function PrincipalPicker(props: PrincipalPickerProps) {
           onOpenChange={setDialogOpen}
           accepts={accepts}
           selectedIds={selectedIds}
+          pickValue={pickValue}
           onPick={(p) => {
             addPrincipal(p);
             if (!multiple) setDialogOpen(false);
@@ -271,6 +302,7 @@ interface SelectionBadgesProps {
 }
 
 function SelectionBadges({ ids, resolved, disabled, onRemove }: SelectionBadgesProps) {
+  const { t } = useTranslation('common');
   if (ids.length === 0) return null;
   return (
     <TooltipProvider>
@@ -299,7 +331,7 @@ function SelectionBadges({ ids, resolved, disabled, onRemove }: SelectionBadgesP
                       type="button"
                       onClick={() => onRemove(id)}
                       className="ml-0.5 rounded-sm opacity-70 hover:opacity-100 focus:outline-none focus:ring-1 focus:ring-ring"
-                      aria-label={`Remove ${displayName}`}
+                      aria-label={t('common:principalPicker.removeAria', { name: displayName })}
                     >
                       <X className="h-3 w-3" />
                     </button>
@@ -325,6 +357,7 @@ interface ConfiguredInputProps {
   disabled?: boolean;
   accepts: PrincipalKind[];
   selectedIds: string[];
+  pickValue: (p: Principal) => string;
   onPick: (p: Principal) => void;
   onSearchFail: () => void;
   ariaLabel?: string;
@@ -336,10 +369,12 @@ function ConfiguredInput({
   disabled,
   accepts,
   selectedIds,
+  pickValue,
   onPick,
   onSearchFail,
   ariaLabel,
 }: ConfiguredInputProps) {
+  const { t } = useTranslation('common');
   const [query, setQuery] = useState('');
   // ``userClosed`` lets the user dismiss the dropdown (Esc / click
   // outside) without us re-opening it on the next render. It's
@@ -356,8 +391,8 @@ function ConfiguredInput({
   });
 
   const visible = useMemo(
-    () => results.filter((p) => !selectedIds.includes(p.id)),
-    [results, selectedIds],
+    () => results.filter((p) => !selectedIds.includes(pickValue(p))),
+    [results, selectedIds, pickValue],
   );
 
   // Derived open state -- no effect needed. Once the debounced query
@@ -381,7 +416,7 @@ function ConfiguredInput({
           autoComplete="off"
           value={query}
           disabled={disabled}
-          placeholder={placeholder ?? 'Search directory…'}
+          placeholder={placeholder ?? t('common:principalPicker.searchDirectory')}
           aria-label={ariaLabel}
           onChange={(e) => {
             setQuery(e.target.value);
@@ -399,10 +434,10 @@ function ConfiguredInput({
         {loading ? (
           <div className="flex items-center gap-2 px-2 py-2 text-sm text-muted-foreground">
             <Loader2 className="h-4 w-4 animate-spin" />
-            Searching…
+            {t('common:principalPicker.searching')}
           </div>
         ) : visible.length === 0 ? (
-          <div className="px-2 py-2 text-sm text-muted-foreground">No matches.</div>
+          <div className="px-2 py-2 text-sm text-muted-foreground">{t('common:states.noMatches')}</div>
         ) : (
           <ul className="flex flex-col">
             {visible.map((p) => (
@@ -432,10 +467,45 @@ interface ManualInputProps {
   disabled?: boolean;
   onAdd: (raw: string) => void;
   ariaLabel?: string;
+  /** Known principals to suggest while typing (#1618); none by default. */
+  suggestions?: Principal[];
+  selectedIds?: string[];
+  onPick?: (p: Principal) => void;
 }
 
-function ManualInput({ id, placeholder, disabled, onAdd, ariaLabel }: ManualInputProps) {
+const MAX_SUGGESTIONS = 8;
+
+/** The suggestions matching `query` (id or name, case-insensitive), not yet selected. */
+export function matchSuggestions(
+  suggestions: Principal[],
+  query: string,
+  selectedIds: string[],
+): Principal[] {
+  const q = query.trim().toLowerCase();
+  if (!q) return [];
+  const selected = new Set(selectedIds.map((x) => x.toLowerCase()));
+  return suggestions
+    .filter((p) => !selected.has(p.id.toLowerCase()))
+    .filter((p) => p.id.toLowerCase().includes(q) || p.display_name.toLowerCase().includes(q))
+    .slice(0, MAX_SUGGESTIONS);
+}
+
+function ManualInput({
+  id,
+  placeholder,
+  disabled,
+  onAdd,
+  ariaLabel,
+  suggestions = [],
+  selectedIds = [],
+  onPick,
+}: ManualInputProps) {
+  const { t } = useTranslation('common');
   const [value, setValue] = useState('');
+  const matches = useMemo(
+    () => (onPick ? matchSuggestions(suggestions, value, selectedIds) : []),
+    [onPick, suggestions, value, selectedIds],
+  );
 
   const commit = () => {
     if (value.trim().length === 0) return;
@@ -451,20 +521,43 @@ function ManualInput({ id, placeholder, disabled, onAdd, ariaLabel }: ManualInpu
     }
   };
 
-  return (
+  const input = (
     <Input
       id={id}
       type="text"
       autoComplete="off"
       value={value}
       disabled={disabled}
-      placeholder={placeholder ?? 'Type and press Enter…'}
+      placeholder={placeholder ?? t('common:principalPicker.typeAndEnter')}
       aria-label={ariaLabel}
       onChange={(e) => setValue(e.target.value)}
       onKeyDown={onKeyDown}
       onBlur={commit}
       data-testid="principal-picker-input"
     />
+  );
+  // One stable tree: switching it while typing would remount the input.
+  return (
+    <div className="relative flex-1">
+      {input}
+      {matches.length > 0 && !disabled && (
+        <ul
+          className="absolute z-50 mt-1 w-full rounded-md border bg-popover p-1 shadow-md"
+          data-testid="principal-picker-suggestions"
+        >
+          {matches.map((p) => (
+            <PrincipalRow
+              key={`${p.type}:${p.id}`}
+              principal={p}
+              onPick={() => {
+                onPick?.(p);
+                setValue('');
+              }}
+            />
+          ))}
+        </ul>
+      )}
+    </div>
   );
 }
 
@@ -480,6 +573,8 @@ function PrincipalRow({ principal, onPick }: PrincipalRowProps) {
     <li>
       <button
         type="button"
+        // Keep the focus in the input: its blur would add the typed text.
+        onMouseDown={(e) => e.preventDefault()}
         onClick={onPick}
         className="w-full flex items-center gap-2 px-2 py-1.5 rounded-sm text-left hover:bg-accent focus:bg-accent focus:outline-none"
         data-testid="principal-row"
@@ -503,6 +598,7 @@ interface PrincipalPickerDialogProps {
   onOpenChange: (open: boolean) => void;
   accepts: PrincipalKind[];
   selectedIds: string[];
+  pickValue: (p: Principal) => string;
   onPick: (p: Principal) => void;
   onSearchFail: () => void;
 }
@@ -512,9 +608,11 @@ function PrincipalPickerDialog({
   onOpenChange,
   accepts,
   selectedIds,
+  pickValue,
   onPick,
   onSearchFail,
 }: PrincipalPickerDialogProps) {
+  const { t } = useTranslation('common');
   const [filter, setFilter] = useState<PrincipalKind[]>(accepts);
   const [query, setQuery] = useState('');
   const debouncedQuery = useDebouncedValue(query, 250);
@@ -536,18 +634,18 @@ function PrincipalPickerDialog({
     onOpenChange(next);
   };
 
-  const visible = results.filter((p) => !selectedIds.includes(p.id));
+  const visible = results.filter((p) => !selectedIds.includes(pickValue(p)));
 
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
-          <DialogTitle>Browse directory</DialogTitle>
-          <DialogDescription>Search users and groups from the configured provider.</DialogDescription>
+          <DialogTitle>{t('common:principalPicker.browseDirectory')}</DialogTitle>
+          <DialogDescription>{t('common:principalPicker.browseDirectoryDescription')}</DialogDescription>
         </DialogHeader>
         <div className="flex flex-col gap-3">
           {accepts.length > 1 && (
-            <div className="flex gap-2" role="group" aria-label="Filter by type">
+            <div className="flex gap-2" role="group" aria-label={t('common:principalPicker.filterByType')}>
               {accepts.map((kind) => {
                 const active = filter.includes(kind);
                 return (
@@ -573,7 +671,7 @@ function PrincipalPickerDialog({
                     )}
                     data-testid={`type-chip-${kind}`}
                   >
-                    {kind === 'user' ? 'Users' : 'Groups'}
+                    {kind === 'user' ? t('common:principalPicker.users') : t('common:principalPicker.groups')}
                   </button>
                 );
               })}
@@ -582,7 +680,7 @@ function PrincipalPickerDialog({
           <Input
             type="text"
             autoComplete="off"
-            placeholder="Search…"
+            placeholder={t('common:principalPicker.searchPlaceholder')}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             data-testid="principal-picker-dialog-input"
@@ -591,14 +689,14 @@ function PrincipalPickerDialog({
             {loading ? (
               <div className="flex items-center gap-2 px-3 py-2 text-sm text-muted-foreground">
                 <Loader2 className="h-4 w-4 animate-spin" />
-                Searching…
+                {t('common:principalPicker.searching')}
               </div>
             ) : debouncedQuery.trim().length < 2 ? (
               <div className="px-3 py-2 text-sm text-muted-foreground">
-                Type at least 2 characters.
+                {t('common:principalPicker.typeAtLeast2')}
               </div>
             ) : visible.length === 0 ? (
-              <div className="px-3 py-2 text-sm text-muted-foreground">No matches.</div>
+              <div className="px-3 py-2 text-sm text-muted-foreground">{t('common:states.noMatches')}</div>
             ) : (
               <ul className="flex flex-col p-1">
                 {visible.map((p) => (
@@ -614,7 +712,7 @@ function PrincipalPickerDialog({
         </div>
         <DialogFooter>
           <Button variant="outline" onClick={() => onOpenChange(false)}>
-            Close
+            {t('common:actions.close')}
           </Button>
         </DialogFooter>
       </DialogContent>

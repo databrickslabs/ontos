@@ -5,10 +5,12 @@ import json # Import json
 from sqlalchemy.orm import Session, joinedload, selectinload # Added joinedload, selectinload
 from sqlalchemy.exc import IntegrityError # Import IntegrityError
 
+from src.controller.entity_data_cleanup import remove_entity_data
 from src.repositories.data_domain_repository import DataDomainRepository
 from src.repositories.entity_domain_association_repository import entity_domain_repo
 from src.models.data_domains import DataDomainCreate, DataDomainUpdate, DataDomainRead, DataDomainBasicInfo # Added DataDomainBasicInfo
 from src.db_models.data_domains import DataDomain
+from src.common.api_errors import CodedValueError
 from src.common.errors import ConflictError, NotFoundError, AppError # Import custom errors, AppError for validation
 from src.controller.change_log_manager import change_log_manager
 from src.controller.comments_manager import CommentsManager
@@ -24,6 +26,24 @@ from typing import Any
 
 from src.common.logging import get_logger
 logger = get_logger(__name__)
+
+
+class DomainParentNotFoundError(CodedValueError):
+    """The parent domain of a create or update does not exist (answered 404)."""
+
+    code = 'domain_parent_not_found'
+
+
+class DomainParentCycleError(CodedValueError):
+    """The new parent is the domain itself or one of its descendants (answered 400)."""
+
+    code = 'domain_parent_cycle'
+
+
+class DomainHierarchyCycleError(CodedValueError):
+    """The ancestors of the new parent already loop (stored data; answered 409)."""
+
+    code = 'domain_hierarchy_cycle'
 
 
 @searchable_asset
@@ -104,12 +124,19 @@ class DataDomainManager(DeliveryMixin, SearchableAsset):
         logger.debug(f"Attempting to create data domain: {domain_in.name}")
         
         if domain_in.parent_id:
+            self.repository.lock_hierarchy(db)
             parent_domain = self.repository.get(db, domain_in.parent_id)
             if not parent_domain:
-                raise NotFoundError(f"Parent domain with id '{domain_in.parent_id}' not found.")
+                raise DomainParentNotFoundError(
+                    f"Parent domain with id '{domain_in.parent_id}' not found.",
+                    parentId=str(domain_in.parent_id),
+                )
 
         db_obj_data = domain_in.model_dump(exclude_unset=True, exclude={'tags'}) # Use model_dump for Pydantic v2
         db_obj_data['created_by'] = current_user_id
+        # parent_id is a String column: Postgres casts a UUID, SQLite does not.
+        if db_obj_data.get('parent_id') is not None:
+            db_obj_data['parent_id'] = str(db_obj_data['parent_id'])
 
         # Optional caller-provided UUID (API only). Drop a null id so the column
         # default generates one; otherwise stringify it (String PK) and reject
@@ -125,6 +152,9 @@ class DataDomainManager(DeliveryMixin, SearchableAsset):
             db_obj_data['parent_id'] = str(db_obj_data['parent_id'])
 
         # Tags are now handled by TagsManager - no serialization needed
+        # Saved once the row exists; values are checked first, so a refused value writes nothing.
+        tags_data = domain_in.tags or []
+        self.tags_manager.check_assigned_values(db, tags_data)
 
         db_domain = DataDomain(**db_obj_data)
 
@@ -132,6 +162,11 @@ class DataDomainManager(DeliveryMixin, SearchableAsset):
             db.add(db_domain)
             db.flush() 
             db.refresh(db_domain, attribute_names=['id', 'parent']) # Refresh to get ID and potentially loaded parent
+            if tags_data:
+                self.tags_manager.set_tags_for_entity(
+                    db, entity_id=str(db_domain.id), entity_type="data_domain",
+                    tags=tags_data, user_email=current_user_id, commit=False,
+                )
             # Eagerly load children for count, or rely on lazy load if simple len() is fine.
             # For now, let's assume session context handles children for len()
             # If specific loading is needed: db.refresh(db_domain, attribute_names=['children'])
@@ -148,7 +183,8 @@ class DataDomainManager(DeliveryMixin, SearchableAsset):
                     entity_type="data_domain",
                     entity_id=str(db_domain.id),
                     action="CREATE",
-                    username=current_user_id
+                    username=current_user_id,
+                    commit=False,
                 )
             except Exception as log_error:
                 logger.warning(f"Failed to log change for domain creation: {log_error}")
@@ -206,12 +242,41 @@ class DataDomainManager(DeliveryMixin, SearchableAsset):
             return None
         return self._convert_db_to_read_model(db_domain, db)
 
-    def get_all_domains(self, db: Session, skip: int = 0, limit: int = 100) -> List[DataDomainRead]:
+    def get_all_domains(self, db: Session, skip: int = 0, limit: Optional[int] = None) -> List[DataDomainRead]:
         """Gets a list of all data domains, including parent name and children count."""
         logger.debug(f"Fetching all data domains with skip={skip}, limit={limit}")
         # Same as get_domain_by_id, ensure repository loads necessary data efficiently.
         db_domains = self.repository.get_multi_with_details(db, skip=skip, limit=limit) # Assume repo method loads details
         return [self._convert_db_to_read_model(domain, db) for domain in db_domains]
+
+    def _ensure_no_parent_cycle(self, db: Session, domain_id: UUID, new_parent_id: Any) -> None:
+        """Refuse a parent that is the domain itself or any of its descendants.
+
+        Walks up from the new parent: if the chain reaches the domain, the move
+        would close a loop. A chain that comes back to a domain already passed
+        without reaching it is a loop stored before this check existed: the move
+        is refused with its own code instead of walking forever.
+        """
+        target = str(domain_id)
+        parent = str(new_parent_id)
+        seen = set()
+        node_id: Optional[str] = parent
+        while node_id:
+            if node_id == target:
+                raise DomainParentCycleError(
+                    "A domain cannot be its own parent or the parent of one of its ancestors.",
+                    domainId=target,
+                    parentId=parent,
+                )
+            if node_id in seen:
+                raise DomainHierarchyCycleError(
+                    "The ancestors of the new parent domain already form a loop.",
+                    domainId=target,
+                    parentId=parent,
+                    loopDomainId=node_id,
+                )
+            seen.add(node_id)
+            node_id = self.repository.get_parent_id(db, node_id)
 
     def update_domain(
         self,
@@ -233,22 +298,34 @@ class DataDomainManager(DeliveryMixin, SearchableAsset):
         from src.controller.delivery_service import DeliveryChangeType
         
         logger.debug(f"Attempting to update data domain with id: {domain_id}")
+        if domain_in.parent_id:
+            # Before any read: the parent check must see the links committed before it
+            self.repository.lock_hierarchy(db)
         db_domain = self.repository.get(db, domain_id) # Get the raw domain first
         if not db_domain:
             logger.warning(f"Data domain with id {domain_id} not found for update.")
             raise NotFoundError(f"Data domain with id '{domain_id}' not found.")
 
         if domain_in.parent_id:
-            if domain_in.parent_id == domain_id:
-                 raise AppError(f"Cannot set a domain as its own parent.") # Use a more specific error like ValidationError or BadRequest
             parent_domain = self.repository.get(db, domain_in.parent_id)
             if not parent_domain:
-                raise NotFoundError(f"Parent domain with id '{domain_in.parent_id}' not found.")
+                raise DomainParentNotFoundError(
+                    f"Parent domain with id '{domain_in.parent_id}' not found.",
+                    parentId=str(domain_in.parent_id),
+                )
+            # An unchanged parent adds no link (and keeps a domain under a stored loop editable)
+            if str(domain_in.parent_id) != str(self.repository.get_parent_id(db, domain_id)):
+                self._ensure_no_parent_cycle(db, domain_id, domain_in.parent_id)
         
         # obj_in here is Pydantic model, repository.update expects a dict or Pydantic model
         update_data = domain_in.model_dump(exclude_unset=True)
 
         # Tags are now handled by TagsManager - no serialization needed
+        # Omitted (or null) keeps the stored tags, [] clears them; values are checked before any write.
+        update_data.pop('tags', None)
+        tags_data = domain_in.tags
+        if tags_data is not None:
+            self.tags_manager.check_assigned_values(db, tags_data, entity_id=str(domain_id), entity_type="data_domain")
 
         try:
             # The CRUDBase update method takes obj_in which can be a dict or Pydantic model.
@@ -259,6 +336,12 @@ class DataDomainManager(DeliveryMixin, SearchableAsset):
             db.refresh(updated_db_domain, attribute_names=['parent']) # Ensure parent is loaded if parent_id changed
             # db.refresh(updated_db_domain, attribute_names=['children']) # if children count could change indirectly
 
+            if tags_data is not None:
+                self.tags_manager.set_tags_for_entity(
+                    db, entity_id=str(updated_db_domain.id), entity_type="data_domain",
+                    tags=tags_data, user_email=current_user_id, commit=False,
+                )
+
             logger.debug(f"Successfully updated data domain '{updated_db_domain.name}' (id: {domain_id})")
             
             # Log the change (commit will be handled by the route)
@@ -268,7 +351,8 @@ class DataDomainManager(DeliveryMixin, SearchableAsset):
                     entity_type="data_domain",
                     entity_id=str(domain_id),
                     action="UPDATE",
-                    username=current_user_id
+                    username=current_user_id,
+                    commit=False,
                 )
             except Exception as log_error:
                 logger.warning(f"Failed to log change for domain update: {log_error}")
@@ -302,10 +386,22 @@ class DataDomainManager(DeliveryMixin, SearchableAsset):
 
     @staticmethod
     def _collect_domain_and_descendant_ids(domain: DataDomain) -> List[str]:
-        """Return the domain's id plus every descendant id (children cascade-delete)."""
-        ids = [str(domain.id)]
-        for child in (domain.children or []):
-            ids.extend(DataDomainManager._collect_domain_and_descendant_ids(child))
+        """Return the domain's id plus every descendant id (children cascade-delete).
+
+        Each domain is listed once: a loop stored by an older version (A -> B -> A)
+        ends the walk instead of recursing until the stack runs out.
+        """
+        ids: List[str] = []
+        seen = set()
+        stack = [domain]
+        while stack:
+            node = stack.pop()
+            node_id = str(node.id)
+            if node_id in seen:
+                continue
+            seen.add(node_id)
+            ids.append(node_id)
+            stack.extend(reversed(node.children or []))
         return ids
 
     def get_domain_deletion_impact(self, db: Session, domain_id: UUID) -> Dict[str, Any]:
@@ -403,6 +499,9 @@ class DataDomainManager(DeliveryMixin, SearchableAsset):
             # no ON DELETE CASCADE), across the domain and its cascade-deleted descendants.
             for did in affected_domain_ids:
                 entity_domain_repo.remove_all_for_domain(db, domain_id=did)
+                # Notes, links, documents and cost items of the domain and of each
+                # cascade-deleted descendant (#1431).
+                remove_entity_data(db, entity_type="data_domain", entity_id=did)
             # The repository.remove(db, id) should work.
             # The actual object `db_domain_to_delete` will become stale after deletion from session.
             self.repository.remove(db=db, id=domain_id)
@@ -431,9 +530,13 @@ class DataDomainManager(DeliveryMixin, SearchableAsset):
     def create_domain_internal(self, db: Session, domain_in: DataDomainCreate, current_user_id: str, perform_commit: bool = True, log_change: bool = False) -> DataDomain:
         """Internal method to create domain."""
         if domain_in.parent_id:
+            self.repository.lock_hierarchy(db)
             parent_domain = self.repository.get(db, domain_in.parent_id)
             if not parent_domain:
-                raise NotFoundError(f"Parent domain with id '{domain_in.parent_id}' not found.")
+                raise DomainParentNotFoundError(
+                    f"Parent domain with id '{domain_in.parent_id}' not found.",
+                    parentId=str(domain_in.parent_id),
+                )
 
         db_obj_data = domain_in.model_dump(exclude_unset=True, exclude={'tags'})
         db_obj_data['created_by'] = current_user_id
@@ -490,7 +593,7 @@ class DataDomainManager(DeliveryMixin, SearchableAsset):
             feature_id="data-domains",
             title=db_domain.name,
             description=getattr(db_domain, 'description', '') or "",
-            link=f"/data-domains/{db_domain.id}",
+            link=f"/settings/data-domains/{db_domain.id}",  # the detail route (app.tsx)
             tags=[],
             extra_data=extra_data,
         )

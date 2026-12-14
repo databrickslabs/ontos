@@ -1,6 +1,69 @@
 {
   "title": "Welkom bij {{appName}}",
   "tagline": "Beheer business glossary, datacontracten, dataproducten, persona's en meer",
+  "essentials": {
+    "tagline": "Vind, begrijp en vertrouw je data, en publiceer en onderhoud daarna wat van jou is.",
+    "consumer": {
+      "title": "Data gebruiken",
+      "description": "Begin bij de tabellen die je team al in Unity Catalog heeft."
+    },
+    "producer": {
+      "title": "Data delen",
+      "description": "Documenteer de assets waarvan je eigenaar bent en laat ze beoordelen."
+    },
+    "find": {
+      "title": "Vinden",
+      "description": "Zoek assets en concepten, of blader door de catalogus.",
+      "placeholder": "Zoek tabellen, assets en glossariumtermen...",
+      "browseCatalog": "Door de Data Catalog bladeren"
+    },
+    "understand": {
+      "title": "Begrijpen",
+      "description": "Zie wat een asset is en wat de termen ervan betekenen.",
+      "assets": "Assets",
+      "assetsDescription": "Tabellen, views en andere assets met hun metadata."
+    },
+    "trust": {
+      "title": "Vertrouwen",
+      "description": "Beoordelingsstatus van assets en waar de data nu staat.",
+      "empty": "Er is nog geen asset beoordeeld.",
+      "openReviews": "Asset-beoordelingen openen"
+    },
+    "publish": {
+      "title": "Publiceren",
+      "description": "Je assets die nog documentatie of een beoordeling missen.",
+      "noAssets": "Je bent nog geen eigenaar van een asset.",
+      "allDone": "Al je assets zijn gedocumenteerd en hebben een beoordelingsverzoek.",
+      "noGapsLoaded": "Geen hiaten in de tot nu toe geladen assets.",
+      "noDescription": "Geen beschrijving",
+      "noReview": "Geen beoordelingsverzoek",
+      "more": "{{shown}} van je {{total}} assets weergegeven.",
+      "loadMore": "Meer laden",
+      "pageSize": "Per pagina",
+      "requestReview": "Beoordeling aanvragen"
+    },
+    "maturity": {
+      "title": "Tabellen onder het eerste niveau",
+      "description": "Uw tabellen en views waarvan de laatste volwassenheidsbeoordeling geen niveau bereikte.",
+      "empty": "Geen van uw beoordeelde tabellen zit onder het eerste niveau.",
+      "more": "{{shown}} van {{total}} getoond.",
+      "error": "Je tabellen onder het eerste niveau konden niet worden geladen."
+    },
+    "maintain": {
+      "title": "Onderhouden",
+      "description": "Je openstaande aanvragen en beoordelingen.",
+      "myRequests": "Mijn openstaande aanvragen ({{count}})",
+      "noRequests": "Geen openstaande aanvragen.",
+      "openMyRequests": "Mijn aanvragen openen",
+      "myReviews": "Mijn openstaande asset-beoordelingen ({{count}})",
+      "noReviews": "Geen openstaande asset-beoordelingen."
+    },
+    "notices": {
+      "reviewsTruncated": "Alleen de {{count}} meest recent aangemaakte beoordelingsverzoeken worden gelezen, dus deze aantallen en hiaten kunnen onvolledig zijn.",
+      "loadError": "Deze gegevens konden niet worden geladen.",
+      "retry": "Opnieuw proberen"
+    }
+  },
   "search": {
     "placeholder": "Zoek naar dataproducten, glossary termen, contracten..."
   },
@@ -63,6 +126,14 @@
     "requestAccess": "Toegang Aanvragen",
     "moreRoles": "En {{count}} meer rollen beschikbaar..."
   },
+  "myActions": {
+    "title": "Mijn Acties",
+    "approvals": "Goedkeuringen"
+  },
+  "approvalOverdue": {
+    "badge": "Te laat",
+    "hint": "Wacht langer dan de termijn; de goedkeurders en de aanvrager zijn herinnerd."
+  },
   "quickActions": {
     "title": "Snelle Acties",
     "loading": "Laden...",
@@ -111,7 +182,17 @@
     "unknown": "Onbekend",
     "status": "N.v.t.",
     "untitled": "Naamloos",
-    "info": "Info"
+    "info": "Info",
+    "manage": "Beheren",
+    "mySubscriptions": "Mijn Abonnementen",
+    "subscribe": "Abonneren",
+    "subscribed": "Geabonneerd",
+    "unknownProduct": "Onbekend product",
+    "viewAllSubscribed": "Alle abonnementen bekijken"
+  },
+  "discoveryDomainGraph": {
+    "unavailable": "De domeinhiërarchie is niet beschikbaar voor uw rol.",
+    "error": "De domeinhiërarchie kon niet worden geladen"
   },
   "dataCurationSection": {
     "title": "Data Curatie",
@@ -151,7 +232,26 @@
     "openButton": "Openen",
     "markReadButton": "Markeer als gelezen",
     "readLabel": "Gelezen",
-    "alertMessage": "Deze lijst toont alleen actie-vereiste notificaties toegewezen aan je rol(len)."
+    "alertMessage": "Deze lijst toont alleen actie-vereiste notificaties toegewezen aan je rol(len).",
+    "loadError": "Laden van goedkeuringen mislukt",
+    "unknownUser": "Onbekende gebruiker",
+    "unknownRole": "Onbekende rol",
+    "approvalRequest": "Goedkeuringsverzoek",
+    "badges": {
+      "roleRequest": "Rolverzoek",
+      "contract": "Contract",
+      "product": "Product",
+      "approval": "Goedkeuring"
+    },
+    "table": {
+      "type": "Type",
+      "requesterName": "Aanvrager / Naam",
+      "roleStatusReason": "Rol / Status / Reden",
+      "date": "Datum",
+      "actions": "Acties"
+    },
+    "approveDenyRequest": "Verzoek goedkeuren/afwijzen",
+    "approveDenyWorkflow": "Workflowverzoek goedkeuren/afwijzen"
   },
   "marketplace": {
     "welcome": "Hallo",
@@ -173,22 +273,24 @@
     },
     "products": {
       "available": "{{count}} product beschikbaar",
-      "available_plural": "{{count}} producten beschikbaar",
+      "available_other": "{{count}} producten beschikbaar",
       "subscribed": "{{count}} geabonneerd product",
-      "subscribed_plural": "{{count}} geabonneerde producten",
+      "subscribed_other": "{{count}} geabonneerde producten",
       "noProducts": "Geen dataproducten gevonden.",
       "adjustFilters": "Probeer je zoekterm of filter aan te passen.",
       "noSubscriptions": "Je hebt je nog niet geabonneerd op dataproducten.",
       "browseToSubscribe": "Blader door de Verkennen tab om producten te vinden om op te abonneren.",
       "exploreProducts": "Verken Dataproducten",
       "owner": "Eigenaar",
-      "unknown": "Onbekend"
+      "unknown": "Onbekend",
+      "unknownProduct": "Onbekend product",
+      "untitled": "Naamloos"
     },
     "datasets": {
       "available": "{{count}} dataset beschikbaar",
-      "available_plural": "{{count}} datasets beschikbaar",
+      "available_other": "{{count}} datasets beschikbaar",
       "subscribed": "{{count}} geabonneerde dataset",
-      "subscribed_plural": "{{count}} geabonneerde datasets",
+      "subscribed_other": "{{count}} geabonneerde datasets",
       "noDatasets": "Geen datasets gevonden.",
       "adjustFilters": "Probeer je zoekterm aan te passen.",
       "noSubscriptions": "Je hebt je nog niet geabonneerd op datasets.",
@@ -204,12 +306,52 @@
       "pills": "Lijst",
       "graph": "Grafiek"
     },
+    "details": {
+      "status": "Status",
+      "publishedTo": "Gepubliceerd voor",
+      "statusLabels": {
+        "sandbox": "Sandbox",
+        "draft": "Concept",
+        "proposed": "Voorgesteld",
+        "active": "Actief",
+        "deprecated": "Wordt uitgefaseerd",
+        "retired": "Uitgefaseerd",
+        "under_review": "In beoordeling",
+        "approved": "Goedgekeurd"
+      },
+      "scopes": {
+        "domain": "Domein",
+        "organization": "Organisatie",
+        "external": "Extern"
+      }
+    },
+    "filters": {
+      "activeDomains": "Gefilterd op:",
+      "removeDomain": "{{name}} uit het filter verwijderen",
+      "focusNotFiltering": "{{name}} staat in de grafiek maar filtert niet. Klik op een knooppunt om erop te filteren.",
+      "noDomainFilter": "Producten van alle domeinen worden getoond. Klik op een domein in de grafiek om te filteren.",
+      "advanced": "Geavanceerde filters"
+    },
+    "graph": {
+      "rootDomain": "Domein op hoogste niveau"
+    },
+    "trust": {
+      "retiring": "Wordt uitgefaseerd",
+      "preview": "Voorbeeld",
+      "retiringUseInstead": "Wordt uitgefaseerd, gebruik {{name}}",
+      "retiringNoReplacement": "Wordt uitgefaseerd, geen vervanger genoemd"
+    },
+    "search": {
+      "error": "Zoeken is momenteel niet beschikbaar.",
+      "clear": "Zoekopdracht wissen",
+      "searchAllDomains": "Zoeken in alle domeinen"
+    },
     "exactMatchOnly": "Alleen exacte overeenkomst",
     "selectDomainForGraph": "Selecteer een domein om de hiërarchie te bekijken.",
     "domainInfo": {
       "parentDomain": "Ouder",
       "childDomains": "{{count}} subdomein",
-      "childDomains_plural": "{{count}} subdomeinen"
+      "childDomains_other": "{{count}} subdomeinen"
     },
     "tilesPerRow": {
       "placeholder": "Tegels",
@@ -218,7 +360,47 @@
       "three": "3 per rij",
       "four": "4 per rij"
     },
-    "openInDetails": "Openen in detailweergave"
+    "scopeFilter": {
+      "placeholder": "Bereik",
+      "all": "Alle Bereiken"
+    },
+    "openInDetails": "Openen in detailweergave",
+    "loadError": "Laden van producten mislukt"
+  },
+  "myProducts": {
+    "title": "Mijn Producten",
+    "description": "Dataproducten waarop je geabonneerd bent.",
+    "loading": "Je producten laden...",
+    "empty": "Je hebt je nog niet geabonneerd op dataproducten.",
+    "browseMarketplace": "Blader door Marketplace"
+  },
+  "myRequests": {
+    "title": "Mijn Verzoeken",
+    "description": "Door jou aangemaakte verzoeken die goedkeuring vereisen (inclusief toegang en abonnementen).",
+    "loading": "Je verzoeken laden...",
+    "empty": "Je hebt geen verzoeken aangemaakt.",
+    "entity": "Entiteit",
+    "type": "Type",
+    "status": "Status",
+    "requestedAt": "Aangevraagd",
+    "handledAt": "Afgehandeld",
+    "cancel": "Annuleren",
+    "cancelSuccess": "Verzoek geannuleerd",
+    "statusPending": "In afwachting",
+    "statusApproved": "Goedgekeurd",
+    "statusDenied": "Afgewezen",
+    "statusCancelled": "Geannuleerd",
+    "statusExpired": "Verlopen",
+    "statusInProgress": "In behandeling",
+    "statusCompleted": "Voltooid",
+    "statusAbandoned": "Afgebroken",
+    "typeAccess": "Toegang",
+    "typeSubscription": "Abonnement",
+    "typeApproval": "Goedkeuring",
+    "entityType": "Entiteitstype",
+    "name": "Naam",
+    "entityTypeDataProduct": "Dataproduct",
+    "entityTypeDataset": "Dataset",
+    "entityTypeDataContract": "Datacontract"
   }
 }
-

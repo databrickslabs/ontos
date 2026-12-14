@@ -8,11 +8,11 @@ and on completion creates an agreement record and writes to entity change log
 
 import json
 import uuid
-from datetime import datetime
 from typing import Any, Dict, List, Optional, Tuple, TYPE_CHECKING
 
 from sqlalchemy.orm import Session
 
+from src.common.timestamps import utc_now
 from src.controller.workflows_manager import WorkflowsManager
 from src.controller.change_log_manager import ChangeLogManager
 from src.models.process_workflows import ProcessWorkflow, WorkflowStep, StepType, WorkflowType
@@ -799,8 +799,8 @@ class AgreementWizardManager:
                 if signer_email:
                     notification_recipients.append(signer_email)
             elif token == "entity_owner":
-                owner = self._resolve_entity_owner(session.entity_type, session.entity_id)
-                notification_recipients.append(owner or signer_email or "")
+                owners = self._resolve_entity_owners(session.entity_type, session.entity_id)
+                notification_recipients.extend(owners or [signer_email or ""])
             elif token == "co_signers":
                 # Walk step_results for the co_signers step's payload and extract
                 # user emails. Group / service_principal entries can't receive an
@@ -869,7 +869,7 @@ class AgreementWizardManager:
                                 "entity_type": session.entity_type,
                                 "entity_id": session.entity_id,
                             },
-                            created_at=datetime.utcnow(),
+                            created_at=utc_now(),
                             read=False,
                             can_delete=True,
                         )
@@ -963,22 +963,21 @@ class AgreementWizardManager:
                 agreement_id, dispatched_channels, skipped_channels,
             )
 
-    def _resolve_entity_owner(self, entity_type: str, entity_id: str) -> Optional[str]:
-        """Best-effort lookup of the entity owner's email."""
-        et = (entity_type or "").strip().lower()
+    def _resolve_entity_owners(self, entity_type: str, entity_id: str) -> List[str]:
+        """Owners of the entity (see ``resolve_owner_emails``); empty if none.
+
+        Best-effort: delivery runs after the agreement is created, so a lookup
+        failure must not fail the wizard.
+        """
+        from src.repositories.entity_owners_repository import resolve_owner_emails
         try:
-            if et == "data_product":
-                row = data_product_repo.get(self._db, entity_id)
-                return getattr(row, 'owner', None) or getattr(row, 'owner_email', None) if row else None
-            if et in ("dataset", "asset"):
-                row = asset_repo.get(self._db, entity_id)
-                return getattr(row, 'owner', None) or getattr(row, 'owner_email', None) if row else None
-            if et == "data_contract":
-                row = data_contract_repo.get(self._db, entity_id)
-                return getattr(row, 'owner', None) or getattr(row, 'owner_email', None) if row else None
+            # Savepoint: a failed query must not leave the session the
+            # delivery notifications use in an aborted transaction.
+            with self._db.begin_nested():
+                return resolve_owner_emails(self._db, entity_type, entity_id)
         except Exception as e:
-            logger.debug("Could not resolve entity owner for %s/%s: %s", entity_type, entity_id, e)
-        return None
+            logger.warning("Could not resolve owners of %s %s: %s", entity_type, entity_id, e)
+            return []
 
     def abort_session(self, session_id: str) -> bool:
         """Mark session as abandoned."""
@@ -1004,9 +1003,15 @@ class AgreementWizardManager:
         except (json.JSONDecodeError, TypeError, AttributeError):
             return False
 
-    def list_sessions(self, limit: int = 50) -> Dict[str, Any]:
-        """List recent approval wizard sessions, newest first."""
-        sessions = agreement_wizard_sessions_repo.list_recent(self._db, limit=limit)
+    def list_sessions(self, limit: int = 50, created_by: Optional[str] = None) -> Dict[str, Any]:
+        """List recent approval wizard sessions, newest first.
+
+        ``created_by`` limits the list to that user's sessions; ``None`` lists
+        everyone's (callers decide who may see that).
+        """
+        sessions = agreement_wizard_sessions_repo.list_recent(
+            self._db, limit=limit, created_by=created_by
+        )
         return {"sessions": sessions, "total": len(sessions)}
 
     def list_agreements(

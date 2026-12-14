@@ -23,6 +23,7 @@
  *    what the user sees in the checkbox rows.
  */
 import { useEffect } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Label } from '@/components/ui/label';
 
@@ -78,6 +79,8 @@ export interface EntityTypeMultiselectProps {
    * GET /api/workflows/trigger-types. Empty list ⇒ "any entity".
    */
   supportedEntityTypes: string[];
+  /** Prefill the only supported type when nothing is selected (default true). */
+  autoFill?: boolean;
 }
 
 export function EntityTypeMultiselect({
@@ -85,12 +88,14 @@ export function EntityTypeMultiselect({
   value,
   onChange,
   supportedEntityTypes,
+  autoFill = true,
 }: EntityTypeMultiselectProps) {
+  const { t } = useTranslation(['workflows', 'common']);
   // Auto-default: if there is exactly one supported entity type and the
   // user hasn't picked anything, prefill it. Keeps the picker visible so
   // the choice is auditable, but spares the user a redundant click.
   useEffect(() => {
-    if (supportedEntityTypes.length === 1 && value.length === 0) {
+    if (autoFill && supportedEntityTypes.length === 1 && value.length === 0) {
       onChange([supportedEntityTypes[0]]);
     }
     // Intentionally only react to trigger changes — re-prefilling on every
@@ -101,9 +106,9 @@ export function EntityTypeMultiselect({
   if (supportedEntityTypes.length === 0) {
     return (
       <div className="space-y-1">
-        <Label>{ENTITY_TYPE_MULTISELECT_LABEL}</Label>
+        <Label>{t('workflows:entityTypeSelect.label', ENTITY_TYPE_MULTISELECT_LABEL)}</Label>
         <p className="text-xs text-muted-foreground">
-          This trigger fires regardless of entity type.
+          {t('workflows:entityTypeSelect.firesRegardless')}
         </p>
       </div>
     );
@@ -119,9 +124,9 @@ export function EntityTypeMultiselect({
 
   return (
     <div className="space-y-1">
-      <Label>{ENTITY_TYPE_MULTISELECT_LABEL}</Label>
+      <Label>{t('workflows:entityTypeSelect.label', ENTITY_TYPE_MULTISELECT_LABEL)}</Label>
       <p className="text-xs text-muted-foreground">
-        {ENTITY_TYPE_MULTISELECT_HELPER}
+        {t('workflows:entityTypeSelect.helper', ENTITY_TYPE_MULTISELECT_HELPER)}
       </p>
       <div className="flex flex-col gap-1 rounded-md border p-2">
         {supportedEntityTypes.map((et) => {

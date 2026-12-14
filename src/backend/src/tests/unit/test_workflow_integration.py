@@ -21,6 +21,7 @@ from unittest.mock import MagicMock, patch
 from uuid import uuid4
 
 from src.common.workflow_triggers import TriggerRegistry
+from src.repositories.tags_repository import seed_default_tags
 from src.common.workflow_executor import WorkflowExecutor
 from src.controller.workflows_manager import WorkflowsManager
 from src.models.process_workflows import (
@@ -32,6 +33,18 @@ from src.models.process_workflows import (
 )
 from src.db_models.process_workflows import ProcessWorkflowDb, WorkflowStepDb
 from datetime import datetime
+
+
+def _stored_product(db_session, product_id, name):
+    """A data product in the database: rules evaluate the stored entity, and a
+    rule step on an entity that doesn't exist fails."""
+    from src.db_models.data_products import DataProductDb
+
+    db_session.add(DataProductDb(
+        id=product_id, api_version='v1.0.0', kind='DataProduct', status='approved',
+        name=name, version='1.0.0',
+    ))
+    db_session.flush()
 
 
 def _create_workflow_in_db(db_session, *, trigger_config, steps_config=None, **overrides) -> str:
@@ -204,6 +217,8 @@ class TestTagAssignmentFlow:
 
     def test_tag_step_updates_context_for_subsequent_steps(self, db_session):
         """Tag step assigns a value, subsequent step can see it in context."""
+        # An Assign Tag step fails for a tag that is not in the catalog
+        seed_default_tags(db_session)
         _create_workflow_in_db(
             db_session,
             trigger_config=json.dumps({
@@ -285,6 +300,7 @@ class TestStatusGatingFlow:
             ]),
         )
 
+        _stored_product(db_session, "prod-1", "My Product")
         registry = TriggerRegistry(db=db_session)
         all_passed, executions = registry.before_status_change(
             entity_type=EntityType.DATA_PRODUCT,
@@ -332,6 +348,7 @@ class TestStatusGatingFlow:
             ]),
         )
 
+        _stored_product(db_session, "prod-2", "Good Product")
         registry = TriggerRegistry(db=db_session)
         all_passed, executions = registry.before_status_change(
             entity_type=EntityType.DATA_PRODUCT,
@@ -378,10 +395,10 @@ class TestStatusGatingFlow:
 # =========================================================================
 
 class TestScriptWithSubstitutionFlow:
-    """Python script step that uses entity data and returns a result."""
+    """Python script steps are disabled (in-process exec() cannot be sandboxed)."""
 
-    def test_script_accesses_entity_and_produces_result(self, db_session):
-        """Script reads entity data, computes something, sets result."""
+    def test_python_script_step_fails_workflow(self, db_session):
+        """A workflow containing a Python script step fails instead of executing it."""
         _create_workflow_in_db(
             db_session,
             trigger_config=json.dumps({
@@ -432,7 +449,7 @@ class TestScriptWithSubstitutionFlow:
 
         assert len(executions) == 1
         exe = executions[0]
-        assert exe.status == ExecutionStatus.SUCCEEDED
+        assert exe.status == ExecutionStatus.FAILED
 
 
 # =========================================================================
@@ -444,6 +461,7 @@ class TestMultiStepPipelineFlow:
 
     def test_three_step_pipeline_succeeds(self, db_session):
         """Validate → assign_tag → notification — all pass in sequence."""
+        seed_default_tags(db_session)
         _create_workflow_in_db(
             db_session,
             trigger_config=json.dumps({

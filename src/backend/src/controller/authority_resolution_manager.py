@@ -21,7 +21,7 @@ import re
 import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple, Union
 
 from sqlalchemy.orm import Session
 
@@ -2189,16 +2189,21 @@ class AuthorityResolutionManager(SearchableAsset):
         })
 
     @staticmethod
-    def _is_definition_author(relation: AuthorityRelationDb, user: Optional[str]) -> bool:
-        """True when ``user`` created this AR version or last changed its definition (B4)."""
-        if not user:
-            return False
-        who = user.strip().casefold()
-        return who in {
+    def _is_definition_author(
+        relation: AuthorityRelationDb, user: Union[str, Sequence[Optional[str]], None],
+    ) -> bool:
+        """True when ``user`` created this AR version or last changed its definition (B4).
+
+        ``user`` is one identifier or several for the same person (email and username):
+        ``created_by`` stores the username, which isn't always the email.
+        """
+        ids = [user] if isinstance(user, str) else list(user or ())
+        who = {i.strip().casefold() for i in ids if i and i.strip()}
+        return bool(who & {
             (value or "").strip().casefold()
             for value in (getattr(relation, "created_by", None), getattr(relation, "definition_edited_by", None))
             if value
-        }
+        })
 
     @staticmethod
     def _approvers(db: Session, relation_id: str) -> List[AuthorityAffirmationDb]:
@@ -3275,7 +3280,7 @@ class AuthorityResolutionManager(SearchableAsset):
 
     def set_status(
         self, db: Session, relation_id: str, status: str, caller_is_admin: bool = False,
-        caller: Optional[str] = None, sod_waiver: bool = False,
+        caller: Union[str, Sequence[Optional[str]], None] = None, sod_waiver: bool = False,
     ) -> Optional[AuthorityRelationDb]:
         """Move an AR to another status. Returns None when the AR does not exist.
 
@@ -3299,9 +3304,10 @@ class AuthorityResolutionManager(SearchableAsset):
                     "Separation of duties: you authored this version, so you can't activate it. "
                     "Another Read-write user can, or a workspace admin or an Ontos Admin can waive this.",
                 )
+            who = caller if isinstance(caller, str) else next((c for c in caller if c), None)
             self._log_timeline(
                 db, relation_id,
-                f"Separation of duties waived: {caller} activated the version they authored (break-glass).",
+                f"Separation of duties waived: {who} activated the version they authored (break-glass).",
             )
         if status not in _ALLOWED_STATUSES:
             raise AuthorityInvalidError(f"Unknown status '{status}' — expected one of {_ALLOWED_STATUSES}.")

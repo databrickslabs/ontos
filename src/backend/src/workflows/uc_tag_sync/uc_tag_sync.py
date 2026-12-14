@@ -981,7 +981,7 @@ def merge_dataset_tag_infos(
     by_fqn: Dict[str, DatasetTagInfo] = {}
     deciding_product: Dict[str, DatasetTagInfo] = {}
     deciding_contract: Dict[str, DatasetTagInfo] = {}
-    owned_domain: Dict[str, Tuple[Optional[str], str, List[str]]] = {}
+    owned_domain: Dict[str, Tuple[Optional[str], str, List[str], Optional[str]]] = {}
     sources = (list(contract_datasets), list(asset_datasets), list(direct_datasets or []))
 
     # UC names are case-insensitive: key (and parent aggregation) on lower case so the

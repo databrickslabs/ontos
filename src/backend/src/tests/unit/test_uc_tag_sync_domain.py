@@ -84,3 +84,36 @@ def test_plain_tag_when_flag_off(tag_sync):
     # Governed key not used; the plain configurable key is.
     assert tag_sync.DOMAIN_TAG_KEY not in desired
     assert desired.get("ontos_data_domain_name") == "Finance"
+
+
+GOVERNED_CFG = [{"entity_type": "data_domain", "enabled": True, "use_governed_domain_tag": True}]
+
+
+def test_subdomain_parent_kept_when_an_asset_owns_the_domain(tag_sync):
+    asset = tag_sync.build_asset_tag_infos([{
+        "asset_id": "a1", "asset_name": "t", "physical_name": "c.s.t", "asset_type_name": "Table",
+        "domain_id": "d1", "domain_name": "Payments", "domain_parent_name": "Finance",
+    }], None, None)
+    [merged] = tag_sync.merge_dataset_tag_infos([], asset)
+    assert tag_sync.build_desired_for_dataset(merged, GOVERNED_CFG) == {
+        tag_sync.DOMAIN_TAG_KEY: "Finance/Payments"
+    }
+
+
+def test_subdomain_parent_follows_the_product_domain_of_an_output_port(tag_sync):
+    ports = tag_sync.build_output_port_tag_infos([{
+        "port_id": "op1", "physical_name": "c.s.t", "product_id": "p1", "product_name": "P",
+        "product_version": "1.0.0", "product_status": "active",
+        "product_domain": "Payments", "product_domain_parent_name": "Finance",
+    }], None, None)
+    [merged] = tag_sync.merge_dataset_tag_infos([], [], ports)
+    assert tag_sync.build_desired_for_dataset(merged, GOVERNED_CFG) == {
+        tag_sync.DOMAIN_TAG_KEY: "Finance/Payments"
+    }
+
+
+def test_owned_domain_parent_wins_over_another_sources_parent(tag_sync):
+    owned = _dataset(tag_sync, domain_name="Payments", domain_parent_name="Finance")
+    other = _dataset(tag_sync, domain_name=None, domain_parent_name="Sales")
+    [merged] = tag_sync.merge_dataset_tag_infos([other], [owned])
+    assert merged.domain_parent_name == "Finance"

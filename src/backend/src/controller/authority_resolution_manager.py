@@ -19,7 +19,7 @@ import re
 import uuid
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple, Union
 
 from sqlalchemy.orm import Session
 
@@ -1939,16 +1939,21 @@ class AuthorityResolutionManager(SearchableAsset):
         })
 
     @staticmethod
-    def _is_definition_author(relation: AuthorityRelationDb, user: Optional[str]) -> bool:
-        """True when ``user`` created this AR version or last changed its definition (B4)."""
-        if not user:
-            return False
-        who = user.strip().casefold()
-        return who in {
+    def _is_definition_author(
+        relation: AuthorityRelationDb, user: Union[str, Sequence[Optional[str]], None],
+    ) -> bool:
+        """True when ``user`` created this AR version or last changed its definition (B4).
+
+        ``user`` is one identifier or several for the same person (email and username):
+        ``created_by`` stores the username, which isn't always the email.
+        """
+        ids = [user] if isinstance(user, str) else list(user or ())
+        who = {i.strip().casefold() for i in ids if i and i.strip()}
+        return bool(who & {
             (value or "").strip().casefold()
             for value in (getattr(relation, "created_by", None), getattr(relation, "definition_edited_by", None))
             if value
-        }
+        })
 
     @staticmethod
     def _approvers(db: Session, relation_id: str) -> List[AuthorityAffirmationDb]:
@@ -2593,7 +2598,13 @@ class AuthorityResolutionManager(SearchableAsset):
 
     @staticmethod
     def set_evidence_allowed_catalogs(db: Session, catalogs: List[str], caller_is_admin: bool) -> List[str]:
-        """Replace the allow-list. Admin-only."""
+        """Replace the allow-list. Admin-only.
+
+        No route or screen calls this on purpose: table evidence stays off in this release
+        (every catalog is refused), because a listed catalog would let any author read any
+        table in it as the app's service principal. The shared ADM schema (#1659) replaces
+        table evidence instead of opening it up.
+        """
         if not caller_is_admin:
             raise AuthorityPermissionError(
                 "Only an Admin can change the evidence catalogs.", required_level="Admin",
@@ -2609,16 +2620,16 @@ class AuthorityResolutionManager(SearchableAsset):
     def refuse_unlisted_evidence(self, db: Session, table: str) -> None:
         """Evidence reads only come from an allow-listed catalog; anything else is refused (#859 review).
 
-        The default is an empty list, so no catalog is readable until an admin lists it. The shared
-        ADM schema, when it exists (#1659), is read through the same list.
+        The list is empty and nothing exposes a way to fill it (see
+        ``set_evidence_allowed_catalogs``), so table evidence is refused.
         """
         fqn = validate_table_fqn(table)
         catalog = fqn.split(".", 1)[0].casefold()
         if catalog in self.evidence_allowed_catalogs(db):
             return
         raise AuthorityEvidenceSourceError(
-            f"Evidence table '{fqn}' is not in an allow-listed catalog. An Admin lists the catalog in "
-            "the ARF settings to read evidence from it.",
+            f"Evidence table '{fqn}' can't be read: evidence from Unity Catalog tables is off in "
+            "this release, and no catalog is allow-listed.",
             table=fqn,
         )
 
@@ -2759,7 +2770,7 @@ class AuthorityResolutionManager(SearchableAsset):
 
     def set_status(
         self, db: Session, relation_id: str, status: str, caller_is_admin: bool = False,
-        caller: Optional[str] = None, sod_waiver: bool = False,
+        caller: Union[str, Sequence[Optional[str]], None] = None, sod_waiver: bool = False,
     ) -> Optional[AuthorityRelationDb]:
         """Move an AR to another status. Returns None when the AR does not exist.
 
@@ -2783,9 +2794,10 @@ class AuthorityResolutionManager(SearchableAsset):
                     "Separation of duties: you authored this version, so you can't activate it. "
                     "Another Read-write user can, or a workspace admin or an Ontos Admin can waive this.",
                 )
+            who = caller if isinstance(caller, str) else next((c for c in caller if c), None)
             self._log_timeline(
                 db, relation_id,
-                f"Separation of duties waived: {caller} activated the version they authored (break-glass).",
+                f"Separation of duties waived: {who} activated the version they authored (break-glass).",
             )
         if status not in _ALLOWED_STATUSES:
             raise AuthorityInvalidError(f"Unknown status '{status}' — expected one of {_ALLOWED_STATUSES}.")
@@ -2847,7 +2859,7 @@ class AuthorityResolutionManager(SearchableAsset):
                 # Fail closed, and say it's the AR's configuration, not the request.
                 return VERDICT_CONFLICT, f"Criterion '{c.code}' has a malformed rule: {parse_error}"
             try:
-                passed, msg = evaluate_rule_on_object(c.rule, norm)
+                passed, msg = evaluate_rule_on_object(c.rule, norm, strict=True)
             except Exception as e:  # pragma: no cover - malformed author rule
                 logger.warning(f"Criterion '{c.code}' failed to evaluate on AR {relation.id}: {e}")
                 continue

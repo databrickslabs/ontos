@@ -208,3 +208,49 @@ def test_datacontractread_surfaces_context_from_orm():
     read = DataContractRead(id="c", name="n", version="1.0.0", status="draft", context=_Ctx())
     assert read.context["instructions"] == "Use for churn only."
     assert context_orm_to_odcs(None) is None
+
+
+def _v320_document(name):
+    return {
+        "id": name, "kind": "DataContract", "apiVersion": "v3.2.0", "version": "1.0.0",
+        "status": "draft", "name": name,
+        "schema": [{"name": "docs", "logicalType": "object", "properties": [
+            {"name": "embedding", "logicalType": "vector", "semanticType": "dimension",
+             "logicalTypeOptions": {"dimensions": 768, "elementType": "float32",
+                                    "distanceMetric": "cosine", "normalized": True}},
+            {"name": "attributes", "logicalType": "map",
+             "map": {"key": {"logicalType": "string"}, "value": {"logicalType": "integer"}}},
+        ]}],
+    }
+
+
+def test_an_import_keeps_vector_options_map_and_semantic_type(manager, db_session):
+    """A v3.2.0 file's vector options, map key/value and semanticType survive the import:
+    the export writes them back where ODCS has them and validates."""
+    created = manager.create_from_upload(
+        db=db_session, parsed_odcs=_v320_document("v320-import"), current_user="alice",
+    )
+    db_session.expire_all()
+    odcs = manager.build_odcs_from_db(db_session.get(DataContractDb, created.id), db_session)
+
+    embedding, attributes = odcs["schema"][0]["properties"]
+    assert embedding["logicalTypeOptions"] == {
+        "dimensions": 768, "elementType": "float32", "distanceMetric": "cosine", "normalized": True}
+    assert embedding["semanticType"] == "dimension"
+    assert attributes["map"] == {"key": {"logicalType": "string"}, "value": {"logicalType": "integer"}}
+    assert "logicalTypeOptions" not in attributes
+    validate_odcs_contract(odcs, strict=True)
+
+
+def test_an_invalid_vector_option_is_not_exported_as_odcs(manager, db_session):
+    """A distanceMetric outside the ODCS enum travels as an ontos.* custom property."""
+    doc = _v320_document("v320-bad-metric")
+    doc["schema"][0]["properties"][0]["logicalTypeOptions"]["distanceMetric"] = "jaccard"
+    created = manager.create_from_upload(db=db_session, parsed_odcs=doc, current_user="alice")
+    db_session.expire_all()
+    odcs = manager.build_odcs_from_db(db_session.get(DataContractDb, created.id), db_session)
+
+    embedding = odcs["schema"][0]["properties"][0]
+    assert "distanceMetric" not in embedding["logicalTypeOptions"]
+    assert {"property": "ontos.distanceMetric", "value": "jaccard"} in embedding["customProperties"]
+    validate_odcs_contract(odcs, strict=True)

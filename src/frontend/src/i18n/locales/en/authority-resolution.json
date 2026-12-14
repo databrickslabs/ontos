@@ -803,6 +803,7 @@
     "duplicateVersion": "Version {{version}} already exists in this family. Choose another version.",
     "invalidVersion": "The version must be in X.Y.Z form, for example 2.0.0.",
     "selfAffirmation": "You created or last edited this definition, so you cannot affirm it.",
+    "duplicateAffirmer": "You already affirmed this definition as another participant. Another person must affirm this one.",
     "permissionDenied": "You do not have permission for this action.",
     "dnaMaxRange": "Enter a value between 0 and 1.",
     "statusConflict": {

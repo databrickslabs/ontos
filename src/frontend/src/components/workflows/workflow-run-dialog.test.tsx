@@ -3,7 +3,7 @@
  * endpoint and shows the execution it returns.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ProcessWorkflow, WorkflowExecution } from '@/types/process-workflow';
 
@@ -96,6 +96,48 @@ describe('WorkflowRunDialog', () => {
       { timeout: 6000 },
     );
     expect(api.get).toHaveBeenCalledTimes(2);
+  });
+
+  it('follows a new run after the retry limit was exhausted (#1899)', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+      api.post
+        .mockResolvedValueOnce({ data: { ...EXECUTION, id: 'ex-1', status: 'running' } })
+        .mockResolvedValueOnce({ data: { ...EXECUTION, id: 'ex-2', status: 'running' } });
+      // ex-1's polls all fail (connectivity lost); by ex-2 it is back
+      api.get.mockImplementation(async (url: string) =>
+        url.endsWith('/ex-1')
+          ? { data: {}, error: 'network down' }
+          : { data: { ...EXECUTION, id: 'ex-2', status: 'succeeded' } });
+      const props = { workflow: workflow(['table']), onOpenChange: vi.fn() };
+      const { rerender } = render(<WorkflowRunDialog {...props} open />);
+      await user.type(screen.getByLabelText('Entity id'), 'main.sales.orders');
+      await user.click(screen.getByRole('button', { name: 'Run' }));
+      expect(await screen.findByTestId('run-result')).toHaveTextContent('Running');
+
+      const tick = () => act(async () => { await vi.advanceTimersByTimeAsync(1500); });
+      for (let i = 0; i < 8; i++) await tick();
+      const ex1Polls = () => api.get.mock.calls.filter(([u]) => String(u).endsWith('/ex-1')).length;
+      expect(ex1Polls()).toBe(5);
+      expect(screen.getByRole('alert')).toHaveTextContent('The workflow could not be started.');
+
+      // Close and reopen the (still mounted) dialog, start another run
+      rerender(<WorkflowRunDialog {...props} open={false} />);
+      rerender(<WorkflowRunDialog {...props} open />);
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+      await user.type(screen.getByLabelText('Entity id'), 'main.sales.orders');
+      await user.click(screen.getByRole('button', { name: 'Run' }));
+      expect(await screen.findByTestId('run-result')).toHaveTextContent('Running');
+
+      await tick();
+      await waitFor(() => expect(screen.getByTestId('run-result')).toHaveTextContent('Succeeded'));
+      expect(api.get).toHaveBeenCalledWith('/api/workflows/executions/ex-2');
+      expect(ex1Polls()).toBe(5);
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('loads a picker for types with a list endpoint', async () => {

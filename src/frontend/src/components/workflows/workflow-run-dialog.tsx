@@ -131,6 +131,8 @@ export function WorkflowRunDialog({
     setEntityName('');
     setRunError(null);
     setResult(null);
+    // A run followed before may have used up the retries; the next one starts afresh (#1899)
+    setPollFailures(0);
   }, [open, workflow?.id, entityTypes]);
 
   const listEndpoint = LIST_ENDPOINTS[entityType];
@@ -203,6 +205,8 @@ export function WorkflowRunDialog({
       });
       return;
     }
+    // A new run gets every retry, whatever happened to the last one (#1899)
+    setPollFailures(0);
     setResult(res.data);
     onExecutedRef.current?.(res.data);
   };

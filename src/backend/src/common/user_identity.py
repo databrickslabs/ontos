@@ -15,22 +15,36 @@ of the same user. Two rules keep distinct users apart:
 - A user's set is replaced on each resolution, so identifiers the workspace
   no longer lists stop matching.
 
+Ambiguity is re-evaluated whenever a user's identifiers change: once SCIM
+drops the identifier from one of the two users and that user is resolved
+again, it belongs to the other user alone and expands again. A user's record
+also lapses when they aren't resolved again within ``_RECORD_TTL_SECONDS``
+(the TTL of the directory cache), so a claim of a user who no longer signs
+in can't keep another user's identifier ambiguous until a restart. Every
+request resolves its caller first, so the caller's own record is always
+fresh when it is matched.
+
 The registry is per process and bounded. A user who has not been resolved in
-this process yet is matched by the given email alone, as before.
+this process yet (or not within the TTL) is matched by the given email alone,
+as before.
 """
 
 import threading
+import time
 from collections import OrderedDict
 from collections.abc import Iterable
 
 _MAX_USERS = 10_000
+# As long as the directory cache keeps a lookup (directory_manager._CACHE_TTL_SECONDS)
+_RECORD_TTL_SECONDS = 5 * 60
+
+_now = time.monotonic
 
 _lock = threading.Lock()
-# SCIM user id -> identifiers that user was last resolved with
-_by_user: "OrderedDict[str, frozenset[str]]" = OrderedDict()
-# identifier -> owning SCIM user id, or "" when two users carry it
-_claims: dict[str, str] = {}
-_AMBIGUOUS = ""
+# SCIM user id -> (identifiers that user was last resolved with, expiry), oldest first
+_by_user: "OrderedDict[str, tuple[frozenset[str], float]]" = OrderedDict()
+# identifier -> SCIM user ids currently carrying it; ambiguous when more than one
+_claims: dict[str, set[str]] = {}
 
 
 def _norm(value: str | None) -> str | None:
@@ -39,33 +53,55 @@ def _norm(value: str | None) -> str | None:
 
 def _release(user_key: str, identifiers: Iterable[str]) -> None:
     for ident in identifiers:
-        if _claims.get(ident) == user_key:
+        holders = _claims.get(ident)
+        if holders is None:
+            continue
+        holders.discard(user_key)
+        if not holders:
             del _claims[ident]
+
+
+def _expire(now: float) -> None:
+    """Drop the records not refreshed within the TTL (oldest first; call with the lock)."""
+    while _by_user:
+        key, (ids, expires_at) = next(iter(_by_user.items()))
+        if expires_at > now:
+            break
+        del _by_user[key]
+        _release(key, ids)
+
+
+def _owner(ident: str) -> str | None:
+    """The one user carrying ``ident``, or None when nobody or several do."""
+    holders = _claims.get(ident)
+    if holders and len(holders) == 1:
+        return next(iter(holders))
+    return None
 
 
 def register_user_identifiers(user_key: str | None, identifiers: Iterable[str | None]) -> None:
     """Record ``identifiers`` as the current identifiers of the SCIM user ``user_key``.
 
-    Replaces what was recorded for that user. An identifier another user already
-    carries becomes ambiguous and is not expanded for either user.
+    Replaces what was recorded for that user and restarts its TTL. An
+    identifier another user also carries is ambiguous and is not expanded for
+    either user, until one of them no longer carries it.
     """
     if not user_key:
         return
     key = str(user_key)
-    ids = {n for n in (_norm(i) for i in identifiers) if n}
+    ids = frozenset(n for n in (_norm(i) for i in identifiers) if n)
     with _lock:
-        previous = _by_user.pop(key, frozenset())
+        now = _now()
+        _expire(now)
+        previous, _ = _by_user.pop(key, (frozenset(), 0.0))
         _release(key, previous - ids)
+        if not ids:
+            return
         for ident in ids:
-            owner = _claims.get(ident)
-            if owner is None:
-                _claims[ident] = key
-            elif owner != key:
-                _claims[ident] = _AMBIGUOUS
-        if ids:
-            _by_user[key] = frozenset(ids)
+            _claims.setdefault(ident, set()).add(key)
+        _by_user[key] = (ids, now + _RECORD_TTL_SECONDS)
         while len(_by_user) > _MAX_USERS:
-            evicted_key, evicted_ids = _by_user.popitem(last=False)
+            evicted_key, (evicted_ids, _) = _by_user.popitem(last=False)
             _release(evicted_key, evicted_ids)
 
 
@@ -73,17 +109,17 @@ def known_identifiers(*values: str | None) -> set[str]:
     """The given identifiers, normalized, plus the unambiguous identifiers of the same user."""
     result: set[str] = set()
     with _lock:
+        _expire(_now())
         for value in values:
             n = _norm(value)
             if not n:
                 continue
             result.add(n)
-            owner = _claims.get(n)
-            if not owner:
+            owner = _owner(n)
+            if owner is None:
                 continue
-            for ident in _by_user.get(owner, frozenset()):
-                if _claims.get(ident) == owner:
-                    result.add(ident)
+            ids, _ = _by_user.get(owner, (frozenset(), 0.0))
+            result.update(ident for ident in ids if _owner(ident) == owner)
     return result
 
 

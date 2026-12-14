@@ -450,6 +450,7 @@ NAV_MENU_ENTRIES: Dict[str, str] = {
     'marketplace': 'data-products',
     'data-catalog': 'data-catalog',
     'assets': 'assets',
+    'metadata-generation': 'metadata-generation',
     'semantic-models': 'semantic-models',
     'data-contracts': 'data-contracts',
     'data-products': 'data-products',

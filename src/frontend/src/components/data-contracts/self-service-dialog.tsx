@@ -13,6 +13,7 @@ import { Loader2, AlertCircle, XCircle, CheckCircle } from 'lucide-react';
 import SchemaPropertyEditor from '@/components/data-contracts/schema-property-editor';
 import type { ColumnProperty } from '@/types/data-contract';
 import { useProjectContext } from '@/stores/project-store';
+import { apiErrorOf, statusChangeErrorText } from '@/lib/status-change-error';
 
 interface WorkflowStepResult {
   step_id: string;
@@ -53,6 +54,8 @@ export default function SelfServiceDialog({ isOpen, onOpenChange, initialType }:
   const [columns, setColumns] = useState<ColumnProperty[]>([]);
   const [createContract, setCreateContract] = useState(true);
   const [loading, setLoading] = useState(false);
+  // Defaults load separately from submit, so the Create button doesn't show "Working…" meanwhile
+  const [bootstrapping, setBootstrapping] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [workflowErrors, setWorkflowErrors] = useState<PreCreationError | null>(null);
   const [success, setSuccess] = useState<any | null>(null);
@@ -66,7 +69,7 @@ export default function SelfServiceDialog({ isOpen, onOpenChange, initialType }:
     }
     (async () => {
       try {
-        setLoading(true);
+        setBootstrapping(true);
         const res = await fetch('/api/self-service/bootstrap');
         const data = await res.json();
         if (data?.defaults) {
@@ -76,7 +79,7 @@ export default function SelfServiceDialog({ isOpen, onOpenChange, initialType }:
       } catch (e) {
         // ignore
       } finally {
-        setLoading(false);
+        setBootstrapping(false);
       }
     })();
   }, [isOpen]);
@@ -117,9 +120,13 @@ export default function SelfServiceDialog({ isOpen, onOpenChange, initialType }:
         const contentType = res.headers.get('content-type');
         if (contentType && contentType.includes('application/json')) {
           const errorData = await res.json();
-          // Check if it's a pre-creation validation error
-          if (errorData.detail?.workflows) {
-            setWorkflowErrors(errorData.detail as PreCreationError);
+          // A pre-creation gate refused it: the coded error, translated, with each workflow's steps (#1158)
+          if (errorData.detail?.code === 'create_blocked') {
+            const params = errorData.detail.params ?? {};
+            setWorkflowErrors({
+              message: statusChangeErrorText(apiErrorOf(errorData, ''), t, 'data-contracts'),
+              workflows: Array.isArray(params.workflows) ? params.workflows : [],
+            });
             return;
           }
           throw new Error(errorData.detail?.message || errorData.detail || `HTTP ${res.status}`);
@@ -261,7 +268,7 @@ export default function SelfServiceDialog({ isOpen, onOpenChange, initialType }:
 
           <div className="flex justify-end gap-2">
             <Button variant="outline" onClick={() => onOpenChange(false)}>{t('common:actions.close', 'Close')}</Button>
-            <Button onClick={handleSubmit} disabled={!canSubmit || loading}>
+            <Button onClick={handleSubmit} disabled={!canSubmit || loading || bootstrapping}>
               {loading ? (<span className="flex items-center gap-2"><Loader2 className="h-4 w-4 animate-spin" /> {t('data-contracts:selfService.working', 'Working…')}</span>) : t('common:actions.create', 'Create')}
             </Button>
           </div>

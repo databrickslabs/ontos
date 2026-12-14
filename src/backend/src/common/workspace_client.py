@@ -3,13 +3,23 @@ import os
 import signal
 import time
 from functools import cached_property, wraps
-from typing import Any, Callable, Dict, Optional
+from typing import Any, Callable, Dict, NoReturn, Optional
 
 from databricks import sql
 from databricks.sdk import WorkspaceClient
+from databricks.sdk.errors import (
+    DatabricksError,
+    DeadlineExceeded,
+    InternalError,
+    RequestLimitExceeded,
+    ResourceExhausted,
+    TemporarilyUnavailable,
+    TooManyRequests,
+)
 from fastapi import Depends, Header, Request
 from typing import Optional as OptionalType
 
+from .api_errors import UserTokenRequiredError
 from .config import Settings, get_settings
 from src import __version__
 
@@ -34,13 +44,15 @@ def _cleanup_client_cache():
         return
 
     _LAST_CLEANUP_TIME = current_time
+    # Snapshot + pop: sync routes/dependencies call this from FastAPI's threadpool, so another
+    # thread may add or remove entries meanwhile
     stale_keys = [
-        key for key, (_, _, last_access) in _CLIENT_CACHE.items()
+        key for key, (_, _, last_access) in list(_CLIENT_CACHE.items())
         if current_time - last_access > _CACHE_MAX_AGE
     ]
 
     for key in stale_keys:
-        del _CLIENT_CACHE[key]
+        _CLIENT_CACHE.pop(key, None)
         logger.info(f"Cleaned up stale workspace client for user: {key}")
 
 def _get_token_hash(token: str) -> str:
@@ -49,6 +61,35 @@ def _get_token_hash(token: str) -> str:
 
 class TimeoutError(Exception):
     """Exception raised when a function times out."""
+
+# SDK failures worth riding out with the last good result, for at most _STALE_MAX_AGE seconds
+_TRANSIENT_SDK_ERRORS = (
+    DeadlineExceeded,
+    InternalError,
+    RequestLimitExceeded,
+    ResourceExhausted,
+    TemporarilyUnavailable,
+    TooManyRequests,
+)
+_STALE_MAX_AGE = 300
+_MISSING = object()
+
+
+def _is_transient(error: Exception) -> bool:
+    """Whether a failed listing may fall back to stale cached data.
+
+    Anything else (permission revoked, auth failure, bad request) must surface instead of
+    serving a listing the user may no longer be allowed to see. ``DatabricksError`` derives
+    from ``OSError``, so SDK errors are classified before the network-error check.
+    """
+    if isinstance(error, DatabricksError):
+        # A bare DatabricksError is a response the SDK could not map (e.g. a gateway 502 or a
+        # non-JSON proxy page); every mapped 4xx is a subclass and stays non-transient
+        return type(error) is DatabricksError or isinstance(error, _TRANSIENT_SDK_ERRORS)
+    # Network failures (requests' exceptions and the builtin TimeoutError are OSErrors) and
+    # this module's TimeoutError
+    return isinstance(error, (OSError, TimeoutError))
+
 
 class CachingWorkspaceClient(WorkspaceClient):
     def __init__(self, client: WorkspaceClient, timeout: int = 30):
@@ -102,14 +143,13 @@ class CachingWorkspaceClient(WorkspaceClient):
             @wraps(func)
             def wrapper(*args, **kwargs):
                 current_time = time.time()
+                # Single .get() reads: other threadpool threads may evict the entry meanwhile
+                cached = self._cache.get(key, _MISSING)
+                age = current_time - self._cache_times.get(key, float('-inf'))
                 # Check if we have a cached result that's still valid
-                if (
-                    key in self._cache
-                    and key in self._cache_times
-                    and current_time - self._cache_times[key] < self._cache_duration
-                ):
-                    logger.info(f"Cache hit for {key} (age: {current_time - self._cache_times[key]:.1f}s)")
-                    return self._cache[key]
+                if cached is not _MISSING and age < self._cache_duration:
+                    logger.info(f"Cache hit for {key} (age: {age:.1f}s)")
+                    return cached
 
                 # Call the actual function and cache the result
                 logger.info(f"Cache miss for {key}, calling Databricks workspace")
@@ -118,19 +158,14 @@ class CachingWorkspaceClient(WorkspaceClient):
                     self._cache[key] = result
                     self._cache_times[key] = current_time
                     return result
-                except TimeoutError as e:
-                    logger.error(f"Timeout while fetching {key}: {e}")
-                    # Return cached data if available, even if expired
-                    if key in self._cache:
-                        logger.warning(f"Returning stale cached data for {key}")
-                        return self._cache[key]
-                    raise
                 except Exception as e:
                     logger.error(f"Error fetching {key}: {e}")
-                    # Return cached data if available, even if expired
-                    if key in self._cache:
-                        logger.warning(f"Returning stale cached data for {key}")
-                        return self._cache[key]
+                    if _is_transient(e) and cached is not _MISSING and age < _STALE_MAX_AGE:
+                        logger.warning(f"Returning stale cached data for {key} (age: {age:.1f}s)")
+                        return cached
+                    # Not transient, or too old to stand in: the next call must try again
+                    self._cache.pop(key, None)
+                    self._cache_times.pop(key, None)
                     raise
             return wrapper
         return decorator
@@ -404,6 +439,50 @@ def get_workspace_client(settings: Optional[Settings] = None, timeout: int = 30)
 
     return caching_client
 
+USER_TOKEN_REQUIRED_MESSAGE = "This request needs the user's Databricks token, and it has none."
+
+
+def sp_fallback_allowed(settings: Settings) -> bool:
+    """Whether a request without the user's token may use the app's own client.
+
+    Refused by default. Two explicit opt-ins keep the fallback:
+    - ENV=LOCAL* (the documented local setting): no Databricks Apps proxy forwards
+      a user token there.
+    - OBO_ALLOW_SP_FALLBACK=true: a deployment without on-behalf-of auth enabled.
+    Neither is set in app.yaml (ENV=PROD there, and PROD is the default).
+    """
+    if str(getattr(settings, 'ENV', '') or '').upper().startswith('LOCAL'):
+        return True
+    return getattr(settings, 'OBO_ALLOW_SP_FALLBACK', False) is True
+
+
+def warn_if_sp_fallback(settings: Settings) -> bool:
+    """Log at startup when requests without a user token may read as the app.
+
+    With the fallback, a request with no forwarded token gets the app's client:
+    a user-started compliance run, and the other reads made on behalf of the
+    user, then see what the app's service principal sees, not what the user does.
+    """
+    if not sp_fallback_allowed(settings):
+        return False
+    logger.warning(
+        "On-behalf-of fallback is on (ENV=%s, OBO_ALLOW_SP_FALLBACK=%s): requests without "
+        "a user token read Databricks as the app's service principal, including "
+        "user-started compliance runs. Unset both outside local development.",
+        getattr(settings, 'ENV', None), getattr(settings, 'OBO_ALLOW_SP_FALLBACK', None),
+    )
+    return True
+
+
+def raise_user_token_required() -> NoReturn:
+    """Refuse a request that needs the user's token and has none (403, coded)."""
+    from fastapi import HTTPException
+
+    logger.warning("OBO token not found in request headers; on-behalf-of client refused")
+    error = UserTokenRequiredError(USER_TOKEN_REQUIRED_MESSAGE)
+    raise HTTPException(status_code=403, detail=str(error)) from error
+
+
 def get_workspace_client_dependency(timeout: int = 30):
     """Returns the actual dependency function for FastAPI."""
 
@@ -413,6 +492,22 @@ def get_workspace_client_dependency(timeout: int = 30):
         return client
 
     return _get_ws_client
+
+def build_user_token_workspace_client(host: str, token: str) -> WorkspaceClient:
+    """Build a WorkspaceClient that authenticates with this user token only.
+
+    auth_type="pat" makes the SDK use just this token and ignore the app's OAuth env
+    vars (DATABRICKS_CLIENT_ID / DATABRICKS_CLIENT_SECRET / DATABRICKS_AUTH_TYPE)
+    without touching os.environ, which concurrent service-principal builds read.
+    """
+    return WorkspaceClient(
+        host=host,
+        token=token,
+        auth_type="pat",
+        product="ontos",
+        product_version=__version__,
+    )
+
 
 def get_obo_workspace_client(
     request: Request,
@@ -437,7 +532,10 @@ def get_obo_workspace_client(
         Workspace client instance configured with the user's token
 
     Raises:
-        HTTPException: If the OBO token is not present in headers
+        HTTPException: 403 with code ``user_token_required`` when the request has no
+            x-forwarded-access-token. The app's own client is never returned in its
+            place, except with ENV=LOCAL or OBO_ALLOW_SP_FALLBACK=true (see
+            ``sp_fallback_allowed``).
     """
     from fastapi import HTTPException
 
@@ -451,9 +549,13 @@ def get_obo_workspace_client(
     obo_token = request.headers.get('x-forwarded-access-token')
 
     if not obo_token:
-        logger.warning("OBO token not found in request headers, falling back to service principal")
-        # Fall back to service principal client
-        return get_workspace_client(settings, timeout)
+        if sp_fallback_allowed(settings):
+            logger.warning(
+                "OBO token not found in request headers; ENV=LOCAL or "
+                "OBO_ALLOW_SP_FALLBACK set, falling back to the app's service principal client"
+            )
+            return get_workspace_client(settings, timeout)
+        raise_user_token_required()
 
     # Extract user email for stable cache key
     user_email = request.headers.get('X-Forwarded-Email') or request.headers.get('X-Forwarded-User')
@@ -486,33 +588,7 @@ def get_obo_workspace_client(
     masked_token = f"{obo_token[:4]}...{obo_token[-4:]}"
     logger.info(f"Initializing NEW OBO workspace client for user: {user_email or 'unknown'}, host: {settings.DATABRICKS_HOST}, token: {masked_token}, timeout: {timeout}s")
 
-    # Create client with user's token
-    # Temporarily clear OAuth env vars to prevent SDK from using them.
-    # TODO(obo-env-race): popping and restoring process-global env vars is a
-    # race surface — a concurrent task that builds an SP WorkspaceClient while
-    # this block runs will see the vars gone and fail to authenticate. The MCP
-    # path hits this helper on every forwarded-token request, so the window is
-    # much wider than it was for Ask Ontos. A proper fix is to pass the SDK a
-    # per-call `credentials_strategy` (or construct the client without reading
-    # env at all) so no process-global state is touched. Tracked for a
-    # follow-up PR; leaving the pattern in place here keeps the OBO scope
-    # minimal and consistent with the existing Ask Ontos helper.
-    saved_client_id = os.environ.pop('DATABRICKS_CLIENT_ID', None)
-    saved_client_secret = os.environ.pop('DATABRICKS_CLIENT_SECRET', None)
-
-    try:
-        client = WorkspaceClient(
-            host=settings.DATABRICKS_HOST,
-            token=obo_token,
-            product="ontos",
-            product_version=__version__
-        )
-    finally:
-        # Restore OAuth env vars
-        if saved_client_id:
-            os.environ['DATABRICKS_CLIENT_ID'] = saved_client_id
-        if saved_client_secret:
-            os.environ['DATABRICKS_CLIENT_SECRET'] = saved_client_secret
+    client = build_user_token_workspace_client(settings.DATABRICKS_HOST, obo_token)
 
     # Verify connectivity and set telemetry headers
     # Use lighter verification for OBO tokens (skip cluster check due to limited scopes)

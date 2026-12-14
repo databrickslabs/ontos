@@ -8,9 +8,11 @@ import {
 } from 'lucide-react';
 import { MaturityBadge } from '@/components/common/maturity-badge';
 import type { MaturityReport, LevelResult } from '@/types/maturity';
+import { errorText } from '@/lib/error-text';
 
 interface MaturityInlineProps {
-  entityType: 'DataProduct' | 'DataContract';
+  /** 'Asset' only for table and view assets (other asset types have no maturity) */
+  entityType: 'DataProduct' | 'DataContract' | 'Asset';
   entityId: string;
   /** Render as a compact column (for header badges area) vs inline row */
   compact?: boolean;
@@ -19,6 +21,7 @@ interface MaturityInlineProps {
 const API_PREFIX: Record<string, string> = {
   DataProduct: '/api/data-products',
   DataContract: '/api/data-contracts',
+  Asset: '/api/assets',
 };
 
 const GATE_ICON: Record<string, { icon: typeof CheckCircle2; cls: string }> = {
@@ -63,10 +66,10 @@ export function MaturityInline({ entityType, entityId, compact = false }: Maturi
         toast({ title: t('common:maturity.evaluationFailed'), description: t('common:maturity.serverReturned', { status: res.status }), variant: 'destructive' });
       }
     } catch (e) {
-      toast({ title: t('common:maturity.evaluationFailed'), description: String(e), variant: 'destructive' });
+      toast({ title: t('common:maturity.evaluationFailed'), description: errorText(e), variant: 'destructive' });
     }
     setIsEvaluating(false);
-  }, [entityId, prefix, toast]);
+  }, [entityId, prefix, toast, t]);
 
   useEffect(() => { fetchReport(); }, [fetchReport]);
 

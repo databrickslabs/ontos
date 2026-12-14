@@ -8,6 +8,7 @@ This document covers all configuration options for running Ontos, including envi
 - [Database Configuration](#database-configuration)
 - [Local PostgreSQL Setup](#local-postgresql-setup)
 - [Lakebase Setup (Production)](#lakebase-setup-production)
+- [AI Features (Unity Gateway)](#ai-features-unity-gateway)
 - [Default Application Roles](#default-application-roles)
 
 ---
@@ -75,16 +76,22 @@ DB_POOL_TIMEOUT=10
 
 **Note:** The `DB_POOL_RECYCLE=3600` default is especially important for Lakebase deployments, as it ensures connections are refreshed before OAuth tokens expire.
 
+**Connection budget per replica:** `DB_POOL_SIZE` + `DB_MAX_OVERFLOW` + `WORKFLOW_SCHEDULER_MAX_WORKERS` + 1, which is 20 with the defaults (5 + 10 + 4 + 1). The last two terms are the workflow scheduler's own engine, apart from the request pool. Multiply by the number of replicas and keep the total under the database's maximum connections, leaving room for other clients. Compare the total with the connection limit of the Lakebase compute (the "Compute specifications" table in the Lakebase documentation, https://docs.databricks.com/aws/en/oltp/projects/manage-computes, or `SHOW max_connections`; for an autoscaling compute the limit follows the smaller of the maximum CU and 8x the minimum CU; some connections are reserved, so the documented figure and `SHOW max_connections` can differ).
+
+**Lakebase limits:** the `max_connections` of a Lakebase compute is roughly 105 at 0.5 CU, 218 at 1 CU, 443 at 2 CU and 894 at 4 CU (approximate figures; check the "Compute specifications" table or `SHOW max_connections` for your compute). With the 20 connections per replica above, a 1 CU compute holds about 10 replicas, before other clients.
+
 ### Application Settings
 
 | Variable | Description | Example | Required |
 |----------|-------------|---------|----------|
 | `ENV` | Deployment environment (`LOCAL`, `DEV`, `PROD`) | `LOCAL` | No |
+| `OBO_ALLOW_SP_FALLBACK` | Requests without the user's on-behalf-of token use the app's service principal instead of answering 403 (`user_token_required`). Only for deployments where on-behalf-of auth isn't enabled; `ENV=LOCAL` already does this | `False` | No |
 | `DEBUG` | Enable debug mode for FastAPI | `True` | No |
 | `LOG_LEVEL` | Log level (`DEBUG`, `INFO`, `WARNING`, `ERROR`) | `INFO` | No |
 | `LOG_FILE` | Path to log file | `/path/to/app.log` | No |
 | `APP_AUDIT_LOG_DIR` | Directory within `DATABRICKS_VOLUME` for audit logs | `audit_logs` | Yes |
 | `APP_ADMIN_DEFAULT_GROUPS` | JSON array of Databricks groups for default Admin role | `["admins", "superusers"]` | No |
+| `DEMO_SETUP_TOKEN` | Secret that lets a caller load or clear demo data via the `X-Demo-Setup-Token` header instead of the Admin permission. At least 32 characters (a shorter value is ignored and logged as an error at startup). Leave unset to disable | `a-long-random-value` | No |
 | `APP_DEMO_MODE` | Enable demo mode (loads sample data on startup) | `False` | No |
 | `APP_DB_DROP_ON_START` | **DANGER:** Drop and recreate database on startup | `False` | No |
 | `APP_DB_ECHO` | Log SQLAlchemy SQL statements (debugging) | `False` | No |
@@ -263,6 +270,96 @@ Reference the Lakebase instance in your `app.yaml`:
 - Only authenticated Databricks principals can connect
 - Service principal names are never hardcoded in configuration
 - You can optionally tighten permissions after first deploy
+
+---
+
+## AI Features (Unity Gateway)
+
+Ask Ontos, ontology generation, the shared LLM services and the compliance
+`LLM_CHECK` (interactive and scheduled) call one model, named by
+`LLM_ENDPOINT`. Configure it as a [Unity Gateway](https://docs.databricks.com/aws/en/ai-gateway/)
+model service. Legacy Foundation Model serving endpoints (`databricks-*`) reach
+end of life; see [Migrate to Unity Gateway](https://docs.databricks.com/aws/en/ai-gateway/migrate-to-unity-gateway).
+
+### Settings
+
+| Variable | Description | Example | Required |
+|----------|-------------|---------|----------|
+| `LLM_ENABLED` | Turn the AI features on | `True` | No |
+| `LLM_ENDPOINT` | Three-part name of the model service. A name without three parts is treated as a legacy serving endpoint (deprecated) | `system.ai.claude-sonnet-4-5` | When `LLM_ENABLED` |
+| `LLM_BASE_URL` | Override of the derived route. Leave unset | `https://<workspace>/ai-gateway/mlflow/v1` | No |
+
+How `LLM_ENDPOINT` is routed (`src/backend/src/common/llm_client.py`, `resolve_llm_target`):
+
+| `LLM_ENDPOINT` | Route | `model` sent |
+|----------------|-------|--------------|
+| `<catalog>.<schema>.<service>` (e.g. `system.ai.claude-sonnet-4-5`) | `<DATABRICKS_HOST>/ai-gateway/mlflow/v1` | the three-part name |
+| any other name (e.g. `databricks-claude-sonnet-4-5`) | `<DATABRICKS_HOST>/serving-endpoints` (deprecated, logged as a warning) | the endpoint name |
+
+Find the Databricks-hosted model services with
+`databricks ai-gateway list-model-services --parent schemas/system.ai`.
+A legacy `databricks-<model>` endpoint maps to `system.ai.<model>` (e.g.
+`databricks-gpt-oss-20b` serves `system.ai.gpt-oss-20b`). On Azure Government,
+Azure China and AWS GovCloud the `system.ai` names are not available yet; keep a
+serving endpoint there.
+
+### Identity and grants
+
+| Caller | Identity | Needs |
+|--------|----------|-------|
+| Ask Ontos; compliance `LLM_CHECK` (runs and rule tests) | the app's service principal | `EXECUTE` on the model service, with `USE CATALOG` / `USE SCHEMA` on its catalog and schema |
+| Ontology generation, data asset review (LLM services) | the signed-in user (on-behalf-of token; without one, the app's service principal) | the `ai-gateway` user API scope on the app, and the same privileges for the user |
+| Scheduled compliance job | the job's run-as identity | the same privileges |
+
+`src/manifest.yaml` declares the model service as an app resource
+(`model-service`, `uc_securable` of type `MODEL_SERVICE`, `EXECUTE`), which
+grants the service principal; `app.yaml` maps it to `LLM_ENDPOINT`. By default
+all account users have `EXECUTE` on the `system.ai` model services; if you
+narrowed that, grant the users (or an account group) as well:
+
+```bash
+databricks grants update model_service system.ai.claude-sonnet-4-5 \
+  --json '{"changes":[{"principal":"<group or SP application ID>","add":["EXECUTE"]}]}'
+databricks grants get-effective model_service system.ai.claude-sonnet-4-5 --principal "<principal>"
+```
+
+Model Serving `CAN_QUERY` does not grant access to a model service, and the
+legacy endpoint's rate limits, budgets, guardrails, usage tracking and inference
+tables do not carry over: set them on the model service.
+
+### Migrating an existing deployment
+
+1. Pick the model service (`system.ai.<model>`, or your own
+   `<catalog>.<schema>.<service>`) and check the grants above.
+2. Replace the app's `serving-endpoint` resource with the model service
+   (`app.yaml` now reads `LLM_ENDPOINT` from `model-service`):
+
+   ```bash
+   databricks apps get <app> -o json   # copy the current "resources"
+   # in update.json: drop "serving-endpoint" and add
+   #   {"name": "model-service", "uc_securable": {"securable_type": "MODEL_SERVICE",
+   #     "securable_full_name": "system.ai.claude-sonnet-4-5", "permission": "EXECUTE"}}
+   databricks apps create-update <app> --json @update.json
+   ```
+
+3. Add the `ai-gateway` user API scope (*Edit app > Configure > User authorization*;
+   with `databricks apps create-update`, `user_api_scopes`), then redeploy.
+4. **Settings > General > AI**: an LLM endpoint saved there overrides the app's
+   value. A legacy name is shown with a warning (and its `system.ai`
+   replacement); clear the field to use the app's model service, or save the
+   model service. The app also logs a warning at startup while a legacy
+   endpoint is in use. Saving the setting updates the parameters of the
+   installed compliance job.
+5. Validate: ask Ontos a question, run a policy with `LLM_CHECK`, and check that
+   the backend log shows `target=model_service` and
+   `base_url=.../ai-gateway/mlflow/v1`. In `system.ai_gateway.usage` the calls
+   appear under the model service's `service_name`; legacy calls are in
+   `system.serving.endpoint_usage` (account admin).
+
+**Rollback:** set `LLM_ENDPOINT` back to the endpoint name, in Settings or by
+pointing the `model-service` resource key at a `serving_endpoint` resource
+(`CAN_QUERY`). Calls go to `/serving-endpoints` again; this stops working where
+**Enforce Unity Gateway** is on.
 
 ---
 

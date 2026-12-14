@@ -144,7 +144,7 @@ describe('ConceptNeighborhoodGraph', () => {
   })
 
   it('renders 5 nodes (1 parent + current + 3 children) and 4 edges', async () => {
-    render(<ConceptNeighborhoodGraph concept={concept} onNavigate={() => {}} />)
+    render(<ConceptNeighborhoodGraph concept={concept} onNavigate={() => {}} view="graph" />)
 
     await waitFor(() => {
       const nodesContainer = screen.getByTestId('rf-nodes')
@@ -171,7 +171,7 @@ describe('ConceptNeighborhoodGraph', () => {
 
   it('fires onNavigate with the child IRI when a child node is clicked', async () => {
     const onNavigate = vi.fn()
-    render(<ConceptNeighborhoodGraph concept={concept} onNavigate={onNavigate} />)
+    render(<ConceptNeighborhoodGraph concept={concept} onNavigate={onNavigate} view="graph" />)
 
     await waitFor(() => {
       expect(
@@ -188,8 +188,62 @@ describe('ConceptNeighborhoodGraph', () => {
 
   it('renders empty state when there are no related concepts', async () => {
     mockGet.mockImplementation(async () => ({ data: [] }))
-    render(<ConceptNeighborhoodGraph concept={concept} onNavigate={() => {}} />)
+    render(<ConceptNeighborhoodGraph concept={concept} onNavigate={() => {}} view="graph" />)
     expect(await screen.findByText('No related concepts.')).toBeInTheDocument()
     expect(screen.queryByTestId('rf-canvas')).not.toBeInTheDocument()
+  })
+
+  it('renders a list (not the graph) by default', async () => {
+    render(<ConceptNeighborhoodGraph concept={concept} onNavigate={() => {}} />)
+    expect(await screen.findByTestId('concept-neighborhood-list')).toBeInTheDocument()
+    // Graph canvas is not mounted in list view.
+    expect(screen.queryByTestId('rf-nodes')).not.toBeInTheDocument()
+  })
+
+  it('labels list targets and predicates with prefLabel / rdfs:label (#1616)', async () => {
+    mockGet.mockImplementation(async () => ({
+      data: [
+        {
+          direction: 'outgoing',
+          predicate: 'http://www.w3.org/2000/01/rdf-schema#subClassOf',
+          display: 'https://example.org/onto#Party',
+          displayType: 'resource',
+          stepIri: 'https://example.org/onto#Party',
+          stepIsResource: true,
+        },
+        {
+          direction: 'outgoing',
+          predicate: 'http://example.org/onto#containsSubstance',
+          predicateLabels: { rdfsLabel: { en: 'contains substance' } },
+          display: 'http://example.org/onto#BiogenicCarbon',
+          displayLabels: { prefLabel: { pt: 'Carbono biogenico' } },
+          displayType: 'resource',
+          stepIri: 'http://example.org/onto#BiogenicCarbon',
+          stepIsResource: true,
+        },
+      ],
+    }))
+    render(<ConceptNeighborhoodGraph concept={concept} onNavigate={() => {}} />)
+    expect(await screen.findByText('Carbono biogenico')).toBeInTheDocument()
+    expect(screen.getByText('contains substance')).toBeInTheDocument()
+    expect(screen.queryByText('http://example.org/onto#BiogenicCarbon')).not.toBeInTheDocument()
+  })
+
+  it('labels graph parent nodes with their prefLabel (#1616)', async () => {
+    mockGet.mockImplementation(async () => ({
+      data: [
+        {
+          direction: 'outgoing',
+          predicate: 'http://www.w3.org/2000/01/rdf-schema#subClassOf',
+          display: 'https://example.org/onto#Party',
+          displayLabels: { rdfsLabel: { pt: 'Parte' } },
+          displayType: 'resource',
+          stepIri: 'https://example.org/onto#Party',
+          stepIsResource: true,
+        },
+      ],
+    }))
+    render(<ConceptNeighborhoodGraph concept={concept} onNavigate={() => {}} view="graph" />)
+    expect(await screen.findByText('Parte')).toBeInTheDocument()
   })
 })

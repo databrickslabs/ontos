@@ -8,6 +8,7 @@ import { Badge } from '@/components/ui/badge';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Switch } from '@/components/ui/switch';
+import { Checkbox } from '@/components/ui/checkbox';
 import { useToast } from '@/hooks/use-toast';
 import { 
   Plus, 
@@ -27,6 +28,7 @@ import {
   Play,
   Pause,
   AlertCircle,
+  AlertTriangle,
   ChevronDown,
   XCircle,
   RotateCcw,
@@ -60,8 +62,13 @@ import type {
   WorkflowExecution,
   ExecutionStatus,
   EntityType,
+  TriggerType,
 } from '@/types/process-workflow';
-import { getTriggerDisplay, getEntityTypeLabel, getStepTypeLabel } from '@/lib/workflow-labels';
+import { getTriggerDisplay, getTriggerTypeLabel, getEntityTypeLabel, getStepTypeLabel } from '@/lib/workflow-labels';
+import {
+  workflowValidationIssueText,
+  type WorkflowValidationIssue,
+} from '@/components/workflows/step-config-checks';
 import { WorkflowExecutionDialog } from '@/components/workflows/workflow-execution-dialog';
 import { useDefaultWorkflowText } from '@/lib/workflow-default-texts';
 import { workflowExecutionErrorText } from '@/lib/workflow-execution-error';
@@ -69,9 +76,31 @@ import ApprovalWizardDialog from '@/components/workflows/approval-wizard-dialog'
 import { RelativeDate } from '@/components/common/relative-date';
 import { WorkflowRunDialog } from '@/components/workflows/workflow-run-dialog';
 
+interface CancelExecutionResponse {
+  execution_id: string;
+  status: string;
+  /** `cancelled_by_admin`: a paused approval was cancelled and followed its failure path. */
+  code?: string;
+  params?: { status?: string };
+  message?: string;
+}
+
 interface WorkflowExecutionsResponse {
   executions: WorkflowExecution[];
   total: number;
+}
+
+interface WorkflowActivationConflict {
+  id: string;
+  name: string;
+  trigger_type: string;
+  entity_types: string[];
+  scope_type: string;
+}
+
+interface PendingOverlapActivation {
+  workflow: ProcessWorkflow;
+  conflicts: WorkflowActivationConflict[];
 }
 
 // Helper to get step type icon
@@ -132,6 +161,8 @@ export default function Workflows() {
   const [duplicatingWorkflow, setDuplicatingWorkflow] = useState<ProcessWorkflow | null>(null);
   const [duplicateName, setDuplicateName] = useState('');
   const [isDuplicating, setIsDuplicating] = useState(false);
+  const [pendingOverlapActivations, setPendingOverlapActivations] = useState<PendingOverlapActivation[]>([]);
+  const [isConfirmingOverlap, setIsConfirmingOverlap] = useState(false);
   
   // Executions state
   const [executions, setExecutions] = useState<WorkflowExecution[]>([]);
@@ -147,6 +178,8 @@ export default function Workflows() {
   
   // Execution action states
   const [deleteExecutionDialogOpen, setDeleteExecutionDialogOpen] = useState(false);
+  const [reloadDefaultsDialogOpen, setReloadDefaultsDialogOpen] = useState(false);
+  const [reloadIncludeEdited, setReloadIncludeEdited] = useState(false);
   const [executionToDelete, setExecutionToDelete] = useState<WorkflowExecution | null>(null);
   const [isActionInProgress, setIsActionInProgress] = useState(false);
   // Preview wizard (issue #405): launched from the row-action menu on any
@@ -210,6 +243,55 @@ export default function Workflows() {
   }, [loadWorkflows, loadExecutions, loadApprovalSessions]);
 
   // Workflow handlers
+  const toggleWorkflowActive = async (workflow: ProcessWorkflow, confirmOverlap = false): Promise<{
+    updated: ProcessWorkflow | null;
+    conflicts: WorkflowActivationConflict[];
+    /** Translated reason of a refused activation (`workflow_invalid`, e.g. a missing policy). */
+    refusal: string | null;
+  }> => {
+    const activating = !workflow.is_active;
+    const url = `/api/workflows/${workflow.id}/toggle-active?is_active=${activating}`
+      + (confirmOverlap ? '&confirm_overlap=true' : '');
+    const response = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+    if (response.status === 409) {
+      const body = await response.json();
+      if (body?.detail?.code === 'workflow_activation_overlap') {
+        return {
+          updated: null,
+          conflicts: body.detail.params?.conflicts || body.detail.conflicts || [],
+          refusal: null,
+        };
+      }
+    }
+    if (response.status === 400) {
+      // The backend refuses a workflow that can't run before it looks for overlaps
+      const body = await response.json().catch(() => null);
+      const issues = body?.detail?.code === 'workflow_invalid'
+        && Array.isArray(body.detail.params?.issues)
+        ? (body.detail.params.issues as WorkflowValidationIssue[])
+        : null;
+      if (issues && issues.length > 0) {
+        const refusal = issues.map(issue => workflowValidationIssueText(issue, t)).join(' ');
+        return { updated: null, conflicts: [], refusal };
+      }
+    }
+    if (response.status === 403) {
+      // Activating a workflow that runs the asset maturity evaluation needs Settings write
+      const body = await response.json().catch(() => null);
+      if (body?.detail?.code === 'workflow_step_requires_settings_write') {
+        const refusal = t('workflows:assetMaturityStep.permissionRequired');
+        return { updated: null, conflicts: [], refusal };
+      }
+    }
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    return { updated: await response.json() as ProcessWorkflow, conflicts: [], refusal: null };
+  };
+
+  // "N workflows failed to update." followed by the reason of each refusal
+  const failedUpdateText = (failures: number, refusals: string[]) =>
+    [t('workflows:view.messages.workflowsFailedUpdate', { count: failures }), ...refusals]
+      .join(' ');
+
   const handleToggleWorkflowActive = async (workflow: ProcessWorkflow) => {
     if (!canEdit) {
       toast({
@@ -221,17 +303,22 @@ export default function Workflows() {
     }
     
     try {
-      const response = await apiPost<ProcessWorkflow>(
-        `/api/workflows/${workflow.id}/toggle-active?is_active=${!workflow.is_active}`,
-        {}
-      );
-      if (response.data) {
+      const { updated, conflicts, refusal } = await toggleWorkflowActive(workflow);
+      if (refusal) {
+        toast({ title: t('common:toast.error'), description: refusal, variant: 'destructive' });
+        return;
+      }
+      if (conflicts.length > 0) {
+        setPendingOverlapActivations([{ workflow, conflicts }]);
+        return;
+      }
+      if (updated) {
         setWorkflows(prev => 
-          prev.map(w => w.id === workflow.id ? response.data! : w)
+          prev.map(w => w.id === workflow.id ? updated : w)
         );
         toast({
           title: t('common:toast.success'),
-          description: response.data.is_active
+          description: updated.is_active
             ? t('workflows:view.messages.workflowEnabled')
             : t('workflows:view.messages.workflowDisabled'),
         });
@@ -242,6 +329,46 @@ export default function Workflows() {
         description: t('workflows:view.messages.updateStatusFailed'),
         variant: 'destructive',
       });
+    }
+  };
+
+  const confirmOverlappingActivation = async () => {
+    if (pendingOverlapActivations.length === 0) return;
+    setIsConfirmingOverlap(true);
+    let successes = 0;
+    let failures = 0;
+    const refusals: string[] = [];
+    try {
+      for (const pending of pendingOverlapActivations) {
+        try {
+          const { updated, refusal } = await toggleWorkflowActive(pending.workflow, true);
+          if (updated) {
+            successes += 1;
+            setWorkflows(prev => prev.map(w => w.id === updated.id ? updated : w));
+          } else {
+            failures += 1;
+            if (refusal) refusals.push(`${pending.workflow.name}: ${refusal}`);
+          }
+        } catch {
+          failures += 1;
+        }
+      }
+      setPendingOverlapActivations([]);
+      if (successes > 0) {
+        toast({
+          title: t('common:toast.success'),
+          description: t('workflows:view.messages.workflowsEnabled', { count: successes }),
+        });
+      }
+      if (failures > 0) {
+        toast({
+          title: t('common:toast.error'),
+          description: failedUpdateText(failures, refusals),
+          variant: 'destructive',
+        });
+      }
+    } finally {
+      setIsConfirmingOverlap(false);
     }
   };
 
@@ -314,7 +441,7 @@ export default function Workflows() {
     navigate(`${pathname}/${workflow.id}`);
   };
 
-  const handleLoadDefaultWorkflows = async (updateExisting: boolean = false) => {
+  const handleLoadDefaultWorkflows = async (updateExisting: boolean = false, includeEdited: boolean = false) => {
     if (!canEdit) {
       toast({
         title: t('workflows:view.permission.denied'),
@@ -325,17 +452,31 @@ export default function Workflows() {
     }
     
     try {
-      const response = await apiPost<{ message: string; created: number; updated: number; skipped: number }>(
-        `/api/workflows/load-defaults?update_existing=${updateExisting}`,
+      const response = await apiPost<{
+        message: string; created: number; updated: number; skipped: number;
+        kept_edited?: number; kept_edited_names?: string[];
+      }>(
+        `/api/workflows/load-defaults?update_existing=${updateExisting}&include_edited=${includeEdited}`,
         {}
       );
-      if (response.data) {
+      if (response.error || !response.data) {
         toast({
-          title: t('common:toast.success'),
-          description: response.data.message,
+          title: t('common:toast.error'),
+          description: t('workflows:view.messages.loadDefaultsFailed'),
+          variant: 'destructive',
         });
-        loadWorkflows();
+        return;
       }
+      const { created, updated, skipped } = response.data;
+      const kept = response.data.kept_edited_names ?? [];
+      const summary = t('workflows:view.loadDefaults.result', { created, updated, skipped });
+      toast({
+        title: t('common:toast.success'),
+        description: kept.length > 0
+          ? `${summary} ${t('workflows:view.loadDefaults.keptEdited', { names: kept.join(', ') })}`
+          : summary,
+      });
+      loadWorkflows();
     } catch (error) {
       toast({
         title: t('common:toast.error'),
@@ -358,11 +499,19 @@ export default function Workflows() {
     
     setIsActionInProgress(true);
     try {
-      const response = await apiPost<{ message: string }>(`/api/workflows/executions/${execution.id}/cancel`, {});
-      if (response.data) {
+      const response = await apiPost<CancelExecutionResponse>(
+        `/api/workflows/executions/${execution.id}/cancel`, {}
+      );
+      if (response.error) {
+        toast({
+          title: t('common:toast.error'),
+          description: t('workflows:view.messages.cancelFailed'),
+          variant: 'destructive',
+        });
+      } else {
         toast({
           title: t('common:toast.success'),
-          description: t('workflows:view.messages.cancelSuccess'),
+          description: cancelSuccessText(response.data),
         });
         loadExecutions();
       }
@@ -375,6 +524,27 @@ export default function Workflows() {
     } finally {
       setIsActionInProgress(false);
     }
+  };
+
+  // An approval step cancelled by an admin follows its failure path (#1119):
+  // the status it ended with, translated
+  const cancelSuccessText = (data: CancelExecutionResponse | undefined): string => {
+    if (data?.code !== 'cancelled_by_admin') return t('workflows:view.messages.cancelSuccess');
+    const status = String(data.params?.status ?? data.status ?? '');
+    return t('workflows:view.messages.approvalCancelled', {
+      status: t(`workflows:execution.executionStates.${status}`, { defaultValue: status }),
+    });
+  };
+
+  // A refused force approve / reject: with require_all only the approvers decide
+  const forceDecisionErrorText = (errorCode: string | null | undefined, fallbackKey: string) => {
+    if (errorCode === 'approval_not_an_approver') {
+      return t('workflows:view.messages.forceDecisionRequireAll');
+    }
+    if (errorCode === 'access_request_resume_refused') {
+      return t('workflows:view.messages.forceDecisionAccessRequest');
+    }
+    return t(fallbackKey);
   };
 
   const handleRetryExecution = async (execution: WorkflowExecution) => {
@@ -454,7 +624,15 @@ export default function Workflows() {
         `/api/workflows/executions/${execution.id}/resume`,
         { approved: true, message: t('workflows:view.messages.forceApprovedByAdmin') }
       );
-      if (response.data) {
+      if (response.error) {
+        toast({
+          title: t('common:toast.error'),
+          description: forceDecisionErrorText(
+            response.errorCode, 'workflows:view.messages.approveFailed'
+          ),
+          variant: 'destructive',
+        });
+      } else {
         toast({
           title: t('common:toast.success'),
           description: t('workflows:view.messages.approveResumeSuccess'),
@@ -488,7 +666,15 @@ export default function Workflows() {
         `/api/workflows/executions/${execution.id}/resume`,
         { approved: false, message: t('workflows:view.messages.forceRejectedByAdmin') }
       );
-      if (response.data) {
+      if (response.error) {
+        toast({
+          title: t('common:toast.error'),
+          description: forceDecisionErrorText(
+            response.errorCode, 'workflows:view.messages.rejectFailed'
+          ),
+          variant: 'destructive',
+        });
+      } else {
         toast({
           title: t('common:toast.success'),
           description: t('workflows:view.messages.rejectResumeSuccess'),
@@ -529,13 +715,28 @@ export default function Workflows() {
     }
 
     try {
-      const results = await Promise.allSettled(
-        toUpdate.map(w => 
-          apiPost<ProcessWorkflow>(`/api/workflows/${w.id}/toggle-active?is_active=${enable}`, {})
-        )
-      );
-      const successes = results.filter(r => r.status === 'fulfilled').length;
-      const failures = results.filter(r => r.status === 'rejected').length;
+      let successes = 0;
+      let failures = 0;
+      const overlaps: PendingOverlapActivation[] = [];
+      const refusals: string[] = [];
+      // Run activation sequentially: an overlap requires an explicit decision
+      // and must not be hidden inside Promise.allSettled as a "successful" call.
+      // A refusal (e.g. a policy_check step without an existing policy) is a failure.
+      for (const workflow of toUpdate) {
+        try {
+          const { updated, conflicts, refusal } = await toggleWorkflowActive(workflow);
+          if (updated) successes += 1;
+          else if (conflicts.length > 0) overlaps.push({ workflow, conflicts });
+          else {
+            failures += 1;
+            if (refusal) refusals.push(`${workflow.name}: ${refusal}`);
+          }
+        } catch {
+          failures += 1;
+        }
+      }
+
+      if (overlaps.length > 0) setPendingOverlapActivations(overlaps);
 
       if (successes > 0) {
         toast({
@@ -549,7 +750,7 @@ export default function Workflows() {
       if (failures > 0) {
         toast({
           title: t('common:toast.error'),
-          description: t('workflows:view.messages.workflowsFailedUpdate', { count: failures }),
+          description: failedUpdateText(failures, refusals),
           variant: 'destructive',
         });
       }
@@ -642,8 +843,9 @@ export default function Workflows() {
       const results = await Promise.allSettled(
         cancellable.map(e => apiPost<{ message: string }>(`/api/workflows/executions/${e.id}/cancel`, {}))
       );
-      const successes = results.filter(r => r.status === 'fulfilled').length;
-      const failures = results.filter(r => r.status === 'rejected').length;
+      // An error response is a failure too (the API hook doesn't throw)
+      const successes = results.filter(r => r.status === 'fulfilled' && !r.value.error).length;
+      const failures = results.length - successes;
 
       if (successes > 0) {
         toast({
@@ -793,6 +995,16 @@ export default function Workflows() {
           </button>
           {row.original.is_default && (
             <Badge variant="secondary" className="text-xs">{t('workflows:view.badges.default')}</Badge>
+          )}
+          {(row.original.trigger_warnings?.length ?? 0) > 0 && (
+            <Badge
+              variant="outline"
+              className="text-xs gap-1 bg-amber-500/10 text-amber-600 border-amber-500/30 dark:text-amber-400"
+              title={t('workflows:view.badges.triggerWarningsHint')}
+            >
+              <AlertTriangle className="h-3 w-3" />
+              {t('workflows:view.badges.triggerWarnings')}
+            </Badge>
           )}
           {row.original.workflow_type === 'approval' ? (
             <Badge variant="outline" className="text-xs bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950 dark:text-amber-300 dark:border-amber-800">{t('workflows:view.badges.approval')}</Badge>
@@ -1248,7 +1460,7 @@ export default function Workflows() {
                     <Plus className="h-4 w-4 mr-2" />
                     {t('workflows:view.loadDefaults.newOnly')}
                   </DropdownMenuItem>
-                  <DropdownMenuItem onClick={() => handleLoadDefaultWorkflows(true)}>
+                  <DropdownMenuItem onClick={() => { setReloadIncludeEdited(false); setReloadDefaultsDialogOpen(true); }}>
                     <RotateCcw className="h-4 w-4 mr-2" />
                     {t('workflows:view.loadDefaults.reloadAll')}
                   </DropdownMenuItem>
@@ -1536,6 +1748,44 @@ export default function Workflows() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      <Dialog open={pendingOverlapActivations.length > 0} onOpenChange={(open) => {
+        if (!open) setPendingOverlapActivations([]);
+      }}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>{t('workflows:view.dialogs.activationOverlapTitle')}</DialogTitle>
+            <DialogDescription>{t('workflows:view.dialogs.activationOverlapDescription')}</DialogDescription>
+          </DialogHeader>
+          <div className="space-y-3">
+            {pendingOverlapActivations.map(({ workflow, conflicts }) => (
+              <div key={workflow.id} className="rounded-md border p-3 space-y-2">
+                <div className="font-medium">{workflow.name}</div>
+                {conflicts.map(conflict => (
+                  <div key={conflict.id} className="border-l-2 pl-3">
+                    <div className="text-sm font-medium">{conflict.name}</div>
+                    <div className="text-sm text-muted-foreground">
+                      {t('workflows:view.dialogs.activationOverlapDetails', {
+                        trigger: getTriggerTypeLabel(conflict.trigger_type as TriggerType, t),
+                        entities: conflict.entity_types.map(entity =>
+                          getEntityTypeLabel(entity as EntityType, t)
+                        ).join(', ') || t('workflows:view.dialogs.allEntities'),
+                      })}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ))}
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setPendingOverlapActivations([])}>{t('common:actions.cancel')}</Button>
+            <Button onClick={confirmOverlappingActivation} disabled={isConfirmingOverlap}>
+              {isConfirmingOverlap && <Loader2 className="h-4 w-4 mr-2 animate-spin" />}
+              {t('workflows:view.dialogs.activateAnyway')}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
       
       {/* Workflow Execution Detail Dialog */}
       <WorkflowExecutionDialog
@@ -1571,6 +1821,42 @@ export default function Workflows() {
           previewMode
         />
       )}
+
+      {/* Reload Defaults Confirmation Dialog */}
+      <Dialog open={reloadDefaultsDialogOpen} onOpenChange={setReloadDefaultsDialogOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>{t('workflows:view.loadDefaults.confirmTitle')}</DialogTitle>
+            <DialogDescription>
+              {t('workflows:view.loadDefaults.confirmDescription')}
+            </DialogDescription>
+          </DialogHeader>
+          <div className="flex items-start gap-2 py-2">
+            <Checkbox
+              id="reload-include-edited"
+              checked={reloadIncludeEdited}
+              onCheckedChange={(checked) => setReloadIncludeEdited(checked === true)}
+            />
+            <label htmlFor="reload-include-edited" className="text-sm leading-snug">
+              {t('workflows:view.loadDefaults.includeEdited')}
+            </label>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setReloadDefaultsDialogOpen(false)}>
+              {t('common:actions.cancel')}
+            </Button>
+            <Button
+              variant={reloadIncludeEdited ? 'destructive' : 'default'}
+              onClick={() => {
+                setReloadDefaultsDialogOpen(false);
+                handleLoadDefaultWorkflows(true, reloadIncludeEdited);
+              }}
+            >
+              {t('workflows:view.loadDefaults.confirmAction')}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       {/* Delete Execution Confirmation Dialog */}
       <Dialog open={deleteExecutionDialogOpen} onOpenChange={setDeleteExecutionDialogOpen}>

@@ -1,15 +1,43 @@
 {
+  "statusChangeDecision": {
+    "approvedTitle": "Cambio de estado aprobado",
+    "approved": "Tu solicitud para cambiar el estado de '{{name}}' a '{{toStatus}}' fue aprobada por '{{approver}}'.",
+    "approvedWithMessage": "Tu solicitud para cambiar el estado de '{{name}}' a '{{toStatus}}' fue aprobada por '{{approver}}'.\n\nMensaje del aprobador: {{message}}",
+    "deniedTitle": "Cambio de estado denegado",
+    "denied": "Tu solicitud para cambiar el estado de '{{name}}' a '{{toStatus}}' fue denegada por '{{approver}}'.",
+    "deniedWithMessage": "Tu solicitud para cambiar el estado de '{{name}}' a '{{toStatus}}' fue denegada por '{{approver}}'.\n\nMensaje del aprobador: {{message}}",
+    "clarificationTitle": "Cambio de estado: se necesita aclaración",
+    "clarification": "Tu solicitud para cambiar el estado de '{{name}}' a '{{toStatus}}' requiere aclaración de '{{approver}}'.",
+    "clarificationWithMessage": "Tu solicitud para cambiar el estado de '{{name}}' a '{{toStatus}}' requiere aclaración de '{{approver}}'.\n\nMensaje del aprobador: {{message}}"
+  },
+  "metricViewDrift": {
+    "title": "Definición de la metric view modificada",
+    "description": "La definición de la metric view {{fqn}} en Unity Catalog ya no coincide con su línea base en Ontos."
+  },
   "statusChangeNotApplied": {
     "title": "Cambio de estado no aplicado",
     "statusChanged": "La solicitud de cambiar el estado de «{{fromStatus}}» a «{{toStatus}}» se aprobó, pero el estado ahora es «{{currentStatus}}», por lo que el cambio no se aplicó. Vuelva a solicitarlo si todavía es necesario.",
     "refused": "Su solicitud de cambiar el estado a «{{toStatus}}» se aprobó, pero el cambio no se pudo aplicar: {{reason}}",
     "reviewNotApplied": "La revisión del producto de datos se decidió, pero no se pudo aplicar el cambio a «{{toStatus}}»: {{reason}}"
   },
+  "approvalOverdue": {
+    "approverTitle": "Aprobación vencida",
+    "approverDescription_one": "La aprobación de '{{name}}' lleva más de {{count}} día esperando. Decídela en Mis acciones.",
+    "approverDescription_other": "La aprobación de '{{name}}' lleva más de {{count}} días esperando. Decídela en Mis acciones.",
+    "requesterTitle": "Tu solicitud sigue esperando",
+    "requesterDescription_one": "Tu solicitud para '{{name}}' lleva más de {{count}} día esperando una decisión. Se recordó a los aprobadores.",
+    "requesterDescription_other": "Tu solicitud para '{{name}}' lleva más de {{count}} días esperando una decisión. Se recordó a los aprobadores."
+  },
   "contractStatusNotChanged": {
     "title": "Estado del contrato sin cambios",
     "notUnderReview": "Su decisión de revisión se registró, pero el contrato no se cambió a «{{toStatus}}»: el contrato no está en revisión (estado «{{currentStatus}}»)",
     "notApplied": "Su decisión de revisión se registró, pero el contrato no se cambió a «{{toStatus}}»: {{reason}}",
     "requesterNotApplied": "La revisión de su contrato se decidió, pero el contrato no se cambió a «{{toStatus}}»: {{reason}}"
+  },
+  "deleteRefused": {
+    "notDeletable": "Esta notificación requiere una respuesta y no se puede descartar.",
+    "accessDenied": "Solo puedes eliminar tus propias notificaciones.",
+    "generic": "No se pudo eliminar la notificación."
   },
   "ui": {
     "tooltip": "Notificaciones",
@@ -80,6 +108,14 @@
         "title": "PII detectada",
         "message": "Posible PII detectada en {{entity_type}} '{{entity_name}}'. Se requiere revisión."
       },
+      "entity_deprecated": {
+        "title": "Aviso de obsolescencia",
+        "message": "{{entity_type}} '{{entity_name}}' se marcó como obsoleto."
+      },
+      "entity_retired": {
+        "title": "Aviso de retirada",
+        "message": "{{entity_type}} '{{entity_name}}' se ha retirado."
+      },
       "default": {
         "title": "Notificación de flujo de trabajo",
         "message": "Notificación de flujo de trabajo para {{entity_name}}"
@@ -122,9 +158,7 @@
         "notify-rejected": "Su solicitud de acceso ha sido denegada. Póngase en contacto con un administrador para más información."
       },
       "status-change-request": {
-        "notify-requester": "Su solicitud de cambio de estado se ha enviado para aprobación.",
-        "notify-approved": "Su solicitud de cambio de estado ha sido aprobada.",
-        "notify-rejected": "Su solicitud de cambio de estado ha sido denegada."
+        "notify-requester": "Su solicitud de cambio de estado se ha enviado para aprobación."
       },
       "data-asset-review-request": {
         "notify-reviewer": "Se le ha asignado una nueva solicitud de revisión de activos de datos.",
@@ -170,6 +204,15 @@
         "notify-denied": "Su solicitud de publicación de '{{entity_name}}' ha sido denegada.",
         "notify-invalid": "La solicitud de publicación de '{{entity_name}}' ha sido rechazada: solo se pueden publicar contratos de datos aprobados y productos de datos activos.",
         "notify-error": "Se produjo un error al publicar '{{entity_name}}'."
+      },
+      "concept-review-approval": {
+        "notify-approved": "Tu concepto '{{entity_name}}' ha sido aprobado.",
+        "notify-rejected": "Tu concepto '{{entity_name}}' fue devuelto para cambios. Revisa el comentario del revisor y vuelve a enviarlo."
+      },
+      "metric-view-change-request": {
+        "notify-requester": "Tu cambio en la metric view '{{entity_name}}' se envió para aprobación.",
+        "notify-approved": "Tu cambio en la metric view '{{entity_name}}' se aprobó y se está entregando.",
+        "notify-rejected": "Tu cambio en la metric view '{{entity_name}}' fue rechazado."
       }
     },
     "approval": {
@@ -194,7 +237,11 @@
         "data_asset_review": "Revisión de activos de datos",
         "access_grant": "Concesión de acceso",
         "asset": "Activo",
-        "entity": "Entidad"
+        "entity": "Entidad",
+        "ontology_concept": "Concepto",
+        "ontology_collection": "Esquema de conceptos",
+        "concept_changeset": "Conjunto de cambios de conceptos",
+        "metric_view": "Metric View"
       }
     },
     "approvalMessages": {
@@ -205,5 +252,49 @@
         "approval-gate": "Revise la solicitud de publicación de {{entity_type}} '{{entity_name}}'."
       }
     }
+  },
+  "lifecycle": {
+    "deprecation": {
+      "title": "Producto obsoleto",
+      "description": "El producto de datos '{{productName}}' se marcó como obsoleto. Planifique la migración a una alternativa o contacte al responsable."
+    },
+    "retirement": {
+      "title": "Producto retirado",
+      "description": "El producto de datos '{{productName}}' se retiró y ya no está disponible. Si lo usaba, migre de inmediato a una alternativa."
+    },
+    "deletion": {
+      "title": "Producto eliminado",
+      "description": "El producto de datos '{{productName}}' se eliminó."
+    },
+    "activation": {
+      "title": "Producto activado",
+      "description": "El producto de datos '{{productName}}' se activó y ya está disponible para su uso."
+    },
+    "ownerNotice": {
+      "reason": "Motivo: {{reason}}",
+      "sunsetDate": "Fecha de retirada: {{sunsetDate}}",
+      "replacement": "Reemplazo: {{replacementName}}",
+      "deprecatedVersion": "{{entity_type}} '{{entity_name}}' (versión {{version}}) se marcó como obsoleto.",
+      "retiredVersion": "{{entity_type}} '{{entity_name}}' (versión {{version}}) se ha retirado.",
+      "replacementVersion": "Reemplazo: {{replacementName}} (versión {{replacementVersion}})"
+    }
+  },
+  "complianceRun": {
+    "title": "Cumplimiento: {{policyName}}",
+    "summary": "Política {{policyName}}: {{failedCount}} fallidas, {{passedCount}} aprobadas.",
+    "failedEntities": "Fallidas: {{names}}",
+    "passedEntities": "Aprobadas: {{names}}",
+    "namesWithMore": "{{names}} y {{count}} más"
+  },
+  "metricViewChangeManual": {
+    "title": "Aplica el cambio de la metric view",
+    "description": "Se aprobó la solicitud de cambio de la metric view {{fqn}}. Ejecuta esta sentencia para aplicarla:\n\n{{ddl}}"
+  },
+  "metricViewChangeFailed": {
+    "title": "Cambio de la metric view no entregado",
+    "description": "No se pudo entregar la solicitud de cambio aprobada de la metric view {{fqn}}."
+  },
+  "complianceRunVisibility": {
+    "notShown": "{{count}} que no puede ver"
   }
 }

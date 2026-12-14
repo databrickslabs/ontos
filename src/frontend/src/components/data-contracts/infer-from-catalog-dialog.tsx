@@ -21,6 +21,7 @@ import {
 import { useApi } from '@/hooks/use-api';
 import SchemaBrowser from '@/components/schema-importer/schema-browser';
 import type { Connection } from '@/types/connections';
+import { catalogMetadataUrl } from '@/components/data-contracts/odcs-logical-types';
 
 export interface CatalogSchemaResult {
   name: string;
@@ -34,6 +35,9 @@ export interface CatalogSchemaResult {
     required: boolean;
     description: string;
     partitioned: boolean;
+    // ODCS: a Unity Catalog primary key column, at its position in the key (-1: not a key)
+    primaryKey: boolean;
+    primaryKeyPosition: number;
   }>;
 }
 
@@ -41,12 +45,15 @@ interface InferFromCatalogDialogProps {
   isOpen: boolean;
   onOpenChange: (open: boolean) => void;
   onInfer: (schemas: CatalogSchemaResult[]) => void;
+  /** ODCS apiVersion of the target contract (decides timestamp / time column types). */
+  apiVersion?: string | null;
 }
 
 export default function InferFromCatalogDialog({
   isOpen,
   onOpenChange,
   onInfer,
+  apiVersion,
 }: InferFromCatalogDialogProps) {
   const { get: apiGet } = useApi();
   const { t } = useTranslation(['data-contracts', 'common']);
@@ -96,9 +103,7 @@ export default function InferFromCatalogDialog({
 
     try {
       for (const path of selectedPaths) {
-        const resp = await fetch(
-          `/api/schema-import/metadata/${selectedConnectionId}?path=${encodeURIComponent(path)}`
-        );
+        const resp = await fetch(catalogMetadataUrl(selectedConnectionId, path, apiVersion));
         if (!resp.ok) continue;
         const metadata = await resp.json();
 
@@ -115,6 +120,8 @@ export default function InferFromCatalogDialog({
             required: c.nullable === undefined ? false : !c.nullable,
             description: c.description || '',
             partitioned: c.is_partition_key || false,
+            primaryKey: c.is_primary_key || false,
+            primaryKeyPosition: c.is_primary_key && c.primary_key_position ? c.primary_key_position : -1,
           })),
         });
       }

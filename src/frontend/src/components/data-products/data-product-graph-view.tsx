@@ -28,10 +28,15 @@ import {
 } from "@/components/ui/tooltip";
 
 import 'reactflow/dist/style.css';
+import { DataProductTypeBadge } from '@/components/data-products/data-product-type-badge';
+import { productTypeKeyOf } from '@/lib/data-product-types';
+import type { DataProductType } from '@/types/data-product-type';
 
 interface DataProductNodeData {
     label: string;
+    /** The product's type key, shown as a badge in the type's colour. */
     productType?: string;
+    productTypes: DataProductType[];
     version: string;
     status?: string;
     inputPorts: InputPort[];
@@ -177,7 +182,7 @@ const DataProductNode: React.FC<NodeProps<DataProductNodeData>> = ({ data }) => 
                     <CardContent className="p-3 text-center">
                         <div className="text-sm font-semibold mb-1">{data.label}</div>
                         <div className="flex justify-center items-center gap-1 text-xs">
-                             {data.productType && <Badge variant="outline">{data.productType}</Badge>}
+                             <DataProductTypeBadge typeKey={data.productType} types={data.productTypes} />
                              <Badge variant="secondary">{data.version}</Badge>
                              {data.status && <Badge variant="default">{data.status}</Badge>}
                         </div>
@@ -262,12 +267,14 @@ const getLayoutedElements = (nodes: Node[], edges: Edge[], direction = 'LR') => 
 
 interface DataProductGraphViewProps {
     products: DataProduct[];
+    /** The configured data product types, to show each product's Type. */
+    productTypes: DataProductType[];
     viewMode: 'table' | 'graph';
     setViewMode: (mode: 'table' | 'graph') => void;
     navigate: NavigateFunction;
 }
 
-const DataProductGraphView: React.FC<DataProductGraphViewProps> = ({ products, viewMode, setViewMode, navigate }) => {
+const DataProductGraphView: React.FC<DataProductGraphViewProps> = ({ products, productTypes, viewMode, setViewMode, navigate }) => {
     const { t } = useTranslation(['data-products', 'common']);
     // Detect dark mode
     const isDarkMode = document.documentElement.classList.contains('dark');
@@ -275,18 +282,14 @@ const DataProductGraphView: React.FC<DataProductGraphViewProps> = ({ products, v
     const initialElements = useMemo(() => {
         const validProducts = products.filter(p => p.id);
         const productNodes: Node<DataProductNodeData>[] = validProducts.map((product) => {
-            // ODPS v1.0.0: Get first output port type if available
-            const firstOutputType = (product.outputPorts && product.outputPorts.length > 0)
-                ? product.outputPorts[0].type
-                : undefined;
-
             return {
                 id: product.id!,
                 type: 'dataProduct',
                 position: { x: 0, y: 0 },
                 data: {
                     label: product.name || t('data-products:graphView.unnamedProduct'), // ODPS v1.0.0: use name field
-                    productType: firstOutputType, // ODPS v1.0.0: use first output port type
+                    productType: productTypeKeyOf(product),
+                    productTypes,
                     version: product.version || t('common:states.notAvailable'),
                     status: product.status, // ODPS v1.0.0: status is at root level
                     inputPorts: product.inputPorts || [],
@@ -359,7 +362,7 @@ const DataProductGraphView: React.FC<DataProductGraphViewProps> = ({ products, v
         // Pass 2: Apply layout to ALL nodes and edges
         return getLayoutedElements(allInitialNodes, initialEdges);
 
-    }, [products, navigate, t]);
+    }, [products, productTypes, navigate, t]);
 
     // Reinstate state hooks for controlled component
     const [nodes, _setNodes, onNodesChange] = useNodesState(initialElements.nodes);

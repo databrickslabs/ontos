@@ -34,6 +34,9 @@ import { usePermissions } from '@/stores/permissions-store';
 import { FeatureAccessLevel } from '@/types/settings';
 import { useNotificationsStore } from '@/stores/notifications-store';
 import DataProductGraphView from '@/components/data-products/data-product-graph-view';
+import { DataProductTypeBadge } from '@/components/data-products/data-product-type-badge';
+import { useDataProductTypes } from '@/hooks/use-data-product-types';
+import { dataProductTypeLabel, productTypeKeyOf } from '@/lib/data-product-types';
 import useBreadcrumbStore from '@/stores/breadcrumb-store';
 import { useDomains } from '@/hooks/use-domains';
 import DomainBadgeList from '@/components/ui/domain-badge-list';
@@ -101,9 +104,6 @@ export default function DataProducts() {
   const [_statuses, setStatuses] = useState<DataProductStatus[]>([]);
   const [_owners, setOwners] = useState<DataProductOwner[]>([]);
 
-  // Add state for product types (reserved for future use)
-  // const [productTypes, setProductTypes] = useState<string[]>([]);
-
   const [viewMode, setViewMode] = useState<'table' | 'graph'>('table');
   const [previewProductId, setPreviewProductId] = useState<string | null>(null);
   const [previewProductTitle, setPreviewProductTitle] = useState('');
@@ -123,6 +123,7 @@ export default function DataProducts() {
   const { pathname } = useLocation();
   const [searchParams] = useSearchParams();
   const { getDomainIdByName } = useDomains();
+  const { types: productTypes } = useDataProductTypes();
   const refreshNotifications = useNotificationsStore((state) => state.refreshNotifications);
   const setStaticSegments = useBreadcrumbStore((state) => state.setStaticSegments);
   const setDynamicTitle = useBreadcrumbStore((state) => state.setDynamicTitle);
@@ -161,23 +162,20 @@ export default function DataProducts() {
         const productsEndpoint = qs ? `/api/data-products?${qs}` : '/api/data-products';
 
         // Fetch products and dropdown values concurrently
-        const [productsResp, statusesResp, ownersResp/*, typesResp*/] = await Promise.all([
+        const [productsResp, statusesResp, ownersResp] = await Promise.all([
           get<DataProduct[]>(productsEndpoint),
           get<DataProductStatus[]>('/api/data-products/statuses'),
           get<DataProductOwner[]>('/api/data-products/owners'),
-          // get<string[]>('/api/data-products/types'), // Fetch product types (reserved for future use)
         ]);
 
         // Check responses using the helper
         const productsData = checkApiResponse(productsResp, 'Products');
         const statusesData = checkApiResponse(statusesResp, 'Statuses');
         const ownersData = checkApiResponse(ownersResp, 'Owners');
-        // const typesData = checkApiResponse(typesResp, 'Product Types'); // (reserved for future use)
 
         setProducts(Array.isArray(productsData) ? productsData : []);
         setStatuses(Array.isArray(statusesData) ? statusesData : []);
         setOwners(Array.isArray(ownersData) ? ownersData : []);
-        // setProductTypes(Array.isArray(typesData) ? typesData : []); // Set product types (reserved for future use)
 
       } catch (err: any) {
         console.error('Error fetching initial data:', err);
@@ -185,7 +183,6 @@ export default function DataProducts() {
         // Reset state on error
         setProducts([]);
         setStatuses([]);
-        // setProductTypes([]); // Reset types on error (reserved for future use)
         setOwners([]);
       } finally {
         setLoading(false);
@@ -672,17 +669,27 @@ export default function DataProducts() {
       },
     },
     {
-      accessorKey: "outputPorts",
+      id: "productType",
+      // Sort by what the badge shows; products without a type sort last.
+      accessorFn: (row) => {
+        const key = productTypeKeyOf(row);
+        if (!key) return undefined;
+        const type = productTypes.find((candidate) => candidate.key === key);
+        return type ? dataProductTypeLabel(type, t) : key;
+      },
+      sortUndefined: 'last',
       header: ({ column }: { column: Column<DataProduct, unknown> }) => (
         <Button variant="ghost" onClick={() => column.toggleSorting(column.getIsSorted() === "asc")}>
           {t('table.type')} <ChevronDown className="ml-2 h-4 w-4" />
         </Button>
       ),
       cell: ({ row }) => {
-        const firstOutputPort = row.original.outputPorts?.[0];
-        const productType = firstOutputPort?.type;
-        return productType ? 
-          <Badge variant="outline">{productType}</Badge> : t('common:states.notAvailable');
+        const typeKey = productTypeKeyOf(row.original);
+        return typeKey ? (
+          <DataProductTypeBadge typeKey={typeKey} types={productTypes} />
+        ) : (
+          t('common:states.notAvailable')
+        );
       },
     },
     {
@@ -792,7 +799,7 @@ export default function DataProducts() {
         );
       },
     },
-  ], [handleOpenCreateDialog, handleDeleteProduct, getStatusColor, canWrite, canAdmin, permissionsLoading, navigate, certificationLevels, getDomainIdByName, t]);
+  ], [handleOpenCreateDialog, handleDeleteProduct, getStatusColor, canWrite, canAdmin, permissionsLoading, navigate, certificationLevels, getDomainIdByName, productTypes, t]);
 
   // --- Button Variant Logic (Moved outside) ---
   // --- Render Logic ---
@@ -1013,6 +1020,7 @@ export default function DataProducts() {
           ) : (
             <DataProductGraphView 
                 products={displayedProducts} 
+                productTypes={productTypes}
                 viewMode={viewMode}
                 setViewMode={setViewMode}
                 navigate={navigate}

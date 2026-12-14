@@ -164,6 +164,7 @@
     "coreMetadata": {
       "status": "ステータス",
       "version": "バージョン",
+      "type": "タイプ",
       "owner": "所有者",
       "domain": "ドメイン",
       "created": "作成日",
@@ -266,6 +267,7 @@
       "noDeliverables": "デリバラブルが定義されていません。",
       "noDeliverablesWithEdit": "デリバラブルが定義されていません。準備ができたらデリバラブルを追加してアセットをリンクしてください。",
       "contractLabel": "契約: {{name}}",
+      "portTypeLabel": "ポートタイプ: {{type}}",
       "editTitle": "デリバラブルを編集",
       "deleteTitle": "デリバラブルを削除",
       "linkAsset": "アセットをリンク",

@@ -29,6 +29,16 @@ const UPDATE_GATE_ERROR_KEYS: Record<string, string> = {
   update_gate_tag_list_write_failed: 'tagListWriteFailed',
 };
 
+/**
+ * Codes of a creation or an update refused by a blocking gate (`create_blocked`,
+ * `update_blocked`), with the gate's reasons in `params.reasons`.
+ */
+const GATE_BLOCKED_KEYS: Record<string, string> = {
+  create_blocked: 'workflow-gates:createBlocked',
+  update_blocked: 'workflow-gates:updateBlocked',
+  publish_blocked: 'workflow-gates:publishBlocked',
+};
+
 /** Codes of the deprecation checks (`common:deprecation.errors.<code>`). */
 const DEPRECATION_ERROR_CODES = new Set([
   'deprecation_reason_required',
@@ -143,10 +153,12 @@ export function statusChangeErrorText(
       defaultValue: error,
     });
   }
-  // A publication its before_publish gates blocked or couldn't evaluate (#996)
-  if (response.errorCode === 'publish_blocked' && params) {
+  // A creation or an update refused by its before_create / before_update gates (#1158), or a
+  // publication its before_publish gates blocked (#996)
+  const gateBlockedKey = GATE_BLOCKED_KEYS[response.errorCode ?? ''];
+  if (gateBlockedKey && params) {
     const reasons = Array.isArray(params.reasons) ? (params.reasons as BlockedReason[]) : [];
-    return t('workflow-gates:publishBlocked', {
+    return t(gateBlockedKey, {
       reasons: reasons.length
         ? reasons.map(reason => reasonText(reason, t)).join('; ')
         : t('workflow-gates:reasons.validationFailed'),

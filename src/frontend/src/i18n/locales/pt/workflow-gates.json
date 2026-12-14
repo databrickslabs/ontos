@@ -1,5 +1,7 @@
 {
   "blocked": "A mudança de status de {{fromStatus}} para {{toStatus}} foi bloqueada por um workflow: {{reasons}}",
+  "createBlocked": "A criação foi bloqueada por um workflow: {{reasons}}",
+  "updateBlocked": "A atualização foi bloqueada por um workflow: {{reasons}}",
   "reasons": {
     "waitingForApproval": "aguardando aprovação ({{step}})",
     "entityLoadFailed": "não foi possível carregar {{entityType}} {{entityId}} para avaliar a regra",

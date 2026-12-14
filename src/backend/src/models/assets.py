@@ -318,6 +318,9 @@ class ColumnInfo(BaseModel):
     nullable: bool = Field(True, description="Whether the column allows nulls")
     description: Optional[str] = Field(None, description="Column description/comment")
     is_primary_key: bool = Field(False, description="Whether this is part of the primary key")
+    primary_key_position: Optional[int] = Field(
+        None, description="1-based position within the primary key, in the key's column order"
+    )
     is_partition_key: bool = Field(False, description="Whether this is a partition column")
     default_value: Optional[str] = Field(None, description="Default value if any")
     

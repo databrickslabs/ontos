@@ -1314,9 +1314,45 @@ class StatusChangeBlockedError(CodedValueError):
         return blocked
 
 
-class PublishBlockedError(CodedValueError):
+class WorkflowGateBlockedError(CodedValueError):
+    """A blocking gate (``before_create`` or ``before_update``) refused an operation.
+
+    Built like ``StatusChangeBlockedError``: ``str()`` is the English message
+    from ``describe_failed_executions``; ``params`` has the ``reasons`` of
+    ``failed_execution_reasons`` (coded for the reasons the app writes), so the
+    UI shows them in the user's language. Callers may add more ``params``.
+    """
+
+    def __init__(self, action: str, executions: List[WorkflowExecution], **params: Any):
+        super().__init__(
+            f"{action} blocked by workflow: {describe_failed_executions(executions)}",
+            reasons=failed_execution_reasons(executions),
+            **params,
+        )
+
+
+class CreateBlockedError(WorkflowGateBlockedError):
+    """A ``before_create`` workflow blocked a creation."""
+
+    code = 'create_blocked'
+
+    def __init__(self, executions: List[WorkflowExecution], **params: Any):
+        super().__init__('Creation', executions, **params)
+
+
+class UpdateBlockedError(WorkflowGateBlockedError):
+    """A ``before_update`` workflow blocked an update (the code the assistant tools use too)."""
+
+    code = 'update_blocked'
+
+    def __init__(self, executions: List[WorkflowExecution], **params: Any):
+        super().__init__('Update', executions, **params)
+
+
+class PublishBlockedError(WorkflowGateBlockedError):
     """A ``before_publish`` gate blocked a publication (#996).
 
+    A ``WorkflowGateBlockedError`` like the creation and update refusals (#1158):
     ``str()`` is the English message; ``params.reasons`` are those of
     ``failed_execution_reasons`` ("waiting for approval" while a gate's
     approval is open), so the UI can show them in the user's language.
@@ -1325,10 +1361,7 @@ class PublishBlockedError(CodedValueError):
     code = 'publish_blocked'
 
     def __init__(self, executions: List[WorkflowExecution]):
-        super().__init__(
-            f"Publishing blocked by workflow: {describe_failed_executions(executions)}",
-            reasons=failed_execution_reasons(executions),
-        )
+        super().__init__('Publishing', executions)
 
     @classmethod
     def without_reasons(cls) -> 'PublishBlockedError':

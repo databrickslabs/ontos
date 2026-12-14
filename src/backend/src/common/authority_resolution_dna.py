@@ -187,14 +187,15 @@ def has_assert_clause(rule: Optional[str]) -> bool:
 def rule_parse_error(rule: Optional[str]) -> Optional[str]:
     """Why ``rule`` can't be parsed, or None. ``evaluate_rule_on_object`` folds
     parse errors into an ordinary failure, so callers check this first to tell
-    a malformed rule (configuration error) from a failing one (policy result)."""
-    from src.common.compliance_dsl import Lexer, Parser
+    a malformed rule (configuration error) from a failing one (policy result).
+    Input after a complete expression is an error too: ``ASSERT a <= 1 b = 2``
+    would otherwise check only ``a <= 1``."""
+    from src.common.compliance_dsl import parse_rule
 
-    m = _ASSERT_CLAUSE_RE.match(rule or "")
-    if not m:
+    if not _ASSERT_CLAUSE_RE.match(rule or ""):
         return "rule must contain an ASSERT clause"
     try:
-        Parser(Lexer(rule[m.end():].strip()).tokenize()).parse_expression()
+        parse_rule(rule, strict=True)
     except Exception as e:
         return str(e) or type(e).__name__
     return None

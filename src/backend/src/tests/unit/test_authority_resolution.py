@@ -1945,6 +1945,40 @@ def test_malformed_rule_rejected_on_write_and_conflict_at_resolve(db_session):
     assert dna.evaluate_row([crit], {"value": 1}).diverged is False
 
 
+def test_rule_with_input_after_a_complete_expression_is_malformed(db_session):
+    """``ASSERT a <= x b = y`` parses as ``a <= x``: the tail used to be dropped, so a
+    request that breaks ``b = y`` was approved. It's refused on save and fails closed
+    at resolve, in the DNA run and in live validation."""
+    import uuid as _uuid
+    from src.common import authority_resolution_dna as dna
+    from src.common.compliance_dsl import evaluate_rule_on_object
+    from src.controller.authority_resolution_manager import AuthorityResolutionManager, VERDICT_CONFLICT
+    from src.db_models.authority_resolution import AuthorityCriterionDb
+
+    rule = "ASSERT obj.value <= 0.15 obj.escalated = TRUE"
+    req = {"value": 0.1, "escalated": False}
+    assert "trailing input" in dna.rule_parse_error(rule)
+    assert dna.rule_parse_error("ASSERT obj.value <= 0.15 ON_FAIL FAIL 'too high'") is None
+    assert evaluate_rule_on_object(rule, req, strict=True)[0] is False
+    # Other features keep the lenient default.
+    assert evaluate_rule_on_object(rule, req)[0] is True
+
+    mgr = AuthorityResolutionManager()
+    with pytest.raises(ValueError, match="does not parse"):
+        _make_ar(mgr, db_session, slug="tail-rule", name="Tail", criteria=[dict(name="t", rule=rule)])
+
+    rel = _make_ar(mgr, db_session, slug="legacy-tail", name="Legacy tail")
+    db_session.add(AuthorityCriterionDb(id=str(_uuid.uuid4()), relation_id=rel.id, name="tail",
+                                        rule=rule, direction="neutral", weight=1.0,
+                                        display_order=0, enabled=True))
+    db_session.commit()
+    out = mgr.resolve(db_session, "legacy-tail", req, record=False, require_active=False)
+    assert out["verdict"] == VERDICT_CONFLICT
+    crit = dna.Criterion(code="tail", rule=rule, message=None, direction="neutral",
+                         weight=1.0, dimension="people")
+    assert dna.evaluate_row([crit], req).diverged is False
+
+
 
 def test_resaving_unchanged_participants_keeps_signoffs(db_session):
     """Re-saving the same definition keeps its affirmations. A changed approver list is a

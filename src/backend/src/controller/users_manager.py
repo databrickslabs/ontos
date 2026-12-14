@@ -4,7 +4,11 @@ from databricks.sdk import WorkspaceClient
 from databricks.sdk.service.iam import User as DatabricksUser
 from databricks.sdk.errors import DatabricksError, NotFound
 
-from src.common.user_identity import register_user_identifiers
+from src.common.user_identity import (
+    forget_user,
+    register_user_identifiers,
+    stale_conflicting_users,
+)
 from src.models.users import UserInfo
 
 from src.common.logging import get_logger
@@ -30,17 +34,40 @@ class UsersManager:
         return [g.display for g in databricks_user.groups if getattr(g, "display", None)]
 
     @staticmethod
-    def _register_identifiers(databricks_user: DatabricksUser) -> None:
+    def _identifiers_of(databricks_user: DatabricksUser) -> List[Optional[str]]:
+        return [databricks_user.user_name] + [
+            getattr(e, "value", None) for e in (databricks_user.emails or [])
+        ]
+
+    def _register_identifiers(
+        self, databricks_user: DatabricksUser, client: Optional[WorkspaceClient] = None,
+    ) -> None:
         """Record the SCIM userName and every SCIM email of this user (#1842).
 
         ``UserInfo.email`` stays the first SCIM email; a role assigned by the
         UPN (userName) or another email still matches through these.
+
+        When one of them is shared with a user not resolved within the
+        identity TTL, that user is re-read from SCIM (``users.get``), so a
+        conflict ends once SCIM no longer lists the identifier for them (#1890).
+        A failed re-read keeps the conflict: it fails closed.
         """
-        register_user_identifiers(
-            databricks_user.id or databricks_user.user_name,
-            [databricks_user.user_name]
-            + [getattr(e, "value", None) for e in (databricks_user.emails or [])],
-        )
+        key = databricks_user.id or databricks_user.user_name
+        register_user_identifiers(key, self._identifiers_of(databricks_user))
+        lookup = self._ws_client or client
+        if lookup is None:
+            return
+        for other in stale_conflicting_users(key):
+            try:
+                scim_user = lookup.users.get(other)
+            except NotFound:
+                logger.info("Identity: user %s no longer in SCIM; dropping their identifiers.", other)
+                forget_user(other)
+                continue
+            except Exception as e:  # noqa: BLE001 — any SDK/permission error keeps the conflict
+                logger.warning("Identity: could not re-read user %s from SCIM: %s", other, e)
+                continue
+            register_user_identifiers(other, self._identifiers_of(scim_user))
 
     @staticmethod
     def _resolve_scim_groups(
@@ -240,7 +267,7 @@ class UsersManager:
                 )
                 group_names = [user_email_resolved]
 
-            self._register_identifiers(databricks_user)
+            self._register_identifiers(databricks_user, obo_client)
 
             # Map DatabricksUser fields to UserInfo model
             user_info_response = UserInfo(

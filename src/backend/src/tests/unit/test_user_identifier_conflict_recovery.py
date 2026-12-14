@@ -4,8 +4,10 @@ An identifier two SCIM users carried was marked ambiguous for good: when SCIM
 removed it from one of them, re-resolving that user didn't clear the mark,
 so the other user's roles and notifications assigned through it stayed
 unmatched until the process restarted. The conflict is now re-evaluated when
-a user's identifiers change, and a user not resolved again within the
-identity TTL no longer holds a claim.
+a user's identifiers change, on positive evidence only: a holder is resolved
+again without it, or is re-read from SCIM once their record is older than the
+identity TTL. A lapse or an eviction alone never hands the identifier to the
+other holder (fails closed).
 """
 from types import SimpleNamespace
 from unittest.mock import MagicMock
@@ -35,7 +37,9 @@ def _role(users):
 def _scim_user(user_id, user_name, emails):
     return SimpleNamespace(
         id=user_id, user_name=user_name, display_name=user_name,
-        emails=[SimpleNamespace(value=e) for e in emails], groups=[],
+        emails=[SimpleNamespace(value=e) for e in emails],
+        # With groups, so the group lookup doesn't call users.get itself
+        groups=[SimpleNamespace(display="staff")],
     )
 
 
@@ -80,23 +84,52 @@ def test_the_conflict_holds_while_both_users_carry_the_identifier(clock):
     assert known_identifiers(SHARED) == {SHARED}
 
 
-def test_a_claim_not_resolved_again_within_the_ttl_lapses(clock):
+def test_a_lapsed_holder_keeps_the_conflict_until_re_read(clock):
+    """Isaac review: a lapse alone must not hand the identifier to the other holder."""
     register_user_identifiers(LENA, [UPN, SHARED])
     register_user_identifiers(LIVIA, ["livia.b@innio.com", SHARED])
-    # Livia isn't resolved again (SCIM dropped the address, or her account);
-    # Lena keeps signing in
     clock[0] += user_identity._RECORD_TTL_SECONDS + 1
     register_user_identifiers(LENA, [UPN, SHARED])
+
+    # A check on the stored shared address (Livia's, say) doesn't reach Lena's roles
+    assert known_identifiers(SHARED) == {SHARED}
+    assert role_matches(_role([UPN]), set(), normalize_email(SHARED)) is False
+    # Livia's record is due for a re-read, once per TTL
+    assert user_identity.stale_conflicting_users(LENA) == [LIVIA]
+    assert user_identity.stale_conflicting_users(LENA) == []
+    clock[0] += user_identity._RECORD_TTL_SECONDS
+    assert user_identity.stale_conflicting_users(LENA) == [LIVIA]
+
+
+def test_a_fresh_holder_is_not_re_read(clock):
+    register_user_identifiers(LENA, [UPN, SHARED])
+    register_user_identifiers(LIVIA, ["livia.b@innio.com", SHARED])
+    clock[0] += user_identity._RECORD_TTL_SECONDS - 1
+
+    assert user_identity.stale_conflicting_users(LENA) == []
+
+
+def test_an_evicted_holder_keeps_the_conflict(monkeypatch):
+    monkeypatch.setattr(user_identity, "_MAX_USERS", 2)
+    register_user_identifiers(LIVIA, ["livia.b@innio.com", SHARED])
+    register_user_identifiers(LENA, [UPN, SHARED])
+    register_user_identifiers("u-third", ["third@innio.com"])  # evicts Livia
+
+    assert known_identifiers("livia.b@innio.com") == {"livia.b@innio.com"}
+    assert known_identifiers(SHARED) == {SHARED}
+    # Evicted, so due for a re-read; SCIM saying she's gone settles it
+    assert user_identity.stale_conflicting_users(LENA) == [LIVIA]
+    user_identity.forget_user(LIVIA)
+    assert known_identifiers(SHARED) == {UPN, SHARED}
+
+
+def test_a_user_gone_from_scim_releases_the_identifier():
+    register_user_identifiers(LENA, [UPN, SHARED])
+    register_user_identifiers(LIVIA, ["livia.b@innio.com", SHARED])
+    user_identity.forget_user(LIVIA)
 
     assert known_identifiers(SHARED) == {UPN, SHARED}
     assert known_identifiers("livia.b@innio.com") == {"livia.b@innio.com"}
-
-
-def test_a_lapsed_user_falls_back_to_the_given_email(clock):
-    register_user_identifiers(LENA, [UPN, SHARED])
-    clock[0] += user_identity._RECORD_TTL_SECONDS + 1
-
-    assert known_identifiers(SHARED) == {SHARED}
 
 
 def test_scim_removal_recovers_on_the_next_lookup_without_a_restart():
@@ -135,3 +168,81 @@ def test_scim_removal_recovers_on_the_next_lookup_without_a_restart():
     # And Livia no longer matches it
     livia = _resolve(livia_after, "livia.b@innio.com")
     assert role_matches(_role([SHARED]), set(), normalize_email(livia.email)) is False
+
+
+def _lookup_manager(scim_by_id):
+    """A UsersManager whose users.get answers from ``scim_by_id`` (NotFound when absent)."""
+    from databricks.sdk.errors import NotFound
+
+    ws = MagicMock()
+
+    def _get(user_id):
+        user = scim_by_id.get(user_id)
+        if user is None:
+            raise NotFound("no such user")
+        if isinstance(user, Exception):
+            raise user
+        return user
+
+    ws.users.get.side_effect = _get
+    return ws, UsersManager(ws_client=ws)
+
+
+def _re_reads(ws, user_id):
+    """users.get calls for ``user_id``."""
+    return sum(1 for c in ws.users.get.call_args_list if c.args and c.args[0] == user_id)
+
+
+def _resolve_by_email(ws, manager, scim_user, email):
+    ws.users.list.return_value = iter([scim_user])
+    return manager.get_user_details_by_email(user_email=email, real_ip=None)
+
+
+def test_the_callers_next_lookup_re_reads_a_stale_holder_and_matches(clock):
+    """Livia doesn't sign in again; Lena's next lookup after the TTL re-reads her from SCIM."""
+    mail = "lena@jenbacher.com"
+    lena = _scim_user(LENA, UPN, [mail, SHARED])
+    livia_before = _scim_user(LIVIA, "livia.b@innio.com", [SHARED])
+    scim = {LIVIA: _scim_user(LIVIA, "livia.b@innio.com", ["livia@jenbacher.com"])}
+    ws, manager = _lookup_manager(scim)
+
+    _resolve_by_email(ws, manager, lena, UPN)
+    _resolve_by_email(ws, manager, livia_before, "livia.b@innio.com")
+    me = _resolve_by_email(ws, manager, lena, UPN)
+    assert role_matches(_role([SHARED]), set(), normalize_email(me.email)) is False
+    assert _re_reads(ws, LIVIA) == 0  # Livia's record is fresh
+
+    clock[0] += user_identity._RECORD_TTL_SECONDS + 1
+    me = _resolve_by_email(ws, manager, lena, UPN)
+
+    assert _re_reads(ws, LIVIA) == 1
+    assert role_matches(_role([SHARED]), set(), normalize_email(me.email)) is True
+    assert _RecipientMembership(me, roles=[]).is_user(SHARED) is True
+
+
+def test_a_holder_deleted_from_scim_releases_on_the_next_lookup(clock):
+    lena = _scim_user(LENA, UPN, ["lena@jenbacher.com", SHARED])
+    ws, manager = _lookup_manager({})  # Livia is gone
+    register_user_identifiers(LIVIA, ["livia.b@innio.com", SHARED])
+    _resolve_by_email(ws, manager, lena, UPN)
+    clock[0] += user_identity._RECORD_TTL_SECONDS + 1
+
+    me = _resolve_by_email(ws, manager, lena, UPN)
+
+    assert role_matches(_role([SHARED]), set(), normalize_email(me.email)) is True
+
+
+def test_a_failed_re_read_keeps_the_conflict(clock):
+    lena = _scim_user(LENA, UPN, ["lena@jenbacher.com", SHARED])
+    ws, manager = _lookup_manager({LIVIA: PermissionError("forbidden")})
+    register_user_identifiers(LIVIA, ["livia.b@innio.com", SHARED])
+    _resolve_by_email(ws, manager, lena, UPN)
+    clock[0] += user_identity._RECORD_TTL_SECONDS + 1
+
+    me = _resolve_by_email(ws, manager, lena, UPN)
+
+    assert _re_reads(ws, LIVIA) == 1
+    assert role_matches(_role([SHARED]), set(), normalize_email(me.email)) is False
+    # and isn't retried before the TTL passes again
+    _resolve_by_email(ws, manager, lena, UPN)
+    assert _re_reads(ws, LIVIA) == 1

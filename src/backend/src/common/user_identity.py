@@ -15,18 +15,18 @@ of the same user. Two rules keep distinct users apart:
 - A user's set is replaced on each resolution, so identifiers the workspace
   no longer lists stop matching.
 
-Ambiguity is re-evaluated whenever a user's identifiers change: once SCIM
-drops the identifier from one of the two users and that user is resolved
-again, it belongs to the other user alone and expands again. A user's record
-also lapses when they aren't resolved again within ``_RECORD_TTL_SECONDS``
-(the TTL of the directory cache), so a claim of a user who no longer signs
-in can't keep another user's identifier ambiguous until a restart. Every
-request resolves its caller first, so the caller's own record is always
-fresh when it is matched.
+Ambiguity is re-evaluated whenever a user's identifiers change, and only on
+positive evidence. Once SCIM drops the identifier from one of the two users
+and that user is resolved again (or SCIM no longer knows them), it belongs
+to the other user alone and expands again. A holder that isn't resolved
+again is not assumed to have dropped it: when another holder is resolved,
+``stale_conflicting_users`` names the holders not resolved within
+``_RECORD_TTL_SECONDS`` (the TTL of the directory cache) so the caller can
+re-read them from SCIM, at most once per TTL each. Until then the identifier
+stays ambiguous: a lapse or an eviction never hands it to the other holder.
 
 The registry is per process and bounded. A user who has not been resolved in
-this process yet (or not within the TTL) is matched by the given email alone,
-as before.
+this process yet is matched by the given email alone, as before.
 """
 
 import threading
@@ -41,10 +41,15 @@ _RECORD_TTL_SECONDS = 5 * 60
 _now = time.monotonic
 
 _lock = threading.Lock()
-# SCIM user id -> (identifiers that user was last resolved with, expiry), oldest first
+# SCIM user id -> (identifiers that user was last resolved with, when), oldest first
 _by_user: "OrderedDict[str, tuple[frozenset[str], float]]" = OrderedDict()
-# identifier -> SCIM user ids currently carrying it; ambiguous when more than one
+# identifier -> SCIM user ids carrying it; ambiguous when more than one
 _claims: dict[str, set[str]] = {}
+# Users evicted from _by_user while sharing identifiers: their shared claims
+# stay (fail closed) until SCIM says otherwise. Only users with a conflict land here.
+_tombstones: dict[str, frozenset[str]] = {}
+# SCIM user id -> when stale_conflicting_users last named it (one re-read per TTL)
+_rechecked: dict[str, float] = {}
 
 
 def _norm(value: str | None) -> str | None:
@@ -61,14 +66,9 @@ def _release(user_key: str, identifiers: Iterable[str]) -> None:
             del _claims[ident]
 
 
-def _expire(now: float) -> None:
-    """Drop the records not refreshed within the TTL (oldest first; call with the lock)."""
-    while _by_user:
-        key, (ids, expires_at) = next(iter(_by_user.items()))
-        if expires_at > now:
-            break
-        del _by_user[key]
-        _release(key, ids)
+def _held(user_key: str) -> frozenset[str]:
+    record = _by_user.get(user_key)
+    return record[0] if record else _tombstones.get(user_key, frozenset())
 
 
 def _owner(ident: str) -> str | None:
@@ -82,34 +82,79 @@ def _owner(ident: str) -> str | None:
 def register_user_identifiers(user_key: str | None, identifiers: Iterable[str | None]) -> None:
     """Record ``identifiers`` as the current identifiers of the SCIM user ``user_key``.
 
-    Replaces what was recorded for that user and restarts its TTL. An
-    identifier another user also carries is ambiguous and is not expanded for
-    either user, until one of them no longer carries it.
+    Replaces what was recorded for that user. An identifier another user also
+    carries is ambiguous and is not expanded for either user, until one of
+    them is resolved again without it.
     """
     if not user_key:
         return
     key = str(user_key)
     ids = frozenset(n for n in (_norm(i) for i in identifiers) if n)
     with _lock:
-        now = _now()
-        _expire(now)
-        previous, _ = _by_user.pop(key, (frozenset(), 0.0))
+        previous = _held(key)
+        _by_user.pop(key, None)
+        _tombstones.pop(key, None)
         _release(key, previous - ids)
         if not ids:
             return
         for ident in ids:
             _claims.setdefault(ident, set()).add(key)
-        _by_user[key] = (ids, now + _RECORD_TTL_SECONDS)
+        _by_user[key] = (ids, _now())
         while len(_by_user) > _MAX_USERS:
             evicted_key, (evicted_ids, _) = _by_user.popitem(last=False)
-            _release(evicted_key, evicted_ids)
+            shared = frozenset(i for i in evicted_ids if len(_claims.get(i, ())) > 1)
+            _release(evicted_key, evicted_ids - shared)
+            if shared:
+                _tombstones[evicted_key] = shared
+
+
+def forget_user(user_key: str | None) -> None:
+    """SCIM no longer knows ``user_key``: drop every identifier they carried."""
+    if not user_key:
+        return
+    key = str(user_key)
+    with _lock:
+        _release(key, _held(key))
+        _by_user.pop(key, None)
+        _tombstones.pop(key, None)
+        _rechecked.pop(key, None)
+
+
+def stale_conflicting_users(user_key: str | None) -> list[str]:
+    """The other holders of ``user_key``'s shared identifiers worth re-reading from SCIM.
+
+    Those not resolved within the TTL (or evicted), each at most once per TTL.
+    Re-registering them with what SCIM lists now settles the conflict either way.
+    """
+    if not user_key:
+        return []
+    key = str(user_key)
+    with _lock:
+        now = _now()
+        for other, at in list(_rechecked.items()):
+            if now - at >= _RECORD_TTL_SECONDS:
+                del _rechecked[other]
+        others: set[str] = set()
+        for ident in _held(key):
+            holders = _claims.get(ident, set())
+            if len(holders) > 1:
+                others.update(holders - {key})
+        due = []
+        for other in sorted(others):
+            record = _by_user.get(other)
+            if record and now - record[1] < _RECORD_TTL_SECONDS:
+                continue
+            if other in _rechecked:
+                continue
+            _rechecked[other] = now
+            due.append(other)
+        return due
 
 
 def known_identifiers(*values: str | None) -> set[str]:
     """The given identifiers, normalized, plus the unambiguous identifiers of the same user."""
     result: set[str] = set()
     with _lock:
-        _expire(_now())
         for value in values:
             n = _norm(value)
             if not n:
@@ -118,8 +163,7 @@ def known_identifiers(*values: str | None) -> set[str]:
             owner = _owner(n)
             if owner is None:
                 continue
-            ids, _ = _by_user.get(owner, (frozenset(), 0.0))
-            result.update(ident for ident in ids if _owner(ident) == owner)
+            result.update(ident for ident in _held(owner) if _owner(ident) == owner)
     return result
 
 
@@ -128,3 +172,5 @@ def clear_user_identifiers() -> None:
     with _lock:
         _by_user.clear()
         _claims.clear()
+        _tombstones.clear()
+        _rechecked.clear()

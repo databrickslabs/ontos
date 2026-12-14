@@ -3414,14 +3414,14 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
             return f"{major}.{minor}.{patch + 1}"
 
     async def initiate_genie_space_creation(self, request: GenieSpaceRequest, user_info: UserInfo, db: Session):
-        """Initiates Genie Space creation for selected ODPS data products."""
+        """Initiates Genie Agent creation for selected ODPS data products."""
         if not self._notifications_manager:
-            logger.error("Cannot initiate Genie Space creation: NotificationsManager not configured.")
+            logger.error("Cannot initiate Genie Agent creation: NotificationsManager not configured.")
             raise RuntimeError("Notification system is not available.")
 
         user_email = user_info.email
         product_ids_str = ", ".join(request.product_ids)
-        logger.info(f"Initiating Genie Space for products: {product_ids_str} by {user_email}")
+        logger.info(f"Initiating Genie Agent for products: {product_ids_str} by {user_email}")
 
         # Send initial notification
         try:
@@ -3429,26 +3429,26 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
             await self._notifications_manager.create_user_notification(
                 db=db,
                 user_id=user_email,
-                title="Genie Space Creation Started",
-                description=f"Genie Space creation for Data Product(s) {product_ids_str} initiated. "
+                title="Genie Agent Creation Started",
+                description=f"Genie Agent creation for Data Product(s) {product_ids_str} initiated. "
                            "You will be notified when it's ready.",
                 type=NotificationType.INFO
             )
         except Exception as e:
-            logger.error(f"Failed to send initial Genie Space notification: {e}", exc_info=True)
+            logger.error(f"Failed to send initial Genie Agent notification: {e}", exc_info=True)
 
         # Schedule background task
         asyncio.create_task(self._create_genie_space_task(request.product_ids, user_email))
-        logger.info(f"Genie Space creation task scheduled for: {product_ids_str}")
+        logger.info(f"Genie Agent creation task scheduled for: {product_ids_str}")
 
     async def _create_genie_space_task(self, product_ids: List[str], user_email: str):
-        """Real Genie Space creation with Databricks API."""
-        logger.info(f"Starting Genie Space creation for products: {product_ids}")
+        """Real Genie Agent creation with Databricks API."""
+        logger.info(f"Starting Genie Agent creation for products: {product_ids}")
 
         # Get new database session for background task
         session_factory = get_session_factory()
         if not session_factory:
-            logger.error("Cannot create Genie Space: Database session factory not available.")
+            logger.error("Cannot create Genie Agent: Database session factory not available.")
             return
 
         try:
@@ -3459,7 +3459,7 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
 
                 if not datasets:
                     logger.warning("No datasets found in output ports")
-                    raise ValueError("No datasets found to add to Genie Space")
+                    raise ValueError("No datasets found to add to Genie Agent")
 
                 logger.info(f"Found {len(datasets)} datasets: {datasets}")
 
@@ -3492,17 +3492,17 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
                 )
                 logger.info(f"Formatted {len(instructions)} characters of metadata")
 
-                # Step 5: Create Genie Space via API
+                # Step 5: Create Genie Agent via API
                 space_name = f"Data Product Space ({len(products)} products)"
                 if len(products) == 1:
-                    space_name = f"{products[0].name} - Genie Space"
+                    space_name = f"{products[0].name} - Genie Agent"
 
-                logger.info(f"Creating Genie Space: {space_name}")
+                logger.info(f"Creating Genie Agent: {space_name}")
                 result = await genie_client.create_genie_space(
                     ws_client=self._ws_client,
                     name=space_name,
                     datasets=datasets,
-                    description=f"Genie Space for {len(products)} Data Product(s)",
+                    description=f"Genie Agent for {len(products)} Data Product(s)",
                     instructions=instructions
                 )
 
@@ -3520,7 +3520,7 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
                 genie_space_db = genie_space_repo.create(db, obj_in=genie_space_create)
                 db.commit()
 
-                logger.info(f"Genie Space persisted: {genie_space_db.id}")
+                logger.info(f"Genie Agent persisted: {genie_space_db.id}")
 
                 # Step 7: Send success notification
                 if self._notifications_manager:
@@ -3528,8 +3528,8 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
                     await self._notifications_manager.create_user_notification(
                         db=db,
                         user_id=user_email,
-                        title="Genie Space Ready",
-                        description=f"Your Genie Space '{space_name}' has been created with {len(datasets)} datasets.",
+                        title="Genie Agent Ready",
+                        description=f"Your Genie Agent '{space_name}' has been created with {len(datasets)} datasets.",
                         link=result['space_url'],
                         type=NotificationType.SUCCESS
                     )
@@ -3538,7 +3538,7 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
                     db.commit()
 
         except Exception as e:
-            logger.error(f"Failed to create Genie Space: {e}", exc_info=True)
+            logger.error(f"Failed to create Genie Agent: {e}", exc_info=True)
 
             # Send failure notification
             if self._notifications_manager:
@@ -3548,8 +3548,8 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
                         await self._notifications_manager.create_user_notification(
                             db=db,
                             user_id=user_email,
-                            title="Genie Space Creation Failed",
-                            description=f"Failed to create Genie Space: {str(e)}",
+                            title="Genie Agent Creation Failed",
+                            description=f"Failed to create Genie Agent: {str(e)}",
                             type=NotificationType.ERROR
                         )
                         db.commit()

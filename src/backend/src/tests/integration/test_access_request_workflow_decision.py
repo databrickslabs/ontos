@@ -396,6 +396,38 @@ class TestDecidedOutsideItsWorkflow:
         from src.common.timestamps import utc_now
         assert remind_overdue_approvals(db_session, utc_now() + timedelta(days=30)) == 0
 
+    def test_the_requester_cancelling_closes_the_workflow(
+        self, client, as_user, db_session, access_workflow,
+    ):
+        """Cancelled by the requester: nothing is left to approve (its approvals would only
+        be refused with access_request_already_decided), so My actions clears."""
+        from datetime import timedelta
+
+        from src.common.timestamps import utc_now
+        from src.controller.approval_timeouts_manager import remind_overdue_approvals
+        from src.db_models.notifications import NotificationDb
+
+        request_id = _request_access(client, as_user)
+        execution_id = _execution_of(db_session, access_workflow, request_id)
+        assert len(_open_approvals(db_session, execution_id)) == 1
+
+        as_user(RITA)
+        response = client.delete(f'/api/access-grants/requests/{request_id}')
+
+        assert response.status_code == 204, response.text
+        assert _my_request(db_session, request_id)['status'] == 'cancelled'
+        assert _status(db_session, execution_id) == 'cancelled'
+        [approval] = [
+            n for n in db_session.query(NotificationDb).filter_by(action_type='workflow_approval')
+            if json.loads(n.action_payload)['execution_id'] == execution_id
+        ]
+        payload = json.loads(approval.action_payload)
+        assert (payload['handled'], payload['decision'], payload['handled_by']) == (
+            True, 'cancelled', RITA[0])
+        # No denial notice, and no overdue reminder later
+        assert _denied_notices(db_session) == []
+        assert remind_overdue_approvals(db_session, utc_now() + timedelta(days=30)) == 0
+
     def test_one_workflow_deciding_closes_the_other(
         self, client, as_user, db_session, access_workflow,
     ):

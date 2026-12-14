@@ -137,6 +137,7 @@ class SearchDataProductsTool(BaseTool):
     """Search for data products via the shared, tokenized search index."""
 
     name = "search_data_products"
+    alternative_scopes = ("search:read",)  # #1871
     category = "data_products"
     description = (
         "Search data products by name, domain, description, tags or linked ontology "

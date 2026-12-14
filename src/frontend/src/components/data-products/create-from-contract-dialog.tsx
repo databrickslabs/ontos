@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import {
   Dialog,
   DialogContent,
@@ -21,6 +22,12 @@ import { Alert, AlertDescription } from '@/components/ui/alert';
 import { AlertCircle, Loader2, FileText } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 import { useApi } from '@/hooks/use-api';
+import { useDataProductTypes } from '@/hooks/use-data-product-types';
+import {
+  dataProductTypeLabel,
+  defaultDataProductTypeKey,
+  pickableDataProductTypes,
+} from '@/lib/data-product-types';
 
 interface CreateFromContractDialogProps {
   isOpen: boolean;
@@ -29,14 +36,6 @@ interface CreateFromContractDialogProps {
   contractName: string;
   onSuccess?: (productId: string) => void;
 }
-
-const PRODUCT_TYPES = [
-  { value: 'source', label: 'Source' },
-  { value: 'source-aligned', label: 'Source Aligned' },
-  { value: 'aggregate', label: 'Aggregate' },
-  { value: 'consumer-aligned', label: 'Consumer Aligned' },
-  { value: 'sink', label: 'Sink' },
-];
 
 const CreateFromContractDialog: React.FC<CreateFromContractDialogProps> = ({
   isOpen,
@@ -47,9 +46,16 @@ const CreateFromContractDialog: React.FC<CreateFromContractDialogProps> = ({
 }) => {
   const { post } = useApi();
   const { toast } = useToast();
+  const { t } = useTranslation(['data-products', 'common']);
+
+  const { types: productTypeList, loading: productTypesLoading } = useDataProductTypes(isOpen);
+  const productTypeOptions = pickableDataProductTypes(productTypeList);
 
   const [productName, setProductName] = useState('');
-  const [productType, setProductType] = useState<string>('source-aligned');
+  // The type the user picked; until they pick one, the default type is shown
+  // and sent. With neither, no type is sent (the backend then uses no type).
+  const [chosenProductType, setChosenProductType] = useState<string>('');
+  const productType = chosenProductType || defaultDataProductTypeKey(productTypeList) || '';
   const [version, setVersion] = useState('v1.0.0');
   const [outputPortName, setOutputPortName] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -58,17 +64,12 @@ const CreateFromContractDialog: React.FC<CreateFromContractDialogProps> = ({
   const handleSubmit = async () => {
     // Validation
     if (!productName.trim()) {
-      setError('Product name is required');
+      setError(t('data-products:createFromContract.errors.nameRequired'));
       return;
     }
 
     if (!version.trim()) {
-      setError('Version is required');
-      return;
-    }
-
-    if (!productType) {
-      setError('Product type is required');
+      setError(t('data-products:createFromContract.errors.versionRequired'));
       return;
     }
 
@@ -79,18 +80,26 @@ const CreateFromContractDialog: React.FC<CreateFromContractDialogProps> = ({
       const response = await post('/api/data-products/from-contract', {
         contract_id: contractId,
         product_name: productName.trim(),
-        product_type: productType,
+        product_type: productType || undefined,
         version: version.trim(),
         output_port_name: outputPortName.trim() || undefined,
       });
 
       if (response.error) {
-        throw new Error(response.error);
+        // A coded refusal (e.g. the type was deactivated meanwhile) in the user's language
+        throw new Error(
+          response.errorCode
+            ? t(`data-products:createFromContract.errors.${response.errorCode}`, {
+                ...(response.errorParams || {}),
+                defaultValue: response.error,
+              })
+            : response.error,
+        );
       }
 
       toast({
-        title: 'Product Created',
-        description: `Data Product "${productName}" created successfully from contract.`,
+        title: t('data-products:createFromContract.messages.productCreated'),
+        description: t('data-products:createFromContract.messages.productCreatedDesc', { productName }),
       });
 
       // Call success callback with product ID
@@ -103,10 +112,10 @@ const CreateFromContractDialog: React.FC<CreateFromContractDialogProps> = ({
       handleClose();
 
     } catch (e: any) {
-      setError(e.message || 'Failed to create product from contract');
+      setError(e.message || t('data-products:createFromContract.errors.createError'));
       toast({
-        title: 'Error',
-        description: e.message || 'Failed to create product from contract',
+        title: t('common:toast.error'),
+        description: e.message || t('data-products:createFromContract.errors.createError'),
         variant: 'destructive',
       });
     } finally {
@@ -116,7 +125,7 @@ const CreateFromContractDialog: React.FC<CreateFromContractDialogProps> = ({
 
   const handleClose = () => {
     setProductName('');
-    setProductType('source-aligned');
+    setChosenProductType('');
     setVersion('v1.0.0');
     setOutputPortName('');
     setError(null);
@@ -127,7 +136,7 @@ const CreateFromContractDialog: React.FC<CreateFromContractDialogProps> = ({
   React.useEffect(() => {
     if (isOpen) {
       setProductName('');
-      setProductType('source-aligned');
+      setChosenProductType('');
       setVersion('v1.0.0');
       setOutputPortName('');
       setError(null);
@@ -140,11 +149,10 @@ const CreateFromContractDialog: React.FC<CreateFromContractDialogProps> = ({
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <FileText className="h-5 w-5 text-primary" />
-            Create Data Product from Contract
+            {t('data-products:createFromContract.title')}
           </DialogTitle>
           <DialogDescription>
-            Create a new Data Product that uses this contract to govern one deliverable.
-            The product will inherit the contract's domain, owner team, and project.
+            {t('data-products:createFromContract.description')}
           </DialogDescription>
         </DialogHeader>
 
@@ -152,7 +160,7 @@ const CreateFromContractDialog: React.FC<CreateFromContractDialogProps> = ({
           {/* Contract Information */}
           <div className="p-3 bg-muted/50 rounded-lg border">
             <div className="flex items-center gap-2 text-sm text-muted-foreground">
-              <span className="font-medium">Contract:</span>
+              <span className="font-medium">{t('data-products:createFromContract.contractLabel')}</span>
               <span className="font-mono">{contractId}</span>
             </div>
             <div className="text-sm font-medium mt-1">{contractName}</div>
@@ -161,13 +169,13 @@ const CreateFromContractDialog: React.FC<CreateFromContractDialogProps> = ({
           {/* Product Name */}
           <div className="space-y-2">
             <Label htmlFor="product-name" className="text-sm font-medium">
-              Product Name *
+              {t('data-products:createFromContract.productNameLabel')}
             </Label>
             <Input
               id="product-name"
               value={productName}
               onChange={(e) => setProductName(e.target.value)}
-              placeholder="e.g., Customer Analytics Product"
+              placeholder={t('data-products:createFromContract.productNamePlaceholder')}
               disabled={submitting}
             />
           </div>
@@ -175,20 +183,20 @@ const CreateFromContractDialog: React.FC<CreateFromContractDialogProps> = ({
           {/* Product Type */}
           <div className="space-y-2">
             <Label htmlFor="product-type" className="text-sm font-medium">
-              Product Type *
+              {t('data-products:createFromContract.productTypeLabel')}
             </Label>
             <Select
-              value={productType}
-              onValueChange={setProductType}
-              disabled={submitting}
+              value={productType || undefined}
+              onValueChange={setChosenProductType}
+              disabled={submitting || productTypesLoading}
             >
               <SelectTrigger id="product-type">
-                <SelectValue placeholder="Select product type" />
+                <SelectValue placeholder={t('data-products:createFromContract.productTypePlaceholder')} />
               </SelectTrigger>
               <SelectContent>
-                {PRODUCT_TYPES.map((type) => (
-                  <SelectItem key={type.value} value={type.value}>
-                    {type.label}
+                {productTypeOptions.map((type) => (
+                  <SelectItem key={type.key} value={type.key}>
+                    {dataProductTypeLabel(type, t)}
                   </SelectItem>
                 ))}
               </SelectContent>
@@ -198,13 +206,13 @@ const CreateFromContractDialog: React.FC<CreateFromContractDialogProps> = ({
           {/* Version */}
           <div className="space-y-2">
             <Label htmlFor="version" className="text-sm font-medium">
-              Version *
+              {t('data-products:createFromContract.versionLabel')}
             </Label>
             <Input
               id="version"
               value={version}
               onChange={(e) => setVersion(e.target.value)}
-              placeholder="e.g., v1.0.0"
+              placeholder={t('data-products:createFromContract.versionPlaceholder')}
               disabled={submitting}
             />
           </div>
@@ -212,17 +220,17 @@ const CreateFromContractDialog: React.FC<CreateFromContractDialogProps> = ({
           {/* Output Port Name (Optional) */}
           <div className="space-y-2">
             <Label htmlFor="output-port-name" className="text-sm font-medium">
-              Deliverable Name (Optional)
+              {t('data-products:createFromContract.deliverableNameLabel')}
             </Label>
             <Input
               id="output-port-name"
               value={outputPortName}
               onChange={(e) => setOutputPortName(e.target.value)}
-              placeholder={`Defaults to: ${contractName}`}
+              placeholder={t('data-products:createFromContract.deliverableNamePlaceholder', { contractName })}
               disabled={submitting}
             />
             <div className="text-xs text-muted-foreground">
-              If not specified, the deliverable will use the contract name
+              {t('data-products:createFromContract.deliverableNameHint')}
             </div>
           </div>
 
@@ -237,14 +245,14 @@ const CreateFromContractDialog: React.FC<CreateFromContractDialogProps> = ({
 
         <DialogFooter className="gap-2 sm:gap-0">
           <Button variant="outline" onClick={handleClose} disabled={submitting}>
-            Cancel
+            {t('common:actions.cancel')}
           </Button>
           <Button
             onClick={handleSubmit}
             disabled={submitting || !productName.trim() || !version.trim()}
           >
             {submitting && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-            {submitting ? 'Creating...' : 'Create Product'}
+            {submitting ? t('data-products:createFromContract.creating') : t('data-products:createFromContract.createButton')}
           </Button>
         </DialogFooter>
       </DialogContent>

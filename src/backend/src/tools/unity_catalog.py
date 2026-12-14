@@ -7,8 +7,9 @@ catalogs, schemas, and their metadata.
 
 from typing import Any, Dict, List, Optional
 
+from src.common.features import FeatureAccessLevel
 from src.common.logging import get_logger
-from src.tools.base import BaseTool, ToolContext, ToolResult
+from src.tools.base import ANY_CALLER, BaseTool, ToolContext, ToolResult, tool_failure
 
 logger = get_logger(__name__)
 
@@ -26,6 +27,7 @@ class GetCurrentUserTool(BaseTool):
     parameters = {}
     required_params = []
     required_scope = "user:read"
+    required_permission = ANY_CALLER
     
     async def execute(self, ctx: ToolContext) -> ToolResult:
         """Get the current user's information from the workspace client."""
@@ -54,10 +56,9 @@ class GetCurrentUserTool(BaseTool):
             )
             
         except Exception as e:
-            logger.error(f"[get_current_user] FAILED: {type(e).__name__}: {e}", exc_info=True)
             return ToolResult(
                 success=False,
-                error=f"{type(e).__name__}: {str(e)}"
+                **tool_failure("get_current_user", e)
             )
 
 
@@ -82,6 +83,10 @@ class ListCatalogsTool(BaseTool):
     }
     required_params = []
     required_scope = "analytics:read"
+    # Same level as the Catalog Commander routes (GET /api/catalogs/...); the tool
+    # reads Unity Catalog as the user, so an API key alone is refused.
+    required_permission = ("catalog-commander", FeatureAccessLevel.READ_ONLY)
+    requires_user_identity = True
     
     async def execute(
         self,
@@ -141,10 +146,9 @@ class ListCatalogsTool(BaseTool):
             )
             
         except Exception as e:
-            logger.error(f"[list_catalogs] FAILED: {type(e).__name__}: {e}", exc_info=True)
             return ToolResult(
                 success=False,
-                error=f"{type(e).__name__}: {str(e)}"
+                **tool_failure("list_catalogs", e)
             )
 
 
@@ -166,6 +170,10 @@ class GetCatalogDetailsTool(BaseTool):
     }
     required_params = ["catalog_name"]
     required_scope = "analytics:read"
+    # Same level as the Catalog Commander routes (GET /api/catalogs/...); the tool
+    # reads Unity Catalog as the user, so an API key alone is refused.
+    required_permission = ("catalog-commander", FeatureAccessLevel.READ_ONLY)
+    requires_user_identity = True
     
     async def execute(
         self,
@@ -213,10 +221,9 @@ class GetCatalogDetailsTool(BaseTool):
             )
             
         except Exception as e:
-            logger.error(f"[get_catalog_details] FAILED for {catalog_name}: {type(e).__name__}: {e}", exc_info=True)
-            return ToolResult(
+                        return ToolResult(
                 success=False,
-                error=f"{type(e).__name__}: {str(e)}",
+                **tool_failure(f"get_catalog_details {catalog_name}", e),
                 data={"catalog_name": catalog_name}
             )
 
@@ -251,6 +258,10 @@ class ListSchemasTool(BaseTool):
     }
     required_params = ["catalog_name"]
     required_scope = "analytics:read"
+    # Same level as the Catalog Commander routes (GET /api/catalogs/...); the tool
+    # reads Unity Catalog as the user, so an API key alone is refused.
+    required_permission = ("catalog-commander", FeatureAccessLevel.READ_ONLY)
+    requires_user_identity = True
     
     async def execute(
         self,
@@ -328,10 +339,9 @@ class ListSchemasTool(BaseTool):
             )
             
         except Exception as e:
-            logger.error(f"[list_schemas] FAILED for {catalog_name}: {type(e).__name__}: {e}", exc_info=True)
-            return ToolResult(
+                        return ToolResult(
                 success=False,
-                error=f"{type(e).__name__}: {str(e)}",
+                **tool_failure(f"list_schemas {catalog_name}", e),
                 data={"catalog_name": catalog_name}
             )
 

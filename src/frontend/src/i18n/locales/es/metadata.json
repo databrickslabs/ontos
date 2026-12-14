@@ -106,14 +106,22 @@
     },
     "messages": {
       "deleteFailed": "Error al eliminar",
-      "uploadFailed": "Error al subir"
-    }
+      "uploadFailed": "Error al subir",
+      "volume_invalid": "«{{value}}» no indica un volumen de Unity Catalog. Usa /Volumes/<catalog>/<schema>/<volume>, <catalog>.<schema>.<volume> o el nombre de un volumen; un nombre simple necesita un catálogo y un esquema sin puntos, barras ni espacios. Pide a un administrador que lo corrija en Configuración > General.",
+      "volume_not_configured": "No hay un volumen configurado para los documentos. Pida a un administrador que configure uno en Configuración > General."
+    },
+    "importedFrom": "Importado de {{path}}"
   },
   "sharedAssets": {
     "selectDescription": "Seleccione un asset compartido para adjuntar a esta entidad",
     "noSharedNotes": "No hay notas compartidas disponibles",
     "noSharedLinks": "No hay enlaces compartidos disponibles",
-    "noSharedDocuments": "No hay documentos compartidos disponibles"
+    "noSharedDocuments": "No hay documentos compartidos disponibles",
+    "loading": "Cargando assets compartidos...",
+    "attach": "Adjuntar",
+    "levelInfo": "Nivel: {{level}}",
+    "inheritable": "Heredable",
+    "notInheritable": "No heredable"
   },
   "messages": {
     "loadFailed": "Error al cargar metadatos",
@@ -121,17 +129,211 @@
     "attachFailed": "Error al adjuntar asset compartido"
   },
   "tags": {
-    "title": "Tags",
-    "description": "Apply governance tags to this object.",
-    "edit": "Edit tags",
-    "refresh": "Refresh",
-    "placeholder": "Search and select tags...",
-    "save": "Save",
-    "cancel": "Cancel",
-    "noTags": "No tags applied.",
+    "title": "Etiquetas",
+    "description": "Aplica etiquetas de gobernanza a este objeto.",
+    "edit": "Editar etiquetas",
+    "refresh": "Actualizar",
+    "placeholder": "Buscar y seleccionar etiquetas...",
+    "save": "Guardar",
+    "cancel": "Cancelar",
+    "noTags": "No hay etiquetas aplicadas.",
     "messages": {
-      "saveSuccess": "Tags updated",
-      "saveFailed": "Failed to update tags"
+      "saveSuccess": "Etiquetas actualizadas",
+      "saveFailed": "No se pudieron actualizar las etiquetas"
+    }
+  },
+  "costs": {
+    "title": "Gestión de costes",
+    "total": "Total",
+    "breakdown": "Desglose",
+    "noItems": "No hay elementos",
+    "addExpense": "Añadir gasto",
+    "editExpense": "Editar gasto",
+    "loading": "Cargando",
+    "noItemsForMonth": "No hay elementos de coste para este mes.",
+    "donutAria": "Desglose de costes",
+    "table": {
+      "title": "Título",
+      "center": "Centro",
+      "monthRange": "Rango de meses",
+      "amountMonth": "Importe/mes"
+    },
+    "form": {
+      "title": "Título",
+      "center": "Centro",
+      "customCenter": "Centro personalizado",
+      "amountCents": "Importe (céntimos)",
+      "currency": "Moneda",
+      "startMonth": "Mes de inicio (AAAA-MM)",
+      "endMonth": "Mes de fin (AAAA-MM)",
+      "monthPlaceholder": "AAAA-MM"
+    },
+    "validation": {
+      "required": "Obligatorio"
+    },
+    "messages": {
+      "loadFailed": "Error al cargar los costes",
+      "missingFields": "Faltan campos obligatorios",
+      "missingFieldsDescription": "Rellena todos los campos obligatorios.",
+      "added": "Coste añadido",
+      "updated": "Coste actualizado",
+      "deleted": "Coste eliminado",
+      "deleteFailed": "Error al eliminar",
+      "saveFailed": "Error al guardar",
+      "requestFailed": "No se pudo completar la solicitud.",
+      "validationFailed": "Comprueba los valores introducidos e inténtalo de nuevo.",
+      "invalidResponse": "El servidor devolvió una respuesta no válida."
+    }
+  },
+  "quality": {
+    "title": "Calidad de datos",
+    "overallScore": "Puntuación general",
+    "byDimension": "Por dimensión",
+    "noMeasurements": "No hay mediciones",
+    "addMeasurement": "Añadir medición",
+    "editMeasurement": "Editar medición",
+    "lastMeasured": "Última medición {{date}}",
+    "loading": "Cargando",
+    "noMeasurementsRecorded": "No se han registrado mediciones de calidad.",
+    "gaugeAria": "Puntuación de calidad",
+    "table": {
+      "title": "Título",
+      "dimension": "Dimensión",
+      "source": "Origen",
+      "score": "Puntuación",
+      "measured": "Medido"
+    },
+    "form": {
+      "title": "Título",
+      "dimension": "Dimensión",
+      "source": "Origen",
+      "score": "Puntuación (%)",
+      "checksPassed": "Comprobaciones superadas",
+      "checksTotal": "Comprobaciones totales"
+    },
+    "validation": {
+      "required": "Obligatorio",
+      "range": "0-100"
+    },
+    "messages": {
+      "loadFailed": "Error al cargar los datos de calidad",
+      "missingFields": "Faltan campos obligatorios",
+      "added": "Medición añadida",
+      "updated": "Medición actualizada",
+      "deleted": "Medición eliminada",
+      "deleteFailed": "Error al eliminar",
+      "saveFailed": "Error al guardar"
+    }
+  },
+  "ratings": {
+    "title": "Valoraciones",
+    "youRated": "Has valorado: {{rating}}★",
+    "updateYourRating": "Actualizar tu valoración",
+    "rateThisItem": "Valorar este elemento",
+    "addReviewOptional": "Añadir una reseña (opcional)",
+    "reviewPlaceholder": "Comparte tu experiencia...",
+    "submitting": "Enviando...",
+    "submitRating": "Enviar valoración",
+    "labels": {
+      "poor": "Deficiente",
+      "fair": "Aceptable",
+      "good": "Buena",
+      "veryGood": "Muy buena",
+      "excellent": "Excelente"
+    }
+  },
+  "info": {
+    "entityInformation": "Información de la entidad",
+    "subscribed": "Suscrito",
+    "tableOfContents": "Tabla de contenidos",
+    "noNotesAvailable": "No hay notas disponibles.",
+    "noLinks": "No hay enlaces.",
+    "inherited": "Heredado",
+    "shared": "Compartido",
+    "ratingsAndReviews": "Valoraciones y reseñas",
+    "loadingRatings": "Cargando valoraciones...",
+    "yourRating": "Tu valoración",
+    "addReviewPlaceholder": "Añade una reseña (opcional)...",
+    "goToDetails": "Ir a los detalles",
+    "alreadySubscribed": "Ya estás suscrito",
+    "subscribe": "Suscribirse"
+  },
+  "markdownImport": {
+    "open": "Importar Markdown",
+    "title": "Importar Markdown desde un volumen",
+    "description": "Importa los archivos .md de una carpeta de un volumen de Unity Catalog (y sus subcarpetas) como documentos de los dominios, activos y conceptos que nombra su front matter. Al volver a ejecutarlo, solo se actualizan los archivos que cambiaron.",
+    "pathLabel": "Carpeta o archivo del volumen",
+    "frontMatterHint": "Cada archivo se vincula mediante su front matter: domain:, assets: y concepts:, por nombre, id o FQN. Los archivos sin un destino conocido aparecen como no vinculados; los términos de glosario quedan como texto del documento.",
+    "submit": "Importar",
+    "importing": "Importando…",
+    "close": "Cerrar",
+    "summary": {
+      "added": "Añadidos: {{count}}",
+      "updated": "Actualizados: {{count}}",
+      "unchanged": "Sin cambios: {{count}}",
+      "unlinked": "No vinculados: {{count}}",
+      "failed": "Con error: {{count}}",
+      "removed": "Quitados: {{count}}"
+    },
+    "status": {
+      "added": "Añadido",
+      "updated": "Actualizado",
+      "unchanged": "Sin cambios",
+      "unlinked": "No vinculado",
+      "failed": "Con error",
+      "removed": "Quitado"
+    },
+    "linkedTo": "Vinculado a: {{targets}}",
+    "removed": "Quitado de entidades que ya no nombra: {{count}}",
+    "noTargets": "El front matter no nombra ningún dominio, activo ni concepto.",
+    "noFiles": "No se encontraron archivos Markdown en esta ruta.",
+    "kinds": {
+      "domain": "Dominio",
+      "asset": "Activo",
+      "concept": "Concepto"
+    },
+    "unresolved": {
+      "notFound": "{{kind}} \"{{value}}\" no encontrado",
+      "ambiguous": "{{kind}} \"{{value}}\" coincide con varias entidades",
+      "forbidden": "{{kind}} \"{{value}}\": no puedes editar este tipo de entidad",
+      "lookupFailed": "No se pudo buscar {{kind}} \"{{value}}\"; se conservaron sus documentos"
+    },
+    "reasons": {
+      "too_large": "El archivo supera 1 MB.",
+      "not_utf8": "El archivo no es texto UTF-8.",
+      "front_matter_invalid": "El front matter no es un mapa YAML válido.",
+      "read_failed": "No se pudo leer el archivo.",
+      "gone": "El archivo ya no está en la carpeta: sus documentos se quitaron de {{count}} entidades.",
+      "not_text": "El archivo contiene caracteres NUL; no es texto.",
+      "import_error": "No se pudo importar el archivo; los demás sí se importaron.",
+      "too_many_targets": "El front matter nombra más de 50 entidades.",
+      "path_too_long": "La ruta del archivo es demasiado larga para importarlo."
+    },
+    "errors": {
+      "markdown_import_path_invalid": "\"{{path}}\" no es una ruta dentro de un volumen de Unity Catalog. Usa /Volumes/<catalog>/<schema>/<volume>/<folder>.",
+      "markdown_import_path_not_found": "No se encontró nada en \"{{path}}\".",
+      "markdown_import_access_denied": "No puedes leer \"{{path}}\". Solicita READ VOLUME en el volumen.",
+      "markdown_import_too_many_files": "\"{{path}}\" contiene más de {{max}} archivos Markdown. Importa una carpeta más pequeña.",
+      "failed": "La importación falló.",
+      "markdown_import_in_progress": "Hay otra importación de Markdown en curso. Inténtelo de nuevo cuando termine.",
+      "user_token_required": "Esta importación necesita tu token de usuario de Databricks, y la solicitud no lo tiene."
+    },
+    "warnings": {
+      "empty_folder": "No se encontraron archivos Markdown aquí, así que se conservaron los documentos importados antes desde esta carpeta."
+    },
+    "preview": "Vista previa",
+    "previewing": "Generando vista previa…",
+    "previewNote": "Solo vista previa: esto es lo que haría Importar. No se guardó nada."
+  },
+  "inherited": {
+    "title": "Heredado",
+    "description": "Metadatos de solo lectura heredados de los contratos y activos de esta entidad. Edítelos en su origen.",
+    "refresh": "Actualizar metadatos heredados",
+    "fromContract": "del contrato {{name}}",
+    "fromAsset": "del activo {{name}}",
+    "shared": "compartido",
+    "table": {
+      "source": "Origen"
     }
   }
 }

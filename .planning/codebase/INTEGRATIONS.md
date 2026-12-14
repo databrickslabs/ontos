@@ -5,7 +5,7 @@
 ## APIs & External Services
 
 **Databricks Workspace APIs:**
-- **Purpose:** Core access to Unity Catalog, workspaces, warehouses, jobs, genie spaces
+- **Purpose:** Core access to Unity Catalog, workspaces, warehouses, jobs, Genie Agents
 - SDK/Client: `databricks-sdk>=0.60.0` (Python)
 - Usage: `src/backend/src/common/workspace_client.py` provides cached `WorkspaceClient` singleton
 - Auth: Databricks Personal Access Token (`DATABRICKS_TOKEN` env var) or workspace OAuth
@@ -13,7 +13,7 @@
   - Unity Catalog: tables, schemas, catalogs, volumes, columns
   - Workspace: notebooks, files, jobs, workflows
   - SQL Warehouse: query execution
-  - Genie Spaces: space creation (`src/backend/src/common/genie_client.py`)
+  - Genie Agents: space creation (`src/backend/src/common/genie_client.py`)
 
 **Databricks SQL Warehouse:**
 - **Purpose:** Ad-hoc query execution for analytics, schema inspection, sample data

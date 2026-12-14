@@ -1,4 +1,5 @@
 import json
+from types import SimpleNamespace
 from typing import List, Optional
 from sqlalchemy.orm import Session
 from sqlalchemy.exc import IntegrityError
@@ -19,18 +20,74 @@ from src.models.teams import (
 from src.models.tags import AssignedTag, AssignedTagCreate
 from src.db_models.teams import TeamDb, TeamMemberDb
 from src.common.errors import ConflictError, NotFoundError
+from src.common.search_interfaces import SearchableAsset, SearchIndexItem
+from src.common.team_role_override import team_role_overrides
+from src.common.database import get_session_factory
 
 from src.common.logging import get_logger
 logger = get_logger(__name__)
 
 
-class TeamsManager:
+class InvalidMemberSetError(ValueError):
+    """A submitted team member set has blank or duplicate identifiers."""
+
+
+class TeamsManager(SearchableAsset):
     def __init__(self, tags_manager: Optional[TagsManager] = None):
         self.team_repo = team_repo
         self.team_member_repo = team_member_repo
         self.domain_repo = data_domain_repo
         self.tags_manager = tags_manager or TagsManager()
         logger.debug("TeamsManager initialized.")
+
+    # --- SearchableAsset Implementation ---
+    def _build_search_index_item(self, team: TeamDb) -> Optional[SearchIndexItem]:
+        """Build a SearchIndexItem from a Team DB model."""
+        if not getattr(team, 'id', None) or not getattr(team, 'name', None):
+            return None
+        return SearchIndexItem(
+            id=f"team::{team.id}",
+            type="team",
+            feature_id="teams",
+            # Display title first, like projects. A field named "title" always resolves
+            # to item.title in both search backends, so keeping the display title in
+            # extra_data["title"] left it unsearchable; the slug-ish name goes there instead.
+            title=getattr(team, 'title', None) or team.name,
+            description=getattr(team, 'description', '') or "",
+            link=f"/teams/{team.id}",
+            tags=[],
+            extra_data={"name": team.name},
+        )
+
+    def _update_search_index(self, team: TeamDb) -> None:
+        """Build + upsert the search-index item for a team (keeps global search fresh on
+        every create/update, not just at startup; #919 review)."""
+        try:
+            item = self._build_search_index_item(team)
+            if item:
+                self._notify_index_upsert(item)
+        except Exception as e:
+            logger.debug(f"Failed to upsert team {getattr(team, 'id', '?')} in search index: {e}")
+
+    def get_search_index_items(self) -> List[SearchIndexItem]:
+        """Fetch teams and map them to SearchIndexItem format for global search."""
+        logger.info("Fetching teams for search indexing...")
+        items: List[SearchIndexItem] = []
+        try:
+            session_factory = get_session_factory()
+            if not session_factory:
+                logger.warning("Session factory not available; cannot index teams.")
+                return []
+            with session_factory() as db:
+                for team in self.team_repo.get_multi_with_members(db, limit=10000):
+                    item = self._build_search_index_item(team)
+                    if item:
+                        items.append(item)
+            logger.info(f"Prepared {len(items)} teams for search index.")
+            return items
+        except Exception as e:
+            logger.error(f"Error fetching or mapping teams for search: {e}", exc_info=True)
+            return []
 
     def _serialize_list_fields(self, data: dict) -> dict:
         """Helper to serialize list fields to JSON strings for database storage."""
@@ -114,7 +171,7 @@ class TeamsManager:
             return None
         try:
             # Get all domains and find by name
-            domains = self.domain_repo.get_multi(db, limit=1000)
+            domains = self.domain_repo.get_multi(db)
             for domain in domains:
                 if domain.name == domain_name:
                     return domain.id
@@ -189,6 +246,8 @@ class TeamsManager:
                     )
 
             logger.info(f"Successfully created team '{db_team.name}' with id: {db_team.id}")
+            # Index the new team so global search finds it before the next full rebuild (#919 review).
+            self._update_search_index(db_team)
             return self._convert_db_to_read_model(db_team, db)
         except IntegrityError as e:
             db.rollback()
@@ -213,7 +272,7 @@ class TeamsManager:
         self,
         db: Session,
         skip: int = 0,
-        limit: int = 100,
+        limit: Optional[int] = None,
         domain_id: Optional[str] = None,
         domain_ids: Optional[List[str]] = None,
     ) -> List[TeamRead]:
@@ -230,7 +289,7 @@ class TeamsManager:
         """Gets a summary list of teams for dropdowns/selection."""
         logger.debug(f"Fetching teams summary for domain_id={domain_id}, domain_ids={domain_ids}")
         db_teams = self.team_repo.get_multi_with_members(
-            db, limit=1000, domain_id=domain_id, domain_ids=domain_ids
+            db, domain_id=domain_id, domain_ids=domain_ids
         )
         domains_map = entity_domain_repo.get_domains_for_entities(
             db, entity_type="team", entity_ids=[t.id for t in db_teams]
@@ -253,6 +312,39 @@ class TeamsManager:
         """Gets all teams where a user is a member (either directly or via group)."""
         db_teams = self.team_repo.get_teams_for_user(db, user_identifier, user_groups)
         return self._convert_many_to_read_models(db, db_teams)
+
+    def get_team_rows_for_user(
+        self, db: Session, user_identifier: str, user_groups: Optional[List[str]] = None
+    ) -> List[TeamDb]:
+        """Team rows (members loaded) where the user is a member directly or via a group.
+
+        For permission resolution, which only reads the members' role overrides: no
+        read-model conversion, so no per-team tag or domain queries.
+        """
+        return self.team_repo.get_teams_for_user(db, user_identifier, user_groups)
+
+    def group_role_override_entries(self, db: Session) -> List[tuple]:
+        """``(team name, group, role)`` for every group entry that carries a role override."""
+        return self._role_override_entries(db, "group")
+
+    def user_role_override_entries_without_email(self, db: Session) -> List[tuple]:
+        """``(team name, identifier, role)`` for user entries with an override whose identifier has no ``@``.
+
+        Usually a group saved as a user entry. Since entries match by type (#1245),
+        such an entry applies only to a user with that exact identifier.
+        """
+        return [e for e in self._role_override_entries(db, "user") if "@" not in (e[1] or "")]
+
+    def _role_override_entries(self, db: Session, member_type: str) -> List[tuple]:
+        rows = (
+            db.query(TeamDb.name, TeamMemberDb.member_identifier, TeamMemberDb.app_role_override)
+            .join(TeamMemberDb, TeamMemberDb.team_id == TeamDb.id)
+            .filter(TeamMemberDb.member_type == member_type)
+            .filter(TeamMemberDb.app_role_override.isnot(None))
+            .order_by(TeamDb.name, TeamMemberDb.member_identifier)
+            .all()
+        )
+        return [(name, ident, role.strip()) for name, ident, role in rows if (role or "").strip()]
 
     def update_team(self, db: Session, team_id: str, team_in: TeamUpdate, current_user_id: str) -> Optional[TeamRead]:
         """Updates an existing team."""
@@ -307,6 +399,8 @@ class TeamsManager:
                 )
 
             logger.info(f"Successfully updated team '{updated_db_team.name}' (id: {team_id})")
+            # Re-index so renames/description edits don't stay stale in global search (#919 review).
+            self._update_search_index(updated_db_team)
             return self._convert_db_to_read_model(updated_db_team, db)
         except IntegrityError as e:
             db.rollback()
@@ -333,6 +427,8 @@ class TeamsManager:
             entity_domain_repo.remove_all_for_entity(db, entity_type="team", entity_id=team_id)
             self.team_repo.remove(db=db, id=team_id)
             logger.info(f"Successfully deleted team '{read_model.name}' (id: {team_id})")
+            # Remove from the global search index so a deleted team isn't still findable (#919 review).
+            self._notify_index_remove(f"team::{team_id}")
             return read_model
         except Exception as e:
             db.rollback()
@@ -349,11 +445,13 @@ class TeamsManager:
         if not db_team:
             raise NotFoundError(f"Team with id '{team_id}' not found.")
 
-        # Check if member already exists
-        existing_member = self.team_member_repo.get_by_team_and_member(
-            db, team_id=team_id, member_identifier=member_in.member_identifier
-        )
-        if existing_member:
+        # Check if member already exists (identifiers match ignoring case, like the
+        # member set replace and the team lookup)
+        key = (member_in.member_identifier or "").strip().lower()
+        if any(
+            (m.member_identifier or "").strip().lower() == key
+            for m in self.team_member_repo.get_members_by_team(db, team_id)
+        ):
             raise ConflictError(f"Member '{member_in.member_identifier}' is already in team '{db_team.name}'.")
 
         db_obj_data = member_in.model_dump()
@@ -417,6 +515,113 @@ class TeamsManager:
         """Gets all members of a team."""
         db_members = self.team_member_repo.get_members_by_team(db, team_id)
         return [TeamMemberRead.model_validate(member) for member in db_members]
+
+    @staticmethod
+    def validate_member_set(members_in: List[TeamMemberCreate]) -> List[TeamMemberCreate]:
+        """Trim identifiers and overrides; reject blanks and case-insensitive duplicates."""
+        cleaned: List[TeamMemberCreate] = []
+        seen = set()
+        for member in members_in:
+            identifier = member.member_identifier.strip()
+            if not identifier:
+                raise InvalidMemberSetError("Member identifier must not be empty.")
+            if identifier.lower() in seen:
+                raise InvalidMemberSetError(f"Member '{identifier}' is listed more than once.")
+            seen.add(identifier.lower())
+            cleaned.append(member.model_copy(update={
+                "member_identifier": identifier,
+                "app_role_override": (member.app_role_override or "").strip() or None,
+            }))
+        return cleaned
+
+    def current_member_set(self, db: Session, team_id: str) -> List[TeamMemberCreate]:
+        return [
+            TeamMemberCreate(
+                member_type=m.member_type,
+                member_identifier=m.member_identifier,
+                app_role_override=m.app_role_override,
+            )
+            for m in self.team_member_repo.get_members_by_team(db, team_id)
+        ]
+
+    def replace_team_members(
+        self, db: Session, team_id: str, members_in: List[TeamMemberCreate], current_user_id: str
+    ) -> List[TeamMemberRead]:
+        """Make the team's members exactly ``members_in``, touching only rows that changed.
+
+        Identifiers match case-insensitively, like the membership lookup used for authorization.
+        Flushes but does not commit, so the caller applies the whole set in one transaction.
+        """
+        db_team = self.team_repo.get(db, team_id)
+        if not db_team:
+            raise NotFoundError(f"Team with id '{team_id}' not found.")
+
+        desired = {m.member_identifier.lower(): m for m in self.validate_member_set(members_in)}
+        existing: dict = {}
+        for db_member in self.team_member_repo.get_members_by_team(db, team_id):
+            key = db_member.member_identifier.lower()
+            if key in existing:
+                # No unique constraint on (team_id, member_identifier); collapse duplicates so the
+                # resulting set is exact and a stale override can't linger on a twin row.
+                db.delete(db_member)
+            else:
+                existing[key] = db_member
+
+        for key, db_member in existing.items():
+            if key not in desired:
+                db.delete(db_member)
+
+        for key, member in desired.items():
+            db_member = existing.get(key)
+            if db_member is None:
+                db.add(TeamMemberDb(
+                    team_id=team_id,
+                    member_type=member.member_type.value,
+                    member_identifier=member.member_identifier,
+                    app_role_override=member.app_role_override,
+                    added_by=current_user_id,
+                ))
+                continue
+            db_member.member_identifier = member.member_identifier
+            db_member.member_type = member.member_type.value
+            db_member.app_role_override = member.app_role_override
+
+        db.flush()
+        logger.info(
+            "Replaced members of team '%s': %d added, %d removed, %d kept",
+            db_team.name,
+            len(desired.keys() - existing.keys()),
+            len(existing.keys() - desired.keys()),
+            len(desired.keys() & existing.keys()),
+        )
+        return self.get_team_members(db, team_id)
+
+    def team_roles_with_members(
+        self,
+        db: Session,
+        team_id: str,
+        members: List[TeamMemberCreate],
+        user_identifier: str,
+        user_groups: Optional[List[str]] = None,
+    ) -> List[str]:
+        """The team role overrides that would apply to the user if ``team_id`` had ``members``.
+
+        Mirrors request authorization (``lookup_user_team_roles``): the teams the user
+        belongs to directly or through a group, with ``team_id``'s members swapped in
+        (or added, when the user isn't in it yet).
+        """
+        groups = list(user_groups or [])
+        teams = []
+        replaced = False
+        for team in self.team_repo.get_teams_for_user(db, user_identifier, groups):
+            if team.id == team_id:
+                replaced = True
+                teams.append(SimpleNamespace(members=members))
+            else:
+                teams.append(team)
+        if not replaced:
+            teams.append(SimpleNamespace(members=members))
+        return team_role_overrides(teams, user_identifier, groups)
 
 
 

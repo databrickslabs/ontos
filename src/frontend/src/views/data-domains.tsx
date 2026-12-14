@@ -1,6 +1,9 @@
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import { ColumnDef } from '@tanstack/react-table';
-import { MoreHorizontal, PlusCircle, AlertCircle, BoxSelect, TableIcon, WorkflowIcon, Loader2, ChevronDown, Eye } from 'lucide-react';
+import {
+  MoreHorizontal, PlusCircle, AlertCircle, BoxSelect, TableIcon, WorkflowIcon, Loader2, ChevronDown,
+  Eye, RefreshCw, FileText,
+} from 'lucide-react';
 import { ListViewSkeleton } from '@/components/common/list-view-skeleton';
 import { Button } from "@/components/ui/button";
 import { DataTable } from "@/components/ui/data-table";
@@ -28,6 +31,7 @@ import { ViewModeToggle } from '@/components/common/view-mode-toggle';
 import { useProjectContext } from '@/stores/project-store';
 import { useTranslation } from 'react-i18next';
 import EntityInfoDialog from '@/components/metadata/entity-info-dialog';
+import MarkdownImportDialog from '@/components/metadata/markdown-import-dialog';
 
 // Placeholder for Graph View
 // const DataDomainGraphViewPlaceholder = () => (
@@ -60,6 +64,7 @@ export default function DataDomainsView() {
   const [viewMode, setViewMode] = useState<'table' | 'graph'>('table');
   const [previewDomainId, setPreviewDomainId] = useState<string | null>(null);
   const [previewDomainTitle, setPreviewDomainTitle] = useState('');
+  const [isMarkdownImportOpen, setIsMarkdownImportOpen] = useState(false);
 
   const { get: apiGet, delete: apiDelete, loading: apiIsLoading } = useApi();
   const { toast } = useToast();
@@ -67,7 +72,7 @@ export default function DataDomainsView() {
   const { pathname } = useLocation();
   const { hasPermission, isLoading: permissionsLoading } = usePermissions();
   const { currentProject, hasProjectContext } = useProjectContext();
-  const { t } = useTranslation(['data-domains', 'common']);
+  const { t } = useTranslation(['data-domains', 'common', 'metadata']);
 
   const featureId = 'data-domains';
   const canRead = !permissionsLoading && hasPermission(featureId, FeatureAccessLevel.READ_ONLY);
@@ -97,7 +102,7 @@ export default function DataDomainsView() {
         toast({ variant: "destructive", title: t('messages.errorFetchingDomains'), description: response.error });
       }
     } catch (err: any) {
-      setComponentError(err.message || 'Failed to load data domains');
+      setComponentError(err.message || t('messages.failedLoadDomains'));
       setDomains([]);
       toast({ variant: "destructive", title: t('messages.errorFetchingDomains'), description: err.message });
     }
@@ -161,13 +166,13 @@ export default function DataDomainsView() {
                 errorMessage = (detail as { message: string }).message;
             }
         }
-        throw new Error(errorMessage || 'Failed to delete domain.');
+        throw new Error(errorMessage || t('messages.failedDeleteDomain'));
       }
       toast({ title: t('messages.domainDeleted'), description: t('messages.domainDeletedSuccess') });
       fetchDataDomains();
     } catch (err: any) {
-       toast({ variant: "destructive", title: t('messages.errorDeletingDomain'), description: err.message || 'Failed to delete domain.' });
-       setComponentError(err.message || 'Failed to delete domain.');
+       toast({ variant: "destructive", title: t('messages.errorDeletingDomain'), description: err.message || t('messages.failedDeleteDomain') });
+       setComponentError(err.message || t('messages.failedDeleteDomain'));
     } finally {
        setIsDeleteDialogOpen(false);
        setDeletingDomainId(null);
@@ -272,7 +277,7 @@ export default function DataDomainsView() {
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <Button variant="ghost" className="h-8 w-8 p-0">
-                <span className="sr-only">Open menu</span>
+                <span className="sr-only">{t('openMenu')}</span>
                 <MoreHorizontal className="h-4 w-4" />
               </Button>
             </DropdownMenuTrigger>
@@ -282,7 +287,7 @@ export default function DataDomainsView() {
                 {t('viewDetails')}
               </DropdownMenuItem>
               <DropdownMenuItem onClick={() => { setPreviewDomainId(domain.id ?? null); setPreviewDomainTitle(domain.name ?? ''); }}>
-                <Eye className="mr-2 h-4 w-4" /> Preview metadata
+                <Eye className="mr-2 h-4 w-4" /> {t('previewMetadata')}
               </DropdownMenuItem>
               <DropdownMenuItem onClick={() => handleOpenEditDialog(domain)} disabled={!canWrite}>
                 {t('editDomain')}
@@ -345,9 +350,28 @@ export default function DataDomainsView() {
                 searchColumn="name"
                 storageKey="data-domains-sort"
                 toolbarActions={
-                  <Button onClick={handleOpenCreateDialog} disabled={!canWrite || permissionsLoading || apiIsLoading} className="h-9">
-                    <PlusCircle className="mr-2 h-4 w-4" /> {t('addNewDomain')}
-                  </Button>
+                  <div className="flex items-center gap-2">
+                    <Button
+                      variant="outline"
+                      onClick={() => navigate('/domain-sync')}
+                      disabled={permissionsLoading || apiIsLoading}
+                      className="h-9"
+                    >
+                      <RefreshCw className="mr-2 h-4 w-4" /> {t('syncWithUC', 'Sync with Unity Catalog')}
+                    </Button>
+                    {canWrite && (
+                      <Button
+                        variant="outline"
+                        onClick={() => setIsMarkdownImportOpen(true)}
+                        className="h-9"
+                      >
+                        <FileText className="mr-2 h-4 w-4" /> {t('metadata:markdownImport.open')}
+                      </Button>
+                    )}
+                    <Button onClick={handleOpenCreateDialog} disabled={!canWrite || permissionsLoading || apiIsLoading} className="h-9">
+                      <PlusCircle className="mr-2 h-4 w-4" /> {t('addNewDomain')}
+                    </Button>
+                  </div>
                 }
               />
               <DataDomainFormDialog
@@ -363,6 +387,8 @@ export default function DataDomainsView() {
           )}
         </div>
       )}
+
+      <MarkdownImportDialog open={isMarkdownImportOpen} onOpenChange={setIsMarkdownImportOpen} />
 
       <EntityInfoDialog
         entityType="data_domain"
@@ -382,20 +408,20 @@ export default function DataDomainsView() {
           </AlertDialogHeader>
           {deletionImpact && !deletionImpact.deletable && (
             <div className="rounded-md border border-red-300 bg-red-50 dark:bg-red-950/30 p-3 text-sm text-red-800 dark:text-red-300">
-              <p className="font-medium">This domain can't be deleted.</p>
+              <p className="font-medium">{t('deleteDialog.cannotDelete')}</p>
               <p className="mt-1">
-                It is the primary domain for {deletionImpact.primary_assignments.length} entity assignment(s):
+                {t('deleteDialog.primaryForAssignments', { count: deletionImpact.primary_assignments.length })}
               </p>
               <ul className="mt-1 list-disc list-inside">
                 {Object.entries(deletionImpact.assignment_counts)
                   .filter(([, counts]) => counts.primary > 0)
                   .map(([entityType, counts]) => (
                     <li key={entityType}>
-                      {counts.primary} {entityType.replace(/_/g, ' ')}(s)
+                      {t('deleteDialog.assignmentCount', { count: counts.primary, type: entityType.replace(/_/g, ' ') })}
                     </li>
                   ))}
               </ul>
-              <p className="mt-1">Reassign those to a different primary domain first.</p>
+              <p className="mt-1">{t('deleteDialog.reassignFirst')}</p>
             </div>
           )}
           <AlertDialogFooter>

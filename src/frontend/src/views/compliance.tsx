@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -31,6 +31,10 @@ import {
   ListViewSkeleton,
   StatCardsSkeleton,
 } from '@/components/common/list-view-skeleton';
+import { complianceRunScoreText, complianceScoreColor } from '@/lib/compliance-run-warning';
+import { formatRuleWarning, type RuleWarning } from '@/lib/compliance-rule-warnings';
+import { complianceSaveErrorText } from '@/lib/compliance-save-error';
+import { LlmCheckTester } from '@/components/compliance/llm-check-tester';
 
 interface CompliancePolicy {
   id: string; // UUID
@@ -38,17 +42,18 @@ interface CompliancePolicy {
   description: string;
   failure_message?: string;  // Human-readable message shown when policy fails
   rule: string;
-  compliance: number;
+  compliance: number | null; // null: no recent run has a score
   history: number[];
   created_at: string;
   updated_at: string;
   is_active: boolean;
   severity: 'low' | 'medium' | 'high' | 'critical';
   category: string;
+  warnings?: RuleWarning[]; // returned by create/update when the rule cannot work as written
 }
 
 interface ComplianceStats {
-  overall_compliance: number;
+  overall_compliance: number | null; // null: no policy has a score
   active_policies: number;
   critical_issues: number;
 }
@@ -75,6 +80,7 @@ export default function Compliance() {
   const [selectedPolicy, setSelectedPolicy] = useState<CompliancePolicy | null>(null);
   const [isDialogOpen, setIsDialogOpen] = useState(false);
   const [componentError, setComponentError] = useState<string | null>(null);
+  const ruleRef = useRef<HTMLTextAreaElement>(null);
 
   const loadPolicies = useCallback(async () => {
     setComponentError(null);
@@ -93,11 +99,11 @@ export default function Compliance() {
       } else {
         setPolicies([]);
         setStats({ overall_compliance: 0, active_policies: 0, critical_issues: 0 });
-        throw new Error("No data received from compliance policies endpoint.");
+        throw new Error(t('compliance:errors.noDataReceived'));
       }
     } catch (error) {
       console.error('Error loading policies:', error);
-      const errorMessage = error instanceof Error ? error.message : "Failed to load compliance policies";
+      const errorMessage = error instanceof Error ? error.message : t('compliance:errors.loadPoliciesFailed');
       setComponentError(errorMessage);
       toast({
         title: t('compliance:errors.loadingPolicies'),
@@ -155,18 +161,26 @@ export default function Compliance() {
       }
       
       if (response.error || !response.data) {
-        throw new Error(response.error || 'Failed to save policy: No data returned');
+        throw new Error(
+          complianceSaveErrorText(t, response, t('compliance:errors.saveNoDataReturned')),
+        );
       }
       
-      toast({
-        title: t('common:toast.success'),
-        description: t('compliance:toast.policySaved', { name: response.data.name })
-      });
+      const warnings = response.data.warnings ?? [];
+      toast(warnings.length
+        ? {
+            title: t('compliance:toast.policySavedWithWarnings', { name: response.data.name }),
+            description: warnings.map((w) => formatRuleWarning(t, w)).join(' '),
+          }
+        : {
+            title: t('common:toast.success'),
+            description: t('compliance:toast.policySaved', { name: response.data.name })
+          });
       
       setIsDialogOpen(false);
       loadPolicies();
     } catch (err) {
-      const errorMessage = err instanceof Error ? err.message : "Failed to save policy";
+      const errorMessage = err instanceof Error ? err.message : t('compliance:errors.savePolicyFailed');
       setComponentError(errorMessage);
       toast({
         variant: "destructive",
@@ -192,7 +206,7 @@ export default function Compliance() {
       
       loadPolicies();
     } catch (err) {
-      const errorMessage = err instanceof Error ? err.message : "Failed to delete policy";
+      const errorMessage = err instanceof Error ? err.message : t('compliance:errors.deletePolicyFailed');
       setComponentError(errorMessage);
       toast({
         variant: "destructive",
@@ -216,11 +230,6 @@ export default function Compliance() {
     setIsDialogOpen(true);
   };
 
-  const getComplianceColor = (score: number) => {
-    if (score >= 90) return 'text-green-600 dark:text-green-400';
-    if (score >= 70) return 'text-yellow-600 dark:text-yellow-400';
-    return 'text-red-600 dark:text-red-400';
-  };
 
   const getSeverityBadge = (severity: string) => {
     const variants = {
@@ -260,8 +269,8 @@ export default function Compliance() {
       accessorKey: "compliance",
       header: t('common:labels.compliance'),
       cell: ({ row }) => (
-        <div className={`font-semibold ${getComplianceColor(row.getValue("compliance"))}`}>
-          {row.getValue("compliance")}%
+        <div className={`font-semibold ${complianceScoreColor(row.original.compliance)}`}>
+          {complianceRunScoreText(t, { score: row.original.compliance })}
         </div>
       ),
     },
@@ -328,7 +337,7 @@ export default function Compliance() {
 
       {componentError && (
          <div className="bg-red-100 border border-red-400 text-red-700 dark:bg-red-900/30 dark:border-red-800 dark:text-red-400 px-4 py-3 rounded relative mb-4" role="alert">
-           <strong className="font-bold">Error: </strong>
+           <strong className="font-bold">{t('common:states.error')}: </strong>
            <span className="block sm:inline">{componentError}</span>
          </div>
       )}
@@ -341,8 +350,10 @@ export default function Compliance() {
                 <CardTitle className="text-lg">{t('compliance:stats.overallCompliance')}</CardTitle>
               </CardHeader>
               <CardContent>
-                <div className={`text-3xl font-bold ${getComplianceColor(overallCompliance)}`}>
-                  {overallCompliance.toFixed(0)}%
+                <div className={`text-3xl font-bold ${complianceScoreColor(overallCompliance)}`}>
+                  {complianceRunScoreText(t, {
+                    score: overallCompliance === null ? null : Math.round(overallCompliance),
+                  })}
                 </div>
                 <p className="text-sm text-muted-foreground mt-2">{t('compliance:stats.acrossAllRules')}</p>
               </CardContent>
@@ -441,6 +452,7 @@ export default function Compliance() {
                   <Label htmlFor="rule">{t('compliance:form.ruleCode')}</Label>
                   <Textarea
                     id="rule"
+                    ref={ruleRef}
                     defaultValue={selectedPolicy?.rule}
                     className="font-mono text-sm"
                     rows={8}
@@ -448,6 +460,7 @@ export default function Compliance() {
                     placeholder={t('compliance:form.rulePlaceholder')}
                   />
                 </div>
+                <LlmCheckTester getRule={() => ruleRef.current?.value ?? ''} />
                 <div className="space-y-2">
                   <Label htmlFor="failure_message">{t('compliance:form.failureMessage')}</Label>
                   <Textarea

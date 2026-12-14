@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { ColumnDef, RowSelectionState, PaginationState } from '@tanstack/react-table';
 import {
@@ -22,6 +22,7 @@ import AssetImportExportDialog from '@/components/assets/asset-import-export-dia
 import { AssetDeleteDialog } from '@/components/assets/asset-delete-dialog';
 import { useTranslation } from 'react-i18next';
 import { useApi } from '@/hooks/use-api';
+import { usePersistentState } from '@/hooks/use-persistent-state';
 import { useToast } from '@/hooks/use-toast';
 import { RelativeDate } from '@/components/common/relative-date';
 import {
@@ -59,8 +60,16 @@ function getIconComponent(iconName?: string | null): React.ElementType {
   return ICON_MAP[iconName] || Box;
 }
 
+const ASSET_PAGE_SIZES = [10, 20, 30, 40, 50];
+const isStoredPagination = (v: unknown): v is PaginationState =>
+  typeof v === 'object' && v !== null &&
+  Number.isInteger((v as PaginationState).pageIndex) && (v as PaginationState).pageIndex >= 0 &&
+  ASSET_PAGE_SIZES.includes((v as PaginationState).pageSize);
+const isStoredString = (v: unknown): v is string => typeof v === 'string';
+
 export default function AssetExplorerView() {
   const [assetTypes, setAssetTypes] = useState<AssetTypeRead[]>([]);
+  const [assetTypesLoaded, setAssetTypesLoaded] = useState(false);
   const [assets, setAssets] = useState<AssetRead[]>([]);
   const [selectedTypeId, setSelectedTypeId] = useState<string | null>(null);
   const [isDeleteDialogOpen, setIsDeleteDialogOpen] = useState(false);
@@ -73,9 +82,9 @@ export default function AssetExplorerView() {
   const [isImportExportOpen, setIsImportExportOpen] = useState(false);
   const [rowSelection, setRowSelection] = useState<RowSelectionState>({});
   const [assetsTotal, setAssetsTotal] = useState(0);
-  const [pagination, setPagination] = useState<PaginationState>({ pageIndex: 0, pageSize: 10 });
-  const [nameFilter, setNameFilter] = useState('');
-  const [debouncedNameFilter, setDebouncedNameFilter] = useState('');
+  const [pagination, setPagination] = usePersistentState<PaginationState>('asset-explorer-pagination', { pageIndex: 0, pageSize: 10 }, isStoredPagination);
+  const [nameFilter, setNameFilter] = usePersistentState('asset-explorer-name-filter', '', isStoredString);
+  const [debouncedNameFilter, setDebouncedNameFilter] = useState(nameFilter);
   const [previewAssetId, setPreviewAssetId] = useState<string | null>(null);
   const [previewAssetTitle, setPreviewAssetTitle] = useState('');
 
@@ -83,7 +92,7 @@ export default function AssetExplorerView() {
   const [searchParams, setSearchParams] = useSearchParams();
   const { get: apiGet, delete: apiDelete, loading: apiIsLoading } = useApi();
   const { toast } = useToast();
-  const { i18n } = useTranslation();
+  const { t, i18n } = useTranslation(['assets', 'common']);
   const { hasPermission, isLoading: permissionsLoading } = usePermissions();
   const setStaticSegments = useBreadcrumbStore((state) => state.setStaticSegments);
   const setDynamicTitle = useBreadcrumbStore((state) => state.setDynamicTitle);
@@ -124,8 +133,10 @@ export default function AssetExplorerView() {
         }
       }
     } catch (err: any) {
-      setComponentError(err.message || 'Failed to load asset types');
-      toast({ variant: 'destructive', title: 'Error', description: err.message });
+      setComponentError(err.message || t('assets:explorer.loadTypesError'));
+      toast({ variant: 'destructive', title: t('common:states.error'), description: err.message });
+    } finally {
+      setAssetTypesLoaded(true);
     }
   }, [canRead, permissionsLoading, apiGet, toast, searchParams, selectedTypeId]);
 
@@ -136,7 +147,12 @@ export default function AssetExplorerView() {
     limit: number;
   }
 
+  // Only the latest request may set the table: an earlier, slower one (e.g.
+  // all assets, sent before ?type= was resolved) would overwrite it otherwise
+  const latestAssetsRequest = useRef(0);
   const fetchAssets = useCallback(async (typeId: string | null, page: PaginationState, nameSearch?: string) => {
+    const request = ++latestAssetsRequest.current;
+    const isLatest = () => request === latestAssetsRequest.current;
     setAssetsLoading(true);
     try {
       const skip = page.pageIndex * page.pageSize;
@@ -144,16 +160,18 @@ export default function AssetExplorerView() {
       if (typeId) params.set('asset_type_id', typeId);
       if (nameSearch) params.set('name', nameSearch);
       const response = await apiGet<PaginatedResponse>(`/api/assets?${params}`);
+      if (!isLatest()) return;
       if (response.error) throw new Error(response.error);
       const data = response.data;
       setAssets(data?.items ?? []);
       setAssetsTotal(data?.total ?? 0);
     } catch (err: any) {
+      if (!isLatest()) return;
       setAssets([]);
       setAssetsTotal(0);
-      toast({ variant: 'destructive', title: 'Error loading assets', description: err.message });
+      toast({ variant: 'destructive', title: t('assets:explorer.errorLoadingAssets'), description: err.message });
     } finally {
-      setAssetsLoading(false);
+      if (isLatest()) setAssetsLoading(false);
     }
   }, [apiGet, toast]);
 
@@ -177,7 +195,7 @@ export default function AssetExplorerView() {
     fetchAssetTypes();
     fetchOntologyTypes();
     setStaticSegments([]);
-    setDynamicTitle('Asset Explorer');
+    setDynamicTitle(t('assets:explorer.title'));
     return () => { setStaticSegments([]); setDynamicTitle(null); };
   }, [fetchAssetTypes, fetchOntologyTypes, setStaticSegments, setDynamicTitle]);
 
@@ -186,14 +204,30 @@ export default function AssetExplorerView() {
     return () => clearTimeout(timer);
   }, [nameFilter]);
 
+  // Go back to the first page when the name filter changes, not on mount: a restored page must survive a remount.
+  const prevDebouncedNameFilter = useRef(debouncedNameFilter);
   useEffect(() => {
+    if (prevDebouncedNameFilter.current === debouncedNameFilter) return;
+    prevDebouncedNameFilter.current = debouncedNameFilter;
     setPagination(prev => prev.pageIndex === 0 ? prev : { ...prev, pageIndex: 0 });
-  }, [debouncedNameFilter]);
+  }, [debouncedNameFilter, setPagination]);
 
+  // The stored page can be past the end once the total shrinks; clamp to the last page.
   useEffect(() => {
+    const lastPageIndex = Math.ceil(assetsTotal / pagination.pageSize) - 1;
+    if (assetsTotal > 0 && pagination.pageIndex > lastPageIndex) {
+      setPagination(prev => ({ ...prev, pageIndex: Math.max(0, lastPageIndex) }));
+    }
+  }, [assetsTotal, pagination, setPagination]);
+
+  // A type in the URL (e.g. after Back from an asset) is resolved once the
+  // types have loaded; don't load all assets before that
+  const typeFromUrlPending = !!searchParams.get('type') && selectedTypeId === null && !assetTypesLoaded;
+  useEffect(() => {
+    if (typeFromUrlPending) return;
     fetchAssets(selectedTypeId, pagination, debouncedNameFilter);
     setRowSelection({});
-  }, [selectedTypeId, pagination, debouncedNameFilter, fetchAssets]);
+  }, [selectedTypeId, pagination, debouncedNameFilter, fetchAssets, typeFromUrlPending]);
 
   const handleTypeChange = useCallback((typeId: string | null, typeName?: string) => {
     setPagination(prev => ({ ...prev, pageIndex: 0 }));
@@ -225,7 +259,7 @@ export default function AssetExplorerView() {
 
   const openDeleteDialog = (id: string) => {
     if (!canAdmin) {
-      toast({ variant: 'destructive', title: 'Permission denied', description: 'Admin access required to delete assets' });
+      toast({ variant: 'destructive', title: t('common:errors.permissionDenied'), description: t('assets:explorer.adminRequiredDelete') });
       return;
     }
     setDeletingId(id);
@@ -234,12 +268,12 @@ export default function AssetExplorerView() {
 
   const handleBulkDelete = async (selectedRows: AssetRead[]) => {
     if (!canAdmin) {
-      toast({ variant: 'destructive', title: 'Permission denied', description: 'Admin access required to delete assets' });
+      toast({ variant: 'destructive', title: t('common:errors.permissionDenied'), description: t('assets:explorer.adminRequiredDelete') });
       return;
     }
     const selectedIds = selectedRows.map(r => r.id).filter((id): id is string => !!id);
     if (selectedIds.length === 0) return;
-    if (!confirm(`Are you sure you want to delete ${selectedIds.length} asset(s)? This action cannot be undone.`)) return;
+    if (!confirm(t('assets:explorer.confirmBulkDelete', { count: selectedIds.length }))) return;
 
     const results = await Promise.allSettled(selectedIds.map(async (id) => {
       const response = await apiDelete(`/api/assets/${id}`);
@@ -251,11 +285,11 @@ export default function AssetExplorerView() {
     const failures = results.filter(r => r.status === 'rejected').length;
 
     if (successes > 0) {
-      toast({ title: 'Assets deleted', description: `Successfully deleted ${successes} asset(s).` });
+      toast({ title: t('assets:explorer.assetsDeletedTitle'), description: t('assets:explorer.deletedCount', { count: successes }) });
     }
     if (failures > 0) {
-      const firstError = (results.find(r => r.status === 'rejected') as PromiseRejectedResult)?.reason?.message || 'Unknown error';
-      toast({ variant: 'destructive', title: 'Some deletions failed', description: `${failures} asset(s) failed to delete: ${firstError}` });
+      const firstError = (results.find(r => r.status === 'rejected') as PromiseRejectedResult)?.reason?.message || t('common:errors.unknownError');
+      toast({ variant: 'destructive', title: t('assets:explorer.someFailedTitle'), description: t('assets:explorer.failedCountDetail', { count: failures, error: firstError }) });
     }
     setRowSelection({});
     fetchAssets(selectedTypeId, pagination, debouncedNameFilter);
@@ -268,7 +302,7 @@ export default function AssetExplorerView() {
       accessorKey: 'name',
       header: ({ column }) => (
         <Button variant="ghost" onClick={() => column.toggleSorting(column.getIsSorted() === 'asc')}>
-          Name <ChevronDown className="ml-2 h-4 w-4" />
+          {t('common:labels.name')} <ChevronDown className="ml-2 h-4 w-4" />
         </Button>
       ),
       cell: ({ row }) => (
@@ -282,7 +316,7 @@ export default function AssetExplorerView() {
                 if (row.original.parent_id) navigate(`/assets/${row.original.parent_id}`);
               }}
             >
-              in {row.original.parent_name}
+              {t('assets:explorer.inParent', { parent: row.original.parent_name })}
             </div>
           )}
           {!row.original.parent_name && row.original.description && (
@@ -293,7 +327,7 @@ export default function AssetExplorerView() {
     },
     ...(!selectedTypeId ? [{
       accessorKey: 'asset_type_name',
-      header: 'Type',
+      header: t('common:labels.type'),
       cell: ({ row }: { row: any }) => (
         <Badge variant="outline" className="text-xs">
           {row.original.asset_type_name || '-'}
@@ -302,14 +336,14 @@ export default function AssetExplorerView() {
     } as ColumnDef<AssetRead>] : []),
     {
       accessorKey: 'platform',
-      header: 'Platform',
+      header: t('assets:table.platform'),
       cell: ({ row }) => row.original.platform
         ? <Badge variant="outline">{row.original.platform}</Badge>
         : <span className="text-muted-foreground">-</span>,
     },
     {
       accessorKey: 'location',
-      header: 'Location',
+      header: t('assets:table.location'),
       cell: ({ row }) => (
         <div className="truncate max-w-xs text-sm text-muted-foreground font-mono">
           {row.original.location || '-'}
@@ -318,7 +352,7 @@ export default function AssetExplorerView() {
     },
     {
       accessorKey: 'status',
-      header: 'Status',
+      header: t('common:labels.status'),
       cell: ({ row }) => (
         <Badge variant={STATUS_VARIANT[row.original.status] ?? 'outline'}>
           {row.original.status}
@@ -327,7 +361,7 @@ export default function AssetExplorerView() {
     },
     {
       id: 'tags',
-      header: 'Tags',
+      header: t('common:labels.tags'),
       cell: ({ row }) => {
         const tags = row.original.tags;
         if (!tags || tags.length === 0) return <span className="text-muted-foreground">-</span>;
@@ -360,7 +394,7 @@ export default function AssetExplorerView() {
       accessorKey: 'updated_at',
       header: ({ column }) => (
         <Button variant="ghost" onClick={() => column.toggleSorting(column.getIsSorted() === 'asc')}>
-          Updated <ChevronDown className="ml-2 h-4 w-4" />
+          {t('common:labels.updated')} <ChevronDown className="ml-2 h-4 w-4" />
         </Button>
       ),
       cell: ({ row }) => row.original.updated_at
@@ -379,22 +413,22 @@ export default function AssetExplorerView() {
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end">
-              <DropdownMenuLabel>Actions</DropdownMenuLabel>
+              <DropdownMenuLabel>{t('common:labels.actions')}</DropdownMenuLabel>
               <DropdownMenuItem
                 onClick={() => navigate(`/assets/${row.original.id}`)}
               >
-                View details
+                {t('assets:explorer.viewDetails')}
               </DropdownMenuItem>
               <DropdownMenuItem
                 onClick={() => { setPreviewAssetId(row.original.id ?? null); setPreviewAssetTitle(row.original.name ?? ''); }}
               >
-                <Eye className="mr-2 h-4 w-4" /> Preview metadata
+                <Eye className="mr-2 h-4 w-4" /> {t('assets:explorer.previewMetadata')}
               </DropdownMenuItem>
               <DropdownMenuItem
                 disabled={!canWrite}
                 onClick={() => { setEditingAsset(row.original); setIsFormOpen(true); }}
               >
-                Edit
+                {t('common:actions.edit')}
               </DropdownMenuItem>
               <DropdownMenuSeparator />
               <DropdownMenuItem
@@ -402,7 +436,7 @@ export default function AssetExplorerView() {
                 className="text-red-600 focus:text-red-600 focus:bg-red-50 dark:text-red-400 dark:focus:bg-red-950"
                 disabled={!canAdmin}
               >
-                Delete
+                {t('common:actions.delete')}
               </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
@@ -433,8 +467,8 @@ export default function AssetExplorerView() {
       <div className="py-6">
         <Alert variant="destructive">
           <AlertCircle className="h-4 w-4" />
-          <AlertTitle>Permission Denied</AlertTitle>
-          <AlertDescription>You don't have access to view assets.</AlertDescription>
+          <AlertTitle>{t('assets:permissions.permissionDenied')}</AlertTitle>
+          <AlertDescription>{t('assets:explorer.noAccessView')}</AlertDescription>
         </Alert>
       </div>
     );
@@ -445,17 +479,17 @@ export default function AssetExplorerView() {
       <div className="mb-6">
         <h1 className="text-3xl font-bold flex items-center gap-2">
           <Box className="w-8 h-8" />
-          Asset Explorer
+          {t('assets:explorer.title')}
         </h1>
         <p className="text-muted-foreground mt-1">
-          Browse and manage all governed assets across {visibleAssetTypes.length} types ({totalAssetCount} total assets)
+          {t('assets:explorer.subtitle', { types: visibleAssetTypes.length, count: totalAssetCount })}
         </p>
       </div>
 
       {componentError && (
         <Alert variant="destructive" className="mb-4">
           <AlertCircle className="h-4 w-4" />
-          <AlertTitle>Error</AlertTitle>
+          <AlertTitle>{t('common:states.error')}</AlertTitle>
           <AlertDescription>{componentError}</AlertDescription>
         </Alert>
       )}
@@ -465,9 +499,9 @@ export default function AssetExplorerView() {
         <div className="w-72 flex-shrink-0">
           <Card>
             <CardHeader className="pb-3">
-              <CardTitle className="text-sm font-medium">Asset Types</CardTitle>
+              <CardTitle className="text-sm font-medium">{t('assets:explorer.assetTypes')}</CardTitle>
               <CardDescription className="text-xs">
-                {assetTypes.length} types across {groupedTypes.length} categories
+                {t('assets:explorer.typesAcrossCategories', { types: assetTypes.length, categories: groupedTypes.length })}
               </CardDescription>
             </CardHeader>
             <CardContent className="p-0">
@@ -484,7 +518,7 @@ export default function AssetExplorerView() {
                     )}
                   >
                     <Shapes className="h-4 w-4 flex-shrink-0" />
-                    <span className="flex-1 text-left">All Assets</span>
+                    <span className="flex-1 text-left">{t('assets:explorer.allAssets')}</span>
                     <Badge variant={!selectedTypeId ? 'secondary' : 'outline'} className="text-xs ml-auto">
                       {totalAssetCount}
                     </Badge>
@@ -501,7 +535,7 @@ export default function AssetExplorerView() {
                       <div key={category} className="mb-3">
                         <div className="flex items-center gap-2 px-3 py-1.5 text-xs font-semibold text-muted-foreground uppercase tracking-wider">
                           <CategoryIcon className="h-3.5 w-3.5" />
-                          {meta.label}
+                          {t(`assets:explorer.categories.${category}`, meta.label)}
                           <span className="ml-auto text-xs font-normal">{categoryCount}</span>
                         </div>
                         {types
@@ -552,7 +586,7 @@ export default function AssetExplorerView() {
                   })()}
                   <div>
                     <CardTitle className="text-lg">
-                      {selectedType ? selectedType.name : 'All Assets'}
+                      {selectedType ? selectedType.name : t('assets:explorer.allAssets')}
                     </CardTitle>
                     {selectedType?.description && (
                       <CardDescription className="text-xs mt-0.5">
@@ -564,10 +598,10 @@ export default function AssetExplorerView() {
                 <div className="flex items-center gap-2">
                   {selectedType?.category && (
                     <Badge variant="outline" className="text-xs">
-                      {CATEGORY_META[selectedType.category]?.label || selectedType.category}
+                      {t(`assets:explorer.categories.${selectedType.category}`, CATEGORY_META[selectedType.category]?.label || selectedType.category)}
                     </Badge>
                   )}
-                  <Badge variant="secondary">{selectedType ? selectedType.asset_count : totalAssetCount} assets</Badge>
+                  <Badge variant="secondary">{t('assets:explorer.assetsCount', { count: selectedType ? selectedType.asset_count : totalAssetCount })}</Badge>
                 </div>
               </div>
             </CardHeader>
@@ -597,7 +631,7 @@ export default function AssetExplorerView() {
                           onClick={() => navigate('/schema-importer')}
                         >
                           <FileInput className="mr-2 h-4 w-4" />
-                          Schema Importer
+                          {t('assets:explorer.schemaImporter')}
                         </Button>
                       )}
                       {canRead && (
@@ -608,7 +642,7 @@ export default function AssetExplorerView() {
                           onClick={() => setIsImportExportOpen(true)}
                         >
                           <FileSpreadsheet className="mr-2 h-4 w-4" />
-                          {hasSelection ? `Export ${selectedAssetIds.length} Selected` : 'Import / Export'}
+                          {hasSelection ? t('assets:explorer.exportSelected', { count: selectedAssetIds.length }) : t('assets:explorer.importExport')}
                         </Button>
                       )}
                       {canWrite && selectedType && (
@@ -618,7 +652,7 @@ export default function AssetExplorerView() {
                           onClick={() => { setEditingAsset(null); setIsFormOpen(true); }}
                         >
                           <PlusCircle className="mr-2 h-4 w-4" />
-                          Add {selectedType.name}
+                          {t('assets:explorer.addType', { type: selectedType.name })}
                         </Button>
                       )}
                     </div>
@@ -630,10 +664,10 @@ export default function AssetExplorerView() {
                       className="h-9 gap-1"
                       onClick={() => handleBulkDelete(selectedRows)}
                       disabled={selectedRows.length === 0 || !canAdmin}
-                      title={canAdmin ? 'Delete selected assets' : 'Admin access required'}
+                      title={canAdmin ? t('assets:explorer.deleteSelectedAssets') : t('assets:explorer.adminRequired')}
                     >
                       <Trash2 className="w-4 h-4 mr-1" />
-                      Delete {selectedRows.length} Selected
+                      {t('assets:explorer.deleteCountSelected', { count: selectedRows.length })}
                     </Button>
                   )}
                 />

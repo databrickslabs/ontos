@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import {
   Plus, Pencil, Trash2, Loader2, ChevronDown, ChevronRight,
-  LockKeyhole, FileText, BookOpen, Activity, ShieldCheck, ExternalLink, Info,
+  LockKeyhole, FileText, BookOpen, Activity, ShieldCheck, ExternalLink, Info, Download,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -22,6 +22,7 @@ import {
 import { HoverCard, HoverCardTrigger, HoverCardContent } from '@/components/ui/hover-card';
 import { useToast } from '@/hooks/use-toast';
 import { useApi } from '@/hooks/use-api';
+import { useTranslation } from 'react-i18next';
 import type { MaturityLevel, MaturityGate } from '@/types/maturity';
 
 interface CompliancePolicy {
@@ -44,10 +45,11 @@ const ICON_OPTIONS = Object.keys(ICON_MAP);
 
 const COLOR_OPTIONS = ['blue', 'cyan', 'green', 'amber', 'purple', 'red', 'emerald', 'slate'];
 
-const ENTITY_TYPE_OPTIONS = [
-  { value: 'all', label: 'All Entity Types' },
-  { value: 'DataProduct', label: 'Data Products' },
-  { value: 'DataContract', label: 'Data Contracts' },
+const ENTITY_TYPE_OPTIONS: Array<{ value: string }> = [
+  { value: 'all' },
+  { value: 'Asset' },
+  { value: 'DataProduct' },
+  { value: 'DataContract' },
 ];
 
 const COLOR_CLASSES: Record<string, string> = {
@@ -64,6 +66,7 @@ const COLOR_CLASSES: Record<string, string> = {
 export default function MaturityLevelsSettings() {
   const { toast } = useToast();
   const { get, post, put, delete: apiDelete } = useApi();
+  const { t } = useTranslation(['settings', 'common']);
 
   const [levels, setLevels] = useState<MaturityLevel[]>([]);
   const [policies, setPolicies] = useState<CompliancePolicy[]>([]);
@@ -80,7 +83,9 @@ export default function MaturityLevelsSettings() {
     name: '', description: '', icon: 'shield-check', color: 'blue', entity_type: 'all',
   });
   const [saving, setSaving] = useState(false);
+  const [loadingAssetDefaults, setLoadingAssetDefaults] = useState(false);
   const hasFetched = useRef(false);
+  const hasAssetLevels = levels.some(l => l.entity_type === 'Asset');
 
   const fetchLevels = useCallback(async () => {
     try {
@@ -143,7 +148,7 @@ export default function MaturityLevelsSettings() {
           entity_type: formData.entity_type,
         });
         if (error) throw new Error(error);
-        toast({ title: 'Updated', description: `Maturity level "${formData.name}" updated.` });
+        toast({ title: t('common:toast.updated'), description: t('maturityLevels.messages.updated', { name: formData.name }) });
       } else {
         const maxOrder = levels.length > 0 ? Math.max(...levels.map(l => l.level_order)) : 0;
         const { error } = await post('/api/maturity-levels', {
@@ -155,14 +160,42 @@ export default function MaturityLevelsSettings() {
           level_order: maxOrder + 1,
         });
         if (error) throw new Error(error);
-        toast({ title: 'Created', description: `Maturity level "${formData.name}" created.` });
+        toast({ title: t('common:toast.created'), description: t('maturityLevels.messages.created', { name: formData.name }) });
       }
       setDialogOpen(false);
       fetchLevels();
     } catch (err: any) {
-      toast({ title: 'Error', description: err?.message || 'Failed to save', variant: 'destructive' });
+      toast({ title: t('common:status.error'), description: err?.message || t('common:errors.saveFailed'), variant: 'destructive' });
     } finally {
       setSaving(false);
+    }
+  };
+
+  // Optional default ladder for table and view assets (offered while there is none)
+  const handleLoadAssetDefaults = async () => {
+    setLoadingAssetDefaults(true);
+    try {
+      const { data, error } = await post<{ created: number }>(
+        '/api/maturity-levels/asset-defaults', {},
+      );
+      if (error) throw new Error(error);
+      const created = data?.created ?? 0;
+      toast({
+        title: t('maturityLevels.assetDefaults.loadedTitle'),
+        description: created > 0
+          ? t('maturityLevels.assetDefaults.loaded', { count: created })
+          : t('maturityLevels.assetDefaults.alreadyLoaded'),
+      });
+      fetchLevels();
+      fetchPolicies();
+    } catch {
+      toast({
+        title: t('common:status.error'),
+        description: t('maturityLevels.assetDefaults.loadFailed'),
+        variant: 'destructive',
+      });
+    } finally {
+      setLoadingAssetDefaults(false);
     }
   };
 
@@ -170,9 +203,9 @@ export default function MaturityLevelsSettings() {
     if (!deletingLevel) return;
     const { error } = await apiDelete(`/api/maturity-levels/${deletingLevel.id}`);
     if (error) {
-      toast({ title: 'Cannot delete', description: error, variant: 'destructive' });
+      toast({ title: t('maturityLevels.messages.cannotDeleteTitle'), description: error, variant: 'destructive' });
     } else {
-      toast({ title: 'Deleted', description: `Maturity level "${deletingLevel.name}" deleted.` });
+      toast({ title: t('common:toast.deleted'), description: t('maturityLevels.messages.deleted', { name: deletingLevel.name }) });
       setDeletingLevel(null);
       fetchLevels();
     }
@@ -209,13 +242,17 @@ export default function MaturityLevelsSettings() {
     if (!selectedPolicyId) return;
     const level = levels.find(l => l.id === levelId);
     const maxOrder = level?.gates?.length ? Math.max(...level.gates.map(g => g.display_order)) + 1 : 0;
-    const { error } = await post(`/api/maturity-levels/${levelId}/gates`, {
+    const { error, errorCode } = await post(`/api/maturity-levels/${levelId}/gates`, {
       compliance_policy_id: selectedPolicyId,
       required: gateRequired,
       display_order: maxOrder,
     });
     if (error) {
-      toast({ title: 'Error', description: error, variant: 'destructive' });
+      // A coded refusal (a policy with LLM_CHECK) in the user's language
+      const description = errorCode
+        ? t(`settings:maturityLevels.gateErrors.${errorCode}`, { defaultValue: error })
+        : error;
+      toast({ title: t('common:status.error'), description, variant: 'destructive' });
     } else {
       setAddingGateToLevel(null);
       setSelectedPolicyId('');
@@ -244,14 +281,30 @@ export default function MaturityLevelsSettings() {
     <div className="space-y-6">
       <div className="flex items-center justify-between">
         <div>
-          <h2 className="text-lg font-semibold">Maturity Levels</h2>
+          <h2 className="text-lg font-semibold">{t('maturityLevels.title')}</h2>
           <p className="text-sm text-muted-foreground">
-            Define the maturity ladder for data products and contracts. Each level is gated by compliance policies.
+            {t('maturityLevels.description')}
           </p>
         </div>
-        <Button onClick={handleOpenCreate} size="sm">
-          <Plus className="h-4 w-4 mr-1" /> Add Level
-        </Button>
+        <div className="flex items-center gap-2">
+          {!hasAssetLevels && (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={handleLoadAssetDefaults}
+              disabled={loadingAssetDefaults}
+              title={t('maturityLevels.assetDefaults.hint')}
+            >
+              {loadingAssetDefaults
+                ? <Loader2 className="h-4 w-4 mr-1 animate-spin" />
+                : <Download className="h-4 w-4 mr-1" />}
+              {t('maturityLevels.assetDefaults.load')}
+            </Button>
+          )}
+          <Button onClick={handleOpenCreate} size="sm">
+            <Plus className="h-4 w-4 mr-1" /> {t('maturityLevels.addLevel')}
+          </Button>
+        </div>
       </div>
 
       <div className="space-y-2">
@@ -277,9 +330,11 @@ export default function MaturityLevelsSettings() {
                   </Badge>
                   <span className="text-sm text-muted-foreground flex-1">{level.description || ''}</span>
                   <Badge variant="secondary" className="text-xs">
-                    {level.entity_type === 'all' ? 'All types' : level.entity_type}
+                    {level.entity_type === 'all'
+                      ? t('maturityLevels.allTypes')
+                      : t(`maturityLevels.entityTypes.${level.entity_type}`)}
                   </Badge>
-                  <span className="text-xs text-muted-foreground">{level.gates?.length || 0} gate(s)</span>
+                  <span className="text-xs text-muted-foreground">{t('maturityLevels.gateCount', { count: level.gates?.length || 0 })}</span>
                 </button>
                 <div className="flex gap-1">
                   <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => handleOpenEdit(level)}>
@@ -295,7 +350,7 @@ export default function MaturityLevelsSettings() {
               {isExpanded && (
                 <div className="border-t px-4 py-3 bg-muted/30 space-y-2">
                   <div className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
-                    Compliance Policy Gates
+                    {t('maturityLevels.complianceGates')}
                   </div>
                   {(level.gates || []).map((gate: MaturityGate) => {
                     const policy = policies.find(p => p.id === gate.compliance_policy_id);
@@ -314,7 +369,7 @@ export default function MaturityLevelsSettings() {
                               <p className="text-sm font-semibold">{gate.compliance_policy_name}</p>
                               {(policy?.description || gate.compliance_policy_rule) && (
                                 <p className="text-xs text-muted-foreground">
-                                  {policy?.description || 'No description'}
+                                  {policy?.description || t('maturityLevels.noDescription')}
                                 </p>
                               )}
                               {gate.compliance_policy_rule && (
@@ -327,19 +382,19 @@ export default function MaturityLevelsSettings() {
                                   <Badge variant="outline" className="text-xs capitalize">{policy.severity}</Badge>
                                 )}
                                 <Badge variant="outline" className="text-xs">
-                                  {gate.required ? 'Required' : 'Advisory'}
+                                  {gate.required ? t('maturityLevels.required') : t('maturityLevels.advisory')}
                                 </Badge>
                               </div>
                               <a href={`/compliance?policy=${gate.compliance_policy_id}`}
                                 className="inline-flex items-center gap-1 text-xs text-primary hover:underline pt-1">
                                 <ExternalLink className="h-3 w-3" />
-                                View in Compliance
+                                {t('maturityLevels.viewInCompliance')}
                               </a>
                             </div>
                           </HoverCardContent>
                         </HoverCard>
                         <Badge variant="outline" className="text-xs shrink-0">
-                          {gate.required ? 'Required' : 'Advisory'}
+                          {gate.required ? t('maturityLevels.required') : t('maturityLevels.advisory')}
                         </Badge>
                         <Button variant="ghost" size="icon" className="h-6 w-6 text-destructive shrink-0"
                           onClick={() => handleRemoveGate(level.id, gate.id)}>
@@ -353,7 +408,7 @@ export default function MaturityLevelsSettings() {
                     <div className="flex items-center gap-2 pl-4 pt-2">
                       <Select value={selectedPolicyId} onValueChange={setSelectedPolicyId}>
                         <SelectTrigger className="flex-1 h-8 text-sm">
-                          <SelectValue placeholder="Select compliance policy..." />
+                          <SelectValue placeholder={t('maturityLevels.selectPolicyPlaceholder')} />
                         </SelectTrigger>
                         <SelectContent>
                           {policies.map(p => (
@@ -363,17 +418,17 @@ export default function MaturityLevelsSettings() {
                       </Select>
                       <div className="flex items-center gap-1.5">
                         <Switch checked={gateRequired} onCheckedChange={setGateRequired} id="gate-req" />
-                        <Label htmlFor="gate-req" className="text-xs">Required</Label>
+                        <Label htmlFor="gate-req" className="text-xs">{t('maturityLevels.required')}</Label>
                       </div>
                       <Button size="sm" variant="outline" className="h-8"
-                        onClick={() => handleAddGate(level.id)} disabled={!selectedPolicyId}>Add</Button>
+                        onClick={() => handleAddGate(level.id)} disabled={!selectedPolicyId}>{t('common:actions.add')}</Button>
                       <Button size="sm" variant="ghost" className="h-8"
-                        onClick={() => { setAddingGateToLevel(null); setSelectedPolicyId(''); }}>Cancel</Button>
+                        onClick={() => { setAddingGateToLevel(null); setSelectedPolicyId(''); }}>{t('common:actions.cancel')}</Button>
                     </div>
                   ) : (
                     <Button variant="ghost" size="sm" className="ml-4 text-xs"
                       onClick={() => { setAddingGateToLevel(level.id); setSelectedPolicyId(''); setGateRequired(true); }}>
-                      <Plus className="h-3 w-3 mr-1" /> Add Gate
+                      <Plus className="h-3 w-3 mr-1" /> {t('maturityLevels.addGate')}
                     </Button>
                   )}
                 </div>
@@ -383,7 +438,7 @@ export default function MaturityLevelsSettings() {
         })}
         {levels.length === 0 && (
           <div className="text-center text-muted-foreground py-8 border rounded-lg">
-            No maturity levels configured. Click "Add Level" to create one.
+            {t('maturityLevels.emptyState')}
           </div>
         )}
       </div>
@@ -392,38 +447,38 @@ export default function MaturityLevelsSettings() {
       <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>{editingLevel ? 'Edit' : 'Add'} Maturity Level</DialogTitle>
+            <DialogTitle>{editingLevel ? t('maturityLevels.dialog.editTitle') : t('maturityLevels.dialog.createTitle')}</DialogTitle>
             <DialogDescription>
-              {editingLevel ? 'Update the maturity level details.' : 'Create a new maturity level.'}
+              {editingLevel ? t('maturityLevels.dialog.editDescription') : t('maturityLevels.dialog.createDescription')}
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-4 py-2">
             <div className="space-y-2">
-              <Label htmlFor="mat-name">Name</Label>
+              <Label htmlFor="mat-name">{t('common:labels.name')}</Label>
               <Input id="mat-name" value={formData.name}
                 onChange={e => setFormData(prev => ({ ...prev, name: e.target.value }))}
-                placeholder="e.g., Trusted" />
+                placeholder={t('maturityLevels.form.namePlaceholder')} />
             </div>
             <div className="space-y-2">
-              <Label htmlFor="mat-desc">Description</Label>
+              <Label htmlFor="mat-desc">{t('common:labels.description')}</Label>
               <Textarea id="mat-desc" value={formData.description}
                 onChange={e => setFormData(prev => ({ ...prev, description: e.target.value }))}
-                placeholder="What this level represents..." rows={2} />
+                placeholder={t('maturityLevels.form.descriptionPlaceholder')} rows={2} />
             </div>
             <div className="space-y-2">
-              <Label>Entity Type</Label>
+              <Label>{t('maturityLevels.form.entityTypeLabel')}</Label>
               <Select value={formData.entity_type}
                 onValueChange={v => setFormData(prev => ({ ...prev, entity_type: v }))}>
                 <SelectTrigger><SelectValue /></SelectTrigger>
                 <SelectContent>
                   {ENTITY_TYPE_OPTIONS.map(o => (
-                    <SelectItem key={o.value} value={o.value}>{o.label}</SelectItem>
+                    <SelectItem key={o.value} value={o.value}>{t(`maturityLevels.entityTypes.${o.value}`)}</SelectItem>
                   ))}
                 </SelectContent>
               </Select>
             </div>
             <div className="space-y-2">
-              <Label>Icon</Label>
+              <Label>{t('maturityLevels.form.iconLabel')}</Label>
               <div className="flex flex-wrap gap-2">
                 {ICON_OPTIONS.map(ic => {
                   const Ic = ICON_MAP[ic];
@@ -438,7 +493,7 @@ export default function MaturityLevelsSettings() {
               </div>
             </div>
             <div className="space-y-2">
-              <Label>Color</Label>
+              <Label>{t('maturityLevels.form.colorLabel')}</Label>
               <div className="flex flex-wrap gap-2">
                 {COLOR_OPTIONS.map(c => (
                   <button key={c}
@@ -450,20 +505,20 @@ export default function MaturityLevelsSettings() {
               </div>
             </div>
             <div className="space-y-2">
-              <Label>Preview</Label>
+              <Label>{t('maturityLevels.form.previewLabel')}</Label>
               <div>
                 <Badge variant="outline" className={getColorClass(formData.color)}>
                   {(() => { const Ic = getIcon(formData.icon); return <Ic className="h-3 w-3 mr-1" />; })()}
-                  {formData.name || 'Level Name'}
+                  {formData.name || t('maturityLevels.form.levelNamePreview')}
                 </Badge>
               </div>
             </div>
           </div>
           <DialogFooter>
-            <Button variant="outline" onClick={() => setDialogOpen(false)}>Cancel</Button>
+            <Button variant="outline" onClick={() => setDialogOpen(false)}>{t('common:actions.cancel')}</Button>
             <Button onClick={handleSave} disabled={saving || !formData.name.trim()}>
               {saving ? <Loader2 className="h-4 w-4 animate-spin mr-1" /> : null}
-              {editingLevel ? 'Update' : 'Create'}
+              {editingLevel ? t('common:actions.update') : t('common:actions.create')}
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -473,16 +528,15 @@ export default function MaturityLevelsSettings() {
       <AlertDialog open={deleteDialogOpen} onOpenChange={setDeleteDialogOpen}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Delete maturity level?</AlertDialogTitle>
+            <AlertDialogTitle>{t('maturityLevels.delete.title')}</AlertDialogTitle>
             <AlertDialogDescription>
-              Are you sure you want to delete "{deletingLevel?.name}"? This cannot be undone.
-              If snapshots reference this level, deletion will be blocked.
+              {t('maturityLevels.delete.description', { name: deletingLevel?.name })}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogCancel>{t('common:actions.cancel')}</AlertDialogCancel>
             <AlertDialogAction onClick={handleDelete} className="bg-destructive text-destructive-foreground">
-              Delete
+              {t('common:actions.delete')}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

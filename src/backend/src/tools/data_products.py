@@ -7,318 +7,362 @@ Tools for searching, creating, updating, and deleting data products.
 import json
 import uuid
 from typing import Any, Dict, List, Optional
+from src.common.features import FeatureAccessLevel
+from src.tools.write_audit import audit_change, audited, caller_email as _caller_email
+from src.tools import read_access
+from src.tools import visibility as vis
 
+from src.common.api_errors import CodedValueError
 from src.common.logging import get_logger
-from src.tools.base import BaseTool, ToolContext, ToolResult
+from src.controller import search_scoring
+from src.controller.lifecycle_fields import (
+    deprecation_details_from_strings, product_status_audit,
+)
+from src.tools.base import ANY_CALLER, BaseTool, ToolContext, ToolResult, tool_failure
+# search_scoring is no longer imported here — search tools delegate to
+# SearchManager.query_index() so the active backend (memory or postgres) is used.
+
+
+def _iso_or_none(dt) -> Optional[str]:
+    """ISO-serialize a datetime/date; None stays None."""
+    return dt.isoformat() if dt is not None else None
+
+
+def _original_id_from_props(custom_properties) -> Optional[str]:
+    """Return the preserved YAML id (``ontosOriginalId``) from a product's
+    customProperties, if present. Lets an agent reconcile the Ontos UUID with
+    an upstream reference without a second call."""
+    if not custom_properties:
+        return None
+    for prop in custom_properties:
+        name = getattr(prop, 'property', None) if not isinstance(prop, dict) else prop.get('property')
+        if name == 'ontosOriginalId':
+            value = getattr(prop, 'value', None) if not isinstance(prop, dict) else prop.get('value')
+            return value if value is not None else None
+    return None
+
+
+def _serialize_product(product) -> Dict[str, Any]:
+    """Full-detail dict for a single data product.
+
+    Shared by get_data_product and the bulk get_data_products so both return the
+    identical shape (including output ports with physical table locations).
+    """
+    # Extract description purpose (handles Description model, dict, or str)
+    desc_purpose = None
+    if product.description:
+        if hasattr(product.description, 'purpose'):
+            desc_purpose = product.description.purpose
+        elif isinstance(product.description, dict):
+            desc_purpose = product.description.get('purpose')
+        elif isinstance(product.description, str):
+            try:
+                desc_dict = json.loads(product.description)
+                if isinstance(desc_dict, dict):
+                    desc_purpose = desc_dict.get('purpose')
+            except Exception:
+                desc_purpose = product.description
+
+    # Surface output ports so agents can find the physical tables
+    output_ports = []
+    for port in (product.outputPorts or []):
+        server = getattr(port, 'server', None)
+        location = getattr(port, 'assetIdentifier', None)
+        if not location and server is not None:
+            host = getattr(server, 'host', '') or ''
+            schema = getattr(server, 'schema_name', '') or ''
+            location = f"{host}.{schema}" if host and schema else (host or None)
+        output_ports.append({
+            "name": port.name,
+            "description": getattr(port, 'description', None),
+            "contract_id": getattr(port, 'contractId', None),
+            "contract_name": getattr(port, 'contractName', None),
+            "location": location,
+        })
+
+    # Imported ODPS team: name + members with their role, so an agent can answer
+    # "who is the owner / data steward" questions. dateIn/dateOut/replacedByUsername
+    # omitted — not useful for ownership answers and inflates the payload.
+    team = None
+    product_team = getattr(product, 'team', None)
+    if product_team is not None:
+        members = []
+        for member in (getattr(product_team, 'members', None) or []):
+            if member is None:
+                continue
+            members.append({
+                "username": getattr(member, 'username', None),
+                "name": getattr(member, 'name', None),
+                "role": getattr(member, 'role', None),
+            })
+        team = {
+            "name": getattr(product_team, 'name', None),
+            "description": getattr(product_team, 'description', None),
+            "members": members,
+        }
+
+    return {
+        "id": product.id,
+        "name": product.name,
+        "domain": product.domain,
+        "description": desc_purpose,
+        "status": product.status,
+        "version": product.version,
+        "owner_team_id": getattr(product, 'owner_team_id', None),
+        "owner_team_name": getattr(product, 'owner_team_name', None),
+        "team": team,
+        "output_ports": output_ports,
+        "tenant": getattr(product, 'tenant', None),
+        # Preserved original id when adopt_ids=false (or the YAML id was invalid /
+        # colliding) — enables upstream-reference reconciliation.
+        "original_id": _original_id_from_props(getattr(product, 'customProperties', None)),
+        # Lifecycle timestamps — agents frequently want "when was this registered /
+        # last updated / published" alongside the ownership info.
+        "created_at": _iso_or_none(getattr(product, 'created_at', None)),
+        "updated_at": _iso_or_none(getattr(product, 'updated_at', None)),
+        "published_at": _iso_or_none(getattr(product, 'published_at', None)),
+        "product_created_ts": _iso_or_none(getattr(product, 'productCreatedTs', None)),
+        "url": f"/data-products/{product.id}",
+    }
 
 logger = get_logger(__name__)
 
 
-class GetDataProductTool(BaseTool):
-    """Get a single data product by ID."""
-    
-    name = "get_data_product"
-    category = "data_products"
-    description = "Get detailed information about a specific data product by its ID."
-    parameters = {
-        "product_id": {
-            "type": "string",
-            "description": "The ID of the data product to retrieve"
-        }
-    }
-    required_params = ["product_id"]
-    required_scope = "data-products:read"
-    
-    async def execute(
-        self,
-        ctx: ToolContext,
-        product_id: str
-    ) -> ToolResult:
-        """Get a data product by ID."""
-        logger.info(f"[get_data_product] Starting - product_id={product_id}")
-        
-        try:
-            from src.db_models.data_products import DataProductDb
-            from src.repositories.entity_domain_association_repository import entity_domain_repo
-
-            product = ctx.db.query(DataProductDb).filter(DataProductDb.id == product_id).first()
-
-            if not product:
-                return ToolResult(
-                    success=False,
-                    error=f"Data product '{product_id}' not found"
-                )
-
-            # Domain now lives in the entity_domain_associations junction; use the primary.
-            assigned = entity_domain_repo.get_domains_for_entity(
-                ctx.db, entity_type="data_product", entity_id=str(product.id)
-            )
-            primary_domain = next((a.domain_name for a in assigned if a.is_primary), None)
-
-            # Extract description purpose from JSON
-            desc_purpose = None
-            if product.description:
-                try:
-                    desc_dict = json.loads(product.description) if isinstance(product.description, str) else product.description
-                    if isinstance(desc_dict, dict):
-                        desc_purpose = desc_dict.get('purpose')
-                except Exception:
-                    pass
-            
-            # Extract output tables from output_ports JSON
-            output_tables = []
-            if product.output_ports:
-                try:
-                    ports = json.loads(product.output_ports) if isinstance(product.output_ports, str) else product.output_ports
-                    if isinstance(ports, list):
-                        for port in ports:
-                            if isinstance(port, dict):
-                                output_tables.append(port.get('name', 'Unknown'))
-                except Exception:
-                    pass
-            
-            logger.info(f"[get_data_product] SUCCESS: Found product {product_id}")
-            return ToolResult(
-                success=True,
-                data={
-                    "id": str(product.id),
-                    "name": product.name,
-                    "domain": primary_domain,
-                    "description": desc_purpose,
-                    "status": product.status,
-                    "version": product.version,
-                    "output_tables": output_tables,
-                    "created_at": product.created_at.isoformat() if product.created_at else None,
-                    "updated_at": product.updated_at.isoformat() if product.updated_at else None
-                }
-            )
-            
-        except Exception as e:
-            logger.error(f"[get_data_product] FAILED: {type(e).__name__}: {e}", exc_info=True)
-            return ToolResult(success=False, error=f"{type(e).__name__}: {str(e)}")
-
-
-class DeleteDataProductTool(BaseTool):
-    """Delete a data product."""
-    
-    name = "delete_data_product"
-    category = "data_products"
-    description = "Delete a data product by its ID. This action cannot be undone."
-    parameters = {
-        "product_id": {
-            "type": "string",
-            "description": "The ID of the data product to delete"
-        }
-    }
-    required_params = ["product_id"]
-    required_scope = "data-products:write"
-    
-    async def execute(
-        self,
-        ctx: ToolContext,
-        product_id: str
-    ) -> ToolResult:
-        """Delete a data product."""
-        logger.info(f"[delete_data_product] Starting - product_id={product_id}")
-        
-        if not ctx.data_products_manager:
-            logger.error(f"[delete_data_product] FAILED: Data products manager not available")
-            return ToolResult(success=False, error="Data products manager not available")
-        
-        try:
-            success = ctx.data_products_manager.delete_product(product_id)
-            
-            if not success:
-                return ToolResult(
-                    success=False,
-                    error=f"Data product '{product_id}' not found or could not be deleted"
-                )
-            
-            ctx.db.commit()
-            
-            logger.info(f"[delete_data_product] SUCCESS: Deleted product {product_id}")
-            return ToolResult(
-                success=True,
-                data={
-                    "success": True,
-                    "message": f"Data product '{product_id}' deleted successfully",
-                    "product_id": product_id
-                }
-            )
-            
-        except Exception as e:
-            logger.error(f"[delete_data_product] FAILED: {type(e).__name__}: {e}", exc_info=True)
-            return ToolResult(success=False, error=f"{type(e).__name__}: {str(e)}")
+# The update tool's answer to a sunset_date that isn't YYYY-MM-DD
+INVALID_SUNSET_DATE = "Invalid sunset_date: expected YYYY-MM-DD"
+INVALID_SUNSET_DATE_CODE = "sunset_date_invalid"
 
 
 class SearchDataProductsTool(BaseTool):
-    """Search for data products by name, domain, description, or keywords."""
-    
+    """Search for data products via the shared, tokenized search index."""
+
     name = "search_data_products"
+    alternative_scopes = ("search:read",)  # #1871
     category = "data_products"
-    description = "Search for data products by name, domain, description, or keywords. Returns matching data products with their metadata."
+    description = (
+        "Search data products by name, domain, description, tags or linked ontology "
+        "concepts. Use FEW BROAD terms, not full sentences — each term is matched "
+        "independently and results are ranked by relevance. Narrow with the 'domain'/"
+        "'status' filters and page with 'offset' instead of broadening the query. Leave "
+        "'query' empty (or '*') to list products; the response is always paginated and "
+        "includes 'total_count', 'has_more' and (by default) 'facets' so you can refine "
+        "rather than fetch everything. Set include_facets=false to skip the facet block "
+        "on cheap list calls, or fields=['title','status'] to narrow each row. Call "
+        "get_data_product for full details (output tables, ports). "
+        + vis.VISIBILITY_DESCRIPTION
+    )
     parameters = {
         "query": {
             "type": "string",
-            "description": "Search query for data products (e.g., 'customer', 'sales transactions')"
+            "description": "Search terms (e.g., 'customer', 'sales'). Empty or '*' lists all products."
         },
         "domain": {
             "type": "string",
-            "description": "Optional filter by domain (e.g., 'Customer', 'Sales', 'Finance')"
+            "description": "Optional filter by domain (e.g., 'Customer', 'Sales', 'Finance')."
         },
         "status": {
             "type": "string",
-            "enum": ["active", "draft", "deprecated", "retired"],
-            "description": "Optional filter by product status"
-        }
+            "description": (
+                "Optional filter by product status: a stage key (draft, active, deprecated, ... "
+                "by default, or a custom stage)."
+            )
+        },
+        "limit": {
+            "type": "integer",
+            "description": "Max results to return (default: 25, max: 100)."
+        },
+        "offset": {
+            "type": "integer",
+            "description": "Number of results to skip for pagination (default: 0)."
+        },
+        "include_facets": {
+            "type": "boolean",
+            "description": "Include the global facets block (domain/status/owner/tags counts). "
+                           "Default true. Set false on cheap list calls to save tokens.",
+        },
+        "fields": {
+            "type": "array",
+            "items": {"type": "string"},
+            "description": "Optional allowlist of result-row keys to keep (e.g. ['title','status']). "
+                           "'id' is always included. Shrinks payload for 'then fetch details' flows.",
+        },
+        "visibility": vis.VISIBILITY_PARAM,
+        "min_certification_level": vis.MIN_CERTIFICATION_PARAM,
+        "include_history": vis.INCLUDE_HISTORY_PARAM,
     }
     required_params = ["query"]
     required_scope = "data-products:read"
-    
+    required_permission = ANY_CALLER
+
     async def execute(
         self,
         ctx: ToolContext,
-        query: str,
+        query: str = "",
         domain: Optional[str] = None,
-        status: Optional[str] = None
+        status: Optional[str] = None,
+        limit: int = 25,
+        offset: int = 0,
+        include_facets: bool = True,
+        fields: Optional[List[str]] = None,
+        visibility: Optional[str] = None,
+        min_certification_level: Optional[int] = None,
+        include_history: bool = False,
     ) -> ToolResult:
-        """Search for data products."""
-        logger.info(f"[search_data_products] Starting - query='{query}', domain={domain}, status={status}")
-        
-        try:
-            # Query database directly using the session
-            from src.db_models.data_products import DataProductDb
-            from src.db_models.semantic_links import EntitySemanticLinkDb
-            from src.repositories.entity_domain_association_repository import entity_domain_repo
+        """Search data products over the shared in-memory index."""
+        logger.info(
+            f"[search_data_products] Starting - query='{query}', domain={domain}, "
+            f"status={status}, limit={limit}, offset={offset}, "
+            f"include_facets={include_facets}, fields={fields}"
+        )
 
-            products_db = ctx.db.query(DataProductDb).limit(500).all()
-            logger.debug(f"[search_data_products] Found {len(products_db)} total products in database")
+        if not ctx.search_manager:
+            logger.warning("[search_data_products] FAILED: search_manager is None")
+            return ToolResult(success=False, error="Search not available", data={"products": []})
 
-            if not products_db:
-                logger.info(f"[search_data_products] No products found in database")
+        # Reject unknown `fields` names loudly instead of silently dropping them
+        # (otherwise `fields=['name']` returns just `{id}` without hint — #954
+        # reviewer note). The row key is `title`, not `name`.
+        from src.controller.search_scoring import KNOWN_RESULT_FIELDS
+        if fields:
+            unknown = [f for f in fields if f not in KNOWN_RESULT_FIELDS]
+            if unknown:
                 return ToolResult(
-                    success=True,
-                    data={"products": [], "total_found": 0, "message": "No data products found"}
+                    success=False,
+                    error=(
+                        f"unknown fields: {sorted(unknown)}. "
+                        f"known: {sorted(KNOWN_RESULT_FIELDS)}"
+                    ),
+                    data={"products": []},
                 )
 
-            # Batch-load domain assignments (domain moved to the junction table).
-            # {product_id: [domain names]} with the primary name tracked separately.
-            domains_map = entity_domain_repo.get_domains_for_entities(
-                ctx.db, entity_type="data_product", entity_ids=[str(p.id) for p in products_db]
+        search_filters = {"domains": domain, "status": status}
+        applied = vis.applied_visibility(ctx, visibility)
+        if applied is None:
+            return vis.invalid_visibility(visibility, **{"products": []})
+
+        try:
+            data = ctx.search_manager.query_index(
+                query,
+                type_filter="data-product",
+                # 'domains' = full assigned-domain set, so the filter matches ANY
+                # assigned domain exactly (not just the primary).
+                filters=search_filters,
+                limit=limit,
+                offset=offset,
+                include_facets=include_facets,
+                fields=fields,
+                # The read rule and the visibility, before pagination and facets.
+                allowed_ids_by_type=vis.allowed_ids_by_type(
+                    ctx, "data-product", visibility=applied,
+                    min_certification_level=min_certification_level,
+                    include_history=include_history, query=query, filters=search_filters,
+                ),
             )
-            product_domain_names: Dict[str, List[str]] = {
-                pid: [a.domain_name for a in assigned if a.domain_name]
-                for pid, assigned in domains_map.items()
-            }
-            product_primary_domain: Dict[str, Optional[str]] = {
-                pid: next((a.domain_name for a in assigned if a.is_primary), None)
-                for pid, assigned in domains_map.items()
-            }
-            
-            # Filter by query (name, description, domain)
-            query_lower = query.lower() if query and query != '*' else ''
-            filtered = []
-            
-            # Build set of product IDs that match via semantic links
-            semantic_product_ids: set = set()
-            if query_lower:
-                try:
-                    sem_links = ctx.db.query(EntitySemanticLinkDb).filter(
-                        EntitySemanticLinkDb.entity_type == 'data_product'
-                    ).all()
-                    for sl in sem_links:
-                        iri_tail = (sl.iri.split('#')[-1].split('/')[-1]).lower()
-                        label_lower = (sl.label or '').lower()
-                        if query_lower in iri_tail or query_lower in label_lower:
-                            semantic_product_ids.add(sl.entity_id)
-                    if semantic_product_ids:
-                        logger.debug(f"[search_data_products] {len(semantic_product_ids)} products matched via semantic links")
-                except Exception as e:
-                    logger.warning(f"[search_data_products] Semantic link lookup failed: {e}")
-            
-            for p in products_db:
-                p_domain_names = product_domain_names.get(str(p.id), [])
-                # If query is empty or '*', include all products
-                if not query_lower:
-                    include = True
-                else:
-                    # Match on name
-                    name_match = query_lower in (p.name or "").lower()
-
-                    # Match on description (stored as JSON)
-                    desc_match = False
-                    if p.description:
-                        try:
-                            desc_dict = json.loads(p.description) if isinstance(p.description, str) else p.description
-                            if isinstance(desc_dict, dict):
-                                desc_text = desc_dict.get('purpose', '')
-                                desc_match = query_lower in desc_text.lower()
-                        except Exception:
-                            pass
-
-                    # Match on domain (any assigned domain — primary or additional)
-                    domain_match = any(query_lower in (n or "").lower() for n in p_domain_names)
-
-                    # Match via semantic links (ontology concepts)
-                    semantic_match = str(p.id) in semantic_product_ids
-
-                    include = name_match or desc_match or domain_match or semantic_match
-
-                if include:
-                    # Apply filters (any-of over assigned domains)
-                    if domain and not any(n.lower() == domain.lower() for n in p_domain_names):
-                        continue
-                    if status and p.status != status:
-                        continue
-                    
-                    # Extract output tables from output_ports JSON
-                    output_tables = []
-                    if p.output_ports:
-                        try:
-                            ports = json.loads(p.output_ports) if isinstance(p.output_ports, str) else p.output_ports
-                            if isinstance(ports, list):
-                                for port in ports:
-                                    if isinstance(port, dict):
-                                        output_tables.append(port.get('name', 'Unknown'))
-                        except Exception:
-                            pass
-                    
-                    # Extract description purpose from JSON
-                    desc_purpose = None
-                    if p.description:
-                        try:
-                            desc_dict = json.loads(p.description) if isinstance(p.description, str) else p.description
-                            if isinstance(desc_dict, dict):
-                                desc_purpose = desc_dict.get('purpose')
-                        except Exception:
-                            pass
-                    
-                    filtered.append({
-                        "id": str(p.id),
-                        "name": p.name,
-                        "domain": product_primary_domain.get(str(p.id)),
-                        "description": desc_purpose,
-                        "status": p.status,
-                        "output_tables": output_tables[:5],  # Limit for response size
-                        "version": p.version
-                    })
-            
-            logger.info(f"[search_data_products] SUCCESS: Found {len(filtered)} matching products")
+            vis.annotate(ctx, data["results"], default_type="data-product")
+            # Tool name already carries the type; `link` is a UI-only route path.
+            # Neither helps an MCP agent, so drop them from every record.
+            for r in data["results"]:
+                r.pop("type", None)
+                r.pop("link", None)
+            # Present under the historical 'products'/'total_found' keys for compatibility.
+            logger.info(
+                f"[search_data_products] SUCCESS: returned {data['returned']} of "
+                f"{data['total_count']} matching products"
+            )
             return ToolResult(
                 success=True,
                 data={
-                    "products": filtered[:20],  # Limit results
-                    "total_found": len(filtered)
-                }
+                    "products": data["results"],
+                    "total_found": data["total_count"],
+                    "returned": data["returned"],
+                    "offset": data["offset"],
+                    "limit": data["limit"],
+                    "has_more": data["has_more"],
+                    "facets": data["facets"],
+                    "query": query,
+                    "visibility": applied,
+                },
             )
-            
+
         except Exception as e:
-            logger.error(f"[search_data_products] FAILED: {type(e).__name__}: {e}", exc_info=True)
             return ToolResult(
                 success=False,
-                error=f"{type(e).__name__}: {str(e)}",
-                data={"products": []}
+                **tool_failure("search_data_products", e),
+                data={"products": []},
             )
+
+
+DATA_PRODUCTS_FEATURE_ID = "data-products"
+# The caller may read the product but isn't one of its owners (draft owner,
+# owning team, project member) nor a data-products admin: PUT answers 403.
+PRODUCT_EDIT_NOT_ALLOWED_CODE = "product_edit_not_allowed"
+
+
+def _audit_change(
+    ctx: ToolContext, tool_name: str, action: str, success: bool, details: Dict[str, Any]
+) -> None:
+    """Write the data-products audit entry of the REST route doing the same change."""
+    audit_change(ctx, DATA_PRODUCTS_FEATURE_ID, tool_name, action, success, details)
+
+
+def _audited(ctx: ToolContext, tool_name: str, action: str, details: Dict[str, Any]):
+    """Audit the change in the block once it ends: failed unless it sets ``success``."""
+    return audited(ctx, DATA_PRODUCTS_FEATURE_ID, tool_name, action, details)
+
+
+def _transition_status(
+    ctx: ToolContext, tool_name: str, product_id: str, status: str, **kwargs: Any
+) -> None:
+    """The change-status route's call (the caller for the gates), audited as the route does
+    (``DEPRECATE`` / ``RETIRE`` for those targets, ``CHANGE_STATUS`` otherwise).
+
+    ``kwargs`` go to ``transition_status``; its ``deprecation`` fills the audit details.
+    """
+    from src.controller.lifecycle_service import lifecycle_service
+
+    product = ctx.data_products_manager.get_product(product_id)
+    category = (
+        lifecycle_service.group_for(ctx.db, 'data_product', product).category(status)
+        if product is not None else None
+    )
+    action, details = product_status_audit(
+        product_id, status, kwargs.get("deprecation"), category,
+    )
+    with _audited(ctx, tool_name, action, details) as outcome:
+        ctx.data_products_manager.transition_status(
+            product_id, status, current_user=_caller_email(ctx), **kwargs
+        )
+        outcome["success"] = True
+
+
+def _edit_refusal(ctx: ToolContext, tool_name: str, product: Any) -> Optional[ToolResult]:
+    """The PUT route's ownership rule (``check_update_allowed``); None = may edit."""
+    caller = ctx.caller
+    if caller is None:
+        is_admin, groups, team_ids = False, [], []
+    else:
+        is_admin = caller.full_access or caller.products_admin
+        groups, team_ids = caller.groups, list(caller.team_ids)
+    try:
+        ctx.data_products_manager.check_update_allowed(
+            product,
+            user_email=_caller_email(ctx),
+            user_groups=groups,
+            db=ctx.db,
+            caller_team_ids=team_ids,
+            is_feature_admin=is_admin,
+        )
+        return None
+    except PermissionError:
+        _audit_change(ctx, tool_name, "UPDATE", False, {
+            "product_id": str(product.id), "error_code": PRODUCT_EDIT_NOT_ALLOWED_CODE,
+        })
+        return ToolResult(
+            success=False,
+            error="Not allowed: you can't edit this data product.",
+            error_code=PRODUCT_EDIT_NOT_ALLOWED_CODE,
+            data={"product_id": str(product.id)},
+        )
 
 
 class CreateDraftDataProductTool(BaseTool):
@@ -352,6 +396,7 @@ class CreateDraftDataProductTool(BaseTool):
     }
     required_params = ["name", "description", "domain"]
     required_scope = "data-products:write"
+    required_permission = ("data-products", FeatureAccessLevel.READ_WRITE)
     
     async def execute(
         self,
@@ -368,6 +413,15 @@ class CreateDraftDataProductTool(BaseTool):
         if not ctx.data_products_manager:
             logger.error(f"[create_draft_data_product] FAILED: Data products manager not available")
             return ToolResult(success=False, error="Data products manager not available")
+
+        # A contract the caller can't read is answered like a missing one.
+        if contract_id:
+            refusal = read_access.unreadable_target(
+                ctx, self.name, "data_contract", contract_id,
+                f"Data contract '{contract_id}' not found",
+            )
+            if refusal:
+                return refusal
         
         try:
             logger.info(f"Creating draft data product: {name}")
@@ -401,11 +455,18 @@ class CreateDraftDataProductTool(BaseTool):
                 "outputPorts": output_ports
             }
             
-            # Create the product
-            created = ctx.data_products_manager.create_product(
-                product_data=product_data,
-                db=ctx.db
-            )
+            # Create the product. The caller is its draft owner, as with POST
+            # /data-products, so they can read and edit it afterwards; the manager
+            # fires the on_create workflows for them.
+            audit_details: Dict[str, Any] = {"params": {"name": name}}
+            with _audited(ctx, self.name, "CREATE", audit_details) as outcome:
+                created = ctx.data_products_manager.create_product(
+                    product_data=product_data,
+                    db=ctx.db,
+                    user=_caller_email(ctx),
+                )
+                audit_details["created_resource_id"] = str(created.id)
+                outcome["success"] = True
             
             logger.info(f"[create_draft_data_product] SUCCESS: Created product id={created.id}, name={created.name}")
             return ToolResult(
@@ -422,8 +483,7 @@ class CreateDraftDataProductTool(BaseTool):
             )
             
         except Exception as e:
-            logger.error(f"[create_draft_data_product] FAILED: {type(e).__name__}: {e}", exc_info=True)
-            return ToolResult(success=False, error=f"{type(e).__name__}: {str(e)}")
+            return ToolResult(success=False, **tool_failure("create_draft_data_product", e))
 
 
 class UpdateDataProductTool(BaseTool):
@@ -447,12 +507,32 @@ class UpdateDataProductTool(BaseTool):
         },
         "status": {
             "type": "string",
-            "description": "New status (draft, active, deprecated)",
-            "enum": ["draft", "active", "deprecated"]
+            "description": (
+                "New status: a stage key of the product's lifecycle stage group (draft, "
+                "active, deprecated, retired, ... by default; a custom group has its own "
+                "stages). Applied as a lifecycle transition: only an allowed transition, "
+                "and status change workflows can block it."
+            ),
+        },
+        "deprecation_reason": {
+            "type": "string",
+            "description": "Why the product is deprecated (required with status deprecated)"
+        },
+        "sunset_date": {
+            "type": "string",
+            "description": (
+                "Date the product stops being supported, YYYY-MM-DD "
+                "(with status deprecated; not in the past)"
+            )
+        },
+        "replacement_id": {
+            "type": "string",
+            "description": "ID of the product that replaces it (with status deprecated)"
         }
     }
     required_params = ["product_id"]
     required_scope = "data-products:write"
+    required_permission = ("data-products", FeatureAccessLevel.READ_WRITE)
     
     async def execute(
         self,
@@ -460,7 +540,10 @@ class UpdateDataProductTool(BaseTool):
         product_id: str,
         domain: Optional[str] = None,
         description: Optional[str] = None,
-        status: Optional[str] = None
+        status: Optional[str] = None,
+        deprecation_reason: Optional[str] = None,
+        sunset_date: Optional[str] = None,
+        replacement_id: Optional[str] = None,
     ) -> ToolResult:
         """Update an existing data product."""
         logger.info(f"[update_data_product] Starting - product_id={product_id}, domain={domain}, status={status}")
@@ -468,6 +551,13 @@ class UpdateDataProductTool(BaseTool):
         if not ctx.data_products_manager:
             logger.error(f"[update_data_product] FAILED: Data products manager not available")
             return ToolResult(success=False, error="Data products manager not available")
+
+        # A product the caller can't read is answered like a missing one.
+        refusal = read_access.unreadable_target(
+            ctx, self.name, "data_product", product_id, f"Data product '{product_id}' not found"
+        )
+        if refusal:
+            return refusal
         
         try:
             # Build update data
@@ -476,21 +566,69 @@ class UpdateDataProductTool(BaseTool):
                 update_data["domain"] = domain
             if description is not None:
                 update_data["description"] = {"purpose": description}
-            if status is not None:
-                update_data["status"] = status
             
-            if not update_data:
+            if not update_data and status is None:
                 return ToolResult(
                     success=False,
                     error="No fields to update. Provide at least one of: domain, description, status"
                 )
-            
-            # Update the product
-            updated = ctx.data_products_manager.update_product(
-                product_id=product_id,
-                product_data_dict=update_data,
-                db=ctx.db
-            )
+
+            # A field change needs what PUT /data-products/{id} needs
+            # (update_product_with_auth): an owner or a data-products admin.
+            # Checked before the status change, so a refused call writes nothing.
+            # A status change alone needs only the level, as the change-status route.
+            if update_data:
+                target = ctx.data_products_manager.get_product(product_id)
+                if not target:
+                    return ToolResult(
+                        success=False,
+                        error=f"Data product '{product_id}' not found"
+                    )
+                refusal = _edit_refusal(ctx, self.name, target)
+                if refusal:
+                    return refusal
+
+            # A status change goes through the lifecycle transition (allowed
+            # transitions, before_status_change gates), like the change-status
+            # route; an update can't change it.
+            if status is not None:
+                current = ctx.data_products_manager.get_product(product_id)
+                if not current:
+                    return ToolResult(
+                        success=False,
+                        error=f"Data product '{product_id}' not found"
+                    )
+                current_status = getattr(current.status, 'value', current.status) or 'draft'
+                current_status = str(current_status).lower()
+                if current_status != status.lower():
+                    # transition_status checks the transition: a refused one is a
+                    # coded InvalidStatusTransitionError (handled below)
+                    try:
+                        deprecation = deprecation_details_from_strings(
+                            deprecation_reason, sunset_date, replacement_id
+                        )
+                    except ValueError:
+                        return ToolResult(
+                            success=False, error=INVALID_SUNSET_DATE,
+                            error_code=INVALID_SUNSET_DATE_CODE,
+                        )
+                    _transition_status(
+                        ctx, self.name, product_id, status, deprecation=deprecation,
+                    )
+
+            # Update the product (the manager fires the on_update workflows; a
+            # status change alone fires on_status_change only, as change-status)
+            if update_data:
+                with _audited(ctx, self.name, "UPDATE", {"product_id": product_id}) as outcome:
+                    updated = ctx.data_products_manager.update_product(
+                        product_id=product_id,
+                        product_data_dict=update_data,
+                        db=ctx.db,
+                        user=_caller_email(ctx),
+                    )
+                    outcome["success"] = updated is not None
+            else:
+                updated = ctx.data_products_manager.get_product(product_id)
             
             if not updated:
                 return ToolResult(
@@ -512,9 +650,14 @@ class UpdateDataProductTool(BaseTool):
                 }
             )
             
+        except CodedValueError as err:
+            # An expected, app-written error (a deprecation the details don't allow,
+            # a status change a workflow blocks): no SQL or internal text, so its
+            # message and code go to the client, like the API's coded 400.
+            # Anything else stays generic (tool_failure).
+            return ToolResult(success=False, error=str(err), error_code=err.code or None)
         except Exception as e:
-            logger.error(f"[update_data_product] FAILED: {type(e).__name__}: {e}", exc_info=True)
-            return ToolResult(success=False, error=f"{type(e).__name__}: {str(e)}")
+            return ToolResult(success=False, **tool_failure("update_data_product", e))
 
 
 class GetDataProductTool(BaseTool):
@@ -522,7 +665,13 @@ class GetDataProductTool(BaseTool):
     
     name = "get_data_product"
     category = "data_products"
-    description = "Get detailed information about a specific data product by its ID."
+    description = (
+        "Get detailed information about a specific data product by its ID. "
+        "Includes the imported ODPS team metadata (members with roles) so you "
+        "can answer ownership questions, lifecycle timestamps (created / "
+        "updated / published / product_created_ts), and the preserved original "
+        "id from the source YAML when adoption was off."
+    )
     parameters = {
         "product_id": {
             "type": "string",
@@ -531,6 +680,7 @@ class GetDataProductTool(BaseTool):
     }
     required_params = ["product_id"]
     required_scope = "data-products:read"
+    required_permission = ANY_CALLER
     
     async def execute(self, ctx: ToolContext, product_id: str) -> ToolResult:
         """Get a data product by ID."""
@@ -542,150 +692,176 @@ class GetDataProductTool(BaseTool):
         
         try:
             product = ctx.data_products_manager.get_product(product_id)
-            
-            if not product:
-                return ToolResult(
+            readable = product is not None and read_access.can_read_product(ctx, product)
+
+            if not readable:
+                # An unreadable product is answered like a missing one.
+                result = ToolResult(
                     success=False,
                     error=f"Data product '{product_id}' not found"
                 )
-            
-            # Extract description purpose (handles Description model, dict, or str)
-            desc_purpose = None
-            if product.description:
-                if hasattr(product.description, 'purpose'):
-                    desc_purpose = product.description.purpose
-                elif isinstance(product.description, dict):
-                    desc_purpose = product.description.get('purpose')
-                elif isinstance(product.description, str):
-                    try:
-                        desc_dict = json.loads(product.description)
-                        if isinstance(desc_dict, dict):
-                            desc_purpose = desc_dict.get('purpose')
-                    except Exception:
-                        desc_purpose = product.description
-            
-            # Surface output ports so agents can find the physical tables
-            output_ports = []
-            for port in (product.outputPorts or []):
-                server = getattr(port, 'server', None)
-                location = getattr(port, 'assetIdentifier', None)
-                if not location and server is not None:
-                    host = getattr(server, 'host', '') or ''
-                    schema = getattr(server, 'schema_name', '') or ''
-                    location = f"{host}.{schema}" if host and schema else (host or None)
-                output_ports.append({
-                    "name": port.name,
-                    "description": getattr(port, 'description', None),
-                    "contract_id": getattr(port, 'contractId', None),
-                    "contract_name": getattr(port, 'contractName', None),
-                    "location": location,
-                })
-            
+                if product is not None:
+                    read_access.denied(ctx, self.name, result, [product_id])
+                return result
+
             logger.info(f"[get_data_product] SUCCESS: Found product {product.name}")
-            return ToolResult(
-                success=True,
-                data={
-                    "id": product.id,
-                    "name": product.name,
-                    "domain": product.domain,
-                    "description": desc_purpose,
-                    "status": product.status,
-                    "version": product.version,
-                    "owner_team_id": getattr(product, 'owner_team_id', None),
-                    "owner_team_name": getattr(product, 'owner_team_name', None),
-                    "output_ports": output_ports,
-                    "tenant": getattr(product, 'tenant', None),
-                    "url": f"/data-products/{product.id}"
-                }
-            )
-            
+            return ToolResult(success=True, data=_serialize_product(product))
+
         except Exception as e:
-            logger.error(f"[get_data_product] FAILED: {type(e).__name__}: {e}", exc_info=True)
-            return ToolResult(success=False, error=f"{type(e).__name__}: {str(e)}")
+            return ToolResult(success=False, **tool_failure("get_data_product", e))
 
 
-class ListDataProductsTool(BaseTool):
-    """List all data products with optional filters."""
-    
-    name = "list_data_products"
+class GetDataProductsBulkTool(BaseTool):
+    """Fetch full details for several data products by ID in one call."""
+
+    name = "get_data_products"
     category = "data_products"
-    description = "List all data products with optional filtering by domain, status, or limit."
+    description = (
+        "Fetch full details for MULTIPLE data products by ID in a single call "
+        "(including output ports / physical table locations, imported ODPS team "
+        "members with roles, lifecycle timestamps, and the preserved original "
+        "id from the source YAML). Prefer this over repeated get_data_product "
+        "when you already hold a set of ids. Returns up to 20 by default; raise "
+        "'limit' up to 100. Ids beyond the limit are not fetched and reported "
+        "via 'truncated'/'requested' so you can page."
+    )
     parameters = {
-        "domain": {
-            "type": "string",
-            "description": "Optional filter by domain"
-        },
-        "status": {
-            "type": "string",
-            "enum": ["active", "draft", "deprecated", "retired"],
-            "description": "Optional filter by status"
+        "product_ids": {
+            "type": "array",
+            "items": {"type": "string"},
+            "description": "IDs of the data products to retrieve.",
         },
         "limit": {
             "type": "integer",
-            "description": "Maximum number of products to return (default: 50)"
-        }
+            "description": "Max products to return (default: 20, server max: 100).",
+        },
+    }
+    required_params = ["product_ids"]
+    required_scope = "data-products:read"
+
+    DEFAULT_LIMIT = 20
+    MAX_LIMIT = 100
+    required_permission = ANY_CALLER
+
+    async def execute(
+        self,
+        ctx: ToolContext,
+        product_ids: List[str],
+        limit: int = DEFAULT_LIMIT,
+    ) -> ToolResult:
+        """Bulk-get data products by id, capped by a server-enforced maximum."""
+        if not ctx.data_products_manager:
+            return ToolResult(success=False, error="Data products manager not available")
+
+        # Server safeguard: clamp the batch size regardless of what the caller asks.
+        effective_limit = max(1, min(int(limit or self.DEFAULT_LIMIT), self.MAX_LIMIT))
+        # De-duplicate while preserving order.
+        unique_ids = list(dict.fromkeys(product_ids or []))
+        requested = len(unique_ids)
+        ids = unique_ids[:effective_limit]
+        logger.info(
+            f"[get_data_products] Starting - requested={requested}, "
+            f"limit={effective_limit}, fetching={len(ids)}"
+        )
+
+        products: List[Dict[str, Any]] = []
+        not_found: List[str] = []
+        unreadable: List[str] = []
+        try:
+            for pid in ids:
+                product = ctx.data_products_manager.get_product(pid)
+                if product and read_access.can_read_product(ctx, product):
+                    products.append(_serialize_product(product))
+                else:
+                    # An unreadable product is answered like a missing one.
+                    not_found.append(pid)
+                    if product:
+                        unreadable.append(pid)
+
+            logger.info(
+                f"[get_data_products] SUCCESS: {len(products)} found, "
+                f"{len(not_found)} not found"
+            )
+            result = ToolResult(
+                success=True,
+                data={
+                    "products": products,
+                    "not_found": not_found,
+                    "returned": len(products),
+                    "requested": requested,
+                    "limit": effective_limit,
+                    "truncated": requested > effective_limit,
+                },
+            )
+            return read_access.denied(ctx, self.name, result, unreadable)
+        except Exception as e:
+            return ToolResult(success=False, **tool_failure("get_data_products", e))
+
+
+class ListDataProductsTool(BaseTool):
+    """List all data products — thin wrapper over search_data_products."""
+
+    name = "list_data_products"
+    category = "data_products"
+    description = (
+        "List all data products, optionally filtered by domain or status. This is a "
+        "thin wrapper over search_data_products with query='*'; prefer search_data_products "
+        "directly when you need relevance ranking, pagination offsets, facets, or a free-text "
+        "query. The response shape matches search_data_products (products / total_found / "
+        "has_more / offset / limit / facets). "
+        + vis.VISIBILITY_DESCRIPTION
+    )
+    parameters = {
+        "domain": {
+            "type": "string",
+            "description": "Optional filter by domain",
+        },
+        "status": {
+            "type": "string",
+            "description": (
+                "Optional filter by status: a stage key (draft, active, deprecated, ... "
+                "by default, or a custom stage)."
+            ),
+        },
+        "limit": {
+            "type": "integer",
+            "description": "Maximum number of products to return (default: 50, max: 100)",
+        },
+        "visibility": vis.VISIBILITY_PARAM,
+        "min_certification_level": vis.MIN_CERTIFICATION_PARAM,
+        "include_history": vis.INCLUDE_HISTORY_PARAM,
     }
     required_params = []
     required_scope = "data-products:read"
-    
+    required_permission = ANY_CALLER
+
     async def execute(
         self,
         ctx: ToolContext,
         domain: Optional[str] = None,
         status: Optional[str] = None,
-        limit: int = 50
+        limit: int = 50,
+        visibility: Optional[str] = None,
+        min_certification_level: Optional[int] = None,
+        include_history: bool = False,
     ) -> ToolResult:
-        """List all data products."""
-        logger.info(f"[list_data_products] Starting - domain={domain}, status={status}, limit={limit}")
-        
-        if not ctx.data_products_manager:
-            logger.error(f"[list_data_products] FAILED: Data products manager not available")
-            return ToolResult(success=False, error="Data products manager not available")
-        
-        try:
-            # Use list_products method with filters
-            products = ctx.data_products_manager.list_products(
-                skip=0,
-                limit=limit,
-                domain=domain,
-                status=status
-            )
-            
-            result_list = []
-            for p in products:
-                desc_purpose = None
-                if p.description:
-                    if isinstance(p.description, dict):
-                        desc_purpose = p.description.get('purpose')
-                    elif isinstance(p.description, str):
-                        try:
-                            desc_dict = json.loads(p.description)
-                            if isinstance(desc_dict, dict):
-                                desc_purpose = desc_dict.get('purpose')
-                        except Exception:
-                            pass
-                
-                result_list.append({
-                    "id": p.id,
-                    "name": p.name,
-                    "domain": p.domain,
-                    "description": desc_purpose,
-                    "status": p.status,
-                    "version": p.version
-                })
-            
-            logger.info(f"[list_data_products] SUCCESS: Found {len(result_list)} products")
-            return ToolResult(
-                success=True,
-                data={
-                    "products": result_list,
-                    "total_found": len(result_list)
-                }
-            )
-            
-        except Exception as e:
-            logger.error(f"[list_data_products] FAILED: {type(e).__name__}: {e}", exc_info=True)
-            return ToolResult(success=False, error=f"{type(e).__name__}: {str(e)}")
+        """Delegate to search_data_products with query='*' so the three overlapping
+        entry points (search / list / get) collapse to a single implementation.
+        Previously this called `data_products_manager.list_products(domain=..., status=...)`
+        with kwargs the manager didn't accept — every call raised TypeError and
+        returned a generic error. Now it inherits search_data_products' response
+        shape (paginated, faceted, consistent)."""
+        return await SearchDataProductsTool().execute(
+            ctx,
+            query="*",
+            domain=domain,
+            status=status,
+            limit=limit,
+            offset=0,
+            visibility=visibility,
+            min_certification_level=min_certification_level,
+            include_history=include_history,
+        )
 
 
 class DeleteDataProductTool(BaseTool):
@@ -702,6 +878,7 @@ class DeleteDataProductTool(BaseTool):
     }
     required_params = ["product_id"]
     required_scope = "data-products:write"
+    required_permission = ("data-products", FeatureAccessLevel.ADMIN)
     
     async def execute(self, ctx: ToolContext, product_id: str) -> ToolResult:
         """Delete a data product."""
@@ -710,6 +887,13 @@ class DeleteDataProductTool(BaseTool):
         if not ctx.data_products_manager:
             logger.error(f"[delete_data_product] FAILED: Data products manager not available")
             return ToolResult(success=False, error="Data products manager not available")
+
+        # A product the caller can't read is answered like a missing one.
+        refusal = read_access.unreadable_target(
+            ctx, self.name, "data_product", product_id, f"Data product '{product_id}' not found"
+        )
+        if refusal:
+            return refusal
         
         try:
             # Get product name first for the response
@@ -722,15 +906,19 @@ class DeleteDataProductTool(BaseTool):
             
             product_name = product.name
             
-            # Delete the product
-            success = ctx.data_products_manager.delete_product(product_id)
+            # Delete the product (the manager fires the on_delete workflows)
+            with _audited(ctx, self.name, "DELETE", {"product_id": product_id}) as outcome:
+                success = ctx.data_products_manager.delete_product(
+                    product_id, user=_caller_email(ctx), db=ctx.db
+                )
+                outcome["success"] = success
             
             if not success:
                 return ToolResult(
                     success=False,
                     error=f"Failed to delete data product '{product_id}'"
                 )
-            
+
             logger.info(f"[delete_data_product] SUCCESS: Deleted product {product_name}")
             return ToolResult(
                 success=True,
@@ -743,6 +931,5 @@ class DeleteDataProductTool(BaseTool):
             )
             
         except Exception as e:
-            logger.error(f"[delete_data_product] FAILED: {type(e).__name__}: {e}", exc_info=True)
-            return ToolResult(success=False, error=f"{type(e).__name__}: {str(e)}")
+            return ToolResult(success=False, **tool_failure("delete_data_product", e))
 

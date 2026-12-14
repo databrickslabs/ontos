@@ -1,6 +1,69 @@
 {
   "title": "{{appName}}へようこそ",
   "tagline": "コンセプト、データ契約、データ製品、ペルソナなどを管理",
+  "essentials": {
+    "tagline": "データを見つけ、理解し、信頼してから、自分のデータを公開・維持しましょう。",
+    "consumer": {
+      "title": "データを使う",
+      "description": "チームが Unity Catalog にすでに持っているテーブルから始めましょう。"
+    },
+    "producer": {
+      "title": "データを共有する",
+      "description": "所有するアセットを文書化し、レビューを受けましょう。"
+    },
+    "find": {
+      "title": "見つける",
+      "description": "アセットや概念を検索するか、カタログを参照します。",
+      "placeholder": "テーブル、アセット、用語集の用語を検索...",
+      "browseCatalog": "Data Catalog を参照"
+    },
+    "understand": {
+      "title": "理解する",
+      "description": "アセットが何か、その用語が何を意味するかを確認します。",
+      "assets": "アセット",
+      "assetsDescription": "メタデータ付きのテーブル、ビュー、その他のアセット。"
+    },
+    "trust": {
+      "title": "信頼する",
+      "description": "アセットのレビュー状況と、データが現在どこにあるか。",
+      "empty": "まだレビューされたアセットはありません。",
+      "openReviews": "アセットレビューを開く"
+    },
+    "publish": {
+      "title": "公開する",
+      "description": "ドキュメントやレビューがまだないあなたのアセット。",
+      "noAssets": "まだ所有しているアセットはありません。",
+      "allDone": "すべてのアセットが文書化され、レビュー依頼があります。",
+      "noGapsLoaded": "これまでに読み込んだアセットに不足はありません。",
+      "noDescription": "説明なし",
+      "noReview": "レビュー依頼なし",
+      "more": "{{total}} 件中 {{shown}} 件のアセットを表示しています。",
+      "loadMore": "さらに読み込む",
+      "pageSize": "1 ページの件数",
+      "requestReview": "レビューを依頼"
+    },
+    "maturity": {
+      "title": "最初のレベル未満のテーブル",
+      "description": "最新の成熟度評価でどのレベルにも達していない、あなたのテーブルとビューです。",
+      "empty": "評価済みのテーブルで最初のレベル未満のものはありません。",
+      "more": "{{total}} 件中 {{shown}} 件を表示しています。",
+      "error": "最初のレベルに満たないテーブルを読み込めませんでした。"
+    },
+    "maintain": {
+      "title": "維持する",
+      "description": "未完了のリクエストとレビュー。",
+      "myRequests": "保留中のリクエスト ({{count}})",
+      "noRequests": "保留中のリクエストはありません。",
+      "openMyRequests": "マイリクエストを開く",
+      "myReviews": "未完了のアセットレビュー ({{count}})",
+      "noReviews": "未完了のアセットレビューはありません。"
+    },
+    "notices": {
+      "reviewsTruncated": "最近作成された{{count}}件のレビュー依頼のみを読み込むため、これらの件数や不足は不完全な場合があります。",
+      "loadError": "このデータを読み込めませんでした。",
+      "retry": "再試行"
+    }
+  },
   "search": {
     "placeholder": "データ製品、用語集の用語、契約を検索..."
   },
@@ -63,6 +126,14 @@
     "requestAccess": "アクセスをリクエスト",
     "moreRoles": "他に{{count}}個のロールが利用可能..."
   },
+  "myActions": {
+    "title": "マイアクション",
+    "approvals": "承認"
+  },
+  "approvalOverdue": {
+    "badge": "期限超過",
+    "hint": "期限を過ぎても待機中です。承認者と申請者にリマインドを送りました。"
+  },
   "quickActions": {
     "title": "クイックアクション",
     "loading": "読み込み中...",
@@ -111,7 +182,17 @@
     "unknown": "不明",
     "status": "N/A",
     "untitled": "無題",
-    "info": "情報"
+    "info": "情報",
+    "manage": "管理",
+    "mySubscriptions": "マイ購読",
+    "subscribe": "購読",
+    "subscribed": "購読済み",
+    "unknownProduct": "不明な製品",
+    "viewAllSubscribed": "購読済みをすべて表示"
+  },
+  "discoveryDomainGraph": {
+    "unavailable": "このロールではドメイン階層を表示できません。",
+    "error": "ドメイン階層を読み込めませんでした"
   },
   "dataCurationSection": {
     "title": "データキュレーション",
@@ -151,7 +232,26 @@
     "openButton": "開く",
     "markReadButton": "既読にする",
     "readLabel": "既読",
-    "alertMessage": "このリストには、あなたのロールに割り当てられたアクション必須の通知のみが表示されます。"
+    "alertMessage": "このリストには、あなたのロールに割り当てられたアクション必須の通知のみが表示されます。",
+    "loadError": "承認の読み込みに失敗しました",
+    "unknownUser": "不明なユーザー",
+    "unknownRole": "不明なロール",
+    "approvalRequest": "承認リクエスト",
+    "badges": {
+      "roleRequest": "ロールリクエスト",
+      "contract": "コントラクト",
+      "product": "製品",
+      "approval": "承認"
+    },
+    "table": {
+      "type": "種別",
+      "requesterName": "リクエスト元 / 名前",
+      "roleStatusReason": "ロール / ステータス / 理由",
+      "date": "日付",
+      "actions": "アクション"
+    },
+    "approveDenyRequest": "リクエストを承認／却下",
+    "approveDenyWorkflow": "ワークフローリクエストを承認／却下"
   },
   "marketplace": {
     "welcome": "こんにちは",
@@ -173,22 +273,24 @@
     },
     "products": {
       "available": "{{count}}個の製品が利用可能",
-      "available_plural": "{{count}}個の製品が利用可能",
+      "available_other": "{{count}}個の製品が利用可能",
       "subscribed": "{{count}}個の購読済み製品",
-      "subscribed_plural": "{{count}}個の購読済み製品",
+      "subscribed_other": "{{count}}個の購読済み製品",
       "noProducts": "データ製品が見つかりません。",
       "adjustFilters": "検索またはフィルターを調整してみてください。",
       "noSubscriptions": "まだデータ製品を購読していません。",
       "browseToSubscribe": "「探索」タブを参照して、購読する製品を見つけてください。",
       "exploreProducts": "データ製品を探索",
       "owner": "所有者",
-      "unknown": "不明"
+      "unknown": "不明",
+      "unknownProduct": "不明な製品",
+      "untitled": "無題"
     },
     "datasets": {
       "available": "{{count}}個のデータセットが利用可能",
-      "available_plural": "{{count}}個のデータセットが利用可能",
+      "available_other": "{{count}}個のデータセットが利用可能",
       "subscribed": "{{count}}個の購読済みデータセット",
-      "subscribed_plural": "{{count}}個の購読済みデータセット",
+      "subscribed_other": "{{count}}個の購読済みデータセット",
       "noDatasets": "データセットが見つかりません。",
       "adjustFilters": "検索を調整してみてください。",
       "noSubscriptions": "まだデータセットを購読していません。",
@@ -204,12 +306,52 @@
       "pills": "リスト",
       "graph": "グラフ"
     },
+    "details": {
+      "status": "ステータス",
+      "publishedTo": "公開範囲",
+      "statusLabels": {
+        "sandbox": "サンドボックス",
+        "draft": "下書き",
+        "proposed": "提案済み",
+        "active": "有効",
+        "deprecated": "提供終了予定",
+        "retired": "提供終了",
+        "under_review": "レビュー中",
+        "approved": "承認済み"
+      },
+      "scopes": {
+        "domain": "ドメイン",
+        "organization": "組織",
+        "external": "外部"
+      }
+    },
+    "filters": {
+      "activeDomains": "絞り込み:",
+      "removeDomain": "フィルターから{{name}}を削除",
+      "focusNotFiltering": "{{name}}はグラフに表示されていますが、絞り込みには使われていません。ノードをクリックするとそのドメインで絞り込めます。",
+      "noDomainFilter": "すべてのドメインの製品を表示中です。グラフでドメインをクリックすると絞り込めます。",
+      "advanced": "詳細フィルター"
+    },
+    "graph": {
+      "rootDomain": "最上位ドメイン"
+    },
+    "trust": {
+      "retiring": "提供終了予定",
+      "preview": "プレビュー",
+      "retiringUseInstead": "提供終了予定です。代わりに{{name}}をご利用ください",
+      "retiringNoReplacement": "提供終了予定(代替先の指定なし)"
+    },
+    "search": {
+      "error": "現在、検索を利用できません。",
+      "clear": "検索をクリア",
+      "searchAllDomains": "すべてのドメインで検索"
+    },
     "exactMatchOnly": "完全一致のみ",
     "selectDomainForGraph": "ドメインを選択して階層を表示します。",
     "domainInfo": {
       "parentDomain": "親",
       "childDomains": "{{count}}個の子ドメイン",
-      "childDomains_plural": "{{count}}個の子ドメイン"
+      "childDomains_other": "{{count}}個の子ドメイン"
     },
     "tilesPerRow": {
       "placeholder": "タイル",
@@ -218,6 +360,47 @@
       "three": "3列",
       "four": "4列"
     },
-    "openInDetails": "詳細ビューで開く"
+    "scopeFilter": {
+      "placeholder": "スコープ",
+      "all": "すべてのスコープ"
+    },
+    "openInDetails": "詳細ビューで開く",
+    "loadError": "製品の読み込みに失敗しました"
+  },
+  "myProducts": {
+    "title": "マイ製品",
+    "description": "あなたが購読しているデータ製品です。",
+    "loading": "製品を読み込み中...",
+    "empty": "まだデータ製品を購読していません。",
+    "browseMarketplace": "マーケットプレイスを参照"
+  },
+  "myRequests": {
+    "title": "マイリクエスト",
+    "description": "あなたが作成した承認が必要なリクエスト（アクセスおよび購読を含む）です。",
+    "loading": "リクエストを読み込み中...",
+    "empty": "リクエストを作成していません。",
+    "entity": "エンティティ",
+    "type": "種別",
+    "status": "ステータス",
+    "requestedAt": "リクエスト日",
+    "handledAt": "解決日",
+    "cancel": "キャンセル",
+    "cancelSuccess": "リクエストをキャンセルしました",
+    "statusPending": "保留中",
+    "statusApproved": "承認済み",
+    "statusDenied": "却下",
+    "statusCancelled": "キャンセル済み",
+    "statusExpired": "期限切れ",
+    "statusInProgress": "進行中",
+    "statusCompleted": "完了",
+    "statusAbandoned": "中止",
+    "typeAccess": "アクセス",
+    "typeSubscription": "購読",
+    "typeApproval": "承認",
+    "entityType": "エンティティ種別",
+    "name": "名前",
+    "entityTypeDataProduct": "データ製品",
+    "entityTypeDataset": "データセット",
+    "entityTypeDataContract": "データコントラクト"
   }
 }

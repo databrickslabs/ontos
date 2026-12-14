@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { MessageSquare, Plus, Trash2, Edit, Send, Users, Filter, Clock, FileText, FolderOpen } from 'lucide-react';
-// useTranslation removed - unused
+import { useTranslation } from 'react-i18next';
 import { cn } from '@/lib/utils';
 import { useApi } from '@/hooks/use-api';
 import { useToast } from '@/hooks/use-toast';
@@ -21,6 +21,7 @@ import { Avatar } from '@/components/ui/avatar';
 import { RelativeDate } from '@/components/common/relative-date';
 import { Separator } from '@/components/ui/separator';
 import { ScrollArea } from '@/components/ui/scroll-area';
+import { ListItemSkeleton } from '@/components/common/list-view-skeleton';
 
 interface CommentFormData {
   title: string;
@@ -74,11 +75,14 @@ export const CommentTimeline: React.FC<CommentTimelineProps> = ({
   showHeader = true,
   showFilters = true,
 }) => {
+  const { t } = useTranslation(['comments', 'common', 'assets']);
   const { get, post, put, delete: deleteApi, loading } = useApi();
   const { toast } = useToast();
   const { currentProject } = useProjectContext();
 
   const [timeline, setTimeline] = useState<TimelineEntry[]>([]);
+  // Until the first response, show a placeholder rather than the empty state
+  const [timelineLoaded, setTimelineLoaded] = useState(false);
   const [totalCount, setTotalCount] = useState(0);
   const [filterType, setFilterType] = useState<'all' | 'comments' | 'changes'>('all');
   const [isFormOpen, setIsFormOpen] = useState(false);
@@ -127,6 +131,7 @@ export const CommentTimeline: React.FC<CommentTimelineProps> = ({
 
   const fetchTimeline = useCallback(async () => {
     if (!entityType || !entityId) {
+      setTimelineLoaded(true);
       return;
     }
 
@@ -135,10 +140,11 @@ export const CommentTimeline: React.FC<CommentTimelineProps> = ({
       `/api/entities/${entityType}/${entityId}/timeline?filter_type=${filterType}${projectParam}`
     );
 
+    setTimelineLoaded(true);
     if (response.error) {
       toast({
-        title: 'Error',
-        description: `Failed to load timeline: ${response.error}`,
+        title: t('common:toast.error'),
+        description: t('comments:timeline.loadError', { error: response.error }),
         variant: 'destructive',
       });
       return;
@@ -154,15 +160,15 @@ export const CommentTimeline: React.FC<CommentTimelineProps> = ({
     if (onCountChange) {
       onCountChange(newCount);
     }
-  }, [entityType, entityId, filterType, currentProject?.id, get, toast, onCountChange]);
+  }, [entityType, entityId, filterType, currentProject?.id, get, toast, onCountChange, t]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
 
     if (!formData.comment.trim()) {
       toast({
-        title: 'Error',
-        description: 'Comment content is required',
+        title: t('common:toast.error'),
+        description: t('comments:validation.commentRequired'),
         variant: 'destructive',
       });
       return;
@@ -187,16 +193,16 @@ export const CommentTimeline: React.FC<CommentTimelineProps> = ({
 
       if (response.error) {
         toast({
-          title: 'Error',
-          description: `Failed to update comment: ${response.error}`,
+          title: t('common:toast.error'),
+          description: t('comments:toast.updateError', { error: response.error }),
           variant: 'destructive',
         });
         return;
       }
 
       toast({
-        title: 'Success',
-        description: 'Comment updated successfully',
+        title: t('common:toast.success'),
+        description: t('comments:toast.updateSuccess'),
       });
     } else {
       const createData: CommentCreate = {
@@ -215,16 +221,16 @@ export const CommentTimeline: React.FC<CommentTimelineProps> = ({
 
       if (response.error) {
         toast({
-          title: 'Error',
-          description: `Failed to create comment: ${response.error}`,
+          title: t('common:toast.error'),
+          description: t('comments:toast.createError', { error: response.error }),
           variant: 'destructive',
         });
         return;
       }
 
       toast({
-        title: 'Success',
-        description: 'Comment created successfully',
+        title: t('common:toast.success'),
+        description: t('comments:toast.createSuccess'),
       });
     }
 
@@ -235,7 +241,7 @@ export const CommentTimeline: React.FC<CommentTimelineProps> = ({
   };
 
   const handleDelete = async (commentId: string) => {
-    if (!confirm('Are you sure you want to delete this comment?')) {
+    if (!confirm(t('comments:confirmDelete'))) {
       return;
     }
 
@@ -243,16 +249,16 @@ export const CommentTimeline: React.FC<CommentTimelineProps> = ({
 
     if (response.error) {
       toast({
-        title: 'Error',
-        description: `Failed to delete comment: ${response.error}`,
+        title: t('common:toast.error'),
+        description: t('comments:toast.deleteError', { error: response.error }),
         variant: 'destructive',
       });
       return;
     }
 
     toast({
-      title: 'Success',
-      description: 'Comment deleted successfully',
+      title: t('common:toast.success'),
+      description: t('comments:toast.deleteSuccess'),
     });
 
     await fetchTimeline();
@@ -292,6 +298,8 @@ export const CommentTimeline: React.FC<CommentTimelineProps> = ({
   useEffect(() => {
     fetchTeams();
     fetchRoles();
+    // Another entity or filter: don't show the previous one's entries meanwhile
+    setTimelineLoaded(false);
     fetchTimeline();
   }, [fetchTeams, fetchRoles, fetchTimeline]);
 
@@ -307,23 +315,23 @@ export const CommentTimeline: React.FC<CommentTimelineProps> = ({
   const CommentForm = React.useMemo(() => (
     <form onSubmit={handleSubmit} className="space-y-4 p-4 border-t">
       <div>
-        <Label htmlFor="title">Title (Optional)</Label>
+        <Label htmlFor="title">{t('comments:form.titleLabel')}</Label>
         <Input
           id="title"
           value={formData.title}
           onChange={(e) => setFormData({ ...formData, title: e.target.value })}
-          placeholder="Add a title for this comment..."
+          placeholder={t('comments:form.titlePlaceholder')}
           className="mt-1"
         />
       </div>
 
       <div>
-        <Label htmlFor="comment">Comment</Label>
+        <Label htmlFor="comment">{t('comments:form.commentLabel')}</Label>
         <Textarea
           id="comment"
           value={formData.comment}
           onChange={(e) => setFormData({ ...formData, comment: e.target.value })}
-          placeholder="Write your comment..."
+          placeholder={t('comments:form.commentPlaceholder')}
           className="mt-1"
           rows={3}
           required
@@ -332,11 +340,11 @@ export const CommentTimeline: React.FC<CommentTimelineProps> = ({
 
       <div className="space-y-3">
         <div className="text-sm text-muted-foreground">
-          Target specific teams or roles (optional). Leave empty for visibility to all project members.
+          {t('comments:form.audienceHelp')}
         </div>
 
         <div>
-          <Label htmlFor="teams">Teams</Label>
+          <Label htmlFor="teams">{t('comments:form.teamsLabel')}</Label>
           <div className="mt-1 space-y-2">
             {availableTeams.map(team => (
               <div key={team.id} className="flex items-center space-x-2">
@@ -365,13 +373,13 @@ export const CommentTimeline: React.FC<CommentTimelineProps> = ({
               </div>
             ))}
             {availableTeams.length === 0 && (
-              <div className="text-xs text-muted-foreground">No teams available in current project</div>
+              <div className="text-xs text-muted-foreground">{t('comments:form.noTeams')}</div>
             )}
           </div>
         </div>
 
         <div>
-          <Label htmlFor="roles">App Roles</Label>
+          <Label htmlFor="roles">{t('comments:form.appRolesLabel')}</Label>
           <div className="mt-1 space-y-2">
             {availableRoles.map(role => (
               <div key={role.name} className="flex items-center space-x-2">
@@ -409,13 +417,13 @@ export const CommentTimeline: React.FC<CommentTimelineProps> = ({
               return team ? (
                 <Badge key={`team-${teamId}`} variant="secondary" className="text-xs">
                   <Users className="w-3 h-3 mr-1" />
-                  Team: {team.name}
+                  {t('comments:badge.team', { name: team.name })}
                 </Badge>
               ) : null;
             })}
             {formData.selectedRoles.map(roleName => (
               <Badge key={`role-${roleName}`} variant="outline" className="text-xs">
-                Role: {roleName}
+                {t('comments:badge.role', { name: roleName })}
               </Badge>
             ))}
           </div>
@@ -425,16 +433,16 @@ export const CommentTimeline: React.FC<CommentTimelineProps> = ({
       <div className="flex gap-2">
         <Button type="submit" size="sm" disabled={loading}>
           <Send className="w-4 h-4 mr-1" />
-          {editingComment ? 'Update' : 'Post'}
+          {editingComment ? t('common:actions.update') : t('comments:form.post')}
         </Button>
         {(editingComment || formData.title || formData.comment) && (
           <Button type="button" variant="outline" size="sm" onClick={resetForm}>
-            Cancel
+            {t('common:actions.cancel')}
           </Button>
         )}
       </div>
     </form>
-  ), [formData, editingComment, loading, availableTeams, availableRoles, handleSubmit, resetForm]);
+  ), [formData, editingComment, loading, availableTeams, availableRoles, handleSubmit, resetForm, t]);
 
   const TimelineItem: React.FC<{ entry: TimelineEntry; canModify: boolean }> = ({
     entry,
@@ -457,18 +465,54 @@ export const CommentTimeline: React.FC<CommentTimelineProps> = ({
         return (
           <div className="text-sm space-y-1">
             {obj.requester_email && (
-              <div><span className="text-muted-foreground">Requester:</span> {obj.requester_email}</div>
+              <div><span className="text-muted-foreground">{t('comments:change.requesterLabel')}</span> {obj.requester_email}</div>
             )}
             {obj.decision && (
               <div className="flex items-center gap-1">
-                <span className="text-muted-foreground">Decision:</span>
+                <span className="text-muted-foreground">{t('comments:change.decisionLabel')}</span>
                 <Badge variant={obj.decision === 'approve' ? 'secondary' : obj.decision === 'deny' ? 'destructive' : 'outline'} className="text-xs">
                   {String(obj.decision)}
                 </Badge>
               </div>
             )}
             {obj.message && (
-              <div><span className="text-muted-foreground">Message:</span> {String(obj.message)}</div>
+              <div><span className="text-muted-foreground">{t('comments:change.messageLabel')}</span> {String(obj.message)}</div>
+            )}
+          </div>
+        );
+      }
+
+      if (action === 'description_changed') {
+        const empty = (
+          <span className="italic text-muted-foreground">
+            {t('comments:descriptionChange.empty')}
+          </span>
+        );
+        const source = typeof obj?.source === 'string' ? obj.source : undefined;
+        const label = (key: string) => (
+          <span className="text-muted-foreground">{t(`comments:descriptionChange.${key}`)}</span>
+        );
+        return (
+          <div className="text-sm space-y-1">
+            {obj.name && (
+              <div>{label('name')} {String(obj.name)}</div>
+            )}
+            {obj.location && (
+              <div>{label('location')} {String(obj.location)}</div>
+            )}
+            <div className="whitespace-pre-wrap break-words">
+              {label('before')}{' '}
+              {obj.before ? String(obj.before) : empty}
+            </div>
+            <div className="whitespace-pre-wrap break-words">
+              {label('after')}{' '}
+              {obj.after ? String(obj.after) : empty}
+            </div>
+            {source && (
+              <div>
+                {label('source')}{' '}
+                {t(`assets:descriptionHistory.sources.${source}`, { defaultValue: source })}
+              </div>
             )}
           </div>
         );
@@ -476,21 +520,21 @@ export const CommentTimeline: React.FC<CommentTimelineProps> = ({
 
       if (action.startsWith('SEMANTIC_LINK_')) {
         const operation = action === 'SEMANTIC_LINK_ADD'
-          ? 'linked'
+          ? t('comments:change.operationLinked')
           : action === 'SEMANTIC_LINK_REMOVE'
-          ? 'unlinked'
+          ? t('comments:change.operationUnlinked')
           : action.toLowerCase();
         const iri = typeof obj?.iri === 'string' ? obj.iri : undefined;
         const linkId = typeof obj?.link_id === 'string' ? obj.link_id : undefined;
         return (
           <div className="text-sm space-y-1">
             {iri && (
-              <div><span className="text-muted-foreground">Iri:</span> {iri}</div>
+              <div><span className="text-muted-foreground">{t('comments:change.iriLabel')}</span> {iri}</div>
             )}
             {linkId && (
-              <div><span className="text-muted-foreground">Link Id:</span> {linkId}</div>
+              <div><span className="text-muted-foreground">{t('comments:change.linkIdLabel')}</span> {linkId}</div>
             )}
-            <div><span className="text-muted-foreground">Operation:</span> {operation}</div>
+            <div><span className="text-muted-foreground">{t('comments:change.operationLabel')}</span> {operation}</div>
           </div>
         );
       }
@@ -519,7 +563,10 @@ export const CommentTimeline: React.FC<CommentTimelineProps> = ({
             <Clock className="w-4 h-4 text-blue-600" />
           )}
           {entry.title && (
-            <h4 className="font-medium text-sm">{entry.title}</h4>
+            <h4 className="font-medium text-sm">
+              {entry.metadata?.action === 'description_changed'
+                ? t('comments:descriptionChange.title') : entry.title}
+            </h4>
           )}
           <Badge variant={entry.type === 'change' ? 'secondary' : 'outline'} className="text-xs">
             {entry.type}
@@ -543,14 +590,14 @@ export const CommentTimeline: React.FC<CommentTimelineProps> = ({
                 return (
                   <Badge key={`${token}-${idx}`} variant="secondary" className="text-xs">
                     <Users className="w-3 h-3 mr-1" />
-                    Team: {team?.name || teamId}
+                    {t('comments:badge.team', { name: team?.name || teamId })}
                   </Badge>
                 );
               } else if (token.startsWith('role:')) {
                 const roleName = token.substring(5);
                 return (
                   <Badge key={`${token}-${idx}`} variant="outline" className="text-xs">
-                    Role: {roleName}
+                    {t('comments:badge.role', { name: roleName })}
                   </Badge>
                 );
               } else {
@@ -575,7 +622,7 @@ export const CommentTimeline: React.FC<CommentTimelineProps> = ({
             <span>{entry.username}</span>
             <RelativeDate date={new Date(entry.timestamp)} />
             {entry.updated_at && (
-              <span className="italic">(edited)</span>
+              <span className="italic">{t('comments:timeline.edited')}</span>
             )}
           </div>
 
@@ -610,7 +657,7 @@ export const CommentTimeline: React.FC<CommentTimelineProps> = ({
         <div className="flex-none pb-2">
           <div className="flex items-center gap-2 mb-1">
             <MessageSquare className="w-5 h-5" />
-            <h3 className="font-semibold">Activity Timeline</h3>
+            <h3 className="font-semibold">{t('comments:timeline.heading')}</h3>
             {totalCount > 0 && (
               <Badge variant="secondary" className="h-5 px-2 text-xs">
                 {totalCount}
@@ -620,7 +667,7 @@ export const CommentTimeline: React.FC<CommentTimelineProps> = ({
           {currentProject && (
             <div className="flex items-center gap-1 text-xs text-muted-foreground">
               <FolderOpen className="w-3 h-3" />
-              <span>Project: {currentProject.name}</span>
+              <span>{t('comments:project.label', { name: currentProject.name })}</span>
             </div>
           )}
         </div>
@@ -630,7 +677,7 @@ export const CommentTimeline: React.FC<CommentTimelineProps> = ({
         <div className="flex-none pb-2">
           <div className="flex items-center gap-2 mb-2">
             <Filter className="w-4 h-4 text-muted-foreground" />
-            <span className="text-sm font-medium text-muted-foreground">Filter:</span>
+            <span className="text-sm font-medium text-muted-foreground">{t('comments:filter.label')}</span>
           </div>
           <div className="flex gap-2">
             <Button
@@ -640,7 +687,7 @@ export const CommentTimeline: React.FC<CommentTimelineProps> = ({
               className="flex-1"
             >
               <FileText className="w-3 h-3 mr-1" />
-              All
+              {t('common:states.all')}
             </Button>
             <Button
               variant={filterType === 'comments' ? 'default' : 'outline'}
@@ -649,7 +696,7 @@ export const CommentTimeline: React.FC<CommentTimelineProps> = ({
               className="flex-1"
             >
               <MessageSquare className="w-3 h-3 mr-1" />
-              Comments
+              {t('comments:filter.comments')}
             </Button>
             <Button
               variant={filterType === 'changes' ? 'default' : 'outline'}
@@ -658,7 +705,7 @@ export const CommentTimeline: React.FC<CommentTimelineProps> = ({
               className="flex-1"
             >
               <Clock className="w-3 h-3 mr-1" />
-              Changes
+              {t('comments:filter.changes')}
             </Button>
           </div>
         </div>
@@ -673,7 +720,7 @@ export const CommentTimeline: React.FC<CommentTimelineProps> = ({
             className="w-full"
           >
             <Plus className="w-4 h-4 mr-1" />
-            Add Comment
+            {t('comments:actions.addComment')}
           </Button>
         </div>
 
@@ -682,7 +729,9 @@ export const CommentTimeline: React.FC<CommentTimelineProps> = ({
         <ScrollArea className="flex-1" ref={scrollAreaRef}>
           {isFormOpen && CommentForm}
 
-          {timeline.length > 0 ? (
+          {!timelineLoaded ? (
+            <ListItemSkeleton count={3} height="h-16" className="p-4 space-y-3" />
+          ) : timeline.length > 0 ? (
             <div className="p-4 space-y-3">
               {timeline.map(entry => (
                 <TimelineItem
@@ -697,20 +746,20 @@ export const CommentTimeline: React.FC<CommentTimelineProps> = ({
               {filterType === 'comments' ? (
                 <>
                   <MessageSquare className="w-8 h-8 mx-auto mb-2 opacity-50" />
-                  <p className="text-sm">No comments yet</p>
-                  <p className="text-xs">Be the first to add a comment!</p>
+                  <p className="text-sm">{t('comments:empty.commentsTitle')}</p>
+                  <p className="text-xs">{t('comments:empty.commentsSubtitle')}</p>
                 </>
               ) : filterType === 'changes' ? (
                 <>
                   <Clock className="w-8 h-8 mx-auto mb-2 opacity-50" />
-                  <p className="text-sm">No changes recorded</p>
-                  <p className="text-xs">Changes will appear here when they occur</p>
+                  <p className="text-sm">{t('comments:empty.changesTitle')}</p>
+                  <p className="text-xs">{t('comments:empty.changesSubtitle')}</p>
                 </>
               ) : (
                 <>
                   <FileText className="w-8 h-8 mx-auto mb-2 opacity-50" />
-                  <p className="text-sm">No activity yet</p>
-                  <p className="text-xs">Comments and changes will appear here</p>
+                  <p className="text-sm">{t('comments:empty.allTitle')}</p>
+                  <p className="text-xs">{t('comments:empty.allSubtitle')}</p>
                 </>
               )}
             </div>

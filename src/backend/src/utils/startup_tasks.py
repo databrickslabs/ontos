@@ -1,6 +1,7 @@
 from pathlib import Path
 from typing import Optional, Dict, List
 import json # Import json for parsing
+import yaml
 
 from fastapi import FastAPI
 from sqlalchemy.orm import Session
@@ -15,6 +16,7 @@ from src.common.health_status import add_health_warning, set_seed_error
 from src.models.settings import AppRoleCreate, AppRole as AppRoleApi
 from src.controller.settings_manager import SettingsManager
 from src.controller.jobs_manager import JobsManager
+from src.repositories.app_settings_repository import app_settings_repo
 
 # Import Managers needed for instantiation
 from src.controller.data_products_manager import DataProductsManager
@@ -61,7 +63,6 @@ from src.repositories.tags_repository import (
     tag_namespace_repo, tag_repo, tag_namespace_permission_repo, entity_tag_repo
 )
 
-from src.common.search_registry import SEARCHABLE_ASSET_MANAGERS
 
 # Import connector registry and connectors for pluggable asset support
 from src.connectors import get_registry
@@ -133,6 +134,240 @@ def load_demo_data_from_sql() -> bool:
         return False
 
 
+def _count_estates(db: Session) -> int:
+    """Count the number of estates in the database."""
+    from src.db_models.estates import EstateDb
+    return db.query(EstateDb).count()
+
+
+# Exact shipped sample for reliable detection. Extracted from
+# origin/development:src/backend/src/data/estates.yaml and normalized
+# to JSON with sort_keys=True to catch any configuration changes.
+_SHIPPED_SAMPLE_JSON = (
+    '[{"cloud_type":"aws","connection_type":"delta_share","created_at":"2024-01-01T00:00:00Z",'
+    '"description":"Primary production workspace in US West","id":"1","is_enabled":true,'
+    '"last_sync_status":"success","last_sync_time":"2024-03-29T10:00:00Z",'
+    '"metastore_name":"us_prod_metastore","name":"US Production",'
+    '"sharing_policies":[{"created_at":"2024-03-30T10:00:00Z",'
+    '"description":"Shares all active data products from the US Production estate.",'
+    '"id":"policy-us-prod-dp-active","is_enabled":true,'
+    '"name":"Share Active US Data Products","resource_type":"data_product",'
+    '"rules":[{"filter_type":"status","filter_value":"Active","operator":"equals"},'
+    '{"filter_type":"domain","filter_value":"US Operations","operator":"equals"}],'
+    '"updated_at":"2024-03-30T10:00:00Z"}],'
+    '"sync_schedule":"0 0 * * *","updated_at":"2024-03-29T10:00:00Z",'
+    '"workspace_url":"https://us-west.cloud.databricks.com"},'
+    '{"cloud_type":"azure","connection_type":"delta_share","created_at":"2024-01-15T00:00:00Z",'
+    '"description":"Analytics workspace in EU Central","id":"2","is_enabled":true,'
+    '"last_sync_status":"success","last_sync_time":"2024-03-29T12:00:00Z",'
+    '"metastore_name":"eu_analytics_metastore","name":"EU Analytics",'
+    '"sharing_policies":[{"created_at":"2024-03-30T11:00:00Z",'
+    '"description":"Shares all business glossary terms related to Finance.",'
+    '"id":"policy-eu-glossary-finance","is_enabled":true,'
+    '"name":"Share Finance Glossary Terms from EU",'
+    '"resource_type":"business_glossary",'
+    '"rules":[{"filter_type":"tag","filter_value":"finance","operator":"contains"},'
+    '{"filter_type":"domain","filter_value":"EU Analytics","operator":"equals"}],'
+    '"updated_at":"2024-03-30T11:00:00Z"}],'
+    '"sync_schedule":"0 12 * * *","updated_at":"2024-03-29T12:00:00Z",'
+    '"workspace_url":"https://europe-west.cloud.databricks.com"},'
+    '{"cloud_type":"gcp","connection_type":"database","created_at":"2024-02-01T00:00:00Z",'
+    '"description":"Development workspace in APAC","id":"3","is_enabled":false,'
+    '"last_sync_error":"Connection timeout","last_sync_status":"failed",'
+    '"last_sync_time":"2024-03-28T06:00:00Z","metastore_name":"apac_dev_metastore",'
+    '"name":"APAC Development","sharing_policies":[],"sync_schedule":"0 6 * * *",'
+    '"updated_at":"2024-03-28T06:00:00Z",'
+    '"workspace_url":"https://asia-southeast.cloud.databricks.com"}]'
+)
+
+
+def _is_shipped_sample(data: List) -> bool:
+    """Check if data matches the shipped sample estates (never configured).
+
+    Returns True only if this is EXACTLY the shipped sample by normalizing
+    both to JSON and comparing, so deployments that never configured estates
+    stay empty. Catches any configuration changes (rule values, descriptions, etc).
+    """
+    if not isinstance(data, list):
+        return False
+
+    try:
+        # Normalize both to JSON with consistent ordering to detect any changes
+        normalized_data = json.dumps(data, sort_keys=True, separators=(',', ':'))
+        return normalized_data == _SHIPPED_SAMPLE_JSON
+    except (TypeError, ValueError):
+        # If data cannot be serialized, it's not the sample
+        return False
+
+
+def _default_estates_yaml_path() -> Path:
+    return Path(__file__).parent.parent / 'data' / 'estates.yaml'
+
+
+def _load_estates_yaml(yaml_path: Path) -> Optional[List]:
+    """Load and parse an existing estates YAML file.
+
+    Args:
+        yaml_path: Path of the file to read; the caller checks that it exists.
+
+    Returns parsed YAML (list of dicts) or None if the file is empty.
+    Raises yaml.YAMLError only; caller handles gracefully.
+    """
+    with open(yaml_path, 'r', encoding='utf-8') as f:
+        data = yaml.safe_load(f)
+
+    if not data:
+        logger.info("Estates YAML file is empty")
+        return None
+
+    if not isinstance(data, list):
+        logger.error("Estates YAML must contain a list at top level, got %s", type(data).__name__)
+        raise ValueError("Estates YAML must be a list")
+
+    logger.info("Loaded estates YAML with %d estate(s)", len(data))
+    return data
+
+
+def import_estates_from_yaml_once(db: Session, yaml_path: Optional[Path] = None) -> bool:
+    """Import estates from YAML on startup if empty (one-time only).
+
+    Detects shipped samples (never configured) and skips them.
+    If the file does not exist (e.g. an upgraded deployment where it was removed),
+    logs at info and does NOT mark done, so a customised file put back later is
+    still imported on the next startup. An empty or sample file marks done.
+    On malformed YAML: logs a coded warning, does NOT mark done → retry after fix.
+    All estates created in a single transaction for atomicity: on any error,
+    all changes are rolled back and the "done" flag is NOT set, so retry happens
+    on the next startup.
+
+    Args:
+        db: Database session
+        yaml_path: Optional path override for testing
+
+    Returns True if import was performed, False otherwise.
+    """
+    import_key = 'estates_yaml_import_done'
+
+    # Check if import already done
+    if app_settings_repo.get_by_key(db, import_key):
+        logger.debug("Estates YAML import already marked as done")
+        return False
+
+    # Check if table is empty
+    if _count_estates(db) > 0:
+        logger.debug("Estates table not empty; skipping YAML import")
+        return False
+
+    if yaml_path is None:
+        yaml_path = _default_estates_yaml_path()
+
+    if not yaml_path.exists():
+        logger.info("Estates YAML file not found at %s; import not marked done", yaml_path)
+        return False  # Do NOT mark done
+
+    # Load YAML (may raise YAMLError)
+    try:
+        estates_data = _load_estates_yaml(yaml_path)
+    except yaml.YAMLError as e:
+        logger.error("Estates YAML is malformed (code: estates_yaml_import_failed): %s", e)
+        logger.warning("Fix the estates YAML file and restart to retry import")
+        return False  # Do NOT mark done
+
+    if not estates_data:
+        logger.info("No estates YAML found; marking import done")
+        from src.db_models.app_settings import AppSettingDb
+        setting = db.query(AppSettingDb).filter(AppSettingDb.key == import_key).first()
+        if setting:
+            setting.value = 'true'
+        else:
+            setting = AppSettingDb(key=import_key, value='true')
+            db.add(setting)
+        db.commit()
+        return False
+
+    # Check if sample (never configured, should stay empty)
+    if _is_shipped_sample(estates_data):
+        logger.info("Estates YAML contains only shipped sample; skipping import")
+        from src.db_models.app_settings import AppSettingDb
+        setting = db.query(AppSettingDb).filter(AppSettingDb.key == import_key).first()
+        if setting:
+            setting.value = 'true'
+        else:
+            setting = AppSettingDb(key=import_key, value='true')
+            db.add(setting)
+        db.commit()
+        return False
+
+    # Import estates atomically: all or nothing, one transaction
+    from src.controller.estate_manager import EstateManager
+    from src.models.estate import Estate, SharingPolicy, SharingRule
+    from src.db_models.app_settings import AppSettingDb
+
+    estate_manager = EstateManager()
+    imported = 0
+    estate_rows = []
+
+    try:
+        for e_dict in estates_data:
+            policies = e_dict.pop('sharing_policies', []) or []
+            export_policies = e_dict.pop('export_policies', None) or policies
+            import_policies = e_dict.pop('import_policies', [])
+
+            def make_policies(pol_list):
+                return [
+                    SharingPolicy(
+                        id=p.get('id'),
+                        name=p['name'],
+                        description=p.get('description', ''),
+                        resource_type=p['resource_type'].replace('business_glossary', 'business_term'),
+                        rules=[SharingRule(filter_type=r['filter_type'], operator=r.get('operator', 'equals'), filter_value=r['filter_value'])
+                               for r in p.get('rules', [])],
+                        is_enabled=p.get('is_enabled', True),
+                    )
+                    for p in pol_list
+                ]
+
+            estate = Estate(
+                id=e_dict.get('id'),
+                name=e_dict['name'],
+                description=e_dict.get('description', ''),
+                workspace_url=e_dict['workspace_url'],
+                cloud_type=e_dict['cloud_type'],
+                metastore_name=e_dict['metastore_name'],
+                connection_type=e_dict.get('connection_type', 'delta_share'),
+                export_policies=make_policies(export_policies),
+                import_policies=make_policies(import_policies),
+                is_enabled=e_dict.get('is_enabled', True),
+                sync_schedule=e_dict.get('sync_schedule', '0 0 * * *'),
+            )
+            # Use batch method to stage without committing
+            row = estate_manager.create_estate_batch(db, estate, user='system@startup')
+            estate_rows.append(row)
+            imported += 1
+            logger.info("Staged estate for import: %s", estate.name)
+
+        # Mark import as done in the session (not committed yet)
+        # Add directly to session to include in atomic commit
+        setting = db.query(AppSettingDb).filter(AppSettingDb.key == import_key).first()
+        if setting:
+            setting.value = 'true'
+        else:
+            setting = AppSettingDb(key=import_key, value='true')
+            db.add(setting)
+
+        # Commit all estates and the done marker together atomically
+        db.commit()
+        logger.info("Completed estates YAML import: %d imported", imported)
+        return imported > 0
+
+    except Exception as e:
+        # Rollback everything on any error (estates and the done marker)
+        db.rollback()
+        logger.error("Estates YAML import failed (code: estates_yaml_import_failed): %s", e)
+        logger.warning("Fix the estates YAML and restart to retry")
+        return False  # Do NOT mark done; allow retry
+
+
 def initialize_database():
     """Initializes the database by calling the main init_db function."""
     logger.info("Triggering database initialization...")
@@ -145,6 +380,32 @@ def initialize_database():
     except Exception as e:
         logger.critical(f"An unexpected error occurred during database initialization: {e}", exc_info=True)
         raise RuntimeError("Application cannot start due to database initialization error.") from e
+
+def start_workflow_scheduler(app: FastAPI, settings) -> None:
+    """Start the workflow scheduler (#941) with its settings.
+
+    Turned off, its thread still delivers the delivery outbox's pending rows
+    (#1688), with no workflow read or run. A failure is logged and doesn't stop
+    the startup.
+    """
+    try:
+        from src.controller.workflow_scheduler import WorkflowScheduler
+
+        if not settings.WORKFLOW_SCHEDULER_ENABLED:
+            app.state.workflow_scheduler = WorkflowScheduler(run_workflows=False, max_workers=1)
+            app.state.workflow_scheduler.start()
+            logger.info("Workflow scheduler turned off: its thread delivers the outbox only")
+            return
+        app.state.workflow_scheduler = WorkflowScheduler(
+            change_check_seconds=settings.WORKFLOW_SCHEDULER_CHANGE_CHECK_SECONDS,
+            idle_recheck_seconds=settings.WORKFLOW_SCHEDULER_IDLE_RECHECK_SECONDS,
+            max_workers=settings.WORKFLOW_SCHEDULER_MAX_WORKERS,
+            drain_seconds=settings.WORKFLOW_SCHEDULER_DRAIN_SECONDS,
+        )
+        app.state.workflow_scheduler.start()
+    except Exception as e:
+        logger.error(f"Failed to start the workflow scheduler: {e}", exc_info=True)
+
 
 def initialize_managers(app: FastAPI):
     """Initializes and stores manager instances directly in app.state."""
@@ -261,6 +522,8 @@ def initialize_managers(app: FastAPI):
         app.state.settings_manager.set_notifications_manager(app.state.notifications_manager)
         # Make jobs_manager accessible via app.state
         app.state.jobs_manager = app.state.settings_manager._jobs
+        # For the uc_tag_sync run requested after lifecycle transitions
+        set_app_state_manager('jobs_manager', app.state.jobs_manager)
 
         # Feature Managers
         app.state.data_asset_review_manager = DataAssetReviewManager(
@@ -304,6 +567,8 @@ def initialize_managers(app: FastAPI):
         app.state.business_owners_manager = BusinessOwnersManager()
         from src.controller.delivery_methods_manager import DeliveryMethodsManager
         app.state.delivery_methods_manager = DeliveryMethodsManager()
+        from src.controller.estate_manager import EstateManager
+        app.state.estate_manager = EstateManager()
         logger.info("Reference data managers initialized (Assets, Business Roles, Business Owners, Delivery Methods).")
 
         notifications_manager = getattr(app.state, 'notifications_manager', None)
@@ -320,8 +585,7 @@ def initialize_managers(app: FastAPI):
                 # entity_assoc_repo will be used when integrating with other features
             )
             app.state.tags_manager = tags_manager
-            SEARCHABLE_ASSET_MANAGERS.append(tags_manager) # Register for search
-            logger.info("TagsManager initialized and registered for search.")
+            logger.info("TagsManager initialized.")
 
             # Now instantiate DataProductsManager with TagsManager dependency
             app.state.data_products_manager = DataProductsManager(
@@ -349,15 +613,11 @@ def initialize_managers(app: FastAPI):
             logger.error(f"Error initializing TagsManager: {e}", exc_info=True)
             # Decide if this is a fatal error
 
-        # --- Instantiate MetadataManager (if it exists and needs to be in app.state) --- 
-        # This was removed in previous steps as tag CRUD moved to TagsManager
-        # If MetadataManager still has other responsibilities, initialize it here.
-        # For now, assuming it's not strictly needed for basic app startup if its main role was tags.
-        # if hasattr(app.state, 'ws_client'): # Example: if it needs ws_client
-        #     metadata_manager = MetadataManager(ws_client=app.state.ws_client)
-        #     app.state.metadata_manager = metadata_manager
-        #     SEARCHABLE_ASSET_MANAGERS.append(metadata_manager) # If it's searchable
-        #     logger.info("MetadataManager initialized.")
+        # --- MetadataManager (notes, links, documents) ---
+        # On app.state before the SearchManager is built: imported Markdown
+        # documents are searchable.
+        from src.controller.metadata_manager import MetadataManager
+        app.state.metadata_manager = MetadataManager()
 
         # --- OntologySchemaManager ---
         try:
@@ -477,6 +737,9 @@ def initialize_managers(app: FastAPI):
             logger.error(f"Failed to start background job polling: {e}", exc_info=True)
             # Don't fail startup if polling fails to start
 
+        # --- Start the workflow scheduler (#941) ---
+        start_workflow_scheduler(app, settings)
+
         # --- Load demo data if conditions are met ---
         # Only load demo data when:
         # 1. APP_DEMO_MODE is enabled
@@ -544,12 +807,18 @@ async def startup_event_handler(app: FastAPI):
         try:
             from src.repositories.certification_levels_repository import certification_levels_repo
             from src.repositories.maturity_repository import maturity_repo
+            from src.repositories.lifecycle_stage_groups_repository import (
+                lifecycle_stage_groups_repo,
+            )
 
             session_factory = get_session_factory()
             with session_factory() as db_session:
                 certification_levels_repo.seed_defaults(db_session)
                 maturity_repo.seed_defaults(db_session)
+                lifecycle_stage_groups_repo.seed_defaults(db_session)
                 db_session.commit()
+                from src.controller.lifecycle_service import lifecycle_service
+                lifecycle_service.warm(db_session)
             logger.info("Reference data seed step complete.")
         except Exception as e:
             logger.warning(f"Failed seeding reference data: {e}", exc_info=True)
@@ -559,6 +828,16 @@ async def startup_event_handler(app: FastAPI):
         # Note: Managers themselves should request sessions via DBSessionDep for their operational methods.
         initialize_managers(app) # Pass the app to store managers in app.state
         logger.info("Managers initialization sequence complete.")
+
+        # Step 2b: Import estates from YAML (one-time import on upgrade)
+        try:
+            session_factory = get_session_factory()
+            with session_factory() as db_session:
+                import_estates_from_yaml_once(db_session)
+            logger.info("Estates YAML import check complete.")
+        except Exception as e:
+            logger.warning(f"Failed to import estates from YAML: {e}", exc_info=True)
+            # Don't fail startup if estates import fails
 
         # Step 3: Build the SearchManager
         try:
@@ -573,6 +852,10 @@ async def startup_event_handler(app: FastAPI):
                     continue
 
             app.state.search_manager = SearchManager(searchable_managers=searchable_managers_instances)
+            # As app.py does: code without app.state (e.g. a MetadataManager
+            # owned by another manager) finds the index here.
+            from src.common.app_state import set_app_state_manager
+            set_app_state_manager('search_manager', app.state.search_manager)
             app.state.search_manager.build_index()
             for mgr in searchable_managers_instances:
                 mgr.set_search_manager(app.state.search_manager)

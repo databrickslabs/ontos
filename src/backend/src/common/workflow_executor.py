@@ -10,16 +10,20 @@ Handles step-by-step execution with branching, including:
 - Script execution
 """
 
+import copy
 import json
+import re
 import time
 from abc import ABC, abstractmethod
+from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime
-from typing import Any, Dict, List, Optional, Tuple
+from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
 
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
+from src.common.api_errors import CodedValueError
+from src.common.timestamps import utc_now
 from src.db_models.process_workflows import WorkflowStepDb, WorkflowExecutionDb
 from src.models.process_workflows import (
     ProcessWorkflow,
@@ -27,20 +31,31 @@ from src.models.process_workflows import (
     WorkflowExecution,
     WorkflowExecutionCreate,
     TriggerContext,
+    TriggerType,
     StepType,
     ExecutionStatus,
     StepExecutionStatus,
     WorkflowStepExecutionResult,
+    ends_process_run,
+    is_conditional_step_type,
 )
 from src.repositories.process_workflows_repository import workflow_execution_repo
+from src.common.api_errors import CodedValueError
+
+if TYPE_CHECKING:
+    from src.controller.lifecycle_fields import DeprecationDetails
 from src.common.logging import get_logger
+from src.controller.notifications_manager import principal_identity
 from src.common.workflow_notification_texts import (
     DEFAULT_TEMPLATE_MESSAGE,
     DEFAULT_TEMPLATE_TITLE,
+    LIFECYCLE_TEMPLATES,
     TEMPLATE_MESSAGES,
     TEMPLATE_TITLES,
     approval_notification_i18n,
+    lifecycle_notice,
     notification_step_i18n,
+    status_change_decision_notice,
 )
 
 logger = get_logger(__name__)
@@ -178,6 +193,41 @@ class StepResult:
     data: Optional[Dict[str, Any]] = None
     error: Optional[str] = None
     blocking: bool = False  # If True, workflow pauses (e.g., approval)
+    # Set by a Conditional that evaluated cleanly: the step passed, and its
+    # result picks on_pass (True) or on_fail (False). None: follow ``passed``.
+    branch: Optional[bool] = None
+
+    def takes_pass_branch(self) -> bool:
+        return self.passed if self.branch is None else self.branch
+
+    def context_entry(self) -> Dict[str, Any]:
+        """This result as later steps see it in ``step_results``."""
+        entry: Dict[str, Any] = {'passed': self.passed, 'message': self.message, 'data': self.data}
+        if self.branch is not None:
+            entry['branch'] = 'true' if self.branch else 'false'
+        return entry
+
+
+def _next_step_id(workflow: 'ProcessWorkflow', step: 'WorkflowStep', result: StepResult) -> Optional[str]:
+    """The step to run after ``step``: none after a Pass or Fail step, else its branch.
+
+    A conditional's branches are its true and false results, so a condition that
+    couldn't be evaluated has no branch: the run ends there, failed.
+    """
+    if ends_process_run(getattr(workflow, 'workflow_type', None), step.step_type):
+        return None
+    # So does a step a before_update gate can't run (update_gate_step_refusal),
+    # whatever its on_fail: a branch to a Pass step would let the update through
+    if (result.data or {}).get('error_code') == UPDATE_GATE_STEP_NOT_ALLOWED:
+        return None
+    if is_conditional_step_type(step.step_type) and result.branch is None:
+        return None
+    return step.on_pass if result.takes_pass_branch() else step.on_fail
+
+
+def _json_safe(value: Any) -> Any:
+    """``value`` if result data can store it as JSON, else its text."""
+    return value if value is None or isinstance(value, (bool, int, float, str)) else str(value)
 
 
 class StepHandler(ABC):
@@ -202,6 +252,59 @@ class StepHandler(ABC):
 
 # Step error code of an approval rejected without a reason
 APPROVAL_REJECTED = 'approval_rejected'
+# An admin cancelled a paused approval (#1119): the step's reason and error code
+APPROVAL_CANCELLED_BY_ADMIN = 'cancelled_by_admin'
+
+
+def approver_key(target: str, role_id: Optional[str]) -> str:
+    """Identifies one resolved notification target of an approval step (#1119)."""
+    return f"role:{role_id}" if role_id else f"principal:{str(target).strip().lower()}"
+
+
+# Keys of a decided approval's step record that are not the approver's fields:
+# the entry later steps see has ``decision`` and the fields the approver sent.
+_APPROVAL_RECORD_KEYS = frozenset({
+    'approval_result', 'responded_by', 'decisions', 'error_code', 'error_params',
+})
+
+
+# The run context's tags when a step paused the run, kept in the pause record's
+# result_data: tag steps may change them only in the context, and a resume
+# rebuilds the entity from the trigger's snapshot
+_CONTEXT_TAGS_KEY = '_context_tags'
+
+# Reserved keys of result_data that are stored for the engine only: API
+# responses leave them out
+_RESERVED_RESULT_KEYS = frozenset({_CONTEXT_TAGS_KEY})
+
+
+def public_result_data(text: Optional[str]) -> Optional[Dict[str, Any]]:
+    """A step execution's stored result_data as the API returns it: the parsed
+    JSON without the reserved keys. None when nothing was stored."""
+    if not text:
+        return None
+    data = json.loads(text)
+    if not isinstance(data, dict):
+        return data
+    return {k: v for k, v in data.items() if k not in _RESERVED_RESULT_KEYS}
+
+
+def _pause_result_data(result: 'StepResult', context: 'StepContext') -> Optional[Dict[str, Any]]:
+    """The result_data stored for a step that paused the run: its data plus the
+    context's tags, which ``resume_workflow`` puts back."""
+    tags = context.entity.get('tags') if isinstance(context.entity, dict) else None
+    if not isinstance(tags, dict):
+        return result.data
+    return {**(result.data or {}), _CONTEXT_TAGS_KEY: dict(tags)}
+
+
+def _json_object(text: Optional[str]) -> Dict[str, Any]:
+    """A stored JSON object (e.g. a step execution's result_data), else {}."""
+    try:
+        data = json.loads(text) if text else {}
+    except (TypeError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
 
 
 class _ReviewStepRefused(Exception):
@@ -236,6 +339,26 @@ class RuleEntityNotFoundError(RuntimeError):
         super().__init__(f"{entity_type} {entity_id} was not found, so the rule can't be evaluated")
 
 
+class RuleWhereEvaluationError(RuntimeError):
+    """A policy's WHERE clause could not be evaluated on the step's entity.
+
+    In a compliance run such an entity is only left unchecked; in a workflow
+    "not applicable" would follow ``on_pass``, so a broken WHERE would let a
+    gate pass. The step fails instead. Same shape as ``RuleEntityLoadError``.
+    """
+
+    code = 'rule_where_evaluation_failed'
+
+    def __init__(
+        self, policy_name: Optional[str], entity_type: Optional[str], entity_id: Optional[str],
+    ):
+        self.params = {'policyName': policy_name, 'entityType': entity_type, 'entityId': entity_id}
+        super().__init__(
+            f"The WHERE clause of policy '{policy_name}' could not be evaluated "
+            f"on {entity_type} {entity_id}"
+        )
+
+
 def _rule_step_error(error: Exception, data: Optional[Dict[str, Any]] = None) -> 'StepResult':
     """Failed result of a rule step (validation, conditional, policy check).
 
@@ -251,6 +374,133 @@ def _rule_step_error(error: Exception, data: Optional[Dict[str, Any]] = None) ->
     return StepResult(passed=False, error=str(error), data=data or None)
 
 
+def _trigger_type(context: 'StepContext') -> Optional[str]:
+    """The step's trigger type as a string (``before_update``...), None without one."""
+    trigger_type = getattr(getattr(context, 'trigger_context', None), 'trigger_type', None)
+    return getattr(trigger_type, 'value', trigger_type)
+
+
+class UpdateGateTagWriteError(CodedValueError):
+    """A tag change of a passed ``before_update`` gate couldn't be written.
+
+    The update is refused (and rolled back) whatever the gate's ``on_error``: the
+    gates passed on the entity with that tag change. ``params``: ``entityId``.
+    """
+
+    code = 'update_gate_tag_write_failed'
+
+    def __init__(self, entity_id: str):
+        super().__init__(
+            "Update refused: a tag change of its workflow gates could not be written. "
+            "Ask an administrator to check the server log.",
+            entityId=entity_id,
+        )
+
+
+class UpdateGateTagListWriteError(CodedValueError):
+    """The tag list of an update its before_update gates passed couldn't be written.
+
+    The gates evaluated the entity with that list (``_future_tags``), so the update
+    is refused (and rolled back) instead of being saved with the old tags. Without
+    gates the update keeps its other fields. ``params``: ``entityId``.
+    """
+
+    code = 'update_gate_tag_list_write_failed'
+
+    def __init__(self, entity_id: str):
+        super().__init__(
+            "Update refused: its tags, which its workflow gates checked, could not be "
+            "written. Ask an administrator to check the server log.",
+            entityId=entity_id,
+        )
+
+
+# Step types a before_update gate can't have: they commit (entity actions, asset
+# reviews) or act outside the database (delivery, UC grants) as the gate runs, so a
+# later step, or another gate, that refuses the update would leave them done.
+UPDATE_GATE_REFUSED_STEP_TYPES = (
+    'entity_action', 'delivery', 'create_asset_review', 'grant_permissions',
+)
+UPDATE_GATE_STEP_NOT_ALLOWED = 'update_gate_step_not_allowed'
+
+
+def update_gate_step_refusal(step_type: Any, context: 'StepContext') -> Optional['StepResult']:
+    """The failed result of such a step in a before_update gate, before it acts; else None.
+
+    Saving the gate is refused (``WorkflowsManager.validate_workflow``); this stops
+    one stored before. ``error_params``: ``stepType``.
+    """
+    step_type = getattr(step_type, 'value', step_type)
+    if step_type not in UPDATE_GATE_REFUSED_STEP_TYPES or _trigger_type(context) != 'before_update':
+        return None
+    return StepResult(
+        passed=False,
+        error=f"A {step_type} step can't run in a before_update gate: "
+              "what it does would stay done when the update is refused",
+        data={'error_code': UPDATE_GATE_STEP_NOT_ALLOWED, 'error_params': {'stepType': step_type}},
+    )
+
+
+def deferred_tag_writes(executions: List[WorkflowExecution]) -> List[Dict[str, Any]]:
+    """The tag changes the tag steps of before_update gates recorded, in step order.
+
+    Assign-tag and remove-tag steps don't write while the gate runs
+    (``deferred_tag_write`` in their result): the executor commits each step
+    record, so a write there would stay even when a later step, or another
+    gate, blocks the update. Only passed steps count.
+    """
+    ordered: List[Dict[str, Any]] = []
+    for execution in executions or []:
+        writes = [
+            (step.result_data or {}).get('deferred_tag_write')
+            for step in execution.step_executions or [] if step.passed
+        ]
+        # In step order (``seq``): stored timestamps may tie
+        ordered.extend(sorted(
+            (w for w in writes if isinstance(w, dict)), key=lambda w: w.get('seq', 0),
+        ))
+    return ordered
+
+
+def apply_deferred_tag_writes(
+    db: Session, executions: List[WorkflowExecution], user_email: Optional[str],
+) -> int:
+    """Write the tag changes of the passed before_update gates, inside the update.
+
+    Called by the update, after it wrote its own fields and tags (a ``tags`` list
+    replaces the stored ones first, the gates' changes go on top, as the gates saw
+    them) and before it commits: nothing is committed here, so an update that fails
+    afterwards leaves no tag change either. A failed write raises
+    ``UpdateGateTagWriteError`` (the update is refused); returns the number written.
+    """
+    from uuid import UUID
+
+    from src.controller.tags_manager import TagsManager
+
+    writes = deferred_tag_writes(executions)
+    if not writes:
+        return 0
+    tags_mgr = TagsManager()
+    for write in writes:
+        target = {
+            'db': db, 'entity_id': write['entity_id'], 'entity_type': write['entity_type'],
+            'tag_id': UUID(write['tag_id']), 'user_email': user_email, 'commit': False,
+        }
+        try:
+            if write.get('action') == 'remove':
+                tags_mgr.remove_tag_from_entity(**target)
+            else:
+                tags_mgr.add_tag_to_entity(**target, assigned_value=write.get('assigned_value'))
+        except Exception as e:
+            logger.error(
+                "Could not write the tag change %s of a before_update gate on %s %s",
+                write.get('action'), write.get('entity_type'), write.get('entity_id'),
+                exc_info=True,
+            )
+            raise UpdateGateTagWriteError(str(write.get('entity_id'))) from e
+    return len(writes)
+
+
 def _rule_object(db: Session, context: 'StepContext') -> Dict[str, Any]:
     """What workflow rules see as ``obj``: the stored entity plus the trigger payload.
 
@@ -258,10 +508,11 @@ def _rule_object(db: Session, context: 'StepContext') -> Dict[str, Any]:
     other field passed vacuously. For data products and data contracts the
     entity is loaded with ``entity_dict_builder`` (the fields maturity gates
     use); payload keys win, so request fields such as ``current_status`` keep
-    their meaning. Other entity types get the payload unchanged, and so do
-    ``before_update`` gates: their payload is the proposed change, and values
-    derived from the stored row (``has_owner``, counts) would describe the
-    entity before it.
+    their meaning. Other entity types get the payload unchanged.
+    ``before_update`` gates see the entity as it will be after the update
+    (``_before_update_object``), as their policy checks do: the payload alone
+    is only the proposed change, so ``HAS_TAG`` or the owner of a stored
+    entity whose update doesn't resend them would read as missing.
 
     Raises when the stored entity can't be loaded, or doesn't exist (deleted
     while a workflow waited, or a wrong id): evaluating the rule on the payload
@@ -277,8 +528,10 @@ def _rule_object(db: Session, context: 'StepContext') -> Dict[str, Any]:
     )
 
     payload = context.entity if isinstance(context.entity, dict) else {}
-    trigger_type = getattr(getattr(context, 'trigger_context', None), 'trigger_type', None)
-    if getattr(trigger_type, 'value', trigger_type) in ('before_update', 'before_create', 'on_delete'):
+    trigger_type = _trigger_type(context)
+    if trigger_type == 'before_update':
+        return _before_update_object(db, context)
+    if trigger_type in ('before_create', 'on_delete'):
         return payload
     builder = {
         'data_product': build_data_product_dict,
@@ -297,7 +550,429 @@ def _rule_object(db: Session, context: 'StepContext') -> Dict[str, Any]:
         raise RuleEntityLoadError(context.entity_type, context.entity_id) from e
     if not stored:
         raise RuleEntityNotFoundError(context.entity_type, context.entity_id)
-    return {**stored, **payload}
+    merged = {**stored, **payload}
+    # An assign-tag step puts only the tag it set in ``payload['tags']``: merge it into the
+    # stored tags, so later rules still see the others (``HAS_TAG``, ``TAG``)
+    if isinstance(stored.get('tags'), dict) and isinstance(payload.get('tags'), dict):
+        merged['tags'] = {**stored['tags'], **payload['tags']}
+    return merged
+
+
+def _tag_assignments(
+    db: Session, tags: Any, current: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """Tag assignments as ``{namespace/name: value}``.
+
+    ``tags`` is a request's list (``AssignedTagCreate`` dicts, or FQN strings as
+    the managers also accept) or what assign-tag steps leave in the context
+    (``{key: value}``). A name without a namespace is in the default one, and an
+    assignment without a value has True; a later assignment of a tag wins.
+    In a list, as ``add_tag_to_entity`` stores it, a tag without a value keeps
+    its value in ``current`` (the entity's tags by ``namespace/name``) and an
+    empty string clears it.
+    """
+    from src.db_models.tags import TagDb
+    from src.models.tags import DEFAULT_NAMESPACE_NAME, TAG_NAMESPACE_SEPARATOR as SEP
+
+    current = current or {}
+    if isinstance(tags, dict):
+        items = list(tags.items())
+    else:
+        items = []
+        for tag in tags or []:
+            if isinstance(tag, str):
+                tag = {'tag_fqn': tag}
+            if not isinstance(tag, dict):
+                continue
+            fqn = tag.get('tag_fqn')
+            if tag.get('tag_id'):
+                # As in AssignedTagCreate, the id wins over the name
+                tag_row = db.get(TagDb, tag['tag_id'])
+                fqn = f"{tag_row.namespace_name}{SEP}{tag_row.name}" if tag_row else None
+            value = tag.get('assigned_value')
+            if value is None and fqn:
+                key = fqn if SEP in fqn else f"{DEFAULT_NAMESPACE_NAME}{SEP}{fqn}"
+                value = current.get(key)
+            items.append((fqn, None if value == '' else value))
+    assigned: Dict[str, Any] = {}
+    for fqn, value in items:
+        if not fqn:
+            continue
+        if SEP not in fqn:
+            fqn = f"{DEFAULT_NAMESPACE_NAME}{SEP}{fqn}"
+        assigned[fqn] = True if value is None else value
+    return assigned
+
+
+def _tags_as_rules_read_them(assigned: Dict[str, Any]) -> Dict[str, Any]:
+    """``{namespace/name: value}`` keyed as AppEntityLoader keys tags (``tag_values``).
+
+    By ``namespace/name`` and, when no other namespace has a tag of that name, by name.
+    """
+    from src.models.tags import TAG_NAMESPACE_SEPARATOR as SEP
+
+    names = [fqn.split(SEP, 1)[1] for fqn in assigned]
+    values: Dict[str, Any] = {}
+    for (fqn, value), name in zip(assigned.items(), names):
+        values[fqn] = value
+        if names.count(name) == 1:
+            values[name] = value
+    return values
+
+
+def _deferred_removals(context: 'StepContext') -> List[str]:
+    """``namespace/name`` of the tags earlier remove-tag steps will remove.
+
+    Those of the gates that ran before this one (``_carried_gate_tags``), then this
+    gate's own.
+    """
+    carried = _carried_gate_tags(context.trigger_context)
+    removed = list((carried or {}).get('removals') or [])
+    for entry in (context.step_results or {}).values():
+        write = ((entry or {}).get('data') or {}).get('deferred_tag_write') or {}
+        if write.get('action') == 'remove' and write.get('tag_fqn'):
+            removed.append(write['tag_fqn'])
+    return removed
+
+
+def _carried_gate_tags(trigger_context: Any) -> Optional[Dict[str, Any]]:
+    """The tags and pending removals the earlier before_update gates left, else None.
+
+    The update writes the tag changes of every gate (``apply_deferred_tag_writes``),
+    so each gate is evaluated on the entity after the earlier gates' changes.
+    """
+    if getattr(getattr(trigger_context, 'trigger_type', None), 'value', None) != 'before_update':
+        return None
+    return getattr(trigger_context, '_update_gate_tags', None)
+
+
+def _start_from_earlier_gates(context: 'StepContext') -> None:
+    """Put the tags the earlier before_update gates left on a gate's entity."""
+    carried = _carried_gate_tags(context.trigger_context)
+    if carried is not None and 'tags' in carried:
+        context.entity['tags'] = copy.deepcopy(carried['tags'])
+
+
+def _carry_to_later_gates(context: 'StepContext') -> None:
+    """Keep a before_update gate's tags and pending removals for the next gate."""
+    trigger_context = context.trigger_context
+    if getattr(getattr(trigger_context, 'trigger_type', None), 'value', None) != 'before_update':
+        return
+    carried: Dict[str, Any] = {'removals': _deferred_removals(context)}
+    if 'tags' in context.entity:
+        carried['tags'] = copy.deepcopy(context.entity['tags'])
+    trigger_context._update_gate_tags = carried
+
+
+def _with_listed_tag(
+    tags: List[Any], fqn: str, value: Optional[str], tag_id: Optional[str] = None,
+) -> List[Any]:
+    """An update's tag list with ``fqn`` assigned on top, as an assign-tag step writes it.
+
+    A value replaces the listed one; without a value a listed tag keeps its value
+    (``add_tag_to_entity`` keeps a stored value), else it is added key-only.
+    """
+    if value is None and _listed(tags, fqn, tag_id):
+        return tags
+    return [*_without_listed_tag(tags, fqn, tag_id), {'tag_fqn': fqn, 'assigned_value': value}]
+
+
+def _without_listed_tag(tags: List[Any], fqn: str, tag_id: Optional[str] = None) -> List[Any]:
+    """An update's tag list without ``fqn`` (by ``namespace/name``, a name alone or its id)."""
+    return [tag for tag in tags if not _listed([tag], fqn, tag_id)]
+
+
+def _listed(tags: List[Any], fqn: str, tag_id: Optional[str] = None) -> bool:
+    """Whether a tag list (FQN strings or ``AssignedTagCreate`` dicts) names the tag."""
+    from src.models.tags import DEFAULT_NAMESPACE_NAME, TAG_NAMESPACE_SEPARATOR as SEP
+
+    def full(name: Any) -> Optional[str]:
+        if not isinstance(name, str) or not name:
+            return None
+        return name if SEP in name else f"{DEFAULT_NAMESPACE_NAME}{SEP}{name}"
+
+    wanted = full(fqn)
+    for tag in tags:
+        listed_id = None if isinstance(tag, str) else (tag or {}).get('tag_id')
+        if tag_id and listed_id:
+            if str(listed_id) == tag_id:
+                return True
+            continue  # as in AssignedTagCreate, the id wins over the name
+        name = tag if isinstance(tag, str) else (tag or {}).get('tag_fqn')
+        if full(name) == wanted:
+            return True
+    return False
+
+
+def _future_tags(
+    db: Session, payload: Dict[str, Any], stored: Optional[Dict[str, Any]],
+    removed: Optional[List[str]] = None,
+) -> Optional[Dict[str, Any]]:
+    """The tags an entity will have after a before_update gate's update, as assignments.
+
+    A list in the update replaces the stored tags (``[]`` clears them), as
+    ``set_tags_for_entity`` does (a listed tag without a value keeps its stored
+    value); earlier tag steps of the gate changed the list itself (the update
+    writes their changes after it). Without one (no ``tags``, or None) the stored
+    tags stay less the ones earlier remove-tag steps remove (``removed``, written
+    with the update), and tags earlier assign-tag steps set (a dict) go on
+    top. None when the update sends no list and there is no stored entity to
+    read the tags from.
+    """
+    from src.models.tags import TAG_NAMESPACE_SEPARATOR as SEP
+
+    tags = payload.get('tags')
+    # Every stored tag is under its namespace/name; names alone are aliases
+    current = {
+        key: value for key, value in ((stored or {}).get('tags') or {}).items() if SEP in key
+    }
+    if isinstance(tags, list):
+        return _tag_assignments(db, tags, current)
+    if stored is None:
+        return None
+    future = {key: value for key, value in current.items() if key not in (removed or [])}
+    if isinstance(tags, dict):
+        future.update(_tag_assignments(db, tags))
+    return future
+
+
+def _proposed_values(db: Session, payload: Dict[str, Any]) -> Dict[str, Any]:
+    """A before_update payload's values under AppEntityLoader's keys, except tags.
+
+    The payload is the data contract update request (ODCS field names). As
+    ``update_contract_with_relations`` does, a null leaves the stored value
+    (the key is omitted here); a domain field replaces the primary domain
+    (``domain`` its name, ``domain_id`` its id). Tags: ``_future_tags``.
+    """
+    proposed = {}
+    if payload.get('owner_team_id') is not None:
+        proposed['owner'] = payload['owner_team_id']
+    # As DataContractsManager stores it: descriptionPurpose, else description.purpose
+    description = payload.get('description')
+    purpose = description.get('purpose') if isinstance(description, dict) else description
+    purpose = payload.get('descriptionPurpose') or purpose
+    if purpose is not None:
+        proposed['description'] = purpose
+    if any(payload.get(key) is not None for key in _DOMAIN_FIELDS):
+        proposed['domain_id'], proposed['domain'] = _proposed_primary_domain(db, payload)
+    return proposed
+
+
+# The update fields that replace a contract's domains, as update_contract_with_relations
+# reads them (DataContractUpdate dumps the first ones; the assistant tool sends ``domain``,
+# a business-domain name).
+_DOMAIN_FIELDS = (
+    'domain_ids', 'domainIds', 'primary_domain_id', 'primaryDomainId', 'domainId', 'domain',
+)
+
+
+def _proposed_primary_domain(
+    db: Session, payload: Dict[str, Any],
+) -> Tuple[Optional[str], Optional[str]]:
+    """The primary domain an update leaves, as ``_resolve_domain_assignment`` picks it.
+
+    ``(id, name)``, the keys the compliance loader gives an entity's primary
+    domain (``domain_id``, ``domain``). The ids with the primary id (else the
+    first id), else the legacy ``domainId``, else ``domain``: a name, resolved
+    to its domain as the manager does (an unknown name leaves the contract
+    unassigned). ``(None, None)`` when none of them has a value (the update
+    unassigns the contract); an id that matches no domain has no name.
+    """
+    from src.db_models.data_domains import DataDomain
+
+    ids = payload.get('domain_ids') or payload.get('domainIds')
+    if isinstance(ids, list) and ids:
+        primary = payload.get('primary_domain_id') or payload.get('primaryDomainId')
+        domain_id = primary if primary in ids else ids[0]
+    elif payload.get('domainId'):
+        domain_id = payload['domainId']
+    elif payload.get('domain'):
+        row = db.query(DataDomain.id, DataDomain.name).filter(
+            DataDomain.name == payload['domain'],
+        ).first()
+        return (str(row[0]), row[1]) if row else (None, None)
+    else:
+        return None, None
+    row = db.query(DataDomain.name).filter(DataDomain.id == domain_id).first()
+    return domain_id, row[0] if row else None
+
+
+# Derived fields of a contract an update can change (see _future_contract_fields)
+_FUTURE_CONTRACT_FIELDS = ('has_owner', 'has_purpose', 'has_description', 'schema_object_count')
+
+
+def _future_contract_fields(
+    db: Session, context: 'StepContext', payload: Dict[str, Any],
+    stored: Optional[Dict[str, Any]], proposed: Dict[str, Any],
+) -> Dict[str, Any]:
+    """A data contract's derived fields (``build_data_contract_dict``) after an update.
+
+    What the rules of the other triggers see (``_rule_object``): the
+    relationship and quality item counts, certification and publication flags
+    stay as stored (a contract update doesn't write them: ``quality_check_count``
+    counts quality items from the quality API, not the ODCS ``qualityRules`` an
+    update replaces); ``has_owner``,
+    ``has_purpose`` / ``has_description`` and ``schema_object_count`` are
+    computed from the update when it sends the field (a ``contract_schema``
+    list replaces the schema objects), else from the stored row. Empty for
+    other types and without a stored contract.
+    """
+    if (context.entity_type or '').lower() != 'data_contract' or not stored:
+        return {}
+    from src.controller.entity_dict_builder import build_data_contract_dict
+    from src.db_models.data_contracts import DataContractDb
+
+    row = build_data_contract_dict(db, context.entity_id)
+    if not row:
+        return {}
+    columns = set(DataContractDb.__table__.columns.keys())
+    derived = {
+        key: value for key, value in row.items()
+        if key not in columns and key not in ('entity_type', 'tags', 'tag_count', 'has_tags')
+    }
+    owner = proposed.get('owner', stored.get('owner'))
+    purpose = proposed.get('description', stored.get('description'))
+    description = payload.get('description')
+    usage = payload.get('descriptionUsage') or (
+        description.get('usage') if isinstance(description, dict) else None
+    ) or row.get('description_usage')
+    derived['has_owner'] = bool(owner)
+    derived['has_purpose'] = bool(purpose)
+    derived['has_description'] = bool(purpose or usage)
+    if payload.get('contract_schema') is not None or payload.get('schema') is not None:
+        # As the manager picks the list it writes
+        schema = payload.get('contract_schema') or payload.get('schema') or []
+        derived['schema_object_count'] = len(schema) if isinstance(schema, list) else 0
+    return derived
+
+
+def _with_stored_primary_domain(
+    db: Session, context: 'StepContext', stored: Optional[Dict[str, Any]],
+) -> Optional[Dict[str, Any]]:
+    """A stored contract with its primary domain as ``domain`` (name) and ``domain_id``.
+
+    The keys ``_proposed_values`` gives an update that sends a domain, so a rule
+    reads the same keys whether or not the update changes the domain. Kept as
+    loaded when the loader already gives ``domain_id`` (#1540) or for other types.
+    """
+    if (context.entity_type or '').lower() != 'data_contract' or not stored \
+            or 'domain_id' in stored:
+        return stored
+    from src.repositories.entity_domain_association_repository import entity_domain_repo
+
+    assigned = entity_domain_repo.get_domains_for_entity(
+        db, entity_type='data_contract', entity_id=str(context.entity_id),
+    )
+    # Primary first; the first one when none is primary, as the update picks it
+    primary = assigned[0] if assigned else None
+    return {
+        **stored,
+        'domain_id': str(primary.domain_id) if primary else None,
+        'domain': primary.domain_name if primary else None,
+    }
+
+
+def _before_update_object(db: Session, context: 'StepContext') -> Dict[str, Any]:
+    """The entity as it will be after a before_update gate's update.
+
+    What both WHERE and ASSERT of its policy check see: the stored entity as
+    AppEntityLoader gives it, with the update's fields over it (also under the
+    loader's keys), and the future tags (``_future_tags``) with their
+    ``tag_count`` / ``has_tags``, so ``HAS_TAG`` and the count agree. A data
+    contract also gets the derived fields the other triggers' rules see
+    (``_future_contract_fields``: ``has_owner``, ``schema_object_count``...),
+    for the entity after the update. A type the loader doesn't read, or a step
+    without an entity id, gets the payload with the update's values; a stored
+    entity that isn't found fails the step (``_compliance_entity``).
+
+    Other request fields (``contract_schema``, ``servers``, ``team``, ``sla``...)
+    are overlaid in the request's shape, which isn't the shape other triggers
+    see: rules should read the loader's keys and the derived fields.
+    """
+    payload = context.entity if isinstance(context.entity, dict) else {}
+    stored = _compliance_entity(db, context)
+    try:
+        # Savepoint and coded error as in _rule_object (tags by id, a domain by name)
+        with db.begin_nested():
+            tags = _future_tags(db, payload, stored, _deferred_removals(context))
+            proposed = _proposed_values(db, payload)
+            derived = _future_contract_fields(db, context, payload, stored, proposed)
+            stored = _with_stored_primary_domain(db, context, stored)
+    except Exception as e:
+        raise RuleEntityLoadError(context.entity_type, context.entity_id) from e
+    stored = stored or {}
+    # A null in the update leaves the stored value, as the manager does. The request's
+    # description object never replaces the stored purpose: _proposed_values maps it
+    sent = {
+        key: value for key, value in payload.items()
+        if key not in stored or (value is not None and key != 'description')
+    }
+    state = {**derived, **stored, **sent, **proposed}
+    # The derived fields describe the entity after the update, not the request
+    state.update({key: derived[key] for key in _FUTURE_CONTRACT_FIELDS if key in derived})
+    if state.get('tags') is None:
+        state.pop('tags', None)  # a null, with no stored tags to keep: none known
+    if tags is not None:
+        state['tags'] = _tags_as_rules_read_them(tags)
+        state['tag_count'] = len(tags)
+        state['has_tags'] = bool(tags)
+    return state
+
+
+def _policy_rule_object(db: Session, context: 'StepContext') -> Dict[str, Any]:
+    """What a policy check's rule (WHERE and ASSERT) sees as ``obj``.
+
+    For the types AppEntityLoader reads, the dict it gives a run
+    (``description``, ``owner``, ``tags``...) over ``_rule_object``: the
+    other triggers fire on the stored entity, and their payload's
+    ``description`` / ``tags`` have the request's shape, not the run's.
+    Payload keys the loader doesn't have stay. ``before_update`` gates see
+    the entity as it will be after the update (``_before_update_object``);
+    ``before_create`` and ``on_delete`` have no stored entity. As in
+    ``_rule_object``, an entity the loader doesn't find raises
+    ``RuleEntityNotFoundError`` (the step fails) instead of falling back to
+    the payload.
+    """
+    trigger_type = getattr(getattr(context, 'trigger_context', None), 'trigger_type', None)
+    trigger_type = getattr(trigger_type, 'value', trigger_type)
+    if trigger_type == 'before_update':
+        return _before_update_object(db, context)
+    obj = _rule_object(db, context)
+    payload = context.entity if isinstance(context.entity, dict) else {}
+    if trigger_type in ('before_create', 'on_delete'):
+        return obj
+    loaded = _compliance_entity(db, context)
+    if loaded is None:
+        return obj
+    merged = {**obj, **loaded}
+    # Tags an earlier assign-tag step set only in the context stay over the stored ones
+    if isinstance(payload.get('tags'), dict):
+        merged['tags'] = {**(loaded.get('tags') or {}), **payload['tags']}
+    return merged
+
+
+def _compliance_entity(db: Session, context: 'StepContext') -> Optional[Dict[str, Any]]:
+    """The stored entity as AppEntityLoader gives it to a run.
+
+    None for a type the loader doesn't read and a step without an entity id.
+    As in ``_rule_object``, a failed load raises ``RuleEntityLoadError`` and
+    a missing entity ``RuleEntityNotFoundError`` (the step fails): the
+    payload alone could let the rule pass.
+    """
+    from src.common.compliance_entities import AppEntityLoader, normalize_match_type
+
+    # The workflow name of a type as AppEntityLoader names it (data_asset_review: review)
+    entity_type = normalize_match_type(context.entity_type or '')
+    if entity_type not in AppEntityLoader.SUPPORTED_TYPES or not context.entity_id:
+        return None
+    try:
+        loaded = AppEntityLoader(db).load_entity(entity_type, str(context.entity_id))
+    except Exception as e:
+        # As in _rule_object: the cause stays in the server log
+        raise RuleEntityLoadError(context.entity_type, context.entity_id) from e
+    if not loaded:
+        raise RuleEntityNotFoundError(context.entity_type, context.entity_id)
+    return loaded
 
 
 class ValidationStepHandler(StepHandler):
@@ -354,6 +1029,73 @@ def _underlying_entity(context: 'StepContext') -> Tuple[str, str]:
     return underlying_type, underlying_id
 
 
+class ClarifyNotSupportedError(CodedValueError):
+    """A clarification asked of an approval step with no on_clarify branch."""
+
+    code = 'clarify_not_supported'
+
+
+CLARIFY_NOT_SUPPORTED = ClarifyNotSupportedError.code
+
+
+def _step_clarify_target(step: 'WorkflowStep') -> Optional[str]:
+    """The step a clarification of this approval step goes to (config.on_clarify), if any."""
+    config = getattr(step, 'config', None) or {}
+    target = config.get('on_clarify') if isinstance(config, dict) else None
+    return target if isinstance(target, str) and target else None
+
+
+# An access request has no state for "waiting for the requester" (it is pending, approved,
+# denied, expired or cancelled): a clarification there would leave it pending and unrecorded
+_NO_CLARIFY_ENTITY_TYPES = frozenset({'access_grant'})
+
+
+def _takes_clarification(entity_type: Optional[str]) -> bool:
+    """Whether a request of this entity type can be answered with a clarification."""
+    return (entity_type or '').lower() not in _NO_CLARIFY_ENTITY_TYPES
+
+
+def _execution_takes_clarification(db_execution: Any) -> bool:
+    """Whether the execution's trigger entity can be answered with a clarification."""
+    try:
+        context = json.loads(getattr(db_execution, 'trigger_context', None) or '{}') or {}
+    except (TypeError, ValueError):
+        return True
+    return _takes_clarification(context.get('entity_type') if isinstance(context, dict) else None)
+
+
+# The (entity type, trigger) pairs whose request is closed when its review is clarified: the
+# run has no step left to decide it. Other reviews keep no request state of their own.
+_CLARIFICATION_CLOSES_REQUEST = frozenset({
+    ('data_product', 'on_request_status_change'),
+    ('data_contract', 'on_request_status_change'),
+    ('metric_view', 'on_request_definition_change'),
+})
+
+
+def _clarification_closes_request(entity_type: Optional[str], trigger_type: Any) -> bool:
+    """Whether a clarified review of this entity and trigger still closes its request."""
+    trigger = str(getattr(trigger_type, 'value', trigger_type) or '').lower()
+    return ((entity_type or ''), trigger) in _CLARIFICATION_CLOSES_REQUEST
+
+
+def _approval_result(step_result: bool, clarify: bool, decision: bool = False) -> str:
+    """The approval's outcome: the approval_result (or, with decision, the decision) text."""
+    if clarify:
+        return 'clarify' if decision else 'clarification_requested'
+    return 'approved' if step_result else 'rejected'
+
+
+def _status_change_target(context: 'StepContext') -> Optional[str]:
+    """The status a status change request asks for (the trigger's to_status)."""
+    trigger_context = getattr(context, 'trigger_context', None)
+    to_status = getattr(trigger_context, 'to_status', None)
+    if to_status:
+        return to_status
+    entity_data = getattr(trigger_context, 'entity_data', None) or {}
+    return entity_data.get('target_status') if isinstance(entity_data, dict) else None
+
+
 def _requester_email(context: 'StepContext') -> Optional[str]:
     """The user who made the request the workflow handles.
 
@@ -364,9 +1106,21 @@ def _requester_email(context: 'StepContext') -> Optional[str]:
     requester = getattr(trigger_context, 'user_email', None)
     if requester:
         return requester
+    if _started_by_no_user(trigger_context):
+        # A scheduled run: nobody made the request. After an approval the acting
+        # user is the approver, who must not stand in for the requester.
+        return None
     if context.user_email:
         _log_requester_fallback(context)
     return context.user_email
+
+
+def _started_by_no_user(trigger_context: Optional[TriggerContext]) -> bool:
+    """True for a run no user started (a ``scheduled`` trigger without a user)."""
+    if trigger_context is None or getattr(trigger_context, 'user_email', None):
+        return False
+    trigger_type = getattr(trigger_context, 'trigger_type', None)
+    return getattr(trigger_type, 'value', trigger_type) == TriggerType.SCHEDULED.value
 
 
 def _log_requester_fallback(context: 'StepContext') -> None:
@@ -402,6 +1156,8 @@ _OWNER_APPROVER_TOKENS = {
     'domainowner': 'DomainOwner',
     'domainowners': 'DomainOwner',
     'contractapprover': 'ContractApprover',
+    'assetowner': 'AssetOwner',
+    'assetowners': 'AssetOwner',
 }
 
 
@@ -411,9 +1167,9 @@ def _owner_approvers(
     """Approvers for the 'DomainOwner' / 'ContractApprover' tokens.
 
     An app role with that name wins (an admin may have created one).
-    Otherwise 'DomainOwner' resolves to the owners of the entity's domain and
-    'ContractApprover' to the owners of the entity itself (the data
-    contract), leaving out the requester. When nobody is left, the request
+    Otherwise 'DomainOwner' resolves to the owners of the entity's domain, and
+    'ContractApprover' and 'AssetOwner' to the owners of the entity itself (the
+    data contract, the asset), leaving out the requester. When nobody is left, the request
     goes to the Data Steward and Admin roles instead of a recipient no user
     matches; handle-approval refuses the requester's own decision.
     """
@@ -457,6 +1213,32 @@ def _owner_approvers(
     )
 
 
+# Explicit principal forms in an approvers / recipients spec (see
+# ``_resolve_role_to_users``)
+_USER_PREFIX = 'user:'
+_GROUP_PREFIX = 'group:'
+
+
+# A comma separates principals, so the designer writes a group name's ``,`` as
+# ``%2C`` (and ``%`` as ``%25``) after ``group:``
+_GROUP_NAME_ESCAPE_RE = re.compile(r'%(2[cC]|25)')
+
+
+def _decode_group_name(name: str) -> str:
+    """A ``group:`` name as the designer escaped it, with its commas back."""
+    return _GROUP_NAME_ESCAPE_RE.sub(lambda m: '%' if m.group(1) == '25' else ',', name)
+
+
+def _strip_user_prefix(identifier: str) -> str:
+    """``identifier`` without a ``user:`` marker (``group:`` ones are kept)."""
+    return identifier[len(_USER_PREFIX):] if identifier.startswith(_USER_PREFIX) else identifier
+
+
+_UUID_RE = re.compile(
+    r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
+)
+
+
 def _resolve_role_to_users(
     db: Session,
     role_spec: str,
@@ -464,16 +1246,26 @@ def _resolve_role_to_users(
 ) -> List[tuple]:
     """Resolve a role specification to a list of (identifier, role_id_or_None) tuples.
 
-    Handles:
+    Explicit forms are resolved first, so a principal named like a token or a
+    role (a group called 'reviewer' or 'admins') is never read as one:
+    - 'user:<x>' → the user ``x``: 'user:<x>' (an email: bare)
+    - 'group:<name>' → the group ``name``: 'group:<name>' (what the Workflow
+      Designer's PrincipalPicker emits for a group; a ``,`` in the name is
+      written ``%2C``, a ``%`` ``%25``)
+    - 'user@email.com' → direct email
+    - '<uuid>' of an app role → that role
+
+    Then:
     - 'requester' / 'trigger_user' → original user email
     - 'reviewer' → the ``reviewer_email`` the request names
     - 'entity_owner' → owners of the trigger entity (``resolve_owner_emails``)
     - 'owner' → ``owner`` field of the trigger entity, else as 'entity_owner'
+    - 'reviewer' → entity reviewer_email (falls back to the Admin role)
     - 'domain_owners' / 'DomainOwner' / 'ContractApprover' → see ``_owner_approvers``
     - 'business:<uuid>' → business role → look up entity owners from business_owners table
-    - '<uuid>' → app role UUID
-    - 'user@email.com' → direct email
     - Legacy aliases like 'data_stewards', 'admins', etc.
+    - Any other name: an app role id or name, else the name as written (a bare
+      group name, as stored before the picker sent the prefix)
     - **Comma-separated list of any of the above** → recurse on each
       segment, flatten results. This is what the Workflow Designer's
       "Custom principals" toggle emits: a role/literal token from the
@@ -488,7 +1280,7 @@ def _resolve_role_to_users(
     # role tokens / aliases / business: prefixes still resolve.
     if ',' in role_spec:
         out: List[tuple] = []
-        seen: set = set()
+        seen: Dict[tuple, int] = {}
         for segment in role_spec.split(','):
             seg = segment.strip()
             if not seg:
@@ -496,11 +1288,40 @@ def _resolve_role_to_users(
             for identifier, role_uuid in _resolve_role_to_users(db, seg, context):
                 if not identifier:
                     continue
-                key = (identifier, role_uuid)
+                # One principal, one row: emails and names ignore case and
+                # ``user:alice`` is ``alice``, as on delivery (``is_user``)
+                key = (principal_identity(identifier) if not role_uuid else identifier,
+                       role_uuid)
                 if key not in seen:
-                    seen.add(key)
+                    seen[key] = len(out)
                     out.append((identifier, role_uuid))
+                elif out[seen[key]][0].startswith(_USER_PREFIX) and not role_uuid \
+                        and not identifier.startswith(_USER_PREFIX):
+                    # The bare name also reaches a group of that name: keep it
+                    out[seen[key]] = (identifier, role_uuid)
         return out
+
+    # The explicit forms keep their prefix in what is stored, so the delivery
+    # (NotificationsManager) never reads them as a role name; an email can't
+    # be one and stays bare.
+    if role_spec.startswith(_USER_PREFIX):
+        user = role_spec[len(_USER_PREFIX):].strip()
+        if not user:
+            return []
+        return [(user if '@' in user else _USER_PREFIX + user, None)]
+
+    if role_spec.startswith(_GROUP_PREFIX):
+        group = _decode_group_name(role_spec[len(_GROUP_PREFIX):]).strip()
+        return [(_GROUP_PREFIX + group, None)] if group else []
+
+    if '@' in role_spec:
+        # Pre-comma-split single email -- treat as a direct recipient.
+        return [(role_spec, None)]
+
+    if _UUID_RE.match(role_spec):
+        role_by_id = db.query(AppRoleDb).filter(AppRoleDb.id == role_spec).first()
+        if role_by_id:
+            return [(role_by_id.name, role_by_id.id)]
 
     # Map shorthand names to role names (legacy support)
     role_aliases = {
@@ -537,6 +1358,15 @@ def _resolve_role_to_users(
     if owner_approver:
         return _owner_approvers(db, owner_approver, context, token=role_spec)
 
+    if role_spec == 'reviewer':
+        # Reviewer chosen by the requester (e.g. concept submit-for-review puts
+        # it on entity_data.reviewer_email). Without one, fall back to the
+        # Admin role so the approval is never left without an approver.
+        reviewer = context.entity.get('reviewer_email') if context.entity else None
+        if reviewer:
+            return [(reviewer, None)]
+        return _resolve_role_to_users(db, 'admins', context)
+
     if role_spec in role_aliases:
         role_name = role_aliases[role_spec]
         role = db.query(AppRoleDb).filter(AppRoleDb.name == role_name).first()
@@ -547,14 +1377,6 @@ def _resolve_role_to_users(
                 if r.name.lower().replace(' ', '') == normalized:
                     return [(r.name, r.id)]
         return [(role_name, role.id if role else None)]
-
-    # Strip "user:" prefix emitted by the PrincipalPicker (e.g. "user:foo@bar.com").
-    if role_spec.startswith('user:'):
-        role_spec = role_spec[len('user:'):]
-
-    if '@' in role_spec:
-        # Pre-comma-split single email -- treat as a direct recipient.
-        return [(role_spec, None)]
 
     # Business role: prefixed with "business:"
     if role_spec.startswith('business:'):
@@ -614,6 +1436,10 @@ _ENTITY_TYPE_LABELS: Dict[str, str] = {
     "metadata_generation_run": "Generation Run",
     "access_grant": "Access Grant",
     "asset": "Asset",
+    "ontology_concept": "Concept",
+    "ontology_collection": "Concept Scheme",
+    "concept_changeset": "Concept Changeset",
+    "metric_view": "Metric View",
 }
 
 
@@ -626,7 +1452,35 @@ def _humanize_entity_type(entity_type: Optional[str]) -> str:
     return entity_type.replace("_", " ").title()
 
 
-def _extract_approval_facets(context: "StepContext") -> Dict[str, Any]:
+def _server_entity_name(db: Optional[Session], entity_type: Any, entity_id: Any) -> Optional[str]:
+    """The name Ontos stores for a data product or contract; None when it can't say.
+
+    Approvers see this name, never one sent with the request (#1615 review): a requester
+    could otherwise make an approval read as being for another entity.
+    """
+    if db is None or not entity_id:
+        return None
+    kind = str(entity_type or '').lower().replace(' ', '')
+    try:
+        if kind in ('data_product', 'dataproduct'):
+            from src.db_models.data_products import DataProductDb as model
+        elif kind in ('data_contract', 'datacontract'):
+            from src.db_models.data_contracts import DataContractDb as model
+        else:
+            return None
+        # a savepoint: a failed SELECT aborts the whole transaction on Postgres, and
+        # this session is the step's own
+        with db.begin_nested():
+            name = db.query(model.name).filter(model.id == str(entity_id)).scalar()
+    except SQLAlchemyError:
+        logger.warning(f"Could not read the name of {kind} {entity_id}", exc_info=True)
+        return None
+    return str(name) if name else None
+
+
+def _extract_approval_facets(
+    context: "StepContext", db: Optional[Session] = None,
+) -> Dict[str, Any]:
     """Pull readable request facets out of the trigger entity_data.
 
     The approval step is generic, but the most common payload — access
@@ -649,10 +1503,8 @@ def _extract_approval_facets(context: "StepContext") -> Dict[str, Any]:
     if context.entity_type and context.entity_type.lower() == "access_grant":
         underlying_type = entity.get("entity_type")
         underlying_id = entity.get("entity_id")
-        underlying_name = (
-            entity.get("entity_name")
-            or entity.get("data_product_name")
-        )
+        # From the database, never the request's own entity_name / data_product_name
+        underlying_name = _server_entity_name(db, underlying_type, underlying_id)
         if underlying_type:
             facets["underlying_entity_type"] = str(underlying_type)
         if underlying_id:
@@ -818,7 +1670,17 @@ class ApprovalStepHandler(StepHandler):
         try:
             # Resolve approvers - returns list of (identifier, role_id or None)
             resolved_approvers = self._resolve_approvers(approvers, context)
-            
+
+            # An approver spec can legitimately resolve to nobody (e.g. a
+            # business role with no owner assigned on this entity). Route to
+            # the Admin role rather than dead-ending the request silently.
+            if not resolved_approvers and approvers != 'admins':
+                logger.warning(
+                    f"Approval step: no approvers resolved for '{approvers}' on "
+                    f"{context.entity_type}:{context.entity_id}; falling back to Admin role"
+                )
+                resolved_approvers = self._resolve_approvers('admins', context)
+
             if not resolved_approvers:
                 return StepResult(passed=False, error="Could not resolve any approvers")
             
@@ -828,17 +1690,21 @@ class ApprovalStepHandler(StepHandler):
             # instead of just the proxy ``access_grant`` UUID. Best-effort —
             # the approval step is generic and only access-grant triggers
             # populate these fields today.
-            facets = _extract_approval_facets(context)
+            facets = _extract_approval_facets(context, self._db)
 
+            # An access request's proxy name is the requester's: not shown to approvers
+            proxy = (context.entity_type or '').lower() in _PROXY_ENTITY_TYPES
             entity_display = (
                 facets.get("underlying_entity_name")
-                or context.entity_name
+                or (None if proxy else context.entity_name)
                 or facets.get("underlying_entity_id")
                 or context.entity_id
             )
 
             # Create actionable notification for each approver
             created_count = 0
+            # The targets told about the approval: only they decide it (#1119)
+            notified: List[tuple] = []
             for approver_id, role_uuid in resolved_approvers:
                 try:
                     subtitle = _build_approval_subtitle(context, facets, entity_display)
@@ -856,7 +1722,7 @@ class ApprovalStepHandler(StepHandler):
 
                     notification = Notification(
                         id=str(uuid4()),
-                        created_at=datetime.utcnow(),
+                        created_at=utc_now(),
                         type=NotificationType.ACTION_REQUIRED,
                         title="Approval Required",
                         subtitle=subtitle,
@@ -873,7 +1739,10 @@ class ApprovalStepHandler(StepHandler):
                             "workflow_name": context.workflow_name,
                             "entity_type": context.entity_type,
                             "entity_id": context.entity_id,
-                            "entity_name": context.entity_name,
+                            "entity_name": entity_display if proxy else context.entity_name,
+                            # The name the requester gave: only for texts to the requester
+                            **({"requester_entity_name": context.entity_name}
+                               if proxy and context.entity_name else {}),
                             "requester_email": _requester_email(context),
                             "timeout_days": timeout_days,
                             # Structured request context for the approval
@@ -882,6 +1751,12 @@ class ApprovalStepHandler(StepHandler):
                             # fields today.
                             **facets,
                             "workflow_message": approval_message or None,
+                            # The step has an on_clarify branch: the dialog offers
+                            # "Request clarification" (config.on_clarify)
+                            "can_clarify": bool(
+                                self._config.get('on_clarify')
+                                and _takes_clarification(context.entity_type)
+                            ),
                         },
                         can_delete=False,  # Must respond to this notification
                         read=False,
@@ -889,6 +1764,7 @@ class ApprovalStepHandler(StepHandler):
                     )
                     notification_repo.create(db=self._db, obj_in=notification)
                     created_count += 1
+                    notified.append((approver_id, role_uuid))
                     logger.info(f"Approval notification created for {approver_id}" + (f" (role: {role_uuid})" if role_uuid else ""))
                 except Exception as e:
                     logger.warning(f"Failed to create approval notification for {approver_id}: {e}")
@@ -906,6 +1782,12 @@ class ApprovalStepHandler(StepHandler):
                 message=f"Approval requested from: {', '.join(a[0] for a in resolved_approvers)}",
                 data={
                     'approvers': [a[0] for a in resolved_approvers],
+                    # With require_all, each target decides once (#1119): those
+                    # whose notification was created, a target nobody told
+                    # about the approval would keep it waiting
+                    'resolved_targets': [
+                        {'target': a[0], 'role_id': a[1]} for a in notified
+                    ],
                     'timeout_days': timeout_days,
                     'require_all': require_all,
                     'status': 'pending',
@@ -920,6 +1802,40 @@ class ApprovalStepHandler(StepHandler):
     def _resolve_approvers(self, approvers: str, context: StepContext) -> List[tuple]:
         """Resolve approver specification to list of (identifier, role_uuid) tuples."""
         return _resolve_role_to_users(self._db, approvers, context)
+
+
+def _notification_subtitle(
+    context: StepContext, name: Optional[str] = None,
+) -> Optional[str]:
+    """Subtitle of a notification step: the entity's type and name (else its id).
+
+    An access request runs on the proxy ``access_grant`` whose id is the request's: the
+    subtitle names the requested entity instead (#1615), by ``name`` (the caller picks it
+    per recipient, see ``_recipient_entity_name``), else its id.
+    """
+    if (context.entity_type or '').lower() in _PROXY_ENTITY_TYPES:
+        entity = context.entity if isinstance(context.entity, dict) else {}
+        underlying_type = entity.get('entity_type')
+        ref = name or entity.get('entity_id') or context.entity_id
+        if underlying_type and ref:
+            return f"{_humanize_entity_type(str(underlying_type))}: {ref}"
+    ref = context.entity_name or context.entity_id
+    return f"{context.entity_type}: {ref}" if ref else None
+
+
+def _recipient_entity_name(
+    context: StepContext, recipient: Optional[str], server_name: Optional[str],
+) -> Optional[str]:
+    """The requested entity's name a recipient of an access request's notice sees.
+
+    The requester: the name they sent (what they saw), so nothing new becomes readable to
+    them. Anyone else: the stored name (``_server_entity_name``), never the sent one.
+    """
+    entity = context.entity if isinstance(context.entity, dict) else {}
+    requester = (_requester_email(context) or '').strip().lower()
+    if requester and (recipient or '').strip().lower() == requester:
+        return entity.get('entity_name') or context.entity_name
+    return server_name
 
 
 class NotificationStepHandler(StepHandler):
@@ -941,16 +1857,34 @@ class NotificationStepHandler(StepHandler):
             # Resolve recipients
             resolved_recipients = self._resolve_recipients(recipients, context)
             
-            # Build notification message with variable substitution
-            raw_message = custom_message or self._get_template_message(template, context)
-            message = substitute_template(raw_message, context)
-            title = substitute_template(self._get_template_title(template, context), context)
-            # Keys of the built-in texts, so the bell shows them in the user's language
-            i18n_data = notification_step_i18n(
-                template, custom_message, context.entity_type,
-                context.entity_name or context.entity_id,
-                lambda name: substitute_template('${' + name + '}', context),
+            # The decision of a status change request (approved / denied /
+            # clarification): the product, target status, approver and the
+            # approver's message, built from params (translated by the frontend)
+            decision_notice = None if custom_message else status_change_decision_notice(
+                template, context.entity_type, context.entity_name, context.entity_id,
+                _status_change_target(context), context.user_email,
+                list((context.step_results or {}).values()),
             )
+            if decision_notice:
+                title, message, i18n_data = decision_notice
+            else:
+                # Build notification message with variable substitution
+                raw_message = custom_message or self._get_template_message(template, context)
+                message = substitute_template(raw_message, context)
+                title = substitute_template(self._get_template_title(template, context), context)
+                # Keys of the built-in texts, so the bell shows them in the user's language
+                i18n_data = notification_step_i18n(
+                    template, custom_message, context.entity_type,
+                    context.entity_name or context.entity_id,
+                    lambda name: substitute_template('${' + name + '}', context),
+                )
+            link = None
+            if not custom_message and template in LIFECYCLE_TEMPLATES:
+                # Reason, sunset date and replacement, each on its own line when set
+                message, i18n_data, link = lifecycle_notice(
+                    template, context.entity_type, context.entity_id,
+                    context.entity_name or context.entity_id, context.entity or {},
+                )
             
             # Determine notification type based on template
             notification_type = self._get_notification_type(template)
@@ -980,8 +1914,12 @@ class NotificationStepHandler(StepHandler):
             
             # Typed-ID manual runs have no entity name: fall back to the id and
             # leave the subtitle out when neither is known.
-            subtitle_ref = context.entity_name or context.entity_id
-            subtitle = f"{context.entity_type}: {subtitle_ref}" if subtitle_ref else None
+            proxy = (context.entity_type or '').lower() in _PROXY_ENTITY_TYPES
+            entity = context.entity if isinstance(context.entity, dict) else {}
+            server_name = _server_entity_name(
+                self._db, entity.get('entity_type'), entity.get('entity_id'),
+            ) if proxy else None
+            subtitle = _notification_subtitle(context)
 
             created_count = 0
             email_count = 0
@@ -995,11 +1933,15 @@ class NotificationStepHandler(StepHandler):
                     try:
                         notification = Notification(
                             id=str(uuid4()),
-                            created_at=datetime.utcnow(),
+                            created_at=utc_now(),
                             type=notification_type,
                             title=title,
-                            subtitle=subtitle,
+                            subtitle=_notification_subtitle(
+                                context, _recipient_entity_name(
+                                    context, recipient_id, server_name),
+                            ) if proxy else subtitle,
                             description=message,
+                            link=link,
                             recipient=recipient_id,
                             recipient_role_id=role_uuid,
                             action_type=action_type,
@@ -1021,7 +1963,10 @@ class NotificationStepHandler(StepHandler):
                     from src.common.email_service import EmailService
                     email_svc = EmailService.from_settings(self._db)
                     if email_svc:
-                        email_addrs = [r[0] for r in resolved_recipients if '@' in r[0]]
+                        email_addrs = [
+                            a for a in (_strip_user_prefix(r[0]) for r in resolved_recipients)
+                            if '@' in a
+                        ]
                         if email_addrs:
                             sent = email_svc.send(
                                 to=email_addrs,
@@ -1117,14 +2062,29 @@ class NotificationStepHandler(StepHandler):
         """Get notification type based on template."""
         from src.models.notifications import NotificationType
         
-        if template in ('validation_failed', 'request_rejected', 'product_rejected', 'pii_detected'):
+        if template in ('validation_failed', 'request_rejected', 'product_rejected', 'pii_detected',
+                         'status_change_denied'):
             return NotificationType.ERROR
         elif template in ('approval_requested',):
             return NotificationType.ACTION_REQUIRED
-        elif template in ('validation_passed', 'request_approved', 'product_approved'):
+        elif template in LIFECYCLE_TEMPLATES:
+            return NotificationType.WARNING
+        elif template in ('validation_passed', 'request_approved', 'product_approved',
+                          'status_change_approved'):
             return NotificationType.SUCCESS
         else:
             return NotificationType.INFO
+
+
+class TagNotFoundError(CodedValueError):
+    """An assign-tag step names a tag that is not in the catalog."""
+
+    code = 'tag_not_found'
+
+    def __init__(self, tag: str):
+        super().__init__(
+            f"Tag '{tag}' not found; create it in the tag catalog first", tag=tag,
+        )
 
 
 class AssignTagStepHandler(StepHandler):
@@ -1141,44 +2101,113 @@ class AssignTagStepHandler(StepHandler):
         try:
             if value_source:
                 resolved_value = self._resolve_value_source(value_source, context)
+                if not resolved_value:
+                    return StepResult(passed=False, error="Could not resolve tag value")
             else:
-                resolved_value = value
-            
-            if not resolved_value:
-                return StepResult(passed=False, error="Could not resolve tag value")
-            
-            logger.info(f"Assigning tag {key}={resolved_value} to {context.entity_type} {context.entity_id}")
+                # No fixed value assigns the tag key-only (None, not '').
+                resolved_value = value if value not in (None, '') else None
 
-            # Persist via TagsManager
+            logger.info(
+                "Assigning tag %s%s to %s %s", key,
+                f"={resolved_value}" if resolved_value is not None else " (no value)",
+                context.entity_type, context.entity_id,
+            )
+
+            # Persist via TagsManager. ``effective_value`` is what the entity holds
+            # afterwards: a key-only assign keeps a value the entity already has.
+            # A before_update gate only records the write (``deferred``): the step
+            # records are committed as the gate runs, so a tag written here would
+            # stay when a later step blocks the update. The update writes it
+            # (``apply_deferred_tag_writes``), after its own tags and in its commit.
             persisted = False
+            wrote = False
+            deferred = None
+            effective_value = resolved_value
+            tag = None
             try:
                 from src.controller.tags_manager import TagsManager
                 tags_mgr = TagsManager()
-                tag = tags_mgr.get_tag_by_fqn(db=self._db, fqn=key)
-                if tag:
-                    tags_mgr.add_tag_to_entity(
-                        db=self._db,
-                        entity_id=context.entity_id,
-                        entity_type=context.entity_type,
-                        tag_id=tag.id,
-                        assigned_value=resolved_value,
-                        user_email=context.user_email,
-                    )
-                    persisted = True
+                # Savepoint: a database error in the lookup or the write rolls back
+                # only the tag operation. On PostgreSQL a failed statement aborts the
+                # whole transaction, and the run could not record this failed step.
+                with self._db.begin_nested():
+                    tag = tags_mgr.get_tag_by_fqn(db=self._db, fqn=key)
+                    if tag:
+                        existing = None
+                        # A tag an earlier remove-tag step of this gate removes isn't there
+                        # any more: assign it again (recorded after the removal)
+                        removed = tag.fully_qualified_name in _deferred_removals(context)
+                        if resolved_value is None and not removed:
+                            existing = next(
+                                (t for t in tags_mgr.list_assigned_tags(
+                                    self._db, entity_id=context.entity_id,
+                                    entity_type=context.entity_type,
+                                ) if t.tag_id == tag.id),
+                                None,
+                            )
+                        if existing is not None:
+                            # Already assigned: nothing to write (and no change-log entry).
+                            effective_value = existing.assigned_value
+                        if _trigger_type(context) == 'before_update':
+                            # Recorded even when the tag is stored: a ``tags`` list in
+                            # the update may drop it, and the update writes this after it
+                            deferred = {
+                                'action': 'assign',
+                                'seq': len(context.step_results or {}),
+                                'entity_type': context.entity_type,
+                                'entity_id': str(context.entity_id),
+                                'tag_id': str(tag.id),
+                                'assigned_value': resolved_value,
+                            }
+                        elif existing is None:
+                            tags_mgr.add_tag_to_entity(
+                                db=self._db,
+                                entity_id=context.entity_id,
+                                entity_type=context.entity_type,
+                                tag_id=tag.id,
+                                assigned_value=resolved_value,
+                                user_email=context.user_email,
+                                commit=False,
+                            )
+                            wrote = True
+                        persisted = deferred is None
+                if not tag:
+                    # Nothing was assigned, so the step must not pass
+                    return _rule_step_error(TagNotFoundError(key))
+                if wrote:
+                    # Committed, as add_tag_to_entity did before it ran in the savepoint
+                    self._db.commit()
+            except Exception:
+                # Same false success as a missing tag: nothing was assigned.
+                logger.exception("TagsManager failed assigning tag %s", key)
+                return StepResult(passed=False, error=f"Could not assign tag '{key}'")
+
+            if isinstance(context.entity.get('tags'), list):
+                # A before_update request's tag list (the tags after the update):
+                # this tag goes on top of it, as the update writes it
+                context.entity['tags'] = _with_listed_tag(
+                    context.entity['tags'], tag.fully_qualified_name if tag else key,
+                    resolved_value, str(tag.id) if tag else None,
+                )
+            else:
+                if context.entity.get('tags') is None:
+                    context.entity['tags'] = {}  # none yet, or an update request's null
+                if effective_value is not None:
+                    context.entity['tags'][key] = effective_value
                 else:
-                    logger.warning(f"Tag '{key}' not found by FQN — context updated only")
-            except Exception as e:
-                logger.warning(f"TagsManager integration failed (context still updated): {e}")
-            
-            if 'tags' not in context.entity:
-                context.entity['tags'] = {}
-            context.entity['tags'][key] = resolved_value
-            
-            return StepResult(
-                passed=True,
-                message=f"Assigned tag {key}={resolved_value}" + (" (persisted)" if persisted else " (context only)"),
-                data={'key': key, 'value': resolved_value, 'persisted': persisted}
-            )
+                    # Key-only, with no stored value: rules see the tag as true, like
+                    # the compliance loader shows key-only tags.
+                    context.entity['tags'].setdefault(key, True)
+
+            label = f"{key}={resolved_value}" if resolved_value is not None else key
+            if deferred is not None:
+                suffix = " (written when the update passes its gates)"
+            else:
+                suffix = " (persisted)" if persisted else " (context only)"
+            data = {'key': key, 'value': resolved_value, 'persisted': persisted}
+            if deferred is not None:
+                data['deferred_tag_write'] = deferred
+            return StepResult(passed=True, message=f"Assigned tag {label}{suffix}", data=data)
         except Exception as e:
             logger.exception(f"Assign tag step failed: {e}")
             return StepResult(passed=False, error=str(e))
@@ -1192,7 +2221,7 @@ class AssignTagStepHandler(StepHandler):
         elif source == 'entity_name':
             return context.entity_name
         elif source == 'timestamp':
-            return datetime.utcnow().isoformat()
+            return utc_now().isoformat()
         else:
             return None
 
@@ -1209,34 +2238,61 @@ class RemoveTagStepHandler(StepHandler):
         try:
             logger.info(f"Removing tag {key} from {context.entity_type} {context.entity_id}")
 
-            # Persist via TagsManager
+            # Persist via TagsManager; a before_update gate only records the
+            # removal, as an assign-tag step does (``apply_deferred_tag_writes``)
             persisted = False
+            deferred = None
+            tag = None
             try:
                 from src.controller.tags_manager import TagsManager
                 tags_mgr = TagsManager()
-                tag = tags_mgr.get_tag_by_fqn(db=self._db, fqn=key)
-                if tag:
-                    ok = tags_mgr.remove_tag_from_entity(
-                        db=self._db,
-                        entity_id=context.entity_id,
-                        entity_type=context.entity_type,
-                        tag_id=tag.id,
-                        user_email=context.user_email,
-                    )
-                    persisted = ok
-                else:
+                # Savepoint as in AssignTagStepHandler: a database error here must
+                # not leave the run unable to record the step
+                with self._db.begin_nested():
+                    tag = tags_mgr.get_tag_by_fqn(db=self._db, fqn=key)
+                    if tag and _trigger_type(context) == 'before_update':
+                        deferred = {
+                            'action': 'remove',
+                            'seq': len(context.step_results or {}),
+                            'entity_type': context.entity_type,
+                            'entity_id': str(context.entity_id),
+                            'tag_id': str(tag.id),
+                            'tag_fqn': tag.fully_qualified_name,
+                        }
+                    elif tag:
+                        persisted = tags_mgr.remove_tag_from_entity(
+                            db=self._db,
+                            entity_id=context.entity_id,
+                            entity_type=context.entity_type,
+                            tag_id=tag.id,
+                            user_email=context.user_email,
+                            commit=False,
+                        )
+                if persisted:
+                    self._db.commit()
+                elif not tag:
                     logger.warning(f"Tag '{key}' not found by FQN — context updated only")
             except Exception as e:
+                persisted = False
                 logger.warning(f"TagsManager integration failed (context still updated): {e}")
             
-            if 'tags' in context.entity and key in context.entity['tags']:
+            if isinstance(context.entity.get('tags'), dict) and key in context.entity['tags']:
                 del context.entity['tags'][key]
-            
-            return StepResult(
-                passed=True,
-                message=f"Removed tag {key}" + (" (persisted)" if persisted else " (context only)"),
-                data={'key': key, 'persisted': persisted}
-            )
+            elif isinstance(context.entity.get('tags'), list):
+                # A before_update request's tag list: the update removes it after the list
+                context.entity['tags'] = _without_listed_tag(
+                    context.entity['tags'], tag.fully_qualified_name if tag else key,
+                    str(tag.id) if tag else None,
+                )
+
+            if deferred is not None:
+                suffix = " (written when the update passes its gates)"
+            else:
+                suffix = " (persisted)" if persisted else " (context only)"
+            data = {'key': key, 'persisted': persisted}
+            if deferred is not None:
+                data['deferred_tag_write'] = deferred
+            return StepResult(passed=True, message=f"Removed tag {key}{suffix}", data=data)
         except Exception as e:
             logger.exception(f"Remove tag step failed: {e}")
             return StepResult(passed=False, error=str(e))
@@ -1261,32 +2317,64 @@ class ConditionalStepHandler(StepHandler):
             evaluator = Evaluator(_rule_object(self._db, context))
             result = evaluator.evaluate(ast)
             
+            # The condition was evaluated, so the step succeeded; its result only
+            # picks the branch. A false condition is not a failure.
+            branch = bool(result)
             return StepResult(
-                passed=bool(result),
+                passed=True,
+                branch=branch,
                 message=f"Condition evaluated to: {result}",
-                data={'condition': condition, 'result': result}
+                data={'condition': condition, 'result': _json_safe(result), 'branch': 'true' if branch else 'false'},
             )
         except Exception as e:
             logger.exception(f"Conditional step failed: {e}")
             return _rule_step_error(e)
 
 
+def _resolved_variable(name: str, context: StepContext) -> Optional[str]:
+    """The value of one template variable (``substitute_template``), None when unresolved."""
+    # The {{ }} form is substituted last, so a value is not substituted again
+    placeholder = '{{' + name + '}}'
+    resolved = substitute_template(placeholder, context)
+    return None if resolved == placeholder else resolved
+
+
+def _coded_step_failure(code: str, message: str, **params: Any) -> StepResult:
+    """A failed step with ``error_code`` / ``error_params`` in its data (the UI's text)."""
+    return StepResult(
+        passed=False, error=message, data={'error_code': code, 'error_params': params},
+    )
+
+
 class ScriptStepHandler(StepHandler):
-    """Handler for script execution steps."""
+    """Handler for script execution steps: SQL only.
+
+    Python steps are refused (``script_python_disabled``): ``exec()`` in the app's
+    process can't be sandboxed (a restricted ``__builtins__`` is escaped through
+    attribute access), so a stored one fails instead of running. A step without a
+    ``language`` was a Python step (the old default).
+    """
 
     def execute(self, context: StepContext) -> StepResult:
-        language = self._config.get('language', 'python')
+        from src.common.workflow_step_config import (
+            SCRIPT_PYTHON_DISABLED,
+            script_language_of,
+        )
+
+        language = script_language_of(self._config)
         code = self._config.get('code', '')
-        timeout_seconds = self._config.get('timeout_seconds', 60)
-        
+
         if not code:
             return StepResult(passed=False, error="No code configured")
-        
+
         try:
             if language == 'python':
-                result = self._execute_python(code, context, timeout_seconds)
+                return _coded_step_failure(
+                    SCRIPT_PYTHON_DISABLED,
+                    "Python script steps are disabled: rewrite the step in SQL or remove it",
+                )
             elif language == 'sql':
-                result = self._execute_sql(code, context, timeout_seconds)
+                result = self._execute_sql(code, context)
             else:
                 return StepResult(passed=False, error=f"Unsupported language: {language}")
             
@@ -1295,81 +2383,43 @@ class ScriptStepHandler(StepHandler):
             logger.exception(f"Script step failed: {e}")
             return StepResult(passed=False, error=str(e))
 
-    _SAFE_BUILTINS = {
-        'len': len, 'str': str, 'int': int, 'float': float, 'bool': bool,
-        'list': list, 'dict': dict, 'tuple': tuple, 'set': set,
-        'range': range, 'enumerate': enumerate, 'zip': zip,
-        'sorted': sorted, 'reversed': reversed,
-        'min': min, 'max': max, 'sum': sum, 'abs': abs, 'round': round,
-        'any': any, 'all': all,
-        'isinstance': isinstance, 'type': type,
-        'print': print, 'repr': repr, 'hasattr': hasattr, 'getattr': getattr,
-        'ValueError': ValueError, 'TypeError': TypeError, 'KeyError': KeyError,
-        'True': True, 'False': False, 'None': None,
-    }
-
-    def _execute_python(self, code: str, context: StepContext, timeout: int) -> StepResult:
-        """Execute Python code with safe builtins and a thread-based timeout."""
-        import threading
-
-        safe_globals = {
-            '__builtins__': self._SAFE_BUILTINS,
-            'entity': context.entity.copy(),
-            'entity_type': context.entity_type,
-            'entity_id': context.entity_id,
-            'entity_name': context.entity_name,
-            'user_email': context.user_email,
-            'step_results': context.step_results.copy(),
-        }
-
-        local_vars: Dict[str, Any] = {}
-        exec_error: List[Exception] = []
-
-        def _run():
-            try:
-                exec(code, safe_globals, local_vars)
-            except Exception as e:
-                exec_error.append(e)
-
-        thread = threading.Thread(target=_run, daemon=True)
-        thread.start()
-        thread.join(timeout=timeout)
-
-        if thread.is_alive():
-            return StepResult(passed=False, error=f"Script timed out after {timeout}s")
-
-        if exec_error:
-            return StepResult(passed=False, error=str(exec_error[0]))
-
-        result = local_vars.get('result', {'passed': True})
-        if isinstance(result, dict):
-            return StepResult(
-                passed=result.get('passed', True),
-                message=result.get('message'),
-                data=result.get('data'),
-            )
-        return StepResult(passed=bool(result))
-
-    def _execute_sql(self, code: str, context: StepContext, timeout: int) -> StepResult:
+    def _execute_sql(self, code: str, context: StepContext) -> StepResult:
         """Execute SQL via Databricks statement_execution API."""
-        try:
-            from src.common.workspace_client import get_workspace_client
-            ws = get_workspace_client()
+        from src.common.workflow_sql_params import (
+            bind_sql_placeholders,
+            check_sql_placeholders,
+        )
 
-            # Resolve SQL warehouse ID from settings
+        # A step stored before the placeholder rules: refused before it runs
+        issues = check_sql_placeholders(code)
+        if issues:
+            return _coded_step_failure(
+                issues[0]['code'], issues[0]['message'], **issues[0]['params'],
+            )
+        try:
+            # Resolve SQL warehouse ID from settings (before building a workspace client)
             from src.db_models.app_settings import AppSettingDb as SettingDb
-            import json as _json
             wh_row = self._db.query(SettingDb).filter(SettingDb.key == "sql_warehouse_id").first()
             if not wh_row or not wh_row.value:
                 return StepResult(passed=False, error="No SQL warehouse configured in Settings")
             warehouse_id = wh_row.value.strip().strip('"')
 
-            # Substitute variables in SQL
-            resolved_sql = substitute_template(code, context)
+            from src.common.workspace_client import get_workspace_client
+            ws = get_workspace_client()
+
+            # Values are bound as named parameters, never pasted into the SQL text
+            from databricks.sdk.service.sql import StatementParameterListItem
+            resolved_sql, bound = bind_sql_placeholders(
+                code, lambda name: _resolved_variable(name, context),
+            )
+            parameters = [
+                StatementParameterListItem(name=name, value=value) for name, value in bound
+            ]
 
             resp = ws.statement_execution.execute_statement(
                 statement=resolved_sql,
                 warehouse_id=warehouse_id,
+                parameters=parameters or None,
                 wait_timeout="50s",
             )
 
@@ -1499,13 +2549,22 @@ class DeliveryStepHandler(StepHandler):
 
 
 class PolicyCheckStepHandler(StepHandler):
-    """Handler for policy check steps - evaluates existing compliance policy by UUID."""
+    """Handler for policy check steps - evaluates existing compliance policy by UUID.
+
+    As a compliance run does, the policy's MATCH and WHERE select the
+    entities it applies to: a policy that doesn't select the step's entity
+    passes it with ``not_applicable`` and ``reason`` (``match_type`` /
+    ``where``) in the result data. Unlike a run, a WHERE that can't be
+    evaluated fails the step (``rule_where_evaluation_failed``).
+    """
 
     def execute(self, context: StepContext) -> StepResult:
         from src.db_models.compliance import CompliancePolicyDb
         from src.common.compliance_dsl import evaluate_rule_on_object
-        
-        policy_id = self._config.get('policy_id', '')
+        from src.common.workflow_step_config import policy_id_of
+
+        # Read as activation reads it (policy_reference_errors), so both agree
+        policy_id = policy_id_of(self._config)
         if not policy_id:
             return StepResult(passed=False, error="No policy_id configured")
         
@@ -1527,10 +2586,16 @@ class PolicyCheckStepHandler(StepHandler):
                     data={'policy_id': policy_id, 'policy_name': policy.name, 'skipped': True}
                 )
             
+            parsed = self._parsed_rule(policy)
+            if not self._match_selects(parsed, context):
+                return self._not_applicable(policy, context, 'match_type')
+            rule_object = _policy_rule_object(self._db, context)
+            # The same object as ASSERT: for before_update, the entity after the update
+            if not self._where_selects(parsed, policy, context, rule_object):
+                return self._not_applicable(policy, context, 'where')
+
             # Evaluate the policy's rule against the entity
-            passed, technical_message = evaluate_rule_on_object(
-                policy.rule, _rule_object(self._db, context)
-            )
+            passed, technical_message = evaluate_rule_on_object(policy.rule, rule_object)
             
             # Combine human-readable failure message with technical details
             if passed:
@@ -1557,6 +2622,67 @@ class PolicyCheckStepHandler(StepHandler):
         except Exception as e:
             logger.exception(f"Policy check step failed: {e}")
             return _rule_step_error(e, {'policy_id': policy_id})
+
+    # MATCH and WHERE select the entities a compliance run checks; a policy
+    # doesn't apply to an entity they don't select. A rule without MATCH
+    # applies to any entity, and so does MATCH (obj:Object).
+
+    @staticmethod
+    def _parsed_rule(policy) -> Optional[Dict[str, Any]]:
+        """The parsed rule, or None if it doesn't parse (ASSERT then fails it, as before)."""
+        from src.common.compliance_dsl import parse_rule
+
+        try:
+            return parse_rule(policy.rule, source=f"policy {policy.id}")
+        except ValueError:
+            return None
+
+    @staticmethod
+    def _match_selects(parsed: Optional[Dict[str, Any]], context: StepContext) -> bool:
+        # Both sides resolve as a compliance run does: any case and underscores, and
+        # both names of a type (MATCH (p:DataProduct), (r:data_asset_review) or (r:review))
+        from src.common.compliance_entities import normalize_match_type
+
+        match_type = normalize_match_type((parsed or {}).get('match_type') or '')
+        entity_type = normalize_match_type(context.entity_type or '')
+        return match_type in ('', 'object', entity_type)
+
+    @staticmethod
+    def _where_selects(
+        parsed: Optional[Dict[str, Any]], policy, context: StepContext,
+        obj: Dict[str, Any],
+    ) -> bool:
+        """Whether WHERE selects the entity.
+
+        One it can't evaluate raises ``RuleWhereEvaluationError`` (the step
+        fails): a run only leaves such an entity unchecked, but here "not
+        applicable" would let the workflow follow ``on_pass``.
+        """
+        from src.common.compliance_dsl import Evaluator
+
+        where = (parsed or {}).get('where_clause')
+        if where is None:
+            return True
+        try:
+            return bool(Evaluator(obj).evaluate(where))
+        except Exception as e:
+            # The cause stays in the server log (execute logs it with the chain)
+            raise RuleWhereEvaluationError(
+                policy.name, context.entity_type, context.entity_id,
+            ) from e
+
+    @staticmethod
+    def _not_applicable(policy, context: StepContext, reason: str) -> StepResult:
+        return StepResult(
+            passed=True,
+            message=f"Policy '{policy.name}' does not apply to this {context.entity_type}",
+            data={
+                'policy_id': policy.id,
+                'policy_name': policy.name,
+                'not_applicable': True,
+                'reason': reason,
+            },
+        )
 
 
 class CreateAssetReviewStepHandler(StepHandler):
@@ -1588,7 +2714,13 @@ class CreateAssetReviewStepHandler(StepHandler):
             tc = context.trigger_context
             requester_email = tc.user_email if tc else None
             if not requester_email:
-                requester_email = 'system@app.local'
+                # No user fired the trigger (a scheduled run, or any other trigger
+                # without a user): a review needs a requester, and a made-up
+                # identity must not end up in the review record.
+                return StepResult(
+                    passed=False,
+                    error="A run no user started has no requester to create an asset review for",
+                )
             
             reviewer_email = self._resolve_reviewer(reviewer_role, context, requester_email)
             if not reviewer_email:
@@ -1659,7 +2791,6 @@ class CreateAssetReviewStepHandler(StepHandler):
                 ReviewRequestStatus, ReviewedAssetStatus, AssetType, app_entity_asset_type,
             )
             from uuid import uuid4
-            from datetime import datetime
             
             review_id = str(uuid4())
             
@@ -1674,10 +2805,11 @@ class CreateAssetReviewStepHandler(StepHandler):
                     asset_fqn=fqn,
                     asset_type=asset_type,
                     status=ReviewedAssetStatus.PENDING,
-                    updated_at=datetime.utcnow(),
+                    updated_at=utc_now(),
                 ))
             
             # Create full request model
+            now = utc_now()
             full_request = DataAssetReviewRequest(
                 id=review_id,
                 requester_email=requester_email,
@@ -1685,8 +2817,8 @@ class CreateAssetReviewStepHandler(StepHandler):
                 title=title,
                 status=ReviewRequestStatus.QUEUED,
                 notes=full_notes,
-                created_at=datetime.utcnow(),
-                updated_at=datetime.utcnow(),
+                created_at=now,
+                updated_at=now,
                 assets=assets_to_review,
             )
             
@@ -1694,6 +2826,11 @@ class CreateAssetReviewStepHandler(StepHandler):
             review = data_asset_review_repo.create_with_assets(db=self._db, obj_in=full_request)
             
             logger.info(f"Created asset review {review.id} for {asset_fqns} by {reviewer_email}")
+
+            # Make the review findable in search, as reviews created through the manager are
+            from src.common.app_state import get_app_state_manager
+            from src.controller.data_asset_reviews_manager import index_stored_review
+            index_stored_review(review, get_app_state_manager('search_manager'))
             
             return StepResult(
                 passed=True,
@@ -1711,14 +2848,15 @@ class CreateAssetReviewStepHandler(StepHandler):
             return StepResult(passed=False, error=str(e))
     
     def _resolve_reviewer(
-        self, reviewer_role: str, context: StepContext, requester_email: str,
+        self, reviewer_role: str, context: StepContext, requester_email: Optional[str],
     ) -> Optional[str]:
         """The reviewer's email: the one named in the request, else the first
         person ``reviewer_role`` resolves to other than the requester (as the
         approval steps resolve it), else a member of the groups of the role it
         resolves to (or of ``reviewer_role`` itself), else an admin."""
         tc = context.trigger_context
-        requester = requester_email.lower()
+        # No requester (a run no user started): nobody is left out
+        requester = (requester_email or '').lower()
         requested = (tc.entity_data or {}).get('reviewer_email') if tc else None
         if requested and requested.lower() != requester:
             return requested
@@ -2246,9 +3384,15 @@ class EntityActionStepHandler(StepHandler):
         action = self._config.get('action')
         if not action:
             return StepResult(passed=False, error="No action configured for entity_action step")
-
         entity_type = context.entity_type
         entity_id = context.entity_id
+
+        # Concepts are NOT repo rows: they are RDF triples keyed by IRI, mutated
+        # via the SemanticModelsManager singleton (holds the in-memory graph).
+        # Route concept actions here BEFORE the repo-based _get_db_entity path,
+        # since concepts have no repo row. entity_id IS the concept IRI.
+        if entity_type == 'ontology_concept':
+            return self._handle_concept_action(action, entity_id, context)
 
         try:
             if action in ('certify', 'decertify'):
@@ -2301,6 +3445,55 @@ class EntityActionStepHandler(StepHandler):
             return asset_repo.get(db=self._db, id=entity_id), 'asset'
         return None, entity_type
 
+    def _handle_concept_action(self, action: str, entity_id: str, context: StepContext) -> StepResult:
+        """Act on a SKOS concept. Concepts route through the SemanticModelsManager
+        SINGLETON (which owns the in-memory RDF graph), NOT a repository row;
+        entity_id IS the concept IRI."""
+        from src.common.app_state import get_app_state_manager
+
+        smm = get_app_state_manager('semantic_models_manager')
+        if smm is None:
+            return StepResult(passed=False, error="SemanticModelsManager unavailable")
+
+        entity = context.entity or {}
+
+        if action == 'publish_version':
+            try:
+                changes = entity.get('changes') or entity.get('proposed') or None
+                result = smm.publish_concept_version(
+                    concept_iri=entity_id,
+                    changes=changes,
+                    published_by=context.user_email,
+                    bypass_editable_gate=True,
+                )
+                new_version = result.get('new_version') if isinstance(result, dict) else None
+                return StepResult(passed=True, data={'new_version': new_version})
+            except Exception as e:
+                return StepResult(passed=False, error=str(e))
+        elif action == 'deprecate':
+            try:
+                smm.deprecate_concept(
+                    concept_iri=entity_id,
+                    deprecated_by=context.user_email,
+                    replaced_by=entity.get('replaced_by') or None,
+                    bypass_editable_gate=True,
+                )
+                return StepResult(passed=True)
+            except Exception as e:
+                return StepResult(passed=False, error=str(e))
+        elif action == 'set_status':
+            try:
+                new_status = self._config.get('target_status') or entity.get('to_status')
+                smm.update_concept_status(
+                    concept_iri=entity_id,
+                    new_status=new_status,
+                    updated_by=context.user_email,
+                )
+                return StepResult(passed=True, data={'status': new_status})
+            except Exception as e:
+                return StepResult(passed=False, error=str(e))
+        return StepResult(passed=False, error=f"Unknown concept entity_action: {action}")
+
     def _handle_certification(self, action: str, entity_type: str, entity_id: str, context: StepContext) -> StepResult:
         from datetime import datetime, timezone
         db_entity, resolved_type = self._get_db_entity(entity_type, entity_id)
@@ -2351,13 +3544,24 @@ class EntityActionStepHandler(StepHandler):
                 error=f"Cannot publish {resolved_type} in status '{status}' "
                       f"(allowed: {', '.join(sorted(allowed))})",
             )
+        if scope != 'none' and resolved_type == 'data_product':
+            # The same rule as set_publication_scope: every output port needs an
+            # approved / active contract (approval can come after the contract changed)
+            from src.common.output_port_contracts import validate_output_port_contracts
+            from src.common.api_errors import CodedValueError
+            try:
+                validate_output_port_contracts(db_entity, self._db)
+            except CodedValueError as e:
+                return _rule_step_error(e)
         was_published = (getattr(db_entity, 'publication_scope', None) or 'none').lower() != 'none'
         db_entity.publication_scope = scope
         if scope == 'none':
             # Unpublishing: clear the publication metadata, as unpublish does
             db_entity.published_at = None
             db_entity.published_by = None
-        else:
+        elif not was_published:
+            # Only a real unpublished -> published change is stamped; a scope
+            # change keeps who published it and when
             db_entity.published_at = datetime.now(timezone.utc)
             db_entity.published_by = context.user_email
         self._db.add(db_entity)
@@ -2431,12 +3635,23 @@ class EntityActionStepHandler(StepHandler):
         if not db_entity:
             return StepResult(passed=False, error=f"{entity_type} {entity_id} not found")
 
+        was_published = (getattr(db_entity, 'publication_scope', None) or 'none').lower() != 'none'
         db_entity.publication_scope = 'none'
         db_entity.published_at = None
         db_entity.published_by = None
         self._db.add(db_entity)
         self._db.commit()
         logger.info(f"entity_action: unpublished {entity_type} {entity_id}")
+        failed_trigger = self._fire_publication_trigger(
+            resolved_type, entity_id, db_entity, 'none', was_published, context,
+        )
+        if failed_trigger:
+            # The unpublish stands; say in the step result that its workflows didn't run
+            return StepResult(
+                passed=True,
+                message=f"Unpublished; the {failed_trigger} workflows did not run",
+                data={'trigger_failed': failed_trigger},
+            )
         return StepResult(passed=True, message="Unpublished")
 
 
@@ -2664,6 +3879,47 @@ class GrantPermissionsStepHandler(StepHandler):
         return None
 
 
+class EvaluateAssetMaturityStepHandler(StepHandler):
+    """Runs the bulk maturity evaluation of table and view assets (#1414) and waits for it.
+
+    Config: optional ``catalog`` and ``schema_name`` (a schema needs its catalog); none
+    evaluates every table, view and metric view asset. The run is the one
+    ``POST /api/maturity-evaluations/assets`` starts, in this step's thread, with the
+    app's identity reading the UC tables. The result data has the run's counts. While
+    another run is going the step fails with ``maturity_bulk_run_in_progress``.
+    """
+
+    SUMMARY_KEYS = ('state', 'scope', 'total', 'processed', 'evaluated', 'changed', 'skipped',
+                    'error_count')
+
+    def execute(self, context: StepContext) -> StepResult:
+        from src.controller import maturity_bulk_evaluator as bulk
+        from src.controller.workflow_scheduler import SCHEDULER_USER
+
+        # The run takes minutes and this session would sit idle in the transaction its
+        # last read opened (the execution row's refresh); Lakebase ends such sessions
+        self._db.commit()
+        try:
+            scope = bulk.normalize_scope(self._config.get('catalog'),
+                                         self._config.get('schema_name'))
+            summary = bulk.run_now(scope, started_by=context.user_email or SCHEDULER_USER)
+        except (bulk.MaturityBulkScopeError, bulk.MaturityBulkRunInProgressError) as e:
+            return StepResult(passed=False, error=str(e),
+                              data={'error_code': e.code, 'error_params': e.params})
+        data = {'run_id': summary.get('id'), **{key: summary.get(key) for key in self.SUMMARY_KEYS}}
+        skipped = sum((summary.get('skipped') or {}).values())
+        message = (
+            f"Evaluated {summary.get('evaluated', 0)} of {summary.get('total', 0)} assets: "
+            f"{summary.get('changed', 0)} changed level, {skipped} skipped, "
+            f"{summary.get('error_count', 0)} errors"
+        )
+        if summary.get('state') != 'completed':
+            data.update(error_code=bulk.ERROR_RUN_FAILED, error_params={})
+            return StepResult(passed=False, message=message, data=data,
+                              error="The bulk maturity evaluation failed")
+        return StepResult(passed=True, message=message, data=data)
+
+
 class WorkflowExecutor:
     """Executes process workflows."""
 
@@ -2684,6 +3940,7 @@ class WorkflowExecutor:
         'webhook': WebhookStepHandler,
         'entity_action': EntityActionStepHandler,
         'grant_permissions': GrantPermissionsStepHandler,
+        'evaluate_asset_maturity': EvaluateAssetMaturityStepHandler,
     }
 
     def __init__(self, db: Session):
@@ -2701,6 +3958,7 @@ class WorkflowExecutor:
         trigger_context: Optional[TriggerContext] = None,
         blocking: bool = True,
         execution_id: Optional[str] = None,
+        triggered_by: Optional[str] = None,
     ) -> WorkflowExecution:
         """Execute a workflow against an entity.
         
@@ -2714,6 +3972,9 @@ class WorkflowExecutor:
             trigger_context: Full trigger context
             blocking: If True, run synchronously; if False, queue for async execution
             execution_id: Optional existing execution ID to reuse (for retries)
+            triggered_by: Recorded as the execution's ``triggered_by`` instead of
+                ``user_email``, for runs no user started (``system:scheduler``);
+                ``user_email`` stays the requester the steps resolve
             
         Returns:
             WorkflowExecution with results
@@ -2725,7 +3986,7 @@ class WorkflowExecutor:
                 raise ValueError(f"Execution {execution_id} not found")
             # Reset execution state for retry
             db_execution.status = ExecutionStatus.RUNNING.value
-            db_execution.started_at = datetime.now()
+            db_execution.started_at = utc_now()
             db_execution.finished_at = None
             db_execution.error_message = None
             db_execution.current_step_id = None
@@ -2735,7 +3996,7 @@ class WorkflowExecutor:
             execution_create = WorkflowExecutionCreate(
                 workflow_id=workflow.id,
                 trigger_context=trigger_context,
-                triggered_by=user_email,
+                triggered_by=triggered_by or user_email,
             )
             db_execution = workflow_execution_repo.create(self._db, execution_create)
         
@@ -2762,6 +4023,8 @@ class WorkflowExecutor:
             step_results={},
             on_behalf_of=on_behalf_of,
         )
+        # A before_update gate sees the tag changes of the gates that ran before it
+        _start_from_earlier_gates(context)
 
         # Build step lookup
         steps_by_id = {s.step_id: s for s in workflow.steps}
@@ -2795,17 +4058,14 @@ class WorkflowExecutor:
                 step_name=step.name,
                 status=step_status.value,
                 passed=result.passed,
-                result_data=result.data,
+                result_data=_pause_result_data(result, context) if result.blocking else result.data,
                 error_message=result.error,
+                message=result.message,
                 duration_ms=duration_ms,
             )
             
             # Store result in context for subsequent steps
-            context.step_results[step.step_id] = {
-                'passed': result.passed,
-                'message': result.message,
-                'data': result.data,
-            }
+            context.step_results[step.step_id] = result.context_entry()
             
             # Update counters
             if result.passed:
@@ -2827,10 +4087,7 @@ class WorkflowExecutor:
                 break
             
             # Determine next step
-            if result.passed:
-                current_step_id = step.on_pass
-            else:
-                current_step_id = step.on_fail
+            current_step_id = _next_step_id(workflow, step, result)
             
             # If no next step, we're done
             if not current_step_id:
@@ -2840,6 +4097,8 @@ class WorkflowExecutor:
                     final_status = ExecutionStatus.FAILED
                     error_message = result.message or result.error
         
+        _carry_to_later_gates(context)
+
         # Finalize execution
         if final_status != ExecutionStatus.PAUSED:
             workflow_execution_repo.update_status(
@@ -2849,12 +4108,389 @@ class WorkflowExecutor:
                 success_count=success_count,
                 failure_count=failure_count,
                 error_message=error_message,
-                finished_at=datetime.utcnow(),
+                finished_at=utc_now(),
             )
         
         # Return execution with results
         db_execution = workflow_execution_repo.get(self._db, db_execution.id)
         return self._db_to_model(db_execution, workflow.name)
+
+    def _approval_pause_record(
+        self, execution_id: str, step: Any, *, refresh: bool = False,
+    ) -> Optional[Any]:
+        """The step execution recorded when the execution paused at ``step``,
+        while the step is still undecided.
+
+        Holds the step's data at that time (approvers, ``require_all``,
+        ``status: pending``) and, with ``require_all``, the decisions so far.
+        The resume that decides the step marks it ``status: decided``
+        (``_close_approval_pause``), so when the workflow comes back to the
+        same step the new round's record is the only open one, whatever the
+        timestamps say (SQLite keeps whole seconds and the ids are random
+        UUIDs, so neither orders the rounds). The records of the decisions
+        (``approval_result``) don't count. Rounds decided before that marker
+        existed: the latest open record, as before. ``refresh`` re-reads rows
+        the session already holds (under the execution's lock).
+        """
+        from src.db_models.process_workflows import WorkflowStepExecutionDb
+
+        query = self._db.query(WorkflowStepExecutionDb).filter(
+            WorkflowStepExecutionDb.execution_id == execution_id,
+            (WorkflowStepExecutionDb.step_key == step.step_id)
+            | (WorkflowStepExecutionDb.step_id == step.id),
+        )
+        if refresh:
+            query = query.populate_existing()
+        for record in query.order_by(
+            WorkflowStepExecutionDb.started_at.desc(), WorkflowStepExecutionDb.id.desc(),
+        ).all():
+            data = _json_object(record.result_data)
+            # Not a decision's record, nor a decided round's pause record
+            if 'approval_result' not in data and data.get('status') != 'decided':
+                return record
+        return None
+
+    @staticmethod
+    def _close_approval_pause(record: Any) -> None:
+        """Mark an approval step's pause record decided: a later round of the
+        same step pauses with a record of its own (#1119)."""
+        data = _json_object(record.result_data)
+        record.result_data = json.dumps({**data, 'status': 'decided'})
+
+    def _required_approvers(
+        self, execution_id: str, step_key: str, pause_data: Dict[str, Any],
+    ) -> List[Tuple[str, Optional[str]]]:
+        """The notification targets resolved when the step paused: (target,
+        role id).
+
+        Approvals paused before they recorded them fall back to the step's
+        approval notifications, one per resolved target.
+        """
+        stored = pause_data.get('resolved_targets')
+        if isinstance(stored, list) and stored:
+            return [
+                (str(a.get('target')), a.get('role_id'))
+                for a in stored if isinstance(a, dict) and a.get('target')
+            ]
+        from src.db_models.notifications import NotificationDb
+
+        approvers: List[Tuple[str, Optional[str]]] = []
+        for row in self._db.query(NotificationDb).filter(
+            NotificationDb.action_type == 'workflow_approval',
+            NotificationDb.action_payload.contains(json.dumps(execution_id)),
+        ).all():
+            try:
+                payload = json.loads(row.action_payload or '{}')
+            except (TypeError, ValueError):
+                continue
+            if payload.get('execution_id') != execution_id:
+                continue
+            if payload.get('step_id') not in (None, step_key):
+                continue
+            if row.recipient or row.recipient_role_id:
+                entry = (row.recipient or row.recipient_role_id, row.recipient_role_id)
+                if entry not in approvers:
+                    approvers.append(entry)
+        return approvers
+
+    def _paused_approval(
+        self, execution_id: str, *, lock: bool = False,
+    ) -> Optional[Tuple[Any, Optional[Any], Dict[str, Any]]]:
+        """The approval step an execution is paused at: (step, pause record,
+        the record's data), or None when it isn't paused at an approval step.
+
+        ``lock`` locks the execution row until the transaction ends and reads
+        it and the pause record afresh, so two decisions (or a decision and a
+        cancel) are taken one after the other: the second one sees what the
+        first one stored. Nothing commits in between until the step's state
+        has changed (``resume_workflow`` claims the execution first).
+        """
+        if lock:
+            execution = workflow_execution_repo.lock(self._db, execution_id)
+        else:
+            execution = self._db.query(WorkflowExecutionDb).filter(
+                WorkflowExecutionDb.id == execution_id,
+            ).first()
+        if execution is None or execution.status != 'paused' or not execution.current_step_id:
+            return None
+        step = self._db.query(WorkflowStepDb).filter(
+            WorkflowStepDb.workflow_id == execution.workflow_id,
+            WorkflowStepDb.step_id == execution.current_step_id,
+        ).first()
+        if step is None or step.step_type != 'approval':
+            return None
+        record = self._approval_pause_record(execution_id, step, refresh=lock)
+        return step, record, _json_object(record.result_data if record else None)
+
+    @staticmethod
+    def _requires_every_approver(step: Any, pause_data: Dict[str, Any]) -> bool:
+        """``require_all`` of a paused approval step: from the pause record,
+        else from the step's config."""
+        if 'require_all' in pause_data:
+            require_all = pause_data.get('require_all')
+        else:
+            try:
+                require_all = (json.loads(step.config or '{}') or {}).get('require_all')
+            except (TypeError, ValueError, AttributeError):
+                require_all = False
+        return require_all is True or str(require_all).strip().lower() == 'true'
+
+    def paused_at_required_approval(self, execution_id: str) -> bool:
+        """Whether the execution waits at a ``require_all`` approval step,
+        which only its approvers decide (#1119)."""
+        paused = self._paused_approval(execution_id)
+        if paused is None:
+            return False
+        step, record, data = paused
+        return record is not None and self._requires_every_approver(step, data)
+
+    def cancel_paused_approval(
+        self, execution_id: str, *, cancelled_by: Optional[str],
+    ) -> Optional[WorkflowExecution]:
+        """An admin cancels an execution paused at an approval step (#1119).
+
+        The admin decides for no approver: the step ends as failed with
+        reason ``cancelled_by_admin`` and the execution follows the step's
+        ``on_fail``, as after a rejection, so whatever the workflow does then
+        (e.g. tell the requester) runs once. The step's decision record keeps
+        the approvers' decisions so far and says who cancelled.
+
+        Returns None when the execution isn't paused at an approval step (the
+        caller cancels it as before).
+        """
+        if self._paused_approval(execution_id, lock=True) is None:
+            return None
+        by = cancelled_by or 'unknown'
+        return self.resume_workflow(
+            execution_id,
+            False,
+            result_data={
+                'approval_result': 'cancelled',
+                'decision': 'cancelled',
+                'reason': APPROVAL_CANCELLED_BY_ADMIN,
+                'cancelled_by': cancelled_by,
+                'responded_by': None,
+                # The UI translates the code, the English text stays in error_message
+                'error_code': APPROVAL_CANCELLED_BY_ADMIN,
+                'error_params': {'by': by},
+            },
+            user_email=cancelled_by,
+            failure_message=f"Cancelled by an admin ({by})",
+        )
+
+    def record_required_approval(
+        self,
+        execution_id: str,
+        approved: bool,
+        *,
+        decides_for: Callable[[str, Optional[str]], bool],
+        user_email: Optional[str] = None,
+        username: Optional[str] = None,
+        reason: Optional[str] = None,
+    ) -> Optional[Dict[str, Any]]:
+        """Record a decision on a ``require_all`` approval step (#1119).
+
+        Every notification target resolved when the step paused must decide:
+        a user target needs that user's decision, a group or role target one
+        decision from any member. ``decides_for(target, role_id)`` tells which
+        targets the caller can fill. One person decides once per step: the
+        decision fills every pending user target naming them (their email,
+        username or ``user:<x>``: the same person), else the first pending
+        group or role target in the order the step resolved them. Only the
+        targets decide: a caller who is none of them (an admin, who may act on
+        any approval without ``require_all``) is refused. The decisions are
+        stored with the step's pause record, one per target: ``target``,
+        ``role_id``, ``decided_by``, ``decision``, ``at``, ``reason``.
+
+        Returns None when the execution isn't paused at an approval step with
+        ``require_all`` (the decision resumes it, as before). Otherwise a dict
+        with ``outcome``: ``rejected`` (a stored decision is a rejection: any
+        rejection fails the step, also one stored earlier whose resume didn't
+        take effect, whatever the caller decides now), ``approved`` (every
+        target approved), ``pending`` (others still have to decide),
+        ``already_decided`` (the caller has filled a target of this step),
+        ``no_longer_pending`` (others have filled every target the caller
+        could) or ``not_an_approver`` (the caller is none of the targets);
+        nothing is recorded for the last three. Also ``pending_approvers``
+        (how many targets), ``decisions`` and ``rejection`` (the first
+        rejected decision, or None).
+        """
+        paused = self._paused_approval(execution_id, lock=True)
+        if paused is None:
+            return None
+        step, record, data = paused
+        if record is None or not self._requires_every_approver(step, data):
+            return None
+
+        # One entry per target: the owners of a business role share its id
+        # (one notification per recipient_role_id), so any one of them fills it
+        resolved = self._required_approvers(execution_id, step.step_id, data)
+        targets: Dict[str, Tuple[str, Optional[str]]] = {}
+        for target, role_id in resolved:
+            targets.setdefault(approver_key(target, role_id), (target, role_id))
+        decisions = [d for d in (data.get('decisions') or []) if isinstance(d, dict)]
+        decided = {approver_key(d.get('target') or '', d.get('role_id')) for d in decisions}
+        pending = [k for k in targets if k not in decided]
+        mine: Dict[str, Tuple[str, Optional[str]]] = {}
+        for target, role_id in resolved:
+            if decides_for(target, role_id):
+                mine.setdefault(approver_key(target, role_id), (target, role_id))
+        caller = {str(v).strip().lower() for v in (user_email, username) if v}
+        if not mine:
+            outcome = 'not_an_approver'
+        elif any(str(d.get('decided_by') or '').strip().lower() in caller for d in decisions):
+            outcome = 'already_decided'
+        else:
+            open_targets = [(k, t) for k, t in mine.items() if k not in decided]
+            if not open_targets:
+                outcome = 'no_longer_pending'
+            else:
+                # Every user target naming them (``user:alice``, ``alice`` and
+                # ``alice@x.com`` are one person), else the first group/role
+                own = [
+                    (k, t) for k, t in open_targets
+                    if not t[1] and principal_identity(t[0]) in caller
+                ]
+                at = utc_now().isoformat()
+                for key, (target, role_id) in own or open_targets[:1]:
+                    decisions.append({
+                        'target': target,
+                        'role_id': role_id,
+                        'decided_by': user_email or username,
+                        'decision': 'approved' if approved else 'rejected',
+                        'at': at,
+                        'reason': reason,
+                    })
+                    pending.remove(key)
+                record.result_data = json.dumps({**data, 'decisions': decisions})
+                self._db.add(record)
+                self._db.flush()
+                outcome = 'pending' if pending else 'approved'
+                logger.info(
+                    "Approval of execution %s recorded: %s, %d target(s) pending",
+                    execution_id, 'approved' if approved else 'rejected', len(pending),
+                )
+        # The outcome follows every stored decision, not only this one
+        rejection = next((d for d in decisions if d.get('decision') == 'rejected'), None)
+        if mine and rejection is not None:
+            outcome = 'rejected'
+        return {
+            'outcome': outcome, 'pending_approvers': len(pending), 'decisions': decisions,
+            'rejection': rejection,
+        }
+
+    def record_decision_terms(
+        self, execution_id: str, decided_by: Optional[str], terms: Dict[str, Any],
+    ) -> bool:
+        """Keep what an approval grants with its ``require_all`` decision.
+
+        An access request's checked terms (duration, level) are stored on the caller's
+        approving decisions of the paused step, so the step's outcome can grant the
+        narrowest of every approver's. Call right after ``record_required_approval``.
+        Flushed, not committed. Whether a decision was found.
+        """
+        paused = self._paused_approval(execution_id, lock=True)
+        if paused is None or paused[1] is None or not decided_by:
+            return False
+        _, record, data = paused
+        decisions = [d for d in (data.get('decisions') or []) if isinstance(d, dict)]
+        who = decided_by.strip().lower()
+        found = False
+        for decision in decisions:
+            if (str(decision.get('decided_by') or '').strip().lower() == who
+                    and decision.get('decision') == 'approved' and 'terms' not in decision):
+                decision['terms'] = terms
+                found = True
+        if found:
+            record.result_data = json.dumps({**data, 'decisions': decisions})
+            self._db.add(record)
+            self._db.flush()
+        return found
+
+    def _restored_step_results(
+        self, execution_id: str, steps_by_id: Dict[str, Any],
+    ) -> Dict[str, Dict[str, Any]]:
+        """``step_results`` of the steps an execution ran before it paused (#1437).
+
+        Each step's last run gives the entry ``execute_workflow`` built for it:
+        ``passed``, ``message`` and ``data``, plus a conditional's ``branch``. A
+        decided approval gives the entry ``resume_workflow`` built: ``passed``,
+        ``decision`` and the approver's fields. An approval's pause record is
+        skipped: its decision, when there is one, is the result later steps saw.
+        Rows are read in insertion order (``started_at``, and SQLite keeps whole
+        seconds), so a later run of a step replaces an earlier one. Results
+        stored before messages were kept have no message. Wizard fields merged
+        into an earlier approval's entry are not restored: only the approval
+        being resumed merges them.
+        """
+        from src.db_models.process_workflows import WorkflowStepExecutionDb
+
+        # Only the columns the entries need: result_data can be large, and this
+        # runs while the execution's row is locked
+        rows = (
+            self._db.query(
+                WorkflowStepExecutionDb.step_key,
+                WorkflowStepExecutionDb.passed,
+                WorkflowStepExecutionDb.message,
+                WorkflowStepExecutionDb.result_data,
+            )
+            .filter(WorkflowStepExecutionDb.execution_id == execution_id)
+            .order_by(WorkflowStepExecutionDb.started_at.asc())
+            .all()
+        )
+        restored: Dict[str, Dict[str, Any]] = {}
+        for row in rows:
+            key = row.step_key
+            if not key:
+                continue
+            data = _json_object(row.result_data) if row.result_data else None
+            step = steps_by_id.get(key)
+            step_type = getattr(step, 'step_type', None) if step is not None else None
+            if data and 'approval_result' in data:
+                restored[key] = {
+                    'passed': row.passed,
+                    'decision': data['approval_result'],
+                    **{
+                        k: v for k, v in data.items()
+                        if k not in _APPROVAL_RECORD_KEYS
+                    },
+                }
+                continue
+            if step_type == StepType.APPROVAL:
+                continue  # the pause record of an undecided round
+            entry: Dict[str, Any] = {'passed': row.passed, 'message': row.message, 'data': data}
+            if is_conditional_step_type(step_type) and isinstance(data, dict) \
+                    and data.get('branch') in ('true', 'false'):
+                entry['branch'] = data['branch']
+            restored[key] = entry
+        return restored
+
+    def clarify_refusal(self, execution_id: str) -> Optional[str]:
+        """The code refusing a clarification of the paused step, or None.
+
+        A clarification needs the paused approval step's ``on_clarify`` branch,
+        and no ``require_all`` (each approver's decision is then counted).
+        """
+        from src.repositories.process_workflows_repository import process_workflow_repo
+        from src.controller.workflows_manager import WorkflowsManager
+
+        db_execution = workflow_execution_repo.get(self._db, execution_id)
+        if not db_execution or db_execution.status != 'paused':
+            return None
+        db_workflow = process_workflow_repo.get(self._db, db_execution.workflow_id)
+        if not db_workflow:
+            return None
+        workflow = WorkflowsManager(self._db)._db_to_model(db_workflow)
+        step = next((s for s in workflow.steps if s.step_id == db_execution.current_step_id), None)
+        if step is None or step.step_type != StepType.APPROVAL:
+            return None
+        if (
+            not _step_clarify_target(step)
+            or not _execution_takes_clarification(db_execution)
+            or self.paused_at_required_approval(execution_id)
+        ):
+            return CLARIFY_NOT_SUPPORTED
+        return None
 
     def resume_workflow(
         self,
@@ -2863,6 +4499,8 @@ class WorkflowExecutor:
         *,
         result_data: Optional[Dict[str, Any]] = None,
         user_email: Optional[str] = None,
+        failure_message: Optional[str] = None,
+        clarify: bool = False,
     ) -> Optional[WorkflowExecution]:
         """Resume a paused workflow after approval/external action.
         
@@ -2875,11 +4513,18 @@ class WorkflowExecutor:
             step_result: Result of the paused step (True=approved, False=rejected)
             result_data: Additional result data from the approval response
             user_email: Email of user who responded to the approval
+            failure_message: Error text of a failed step instead of the
+                reason (e.g. an admin's cancel)
             
         Returns:
             Updated WorkflowExecution, or None if execution not found/not paused
+
+        Two decisions arriving together resume the step once: the execution's
+        row is locked and read afresh (another decision may have changed it
+        while this one waited), and the first commit after the lock already
+        moves the execution out of ``paused`` (#1119).
         """
-        db_execution = workflow_execution_repo.get(self._db, execution_id)
+        db_execution = workflow_execution_repo.lock(self._db, execution_id)
         if not db_execution or db_execution.status != 'paused':
             logger.warning(f"Cannot resume workflow {execution_id}: not found or not paused")
             return None
@@ -2907,8 +4552,43 @@ class WorkflowExecutor:
         
         current_step = steps_by_id[current_step_id]
         
-        # Record the approval result for the paused step
+        # A clarification is no approval nor rejection: it follows the step's
+        # on_clarify target (config), and only a step that has one can take it
+        if clarify:
+            step_result = False
+            if not _step_clarify_target(current_step):
+                raise ClarifyNotSupportedError("This approval step has no clarification branch")
+            if not _execution_takes_clarification(db_execution):
+                raise ClarifyNotSupportedError("An access request takes no clarification")
+            # A step that needs every approver (its pause record decides, as for a
+            # decision) is not resumed by one approver's clarification
+            paused = self._paused_approval(execution_id, lock=True)
+            if paused is not None and paused[1] is not None and self._requires_every_approver(
+                paused[0], paused[2],
+            ):
+                raise ClarifyNotSupportedError(
+                    "A step that requires every approver takes no clarification"
+                )
+        
+        # Claim the paused step before anything commits: the commit below,
+        # which releases the lock, already says the execution has left
+        # 'paused', so a decision waiting for the lock finds it decided
+        db_execution.status = ExecutionStatus.RUNNING.value
+
+        # Record the approval result for the paused step, with the decisions
+        # of a require_all step (#1119); its pause record is closed
         denied_without_reason = not step_result and not (result_data or {}).get('reason')
+        decisions: List[Dict[str, Any]] = []
+        context_tags = None
+        if current_step.step_type == StepType.APPROVAL:
+            pause_record = self._approval_pause_record(execution_id, current_step, refresh=True)
+            if pause_record is not None:
+                pause_data = _json_object(pause_record.result_data)
+                context_tags = pause_data.get(_CONTEXT_TAGS_KEY)
+                stored = pause_data.get('decisions')
+                if isinstance(stored, list):
+                    decisions = [d for d in stored if isinstance(d, dict)]
+                self._close_approval_pause(pause_record)
         workflow_execution_repo.add_step_execution(
             self._db,
             execution_id=execution_id,
@@ -2918,9 +4598,10 @@ class WorkflowExecutor:
             status=StepExecutionStatus.SUCCEEDED.value if step_result else StepExecutionStatus.FAILED.value,
             passed=step_result,
             result_data={
-                'approval_result': 'approved' if step_result else 'rejected',
+                'approval_result': _approval_result(step_result, clarify),
                 'responded_by': user_email,
                 **(result_data or {}),
+                **({'decisions': decisions} if decisions else {}),
                 # A rejection without a reason: the UI translates the code,
                 # the English text stays in error_message
                 **(
@@ -2929,12 +4610,17 @@ class WorkflowExecutor:
                 ),
             },
             # The approve routes send reason None when the approver wrote none
-            error_message=None if step_result else ((result_data or {}).get('reason') or 'Request denied'),
+            error_message=None if step_result else (
+                failure_message or (result_data or {}).get('reason') or 'Request denied'
+            ),
             duration_ms=0,  # Approval duration not tracked this way
         )
         
         # Determine next step based on approval result
-        next_step_id = current_step.on_pass if step_result else current_step.on_fail
+        if clarify:
+            next_step_id = _step_clarify_target(current_step)
+        else:
+            next_step_id = current_step.on_pass if step_result else current_step.on_fail
         
         logger.info(
             f"Resuming workflow {execution_id} from step '{current_step_id}' "
@@ -2947,7 +4633,7 @@ class WorkflowExecutor:
             try:
                 tc_data = json.loads(db_execution.trigger_context)
                 trigger_context = TriggerContext(**tc_data)
-            except (json.JSONDecodeError, TypeError):
+            except (ValueError, TypeError):
                 pass
         
         # Rebuild step context from execution
@@ -2973,14 +4659,57 @@ class WorkflowExecutor:
             execution_id=execution_id,
             workflow_id=workflow.id,
             workflow_name=workflow.name,
-            step_results={current_step_id: {
-                'passed': step_result,
-                'decision': 'approved' if step_result else 'rejected',
-                # Flatten result_data so ${step_results.approve.reason} works directly
-                **(result_data or {}),
-            }},
+            # The steps that ran before the pause, then this decision (#1437)
+            step_results={
+                **self._restored_step_results(execution_id, steps_by_id),
+                current_step_id: {
+                    'passed': step_result,
+                    'decision': _approval_result(step_result, clarify, decision=True),
+                    # Flatten result_data so ${step_results.approve.reason} works directly
+                    **(result_data or {}),
+                    # The normalized outcome (approved / rejected / clarify): callers'
+                    # own 'decision' texts (denied, cancelled) can't override it
+                    'outcome': _approval_result(step_result, clarify, decision=True),
+                },
+            },
             on_behalf_of=on_behalf_of,
         )
+        # The tags the run had when it paused, with those tag steps set or
+        # removed only in the context. Runs paused before they were kept: the
+        # trigger's snapshot, as before
+        if isinstance(context_tags, dict):
+            context.entity['tags'] = dict(context_tags)
+
+        # Concept review ping-pong (O2): when the resumed approval step gates an
+        # ontology_concept, the approver's decision drives the concept lifecycle
+        # directly — approve -> under_review->approved; reject -> ->draft +
+        # the reason as the reviewer comment for the owner. This makes the
+        # governing workflow the single source of truth for a governed concept
+        # (no separate DataAssetReview needed). Best-effort: a reflection failure
+        # must not sink the workflow resume.
+        # A clarification is no decision yet: the concept stays as it is
+        if context.entity_type == 'ontology_concept' and context.entity_id and not clarify:
+            try:
+                from src.common.app_state import get_app_state_manager
+                smm = get_app_state_manager('semantic_models_manager')
+                if smm is not None:
+                    decision = 'approved' if step_result else 'changes_requested'
+                    comments = (result_data or {}).get('reason') or (result_data or {}).get('message')
+                    smm.apply_review_decision(
+                        concept_iri=context.entity_id,
+                        decision=decision,
+                        decided_by=user_email,
+                        comments=comments,
+                    )
+                    logger.info(
+                        f"Concept {context.entity_id} {decision} via workflow "
+                        f"approval (execution {execution_id})"
+                    )
+            except Exception as e:
+                logger.error(
+                    f"Failed to reflect workflow approval onto concept "
+                    f"{context.entity_id}: {e}", exc_info=True,
+                )
 
         # Cross-workflow variable propagation (#291):
         # When the approval step was backed by a wizard session (approval flow),
@@ -3055,7 +4784,9 @@ class WorkflowExecutor:
                 final_status = ExecutionStatus.SUCCEEDED
             else:
                 final_status = ExecutionStatus.FAILED
-                error_message = (result_data or {}).get('reason') or 'Request denied'
+                error_message = (
+                    failure_message or (result_data or {}).get('reason') or 'Request denied'
+                )
         
         while next_step_id:
             step = steps_by_id.get(next_step_id)
@@ -3079,17 +4810,14 @@ class WorkflowExecutor:
                 step_name=step.name,
                 status=step_status.value,
                 passed=result.passed,
-                result_data=result.data,
+                result_data=_pause_result_data(result, context) if result.blocking else result.data,
                 error_message=result.error,
+                message=result.message,
                 duration_ms=duration_ms,
             )
             
             # Store result in context for subsequent steps
-            context.step_results[step.step_id] = {
-                'passed': result.passed,
-                'message': result.message,
-                'data': result.data,
-            }
+            context.step_results[step.step_id] = result.context_entry()
             
             # Update counters
             if result.passed:
@@ -3111,10 +4839,7 @@ class WorkflowExecutor:
                 break
             
             # Determine next step
-            if result.passed:
-                next_step_id = step.on_pass
-            else:
-                next_step_id = step.on_fail
+            next_step_id = _next_step_id(workflow, step, result)
             
             # If no next step, we're done
             if not next_step_id:
@@ -3134,7 +4859,7 @@ class WorkflowExecutor:
                 success_count=success_count,
                 failure_count=failure_count,
                 error_message=error_message,
-                finished_at=datetime.utcnow(),
+                finished_at=utc_now(),
             )
             
             # Handle entity status updates based on workflow outcome
@@ -3145,6 +4870,7 @@ class WorkflowExecutor:
                 responded_by=user_email,
                 approved=step_result,
                 execution_id=execution_id,
+                clarified=clarify,
             )
         
         # Return updated execution
@@ -3171,14 +4897,26 @@ class WorkflowExecutor:
         from src.controller.data_contracts_manager import get_live_contracts_manager
         from src.repositories.data_contracts_repository import data_contract_repo
 
-        target_status = 'approved' if approved else 'draft'
+        from src.controller.lifecycle_service import NAMED_ACTIONS, lifecycle_service
+
         contract = data_contract_repo.get(db=self._db, id=contract_id)
         if not contract:
             return
         current_status = (contract.status or '').lower()
+        action = 'approve' if approved else 'reject'
+        # The approve / reject action's stage (approved / draft by default)
+        target_status = NAMED_ACTIONS[action][0]
         if current_status == target_status:
             return
-        if current_status not in ('proposed', 'under_review'):
+        # A review stage that awaits a decision (proposed / under_review by default)
+        if lifecycle_service.awaits_review_decision(self._db, 'data_contract', contract):
+            try:
+                target_status = lifecycle_service.resolve_action(
+                    self._db, 'data_contract', contract, action,
+                )
+            except ValueError:
+                pass  # transition_status below refuses it and the approver is told
+        if not lifecycle_service.awaits_review_decision(self._db, 'data_contract', contract):
             reason = f"the contract is not under review (status '{current_status}')"
             logger.warning(
                 "Review decision for data contract %s not applied: %s", contract_id, reason,
@@ -3221,7 +4959,9 @@ class WorkflowExecutor:
         )
 
     # Notification templates that tell the requester their request was approved
-    _APPROVAL_NOTICE_TEMPLATES = ('request_approved', 'product_approved')
+    _APPROVAL_NOTICE_TEMPLATES = (
+        'request_approved', 'product_approved', 'status_change_approved',
+    )
 
     def _withdraw_approval_notices(self, execution_id: Optional[str], recipient: Optional[str]) -> int:
         """Delete the "approved" notices this run sent ``recipient``.
@@ -3309,7 +5049,7 @@ class WorkflowExecutor:
 
         notification_repo.create(db=self._db, obj_in=Notification(
             id=str(uuid4()),
-            created_at=datetime.utcnow(),
+            created_at=utc_now(),
             type=NotificationType.WARNING,
             title="Contract status not changed",
             subtitle=trigger_context.entity_name or trigger_context.entity_id,
@@ -3337,6 +5077,7 @@ class WorkflowExecutor:
         responded_by: Optional[str] = None,
         approved: Optional[bool] = None,
         execution_id: Optional[str] = None,
+        clarified: bool = False,
     ) -> None:
         """Handle entity status updates when a workflow completes.
         
@@ -3353,19 +5094,39 @@ class WorkflowExecutor:
         if not entity_type or not entity_id or not trigger_type:
             return
         
+        # A clarification is "no decision yet": the entity keeps its status and
+        # only the notification goes out. The requests that have a state of
+        # their own (_CLARIFICATION_CLOSES_REQUEST) still end it below: a status
+        # change request is closed ('workflow_clarified'), a metric view change
+        # request goes back to a draft; neither is recorded as rejected.
+        if clarified and not _clarification_closes_request(entity_type, trigger_type):
+            return
+
         try:
             # Handle asset review completion (covers former dataset reviews)
             if entity_type in ('asset', 'dataset') and trigger_type in ('on_request_review', 'ON_REQUEST_REVIEW'):
                 from src.repositories.assets_repository import asset_repo
                 db_asset = asset_repo.get(db=self._db, id=entity_id)
                 if db_asset:
-                    if succeeded:
-                        db_asset.status = 'active'
-                        logger.info(f"Asset {entity_id} status updated to 'active' after review approval")
+                    # Publish on approval, back to the first draft stage on
+                    # rejection, as the asset's lifecycle stage group allows
+                    from src.controller.lifecycle_service import lifecycle_service
+                    action = 'publish' if succeeded else 'reject'
+                    try:
+                        target = lifecycle_service.resolve_action(
+                            self._db, 'asset', db_asset, action,
+                        )
+                    except ValueError as e:
+                        logger.warning(
+                            "Asset %s review %s: its lifecycle has no such move from '%s' (%s)",
+                            entity_id, 'approved' if succeeded else 'rejected',
+                            db_asset.status, e,
+                        )
                     else:
-                        db_asset.status = 'draft'
-                        logger.info(f"Asset {entity_id} status reverted to 'draft' after review rejection")
-                    self._db.commit()
+                        db_asset.status = target
+                        logger.info("Asset %s status set to '%s' after the review", entity_id,
+                                    target)
+                        self._db.commit()
                     
             # Data contract deploy request decided by an approver: record it in
             # the change log, as the legacy handle-deploy flow does. A
@@ -3407,6 +5168,20 @@ class WorkflowExecutor:
                     execution_id=execution_id,
                 )
                     
+            # Metric view definition change request decided: record the
+            # decision and deliver an approved request (#1124)
+            elif (entity_type == 'metric_view'
+                  and trigger_type in ('on_request_definition_change',
+                                       'ON_REQUEST_DEFINITION_CHANGE')):
+                from src.controller.metric_view_change_requests_manager import (
+                    MetricViewChangeRequestsManager,
+                )
+                MetricViewChangeRequestsManager(self._db).on_workflow_completed(
+                    (trigger_context.entity_data or {}).get('request_id'),
+                    approved=approved, responded_by=responded_by, execution_id=execution_id,
+                    clarified=clarified,
+                )
+
             # Handle data product activation completion
             elif entity_type == 'data_product' and trigger_type in ('on_request_review', 'ON_REQUEST_REVIEW'):
                 self._apply_product_review_outcome(
@@ -3414,18 +5189,52 @@ class WorkflowExecutor:
                     execution_id=execution_id,
                 )
 
-            # Approved status change request: apply the requested transition,
-            # with the same validation and gates as a direct status change
-            elif (entity_type == 'data_product'
+            # Approved status change request of a product or contract: apply
+            # the requested transition, with the same validation and gates as
+            # a direct status change
+            elif (entity_type in ('data_product', 'data_contract')
                   and trigger_type in ('on_request_status_change', 'ON_REQUEST_STATUS_CHANGE')):
                 approved_request = succeeded if approved is None else approved
                 target_status = trigger_context.to_status or (
                     trigger_context.entity_data or {}
                 ).get('target_status')
+                from src.controller.certified_deprecation_guard import (
+                    NO_PENDING_REQUEST, approved_status_change, close_request,
+                    request_is_closed, workflow_approval_refusal,
+                )
+                request_id = (trigger_context.entity_data or {}).get('request_id')
                 if approved_request and target_status:
-                    self._apply_requested_status_change(
-                        trigger_context, entity_id, target_status, responded_by,
-                        execution_id=execution_id,
+                    # A certified entity is deprecated only by an approver's
+                    # decision through handle-approval, not the requester's,
+                    # on a request still open (not decided elsewhere, no
+                    # transition since); a run without an approval step or a
+                    # plain resume doesn't count
+                    refusal = workflow_approval_refusal(approved, trigger_context.user_email)
+                    if refusal is None and request_id and request_is_closed(
+                        self._db, entity_type, entity_id, request_id,
+                    ):
+                        refusal = NO_PENDING_REQUEST
+                    apply = (
+                        self._apply_requested_contract_status_change
+                        if entity_type == 'data_contract'
+                        else self._apply_requested_status_change
+                    )
+                    with approved_status_change(entity_type, entity_id, refusal):
+                        apply(
+                            trigger_context, entity_id, target_status, responded_by,
+                            execution_id=execution_id,
+                        )
+                # The run decided the request (approved or rejected): it ends
+                # here, so nothing can approve it later
+                if request_id and not request_is_closed(
+                    self._db, entity_type, entity_id, request_id,
+                ):
+                    close_request(
+                        self._db, entity_type, entity_id, request_id,
+                        'workflow_clarified' if clarified else (
+                            'workflow_approved' if approved_request else 'workflow_rejected'
+                        ),
+                        responded_by,
                     )
                     
         except Exception as e:
@@ -3433,12 +5242,8 @@ class WorkflowExecutor:
             # Don't fail the workflow for status update issues
     
     # A reviewed product goes active through the lifecycle steps it still
-    # needs, or back to draft; each step is a transition_status call.
-    _PRODUCT_ACTIVATION_STEPS = {
-        'proposed': ['under_review', 'approved', 'active'],
-        'under_review': ['approved', 'active'],
-        'approved': ['active'],
-    }
+    # needs (lifecycle_service.review_activation_steps), or back to its reject
+    # stage; each step is a transition_status call.
 
     def _apply_product_review_outcome(
         self,
@@ -3471,14 +5276,23 @@ class WorkflowExecutor:
         product = self._db.get(DataProductDb, product_id)
         if product is None:
             return
+        from src.controller.lifecycle_service import lifecycle_service
+
         current_status = (product.status or 'draft').lower()
-        target_status = 'active' if succeeded else 'draft'
-        if current_status == target_status:
-            return
-        if succeeded:
-            steps = self._PRODUCT_ACTIVATION_STEPS.get(current_status)
-        else:
-            steps = [target_status] if current_status in self._PRODUCT_ACTIVATION_STEPS else None
+        # In review (a review-category stage): walk to an active stage, or move to
+        # the reject action's stage; by Stage Category, so custom groups work too
+        in_review = lifecycle_service.category_of(self._db, 'data_product', product) == 'review'
+        steps = None
+        if in_review and succeeded:
+            steps = lifecycle_service.review_activation_steps(self._db, 'data_product', product)
+        elif in_review:
+            try:
+                steps = [lifecycle_service.resolve_action(
+                    self._db, 'data_product', product, 'reject',
+                )]
+            except ValueError:
+                steps = None
+        target_status = steps[-1] if steps else ('active' if succeeded else 'draft')
         if not steps:
             logger.warning(
                 "Review outcome of data product %s not applied: it is no longer in review "
@@ -3598,30 +5412,10 @@ class WorkflowExecutor:
                 product_id, target_status,
             )
             return
-        requested_from = trigger_context.from_status or (
-            trigger_context.entity_data or {}
-        ).get('from_status')
-        if requested_from and current_status != requested_from.lower():
-            logger.warning(
-                "Approved status change of data product %s from '%s' to '%s' not applied: "
-                "its status is now '%s'",
-                product_id, requested_from, target_status, current_status,
-            )
-            # The "approved" notice of this run would contradict the one below
-            self._withdraw_approval_notices(execution_id, trigger_context.user_email)
-            self._notify_status_change_not_applied(
-                trigger_context, product_id,
-                f"The request to change the status from '{requested_from}' to "
-                f"'{target_status}' was approved, but the status is now "
-                f"'{current_status}', so the change was not applied. "
-                f"Request it again if it is still needed.",
-                recipients=[trigger_context.user_email, responded_by],
-                description_key='statusChanged',
-                params={
-                    'fromStatus': requested_from, 'toStatus': target_status,
-                    'currentStatus': current_status,
-                },
-            )
+        if self._requested_status_changed(
+            trigger_context, product_id, current_status, target_status, responded_by,
+            execution_id,
+        ):
             return
 
         manager = DataProductsManager(
@@ -3630,8 +5424,15 @@ class WorkflowExecutor:
         search_manager = get_app_state_manager('search_manager')
         if search_manager:
             manager.set_search_manager(search_manager)
+        from src.controller.lifecycle_fields import audit_approved_lifecycle_change
+
+        request_id, deprecation = self._requested_deprecation(
+            trigger_context, 'data_product', product_id, target_status,
+        )
         try:
-            manager.transition_status(product_id, target_status, responded_by)
+            manager.transition_status(
+                product_id, target_status, responded_by, deprecation=deprecation,
+            )
         except ValueError as e:
             logger.warning(
                 "Approved status change of data product %s to '%s' could not be applied: %s",
@@ -3648,9 +5449,172 @@ class WorkflowExecutor:
                 error=e,
             )
             return
+        audit_approved_lifecycle_change(
+            self._db, 'data_product', product_id, current_status, target_status,
+            request_id, responded_by,
+        )
         logger.info(
             "Data product %s moved to '%s' after its status change request was approved",
             product_id, target_status,
+        )
+
+    def _requested_deprecation(
+        self,
+        trigger_context: TriggerContext,
+        entity_type: str,
+        entity_id: str,
+        target_status: str,
+    ) -> Tuple[Optional[str], 'DeprecationDetails']:
+        """Id of the approved request and the deprecation it asked for.
+
+        A requested deprecation uses the request's justification as its
+        reason, as handle-status-change does, and its sunset date and
+        replacement when the requester gave them. They come from the run's
+        payload, which carries the request's id: a run that completes at once
+        (no approval step) does so before the request's change log entry is
+        written, so only that request's own entry fills what the payload
+        lacks, never an earlier request's. A payload without an id (a run
+        started before requests had one) falls back to the latest request.
+        """
+        from src.controller.lifecycle_fields import (
+            DeprecationDetails, deprecation_details_from_strings, requested_deprecation,
+        )
+
+        entity_data = trigger_context.entity_data or {}
+        request_id, logged = requested_deprecation(
+            self._db, entity_type, entity_id, target_status,
+            request_id=entity_data.get('request_id') or None,
+        )
+        justification = entity_data.get('justification') or logged.reason
+        sunset_date = entity_data.get('sunset_date') or (
+            logged.sunset_date.isoformat() if logged.sunset_date else None
+        )
+        replacement_id = entity_data.get('replacement_id') or logged.replacement_id
+        try:
+            deprecation = deprecation_details_from_strings(
+                justification, sunset_date, replacement_id,
+            )
+        except ValueError:
+            deprecation = DeprecationDetails(
+                reason=justification or None, replacement_id=replacement_id or None,
+            )
+        return request_id, deprecation
+
+    def _requested_status_changed(
+        self,
+        trigger_context: TriggerContext,
+        entity_id: str,
+        current_status: str,
+        target_status: str,
+        responded_by: Optional[str],
+        execution_id: Optional[str],
+    ) -> bool:
+        """Whether the entity left the status its approved request was made from.
+
+        If so, the approval was about a different situation: nothing is
+        applied, this run's "approved" notice is withdrawn, and the requester
+        and approver are told.
+        """
+        requested_from = trigger_context.from_status or (
+            trigger_context.entity_data or {}
+        ).get('from_status')
+        if not requested_from or current_status == requested_from.lower():
+            return False
+        logger.warning(
+            "Approved status change of %s %s from '%s' to '%s' not applied: "
+            "its status is now '%s'",
+            trigger_context.entity_type, entity_id, requested_from, target_status,
+            current_status,
+        )
+        # The "approved" notice of this run would contradict the one below
+        self._withdraw_approval_notices(execution_id, trigger_context.user_email)
+        self._notify_status_change_not_applied(
+            trigger_context, entity_id,
+            f"The request to change the status from '{requested_from}' to "
+            f"'{target_status}' was approved, but the status is now "
+            f"'{current_status}', so the change was not applied. "
+            f"Request it again if it is still needed.",
+            recipients=[trigger_context.user_email, responded_by],
+            description_key='statusChanged',
+            params={
+                'fromStatus': requested_from, 'toStatus': target_status,
+                'currentStatus': current_status,
+            },
+        )
+        return True
+
+    def _apply_requested_contract_status_change(
+        self,
+        trigger_context: TriggerContext,
+        contract_id: str,
+        target_status: str,
+        responded_by: Optional[str],
+        execution_id: Optional[str] = None,
+    ) -> None:
+        """Apply an approved status change request to a data contract.
+
+        As ``_apply_requested_status_change`` does for a product: through the
+        live ``DataContractsManager.transition_status`` (gates, certified
+        guard, on_status_change, search index), only while the contract still
+        has the status the request was made from, and a refusal is told to
+        the requester.
+        """
+        from src.controller.data_contracts_manager import get_live_contracts_manager
+        from src.db_models.data_contracts import DataContractDb
+
+        contract = self._db.get(DataContractDb, contract_id)
+        if contract is None:
+            logger.warning(
+                "Approved status change of data contract %s: the contract no longer exists",
+                contract_id,
+            )
+            return
+        current_status = (contract.status or '').lower()
+        target_status = target_status.lower()
+        if current_status == target_status:
+            logger.info(
+                "Data contract %s already has status '%s'; approved status change "
+                "not reapplied", contract_id, target_status,
+            )
+            return
+        if self._requested_status_changed(
+            trigger_context, contract_id, current_status, target_status, responded_by,
+            execution_id,
+        ):
+            return
+        from src.controller.lifecycle_fields import audit_approved_lifecycle_change
+
+        request_id, deprecation = self._requested_deprecation(
+            trigger_context, 'data_contract', contract_id, target_status,
+        )
+        try:
+            get_live_contracts_manager().transition_status(
+                db=self._db, contract_id=contract_id, new_status=target_status,
+                current_user=responded_by, deprecation=deprecation,
+            )
+        except ValueError as e:
+            logger.warning(
+                "Approved status change of data contract %s to '%s' could not be "
+                "applied: %s", contract_id, target_status, e,
+            )
+            self._withdraw_approval_notices(execution_id, trigger_context.user_email)
+            self._notify_status_change_not_applied(
+                trigger_context, contract_id,
+                f"Your request to change the status to '{target_status}' was approved, "
+                f"but the change could not be applied: {e}",
+                recipients=[trigger_context.user_email],
+                description_key='refused',
+                params={'toStatus': target_status, 'reason': str(e)},
+                error=e,
+            )
+            return
+        audit_approved_lifecycle_change(
+            self._db, 'data_contract', contract_id, current_status, target_status,
+            request_id, responded_by,
+        )
+        logger.info(
+            "Data contract %s moved to '%s' after its status change request was approved",
+            contract_id, target_status,
         )
 
     def _notify_status_change_not_applied(
@@ -3680,7 +5644,7 @@ class WorkflowExecutor:
             sent.add(recipient)
             notification_repo.create(db=self._db, obj_in=Notification(
                 id=str(uuid4()),
-                created_at=datetime.utcnow(),
+                created_at=utc_now(),
                 type=NotificationType.WARNING,
                 title="Status change not applied",
                 subtitle=trigger_context.entity_name or product_id,
@@ -3691,7 +5655,10 @@ class WorkflowExecutor:
                     'title': 'notifications:statusChangeNotApplied.title',
                     'description': f'notifications:statusChangeNotApplied.{description_key}',
                     'params': params,
-                    'statusNamespace': 'data-products',
+                    'statusNamespace': (
+                        'data-contracts' if trigger_context.entity_type == 'data_contract'
+                        else 'data-products'
+                    ),
                     **self._coded_error_i18n(error),
                 }},
             ))
@@ -3706,6 +5673,10 @@ class WorkflowExecutor:
         if not handler_class:
             return StepResult(passed=False, error=f"Unknown step type: {step_type}")
         
+        refusal = update_gate_step_refusal(step_type, context)
+        if refusal is not None:
+            return refusal
+
         try:
             # Handle config - may be a JSON string from DB or already a dict
             config = step.config or {}
@@ -3729,7 +5700,7 @@ class WorkflowExecutor:
             try:
                 tc_data = json.loads(db_execution.trigger_context)
                 trigger_context = TriggerContext(**tc_data)
-            except (json.JSONDecodeError, TypeError):
+            except (ValueError, TypeError):
                 pass
         
         step_executions = []
@@ -3741,8 +5712,9 @@ class WorkflowExecutor:
                 step_name=se.step_name,
                 status=StepExecutionStatus(se.status),
                 passed=se.passed,
-                result_data=json.loads(se.result_data) if se.result_data else None,
+                result_data=public_result_data(se.result_data),
                 error_message=se.error_message,
+                message=se.message,
                 duration_ms=se.duration_ms,
                 started_at=se.started_at,
                 finished_at=se.finished_at,

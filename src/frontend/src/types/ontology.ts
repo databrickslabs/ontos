@@ -36,6 +36,8 @@ export interface KnowledgeCollection {
   
   // Computed fields
   concept_count: number;
+  /** Key this scheme's concepts are grouped under (`source_context`); see collectionSourceKey. */
+  source_key?: string | null;
   child_collections: KnowledgeCollection[];
 }
 
@@ -72,11 +74,22 @@ export interface OntologyProperty {
 export interface OntologyConcept {
   iri: string;
   label?: string;  // Primary label (computed from labels dict)
+  // prefLabel / rdfs:label kept apart
+  label_maps?: {
+    prefLabel?: Record<string, string>;
+    rdfsLabel?: Record<string, string>;
+  };
+  // label_maps of direct parents/children keyed by IRI
+  linked_label_maps?: Record<
+    string,
+    { prefLabel?: Record<string, string>; rdfsLabel?: Record<string, string> }
+  >;
   labels?: Record<string, string>;  // Multi-language labels: {"en": "Dataset", "ja": "データセット"}
   comment?: string;  // Primary comment (computed from comments dict)
   comments?: Record<string, string>;  // Multi-language comments: {"en": "A curated...", "ja": "..."}
   concept_type: 'class' | 'concept' | 'individual' | 'property' | 'term';
   source_context?: string;
+  source_file?: string;  // Origin filename this concept was imported from
   parent_concepts: string[];
   child_concepts: string[];
   related_concepts?: string[];
@@ -117,6 +130,8 @@ export interface OntologyConcept {
   
   // Review integration
   review_request_id?: string;
+  review_comment?: string;
+  review_decision?: string;
 }
 
 export interface ConceptCreate {

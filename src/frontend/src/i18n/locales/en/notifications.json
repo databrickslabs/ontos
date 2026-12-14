@@ -1,15 +1,43 @@
 {
+  "statusChangeDecision": {
+    "approvedTitle": "Status Change Approved",
+    "approved": "Your request to change the status of '{{name}}' to '{{toStatus}}' has been approved by '{{approver}}'.",
+    "approvedWithMessage": "Your request to change the status of '{{name}}' to '{{toStatus}}' has been approved by '{{approver}}'.\n\nApprover message: {{message}}",
+    "deniedTitle": "Status Change Denied",
+    "denied": "Your request to change the status of '{{name}}' to '{{toStatus}}' has been denied by '{{approver}}'.",
+    "deniedWithMessage": "Your request to change the status of '{{name}}' to '{{toStatus}}' has been denied by '{{approver}}'.\n\nApprover message: {{message}}",
+    "clarificationTitle": "Status Change - Clarification Needed",
+    "clarification": "Your request to change the status of '{{name}}' to '{{toStatus}}' requires clarification from '{{approver}}'.",
+    "clarificationWithMessage": "Your request to change the status of '{{name}}' to '{{toStatus}}' requires clarification from '{{approver}}'.\n\nApprover message: {{message}}"
+  },
+  "metricViewDrift": {
+    "title": "Metric view definition changed",
+    "description": "The definition of the metric view {{fqn}} in Unity Catalog no longer matches its baseline in Ontos."
+  },
   "statusChangeNotApplied": {
     "title": "Status change not applied",
     "statusChanged": "The request to change the status from '{{fromStatus}}' to '{{toStatus}}' was approved, but the status is now '{{currentStatus}}', so the change was not applied. Request it again if it is still needed.",
     "refused": "Your request to change the status to '{{toStatus}}' was approved, but the change could not be applied: {{reason}}",
     "reviewNotApplied": "The review of the data product was decided, but the change to '{{toStatus}}' could not be applied: {{reason}}"
   },
+  "approvalOverdue": {
+    "approverTitle": "Approval overdue",
+    "approverDescription_one": "The approval of '{{name}}' has waited more than {{count}} day. Decide it in My Actions.",
+    "approverDescription_other": "The approval of '{{name}}' has waited more than {{count}} days. Decide it in My Actions.",
+    "requesterTitle": "Your request is still waiting",
+    "requesterDescription_one": "Your request for '{{name}}' has waited more than {{count}} day for a decision. The approvers were reminded.",
+    "requesterDescription_other": "Your request for '{{name}}' has waited more than {{count}} days for a decision. The approvers were reminded."
+  },
   "contractStatusNotChanged": {
     "title": "Contract status not changed",
     "notUnderReview": "Your review decision was recorded, but the contract was not set to '{{toStatus}}': the contract is not under review (status '{{currentStatus}}')",
     "notApplied": "Your review decision was recorded, but the contract was not set to '{{toStatus}}': {{reason}}",
     "requesterNotApplied": "The review of your contract was decided, but the contract was not set to '{{toStatus}}': {{reason}}"
+  },
+  "deleteRefused": {
+    "notDeletable": "This notification needs a response and cannot be dismissed.",
+    "accessDenied": "You can only delete your own notifications.",
+    "generic": "The notification could not be deleted."
   },
   "ui": {
     "tooltip": "Notifications",
@@ -80,6 +108,14 @@
         "title": "PII Detected",
         "message": "Potential PII detected in {{entity_type}} '{{entity_name}}'. Please review."
       },
+      "entity_deprecated": {
+        "title": "Deprecation Notice",
+        "message": "{{entity_type}} '{{entity_name}}' has been deprecated."
+      },
+      "entity_retired": {
+        "title": "Retirement Notice",
+        "message": "{{entity_type}} '{{entity_name}}' has been retired."
+      },
       "default": {
         "title": "Workflow Notification",
         "message": "Workflow notification for {{entity_name}}"
@@ -122,9 +158,7 @@
         "notify-rejected": "Your access request has been denied. Please contact an administrator for more information."
       },
       "status-change-request": {
-        "notify-requester": "Your status change request has been submitted for approval.",
-        "notify-approved": "Your status change request has been approved.",
-        "notify-rejected": "Your status change request has been denied."
+        "notify-requester": "Your status change request has been submitted for approval."
       },
       "data-asset-review-request": {
         "notify-reviewer": "A new data asset review request has been assigned to you.",
@@ -171,6 +205,15 @@
         "notify-invalid": "Publication request for '{{entity_name}}' was rejected: only approved data contracts and active data products can be published.",
         "notify-error": "An error occurred while publishing '{{entity_name}}'."
       },
+      "concept-review-approval": {
+        "notify-approved": "Your concept '{{entity_name}}' has been approved.",
+        "notify-rejected": "Your concept '{{entity_name}}' was sent back for changes. Please review the reviewer comment and resubmit."
+      },
+      "metric-view-change-request": {
+        "notify-requester": "Your change to the metric view '{{entity_name}}' has been submitted for approval.",
+        "notify-approved": "Your change to the metric view '{{entity_name}}' has been approved and is being delivered.",
+        "notify-rejected": "Your change to the metric view '{{entity_name}}' has been rejected."
+      },
       "metadata-generation-review": {
         "notify-requester": "Your generated descriptions have been submitted for review.",
         "notify-approved": "The reviewer approved your generated descriptions.",
@@ -199,8 +242,12 @@
         "data_asset_review": "Data Asset Review",
         "access_grant": "Access Grant",
         "asset": "Asset",
-        "metadata_generation_run": "Generation Run",
-        "entity": "Entity"
+        "entity": "Entity",
+        "ontology_concept": "Concept",
+        "ontology_collection": "Concept Scheme",
+        "concept_changeset": "Concept Changeset",
+        "metric_view": "Metric View",
+        "metadata_generation_run": "Generation Run"
       }
     },
     "approvalMessages": {
@@ -211,6 +258,50 @@
         "approval-gate": "Please review the publication request for {{entity_type}} '{{entity_name}}'."
       }
     }
+  },
+  "lifecycle": {
+    "deprecation": {
+      "title": "Product deprecated",
+      "description": "The data product '{{productName}}' has been marked as deprecated. Please plan your migration to an alternative or contact the owner."
+    },
+    "retirement": {
+      "title": "Product retired",
+      "description": "The data product '{{productName}}' has been retired and is no longer available. If you were using it, please migrate to an alternative immediately."
+    },
+    "deletion": {
+      "title": "Product deleted",
+      "description": "The data product '{{productName}}' has been deleted."
+    },
+    "activation": {
+      "title": "Product activated",
+      "description": "The data product '{{productName}}' has been activated and is now available for use."
+    },
+    "ownerNotice": {
+      "reason": "Reason: {{reason}}",
+      "sunsetDate": "Sunset date: {{sunsetDate}}",
+      "replacement": "Replacement: {{replacementName}}",
+      "deprecatedVersion": "{{entity_type}} '{{entity_name}}' (version {{version}}) has been deprecated.",
+      "retiredVersion": "{{entity_type}} '{{entity_name}}' (version {{version}}) has been retired.",
+      "replacementVersion": "Replacement: {{replacementName}} (version {{replacementVersion}})"
+    }
+  },
+  "complianceRun": {
+    "title": "Compliance: {{policyName}}",
+    "summary": "Policy {{policyName}}: {{failedCount}} failed, {{passedCount}} passed.",
+    "failedEntities": "Failed: {{names}}",
+    "passedEntities": "Passed: {{names}}",
+    "namesWithMore": "{{names}} and {{count}} more"
+  },
+  "metricViewChangeManual": {
+    "title": "Apply the metric view change",
+    "description": "The change request for the metric view {{fqn}} was approved. Run this statement to apply it:\n\n{{ddl}}"
+  },
+  "metricViewChangeFailed": {
+    "title": "Metric view change not delivered",
+    "description": "The approved change request for the metric view {{fqn}} could not be delivered."
+  },
+  "complianceRunVisibility": {
+    "notShown": "{{count}} you can't see"
   },
   "metadataGeneration": {
     "reviewAssigned": {

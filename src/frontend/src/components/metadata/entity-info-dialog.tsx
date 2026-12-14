@@ -5,13 +5,24 @@ import { Separator } from '@/components/ui/separator';
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
 import MarkdownViewer from '@/components/ui/markdown-viewer';
-import { useEntityMetadata, useMergedMetadata, DocumentItem, LinkItem, EntityKind } from '@/hooks/use-entity-metadata';
+import { useEntityMetadata, useMergedMetadata, DocumentItem, LinkItem, RichTextItem, EntityKind } from '@/hooks/use-entity-metadata';
+import { rewriteImageLinks } from '@/lib/metadata-image-links';
+import { ContentSkeleton } from '@/components/common/content-skeleton';
 import { Bell, Check, Loader2, ArrowLeft, Share2, Star, ExternalLink } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { StarRatingInput } from '@/components/ratings/star-rating-input';
 import { RatingSummary } from '@/components/ratings/rating-summary';
 import { useComments } from '@/hooks/use-comments';
 import type { RatingAggregation } from '@/types/comments';
+
+// Stands in for the notes and links while they load (see ContentSkeleton)
+const INFO_SAMPLE_BASE = { entity_id: 'sample', entity_type: 'data_product' as EntityKind };
+const INFO_NOTES_SAMPLE: RichTextItem[] = [{
+  ...INFO_SAMPLE_BASE, id: 'n1', title: 'Overview',
+  content_markdown: '## Overview\n\nA short sample description of this entity, its purpose and who uses it.\n\n## Usage\n\nHow to get access and what the data covers.',
+}];
+const NO_DOCUMENTS: DocumentItem[] = [];
+const INFO_LINKS_SAMPLE: LinkItem[] = [{ ...INFO_SAMPLE_BASE, id: 'l1', title: 'Sample link', url: 'https://example.com/sample', short_description: 'Sample description' }];
 
 interface Props {
   entityType: EntityKind;
@@ -28,33 +39,8 @@ interface Props {
   onGoToDetails?: () => void;
   // Inheritance support (for Data Products and Datasets)
   contractIds?: string[];
-  maxLevelInheritance?: number;
-}
-
-// Replace image references in markdown to target our document content endpoint.
-// Supports: ![alt](doc:ID) or ![alt](file:filename.ext)
-function rewriteImageLinks(markdown: string, documents: DocumentItem[]): string {
-  if (!markdown) return markdown;
-
-  const byId = new Map(documents.map(d => [String(d.id), d]));
-  const byName = new Map(documents.map(d => [d.original_filename, d]));
-
-  const replaceUrl = (url: string): string => {
-    if (url.startsWith('doc:')) {
-      const id = url.slice(4);
-      if (byId.has(id)) return `/api/documents/${id}/content`;
-    }
-    if (url.startsWith('file:')) {
-      const name = url.slice(5);
-      const doc = byName.get(name);
-      if (doc) return `/api/documents/${doc.id}/content`;
-    }
-    return url;
-  };
-
-  let out = markdown.replace(/!\[[^\]]*\]\(([^)]+)\)/g, (m, p1) => m.replace(p1, replaceUrl(p1)));
-  out = out.replace(/\[[^\]]*\]\(([^)]+)\)/g, (m, p1) => m.replace(p1, replaceUrl(p1)));
-  return out;
+  /** Extra content shown under the title (e.g. status, scope and quality of a product) */
+  headerExtra?: React.ReactNode;
 }
 
 function slugify(text: string): string {
@@ -93,22 +79,22 @@ export default function EntityInfoDialog({
   showBackButton = false,
   onGoToDetails,
   contractIds,
-  maxLevelInheritance = 99,
+  headerExtra,
 }: Props) {
   const { t } = useTranslation(['metadata', 'common']);
-  // Use merged if we have contract IDs, otherwise use direct
-  const useMerged = !!contractIds && contractIds.length > 0;
-  // Use merged metadata when contractIds are provided (for DP/DS with inheritance).
+  // Products and contracts inherit metadata (sources are resolved server-side);
+  // other entities use merged only when contract IDs are passed explicitly.
+  const useMerged = entityType === 'data_product' || entityType === 'data_contract'
+    || (!!contractIds && contractIds.length > 0);
   // Only the hook in use gets an entity id, so the other one skips its fetches.
   const directMetadata = useEntityMetadata(entityType, useMerged ? undefined : entityId || undefined);
   const mergedMetadata = useMergedMetadata(
     entityType, 
     useMerged ? entityId || undefined : undefined, 
-    contractIds, 
-    maxLevelInheritance
+    contractIds,
   );
   
-  const { richTexts, documents, links, loading, error } = useMerged 
+  const { richTexts: loadedRichTexts, documents: loadedDocuments, links: loadedLinks, loading, error } = useMerged 
     ? { 
         richTexts: mergedMetadata.richTexts, 
         documents: mergedMetadata.documents, 
@@ -118,7 +104,13 @@ export default function EntityInfoDialog({
       }
     : directMetadata;
   
+  // While loading, the body renders a sample in skeleton mode (ContentSkeleton)
+  const richTexts = useMemo(() => (loading ? INFO_NOTES_SAMPLE : loadedRichTexts), [loading, loadedRichTexts]);
+  const documents = useMemo(() => (loading ? NO_DOCUMENTS : loadedDocuments), [loading, loadedDocuments]);
+  const links = useMemo(() => (loading ? INFO_LINKS_SAMPLE : loadedLinks), [loading, loadedLinks]);
+
   const sources = useMerged ? mergedMetadata.sources : {};
+  const sourceNames = useMerged ? mergedMetadata.sourceNames : {};
 
   // Ratings state
   const [ratingAggregation, setRatingAggregation] = useState<RatingAggregation | null>(null);
@@ -168,16 +160,19 @@ export default function EntityInfoDialog({
     const divider = '\n\n---\n\n';
     const raw = richTexts.map(rt => {
       const source = sources[rt.id];
-      const sourceLabel = source?.startsWith('contract:') 
-        ? ` _(from contract)_` 
-        : source?.startsWith('shared:') 
-        ? ` _(shared)_` 
+      const sourceName = source ? sourceNames[source] ?? '' : '';
+      const sourceLabel = source?.startsWith('contract:')
+        ? ` _(${t('inherited.fromContract', { name: sourceName })})_`
+        : source?.startsWith('asset:')
+        ? ` _(${t('inherited.fromAsset', { name: sourceName })})_`
+        : source?.startsWith('shared:')
+        ? ` _(${t('inherited.shared')})_`
         : '';
       return `# ${rt.title}${sourceLabel}\n\n${rt.short_description ? `_${rt.short_description}_\n\n` : ''}${rt.content_markdown}`;
     }).join(divider);
     const withImages = rewriteImageLinks(raw, documents);
     return withImages;
-  }, [richTexts, documents, sources]);
+  }, [richTexts, documents, sources, sourceNames, t]);
 
   const toc = useMemo(() => buildToc(concatenatedMarkdown), [concatenatedMarkdown]);
 
@@ -210,17 +205,21 @@ export default function EntityInfoDialog({
               </span>
             )}
           </DialogTitle>
+          {headerExtra && (
+            <div
+              className="flex items-center gap-2 flex-wrap text-sm"
+              data-testid="info-dialog-extra"
+            >
+              {headerExtra}
+            </div>
+          )}
         </DialogHeader>
 
         <div className="flex-1 overflow-y-auto px-6">
-          {loading ? (
-            <div className="flex items-center justify-center h-32 text-muted-foreground">
-              <Loader2 className="h-6 w-6 animate-spin mr-2" />
-              {t('common:actions.loading')}
-            </div>
-          ) : error ? (
+          {error && !loading ? (
             <div className="text-destructive p-4">{error}</div>
           ) : (
+            <ContentSkeleton loading={loading}>
             <div className="space-y-6 pb-6 [&>*:first-child]:mt-0">
               {toc.length > 0 && (
                 <div className="rounded-lg border bg-muted/20 p-4">
@@ -352,6 +351,7 @@ export default function EntityInfoDialog({
                 )}
               </div>
             </div>
+            </ContentSkeleton>
           )}
         </div>
 

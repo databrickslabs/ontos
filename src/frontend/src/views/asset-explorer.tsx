@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { ColumnDef, RowSelectionState, PaginationState } from '@tanstack/react-table';
 import {
@@ -22,6 +22,7 @@ import AssetImportExportDialog from '@/components/assets/asset-import-export-dia
 import { AssetDeleteDialog } from '@/components/assets/asset-delete-dialog';
 import { useTranslation } from 'react-i18next';
 import { useApi } from '@/hooks/use-api';
+import { usePersistentState } from '@/hooks/use-persistent-state';
 import { useToast } from '@/hooks/use-toast';
 import { RelativeDate } from '@/components/common/relative-date';
 import {
@@ -59,8 +60,16 @@ function getIconComponent(iconName?: string | null): React.ElementType {
   return ICON_MAP[iconName] || Box;
 }
 
+const ASSET_PAGE_SIZES = [10, 20, 30, 40, 50];
+const isStoredPagination = (v: unknown): v is PaginationState =>
+  typeof v === 'object' && v !== null &&
+  Number.isInteger((v as PaginationState).pageIndex) && (v as PaginationState).pageIndex >= 0 &&
+  ASSET_PAGE_SIZES.includes((v as PaginationState).pageSize);
+const isStoredString = (v: unknown): v is string => typeof v === 'string';
+
 export default function AssetExplorerView() {
   const [assetTypes, setAssetTypes] = useState<AssetTypeRead[]>([]);
+  const [assetTypesLoaded, setAssetTypesLoaded] = useState(false);
   const [assets, setAssets] = useState<AssetRead[]>([]);
   const [selectedTypeId, setSelectedTypeId] = useState<string | null>(null);
   const [isDeleteDialogOpen, setIsDeleteDialogOpen] = useState(false);
@@ -73,9 +82,9 @@ export default function AssetExplorerView() {
   const [isImportExportOpen, setIsImportExportOpen] = useState(false);
   const [rowSelection, setRowSelection] = useState<RowSelectionState>({});
   const [assetsTotal, setAssetsTotal] = useState(0);
-  const [pagination, setPagination] = useState<PaginationState>({ pageIndex: 0, pageSize: 10 });
-  const [nameFilter, setNameFilter] = useState('');
-  const [debouncedNameFilter, setDebouncedNameFilter] = useState('');
+  const [pagination, setPagination] = usePersistentState<PaginationState>('asset-explorer-pagination', { pageIndex: 0, pageSize: 10 }, isStoredPagination);
+  const [nameFilter, setNameFilter] = usePersistentState('asset-explorer-name-filter', '', isStoredString);
+  const [debouncedNameFilter, setDebouncedNameFilter] = useState(nameFilter);
   const [previewAssetId, setPreviewAssetId] = useState<string | null>(null);
   const [previewAssetTitle, setPreviewAssetTitle] = useState('');
 
@@ -126,6 +135,8 @@ export default function AssetExplorerView() {
     } catch (err: any) {
       setComponentError(err.message || t('assets:explorer.loadTypesError'));
       toast({ variant: 'destructive', title: t('common:states.error'), description: err.message });
+    } finally {
+      setAssetTypesLoaded(true);
     }
   }, [canRead, permissionsLoading, apiGet, toast, searchParams, selectedTypeId]);
 
@@ -136,7 +147,12 @@ export default function AssetExplorerView() {
     limit: number;
   }
 
+  // Only the latest request may set the table: an earlier, slower one (e.g.
+  // all assets, sent before ?type= was resolved) would overwrite it otherwise
+  const latestAssetsRequest = useRef(0);
   const fetchAssets = useCallback(async (typeId: string | null, page: PaginationState, nameSearch?: string) => {
+    const request = ++latestAssetsRequest.current;
+    const isLatest = () => request === latestAssetsRequest.current;
     setAssetsLoading(true);
     try {
       const skip = page.pageIndex * page.pageSize;
@@ -144,16 +160,18 @@ export default function AssetExplorerView() {
       if (typeId) params.set('asset_type_id', typeId);
       if (nameSearch) params.set('name', nameSearch);
       const response = await apiGet<PaginatedResponse>(`/api/assets?${params}`);
+      if (!isLatest()) return;
       if (response.error) throw new Error(response.error);
       const data = response.data;
       setAssets(data?.items ?? []);
       setAssetsTotal(data?.total ?? 0);
     } catch (err: any) {
+      if (!isLatest()) return;
       setAssets([]);
       setAssetsTotal(0);
       toast({ variant: 'destructive', title: t('assets:explorer.errorLoadingAssets'), description: err.message });
     } finally {
-      setAssetsLoading(false);
+      if (isLatest()) setAssetsLoading(false);
     }
   }, [apiGet, toast]);
 
@@ -186,14 +204,30 @@ export default function AssetExplorerView() {
     return () => clearTimeout(timer);
   }, [nameFilter]);
 
+  // Go back to the first page when the name filter changes, not on mount: a restored page must survive a remount.
+  const prevDebouncedNameFilter = useRef(debouncedNameFilter);
   useEffect(() => {
+    if (prevDebouncedNameFilter.current === debouncedNameFilter) return;
+    prevDebouncedNameFilter.current = debouncedNameFilter;
     setPagination(prev => prev.pageIndex === 0 ? prev : { ...prev, pageIndex: 0 });
-  }, [debouncedNameFilter]);
+  }, [debouncedNameFilter, setPagination]);
 
+  // The stored page can be past the end once the total shrinks; clamp to the last page.
   useEffect(() => {
+    const lastPageIndex = Math.ceil(assetsTotal / pagination.pageSize) - 1;
+    if (assetsTotal > 0 && pagination.pageIndex > lastPageIndex) {
+      setPagination(prev => ({ ...prev, pageIndex: Math.max(0, lastPageIndex) }));
+    }
+  }, [assetsTotal, pagination, setPagination]);
+
+  // A type in the URL (e.g. after Back from an asset) is resolved once the
+  // types have loaded; don't load all assets before that
+  const typeFromUrlPending = !!searchParams.get('type') && selectedTypeId === null && !assetTypesLoaded;
+  useEffect(() => {
+    if (typeFromUrlPending) return;
     fetchAssets(selectedTypeId, pagination, debouncedNameFilter);
     setRowSelection({});
-  }, [selectedTypeId, pagination, debouncedNameFilter, fetchAssets]);
+  }, [selectedTypeId, pagination, debouncedNameFilter, fetchAssets, typeFromUrlPending]);
 
   const handleTypeChange = useCallback((typeId: string | null, typeName?: string) => {
     setPagination(prev => ({ ...prev, pageIndex: 0 }));

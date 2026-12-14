@@ -5,7 +5,9 @@
  *
  * The backend's recipient / approver resolver accepts a single
  * comma-separated string where each segment may be a role/literal
- * token, a user email, or a group name. ``joinRoleAndPrincipals``
+ * token, a user email, or a group (``group:<name>``; a bare group name
+ * from before the prefix still resolves after the role tokens, so a
+ * group called ``reviewer`` needs the prefix). ``joinRoleAndPrincipals``
  * produces that wire string; ``splitRoleAndPrincipals`` is its
  * inverse so the designer can hydrate the form from a persisted
  * config value.
@@ -14,6 +16,8 @@
  * legacy aliases) are kept on the left side of the comma; anything
  * else on the right is treated as a principal pick.
  */
+
+import type { Principal } from '@/types/directory';
 
 /**
  * Tokens we recognise as "role-shaped" rather than principal picks.
@@ -34,6 +38,22 @@ const UUID_RE = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0
 
 const normalizeRoleName = (s: string) => s.toLowerCase().replace(/[\s_]/g, '');
 
+/** Prefix the resolver reads as "this is a group", never a role token. */
+export const GROUP_PRINCIPAL_PREFIX = 'group:';
+
+/**
+ * Value the Workflow Designer's PrincipalPicker stores for a pick: users by
+ * their id (email / UPN), groups with ``group:`` so a group named like a
+ * role token (``reviewer``, ``admins``) stays that group. Principals are
+ * separated by commas, so a group name's ``,`` is written ``%2C`` (and ``%``
+ * ``%25``); the backend reads them back.
+ */
+export function workflowPrincipalValue(p: Principal): string {
+  if (p.type !== 'group') return p.id;
+  const name = p.id.replace(/%/g, '%25').replace(/,/g, '%2C');
+  return `${GROUP_PRINCIPAL_PREFIX}${name}`;
+}
+
 export interface NamedRole {
   id: string;
   name: string;
@@ -47,11 +67,14 @@ export interface NamedRole {
  */
 export const DOMAIN_OWNER_TOKEN = 'DomainOwner';
 export const CONTRACT_APPROVER_TOKEN = 'ContractApprover';
+export const ASSET_OWNER_TOKEN = 'AssetOwner';
 
 const OWNER_TOKEN_BY_NORMALIZED: Record<string, string> = {
   domainowner: DOMAIN_OWNER_TOKEN,
   domainowners: DOMAIN_OWNER_TOKEN,
   contractapprover: CONTRACT_APPROVER_TOKEN,
+  assetowner: ASSET_OWNER_TOKEN,
+  assetowners: ASSET_OWNER_TOKEN,
 };
 
 function ownerOptionToken(token: string): string | undefined {

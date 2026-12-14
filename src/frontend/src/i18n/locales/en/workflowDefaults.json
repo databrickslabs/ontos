@@ -93,6 +93,12 @@
     "publicationRequestReview": {
       "end": "Publication workflow failed"
     },
+    "conceptReviewRequest": {
+      "rejected": "Concept review was not approved"
+    },
+    "metricViewChangeRequest": {
+      "rejected": "Metric view change request was rejected"
+    },
     "metadataGenerationReview": {
       "rejected": "Generated descriptions were rejected"
     }
@@ -123,12 +129,15 @@
     "request-publish": "Request Publish",
     "request-status-change": "Request Status Change",
     "before-status-change-default": "Status Change Gate (Default)",
+    "owner-deprecation-notice": "Owner Deprecation Notice",
+    "owner-retirement-notice": "Owner Retirement Notice",
     "on-publish-notification": "Publish Notification",
     "on-unpublish-notification": "Unpublish Notification",
     "certification-request-review": "Certification Request Review",
     "publication-request-review": "Publication Request Review",
     "first-access-welcome": "Welcome — Terms of Use",
     "on-request-access-grant-permissions-reference": "Reference — Grant UC SELECT to requester (on_request_access)",
+    "metric-view-change-request": "Metric View Change Request",
     "metadata-generation-review": "Metadata Generation Review"
   }
 }

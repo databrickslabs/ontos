@@ -803,6 +803,7 @@
     "duplicateVersion": "La versione {{version}} esiste già in questa famiglia. Sceglierne un'altra.",
     "invalidVersion": "La versione deve avere il formato X.Y.Z, ad esempio 2.0.0.",
     "selfAffirmation": "Hai creato o modificato per ultimo questa definizione, quindi non puoi confermarla.",
+    "duplicateAffirmer": "Hai già confermato questa definizione come un altro partecipante. Questa deve confermarla un'altra persona.",
     "permissionDenied": "Non hai l'autorizzazione per questa azione.",
     "dnaMaxRange": "Inserisci un valore compreso tra 0 e 1.",
     "statusConflict": {

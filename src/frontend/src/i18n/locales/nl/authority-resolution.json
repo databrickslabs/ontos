@@ -803,6 +803,7 @@
     "duplicateVersion": "Versie {{version}} bestaat al in deze familie. Kies een andere versie.",
     "invalidVersion": "De versie moet in de vorm X.Y.Z zijn, bijvoorbeeld 2.0.0.",
     "selfAffirmation": "Jij hebt deze definitie als laatste aangemaakt of bewerkt, dus je kunt hem niet bevestigen.",
+    "duplicateAffirmer": "Je hebt deze definitie al bevestigd als een andere deelnemer. Een andere persoon moet deze bevestigen.",
     "permissionDenied": "Je hebt geen toestemming voor deze actie.",
     "dnaMaxRange": "Voer een waarde tussen 0 en 1 in.",
     "statusConflict": {

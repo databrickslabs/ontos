@@ -172,18 +172,22 @@ def readable_product(
     return product
 
 
-def _require_published_or_owner(request: Request, db, current_user, product) -> None:
-    """The write rule of copying a product (clone-for-editing, new version): the read
-    gate lets a pending reviewer read an unpublished product, for deciding the review
-    only, so a copy also needs the product published or the caller among its owners.
-    403 otherwise."""
+_COPY_REFUSED = {
+    'clone': "Only the product's owners can clone it for editing",
+    'version': "Only the product's owners can create a new version of it",
+}
+
+
+def _require_published_or_owner(request: Request, db, current_user, product, action: str) -> None:
+    """The write rule of copying a product (``action``: clone-for-editing ``clone``,
+    new version ``version``): the read gate lets a pending reviewer read an unpublished
+    product, for deciding the review only, so a copy also needs the product published
+    or the caller among its owners. 403 otherwise."""
     from src.common import product_read_rule as rule
 
     if not (rule.is_published_product(product)
             or _caller_owns_product_or_denies(request, db, current_user, product)):
-        raise HTTPException(
-            status_code=403, detail="Only the product's owners can clone it for editing",
-        )
+        raise HTTPException(status_code=403, detail=_COPY_REFUSED[action])
 
 
 # --- Lifecycle transitions (minimal) ---
@@ -1939,7 +1943,7 @@ async def create_data_product_version(
         # the review, so copying it takes the published or ownership rule (403).
         # In the try, so a refusal is audited as a failed CREATE_VERSION.
         source = readable_product(product_id, request, db, current_user, manager)
-        _require_published_or_owner(request, db, current_user, source)
+        _require_published_or_owner(request, db, current_user, source, 'version')
         # The manager method handles its own DB interactions
         new_product_response = manager.create_new_version(product_id, version_request)
         
@@ -2584,7 +2588,6 @@ async def clone_product_for_editing(
     current_user: AuditCurrentUserDep,
     manager: DataProductsManager = Depends(get_data_products_manager),
     _: bool = Depends(PermissionChecker(DATA_PRODUCTS_FEATURE_ID, FeatureAccessLevel.READ_WRITE)),
-    _product: Any = Depends(readable_product),
 ):
     """Clone a product to create a personal draft for editing.
     
@@ -2593,9 +2596,24 @@ async def clone_product_for_editing(
     caller can't read, or that doesn't exist, answers 404 and nothing is cloned (#2003).
     A pending reviewer reads an unpublished product only to decide the review
     (``_caller_can_read_product``), so cloning it takes the published or ownership
-    rule: a reviewer who is neither gets 403.
+    rule: a reviewer who is neither gets 403. A refusal is audited as a failed
+    CLONE_FOR_EDITING.
     """
-    _require_published_or_owner(request, db, current_user, _product)
+    try:
+        # In the handler, not a dependency, so a refusal reaches the audit
+        source = readable_product(product_id, request, db, current_user, manager)
+        _require_published_or_owner(request, db, current_user, source, 'clone')
+    except HTTPException as refused:
+        audit_manager.log_action(
+            db=db,
+            username=current_user.username if current_user else 'anonymous',
+            ip_address=request.client.host if request.client else None,
+            feature=DATA_PRODUCTS_FEATURE_ID,
+            action='CLONE_FOR_EDITING',
+            success=False,
+            details={'product_id': product_id, 'response_status_code': refused.status_code},
+        )
+        raise
     try:
         new_product = manager.clone_product_for_editing(
             db=db,

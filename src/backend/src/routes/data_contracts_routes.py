@@ -4104,8 +4104,7 @@ async def clone_contract_for_new_version(
     can't read answers the same 404 as a missing one, and nothing is cloned (#2003).
     The refused attempt is audited as a failed clone.
     """
-    parent = data_contract_repo.get(db, id=contract_id)
-    if parent is None or not manager.can_read_contract(db, parent, **scope):
+    def _audit_refusal(status_code: int) -> None:
         audit_manager.log_action(
             db=db,
             username=current_user.username if current_user else "anonymous",
@@ -4113,8 +4112,19 @@ async def clone_contract_for_new_version(
             feature="data-contracts",
             action="CLONE_VERSION",
             success=False,
-            details={"source_contract_id": contract_id, "response_status_code": 404},
+            details={"source_contract_id": contract_id, "response_status_code": status_code},
         )
+
+    try:
+        parent = data_contract_repo.get(db, id=contract_id)
+        readable = parent is not None and manager.can_read_contract(db, parent, **scope)
+    except Exception:
+        # The route's 500, audited, as a failure inside the clone below
+        logger.error("Error reading the parent of clone %s", contract_id, exc_info=True)
+        _audit_refusal(500)
+        raise HTTPException(status_code=500, detail="Failed to clone contract")
+    if not readable:
+        _audit_refusal(404)
         raise HTTPException(status_code=404, detail="Contract not found")
 
     new_version = body.get('new_version')

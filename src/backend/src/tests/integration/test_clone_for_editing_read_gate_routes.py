@@ -430,3 +430,58 @@ def test_the_contract_diff_needs_the_parent_to_be_readable_too(as_persona, db_se
     resp = as_persona("stranger").get(url)
     assert resp.status_code == 200, resp.text
     assert resp.json()["parent_version"] == "1.0.0"
+
+
+@pytest.fixture
+def audited():
+    from src.common.manager_dependencies import get_audit_manager
+
+    entries = []
+    audit = type("Audit", (), {"log_action": lambda self, **kw: entries.append(kw)})()
+    app.dependency_overrides[get_audit_manager] = lambda: audit
+    yield entries
+    app.dependency_overrides.pop(get_audit_manager, None)
+
+
+def test_a_refused_product_clone_is_audited_as_a_failure(
+        as_persona, db_session, team, monkeypatch, audited):
+    from src.common import review_access
+
+    unreadable = _product(db_session, team, status="under_review")
+    assert as_persona("stranger").post(
+        f"/api/data-products/{unreadable}/clone-for-editing", json={}).status_code == 404
+    monkeypatch.setattr(review_access, "caller_is_pending_reviewer", lambda *a, **k: True)
+    assert as_persona("stranger").post(
+        f"/api/data-products/{unreadable}/clone-for-editing", json={}).status_code == 403
+    assert [(e["action"], e["success"], e["username"], e["details"]["response_status_code"])
+            for e in audited] == [
+        ("CLONE_FOR_EDITING", False, STRANGER, 404),
+        ("CLONE_FOR_EDITING", False, STRANGER, 403),
+    ]
+
+
+def test_a_pending_reviewers_new_version_refusal_names_the_new_version(
+        as_persona, db_session, team, monkeypatch):
+    from src.common import review_access
+
+    monkeypatch.setattr(review_access, "caller_is_pending_reviewer", lambda *a, **k: True)
+    pid = _product(db_session, team, status="under_review")
+    resp = _new_product_version(as_persona("stranger"), pid)
+    assert (resp.status_code, resp.json()) == (
+        403, {"detail": "Only the product's owners can create a new version of it"})
+
+
+def test_a_failing_parent_lookup_in_contract_clone_is_mapped_and_audited(
+        as_persona, db_session, team, monkeypatch, audited):
+    from src.controller.data_contracts_manager import DataContractsManager
+
+    cid = _contract(db_session, team, status="active")
+
+    def failing(self, *a, **k):
+        raise RuntimeError("db down")
+
+    monkeypatch.setattr(DataContractsManager, "can_read_contract", failing)
+    resp = _new_version(as_persona("stranger"), cid, "clone")
+    assert (resp.status_code, resp.json()) == (500, {"detail": "Failed to clone contract"})
+    assert [(e["action"], e["success"], e["details"]["response_status_code"])
+            for e in audited] == [("CLONE_VERSION", False, 500)]

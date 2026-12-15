@@ -150,11 +150,10 @@ def test_a_run_waits_on_the_warehouse_off_the_event_loop(
         run, _ = _run(client, db_session, ws, 'wh-1')
 
     assert run['status'] == 'succeeded'
-    # The run and its counts for the starter, then the viewer's UC listings for its results
-    assert calls[:2] == [
-        compliance_routes.manager.run_policy_inline, compliance_routes.manager.viewer_run_counts,
-    ]
-    assert len(calls) == 3 and calls[2].__name__ == '_read'
+    # The run and its counts for the starter (with the starter's read checks), then the
+    # viewer's UC listings for its results
+    assert calls[0] == compliance_routes.manager.run_policy_inline
+    assert [c.__name__ for c in calls[1:]] == ['_counts', '_read']
 
 
 # --- results per viewer (#1387 review) --------------------------------------------------

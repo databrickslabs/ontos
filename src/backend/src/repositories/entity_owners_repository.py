@@ -128,6 +128,36 @@ def resolve_owner_emails(db: Session, entity_type: str, entity_id: str) -> list[
     return emails
 
 
+def resolve_owner_group_names(db: Session, entity_type: str, entity_id: str) -> list[str]:
+    """Names of the groups in the owner team of a data product or contract.
+
+    Only the groups listed directly in the team: a group nested in another group
+    is not expanded. Read-only; the caller resolves the members in the identity
+    provider (``resolve_owner_emails`` skips group members, #1784).
+    """
+    from src.db_models.data_contracts import DataContractDb
+    from src.db_models.data_products import DataProductDb
+    from src.db_models.teams import TeamMemberDb
+
+    raw_type = (entity_type or '').strip().lower()
+    kind = _ENTITY_KINDS.get(raw_type.replace(' ', ''), raw_type)
+    if kind not in ('data_product', 'data_contract'):
+        return []
+    model = DataProductDb if kind == 'data_product' else DataContractDb
+    owner_team_id = db.query(model.owner_team_id).filter(model.id == entity_id).scalar()
+    if not owner_team_id:
+        return []
+    rows = (
+        db.query(TeamMemberDb.member_identifier)
+        .filter(TeamMemberDb.team_id == owner_team_id)
+        .filter(TeamMemberDb.member_type == 'group')
+        .all()
+    )
+    return list(dict.fromkeys(
+        row[0].strip() for row in rows if row[0] and row[0].strip()
+    ))
+
+
 def resolve_domain_owner_emails(db: Session, entity_type: str, entity_id: str) -> list[str]:
     """Emails of the owners of an entity's domain.
 

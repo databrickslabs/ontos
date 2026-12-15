@@ -851,5 +851,33 @@
       "retired": "Buiten Gebruik",
       "noReason": "Geen reden vastgelegd"
     }
+  },
+  "importItem": {
+    "import_failed": {
+      "DataProduct": "Dit dataproduct kon niet worden geïmporteerd. De serverlogs bevatten de details.",
+      "DataContract": "Dit contract kon niet worden geïmporteerd. De serverlogs bevatten de details."
+    },
+    "wrong_entity_kind": {
+      "DataContract": "Overgeslagen: dit is een ODCS-datacontract, geen dataproduct. Importeer het via de pagina Datacontracten.",
+      "DataProduct": "Overgeslagen: dit is een ODPS-dataproduct, geen datacontract. Importeer het via de pagina Dataproducten."
+    },
+    "not_recognized": {
+      "DataProduct": "Overgeslagen: geen herkenbaar ODPS-dataproduct (verwacht: kind DataProduct of productpoorten).",
+      "DataContract": "Overgeslagen: geen herkenbaar ODCS-datacontract (verwacht: kind DataContract of een contractschema)."
+    },
+    "file_empty": {
+      "DataProduct": "Het bestand bevat geen dataproducten.",
+      "DataContract": "Het bestand bevat geen contracten."
+    },
+    "duplicate_id": "Overgeslagen: al aanwezig (zelfde id).",
+    "id_not_adoptable": "Overgeslagen: de id uit het bestand kan niet worden gebruikt (de importopties of een bestaande entiteit verhinderen dat).",
+    "entity_not_mapping": "Niet geïmporteerd: het item is geen object.",
+    "file_unparseable": "Het bestand kon niet worden gelezen. De serverlogs bevatten de details.",
+    "file_not_utf8": "Het bestand is geen geldige UTF-8-tekst (verwacht een ODCS-bestand .yaml, .yml of .json).",
+    "status": {
+      "created": "Aangemaakt",
+      "skipped": "Overgeslagen",
+      "failed": "Mislukt"
+    }
   }
 }

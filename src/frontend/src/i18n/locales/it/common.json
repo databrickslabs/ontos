@@ -851,5 +851,33 @@
       "retired": "Ritirato",
       "noReason": "Nessun motivo registrato"
     }
+  },
+  "importItem": {
+    "import_failed": {
+      "DataProduct": "Impossibile importare questo data product. I log del server contengono i dettagli.",
+      "DataContract": "Impossibile importare questo contratto. I log del server contengono i dettagli."
+    },
+    "wrong_entity_kind": {
+      "DataContract": "Saltato: è un data contract ODCS, non un data product. Importalo dalla pagina Data Contract.",
+      "DataProduct": "Saltato: è un data product ODPS, non un data contract. Importalo dalla pagina Data Product."
+    },
+    "not_recognized": {
+      "DataProduct": "Saltato: non è un data product ODPS riconoscibile (previsto: kind DataProduct o porte di prodotto).",
+      "DataContract": "Saltato: non è un data contract ODCS riconoscibile (previsto: kind DataContract o uno schema di contratto)."
+    },
+    "file_empty": {
+      "DataProduct": "Il file non contiene data product.",
+      "DataContract": "Il file non contiene contratti."
+    },
+    "duplicate_id": "Saltato: già presente (stesso id).",
+    "id_not_adoptable": "Saltato: l'id del file non può essere usato (lo impediscono le opzioni di importazione o un'entità esistente).",
+    "entity_not_mapping": "Non importato: la voce non è un oggetto.",
+    "file_unparseable": "Impossibile analizzare il file. I log del server contengono i dettagli.",
+    "file_not_utf8": "Il file non è testo UTF-8 valido (previsto un file ODCS .yaml, .yml o .json).",
+    "status": {
+      "created": "Creato",
+      "skipped": "Saltato",
+      "failed": "Non riuscito"
+    }
   }
 }

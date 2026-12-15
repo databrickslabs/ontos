@@ -210,7 +210,7 @@
   "runScoreCoverage": {
     "noScore": "Sem pontuação",
     "coverage": "{{evaluated}} de {{total}} objetos avaliados; os demais não entram na pontuação.",
-    "hiddenResults": "{{count}} resultados são de objetos do Unity Catalog que você não pode ler, por isso não são listados."
+    "hiddenResults": "{{count}} resultados são de objetos que você não pode ler, por isso não são listados."
   },
   "saveErrors": {
     "rule_trailing_input": "A regra tem um trecho inválido, a partir da linha {{line}}, coluna {{column}} ('{{text}}'). Tudo a partir dali seria ignorado, e a regra verificaria menos do que diz. Remova o trecho ou corrija a sintaxe.",

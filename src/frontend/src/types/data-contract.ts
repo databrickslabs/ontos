@@ -305,6 +305,8 @@ export interface DataContract {
   certification_expires_at?: string | null
   certification_notes?: string | null
   draftOwnerId?: string
+  /** Stage Category of ``status`` (draft, review, active, deprecated, retired) */
+  status_category?: string | null
 }
 
 // Response from diff-from-parent endpoint

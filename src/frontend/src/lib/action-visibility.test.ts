@@ -1,5 +1,8 @@
 import { describe, it, expect } from 'vitest';
-import { contractActionVisibility, isDraftOwner, productActionVisibility } from './action-visibility';
+import {
+  contractActionVisibility, inPersonalDraftStage, isContractPersonalDraft, isDraftOwner,
+  productActionVisibility,
+} from './action-visibility';
 
 const contractBase = {
   status: 'proposed',
@@ -68,6 +71,34 @@ describe('contractActionVisibility (#1730)', () => {
     expect(contractActionVisibility({ ...draft, isDraftOwner: false }).commitDiscard).toBe(false);
     expect(contractActionVisibility(draft).commitDiscard).toBe(false);
     expect(contractActionVisibility({ ...contractBase, isDraftOwner: true }).commitDiscard).toBe(false);
+  });
+});
+
+describe('a stale draft stamp outside draft (#2002 review)', () => {
+  it('shows no Commit / Discard on a stamped contract that left draft, even to its owner', () => {
+    const stamped = { ...contractBase, isPersonalDraft: true, isDraftOwner: true };
+    expect(contractActionVisibility({ ...stamped, status: 'proposed' }).commitDiscard).toBe(false);
+    expect(contractActionVisibility({ ...stamped, status: 'active' }).commitDiscard).toBe(false);
+    expect(contractActionVisibility({ ...stamped, status: 'draft' }).commitDiscard).toBe(true);
+    // The Stage Category wins over the key: a custom group's first stage
+    expect(contractActionVisibility({ ...stamped, status: 'idea', statusCategory: 'draft' })
+      .commitDiscard).toBe(true);
+    expect(contractActionVisibility({ ...stamped, status: 'draft', statusCategory: 'review' })
+      .commitDiscard).toBe(false);
+  });
+
+  it('is a personal draft only with an owner stamp in the draft stage', () => {
+    const owner = 'producer@test.local';
+    expect(isContractPersonalDraft({ draftOwnerId: owner, status: 'draft' })).toBe(true);
+    expect(isContractPersonalDraft({ draftOwnerId: owner, status: 'proposed' })).toBe(false);
+    expect(isContractPersonalDraft({ draftOwnerId: owner, status: 'active', status_category: 'active' }))
+      .toBe(false);
+    expect(isContractPersonalDraft({ draftOwnerId: owner, status: 'idea', status_category: 'draft' }))
+      .toBe(true);
+    expect(isContractPersonalDraft({ draftOwnerId: null, status: 'draft' })).toBe(false);
+    expect(isContractPersonalDraft(null)).toBe(false);
+    expect(inPersonalDraftStage('DRAFT')).toBe(true);
+    expect(inPersonalDraftStage(undefined)).toBe(false);
   });
 });
 

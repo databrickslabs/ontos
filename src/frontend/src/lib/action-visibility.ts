@@ -20,6 +20,8 @@ export interface ContractActionInput {
   isPersonalDraft: boolean;
   /** The caller owns the personal draft (isDraftOwner) */
   isDraftOwner?: boolean;
+  /** Stage Category of ``status`` (``status_category`` of the contract GET) */
+  statusCategory?: string | null;
 }
 
 export interface ContractActionVisibility {
@@ -37,12 +39,38 @@ export function contractActionVisibility(args: ContractActionInput): ContractAct
   const awaitingReview = status === 'proposed' || status === 'under_review';
   return {
     approveReject: awaitingReview && args.canApprove,
-    commitDiscard: args.isPersonalDraft && !!args.isDraftOwner,
+    commitDiscard: args.isPersonalDraft && !!args.isDraftOwner
+      && inPersonalDraftStage(args.status, args.statusCategory),
     cloneForEditing: args.canWrite && !args.canEditInPlace && !args.isPersonalDraft,
     newVersion: args.canWrite && !args.isPersonalDraft,
     editMetadata: args.canWrite && args.canEditInPlace,
     delete: args.canWrite && args.canEditInPlace,
   };
+}
+
+/**
+ * Whether a contract is in the stage a personal draft lives in: the first, draft stage
+ * of its lifecycle. The GET sends ``draftOwnerId`` only there; the UI checks the stage
+ * as well, so a stamp left on a proposed or active contract never shows the "Personal
+ * Draft" banner or Discard (#2002). The Stage Category when known, else the status key.
+ */
+export function inPersonalDraftStage(
+  status: string | null | undefined,
+  statusCategory?: string | null,
+): boolean {
+  const category = (statusCategory || '').toLowerCase();
+  if (category) return category === 'draft';
+  return (status || '').toLowerCase() === 'draft';
+}
+
+/** A personal draft: stamped with an owner, and in the draft stage (#2002). */
+export function isContractPersonalDraft(contract: {
+  draftOwnerId?: string | null;
+  status?: string | null;
+  status_category?: string | null;
+} | null | undefined): boolean {
+  return contract?.draftOwnerId != null
+    && inPersonalDraftStage(contract.status, contract.status_category);
 }
 
 /**

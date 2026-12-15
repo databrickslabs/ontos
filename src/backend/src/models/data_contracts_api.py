@@ -752,7 +752,9 @@ class DataContractRead(BaseModel):
     def _fill_status_category(cls, data: Any, handler: Any):
         # Through the session of the ORM row validated from, when there is one
         from src.controller.lifecycle_service import lifecycle_service
-        return lifecycle_service.fill_status_category(handler(data), data)
+        model = lifecycle_service.fill_status_category(handler(data), data)
+        # A draft owner stamp outside the first stage is no personal draft (#2002)
+        return lifecycle_service.mask_stale_draft_owner(model, data)
 
 
 
@@ -830,7 +832,9 @@ class DataContractSummary(BaseModel):
     def _fill_status_category(cls, data: Any, handler: Any):
         # Through the session of the ORM row validated from, when there is one
         from src.controller.lifecycle_service import lifecycle_service
-        return lifecycle_service.fill_status_category(handler(data), data)
+        model = lifecycle_service.fill_status_category(handler(data), data)
+        # A draft owner stamp outside the first stage is no personal draft (#2002)
+        return lifecycle_service.mask_stale_draft_owner(model, data)
 
 
 

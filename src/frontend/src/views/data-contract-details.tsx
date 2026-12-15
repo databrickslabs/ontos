@@ -77,7 +77,7 @@ import PublicationScopeBadge from '@/components/common/publication-scope-badge'
 import { DirectCertifyDialog, DirectPublishDialog } from '@/components/common/direct-lifecycle-dialogs'
 import type { CertificationLevel, PublicationScope } from '@/types/lifecycle'
 import { userHasApprovalPrivilege } from '@/lib/permissions'
-import { contractActionVisibility, isDraftOwner } from '@/lib/action-visibility'
+import { contractActionVisibility, isContractPersonalDraft, isDraftOwner } from '@/lib/action-visibility'
 import { ApprovalEntity } from '@/types/settings'
 import { apiErrorOf, statusChangeErrorText } from '@/lib/status-change-error'
 import { odcsApiVersionErrorText } from '@/lib/odcs-api-version-error'
@@ -329,8 +329,9 @@ export default function DataContractDetails() {
   // Computed properties for status-based editability
   // Admins bypass status restrictions; others need draft/proposed
   const canEditInPlace = isContractAdmin || !!(contract?.status && EDITABLE_STATUSES.includes(contract.status.toLowerCase()))
-  // Personal drafts are editable since they have draft status
-  const isPersonalDraft = contract?.draftOwnerId != null
+  // A personal draft: an owner stamp in the draft stage, not a stale stamp on a
+  // contract that moved on (#2002)
+  const isPersonalDraft = isContractPersonalDraft(contract)
   // Contract is read-only if it's not editable and not a personal draft
   const isReadOnly = !canEditInPlace
   // Header actions: status AND the caller's permission (#1730)
@@ -341,6 +342,7 @@ export default function DataContractDetails() {
     canEditInPlace,
     isPersonalDraft,
     isDraftOwner: isDraftOwner(contract?.draftOwnerId, userInfo),
+    statusCategory: contract?.status_category,
   })
 
   // View mode state for filtering sections - initialize from localStorage

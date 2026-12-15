@@ -419,6 +419,15 @@ class LifecycleService:
             )
         return model
 
+    def mask_stale_draft_owner(self, model: Any, source: Any = None) -> Any:
+        """For contract API model validators: clear ``model.draftOwnerId`` outside the
+        first stage of its group. A stamp left on a contract that moved on is no
+        personal draft, and its owner's email isn't shown to readers (#2002)."""
+        if getattr(model, 'draftOwnerId', None) and not self.first_stage_of_row(
+                model, 'data_contract', db=row_session(source)):
+            model.draftOwnerId = None
+        return model
+
     def groups(self, db: Session, entity_type: Optional[str] = None) -> List[Group]:
         self._ensure(db)
         types = [entity_type] if entity_type else list(LIFECYCLE_ENTITY_TYPES)
@@ -674,9 +683,11 @@ class LifecycleService:
         out.setdefault(DEFAULT_GROUP_IDS[entity_type], default_keys)
         return out
 
-    def first_stage_of_row(self, row: Any, entity_type: str) -> bool:
-        """Whether ``row`` is in its own group's first stage (a personal draft's)."""
-        group = self.group_for(None, entity_type, row)
+    def first_stage_of_row(self, row: Any, entity_type: str, db: Optional[Session] = None) -> bool:
+        """Whether ``row`` is in its own group's first stage (a personal draft's). Through
+        ``db``, else the row's own session, so a custom group not cached yet is loaded
+        rather than judged as the default group."""
+        group = self.group_for(db if db is not None else row_session(row), entity_type, row)
         initial = group.initial
         return initial is not None and _normalized(getattr(row, 'status', None)) == initial.key
 

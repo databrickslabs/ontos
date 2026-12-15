@@ -188,6 +188,33 @@ See [grant_permissions step](agreement-workflow.md#grant-permissions-step)
 for the requirements (notably: the SP needs explicit `MANAGE` on each
 securable, not `ALL_PRIVILEGES`).
 
+### Access-policy releases run as the app's service principal {#access-policy-releases}
+
+An access-policy release (the compiled grants of all active Access
+Policies for one UC target) ships through the same Delivery Modes. Direct
+mode applies it with `GRANT` / `REVOKE` through the workspace client that
+`app.py` builds at startup (`get_workspace_client(settings)`). On Databricks
+Apps that is the app's own service principal; locally it is the configured
+token. The approver or admin who clicked Deliver is not the principal that
+runs the statements.
+
+What that means for the service principal:
+
+- It needs **`MANAGE` or ownership** on every securable a release grants or
+  revokes on (catalogs, schemas and tables/volumes alike, since implied
+  `USE CATALOG` / `USE SCHEMA` grants go to the parents too). `ALL_PRIVILEGES`
+  is not enough, as for the agreement `grant_permissions` step above.
+- Without it, each `GRANT` / `REVOKE` fails for that securable. The release is
+  then `failed` (or partly applied), the failures are in the delivery results,
+  and a re-delivery retries only the remaining changes. Nothing is granted
+  around the failure.
+- Revocations only remove grants Ontos made. Grants that already existed on
+  the platform when the release first read the live state are recorded as
+  pre-existing and are never revoked.
+- Indirect and Manual modes do not involve the service principal: the release
+  becomes a Git artifact or a SQL runbook that someone applies with their own
+  identity, and it stays `delivered` until an admin confirms it was applied.
+
 ### What each persona sees {#per-persona}
 
 - **Admin** — Configures which modes are active (Settings → Delivery),

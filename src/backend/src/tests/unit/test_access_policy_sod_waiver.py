@@ -6,8 +6,11 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
+from sqlalchemy.orm import Session
 
 import src.routes.access_policies_routes as routes
+from src.controller.access_policies_manager import KIND_POLICY, AccessPoliciesManager
+from src.models.access_policies import AccessPolicyCreate, StatusChangeRequest
 
 EMAIL = 'approver@example.com'
 LOWER_ROLE = SimpleNamespace(name='Viewer', is_admin=False)
@@ -114,6 +117,15 @@ def test_a_non_admin_cannot_waive(not_workspace_admin):
     assert _waiver(_request(None, _auth(False)), _user()) is False
 
 
+def test_feature_admin_without_workspace_or_ontos_admin_cannot_waive(not_workspace_admin, monkeypatch):
+    # A Data Governance Officer holds the Access Policies feature admin grant, which is not a waiver.
+    async def feature_admin(*args):
+        return True
+    monkeypatch.setattr(routes, 'is_user_feature_admin', feature_admin)
+    assert _is_admin(_request(None, _auth(False)), _user()) is True
+    assert _waiver(_request(None, _auth(False)), _user()) is False
+
+
 def test_no_email_cannot_waive(workspace_admin):
     user = SimpleNamespace(email=None, username=None, groups=['admins'])
     assert _waiver(_request(None, _auth(True)), user) is False
@@ -154,3 +166,105 @@ def test_admin_applied_role_keeps_access_policies_admin(workspace_admin, monkeyp
         return True
     monkeypatch.setattr(routes, 'is_user_feature_admin', feature_admin)
     assert _is_admin(_request('role-admin-id', _auth(False), role=ADMIN_ROLE), _user(['admins'])) is True
+# ------------------------------------------------ route level, real database
+
+AUTHOR = 'author@example.com'
+RULES = {'permission': [{'assignee': 'everyone', 'target': 'uc:main', 'action': 'read'}]}
+
+
+def _change_status(db: Session, entity_id: str, status: str, user, request):
+    """Call the real policy status route handler (the closure registered for policies)."""
+    endpoint = next(r.endpoint for r in routes.router.routes if getattr(r, 'name', '') == 'change_status_policy')
+    return asyncio.run(endpoint(entity_id, request, db, user, StatusChangeRequest(status=status), True))
+
+
+def _under_review_policy(db: Session, mgr: AccessPoliciesManager):
+    p = mgr.create(db, KIND_POLICY, AccessPolicyCreate(name='SoD', rules=RULES), AUTHOR)
+    mgr.change_status(db, KIND_POLICY, p.id, 'under_review', AUTHOR)
+    return p
+
+
+def _timeline(db: Session, entity_id: str) -> list:
+    from src.controller.comments_manager import CommentsManager
+    entity_type = AccessPoliciesManager.spec(KIND_POLICY).entity_type
+    return [c.comment for c in CommentsManager().list_comments(db, entity_type=entity_type, entity_id=entity_id).comments]
+
+
+def test_feature_admin_author_cannot_approve_own_version(db_session: Session, monkeypatch):
+    async def feature_admin(*args):
+        return True
+    monkeypatch.setattr(routes, 'is_user_feature_admin', feature_admin)
+    monkeypatch.setattr(routes, 'is_user_admin', lambda groups, settings: False)
+    mgr = routes.manager
+    p = _under_review_policy(db_session, mgr)
+    user = _user(email=AUTHOR)
+    with pytest.raises(Exception) as e:
+        _change_status(db_session, p.id, 'approved', user, _request(None, _auth(False)))
+    assert getattr(e.value, 'status_code', None) == 403
+    assert mgr.get(db_session, KIND_POLICY, p.id).status == 'under_review'
+
+
+def test_workspace_admin_author_approves_and_the_waiver_is_on_the_timeline(db_session: Session, monkeypatch):
+    monkeypatch.setattr(routes, 'is_user_admin', lambda groups, settings: True)
+    mgr = routes.manager
+    p = _under_review_policy(db_session, mgr)
+    user = _user(['admins'], email=AUTHOR)
+    row = _change_status(db_session, p.id, 'approved', user, _request(None, _auth(False)))
+    assert row['status'] == 'approved'
+    assert any('Separation of duties waived' in text for text in _timeline(db_session, p.id))
+
+
+def test_author_acting_as_a_lower_role_cannot_approve_even_as_workspace_admin(db_session: Session, monkeypatch):
+    monkeypatch.setattr(routes, 'is_user_admin', lambda groups, settings: True)
+    mgr = routes.manager
+    p = _under_review_policy(db_session, mgr)
+    user = _user(['admins'], email=AUTHOR)
+    with pytest.raises(Exception) as e:
+        _change_status(db_session, p.id, 'approved', user, _request('role-viewer-id', _auth(False)))
+    assert getattr(e.value, 'status_code', None) == 403
+    assert not any('Separation of duties waived' in text for text in _timeline(db_session, p.id))
+
+
+
+class _FakeReleases:
+    """Stands in for the release manager: records how the route asked for a release status change."""
+
+    def __init__(self):
+        self.kwargs = None
+
+    def change_status(self, db, release_id, status, user, comment=None, **kwargs):
+        self.kwargs = kwargs
+        return SimpleNamespace()
+
+    def to_read_dict(self, row):
+        return {}
+
+
+def _release_approval(request, user):
+    payload = routes.StatusChangeRequest(status='approved')
+    return asyncio.run(routes.change_release_status('rel-1', request, MagicMock(), user, payload, None, True))
+
+
+def test_feature_admin_approving_a_release_gets_no_sod_waiver(not_workspace_admin, monkeypatch):
+    fake = _FakeReleases()
+    monkeypatch.setattr(routes, 'releases', fake)
+
+    async def feature_admin(*args):
+        return True
+    monkeypatch.setattr(routes, 'is_user_feature_admin', feature_admin)
+    _release_approval(_request(None, _auth(False)), _user())
+    assert fake.kwargs['may_waive_sod'] is False
+
+
+def test_workspace_admin_approving_a_release_may_waive_sod(workspace_admin, monkeypatch):
+    fake = _FakeReleases()
+    monkeypatch.setattr(routes, 'releases', fake)
+    _release_approval(_request(None, _auth(False)), _user(['admins']))
+    assert fake.kwargs['may_waive_sod'] is True
+
+
+def test_workspace_admin_acting_as_a_lower_role_gets_no_release_waiver(workspace_admin, monkeypatch):
+    fake = _FakeReleases()
+    monkeypatch.setattr(routes, 'releases', fake)
+    _release_approval(_request('role-viewer-id', _auth(False)), _user(['admins']))
+    assert fake.kwargs['may_waive_sod'] is False

@@ -121,6 +121,21 @@ def test_separation_of_duties_and_error_gate(policies, rm, db_session: Session):
     assert "compile errors" in str(e.value)
 
 
+def test_approval_without_an_identifiable_user_is_refused(policies, rm, db_session: Session):
+    _active_policy(policies, db_session, SALES)
+    r = rm.create_release(db_session, "uc", AUTHOR)
+    rm.change_status(db_session, r.id, "under_review", AUTHOR)
+    for nobody in (None, ""):
+        with pytest.raises(AccessPolicyError) as e:
+            rm.change_status(db_session, r.id, "approved", nobody)
+        assert e.value.status_code == 403
+        with pytest.raises(AccessPolicyError) as e:
+            rm.change_status(db_session, r.id, "approved", nobody, may_waive_sod=True)
+        assert e.value.status_code == 403
+    assert rm.require(db_session, r.id).status == "under_review"
+    assert rm.require(db_session, r.id).approved_by is None
+
+
 def test_direct_delivery_applies_and_tracks_in_ledger(policies, rm, db_session: Session):
     _active_policy(policies, db_session, SALES)
     grants = FakeGrants()

@@ -566,7 +566,10 @@ class PolicyReleaseManager:
             recompiler = (row.plan or {}).get("recompiled_by") or self._last_recompiler(db, row)
             authors = {(row.created_by or "").lower(), (row.submitted_by or "").lower(), (recompiler or "").lower()}
             me = (user or "").lower()
-            if me and me in authors:
+            if not me:
+                # No identifiable user to check against: refuse, as the policy path does.
+                raise AccessPolicyError("Separation of duties: a release can't be approved without an identifiable user", 403)
+            if me in authors:
                 # Only a workspace or direct Ontos admin may waive it (the route's _is_sod_waiver), on the record.
                 if not may_waive_sod:
                     raise AccessPolicyError("Separation of duties: the author, submitter or last editor can't approve this release",

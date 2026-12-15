@@ -2984,9 +2984,15 @@ def resolve_reviewer_email(
     """The reviewer a ``create_asset_review`` step would assign for ``reviewer_role``:
     someone other than ``requester_email``, else None. ``entity_type`` / ``entity_id``
     name the entity the review is for (its domain, for the 'DomainOwner' token)."""
+    # The requester named in a trigger context, as in a workflow run: the owner and
+    # role lookups leave them out without falling back to the acting user
+    trigger_context = TriggerContext(
+        entity_type=entity_type or 'unknown', entity_id=entity_id or '',
+        trigger_type=TriggerType.ON_REQUEST_REVIEW, user_email=requester_email,
+    )
     context = StepContext(
         entity={}, entity_type=entity_type, entity_id=entity_id, entity_name=None,
-        user_email=requester_email, trigger_context=None, execution_id='',
+        user_email=requester_email, trigger_context=trigger_context, execution_id='',
         workflow_id='', workflow_name='', step_results={},
     )
     return CreateAssetReviewStepHandler(db, {})._resolve_reviewer(reviewer_role, context, requester_email)

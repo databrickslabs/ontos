@@ -117,7 +117,7 @@
     },
     "reviewer": "Reviewer",
     "reviewerPlaceholder": "Search for a user",
-    "reviewerHint": "Leave empty to assign a Data Steward.",
+    "reviewerHint": "Leave empty to assign a domain owner, else a Data Steward, else an admin (never you).",
     "notes": "Notes for the reviewer",
     "notesPlaceholder": "Optional",
     "submitTitle": "Submit for review",

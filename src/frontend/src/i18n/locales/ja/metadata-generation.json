@@ -117,7 +117,7 @@
     },
     "reviewer": "レビュー担当者",
     "reviewerPlaceholder": "ユーザーを検索",
-    "reviewerHint": "空欄の場合はデータスチュワードが割り当てられます。",
+    "reviewerHint": "空欄の場合は、ドメインオーナー、いなければデータスチュワード、いなければ管理者が割り当てられます(あなた自身は割り当てられません)。",
     "notes": "レビュー担当者へのメモ",
     "notesPlaceholder": "任意",
     "submitTitle": "レビューに提出",

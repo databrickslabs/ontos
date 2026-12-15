@@ -117,7 +117,7 @@
     },
     "reviewer": "Revisor",
     "reviewerPlaceholder": "Pesquisar um usuário",
-    "reviewerHint": "Deixe em branco para atribuir um Data Steward.",
+    "reviewerHint": "Deixe em branco para atribuir um proprietário de domínio, senão um Data Steward, senão um administrador (nunca você).",
     "notes": "Notas para o revisor",
     "notesPlaceholder": "Opcional",
     "submitTitle": "Enviar para revisão",

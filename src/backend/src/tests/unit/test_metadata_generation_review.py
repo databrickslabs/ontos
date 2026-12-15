@@ -600,3 +600,15 @@ def test_a_user_assigned_to_the_steward_role_directly_is_a_member(db_session, ma
     result = _submit_without_reviewer(db_session, manager, run, {"admins": ["ada.admin@example.com"]})
 
     assert result.reviewer_email == "ursula.direct@example.com"
+
+
+def test_the_default_reviewer_lookup_logs_no_requester_fallback(db_session, manager, default_roles, caplog):
+    """The lookup names the requester in its trigger context: no "falling back to the
+    acting user" warning on every submit."""
+    import logging
+
+    run = _run(db_session)
+    with caplog.at_level(logging.WARNING):
+        _submit_without_reviewer(db_session, manager, run, EVERYONE)
+
+    assert not [r for r in caplog.records if "No requester in the trigger context" in r.getMessage()]

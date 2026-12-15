@@ -117,7 +117,7 @@
     },
     "reviewer": "Prüfer",
     "reviewerPlaceholder": "Benutzer suchen",
-    "reviewerHint": "Leer lassen, um einen Data Steward zuzuweisen.",
+    "reviewerHint": "Leer lassen, um einen Domain-Owner zuzuweisen, sonst einen Data Steward, sonst einen Admin (nie Sie selbst).",
     "notes": "Hinweise für den Prüfer",
     "notesPlaceholder": "Optional",
     "submitTitle": "Zur Prüfung einreichen",

@@ -117,7 +117,7 @@
     },
     "reviewer": "Revisore",
     "reviewerPlaceholder": "Cerca un utente",
-    "reviewerHint": "Lascia vuoto per assegnare un Data Steward.",
+    "reviewerHint": "Lascia vuoto per assegnare un proprietario del dominio, altrimenti un Data Steward, altrimenti un amministratore (mai te).",
     "notes": "Note per il revisore",
     "notesPlaceholder": "Facoltativo",
     "submitTitle": "Invia per la revisione",

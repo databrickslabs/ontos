@@ -117,7 +117,7 @@
     },
     "reviewer": "Beoordelaar",
     "reviewerPlaceholder": "Zoek een gebruiker",
-    "reviewerHint": "Laat leeg om een Data Steward toe te wijzen.",
+    "reviewerHint": "Laat leeg om een domeineigenaar toe te wijzen, anders een Data Steward, anders een beheerder (nooit uzelf).",
     "notes": "Notities voor de beoordelaar",
     "notesPlaceholder": "Optioneel",
     "submitTitle": "Ter beoordeling indienen",

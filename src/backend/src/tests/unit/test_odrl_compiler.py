@@ -145,7 +145,7 @@ def test_blank_group_operand_fails_closed_for_prohibitions():
         plan = _compile(_policy({
             "permission": [{"target": "uc:main.sales", "action": "read", "assignee": "group:analysts"}],
             "prohibition": [{"target": "uc:main.sales", "action": "read", "assignee": party}]}))
-        assert plan.has_errors and any(i.code == "prohibition_inexact" for i in plan.issues), right
+        assert plan.has_errors and any(i.code == "prohibition_inexact_assignee" for i in plan.issues), right
 
 
 def test_user_prohibition_against_group_grant_is_unenforceable():

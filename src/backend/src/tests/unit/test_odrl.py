@@ -592,3 +592,18 @@ def test_asset_collection_refinement_with_present_non_matching_classification_is
     d = odrl.evaluate([pol], _req(asset_attributes={"ontos:classification": ["public"]}), resolver)
     assert d.verdict == "allow"
     assert d.missing_operands == []
+
+
+# ------------------------------------- a missing-operand deny names the operand (rule 9)
+
+def test_missing_operand_deny_says_what_is_required():
+    d = odrl.evaluate([_with_constraint("prohibition", PURPOSE)], _req())
+    assert d.verdict == "deny"
+    assert any("purpose required" in line for line in d.explanation)
+
+
+def test_refinement_missing_operand_deny_says_what_is_required():
+    pol, resolver = _refined_audience_policy("prohibition")
+    d = odrl.evaluate([pol], _req(), resolver)
+    assert d.verdict == "deny"
+    assert any("ontos:employment_type required" in line for line in d.explanation)

@@ -468,6 +468,19 @@ def test_check_access_reports_the_missing_operand_of_a_prohibition(mgr, db_sessi
     assert decision["matches"][0]["missing_operands"] == ["purpose"]
 
 
+def test_missing_operand_deny_says_what_is_required_in_rest_and_mcp(mgr, db_session: Session):
+    _activate(mgr, db_session, KIND_POLICY, _policy(mgr, db_session, {"prohibition": [{
+        "assignee": "everyone", "target": "uc:main.sales", "action": "read",
+        "constraint": [{"leftOperand": "purpose", "operator": "eq", "rightOperand": "analytics"}]}]}))
+    decision = _check(mgr, db_session)
+    assert decision["verdict"] == "deny"
+    assert any("purpose required" in line for line in decision["explanation"])
+    ctx = ToolContext(db=db_session, settings=MagicMock(), caller=ToolCaller(email=USER, auth_path="test"))
+    result = asyncio.run(CheckAccessTool().execute(ctx, principal="x@example.com", action="read", asset="uc:main.sales"))
+    assert result.success is True and result.data["verdict"] == "deny"
+    assert any("purpose required" in line for line in result.data["explanation"])
+
+
 def test_what_if_resolves_a_draft_parent_so_its_prohibition_applies(mgr, db_session: Session):
     parent = _policy(mgr, db_session, DENY_READ, name="Draft parent")
     child = _policy(mgr, db_session, PERMIT_READ, name="Draft child", inherit_from=[parent.uid])

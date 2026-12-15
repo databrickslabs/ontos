@@ -1017,8 +1017,8 @@ def evaluate(
             explanation.append(f"Policy '{name}' prohibits '{request.action}'.")
             missing = sorted({o for m in prohibits for o in m.missing_operands})
             if missing:
-                explanation.append(f"Policy '{name}': no usable value for {', '.join(missing)}, so the prohibition "
-                                   "applies (treated as matching).")
+                explanation.append(f"Policy '{name}': {', '.join(f'{o} required' for o in missing)} "
+                                   "(no usable value), so the prohibition applies (treated as matching).")
         elif permits:
             outcomes.append(VERDICT_ALLOW)
             explanation.append(f"Policy '{name}' permits '{request.action}'.")

@@ -181,6 +181,15 @@ class NotificationsManager:
         self._repo = notification_repo # Use the repository instance
         self._settings_manager = settings_manager # Store the manager
 
+    def find_notification(self, db: Session, notification_id: str) -> Optional[Notification]:
+        """A single notification by ID, or None when there is none.
+
+        Unlike ``get_notification_by_id``, a database error raises: a caller that
+        decides access on the result must not take a failed read for a missing row.
+        """
+        db_obj = self._repo.get(db=db, id=notification_id)
+        return Notification.model_validate(db_obj) if db_obj else None
+
     def get_notification_by_id(self, db: Session, notification_id: str) -> Optional[Notification]:
         """Get a single notification by ID."""
         try:
@@ -276,6 +285,27 @@ class NotificationsManager:
         if not user_info:
             return False
         membership = self._membership(user_info, "notification access check")
+        return self._membership_allows(membership, notification, strict, admin_fallback)
+
+    def accessible_notifications(
+        self, db: Session, notifications: List[Notification], user_info: Optional[UserInfo],
+        *, strict: bool = False, admin_fallback: bool = True,
+    ) -> List[Notification]:
+        """The ``notifications`` the user can access (``can_user_access_notification``),
+        with the user's roles loaded once for the whole list."""
+        if not user_info:
+            return []
+        membership = self._membership(user_info, "notification access check")
+        return [
+            n for n in notifications
+            if self._membership_allows(membership, n, strict, admin_fallback)
+        ]
+
+    @staticmethod
+    def _membership_allows(
+        membership: _RecipientMembership, notification: Notification, strict: bool, admin_fallback: bool,
+    ) -> bool:
+        """``can_user_access_notification`` for a membership already loaded."""
         if strict and not membership.roles_loaded:
             return False
         recipient = notification.recipient
@@ -729,7 +759,10 @@ class NotificationsManager:
         """
         try:
             db_obj = self._repo.get(db=db, id=notification_id)
-            if not db_obj:
+            if not db_obj or db_obj.action_type != 'delivery_manual':
+                # Only a manual delivery task is completed here: never an approval
+                # request or another kind of notification (which would then count
+                # as read and decided)
                 raise NotificationNotFoundError(f"Notification {notification_id} not found")
             
             # Update the notification

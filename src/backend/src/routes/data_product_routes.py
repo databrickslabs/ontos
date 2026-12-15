@@ -104,7 +104,9 @@ def _caller_can_read_product(request, db, current_user, manager, product) -> boo
             return True
 
         # Whoever can decide an open review or approval of this product can read
-        # it (#1117). Read only: no write route consults this gate.
+        # it (#1117). Read only: no product write route consults this gate. The
+        # quality-items create route (#2017) uses it as its read gate, on top of
+        # its own data-domains write check, so it narrows that write, never widens it.
         from src.common.review_access import caller_is_pending_reviewer
 
         return caller_is_pending_reviewer(

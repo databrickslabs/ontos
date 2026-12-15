@@ -79,6 +79,20 @@ TABLE_TYPE_MAPPING = {
 # Databricks Connector
 # ============================================================================
 
+def _primary_key_positions(table) -> Dict[str, int]:
+    """The 1-based position of each column in the table's primary key.
+
+    Unity Catalog's primary key is an informational constraint; ``tables.get``
+    returns it in ``table_constraints`` with the key columns in key order.
+    A table has at most one primary key, so the first one is used.
+    """
+    for constraint in table.table_constraints or []:
+        primary = getattr(constraint, 'primary_key_constraint', None)
+        if primary and primary.child_columns:
+            return {name: position for position, name in enumerate(primary.child_columns, start=1)}
+    return {}
+
+
 class DatabricksConnector(AssetConnector):
     """
     Asset connector for Databricks Unity Catalog.
@@ -616,15 +630,19 @@ class DatabricksConnector(AssetConnector):
             # Build schema info
             schema_info = None
             if table.columns:
+                key_positions = _primary_key_positions(table)
                 columns = []
                 for col in table.columns:
                     type_name_value = col.type_name.value if col.type_name else None
+                    key_position = key_positions.get(col.name)
                     columns.append(ColumnInfo(
                         name=col.name,
                         data_type=col.type_text or type_name_value or "unknown",
                         logical_type=type_name_value,
                         nullable=col.nullable if col.nullable is not None else True,
                         description=col.comment,
+                        is_primary_key=key_position is not None,
+                        primary_key_position=key_position,
                         is_partition_key=col.partition_index is not None,
                     ))
                 

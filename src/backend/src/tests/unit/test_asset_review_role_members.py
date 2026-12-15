@@ -115,3 +115,27 @@ def test_the_fake_directory_applies_the_group_filter():
 
     assert client.groups.list(filter='displayName eq "["') == []
     assert len(client.groups.list(filter='displayName eq "data-stewards"')) == 1
+
+
+@pytest.mark.parametrize("stored, expected", [
+    ('"data-stewards"', "sam.steward@example.com"),  # one name as a JSON string, not its characters
+    ("not json", None),
+    ("42", None),
+])
+def test_odd_stored_values_are_read_safely(db_session, steward_role, stored, expected):
+    steward_role.assigned_groups = stored
+    db_session.flush()
+
+    found, calls = _member(db_session, steward_role, {"data-stewards": ["sam.steward@example.com"]})
+
+    assert found == expected
+    assert all(len(c.split('"')[1]) > 1 for c in calls)  # never a one-character group name
+
+
+def test_the_requester_is_left_out_whatever_the_spacing(db_session, steward_role):
+    steward_role.assigned_users = json.dumps([f"  {REQUESTER.upper()} ", "ursula.direct@example.com"])
+    db_session.flush()
+
+    found, _ = _member(db_session, steward_role, {}, exclude=f" {REQUESTER} ")
+
+    assert found == "ursula.direct@example.com"

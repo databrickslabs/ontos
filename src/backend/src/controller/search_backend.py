@@ -297,7 +297,7 @@ class PostgresBackend(SearchBackend):
         return self._query_vectors is not None
 
     def vector_rank(self, query, *, type_filter=None, filters=None, allowed_features,
-                    limit=100) -> List[Tuple[str, float]]:
+                    allowed_ids_by_type=None, limit=100) -> List[Tuple[str, float]]:
         """Semantic ranked list (``[]`` when semantic search is off or fails); input
         for hybrid fusion (#1061). The query is embedded once and cached briefly."""
         from src.controller.search_scoring import is_list_query, tokenize
@@ -309,7 +309,8 @@ class PostgresBackend(SearchBackend):
             with self._session_factory() as db:
                 return search_repository.vector_rank(
                     db, qvec, config=self._config(), engine=self.engine, type_filter=type_filter,
-                    filters=filters, allowed_features=allowed_features, limit=limit,
+                    filters=filters, allowed_features=allowed_features,
+                    allowed_ids_by_type=allowed_ids_by_type, limit=limit,
                 )
         except Exception as e:
             logger.warning(f"Semantic ranking unavailable: {e}")

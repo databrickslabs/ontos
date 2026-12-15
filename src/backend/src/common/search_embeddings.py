@@ -51,12 +51,22 @@ class EmbeddingSchemaMismatch(ValueError):
     Not a per-document failure: the embedding cycle stops and retries in the next run."""
 
 
+# Statuses that say nothing about the text: auth, a missing endpoint, a timeout,
+# rate limiting. The worker defers the whole batch on them, with no per-row tries.
+ENDPOINT_UNAVAILABLE_STATUSES = frozenset({401, 403, 404, 408, 429})
+
+
 def is_input_rejection(error: BaseException) -> bool:
     if isinstance(error, EmbeddingInputRejected):
         return True
     status = getattr(error, "status_code", None)
     return (isinstance(status, int) and 400 <= status < 500
-        and status not in (401, 403, 404, 408, 429))
+        and status not in ENDPOINT_UNAVAILABLE_STATUSES)
+
+
+def is_endpoint_unavailable(error: BaseException) -> bool:
+    """Auth, rate limit and the like: the endpoint is unusable right now, whatever the text."""
+    return getattr(error, "status_code", None) in ENDPOINT_UNAVAILABLE_STATUSES
 
 
 @dataclass

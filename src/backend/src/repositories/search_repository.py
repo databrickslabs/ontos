@@ -753,13 +753,17 @@ def bm25_rank(
 
 # --- embeddings (#1060) ------------------------------------------------------
 
-# A row needs (re-)embedding when its content is newer than its embedding, or
-# when the embedding is missing (e.g. the column was re-created) unless the
-# endpoint rejected that exact text before ("rejected:<hash>") or the worker
-# skipped it after its attempts failed (embedding_error set, #1096). A skipped
-# row gets a fresh updated_at only when its content changes.
+# A row needs (re-)embedding when its content is newer than its embedding, when
+# it was embedded (or set aside) under another model than the current one
+# (``embedding_model``, #1096: a model of the same size would otherwise keep the
+# old vectors), or when the embedding is missing (e.g. the column was re-created)
+# unless the endpoint rejected that exact text before ("rejected:<hash>") or the
+# worker skipped it after its attempts failed (embedding_error set, #1096). A
+# skipped row gets a fresh updated_at only when its content changes. Bind
+# ``:emb_model`` to the current model (the embedding endpoint name).
 _PENDING_EMBEDDING = (
     "(embedded_at IS NULL OR embedded_at < updated_at "
+    "OR embedding_model IS DISTINCT FROM :emb_model "
     "OR (embedding IS NULL AND embedding_error IS NULL "
     "    AND COALESCE(embedding_hash, '') NOT LIKE 'rejected:%'))"
 )
@@ -767,9 +771,9 @@ REJECTED_HASH_PREFIX = "rejected:"
 
 
 def claim_pending_embeddings(
-    db: Session, limit: int, lease_seconds: float = 300.0,
+    db: Session, limit: int, lease_seconds: float = 300.0, *, model: str,
 ) -> List[Dict[str, Any]]:
-    """Lease up to ``limit`` pending rows, oldest first, and return them.
+    """Lease up to ``limit`` rows pending for ``model``, oldest first, and return them.
 
     The lease is a timestamp, not a row lock: the caller commits right away and
     calls the endpoint with no transaction open, so writes to those rows never
@@ -784,12 +788,15 @@ def claim_pending_embeddings(
         "WHERE d.id = c.id "
         "RETURNING d.id, d.title, d.description, d.aux_text, d.embedding_hash, d.updated_at, "
         "(d.embedding IS NOT NULL) AS has_embedding"
-    ), {"lim": max(1, int(limit)), "lease": float(lease_seconds)})
+    ), {"lim": max(1, int(limit)), "lease": float(lease_seconds), "emb_model": model})
     return sorted((dict(r._mapping) for r in rows), key=lambda r: (r["updated_at"], r["id"]))
 
 
-def store_embeddings(db: Session, results: Iterable[Dict[str, Any]], engine: SearchEngine) -> int:
-    """Write embedding results ``{id, updated_at, hash, vector?, rejected?, skipped?}``.
+def store_embeddings(
+    db: Session, results: Iterable[Dict[str, Any]], engine: SearchEngine, *, model: str,
+) -> int:
+    """Write embedding results ``{id, updated_at, hash, vector?, rejected?, skipped?}``
+    made with ``model``, which every write records in ``embedding_model``.
 
     - ``vector``: store it.
     - no ``vector``: content unchanged (hash matched), only mark it current.
@@ -803,9 +810,9 @@ def store_embeddings(db: Session, results: Iterable[Dict[str, Any]], engine: Sea
     the number of rows written."""
     n = 0
     vec_type = engine.vec("vector")
-    guard = "WHERE id = :id AND updated_at = :u"
+    guard = ", embedding_model = :m WHERE id = :id AND updated_at = :u"
     for r in results:
-        params = {"id": r["id"], "u": r["updated_at"], "h": r["hash"]}
+        params = {"id": r["id"], "u": r["updated_at"], "h": r["hash"], "m": model}
         if r.get("skipped"):
             sql = ("UPDATE search_documents SET embedding = NULL, embedding_hash = :h, "
                    "embedding_attempts = :a, embedding_error = :e, "
@@ -840,10 +847,11 @@ def release_embedding_claims(db: Session, ids: Iterable[str]) -> None:
                    {"ids": ids})
 
 
-def count_pending_embeddings(db: Session) -> int:
+def count_pending_embeddings(db: Session, *, model: str) -> int:
+    """Rows the worker would still embed (or re-check) for ``model``."""
     return int(db.execute(text(
         f"SELECT count(*) FROM search_documents "
-        f"WHERE {_PENDING_EMBEDDING}")).scalar() or 0)
+        f"WHERE {_PENDING_EMBEDDING}"), {"emb_model": model}).scalar() or 0)
 
 
 def vector_rank(
@@ -855,12 +863,16 @@ def vector_rank(
     type_filter: Optional[str] = None,
     filters: Optional[Dict[str, Optional[str]]] = None,
     allowed_features: Iterable[str],
+    allowed_ids_by_type: Optional[Dict[str, Iterable[str]]] = None,
+    types: Optional[Iterable[str]] = None,
     limit: int = 100,
 ) -> List[tuple[str, float]]:
     """Semantic ranked list ``[(id, cosine similarity)]``, best first, over rows
     that have an embedding. Uses the engine's ANN index (HNSW / lakebase_ann)
     via ``ORDER BY embedding <=> :q LIMIT``; same filters, permissions and
-    disabled types as keyword search. A signal for hybrid fusion (#1061)."""
+    disabled types as keyword search, including the by-id read rules in
+    ``allowed_ids_by_type``, applied before ``LIMIT`` so documents the caller
+    can't read never take a top-N slot. A signal for hybrid fusion (#1061)."""
     if allowed_features is None:
         # None means "no feature filter" in _where: refuse it, so a caller can't skip
         # the permission check by leaving the argument out. Pass [] to match nothing.
@@ -870,7 +882,9 @@ def vector_rank(
     config = config or _default_config()
     limit = max(1, min(limit, 1000))
     disabled, dparams = search_scoring_sql.disabled_where_only(config)
-    where, params = _where(type_filter, filters, allowed_features, disabled)
+    where, params = _where(
+        type_filter, filters, allowed_features, disabled, allowed_ids_by_type, types,
+    )
     cond = "embedding IS NOT NULL"
     where = f"{where} AND {cond}" if where else f" WHERE {cond}"
     dist = f"embedding {engine.vec_op('<=>')} CAST(:qvec AS {engine.vec('vector')})"

@@ -11,13 +11,18 @@ lexically meanwhile.
 
 Per-row isolation (#1096): when a batch call fails, each row is retried alone,
 up to ``MAX_ATTEMPTS`` tries with ``RETRY_BACKOFF_SECONDS`` between them. A row
-that still fails is skipped: marked with its attempt count and the error class
-name (never the endpoint's response or the text), and not retried until its
-content changes. A 4xx is an input rejection: set aside at once, no retry. A
-vector size that doesn't match the column fails the cycle without retry; the
-work waits for the next run. If ``OUTAGE_STREAK`` rows in a row fail with no
-answer in between, the endpoint is treated as down: that streak is not marked
-and the cycle stops.
+that still fails is skipped (marked with its attempt count and the error class
+name, never the endpoint's response or the text, and not retried until its
+content changes), but only once the endpoint has answered after that failure:
+the next row in the batch, or a one-word probe. Until then a failure may be an
+outage, so it isn't held against the row. A 4xx is an input rejection: set
+aside at once, no retry. 401/403/404/408/429 say nothing about the text: the
+batch is deferred at once (left pending, the cycle backs off), with no per-row
+tries. A vector size that doesn't match the column fails the cycle without
+retry; the work waits for the next run.
+
+Rows are pending per embedding model (``embedding_model``): switching
+``SEARCH_EMBEDDING_ENDPOINT`` re-embeds every row, even at the same size.
 """
 from __future__ import annotations
 
@@ -31,6 +36,7 @@ from src.common.search_embeddings import (
     Embedder,
     EmbeddingSchemaMismatch,
     embedding_text,
+    is_endpoint_unavailable,
     is_input_rejection,
     text_hash,
 )
@@ -39,11 +45,14 @@ logger = get_logger(__name__)
 
 MAX_ATTEMPTS = 3
 RETRY_BACKOFF_SECONDS = (1.0, 4.0)  # slept before attempts 2 and 3
-# Deviation from the pure per-row rule (kept by decision, #1096 review): three rows
-# in a row that each fail with no answer in between usually mean the endpoint is down,
-# not the rows. Without this, an outage would mark the whole backlog skipped in one
-# cycle. The streak is left pending and the cycle pauses until the next run.
+# Deviation from the pure per-row rule (kept by decision, #1096 review): failing rows
+# are only skipped once the endpoint answers after them. After ``OUTAGE_STREAK``
+# failures in a row (or at the end of the batch) the worker probes the endpoint
+# with ``PROBE_TEXT``; no answer means it is down, not the rows: the failures stay
+# pending and the cycle pauses until the next run. Without this, an outage would
+# mark the backlog skipped, and a one-row batch (one edit) would be skipped at once.
 OUTAGE_STREAK = 3
+PROBE_TEXT = "search"
 
 
 class EmbeddingWorker:
@@ -96,6 +105,11 @@ class EmbeddingWorker:
         if self._thread is not None:
             self._thread.join(timeout=timeout)
 
+    @property
+    def model(self) -> str:
+        """The model rows are embedded with (the endpoint name); keys the pending queue."""
+        return getattr(self._embedder, "endpoint", "") or ""
+
     def notify(self) -> None:
         """Documents changed: embed them soon (debounced)."""
         self._wake.set()
@@ -115,13 +129,13 @@ class EmbeddingWorker:
         """Process one batch; returns the number of rows handled (0 = nothing pending)."""
         from src.repositories import search_repository as repo
 
+        model = self.model
         with self._session_factory() as db:  # committed: the lease, not a lock, holds the rows
-            rows = repo.claim_pending_embeddings(db, self._batch_size, self._lease)
+            rows = repo.claim_pending_embeddings(db, self._batch_size, self._lease, model=model)
         if not rows:
             return 0
         outage: str | None = None
         try:
-            model = getattr(self._embedder, "endpoint", "") or ""
             texts = {
                 r["id"]: embedding_text(r["title"], r["description"], r["aux_text"])
                 for r in rows
@@ -132,6 +146,8 @@ class EmbeddingWorker:
                 res = {"id": r["id"], "updated_at": r["updated_at"], "hash": hashes[r["id"]]}
                 if r["has_embedding"] and r["embedding_hash"] == res["hash"]:
                     results.append(res)                    # unchanged: mark current
+                elif r["embedding_hash"] == repo.REJECTED_HASH_PREFIX + res["hash"]:
+                    results.append({**res, "rejected": True})  # same text, same model: still out
                 elif not texts[r["id"]].strip():
                     results.append({**res, "rejected": True})  # nothing to embed
                 else:
@@ -141,16 +157,19 @@ class EmbeddingWorker:
                     vectors = self._call([texts[res["id"]] for res in todo])
                 except EmbeddingSchemaMismatch:
                     raise
-                except Exception:
-                    # One call failed: find out row by row which text(s) it is.
-                    alone, outage = self._embed_alone(todo, texts)
-                    results.extend(alone)
+                except Exception as e:
+                    if is_endpoint_unavailable(e):
+                        outage = _unavailable(e)           # nothing to do with the texts
+                    else:
+                        # One call failed: find out row by row which text(s) it is.
+                        alone, outage = self._embed_alone(todo, texts)
+                        results.extend(alone)
                 else:
                     results.extend(
                         {**res, "vector": vec} for res, vec in zip(todo, vectors, strict=True)
                     )
             with self._session_factory() as db:
-                repo.store_embeddings(db, results, self._engine)
+                repo.store_embeddings(db, results, self._engine, model=model)
         finally:
             with self._session_factory() as db:
                 repo.release_embedding_claims(db, [r["id"] for r in rows])
@@ -189,30 +208,54 @@ class EmbeddingWorker:
     def _embed_alone(
         self, todo: list[dict[str, Any]], texts: dict[str, str],
     ) -> tuple[list[dict[str, Any]], str | None]:
-        """Each row on its own. Returns ``(results, outage_message)``. A row that
-        exhausts its attempts is skipped, unless ``OUTAGE_STREAK`` skips come in a
-        row with no answer between: then the endpoint is down, not the rows. That
-        streak is dropped (left pending) and the rest of the batch isn't processed."""
+        """Each row on its own. Returns ``(results, outage_message)``.
+
+        A row that exhausts its attempts is held back until the endpoint answers
+        after it (the next row, or ``PROBE_TEXT`` after ``OUTAGE_STREAK`` failures
+        or at the end of the batch); then it is skipped. If the probe gets no
+        answer, the endpoint is down: the held rows stay pending and the rest of
+        the batch isn't processed. 401/403/404/408/429 stop at once the same way."""
         out: list[dict[str, Any]] = []
-        streak: list[dict[str, Any]] = []
+        held: list[dict[str, Any]] = []
         for res in todo:
             done = self._embed_row(res, texts[res["id"]])
-            if done.get("skipped"):
-                streak.append(done)
-                if len(streak) >= OUTAGE_STREAK:
-                    return out, (
-                        f"embedding endpoint unavailable: {OUTAGE_STREAK} documents failed in a row "
-                        f"({done['reason']}); the rest stay pending for the next run"
-                    )
-            else:
-                out.extend(streak)
-                streak = []
+            if done.get("unavailable"):
+                return out, done["reason"]
+            if not done.get("skipped"):
+                out.extend(held)        # the endpoint answered after them: their own failures
+                held = []
                 out.append(done)
-        out.extend(streak)
+                continue
+            held.append(done)
+            if len(held) >= OUTAGE_STREAK:
+                down = self._probe(len(held))
+                if down:
+                    return out, down
+                out.extend(held)
+                held = []
+        if held:
+            down = self._probe(len(held))
+            if down:
+                return out, down
+            out.extend(held)
         return out, None
 
+    def _probe(self, failed: int) -> str | None:
+        """None when the endpoint answers a trivial text, else the outage message."""
+        try:
+            self._call([PROBE_TEXT])
+        except EmbeddingSchemaMismatch:
+            raise
+        except Exception as e:
+            return (
+                f"embedding endpoint unavailable ({type(e).__name__}): {failed} document(s) "
+                "failed and a probe got no answer; they stay pending for the next run"
+            )
+        return None
+
     def _embed_row(self, res: dict[str, Any], text: str) -> dict[str, Any]:
-        """One row: up to ``MAX_ATTEMPTS`` tries. A 4xx sets the row aside at once."""
+        """One row: up to ``MAX_ATTEMPTS`` tries. A 4xx sets the row aside at once;
+        401/403/404/408/429 return ``unavailable`` at once (not the row's fault)."""
         reason = "Error"
         for attempt in range(1, MAX_ATTEMPTS + 1):
             try:
@@ -220,6 +263,8 @@ class EmbeddingWorker:
             except EmbeddingSchemaMismatch:
                 raise
             except Exception as e:
+                if is_endpoint_unavailable(e):
+                    return {**res, "unavailable": True, "reason": _unavailable(e)}
                 if is_input_rejection(e):
                     logger.warning(f"Search embedding: endpoint rejected a document, skipping it: {e}")
                     return {**res, "rejected": True}
@@ -232,7 +277,8 @@ class EmbeddingWorker:
             else:
                 return {**res, "vector": vector}
         logger.warning(
-            f"Search embedding: skipping a document after {MAX_ATTEMPTS} failed attempts ({reason})"
+            f"Search embedding: a document failed {MAX_ATTEMPTS} attempts ({reason}); "
+            "skipping it once the endpoint answers"
         )
         return {**res, "skipped": True, "reason": reason, "attempts": MAX_ATTEMPTS}
 
@@ -277,3 +323,10 @@ class EmbeddingWorker:
                 logger.warning(f"Search embedding batch failed (retrying in {backoff:.0f}s): {e}")
                 self._stop.wait(backoff)
                 self._wake.set()
+
+
+def _unavailable(error: BaseException) -> str:
+    return (
+        f"embedding endpoint unavailable (HTTP {getattr(error, 'status_code', '?')}, "
+        f"{type(error).__name__}); the batch stays pending for the next run"
+    )

@@ -130,6 +130,28 @@ def setup_test_database(temp_audit_log_dir): # Add temp_audit_log_dir dependency
 
 
 @pytest.fixture(autouse=True)
+def _own_search_lock_keys(monkeypatch):
+    """The search index and reconcile advisory locks are database-wide, so under xdist
+    a test holding one on a worker (or a reconcile in another schema) would stall or
+    skip another worker's test. Each test gets its own keys, read by the app code at
+    call time. ``search_lock_keys`` hands them to a test that loads its own copy of a
+    job module (the reindex job)."""
+    import uuid
+
+    from src.repositories import search_engine, search_repository
+
+    base = 0x5EA0_0000_0000 + (uuid.uuid4().int % 0x1_0000_0000) * 2
+    monkeypatch.setattr(search_engine, "SEARCH_INDEX_LOCK_KEY", base)
+    monkeypatch.setattr(search_repository, "RECONCILE_LOCK_KEY", base + 1)
+    return {"index": base, "reconcile": base + 1}
+
+
+@pytest.fixture()
+def search_lock_keys(_own_search_lock_keys):
+    return _own_search_lock_keys
+
+
+@pytest.fixture(autouse=True)
 def _fresh_lifecycle_cache():
     """The lifecycle service caches the stage groups per process: a group another
     test stored (and rolled back) must not leak into the next test."""

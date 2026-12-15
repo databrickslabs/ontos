@@ -186,6 +186,47 @@ def test_mcp_search_parity(seeded, variant, query):
 
 
 @pytest.mark.parametrize("variant", list(VARIANTS))
+@pytest.mark.parametrize("query", QUERIES + ["*"])
+def test_facet_parity(seeded, variant, query):
+    """Both backends count facets over the matched rows (all pages), not over
+    every filtered candidate, so the same query gives the same counts."""
+    config = VARIANTS[variant]
+    mem = search_scoring.search_index(_memory_items(config), query, config, limit=2)
+    pg = repo.search(seeded, query, config=config, limit=2)
+    assert pg["facets"] == mem["facets"], f"{variant} / {query!r}"
+    if pg["facets"]:
+        assert sum(pg["facets"]["type"].values()) == pg["total_count"]
+
+
+def test_facet_parity_with_filters(seeded):
+    config = VARIANTS["shipped"]
+    kw = dict(type_filter="data-product", filters={"status": "active"}, limit=1)
+    mem = search_scoring.search_index(_memory_items(config), "customer", config, **kw)
+    pg = repo.search(seeded, "customer", config=config, **kw)
+    assert pg["facets"] == mem["facets"] == {
+        "type": {"data-product": 2}, "status": {"active": 2},
+        "domain": {"Customer": 2}, "owner": {"Retention Analytics": 1, "CRM Team": 1},
+        "tags": {"customer": 1, "customer/retention": 1, "ml": 1},
+    }
+
+
+def test_failed_scored_search_raises_its_own_error(seeded, monkeypatch):
+    """A failing statement inside a scored search surfaces its own error, not an
+    InFailedSqlTransaction from cleaning up the temp table."""
+    def boom(db, *a, **k):
+        db.execute(text("SELECT 1 / 0"))
+    monkeypatch.setattr(repo, "_facets", boom)
+    with pytest.raises(Exception) as exc:
+        repo.search(seeded, "customer", config=VARIANTS["shipped"], limit=5)
+    assert "division by zero" in str(exc.value)
+    assert "InFailedSqlTransaction" not in repr(exc.value)
+    seeded.rollback()
+    # The session is usable again and the temp table is gone with the rollback.
+    monkeypatch.undo()
+    assert repo.search(seeded, "zzz-no-match", config=VARIANTS["shipped"])["total_count"] == 0
+
+
+@pytest.mark.parametrize("variant", list(VARIANTS))
 @pytest.mark.parametrize("query", ["customer", "sales orders", "churn"])
 def test_pagination_parity(seeded, variant, query):
     config = VARIANTS[variant]
@@ -267,3 +308,22 @@ def test_title_desc_prefix_titles_match_memory(seeded):
     pg = [i.id for i in repo.search_index_items(seeded, "orders", config=config)]
     assert pg == mem
     assert pg.index("product::20") < pg.index("product::21") < pg.index("product::22")
+
+
+def test_tied_tag_facets_keep_the_same_top_tags_on_both_backends(seeded):
+    """Tags tied on count are cut at top_tags by code point on both backends, not by
+    the database collation (which puts 'alpha' before 'Beta')."""
+    tagged = [
+        _item(f"product::t{i}", "data-product", "data-products", f"Tagged {i}", "tie probe",
+              tags=["Zeta", "Beta", "alpha", "beta", "_x", "Alpha", "eta", "Gamma",
+                    "delta", "Delta", "omega", "Omega"])
+        for i in range(2)
+    ]
+    repo.upsert_documents(seeded, tagged)
+    seeded.flush()
+    config = VARIANTS["shipped"]
+    items = _memory_items(config) + tagged
+    for query in ("tagged", "*"):
+        mem = search_scoring.search_index(items, query, config, type_filter="data-product", limit=5)
+        pg = repo.search(seeded, query, config=config, type_filter="data-product", limit=5)
+        assert list(pg["facets"]["tags"].items()) == list(mem["facets"]["tags"].items()), query

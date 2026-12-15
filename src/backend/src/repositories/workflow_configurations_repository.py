@@ -107,7 +107,8 @@ class WorkflowConfigurationRepository(CRUDBase[WorkflowConfigurationDb, Workflow
         (0: no row yet). Returns the new version, or None when it differs (a stale save).
         One conditional UPDATE, so two saves at the same version can't both win.
         ``expected_version=None`` (a client that sent no version) skips the check: the
-        save always goes through and bumps the stored version."""
+        save always goes through (last write wins) and bumps the stored version. The
+        Settings dialog always sends the version; see ``WorkflowConfigurationSave``."""
         if expected_version is None:
             if self.get_by_workflow_id(db, workflow_id=workflow_id) is None:
                 db.add(self.model(
@@ -115,13 +116,18 @@ class WorkflowConfigurationRepository(CRUDBase[WorkflowConfigurationDb, Workflow
                 ))
                 db.flush()
                 return 1
-            db.execute(
+            # RETURNING the bumped version: a row already loaded in this session still
+            # holds the old one (the UPDATE doesn't synchronize the session), and a
+            # failed push restores from exactly this version.
+            new_version = db.execute(
                 update(self.model)
                 .where(self.model.workflow_id == workflow_id)
                 .values(configuration=json.dumps(configuration), version=self.model.version + 1)
+                .returning(self.model.version)
                 .execution_options(synchronize_session=False)
-            )
-            return self.get_version(db, workflow_id=workflow_id)
+            ).scalar_one_or_none()
+            self._expire_loaded(db, workflow_id)
+            return int(new_version) if new_version is not None else None
         if expected_version == 0:
             if self.get_by_workflow_id(db, workflow_id=workflow_id) is not None:
                 return None
@@ -136,7 +142,15 @@ class WorkflowConfigurationRepository(CRUDBase[WorkflowConfigurationDb, Workflow
             .values(configuration=json.dumps(configuration), version=expected_version + 1)
             .execution_options(synchronize_session=False)
         )
+        self._expire_loaded(db, workflow_id)
         return expected_version + 1 if result.rowcount == 1 else None
+
+    def _expire_loaded(self, db: Session, workflow_id: str) -> None:
+        """Expire this workflow's row if the session holds it, so the next read sees
+        what a bulk UPDATE (``synchronize_session=False``) wrote."""
+        for obj in list(db.identity_map.values()):
+            if isinstance(obj, self.model) and obj.workflow_id == workflow_id:
+                db.expire(obj)
 
     def restore(
         self, db: Session, *, workflow_id: str, from_version: int,
@@ -159,6 +173,7 @@ class WorkflowConfigurationRepository(CRUDBase[WorkflowConfigurationDb, Workflow
                 .values(configuration=previous_configuration, version=previous_version)
                 .execution_options(synchronize_session=False)
             )
+        self._expire_loaded(db, workflow_id)
         return result.rowcount == 1
 
     def get_version(self, db: Session, *, workflow_id: str) -> int:

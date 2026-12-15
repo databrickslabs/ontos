@@ -44,6 +44,13 @@ def _env(url):
     return factory, schema, engine, teardown
 
 
+@pytest.fixture(autouse=True)
+def _job_uses_the_test_lock_key(monkeypatch, search_lock_keys):
+    """The job loads its own copy of the key; it shares the app's per-test key
+    (conftest), as it shares 866002 in production."""
+    monkeypatch.setattr(job, "SEARCH_INDEX_LOCK_KEY", search_lock_keys["index"])
+
+
 @pytest.fixture()
 def pg():
     if not _PG_URL:

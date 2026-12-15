@@ -51,13 +51,39 @@ def test_group_refinement_compiles_to_groups_without_directory():
     assert {e.principal for e in plan.entitlements} == {"group:g1", "group:g2"}
 
 
-def test_everyone_maps_to_account_users_and_empty_audience_grants_nothing():
+def test_no_assignee_and_empty_audience_grant_nothing():
     audiences = {AUD: odrl.CollectionDef(AUD, "Empty")}
     plan = _compile(_policy({"permission": [
         {"target": "uc:main", "action": "ontos:browse"},
         {"target": "uc:hr", "action": "read", "assignee": AUD}]}), audiences=audiences)
-    grants = uc.build_grants(plan)
-    assert _keys(grants) == {("account users", "catalog", "main", "BROWSE")}
+    assert uc.build_grants(plan) == []
+    assert [(i.severity, i.code) for i in plan.issues] == [("warning", "assignee_missing"), ("info", "no_principals")]
+
+
+def test_permission_without_assignee_grants_nobody():
+    plan = _compile(_policy({"permission": [{"target": "uc:main.sales.orders", "action": "read"}]}))
+    assert plan.entitlements == []
+    assert [(i.severity, i.code) for i in plan.issues] == [("warning", "assignee_missing")]
+
+
+def test_prohibition_without_assignee_is_an_error_and_denies_nothing():
+    plan = _compile(_policy({
+        "permission": [{"target": "uc:main.sales.orders", "action": "read", "assignee": "group:analysts"}],
+        "prohibition": [{"target": "uc:main.sales.orders", "action": "read"}]}))
+    assert [e.principal for e in plan.entitlements] == ["group:analysts"]
+    assert [(i.severity, i.code) for i in plan.issues] == [("error", "prohibition_no_assignee")]
+    assert plan.has_errors
+
+
+def test_unbound_offer_prohibition_does_not_block_non_holders_at_compile():
+    # Unassigned Offer terms bind consumers through their Agreements only (offer_term), never at compile.
+    offer = PolicyInput(doc={"uid": "urn:ontos:policy:o", "type": "Offer", "conflict": "prohibit",
+                             "prohibition": [{"target": "uc:main.sales.pii", "action": "use", "assigner": "user:o@x.com"}]},
+                        id="o", name="Offer", version="1.0.0")
+    other = _policy({"permission": [{"target": "uc:main.sales.pii", "action": "read", "assignee": "group:g"}]})
+    plan = _compile(offer, other)
+    assert {e.principal for e in plan.entitlements} == {"group:g"} and not plan.has_errors
+    assert "offer_term" in [i.code for i in plan.issues]
 
 
 def test_explicit_everyone_assignee_is_the_everyone_sentinel_not_a_group():

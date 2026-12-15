@@ -67,6 +67,8 @@ import {
 } from '@/components/concepts/request-concept-action-dialog';
 import { ConceptSummaryPanel } from '@/components/concepts/concept-summary-panel';
 import { CommentSidebar } from '@/components/comments';
+import ErwinSourceBadge from '@/components/model-import/erwin-source-badge';
+import { erwinModelId } from '@/lib/erwin-source';
 
 // Bound list-like sections to ~10 rows of vertical real-estate via internal
 // scrolling, so the page stays compact regardless of how many relations or
@@ -1000,6 +1002,16 @@ export default function ConceptDetailView() {
                 </dt>
                 <dd className="font-medium text-right truncate">
                   {concept.source_file}
+                </dd>
+              </div>
+            )}
+            {erwinModelId(concept.source_id) && (
+              <div className="flex justify-between gap-3 py-1.5">
+                <dt className="text-muted-foreground">
+                  {t('model-import:provenance.label', 'Source')}
+                </dt>
+                <dd className="text-right">
+                  <ErwinSourceBadge sourceId={concept.source_id!} />
                 </dd>
               </div>
             )}

@@ -1,0 +1,1119 @@
+[
+ {
+  "Version": "1.0",
+  "Encoding": "UTF-8",
+  "Description": "JSON Object : This is Erwin Generated JSON File.This file is having all the object related information."
+ },
+ {
+  "O_Id": "1092616254",
+  "O_Type": "1073741828",
+  "Parent_Id": "1073741927",
+  "Name": "Domain.Logical.Use For",
+  "Properties": {
+   "1073742126": [
+    "Domain.Logical.Use For",
+    "kString"
+   ],
+   "1073742128": [
+    "{0F0F0F0F-0000-4000-8000-001092616254}+00000000",
+    "kLongId"
+   ],
+   "1073742225": [
+    "2",
+    "kInteger"
+   ],
+   "1075859045": [
+    "1075838983",
+    "kShortId"
+   ]
+  }
+ },
+ {
+  "O_Id": "1092616233",
+  "O_Type": "1073741828",
+  "Parent_Id": "1073741927",
+  "Name": "Entity.Logical.Is Ref Data Entity",
+  "Properties": {
+   "1073742126": [
+    "Entity.Logical.Is Ref Data Entity",
+    "kString"
+   ],
+   "1073742128": [
+    "{0F0F0F0F-0000-4000-8000-001092616233}+00000000",
+    "kLongId"
+   ],
+   "1073742225": [
+    "2",
+    "kInteger"
+   ],
+   "1075859045": [
+    "1075838979",
+    "kShortId"
+   ],
+   "1075859044": [
+    "0",
+    "kUnknown"
+   ]
+  }
+ },
+ {
+  "O_Id": "1092616213",
+  "O_Type": "1073741828",
+  "Parent_Id": "1073741927",
+  "Name": "Attribute.Logical.Attribute Source",
+  "Properties": {
+   "1073742126": [
+    "Attribute.Logical.Attribute Source",
+    "kString"
+   ],
+   "1073742128": [
+    "{0F0F0F0F-0000-4000-8000-001092616213}+00000000",
+    "kLongId"
+   ],
+   "1073742225": [
+    "2",
+    "kInteger"
+   ],
+   "1075859045": [
+    "1075838981",
+    "kShortId"
+   ]
+  }
+ },
+ {
+  "O_Id": "1092616206",
+  "O_Type": "1073741828",
+  "Parent_Id": "1073741927",
+  "Name": "Relationship.Logical.Notes",
+  "Properties": {
+   "1073742126": [
+    "Relationship.Logical.Notes",
+    "kString"
+   ],
+   "1073742128": [
+    "{0F0F0F0F-0000-4000-8000-001092616206}+00000000",
+    "kLongId"
+   ],
+   "1073742225": [
+    "2",
+    "kInteger"
+   ],
+   "1075859045": [
+    "1075839016",
+    "kShortId"
+   ]
+  }
+ },
+ {
+  "O_Id": "1092616197",
+  "O_Type": "1073741828",
+  "Parent_Id": "1073741927",
+  "Name": "Entity.Logical.Notes",
+  "Properties": {
+   "1073742126": [
+    "Entity.Logical.Notes",
+    "kString"
+   ],
+   "1073742128": [
+    "{0F0F0F0F-0000-4000-8000-001092616197}+00000000",
+    "kLongId"
+   ],
+   "1073742225": [
+    "2",
+    "kInteger"
+   ],
+   "1075859045": [
+    "1075838979",
+    "kShortId"
+   ]
+  }
+ },
+ {
+  "O_Id": "600",
+  "O_Type": "1090519053",
+  "Parent_Id": "1",
+  "Name": "Diagram_Proxy_Object_600",
+  "Properties": {
+   "1073742126": [
+    "Diagram_Proxy_Object_600",
+    "kString"
+   ],
+   "1090529155": [
+    "-1357.-171",
+    "kPoint"
+   ]
+  }
+ },
+ {
+  "O_Id": "501",
+  "O_Type": "1075839014",
+  "Parent_Id": "1",
+  "Name": "Organisations",
+  "Properties": {
+   "1073742126": [
+    "Organisations",
+    "kString"
+   ],
+   "1073742128": [
+    "{0F0F0F0F-0000-4000-8000-000000000501}+00000000",
+    "kLongId"
+   ],
+   "1073742125": [
+    "Employing organisations.",
+    "kString"
+   ],
+   "1075851285": [
+    "100",
+    "kShortIdVector"
+   ]
+  }
+ },
+ {
+  "O_Id": "500",
+  "O_Type": "1075839014",
+  "Parent_Id": "1",
+  "Name": "People",
+  "Properties": {
+   "1073742126": [
+    "People",
+    "kString"
+   ],
+   "1073742128": [
+    "{0F0F0F0F-0000-4000-8000-000000000500}+00000000",
+    "kLongId"
+   ],
+   "1073742125": [
+    "People and their employments.",
+    "kString"
+   ],
+   "1075851285": [
+    "200, 300, 400",
+    "kShortIdVector"
+   ]
+  }
+ },
+ {
+  "O_Id": "401",
+  "O_Type": "1075839016",
+  "Parent_Id": "1",
+  "Name": "R/2",
+  "Properties": {
+   "1073742126": [
+    "R/2",
+    "kString"
+   ],
+   "1073742128": [
+    "{0F0F0F0F-0000-4000-8000-000000000401}+00000000",
+    "kLongId"
+   ],
+   "1075848978": [
+    "7",
+    "kInteger"
+   ],
+   "1075849062": [
+    "100",
+    "kInteger"
+   ],
+   "1075849159": [
+    "-1",
+    "kInteger"
+   ],
+   "1075849165": [
+    "310",
+    "kShortId"
+   ],
+   "1075849705": [
+    "Organisation employs Employment",
+    "kString"
+   ],
+   "1075849763": [
+    "100",
+    "kShortId"
+   ],
+   "1075849764": [
+    "300",
+    "kShortId"
+   ]
+  }
+ },
+ {
+  "O_Id": "400",
+  "O_Type": "1075839016",
+  "Parent_Id": "1",
+  "Name": "R/1",
+  "Properties": {
+   "1073742126": [
+    "R/1",
+    "kString"
+   ],
+   "1073742128": [
+    "{0F0F0F0F-0000-4000-8000-000000000400}+00000000",
+    "kLongId"
+   ],
+   "1075848978": [
+    "2",
+    "kInteger"
+   ],
+   "1075849062": [
+    "101",
+    "kInteger"
+   ],
+   "1075849159": [
+    "-2",
+    "kInteger"
+   ],
+   "1075849165": [
+    "308",
+    "kShortId"
+   ],
+   "1075849705": [
+    "Person holds Employment",
+    "kString"
+   ],
+   "1075849763": [
+    "200",
+    "kShortId"
+   ],
+   "1075849764": [
+    "300",
+    "kShortId"
+   ],
+   "1092616206": [
+    "A person can hold several employments over time.",
+    "kString"
+   ]
+  }
+ },
+ {
+  "O_Id": "311",
+  "O_Type": "1075838986",
+  "Parent_Id": "310",
+  "Name": "Organisation Identifier",
+  "Properties": {
+   "1073742128": [
+    "{0F0F0F0F-0000-4000-8000-000000000311}+00000000",
+    "kLongId"
+   ],
+   "1075849017": [
+    "303",
+    "kShortId"
+   ],
+   "1075849018": [
+    "ASC",
+    "kString"
+   ]
+  }
+ },
+ {
+  "O_Id": "310",
+  "O_Type": "1075838985",
+  "Parent_Id": "300",
+  "Name": "XIF2Employment",
+  "Properties": {
+   "1073742126": [
+    "XIF2Employment",
+    "kString"
+   ],
+   "1073742128": [
+    "{0F0F0F0F-0000-4000-8000-000000000310}+00000000",
+    "kLongId"
+   ],
+   "1075849004": [
+    "IF2",
+    "kString"
+   ],
+   "1075850196": [
+    "311",
+    "kShortIdVector"
+   ],
+   "1075849013": [
+    "401",
+    "kShortId"
+   ]
+  }
+ },
+ {
+  "O_Id": "309",
+  "O_Type": "1075838986",
+  "Parent_Id": "308",
+  "Name": "Person Identifier",
+  "Properties": {
+   "1073742128": [
+    "{0F0F0F0F-0000-4000-8000-000000000309}+00000000",
+    "kLongId"
+   ],
+   "1075849017": [
+    "301",
+    "kShortId"
+   ],
+   "1075849018": [
+    "ASC",
+    "kString"
+   ]
+  }
+ },
+ {
+  "O_Id": "308",
+  "O_Type": "1075838985",
+  "Parent_Id": "300",
+  "Name": "XIF1Employment",
+  "Properties": {
+   "1073742126": [
+    "XIF1Employment",
+    "kString"
+   ],
+   "1073742128": [
+    "{0F0F0F0F-0000-4000-8000-000000000308}+00000000",
+    "kLongId"
+   ],
+   "1075849004": [
+    "IF1",
+    "kString"
+   ],
+   "1075850196": [
+    "309",
+    "kShortIdVector"
+   ],
+   "1075849013": [
+    "400",
+    "kShortId"
+   ]
+  }
+ },
+ {
+  "O_Id": "307",
+  "O_Type": "1075838986",
+  "Parent_Id": "305",
+  "Name": "Employment Number",
+  "Properties": {
+   "1073742128": [
+    "{0F0F0F0F-0000-4000-8000-000000000307}+00000000",
+    "kLongId"
+   ],
+   "1075849017": [
+    "302",
+    "kShortId"
+   ],
+   "1075849018": [
+    "ASC",
+    "kString"
+   ]
+  }
+ },
+ {
+  "O_Id": "306",
+  "O_Type": "1075838986",
+  "Parent_Id": "305",
+  "Name": "Person Identifier",
+  "Properties": {
+   "1073742128": [
+    "{0F0F0F0F-0000-4000-8000-000000000306}+00000000",
+    "kLongId"
+   ],
+   "1075849017": [
+    "301",
+    "kShortId"
+   ],
+   "1075849018": [
+    "ASC",
+    "kString"
+   ]
+  }
+ },
+ {
+  "O_Id": "305",
+  "O_Type": "1075838985",
+  "Parent_Id": "300",
+  "Name": "XPKEmployment",
+  "Properties": {
+   "1073742126": [
+    "XPKEmployment",
+    "kString"
+   ],
+   "1073742128": [
+    "{0F0F0F0F-0000-4000-8000-000000000305}+00000000",
+    "kLongId"
+   ],
+   "1075849004": [
+    "PK",
+    "kString"
+   ],
+   "1075850196": [
+    "306, 307",
+    "kShortIdVector"
+   ]
+  }
+ },
+ {
+  "O_Id": "304",
+  "O_Type": "1075838981",
+  "Parent_Id": "300",
+  "Name": "Employment Start Date",
+  "Properties": {
+   "1073742126": [
+    "Employment Start Date",
+    "kString"
+   ],
+   "1073742128": [
+    "{0F0F0F0F-0000-4000-8000-000000000304}+00000000",
+    "kLongId"
+   ],
+   "1075848978": [
+    "100",
+    "kInteger"
+   ],
+   "1075849662": [
+    "false",
+    "kBoolean"
+   ],
+   "1075849663": [
+    "true",
+    "kBoolean"
+   ],
+   "1073742125": [
+    "First day of employment.",
+    "kString"
+   ],
+   "1075849452": [
+    "14",
+    "kShortId"
+   ]
+  }
+ },
+ {
+  "O_Id": "303",
+  "O_Type": "1075838981",
+  "Parent_Id": "300",
+  "Name": "Organisation Identifier",
+  "Properties": {
+   "1073742128": [
+    "{0F0F0F0F-0000-4000-8000-000000000303}+00000000",
+    "kLongId"
+   ],
+   "1075848978": [
+    "100",
+    "kInteger"
+   ],
+   "1075849662": [
+    "false",
+    "kBoolean"
+   ],
+   "1075849663": [
+    "true",
+    "kBoolean"
+   ],
+   "1075849452": [
+    "13",
+    "kShortId"
+   ],
+   "1075849136": [
+    "101",
+    "kShortId"
+   ],
+   "1075849137": [
+    "401",
+    "kShortId"
+   ]
+  }
+ },
+ {
+  "O_Id": "302",
+  "O_Type": "1075838981",
+  "Parent_Id": "300",
+  "Name": "Employment Number",
+  "Properties": {
+   "1073742126": [
+    "Employment Number",
+    "kString"
+   ],
+   "1073742128": [
+    "{0F0F0F0F-0000-4000-8000-000000000302}+00000000",
+    "kLongId"
+   ],
+   "1075848978": [
+    "0",
+    "kInteger"
+   ],
+   "1075849662": [
+    "false",
+    "kBoolean"
+   ],
+   "1075849663": [
+    "true",
+    "kBoolean"
+   ],
+   "1073742125": [
+    "Sequence of the person's employments.",
+    "kString"
+   ],
+   "1075849452": [
+    "12",
+    "kShortId"
+   ]
+  }
+ },
+ {
+  "O_Id": "301",
+  "O_Type": "1075838981",
+  "Parent_Id": "300",
+  "Name": "Person Identifier",
+  "Properties": {
+   "1073742128": [
+    "{0F0F0F0F-0000-4000-8000-000000000301}+00000000",
+    "kLongId"
+   ],
+   "1075848978": [
+    "0",
+    "kInteger"
+   ],
+   "1075849662": [
+    "false",
+    "kBoolean"
+   ],
+   "1075849663": [
+    "true",
+    "kBoolean"
+   ],
+   "1075849136": [
+    "201",
+    "kShortId"
+   ],
+   "1075849137": [
+    "400",
+    "kShortId"
+   ]
+  }
+ },
+ {
+  "O_Id": "300",
+  "O_Type": "1075838979",
+  "Parent_Id": "1",
+  "Name": "Employment",
+  "Properties": {
+   "1073742126": [
+    "Employment",
+    "kString"
+   ],
+   "1073742128": [
+    "{0F0F0F0F-0000-4000-8000-000000000300}+00000000",
+    "kLongId"
+   ],
+   "1073742125": [
+    "A contract of employment between a person and an organisation.",
+    "kString"
+   ],
+   "1075848978": [
+    "1",
+    "kInteger"
+   ],
+   "1075850197": [
+    "301, 302, 303, 304",
+    "kShortIdVector"
+   ]
+  }
+ },
+ {
+  "O_Id": "205",
+  "O_Type": "1075838986",
+  "Parent_Id": "204",
+  "Name": "Person Identifier",
+  "Properties": {
+   "1073742128": [
+    "{0F0F0F0F-0000-4000-8000-000000000205}+00000000",
+    "kLongId"
+   ],
+   "1075849017": [
+    "201",
+    "kShortId"
+   ],
+   "1075849018": [
+    "ASC",
+    "kString"
+   ]
+  }
+ },
+ {
+  "O_Id": "204",
+  "O_Type": "1075838985",
+  "Parent_Id": "200",
+  "Name": "XPKPerson",
+  "Properties": {
+   "1073742126": [
+    "XPKPerson",
+    "kString"
+   ],
+   "1073742128": [
+    "{0F0F0F0F-0000-4000-8000-000000000204}+00000000",
+    "kLongId"
+   ],
+   "1075849004": [
+    "PK",
+    "kString"
+   ],
+   "1075850196": [
+    "205",
+    "kShortIdVector"
+   ]
+  }
+ },
+ {
+  "O_Id": "203",
+  "O_Type": "1075838981",
+  "Parent_Id": "200",
+  "Name": "Person Date Of Birth",
+  "Properties": {
+   "1073742126": [
+    "Person Date Of Birth",
+    "kString"
+   ],
+   "1073742128": [
+    "{0F0F0F0F-0000-4000-8000-000000000203}+00000000",
+    "kLongId"
+   ],
+   "1075848978": [
+    "100",
+    "kInteger"
+   ],
+   "1075849662": [
+    "false",
+    "kBoolean"
+   ],
+   "1075849663": [
+    "true",
+    "kBoolean"
+   ],
+   "1075849452": [
+    "14",
+    "kShortId"
+   ]
+  }
+ },
+ {
+  "O_Id": "202",
+  "O_Type": "1075838981",
+  "Parent_Id": "200",
+  "Name": "Person Full Name",
+  "Properties": {
+   "1073742126": [
+    "Person Full Name",
+    "kString"
+   ],
+   "1073742128": [
+    "{0F0F0F0F-0000-4000-8000-000000000202}+00000000",
+    "kLongId"
+   ],
+   "1075848978": [
+    "100",
+    "kInteger"
+   ],
+   "1075849662": [
+    "false",
+    "kBoolean"
+   ],
+   "1075849663": [
+    "true",
+    "kBoolean"
+   ],
+   "1073742125": [
+    "Name as recorded.",
+    "kString"
+   ],
+   "1075849452": [
+    "12",
+    "kShortId"
+   ],
+   "1075849062": [
+    "1",
+    "kInteger"
+   ]
+  }
+ },
+ {
+  "O_Id": "201",
+  "O_Type": "1075838981",
+  "Parent_Id": "200",
+  "Name": "Person Identifier",
+  "Properties": {
+   "1073742126": [
+    "Person Identifier",
+    "kString"
+   ],
+   "1073742128": [
+    "{0F0F0F0F-0000-4000-8000-000000000201}+00000000",
+    "kLongId"
+   ],
+   "1075848978": [
+    "0",
+    "kInteger"
+   ],
+   "1075849662": [
+    "false",
+    "kBoolean"
+   ],
+   "1075849663": [
+    "true",
+    "kBoolean"
+   ],
+   "1073742125": [
+    "Unique identifier of the person.",
+    "kString"
+   ],
+   "1075849452": [
+    "13",
+    "kShortId"
+   ],
+   "1092616213": [
+    "HR system",
+    "kString"
+   ]
+  }
+ },
+ {
+  "O_Id": "200",
+  "O_Type": "1075838979",
+  "Parent_Id": "1",
+  "Name": "Person",
+  "Properties": {
+   "1073742126": [
+    "Person",
+    "kString"
+   ],
+   "1073742128": [
+    "{0F0F0F0F-0000-4000-8000-000000000200}+00000000",
+    "kLongId"
+   ],
+   "1073742125": [
+    "An individual known to the organisation.",
+    "kString"
+   ],
+   "1075848978": [
+    "1",
+    "kInteger"
+   ],
+   "1075850197": [
+    "201, 202, 203",
+    "kShortIdVector"
+   ],
+   "1092616197": [
+    "Covers employees and applicants.",
+    "kString"
+   ]
+  }
+ },
+ {
+  "O_Id": "104",
+  "O_Type": "1075838986",
+  "Parent_Id": "103",
+  "Name": "Organisation Identifier",
+  "Properties": {
+   "1073742128": [
+    "{0F0F0F0F-0000-4000-8000-000000000104}+00000000",
+    "kLongId"
+   ],
+   "1075849017": [
+    "101",
+    "kShortId"
+   ],
+   "1075849018": [
+    "ASC",
+    "kString"
+   ]
+  }
+ },
+ {
+  "O_Id": "103",
+  "O_Type": "1075838985",
+  "Parent_Id": "100",
+  "Name": "XPKOrganisation",
+  "Properties": {
+   "1073742126": [
+    "XPKOrganisation",
+    "kString"
+   ],
+   "1073742128": [
+    "{0F0F0F0F-0000-4000-8000-000000000103}+00000000",
+    "kLongId"
+   ],
+   "1075849004": [
+    "PK",
+    "kString"
+   ],
+   "1075850196": [
+    "104",
+    "kShortIdVector"
+   ]
+  }
+ },
+ {
+  "O_Id": "102",
+  "O_Type": "1075838981",
+  "Parent_Id": "100",
+  "Name": "Organisation Name",
+  "Properties": {
+   "1073742126": [
+    "Organisation Name",
+    "kString"
+   ],
+   "1073742128": [
+    "{0F0F0F0F-0000-4000-8000-000000000102}+00000000",
+    "kLongId"
+   ],
+   "1075848978": [
+    "100",
+    "kInteger"
+   ],
+   "1075849662": [
+    "false",
+    "kBoolean"
+   ],
+   "1075849663": [
+    "true",
+    "kBoolean"
+   ],
+   "1073742125": [
+    "Registered name.",
+    "kString"
+   ],
+   "1075849452": [
+    "12",
+    "kShortId"
+   ]
+  }
+ },
+ {
+  "O_Id": "101",
+  "O_Type": "1075838981",
+  "Parent_Id": "100",
+  "Name": "Organisation Identifier",
+  "Properties": {
+   "1073742126": [
+    "Organisation Identifier",
+    "kString"
+   ],
+   "1073742128": [
+    "{0F0F0F0F-0000-4000-8000-000000000101}+00000000",
+    "kLongId"
+   ],
+   "1075848978": [
+    "0",
+    "kInteger"
+   ],
+   "1075849662": [
+    "false",
+    "kBoolean"
+   ],
+   "1075849663": [
+    "true",
+    "kBoolean"
+   ],
+   "1073742125": [
+    "Unique identifier of the organisation.",
+    "kString"
+   ],
+   "1075849452": [
+    "13",
+    "kShortId"
+   ],
+   "1092616213": [
+    "Companies register",
+    "kString"
+   ]
+  }
+ },
+ {
+  "O_Id": "100",
+  "O_Type": "1075838979",
+  "Parent_Id": "1",
+  "Name": "Organisation",
+  "Properties": {
+   "1073742126": [
+    "Organisation",
+    "kString"
+   ],
+   "1073742128": [
+    "{0F0F0F0F-0000-4000-8000-000000000100}+00000000",
+    "kLongId"
+   ],
+   "1073742125": [
+    "A legal body that employs people.",
+    "kString"
+   ],
+   "1075848978": [
+    "1",
+    "kInteger"
+   ],
+   "1075850197": [
+    "101, 102",
+    "kShortIdVector"
+   ]
+  }
+ },
+ {
+  "O_Id": "14",
+  "O_Type": "1075838983",
+  "Parent_Id": "1",
+  "Name": ".date",
+  "Properties": {
+   "1073742126": [
+    ".date",
+    "kString"
+   ],
+   "1073742128": [
+    "{0F0F0F0F-0000-4000-8000-000000000014}+00000000",
+    "kLongId"
+   ],
+   "1075848978": [
+    "1",
+    "kInteger"
+   ],
+   "1075849201": [
+    "date",
+    "kString"
+   ],
+   "1075849452": [
+    "11",
+    "kShortId"
+   ],
+   "1092616254": [
+    "calendar dates such as start and end dates",
+    "kString"
+   ]
+  }
+ },
+ {
+  "O_Id": "13",
+  "O_Type": "1075838983",
+  "Parent_Id": "1",
+  "Name": ".identifier",
+  "Properties": {
+   "1073742126": [
+    ".identifier",
+    "kString"
+   ],
+   "1073742128": [
+    "{0F0F0F0F-0000-4000-8000-000000000013}+00000000",
+    "kLongId"
+   ],
+   "1075848978": [
+    "1",
+    "kInteger"
+   ],
+   "1075849201": [
+    "identifier",
+    "kString"
+   ],
+   "1075849452": [
+    "11",
+    "kShortId"
+   ]
+  }
+ },
+ {
+  "O_Id": "12",
+  "O_Type": "1075838983",
+  "Parent_Id": "1",
+  "Name": ".text",
+  "Properties": {
+   "1073742126": [
+    ".text",
+    "kString"
+   ],
+   "1073742128": [
+    "{0F0F0F0F-0000-4000-8000-000000000012}+00000000",
+    "kLongId"
+   ],
+   "1075848978": [
+    "1",
+    "kInteger"
+   ],
+   "1075849201": [
+    "text",
+    "kString"
+   ],
+   "1075849452": [
+    "11",
+    "kShortId"
+   ]
+  }
+ },
+ {
+  "O_Id": "11",
+  "O_Type": "1075838983",
+  "Parent_Id": "1",
+  "Name": "Staffing Logical Types",
+  "Properties": {
+   "1073742126": [
+    "Staffing Logical Types",
+    "kString"
+   ],
+   "1073742128": [
+    "{0F0F0F0F-0000-4000-8000-000000000011}+00000000",
+    "kLongId"
+   ],
+   "1075848978": [
+    "1",
+    "kInteger"
+   ],
+   "1075849201": [
+    "DO NOT USE",
+    "kString"
+   ],
+   "1075849452": [
+    "10",
+    "kShortId"
+   ]
+  }
+ },
+ {
+  "O_Id": "10",
+  "O_Type": "1075838983",
+  "Parent_Id": "1",
+  "Name": "<default>",
+  "Properties": {
+   "1073742126": [
+    "<default>",
+    "kString"
+   ],
+   "1073742128": [
+    "{0F0F0F0F-0000-4000-8000-000000000010}+00000000",
+    "kLongId"
+   ],
+   "1075848978": [
+    "1",
+    "kInteger"
+   ],
+   "1075849201": [
+    "DO NOT USE",
+    "kString"
+   ],
+   "1073742026": [
+    "1",
+    "kInteger"
+   ]
+  }
+ },
+ {
+  "O_Id": "1",
+  "O_Type": "1075838978",
+  "Parent_Id": "0",
+  "Name": "Staffing Mini",
+  "Properties": {
+   "1073742126": [
+    "Staffing Mini",
+    "kString"
+   ],
+   "1073742128": [
+    "{0F0F0F0F-0000-4000-8000-000000000001}+00000001",
+    "kLongId"
+   ],
+   "1075848978": [
+    "3",
+    "kInteger"
+   ],
+   "1075850284": [
+    "1075859235, 16, 0",
+    "kIntegerVector"
+   ]
+  }
+ }
+]

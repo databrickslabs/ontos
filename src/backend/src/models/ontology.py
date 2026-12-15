@@ -167,6 +167,7 @@ class OntologyConcept(BaseModel):
     source_collection_iri: Optional[str] = None
     promotion_type: Optional[PromotionType] = None
     source_file: Optional[str] = None  # Origin filename this concept was imported from
+    source_id: Optional[str] = None  # Object in an external model it came from, e.g. "erwin:<model>/<object>"
     
     # Review integration
     review_request_id: Optional[str] = None

@@ -237,7 +237,7 @@ async def change_release_status(release_id: str, request: Request, db: DBSession
                                 delivery_service: Any = Depends(get_delivery_service), _: bool = _WRITE):
     try:
         row = releases.change_status(db, release_id, payload.status, _email(current_user), payload.comment,
-                                     is_admin=await _is_admin(request, current_user),
+                                     may_waive_sod=await _is_sod_waiver(request, current_user),
                                      resolve_object_kind=_kind_resolver(delivery_service))
     except AccessPolicyError as e:
         raise _http(e)

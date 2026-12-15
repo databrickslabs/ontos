@@ -285,7 +285,7 @@ class PolicyReleaseManager:
     # ------------------------------------------------------------ lifecycle
 
     def change_status(self, db: Session, release_id: str, new_status: str, user: Optional[str],
-                      comment: Optional[str] = None, *, is_admin: bool = False,
+                      comment: Optional[str] = None, *, may_waive_sod: bool = False,
                       resolve_object_kind: Optional[uc.ObjectKindResolver] = None) -> AccessPolicyReleaseDb:
         row = self.require(db, release_id)
         if new_status not in RELEASE_TRANSITIONS.get(row.status, ()):
@@ -297,12 +297,17 @@ class PolicyReleaseManager:
             if self._is_empty(row):
                 raise AccessPolicyError("Release has no changes to deliver", 409)
             row.submitted_by = user
+        waived_sod = False
         if new_status == R_APPROVED:
             # The last recompiler produced the content, so they are treated like the author.
             recompiler = (row.plan or {}).get("recompiled_by") or self._last_recompiler(db, row)
             authors = {(row.created_by or "").lower(), (row.submitted_by or "").lower(), (recompiler or "").lower()}
-            if not is_admin and user and user.lower() in authors:
-                raise AccessPolicyError("Separation of duties: the author, submitter or last editor can't approve this release", 403)
+            me = (user or "").lower()
+            if me and me in authors:
+                # Only a workspace or direct Ontos admin may waive it (the route's _is_sod_waiver), on the record.
+                if not may_waive_sod:
+                    raise AccessPolicyError("Separation of duties: the author, submitter or last editor can't approve this release", 403)
+                waived_sod = True
             self._refuse_stale_sources(db, row)
             self._refuse_if_out_of_date(db, row, resolve_object_kind)
             if row.ledger_fingerprint != self._fingerprint(db, row.target):
@@ -314,6 +319,9 @@ class PolicyReleaseManager:
         row.status = new_status
         db.flush()
         self._log_timeline(db, row, f"Status → {new_status}" + (f": {comment}" if comment else ""), user)
+        if waived_sod:
+            self._log_timeline(db, row, f"Separation of duties waived: approved by {user} "
+                                        "(workspace or Ontos admin).", user)
         return row
 
     @staticmethod

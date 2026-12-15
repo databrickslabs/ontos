@@ -390,7 +390,7 @@ def test_last_recompiler_cannot_approve_but_an_admin_may(policies, rm, db_sessio
     with pytest.raises(AccessPolicyError) as e:
         rm.change_status(db_session, r.id, "approved", EDITOR)
     assert e.value.status_code == 403
-    assert rm.change_status(db_session, r.id, "approved", EDITOR, is_admin=True).approved_by == EDITOR
+    assert rm.change_status(db_session, r.id, "approved", EDITOR, may_waive_sod=True).approved_by == EDITOR
 
 
 def test_overtaken_release_confirms_without_refreshing_its_stale_snapshot(policies, rm, db_session: Session):
@@ -588,3 +588,27 @@ def test_release_compiled_while_a_source_needs_review_can_still_ship(policies, r
                    name="HR read")
     r = rm.deliver(db_session, _approved_release(rm, db_session).id, ADMIN, Delivery([DeliveryMode.DIRECT], FakeGrants()))
     assert r.status == "applied"
+
+
+# ------------------------------------------------------------ separation of duties: the waiver, not the feature admin
+
+def _submitted_release(rm, db):
+    r = rm.create_release(db, "uc", AUTHOR)
+    return rm.change_status(db, r.id, "under_review", AUTHOR)
+
+
+def test_feature_admin_who_created_or_submitted_the_release_cannot_approve_it(policies, rm, db_session: Session):
+    _active_policy(policies, db_session, SALES)
+    r = _submitted_release(rm, db_session)
+    with pytest.raises(AccessPolicyError) as e:
+        rm.change_status(db_session, r.id, "approved", AUTHOR, may_waive_sod=False)
+    assert e.value.status_code == 403 and r.status == "under_review"
+
+
+def test_workspace_admin_may_waive_release_sod_and_the_waiver_is_logged(policies, rm, db_session: Session):
+    _active_policy(policies, db_session, SALES)
+    r = _submitted_release(rm, db_session)
+    assert rm.change_status(db_session, r.id, "approved", AUTHOR, may_waive_sod=True).approved_by == AUTHOR
+    waived = db_session.query(CommentDb).filter(CommentDb.entity_id == r.id, CommentDb.comment.like(
+        "Separation of duties waived: approved by " + AUTHOR + "%")).count()
+    assert waived == 1

@@ -221,3 +221,48 @@ def test_author_acting_as_a_lower_role_cannot_approve_even_as_workspace_admin(db
         _change_status(db_session, p.id, 'approved', user, _request('role-viewer-id', _auth(False)))
     assert getattr(e.value, 'status_code', None) == 403
     assert not any('Separation of duties waived' in text for text in _timeline(db_session, p.id))
+
+
+
+class _FakeReleases:
+    """Stands in for the release manager: records how the route asked for a release status change."""
+
+    def __init__(self):
+        self.kwargs = None
+
+    def change_status(self, db, release_id, status, user, comment=None, **kwargs):
+        self.kwargs = kwargs
+        return SimpleNamespace()
+
+    def to_read_dict(self, row):
+        return {}
+
+
+def _release_approval(request, user):
+    payload = routes.StatusChangeRequest(status='approved')
+    return asyncio.run(routes.change_release_status('rel-1', request, MagicMock(), user, payload, None, True))
+
+
+def test_feature_admin_approving_a_release_gets_no_sod_waiver(not_workspace_admin, monkeypatch):
+    fake = _FakeReleases()
+    monkeypatch.setattr(routes, 'releases', fake)
+
+    async def feature_admin(*args):
+        return True
+    monkeypatch.setattr(routes, 'is_user_feature_admin', feature_admin)
+    _release_approval(_request(None, _auth(False)), _user())
+    assert fake.kwargs['may_waive_sod'] is False
+
+
+def test_workspace_admin_approving_a_release_may_waive_sod(workspace_admin, monkeypatch):
+    fake = _FakeReleases()
+    monkeypatch.setattr(routes, 'releases', fake)
+    _release_approval(_request(None, _auth(False)), _user(['admins']))
+    assert fake.kwargs['may_waive_sod'] is True
+
+
+def test_workspace_admin_acting_as_a_lower_role_gets_no_release_waiver(workspace_admin, monkeypatch):
+    fake = _FakeReleases()
+    monkeypatch.setattr(routes, 'releases', fake)
+    _release_approval(_request('role-viewer-id', _auth(False)), _user(['admins']))
+    assert fake.kwargs['may_waive_sod'] is False

@@ -408,3 +408,13 @@ def test_child_fails_closed_when_parent_is_retired(mgr, db_session: Session):
     what_if = mgr.check_access(db_session, CheckAccessRequest(principal="x@example.com", action="read",
                                                               asset="uc:main.sales", policy_ids=[child.id]))
     assert what_if["verdict"] == "deny"
+
+
+def test_check_access_reports_the_missing_operand_of_a_prohibition(mgr, db_session: Session):
+    _activate(mgr, db_session, KIND_POLICY, _policy(mgr, db_session, {"prohibition": [{
+        "assignee": "everyone", "target": "uc:main.sales", "action": "read",
+        "constraint": [{"leftOperand": "purpose", "operator": "eq", "rightOperand": "analytics"}]}]}))
+    decision = _check(mgr, db_session)
+    assert decision["verdict"] == "deny"
+    assert decision["missing_operands"] == ["purpose"]
+    assert decision["matches"][0]["missing_operands"] == ["purpose"]

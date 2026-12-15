@@ -875,6 +875,7 @@ async def startup_event_handler(app: FastAPI):
             git_service = None
 
         # Step 6: Initialize Grant Manager for direct delivery mode
+        ws_client = None
         try:
             logger.info("Initializing Grant Manager...")
             from src.controller.grant_manager import init_grant_manager
@@ -897,6 +898,7 @@ async def startup_event_handler(app: FastAPI):
                 git_service=getattr(app.state, 'git_service', None),
                 grant_manager=getattr(app.state, 'grant_manager', None),
                 notifications_manager=getattr(app.state, 'notifications_manager', None),
+                workspace_client=ws_client,
             )
             app.state.delivery_service = delivery_service
             logger.info(f"Delivery Service initialized (active modes: {[m.value for m in delivery_service.get_active_modes()]})")

@@ -313,6 +313,7 @@ async def startup_event():
             git_service=getattr(app.state, 'git_service', None),
             grant_manager=getattr(app.state, 'grant_manager', None),
             notifications_manager=getattr(app.state, 'notifications_manager', None),
+            workspace_client=getattr(app.state, 'workspace_client', None),
         )
         app.state.delivery_service = delivery_service
         logger.info(f"Delivery Service initialized (active modes: {[m.value for m in delivery_service.get_active_modes()]})")

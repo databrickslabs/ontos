@@ -176,8 +176,9 @@ def resolve_domain_owner_emails(db: Session, entity_type: str, entity_id: str) -
 def metadata_generation_run_domain_ids(db: Session, run_id: str) -> list[str]:
     """The domains of a Generation Run: the distinct domains of its selected assets.
 
-    A selected object is the asset whose ``location`` is its fully qualified name; its
-    domains are all its domain associations (primary or not). Ordered by domain name,
+    A selected object is the asset whose ``location`` is its fully qualified name; a
+    selected catalog or schema also brings the assets under it. Their domains are all
+    their domain associations (primary or not). Ordered by domain name,
     then id, so the owners' order doesn't depend on how the rows come back. Read-only.
     """
     from src.db_models.assets import AssetDb
@@ -195,7 +196,17 @@ def metadata_generation_run_domain_ids(db: Session, run_id: str) -> list[str]:
     })
     if not fqns:
         return []
-    asset_ids = [str(row.id) for row in db.query(AssetDb.id).filter(AssetDb.location.in_(fqns)).all()]
+    from sqlalchemy import or_
+
+    def _like_prefix(fqn: str) -> str:
+        escaped = fqn.replace('\\', '\\\\').replace('%', '\\%').replace('_', '\\_')
+        return f"{escaped}.%"
+
+    # The selected object itself, and for a catalog or schema the objects under it
+    matches = [AssetDb.location.in_(fqns)] + [
+        AssetDb.location.like(_like_prefix(fqn), escape='\\') for fqn in fqns
+    ]
+    asset_ids = [str(row.id) for row in db.query(AssetDb.id).filter(or_(*matches)).all()]
     if not asset_ids:
         return []
     rows = (

@@ -2929,6 +2929,8 @@ class CreateAssetReviewStepHandler(StepHandler):
                     except (TypeError, ValueError):
                         logger.warning(f"Role {role.name}: {column} is not a JSON list; ignored")
                         return []
+                if raw is None:
+                    return []
                 if isinstance(raw, str):
                     raw = [raw]  # a single name stored as a JSON string
                 if not isinstance(raw, (list, tuple)):
@@ -2945,8 +2947,10 @@ class CreateAssetReviewStepHandler(StepHandler):
 
             group_names = _names(role.assigned_groups, 'assigned_groups')
             if not group_names:
-                if direct_users:
+                if any(email.lower() == excluded for email in direct_users):
                     logger.warning(f"Role {role.name} has no member other than the requester")
+                elif direct_users:
+                    logger.warning(f"Role {role.name} has no assigned user with an email address")
                 else:
                     logger.warning(f"Role {role.name} has no assigned groups")
                 return None

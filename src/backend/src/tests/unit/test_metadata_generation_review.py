@@ -679,3 +679,23 @@ def test_a_domain_on_the_run_itself_is_not_its_domain(db_session, manager, defau
     result = _submit_without_reviewer(db_session, manager, run, EVERYONE)
 
     assert result.reviewer_email == "sam.steward@example.com"
+
+
+def test_a_selected_schema_brings_the_domains_of_its_tables(db_session, manager, default_roles):
+    run = _run(db_session)  # selects the schema main.sales
+    _domain_owner(db_session, run, "zoe.sales@example.com", fqn="main.sales.orders")
+
+    result = _submit_without_reviewer(db_session, manager, run, EVERYONE)
+
+    assert result.reviewer_email == "zoe.sales@example.com"
+
+
+def test_an_underscore_in_the_selection_is_not_a_wildcard(db_session, manager, default_roles):
+    run = _run(db_session)
+    run.selection = [{"type": "schema", "fqn": "main.sale_s"}]
+    db_session.flush()
+    _domain_owner(db_session, run, "zoe.sales@example.com", fqn="main.saleXs.orders")
+
+    result = _submit_without_reviewer(db_session, manager, run, EVERYONE)
+
+    assert result.reviewer_email == "sam.steward@example.com"

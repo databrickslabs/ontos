@@ -1325,3 +1325,25 @@ async def test_revocation_only_delivery_by_the_recompiler_is_still_exempt(polici
                                        delivery_service=Delivery([DeliveryMode.DIRECT], FakeGrants()), _=True)
     assert out["status"] == "applied"
     assert "SoD not applied: revocation only" in _timeline(db_session, rev.id)
+
+
+def test_release_approval_sod_names_whoever_last_recompiled_it(policies, rm, db_session: Session):
+    _active_policy(policies, db_session, SALES)
+    r = _submitted_release(rm, db_session)
+    r.plan = {**(r.plan or {}), "recompiled_by": APPROVER}
+    db_session.flush()
+    with pytest.raises(AccessPolicyError) as e:
+        rm.change_status(db_session, r.id, "approved", APPROVER, may_waive_sod=False)
+    assert e.value.status_code == 403
+    assert "whoever last recompiled it" in str(e.value) and "last editor" not in str(e.value)
+
+
+def test_release_sod_waiver_note_names_whoever_last_recompiled_it(policies, rm, db_session: Session):
+    _active_policy(policies, db_session, SALES)
+    r = _submitted_release(rm, db_session)
+    r.plan = {**(r.plan or {}), "recompiled_by": APPROVER}
+    db_session.flush()
+    rm.change_status(db_session, r.id, "approved", APPROVER, may_waive_sod=True)
+    note = db_session.query(CommentDb).filter(CommentDb.entity_id == r.id, CommentDb.comment.like(
+        "Separation of duties waived: approved by " + APPROVER + "%")).one()
+    assert "whoever last recompiled it" in note.comment and "last editor" not in note.comment

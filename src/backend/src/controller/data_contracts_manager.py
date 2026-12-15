@@ -5046,10 +5046,15 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
             lifecycle_changes = apply_lifecycle_fields(
                 contract, 'data_contract', current_status, new_status, deprecation
             )
+            obj_in = {**(also_set or {}), "status": new_status, "updated_by": current_user}
+            if current_status == 'draft' and new_status != 'draft':
+                # A contract that leaves draft is no personal draft (#1372): its draft
+                # owner stamp goes in the same write as the status.
+                obj_in["draft_owner_id"] = None
             updated = data_contract_repo.update(
                 db=db,
                 db_obj=contract,
-                obj_in={**(also_set or {}), "status": new_status, "updated_by": current_user}
+                obj_in=obj_in,
             )
             db.commit()
             db.refresh(updated)

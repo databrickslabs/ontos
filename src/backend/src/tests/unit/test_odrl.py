@@ -115,8 +115,8 @@ def test_conflict_strategies():
             "prohibition": [{"target": "uc:main.sales.orders", "action": "read"}]}
     assert odrl.evaluate([_pol({**base, "conflict": "perm"})], _req()).verdict == "allow"
     assert odrl.evaluate([_pol({**base, "conflict": "prohibit"})], _req()).verdict == "deny"
-    d = odrl.evaluate([_pol(base)], _req())  # spec default: invalid -> void
-    assert d.void_policies == ["p"] and d.verdict == "not_applicable"
+    d = odrl.evaluate([_pol(base)], _req())  # spec default: invalid -> void, its prohibition still denies
+    assert d.void_policies == ["p"] and d.verdict == "deny"
 
 
 def test_any_deny_wins_across_policies():
@@ -609,3 +609,63 @@ def test_permission_and_with_missing_operand_is_not_granted():
     both = {"and": {"@list": [PURPOSE, SPATIAL_EU]}}
     d = odrl.evaluate([_with_constraint("permission", both)], _req(context={"spatial": "EU"}))
     assert d.verdict == "not_applicable"
+
+
+# ------------------------------------------------ a void policy keeps denying (rule 5)
+
+def test_void_policy_keeps_its_prohibitions_and_drops_its_permissions():
+    void = _pol({"uid": "a", "conflict": "invalid",
+                 "permission": [{"assignee": "everyone", "target": "uc:fin", "action": "read"}],
+                 "prohibition": [{"assignee": "ana@example.com", "target": "uc:fin", "action": "read"}]})
+    other = _pol({"uid": "b", "conflict": "prohibit",
+                  "permission": [{"assignee": "everyone", "target": "uc:fin", "action": "read"}]})
+    req = _req(asset="uc:fin.ledger")
+    d = odrl.evaluate([void, other], req)
+    assert d.verdict == "deny" and d.void_policies == ["a"]
+    assert any("Policy 'a' prohibits" in line for line in d.explanation)
+    assert odrl.evaluate([void], req).verdict == "deny"
+    # A party the void policy doesn't prohibit: its permission is dropped, the other policy still grants.
+    assert odrl.evaluate([void, other], _req(principal="ben@example.com", asset="uc:fin.ledger")).verdict == "allow"
+
+
+# ------------------------------------------- unusable operand values (rule 4)
+
+ELAPSED_GTEQ_5 = {"leftOperand": "elapsedTime", "operator": "gteq", "rightOperand": 5}
+
+
+@pytest.mark.parametrize("value", ["", "   ", [""], [" ", ""], []])
+def test_prohibition_with_blank_value_denies(value):
+    d = odrl.evaluate([_with_constraint("prohibition", PURPOSE)], _req(context={"purpose": value}))
+    assert d.verdict == "deny" and d.missing_operands == ["purpose"]
+
+
+@pytest.mark.parametrize("value", ["5 years", ["5 years"]])
+def test_prohibition_with_incomparable_value_denies(value):
+    d = odrl.evaluate([_with_constraint("prohibition", ELAPSED_GTEQ_5)], _req(context={"elapsedTime": value}))
+    assert d.verdict == "deny" and d.missing_operands == ["elapsedTime"]
+
+
+def test_prohibition_with_operand_arity_mismatch_denies():
+    arity = {"leftOperand": "elapsedTime", "operator": "gteq", "rightOperand": [3, 5]}
+    d = odrl.evaluate([_with_constraint("prohibition", arity)], _req(context={"elapsedTime": 7}))
+    assert d.verdict == "deny" and d.missing_operands == ["elapsedTime"]
+
+
+@pytest.mark.parametrize("constraint, value", [
+    (PURPOSE, ""), (PURPOSE, [""]), (ELAPSED_GTEQ_5, "5 years"), (ELAPSED_GTEQ_5, ["5 years"]),
+])
+def test_permission_with_unusable_value_does_not_grant(constraint, value):
+    ctx = {constraint["leftOperand"]: value}
+    d = odrl.evaluate([_with_constraint("permission", constraint)], _req(context=ctx))
+    assert d.verdict == "not_applicable" and d.allowed is False
+    assert d.missing_operands == [constraint["leftOperand"]]
+
+
+@pytest.mark.parametrize("op, right", [("isNoneOf", ["marketing"]), ("neq", "marketing")])
+@pytest.mark.parametrize("value", [[""], " "])
+def test_negated_operator_with_blank_value_does_not_flip(op, right, value):
+    c = {"leftOperand": "purpose", "operator": op, "rightOperand": right}
+    permit = odrl.evaluate([_with_constraint("permission", c)], _req(context={"purpose": value}))
+    assert permit.verdict == "not_applicable"
+    deny = odrl.evaluate([_with_constraint("prohibition", c)], _req(context={"purpose": value}))
+    assert deny.verdict == "deny"

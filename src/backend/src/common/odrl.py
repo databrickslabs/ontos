@@ -662,8 +662,21 @@ def _norm_str(v: Any) -> Any:
     return v.strip().lower() if isinstance(v, str) else v
 
 
+def _is_blank(value: Any) -> bool:
+    """No usable value (rule 4): None, a blank string, or a list whose items are all blank."""
+    if isinstance(value, list):
+        return all(_is_blank(v) for v in value)
+    return value is None or (isinstance(value, str) and not value.strip())
+
+
 def compare(left: Any, operator: str, right: Any) -> bool:
     """Evaluate ``left operator right``. ``left`` may be multi-valued (list = set of values)."""
+    return _compare(left, operator, right) is True
+
+
+def _compare(left: Any, operator: str, right: Any) -> Optional[bool]:
+    """As :func:`compare`, but None when the operands can't be compared: an ordering operator
+    that raises a TypeError (e.g. "5 years" against 5), or a right operand that isn't one value."""
     lefts = [_to_comparable(x) for x in _as_list(left)]
     rights = [_to_comparable(x) for x in _as_list(right)]
     ls = {_norm_str(x) for x in lefts if not isinstance(x, (list, dict))}
@@ -686,7 +699,7 @@ def compare(left: Any, operator: str, right: Any) -> bool:
         return bool(ls) and ls <= rs
     if operator in ("gt", "gteq", "lt", "lteq"):
         if not lefts or len(rights) != 1:
-            return False
+            return None
         r = rights[0]
         try:
             for lv in lefts:
@@ -700,7 +713,7 @@ def compare(left: Any, operator: str, right: Any) -> bool:
                     return False
             return True
         except TypeError:
-            return False
+            return None
     return False
 
 
@@ -715,10 +728,11 @@ def evaluate_constraints(constraints: Sequence[Dict[str, Any]], env: Dict[str, A
                         missing_matches: bool = False) -> ConstraintResult:
     """All constraints must hold (conjunction, §2.5).
 
-    A constraint whose left operand has no value is unknown (rule 2). A permission
-    (``missing_matches`` False) is satisfied only when every constraint is known to hold. A
-    prohibition (``missing_matches`` True) is satisfied unless some constraint is known not to hold,
-    so missing metadata can't unlock access. ``res.unknown`` names the operands without a value.
+    A constraint whose left operand has no usable value, or can't be compared with the right
+    operand, is unknown (rules 2 and 4). A permission (``missing_matches`` False) is satisfied only
+    when every constraint is known to hold. A prohibition (``missing_matches`` True) is satisfied
+    unless some constraint is known not to hold, so missing metadata can't unlock access.
+    ``res.unknown`` names those operands.
     """
     res = ConstraintResult(True)
     outcome = _and_all([_eval_one(c, env, res) for c in constraints or []])
@@ -753,11 +767,15 @@ def _eval_one(c: Dict[str, Any], env: Dict[str, Any], res: ConstraintResult) -> 
         return False
     lo, op = c.get("leftOperand"), c.get("operator")
     right = c.get("rightOperand", c.get("rightOperandReference"))
-    if lo not in env or env.get(lo) in (None, [], ""):
+    if lo not in env or _is_blank(env.get(lo)):
         res.unknown.append(lo or "?")
         res.detail.append(f"{lo} {op} {right!r}: no value supplied")
         return None
-    ok = compare(env[lo], op or "", right)
+    ok = _compare(env[lo], op or "", right)
+    if ok is None:
+        res.unknown.append(lo)
+        res.detail.append(f"{lo} {op} {right!r}: value {env[lo]!r} is not comparable")
+        return None
     res.detail.append(f"{lo} {op} {right!r}: {'satisfied' if ok else 'not satisfied'} (value {env[lo]!r})")
     return ok
 
@@ -1062,13 +1080,14 @@ def evaluate(
             else:
                 explanation.append(f"Policy '{name}' is void: conflicting rules and conflict=invalid.")
                 void.append(uid)
-                continue
+                # Only its permissions are dropped: its prohibitions still deny (rule 5).
+                permits, conditionals = [], []
         if prohibits:
             outcomes.append(VERDICT_DENY)
             explanation.append(f"Policy '{name}' prohibits '{request.action}'.")
             missing = sorted({o for m in prohibits for o in m.missing_operands})
             if missing:
-                explanation.append(f"Policy '{name}': no value for {', '.join(missing)}, so the prohibition "
+                explanation.append(f"Policy '{name}': no usable value for {', '.join(missing)}, so the prohibition "
                                    "applies (treated as matching).")
         elif permits:
             outcomes.append(VERDICT_ALLOW)

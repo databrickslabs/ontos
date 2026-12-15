@@ -995,7 +995,8 @@ def evaluate(
             else:
                 explanation.append(f"Policy '{name}' is void: conflicting rules and conflict=invalid.")
                 void.append(uid)
-                continue
+                # Only its permissions are dropped: its prohibitions still deny (rule 5).
+                permits, conditionals = [], []
         if prohibits:
             outcomes.append(VERDICT_DENY)
             explanation.append(f"Policy '{name}' prohibits '{request.action}'.")

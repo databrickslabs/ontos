@@ -115,8 +115,8 @@ def test_conflict_strategies():
             "prohibition": [{"target": "uc:main.sales.orders", "action": "read"}]}
     assert odrl.evaluate([_pol({**base, "conflict": "perm"})], _req()).verdict == "allow"
     assert odrl.evaluate([_pol({**base, "conflict": "prohibit"})], _req()).verdict == "deny"
-    d = odrl.evaluate([_pol(base)], _req())  # spec default: invalid -> void
-    assert d.void_policies == ["p"] and d.verdict == "not_applicable"
+    d = odrl.evaluate([_pol(base)], _req())  # spec default: invalid -> void, its prohibition still denies
+    assert d.void_policies == ["p"] and d.verdict == "deny"
 
 
 def test_any_deny_wins_across_policies():
@@ -469,6 +469,23 @@ def test_permission_and_with_missing_operand_is_not_granted():
     both = {"and": {"@list": [PURPOSE, SPATIAL_EU]}}
     d = odrl.evaluate([_with_constraint("permission", both)], _req(context={"spatial": "EU"}))
     assert d.verdict == "not_applicable"
+
+
+# ------------------------------------------------ a void policy keeps denying (rule 5)
+
+def test_void_policy_keeps_its_prohibitions_and_drops_its_permissions():
+    void = _pol({"uid": "a", "conflict": "invalid",
+                 "permission": [{"assignee": "everyone", "target": "uc:fin", "action": "read"}],
+                 "prohibition": [{"assignee": "ana@example.com", "target": "uc:fin", "action": "read"}]})
+    other = _pol({"uid": "b", "conflict": "prohibit",
+                  "permission": [{"assignee": "everyone", "target": "uc:fin", "action": "read"}]})
+    req = _req(asset="uc:fin.ledger")
+    d = odrl.evaluate([void, other], req)
+    assert d.verdict == "deny" and d.void_policies == ["a"]
+    assert any("Policy 'a' prohibits" in line for line in d.explanation)
+    assert odrl.evaluate([void], req).verdict == "deny"
+    # A party the void policy doesn't prohibit: its permission is dropped, the other policy still grants.
+    assert odrl.evaluate([void, other], _req(principal="ben@example.com", asset="uc:fin.ledger")).verdict == "allow"
 
 
 # ------------------------------------------- unusable operand values (rule 4)

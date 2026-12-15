@@ -396,7 +396,8 @@
     },
     "panels": {
       "importedContacts": "Contatos Importados",
-      "relatedEntities": "Entidades Relacionadas"
+      "relatedEntities": "Entidades Relacionadas",
+      "ratings": "Avaliações e comentários"
     },
     "common": {
       "yes": "Sim",

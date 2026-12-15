@@ -296,6 +296,7 @@
   "set_operator_no_values": [
     "operator"
   ],
+  "shacl_validation_failed": [],
   "snowflake_future_precedence": [
     "count"
   ],

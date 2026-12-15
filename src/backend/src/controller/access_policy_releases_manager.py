@@ -529,7 +529,7 @@ class PolicyReleaseManager:
                 waived_sod = True
             self._refuse_stale_sources(db, row)
             self._refuse_if_out_of_date(db, row, resolve_object_kind)
-            self._rebase_if_stale(db, row, user)
+            self._rebase_if_stale(db, row, user, resolve_object_kind)
             self._refuse_if_superseded(db, row)
             row.approved_by = user
         if new_status == R_DRAFT:
@@ -648,7 +648,11 @@ class PolicyReleaseManager:
         self._refuse_stale_sources(db, row)
         self._refuse_if_out_of_date(db, row, resolve_object_kind)
         if row.status == R_APPROVED:
-            self._rebase_if_stale(db, row, user)
+            if resolve_object_kind is None:
+                # The same object kinds as an agreement release: the output ports first, then Unity Catalog (#1193).
+                from src.controller.access_agreements import object_kind_resolver
+                resolve_object_kind = object_kind_resolver(db, delivery_service)
+            self._rebase_if_stale(db, row, user, resolve_object_kind)
         self._refuse_if_superseded(db, row)
         chosen = self._delivery_modes(delivery_service, modes, resolved.delivery_modes, resolved.adapter)
         if pt.CAP_READ_GRANTS not in resolved.adapter.capabilities:
@@ -756,7 +760,8 @@ class PolicyReleaseManager:
         db.flush()
         return row
 
-    def _rebase_if_stale(self, db: Session, row: AccessPolicyReleaseDb, user: Optional[str]) -> None:
+    def _rebase_if_stale(self, db: Session, row: AccessPolicyReleaseDb, user: Optional[str],
+                         resolve_object_kind: Optional[uc.ObjectKindResolver] = None) -> None:
         """A policy release diffed against an older ledger (e.g. an Agreement was applied since).
 
         Recompute the diff against the current ledger; keep the review only if nothing new would
@@ -764,7 +769,7 @@ class PolicyReleaseManager:
         """
         if row.release_kind != KIND_POLICY_RELEASE or row.ledger_fingerprint == self._fingerprint(db, row.target):
             return
-        compiled = self.compile(db, row.target, include_deprecated=True)
+        compiled = self.compile(db, row.target, include_deprecated=True, resolve_object_kind=resolve_object_kind)
         old, new = row.changes or {}, compiled["changes"]
 
         def keys(ch: Dict[str, Any], cat: str) -> set:

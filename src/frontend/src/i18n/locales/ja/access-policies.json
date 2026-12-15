@@ -530,6 +530,7 @@
     "prohibition_unconditional": "{{rule}}: 制約を静的に強制できないため、無条件で適用されます",
     "prohibition_unenforceable": "{{rule}} は、付与 {{principal}} の {{securable}} に対する {{action}}（{{overlap}}）と一部しか重複していません。プラットフォームには DENY がないため、許可または禁止の範囲を絞ってください",
     "recompile_draft_only": "再コンパイルできるのは下書きのポリシーリリースのみです",
+    "shacl_validation_failed": "ポリシーを SHACL シェイプで検証できませんでした",
     "ref_not_active": "{{ref}} にはアクティブなバージョンがありません",
     "refined_collection_uid": "絞り込み付きコレクションでは 'uid' ではなく 'source' を使用する必要があります（ODRL §2.5.5/§2.5.6）",
     "release_empty": "リリースに配信する変更がありません",

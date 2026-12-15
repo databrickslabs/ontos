@@ -223,7 +223,8 @@ async def validate_policy_shacl(entity_id: str, request: Request, db: DBSessionD
         return await run_in_threadpool(validate_jsonld, doc)
     except Exception as e:  # pragma: no cover - malformed stored body
         logger.warning("SHACL validation failed for policy %s: %s", row.id, type(e).__name__)
-        raise HTTPException(status_code=422, detail="The policy could not be validated against the SHACL shapes")
+        raise _http(AccessPolicyError("The policy could not be validated against the SHACL shapes", 422,
+                                      code="shacl_validation_failed", params={}))
 
 
 @router.get("/policies/{entity_id}/validation")

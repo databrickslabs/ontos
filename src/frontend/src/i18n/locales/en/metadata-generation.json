@@ -162,6 +162,7 @@
     "allowSamplingHint": "Lets users send sample rows and column min/max values to the LLM for a run.",
     "sampleSize": "Sample rows per table",
     "allowedEndpoints": "Additional serving endpoints",
-    "allowedEndpointsHint": "One per line. The app's default endpoint, {{endpoint}}, is always allowed."
+    "allowedEndpointsHint": "One per line. The app's default endpoint, {{endpoint}}, is always allowed.",
+    "invalidNumber": "Enter a whole number from {{min}} to {{max}}."
   }
 }

@@ -1,6 +1,8 @@
 /**
  * Settings dialog: loads the admin settings, and saves the edited limits,
- * switches and endpoint list (one per line or comma-separated).
+ * switches and endpoint list (one per line or comma-separated). A load failure
+ * shows only the error, and a number field emptied or out of range is not
+ * saved (it would go out as 0).
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
@@ -69,5 +71,32 @@ describe('SettingsDialog', () => {
 
     expect(await screen.findByText(/not a valid serving endpoint name/)).toBeInTheDocument();
     expect(onOpenChange).not.toHaveBeenCalled();
+  });
+
+  it('shows only the error when the settings fail to load, not a form of placeholder values', async () => {
+    api.get.mockResolvedValue({ data: null, error: 'Forbidden' });
+    render(<SettingsDialog isOpen onOpenChange={vi.fn()} />);
+
+    expect(await screen.findByText('Forbidden')).toBeInTheDocument();
+    expect(screen.queryByLabelText('Tables per run')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+  });
+
+  it.each([
+    ['emptied', ''],
+    ['out of range', '9000'],
+    ['not whole', '2.5'],
+  ])('does not save a limit that is %s', async (_label, value) => {
+    render(<SettingsDialog isOpen onOpenChange={vi.fn()} />);
+
+    const maxTables = await screen.findByLabelText('Tables per run');
+    await userEvent.clear(maxTables);
+    if (value) await userEvent.type(maxTables, value);
+
+    expect(maxTables).toHaveAttribute('aria-invalid', 'true');
+    expect(screen.getByText('Enter a whole number from 1 to 5000.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(api.put).not.toHaveBeenCalled();
   });
 });

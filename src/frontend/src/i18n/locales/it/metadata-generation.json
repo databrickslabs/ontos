@@ -162,6 +162,7 @@
     "allowSamplingHint": "Consente agli utenti di inviare all'LLM righe di esempio e valori min/max delle colonne per un'esecuzione.",
     "sampleSize": "Righe di esempio per tabella",
     "allowedEndpoints": "Endpoint di serving aggiuntivi",
-    "allowedEndpointsHint": "Uno per riga. L'endpoint predefinito dell'app, {{endpoint}}, è sempre consentito."
+    "allowedEndpointsHint": "Uno per riga. L'endpoint predefinito dell'app, {{endpoint}}, è sempre consentito.",
+    "invalidNumber": "Inserisci un numero intero da {{min}} a {{max}}."
   }
 }

@@ -76,7 +76,20 @@ export default function SettingsDialog({ isOpen, onOpenChange }: Props) {
     })();
   }, [isOpen, get, t]);
 
+  // A whole number in the field's range; an emptied field is not 0
+  const inRange = (value: string, min: number, max: number) =>
+    value.trim() !== '' && Number.isInteger(Number(value)) && Number(value) >= min && Number(value) <= max;
+  const maxTablesValid = inRange(maxTables, 1, 5000);
+  const maxActiveValid = inRange(maxActive, 1, 20);
+  const sampleSizeValid = !allowSampling || inRange(sampleSize, 1, 50);
+  const formValid = maxTablesValid && maxActiveValid && sampleSizeValid;
+  const invalidHint = (valid: boolean, id: string, min: number, max: number) =>
+    valid ? null : (
+      <p id={id} className="text-xs text-destructive">{t('settings.invalidNumber', { min, max })}</p>
+    );
+
   const handleSave = async () => {
+    if (!formValid) return;
     setSaving(true);
     setError(null);
     const body: MetadataGenerationSettings = {
@@ -108,8 +121,9 @@ export default function SettingsDialog({ isOpen, onOpenChange }: Props) {
           <DialogDescription>{t('settings.description')}</DialogDescription>
         </DialogHeader>
 
-        {!loaded && !error ? (
-          <DialogSkeleton rows={5} className="py-4" />
+        {!loaded ? (
+          // Not loaded: the skeleton, or only the error below (no form of placeholder values)
+          error ? null : <DialogSkeleton rows={5} className="py-4" />
         ) : (
           <div className="space-y-4">
             <div className="grid grid-cols-2 gap-4">
@@ -122,7 +136,10 @@ export default function SettingsDialog({ isOpen, onOpenChange }: Props) {
                   max={5000}
                   value={maxTables}
                   onChange={(e) => setMaxTables(e.target.value)}
+                  aria-invalid={!maxTablesValid}
+                  aria-describedby={maxTablesValid ? undefined : 'metagen-max-tables-error'}
                 />
+                {invalidHint(maxTablesValid, 'metagen-max-tables-error', 1, 5000)}
               </div>
               <div className="space-y-1">
                 <Label htmlFor="metagen-max-active">{t('settings.maxActiveRuns')}</Label>
@@ -133,7 +150,10 @@ export default function SettingsDialog({ isOpen, onOpenChange }: Props) {
                   max={20}
                   value={maxActive}
                   onChange={(e) => setMaxActive(e.target.value)}
+                  aria-invalid={!maxActiveValid}
+                  aria-describedby={maxActiveValid ? undefined : 'metagen-max-active-error'}
                 />
+                {invalidHint(maxActiveValid, 'metagen-max-active-error', 1, 20)}
               </div>
             </div>
 
@@ -162,7 +182,10 @@ export default function SettingsDialog({ isOpen, onOpenChange }: Props) {
                   max={50}
                   value={sampleSize}
                   onChange={(e) => setSampleSize(e.target.value)}
+                  aria-invalid={!sampleSizeValid}
+                  aria-describedby={sampleSizeValid ? undefined : 'metagen-sample-size-error'}
                 />
+                {invalidHint(sampleSizeValid, 'metagen-sample-size-error', 1, 50)}
               </div>
             )}
 
@@ -195,7 +218,7 @@ export default function SettingsDialog({ isOpen, onOpenChange }: Props) {
               {t('common:actions.cancel')}
             </Button>
           </DialogClose>
-          <Button onClick={() => void handleSave()} disabled={saving || !loaded}>
+          <Button onClick={() => void handleSave()} disabled={saving || !loaded || !formValid}>
             {saving && <ActionSpinner className="mr-2" />}
             {t('common:actions.save')}
           </Button>

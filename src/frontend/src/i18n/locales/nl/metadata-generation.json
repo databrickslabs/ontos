@@ -162,6 +162,7 @@
     "allowSamplingHint": "Laat gebruikers voor een run voorbeeldrijen en min-/maxwaarden van kolommen naar het LLM sturen.",
     "sampleSize": "Voorbeeldrijen per tabel",
     "allowedEndpoints": "Extra serving-endpoints",
-    "allowedEndpointsHint": "Eén per regel. Het standaard-endpoint van de app, {{endpoint}}, is altijd toegestaan."
+    "allowedEndpointsHint": "Eén per regel. Het standaard-endpoint van de app, {{endpoint}}, is altijd toegestaan.",
+    "invalidNumber": "Voer een geheel getal van {{min}} tot {{max}} in."
   }
 }

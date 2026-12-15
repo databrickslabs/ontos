@@ -208,6 +208,8 @@ def test_table_limit_counts_schemas_catalogs_and_tables(db_session, installation
     # information_schema is skipped and a table inside a picked schema counts once
     assert manager._count_tables(ws, ["main", "main.sales.orders"], stop_after=100) == 3
     assert manager._count_tables(ws, ["main.sales", "main.sales.orders", "x.y.z"], stop_after=100) == 3
+    # A name of 4+ parts is no UC object: not counted, and not read as its catalog
+    assert manager._count_tables(ws, ["main.sales.orders.extra"], stop_after=100) == 0
 
     _save(db_session, max_tables_per_run=3)
     selection = [SelectionItem(type="catalog", fqn="main"), SelectionItem(type="table", fqn="main.sales.orders")]

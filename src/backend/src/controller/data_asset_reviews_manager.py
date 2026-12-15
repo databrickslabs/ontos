@@ -749,7 +749,10 @@ class DataAssetReviewManager(SearchableAsset): # Inherit from SearchableAsset
             
             # TODO: Check if all assets are reviewed and potentially update overall request status?
             
-            return ReviewedAssetApi.from_orm(updated_db_asset_obj)
+            asset = ReviewedAssetApi.from_orm(updated_db_asset_obj)
+            # The page puts the answer in place of its row: name it as the reads do
+            self._add_display_names([asset])
+            return asset
         except SQLAlchemyError as e:
              logger.error(f"Database error updating asset {asset_id} status in request {request_id}: {e}")
              raise

@@ -75,19 +75,25 @@ export default function NewRunDialog({ isOpen, onOpenChange, onStarted }: NewRun
 
   useEffect(() => {
     if (!isOpen) return;
+    // A response for an earlier open (closed and reopened quickly) is dropped
+    let cancelled = false;
     setSelection([]);
     setFormError(null);
     setAllowData(false);
     setIsLoadingCatalogs(true);
+    setSettings(null);
+    setModel('');
     void (async () => {
       // Without the settings the run uses the default endpoint and no sampling
       const res = await get<MetadataGenerationSettingsResponse>('/api/metadata-generation/settings');
+      if (cancelled) return;
       setSettings(res.error ? null : res.data);
       setModel(res.error ? '' : (res.data?.default_endpoint ?? ''));
     })();
     setCatalogError(null);
     void (async () => {
       const res = await get<CatalogItem[]>('/api/catalogs');
+      if (cancelled) return;
       if (res.error || !Array.isArray(res.data)) {
         setCatalogError(res.error || t('newRun.catalogLoadFailed'));
         setItems([]);
@@ -97,6 +103,9 @@ export default function NewRunDialog({ isOpen, onOpenChange, onStarted }: NewRun
       }
       setIsLoadingCatalogs(false);
     })();
+    return () => {
+      cancelled = true;
+    };
   }, [isOpen, get, t, rememberTypes]);
 
   const replaceChildren = (nodes: CatalogItem[], id: string, children: CatalogItem[]): CatalogItem[] =>

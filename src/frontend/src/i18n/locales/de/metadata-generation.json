@@ -162,6 +162,7 @@
     "allowSamplingHint": "Erlaubt Benutzern, für einen Lauf Beispielzeilen und Min-/Max-Werte der Spalten an das LLM zu senden.",
     "sampleSize": "Beispielzeilen pro Tabelle",
     "allowedEndpoints": "Weitere Serving-Endpunkte",
-    "allowedEndpointsHint": "Einer pro Zeile. Der Standard-Endpunkt der App, {{endpoint}}, ist immer erlaubt."
+    "allowedEndpointsHint": "Einer pro Zeile. Der Standard-Endpunkt der App, {{endpoint}}, ist immer erlaubt.",
+    "invalidNumber": "Geben Sie eine ganze Zahl von {{min}} bis {{max}} ein."
   }
 }

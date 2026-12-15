@@ -444,12 +444,13 @@ class MetadataGenerationManager:
                 seen.add(name.lower())
             elif len(parts) == 2:
                 schemas.append((parts[0], parts[1]))
-            else:
+            elif len(parts) == 1:
                 schemas.extend(
                     (parts[0], schema.name)
                     for schema in ws.schemas.list(catalog_name=parts[0])
                     if schema.name and schema.name.lower() not in SKIP_SCHEMAS
                 )
+            # Any other name is no UC object (the job skips it): not a whole catalog
         for catalog, schema in schemas:
             if len(seen) > stop_after:
                 break

@@ -161,6 +161,13 @@ def test_review_names_its_suggestions_by_their_targets(db_session, manager):
     assert sorted(a.display_name for a in review.assets) == ["main.sales.orders", "main.sales.orders.id"]
     asset = manager._reviews.get_reviewed_asset(result.review_request_id, review.assets[0].id)
     assert asset.display_name in {"main.sales.orders", "main.sales.orders.id"}
+    # The status update answers the asset as named, too (the page puts it in its row)
+    from src.models.data_asset_reviews import ReviewedAssetStatus, ReviewedAssetUpdate
+
+    updated = manager._reviews.update_reviewed_asset_status(
+        result.review_request_id, asset.id, ReviewedAssetUpdate(status=ReviewedAssetStatus.APPROVED),
+    )
+    assert updated.display_name == asset.display_name
 
 
 def test_resubmitting_only_takes_suggestions_not_yet_in_review(db_session, manager):

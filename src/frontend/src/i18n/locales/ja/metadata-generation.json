@@ -162,6 +162,7 @@
     "allowSamplingHint": "実行時にサンプル行と列の最小値/最大値を LLM に送信することをユーザーに許可します。",
     "sampleSize": "テーブルあたりのサンプル行数",
     "allowedEndpoints": "追加のサービングエンドポイント",
-    "allowedEndpointsHint": "1行に1つ。アプリのデフォルトエンドポイント {{endpoint}} は常に許可されます。"
+    "allowedEndpointsHint": "1行に1つ。アプリのデフォルトエンドポイント {{endpoint}} は常に許可されます。",
+    "invalidNumber": "{{min}}〜{{max}} の整数を入力してください。"
   }
 }

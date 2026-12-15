@@ -162,6 +162,7 @@
     "allowSamplingHint": "Permite que os usuários enviem ao LLM linhas de amostra e valores mín./máx. das colunas em uma execução.",
     "sampleSize": "Linhas de amostra por tabela",
     "allowedEndpoints": "Endpoints de serving adicionais",
-    "allowedEndpointsHint": "Um por linha. O endpoint padrão do app, {{endpoint}}, é sempre permitido."
+    "allowedEndpointsHint": "Um por linha. O endpoint padrão do app, {{endpoint}}, é sempre permitido.",
+    "invalidNumber": "Insira um número inteiro de {{min}} a {{max}}."
   }
 }

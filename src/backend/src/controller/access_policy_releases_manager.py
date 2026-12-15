@@ -568,6 +568,7 @@ class PolicyReleaseManager:
             waived_sod = separation_of_duties(
                 user, (row.created_by, row.submitted_by, recompiler), may_waive=may_waive_sod,
                 message="Separation of duties: the author, submitter or last editor can't approve this release",
+                no_user_message="Separation of duties: a release can't be approved without an identifiable user",
                 code="release_separation_of_duties")
             if row.release_kind == KIND_POLICY_RELEASE:
                 # What the approver approves is what they reviewed: later re-bases may only ship a subset of it.

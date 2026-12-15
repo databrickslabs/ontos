@@ -201,6 +201,13 @@
   "policy_conflict_invalid": [
     "policy"
   ],
+  "policy_void": [
+    "action",
+    "policy",
+    "principal",
+    "rule",
+    "securable"
+  ],
   "prohibition_empty_target": [
     "rule"
   ],
@@ -255,6 +262,7 @@
   "refined_collection_uid": [
     "kind"
   ],
+  "release_approver_unknown": [],
   "release_changed": [],
   "release_empty": [],
   "release_has_errors": [],

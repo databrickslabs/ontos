@@ -27,7 +27,7 @@ import threading
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
-from typing import Any, List, Optional
+from typing import Any, Dict, List, Optional
 
 from sqlalchemy.orm import Session
 
@@ -218,6 +218,30 @@ def entity_targets(db: Session, entity_type: str, entity_id: str) -> List[str]:
     return [odrl.UC_PREFIX + name] if name else []
 
 
+_PORT_KINDS = {"volume": uc.KIND_VOLUME, "uc_volume": uc.KIND_VOLUME, "function": uc.KIND_FUNCTION,
+               "uc_function": uc.KIND_FUNCTION, "model": uc.KIND_MODEL, "uc_model": uc.KIND_MODEL}
+
+
+def object_kind_resolver(db: Session, delivery_service: Any = None) -> Any:
+    """What a 3-part UC name is (table / volume / function / model) for an agreement release (#1193 review):
+    the product's output port says it (``asset_type``); otherwise Unity Catalog, through the delivery service's
+    workspace client when there is one. Unknown stays a table, as in every compile."""
+    from src.controller.access_policy_releases_manager import uc_object_kind_resolver
+    from src.db_models.data_products import OutputPortDb
+
+    ports: Dict[str, str] = {}
+    for ident, kind in db.query(OutputPortDb.asset_identifier, OutputPortDb.asset_type).all():
+        name = _uc_name(ident, 3)
+        if name and (kind or "").lower() in _PORT_KINDS:
+            ports[name.lower()] = _PORT_KINDS[(kind or "").lower()]
+    ws = getattr(getattr(delivery_service, "grant_manager", None), "workspace_client", None)
+    live = uc_object_kind_resolver(ws) if ws is not None else None
+
+    def resolve(name: str) -> Optional[str]:
+        return ports.get(name.lower()) or (live(name) if live else None)
+    return resolve
+
+
 class AgreementService:
     def __init__(self, policies: Optional[AccessPoliciesManager] = None):
         self.policies = policies or AccessPoliciesManager()
@@ -313,7 +337,8 @@ class AgreementService:
     # ------------------------------------------------------------ delivery
 
     def prepare_release(self, db: Session, agreements: List[AccessPolicyDb], user: Optional[str], *,
-                        revoke: bool = False, release_id: Optional[str] = None) -> Optional[AccessPolicyReleaseDb]:
+                        revoke: bool = False, release_id: Optional[str] = None,
+                        delivery_service: Any = None) -> Optional[AccessPolicyReleaseDb]:
         """An auto-approved release with only these Agreements' changes (None if there is nothing to ship).
 
         Uses the regular compile-vs-ledger diff and keeps the entries whose provenance includes one
@@ -326,7 +351,7 @@ class AgreementService:
         if not uids:
             return None
         rm = PolicyReleaseManager(self.policies)
-        compiled = rm.compile(db, uc.TARGET_UC)
+        compiled = rm.compile(db, uc.TARGET_UC, resolve_object_kind=object_kind_resolver(db, delivery_service))
         changes = compiled["changes"]
 
         def mine(cat: str) -> List[uc.UCGrant]:
@@ -390,7 +415,7 @@ class AgreementService:
         """Prepare and deliver in one transaction (tests / callers that own the commit)."""
         from src.controller.access_policy_releases_manager import PolicyReleaseManager
 
-        row = self.prepare_release(db, agreements, user, revoke=revoke)
+        row = self.prepare_release(db, agreements, user, revoke=revoke, delivery_service=delivery_service)
         return PolicyReleaseManager(self.policies).deliver(db, row.id, user, delivery_service) if row else None
 
 
@@ -558,7 +583,8 @@ def _ship_agreement_release(db: Session, agreements: List[AccessPolicyDb], user:
     mark_in_flight(release_id)
     try:
         try:
-            row = AgreementService().prepare_release(db, agreements, user, revoke=revoke, release_id=release_id)
+            row = AgreementService().prepare_release(db, agreements, user, revoke=revoke, release_id=release_id,
+                                                     delivery_service=service)
             db.commit()
         except Exception as e:
             db.rollback()

@@ -668,7 +668,7 @@ def test_a_delivery_that_failed_partway_leaves_a_cleanup_note_and_no_revoke(prod
     svc = AgreementService(policies)
     _, grant = _approve(db_session, product)
     agreement = _agreement(db_session, grant)
-    rel = svc.prepare_release(db_session, [agreement], ADMIN)
+    rel = svc.prepare_release(db_session, [agreement], ADMIN, delivery_service=_delivery(FakeGrants()))
     rel.status = R_FAILED  # what _ship_agreement_release records when deliver raised
     db_session.flush()
     before = len(_admin_notes(db_session))
@@ -708,7 +708,7 @@ def test_a_partial_direct_failure_flags_only_what_ontos_does_not_track(product, 
 
     _, other = _approve(db_session, product)
     approved_only = _agreement(db_session, other)
-    rel = svc.prepare_release(db_session, [approved_only], ADMIN)
+    rel = svc.prepare_release(db_session, [approved_only], ADMIN, delivery_service=_delivery(FakeGrants()))
     svc.retire_for_grant(db_session, other.id, ADMIN, "revoked")
     assert rm.require(db_session, rel.id).status == "discarded"
     assert not [c for c in _timeline(db_session, approved_only.id) if c.startswith("Cleanup needed")]
@@ -739,3 +739,58 @@ def test_publishing_a_port_through_a_product_update_extends_the_agreement(db_ses
             "asset_identifier": "main.launch.orders", "status": "active"}]}, db=db_session, user=ADMIN)
     db_session.refresh(agreement)
     assert [p["target"] for p in agreement.body["permission"]] == ["uc:main.launch.orders"]
+
+
+def test_an_agreement_release_grants_a_volume_port_as_a_volume(db_session: Session):
+    """#1193 review: the agreement compile had no object-kind resolver, so a volume port shipped GRANT SELECT ON TABLE."""
+    dp = DataProductDb(id=str(uuid.uuid4()), name="Files", version="1.0.0", status="active")
+    db_session.add(dp)
+    db_session.flush()
+    db_session.add(OutputPortDb(product_id=dp.id, name="raw", version="1.0.0", asset_type="volume",
+                                asset_identifier="main.files.raw", status="active"))
+    db_session.flush()
+    _, grant = _approve(db_session, dp)
+    rel = AgreementService(AccessPoliciesManager(attribute_sources=[])).prepare_release(db_session, [_agreement(db_session, grant)], ADMIN)
+    raw = {(g["securable_type"], g["privilege"]) for g in rel.changes["add"] if g["securable_name"] == "main.files.raw"}
+    assert raw == {("volume", "READ_VOLUME")}
+    assert any("ON VOLUME" in line for line in rel.changes["sql"])
+
+
+def test_the_expiry_batch_retires_agreements_and_ships_their_revocation(product, db_session: Session, monkeypatch):
+    from datetime import datetime, timedelta, timezone
+    _, grant = _approve(db_session, product)
+    agreement = _agreement(db_session, grant)
+    from src.db_models.access_grants import AccessGrantDb
+    row = db_session.get(AccessGrantDb, grant.id)
+    row.expires_at = datetime.now(timezone.utc) - timedelta(minutes=1)
+    db_session.flush()
+    shipped = []
+    monkeypatch.setattr(access_agreements, "auto_deliver",
+                        lambda db, rows, user, revoke: shipped.append(([r.id for r in rows], user, revoke)))
+    monkeypatch.setattr(db_session, "commit", db_session.flush)
+    AccessGrantsManager().check_and_process_expirations(db_session)
+    db_session.refresh(agreement)
+    assert agreement.status == "retired"
+    assert shipped == [([agreement.id], "system", True)]
+
+
+def test_auto_delivery_ships_or_notes_that_no_delivery_mode_is_enabled(product, db_session: Session, monkeypatch):
+    from src.common.config import get_settings
+    from src.db_models.comments import CommentDb
+    monkeypatch.setattr(get_settings(), "ACCESS_AGREEMENTS_AUTO_DELIVER", True, raising=False)
+    monkeypatch.setattr(db_session, "commit", db_session.flush)
+    monkeypatch.setattr(db_session, "rollback", db_session.expire_all)
+    _, grant = _approve(db_session, product)
+    agreement = _agreement(db_session, grant)
+    none = _delivery(FakeGrants())
+    none.get_active_modes = lambda: []
+    monkeypatch.setattr(access_agreements, "_delivery_service", lambda: none)
+    access_agreements.auto_deliver(db_session, [agreement], ADMIN, revoke=False)
+    notes = [c.comment for c in db_session.query(CommentDb).filter(CommentDb.entity_id == agreement.id).all()]
+    assert any("No Delivery Mode is enabled" in n for n in notes)
+    grants = FakeGrants()
+    monkeypatch.setattr(access_agreements, "_delivery_service", lambda: _delivery(grants))
+    access_agreements.auto_deliver(db_session, [agreement], ADMIN, revoke=False)
+    from src.db_models.access_policies import AccessPolicyReleaseDb
+    rows = db_session.query(AccessPolicyReleaseDb).filter(AccessPolicyReleaseDb.release_kind == "agreement").all()
+    assert [r.status for r in rows] == ["applied"] and any(c[0] == "grant" for c in grants.calls)

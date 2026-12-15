@@ -540,7 +540,6 @@
     "release_not_found": "Release introuvable",
     "release_number": "Impossible d'attribuer un numéro de release — veuillez réessayer",
     "release_separation_of_duties": "Séparation des tâches : l'auteur ou la personne qui l'a soumise ne peut pas approuver cette release",
-    "release_approver_unknown": "Séparation des tâches : une version ne peut pas être approuvée sans utilisateur identifiable",
     "release_transition": "Impossible de faire passer une release de {{from}} à {{to}}",
     "remedy_not_on_prohibition": "Seules les interdictions peuvent porter des recours",
     "rule_no_action": "Il manque une action à la règle",

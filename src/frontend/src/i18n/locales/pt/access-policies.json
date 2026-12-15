@@ -540,7 +540,6 @@
     "release_not_found": "Liberação não encontrada",
     "release_number": "Não foi possível alocar um número de liberação — tente novamente",
     "release_separation_of_duties": "Separação de funções: o autor ou quem enviou não pode aprovar esta liberação",
-    "release_approver_unknown": "Segregação de funções: uma release não pode ser aprovada sem um utilizador identificável",
     "release_transition": "Não é possível mover uma liberação de {{from}} para {{to}}",
     "remedy_not_on_prohibition": "Somente proibições podem conter reparações",
     "rule_no_action": "A regra não tem ação",

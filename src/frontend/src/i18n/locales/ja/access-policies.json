@@ -540,7 +540,6 @@
     "release_not_found": "リリースが見つかりません",
     "release_number": "リリース番号を割り当てられませんでした — もう一度お試しください",
     "release_separation_of_duties": "職務分掌: 作成者または提出者はこのリリースを承認できません",
-    "release_approver_unknown": "職務分掌: 識別可能なユーザーがいないため、このリリースは承認できません",
     "release_transition": "リリースを {{from}} から {{to}} に移行できません",
     "remedy_not_on_prohibition": "是正措置を持てるのは禁止のみです",
     "rule_no_action": "ルールにアクションがありません",

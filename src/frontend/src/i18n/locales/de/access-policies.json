@@ -540,7 +540,6 @@
     "release_not_found": "Release nicht gefunden",
     "release_number": "Release-Nummer konnte nicht vergeben werden — bitte erneut versuchen",
     "release_separation_of_duties": "Funktionstrennung: Autor oder Einreicher können dieses Release nicht genehmigen",
-    "release_approver_unknown": "Funktionstrennung: Ein Release kann nicht ohne identifizierbaren Benutzer genehmigt werden",
     "release_transition": "Ein Release kann nicht von {{from}} nach {{to}} verschoben werden",
     "remedy_not_on_prohibition": "Nur Verbote dürfen Abhilfemaßnahmen enthalten",
     "rule_no_action": "Der Regel fehlt eine Aktion",

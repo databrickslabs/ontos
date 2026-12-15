@@ -540,7 +540,6 @@
     "release_not_found": "Release no encontrado",
     "release_number": "No se pudo asignar un número de release; inténtalo de nuevo",
     "release_separation_of_duties": "Separación de funciones: el autor o quien lo envió no puede aprobar este release",
-    "release_approver_unknown": "Segregación de funciones: un release no puede aprobarse sin un usuario identificable",
     "release_transition": "No se puede pasar un release de {{from}} a {{to}}",
     "remedy_not_on_prohibition": "Solo las prohibiciones pueden llevar remedios",
     "rule_no_action": "A la regla le falta una acción",

@@ -540,7 +540,6 @@
     "release_not_found": "Release niet gevonden",
     "release_number": "Kon geen releasenummer toewijzen — probeer het opnieuw",
     "release_separation_of_duties": "Functiescheiding: de auteur of indiener kan deze release niet goedkeuren",
-    "release_approver_unknown": "Functiescheiding: een release kan niet worden goedgekeurd zonder identificeerbare gebruiker",
     "release_transition": "Een release kan niet van {{from}} naar {{to}} worden verplaatst",
     "remedy_not_on_prohibition": "Alleen verboden kunnen herstelmaatregelen hebben",
     "rule_no_action": "Bij de regel ontbreekt een actie",

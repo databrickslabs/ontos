@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { markPersonaSwitched } from '@/lib/persona-display';
 
 /**
  * Test-persona override store.
@@ -8,6 +9,11 @@ import { create } from 'zustand';
  * the user pick one. A global `fetch` interceptor (installed in `app.tsx`)
  * consults `getActiveOverride()` on every request to inject the
  * `X-Test-Token`, `X-Test-User-Email`, and `X-Test-User-Groups` headers.
+ *
+ * A link can pick the persona: `?persona=<id>` selects one, `?persona=` (empty)
+ * returns to the real identity. The parameter is read and removed from the
+ * address bar when this module loads, before the router mounts (see
+ * `LINK_PERSONA`), and the probe applies the value.
  *
  * The token itself never travels server -> client. It's read from
  * `import.meta.env.VITE_TEST_USER_TOKEN` (or, when not running through Vite,
@@ -84,6 +90,55 @@ const readToken = (): string | null => {
 };
 
 const PERSONAS_PATH = '/api/test/personas';
+const PERSONA_PARAM = 'persona';
+
+/**
+ * The `?persona=` value of the current URL (null when absent, '' to clear),
+ * removed from the address bar so a reload or a copied link doesn't repeat it.
+ */
+function takePersonaParam(): string | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const { pathname, search, hash } = window.location;
+    const params = new URLSearchParams(search);
+    if (!params.has(PERSONA_PARAM)) return null;
+    const value = (params.get(PERSONA_PARAM) || '').trim();
+    // Drop only the persona segments of the raw query, so the other parameters
+    // keep their text as written (URLSearchParams would re-encode them)
+    const rest = search
+      .replace(/^\?/, '')
+      .split('&')
+      .filter((part) => part && decodeURIComponent(part.split('=')[0].replace(/\+/g, ' ')) !== PERSONA_PARAM)
+      .join('&');
+    window.history.replaceState(window.history.state, '', pathname + (rest ? `?${rest}` : '') + hash);
+    return value;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The link's persona, taken when this module loads. That is before the router
+ * mounts (app.tsx imports this store), so the router's location never has the
+ * parameter: stripping it later, with `replaceState` behind the router's back,
+ * left it in the router's location, and the next `setSearchParams` wrote it
+ * back. The value is kept here until the probe applies it, and the parameter
+ * is gone from the address bar even where personas turn out to be disabled.
+ */
+let LINK_PERSONA: string | null = takePersonaParam();
+
+/**
+ * The probe failed (an unexpected status or a network error), so the link's
+ * persona can't be applied, and the parameter is already gone: say so.
+ */
+function warnLinkPersonaNotApplied(): void {
+  if (LINK_PERSONA === null) return;
+  console.warn(
+    '[test-persona-store] The persona of the link was not applied: test personas could not be loaded.',
+    LINK_PERSONA || '(real identity)',
+  );
+  LINK_PERSONA = null;
+}
 
 /**
  * The persona probe, in flight or done. Shared by every `initialize` call and
@@ -134,6 +189,7 @@ const useTestPersonaStore = create<TestPersonaState>((set, get) => ({
       }
       if (!response.ok) {
         console.warn('[test-persona-store] Unexpected status from /api/test/personas:', response.status);
+        warnLinkPersonaNotApplied();
         return;
       }
       const data: TestPersonasResponse = await response.json();
@@ -143,6 +199,25 @@ const useTestPersonaStore = create<TestPersonaState>((set, get) => ({
         stored = localStorage.getItem(STORAGE_KEY_PERSONA);
       } catch {
         /* ignore */
+      }
+      // A ?persona= link wins over the stored choice and replaces it (once).
+      const requested = LINK_PERSONA;
+      LINK_PERSONA = null;
+      if (requested !== null) {
+        const known = requested === '' || data.personas.some((p) => p.id === requested);
+        if (!known) {
+          console.warn('[test-persona-store] Unknown persona id in the URL; ignoring:', requested);
+        } else {
+          const next = requested || null;
+          try {
+            if (next) localStorage.setItem(STORAGE_KEY_PERSONA, next);
+            else localStorage.removeItem(STORAGE_KEY_PERSONA);
+          } catch {
+            /* ignore */
+          }
+          if (next !== stored) markPersonaSwitched(next); // the "Now viewing Ontos as" toast
+          stored = next;
+        }
       }
       // Validate stored selection still exists.
       const validSelection =
@@ -157,7 +232,8 @@ const useTestPersonaStore = create<TestPersonaState>((set, get) => ({
       if (token && validSelection) {
         const p = data.personas.find((x) => x.id === validSelection);
         console.warn(
-          `[test-persona-store] Restored test persona "${p?.label}" (${p?.email}). All API requests will impersonate this user.`,
+          '[test-persona-store] Restored test persona', p?.label, p?.email,
+          '- all API requests will impersonate this user.',
         );
       } else if (!token) {
         console.info(
@@ -167,6 +243,7 @@ const useTestPersonaStore = create<TestPersonaState>((set, get) => ({
     } catch (e) {
       // Network error / endpoint missing: leave disabled.
       console.debug('[test-persona-store] Probe failed (feature likely disabled):', e);
+      warnLinkPersonaNotApplied();
     } finally {
       set({ isLoading: false });
     }
@@ -185,7 +262,7 @@ const useTestPersonaStore = create<TestPersonaState>((set, get) => ({
       return;
     }
     if (!state.personas.some((p) => p.id === id)) {
-      console.warn(`[test-persona-store] Unknown persona id "${id}"; ignoring.`);
+      console.warn('[test-persona-store] Unknown persona id; ignoring:', id);
       return;
     }
     try {

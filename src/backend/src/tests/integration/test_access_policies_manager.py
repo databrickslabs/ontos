@@ -328,3 +328,83 @@ def test_tags_are_saved_on_create_and_update(mgr, db_session: Session, sensitivi
     row = mgr.update(db_session, kind, row.id, update, USER)
     updated = mgr.to_read_dict(db_session, kind, row)["tags"]
     assert [(t["tag_id"], t["assigned_value"]) for t in updated] == [(str(sensitivity_tag.id), "confidential")]
+
+
+# ------------------------------------------------- deny lifecycle (rule 3)
+
+PERMIT_READ = {"permission": [{"assignee": "everyone", "target": "uc:main.sales", "action": "read"}]}
+DENY_READ = {"prohibition": [{"assignee": "everyone", "target": "uc:main.sales", "action": "read"}]}
+
+
+def _check(mgr, db, **kw):
+    return mgr.check_access(db, CheckAccessRequest(principal="x@example.com", action="read",
+                                                   asset="uc:main.sales", **kw))
+
+
+def _set_status(mgr, db, row, status):
+    return mgr.change_status(db, KIND_POLICY, row.id, status, USER)
+
+
+def test_active_deny_beats_active_permission(mgr, db_session: Session):
+    _activate(mgr, db_session, KIND_POLICY, _policy(mgr, db_session, PERMIT_READ, name="Allow"))
+    _activate(mgr, db_session, KIND_POLICY, _policy(mgr, db_session, DENY_READ, name="Deny"))
+    assert _check(mgr, db_session)["verdict"] == "deny"
+
+
+def test_deny_in_needs_review_still_denies(mgr, db_session: Session):
+    _activate(mgr, db_session, KIND_POLICY, _policy(mgr, db_session, PERMIT_READ, name="Allow"))
+    deny = _activate(mgr, db_session, KIND_POLICY, _policy(mgr, db_session, DENY_READ, name="Deny"))
+    _set_status(mgr, db_session, deny, "needs_review")
+    assert _check(mgr, db_session)["verdict"] == "deny"
+
+
+def test_deny_in_deprecated_no_longer_applies(mgr, db_session: Session):
+    _activate(mgr, db_session, KIND_POLICY, _policy(mgr, db_session, PERMIT_READ, name="Allow"))
+    deny = _activate(mgr, db_session, KIND_POLICY, _policy(mgr, db_session, DENY_READ, name="Deny"))
+    _set_status(mgr, db_session, deny, "deprecated")
+    assert _check(mgr, db_session)["verdict"] == "allow"
+
+
+def test_needs_review_policy_grants_nothing(mgr, db_session: Session):
+    permit = _activate(mgr, db_session, KIND_POLICY, _policy(mgr, db_session, PERMIT_READ, name="Allow"))
+    _set_status(mgr, db_session, permit, "needs_review")
+    assert _check(mgr, db_session)["verdict"] == "not_applicable"
+
+
+def test_child_keeps_parent_deny_while_parent_is_active_review_or_deprecated(mgr, db_session: Session):
+    parent = _activate(mgr, db_session, KIND_POLICY, _policy(mgr, db_session, DENY_READ, name="Parent deny"))
+    child = _policy(mgr, db_session, PERMIT_READ, name="Child allow", inherit_from=[parent.uid])
+    _activate(mgr, db_session, KIND_POLICY, child)
+    assert _check(mgr, db_session)["verdict"] == "deny"
+    _set_status(mgr, db_session, parent, "needs_review")
+    assert _check(mgr, db_session)["verdict"] == "deny"
+    _set_status(mgr, db_session, parent, "deprecated")
+    decision = _check(mgr, db_session)
+    assert decision["verdict"] == "deny"
+    assert decision["unresolved_inheritance"] == []
+
+
+def test_child_loses_inherited_permission_when_parent_is_deprecated(mgr, db_session: Session):
+    parent = _activate(mgr, db_session, KIND_POLICY, _policy(mgr, db_session, PERMIT_READ, name="Parent allow"))
+    child = _policy(mgr, db_session, {"prohibition": [{"assignee": "everyone", "target": "uc:hr", "action": "read"}]},
+                    name="Child", inherit_from=[parent.uid])
+    _activate(mgr, db_session, KIND_POLICY, child)
+    assert _check(mgr, db_session)["verdict"] == "allow"
+    _set_status(mgr, db_session, parent, "deprecated")
+    assert _check(mgr, db_session)["verdict"] == "not_applicable"
+
+
+def test_child_fails_closed_when_parent_is_retired(mgr, db_session: Session):
+    parent = _activate(mgr, db_session, KIND_POLICY, _policy(mgr, db_session, DENY_READ, name="Parent deny"))
+    child = _activate(mgr, db_session, KIND_POLICY, _policy(mgr, db_session, PERMIT_READ, name="Child allow",
+                                                            inherit_from=[parent.uid]))
+    _set_status(mgr, db_session, parent, "deprecated")
+    _set_status(mgr, db_session, parent, "retired")
+    decision = _check(mgr, db_session)
+    assert decision["verdict"] == "deny" and decision["allowed"] is False
+    assert len(decision["unresolved_inheritance"]) == 1
+    assert parent.uid in decision["unresolved_inheritance"][0]
+    assert any("fails closed" in line for line in decision["explanation"])
+    what_if = mgr.check_access(db_session, CheckAccessRequest(principal="x@example.com", action="read",
+                                                              asset="uc:main.sales", policy_ids=[child.id]))
+    assert what_if["verdict"] == "deny"

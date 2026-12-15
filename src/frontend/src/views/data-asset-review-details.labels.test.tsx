@@ -8,11 +8,14 @@ import { render, screen, fireEvent } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 
 const getMock = vi.fn();
+// Stable across renders, like the real hook's toast: the page refetches when
+// `toast` changes, so a new vi.fn() per render would keep it loading forever.
+const toastMock = vi.fn();
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key, i18n: { language: 'en' } }),
 }));
-vi.mock('@/hooks/use-toast', () => ({ useToast: () => ({ toast: vi.fn() }) }));
+vi.mock('@/hooks/use-toast', () => ({ useToast: () => ({ toast: toastMock }) }));
 vi.mock('@/hooks/use-api', () => ({ useApi: () => ({ get: getMock, put: vi.fn(), post: vi.fn() }) }));
 vi.mock('@/components/ui/toaster', () => ({ Toaster: () => null }));
 vi.mock('@/components/common/relative-date', () => ({ RelativeDate: () => null }));

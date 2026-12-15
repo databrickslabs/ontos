@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { AlertCircle, Loader2 } from 'lucide-react';
+import { AlertCircle } from 'lucide-react';
 
+import { DialogSkeleton } from '@/components/common/list-view-skeleton';
+import { ActionSpinner } from '@/components/ui/action-spinner';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import {
@@ -107,9 +109,7 @@ export default function SettingsDialog({ isOpen, onOpenChange }: Props) {
         </DialogHeader>
 
         {!loaded && !error ? (
-          <div className="flex justify-center py-8">
-            <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
-          </div>
+          <DialogSkeleton rows={5} className="py-4" />
         ) : (
           <div className="space-y-4">
             <div className="grid grid-cols-2 gap-4">
@@ -196,7 +196,7 @@ export default function SettingsDialog({ isOpen, onOpenChange }: Props) {
             </Button>
           </DialogClose>
           <Button onClick={() => void handleSave()} disabled={saving || !loaded}>
-            {saving && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+            {saving && <ActionSpinner className="mr-2" />}
             {t('common:actions.save')}
           </Button>
         </DialogFooter>

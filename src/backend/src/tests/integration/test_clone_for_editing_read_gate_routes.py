@@ -324,3 +324,109 @@ def test_a_failing_parent_lookup_in_the_diff_is_mapped(as_persona, db_session, t
     monkeypatch.setattr(DataProductsManager, "get_product", failing_get)
     resp = client.get(f"/api/data-products/{draft}/diff-from-parent")
     assert (resp.status_code, resp.json()) == (500, {"detail": "Failed to get diff from parent"})
+
+
+# --- product POST /versions, GET /versions and contract diff-from-parent --------------
+
+def _new_product_version(client, pid):
+    return client.post(f"/api/data-products/{pid}/versions", json={"new_version": "2.0.0"})
+
+
+def _other_team(db_session, creator=OWNER):
+    row = TeamDb(id=str(uuid.uuid4()), name=f"team-{uuid.uuid4().hex[:8]}",
+                 created_by=creator, updated_by=creator)
+    db_session.add(row)
+    db_session.flush()
+    return row
+
+
+@pytest.mark.parametrize("kind", ["personal_draft", "under_review"])
+def test_a_new_version_of_an_unreadable_product_is_not_created(
+        as_persona, db_session, team, kind):
+    """A data producer outside the team gets the GET's 404 and nothing is created."""
+    if kind == "personal_draft":
+        pid = _product(db_session, _other_team(db_session), status="draft", draft_owner=OWNER)
+    else:
+        pid = _product(db_session, team, status="under_review")
+    client = as_persona("stranger")
+    assert client.get(f"/api/data-products/{pid}").status_code == 404
+    resp = _new_product_version(client, pid)
+    assert (resp.status_code, resp.json()) == (404, PRODUCT_NOT_FOUND)
+    assert _clones_of_product(db_session, pid) == 0
+
+
+def test_a_new_version_of_an_unknown_product_answers_404(as_persona):
+    resp = _new_product_version(as_persona("stranger"), str(uuid.uuid4()))
+    assert (resp.status_code, resp.json()) == (404, PRODUCT_NOT_FOUND)
+
+
+@pytest.mark.parametrize("status,persona", [("active", "stranger"), ("under_review", "teammate")])
+def test_a_new_version_of_a_readable_product_is_created(
+        as_persona, db_session, team, status, persona):
+    pid = _product(db_session, team, status=status)
+    resp = _new_product_version(as_persona(persona), pid)
+    assert resp.status_code == 201, resp.text
+    assert resp.json()["version"] == "2.0.0"
+    assert _clones_of_product(db_session, pid) == 1
+
+
+def test_a_pending_reviewer_does_not_create_a_product_version(
+        as_persona, db_session, team, monkeypatch):
+    """The clone route's rule: a reviewer reads an unpublished product but doesn't copy it."""
+    from src.common import review_access
+
+    monkeypatch.setattr(review_access, "caller_is_pending_reviewer", lambda *a, **k: True)
+    pid = _product(db_session, team, status="under_review")
+    assert as_persona("stranger").get(f"/api/data-products/{pid}").status_code == 200
+    assert _new_product_version(as_persona("stranger"), pid).status_code == 403
+    assert _clones_of_product(db_session, pid) == 0
+
+
+def test_a_refused_product_version_is_audited_as_a_failure(as_persona, db_session, team):
+    from src.common.manager_dependencies import get_audit_manager
+
+    entries = []
+    audit = type("Audit", (), {"log_action": lambda self, **kw: entries.append(kw)})()
+    app.dependency_overrides[get_audit_manager] = lambda: audit
+    try:
+        pid = _product(db_session, team, status="under_review")
+        assert _new_product_version(as_persona("stranger"), pid).status_code == 404
+    finally:
+        app.dependency_overrides.pop(get_audit_manager, None)
+    assert [(e["action"], e["success"], e["username"]) for e in entries] == [
+        ("CREATE_VERSION", False, STRANGER)]
+
+
+def test_the_product_versions_list_follows_the_read_gate(as_persona, db_session, team):
+    """404 for a product the caller can't read, as for a missing one (was 200 [])."""
+    pid = _product(db_session, team, status="under_review")
+    resp = as_persona("stranger").get(f"/api/data-products/{pid}/versions")
+    assert (resp.status_code, resp.json()) == (404, PRODUCT_NOT_FOUND)
+    resp = as_persona("stranger").get(f"/api/data-products/{uuid.uuid4()}/versions")
+    assert (resp.status_code, resp.json()) == (404, PRODUCT_NOT_FOUND)
+    resp = as_persona("teammate").get(f"/api/data-products/{pid}/versions")
+    assert resp.status_code == 200, resp.text
+    assert [v["id"] for v in resp.json()] == [pid]
+
+
+def test_the_contract_diff_needs_the_parent_to_be_readable_too(as_persona, db_session, team):
+    """A readable contract whose parent is another user's personal draft: 404."""
+    parent = DataContractDb(id=str(uuid.uuid4()), name="orders", version="1.0.0",
+                            status="draft", draft_owner_id=STRANGER,
+                            owner_team_id=_other_team(db_session, STRANGER).id)
+    db_session.add(parent)
+    db_session.flush()
+    child = DataContractDb(id=str(uuid.uuid4()), name="orders", version="2.0.0",
+                           status="active", owner_team_id=team.id,
+                           parent_contract_id=parent.id)
+    db_session.add(child)
+    db_session.commit()
+    url = f"/api/data-contracts/{child.id}/diff-from-parent"
+    assert as_persona("owner").get(f"/api/data-contracts/{child.id}").status_code == 200
+    assert as_persona("owner").get(f"/api/data-contracts/{parent.id}").status_code == 404
+    resp = as_persona("owner").get(url)
+    assert (resp.status_code, resp.json()) == (404, CONTRACT_NOT_FOUND)
+    # The parent's owner reads both and gets the diff
+    resp = as_persona("stranger").get(url)
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["parent_version"] == "1.0.0"

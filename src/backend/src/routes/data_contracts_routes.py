@@ -4369,17 +4369,26 @@ async def get_diff_from_parent(
     db: DBSessionDep,
     manager: DataContractsManager = Depends(get_data_contracts_manager),
     _: bool = Depends(PermissionChecker('data-contracts', FeatureAccessLevel.READ_ONLY)),
+    scope: dict = Depends(contract_read_scope),
     _contract: DataContractDb = Depends(readable_contract),
 ):
     """Compare a contract to its parent and get version suggestion.
     
     Returns the diff analysis and a suggested version bump based on
-    the changes detected between the contract and its parent.
+    the changes detected between the contract and its parent. A parent the
+    caller can't read answers the same 404 as an unreadable contract, as the
+    diff shows the parent's content (#2003).
     """
     try:
+        parent_id = getattr(_contract, 'parent_contract_id', None)
+        parent = data_contract_repo.get(db, id=parent_id) if parent_id else None
+        if parent is not None and not manager.can_read_contract(db, parent, **scope):
+            raise HTTPException(status_code=404, detail="Contract not found")
         result = manager.get_diff_from_parent(db=db, contract_id=contract_id)
         return result
-        
+
+    except HTTPException:
+        raise
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:

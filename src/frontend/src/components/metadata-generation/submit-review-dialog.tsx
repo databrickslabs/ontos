@@ -54,7 +54,12 @@ export default function SubmitReviewDialog({ runId, count, isOpen, onOpenChange,
     const res = await post<SubmitReviewResponse>(`/api/metadata-generation/runs/${runId}/review`, body);
     setSubmitting(false);
     if (res.error || !res.data) {
-      setError(res.error || t('review.submitFailed'));
+      // Nobody but the requester could review it: say so in the user's language
+      setError(
+        res.errorCode === 'metadata_generation_no_reviewer'
+          ? t('review.noReviewerFound')
+          : res.error || t('review.submitFailed'),
+      );
       return;
     }
     handleOpenChange(false);

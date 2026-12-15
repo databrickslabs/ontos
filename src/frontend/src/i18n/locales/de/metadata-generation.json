@@ -124,6 +124,7 @@
     "submitDescription": "{{count}} ausstehende Vorschläge kommen in eine Asset-Prüfung. Der Prüfer genehmigt, bearbeitet oder lehnt jede Beschreibung ab.",
     "submit": "Einreichen",
     "submitFailed": "Einreichen zur Prüfung fehlgeschlagen",
+    "noReviewerFound": "Es wurde kein Domain-Owner, Data Steward oder Admin außer Ihnen gefunden, der diesen Lauf prüfen kann. Wählen Sie einen Prüfer aus.",
     "submitButton": "{{count}} zur Prüfung einreichen",
     "reviews": "Prüfungen:",
     "openReview": "Prüfung {{number}}",

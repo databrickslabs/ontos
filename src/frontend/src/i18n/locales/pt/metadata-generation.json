@@ -124,6 +124,7 @@
     "submitDescription": "{{count}} sugestões pendentes vão para uma revisão de ativos. O revisor aprova, edita ou rejeita cada descrição.",
     "submit": "Enviar",
     "submitFailed": "Não foi possível enviar para revisão",
+    "noReviewerFound": "Não foi encontrado nenhum proprietário de domínio, Data Steward ou administrador além de você para revisar esta execução. Escolha um revisor.",
     "submitButton": "Enviar {{count}} para revisão",
     "reviews": "Revisões:",
     "openReview": "Revisão {{number}}",

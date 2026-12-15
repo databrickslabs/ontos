@@ -124,6 +124,7 @@
     "submitDescription": "{{count}} pending suggestions go into one Asset Review. The reviewer approves, edits or rejects each description.",
     "submit": "Submit",
     "submitFailed": "Failed to submit for review",
+    "noReviewerFound": "No domain owner, Data Steward or admin other than you was found to review this run. Pick a reviewer.",
     "submitButton": "Submit {{count}} for review",
     "reviews": "Reviews:",
     "openReview": "Review {{number}}",

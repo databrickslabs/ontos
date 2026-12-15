@@ -124,6 +124,7 @@
     "submitDescription": "{{count}} suggestions en attente sont regroupées dans une revue d'actifs. Le réviseur approuve, modifie ou rejette chaque description.",
     "submit": "Soumettre",
     "submitFailed": "Impossible de soumettre pour revue",
+    "noReviewerFound": "Aucun propriétaire de domaine, Data Steward ou administrateur autre que vous n'a été trouvé pour relire cette exécution. Choisissez un relecteur.",
     "submitButton": "Soumettre {{count}} pour revue",
     "reviews": "Revues :",
     "openReview": "Revue {{number}}",

@@ -28,6 +28,7 @@ from sqlalchemy.orm import Session
 
 from src.common.config import Settings, resolve_volume
 from src.common.errors import ConflictError
+from src.common.api_errors import CodedValueError
 from src.common.logging import get_logger
 from src.common.notification_i18n import notification_i18n_data
 from src.db_models.data_asset_reviews import DataAssetReviewRequestDb, ReviewedAssetDb
@@ -73,7 +74,15 @@ QUEUED_INGEST_TTL = STALE_INGEST_CLAIM
 _TERMINAL_LIFE_CYCLE_STATES = {"TERMINATED", "SKIPPED", "INTERNAL_ERROR"}
 
 # Who reviews a run when the submitter names nobody
-DEFAULT_REVIEWER_ROLE = "DataSteward"
+class NoReviewerFoundError(CodedValueError):
+    """Nobody but the requester could review a run submitted without a reviewer."""
+
+    code = 'metadata_generation_no_reviewer'
+
+
+# Without a picked reviewer, #1895's order: a domain owner, else a Data Steward
+# member, else an admin member, never the requester (``resolve_reviewer_email``)
+DEFAULT_REVIEWER_ROLE = "DomainOwner"
 REVIEW_FQN_PREFIX = "metagen://"
 # Suggestions a reviewer can still (re)decide while they're in a review
 _DECIDABLE_STATUSES = (
@@ -710,9 +719,12 @@ class MetadataGenerationManager:
         if not candidates:
             raise ValueError("No pending suggestions left to review")
 
-        reviewer = reviewer_email or self._default_reviewer(db, requester_email)
+        reviewer = reviewer_email or self._default_reviewer(db, requester_email, run)
         if not reviewer:
-            raise ValueError("No Data Steward found to review the run; pick a reviewer")
+            raise NoReviewerFoundError(
+                "No domain owner, Data Steward or admin other than you was found to review "
+                "the run; pick a reviewer"
+            )
         if reviewer.lower() == requester_email.lower():
             raise ValueError("You can't review your own Generation Run; pick another reviewer")
 
@@ -757,9 +769,16 @@ class MetadataGenerationManager:
             logger.warning("Failed to submit Generation Run %s for review", run.id, exc_info=True)
             db.rollback()
 
-    def _default_reviewer(self, db: Session, requester_email: str) -> Optional[str]:
+    def _default_reviewer(
+        self, db: Session, requester_email: str, run: MetadataGenerationRunDb,
+    ) -> Optional[str]:
+        """The first person #1895's rule yields for the run: a domain owner, else a
+        Data Steward member, else an admin member; never the requester."""
         from src.common.workflow_executor import resolve_reviewer_email
-        return resolve_reviewer_email(db, DEFAULT_REVIEWER_ROLE, requester_email)
+        return resolve_reviewer_email(
+            db, DEFAULT_REVIEWER_ROLE, requester_email,
+            entity_type='metadata_generation_run', entity_id=str(run.id),
+        )
 
     @staticmethod
     def _selection_label(run: MetadataGenerationRunDb) -> str:

@@ -529,3 +529,66 @@ def test_negated_operator_with_blank_value_does_not_flip(op, right, value):
     assert permit.verdict == "not_applicable"
     deny = odrl.evaluate([_with_constraint("prohibition", c)], _req(context={"purpose": value}))
     assert deny.verdict == "deny"
+
+
+# ------------------------------------- refinements fail closed for prohibitions (rule 7)
+
+CONTRACTOR = {"leftOperand": "ontos:employment_type", "operator": "eq", "rightOperand": "contractor"}
+
+
+def _refined_audience_policy(kind):
+    contractors = CollectionDef(uid="urn:ontos:audience:contractors", name="Contractors", refinement=[CONTRACTOR])
+    resolver = Resolver(audiences={contractors.uid: contractors})
+    if kind == "prohibition":
+        rules = {"permission": [{"assignee": "everyone", "target": "uc:main", "action": "read"}],
+                 "prohibition": [{"assignee": contractors.uid, "target": "uc:main", "action": "read"}]}
+    else:
+        rules = {"permission": [{"assignee": contractors.uid, "target": "uc:main", "action": "read"}]}
+    return _pol({"uid": "p", "conflict": "prohibit", **rules}), resolver
+
+
+def test_prohibition_on_refined_audience_with_missing_attribute_denies_and_names_it():
+    pol, resolver = _refined_audience_policy("prohibition")
+    d = odrl.evaluate([pol], _req(), resolver)
+    assert d.verdict == "deny"
+    assert d.missing_operands == ["ontos:employment_type"]
+    assert any("ontos:employment_type" in line for line in d.explanation)
+
+
+def test_permission_on_refined_audience_with_missing_attribute_does_not_grant():
+    pol, resolver = _refined_audience_policy("permission")
+    d = odrl.evaluate([pol], _req(), resolver)
+    assert d.verdict == "not_applicable" and d.allowed is False
+    assert d.missing_operands == ["ontos:employment_type"]
+
+
+def test_prohibition_on_refined_audience_with_present_non_matching_attribute_is_not_denied():
+    pol, resolver = _refined_audience_policy("prohibition")
+    d = odrl.evaluate([pol], _req(principal_attributes={"ontos:employment_type": ["employee"]}), resolver)
+    assert d.verdict == "allow"
+    assert d.missing_operands == []
+
+
+def test_prohibition_on_asset_collection_with_missing_classification_denies():
+    pii = CollectionDef(uid="urn:ontos:asset-collection:pii", name="PII",
+                        members=["uc:main"],
+                        refinement=[{"leftOperand": "ontos:classification", "operator": "isAnyOf", "rightOperand": ["pii"]}])
+    resolver = Resolver(asset_collections={pii.uid: pii})
+    pol = _pol({"uid": "p", "conflict": "prohibit", "prohibition": [{"target": pii.uid, "action": "use"}],
+                "permission": [{"assignee": "everyone", "target": "uc:main", "action": "read"}]})
+    d = odrl.evaluate([pol], _req(asset_attributes={"ontos:domain": ["Sales"]}), resolver)
+    assert d.verdict == "deny"
+    assert d.missing_operands == ["ontos:classification"]
+    assert any("ontos:classification" in line for line in d.explanation)
+
+
+def test_asset_collection_refinement_with_present_non_matching_classification_is_not_denied():
+    pii = CollectionDef(uid="urn:ontos:asset-collection:pii", name="PII",
+                        members=["uc:main"],
+                        refinement=[{"leftOperand": "ontos:classification", "operator": "isAnyOf", "rightOperand": ["pii"]}])
+    resolver = Resolver(asset_collections={pii.uid: pii})
+    pol = _pol({"uid": "p", "conflict": "prohibit", "prohibition": [{"target": pii.uid, "action": "use"}],
+                "permission": [{"assignee": "everyone", "target": "uc:main", "action": "read"}]})
+    d = odrl.evaluate([pol], _req(asset_attributes={"ontos:classification": ["public"]}), resolver)
+    assert d.verdict == "allow"
+    assert d.missing_operands == []

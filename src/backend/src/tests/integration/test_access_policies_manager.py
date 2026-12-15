@@ -146,10 +146,14 @@ def test_check_access_with_dynamic_audience_and_business_roles(mgr, db_session: 
         "permission": [{"target": "uc:main.sales", "action": "read", "assignee": aud.uid}],
         "prohibition": [{"target": col.uid, "action": "use", "assignee": aud.uid}],
     }))
-    ok = mgr.check_access(db_session, CheckAccessRequest(principal="ana@example.com", action="read", asset="uc:main.sales.orders"))
+    ok = mgr.check_access(db_session, CheckAccessRequest(principal="ana@example.com", action="read", asset="uc:main.sales.orders",
+                                                         asset_attributes={"ontos:classification": "public"}))
     assert ok["verdict"] == "allow" and ok["resolved_principal_attributes"] == {"ontos:businessRole": ["Analyst"]}
+    unclassified = mgr.check_access(db_session, CheckAccessRequest(principal="ana@example.com", action="read", asset="uc:main.sales.orders"))
+    assert unclassified["verdict"] == "deny" and unclassified["missing_operands"] == ["ontos:classification"]
+    # A role-less user is inside the refined audience, so its prohibition applies (rule 7); the grant still doesn't.
     other = mgr.check_access(db_session, CheckAccessRequest(principal="bob@example.com", action="read", asset="uc:main.sales.orders"))
-    assert other["verdict"] == "not_applicable"
+    assert other["verdict"] == "deny" and "ontos:businessRole" in other["missing_operands"]
     restricted = mgr.check_access(db_session, CheckAccessRequest(
         principal="ana@example.com", action="read", asset="uc:main.sales.orders",
         asset_attributes={"ontos:classification": "restricted"}))

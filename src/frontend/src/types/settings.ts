@@ -159,6 +159,8 @@ export interface SearchEngineStatus {
     probe_last_at?: string | null;
     probe_last_outcome?: string | null;
     status?: string;
+}
+
 export type SearchMode = 'auto' | 'lexical' | 'semantic' | 'hybrid';
 
 /** Keyword + semantic fusion (Reciprocal Rank Fusion) on the Postgres backend. */

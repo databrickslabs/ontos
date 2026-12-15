@@ -209,6 +209,8 @@ def _review_manager(reviewer="steward@x.com"):
     manager = _manager()
     manager.get_suggestion.return_value = _suggestion()
     manager.get_review_assignees.return_value = ("owner@x.com", reviewer)
+    # The reviewers of the reviews that list the suggestion (current or sent back from)
+    manager.suggestion_reviewers.return_value = [reviewer] if reviewer else []
     return manager
 
 

@@ -255,6 +255,26 @@ def test_clarify_returns_the_suggestion_to_pending_outside_the_review(db_session
     assert again.suggestion_count == 1
 
 
+def test_a_sent_back_suggestion_stays_readable_to_its_reviewer(db_session, manager):
+    """A clarification takes the suggestion out of the review, but the review
+    still lists it: its reviewer can still open it there (the suggestion route
+    checks ``suggestion_reviewers``)."""
+    run, (first, second) = _submitted(db_session, manager)
+    assert manager.suggestion_reviewers(db_session, first) == [REVIEWER]
+
+    _decide(manager, db_session, run, {"id": first.id, "decision": "clarify", "comment": "Which amount?"})
+    db_session.refresh(first)
+
+    assert first.review_request_id is None
+    assert manager.suggestion_reviewers(db_session, first) == [REVIEWER]
+    # Submitted again to someone else: both reviewers see it
+    manager.create_review_for_run(db_session, run, requester_email=REQUESTER, reviewer_email="rhea@example.com")
+    db_session.refresh(first)
+    assert manager.suggestion_reviewers(db_session, first) == ["rhea@example.com", REVIEWER]
+    # Never in a review: nobody
+    assert manager.suggestion_reviewers(db_session, _suggestion(db_session, run, "fresh")) == []
+
+
 def test_only_the_assigned_reviewer_or_an_admin_decides(db_session, manager):
     run, (first, second) = _submitted(db_session, manager)
 

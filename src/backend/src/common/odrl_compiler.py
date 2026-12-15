@@ -44,6 +44,10 @@ EVERYONE = "everyone"
 _GROUP_OPERAND = "ontos:group"
 _GROUP_OPERATORS = ("eq", "isAnyOf")
 
+# Why a rule with no assignee resolves to nobody. The compiler reports it under its own codes
+# (assignee_missing, prohibition_no_assignee), not as an inexact party.
+NO_ASSIGNEE = "no assignee"
+
 
 @dataclass(frozen=True)
 class RuleRef:
@@ -208,7 +212,8 @@ class _Parties:
 
     def resolve(self, ref: Any, depth: int = 0) -> PartySet:
         if ref is None:
-            return PartySet(everyone=True)
+            # No assignee is not "everyone": name the party, or say everyone explicitly (#1085 review).
+            return PartySet(inexact=NO_ASSIGNEE)
         if depth > 8:
             return PartySet(inexact="collection nesting too deep")
         if isinstance(ref, dict):
@@ -435,7 +440,7 @@ def compile_policies(
             candidates.extend(_compile_permission(rule, src, parties, assets, now, plan))
         for i, rule in enumerate(norm.get("prohibition") or []):
             src = _rule_ref(p, uid, "prohibition", i, rule)
-            pro = _compile_prohibition(rule, src, conflict, parties, assets, now, plan)
+            pro = _compile_prohibition(rule, src, conflict, parties, assets, now, plan, unbound_binds_everyone=is_offer)
             if pro:
                 prohibitions.append(pro)
         for i, rule in enumerate(norm.get("obligation") or []):
@@ -524,7 +529,10 @@ def _compile_permission(rule: Dict[str, Any], src: RuleRef, parties: _Parties, a
         return []
 
     party = parties.resolve(rule.get("assignee"))
-    if party.inexact:
+    if party.inexact == NO_ASSIGNEE:
+        plan.issue(SEVERITY_WARNING, "assignee_missing",
+                   f"{src.label()}: no assignee, so nothing is granted — name the party, or write '{odrl.EVERYONE_REF}'", src)
+    elif party.inexact:
         plan.issue(SEVERITY_WARNING, "assignee_inexact",
                    f"{src.label()}: {party.inexact} — only the resolvable principals are granted", src)
     asset = assets.resolve(rule.get("target"))
@@ -547,8 +555,13 @@ def _compile_permission(rule: Dict[str, Any], src: RuleRef, parties: _Parties, a
     return out
 
 
+def _no_prohibition_assignee(plan: EntitlementPlan, src: RuleRef) -> None:
+    plan.issue(SEVERITY_ERROR, "prohibition_no_assignee",
+               f"{src.label()}: a prohibition needs an assignee — name the party, or write '{odrl.EVERYONE_REF}' to deny every party", src)
+
+
 def _compile_prohibition(rule: Dict[str, Any], src: RuleRef, conflict: str, parties: _Parties, assets: _Assets,
-                         now: datetime, plan: EntitlementPlan) -> Optional[_Prohibition]:
+                         now: datetime, plan: EntitlementPlan, unbound_binds_everyone: bool = False) -> Optional[_Prohibition]:
     action = rule.get("action")
     if not action:
         return None
@@ -564,7 +577,13 @@ def _compile_prohibition(rule: Dict[str, Any], src: RuleRef, conflict: str, part
         # Fail closed: an unenforceable condition never lets a prohibition lapse.
         plan.issue(SEVERITY_WARNING, "prohibition_unconditional",
                    f"{src.label()}: its constraints can't be enforced statically — applied unconditionally", src)
-    party = parties.resolve(rule.get("assignee"))
+    if unbound_binds_everyone and rule.get("assignee") is None:
+        party = PartySet(everyone=True)  # An Offer's unbound term binds every party it is offered to.
+    else:
+        party = parties.resolve(rule.get("assignee"))
+        if party.inexact == NO_ASSIGNEE:
+            _no_prohibition_assignee(plan, src)
+            return None
     asset = assets.resolve(rule.get("target"))
     for what, reason in (("assignee", party.inexact), ("target", asset.inexact)):
         if reason:

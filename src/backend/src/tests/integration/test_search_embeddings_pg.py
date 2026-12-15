@@ -576,7 +576,7 @@ def test_a_small_batch_during_an_outage_stays_pending(pgv, n_edited, status):
     assert _pending(factory) == 0
 
 
-@pytest.mark.parametrize("status", [401, 403, 429])
+@pytest.mark.parametrize("status", [401, 403, 404, 408, 409, 423, 429])
 def test_auth_and_rate_limit_errors_defer_the_batch_without_row_attempts(pgv, status):
     factory, engine = pgv
     sleeps = []
@@ -622,6 +622,55 @@ def test_one_bad_row_alone_in_its_batch_is_still_skipped_when_the_endpoint_is_up
     assert embedder.alone_calls == 4                  # the one-row batch call + 3 attempts
     assert _embedding_state(factory, bad.id).error == "ServerError"
     assert _pending(factory) == 0
+
+
+def test_a_skipped_row_whose_text_is_unchanged_is_not_sent_again(pgv):
+    """Only the link changed: updated_at moves, the embedding text doesn't (Isaac)."""
+    factory, engine = pgv
+    bad = _set_description(factory, 1, "BROKEN Revenue and income by store")
+    embedder = _BrokenFor("BROKEN")
+    worker = _worker(factory, engine, embedder, batch_size=len(ITEMS))
+    worker.run_until_idle()
+    calls = embedder.stats.calls
+    with factory() as db:
+        repo.upsert_documents(db, [bad.model_copy(update={"link": "/elsewhere"})])
+    assert _pending(factory) == 1
+    worker.run_until_idle()
+    assert embedder.stats.calls == calls             # no endpoint call for the same text
+    state = _embedding_state(factory, bad.id)
+    assert state.error == "ServerError" and state.attempts == 3
+    assert _pending(factory) == 0
+
+
+class _NanFor(ConceptEmbedder):
+    def embed(self, texts):
+        out = super().embed(texts)
+        return [[float("nan")] * DIM if "NAN" in t else v for t, v in zip(texts, out)]
+
+
+def test_a_non_finite_vector_is_one_rows_failure_not_a_stuck_batch(pgv):
+    factory, engine = pgv
+    bad = _set_description(factory, 0, "NAN Customer churn")
+    stats = _worker(factory, engine, _NanFor(), batch_size=len(ITEMS)).run_until_idle()
+    assert stats["embedded"] == len(ITEMS) - 1 and stats["skipped"] == 1
+    assert _embedding_state(factory, bad.id).error == "RuntimeError"
+    assert _pending(factory) == 0
+
+
+def test_stopping_mid_retry_leaves_the_row_pending(pgv):
+    """After stop() the backoff no longer waits; the attempts must not burn at once (Isaac)."""
+    factory, engine = pgv
+    _worker(factory, engine).run_until_idle()
+    row = _set_description(factory, 1, "BROKEN Revenue and income by store")
+    embedder = _BrokenFor("BROKEN")
+    worker = _worker(factory, engine, embedder, batch_size=len(ITEMS))
+    worker._stop.set()                                  # as if shutdown began during the call
+    with pytest.raises(RuntimeError, match="stopping"):
+        worker.run_batch()
+    assert embedder.alone_calls == 2                    # the batch call and one attempt
+    state = _embedding_state(factory, row.id)
+    assert state.error is None and state.attempts == 0
+    assert _pending(factory) == 1
 
 
 class _ResizedAfter(ConceptEmbedder):

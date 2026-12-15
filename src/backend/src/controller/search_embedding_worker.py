@@ -26,8 +26,8 @@ Rows are pending per embedding model (``embedding_model``): switching
 """
 from __future__ import annotations
 
+import math
 import threading
-import time
 from collections.abc import Callable
 from typing import Any
 
@@ -105,6 +105,13 @@ class EmbeddingWorker:
         if self._thread is not None:
             self._thread.join(timeout=timeout)
 
+    def serves(self, engine: Any, embedder: Any) -> bool:
+        """Whether this worker writes with ``engine`` and ``embedder`` (else replace it)."""
+        keys = ("name", "embedding_dim", "vector_index_method")
+        return self._embedder is embedder and all(
+            getattr(self._engine, k, None) == getattr(engine, k, None) for k in keys
+        )
+
     @property
     def model(self) -> str:
         """The model rows are embedded with (the endpoint name); keys the pending queue."""
@@ -148,6 +155,10 @@ class EmbeddingWorker:
                     results.append(res)                    # unchanged: mark current
                 elif r["embedding_hash"] == repo.REJECTED_HASH_PREFIX + res["hash"]:
                     results.append({**res, "rejected": True})  # same text, same model: still out
+                elif r.get("embedding_error") and r["embedding_hash"] == res["hash"]:
+                    # Skipped before for this text and model; only another column changed.
+                    results.append({**res, "skipped": True, "reason": r["embedding_error"],
+                                    "attempts": r.get("embedding_attempts") or MAX_ATTEMPTS})
                 elif not texts[r["id"]].strip():
                     results.append({**res, "rejected": True})  # nothing to embed
                 else:
@@ -171,8 +182,12 @@ class EmbeddingWorker:
             with self._session_factory() as db:
                 repo.store_embeddings(db, results, self._engine, model=model)
         finally:
-            with self._session_factory() as db:
-                repo.release_embedding_claims(db, [r["id"] for r in rows])
+            try:
+                with self._session_factory() as db:
+                    repo.release_embedding_claims(db, [r["id"] for r in rows])
+            except Exception as e:
+                # Don't mask the error that got here; the lease expires on its own.
+                logger.warning(f"Search embedding: could not release claims ({type(e).__name__})")
         with self._lock:
             self.embedded += sum(1 for r in results if r.get("vector") is not None)
             self.rejected += sum(1 for r in results if r.get("rejected"))
@@ -189,6 +204,9 @@ class EmbeddingWorker:
         """One endpoint call. Raises ``EmbeddingSchemaMismatch`` when the vectors
         don't fit the stored column: retrying the same call can't fix that."""
         vectors = self._embedder.embed(texts)
+        if any(not math.isfinite(x) for v in vectors for x in v):
+            # pgvector refuses NaN/inf; storing it would fail the whole batch every cycle.
+            raise RuntimeError("embedding endpoint returned a non-finite vector component")
         # zip() in run_batch would silently leave the missing rows pending
         # at the head of the queue.
         if len(vectors) != len(texts):
@@ -258,6 +276,11 @@ class EmbeddingWorker:
         401/403/404/408/429 return ``unavailable`` at once (not the row's fault)."""
         reason = "Error"
         for attempt in range(1, MAX_ATTEMPTS + 1):
+            if attempt > 1 and self._stop.is_set():
+                # Shutting down: the backoff no longer waits, so further tries would burn
+                # the attempts at once. Leave the row pending instead.
+                return {**res, "unavailable": True,
+                        "reason": "embedding worker stopping; the batch stays pending"}
             try:
                 (vector,) = self._call([text])
             except EmbeddingSchemaMismatch:
@@ -304,7 +327,8 @@ class EmbeddingWorker:
             self._wake.clear()
             if self._stop.is_set():
                 break
-            time.sleep(self._debounce)  # coalesce a burst of upserts into one pass
+            if self._stop.wait(self._debounce):  # coalesce a burst of upserts into one pass
+                break
             try:
                 handled = 0
                 while not self._stop.is_set():

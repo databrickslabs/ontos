@@ -787,7 +787,7 @@ def claim_pending_embeddings(
         "      ORDER BY updated_at, id LIMIT :lim FOR UPDATE SKIP LOCKED) c "
         "WHERE d.id = c.id "
         "RETURNING d.id, d.title, d.description, d.aux_text, d.embedding_hash, d.updated_at, "
-        "(d.embedding IS NOT NULL) AS has_embedding"
+        "(d.embedding IS NOT NULL) AS has_embedding, d.embedding_error, d.embedding_attempts"
     ), {"lim": max(1, int(limit)), "lease": float(lease_seconds), "emb_model": model})
     return sorted((dict(r._mapping) for r in rows), key=lambda r: (r["updated_at"], r["id"]))
 

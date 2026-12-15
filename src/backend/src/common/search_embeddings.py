@@ -52,8 +52,9 @@ class EmbeddingSchemaMismatch(ValueError):
 
 
 # Statuses that say nothing about the text: auth, a missing endpoint, a timeout,
-# rate limiting. The worker defers the whole batch on them, with no per-row tries.
-ENDPOINT_UNAVAILABLE_STATUSES = frozenset({401, 403, 404, 408, 429})
+# a conflict or lock on the endpoint's side, rate limiting. The worker defers the
+# whole batch on them, with no per-row tries.
+ENDPOINT_UNAVAILABLE_STATUSES = frozenset({401, 403, 404, 408, 409, 423, 429})
 
 
 def is_input_rejection(error: BaseException) -> bool:

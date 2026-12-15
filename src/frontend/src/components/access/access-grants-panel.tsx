@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
+import { useReportContentState, type OnContentState } from '@/hooks/use-report-content-state';
 import { useTranslation, Trans } from 'react-i18next';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -85,6 +86,8 @@ interface AccessGrantsPanelProps {
   canManage?: boolean;
   showPendingRequests?: boolean;
   compact?: boolean;
+  /** Reports whether the panel has data (see `SectionGate`). */
+  onContentState?: OnContentState;
 }
 
 const PERMISSION_BADGES: Record<string, { variant: 'default' | 'secondary' | 'outline'; label: string }> = {
@@ -106,6 +109,7 @@ export default function AccessGrantsPanel({
   canManage = false,
   showPendingRequests = true,
   compact = false,
+  onContentState,
 }: AccessGrantsPanelProps) {
   const { get, post } = useApi();
   const { toast } = useToast();
@@ -158,6 +162,11 @@ export default function AccessGrantsPanel({
   useEffect(() => {
     fetchData();
   }, [fetchData]);
+
+  useReportContentState(
+    onContentState,
+    loading ? 'loading' : grants.length + pendingRequests.length > 0 ? 'content' : 'empty',
+  );
 
   const handleRevoke = async () => {
     if (!grantToRevoke) return;

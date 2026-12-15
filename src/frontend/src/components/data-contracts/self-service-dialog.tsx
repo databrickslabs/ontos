@@ -14,6 +14,7 @@ import SchemaPropertyEditor from '@/components/data-contracts/schema-property-ed
 import { ContentSkeleton } from '@/components/common/content-skeleton';
 import type { ColumnProperty } from '@/types/data-contract';
 import { useProjectContext } from '@/stores/project-store';
+import { apiErrorOf, statusChangeErrorText } from '@/lib/status-change-error';
 
 interface WorkflowStepResult {
   step_id: string;
@@ -120,9 +121,13 @@ export default function SelfServiceDialog({ isOpen, onOpenChange, initialType }:
         const contentType = res.headers.get('content-type');
         if (contentType && contentType.includes('application/json')) {
           const errorData = await res.json();
-          // Check if it's a pre-creation validation error
-          if (errorData.detail?.workflows) {
-            setWorkflowErrors(errorData.detail as PreCreationError);
+          // A pre-creation gate refused it: the coded error, translated, with each workflow's steps (#1158)
+          if (errorData.detail?.code === 'create_blocked') {
+            const params = errorData.detail.params ?? {};
+            setWorkflowErrors({
+              message: statusChangeErrorText(apiErrorOf(errorData, ''), t, 'data-contracts'),
+              workflows: Array.isArray(params.workflows) ? params.workflows : [],
+            });
             return;
           }
           throw new Error(errorData.detail?.message || errorData.detail || `HTTP ${res.status}`);

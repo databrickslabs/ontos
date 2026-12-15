@@ -1257,10 +1257,11 @@ def _resolve_role_to_users(
 
     Then:
     - 'requester' / 'trigger_user' → original user email
-    - 'reviewer' → the ``reviewer_email`` the request names
+    - 'reviewer' → the ``reviewer_email`` the request names (its trigger's
+      ``entity_data``), else as below
     - 'entity_owner' → owners of the trigger entity (``resolve_owner_emails``)
     - 'owner' → ``owner`` field of the trigger entity, else as 'entity_owner'
-    - 'reviewer' → entity reviewer_email (falls back to the Admin role)
+    - 'reviewer' → entity reviewer_email (else the domain owners, else the Data Stewards and admins)
     - 'domain_owners' / 'DomainOwner' / 'ContractApprover' → see ``_owner_approvers``
     - 'business:<uuid>' → business role → look up entity owners from business_owners table
     - Legacy aliases like 'data_stewards', 'admins', etc.
@@ -1337,11 +1338,13 @@ def _resolve_role_to_users(
         return [(requester, None)] if requester else []
 
     if role_spec == 'reviewer':
-        # The reviewer the request names (e.g. a Generation Run's review assignee)
+        # The reviewer the request names (e.g. a Generation Run's review
+        # assignee). Without one, the entity's reviewer below, else the
+        # fallback there (#1895's rule, for every request)
         tc = getattr(context, 'trigger_context', None)
-        reviewer = ((getattr(tc, 'entity_data', None) or {}).get('reviewer_email')
-                    or (context.entity or {}).get('reviewer_email'))
-        return [(reviewer, None)] if reviewer else []
+        reviewer = (getattr(tc, 'entity_data', None) or {}).get('reviewer_email')
+        if reviewer:
+            return [(reviewer, None)]
 
     if role_spec == 'entity_owner':
         return [(email, None) for email in _entity_owner_emails(db, context)]
@@ -1365,7 +1368,10 @@ def _resolve_role_to_users(
         reviewer = context.entity.get('reviewer_email') if context.entity else None
         if reviewer:
             return [(reviewer, None)]
-        return _resolve_role_to_users(db, 'admins', context)
+        # No reviewer was picked (#1783): the owners of the entity's domain, else
+        # the Data Stewards and admins (_owner_approvers), so the approval reaches
+        # someone who can decide it
+        return _owner_approvers(db, 'DomainOwner', context)
 
     if role_spec in role_aliases:
         role_name = role_aliases[role_spec]

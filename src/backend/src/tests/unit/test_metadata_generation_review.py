@@ -350,13 +350,57 @@ def test_default_review_workflow_targets_generation_runs_and_the_reviewer():
     assert not any(s["type"] == "create_asset_review" for s in workflow["steps"])
 
 
+def _review_context(reviewer=None, entity=None):
+    """A Generation Run's review request, as the approval step sees it."""
+    entity_data = {"reviewer_email": reviewer} if reviewer else {}
+    return SimpleNamespace(
+        trigger_context=SimpleNamespace(entity_data=entity_data, user_email=REQUESTER),
+        entity=entity or {}, entity_type="metadata_generation_run", entity_id="run-1",
+        user_email=REQUESTER,
+    )
+
+
 def test_reviewer_token_resolves_to_the_requests_reviewer(db_session):
     from src.common.workflow_executor import _resolve_role_to_users
 
-    context = SimpleNamespace(trigger_context=SimpleNamespace(entity_data={"reviewer_email": REVIEWER}), entity={})
-    assert _resolve_role_to_users(db_session, "reviewer", context) == [(REVIEWER, None)]
-    empty = SimpleNamespace(trigger_context=None, entity={})
-    assert _resolve_role_to_users(db_session, "reviewer", empty) == []
+    assert _resolve_role_to_users(db_session, "reviewer", _review_context(REVIEWER)) == [(REVIEWER, None)]
+    # The run's reviewer wins over one on the entity
+    both = _review_context(REVIEWER, entity={"reviewer_email": "other@example.com"})
+    assert _resolve_role_to_users(db_session, "reviewer", both) == [(REVIEWER, None)]
+
+
+def test_without_a_reviewer_the_review_goes_to_the_stewards_and_admins(db_session):
+    """No reviewer named (#1895's rule, everywhere): the owners of the run's
+    domain, else the Data Stewards and admins; a run has no domain."""
+    from src.common.workflow_executor import _resolve_role_to_users
+
+    assert _resolve_role_to_users(db_session, "reviewer", _review_context()) == [
+        ("DataSteward", None), ("Admin", None),
+    ]
+
+
+def test_without_a_reviewer_the_domain_owners_but_not_the_requester_decide(db_session):
+    import uuid
+    from src.common.workflow_executor import _resolve_role_to_users
+    from src.db_models.business_owners import BusinessOwnerDb
+    from src.db_models.business_roles import BusinessRoleDb
+    from src.db_models.domain_associations import EntityDomainAssociationDb
+
+    domain_id = str(uuid.uuid4())
+    role = BusinessRoleDb(id=uuid.uuid4(), name=f"Domain Owner {uuid.uuid4().hex[:6]}")
+    db_session.add(role)
+    db_session.flush()
+    for email in (REQUESTER, "dora@example.com"):
+        db_session.add(BusinessOwnerDb(
+            id=uuid.uuid4(), object_type="data_domain", object_id=domain_id, user_email=email,
+            role_id=role.id, is_active=True,
+        ))
+    db_session.add(EntityDomainAssociationDb(
+        entity_type="metadata_generation_run", entity_id="run-1", domain_id=domain_id, is_primary=True,
+    ))
+    db_session.flush()
+
+    assert _resolve_role_to_users(db_session, "reviewer", _review_context()) == [("dora@example.com", None)]
 
 
 def test_review_summary_counts_unsubmitted_and_lists_reviews(db_session, manager):

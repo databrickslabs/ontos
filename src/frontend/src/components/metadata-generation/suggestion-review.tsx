@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { AlertCircle, Check, ChevronRight, Columns3, HelpCircle, Loader2, Sparkles, Table as TableIcon, X } from 'lucide-react';
+import { AlertCircle, Check, ChevronRight, Columns3, HelpCircle, Sparkles, Table as TableIcon, X } from 'lucide-react';
 
+import { CardSkeleton } from '@/components/common/list-view-skeleton';
+import { ActionSpinner } from '@/components/ui/action-spinner';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -105,11 +107,7 @@ export default function MetadataSuggestionReview({
     );
   }
   if (loading) {
-    return (
-      <div className="flex justify-center items-center h-40">
-        <Loader2 className="h-8 w-8 animate-spin text-primary" />
-      </div>
-    );
+    return <CardSkeleton titleWidth="w-48" descriptionWidth="w-72" contentRows={4} />;
   }
   if (error || !suggestion) {
     return (
@@ -265,11 +263,11 @@ export default function MetadataSuggestionReview({
         </Button>
         <div className="flex flex-wrap items-center gap-2">
           <Button variant="outline" size="sm" onClick={() => void decide('reject')} disabled={disabled}>
-            {submitting ? <Loader2 className="mr-1 h-4 w-4 animate-spin" /> : <X className="mr-1 h-4 w-4" />}
+            {submitting ? <ActionSpinner className="mr-1" /> : <X className="mr-1 h-4 w-4" />}
             {t('review.reject')}
           </Button>
           <Button size="sm" onClick={() => void decide('accept')} disabled={disabled}>
-            {submitting ? <Loader2 className="mr-1 h-4 w-4 animate-spin" /> : <Check className="mr-1 h-4 w-4" />}
+            {submitting ? <ActionSpinner className="mr-1" /> : <Check className="mr-1 h-4 w-4" />}
             {t('review.accept')}
           </Button>
           {hasNext && (

@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { deleteOrThrow } from '@/lib/delete-or-throw';
 import { subscribeResponseErrorText } from '@/lib/subscribe-error';
 import { useParams, useNavigate, useLocation } from 'react-router-dom';
@@ -39,6 +39,7 @@ import CreateVersionDialog from '@/components/data-products/create-version-dialo
 import ConceptSelectDialog from '@/components/semantic/concept-select-dialog';
 import LinkedConceptChips from '@/components/semantic/linked-concept-chips';
 import type { EntitySemanticLink } from '@/types/semantic-link';
+import { useEntitySemanticLinks } from '@/hooks/use-entity-semantic-links';
 import EntityMetadataPanel from '@/components/metadata/entity-metadata-panel';
 import { OwnershipPanel } from '@/components/common/ownership-panel';
 import { CommentSidebar } from '@/components/comments';
@@ -488,7 +489,12 @@ export default function DataProductDetails() {
   const [isEditDialogOpen, setIsEditDialogOpen] = useState(false);
   const [isVersionDialogOpen, setIsVersionDialogOpen] = useState(false);
   const [iriDialogOpen, setIriDialogOpen] = useState(false);
-  const [links, setLinks] = useState<EntitySemanticLink[]>([]);
+  // Linked concepts: read only with semantic-models Read-only, edited with Read/Write
+  const {
+    links, canRead: canReadConcepts, canWrite: canWriteConcepts, reload: reloadLinks,
+  } = useEntitySemanticLinks('data_product', productId);
+  // The product last read, so fetchProductDetails knows a refresh from the first read
+  const productReadFor = useRef<string | null>(null);
   const [isCommentSidebarOpen, setIsCommentSidebarOpen] = useState(false);
   const [isRequestDialogOpen, setIsRequestDialogOpen] = useState(false);
   const [isVersioningDialogOpen, setIsVersioningDialogOpen] = useState(false);
@@ -639,15 +645,16 @@ export default function DataProductDetails() {
     setDynamicTitle(t('data-products:details.loading'));
 
     try {
-      const [productResp, linksResp, qualityResp] = await Promise.all([
+      const [productResp, qualityResp] = await Promise.all([
         get<DataProduct>(`/api/data-products/${productId}`),
-        get<EntitySemanticLink[]>(`/api/semantic-links/entity/data_product/${productId}`),
         get<QualitySummary>(`/api/data-products/${productId}/quality-summary`).catch(() => ({ data: null, error: null })),
       ]);
 
       const productData = checkApiResponse(productResp, 'Product Details');
       setProduct(productData);
-      setLinks(Array.isArray(linksResp.data) ? linksResp.data : []);
+      // The hook reads the links when the product opens; a refresh reads them again
+      if (productReadFor.current === productId) await reloadLinks();
+      productReadFor.current = productId ?? null;
       setQualitySummary(qualityResp.data ?? null);
 
       // Fetch subscription status for current user
@@ -1287,7 +1294,7 @@ export default function DataProductDetails() {
         iri,
       });
       if (res.error) throw new Error(res.error);
-      await fetchProductDetails();
+      await reloadLinks();
       setIriDialogOpen(false);
       toast({ title: t('data-products:details.toasts.iriLinkedTitle'), description: t('data-products:details.toasts.iriLinkedMessage') });
     } catch (e: any) {
@@ -1299,7 +1306,7 @@ export default function DataProductDetails() {
     try {
       const res = await fetch(`/api/semantic-links/${linkId}`, { method: 'DELETE' });
       if (!res.ok) throw new Error('Failed to remove link');
-      await fetchProductDetails();
+      await reloadLinks();
       toast({ title: t('data-products:details.toasts.iriRemovedTitle'), description: t('data-products:details.toasts.iriRemovedMessage') });
     } catch (e: any) {
       toast({ title: t('common:toast.error'), description: e.message || 'Failed to remove link', variant: 'destructive' });
@@ -1766,14 +1773,16 @@ export default function DataProductDetails() {
                     )}
                   </div>
                 </div>
-                <div className="flex-1 min-w-0">
-                  <Label className="text-xs text-muted-foreground mb-1.5 block">{t('data-products:details.coreMetadata.linkedConcepts')}:</Label>
-                  <LinkedConceptChips
-                    links={links}
-                    onRemove={canModify ? removeLink : undefined}
-                    trailing={canModify ? <Button size="sm" variant="outline" onClick={() => setIriDialogOpen(true)} className="h-6 text-xs">{t('common:actions.add')}</Button> : undefined}
-                  />
-                </div>
+                {canReadConcepts && (
+                  <div className="flex-1 min-w-0" data-testid="product-linked-concepts">
+                    <Label className="text-xs text-muted-foreground mb-1.5 block">{t('data-products:details.coreMetadata.linkedConcepts')}:</Label>
+                    <LinkedConceptChips
+                      links={links}
+                      onRemove={canModify && canWriteConcepts ? removeLink : undefined}
+                      trailing={canModify && canWriteConcepts ? <Button size="sm" variant="outline" onClick={() => setIriDialogOpen(true)} className="h-6 text-xs">{t('common:actions.add')}</Button> : undefined}
+                    />
+                  </div>
+                )}
               </div>
             </div>
           </CardContent>

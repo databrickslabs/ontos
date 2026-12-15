@@ -75,14 +75,15 @@ def test_prohibition_without_assignee_is_an_error_and_denies_nothing():
     assert plan.has_errors
 
 
-def test_offer_prohibition_without_assignee_still_binds_everyone():
-    # Unassigned Offer terms keep their meaning until the Offer-subject scoping lands (#1194 review).
+def test_unbound_offer_prohibition_does_not_block_non_holders_at_compile():
+    # Unassigned Offer terms bind consumers through their Agreements only (offer_term), never at compile.
     offer = PolicyInput(doc={"uid": "urn:ontos:policy:o", "type": "Offer", "conflict": "prohibit",
                              "prohibition": [{"target": "uc:main.sales.pii", "action": "use", "assigner": "user:o@x.com"}]},
                         id="o", name="Offer", version="1.0.0")
     other = _policy({"permission": [{"target": "uc:main.sales.pii", "action": "read", "assignee": "group:g"}]})
     plan = _compile(offer, other)
-    assert plan.entitlements == [] and not plan.has_errors
+    assert {e.principal for e in plan.entitlements} == {"group:g"} and not plan.has_errors
+    assert "offer_term" in [i.code for i in plan.issues]
 
 
 def test_explicit_everyone_assignee_is_the_everyone_sentinel_not_a_group():

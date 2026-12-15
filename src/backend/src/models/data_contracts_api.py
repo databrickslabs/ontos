@@ -573,6 +573,8 @@ class DataContractBase(CamelCaseSpellingWins):
     descriptionUsage: Optional[str] = Field(None, alias='description_usage')
     descriptionPurpose: Optional[str] = Field(None, alias='description_purpose')
     descriptionLimitations: Optional[str] = Field(None, alias='description_limitations')
+    # ODCS v3.2.0 contract-level context block (RFC-0038), as the wizard sends it
+    context: Optional[Union[str, ContextBlock]] = None
 
     _api_version = field_validator('apiVersion', mode='before')(normalize_odcs_api_version)
 
@@ -703,6 +705,9 @@ class DataContractUpdate(CamelCaseSpellingWins):
     slaProperties: Optional[List[SLAProperty]] = None  # replace-all
     team: Optional[List[TeamMember]] = None  # ODCS team members
     customProperties: Optional[Dict[str, Any]] = None  # Custom properties for team assignment metadata
+    # ODCS v3.2.0 contract-level context block (RFC-0038): replaces the stored one
+    # when sent; omitted or null keeps it
+    context: Optional[Union[str, ContextBlock]] = None
 
     # Semantic versioning fields
     parent_contract_id: Optional[str] = Field(None, alias='parentContractId')

@@ -3176,6 +3176,10 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
             if data_dict.get('contract_schema') or data_dict.get('schema'):
                 schema_data = data_dict.get('contract_schema') or data_dict.get('schema')
                 self._create_schema_objects(db, created.id, schema_data, current_user)
+
+            # Contract-level context (ODCS v3.2.0), e.g. from the wizard
+            if data_dict.get('context') is not None:
+                self._create_contract_context(db, created.id, data_dict['context'])
             
             # Create quality checks if provided
             if data_dict.get('qualityRules'):

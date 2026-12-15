@@ -24,6 +24,9 @@ SUPPORTED_ODCS_VERSIONS = [
 LATEST_ODCS_VERSION = "v3.2.0"
 # Default apiVersion assigned to newly-created contracts (see user decision).
 DEFAULT_ODCS_VERSION = "v3.2.0"
+# What a contract stored without an apiVersion is exported as (see the ODCS export,
+# DataContractsManager), so its feature gating and upgrade targets match that document.
+UNVERSIONED_ODCS_VERSION = "v3.1.0"
 
 _SCHEMA_DIR = Path(__file__).parent.parent / "schemas"
 
@@ -75,9 +78,19 @@ def _parse(version: str) -> Tuple[int, ...]:
 
 
 def normalize(version: Optional[str]) -> str:
-    """Return a supported apiVersion string, defaulting unknown/empty to latest."""
-    if version and version in SUPPORTED_ODCS_VERSIONS:
-        return version
+    """Return a supported apiVersion string.
+
+    Read in the ODCS spelling first ('3.0.2' -> 'v3.0.2', as a row stored before
+    the spelling fix may hold it). Empty is what the export writes for it,
+    ``UNVERSIONED_ODCS_VERSION``; any other unknown value defaults to latest.
+    """
+    spelled = str(version).strip().lower() if version is not None else ''
+    if spelled[:1].isdigit():
+        spelled = f"v{spelled}"
+    if spelled in SUPPORTED_ODCS_VERSIONS:
+        return spelled
+    if not spelled:
+        return UNVERSIONED_ODCS_VERSION
     return DEFAULT_ODCS_VERSION
 
 

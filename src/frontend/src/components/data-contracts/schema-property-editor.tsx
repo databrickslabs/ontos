@@ -17,6 +17,7 @@ import {
   hasDateConstraints, logicalTypesForVersion, takesTimezoneFlag, takesTimezoneName,
   timezoneForType,
 } from './odcs-logical-types'
+import { normalizePropertyForCompare } from './property-compare'
 
 const SEMANTIC_TYPES = ['column', 'measure', 'dimension']
 const VECTOR_ELEMENT_TYPES = ['float32', 'float64', 'float16', 'bfloat16', 'int8', 'uint8', 'binary']
@@ -83,55 +84,6 @@ const TabIndicator = ({ prop }: { prop: ColumnProperty }) => {
   )
 }
 
-// Normalize a column property for stable comparison (dirty check).
-// Compare semantics by URL set only (authoritativeDefinitions vs semanticConcepts are equivalent).
-// Normalize optional fields so empty string and undefined are treated the same.
-function normalizePropertyForCompare(prop: ColumnProperty): string {
-  const semanticsUrls = [
-    ...(prop.authoritativeDefinitions || []).map(d => d.url || ''),
-    ...((prop as any).semanticConcepts || []).map((c: { iri: string }) => c.iri || ''),
-  ].filter(Boolean).sort()
-  const tags = ((prop as any).tags || []).slice().sort()
-  const o: Record<string, unknown> = {
-    name: (prop.name || '').trim(),
-    logicalType: prop.logicalType || (prop as any).logical_type || 'string',
-    description: (prop.description || '').trim() || undefined,
-    physicalType: (prop.physicalType || (prop as any).physical_type || '').trim() || undefined,
-    physicalName: (prop.physicalName || '').trim() || undefined,
-    required: !!prop.required,
-    unique: !!prop.unique,
-    primaryKey: !!prop.primaryKey,
-    primaryKeyPosition: prop.primaryKeyPosition !== undefined && prop.primaryKeyPosition !== -1 ? prop.primaryKeyPosition : undefined,
-    partitioned: !!prop.partitioned,
-    partitionKeyPosition: prop.partitionKeyPosition !== undefined && prop.partitionKeyPosition !== -1 ? prop.partitionKeyPosition : undefined,
-    minLength: prop.minLength,
-    maxLength: prop.maxLength,
-    pattern: (prop.pattern || '').trim() || undefined,
-    minimum: prop.minimum,
-    maximum: prop.maximum,
-    multipleOf: prop.multipleOf,
-    precision: prop.precision,
-    format: (prop.format || '').trim() || undefined,
-    timezone: timezoneForType(prop.logicalType, prop.timezone),
-    customFormat: (prop.customFormat || '').trim() || undefined,
-    itemType: (prop.itemType || '').trim() || undefined,
-    minItems: prop.minItems,
-    maxItems: prop.maxItems,
-    classification: (prop.classification || '').trim() || undefined,
-    examples: (prop.examples || '').trim() || undefined,
-    businessName: (prop.businessName || '').trim() || undefined,
-    encryptedName: (prop.encryptedName || '').trim() || undefined,
-    criticalDataElement: !!prop.criticalDataElement,
-    transformLogic: (prop.transformLogic || '').trim() || undefined,
-    transformSourceObjects: (prop.transformSourceObjects || '').trim() || undefined,
-    transformDescription: (prop.transformDescription || '').trim() || undefined,
-    semanticsUrls,
-    tags,
-    qualityCount: ((prop as any).quality || []).length,
-    customPropsKeys: Object.keys((prop as any).customProperties || {}).sort(),
-  }
-  return JSON.stringify(o)
-}
 
 interface SchemaPropertyEditorProps {
   properties: ColumnProperty[]

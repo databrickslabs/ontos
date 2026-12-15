@@ -18,6 +18,10 @@ import {
   hasDateConstraints, takesTimezoneFlag, takesTimezoneName, timezoneForType,
 } from './odcs-logical-types'
 import { Checkbox } from '@/components/ui/checkbox'
+import {
+  contextPayloadFrom, contextStateFrom,
+  type ContextConstraintState, type ContextVerifiedStatementState,
+} from './contract-context'
 
 type WizardProps = {
   isOpen: boolean
@@ -129,26 +133,19 @@ export default function DataContractWizardDialog({ isOpen, onOpenChange, onSubmi
   // ODCS v3.2.0 contract-level context (RFC-0038): AI/semantic guidance.
   // Read from the contract's `context` block (string shorthand or object), which
   // is what the API returns — so editing an existing contract prefills it.
-  const initialContext = (() => {
-    const c = (initial as { context?: unknown } | undefined)?.context
-    if (!c) return { instructions: '', verifiedStatements: [] as { question: string; answer: string }[], constraints: [] as string[] }
-    if (typeof c === 'string') return { instructions: c, verifiedStatements: [], constraints: [] }
-    const obj = c as {
-      instructions?: string
-      verifiedStatements?: { question?: string; answer?: string }[]
-      constraints?: ({ constraint?: string } | string)[]
-    }
-    return {
-      instructions: obj.instructions ?? '',
-      verifiedStatements: (obj.verifiedStatements ?? []).map((s) => ({ question: s.question ?? '', answer: s.answer ?? '' })),
-      constraints: (obj.constraints ?? []).map((x) => (typeof x === 'string' ? x : x.constraint ?? '')).filter(Boolean),
-    }
-  })()
+  const initialContext = contextStateFrom((initial as { context?: unknown } | undefined)?.context)
   const [contextInstructions, setContextInstructions] = useState<string>(initialContext.instructions)
-  const [contextVerifiedStatements, setContextVerifiedStatements] = useState<{ question: string; answer: string }[]>(
+  const [contextVerifiedStatements, setContextVerifiedStatements] = useState<ContextVerifiedStatementState[]>(
     initialContext.verifiedStatements,
   )
-  const [contextConstraints, setContextConstraints] = useState<string[]>(initialContext.constraints)
+  const [contextConstraints, setContextConstraints] = useState<ContextConstraintState[]>(initialContext.constraints)
+  // Every open reads the context afresh: of the new contract (none) or of `initial`
+  const resetContext = (context: unknown) => {
+    const next = contextStateFrom(context)
+    setContextInstructions(next.instructions)
+    setContextVerifiedStatements(next.verifiedStatements)
+    setContextConstraints(next.constraints)
+  }
 
   // Stakeholders / access groups / support contacts wired up in Phase 4
   // (PRD #335). Previously these step-4 fields rendered but their values
@@ -291,6 +288,7 @@ export default function DataContractWizardDialog({ isOpen, onOpenChange, onSubmi
         setDescriptionUsage('')
         setDescriptionPurpose('')
         setDescriptionLimitations('')
+        resetContext(undefined)
         setSchemaObjects([])
         setQualityRules([])
         setServerConfigs([])
@@ -317,6 +315,7 @@ export default function DataContractWizardDialog({ isOpen, onOpenChange, onSubmi
         setDescriptionUsage(initial.descriptionUsage || '')
         setDescriptionPurpose(initial.descriptionPurpose || '')
         setDescriptionLimitations(initial.descriptionLimitations || '')
+        resetContext((initial as { context?: unknown }).context)
         setSchemaObjects(initial.schemaObjects || [])
         setQualityRules(initial.qualityRules || [])
         setServerConfigs(initial.serverConfigs || [])
@@ -453,17 +452,11 @@ export default function DataContractWizardDialog({ isOpen, onOpenChange, onSubmi
         description: { usage: descriptionUsage, purpose: descriptionPurpose, limitations: descriptionLimitations },
         // ODCS v3.2.0 contract-level context block (RFC-0038). Omitted entirely
         // when empty so older-version contracts stay clean.
-        context: (contextInstructions.trim() || contextVerifiedStatements.length || contextConstraints.length)
-          ? {
-              instructions: contextInstructions.trim() || undefined,
-              verifiedStatements: contextVerifiedStatements
-                .filter((s) => s.question.trim())
-                .map((s) => ({ question: s.question.trim(), answer: s.answer.trim() || undefined })),
-              constraints: contextConstraints
-                .filter((c) => c.trim())
-                .map((c) => ({ constraint: c.trim() })),
-            }
-          : undefined,
+        context: contextPayloadFrom({
+          instructions: contextInstructions,
+          verifiedStatements: contextVerifiedStatements,
+          constraints: contextConstraints,
+        }),
         // Phase 4 stakeholder / access / support fields — previously
         // rendered but unwired in the wizard.
         consumers,
@@ -555,17 +548,11 @@ export default function DataContractWizardDialog({ isOpen, onOpenChange, onSubmi
         description: { usage: descriptionUsage, purpose: descriptionPurpose, limitations: descriptionLimitations },
         // ODCS v3.2.0 contract-level context block (RFC-0038). Omitted entirely
         // when empty so older-version contracts stay clean.
-        context: (contextInstructions.trim() || contextVerifiedStatements.length || contextConstraints.length)
-          ? {
-              instructions: contextInstructions.trim() || undefined,
-              verifiedStatements: contextVerifiedStatements
-                .filter((s) => s.question.trim())
-                .map((s) => ({ question: s.question.trim(), answer: s.answer.trim() || undefined })),
-              constraints: contextConstraints
-                .filter((c) => c.trim())
-                .map((c) => ({ constraint: c.trim() })),
-            }
-          : undefined,
+        context: contextPayloadFrom({
+          instructions: contextInstructions,
+          verifiedStatements: contextVerifiedStatements,
+          constraints: contextConstraints,
+        }),
         // Phase 4 stakeholder / access / support fields — previously
         // rendered but unwired in the wizard.
         consumers,
@@ -846,14 +833,14 @@ export default function DataContractWizardDialog({ isOpen, onOpenChange, onSubmi
                 <div className="flex items-center justify-between">
                   <Label className="text-xs">Constraints</Label>
                   <Button type="button" variant="outline" size="sm" className="h-7"
-                    onClick={() => setContextConstraints((p) => [...p, ''])}>
+                    onClick={() => setContextConstraints((p) => [...p, { constraint: '' }])}>
                     Add
                   </Button>
                 </div>
                 {contextConstraints.map((c, i) => (
                   <div key={i} className="grid grid-cols-[1fr_auto] gap-2 items-start">
-                    <Input value={c} placeholder="e.g. Do not join to marketing_events"
-                      onChange={(e) => setContextConstraints((p) => p.map((x, j) => j === i ? e.target.value : x))} />
+                    <Input value={c.constraint} placeholder="e.g. Do not join to marketing_events"
+                      onChange={(e) => setContextConstraints((p) => p.map((x, j) => j === i ? { ...x, constraint: e.target.value } : x))} />
                     <Button type="button" variant="ghost" size="sm" className="h-9"
                       onClick={() => setContextConstraints((p) => p.filter((_, j) => j !== i))}>
                       Remove

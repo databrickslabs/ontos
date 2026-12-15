@@ -190,7 +190,11 @@ def _split_party_refinement(refinement: List[Dict[str, Any]]) -> Tuple[Optional[
     for c in refinement or []:
         if not c.get("logical") and c.get("leftOperand") == _GROUP_OPERAND:
             if c.get("operator") in _GROUP_OPERATORS:
-                vals = {str(v) for v in odrl._as_list(c.get("rightOperand"))}
+                vals = {str(v) for v in odrl._as_list(c.get("rightOperand")) if str(v).strip()}
+                if not vals:
+                    # A blank operand is unknown, not "no groups": can't be expanded, so it fails closed.
+                    unsupported = True
+                    continue
                 groups = vals if groups is None else groups & vals
             else:
                 unsupported = True
@@ -239,7 +243,7 @@ class _Parties:
             return self._refine(base, refinement, label) if refinement else base
         groups, others, unsupported = _split_party_refinement(refinement)
         if unsupported:
-            return PartySet(inexact=f"{label}: group constraint needs a directory to expand")
+            return PartySet(inexact=f"{label}: group constraint can't be expanded (needs a directory, or has no usable group value)")
         if groups is not None and not others:
             return PartySet(principals={f"group:{g}" for g in groups})
         if groups is not None:
@@ -256,7 +260,7 @@ class _Parties:
             return self._collection([], refinement, label)
         groups, others, unsupported = _split_party_refinement(refinement)
         if unsupported:
-            return PartySet(inexact=f"{label}: group constraint needs a directory to expand")
+            return PartySet(inexact=f"{label}: group constraint can't be expanded (needs a directory, or has no usable group value)")
         attrs_by_user = {principal_key(typed_principal(p)): a for p, a in self.directory()} if others else {}
         out = PartySet(inexact=base.inexact)
         for p in base.principals:

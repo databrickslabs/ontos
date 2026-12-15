@@ -958,7 +958,14 @@
     "saveSuccess": "Configurazione del workflow salvata correttamente",
     "selectOption": "Seleziona un'opzione",
     "noParameters": "Nessun parametro configurabile per questo workflow.",
-    "saveButton": "Salva configurazione"
+    "saveButton": "Salva configurazione",
+    "errorCodes": {
+      "jobs_config_stale": "Qualcun altro ha salvato questa configurazione dopo che l'hai aperta, quindi le tue modifiche non sono state salvate. Chiudi e riapri la finestra per caricare la versione più recente, poi ripeti le modifiche.",
+      "jobs_config_push_failed": "Non è stato possibile aggiornare il job installato con questa configurazione, quindi il salvataggio è stato annullato. Riprova.",
+      "jobs_schedule_cron_invalid": "La pianificazione non è un'espressione cron Quartz valida. Usa 6 o 7 campi, ad esempio \"0 30 2 * * ?\". Non è stato salvato nulla.",
+      "jobs_schedule_cron_too_frequent": "La pianificazione viene eseguita più di una volta all'ora. L'intervallo minimo è di 1 ora. Non è stato salvato nulla.",
+      "jobs_run_as_unavailable": "Non è stato possibile aggiornare il job installato perché il service principal dell'app non è configurato (DATABRICKS_CLIENT_ID). Il salvataggio è stato annullato."
+    }
   },
   "tags": {
     "enable": "Abilita",

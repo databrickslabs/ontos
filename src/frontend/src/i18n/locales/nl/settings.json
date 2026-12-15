@@ -976,7 +976,14 @@
     "saveSuccess": "Workflowconfiguratie succesvol opgeslagen",
     "selectOption": "Selecteer een optie",
     "noParameters": "Geen configureerbare parameters voor deze workflow.",
-    "saveButton": "Configuratie Opslaan"
+    "saveButton": "Configuratie Opslaan",
+    "errorCodes": {
+      "jobs_config_stale": "Iemand anders heeft deze configuratie opgeslagen nadat u die opende, dus uw wijzigingen zijn niet opgeslagen. Sluit het dialoogvenster en open het opnieuw om de nieuwste versie te laden, en breng uw wijzigingen daarna opnieuw aan.",
+      "jobs_config_push_failed": "De geïnstalleerde job kon niet worden bijgewerkt met deze configuratie, dus het opslaan is ongedaan gemaakt. Probeer het opnieuw.",
+      "jobs_schedule_cron_invalid": "Het schema is geen geldige Quartz-cron-expressie. Gebruik 6 of 7 velden, bijvoorbeeld \"0 30 2 * * ?\". Er is niets opgeslagen.",
+      "jobs_schedule_cron_too_frequent": "Het schema wordt vaker dan eens per uur uitgevoerd. Het minimale interval is 1 uur. Er is niets opgeslagen.",
+      "jobs_run_as_unavailable": "De geïnstalleerde job kon niet worden bijgewerkt omdat de service principal van de app niet is geconfigureerd (DATABRICKS_CLIENT_ID). Het opslaan is ongedaan gemaakt."
+    }
   },
   "tags": {
     "enable": "Inschakelen",

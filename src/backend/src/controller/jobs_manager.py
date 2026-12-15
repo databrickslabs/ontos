@@ -772,16 +772,20 @@ class JobsManager(ThreadBoundDb):
             configuration[SCHEDULE_CRON_KEY] = validate_quartz_cron(cron)
 
         # Changes take effect on the installed job right away (scheduled runs
-        # only see the job's own schedule and parameter defaults). The schedule is
-        # pushed only when a schedule key changed, so an unrelated save never resets
-        # it. The parameter defaults are re-baked on every save, so the app's database
-        # connection, schema and version stay current in scheduled runs.
+        # only see the job's own schedule and parameter defaults). Each is pushed only
+        # when it changed: the schedule when a schedule key changed (so an unrelated
+        # save never resets it), the parameter defaults when the job parameters this
+        # save produces differ from the stored configuration's. A save that changes
+        # neither makes no job call, so it doesn't need the app's service principal
+        # (DATABRICKS_CLIENT_ID; absent in local development).
         current = self.get_workflow_configuration(workflow_id) or {}
 
         def changed(keys) -> bool:
             return any(
                 _config_value(current.get(k)) != _config_value(configuration.get(k)) for k in keys
             )
+
+        push_parameters = self._job_parameters_changed(workflow_id, current, configuration)
 
         # Order: the saved configuration is committed first, then the job is updated.
         # If the job update fails, the saved row goes back to what it was (below).
@@ -808,7 +812,7 @@ class JobsManager(ThreadBoundDb):
         try:
             self._push_job_settings(
                 workflow_id, configuration,
-                schedule=changed(_SCHEDULE_CONFIG_KEYS), parameters=True,
+                schedule=changed(_SCHEDULE_CONFIG_KEYS), parameters=push_parameters,
             )
         except Exception as e:
             # Log the exception type only: its text can carry the submitted values.
@@ -836,6 +840,31 @@ class JobsManager(ThreadBoundDb):
         # Return as Pydantic model
         config_dict = workflow_configuration_repo.get_configuration_dict(self._db, workflow_id=workflow_id)
         return WorkflowConfiguration(workflow_id=workflow_id, configuration=config_dict or {})
+
+    def _job_parameters_changed(
+        self, workflow_id: str, before: Dict[str, Any], after: Dict[str, Any],
+    ) -> bool:
+        """Whether saving ``after`` over ``before`` changes the installed job's
+        parameter defaults. False when the workflow isn't installed or has no job
+        parameters. If they can't be worked out, True: the push then reports the
+        error and the save is rolled back, as before."""
+        inst = workflow_installation_repo.get_by_workflow_id(self._db, workflow_id=workflow_id)
+        if not inst or not getattr(inst, 'job_id', None):
+            return False
+        try:
+            wf_def = self._get_workflow_definition(workflow_id, job_cluster_id=None)
+            if 'parameters' not in wf_def:
+                return False
+            return (
+                self._job_parameters(workflow_id, wf_def, dict(before))
+                != self._job_parameters(workflow_id, wf_def, dict(after))
+            )
+        except Exception as e:
+            logger.warning(
+                f"Could not compare the job parameters of workflow '{workflow_id}' "
+                f"({type(e).__name__}); pushing them"
+            )
+            return True
 
     def refresh_installed_job_parameters(self, workflow_id: str) -> bool:
         """Write the effective parameters into the installed job's defaults.

@@ -201,3 +201,98 @@ def test_route_maps_a_failed_job_update_to_502_with_the_error_shape():
     assert exc.value.status_code == 502
     assert exc.value.detail["code"] == "jobs_config_push_failed"
     assert exc.value.detail["params"] == {}
+
+
+def test_an_unversioned_save_returns_the_new_version_with_the_row_loaded(db_session):
+    """The unversioned path's bulk UPDATE doesn't refresh a row already in the session;
+    the version it returns is the bumped one, and reads see the new row (#1095 review)."""
+    mgr = _manager(db_session)
+    mgr.update_workflow_configuration(WF, {"reindex_all": True}, expected_version=0)
+    loaded = workflow_configuration_repo.get_by_workflow_id(db_session, workflow_id=WF)
+    assert loaded.version == 1  # in the identity map now
+    assert workflow_configuration_repo.compare_and_set(
+        db_session, workflow_id=WF, expected_version=None, configuration={"reindex_all": False},
+    ) == 2
+    assert workflow_configuration_repo.get_version(db_session, workflow_id=WF) == 2
+    assert _row(db_session) == ({"reindex_all": False}, 2)
+
+
+def test_a_failed_push_after_an_unversioned_save_restores_the_previous_row(db_session, monkeypatch):
+    """The restore matches the version the save wrote, so it puts the old row back."""
+    _installed(monkeypatch)
+    client = MagicMock()
+    mgr = _manager(db_session, client)
+    mgr.update_workflow_configuration(WF, {"reindex_all": True}, expected_version=0)
+    client.jobs.update.side_effect = RuntimeError("jobs API down")
+    with pytest.raises(jm.WorkflowConfigPushError):
+        mgr.update_workflow_configuration(WF, {"reindex_all": False})  # no version
+    assert _row(db_session) == ({"reindex_all": True}, 1)
+
+
+def test_an_unchanged_save_of_an_installed_workflow_makes_no_job_call(db_session, monkeypatch):
+    """Without a parameter or schedule change nothing is pushed, so a save works without
+    the app's service principal (local development) (#1095 review)."""
+    _installed(monkeypatch)
+    client = MagicMock()
+    mgr = _manager(db_session, client)
+    mgr.update_workflow_configuration(WF, {"reindex_all": True}, expected_version=0)
+    client.jobs.update.reset_mock()
+
+    mgr._settings.DATABRICKS_CLIENT_ID = None  # local dev: no service principal
+    mgr.update_workflow_configuration(WF, {"reindex_all": True}, expected_version=1)
+    client.jobs.update.assert_not_called()
+    assert _row(db_session) == ({"reindex_all": True}, 2)
+
+
+def test_a_save_that_changes_a_job_parameter_pushes_only_the_parameters(db_session, monkeypatch):
+    _installed(monkeypatch)
+    client = MagicMock()
+    mgr = _manager(db_session, client)
+    mgr.update_workflow_configuration(WF, {"reindex_all": True}, expected_version=0)
+    client.jobs.update.reset_mock()
+
+    mgr.update_workflow_configuration(WF, {"reindex_all": False}, expected_version=1)
+    assert client.jobs.update.call_count == 1
+    kwargs = client.jobs.update.call_args.kwargs
+    params = {p.name: p.default for p in kwargs["new_settings"].parameters}
+    assert params["reindex_all"] == "False"
+    assert kwargs["new_settings"].schedule is None and "fields_to_remove" not in kwargs
+
+
+def test_a_schedule_only_change_pushes_the_schedule_without_parameters(db_session, monkeypatch):
+    _installed(monkeypatch)
+    client = MagicMock()
+    mgr = _manager(db_session, client)
+    mgr.update_workflow_configuration(WF, {"reindex_all": True}, expected_version=0)
+    client.jobs.update.reset_mock()
+
+    mgr.update_workflow_configuration(
+        WF, {"reindex_all": True, "schedule_cron": "0 0 1 * * ?"}, expected_version=1)
+    new_settings = client.jobs.update.call_args.kwargs["new_settings"]
+    assert new_settings.schedule.quartz_cron_expression == "0 0 1 * * ?"
+    assert new_settings.parameters is None
+
+
+def test_a_parameter_change_without_the_service_principal_is_rolled_back(db_session, monkeypatch):
+    _installed(monkeypatch)
+    client = MagicMock()
+    mgr = _manager(db_session, client)
+    mgr.update_workflow_configuration(WF, {"reindex_all": True}, expected_version=0)
+    mgr._settings.DATABRICKS_CLIENT_ID = None
+    with pytest.raises(jm.JobRunAsError):
+        mgr.update_workflow_configuration(WF, {"reindex_all": False}, expected_version=1)
+    assert _row(db_session) == ({"reindex_all": True}, 1)
+
+
+def test_route_maps_a_missing_service_principal_to_503_with_the_error_shape():
+    manager = MagicMock()
+    manager.update_workflow_configuration.side_effect = jm.JobRunAsError("no sp")
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(jobs_routes.update_workflow_configuration(
+            workflow_id=WF,
+            config_update=WorkflowConfigurationSave(configuration={"reindex_all": True}, version=1),
+            request=MagicMock(), db=MagicMock(), audit_manager=MagicMock(),
+            current_user=MagicMock(), jobs_manager=manager, _=True,
+        ))
+    assert exc.value.status_code == 503
+    assert exc.value.detail == {"code": "jobs_run_as_unavailable", "message": "no sp", "params": {}}

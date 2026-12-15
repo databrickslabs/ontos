@@ -95,7 +95,7 @@ With the Postgres backend, search reads from the `search_documents` table; there
 - If the table is empty (first boot), startup waits up to `SEARCH_BACKFILL_WAIT_SECONDS`, then serves from the partial index while the backfill finishes. Otherwise search answers from the existing rows straight away.
 - With several replicas, only one reconciles at a time (Postgres advisory lock). All replicas read and write the same table.
 - The search locks (reconcile, full rebuild, index builds and the reindex job) are per schema: several Ontos instances can share one database, each in its own `PGSCHEMA`, without waiting for each other.
-  - **Upgrade note:** versions before this one took database-wide locks, in another lock space. While a replica on the old version and one on the new version run side by side, they don't exclude each other. Upgrade all replicas of an instance together, and don't run the reindex job during the upgrade.
+  - **Upgrade note:** versions before this one took database-wide locks, in another lock space. While a replica on the old version and one on the new version run side by side, they don't exclude each other. Upgrade all replicas of an instance together, and don't run the reindex job during the upgrade. There is no compatibility mode that also takes the old locks, because it would bring back the waits between instances that share a database.
 - Progress is logged as `Search reconcile: …`. `POST /api/search/rebuild-index` starts a reconcile on demand.
 
 To roll back, set `SEARCH_BACKEND=memory` and restart: the in-memory index is rebuilt from the entities, nothing is lost.
@@ -123,8 +123,9 @@ To roll back, set `SEARCH_BACKEND=memory` and restart: the in-memory index is re
     - A 5xx or connection error is retried per row. It counts against the row only when the endpoint answers right after it, for the next row or for a one-word probe. Otherwise the endpoint is treated as down and the rows stay pending.
     - A 4xx input rejection sets the row aside until its text or the model changes.
   - **Changing the model:** rows are pending per endpoint name plus the optional `SEARCH_EMBEDDING_MODEL_VERSION`. Pointing `SEARCH_EMBEDDING_ENDPOINT` at another model re-embeds every document, even at the same size.
-    - A new model version behind the same endpoint name isn't detected on its own. Set or bump `SEARCH_EMBEDDING_MODEL_VERSION` (any label, for example `2` or the served model's version) and restart: every document is re-embedded in the background. Until a document is re-embedded, semantic search ranks it by its old vector, as after an endpoint switch. Give every replica the same value: replicas with different versions re-embed each other's rows.
+    - A new model version behind the same endpoint name isn't detected on its own. Set or bump `SEARCH_EMBEDDING_MODEL_VERSION` (any label, for example `2` or the served model's version) and restart: every document is re-embedded in the background. Give every replica the same value: replicas with different versions re-embed each other's rows.
     - Unset, the key is the endpoint name alone, so documents embedded before the setting existed stay current. Removing a version you set re-embeds too, because the key changes back.
+    - **During the re-embed** (after a version bump or an endpoint switch), semantic search keeps ranking by the old vectors until the backfill ends: a document not re-embedded yet is ranked by its old vector, against a query embedded by the new model. This is intended. Semantic results stay available instead of going empty or partial, and keyword and BM25 results don't change. The backfill resumes after a restart; once no rows are pending, the ranking is fully on the new model.
   - **Changing the embedding size:** a database whose vector column has a different size turns semantic search off, with a warning, instead of mixing sizes.
   - **Ranking:** the semantic ranking is one of the lists hybrid search fuses (below).
 

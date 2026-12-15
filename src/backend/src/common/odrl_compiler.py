@@ -786,13 +786,10 @@ def _compile_prohibition(rule: Dict[str, Any], src: RuleRef, conflict: str, part
         # Fail closed: an unenforceable condition never lets a prohibition lapse.
         plan.issue(SEVERITY_WARNING, "prohibition_unconditional",
                    f"{src.label()}: its constraints can't be enforced statically — applied unconditionally", src)
-    if unbound_binds_everyone and rule.get("assignee") is None:
-        party = PartySet(everyone=True)  # An Offer's unbound term binds every party it is offered to.
-    else:
-        party = parties.resolve(rule.get("assignee"), missing_matches=True)
-        if party.inexact == NO_ASSIGNEE:
-            _no_prohibition_assignee(plan, src)
-            return None
+    party = parties.resolve(rule.get("assignee"), missing_matches=True)
+    if party.inexact == NO_ASSIGNEE:
+        _no_prohibition_assignee(plan, src)
+        return None
     asset = assets.resolve(rule.get("target"))
     for what, reason in (("assignee", party.inexact), ("target", asset.inexact)):
         if reason:

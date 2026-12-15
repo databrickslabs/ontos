@@ -412,19 +412,24 @@ class AccessPoliciesManager:
     # --------------------------------------------------------------- lifecycle
 
     def change_status(self, db: Session, kind: str, entity_id: str, new_status: str,
-                      current_user: Optional[str], comment: Optional[str] = None, *, is_admin: bool = False) -> Any:
+                      current_user: Optional[str], comment: Optional[str] = None, *, may_waive_sod: bool = False) -> Any:
         row = self.require(db, kind, entity_id)
         allowed = TRANSITIONS.get(row.status, ())
         if new_status not in allowed:
             raise AccessPolicyError(
                 f"Can't move from {row.status} to {new_status} (allowed: {', '.join(allowed) or 'none'}).", 409)
-        if new_status == STATUS_APPROVED and not is_admin:
-            # Separation of duties: whoever submitted (or authored) a version can't approve it.
+        waived_sod = False
+        if new_status in (STATUS_APPROVED, STATUS_ACTIVE):
+            # Separation of duties: whoever submitted (or authored) a version can't approve or activate it.
+            # Only a workspace or direct Ontos admin may waive it (the route's _is_sod_waiver), on the record.
             me = (current_user or "").lower()
             authors = {(row.submitted_by or "").lower(), (row.created_by or "").lower()} - {""}
             if not me or me in authors:
-                raise AccessPolicyError(
-                    "A version can't be approved by its author or submitter — ask another steward.", 403)
+                verb = "approved" if new_status == STATUS_APPROVED else "activated"
+                if not (may_waive_sod and me):
+                    raise AccessPolicyError(
+                        f"A version can't be {verb} by its author or submitter — ask another steward.", 403)
+                waived_sod = True
         if new_status == STATUS_ACTIVE:
             problems = self.activation_problems(db, kind, row)
             if problems:
@@ -457,6 +462,9 @@ class AccessPoliciesManager:
         if comment:
             msg += f" {comment}"
         self._log_timeline(db, kind, row.id, msg, current_user)
+        if waived_sod:
+            self._log_timeline(db, kind, row.id, f"Separation of duties waived: {new_status} by {current_user} "
+                               "(workspace or Ontos admin).", current_user)
         if new_status == STATUS_UNDER_REVIEW:
             self._fire_review_requested(db, kind, row, current_user, comment)
         return row

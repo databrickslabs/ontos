@@ -46,12 +46,18 @@ def mgr():
 def _activate(mgr, db, kind, row):
     row = mgr.change_status(db, kind, row.id, "under_review", USER)
     row = mgr.change_status(db, kind, row.id, "approved", APPROVER)
-    return mgr.change_status(db, kind, row.id, "active", USER)
+    return mgr.change_status(db, kind, row.id, "active", APPROVER)
 
 
 def _approve(mgr, db, kind, row):
     mgr.change_status(db, kind, row.id, "under_review", USER)
     return mgr.change_status(db, kind, row.id, "approved", APPROVER)
+
+
+def _timeline(mgr, db, entity_id):
+    from src.controller.comments_manager import CommentsManager
+    entity_type = mgr.spec(KIND_POLICY).entity_type
+    return CommentsManager().list_comments(db, entity_type=entity_type, entity_id=entity_id).comments
 
 
 def _audience(mgr, db, **kw):
@@ -95,15 +101,15 @@ def test_activation_requires_valid_body_and_active_references(mgr, db_session: S
     p = _policy(mgr, db_session, {"permission": [{"target": "uc:main.sales", "action": "read", "assignee": aud.uid}]})
     _approve(mgr, db_session, KIND_POLICY, p)
     with pytest.raises(AccessPolicyError) as e:
-        mgr.change_status(db_session, KIND_POLICY, p.id, "active", USER)
+        mgr.change_status(db_session, KIND_POLICY, p.id, "active", APPROVER)
     assert "has no active version" in str(e.value)
     _activate(mgr, db_session, KIND_AUDIENCE, aud)
-    assert mgr.change_status(db_session, KIND_POLICY, p.id, "active", USER).status == "active"
+    assert mgr.change_status(db_session, KIND_POLICY, p.id, "active", APPROVER).status == "active"
 
     bad = _policy(mgr, db_session, {"permission": [{"assignee": "everyone", "target": "uc:x", "action": "teleport"}]}, name="Bad")
     _approve(mgr, db_session, KIND_POLICY, bad)
     with pytest.raises(AccessPolicyError) as e:
-        mgr.change_status(db_session, KIND_POLICY, bad.id, "active", USER)
+        mgr.change_status(db_session, KIND_POLICY, bad.id, "active", APPROVER)
     assert "Unknown action" in str(e.value)
 
 
@@ -179,8 +185,28 @@ def test_author_cannot_approve_own_version_but_admin_can(mgr, db_session: Sessio
     with pytest.raises(AccessPolicyError) as e:
         mgr.change_status(db_session, KIND_POLICY, p.id, "approved", USER)
     assert e.value.status_code == 403
-    row = mgr.change_status(db_session, KIND_POLICY, p.id, "approved", USER, is_admin=True)
+    row = mgr.change_status(db_session, KIND_POLICY, p.id, "approved", USER, may_waive_sod=True)
     assert row.status == "approved"
+
+
+def test_author_cannot_activate_own_version_but_a_waiver_is_logged(mgr, db_session: Session):
+    p = _approve(mgr, db_session, KIND_POLICY, _policy(mgr, db_session,
+        {"permission": [{"assignee": "everyone", "target": "uc:main", "action": "read"}]}))
+    with pytest.raises(AccessPolicyError) as e:
+        mgr.change_status(db_session, KIND_POLICY, p.id, "active", USER)
+    assert e.value.status_code == 403
+    row = mgr.change_status(db_session, KIND_POLICY, p.id, "active", USER, may_waive_sod=True)
+    assert row.status == "active"
+    texts = [c.comment for c in _timeline(mgr, db_session, p.id)]
+    assert any(t.startswith("Separation of duties waived: active by") for t in texts)
+
+
+def test_approver_not_the_author_activates_without_a_waiver(mgr, db_session: Session):
+    p = _approve(mgr, db_session, KIND_POLICY, _policy(mgr, db_session,
+        {"permission": [{"assignee": "everyone", "target": "uc:main", "action": "read"}]}))
+    row = mgr.change_status(db_session, KIND_POLICY, p.id, "active", APPROVER)
+    assert row.status == "active"
+    assert not any("waived" in c.comment for c in _timeline(mgr, db_session, p.id))
 
 
 def test_content_only_editable_in_draft(mgr, db_session: Session):

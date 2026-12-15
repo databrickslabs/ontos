@@ -581,7 +581,7 @@
     "version_exists": "バージョン {{version}} はこのファミリーにすでに存在します",
     "parent_not_active": "親ポリシー {{parent}} に有効なバージョンがありません。先に有効化するか、継承を外してください",
     "connection_user_names_collide": "user_names に大文字小文字だけが異なるプリンシパル、または同じ Snowflake NAME を指す 2 つのプリンシパルがあります。プリンシパルごとに別の NAME を割り当ててください",
-    "release_deliver_separation_of_duties": "職務分掌: 作成者または提出者はこのリリースを配信できません",
+    "release_deliver_separation_of_duties": "職務分掌: 作成者、提出者、または最後に再コンパイルしたユーザーはこのリリースを配信できません",
     "release_confirm_separation_of_duties": "職務分掌: このリリースを承認または提出したユーザーは、適用済みの確認ができません",
     "release_changed": "このリリースは承認後に変更されました — 下書きに戻し、再コンパイルして、もう一度レビューしてください",
     "release_not_approved": "このリリースには承認内容の記録がありません — 下書きに戻し、再コンパイルして、もう一度レビューしてください",

@@ -489,11 +489,11 @@ async def deliver_release(release_id: str, request: Request, db: DBSessionDep, c
         if row.status in DELIVERABLE_STATUSES and not _revocation_sod_exempt(db, row, user, authors) \
                 and separation_of_duties(
                     user, authors, may_waive=may_waive,
-                    message="Separation of duties: the author, submitter or last editor can't deliver this release",
+                    message="Separation of duties: the author, submitter or whoever last recompiled it can't deliver this release",
                     no_user_message="A release can't be delivered without a signed-in user.",
                     code="release_deliver_separation_of_duties"):
             releases._log_timeline(db, row, "Separation of duties waived: delivered by a workspace admin or Ontos Admin "
-                                            "(break-glass) as author, submitter or last editor", user)
+                                            "(break-glass) as author, submitter or whoever last recompiled it", user)
         return releases.deliver(db, release_id, user, delivery_service, payload.modes,
                                 resolve_object_kind=_kind_resolver(delivery_service, db))
     try:

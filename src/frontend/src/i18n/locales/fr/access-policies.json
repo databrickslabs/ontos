@@ -589,6 +589,7 @@
     "connection_user_names_padded": "Les valeurs de user_names ne doivent pas commencer ou se terminer par un espace : {{principals}}",
     "permission_no_assignee": "Une permission nécessite un assigné (utilisez '{{everyone}}' pour l'accorder à toutes les parties)",
     "prohibition_empty_target": "{{rule}} : la cible n'a aucun membre — l'interdiction ne refuse rien tant qu'elle n'en a pas",
+    "prohibition_missing_operand": "{{rule}} : {{attributes}} manquant pour {{principals}} — refusé, car une interdiction ne peut pas être tranchée sans cela",
     "prohibition_matches_nothing": "{{rule}} : {{targets}} ne désigne aucun objet Unity Catalog — le masque de colonne ne s'appliquerait à rien",
     "prohibition_wildcard_target": "Les cibles d'une interdiction ne peuvent pas utiliser de caractères génériques — nommez l'objet ou une collection d'actifs",
     "release_out_of_date": "La version de la politique est périmée : ses octrois attendus ont changé depuis sa compilation. Recompilez-la",

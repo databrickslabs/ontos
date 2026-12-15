@@ -78,7 +78,7 @@ def test_refused_create_extension_leaves_fallback_off(monkeypatch):
     from src.repositories.search_engine import prepare_engine
 
     # The index lock needs a real connection; this test only checks the extension DDL.
-    monkeypatch.setattr(se_module, "_index_lock", lambda factory: nullcontext())
+    monkeypatch.setattr(se_module, "_index_lock", lambda factory, wait=None: nullcontext())
     statements = []
 
     class _Db:

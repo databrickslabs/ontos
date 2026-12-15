@@ -45,7 +45,7 @@ def _offer(policies, db, product, status="active"):
     if status == "active":
         policies.change_status(db, KIND_POLICY, o.id, "under_review", OWNER)
         policies.change_status(db, KIND_POLICY, o.id, "approved", APPROVER)
-        o = policies.change_status(db, KIND_POLICY, o.id, "active", OWNER)
+        o = policies.change_status(db, KIND_POLICY, o.id, "active", APPROVER)
     return o
 
 
@@ -108,7 +108,7 @@ def test_offer_permission_duties_reach_the_agreement_and_approval_counts_as_obta
         name="Terms", policy_type="Offer", subject_entity_type="data_product", subject_entity_id=product.id,
         rules={"permission": [{"target": "uc:main.sales", "action": "read", "assigner": f"user:{OWNER}",
                                "duty": [{"action": "ontos:acknowledgeTerms"}, {"action": "ontos:obtainApproval"}]}]}), OWNER)
-    for st, who in (("under_review", OWNER), ("approved", APPROVER), ("active", OWNER)):
+    for st, who in (("under_review", OWNER), ("approved", APPROVER), ("active", APPROVER)):
         policies.change_status(db_session, KIND_POLICY, o.id, st, who)
     agreement = _approve(db_session, product)
     assert [d["action"] for d in agreement.body["permission"][0]["duty"]] == ["ontos:acknowledgeTerms"]
@@ -120,13 +120,13 @@ def test_terms_the_offer_inherits_are_snapshotted_too(policies, product, db_sess
     base = policies.create(db_session, KIND_POLICY, AccessPolicyCreate(
         name="Baseline", policy_type="Set",
         rules={"prohibition": [{"target": "uc:main", "action": "distribute"}]}), OWNER)
-    for st, who in (("under_review", OWNER), ("approved", APPROVER), ("active", OWNER)):
+    for st, who in (("under_review", OWNER), ("approved", APPROVER), ("active", APPROVER)):
         policies.change_status(db_session, KIND_POLICY, base.id, st, who)
     o = policies.create(db_session, KIND_POLICY, AccessPolicyCreate(
         name="Terms", policy_type="Offer", subject_entity_type="data_product", subject_entity_id=product.id,
         inherit_from=[base.uid],
         rules={"permission": [{"target": "uc:main.sales", "action": "read", "assigner": f"user:{OWNER}"}]}), OWNER)
-    for st, who in (("under_review", OWNER), ("approved", APPROVER), ("active", OWNER)):
+    for st, who in (("under_review", OWNER), ("approved", APPROVER), ("active", APPROVER)):
         policies.change_status(db_session, KIND_POLICY, o.id, st, who)
     assert [r["action"] for r in _approve(db_session, product).body["prohibition"]] == ["distribute"]
 
@@ -135,7 +135,7 @@ def test_unbound_offer_prohibitions_bind_only_agreement_holders(policies, produc
     _offer(policies, db_session, product)
     s = policies.create(db_session, KIND_POLICY, AccessPolicyCreate(
         name="Team", rules={"permission": [{"target": "uc:main.sales", "action": "distribute", "assignee": "group:x"}]}), OWNER)
-    for st, who in (("under_review", OWNER), ("approved", APPROVER), ("active", OWNER)):
+    for st, who in (("under_review", OWNER), ("approved", APPROVER), ("active", APPROVER)):
         policies.change_status(db_session, KIND_POLICY, s.id, st, who)
     from src.common import odrl_compiler  # noqa: F401
     compiled = PolicyReleaseManager(policies).compile(db_session, "uc")

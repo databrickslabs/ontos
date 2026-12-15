@@ -260,11 +260,25 @@ def refresh_bm25_statistics(
 @contextmanager
 def _autocommit(session_factory: Callable):
     """A connection outside a transaction block (CONCURRENTLY DDL requires it),
-    with the same connect options (pinned search_path) as the app's sessions."""
+    with the same connect options (pinned search_path) as the app's sessions.
+
+    Without a statement timeout: the app's connections carry one (30 s,
+    ``common/database.py``), which would cancel a CONCURRENTLY build or REINDEX
+    on a large catalog (leaving an invalid index that is retried on every boot)
+    and a replica's wait for the index lock. The connection goes back to the
+    pool, so the timeout is restored (to its connect-time value) on the way out."""
     with session_factory() as db:
         bind = db.get_bind()
     with bind.connect() as conn:
-        yield conn.execution_options(isolation_level="AUTOCOMMIT")
+        conn = conn.execution_options(isolation_level="AUTOCOMMIT")
+        conn.execute(text("SET statement_timeout = 0"))
+        try:
+            yield conn
+        finally:
+            try:
+                conn.execute(text("RESET statement_timeout"))
+            except Exception:  # pragma: no cover - a broken connection is discarded by the pool
+                conn.invalidate()
 
 
 def _drop_invalid_indexes(session_factory: Callable, name_prefix: str) -> List[str]:

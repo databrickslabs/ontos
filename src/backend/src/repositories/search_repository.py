@@ -661,6 +661,7 @@ def bm25_rank(
     type_filter: Optional[str] = None,
     filters: Optional[Dict[str, Optional[str]]] = None,
     allowed_features: Iterable[str],
+    allowed_ids_by_type: Optional[Dict[str, Iterable[str]]] = None,
     limit: int = 100,
 ) -> List[tuple[str, float]]:
     """BM25 ranked list ``[(search_documents.id, score)]``, best first (lakebase engine).
@@ -668,7 +669,9 @@ def bm25_rank(
     One top-K query per field, so each uses its ``lakebase_bm25`` index order
     (Block-Max WAND pushdown), then the per-field BM25 scores are combined as
     sum(Settings field boost for the row's type x BM25). It applies the same
-    filters, permissions and disabled types as ``search``. This is a ranking
+    filters, permissions (``allowed_features`` and the by-id read rules in
+    ``allowed_ids_by_type``, both applied inside each per-field top-K) and
+    disabled types as ``search``. This is a ranking
     *signal* for hybrid fusion (#1061); keyword results are unaffected.
     Returns ``[]`` off the lakebase engine or for a query without terms.
     """
@@ -688,7 +691,7 @@ def bm25_rank(
     per_field_k = min(max(limit * 3, 100), 1000)
 
     disabled, dparams = search_scoring_sql.disabled_where_only(config)
-    where, params = _where(type_filter, filters, allowed_features, disabled)
+    where, params = _where(type_filter, filters, allowed_features, disabled, allowed_ids_by_type)
     params = {**params, **dparams, "bm25_q": q, "bm25_k": per_field_k, "bm25_limit": limit}
     to_query = engine.bm25("to_bm25query")
     op = engine.bm25_op()

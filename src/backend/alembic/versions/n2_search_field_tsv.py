@@ -12,6 +12,11 @@ until the reconcile's batched backfill (``search_repository.backfill_field_tsv``
 fills them. The ``lakebase`` search engine builds one ``lakebase_bm25`` index per
 column at startup (``ensure_search_indexes``); the ``pg`` engine doesn't use them
 yet. Postgres only; no-op elsewhere.
+
+The ALTER TABLE runs with a ``lock_timeout``: it needs an ACCESS EXCLUSIVE lock,
+and while it waits behind a long transaction on ``search_documents`` every new
+reader would queue behind it. With the timeout the upgrade fails fast instead;
+the next start retries it (the columns are ``IF NOT EXISTS``).
 """
 from typing import Sequence, Union
 
@@ -21,6 +26,8 @@ TABLE = "search_documents"
 # Mirrors FIELD_TSV_COLUMNS in src/db_models/search_documents.py (kept inline so
 # this revision doesn't change if the model does).
 FIELD_TSV_COLUMNS = {"title": "title_tsv", "description": "description_tsv", "aux_text": "aux_tsv"}
+# How long the ALTER TABLE may wait for its lock before the upgrade fails.
+LOCK_TIMEOUT = "5s"
 
 revision: str = "n2_search_field_tsv"
 down_revision: Union[str, Sequence[str], None] = "v111_merge_t2_outbox"
@@ -35,7 +42,13 @@ def upgrade() -> None:
     adds = ", ".join(
         f"ADD COLUMN IF NOT EXISTS {col} tsvector" for col in FIELD_TSV_COLUMNS.values()
     )
+    # A plain SET (not SET LOCAL): the app runs migrations in AUTOCOMMIT mode, where
+    # SET LOCAL would be a no-op. RESET restores the session value afterwards; on a
+    # failure the migration connection is discarded, so it isn't reset in a finally
+    # (that would fail in the aborted transaction and hide the lock timeout).
+    op.execute(f"SET lock_timeout = '{LOCK_TIMEOUT}'")
     op.execute(f"ALTER TABLE {TABLE} {adds}")
+    op.execute("RESET lock_timeout")
 
 
 def downgrade() -> None:

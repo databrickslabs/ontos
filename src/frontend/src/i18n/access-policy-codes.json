@@ -202,6 +202,13 @@
   "policy_conflict_invalid": [
     "policy"
   ],
+  "policy_void": [
+    "action",
+    "policy",
+    "principal",
+    "rule",
+    "securable"
+  ],
   "prohibition_empty_target": [
     "rule"
   ],

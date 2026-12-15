@@ -779,6 +779,12 @@ def strip_principal_prefix(value: str) -> str:
     return low
 
 
+def _note_missing(sink: Optional[List[str]], res: ConstraintResult) -> None:
+    """Collect the operands a refinement couldn't decide (rule 7), for ``missing_operands``."""
+    if sink is not None:
+        sink.extend(o for o in res.unknown if o not in sink)
+
+
 class Resolver:
     """Resolves named Audiences / Asset Collections for evaluation.
 
@@ -806,7 +812,7 @@ class Resolver:
 
     # -- parties
     def party_matches(self, ref: Any, req: AccessRequest, trail: List[str], depth: int = 0,
-                      fail_closed: bool = False) -> bool:
+                      fail_closed: bool = False, missing: Optional[List[str]] = None) -> bool:
         if ref is None or ref == "":
             return True  # No assignee: a prohibition or an Offer applies to every party (evaluate skips permissions).
         if isinstance(ref, str) and ref.strip().lower() == EVERYONE_REF:
@@ -819,14 +825,15 @@ class Resolver:
                 return False  # Empty collection.
             members_ok = True
             if source:
-                members_ok = self.party_matches(source, req, trail, depth + 1, fail_closed)
+                members_ok = self.party_matches(source, req, trail, depth + 1, fail_closed, missing)
             elif ref.get("members"):
                 members_ok = any(self._principal_is(m, req) for m in ref["members"])
             if not members_ok:
                 return False
             if ref.get("refinement"):
-                r = evaluate_constraints(ref["refinement"], self._party_env(req))
+                r = evaluate_constraints(ref["refinement"], self._party_env(req), missing_matches=fail_closed)
                 trail.extend(f"party refinement: {d}" for d in r.detail)
+                _note_missing(missing, r)
                 return r.satisfied
             return True
         if ref in self.audiences:
@@ -838,8 +845,9 @@ class Resolver:
                 trail.append(f"not a member of audience '{aud.name}'")
                 return False
             if aud.refinement:
-                r = evaluate_constraints(aud.refinement, self._party_env(req))
+                r = evaluate_constraints(aud.refinement, self._party_env(req), missing_matches=fail_closed)
                 trail.extend(f"audience '{aud.name}' refinement: {d}" for d in r.detail)
+                _note_missing(missing, r)
                 if not r.satisfied:
                     return False
             trail.append(f"member of audience '{aud.name}'")
@@ -868,7 +876,7 @@ class Resolver:
 
     # -- assets
     def asset_matches(self, ref: Any, req: AccessRequest, trail: List[str], depth: int = 0,
-                      fail_closed: bool = False) -> bool:
+                      fail_closed: bool = False, missing: Optional[List[str]] = None) -> bool:
         if ref is None:
             return False
         if depth > 8:
@@ -879,14 +887,15 @@ class Resolver:
                 return False  # Empty collection.
             members_ok = True
             if source:
-                members_ok = self.asset_matches(source, req, trail, depth + 1, fail_closed)
+                members_ok = self.asset_matches(source, req, trail, depth + 1, fail_closed, missing)
             elif ref.get("members"):
                 members_ok = any(_asset_ref_matches(m, req.asset) for m in ref["members"])
             if not members_ok:
                 return False
             if ref.get("refinement"):
-                r = evaluate_constraints(ref["refinement"], req.asset_attributes)
+                r = evaluate_constraints(ref["refinement"], req.asset_attributes, missing_matches=fail_closed)
                 trail.extend(f"asset refinement: {d}" for d in r.detail)
+                _note_missing(missing, r)
                 return r.satisfied
             return True
         if ref in self.asset_collections:
@@ -896,8 +905,9 @@ class Resolver:
             if col.members and not any(_asset_ref_matches(m, req.asset) for m in col.members):
                 return False
             if col.refinement:
-                r = evaluate_constraints(col.refinement, req.asset_attributes)
+                r = evaluate_constraints(col.refinement, req.asset_attributes, missing_matches=fail_closed)
                 trail.extend(f"collection '{col.name}' refinement: {d}" for d in r.detail)
+                _note_missing(missing, r)
                 if not r.satisfied:
                     return False
             trail.append(f"in asset collection '{col.name}'")
@@ -1007,11 +1017,16 @@ def evaluate(
                     continue
                 trail: List[str] = []
                 fail_closed = kind == "prohibition"
-                if not resolver.asset_matches(rule.get("target"), request, trail, fail_closed=fail_closed):
+                refine_missing: List[str] = []
+                if not resolver.asset_matches(rule.get("target"), request, trail, fail_closed=fail_closed,
+                                              missing=refine_missing):
+                    missing_all.extend(o for o in refine_missing if o not in missing_all)
                     continue
                 if kind == "permission" and not rule.get("assignee") and not is_offer:
                     continue  # No assignee: an authoring gap (a validation error), never "everyone".
-                if not resolver.party_matches(rule.get("assignee"), request, trail, fail_closed=fail_closed):
+                if not resolver.party_matches(rule.get("assignee"), request, trail, fail_closed=fail_closed,
+                                              missing=refine_missing):
+                    missing_all.extend(o for o in refine_missing if o not in missing_all)
                     continue
                 cons = list(rule.get("constraint") or []) + list(rule.get("action_refinement") or [])
                 # A prohibition with a missing operand matches (fails closed); a permission then isn't granted.
@@ -1019,7 +1034,7 @@ def evaluate(
                 trail.extend(cres.detail)
                 m = RuleMatch(uid, name, kind, idx, act, rule.get("target"), rule.get("assignee"), "",
                               reasons=trail, unenforceable=_non_platform_operands(cons),
-                              missing_operands=sorted(set(cres.unknown)))
+                              missing_operands=sorted(set(cres.unknown) | set(refine_missing)))
                 missing_all.extend(o for o in m.missing_operands if o not in missing_all)
                 if not cres.satisfied:
                     m.effect = "constraint_unmet"
@@ -1060,8 +1075,8 @@ def evaluate(
             explanation.append(f"Policy '{name}' prohibits '{request.action}'.")
             missing = sorted({o for m in prohibits for o in m.missing_operands})
             if missing:
-                explanation.append(f"Policy '{name}': no usable value for {', '.join(missing)}, so the prohibition "
-                                   "applies (treated as matching).")
+                explanation.append(f"Policy '{name}': {', '.join(f'{o} required' for o in missing)} "
+                                   "(no usable value), so the prohibition applies (treated as matching).")
         elif permits:
             outcomes.append(VERDICT_ALLOW)
             explanation.append(f"Policy '{name}' permits '{request.action}'.")

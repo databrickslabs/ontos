@@ -20,6 +20,9 @@ Everything else is never silently widened into a grant:
 * **Inexact** party/asset sets (unresolvable references, refinements that need a
   directory or asset metadata) shrink permissions and block releases when they
   appear in prohibitions (fail closed).
+* **Refined party sets with a missing attribute**: a prohibition still denies the
+  member (reported as ``prohibition_missing_operand``, naming the attributes); a
+  permission never grants it.
 """
 from __future__ import annotations
 
@@ -202,6 +205,8 @@ class PartySet:
     everyone: bool = False
     # Why the set is not exact (only a subset could be determined); None = exact.
     inexact: Optional[str] = None
+    # Principal -> refinement attributes with no usable value, for members a prohibition includes anyway (fail closed).
+    missing: Dict[str, Set[str]] = field(default_factory=dict)
 
 
 def typed_principal(ref: str) -> str:
@@ -257,7 +262,9 @@ class _Parties:
             self._dir_cache = list(self._directory()) if self._directory else []
         return self._dir_cache
 
-    def resolve(self, ref: Any, depth: int = 0) -> PartySet:
+    def resolve(self, ref: Any, depth: int = 0, missing_matches: bool = False) -> PartySet:
+        """``missing_matches`` (prohibitions): a refinement attribute with no usable value counts as matching,
+        so the member stays in the deny. Permissions (False) never grant a member whose attribute is missing."""
         if isinstance(ref, str) and ref.strip().lower() == odrl.EVERYONE_REF:
             return PartySet(everyone=True)
         if ref is None:
@@ -268,24 +275,26 @@ class _Parties:
         if isinstance(ref, dict):
             source = ref.get("source") or ref.get("uid")
             if source:
-                base = self.resolve(source, depth + 1)
-                return self._refine(base, ref.get("refinement") or []) if ref.get("refinement") else base
-            return self._collection(list(ref.get("members") or []), list(ref.get("refinement") or []), "inline collection")
+                base = self.resolve(source, depth + 1, missing_matches)
+                return self._refine(base, ref.get("refinement") or [], missing_matches=missing_matches) if ref.get("refinement") else base
+            return self._collection(list(ref.get("members") or []), list(ref.get("refinement") or []), "inline collection",
+                                    missing_matches)
         if not isinstance(ref, str):
             return PartySet(inexact=f"unsupported party reference {ref!r}")
         if ref in self.audiences:
             aud = self.audiences[ref]
-            return self._collection(list(aud.members), list(aud.refinement), f"audience '{aud.name}'")
+            return self._collection(list(aud.members), list(aud.refinement), f"audience '{aud.name}'", missing_matches)
         if ref.startswith(odrl.AUDIENCE_IRI_PREFIX):
             return PartySet(inexact=f"audience {ref} has no active version")
         return PartySet(principals={typed_principal(ref)})
 
-    def _collection(self, members: List[str], refinement: List[Dict[str, Any]], label: str) -> PartySet:
+    def _collection(self, members: List[str], refinement: List[Dict[str, Any]], label: str,
+                    missing_matches: bool = False) -> PartySet:
         if not members and not refinement:
             return PartySet()  # Empty collection = nobody.
         if members:
             base = PartySet(principals={typed_principal(m) for m in members})
-            return self._refine(base, refinement, label) if refinement else base
+            return self._refine(base, refinement, label, missing_matches) if refinement else base
         groups, others, unsupported = _split_party_refinement(refinement)
         if unsupported:
             return PartySet(inexact=f"{label}: group constraint can't be expanded (needs a directory, or has no usable group value)")
@@ -296,18 +305,30 @@ class _Parties:
                                     "(needs directory group expansion or ABAC)")
         out = PartySet()
         for principal, attrs in self.directory():
-            if odrl.evaluate_constraints(others, attrs).satisfied:
-                out.principals.add(typed_principal(principal))
+            res = odrl.evaluate_constraints(others, attrs, missing_matches=missing_matches)
+            if res.satisfied:
+                key = typed_principal(principal)
+                out.principals.add(key)
+                if res.unknown:
+                    out.missing[key] = set(res.unknown)
         return out
 
-    def _refine(self, base: PartySet, refinement: List[Dict[str, Any]], label: str = "collection") -> PartySet:
+    def _refine(self, base: PartySet, refinement: List[Dict[str, Any]], label: str = "collection",
+                missing_matches: bool = False) -> PartySet:
         if base.everyone:
-            return self._collection([], refinement, label)
+            return self._collection([], refinement, label, missing_matches)
         groups, others, unsupported = _split_party_refinement(refinement)
         if unsupported:
             return PartySet(inexact=f"{label}: group constraint can't be expanded (needs a directory, or has no usable group value)")
         attrs_by_user = {principal_key(typed_principal(p)): a for p, a in self.directory()} if others else {}
         out = PartySet(inexact=base.inexact)
+
+        def keep(p: str, unknown: Iterable[str] = ()) -> None:
+            out.principals.add(p)
+            carried = base.missing.get(p, set()) | set(unknown)
+            if carried:
+                out.missing[p] = carried
+
         for p in base.principals:
             kind = p.split(":", 1)[0]
             if kind == "group":
@@ -315,13 +336,17 @@ class _Parties:
                     if others:
                         out.inexact = f"{label}: principal-attribute refinement can't be applied to {p}"
                     continue
-                out.principals.add(p)
+                keep(p)
                 continue
             if groups is not None:
                 out.inexact = f"{label}: group refinement can't be checked for {p} without a directory"
                 continue
-            if not others or odrl.evaluate_constraints(others, attrs_by_user.get(principal_key(p), {})).satisfied:
-                out.principals.add(p)
+            if not others:
+                keep(p)
+                continue
+            res = odrl.evaluate_constraints(others, attrs_by_user.get(principal_key(p), {}), missing_matches=missing_matches)
+            if res.satisfied:
+                keep(p, res.unknown)
         return out
 
 
@@ -761,7 +786,7 @@ def _compile_prohibition(rule: Dict[str, Any], src: RuleRef, conflict: str, part
         # Fail closed: an unenforceable condition never lets a prohibition lapse.
         plan.issue(SEVERITY_WARNING, "prohibition_unconditional",
                    f"{src.label()}: its constraints can't be enforced statically — applied unconditionally", src)
-    party = parties.resolve(rule.get("assignee"))
+    party = parties.resolve(rule.get("assignee"), missing_matches=True)
     if party.inexact == NO_ASSIGNEE:
         _no_prohibition_assignee(plan, src)
         return None
@@ -792,6 +817,13 @@ def _compile_prohibition(rule: Dict[str, Any], src: RuleRef, conflict: str, part
             plan.issue(SEVERITY_WARNING, "prohibition_empty_target",
                        f"{src.label()}: the target has no members — the prohibition denies nothing until it has some", src)
         return None
+    if party.missing:
+        # Fail closed: these members are denied although their refinement attribute has no value. Say which one.
+        attrs = sorted({a for names in party.missing.values() for a in names})
+        who = sorted(party.missing)
+        plan.issue(SEVERITY_WARNING, "prohibition_missing_operand",
+                   f"{src.label()}: missing {', '.join(attrs)} for {', '.join(who)} — "
+                   "denied, because a prohibition can't be decided without it", src)
     return _Prohibition(party, action, set(asset.securables), src, conflict, scheduled)
 
 

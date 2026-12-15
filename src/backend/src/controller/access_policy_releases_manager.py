@@ -568,7 +568,8 @@ class PolicyReleaseManager:
             me = (user or "").lower()
             if not me:
                 # No identifiable user to check against: refuse, as the policy path does.
-                raise AccessPolicyError("Separation of duties: a release can't be approved without an identifiable user", 403)
+                raise AccessPolicyError("Separation of duties: a release can't be approved without an identifiable user", 403,
+                                        code="release_approver_unknown")
             if me in authors:
                 # Only a workspace or direct Ontos admin may waive it (the route's _is_sod_waiver), on the record.
                 if not may_waive_sod:

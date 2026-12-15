@@ -663,7 +663,14 @@ async def update_workflow_configuration(
     when the workflow is executed. ``version`` is the version read with GET; a stale one
     is refused with 409 ``jobs_config_stale`` and nothing is saved. ``version`` is
     optional for older API clients: without it the save is not checked (last write
-    wins). See src/docs/jobs/job-configuration-system.md.
+    wins).
+
+    If the workflow is installed, the save updates the job's schedule and parameter
+    defaults only where the configuration changed them. A save that leaves the
+    configuration's parameters as they are doesn't refresh the app-derived values
+    baked into the job's defaults at install time (database host, schema, app
+    version); reinstalling the workflow refreshes them. See
+    src/docs/jobs/job-configuration-system.md.
     """
     success = False
     # A coded server error, raised after the except block: raised inside it, the

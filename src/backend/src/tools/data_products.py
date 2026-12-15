@@ -604,6 +604,8 @@ class UpdateDataProductTool(BaseTool):
             # transitions, before_status_change gates), like the change-status
             # route; an update can't change it.
             if status is not None:
+                # As the refusal reads it: a padded stage key is the same stage
+                status = status.strip()
                 current = ctx.data_products_manager.get_product(product_id)
                 if not current:
                     return ToolResult(

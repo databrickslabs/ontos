@@ -404,3 +404,23 @@ def test_an_invalid_transition_error_has_no_trailing_space(world, run, audit, mo
     res = _update(world, run, product.id, status='retired')
     assert res.error_code == 'invalid_status_transition'
     assert res.error == res.error.rstrip()
+
+
+def test_a_target_no_path_leads_to_is_an_invalid_transition_not_a_ui_refusal(world, run, audit):
+    """retired -> active: the UI can't make it either, so no 'done in the UI' refusal."""
+    product = _product(world.db, 'retired')
+    res = _update(world, run, product.id, status='active')
+    assert res.success is False
+    assert res.error_code == 'invalid_status_transition'
+    assert "No allowed path leads from 'retired' to 'active'." in res.error
+    world.db.refresh(product)
+    assert product.status == 'retired'
+
+
+def test_a_padded_status_equal_to_the_current_one_is_no_change(world, run, audit):
+    product = _product(world.db, 'active')
+    res = _update(world, run, product.id, status=' Active ', description='Same stage')
+    assert res.success is True, res.error
+    world.db.refresh(product)
+    assert product.status == 'active'
+    assert [(e['action'], e['success']) for e in audit] == [('UPDATE', True)]

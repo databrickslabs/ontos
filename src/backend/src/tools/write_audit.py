@@ -89,21 +89,26 @@ def agent_status_refusal(
     publishing, a move between active stages, reactivating) is refused with a coded
     error whatever the caller's levels and auth path, a person using MCP or Ask Ontos
     included; the UI and its review workflow keep that move.
-    Moves into and through the review stages stay allowed. From a draft stage, the
+    Moves into and through the review stages stay allowed, and a target no allowed
+    path leads to is left to the caller's invalid transition. From a draft stage, the
     refusal names the review move an agent can make instead. The refused attempt is
     audited to the caller as a failed status change. None = not refused.
     """
-    from src.controller.lifecycle_service import approving_stages, lifecycle_service
+    from src.controller.lifecycle_service import _first_move, approving_stages, lifecycle_service
 
     key = str(target or "").strip().lower()
     group = lifecycle_service.group_for(ctx.db, entity_type, entity)
     if key not in approving_stages(group):
         return None
+    current = str(getattr(entity, 'status', None) or 'draft').lower()
+    # No allowed path at all (retired -> active): the UI can't make it either, so it is
+    # the caller's invalid_status_transition, not a refusal that points to the UI
+    if _first_move(group, current, key, False) is None:
+        return None
     error = (
         f"Moving to the released stage '{key}' (publishing or reactivating) is done in "
         f"the Ontos UI and its review workflow, not through MCP or Ask Ontos tools."
     )
-    current = str(getattr(entity, 'status', None) or 'draft').lower()
     review = (
         lifecycle_service.submit_review_stage(ctx.db, entity_type, entity)
         if group.category(current) == 'draft' else None

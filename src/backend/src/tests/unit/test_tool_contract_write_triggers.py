@@ -662,3 +662,22 @@ class TestARefusedStatusChangeNamesTheNextMove:
         world.db.expire_all()
         assert world.db.get(DataContractDb, deprecated.id).status == 'deprecated'
         assert _actions(world) == [('CHANGE_STATUS', False)]
+
+    def test_a_target_no_path_leads_to_is_an_invalid_transition(self, world, run):
+        retired = DataContractDb(id=str(uuid.uuid4()), name='Gone', version='1.0.0',
+                                 status='retired', draft_owner_id=SUE.email)
+        world.db.add(retired)
+        world.db.commit()
+        res = run(_ctx(world), 'update_data_contract',
+                  {'contract_id': retired.id, 'status': 'active'})
+        assert res.success is False
+        assert res.error_code == 'invalid_status_transition'
+        assert "No allowed path leads from 'retired' to 'active'." in res.error
+
+    def test_a_padded_status_equal_to_the_current_one_is_no_change(self, world, run):
+        res = run(_ctx(world), 'update_data_contract',
+                  {'contract_id': world.row.id, 'status': ' active ', 'domain': 'Finance'})
+        assert res.success is True, res.error
+        world.db.expire_all()
+        assert world.db.get(DataContractDb, world.row.id).status == 'active'
+        assert _actions(world) == [('UPDATE', True)]

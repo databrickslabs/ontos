@@ -430,6 +430,8 @@ class UpdateDataContractTool(BaseTool):
             transition = None
             updated = None
             if status is not None:
+                # As the refusal reads it: a padded stage key is the same stage
+                status = status.strip()
                 from src.repositories.data_contracts_repository import data_contract_repo
                 current = data_contract_repo.get(ctx.db, id=contract_id)
                 if not current:

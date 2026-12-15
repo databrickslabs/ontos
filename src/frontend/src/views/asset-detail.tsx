@@ -40,6 +40,7 @@ import { CommentSidebar } from '@/components/comments';
 import { RatingPanel } from '@/components/ratings';
 import EntityMetadataPanel from '@/components/metadata/entity-metadata-panel';
 import EntityQualityPanel from '@/components/quality/entity-quality-panel';
+import { SectionGate } from '@/components/common/section-gate';
 import ConceptSelectDialog from '@/components/semantic/concept-select-dialog';
 import LinkedConceptChips from '@/components/semantic/linked-concept-chips';
 import AssetMetricViewCard, { mayBeMetricView } from '@/components/assets/asset-metric-view-card';
@@ -653,8 +654,12 @@ export default function AssetDetailView() {
       {/* Ownership Panel */}
       <OwnershipPanel objectType="asset" objectId={assetId!} canAssign={canWrite} className="mb-6" />
 
-      {/* Metadata Panel */}
-      <EntityMetadataPanel entityId={assetId!} entityType="asset" />
+      {/* Quality Panel (hidden when empty for users who can't add measurements) */}
+      <SectionGate section="quality" resetKey={assetId} render={canWrite ? 'show' : 'showIfContent'}>
+        {(onContentState) => (
+          <EntityQualityPanel entityId={assetId!} entityType="asset" onContentState={onContentState} />
+        )}
+      </SectionGate>
 
       {/* Ratings Panel */}
       <RatingPanel
@@ -665,8 +670,12 @@ export default function AssetDetailView() {
         allowSubmit
       />
 
-      {/* Quality Panel */}
-      <EntityQualityPanel entityId={assetId!} entityType="asset" />
+      {/* Metadata Panel (always last; hidden when empty for users who can't add metadata) */}
+      <SectionGate section="metadata" resetKey={assetId} render={canWrite ? 'show' : 'showIfContent'}>
+        {(onContentState) => (
+          <EntityMetadataPanel entityId={assetId!} entityType="asset" onContentState={onContentState} />
+        )}
+      </SectionGate>
 
       {/* Edit dialog */}
       {asset && (

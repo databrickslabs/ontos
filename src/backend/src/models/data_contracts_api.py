@@ -653,6 +653,13 @@ class DataContractRead(BaseModel):
     dataProductId: Optional[str] = None  # Resolved product id at query time, for linking (#854)
     description: Optional[ContractDescription] = None
 
+    # Certification fields, as on DataProduct: a certify writes them on the row
+    certification_level: Optional[int] = Field(None, description="Ordinal of assigned certification level")
+    inherited_certification_level: Optional[int] = Field(None, description="Inherited certification level via relationships")
+    certified_at: Optional[datetime] = Field(None, description="When certification was granted")
+    certified_by: Optional[str] = Field(None, description="Who granted certification")
+    certification_notes: Optional[str] = Field(None, description="Certification notes")
+
     # ODCS top-level fields
     tags: Optional[List[AssignedTag]] = Field(default_factory=list)  # Read model returns AssignedTag, not AssignedTagCreate
     contractCreatedTs: Optional[str] = None
@@ -763,6 +770,12 @@ class DataContractSummary(BaseModel):
     dataProduct: Optional[str] = Field(None, alias='data_product')
     description: Optional[ContractDescription] = None
     tags: Optional[List[AssignedTag]] = Field(default_factory=list)
+    # Certification fields, as on DataProduct (the list shows the same badge as the detail)
+    certification_level: Optional[int] = None
+    inherited_certification_level: Optional[int] = None
+    certified_at: Optional[datetime] = None
+    certified_by: Optional[str] = None
+    certification_notes: Optional[str] = None
     created: Optional[str] = None
     updated: Optional[str] = None
     # The ``serialization_alias`` here forces camelCase on the wire while

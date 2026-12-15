@@ -54,7 +54,9 @@ FALLBACK_TARGET_PREFIX = "urn:ontos:"
 
 # Access Grant permission level → profile actions. Levels are cumulative: write implies read.
 PERMISSION_ACTIONS = {"READ": ("read",), "WRITE": ("read", "modify"), "MANAGE": ("read", "modify", "ontos:manage")}
-_INACTIVE_PORT_STATUSES = {"deprecated", "retired", "inactive"}
+# Only a live port is a grant target (#1193 decision, fail closed): a draft or proposed port, or one without a
+# status, gets no grants until it's published (see resource_product_agreements).
+GRANTABLE_PORT_STATUSES = {"active", "published"}
 # Output-port asset types that are UC objects (catalog.schema.object).
 _UC_OBJECT_TYPES = {"table", "view", "materialized_view", "streaming_table", "volume", "function", "model",
                     "uc_table", "uc_view", "uc_volume", "uc_function", "uc_model"}
@@ -103,6 +105,97 @@ def _utc_iso(value: Optional[datetime]) -> Optional[str]:
     return value.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
 
 
+def is_provisioning(release: Any) -> bool:
+    """An agreement release that grants access (not one that ends it). Rows without a stored direction: any grant
+    to add makes it provisioning."""
+    if getattr(release, "release_kind", None) != KIND_AGREEMENT_RELEASE:
+        return False
+    direction = (release.plan or {}).get("direction")
+    return direction == "provision" if direction else bool((release.changes or {}).get("add"))
+
+
+def release_agreements(db: Session, release: Any) -> List[AccessPolicyDb]:
+    ids = [s.get("id") for s in release.source_policies or [] if isinstance(s, dict) and s.get("id")]
+    return db.query(AccessPolicyDb).filter(AccessPolicyDb.id.in_(ids)).all() if ids else []
+
+
+def discard_provisioning(db: Session, agreements: List[AccessPolicyDb], user: Optional[str]) -> List[Any]:
+    """The Agreements ended: their provisioning releases that never went out (approved, failed) are discarded, so
+    nothing grants access for an ended deal (#1193 review). A failed one may have left grants behind: those are
+    flagged for cleanup, never revoked here (#1193 decision)."""
+    from src.controller.access_policy_releases_manager import R_APPROVED, R_DISCARDED, R_FAILED, PolicyReleaseManager
+
+    ids = {a.id for a in agreements}
+    if not ids:
+        return []
+    rm = PolicyReleaseManager()
+    out = []
+    for rel in (db.query(AccessPolicyReleaseDb)
+                .filter(AccessPolicyReleaseDb.release_kind == KIND_AGREEMENT_RELEASE,
+                        AccessPolicyReleaseDb.status.in_((R_APPROVED, R_FAILED))).all()):
+        ended = [a for a in release_agreements(db, rel) if a.id in ids]
+        if not (is_provisioning(rel) and ended):
+            continue
+        # A failed delivery may have reached the platform part-way. Ontos doesn't revoke what it doesn't track
+        # (a grant might have existed before), so the cleanup is left to an admin, on the record (#1193).
+        untracked = _untracked_grants(db, rm, rel) if rel.status == R_FAILED else []
+        rel.status = R_DISCARDED
+        rm._log_timeline(db, rel, "Discarded: the Agreement ended before it was delivered", user)
+        if untracked:
+            _flag_cleanup(db, rel, ended, untracked, user)
+        out.append(rel)
+    db.flush()
+    return out
+
+
+def _untracked_grants(db: Session, rm: Any, rel: AccessPolicyReleaseDb) -> List[uc.UCGrant]:
+    """The release's grants Ontos doesn't track (not in the Grant Ledger) and didn't find on the platform before
+    delivering: what a failed delivery may have left behind."""
+    adds, _, _ = rm._remaining(db, rel)
+    preexisting = {p for r in rel.delivery_results or [] for p in r.get("preexisting") or []}
+    return [g for g in adds if "|".join(g.key) not in preexisting]
+
+
+def _grant_line(g: uc.UCGrant) -> str:
+    return f"{g.privilege} on {g.securable_type} {g.securable_name} to {g.principal}"
+
+
+def _flag_cleanup(db: Session, rel: AccessPolicyReleaseDb, agreements: List[AccessPolicyDb],
+                  grants: List[uc.UCGrant], user: Optional[str]) -> None:
+    """Put the grants a failed provisioning may have applied on each ended Agreement's timeline, and tell the
+    admins: they check the platform and revoke what's there (#1193 decision: no automatic revoke)."""
+    import uuid
+
+    from src.models.notifications import Notification, NotificationType
+    from src.repositories.notification_repository import notification_repo
+
+    lines = sorted({_grant_line(g) for g in grants})
+    detail = "; ".join(lines)
+    policies = AccessPoliciesManager(attribute_sources=[])
+    for a in agreements:
+        policies._log_timeline(
+            db, KIND_POLICY, a.id,
+            f"Cleanup needed: release #{rel.sequence} ({rel.target}) failed part-way and was discarded when the "
+            f"Agreement ended. These grants may have been applied and are not tracked by Ontos, so they were not "
+            f"revoked — check {rel.target} and revoke any that are there: {detail}", user)
+        try:
+            with db.begin_nested():
+                notification_repo.create(db, obj_in=Notification(
+                    id=str(uuid.uuid4()), type=NotificationType.ACTION_REQUIRED,
+                    title=f"Access cleanup needed: {a.name}",
+                    description=(f"A failed delivery for this ended Agreement may have left {len(lines)} grant(s) on "
+                                 f"{rel.target}. Ontos didn't revoke them; see the Agreement's timeline for the list."),
+                    link=f"/access-policies/policies/{a.id}", recipient="Admin",
+                    created_at=datetime.now(timezone.utc).replace(tzinfo=None), read=False, can_delete=True,
+                ))
+        except Exception as e:  # pragma: no cover - notification is best-effort
+            logger.warning("Could not notify about the cleanup for %s: %s", a.name, e)
+
+
+def port_is_grantable(port: Any) -> bool:
+    return (getattr(port, "status", None) or "").strip().lower() in GRANTABLE_PORT_STATUSES
+
+
 def entity_targets(db: Session, entity_type: str, entity_id: str) -> List[str]:
     """UC securable refs an Access Grant on this entity covers (empty if none are known).
 
@@ -114,7 +207,7 @@ def entity_targets(db: Session, entity_type: str, entity_id: str) -> List[str]:
 
         refs: List[str] = []
         for port in db.query(OutputPortDb).filter(OutputPortDb.product_id == entity_id).all():
-            if (port.status or "").lower() in _INACTIVE_PORT_STATUSES:
+            if not port_is_grantable(port):
                 continue
             if port.asset_type and port.asset_type.lower() not in _UC_OBJECT_TYPES:
                 continue
@@ -125,6 +218,30 @@ def entity_targets(db: Session, entity_type: str, entity_id: str) -> List[str]:
     depth = _DIRECT_ENTITY_DEPTH.get(entity_type)
     name = _uc_name(str(entity_id), depth) if depth else None
     return [odrl.UC_PREFIX + name] if name else []
+
+
+_PORT_KINDS = {"volume": uc.KIND_VOLUME, "uc_volume": uc.KIND_VOLUME, "function": uc.KIND_FUNCTION,
+               "uc_function": uc.KIND_FUNCTION, "model": uc.KIND_MODEL, "uc_model": uc.KIND_MODEL}
+
+
+def object_kind_resolver(db: Session, delivery_service: Any = None) -> Any:
+    """What a 3-part UC name is (table / volume / function / model) for an agreement release (#1193 review):
+    the product's output port says it (``asset_type``); otherwise Unity Catalog, through the delivery service's
+    workspace client when there is one. Unknown stays a table, as in every compile."""
+    from src.controller.access_policy_releases_manager import uc_object_kind_resolver
+    from src.db_models.data_products import OutputPortDb
+
+    ports: Dict[str, str] = {}
+    for ident, kind in db.query(OutputPortDb.asset_identifier, OutputPortDb.asset_type).all():
+        name = _uc_name(ident, 3)
+        if name and (kind or "").lower() in _PORT_KINDS:
+            ports[name.lower()] = _PORT_KINDS[(kind or "").lower()]
+    ws = getattr(getattr(delivery_service, "grant_manager", None), "workspace_client", None)
+    live = uc_object_kind_resolver(ws) if ws is not None else None
+
+    def resolve(name: str) -> Optional[str]:
+        return ports.get(name.lower()) or (live(name) if live else None)
+    return resolve
 
 
 class AgreementService:
@@ -210,12 +327,49 @@ class AgreementService:
             self.policies._log_timeline(db, KIND_POLICY, row.id, f"Agreement retired: {reason}", user)
             retired.append(row)
         db.flush()
+        discard_provisioning(db, retired, user)
         return retired
+
+    def resource_product_agreements(self, db: Session, product_id: str, user: Optional[str]) -> List[AccessPolicyDb]:
+        """A product's grantable ports changed (a draft port was published, a live port added): each active
+        Agreement on the product gets the same permissions on the new targets, so the next release grants them
+        (#1193 decision). Ports that stop being live are left alone here. Returns the Agreements it extended."""
+        from src.db_models.access_grants import AccessGrantDb
+
+        targets = entity_targets(db, "data_product", product_id)
+        if not targets:
+            return []
+        grant_ids = [str(g.id) for g in db.query(AccessGrantDb.id).filter(
+            AccessGrantDb.entity_type == "data_product", AccessGrantDb.entity_id == str(product_id)).all()]
+        if not grant_ids:
+            return []
+        placeholder = f"urn:ontos:data_product:{product_id}"
+        out = []
+        for row in (db.query(AccessPolicyDb).filter(AccessPolicyDb.policy_type == "Agreement",
+                                                    AccessPolicyDb.access_grant_id.in_(grant_ids),
+                                                    AccessPolicyDb.status == STATUS_ACTIVE).all()):
+            perms = [p for p in (row.body or {}).get("permission") or [] if isinstance(p, dict)]
+            have = [p.get("target") for p in perms]
+            new = [t for t in targets if t not in have]
+            if not perms or not new:
+                continue
+            # The grant's own permissions for one target (one per action) are the template.
+            first = next((t for t in have if t != placeholder), have[0])
+            template = [p for p in perms if p.get("target") == first]
+            kept = [p for p in perms if p.get("target") != placeholder]  # the "no UC asset yet" stand-in goes
+            row.body = {**(row.body or {}), "permission": kept + [{**p, "target": t} for t in new for p in template]}
+            row.updated_by = user
+            self.policies._log_timeline(
+                db, KIND_POLICY, row.id, "Agreement extended to the product's newly published output port(s): "
+                + ", ".join(new) + " — the next release grants them", user)
+            out.append(row)
+        db.flush()
+        return out
 
     # ------------------------------------------------------------ delivery
 
     def prepare_releases(self, db: Session, agreements: List[AccessPolicyDb], user: Optional[str], *,
-                         revoke: bool = False) -> List[AccessPolicyReleaseDb]:
+                         revoke: bool = False, delivery_service: Any = None) -> List[AccessPolicyReleaseDb]:
         """Auto-approved releases with only these Agreements' changes — one per target their assets fall in.
 
         Uses the regular compile-vs-ledger diff and keeps the entries whose provenance includes one
@@ -248,9 +402,10 @@ class AgreementService:
             # A revocation follows the ledger's provenance, not the Agreement's current targets: a retired or moved
             # Agreement still has grants on the targets they were delivered to.
             targets = {t.key: t for t in PolicyReleaseManager.targets(db, include_deprecated=True)}
+        kinds = object_kind_resolver(db, delivery_service)
         rows = []
         for target in targets.values():
-            row = self._prepare_for(db, rm, target, agreements, uids, user, revoke)
+            row = self._prepare_for(db, rm, target, agreements, uids, user, revoke, kinds)
             if row is not None:
                 rows.append(row)
         if revoke and not rows:
@@ -259,16 +414,16 @@ class AgreementService:
         return rows
 
     def prepare_release(self, db: Session, agreements: List[AccessPolicyDb], user: Optional[str], *,
-                        revoke: bool = False) -> Optional[AccessPolicyReleaseDb]:
+                        revoke: bool = False, delivery_service: Any = None) -> Optional[AccessPolicyReleaseDb]:
         """The first of :meth:`prepare_releases` (single-target callers / tests)."""
-        rows = self.prepare_releases(db, agreements, user, revoke=revoke)
+        rows = self.prepare_releases(db, agreements, user, revoke=revoke, delivery_service=delivery_service)
         return rows[0] if rows else None
 
     def _prepare_for(self, db: Session, rm: Any, target: Any, agreements: List[AccessPolicyDb], uids: set,
-                     user: Optional[str], revoke: bool) -> Optional[AccessPolicyReleaseDb]:
+                     user: Optional[str], revoke: bool, kinds: Any = None) -> Optional[AccessPolicyReleaseDb]:
         from src.controller.access_policy_releases_manager import R_APPROVED
 
-        compiled = rm.compile(db, target.key, include_deprecated=revoke)
+        compiled = rm.compile(db, target.key, include_deprecated=revoke, resolve_object_kind=kinds)
         changes = compiled["changes"]
 
         def mine(cat: str) -> List[uc.UCGrant]:
@@ -334,7 +489,8 @@ class AgreementService:
 
         rm = PolicyReleaseManager(self.policies)
         delivered = [rm.deliver(db, row.id, user, delivery_service)
-                     for row in self.prepare_releases(db, agreements, user, revoke=revoke)]
+                     for row in self.prepare_releases(db, agreements, user, revoke=revoke,
+                                                      delivery_service=delivery_service)]
         return delivered[0] if delivered else None
 
 
@@ -484,6 +640,16 @@ _executor: Optional[ThreadPoolExecutor] = None
 _executor_lock = threading.Lock()
 
 
+def on_product_ports_changed(db: Session, product_id: Any, user: Optional[str]) -> List[AccessPolicyDb]:
+    """Called inside a product update. Never raises: a failure leaves the Agreements as they were (fail closed)."""
+    try:
+        with db.begin_nested():
+            return AgreementService().resource_product_agreements(db, str(product_id), user)
+    except Exception as e:
+        logger.error("Could not extend the Agreements of data product %s: %s", product_id, e, exc_info=True)
+        return []
+
+
 def set_inline_delivery(inline: bool) -> None:
     global _inline_delivery
     _inline_delivery = inline
@@ -601,7 +767,7 @@ def _ship_agreement_release(db: Session, agreements: List[AccessPolicyDb], user:
     release_ids: List[str] = []
     try:
         try:
-            rows = AgreementService().prepare_releases(db, agreements, user, revoke=revoke)
+            rows = AgreementService().prepare_releases(db, agreements, user, revoke=revoke, delivery_service=service)
             # Marked in flight before the rows are committed (one per target), so the sweep never re-delivers them.
             release_ids = [r.id for r in rows]
             for release_id in release_ids:

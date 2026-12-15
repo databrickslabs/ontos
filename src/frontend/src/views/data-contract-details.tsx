@@ -1855,7 +1855,9 @@ export default function DataContractDetails() {
             </Button>
           )}
           {/* Upgrade ODCS version (when a newer standard is available) */}
-          {!isPersonalDraft && canUpgradeOdcsVersion(contract.apiVersion) && (
+          {/* Only once the contract has loaded: the header renders before it (#1661),
+              and an empty apiVersion would otherwise read as upgradable. */}
+          {contract && !isPersonalDraft && canUpgradeOdcsVersion(contract.apiVersion) && (
             <Button variant="outline" onClick={() => setIsUpgradeDialogOpen(true)} size="sm">
               <ArrowUpCircle className="mr-2 h-4 w-4" /> Upgrade ODCS Version
             </Button>

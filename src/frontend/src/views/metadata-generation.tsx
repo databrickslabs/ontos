@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import { AlertCircle, Loader2, Plus, RefreshCw, Settings, Sparkles } from 'lucide-react';
+import { AlertCircle, Plus, RefreshCw, Settings, Sparkles } from 'lucide-react';
 
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { TableSkeleton } from '@/components/common/list-view-skeleton';
 import { RelativeDate } from '@/components/common/relative-date';
 import NewRunDialog from '@/components/metadata-generation/new-run-dialog';
 import RunStatusBadge from '@/components/metadata-generation/run-status-badge';
@@ -98,9 +99,7 @@ export default function MetadataGenerationView() {
       <Card>
         <CardContent className="p-0">
           {isLoading && runs.length === 0 ? (
-            <div className="flex justify-center py-10">
-              <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
-            </div>
+            <TableSkeleton columns={6} rows={5} bordered={false} />
           ) : runs.length === 0 ? (
             <p className="text-sm text-muted-foreground text-center py-10">{t('list.empty')}</p>
           ) : (

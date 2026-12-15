@@ -313,7 +313,10 @@ persona chip instead of the user avatar: avatar, name, title and a TEST badge,
 plus a stripe in the persona's colour along the top of the header. Switching
 shows a "Now viewing Ontos as …" toast, and **Alt + ]** / **Alt + [** cycle
 through the personas (outside dialogs and code editors; *Stop acting* in the
-menu returns to your own identity). *Presenter size* in the user menu (or `?presenter=1` in
+menu returns to your own identity). A link can pick the persona too:
+`?persona=<id>` on any Ontos URL switches to that persona and `?persona=` returns to
+your own identity (the parameter is then removed from the address bar), so demo
+scripts and docs can open a page as a given persona. *Presenter size* in the user menu (or `?presenter=1` in
 the URL) enlarges the chip for projectors and recordings. The chip steps down to
 name only, then avatar only, when the header gets narrow (e.g. with the Ask
 Ontos panel open). Each persona may set:

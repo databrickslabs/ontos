@@ -10,8 +10,8 @@ Covers:
   * the seeded definition passes ``WorkflowsManager.validate_workflow``;
   * submit with a reviewer -> governed=True + an actionable approval
     notification addressed to that reviewer;
-  * submit without a reviewer -> still governed, approval falls back to the
-    Admin role.
+  * submit without a reviewer -> still governed, approval goes to the Data
+    Stewards and admins (#1783).
 """
 import json
 import uuid
@@ -138,7 +138,9 @@ def test_submit_with_reviewer_is_governed_and_notifies_reviewer(client, smm, db_
     assert _payload(notes[0])["requester_email"] == "author@example.com"
 
 
-def test_submit_without_reviewer_falls_back_to_admin_role(client, smm, db_session):
+def test_submit_without_reviewer_falls_back_to_the_stewards_and_admins(client, smm, db_session):
+    """No reviewer picked (#1783): the term has no domain association, so the
+    approval goes to the Data Stewards and the admins, who all get a bell entry."""
     _seeded_workflow(db_session)
     iri = _make_draft_concept(client, "Revenue")
 
@@ -150,8 +152,8 @@ def test_submit_without_reviewer_falls_back_to_admin_role(client, smm, db_sessio
 
     assert out["governed"] is True
     notes = _approval_notifications(db_session, iri)
-    assert len(notes) == 1
-    assert notes[0].recipient == "Admin"
+    assert sorted(n.recipient for n in notes) == ["Admin", "Data Steward"]
+    assert all(n.recipient_role_id for n in notes)
 
 
 def test_governed_submit_skips_parallel_data_asset_review(client, smm, db_session):

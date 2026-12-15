@@ -17,6 +17,7 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.pool import StaticPool
 
 from src.db_models.notifications import NotificationDb
+from src.db_models.process_workflows import WorkflowExecutionDb
 
 _NAME = 's3_notif_read_requests_handled'
 OLD = datetime(2020, 1, 1, 12, 0, 0)
@@ -37,6 +38,8 @@ def engine():
         'sqlite://', poolclass=StaticPool, connect_args={'check_same_thread': False},
     )
     NotificationDb.__table__.create(bind=engine)
+    # The bell also reads the paused executions (a handled approval's step, #1733)
+    WorkflowExecutionDb.__table__.create(bind=engine)
     return engine
 
 

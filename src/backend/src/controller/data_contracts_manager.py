@@ -2,7 +2,7 @@ import json
 import uuid
 from uuid import uuid4
 from datetime import datetime, timezone
-from typing import Dict, List, Optional, Any, Set
+from typing import Dict, List, Optional, Any, Set, Tuple
 import os
 from pathlib import Path
 
@@ -65,7 +65,7 @@ from sqlalchemy.orm import Session
 from src.controller.entity_data_cleanup import remove_entity_data
 from src.common.timestamps import utc_now
 from src.common.ontology_type_names import canonical_type_name
-from src.models.import_results import BatchImportResult, ImportItemResult
+from src.models.import_results import BatchImportResult, ImportItemResult, UnparseableImportFile
 from src.models.tags import DEFAULT_NAMESPACE_NAME, TAG_NAMESPACE_SEPARATOR
 from src.common.entity_kind import classify_import_entity, describe_import_entity
 from src.common.api_errors import CodedValueError
@@ -174,6 +174,9 @@ from src.common.api_errors import CodedValueError
 from src.common.odcs_api_version import (
     check_api_version_change, checked_api_version, normalized_api_version,
 )
+# What an admin's own deploy decision went past, as the audit entry and the change log
+# record it (``overridden``): the same value as for access requests
+from src.controller.access_grants_manager import OVERRIDE_SELF_APPROVAL
 
 logger = get_logger(__name__)
 
@@ -189,6 +192,15 @@ class DeployRequestAlreadyDecidedError(CodedValueError):
 
     def __init__(self):
         super().__init__("This deployment request has already been decided.")
+
+
+class DeployRequestOwnRequestError(CodedValueError):
+    """A decision by the request's own requester, who may not waive separation of duties."""
+
+    code = 'deploy_request_own_request'
+
+    def __init__(self):
+        super().__init__("You can't decide your own deployment request.")
 
 
 class InvalidTagEntryError(CodedValueError):
@@ -3982,9 +3994,9 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
         try:
             parsed = yaml.safe_load(file_content) if fmt == 'yaml' else json.loads(file_content)
         except yaml.YAMLError as e:
-            raise ValueError(f"Invalid YAML: {e}")
+            raise UnparseableImportFile(f"Invalid YAML: {e}")
         except json.JSONDecodeError as e:
-            raise ValueError(f"Invalid JSON: {e}")
+            raise UnparseableImportFile(f"Invalid JSON: {e}")
 
         if isinstance(parsed, list):
             return [item for item in parsed]
@@ -4051,13 +4063,25 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
                     self.parse_uploaded_entities(content_text, filename, content_type),
                     None,
                 ))
-            except Exception as e:  # pragma: no cover - defensive; parse falls back to text
+            except Exception as e:  # a parser error, or a file type or shape the import refuses
                 parsed_files.append((filename, None, e))
         links = ImportLinks('data_contract')
         links.plan(self._import_replacement_entries(parsed_files))
         index = 0
         for filename, entities, parse_error in parsed_files:
-            if parse_error is not None:  # pragma: no cover - see above
+            if isinstance(parse_error, UnparseableImportFile):
+                # The parser's text stays in the log: it can't be translated
+                logger.warning(
+                    "Could not parse uploaded contract file %s: %s", filename, parse_error,
+                )
+                result.add(ImportItemResult(
+                    index=index, source_file=filename, status="failed",
+                    message="Could not parse file.", code="file_unparseable",
+                ))
+                index += 1
+                continue
+            if parse_error is not None:
+                # The app's own refusal (file type, top-level shape)
                 result.add(ImportItemResult(
                     index=index, source_file=filename, status="failed",
                     message=f"Could not parse file: {parse_error}",
@@ -4069,6 +4093,7 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
                 result.add(ImportItemResult(
                     index=index, source_file=filename, status="failed",
                     message="File contained no contract entities",
+                    code="file_empty", params={"expectedKind": "DataContract"},
                 ))
                 index += 1
                 continue
@@ -4078,7 +4103,7 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
                 if not isinstance(entity, dict):
                     result.add(ImportItemResult(
                         index=index, source_file=filename, status="failed",
-                        message="Entity is not an object/mapping",
+                        message="Entity is not an object/mapping", code="entity_not_mapping",
                     ))
                     index += 1
                     continue
@@ -4094,14 +4119,17 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
                             "(kind: DataProduct), not a Data Contract. "
                             "Import it from the Data Products page."
                         )
+                        skip_code = {"code": "wrong_entity_kind", "params": {"kind": "DataProduct"}}
                     else:
                         skip_msg = (
                             "Skipped: not a recognizable ODCS Data Contract "
                             "(expected kind: DataContract or a contract schema)."
                         )
+                        skip_code = {"code": "not_recognized", "params": {"expectedKind": "DataContract"}}
                     result.add(ImportItemResult(
                         index=index, source_file=filename, source_id=source_id,
                         name=entity.get('name'), status="skipped", message=skip_msg,
+                        **skip_code,
                     ))
                     index += 1
                     continue
@@ -4119,13 +4147,14 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
                         result.add(ImportItemResult(
                             index=index, source_file=filename, source_id=source_id,
                             entity_id=canon_source, name=entity.get('name'), status="skipped",
-                            message="already present (same id)",
+                            message="already present (same id)", code="duplicate_id",
                         ))
                     else:
                         result.add(ImportItemResult(
                             index=index, source_file=filename, source_id=source_id,
                             status="skipped",
                             message="Supplied id cannot be adopted (import toggles or an existing entity prevent it).",
+                            code="id_not_adoptable",
                         ))
                     index += 1
                     continue
@@ -4185,6 +4214,7 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
                         index=index, source_file=filename, source_id=source_id,
                         name=entity.get('name'), status="failed",
                         message="Could not import this contract. See server logs for details.",
+                        code="import_failed", params={"expectedKind": "DataContract"},
                     ))
                 index += 1
 
@@ -5046,10 +5076,15 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
             lifecycle_changes = apply_lifecycle_fields(
                 contract, 'data_contract', current_status, new_status, deprecation
             )
+            obj_in = {**(also_set or {}), "status": new_status, "updated_by": current_user}
+            if current_status == 'draft' and new_status != 'draft':
+                # A contract that leaves draft is no personal draft (#1372): its draft
+                # owner stamp goes in the same write as the status.
+                obj_in["draft_owner_id"] = None
             updated = data_contract_repo.update(
                 db=db,
                 db_obj=contract,
-                obj_in={**(also_set or {}), "status": new_status, "updated_by": current_user}
+                obj_in=obj_in,
             )
             db.commit()
             db.refresh(updated)
@@ -7126,18 +7161,24 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
 
         The request goes to the Admin role, which its requester may hold; their
         own decision is refused, as owner approvals on the workflow side
-        (``own_owner_approval``). Email and username compare case-insensitively.
+        (``own_owner_approval``), unless they may waive separation of duties
+        (the route decides). Email and username compare case-insensitively.
         """
         if not user_info:
             return False
+        return self._requested_by(self._deploy_request_notifications(db, contract_id), user_info)
+
+    @staticmethod
+    def _requested_by(request_rows, user_info) -> bool:
+        """Whether an undecided row of ``request_rows`` was requested by the user."""
         caller = {
             (getattr(user_info, 'email', None) or '').lower(),
             (getattr(user_info, 'username', None) or '').lower(),
         } - {''}
-        return any(
+        return bool(caller) and any(
             not payload.get('handled')
             and str(payload.get('requester_email') or '').strip().lower() in caller
-            for _, payload in self._deploy_request_notifications(db, contract_id)
+            for _, payload in request_rows
         )
 
     def handle_deploy_response(
@@ -7149,7 +7190,10 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
         decision: str,
         execute_deployment: bool = False,
         message: Optional[str] = None,
-        current_user: Optional[str] = None
+        current_user: Optional[str] = None,
+        self_approval_override: bool = False,
+        approver=None,
+        may_waive_self_approval: bool = False,
     ) -> dict:
         """Handle a deploy request decision (approve/deny).
 
@@ -7167,6 +7211,17 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
             execute_deployment: Ignored (see above)
             message: Optional approver message
             current_user: Username handling deploy request
+            self_approval_override: The approver decides their own request (an
+                admin waiving separation of duties). The change log entry
+                records it as ``override``. Ignored when ``approver`` is given.
+            approver: The deciding user. When given, whether it's their own
+                request is decided here from the rows read under the lock
+                (the route's check ran before it): their own request is refused
+                unless ``may_waive_self_approval``, and a waived one is recorded
+                as ``override``. The result's ``self_approval_override`` says
+                which it was.
+            may_waive_self_approval: The approver may waive separation of
+                duties (``can_waive_separation_of_duties``; the route decides).
 
         Returns:
             Dict with message and, when ``execute_deployment`` was set, warnings
@@ -7176,6 +7231,8 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
             DeployRequestAlreadyDecidedError: The request's notifications are
                 all decided (read under a row lock, so of two concurrent
                 decisions the second one gets this)
+            DeployRequestOwnRequestError: ``approver`` requested it (read under
+                the lock) and may not waive separation of duties
         """
         from src.models.notifications import NotificationType, Notification
 
@@ -7192,10 +7249,16 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
         request_rows = self._deploy_request_notifications(db, contract_id, lock=True)
         if request_rows and all(payload.get('handled') for _, payload in request_rows):
             raise DeployRequestAlreadyDecidedError()
+        if approver is not None:
+            self_approval_override = self._requested_by(request_rows, approver)
+            if self_approval_override and not may_waive_self_approval:
+                raise DeployRequestOwnRequestError()
 
         now = utc_now()
         response_message = f"Deploy decision '{decision}' recorded successfully"
         result = {"message": response_message}
+        if approver is not None:
+            result["self_approval_override"] = self_approval_override
 
         if execute_deployment:
             logger.warning(
@@ -7270,20 +7333,26 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
         
         # Change log entry
         from src.controller.change_log_manager import change_log_manager
+        summary = f"Deploy {decision} by {approver_email}"
+        if self_approval_override:
+            summary += " (own request, admin override)"
+        details = {
+            "approver_email": approver_email,
+            "decision": decision,
+            "execute_deployment": execute_deployment,
+            "message": message,
+            "timestamp": now.isoformat(),
+            "summary": summary + (f": {message}" if message else ""),
+        }
+        if self_approval_override:
+            details.update({"override": True, "overridden": [OVERRIDE_SELF_APPROVAL]})
         change_log_manager.log_change_with_details(
             db,
             entity_type="data_contract",
             entity_id=contract_id,
             action=f"deploy_{decision}",
             username=current_user,
-            details={
-                "approver_email": approver_email,
-                "decision": decision,
-                "execute_deployment": execute_deployment,
-                "message": message,
-                "timestamp": now.isoformat(),
-                "summary": f"Deploy {decision} by {approver_email}" + (f": {message}" if message else ""),
-            },
+            details=details,
         )
         
         return result
@@ -7701,13 +7770,32 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
         owning-team member of any version). On top of the list, another user's
         personal draft (see :meth:`_is_others_personal_draft`) is never readable.
         """
+        return self._readable_and_elevated(
+            db, contracts, is_admin=is_admin, caller_email=caller_email,
+            caller_team_ids=caller_team_ids,
+        )[0]
+
+    def _readable_and_elevated(
+        self,
+        db,
+        contracts,
+        *,
+        is_admin: bool,
+        caller_email: Optional[str],
+        caller_team_ids: Optional[Set[str]],
+    ) -> Tuple[list, Set[str]]:
+        """:meth:`readable_contracts`, and the family ids it found the caller elevated for.
+
+        The set is computed only when a candidate isn't published (empty for an
+        admin, or when every candidate is published: published rows need no elevation).
+        """
         if is_admin:
-            return list(contracts)
+            return list(contracts), set()
         candidates = [
             c for c in contracts if not self._is_others_personal_draft(c, caller_email)
         ]
         if all(self._visible_to_non_admin(c, set()) for c in candidates):
-            return candidates
+            return candidates, set()
         family_ids = {c.version_family_id or c.id for c in candidates}
         family_rows = db.query(DataContractDb).filter(
             DataContractDb.version_family_id.in_(family_ids)
@@ -7716,7 +7804,7 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
         elevated = self._elevated_contract_families(
             db, family_rows, caller_email=caller_email, caller_team_ids=caller_team_ids
         )
-        return [c for c in candidates if self._visible_to_non_admin(c, elevated)]
+        return [c for c in candidates if self._visible_to_non_admin(c, elevated)], elevated
 
     def can_read_contract(
         self,
@@ -7735,6 +7823,36 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
             caller_email=caller_email,
             caller_team_ids=caller_team_ids,
         ))
+
+    def latest_readable_version(
+        self,
+        db,
+        family_id: str,
+        *,
+        is_admin: bool,
+        caller_email: Optional[str],
+        caller_team_ids: Optional[Set[str]],
+    ):
+        """The family's "latest" version among those the caller may read by id.
+
+        ``None`` when the family is empty or the caller can read none of it.
+        The candidates are :meth:`readable_contracts` (the by-id read rule, #1372);
+        the pick is the role-aware rank of :func:`collapse_by_family`, with the
+        in-flight versions first for an admin or a caller elevated for the family.
+        """
+        from src.common.version_visibility import collapse_by_family
+
+        family = data_contract_repo.get_family_versions(db, family_id=family_id, is_admin=True)
+        # The same elevation as the read rule: judged once, on the same rows. When
+        # every readable row is published it isn't computed, and isn't needed: both
+        # rank tables put active before deprecated.
+        rows, elevated = self._readable_and_elevated(
+            db, family, is_admin=is_admin, caller_email=caller_email, caller_team_ids=caller_team_ids
+        )
+        if not rows:
+            return None
+        reps = collapse_by_family(rows, elevated_family_ids=elevated, is_admin=is_admin)
+        return reps[0] if reps else None
 
     def _query_contracts(
         self,
@@ -8000,6 +8118,11 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
                 publication_scope=getattr(c, "publication_scope", None) or "none",
                 published_at=c.published_at.isoformat() if getattr(c, "published_at", None) else None,
                 published_by=c.published_by,
+                certification_level=c.certification_level,
+                inherited_certification_level=getattr(c, "inherited_certification_level", None),
+                certified_at=getattr(c, "certified_at", None),
+                certified_by=getattr(c, "certified_by", None),
+                certification_notes=getattr(c, "certification_notes", None),
             ))
         return results
     
@@ -8332,6 +8455,11 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
             status=db_contract.status,
             lifecycle_stage_group_id=db_contract.lifecycle_stage_group_id,
             status_category=lifecycle_service.category_of_row(db_contract, db=db),
+            certification_level=db_contract.certification_level,
+            inherited_certification_level=db_contract.inherited_certification_level,
+            certified_at=db_contract.certified_at,
+            certified_by=db_contract.certified_by,
+            certification_notes=db_contract.certification_notes,
             owner_team_id=db_contract.owner_team_id,
             owner_team_name=owner_team_name,
             project_id=db_contract.project_id,

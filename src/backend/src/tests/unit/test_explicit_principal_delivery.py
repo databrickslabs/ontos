@@ -110,9 +110,12 @@ def test_prefilter_selects_explicit_principals_ignoring_case():
     from sqlalchemy.orm import sessionmaker
 
     from src.db_models.notifications import NotificationDb
+    from src.db_models.process_workflows import WorkflowExecutionDb
 
     engine = create_engine('sqlite://')
     NotificationDb.__table__.create(bind=engine)
+    # The bell also reads the paused executions (a handled approval's step, #1733)
+    WorkflowExecutionDb.__table__.create(bind=engine)
     db = sessionmaker(bind=engine)()
     for recipient in ('group:data steward', 'group:Stewards', 'user:GINA@example.com',
                       'user:other@example.com'):

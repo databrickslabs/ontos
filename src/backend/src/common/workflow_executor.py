@@ -2920,7 +2920,24 @@ class CreateAssetReviewStepHandler(StepHandler):
                 logger.warning(f"Role not found: {role_identifier}")
                 return None
             
-            if not role.assigned_groups:
+            # Both columns hold JSON lists of strings: iterating the raw text would
+            # look up one group per character and never find a member
+            def _names(raw: Any) -> List[str]:
+                if isinstance(raw, str):
+                    try:
+                        raw = json.loads(raw or '[]')
+                    except (TypeError, ValueError):
+                        return []
+                return [str(n) for n in (raw or []) if n]
+
+            excluded = (exclude or '').lower()
+            # A user assigned to the role directly is a member too
+            for email in _names(getattr(role, 'assigned_users', None)):
+                if '@' in email and email.lower() != excluded:
+                    return email
+
+            group_names = _names(role.assigned_groups)
+            if not group_names:
                 logger.warning(f"Role {role.name} has no assigned groups")
                 return None
             
@@ -2929,7 +2946,7 @@ class CreateAssetReviewStepHandler(StepHandler):
                 from src.common.workspace_client import get_workspace_client
                 ws = get_workspace_client()
                 
-                for group_name in role.assigned_groups:
+                for group_name in group_names:
                     # List group members
                     members = list(ws.groups.list(filter=f'displayName eq "{group_name}"'))
                     if members:
@@ -2960,12 +2977,22 @@ class CreateAssetReviewStepHandler(StepHandler):
 
 
 
-def resolve_reviewer_email(db: Session, reviewer_role: str, requester_email: str) -> Optional[str]:
+def resolve_reviewer_email(
+    db: Session, reviewer_role: str, requester_email: str,
+    *, entity_type: str = '', entity_id: str = '',
+) -> Optional[str]:
     """The reviewer a ``create_asset_review`` step would assign for ``reviewer_role``:
-    someone other than ``requester_email``, else None."""
+    someone other than ``requester_email``, else None. ``entity_type`` / ``entity_id``
+    name the entity the review is for (its domain, for the 'DomainOwner' token)."""
+    # The requester named in a trigger context, as in a workflow run: the owner and
+    # role lookups leave them out without falling back to the acting user
+    trigger_context = TriggerContext(
+        entity_type=entity_type or 'unknown', entity_id=entity_id or '',
+        trigger_type=TriggerType.ON_REQUEST_REVIEW, user_email=requester_email,
+    )
     context = StepContext(
-        entity={}, entity_type='', entity_id='', entity_name=None,
-        user_email=requester_email, trigger_context=None, execution_id='',
+        entity={}, entity_type=entity_type, entity_id=entity_id, entity_name=None,
+        user_email=requester_email, trigger_context=trigger_context, execution_id='',
         workflow_id='', workflow_name='', step_results={},
     )
     return CreateAssetReviewStepHandler(db, {})._resolve_reviewer(reviewer_role, context, requester_email)

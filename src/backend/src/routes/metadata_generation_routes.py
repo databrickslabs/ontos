@@ -18,6 +18,7 @@ endpoints a new run is checked against; feature admins change them with PUT.
 
 from typing import Optional
 
+from src.common.api_errors import CodedValueError
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request, status
 from fastapi.concurrency import run_in_threadpool
 
@@ -381,6 +382,9 @@ async def submit_for_review(
         success = True
         details.update(review_request_id=result.review_request_id, suggestion_count=result.suggestion_count)
         return result
+    except CodedValueError as e:
+        # Coded (e.g. metadata_generation_no_reviewer): the UI shows its code's message
+        raise HTTPException(status_code=409, detail=str(e)) from e
     except ValueError as e:
         raise HTTPException(status_code=409, detail=str(e))
     except Exception as e:

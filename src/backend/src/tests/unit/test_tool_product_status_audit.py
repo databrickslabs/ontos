@@ -158,8 +158,8 @@ def test_a_refusal_with_no_legal_path_says_so(world, run, audit):
 
 
 def test_an_agent_moves_a_product_through_review_but_does_not_release_it(world, run, audit):
-    """Only the move into the first active stage is the UI's (#1121): an agent
-    submits, starts the review and moves it to approved, and is refused active."""
+    """A move into an active-category stage is the UI's (#1121): an agent submits,
+    starts the review and moves it to approved, and is refused active."""
     product = _product(world.db, 'draft')
     for status in ('proposed', 'under_review', 'approved'):
         res = _update(world, run, product.id, status=status)
@@ -255,8 +255,9 @@ def test_in_the_default_groups_only_active_is_approving(db_session, entity_type)
     assert approving_stages(group) == {'active'}
 
 
-def test_only_the_first_active_stage_of_a_custom_group_is_approving(
+def test_every_active_stage_of_a_custom_group_is_approving(
         db_session, fresh_lifecycle_cache):
+    """Every active-category stage is the UI's, not only the first (#1121)."""
     from src.controller.lifecycle_service import approving_stages, lifecycle_service
 
     row = _custom_group(
@@ -265,13 +266,49 @@ def test_only_the_first_active_stage_of_a_custom_group_is_approving(
          ('released', 'active'), ('certified', 'active')],
         ['draft', 'review', 'approved', 'released', 'certified'],
     )
-    assert approving_stages(lifecycle_service.group(db_session, row.id)) == {'released'}
+    assert approving_stages(lifecycle_service.group(db_session, row.id)) == {
+        'released', 'certified'}
     # Saving refuses a group without an active stage; the helper copes with one anyway
     from src.controller.lifecycle_service import Group, Stage
 
     no_active = Group(id=None, name='x', entity_type='data_product', is_default_for_type=False,
                       stages={'draft': Stage('draft', 'Draft', 'draft', None, 0, True)})
     assert approving_stages(no_active) == set()
+
+
+def _two_active_stages(db):
+    """``draft -> rev``, then ``rev -> live`` and ``rev -> live_eu``, both active."""
+    return _custom_group(
+        db, 'Two release stages',
+        [('draft', 'draft'), ('rev', 'review'), ('live', 'active'), ('live_eu', 'active')],
+        ['draft', 'rev', 'live'], extra=[('rev', 'live_eu'), ('live_eu', 'retired')],
+    )
+
+
+@pytest.mark.parametrize('target', ['live', 'live_eu'])
+def test_an_agent_cannot_move_a_product_into_any_active_stage(
+        world, run, audit, fresh_lifecycle_cache, target):
+    """Not only the first active stage: ``live_eu`` is refused as ``live`` is."""
+    row = _two_active_stages(world.db)
+    product = _product(world.db, 'rev')
+    product.lifecycle_stage_group_id = row.id
+    world.db.commit()
+    res = _update(world, run, product.id, status=target)
+    assert res.success is False
+    assert res.error_code == 'agent_status_change_requires_ui'
+    world.db.refresh(product)
+    assert product.status == 'rev'
+    assert [(e['action'], e['success']) for e in audit] == [('CHANGE_STATUS', False)]
+
+
+def test_an_agent_cannot_reactivate_a_deprecated_product(world, run, audit):
+    product = _product(world.db, 'deprecated')
+    res = _update(world, run, product.id, status='active')
+    assert res.success is False
+    assert res.error_code == 'agent_status_change_requires_ui'
+    world.db.refresh(product)
+    assert product.status == 'deprecated'
+    assert [(e['action'], e['success']) for e in audit] == [('CHANGE_STATUS', False)]
 
 
 @pytest.mark.parametrize('stages', [

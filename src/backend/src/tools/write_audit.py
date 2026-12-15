@@ -85,8 +85,10 @@ def agent_status_refusal(
 ) -> Optional[ToolResult]:
     """The agent surface (MCP and Ask Ontos tools) doesn't release an entity.
 
-    A move into the group's first active-category stage (``approving_stages``) is
-    refused with a coded error whatever the caller's levels; the UI keeps that move.
+    A move into any active-category stage of the group (``approving_stages``:
+    publishing, a move between active stages, reactivating) is refused with a coded
+    error whatever the caller's levels and auth path, a person using MCP or Ask Ontos
+    included; the UI and its review workflow keep that move.
     Moves into and through the review stages stay allowed. From a draft stage, the
     refusal names the review move an agent can make instead. The refused attempt is
     audited to the caller as a failed status change. None = not refused.
@@ -98,8 +100,8 @@ def agent_status_refusal(
     if key not in approving_stages(group):
         return None
     error = (
-        f"Moving to the release stage '{key}' (publishing or reactivating) is done in "
-        f"the Ontos UI, not by an agent."
+        f"Moving to the released stage '{key}' (publishing or reactivating) is done in "
+        f"the Ontos UI and its review workflow, not through MCP or Ask Ontos tools."
     )
     current = str(getattr(entity, 'status', None) or 'draft').lower()
     review = (

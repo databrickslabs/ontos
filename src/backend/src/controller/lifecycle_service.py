@@ -238,19 +238,20 @@ def _action_target(
 
 
 def approving_stages(group: Group) -> set:
-    """The stages an agent (MCP, Ask Ontos) may not move an entity into: the group's
-    first stage, in stage order, of the active category, where an entity is released.
+    """The stages an agent (MCP, Ask Ontos tools) may not move an entity into: every
+    stage of the group's active category, where an entity is released. That covers
+    publishing, a move between active stages and reactivating from a deprecated stage.
     Empty when the group has no active stage.
+
+    It holds for every caller of the tools, a person using MCP or Ask Ontos too:
+    released status changes go through the UI and its review workflow.
 
     Review stages are not in it, whatever the named action that reaches them: an
     agent submits for review (``submit_review``), starts one (``start_review``) and
     moves through the review stages, in the default groups and in custom ones
-    without an ``approved`` stage alike. Releasing is the UI's.
+    without an ``approved`` stage alike.
     """
-    active = [s for s in group.stages.values() if s.category == ACTIVE]
-    if not active:
-        return set()
-    return {min(active, key=lambda s: s.order).key}
+    return {s.key for s in group.stages.values() if s.category == ACTIVE}
 
 
 def _approved_review_stages(group: Group) -> set:
@@ -561,8 +562,8 @@ class LifecycleService:
         and MCP): the stage to move to and the named action that moves there.
 
         Deprecated and retired stages are not steps on the way, unless no other path
-        leads to ``target``; nor is the stage an agent may not move to
-        (``approving_stages``), unless every path runs through it. Says so when no
+        leads to ``target``; nor are the stages an agent may not move to
+        (``approving_stages``), unless every path runs through one. Says so when no
         path leads to ``target`` at all.
         """
         group = self.group_for(db, entity_type, entity)

@@ -324,7 +324,12 @@ class UpdateDataContractTool(BaseTool):
     
     name = "update_data_contract"
     category = "data_contracts"
-    description = "Update an existing data contract's properties like domain, description, or status."
+    description = (
+        "Update an existing data contract's properties like domain, description, or status. "
+        "It can move the contract into and through review, deprecate and retire it, but "
+        "not into a released (active-category) stage: that is done in the Ontos UI, "
+        "for every caller."
+    )
     parameters = {
         "contract_id": {
             "type": "string",
@@ -344,7 +349,10 @@ class UpdateDataContractTool(BaseTool):
                 "New status: a stage key of the contract's lifecycle stage group (draft, "
                 "active, deprecated, retired, ... by default; a custom group has its own "
                 "stages). Applied as a lifecycle transition: only an allowed transition, "
-                "and status change workflows can block it."
+                "and status change workflows can block it. A stage of the active "
+                "(released) category, e.g. active, is refused for every caller of this "
+                "tool (code agent_status_change_requires_ui): publishing and "
+                "reactivating are done in the Ontos UI and its review workflow."
             ),
         },
         "deprecation_reason": {

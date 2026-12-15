@@ -18,7 +18,7 @@ const mocks = vi.hoisted(() => ({
   toast: vi.fn(),
   get: vi.fn(),
   permissions: {
-    hasPermission: () => true,
+    hasPermission: (() => true) as () => boolean,
     getPermissionLevel: () => 'Admin',
     isLoading: false,
     availableRoles: [],
@@ -159,6 +159,45 @@ describe('DataProductDetails (#1661)', () => {
       </TooltipProvider>,
     );
     expect(await screen.findByRole('button', { name: /^Edit$/ })).toBeEnabled();
+  });
+
+  it('offers Manage lineage only once the product has loaded', async () => {
+    const { resolveEntity } = stubRequests(ENTITY);
+    renderAt('/data-products/p-1', '/data-products/:productId', <DataProductDetails />);
+    await waitFor(() => expect(requested).toContain(ENTITY));
+    expect(screen.queryByRole('button', { name: /Manage Lineage/i })).not.toBeInTheDocument();
+
+    resolveEntity({ id: 'p-1', name: 'Orders product', status: 'draft', apiVersion: 'v1.0.0', kind: 'DataProduct' });
+    expect(await screen.findByText('Orders product')).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: /Manage Lineage/i })).toBeInTheDocument();
+  });
+
+  it('loads the product once reading is granted after a denial', async () => {
+    const allowed = mocks.permissions.hasPermission;
+    mocks.permissions.hasPermission = () => false;
+    try {
+      const { resolveEntity } = stubRequests(ENTITY);
+      const view = renderAt('/data-products/p-1', '/data-products/:productId', <DataProductDetails />);
+      expect(await screen.findByText(/permission/i)).toBeInTheDocument();
+      const before = requested.filter((u) => u === ENTITY).length;
+
+      // E.g. a role switch grants reading
+      mocks.permissions.hasPermission = allowed;
+      view.rerender(
+        <TooltipProvider>
+          <MemoryRouter initialEntries={['/data-products/p-1']}>
+            <Routes>
+              <Route path="/data-products/:productId" element={<DataProductDetails />} />
+            </Routes>
+          </MemoryRouter>
+        </TooltipProvider>,
+      );
+      await waitFor(() => expect(requested.filter((u) => u === ENTITY).length).toBeGreaterThan(before));
+      resolveEntity({ id: 'p-1', name: 'Orders product', status: 'draft', apiVersion: 'v1.0.0', kind: 'DataProduct' });
+      expect(await screen.findByText('Orders product')).toBeInTheDocument();
+    } finally {
+      mocks.permissions.hasPermission = allowed;
+    }
   });
 
   it('shows not found for a missing product, with no toasts from the panels', async () => {

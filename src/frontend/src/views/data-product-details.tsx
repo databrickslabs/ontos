@@ -768,8 +768,17 @@ export default function DataProductDetails() {
 
   // Permissions that turn out to deny reading replace the page (see render)
   const readDenied = !!productId && !permissionsLoading && !canRead;
+  // Set while reading is denied, so a later grant (e.g. a role switch) loads the product
+  const deniedRef = useRef(false);
   useEffect(() => {
-    if (!readDenied) return;
+    if (!readDenied) {
+      if (deniedRef.current) {
+        deniedRef.current = false;
+        fetchProductDetails();
+      }
+      return;
+    }
+    deniedRef.current = true;
     // A product request still in flight no longer applies (its title, its toast)
     requestedIdRef.current = undefined;
     setDynamicTitle(t('data-products:permissions.denied'));
@@ -2184,7 +2193,8 @@ export default function DataProductDetails() {
                     <GitBranch className="h-4 w-4" />
                     {t('data-products:details.lineage.businessLineageTitle')}
                   </span>
-                  {canModify && (
+                  {/* The editor needs the loaded product (see the dialogs below) */}
+                  {canModify && !sectionsPending && (
                     <Button size="sm" variant="outline" onClick={() => setIsLineageEditorOpen(true)}>
                       <GitBranch className="mr-2 h-3.5 w-3.5" /> {t('data-products:details.actions.manageLineage')}
                     </Button>

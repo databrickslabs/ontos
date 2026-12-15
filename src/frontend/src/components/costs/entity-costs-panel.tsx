@@ -1,4 +1,5 @@
 import React from 'react';
+import { useReportContentState, type OnContentState } from '@/hooks/use-report-content-state';
 import { useTranslation } from 'react-i18next';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -24,7 +25,12 @@ const sampleCost = (id: string, title: string, amount: number): CostItem => ({
 });
 const COSTS_SAMPLE: CostItem[] = [sampleCost('c1', 'Sample compute cost', 125000), sampleCost('c2', 'Storage', 42000)];
 
-type Props = { entityId: string; entityType: EntityKind };
+type Props = {
+  entityId: string;
+  entityType: EntityKind;
+  /** Reports whether the panel has data (see `SectionGate`). */
+  onContentState?: OnContentState;
+};
 
 const centers: CostCenter[] = ['INFRASTRUCTURE', 'HR', 'STORAGE', 'MAINTENANCE', 'OTHER'];
 
@@ -39,7 +45,7 @@ const centerColors: Record<string, string> = {
 
 function firstDay(year: number, month: number) { return `${year}-${String(month).padStart(2,'0')}-01`; }
 
-const EntityCostsPanel: React.FC<Props> = ({ entityId, entityType }) => {
+const EntityCostsPanel: React.FC<Props> = ({ entityId, entityType, onContentState }) => {
   const { t } = useTranslation(['metadata', 'common']);
   const [items, setItems] = React.useState<CostItem[]>([]);
   const [summary, setSummary] = React.useState<CostSummary | null>(null);
@@ -83,6 +89,27 @@ const EntityCostsPanel: React.FC<Props> = ({ entityId, entityType }) => {
   }, [entityId, entityType, month, responseMessages, t, toast]);
 
   React.useEffect(() => { fetchData(); }, [fetchData]);
+
+  // The list above is for one month only. Inside a SectionGate, also check the whole
+  // cost history, so an entity with costs only in earlier months still counts as content.
+  const entityKey = `${entityType}:${entityId}`;
+  const [anyItems, setAnyItems] = React.useState<{ entityKey: string; value: boolean } | null>(null);
+  const hasAnyItems = anyItems?.entityKey === entityKey ? anyItems.value : null;
+  React.useEffect(() => {
+    if (!onContentState) return;
+    let cancelled = false;
+    const key = `${entityType}:${entityId}`;
+    fetch(`/api/entities/${entityType}/${entityId}/cost-items`)
+      .then((r) => (r.ok ? r.json() : []))
+      .then((all) => { if (!cancelled) setAnyItems({ entityKey: key, value: Array.isArray(all) && all.length > 0 }); })
+      .catch(() => { if (!cancelled) setAnyItems({ entityKey: key, value: false }); });
+    return () => { cancelled = true; };
+  }, [entityType, entityId, onContentState]);
+
+  useReportContentState(
+    onContentState,
+    loading || hasAnyItems === null ? 'loading' : items.length > 0 || hasAnyItems ? 'content' : 'empty',
+  );
 
   const monthToPrev = () => {
     const [y,m] = month.split('-').map(Number); const d = new Date(y, m-2, 1); setMonth(`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}`);

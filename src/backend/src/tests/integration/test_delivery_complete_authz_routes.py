@@ -178,3 +178,42 @@ def test_pending_lists_every_task_for_an_admin(as_user, ops_role, db_session):
     ids = _pending_ids(as_user("admin@example.com", ["test_admins"]))
 
     assert {mine, someone_elses} <= ids
+
+
+def test_pending_loads_the_callers_roles_once(as_user, ops_role, db_session, monkeypatch):
+    """The filter checks every pending task with one load of the roles: the number of
+    loads doesn't grow with the number of tasks."""
+    from src.controller.settings_manager import SettingsManager
+
+    calls = []
+    original = SettingsManager.list_app_roles
+
+    def counting(self, *args, **kwargs):
+        calls.append(1)
+        return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(SettingsManager, "list_app_roles", counting)
+    client = as_user(OPS_EMAIL, json.loads(ops_role.assigned_groups))
+    loads = []
+    for _ in range(2):
+        for _ in range(4):
+            _notification(db_session, recipient_role_id=str(ops_role.id), recipient=ops_role.name)
+        calls.clear()
+        _pending_ids(client)
+        loads.append(len(calls))
+
+    assert loads[0] == loads[1], loads  # 4 then 8 tasks: the same loads
+
+
+def test_a_failed_read_of_the_notification_is_not_a_404(as_user, ops_role, db_session, monkeypatch):
+    from src.repositories.notification_repository import notification_repo
+
+    notification_id = _notification(db_session, recipient=OPS_EMAIL)
+
+    def broken(*args, **kwargs):
+        raise RuntimeError("database unavailable")
+
+    monkeypatch.setattr(notification_repo, "get", broken)
+    response = _complete(as_user(OPS_EMAIL, json.loads(ops_role.assigned_groups)), notification_id)
+
+    assert response.status_code == 500, response.text

@@ -1524,13 +1524,10 @@ async def get_pending_delivery_tasks(
             change_type=change_type
         )
         if not _is_ontos_admin(auth_manager, current_user):
-            pending = [
-                n for n in pending
-                if notifications_manager.can_user_access_notification(
-                    db=db, notification=n, user_info=current_user,
-                    strict=True, admin_fallback=False,
-                )
-            ]
+            pending = notifications_manager.accessible_notifications(
+                db=db, notifications=pending, user_info=current_user,
+                strict=True, admin_fallback=False,
+            )
         return {
             "count": len(pending),
             "tasks": [n.model_dump() for n in pending]
@@ -1573,7 +1570,8 @@ async def complete_delivery_task(
             NotificationAccessDeniedError, NotificationNotFoundError,
         )
 
-        notification = notifications_manager.get_notification_by_id(db=db, notification_id=notification_id)
+        # A failed read raises (500): it is not a missing notification
+        notification = notifications_manager.find_notification(db=db, notification_id=notification_id)
         if not notification or notification.action_type != 'delivery_manual':
             raise HTTPException(status_code=404, detail="Notification not found")
         if not _is_ontos_admin(auth_manager, current_user) and not notifications_manager.can_user_access_notification(

@@ -1285,7 +1285,8 @@
     "contractSuffix": ", contract {{id}}",
     "working": "Bezig…",
     "errors": {
-      "createFailed": "Aanmaken mislukt"
+      "createFailed": "Aanmaken mislukt",
+      "bootstrapFailed": "Standaardcatalogus en -schema konden niet worden geladen"
     }
   },
   "versioning": {

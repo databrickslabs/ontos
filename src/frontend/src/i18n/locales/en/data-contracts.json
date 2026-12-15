@@ -1285,7 +1285,8 @@
     "contractSuffix": ", contract {{id}}",
     "working": "Working…",
     "errors": {
-      "createFailed": "Failed to create"
+      "createFailed": "Failed to create",
+      "bootstrapFailed": "Failed to load default catalog and schema"
     }
   },
   "versioning": {

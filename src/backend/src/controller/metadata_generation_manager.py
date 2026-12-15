@@ -896,6 +896,23 @@ class MetadataGenerationManager:
             return None, None
         return review.requester_email, review.reviewer_email
 
+    def suggestion_reviewers(self, db: Session, suggestion: DescriptionSuggestionDb) -> List[str]:
+        """Reviewer emails of every review that lists ``suggestion``: its current
+        one, and those it was sent back from (a clarification takes it out of the
+        review, but the review still shows it to its reviewer)."""
+        fqn = f"{REVIEW_FQN_PREFIX}{suggestion.run_id}/{suggestion.id}"
+        rows = (
+            db.query(DataAssetReviewRequestDb.reviewer_email)
+            .join(ReviewedAssetDb, ReviewedAssetDb.review_request_id == DataAssetReviewRequestDb.id)
+            .filter(ReviewedAssetDb.asset_fqn == fqn)
+            .all()
+        )
+        reviewers = {email for (email,) in rows if email}
+        _, current = self.get_review_assignees(db, suggestion.review_request_id)
+        if current:
+            reviewers.add(current)
+        return sorted(reviewers)
+
     def decide(
         self,
         db: Session,

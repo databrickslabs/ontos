@@ -345,11 +345,14 @@ async def submit_for_review(
 
 
 async def _can_review(request: Request, db, current_user, manager: MetadataGenerationManager, run, suggestion) -> bool:
-    """The suggestion's reviewer, the run's owner and feature admins may see it."""
+    """The suggestion's reviewer, the run's owner and feature admins may see it.
+
+    The reviewer of any review that lists it: one it was sent back from for
+    clarification still shows it to its reviewer."""
     if run.user_id == _user_id(current_user):
         return True
-    _, reviewer = manager.get_review_assignees(db, suggestion.review_request_id)
-    if reviewer and current_user.email and reviewer.lower() == current_user.email.lower():
+    email = (current_user.email or '').lower()
+    if email and any(r.lower() == email for r in manager.suggestion_reviewers(db, suggestion)):
         return True
     return await is_user_feature_admin(current_user.email, current_user.groups, FEATURE_ID, request)
 

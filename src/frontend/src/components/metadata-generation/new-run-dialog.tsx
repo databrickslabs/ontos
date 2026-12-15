@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { AlertCircle, Folder, FolderOpen, Layout, Table, X } from 'lucide-react';
 
@@ -21,7 +21,7 @@ import {
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { TreeView } from '@/components/ui/tree-view';
+import { TreeView, type TreeViewHandle } from '@/components/ui/tree-view';
 import { useApi } from '@/hooks/use-api';
 import type { CatalogItem } from '@/types/data-asset-review';
 import type {
@@ -128,6 +128,9 @@ export default function NewRunDialog({ isOpen, onOpenChange, onStarted }: NewRun
   };
 
   const isSelected = (fqn: string) => selection.some((s) => s.fqn === fqn);
+  // The tree highlights what is in `selection` (its items' `selected`), not the
+  // node it last clicked: a second click deselects, so the highlight goes too
+  const treeRef = useRef<TreeViewHandle>(null);
 
   const toggle = (id: string) => {
     const selectionType = SELECTION_TYPE[typeById.get(id) ?? ''];
@@ -214,7 +217,15 @@ export default function NewRunDialog({ isOpen, onOpenChange, onStarted }: NewRun
                   <AlertDescription>{catalogError}</AlertDescription>
                 </Alert>
               ) : (
-                <TreeView data={toTree(items)} className="text-sm" onSelectChange={(item) => toggle(item.id)} />
+                <TreeView
+                  ref={treeRef}
+                  data={toTree(items)}
+                  className="text-sm"
+                  onSelectChange={(item) => {
+                    toggle(item.id);
+                    treeRef.current?.clearSelection();
+                  }}
+                />
               )}
             </div>
           </div>

@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { AlertCircle, Folder, FolderOpen, Layout, Loader2, Table, X } from 'lucide-react';
+import { AlertCircle, Folder, FolderOpen, Layout, Table, X } from 'lucide-react';
 
+import { ListItemSkeleton } from '@/components/common/list-view-skeleton';
+import { ActionSpinner } from '@/components/ui/action-spinner';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -201,9 +203,7 @@ export default function NewRunDialog({ isOpen, onOpenChange, onStarted }: NewRun
             <Label className="text-sm font-medium block p-2 border-b">{t('newRun.selectObjects')}</Label>
             <div className="h-[280px] overflow-y-auto p-2">
               {isLoadingCatalogs ? (
-                <div className="flex justify-center items-center h-full">
-                  <Loader2 className="h-6 w-6 animate-spin text-primary" />
-                </div>
+                <ListItemSkeleton count={8} height="h-6" />
               ) : catalogError ? (
                 <Alert variant="destructive">
                   <AlertCircle className="h-4 w-4" />
@@ -285,7 +285,7 @@ export default function NewRunDialog({ isOpen, onOpenChange, onStarted }: NewRun
             </Button>
           </DialogClose>
           <Button onClick={() => void handleSubmit()} disabled={isSubmitting || selection.length === 0}>
-            {isSubmitting && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+            {isSubmitting && <ActionSpinner className="mr-2" />}
             {t('newRun.start')}
           </Button>
         </DialogFooter>

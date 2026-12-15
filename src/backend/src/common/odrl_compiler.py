@@ -44,6 +44,10 @@ EVERYONE = "everyone"
 _GROUP_OPERAND = "ontos:group"
 _GROUP_OPERATORS = ("eq", "isAnyOf")
 
+# Why a rule with no assignee resolves to nobody. The compiler reports it under its own codes
+# (assignee_missing, prohibition_no_assignee), not as an inexact party.
+NO_ASSIGNEE = "no assignee"
+
 
 @dataclass(frozen=True)
 class RuleRef:
@@ -252,8 +256,11 @@ class _Parties:
         return self._dir_cache
 
     def resolve(self, ref: Any, depth: int = 0) -> PartySet:
-        if ref is None or (isinstance(ref, str) and ref.strip().lower() == odrl.EVERYONE_REF):
+        if isinstance(ref, str) and ref.strip().lower() == odrl.EVERYONE_REF:
             return PartySet(everyone=True)
+        if ref is None:
+            # No assignee is not "everyone": name the party, or say everyone explicitly (#1085 review).
+            return PartySet(inexact=NO_ASSIGNEE)
         if depth > 8:
             return PartySet(inexact="collection nesting too deep")
         if isinstance(ref, dict):
@@ -669,7 +676,10 @@ def _compile_permission(rule: Dict[str, Any], src: RuleRef, parties: _Parties, a
         return []
 
     party = parties.resolve(rule.get("assignee"))
-    if party.inexact:
+    if party.inexact == NO_ASSIGNEE:
+        plan.issue(SEVERITY_WARNING, "assignee_missing",
+                   f"{src.label()}: no assignee, so nothing is granted — name the party, or write '{odrl.EVERYONE_REF}'", src)
+    elif party.inexact:
         plan.issue(SEVERITY_WARNING, "assignee_inexact",
                    f"{src.label()}: {party.inexact} — only the resolvable principals are granted", src)
     asset = assets.resolve(rule.get("target"))
@@ -721,6 +731,11 @@ def _single_eq(constraints: List[Dict[str, Any]], operand: str) -> Optional[Any]
     return value if isinstance(value, (str, int, float)) and str(value).strip() else None
 
 
+def _no_prohibition_assignee(plan: EntitlementPlan, src: RuleRef) -> None:
+    plan.issue(SEVERITY_ERROR, "prohibition_no_assignee",
+               f"{src.label()}: a prohibition needs an assignee — name the party, or write '{odrl.EVERYONE_REF}' to deny every party", src)
+
+
 def _compile_prohibition(rule: Dict[str, Any], src: RuleRef, conflict: str, parties: _Parties, assets: _Assets,
                          now: datetime, plan: EntitlementPlan,
                          abac: Optional[AbacConfig] = None) -> Optional[_Prohibition]:
@@ -765,6 +780,9 @@ def _compile_prohibition(rule: Dict[str, Any], src: RuleRef, conflict: str, part
         plan.issue(SEVERITY_WARNING, "prohibition_unconditional",
                    f"{src.label()}: its constraints can't be enforced statically — applied unconditionally", src)
     party = parties.resolve(rule.get("assignee"))
+    if party.inexact == NO_ASSIGNEE:
+        _no_prohibition_assignee(plan, src)
+        return None
     asset = assets.resolve(rule.get("target"))
     for what, reason in (("assignee", party.inexact), ("target", asset.inexact)):
         if reason:

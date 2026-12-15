@@ -543,3 +543,69 @@ def test_wildcard_inside_an_inline_prohibition_collection_is_a_validation_error(
     issues = odrl.validate_policy({"uid": "p", "type": "Set", "permission": [], "prohibition": [
         {"assignee": "everyone", "target": {"members": ["uc:main.*"]}, "action": "read"}]})
     assert any(i.severity == "error" and i.path.endswith("target") for i in issues)
+
+
+# ---------------------------------------------- missing operands (rule 2)
+
+PURPOSE = {"leftOperand": "purpose", "operator": "eq", "rightOperand": "analytics"}
+SPATIAL_EU = {"leftOperand": "spatial", "operator": "eq", "rightOperand": "EU"}
+PLAIN_PERMIT = {"uid": "q", "conflict": "prohibit", "permission": [
+    {"assignee": "everyone", "target": "uc:main", "action": "read"}]}
+
+
+def _with_constraint(kind, constraint):
+    return _pol({"uid": "p", "conflict": "prohibit", kind: [{"assignee": "everyone",
+        "target": "uc:main", "action": "read", "constraint": [constraint]}]})
+
+
+def test_prohibition_with_missing_operand_denies_and_names_it():
+    d = odrl.evaluate([_with_constraint("prohibition", PURPOSE)], _req())
+    assert d.verdict == "deny" and d.allowed is False
+    assert d.missing_operands == ["purpose"]
+    assert d.matches[0].missing_operands == ["purpose"]
+    assert any("treated as matching" in line for line in d.explanation)
+
+
+def test_permission_with_missing_operand_does_not_grant():
+    d = odrl.evaluate([_with_constraint("permission", PURPOSE)], _req())
+    assert d.verdict == "not_applicable" and d.allowed is False
+    assert d.missing_operands == ["purpose"]
+
+
+def test_present_operand_behaves_as_before():
+    deny = odrl.evaluate([_with_constraint("prohibition", PURPOSE)], _req(context={"purpose": "analytics"}))
+    assert deny.verdict == "deny" and deny.missing_operands == []
+    not_matched = odrl.evaluate([_pol(PLAIN_PERMIT), _with_constraint("prohibition", PURPOSE)],
+                                _req(context={"purpose": "marketing"}))
+    assert not_matched.verdict == "allow" and not_matched.missing_operands == []
+
+
+def test_prohibition_or_with_missing_operand_denies():
+    either = {"or": {"@list": [PURPOSE, SPATIAL_EU]}}
+    d = odrl.evaluate([_pol(PLAIN_PERMIT), _with_constraint("prohibition", either)], _req(context={"spatial": "US"}))
+    assert d.verdict == "deny" and d.missing_operands == ["purpose"]
+
+
+def test_prohibition_and_with_a_false_operand_does_not_match_despite_missing_one():
+    both = {"and": {"@list": [PURPOSE, SPATIAL_EU]}}
+    d = odrl.evaluate([_pol(PLAIN_PERMIT), _with_constraint("prohibition", both)], _req(context={"spatial": "US"}))
+    assert d.verdict == "allow"
+
+
+def test_prohibition_xone_with_missing_operand_denies():
+    # xone can't be decided while one operand is unknown: a prohibition matches, a permission doesn't.
+    xone = {"xone": {"@list": [PURPOSE, SPATIAL_EU]}}
+    d = odrl.evaluate([_pol(PLAIN_PERMIT), _with_constraint("prohibition", xone)], _req(context={"spatial": "EU"}))
+    assert d.verdict == "deny" and d.missing_operands == ["purpose"]
+
+
+def test_permission_or_is_granted_by_its_present_branch():
+    either = {"or": {"@list": [PURPOSE, SPATIAL_EU]}}
+    d = odrl.evaluate([_with_constraint("permission", either)], _req(context={"spatial": "EU"}))
+    assert d.verdict == "allow"
+
+
+def test_permission_and_with_missing_operand_is_not_granted():
+    both = {"and": {"@list": [PURPOSE, SPATIAL_EU]}}
+    d = odrl.evaluate([_with_constraint("permission", both)], _req(context={"spatial": "EU"}))
+    assert d.verdict == "not_applicable"

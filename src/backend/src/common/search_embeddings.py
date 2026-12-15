@@ -36,8 +36,9 @@ def embedding_text(title: str | None, description: str | None, aux_text: str | N
 
 def text_hash(text: str, model: str = "") -> str:
     """Hash stored next to the embedding, so unchanged text isn't re-embedded.
-    Covers the model (endpoint) too: switching to another model of the same
-    size re-embeds everything instead of mixing vectors from both."""
+    Covers the model key (endpoint, plus SEARCH_EMBEDDING_MODEL_VERSION) too:
+    switching to another model of the same size re-embeds everything instead of
+    mixing vectors from both."""
     return hashlib.sha256(f"{model}\n{text}".encode("utf-8")).hexdigest()
 
 
@@ -112,14 +113,23 @@ class DatabricksEmbedder:
     TIMEOUT_SECONDS = 30.0
     MAX_RETRIES = 1
 
-    def __init__(self, settings: Any, endpoint: str, dim: int):
+    def __init__(self, settings: Any, endpoint: str, dim: int, model_version: str | None = None):
         self._settings = settings
         self.endpoint = endpoint
         self.dim = dim
+        self.model_version = (model_version or "").strip() or None
         self.stats = EmbeddingStats()
         self._client: Any = None
         self._client_at = 0.0
         self._client_lock = threading.Lock()
+
+    @property
+    def model_key(self) -> str:
+        """What rows are embedded with, as stored in ``embedding_model``: the endpoint
+        name, plus ``@<SEARCH_EMBEDDING_MODEL_VERSION>`` when that is set. Bumping the
+        version re-embeds every document; without it the key is the endpoint name, so
+        rows embedded before the setting existed stay current."""
+        return f"{self.endpoint}@{self.model_version}" if self.model_version else self.endpoint
 
     def _get_client(self) -> Any:
         from src.common.llm_client import (
@@ -177,6 +187,7 @@ def create_embedder(settings: Any) -> DatabricksEmbedder | None:
         return None
     return DatabricksEmbedder(
         settings, endpoint, int(getattr(settings, "SEARCH_EMBEDDING_DIM", 1024)),
+        model_version=getattr(settings, "SEARCH_EMBEDDING_MODEL_VERSION", None),
     )
 
 

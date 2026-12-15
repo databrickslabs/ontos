@@ -216,6 +216,11 @@ class Settings(BaseSettings):
     # Semantic search (#1060): Databricks embedding serving endpoint. Unset = no
     # embeddings (lexical-only search); needs pgvector (or lakebase_vector).
     SEARCH_EMBEDDING_ENDPOINT: Optional[str] = Field(None, env='SEARCH_EMBEDDING_ENDPOINT')
+    # Optional model version behind SEARCH_EMBEDDING_ENDPOINT. Rows are pending per
+    # endpoint name plus this value, so bumping it (for example after the endpoint was
+    # pointed at a new model version) re-embeds every document. Unset = the endpoint
+    # name alone, as before.
+    SEARCH_EMBEDDING_MODEL_VERSION: Optional[str] = Field(None, env='SEARCH_EMBEDDING_MODEL_VERSION')
     # Must match the endpoint's output size (databricks-gte-large-en = 1024).
     SEARCH_EMBEDDING_DIM: int = Field(1024, env='SEARCH_EMBEDDING_DIM')
     # Documents per embedding request in the background worker.

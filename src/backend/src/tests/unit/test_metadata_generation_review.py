@@ -404,12 +404,12 @@ def test_default_review_workflow_targets_generation_runs_and_the_reviewer():
     assert not any(s["type"] == "create_asset_review" for s in workflow["steps"])
 
 
-def _review_context(reviewer=None, entity=None):
+def _review_context(reviewer=None, entity=None, run_id="run-1"):
     """A Generation Run's review request, as the approval step sees it."""
     entity_data = {"reviewer_email": reviewer} if reviewer else {}
     return SimpleNamespace(
         trigger_context=SimpleNamespace(entity_data=entity_data, user_email=REQUESTER),
-        entity=entity or {}, entity_type="metadata_generation_run", entity_id="run-1",
+        entity=entity or {}, entity_type="metadata_generation_run", entity_id=run_id,
         user_email=REQUESTER,
     )
 
@@ -434,27 +434,15 @@ def test_without_a_reviewer_the_review_goes_to_the_stewards_and_admins(db_sessio
 
 
 def test_without_a_reviewer_the_domain_owners_but_not_the_requester_decide(db_session):
-    import uuid
+    """The approval routing: the owners of the domains of the run's selected assets."""
     from src.common.workflow_executor import _resolve_role_to_users
-    from src.db_models.business_owners import BusinessOwnerDb
-    from src.db_models.business_roles import BusinessRoleDb
-    from src.db_models.domain_associations import EntityDomainAssociationDb
 
-    domain_id = str(uuid.uuid4())
-    role = BusinessRoleDb(id=uuid.uuid4(), name=f"Domain Owner {uuid.uuid4().hex[:6]}")
-    db_session.add(role)
-    db_session.flush()
-    for email in (REQUESTER, "dora@example.com"):
-        db_session.add(BusinessOwnerDb(
-            id=uuid.uuid4(), object_type="data_domain", object_id=domain_id, user_email=email,
-            role_id=role.id, is_active=True,
-        ))
-    db_session.add(EntityDomainAssociationDb(
-        entity_type="metadata_generation_run", entity_id="run-1", domain_id=domain_id, is_primary=True,
-    ))
-    db_session.flush()
+    run = _run(db_session)
+    _domain_owner(db_session, run, REQUESTER, "dora@example.com")
 
-    assert _resolve_role_to_users(db_session, "reviewer", _review_context()) == [("dora@example.com", None)]
+    assert _resolve_role_to_users(db_session, "reviewer", _review_context(run_id=str(run.id))) == [
+        ("dora@example.com", None),
+    ]
 
 
 def test_review_summary_counts_unsubmitted_and_lists_reviews(db_session, manager):
@@ -536,25 +524,49 @@ def default_roles(db_session):
     db_session.flush()
 
 
-def _domain_owner(db_session, run, *emails):
+_ASSET_TYPE = {}
+
+
+def _cataloged_asset(db_session, fqn):
+    """A cataloged asset at ``fqn`` (its location), as the run's selection names it."""
+    import uuid
+    from src.db_models.assets import AssetDb, AssetTypeDb
+
+    if "id" not in _ASSET_TYPE or db_session.get(AssetTypeDb, _ASSET_TYPE["id"]) is None:
+        asset_type = AssetTypeDb(id=uuid.uuid4(), name=f"Table {uuid.uuid4().hex[:6]}")
+        db_session.add(asset_type)
+        db_session.flush()
+        _ASSET_TYPE["id"] = asset_type.id
+    asset = AssetDb(id=uuid.uuid4(), name=fqn.split(".")[-1], asset_type_id=_ASSET_TYPE["id"],
+                    platform="databricks", location=fqn)
+    db_session.add(asset)
+    db_session.flush()
+    return asset
+
+
+def _domain_owner(db_session, run, *emails, domain_name=None, fqn=None):
+    """A domain with ``emails`` as its owners, assigned to an asset the run selected."""
     import uuid
     from src.db_models.business_owners import BusinessOwnerDb
     from src.db_models.business_roles import BusinessRoleDb
+    from src.db_models.data_domains import DataDomain
     from src.db_models.domain_associations import EntityDomainAssociationDb
 
-    domain_id = str(uuid.uuid4())
+    domain = DataDomain(id=str(uuid.uuid4()), name=domain_name or f"Domain {uuid.uuid4().hex[:6]}", created_by="test")
     role = BusinessRoleDb(id=uuid.uuid4(), name=f"Domain Owner {uuid.uuid4().hex[:6]}")
-    db_session.add(role)
+    db_session.add_all([domain, role])
     db_session.flush()
     for email in emails:
         db_session.add(BusinessOwnerDb(
-            id=uuid.uuid4(), object_type="data_domain", object_id=domain_id, user_email=email,
+            id=uuid.uuid4(), object_type="data_domain", object_id=domain.id, user_email=email,
             role_id=role.id, is_active=True,
         ))
+    asset = _cataloged_asset(db_session, fqn or run.selection[0]["fqn"])
     db_session.add(EntityDomainAssociationDb(
-        entity_type="metadata_generation_run", entity_id=str(run.id), domain_id=domain_id, is_primary=True,
+        entity_type="asset", entity_id=str(asset.id), domain_id=domain.id, is_primary=True,
     ))
     db_session.flush()
+    return domain
 
 
 def _submit_without_reviewer(db_session, manager, run, groups):
@@ -643,3 +655,78 @@ def test_the_default_reviewer_lookup_logs_no_requester_fallback(db_session, mana
         _submit_without_reviewer(db_session, manager, run, EVERYONE)
 
     assert not [r for r in caplog.records if "No requester in the trigger context" in r.getMessage()]
+
+
+
+def test_two_domains_give_their_owners_in_a_fixed_order(db_session, manager, default_roles):
+    """A run over assets in two domains: the owners domain by domain, by domain name."""
+    from src.common.workflow_executor import _resolve_role_to_users
+
+    run = _run(db_session)
+    run.selection = [{"type": "table", "fqn": "main.sales.orders"}, {"type": "table", "fqn": "main.hr.staff"}]
+    db_session.flush()
+    _domain_owner(db_session, run, "zoe.sales@example.com", domain_name="Sales", fqn="main.sales.orders")
+    _domain_owner(db_session, run, "hal.hr@example.com", domain_name="HR", fqn="main.hr.staff")
+
+    routed = _resolve_role_to_users(db_session, "reviewer", _review_context(run_id=str(run.id)))
+    result = _submit_without_reviewer(db_session, manager, run, EVERYONE)
+
+    assert routed == [("hal.hr@example.com", None), ("zoe.sales@example.com", None)]
+    assert result.reviewer_email == "hal.hr@example.com"
+
+
+def test_selected_assets_without_a_domain_skip_to_the_stewards(db_session, manager, default_roles):
+    run = _run(db_session)
+    _cataloged_asset(db_session, run.selection[0]["fqn"])  # cataloged, but in no domain
+
+    result = _submit_without_reviewer(db_session, manager, run, EVERYONE)
+
+    assert result.reviewer_email == "sam.steward@example.com"
+
+
+def test_a_domain_on_the_run_itself_is_not_its_domain(db_session, manager, default_roles):
+    """Only the selected assets' domains count."""
+    import uuid
+    from src.db_models.data_domains import DataDomain
+    from src.db_models.domain_associations import EntityDomainAssociationDb
+
+    from src.db_models.business_owners import BusinessOwnerDb
+    from src.db_models.business_roles import BusinessRoleDb
+
+    run = _run(db_session)
+    domain = DataDomain(id=str(uuid.uuid4()), name=f"Run domain {uuid.uuid4().hex[:6]}", created_by="test")
+    role = BusinessRoleDb(id=uuid.uuid4(), name=f"Domain Owner {uuid.uuid4().hex[:6]}")
+    db_session.add_all([domain, role])
+    db_session.flush()
+    db_session.add(BusinessOwnerDb(
+        id=uuid.uuid4(), object_type="data_domain", object_id=domain.id,
+        user_email="run.domain.owner@example.com", role_id=role.id, is_active=True,
+    ))
+    db_session.add(EntityDomainAssociationDb(
+        entity_type="metadata_generation_run", entity_id=str(run.id), domain_id=domain.id, is_primary=True,
+    ))
+    db_session.flush()
+
+    result = _submit_without_reviewer(db_session, manager, run, EVERYONE)
+
+    assert result.reviewer_email == "sam.steward@example.com"
+
+
+def test_a_selected_schema_brings_the_domains_of_its_tables(db_session, manager, default_roles):
+    run = _run(db_session)  # selects the schema main.sales
+    _domain_owner(db_session, run, "zoe.sales@example.com", fqn="main.sales.orders")
+
+    result = _submit_without_reviewer(db_session, manager, run, EVERYONE)
+
+    assert result.reviewer_email == "zoe.sales@example.com"
+
+
+def test_an_underscore_in_the_selection_is_not_a_wildcard(db_session, manager, default_roles):
+    run = _run(db_session)
+    run.selection = [{"type": "schema", "fqn": "main.sale_s"}]
+    db_session.flush()
+    _domain_owner(db_session, run, "zoe.sales@example.com", fqn="main.saleXs.orders")
+
+    result = _submit_without_reviewer(db_session, manager, run, EVERYONE)
+
+    assert result.reviewer_email == "sam.steward@example.com"

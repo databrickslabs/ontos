@@ -142,6 +142,9 @@ def resolve_domain_owner_emails(db: Session, entity_type: str, entity_id: str) -
     raw_type = (entity_type or '').strip().lower()
     kind = _ENTITY_KINDS.get(raw_type.replace(' ', ''), raw_type)
 
+    if kind == 'metadata_generation_run':
+        return _metadata_generation_run_domain_owner_emails(db, entity_id)
+
     links = (
         db.query(EntityDomainAssociationDb.domain_id, EntityDomainAssociationDb.is_primary)
         .filter(EntityDomainAssociationDb.entity_type == kind)
@@ -167,4 +170,79 @@ def resolve_domain_owner_emails(db: Session, entity_type: str, entity_id: str) -
     if not emails:
         logger.warning("No owners for the domain(s) of %s %s: %s",
                        kind, entity_id, ', '.join(domain_ids))
+    return emails
+
+
+def metadata_generation_run_domain_ids(db: Session, run_id: str) -> list[str]:
+    """The domains of a Generation Run: the distinct domains of its selected assets.
+
+    A selected object is the asset whose ``location`` is its fully qualified name; a
+    selected catalog or schema also brings the assets under it. Their domains are all
+    their domain associations (primary or not). Ordered by domain name,
+    then id, so the owners' order doesn't depend on how the rows come back. Read-only.
+    """
+    from src.db_models.assets import AssetDb
+    from src.db_models.data_domains import DataDomain
+    from src.db_models.domain_associations import EntityDomainAssociationDb
+    from src.db_models.metadata_generation import MetadataGenerationRunDb
+
+    run = db.get(MetadataGenerationRunDb, run_id)
+    if run is None:
+        return []
+    fqns = sorted({
+        str(item.get('fqn')).strip()
+        for item in (run.selection or [])
+        if isinstance(item, dict) and item.get('fqn') and str(item.get('fqn')).strip()
+    })
+    if not fqns:
+        return []
+    from sqlalchemy import or_
+
+    def _like_prefix(fqn: str) -> str:
+        escaped = fqn.replace('\\', '\\\\').replace('%', '\\%').replace('_', '\\_')
+        return f"{escaped}.%"
+
+    # The selected object itself, and for a catalog or schema the objects under it
+    matches = [AssetDb.location.in_(fqns)] + [
+        AssetDb.location.like(_like_prefix(fqn), escape='\\') for fqn in fqns
+    ]
+    asset_ids = [str(row.id) for row in db.query(AssetDb.id).filter(or_(*matches)).all()]
+    if not asset_ids:
+        return []
+    rows = (
+        db.query(DataDomain.id, DataDomain.name)
+        .join(EntityDomainAssociationDb, EntityDomainAssociationDb.domain_id == DataDomain.id)
+        .filter(EntityDomainAssociationDb.entity_type == 'asset')
+        .filter(EntityDomainAssociationDb.entity_id.in_(asset_ids))
+        .distinct()
+        .all()
+    )
+    return [row.id for row in sorted(rows, key=lambda r: ((r.name or '').lower(), str(r.id)))]
+
+
+def _metadata_generation_run_domain_owner_emails(db: Session, run_id: str) -> list[str]:
+    """The owners of a Generation Run's domains (``metadata_generation_run_domain_ids``):
+    domain by domain in that order, each domain's owners by assignment time, then email."""
+    from src.db_models.business_owners import BusinessOwnerDb
+
+    domain_ids = metadata_generation_run_domain_ids(db, run_id)
+    if not domain_ids:
+        logger.warning("No domain among the selected assets of metadata_generation_run %s", run_id)
+        return []
+    rank = {domain_id: index for index, domain_id in enumerate(domain_ids)}
+    rows = (
+        db.query(BusinessOwnerDb.object_id, BusinessOwnerDb.user_email, BusinessOwnerDb.assigned_at)
+        .filter(BusinessOwnerDb.object_type == 'data_domain')
+        .filter(BusinessOwnerDb.object_id.in_(domain_ids))
+        .filter(BusinessOwnerDb.is_active.is_(True))
+        .all()
+    )
+    rows = sorted(
+        (row for row in rows if row.user_email),
+        key=lambda r: (rank[r.object_id], r.assigned_at is None, r.assigned_at or 0, r.user_email.lower()),
+    )
+    emails = list(dict.fromkeys(row.user_email for row in rows))
+    if not emails:
+        logger.warning("No owners for the domain(s) of metadata_generation_run %s: %s",
+                       run_id, ', '.join(domain_ids))
     return emails

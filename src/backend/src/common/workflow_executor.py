@@ -2922,23 +2922,37 @@ class CreateAssetReviewStepHandler(StepHandler):
             
             # Both columns hold JSON lists of strings: iterating the raw text would
             # look up one group per character and never find a member
-            def _names(raw: Any) -> List[str]:
+            def _names(raw: Any, column: str) -> List[str]:
                 if isinstance(raw, str):
                     try:
                         raw = json.loads(raw or '[]')
                     except (TypeError, ValueError):
+                        logger.warning(f"Role {role.name}: {column} is not a JSON list; ignored")
                         return []
-                return [str(n) for n in (raw or []) if n]
+                if raw is None:
+                    return []
+                if isinstance(raw, str):
+                    raw = [raw]  # a single name stored as a JSON string
+                if not isinstance(raw, (list, tuple)):
+                    logger.warning(f"Role {role.name}: {column} is not a list; ignored")
+                    return []
+                return [str(n).strip() for n in raw if n and str(n).strip()]
 
-            excluded = (exclude or '').lower()
+            excluded = (exclude or '').strip().lower()
             # A user assigned to the role directly is a member too
-            for email in _names(getattr(role, 'assigned_users', None)):
+            direct_users = _names(getattr(role, 'assigned_users', None), 'assigned_users')
+            for email in direct_users:
                 if '@' in email and email.lower() != excluded:
                     return email
 
-            group_names = _names(role.assigned_groups)
+            group_names = _names(role.assigned_groups, 'assigned_groups')
             if not group_names:
-                logger.warning(f"Role {role.name} has no assigned groups")
+                if any(email.lower() == excluded for email in direct_users):
+                    logger.warning(f"Role {role.name} has no member other than the requester")
+                elif direct_users:
+                    logger.warning(f"Role {role.name} has no assigned user with an email address")
+                else:
+                    logger.warning(f"Role {role.name} has no assigned groups")
                 return None
             
             # Get first user from first assigned group
@@ -2959,7 +2973,7 @@ class CreateAssetReviewStepHandler(StepHandler):
                                         user = ws.users.get(member.value)
                                         if (
                                             user and user.user_name
-                                            and user.user_name.lower() != (exclude or '').lower()
+                                            and user.user_name.strip().lower() != excluded
                                         ):
                                             return user.user_name
                                     except Exception:

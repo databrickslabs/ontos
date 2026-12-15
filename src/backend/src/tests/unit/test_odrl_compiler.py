@@ -143,6 +143,15 @@ def test_narrower_prohibition_is_a_blocking_error():
     assert "#1" in issue.params["grant"] and "#1" in issue.params["rule"]
 
 
+def test_blank_group_operand_fails_closed_for_prohibitions():
+    for right in ([""], [], None):
+        party = {"members": [], "refinement": [{"leftOperand": "ontos:group", "operator": "isAnyOf", "rightOperand": right}]}
+        plan = _compile(_policy({
+            "permission": [{"target": "uc:main.sales", "action": "read", "assignee": "group:analysts"}],
+            "prohibition": [{"target": "uc:main.sales", "action": "read", "assignee": party}]}))
+        assert plan.has_errors and any(i.code == "prohibition_inexact_assignee" for i in plan.issues), right
+
+
 def test_user_prohibition_against_group_grant_is_unenforceable():
     plan = _compile(_policy({
         "permission": [{"target": "uc:main.sales", "action": "read", "assignee": "group:analysts"}],
@@ -282,7 +291,7 @@ def test_preexisting_ledger_grants_are_untracked_not_revoked():
 
 # ------------------------------------------------------------ /review findings (2nd pass)
 
-def test_void_policy_prohibitions_have_no_effect_on_other_policies():
+def test_void_policy_prohibitions_still_deny_other_policies():
     void = _policy({  # no conflict strategy → spec default 'invalid'
         "permission": [{"target": "uc:main.hr", "action": "read", "assignee": "group:g"}],
         "prohibition": [{"target": "uc:main.hr", "action": "read", "assignee": "group:g"}]}, conflict=None)
@@ -290,8 +299,24 @@ def test_void_policy_prohibitions_have_no_effect_on_other_policies():
                     uid="urn:ontos:policy:p2", name="P2")
     for order in ((void, other), (other, void)):
         plan = _compile(*order)
-        assert [e.source.policy_uid for e in plan.entitlements] == ["urn:ontos:policy:p2"]
+        assert plan.entitlements == []
         assert [i.code for i in plan.issues if i.severity == "error"] == ["policy_conflict_invalid"]
+        assert [i.code for i in plan.issues if i.severity == "warning"] == ["policy_void"]
+
+
+def test_void_policy_keeps_prohibitions_drops_permissions_and_warns():
+    void = _policy({
+        "permission": [{"target": "uc:fin.x", "action": "read", "assignee": "group:a"}],
+        "prohibition": [{"target": "uc:fin.x", "action": "read", "assignee": "group:a"}]},
+        conflict="invalid", name="A")
+    other = _policy({"permission": [{"target": "uc:fin.x", "action": "read", "assignee": "everyone"}]},
+                    uid="urn:ontos:policy:p2", name="B")
+    plan = _compile(void, other)
+    assert not any(e.principal == "group:a" for e in plan.entitlements)
+    assert plan.entitlements == []
+    warnings = [i for i in plan.issues if i.code == "policy_void"]
+    assert len(warnings) == 1 and warnings[0].severity == "warning"
+    assert "A" in warnings[0].message and "group:a" in warnings[0].message and "uc:fin.x" in warnings[0].message
 
 
 def test_scheduled_prohibition_becomes_the_grant_expiry():

@@ -205,6 +205,9 @@ class ToolCaller:
     team_ids: set[str] = field(default_factory=set)
     # Projects the caller is a member of; None = every project (admin groups).
     project_ids: Optional[set[str]] = field(default_factory=set)
+    # Acting as a non-admin applied role (role switcher): not an admin for others' drafts, even for a
+    # workspace admin, as the REST routes' ``_is_admin`` resolves it.
+    acts_as_lower_role: bool = False
 
     def has_level(self, feature_id: str, required_level: FeatureAccessLevel) -> bool:
         if self.full_access:

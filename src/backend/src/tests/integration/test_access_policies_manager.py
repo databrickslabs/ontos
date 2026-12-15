@@ -1,6 +1,7 @@
 """DB-backed tests for AccessPoliciesManager: lifecycle, versioning, references, evaluation."""
 import asyncio
 import uuid
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
@@ -8,6 +9,7 @@ from sqlalchemy.orm import Session
 
 from src.common.features import FeatureAccessLevel
 from src.db_models.tags import TagDb
+from src.models.users import UserInfo
 from src.controller.access_policies_manager import (
     KIND_ASSET_COLLECTION,
     KIND_AUDIENCE,
@@ -25,8 +27,10 @@ from src.models.access_policies import (
     PolicyImportRequest,
 )
 from src.repositories.tags_repository import tag_namespace_repo
+from src.tools import caller as tool_caller
 from src.tools.access_policies import CheckAccessTool, GetAccessPolicyTool, ListAccessPoliciesTool
 from src.tools.base import ToolCaller, ToolContext
+from src.tools.caller import resolve_tool_caller
 
 USER = "steward@example.com"
 APPROVER = "approver@example.com"
@@ -374,6 +378,46 @@ def test_mcp_policy_tools_hide_other_users_drafts(mgr, db_session: Session):
     assert run(GetAccessPolicyTool(), admin, policy_id=p.id).success is True
     assert p.id in listed(owner) and p.id in listed(admin)
     assert p.id not in listed(other) and p.id not in listed(None)
+
+
+def test_mcp_workspace_admin_acting_as_a_lower_role_cannot_see_another_users_draft(mgr, db_session: Session, monkeypatch):
+    p = mgr.create(db_session, KIND_POLICY, AccessPolicyCreate(
+        name="Mine", personal_draft=True, rules={"permission": [{"assignee": "everyone", "target": "uc:main.sales", "action": "read"}]}), USER)
+
+    async def _levels(email, groups, request):
+        return {"access-policies": FeatureAccessLevel.READ_ONLY}
+
+    async def _not_feature_admin(**kwargs):
+        return False
+
+    monkeypatch.setattr(tool_caller, "resolve_effective_permissions", _levels)
+    monkeypatch.setattr(tool_caller, "is_product_read_admin", lambda request, user: False)
+    monkeypatch.setattr(tool_caller, "is_user_feature_admin", _not_feature_admin)
+
+    def caller_acting_as(applied_role_id):
+        # A workspace admin (group "admins") who may or may not have applied a lower role.
+        request = MagicMock()
+        settings_manager = request.app.state.settings_manager
+        settings_manager.get_applied_role_override_for_user.return_value = applied_role_id
+        settings_manager.get_app_role.return_value = SimpleNamespace(is_admin=False)
+        user = UserInfo(email="admin@example.com", username="admin", user="Admin", ip=None, groups=["admins"])
+        return asyncio.run(resolve_tool_caller(user, request, "mcp_forwarded_token"))
+
+    def run(tool, caller, **kw):
+        ctx = ToolContext(db=db_session, settings=MagicMock(), caller=caller)
+        return asyncio.run(tool.execute(ctx, **kw))
+
+    lowered = caller_acting_as("role-viewer")
+    assert run(GetAccessPolicyTool(), lowered, policy_id=p.id).success is False
+    assert p.id not in {x["id"] for x in run(ListAccessPoliciesTool(), lowered).data["policies"]}
+    what_if = run(CheckAccessTool(), lowered, principal="x@example.com", action="read",
+                  asset="uc:main.sales", policy_ids=[p.id]).data
+    assert what_if["evaluated_policies"] == []
+
+    # Without an applied role the same workspace admin sees the draft, as the REST routes do.
+    admin = caller_acting_as(None)
+    assert run(GetAccessPolicyTool(), admin, policy_id=p.id).success is True
+    assert p.id in {x["id"] for x in run(ListAccessPoliciesTool(), admin).data["policies"]}
 
 
 # ------------------------------------------------------------------ tags

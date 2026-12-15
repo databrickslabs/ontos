@@ -252,7 +252,11 @@ def _index_lock(session_factory: Callable, wait: Optional[str] = None):
         finally:
             conn.execute(text("SELECT pg_advisory_unlock(:k)"), {"k": SEARCH_INDEX_LOCK_KEY})
 # Added outside Alembic (pgvector is optional); alembic/env.py ignores them.
-EMBEDDING_COLUMNS = ("embedding", "embedding_hash", "embedded_at", "embedding_claimed_at")
+# embedding_model (#1096): the model a row was embedded with, so another model of the
+# same size re-embeds it.
+EMBEDDING_COLUMNS = (
+    "embedding", "embedding_hash", "embedded_at", "embedding_claimed_at", "embedding_model",
+)
 
 
 def ensure_embedding_columns(session_factory: Callable, engine: SearchEngine, dim: int) -> bool:
@@ -266,6 +270,7 @@ def ensure_embedding_columns(session_factory: Callable, engine: SearchEngine, di
     types = {
         "embedding": f"{engine.vec('vector')}({int(dim)})", "embedding_hash": "text",
         "embedded_at": "timestamptz", "embedding_claimed_at": "timestamptz",
+        "embedding_model": "text",
     }
     try:
         with session_factory() as db:

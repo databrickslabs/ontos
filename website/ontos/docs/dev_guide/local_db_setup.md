@@ -117,6 +117,10 @@ To roll back, set `SEARCH_BACKEND=memory` and restart: the in-memory index is re
   - **Permission:** a deployed app's service principal needs `CAN_QUERY` on the endpoint. Add the endpoint as an app resource.
   - **Background embedding:** documents are embedded off the request path. Writes only mark a row as changed, and a background worker embeds rows whose text changed. A row whose text hash is unchanged is just marked current, with no endpoint call. Backfill of an existing catalog is the same loop, so it resumes after a restart. Replicas share the work.
   - **Failures:** endpoint errors leave rows pending and back off. Search keeps answering lexically meanwhile.
+    - 401, 403, 404, 408 and 429 defer the whole batch at once. They say nothing about the text.
+    - A 5xx or connection error is retried per row. It counts against the row only when the endpoint answers right after it, for the next row or for a one-word probe. Otherwise the endpoint is treated as down and the rows stay pending.
+    - A 4xx input rejection sets the row aside until its text or the model changes.
+  - **Changing the model:** rows are pending per endpoint name. Pointing `SEARCH_EMBEDDING_ENDPOINT` at another model re-embeds every document, even at the same size. A new model version behind the same endpoint name is not detected.
   - **Changing the embedding size:** a database whose vector column has a different size turns semantic search off, with a warning, instead of mixing sizes.
   - **Ranking:** the semantic ranking is one of the lists hybrid search fuses (below).
 

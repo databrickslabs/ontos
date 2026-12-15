@@ -44,12 +44,13 @@ _CONCEPTS = {
     "profile": 7, "360": 7, "unified": 7,
 }
 DIM = len(set(_CONCEPTS.values()))
+MODEL = "concepts-v1"  # ConceptEmbedder's default endpoint: what the queue is keyed on
 
 
 class ConceptEmbedder:
     dim = DIM
 
-    def __init__(self, fail_after_calls=None, endpoint="concepts-v1", reject=None, on_embed=None):
+    def __init__(self, fail_after_calls=None, endpoint=MODEL, reject=None, on_embed=None):
         self.stats = EmbeddingStats()
         self.fail_after_calls = fail_after_calls
         self.endpoint = endpoint
@@ -137,7 +138,7 @@ def test_embedding_columns_and_hnsw_index(pgv):
     with factory() as db:
         idx = db.execute(text("SELECT indexdef FROM pg_indexes WHERE indexname = :n"),
                          {"n": EMBEDDING_INDEXES["hnsw"]}).scalar()
-        pending = repo.count_pending_embeddings(db)
+        pending = repo.count_pending_embeddings(db, model=MODEL)
     assert idx and "hnsw" in idx and "vector_cosine_ops" in idx
     assert pending == len(ITEMS)  # nothing embedded yet
 
@@ -164,7 +165,7 @@ def test_unchanged_documents_are_not_re_embedded(pgv):
 
     with factory() as db:  # a reconcile re-sends every row; unchanged ones aren't rewritten...
         repo.upsert_documents(db, ITEMS)
-        assert repo.count_pending_embeddings(db) == 0
+        assert repo.count_pending_embeddings(db, model=MODEL) == 0
         # ...and a row whose updated_at moved without a text change (e.g. only
         # extra_data changed) matches its hash: no endpoint call.
         db.execute(text("UPDATE search_documents SET updated_at = clock_timestamp()"))
@@ -178,7 +179,7 @@ def test_unchanged_documents_are_not_re_embedded(pgv):
     worker.run_until_idle()
     assert embedder.stats.texts == texts_after_backfill + 1  # only the edited document
     with factory() as db:
-        assert repo.count_pending_embeddings(db) == 0
+        assert repo.count_pending_embeddings(db, model=MODEL) == 0
 
 
 def test_backfill_is_resumable_after_an_endpoint_failure(pgv):
@@ -187,12 +188,12 @@ def test_backfill_is_resumable_after_an_endpoint_failure(pgv):
     with pytest.raises(RuntimeError, match="unavailable"):
         _worker(factory, engine, flaky, batch_size=4).run_until_idle()
     with factory() as db:
-        assert repo.count_pending_embeddings(db) == len(ITEMS) - 4   # first batch kept
+        assert repo.count_pending_embeddings(db, model=MODEL) == len(ITEMS) - 4   # first batch kept
     resumed = ConceptEmbedder()
     _worker(factory, engine, resumed, batch_size=4).run_until_idle()
     assert resumed.stats.texts == len(ITEMS) - 4                     # only the remainder
     with factory() as db:
-        assert repo.count_pending_embeddings(db) == 0
+        assert repo.count_pending_embeddings(db, model=MODEL) == 0
 
 
 def test_vector_rank_applies_filters_permissions_and_disabled_types(pgv):
@@ -227,7 +228,7 @@ def test_backend_embeds_in_the_background_and_degrades_when_the_endpoint_fails(p
         deadline = time.monotonic() + 20
         while time.monotonic() < deadline:
             with factory() as db:
-                if not repo.count_pending_embeddings(db):
+                if not repo.count_pending_embeddings(db, model=MODEL):
                     break
             time.sleep(0.2)
         assert "product::77" in _ids(
@@ -242,9 +243,9 @@ def test_backend_embeds_in_the_background_and_degrades_when_the_endpoint_fails(p
         backend.embedding_worker.stop(timeout=5)
 
 
-def _pending(factory):
+def _pending(factory, model=MODEL):
     with factory() as db:
-        return repo.count_pending_embeddings(db)
+        return repo.count_pending_embeddings(db, model=model)
 
 
 def test_writes_dont_wait_on_the_endpoint_and_edits_made_meanwhile_are_re_embedded(pgv):
@@ -310,12 +311,44 @@ def test_a_re_created_embedding_column_is_re_embedded(pgv):
 
 
 def test_switching_the_model_re_embeds_everything(pgv):
+    """Same vector size, other model: every row is pending again with no edit at all
+    (the queue is keyed on the model, not only on timestamps; #1096 review of 15 Dec)."""
     factory, engine = pgv
     _worker(factory, engine, ConceptEmbedder(endpoint="model-a")).run_until_idle()
-    with factory() as db:  # e.g. a later edit pass; the hash no longer matches the new model
-        db.execute(text("UPDATE search_documents SET updated_at = clock_timestamp()"))
-    stats = _worker(factory, engine, ConceptEmbedder(endpoint="model-b")).run_until_idle()
+    assert _pending(factory, "model-a") == 0
+    assert _pending(factory, "model-b") == len(ITEMS)
+    model_b = ConceptEmbedder(endpoint="model-b")
+    stats = _worker(factory, engine, model_b).run_until_idle()
     assert stats["embedded"] == len(ITEMS) and stats["unchanged"] == 0
+    assert model_b.stats.texts == len(ITEMS)
+    assert _pending(factory, "model-b") == 0
+    with factory() as db:
+        models = db.execute(text("SELECT DISTINCT embedding_model FROM search_documents")).all()
+    assert [m for (m,) in models] == ["model-b"]
+
+
+def test_a_switch_also_retries_rows_set_aside_under_the_old_model(pgv):
+    factory, engine = pgv
+    poison = _set_description(factory, 0, "POISON " * 50)
+    _worker(factory, engine, ConceptEmbedder(endpoint="model-a", reject="POISON"),
+            batch_size=len(ITEMS)).run_until_idle()
+    assert _pending(factory, "model-a") == 0         # rejected, and stays out for model-a
+    stats = _worker(factory, engine, ConceptEmbedder(endpoint="model-b"),
+                    batch_size=len(ITEMS)).run_until_idle()
+    assert stats["embedded"] == len(ITEMS) and stats["rejected"] == 0
+    assert not _embedding_state(factory, poison.id).no_vector
+
+
+def test_rows_embedded_before_the_model_column_are_checked_once_without_endpoint_calls(pgv):
+    factory, engine = pgv
+    _worker(factory, engine).run_until_idle()
+    with factory() as db:                            # as right after the upgrade adds the column
+        db.execute(text("UPDATE search_documents SET embedding_model = NULL"))
+    assert _pending(factory) == len(ITEMS)
+    embedder = ConceptEmbedder()
+    stats = _worker(factory, engine, embedder).run_until_idle()
+    assert stats["unchanged"] == len(ITEMS) and embedder.stats.calls == 0
+    assert _pending(factory) == 0
 
 
 def test_filtered_semantic_query_isnt_starved_by_the_ann_candidate_limit(pgv):
@@ -334,6 +367,37 @@ def test_filtered_semantic_query_isnt_starved_by_the_ann_candidate_limit(pgv):
     _worker(factory, engine, embedder, batch_size=100).run_until_idle()
     teams = _rank(factory, engine, embedder, "client attrition", type_filter="team")
     assert "team::9" in _ids(teams)
+
+
+def test_by_id_read_rules_apply_before_the_top_n(pgv):
+    """Documents the caller can't read must not take top-N slots (#1096 review of 15 Dec):
+    300 closer neighbours the caller may not read, one readable product further away."""
+    factory, engine = pgv
+    with factory() as db:
+        repo.upsert_documents(db, [
+            SearchIndexItem(id=f"product::churn{n}", type="data-product",
+                            feature_id="data-products", title=f"Client Attrition {n}",
+                            description="client attrition", link="/", tags=[],
+                            extra_data={})
+            for n in range(300)
+        ])
+    embedder = ConceptEmbedder()
+    _worker(factory, engine, embedder, batch_size=100).run_until_idle()
+    rules = {"data-product": ["product::1"]}
+    ranked = _rank(factory, engine, embedder, "client attrition", limit=3,
+                   type_filter="data-product", allowed_ids_by_type=rules)
+    assert _ids(ranked) == ["product::1"]
+    unrestricted = _rank(factory, engine, embedder, "client attrition", limit=3,
+                         type_filter="data-product")
+    assert "product::1" not in _ids(unrestricted)       # the rule is what made room for it
+
+    backend = PostgresBackend(factory, config_provider=_config, embedder=embedder)
+    backend.engine = engine
+    backend._query_vectors = QueryEmbeddingCache(embedder)
+    via_backend = backend.vector_rank("client attrition", type_filter="data-product",
+                                      allowed_features=ALL_FEATURES,
+                                      allowed_ids_by_type=rules, limit=3)
+    assert _ids(via_backend) == ["product::1"]
 
 
 def test_filtered_semantic_queries_widen_the_hnsw_scan(pgv):
@@ -358,7 +422,7 @@ def test_full_rebuild_keeps_embeddings(pgv):
     _worker(factory, engine).run_until_idle()
     with factory() as db:
         repo.replace_all(db, ITEMS[1:])
-        assert repo.count_pending_embeddings(db) == 0
+        assert repo.count_pending_embeddings(db, model=MODEL) == 0
         embedded = db.execute(text(
             "SELECT count(*) FROM search_documents WHERE embedding IS NOT NULL")).scalar()
         assert embedded == len(ITEMS) - 1
@@ -467,6 +531,146 @@ def test_a_4xx_is_set_aside_at_once_without_retry_or_backoff(pgv):
     assert sleeps == []
     state = _embedding_state(factory, poison.id)
     assert state.no_vector and state.attempts == 0 and state.error is None
+
+
+class _StatusError(Exception):
+    def __init__(self, status):
+        super().__init__(f"HTTP {status}")
+        self.status_code = status
+
+
+class _Down(ConceptEmbedder):
+    """Every call fails with ``status`` while ``down`` (None: a transport error)."""
+
+    def __init__(self, status, **kw):
+        super().__init__(**kw)
+        self.status = status
+        self.down = True
+
+    def embed(self, texts):
+        if self.down:
+            self.stats.add(calls=1, errors=1)
+            raise _StatusError(self.status) if self.status else ConnectionError("reset")
+        return super().embed(texts)
+
+
+@pytest.mark.parametrize("n_edited", [1, 2])
+@pytest.mark.parametrize("status", [500, 503, None])
+def test_a_small_batch_during_an_outage_stays_pending(pgv, n_edited, status):
+    """One or two edits while the endpoint is down: the usual case. The guard used to
+    need three failures in a row, so these were stored as skipped (#1096 review)."""
+    factory, engine = pgv
+    _worker(factory, engine).run_until_idle()
+    edited = [_set_description(factory, i, f"Revenue by store {i}") for i in range(n_edited)]
+    embedder = _Down(status)
+    worker = _worker(factory, engine, embedder, batch_size=len(ITEMS))
+    with pytest.raises(RuntimeError, match="unavailable"):
+        worker.run_batch()
+    assert worker.stats()["skipped"] == 0
+    assert _pending(factory) == n_edited
+    for row in edited:
+        state = _embedding_state(factory, row.id)
+        assert state.attempts == 0 and state.error is None
+    embedder.down = False                              # the endpoint is back
+    assert worker.run_until_idle()["embedded"] == n_edited
+    assert _pending(factory) == 0
+
+
+@pytest.mark.parametrize("status", [401, 403, 404, 408, 409, 423, 429])
+def test_auth_and_rate_limit_errors_defer_the_batch_without_row_attempts(pgv, status):
+    factory, engine = pgv
+    sleeps = []
+    embedder = _Down(status)
+    worker = _worker(factory, engine, embedder, batch_size=len(ITEMS), sleep=sleeps.append)
+    with pytest.raises(RuntimeError, match=f"HTTP {status}"):
+        worker.run_batch()
+    assert embedder.stats.calls == 1                  # the batch call only: no per-row tries
+    assert sleeps == []
+    assert worker.stats()["skipped"] == 0 and worker.stats()["rejected"] == 0
+    assert _pending(factory) == len(ITEMS)
+
+
+def test_a_429_on_a_single_row_stops_the_rest_of_the_batch(pgv):
+    """The batch fails on one text (500), then the endpoint starts rate limiting."""
+    factory, engine = pgv
+    _set_description(factory, 0, "BROKEN Customer churn")
+
+    class _ThenLimited(_BrokenFor):
+        def embed(self, texts):
+            if self.stats.calls >= 1:
+                self.stats.add(calls=1, errors=1)
+                raise _StatusError(429)
+            return super().embed(texts)
+
+    embedder = _ThenLimited("BROKEN")
+    worker = _worker(factory, engine, embedder, batch_size=len(ITEMS))
+    with pytest.raises(RuntimeError, match="HTTP 429"):
+        worker.run_batch()
+    assert embedder.stats.calls == 2                  # batch call, then one row's 429
+    assert worker.stats()["skipped"] == 0
+    assert _pending(factory) == len(ITEMS)
+
+
+def test_one_bad_row_alone_in_its_batch_is_still_skipped_when_the_endpoint_is_up(pgv):
+    """The probe tells "this text fails" from "the endpoint is down"."""
+    factory, engine = pgv
+    _worker(factory, engine).run_until_idle()
+    bad = _set_description(factory, 1, "BROKEN Revenue and income by store")
+    embedder = _BrokenFor("BROKEN")
+    stats = _worker(factory, engine, embedder, batch_size=len(ITEMS)).run_until_idle()
+    assert stats["skipped"] == 1
+    assert embedder.alone_calls == 4                  # the one-row batch call + 3 attempts
+    assert _embedding_state(factory, bad.id).error == "ServerError"
+    assert _pending(factory) == 0
+
+
+def test_a_skipped_row_whose_text_is_unchanged_is_not_sent_again(pgv):
+    """Only the link changed: updated_at moves, the embedding text doesn't (Isaac)."""
+    factory, engine = pgv
+    bad = _set_description(factory, 1, "BROKEN Revenue and income by store")
+    embedder = _BrokenFor("BROKEN")
+    worker = _worker(factory, engine, embedder, batch_size=len(ITEMS))
+    worker.run_until_idle()
+    calls = embedder.stats.calls
+    with factory() as db:
+        repo.upsert_documents(db, [bad.model_copy(update={"link": "/elsewhere"})])
+    assert _pending(factory) == 1
+    worker.run_until_idle()
+    assert embedder.stats.calls == calls             # no endpoint call for the same text
+    state = _embedding_state(factory, bad.id)
+    assert state.error == "ServerError" and state.attempts == 3
+    assert _pending(factory) == 0
+
+
+class _NanFor(ConceptEmbedder):
+    def embed(self, texts):
+        out = super().embed(texts)
+        return [[float("nan")] * DIM if "NAN" in t else v for t, v in zip(texts, out)]
+
+
+def test_a_non_finite_vector_is_one_rows_failure_not_a_stuck_batch(pgv):
+    factory, engine = pgv
+    bad = _set_description(factory, 0, "NAN Customer churn")
+    stats = _worker(factory, engine, _NanFor(), batch_size=len(ITEMS)).run_until_idle()
+    assert stats["embedded"] == len(ITEMS) - 1 and stats["skipped"] == 1
+    assert _embedding_state(factory, bad.id).error == "RuntimeError"
+    assert _pending(factory) == 0
+
+
+def test_stopping_mid_retry_leaves_the_row_pending(pgv):
+    """After stop() the backoff no longer waits; the attempts must not burn at once (Isaac)."""
+    factory, engine = pgv
+    _worker(factory, engine).run_until_idle()
+    row = _set_description(factory, 1, "BROKEN Revenue and income by store")
+    embedder = _BrokenFor("BROKEN")
+    worker = _worker(factory, engine, embedder, batch_size=len(ITEMS))
+    worker._stop.set()                                  # as if shutdown began during the call
+    with pytest.raises(RuntimeError, match="stopping"):
+        worker.run_batch()
+    assert embedder.alone_calls == 2                    # the batch call and one attempt
+    state = _embedding_state(factory, row.id)
+    assert state.error is None and state.attempts == 0
+    assert _pending(factory) == 1
 
 
 class _ResizedAfter(ConceptEmbedder):

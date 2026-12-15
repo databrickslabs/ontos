@@ -267,6 +267,16 @@ class PostgresBackend(SearchBackend):
             PostgresBackend._prepared_engines[key] = self.engine
             self._prepared = True
 
+    @classmethod
+    def stop_embedding_workers(cls, timeout: float = 10.0) -> None:
+        """Stop every embedding worker of this process (shutdown). Also the ones of a
+        backend that is no longer active, e.g. after a fallback to memory search."""
+        with cls._prepare_lock:
+            workers = list(cls._embedding_workers.values())
+            cls._embedding_workers.clear()
+        for worker in workers:
+            worker.stop(timeout=timeout)
+
     def _maybe_start_embeddings(self) -> None:
         """Semantic search runs only with an embedder (SEARCH_EMBEDDING_ENDPOINT set) and
         a vector column on the engine; otherwise there is no worker and no vectors."""
@@ -282,6 +292,11 @@ class PostgresBackend(SearchBackend):
         # SearchManager); replicas share the work via SKIP LOCKED.
         with PostgresBackend._prepare_lock:
             worker = PostgresBackend._embedding_workers.get(self._session_factory)
+            if worker is not None and not worker.serves(self.engine, self._embedder):
+                # Another engine (e.g. pg -> lakebase after a re-probe) or embedder:
+                # the old worker would write with the wrong index type or model.
+                worker.stop(timeout=10)
+                worker = None
             if worker is None:
                 worker = EmbeddingWorker(
                     self._session_factory, self.engine, self._embedder,
@@ -301,6 +316,7 @@ class PostgresBackend(SearchBackend):
         return self._query_vectors is not None
 
     def vector_rank(self, query, *, type_filter=None, filters=None, allowed_features,
+                    allowed_ids_by_type=None, types=None,
                     limit=100) -> List[Tuple[str, float]]:
         """Semantic ranked list (``[]`` when semantic search is off or fails); input
         for hybrid fusion (#1061). The query is embedded once and cached briefly."""
@@ -313,7 +329,8 @@ class PostgresBackend(SearchBackend):
             with self._session_factory() as db:
                 return search_repository.vector_rank(
                     db, qvec, config=self._config(), engine=self.engine, type_filter=type_filter,
-                    filters=filters, allowed_features=allowed_features, limit=limit,
+                    filters=filters, allowed_features=allowed_features,
+                    allowed_ids_by_type=allowed_ids_by_type, types=types, limit=limit,
                 )
         except Exception as e:
             logger.warning(f"Semantic ranking unavailable: {e}")

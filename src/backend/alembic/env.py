@@ -72,7 +72,7 @@ if ALEMBIC_DB_PASSWORD:
 # search_documents columns the app adds at runtime when semantic search is on
 # (they need pgvector); autogenerate must never propose dropping them.
 _RUNTIME_COLUMNS = {("search_documents", c) for c in (
-    "embedding", "embedding_hash", "embedded_at", "embedding_claimed_at",
+    "embedding", "embedding_hash", "embedded_at", "embedding_claimed_at", "embedding_model",
 )}
 # search_documents tsvector columns managed by DDL, not the ORM model: search_tsv
 # (generated, n1) and the per-field title_tsv/description_tsv/aux_tsv (n2).

@@ -61,7 +61,7 @@ def rm(policies):
 def _activate(policies, db, kind, row):
     policies.change_status(db, kind, row.id, "under_review", AUTHOR)
     policies.change_status(db, kind, row.id, "approved", APPROVER)
-    return policies.change_status(db, kind, row.id, "active", AUTHOR)
+    return policies.change_status(db, kind, row.id, "active", APPROVER)
 
 
 def _policy(policies, db, rules, name):
@@ -107,7 +107,7 @@ def test_overlapping_targets_of_one_system_cannot_both_be_active(policies, db_se
     policies.change_status(db_session, KIND_TARGET, clash.id, "under_review", AUTHOR)
     policies.change_status(db_session, KIND_TARGET, clash.id, "approved", APPROVER)
     with pytest.raises(AccessPolicyError) as e:
-        policies.change_status(db_session, KIND_TARGET, clash.id, "active", AUTHOR)
+        policies.change_status(db_session, KIND_TARGET, clash.id, "active", APPROVER)
     assert "overlaps" in str(e.value)
 
 

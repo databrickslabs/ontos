@@ -51,6 +51,47 @@ def test_group_refinement_compiles_to_groups_without_directory():
     assert {e.principal for e in plan.entitlements} == {"group:g1", "group:g2"}
 
 
+ANALYST_REFINEMENT = [{"leftOperand": "ontos:businessRole", "operator": "eq", "rightOperand": "Analyst"}]
+GAP_MEMBERS = ["ana@example.com", "bob@example.com", "carl@example.com"]
+
+
+def _gap_directory():
+    # carl has no businessRole at all: the refinement can't be decided for him.
+    return [("ana@example.com", {"ontos:businessRole": ["Analyst"]}),
+            ("bob@example.com", {"ontos:businessRole": ["Steward"]}),
+            ("carl@example.com", {})]
+
+
+def test_refined_prohibition_denies_directory_user_missing_the_attribute():
+    plan = _compile(_policy({
+        "permission": [{"target": "uc:main.sales", "action": "read", "assignee": {"members": GAP_MEMBERS}}],
+        "prohibition": [{"target": "uc:main.sales", "action": "read",
+                         "assignee": {"members": GAP_MEMBERS, "refinement": ANALYST_REFINEMENT}}]}),
+        directory=_gap_directory)
+    assert {e.principal for e in plan.entitlements} == {"user:bob@example.com"}  # ana matches, carl is denied, bob stays out
+    assert not plan.has_errors
+    assert any(i.code == "prohibition_missing_operand" and "ontos:businessRole" in i.message
+               and "carl@example.com" in i.message for i in plan.issues)
+
+
+def test_directory_only_refined_prohibition_denies_user_missing_the_attribute():
+    plan = _compile(_policy({
+        "permission": [{"target": "uc:main.sales", "action": "read", "assignee": {"members": GAP_MEMBERS}}],
+        "prohibition": [{"target": "uc:main.sales", "action": "read",
+                         "assignee": {"refinement": ANALYST_REFINEMENT}}]}),
+        directory=_gap_directory)
+    assert {e.principal for e in plan.entitlements} == {"user:bob@example.com"}
+    assert any(i.code == "prohibition_missing_operand" and "ontos:businessRole" in i.message for i in plan.issues)
+
+
+def test_refined_permission_does_not_grant_directory_user_missing_the_attribute():
+    plan = _compile(_policy({
+        "permission": [{"target": "uc:main.sales", "action": "read",
+                        "assignee": {"members": GAP_MEMBERS, "refinement": ANALYST_REFINEMENT}}]}),
+        directory=_gap_directory)
+    assert {e.principal for e in plan.entitlements} == {"user:ana@example.com"}  # carl (missing) is not granted
+
+
 def test_no_assignee_and_empty_audience_grant_nothing():
     audiences = {AUD: odrl.CollectionDef(AUD, "Empty")}
     plan = _compile(_policy({"permission": [

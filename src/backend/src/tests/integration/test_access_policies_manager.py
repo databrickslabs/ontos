@@ -146,10 +146,14 @@ def test_check_access_with_dynamic_audience_and_business_roles(mgr, db_session: 
         "permission": [{"target": "uc:main.sales", "action": "read", "assignee": aud.uid}],
         "prohibition": [{"target": col.uid, "action": "use", "assignee": aud.uid}],
     }))
-    ok = mgr.check_access(db_session, CheckAccessRequest(principal="ana@example.com", action="read", asset="uc:main.sales.orders"))
+    ok = mgr.check_access(db_session, CheckAccessRequest(principal="ana@example.com", action="read", asset="uc:main.sales.orders",
+                                                         asset_attributes={"ontos:classification": "public"}))
     assert ok["verdict"] == "allow" and ok["resolved_principal_attributes"] == {"ontos:businessRole": ["Analyst"]}
+    unclassified = mgr.check_access(db_session, CheckAccessRequest(principal="ana@example.com", action="read", asset="uc:main.sales.orders"))
+    assert unclassified["verdict"] == "deny" and unclassified["missing_operands"] == ["ontos:classification"]
+    # A role-less user is inside the refined audience, so its prohibition applies (rule 7); the grant still doesn't.
     other = mgr.check_access(db_session, CheckAccessRequest(principal="bob@example.com", action="read", asset="uc:main.sales.orders"))
-    assert other["verdict"] == "not_applicable"
+    assert other["verdict"] == "deny" and "ontos:businessRole" in other["missing_operands"]
     restricted = mgr.check_access(db_session, CheckAccessRequest(
         principal="ana@example.com", action="read", asset="uc:main.sales.orders",
         asset_attributes={"ontos:classification": "restricted"}))
@@ -462,6 +466,19 @@ def test_check_access_reports_the_missing_operand_of_a_prohibition(mgr, db_sessi
     assert decision["verdict"] == "deny"
     assert decision["missing_operands"] == ["purpose"]
     assert decision["matches"][0]["missing_operands"] == ["purpose"]
+
+
+def test_missing_operand_deny_says_what_is_required_in_rest_and_mcp(mgr, db_session: Session):
+    _activate(mgr, db_session, KIND_POLICY, _policy(mgr, db_session, {"prohibition": [{
+        "assignee": "everyone", "target": "uc:main.sales", "action": "read",
+        "constraint": [{"leftOperand": "purpose", "operator": "eq", "rightOperand": "analytics"}]}]}))
+    decision = _check(mgr, db_session)
+    assert decision["verdict"] == "deny"
+    assert any("purpose required" in line for line in decision["explanation"])
+    ctx = ToolContext(db=db_session, settings=MagicMock(), caller=ToolCaller(email=USER, auth_path="test"))
+    result = asyncio.run(CheckAccessTool().execute(ctx, principal="x@example.com", action="read", asset="uc:main.sales"))
+    assert result.success is True and result.data["verdict"] == "deny"
+    assert any("purpose required" in line for line in result.data["explanation"])
 
 
 def test_what_if_resolves_a_draft_parent_so_its_prohibition_applies(mgr, db_session: Session):

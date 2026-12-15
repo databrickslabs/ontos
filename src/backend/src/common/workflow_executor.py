@@ -2905,7 +2905,24 @@ class CreateAssetReviewStepHandler(StepHandler):
                 logger.warning(f"Role not found: {role_identifier}")
                 return None
             
-            if not role.assigned_groups:
+            # Both columns hold JSON lists of strings: iterating the raw text would
+            # look up one group per character and never find a member
+            def _names(raw: Any) -> List[str]:
+                if isinstance(raw, str):
+                    try:
+                        raw = json.loads(raw or '[]')
+                    except (TypeError, ValueError):
+                        return []
+                return [str(n) for n in (raw or []) if n]
+
+            excluded = (exclude or '').lower()
+            # A user assigned to the role directly is a member too
+            for email in _names(getattr(role, 'assigned_users', None)):
+                if '@' in email and email.lower() != excluded:
+                    return email
+
+            group_names = _names(role.assigned_groups)
+            if not group_names:
                 logger.warning(f"Role {role.name} has no assigned groups")
                 return None
             
@@ -2914,7 +2931,7 @@ class CreateAssetReviewStepHandler(StepHandler):
                 from src.common.workspace_client import get_workspace_client
                 ws = get_workspace_client()
                 
-                for group_name in role.assigned_groups:
+                for group_name in group_names:
                     # List group members
                     members = list(ws.groups.list(filter=f'displayName eq "{group_name}"'))
                     if members:

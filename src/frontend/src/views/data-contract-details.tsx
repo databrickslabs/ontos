@@ -1,4 +1,4 @@
-import { useEffect, useState, useCallback, useMemo } from 'react'
+import { useEffect, useState, useCallback, useMemo, useRef } from 'react'
 import { buildContractMetadataUpdate } from '@/lib/contract-metadata-payload'
 import { contractDomainErrorText } from '@/lib/contract-domain-error'
 import { useParams, useNavigate, useLocation } from 'react-router-dom'
@@ -42,6 +42,7 @@ import { usePermissions } from '@/stores/permissions-store'
 import { useUserStore } from '@/stores/user-store'
 import { FeatureAccessLevel } from '@/types/settings'
 import type { EntitySemanticLink } from '@/types/semantic-link'
+import { useEntitySemanticLinks } from '@/hooks/use-entity-semantic-links'
 import type { DataContract, SchemaObject, QualityRule, TeamMember, ServerConfig, SLARequirements } from '@/types/data-contract'
 import useBreadcrumbStore from '@/stores/breadcrumb-store'
 import { useJobCapabilitiesStore } from '@/stores/job-capabilities-store'
@@ -268,10 +269,23 @@ export default function DataContractDetails() {
   const [versioningAnalysis, setVersioningAnalysis] = useState<any>(null)
   const [versioningUserCanOverride, setVersioningUserCanOverride] = useState(false)
   const [pendingUpdate, setPendingUpdate] = useState<any>(null)
-  const [links, setLinks] = useState<EntitySemanticLink[]>([])
+  // Linked concepts (contract, schema and column level): read only with semantic-models
+  // Read-only, edited with Read/Write; without the read nothing is requested
+  const {
+    links, canRead: canReadConcepts, canWrite: canWriteConcepts, reload: reloadLinks,
+  } = useEntitySemanticLinks('data_contract', contractId)
   const [selectedSchemaIndex, setSelectedSchemaIndex] = useState(0)
   const [schemaLinks, setSchemaLinks] = useState<Record<string, EntitySemanticLink[]>>({})
   const [propertyLinks, setPropertyLinks] = useState<Record<string, EntitySemanticLink[]>>({})
+  // The contract last read, so fetchDetails knows a refresh from the first read
+  const contractReadFor = useRef<string | null>(null)
+  // Without the read, no schema or column links from before stay on the page
+  useEffect(() => {
+    if (!canReadConcepts) {
+      setSchemaLinks({})
+      setPropertyLinks({})
+    }
+  }, [canReadConcepts])
 
   // Lazy-loaded schema properties with pagination
   const [schemaProperties, setSchemaProperties] = useState<Record<string, SchemaProperty[]>>({})
@@ -478,7 +492,7 @@ export default function DataContractDetails() {
   }
 
   const fetchSchemaSemanticLinks = useCallback(async (schemaName: string) => {
-    if (!contractId || !schemaName) return
+    if (!contractId || !schemaName || !canReadConcepts) return
     try {
       const schemaEntityId = `${contractId}#${schemaName}`
       const schemaLinksRes = await fetch(`/api/semantic-links/entity/data_contract_schema/${encodeURIComponent(schemaEntityId)}`)
@@ -489,13 +503,13 @@ export default function DataContractDetails() {
     } catch (e) {
       console.warn('Failed to fetch schema links for', schemaName, ':', e)
     }
-  }, [contractId])
+  }, [contractId, canReadConcepts])
 
   // Fetch column-level concept assignments for a schema in one call. Links are
   // stored with entity_id "{contractId}#{schema}#{property}"; we key state by
   // "{schema}#{property}" to match the column renderer (see propertyLinks use).
   const fetchPropertySemanticLinks = useCallback(async (schemaName: string) => {
-    if (!contractId || !schemaName) return
+    if (!contractId || !schemaName || !canReadConcepts) return
     try {
       const prefix = `${contractId}#${schemaName}#`
       const res = await fetch(`/api/semantic-links/entity-prefix/data_contract_property/${encodeURIComponent(prefix)}`)
@@ -524,7 +538,7 @@ export default function DataContractDetails() {
     } catch (e) {
       console.warn('Failed to fetch property links for', schemaName, ':', e)
     }
-  }, [contractId])
+  }, [contractId, canReadConcepts])
 
   const fetchSchemaProperties = useCallback(async (schemaName: string, page: number = 0) => {
     if (!contractId || !schemaName) return
@@ -575,10 +589,7 @@ export default function DataContractDetails() {
     setError(null)
     setDynamicTitle(t('common:actions.loading', 'Loading...'))
     try {
-      const [contractRes, linksRes] = await Promise.all([
-        fetch(`/api/data-contracts/${contractId}`),
-        fetch(`/api/semantic-links/entity/data_contract/${contractId}`)
-      ])
+      const contractRes = await fetch(`/api/data-contracts/${contractId}`)
 
       if (!contractRes.ok) throw new Error(t('data-contracts:detailsView.errors.loadContractFailed', 'Failed to load contract'))
       const contractData: DataContract = await contractRes.json()
@@ -592,6 +603,10 @@ export default function DataContractDetails() {
       })
       setContract(contractData)
       setDynamicTitle(contractData.name)
+      // The hook reads the links when the contract opens. A refresh reads them again,
+      // because a save can add links (authoritative definitions).
+      if (contractReadFor.current === contractId) await reloadLinks()
+      contractReadFor.current = contractId
 
       // Fetch team metadata (ODCS v3.1.0)
       try {
@@ -603,13 +618,6 @@ export default function DataContractDetails() {
           setTeamMetaDesc(tm?.description || '')
         }
       } catch { /* ignore */ }
-
-      if (linksRes.ok) {
-        const linksData = await linksRes.json()
-        setLinks(Array.isArray(linksData) ? linksData : [])
-      } else {
-        setLinks([])
-      }
 
       // Schema and property semantic links are now fetched on-demand
       // when the user selects a schema (see fetchSchemaSemanticLinks)
@@ -2067,14 +2075,16 @@ export default function DataContractDetails() {
                   )}
                 </div>
               </div>
-              <div className="flex-1 min-w-0">
-                <Label className="text-xs text-muted-foreground mb-1.5 block">{t('data-contracts:detailsView.metadata.linkedBusinessConcepts', 'Linked Business Concepts')}:</Label>
-                <LinkedConceptChips
-                  links={links}
-                  onRemove={canEditInPlace ? (id) => removeLink(id) : undefined}
-                  trailing={canEditInPlace ? <Button size="sm" variant="outline" onClick={() => setIriDialogOpen(true)} className="h-6 text-xs">{t('common:actions.add', 'Add')}</Button> : undefined}
-                />
-              </div>
+              {canReadConcepts && (
+                <div className="flex-1 min-w-0" data-testid="contract-linked-concepts">
+                  <Label className="text-xs text-muted-foreground mb-1.5 block">{t('data-contracts:detailsView.metadata.linkedBusinessConcepts', 'Linked Business Concepts')}:</Label>
+                  <LinkedConceptChips
+                    links={links}
+                    onRemove={canEditInPlace && canWriteConcepts ? (id) => removeLink(id) : undefined}
+                    trailing={canEditInPlace && canWriteConcepts ? <Button size="sm" variant="outline" onClick={() => setIriDialogOpen(true)} className="h-6 text-xs">{t('common:actions.add', 'Add')}</Button> : undefined}
+                  />
+                </div>
+              )}
             </div>
           </div>
         </CardContent>

@@ -4,6 +4,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 import json
+import os
 import re
 
 import yaml
@@ -35,6 +36,26 @@ LLM_INJECTION_CHECK_PROMPT_SECURE_DEFAULT = (
 # ENV value (besides LOCAL*) that allows the test-identity settings
 # (Settings.reject_test_identity_outside_dev)
 TEST_IDENTITY_ENV = 'DEV'
+
+# Variables the Databricks Apps runtime sets for a deployed app and a local run does not
+# (Settings.reject_local_env_on_databricks_app). DATABRICKS_APP_NAME is not one of them:
+# a local .env may set it, e.g. to reach the app's Lakebase instance.
+DATABRICKS_APP_RUNTIME_VARS = ('DATABRICKS_APP_PORT',)
+
+
+def running_on_databricks_app() -> Optional[str]:
+    """Name of the first Databricks Apps runtime variable set in the process environment.
+
+    Reads ``os.environ`` only, not the .env file: the runtime sets these in the
+    process environment, and a .env file is a local developer's configuration.
+
+    Returns:
+        The variable's name, or None when no runtime variable is set (a local run)
+    """
+    for name in DATABRICKS_APP_RUNTIME_VARS:
+        if os.environ.get(name, '').strip():
+            return name
+    return None
 
 
 class Settings(BaseSettings):
@@ -419,6 +440,36 @@ class Settings(BaseSettings):
                 f"are allowed only when ENV={TEST_IDENTITY_ENV} or starts with LOCAL."
             )
         return self
+
+    @model_validator(mode='after')
+    def reject_local_env_on_databricks_app(self) -> 'Settings':
+        """Refuse to start with ENV=LOCAL* on a deployed Databricks App.
+
+        ENV=LOCAL* runs every request as the local mock admin (no user token, no
+        forwarded-user headers needed), which is meant for a developer's machine
+        only. A process whose environment carries a Databricks Apps runtime variable
+        (DATABRICKS_APP_RUNTIME_VARS) is a deployed app, so it refuses to start.
+        A local run through an Apps runtime emulator (``databricks apps run-local``)
+        sets the same variable and is refused too; use ENV=DEV with
+        MOCK_USER_DETAILS or TEST_USER_TOKEN there. There is deliberately no
+        opt-out, since one would also work on a deployed app.
+        """
+        env = (self.ENV or '').strip().upper()
+        if not env.startswith("LOCAL"):
+            return self
+        runtime_var = running_on_databricks_app()
+        if runtime_var is None:
+            return self
+        logger.critical(
+            "ENV=%s on a deployed Databricks App (%s is set), refusing to start: "
+            "ENV=LOCAL runs every request as the local mock admin.",
+            env, runtime_var,
+        )
+        raise ValueError(
+            f"ENV={env} must not be used on a deployed Databricks App ({runtime_var} is "
+            "set): it runs every request as the local mock admin. Set ENV=PROD (or "
+            f"{TEST_IDENTITY_ENV} for a test deployment) in app.yaml."
+        )
 
     @model_validator(mode='after')
     def drop_short_demo_setup_token(self) -> 'Settings':

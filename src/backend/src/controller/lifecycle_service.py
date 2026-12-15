@@ -684,10 +684,11 @@ class LifecycleService:
         return out
 
     def first_stage_of_row(self, row: Any, entity_type: str, db: Optional[Session] = None) -> bool:
-        """Whether ``row`` is in its own group's first stage (a personal draft's). Through
-        ``db``, else the row's own session, so a custom group not cached yet is loaded
-        rather than judged as the default group."""
-        group = self.group_for(db if db is not None else row_session(row), entity_type, row)
+        """Whether ``row`` is in its own group's first stage (a personal draft's).
+
+        An unknown group reloads the groups through ``db``, else the row's own session.
+        """
+        group = self.group_for(db, entity_type, row)
         initial = group.initial
         return initial is not None and _normalized(getattr(row, 'status', None)) == initial.key
 

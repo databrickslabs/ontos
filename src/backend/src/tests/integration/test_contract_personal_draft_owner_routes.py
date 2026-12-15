@@ -83,12 +83,7 @@ def _stamped(db_session, status):
     """A contract the owner stamped, moved on to ``status`` without clearing the stamp
     (as change-status did before #1941)."""
     db_session.connection().begin_nested()
-    team = TeamDb(id=str(uuid.uuid4()), name=f"team-{uuid.uuid4().hex[:8]}",
-                  created_by=OWNER, updated_by=OWNER)
-    db_session.add(team)
-    db_session.flush()
-    db_session.add(TeamMemberDb(team_id=team.id, member_type="user",
-                                member_identifier=OWNER, added_by=OWNER))
+    team = _team_of_owner(db_session)
     row = DataContractDb(id=str(uuid.uuid4()), name="Stale", version="1.0.0", status=status,
                          draft_owner_id=OWNER, created_by=OWNER, owner_team_id=team.id)
     db_session.add(row)
@@ -96,8 +91,25 @@ def _stamped(db_session, status):
     return row.id
 
 
-def test_a_draft_moved_to_proposed_by_change_status_is_no_personal_draft(
-        as_user, db_session, parent):
+def _team_of_owner(db_session):
+    team = TeamDb(id=str(uuid.uuid4()), name=f"team-{uuid.uuid4().hex[:8]}",
+                  created_by=OWNER, updated_by=OWNER)
+    db_session.add(team)
+    db_session.flush()
+    db_session.add(TeamMemberDb(team_id=team.id, member_type="user",
+                                member_identifier=OWNER, added_by=OWNER))
+    return team
+
+
+def test_a_draft_moved_to_proposed_by_change_status_is_no_personal_draft(as_user, db_session):
+    """With or without #1941 (which clears the stamp on leaving draft), the owner of a
+    proposed contract sees no personal draft."""
+    db_session.connection().begin_nested()
+    parent = DataContractDb(id=str(uuid.uuid4()), name="Orders", version="1.0.0",
+                            status="active", owner_team_id=_team_of_owner(db_session).id,
+                            created_by=OWNER)
+    db_session.add(parent)
+    db_session.commit()
     client = as_user(OWNER, ["data-producers"])
     draft_id = client.post(f"/api/data-contracts/{parent.id}/clone-for-editing",
                            json={}).json()["id"]

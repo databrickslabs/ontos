@@ -851,5 +851,33 @@
       "retired": "Retirado",
       "noReason": "No se registró un motivo"
     }
+  },
+  "importItem": {
+    "import_failed": {
+      "DataProduct": "No se pudo importar este producto de datos. Los registros del servidor tienen los detalles.",
+      "DataContract": "No se pudo importar este contrato. Los registros del servidor tienen los detalles."
+    },
+    "wrong_entity_kind": {
+      "DataContract": "Omitido: es un contrato de datos ODCS, no un producto de datos. Impórtelo desde la página Contratos de datos.",
+      "DataProduct": "Omitido: es un producto de datos ODPS, no un contrato de datos. Impórtelo desde la página Productos de datos."
+    },
+    "not_recognized": {
+      "DataProduct": "Omitido: no es un producto de datos ODPS reconocible (se espera kind DataProduct o puertos de producto).",
+      "DataContract": "Omitido: no es un contrato de datos ODCS reconocible (se espera kind DataContract o un esquema de contrato)."
+    },
+    "file_empty": {
+      "DataProduct": "El archivo no contiene productos de datos.",
+      "DataContract": "El archivo no contiene contratos."
+    },
+    "duplicate_id": "Omitido: ya existe (mismo id).",
+    "id_not_adoptable": "Omitido: no se puede usar el id del archivo (lo impiden las opciones de importación o una entidad existente).",
+    "entity_not_mapping": "No importado: la entrada no es un objeto.",
+    "file_unparseable": "No se pudo analizar el archivo. Los registros del servidor tienen los detalles.",
+    "file_not_utf8": "El archivo no es texto UTF-8 válido (se espera un archivo ODCS .yaml, .yml o .json).",
+    "status": {
+      "created": "Creado",
+      "skipped": "Omitido",
+      "failed": "Fallido"
+    }
   }
 }

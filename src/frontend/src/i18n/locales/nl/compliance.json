@@ -210,7 +210,7 @@
   "runScoreCoverage": {
     "noScore": "Geen score",
     "coverage": "{{evaluated}} van {{total}} objecten geëvalueerd; de overige tellen niet mee in de score.",
-    "hiddenResults": "{{count}} resultaten gaan over Unity Catalog-objecten die u niet kunt lezen en worden daarom niet getoond."
+    "hiddenResults": "{{count}} resultaten gaan over objecten die u niet kunt lezen en worden daarom niet getoond."
   },
   "saveErrors": {
     "rule_trailing_input": "De regel bevat ongeldige invoer, vanaf regel {{line}}, kolom {{column}} ('{{text}}'). Alles vanaf dat punt zou worden genegeerd, waardoor de regel minder controleert dan er staat. Verwijder het of corrigeer de syntaxis.",

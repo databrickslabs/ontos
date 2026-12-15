@@ -48,6 +48,10 @@ STATUS_ACTIVE = "active"
 STATUS_NEEDS_REVIEW = "needs_review"
 STATUS_DEPRECATED = "deprecated"
 STATUS_RETIRED = "retired"
+# Which version of a parent family a child inherits from, first match wins. What-if tries drafts out, so it
+# prefers them; a live check uses only what is live (retired is never inherited).
+INHERIT_ORDER_LIVE = (STATUS_ACTIVE, STATUS_NEEDS_REVIEW, STATUS_DEPRECATED)
+INHERIT_ORDER_WHAT_IF = (STATUS_DRAFT, STATUS_UNDER_REVIEW, STATUS_APPROVED) + INHERIT_ORDER_LIVE
 
 # Allowed lifecycle transitions (same for all three kinds).
 TRANSITIONS: Dict[str, Tuple[str, ...]] = {
@@ -603,29 +607,40 @@ class AccessPoliciesManager:
                                           refinement=list(r.refinement or []))
         return out
 
-    def _policy_doc(self, db: Session, policy: AccessPolicyDb) -> Tuple[Dict[str, Any], List[str]]:
+    def _policy_doc(self, db: Session, policy: AccessPolicyDb, *, what_if: bool = False,
+                    viewer: Optional[str] = None, is_admin: bool = False) -> Tuple[Dict[str, Any], List[str]]:
         doc = {"uid": policy.uid, "name": f"{policy.name} v{policy.version}", "type": policy.policy_type,
                "conflict": policy.conflict, "profile": [odrl.ONTOS_PROFILE],
                "inheritFrom": policy.inherit_from or [], **(policy.body or {})}
         if not doc["inheritFrom"]:
             return doc, []
 
+        order = INHERIT_ORDER_WHAT_IF if what_if else INHERIT_ORDER_LIVE
+        rank = {status: i for i, status in enumerate(order)}
+
         def lookup(uid: str) -> Optional[Dict[str, Any]]:
-            # A parent that is active, under review or deprecated still passes its prohibitions on; only an
-            # active parent passes on permissions (rule 3).
-            parent = repo_for(KIND_POLICY).get_inheritable_by_uid(db, uid)
+            # The newest-ranked version of the parent family that the caller may see. A live parent (active,
+            # under review, deprecated) passes its prohibitions on; only an active one passes permissions (rule 3).
+            # What-if also resolves drafts, so a draft parent can be tried out.
+            visible = [v for v in repo_for(KIND_POLICY).get_family_by_uid(db, uid)
+                       if v.status in rank and self._visible(v, viewer, is_admin)]
+            parent = min(visible, key=lambda v: rank[v.status], default=None)
             if not parent:
                 return None
             body = dict(parent.body or {})
-            if parent.status != STATUS_ACTIVE:
+            if parent.status != STATUS_ACTIVE and not what_if:
                 body.pop("permission", None)
             return {"uid": parent.uid, "type": parent.policy_type, "conflict": parent.conflict,
                     "profile": [odrl.ONTOS_PROFILE], "inheritFrom": parent.inherit_from or [], **body}
         return odrl.resolve_inheritance(doc, lookup)
 
-    def _own_doc(self, db: Session, policy: AccessPolicyDb, *, what_if: bool = False) -> Tuple[Dict[str, Any], List[str]]:
-        """A live policy as evaluated: a needs_review one keeps its prohibitions but grants nothing."""
-        doc, errs = self._policy_doc(db, policy)
+    def _own_doc(self, db: Session, policy: AccessPolicyDb, *, what_if: bool = False,
+                 viewer: Optional[str] = None, is_admin: bool = True) -> Tuple[Dict[str, Any], List[str]]:
+        """A live policy as evaluated: a needs_review one keeps its prohibitions but grants nothing.
+
+        Live evaluation (compile and check_access) is system-wide, so visibility defaults to admin; it only
+        gates personal drafts, which live parents never are."""
+        doc, errs = self._policy_doc(db, policy, what_if=what_if, viewer=viewer, is_admin=is_admin)
         if not what_if and policy.status != STATUS_ACTIVE:
             doc.pop("permission", None)
         return doc, errs
@@ -666,7 +681,7 @@ class AccessPoliciesManager:
         warnings: List[str] = []
         unresolved: List[str] = []
         for p in policies:
-            doc, errs = self._own_doc(db, p, what_if=what_if)
+            doc, errs = self._own_doc(db, p, what_if=what_if, viewer=viewer, is_admin=is_admin)
             warnings.extend(f"{p.name}: {e}" for e in errs)
             # An inherited parent that can't be resolved at all fails closed: the child denies.
             unresolved.extend(f"{p.name}: {e}" for e in errs)

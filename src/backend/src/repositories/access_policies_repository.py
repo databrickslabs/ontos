@@ -44,13 +44,6 @@ class GovernedEntityRepository(CRUDBase[Any, Dict[str, Any], Dict[str, Any]]):
         stmt = select(self.model).where(self.model.uid == uid, self.model.status == "active")
         return db.execute(stmt).scalars().first()
 
-    def get_inheritable_by_uid(self, db: Session, uid: str) -> Optional[Any]:
-        """The version a child inherits from: active, else needs_review, else deprecated (retired is gone)."""
-        rank = {"active": 0, "needs_review": 1, "deprecated": 2}
-        stmt = select(self.model).where(self.model.uid == uid, self.model.status.in_(list(rank)))
-        rows = list(db.execute(stmt).scalars().all())
-        return min(rows, key=lambda r: rank[r.status], default=None)
-
 
 class AccessPolicyIndexRepository(CRUDBase[AccessPolicyIndexDb, Dict[str, Any], Dict[str, Any]]):
     def __init__(self):

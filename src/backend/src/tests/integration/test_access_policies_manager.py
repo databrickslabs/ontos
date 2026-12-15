@@ -25,7 +25,7 @@ from src.models.access_policies import (
     PolicyImportRequest,
 )
 from src.repositories.tags_repository import tag_namespace_repo
-from src.tools.access_policies import GetAccessPolicyTool, ListAccessPoliciesTool
+from src.tools.access_policies import CheckAccessTool, GetAccessPolicyTool, ListAccessPoliciesTool
 from src.tools.base import ToolCaller, ToolContext
 
 USER = "steward@example.com"
@@ -418,3 +418,40 @@ def test_check_access_reports_the_missing_operand_of_a_prohibition(mgr, db_sessi
     assert decision["verdict"] == "deny"
     assert decision["missing_operands"] == ["purpose"]
     assert decision["matches"][0]["missing_operands"] == ["purpose"]
+
+
+def test_what_if_resolves_a_draft_parent_so_its_prohibition_applies(mgr, db_session: Session):
+    parent = _policy(mgr, db_session, DENY_READ, name="Draft parent")
+    child = _policy(mgr, db_session, PERMIT_READ, name="Draft child", inherit_from=[parent.uid])
+    decision = mgr.check_access(db_session, CheckAccessRequest(principal="x@example.com", action="read",
+                                                               asset="uc:main.sales", policy_ids=[child.id]))
+    assert decision["verdict"] == "deny"
+    assert decision["unresolved_inheritance"] == []
+
+
+def test_active_check_still_fails_closed_on_a_draft_parent(mgr, db_session: Session):
+    parent = _policy(mgr, db_session, DENY_READ, name="Draft parent")
+    _activate(mgr, db_session, KIND_POLICY, _policy(mgr, db_session, PERMIT_READ, name="Child allow",
+                                                    inherit_from=[parent.uid]))
+    decision = _check(mgr, db_session)
+    assert decision["verdict"] == "deny"
+    assert len(decision["unresolved_inheritance"]) == 1
+
+
+def test_mcp_what_if_ignores_another_users_personal_draft(mgr, db_session: Session):
+    p = mgr.create(db_session, KIND_POLICY, AccessPolicyCreate(
+        name="Mine draft", personal_draft=True,
+        rules={"permission": [{"assignee": "everyone", "target": "uc:main.sales", "action": "read"}]}), USER)
+
+    def what_if(caller):
+        ctx = ToolContext(db=db_session, settings=MagicMock(), caller=caller)
+        result = asyncio.run(CheckAccessTool().execute(ctx, principal="x@example.com", action="read",
+                                                       asset="uc:main.sales", policy_ids=[p.id]))
+        assert result.success is True
+        return result.data
+
+    owner = ToolCaller(email=USER, auth_path="test")
+    other = ToolCaller(email="other@example.com", auth_path="test")
+    assert what_if(owner)["verdict"] == "allow"
+    hidden = what_if(other)
+    assert hidden["verdict"] == "not_applicable" and hidden["evaluated_policies"] == []

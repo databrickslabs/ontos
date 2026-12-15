@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { deleteOrThrow } from '@/lib/delete-or-throw';
 import { subscribeResponseErrorText } from '@/lib/subscribe-error';
 import { useParams, useNavigate, useLocation } from 'react-router-dom';
@@ -493,6 +493,8 @@ export default function DataProductDetails() {
   const {
     links, canRead: canReadConcepts, canWrite: canWriteConcepts, reload: reloadLinks,
   } = useEntitySemanticLinks('data_product', productId);
+  // The product last read, so fetchProductDetails knows a refresh from the first read
+  const productReadFor = useRef<string | null>(null);
   const [isCommentSidebarOpen, setIsCommentSidebarOpen] = useState(false);
   const [isRequestDialogOpen, setIsRequestDialogOpen] = useState(false);
   const [isVersioningDialogOpen, setIsVersioningDialogOpen] = useState(false);
@@ -650,6 +652,9 @@ export default function DataProductDetails() {
 
       const productData = checkApiResponse(productResp, 'Product Details');
       setProduct(productData);
+      // The hook reads the links when the product opens; a refresh reads them again
+      if (productReadFor.current === productId) await reloadLinks();
+      productReadFor.current = productId ?? null;
       setQualitySummary(qualityResp.data ?? null);
 
       // Fetch subscription status for current user

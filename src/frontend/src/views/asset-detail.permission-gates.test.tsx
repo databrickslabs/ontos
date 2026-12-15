@@ -4,7 +4,7 @@
  * drift assets Read/Write. A Data Consumer (none of them) got a 403 for each before.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { FeatureAccessLevel } from '@/types/settings';
 
@@ -104,7 +104,18 @@ describe('AssetDetailView permission gates', () => {
     perms.levels = { 'semantic-models': FeatureAccessLevel.READ_ONLY };
     renderPage();
     await waitFor(() => expect(urls()).toContain('/api/semantic-links/entity/asset/a1'));
+    const section = await screen.findByTestId('asset-linked-concepts');
+    expect(await within(section).findByText('Order')).toBeInTheDocument();
+    // Adding or removing a link needs Read/Write
+    expect(within(section).queryByRole('button')).not.toBeInTheDocument();
     expect(urls().some((u) => u.includes('/description/'))).toBe(false);
+  });
+
+  it('semantic-models Read/Write: the section offers Add', async () => {
+    perms.levels = { 'semantic-models': FeatureAccessLevel.READ_WRITE };
+    renderPage();
+    const section = await screen.findByTestId('asset-linked-concepts');
+    expect(await within(section).findByRole('button', { name: 'Add' })).toBeInTheDocument();
   });
 
   it('assets and semantic-models Read/Write: reads concepts, history and drift', async () => {

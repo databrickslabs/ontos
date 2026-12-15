@@ -125,9 +125,8 @@ export default function AssetDetailView() {
   const {
     links: semanticLinks, canWrite: canEditSemanticLinks, reload: reloadSemanticLinks,
   } = useEntitySemanticLinks('asset', assetId);
-  // fetchAsset reads the links again on a refresh without depending on their permission
-  const reloadSemanticLinksRef = useRef(reloadSemanticLinks);
-  reloadSemanticLinksRef.current = reloadSemanticLinks;
+  // The asset last read, so fetchAsset knows a refresh from the first read
+  const assetReadFor = useRef<string | null>(null);
   const [iriDialogOpen, setIriDialogOpen] = useState(false);
   const [isDescriptionResetOpen, setIsDescriptionResetOpen] = useState(false);
 
@@ -181,10 +180,14 @@ export default function AssetDetailView() {
       setError(null);
     }
     try {
-      // The first read of the links is the hook's; a refresh reads them again
-      if (background) void reloadSemanticLinksRef.current();
-      const assetRes = await apiGet<AssetRead>(`/api/assets/${assetId}`);
+      // The hook reads the links when the asset opens; a refresh reads them again
+      const refresh = assetReadFor.current === assetId;
+      const [assetRes] = await Promise.all([
+        apiGet<AssetRead>(`/api/assets/${assetId}`),
+        refresh ? reloadSemanticLinks() : Promise.resolve(),
+      ]);
       if (assetRes.error) throw new Error(assetRes.error);
+      assetReadFor.current = assetId;
       setAsset(assetRes.data ?? null);
     } catch (err: any) {
       if (background) {
@@ -195,7 +198,7 @@ export default function AssetDetailView() {
     } finally {
       if (!background) setLoading(false);
     }
-  }, [assetId, apiGet]);
+  }, [assetId, apiGet, reloadSemanticLinks]);
 
   useEffect(() => {
     fetchAsset();

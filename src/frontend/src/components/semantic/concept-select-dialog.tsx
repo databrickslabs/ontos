@@ -102,8 +102,14 @@ export default function ConceptSelectDialog({
 
   // The list is read only while the dialog is open: a closed dialog sits on detail pages
   // whose caller may not read concepts (semantic-models), and must not request them.
+  // Closing drops the list, so a reopened dialog never shows one for other props.
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen) {
+      setSuggested([]);
+      setOther([]);
+      setLoaded(false);
+      return;
+    }
     const run = async () => {
       const params = new URLSearchParams({
         q: q,

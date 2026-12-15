@@ -202,4 +202,17 @@ describe('ConceptSelectDialog scoped to one scheme', () => {
     await waitFor(() => expect(getMock).toHaveBeenCalledTimes(1));
     expect(getMock.mock.calls[0][0]).toMatch(/^\/api\/semantic-models\/concepts\?/);
   });
+
+  // #2061 review: closing drops the list, so a reopen with other props shows no old one
+  it('closing drops the list; reopening reads it again', async () => {
+    const { rerender } = render(<ConceptSelectDialog isOpen onOpenChange={vi.fn()} onSelect={vi.fn()} />);
+    await waitFor(() => expect(getMock).toHaveBeenCalledTimes(1));
+    rerender(<ConceptSelectDialog isOpen={false} onOpenChange={vi.fn()} onSelect={vi.fn()} />);
+    getMock.mockImplementation(() => new Promise(() => {}));
+    rerender(
+      <ConceptSelectDialog isOpen onOpenChange={vi.fn()} onSelect={vi.fn()} conceptTypes={['class']} />,
+    );
+    await waitFor(() => expect(getMock).toHaveBeenCalledTimes(2));
+    expect(screen.queryByText('Europe')).not.toBeInTheDocument();
+  });
 });

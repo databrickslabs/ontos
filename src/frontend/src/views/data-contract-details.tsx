@@ -1,4 +1,4 @@
-import { useEffect, useState, useCallback, useMemo } from 'react'
+import { useEffect, useState, useCallback, useMemo, useRef } from 'react'
 import { buildContractMetadataUpdate } from '@/lib/contract-metadata-payload'
 import { contractDomainErrorText } from '@/lib/contract-domain-error'
 import { useParams, useNavigate, useLocation } from 'react-router-dom'
@@ -277,6 +277,15 @@ export default function DataContractDetails() {
   const [selectedSchemaIndex, setSelectedSchemaIndex] = useState(0)
   const [schemaLinks, setSchemaLinks] = useState<Record<string, EntitySemanticLink[]>>({})
   const [propertyLinks, setPropertyLinks] = useState<Record<string, EntitySemanticLink[]>>({})
+  // The contract last read, so fetchDetails knows a refresh from the first read
+  const contractReadFor = useRef<string | null>(null)
+  // Without the read, no schema or column links from before stay on the page
+  useEffect(() => {
+    if (!canReadConcepts) {
+      setSchemaLinks({})
+      setPropertyLinks({})
+    }
+  }, [canReadConcepts])
 
   // Lazy-loaded schema properties with pagination
   const [schemaProperties, setSchemaProperties] = useState<Record<string, SchemaProperty[]>>({})
@@ -578,8 +587,6 @@ export default function DataContractDetails() {
     setDynamicTitle(t('common:actions.loading', 'Loading...'))
     try {
       const contractRes = await fetch(`/api/data-contracts/${contractId}`)
-      // A contract save can add links (authoritative definitions), so read them again too
-      void reloadLinks()
 
       if (!contractRes.ok) throw new Error(t('data-contracts:detailsView.errors.loadContractFailed', 'Failed to load contract'))
       const contractData: DataContract = await contractRes.json()
@@ -593,6 +600,10 @@ export default function DataContractDetails() {
       })
       setContract(contractData)
       setDynamicTitle(contractData.name)
+      // The hook reads the links when the contract opens. A refresh reads them again,
+      // because a save can add links (authoritative definitions).
+      if (contractReadFor.current === contractId) await reloadLinks()
+      contractReadFor.current = contractId
 
       // Fetch team metadata (ODCS v3.1.0)
       try {

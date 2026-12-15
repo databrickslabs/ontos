@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { renderHook, waitFor } from '@testing-library/react';
+import { act, renderHook, waitFor } from '@testing-library/react';
 import { FeatureAccessLevel } from '@/types/settings';
 
 // The linked concepts of an entity are read only when the caller holds semantic-models
@@ -92,5 +92,35 @@ describe('useEntitySemanticLinks', () => {
     rerender();
     await waitFor(() => expect(result.current.links).toEqual([]));
     expect(getMock).toHaveBeenCalledTimes(1);
+  });
+
+  // #2061 review: a reload held from before the permissions loaded must not clear the read
+  // the hook started once they had
+  it('a reload from an older render uses the current permission', async () => {
+    perms.isLoading = true;
+    perms.level = FeatureAccessLevel.READ_ONLY;
+    const { result, rerender } = renderHook(() => useEntitySemanticLinks('data_contract', 'c1'));
+    const staleReload = result.current.reload;
+    perms.isLoading = false;
+    rerender();
+    await waitFor(() => expect(result.current.links).toEqual([LINK]));
+    await act(async () => { await staleReload(); });
+    expect(result.current.links).toEqual([LINK]);
+    expect(getMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('another entity: its links replace the old ones, none shown meanwhile', async () => {
+    perms.level = FeatureAccessLevel.READ_ONLY;
+    let release: (v: unknown) => void = () => {};
+    const { result, rerender } = renderHook(({ id }) => useEntitySemanticLinks('asset', id), {
+      initialProps: { id: 'a1' },
+    });
+    await waitFor(() => expect(result.current.links).toEqual([LINK]));
+    getMock.mockImplementationOnce(() => new Promise((resolve) => { release = resolve; }));
+    rerender({ id: 'a2' });
+    await waitFor(() => expect(result.current.links).toEqual([]));
+    const other = { ...LINK, id: 'l2', entity_id: 'a2' };
+    await act(async () => { release({ data: [other] }); });
+    expect(result.current.links).toEqual([other]);
   });
 });

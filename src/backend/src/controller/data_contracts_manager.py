@@ -6093,10 +6093,15 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
             raise ValueError("This contract is not a personal draft")
         
         try:
+            # What the draft stores in the polymorphic tables (comments, tags,
+            # subscriptions, links, ...) goes with it, in the same transaction, as on
+            # a contract delete; a later contract with the same id starts clean (#1483)
+            entity_domain_repo.remove_all_for_entity(db, entity_type="data_contract", entity_id=draft_id)
+            remove_entity_data(db, entity_type="data_contract", entity_id=draft_id, user=current_user)
             # Delete the draft (cascade will handle child entities)
             db.delete(draft)
             db.commit()
-            
+
             logger.info(f"Personal draft {draft_id} discarded by {current_user}")
             return True
             

@@ -1,11 +1,12 @@
 """Remove (or move) what an entity stores in the polymorphic tables when it is deleted.
 
-This is the one cleanup path every delete shares (#1384, #1431, #1483). Rows keyed
+This is the one cleanup path the deletes share (#1384, #1431, #1483). Rows keyed
 by ``(entity_type, entity_id)`` have no foreign key to the entity, so each delete
 calls ``remove_entity_data`` (or ``remove_entities_data`` for many ids), inside
-the delete's transaction: product (and personal-draft discard), contract, domain
-(and its cascade-deleted children), asset, compliance policy, concept and
-collection. A new entity kind needs one call in its delete path.
+the delete's transaction: product and contract (and the personal-draft discard of
+either), domain (and its cascade-deleted children), asset, compliance policy,
+concept and collection. Not yet: teams, projects and review requests (a follow-up).
+A new entity kind needs one call in its delete path.
 
 What each table gets on delete:
 

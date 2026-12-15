@@ -72,9 +72,10 @@ These tables use an `entity_type` + `entity_id` pattern to link to any entity.
 
 ### On delete (one shared cleanup path, #1384 / #1431 / #1483)
 
-None of these tables has a foreign key to the entity, so every delete (product and
-personal-draft discard, contract, domain and its cascaded children, asset, compliance
-policy, concept, collection) calls `remove_entity_data` in
+None of these tables has a foreign key to the entity, so these deletes (product,
+contract, the personal-draft discard of both, domain and its cascaded children, asset,
+compliance policy, concept, collection; not teams, projects or review requests, see
+below) call `remove_entity_data` in
 `controller/entity_data_cleanup.py`, in the delete's transaction. What each table gets:
 
 | Decision | Tables |
@@ -86,6 +87,13 @@ policy, concept, collection) calls `remove_entity_data` in
 | **keep (history)** | `entity_change_log` (the delete entry carries the `removed` counts), `agreements` (signed agreements) |
 
 A concept migrated to another collection moves its rows (`move_entity_data`) instead.
+
+**Not covered yet** (follow-up for 1.3): deleting a **team** (`TeamsManager.delete_team`),
+a **project** (`ProjectsManager.delete_project`) or a **review request**
+(`DataAssetReviewManager.delete_review_request`) does not call `remove_entity_data`, so
+what is stored for them in these tables (comments, tags, subscriptions, notes, links, ...)
+stays, and a new one with the same id inherits it.
+
 A new kind adds one `remove_entity_data` call in its delete path; a new polymorphic
 table is added to `_TABLES` there (or listed above as kept).
 

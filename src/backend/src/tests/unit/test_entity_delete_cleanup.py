@@ -192,6 +192,33 @@ class TestDeletePaths:
 
         _assert_cleaned(db_session, "data_product", pid, shared_note, no_file_deletes)
 
+    def test_contract_draft_discard(self, db_session, shared_note, no_file_deletes):
+        """A discarded contract draft takes its rows along, as a contract delete does;
+        a contract created later with the same id starts with none of them."""
+        from src.db_models.domain_associations import EntityDomainAssociationDb
+
+        domain = data_domain_repo.create(db=db_session, obj_in=DataDomainCreate(name="Draft domain"))
+        cid = str(uuid.uuid4())
+        db_session.add(DataContractDb(id=cid, name="Draft", version="1.0.0", status="draft",
+                                      created_by="u", draft_owner_id="u"))
+        db_session.add(EntityDomainAssociationDb(domain_id=domain.id, entity_type="data_contract", entity_id=cid))
+        db_session.commit()
+        _seed(db_session, "data_contract", cid, str(shared_note.id))
+        assert _count(db_session, "data_contract", cid) == SEEDED
+
+        assert DataContractsManager(data_dir=Path("/tmp")).discard_personal_draft(db_session, cid, "u") is True
+
+        assert db_session.get(DataContractDb, cid) is None
+        _assert_cleaned(db_session, "data_contract", cid, shared_note, no_file_deletes)
+        assert db_session.query(EntityDomainAssociationDb).filter(
+            EntityDomainAssociationDb.entity_type == "data_contract",
+            EntityDomainAssociationDb.entity_id == cid,
+        ).count() == 0
+
+        db_session.add(DataContractDb(id=cid, name="Again", version="1.0.0", status="draft", created_by="v"))
+        db_session.commit()
+        assert _count(db_session, "data_contract", cid) == 0, "a new contract with the same id inherits nothing"
+
     def test_contract_delete(self, db_session, shared_note, no_file_deletes):
         cid = str(uuid.uuid4())
         db_session.add(DataContractDb(id=cid, name="C", version="1.0.0", status="draft", created_by="u"))

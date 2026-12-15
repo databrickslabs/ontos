@@ -7,7 +7,9 @@ from fastapi import APIRouter, FastAPI, HTTPException, Depends, Body, Query, Req
 from starlette.concurrency import run_in_threadpool
 
 from src.common.api_errors import CodedValueError, UserTokenRequiredError
-from src.common.dependencies import DBSessionDep, AuditManagerDep, AuditCurrentUserDep
+from src.common.dependencies import (
+    DBSessionDep, AuditManagerDep, AuditCurrentUserDep, CurrentUserDep,
+)
 from src.common.features import FeatureAccessLevel
 from src.common.authorization import PermissionChecker, user_has_feature_level
 from src.common.manager_dependencies import get_auth_manager
@@ -466,9 +468,12 @@ async def run_policy(
         details={'policy_id': policy_id, 'policy_name': policy.name, 'run_id': run.id}
     )
     
-    counts = await run_in_threadpool(
-        manager.viewer_run_counts, db, [run], viewer_read_checks(request),
-    )
+    def _counts():
+        return manager.viewer_run_counts(
+            db, [run], viewer_read_checks(request, db, current_user, auth_manager),
+        )
+
+    counts = await run_in_threadpool(_counts)
     return _run_payload(run, counts[run.id])
 
 
@@ -495,17 +500,23 @@ async def list_runs(
     policy_id: str,
     request: Request,
     db: DBSessionDep,
+    current_user: CurrentUserDep,
+    auth_manager: AuthorizationManager = Depends(get_auth_manager),
     _: bool = Depends(PermissionChecker(FEATURE_ID, FeatureAccessLevel.READ_ONLY)),
 ):
     policy = manager.get_policy(db, policy_id)
     if not policy:
         raise HTTPException(status_code=404, detail="Policy not found")
     runs = manager.list_runs(db, policy_id=policy_id, limit=50)
-    # Counts and scores over the results the viewer can read (their own token, one
-    # listing per schema for all the runs); off the event loop, as it lists UC
-    counts = await run_in_threadpool(
-        manager.viewer_run_counts, db, runs, viewer_read_checks(request),
-    )
+    # Counts and scores over the results the viewer can read (UC with their own
+    # token, one listing per schema for all the runs; app entities by their read
+    # rules); off the event loop, as it lists UC and resolves the viewer's permissions
+    def _counts():
+        return manager.viewer_run_counts(
+            db, runs, viewer_read_checks(request, db, current_user, auth_manager),
+        )
+
+    counts = await run_in_threadpool(_counts)
     return [_run_payload(r, counts[r.id]) for r in runs]
 
 
@@ -514,20 +525,24 @@ async def get_run_results(
     run_id: str,
     request: Request,
     db: DBSessionDep,
+    current_user: CurrentUserDep,
     only_failed: Optional[bool] = Query(default=False),
     offset: int = Query(default=0, ge=0),
     limit: int = Query(default=RESULTS_PAGE_SIZE, ge=1, le=RESULTS_PAGE_SIZE),
+    auth_manager: AuthorizationManager = Depends(get_auth_manager),
     _: bool = Depends(PermissionChecker(FEATURE_ID, FeatureAccessLevel.READ_ONLY)),
 ):
     run = db.get(ComplianceRunDb, run_id)
     if not run:
         raise HTTPException(status_code=404, detail="Run not found")
-    # Only the Unity Catalog objects the viewer can read, with their own token
-    # (a run reads as its starter or as the app), paged after that filter; the
-    # run's counts and score too. Off the event loop, as it lists UC
-    checks = viewer_read_checks(request)
+    # Only the results the viewer can read, paged after that filter, and the run's
+    # counts and score over them: Unity Catalog objects with their own token (a run
+    # reads as its starter or as the app), app entities by the read rule of their
+    # by-id route (compliance admins see them all; #1528, #1639). Off the event
+    # loop, as it lists UC and resolves the viewer's permissions
 
     def _read():
+        checks = viewer_read_checks(request, db, current_user, auth_manager)
         page = manager.viewer_results_page(
             db, run_id=run_id, checks=checks, only_failed=bool(only_failed),
             offset=offset, limit=limit,
@@ -556,7 +571,7 @@ async def get_run_results(
         'total': total,
         'offset': offset,
         'limit': limit,
-        # Results on objects the viewer can't read: counted, not listed
+        # Results on objects or entities the viewer can't read: counted, not listed
         'hidden_count': hidden,
     }
 

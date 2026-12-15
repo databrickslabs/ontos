@@ -851,18 +851,18 @@ class ComplianceManager:
         """Per run id: ``success``, ``failure`` and ``not_evaluated`` over the results
         the viewer can read (``checks``), and ``hidden``, how many they can't.
 
-        The stored counts less the hidden results: only results on Unity Catalog
-        objects are checked (app entities are visible to compliance readers), and
-        runs seeded without results keep their counts.
+        The stored counts less the hidden results (Unity Catalog objects the
+        viewer can't list, app entities they can't open, see
+        ``compliance_result_visibility``); runs seeded without results keep
+        their counts.
         """
-        from src.common.compliance_result_visibility import (
-            UC_RESULT_TYPES, hidden_result_tallies,
-        )
+        from src.common.compliance_result_visibility import hidden_result_tallies
 
         ids = [r.id for r in runs]
         not_evaluated = self.not_evaluated_counts(db, ids)
+        only, except_ = checks.hideable_types()
         hidden = hidden_result_tallies(
-            compliance_result_repo.typed_result_rows(db, ids, UC_RESULT_TYPES), checks,
+            compliance_result_repo.typed_result_rows(db, ids, only, except_), checks,
         )
         counts: Dict[str, Dict[str, int]] = {}
         for run in runs:
@@ -884,12 +884,12 @@ class ComplianceManager:
         Returns ``(page, total, hidden)``: ``total`` counts every visible result
         (all pages), ``hidden`` the results left out, both under ``only_failed``.
         """
-        from src.common.compliance_result_visibility import (
-            UC_RESULT_TYPES, hidden_result_tallies,
-        )
+        from src.common.compliance_result_visibility import hidden_result_tallies
 
+        # Also batches the app-entity checks of the rows ``iter_for_run`` reads below
+        only, except_ = checks.hideable_types()
         hidden_by_outcome = hidden_result_tallies(
-            compliance_result_repo.typed_result_rows(db, [run_id], UC_RESULT_TYPES), checks,
+            compliance_result_repo.typed_result_rows(db, [run_id], only, except_), checks,
         ).get(run_id, {})
         hidden = (hidden_by_outcome.get('failed', 0) if only_failed
                   else sum(hidden_by_outcome.values()))

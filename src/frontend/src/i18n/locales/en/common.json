@@ -851,5 +851,33 @@
       "retired": "Retired",
       "noReason": "No reason recorded"
     }
+  },
+  "importItem": {
+    "import_failed": {
+      "DataProduct": "Could not import this data product. The server logs have the details.",
+      "DataContract": "Could not import this contract. The server logs have the details."
+    },
+    "wrong_entity_kind": {
+      "DataContract": "Skipped: this is an ODCS Data Contract, not a Data Product. Import it from the Data Contracts page.",
+      "DataProduct": "Skipped: this is an ODPS Data Product, not a Data Contract. Import it from the Data Products page."
+    },
+    "not_recognized": {
+      "DataProduct": "Skipped: not a recognizable ODPS Data Product (expected kind: DataProduct or product ports).",
+      "DataContract": "Skipped: not a recognizable ODCS Data Contract (expected kind: DataContract or a contract schema)."
+    },
+    "file_empty": {
+      "DataProduct": "The file contains no data products.",
+      "DataContract": "The file contains no contracts."
+    },
+    "duplicate_id": "Skipped: already present (same id).",
+    "id_not_adoptable": "Skipped: the id in the file can't be used (the import options or an existing entity prevent it).",
+    "entity_not_mapping": "Not imported: the entry is not an object.",
+    "file_unparseable": "Could not parse the file. The server logs have the details.",
+    "file_not_utf8": "The file is not valid UTF-8 text (expected an ODCS .yaml, .yml or .json file).",
+    "status": {
+      "created": "Created",
+      "skipped": "Skipped",
+      "failed": "Failed"
+    }
   }
 }

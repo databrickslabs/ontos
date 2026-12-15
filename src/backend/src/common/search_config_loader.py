@@ -108,9 +108,30 @@ class SearchConfigLoader:
         # Return cached config if file hasn't changed
         if not force_reload and self._config is not None and not self._file_modified():
             return self._config
-        
+
+        last_good = self._config
+        try:
+            return self._load_from_disk()
+        except ValueError as e:
+            if force_reload or last_good is None:
+                raise
+            # A hot reload of a broken file (e.g. a hand edit) keeps serving the
+            # last good config instead of failing every search until it's fixed.
+            # The file's mtime is noted, so the next change is picked up again.
+            logger.error(
+                "Search config %s could not be reloaded (%s); keeping the last good config",
+                self.config_path, e,
+            )
+            try:
+                self._last_modified = os.path.getmtime(self.config_path)
+            except OSError:
+                pass
+            self._config = last_good
+            return last_good
+
+    def _load_from_disk(self) -> SearchConfig:
         logger.info(f"Loading search config from {self.config_path}")
-        
+
         try:
             if not self.config_path.exists():
                 logger.warning(f"Config file not found at {self.config_path}, using defaults")

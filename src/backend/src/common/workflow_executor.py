@@ -1363,8 +1363,8 @@ def _resolve_role_to_users(
 
     if role_spec == 'reviewer':
         # Reviewer chosen by the requester (e.g. concept submit-for-review puts
-        # it on entity_data.reviewer_email). Without one, fall back to the
-        # Admin role so the approval is never left without an approver.
+        # it on entity_data.reviewer_email). Without one, the fallback below,
+        # so the approval is never left without an approver.
         reviewer = context.entity.get('reviewer_email') if context.entity else None
         if reviewer:
             return [(reviewer, None)]

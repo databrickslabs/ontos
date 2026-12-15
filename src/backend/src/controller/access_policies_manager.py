@@ -176,8 +176,11 @@ class AccessPoliciesManager:
             return
         try:
             from src.controller.tags_manager import TagsManager
+            from src.models.tags import AssignedTagCreate
+            # The payload is dumped to dicts (create/update) and TagsManager expects AssignedTagCreate.
             TagsManager().set_tags_for_entity(
-                db, entity_id=entity_id, entity_type=self.spec(kind).entity_type, tags=list(tags), user_email=user,
+                db, entity_id=entity_id, entity_type=self.spec(kind).entity_type,
+                tags=[AssignedTagCreate.model_validate(t) for t in tags], user_email=user,
             )
         except Exception as e:  # pragma: no cover - tag write is best-effort
             logger.warning(f"Could not set tags for {kind} {entity_id}: {e}")

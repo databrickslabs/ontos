@@ -1,11 +1,13 @@
 """DB-backed tests for AccessPoliciesManager: lifecycle, versioning, references, evaluation."""
 import asyncio
+import uuid
 from unittest.mock import MagicMock
 
 import pytest
 from sqlalchemy.orm import Session
 
 from src.common.features import FeatureAccessLevel
+from src.db_models.tags import TagDb
 from src.controller.access_policies_manager import (
     KIND_ASSET_COLLECTION,
     KIND_AUDIENCE,
@@ -19,8 +21,10 @@ from src.models.access_policies import (
     AccessPolicyUpdate,
     CheckAccessRequest,
     CollectionCreate,
+    CollectionUpdate,
     PolicyImportRequest,
 )
+from src.repositories.tags_repository import tag_namespace_repo
 from src.tools.access_policies import GetAccessPolicyTool, ListAccessPoliciesTool
 from src.tools.base import ToolCaller, ToolContext
 
@@ -291,3 +295,36 @@ def test_mcp_policy_tools_hide_other_users_drafts(mgr, db_session: Session):
     assert run(GetAccessPolicyTool(), admin, policy_id=p.id).success is True
     assert p.id in listed(owner) and p.id in listed(admin)
     assert p.id not in listed(other) and p.id not in listed(None)
+
+
+# ------------------------------------------------------------------ tags
+
+@pytest.fixture
+def sensitivity_tag(db_session: Session):
+    namespace = tag_namespace_repo.get_or_create_default_namespace(db_session, user_email="admin@example.com")
+    tag = TagDb(name=f"sensitivity_{uuid.uuid4().hex[:8]}", namespace_id=namespace.id, status="active")
+    db_session.add(tag)
+    db_session.flush()
+    return tag
+
+
+@pytest.mark.parametrize("kind", [KIND_POLICY, KIND_AUDIENCE, KIND_ASSET_COLLECTION])
+def test_tags_are_saved_on_create_and_update(mgr, db_session: Session, sensitivity_tag, kind):
+    fqn = f"{sensitivity_tag.namespace.name}/{sensitivity_tag.name}"
+    if kind == KIND_POLICY:
+        row = mgr.create(db_session, kind, AccessPolicyCreate(name="Tagged", rules={"permission": [
+            {"assignee": "everyone", "target": "uc:main", "action": "read"}]},
+            tags=[{"tag_fqn": fqn, "assigned_value": "confidential"}]), USER)
+        update = AccessPolicyUpdate(tags=[fqn])
+    else:
+        members = [] if kind == KIND_AUDIENCE else ["uc:main.sales"]
+        row = mgr.create(db_session, kind, CollectionCreate(name="Tagged", members=members,
+            tags=[{"tag_fqn": fqn, "assigned_value": "confidential"}]), USER)
+        update = CollectionUpdate(tags=[fqn])
+
+    created = mgr.to_read_dict(db_session, kind, row)["tags"]
+    assert [(t["tag_id"], t["assigned_value"]) for t in created] == [(str(sensitivity_tag.id), "confidential")]
+
+    row = mgr.update(db_session, kind, row.id, update, USER)
+    updated = mgr.to_read_dict(db_session, kind, row)["tags"]
+    assert [(t["tag_id"], t["assigned_value"]) for t in updated] == [(str(sensitivity_tag.id), "confidential")]

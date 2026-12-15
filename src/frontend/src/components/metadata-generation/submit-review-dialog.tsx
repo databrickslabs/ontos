@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { AlertCircle, Loader2 } from 'lucide-react';
+import { AlertCircle } from 'lucide-react';
 
+import { ActionSpinner } from '@/components/ui/action-spinner';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import {
@@ -104,7 +105,7 @@ export default function SubmitReviewDialog({ runId, count, isOpen, onOpenChange,
             </Button>
           </DialogClose>
           <Button onClick={() => void handleSubmit()} disabled={submitting}>
-            {submitting && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+            {submitting && <ActionSpinner className="mr-2" />}
             {t('review.submit')}
           </Button>
         </DialogFooter>

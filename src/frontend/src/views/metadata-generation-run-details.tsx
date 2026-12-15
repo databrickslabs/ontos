@@ -1,13 +1,14 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import { AlertCircle, Ban, ClipboardCheck, Columns3, DatabaseZap, ExternalLink, Layout, Loader2, MessageSquare, Table as TableIcon, Trash2 } from 'lucide-react';
+import { AlertCircle, Ban, ClipboardCheck, Columns3, DatabaseZap, ExternalLink, Layout, MessageSquare, Table as TableIcon, Trash2 } from 'lucide-react';
 
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { DetailViewSkeleton, ListItemSkeleton } from '@/components/common/list-view-skeleton';
 import { RelativeDate } from '@/components/common/relative-date';
 import RunStatusBadge from '@/components/metadata-generation/run-status-badge';
 import SubmitReviewDialog from '@/components/metadata-generation/submit-review-dialog';
@@ -211,11 +212,7 @@ export default function MetadataGenerationRunDetails() {
     );
   }
   if (!run) {
-    return (
-      <div className="flex justify-center py-12">
-        <Loader2 className="h-8 w-8 animate-spin text-primary" />
-      </div>
-    );
+    return <DetailViewSkeleton cards={2} actionButtons={2} />;
   }
 
   return (
@@ -349,9 +346,7 @@ export default function MetadataGenerationRunDetails() {
                 </AlertDescription>
               </Alert>
             ) : suggestions === null ? (
-              <div className="flex justify-center py-6">
-                <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
-              </div>
+              <ListItemSkeleton count={3} />
             ) : grouped.length === 0 ? (
               <p className="text-sm text-muted-foreground">{t('detail.noSuggestions')}</p>
             ) : (

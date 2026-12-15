@@ -190,7 +190,11 @@ def _split_party_refinement(refinement: List[Dict[str, Any]]) -> Tuple[Optional[
     for c in refinement or []:
         if not c.get("logical") and c.get("leftOperand") == _GROUP_OPERAND:
             if c.get("operator") in _GROUP_OPERATORS:
-                vals = {str(v) for v in odrl._as_list(c.get("rightOperand"))}
+                vals = {str(v) for v in odrl._as_list(c.get("rightOperand")) if str(v).strip()}
+                if not vals:
+                    # A blank operand is unknown, not "no groups": can't be expanded, so it fails closed.
+                    unsupported = True
+                    continue
                 groups = vals if groups is None else groups & vals
             else:
                 unsupported = True
@@ -241,7 +245,7 @@ class _Parties:
             return self._refine(base, refinement, label) if refinement else base
         groups, others, unsupported = _split_party_refinement(refinement)
         if unsupported:
-            return PartySet(inexact=f"{label}: group constraint needs a directory to expand")
+            return PartySet(inexact=f"{label}: group constraint can't be expanded (needs a directory, or has no usable group value)")
         if groups is not None and not others:
             return PartySet(principals={f"group:{g}" for g in groups})
         if groups is not None:
@@ -258,7 +262,7 @@ class _Parties:
             return self._collection([], refinement, label)
         groups, others, unsupported = _split_party_refinement(refinement)
         if unsupported:
-            return PartySet(inexact=f"{label}: group constraint needs a directory to expand")
+            return PartySet(inexact=f"{label}: group constraint can't be expanded (needs a directory, or has no usable group value)")
         attrs_by_user = {principal_key(typed_principal(p)): a for p, a in self.directory()} if others else {}
         out = PartySet(inexact=base.inexact)
         for p in base.principals:
@@ -451,17 +455,22 @@ def compile_policies(
                                      "enforcement": odrl.ENFORCEMENT_WORKFLOW})
 
     # Pass 1 — a policy under the 'invalid' strategy whose own permission and prohibition conflict
-    # is void: none of its rules (prohibitions included) has any effect.
+    # is void: its permissions are dropped, its prohibitions still deny (fail closed).
     for pro in prohibitions:
         if pro.conflict != "invalid" or pro.source.policy_uid in invalid_policies:
             continue
-        if any(e.source and e.source.policy_uid == pro.source.policy_uid and _overlap(e, pro) is not None
-               for e in candidates):
+        clash = next((e for e in candidates
+                      if e.source and e.source.policy_uid == pro.source.policy_uid and _overlap(e, pro) is not None),
+                     None)
+        if clash is not None:
             invalid_policies.add(pro.source.policy_uid)
             plan.issue(SEVERITY_ERROR, "policy_conflict_invalid",
                        f"{pro.source.policy_name}: permission and prohibition conflict under the 'invalid' "
-                       "strategy — the policy is void and has no effect", pro.source)
-    prohibitions = [p for p in prohibitions if p.source.policy_uid not in invalid_policies]
+                       "strategy — the policy is void", pro.source)
+            plan.issue(SEVERITY_WARNING, "policy_void",
+                       f"{pro.source.policy_name} is void: its permission {clash.principal} {clash.action} "
+                       f"{clash.securable} clashes with its prohibition {pro.source.label()} under the 'invalid' "
+                       "strategy — its permissions are dropped, its prohibitions still apply", pro.source)
     candidates = [e for e in candidates if not (e.source and e.source.policy_uid in invalid_policies)]
 
     # Pass 2 — prohibitions subtract from permissions (any deny wins across policies).

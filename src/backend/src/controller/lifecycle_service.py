@@ -674,9 +674,12 @@ class LifecycleService:
         out.setdefault(DEFAULT_GROUP_IDS[entity_type], default_keys)
         return out
 
-    def first_stage_of_row(self, row: Any, entity_type: str) -> bool:
-        """Whether ``row`` is in its own group's first stage (a personal draft's)."""
-        group = self.group_for(None, entity_type, row)
+    def first_stage_of_row(self, row: Any, entity_type: str, db: Optional[Session] = None) -> bool:
+        """Whether ``row`` is in its own group's first stage (a personal draft's).
+
+        An unknown group reloads the groups through ``db``, else the row's own session.
+        """
+        group = self.group_for(db, entity_type, row)
         initial = group.initial
         return initial is not None and _normalized(getattr(row, 'status', None)) == initial.key
 

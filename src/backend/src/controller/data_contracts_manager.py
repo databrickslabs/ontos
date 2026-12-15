@@ -2,7 +2,7 @@ import json
 import uuid
 from uuid import uuid4
 from datetime import datetime, timezone
-from typing import Dict, List, Optional, Any, Set
+from typing import Dict, List, Optional, Any, Set, Tuple
 import os
 from pathlib import Path
 
@@ -65,7 +65,7 @@ from sqlalchemy.orm import Session
 from src.controller.entity_data_cleanup import remove_entity_data
 from src.common.timestamps import utc_now
 from src.common.ontology_type_names import canonical_type_name
-from src.models.import_results import BatchImportResult, ImportItemResult
+from src.models.import_results import BatchImportResult, ImportItemResult, UnparseableImportFile
 from src.models.tags import DEFAULT_NAMESPACE_NAME, TAG_NAMESPACE_SEPARATOR
 from src.common.entity_kind import classify_import_entity, describe_import_entity
 from src.common.api_errors import CodedValueError
@@ -3994,9 +3994,9 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
         try:
             parsed = yaml.safe_load(file_content) if fmt == 'yaml' else json.loads(file_content)
         except yaml.YAMLError as e:
-            raise ValueError(f"Invalid YAML: {e}")
+            raise UnparseableImportFile(f"Invalid YAML: {e}")
         except json.JSONDecodeError as e:
-            raise ValueError(f"Invalid JSON: {e}")
+            raise UnparseableImportFile(f"Invalid JSON: {e}")
 
         if isinstance(parsed, list):
             return [item for item in parsed]
@@ -4063,13 +4063,25 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
                     self.parse_uploaded_entities(content_text, filename, content_type),
                     None,
                 ))
-            except Exception as e:  # pragma: no cover - defensive; parse falls back to text
+            except Exception as e:  # a parser error, or a file type or shape the import refuses
                 parsed_files.append((filename, None, e))
         links = ImportLinks('data_contract')
         links.plan(self._import_replacement_entries(parsed_files))
         index = 0
         for filename, entities, parse_error in parsed_files:
-            if parse_error is not None:  # pragma: no cover - see above
+            if isinstance(parse_error, UnparseableImportFile):
+                # The parser's text stays in the log: it can't be translated
+                logger.warning(
+                    "Could not parse uploaded contract file %s: %s", filename, parse_error,
+                )
+                result.add(ImportItemResult(
+                    index=index, source_file=filename, status="failed",
+                    message="Could not parse file.", code="file_unparseable",
+                ))
+                index += 1
+                continue
+            if parse_error is not None:
+                # The app's own refusal (file type, top-level shape)
                 result.add(ImportItemResult(
                     index=index, source_file=filename, status="failed",
                     message=f"Could not parse file: {parse_error}",
@@ -4081,6 +4093,7 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
                 result.add(ImportItemResult(
                     index=index, source_file=filename, status="failed",
                     message="File contained no contract entities",
+                    code="file_empty", params={"expectedKind": "DataContract"},
                 ))
                 index += 1
                 continue
@@ -4090,7 +4103,7 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
                 if not isinstance(entity, dict):
                     result.add(ImportItemResult(
                         index=index, source_file=filename, status="failed",
-                        message="Entity is not an object/mapping",
+                        message="Entity is not an object/mapping", code="entity_not_mapping",
                     ))
                     index += 1
                     continue
@@ -4106,14 +4119,17 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
                             "(kind: DataProduct), not a Data Contract. "
                             "Import it from the Data Products page."
                         )
+                        skip_code = {"code": "wrong_entity_kind", "params": {"kind": "DataProduct"}}
                     else:
                         skip_msg = (
                             "Skipped: not a recognizable ODCS Data Contract "
                             "(expected kind: DataContract or a contract schema)."
                         )
+                        skip_code = {"code": "not_recognized", "params": {"expectedKind": "DataContract"}}
                     result.add(ImportItemResult(
                         index=index, source_file=filename, source_id=source_id,
                         name=entity.get('name'), status="skipped", message=skip_msg,
+                        **skip_code,
                     ))
                     index += 1
                     continue
@@ -4131,13 +4147,14 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
                         result.add(ImportItemResult(
                             index=index, source_file=filename, source_id=source_id,
                             entity_id=canon_source, name=entity.get('name'), status="skipped",
-                            message="already present (same id)",
+                            message="already present (same id)", code="duplicate_id",
                         ))
                     else:
                         result.add(ImportItemResult(
                             index=index, source_file=filename, source_id=source_id,
                             status="skipped",
                             message="Supplied id cannot be adopted (import toggles or an existing entity prevent it).",
+                            code="id_not_adoptable",
                         ))
                     index += 1
                     continue
@@ -4197,6 +4214,7 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
                         index=index, source_file=filename, source_id=source_id,
                         name=entity.get('name'), status="failed",
                         message="Could not import this contract. See server logs for details.",
+                        code="import_failed", params={"expectedKind": "DataContract"},
                     ))
                 index += 1
 
@@ -5058,10 +5076,15 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
             lifecycle_changes = apply_lifecycle_fields(
                 contract, 'data_contract', current_status, new_status, deprecation
             )
+            obj_in = {**(also_set or {}), "status": new_status, "updated_by": current_user}
+            if current_status == 'draft' and new_status != 'draft':
+                # A contract that leaves draft is no personal draft (#1372): its draft
+                # owner stamp goes in the same write as the status.
+                obj_in["draft_owner_id"] = None
             updated = data_contract_repo.update(
                 db=db,
                 db_obj=contract,
-                obj_in={**(also_set or {}), "status": new_status, "updated_by": current_user}
+                obj_in=obj_in,
             )
             db.commit()
             db.refresh(updated)
@@ -7747,13 +7770,32 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
         owning-team member of any version). On top of the list, another user's
         personal draft (see :meth:`_is_others_personal_draft`) is never readable.
         """
+        return self._readable_and_elevated(
+            db, contracts, is_admin=is_admin, caller_email=caller_email,
+            caller_team_ids=caller_team_ids,
+        )[0]
+
+    def _readable_and_elevated(
+        self,
+        db,
+        contracts,
+        *,
+        is_admin: bool,
+        caller_email: Optional[str],
+        caller_team_ids: Optional[Set[str]],
+    ) -> Tuple[list, Set[str]]:
+        """:meth:`readable_contracts`, and the family ids it found the caller elevated for.
+
+        The set is computed only when a candidate isn't published (empty for an
+        admin, or when every candidate is published: published rows need no elevation).
+        """
         if is_admin:
-            return list(contracts)
+            return list(contracts), set()
         candidates = [
             c for c in contracts if not self._is_others_personal_draft(c, caller_email)
         ]
         if all(self._visible_to_non_admin(c, set()) for c in candidates):
-            return candidates
+            return candidates, set()
         family_ids = {c.version_family_id or c.id for c in candidates}
         family_rows = db.query(DataContractDb).filter(
             DataContractDb.version_family_id.in_(family_ids)
@@ -7762,7 +7804,7 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
         elevated = self._elevated_contract_families(
             db, family_rows, caller_email=caller_email, caller_team_ids=caller_team_ids
         )
-        return [c for c in candidates if self._visible_to_non_admin(c, elevated)]
+        return [c for c in candidates if self._visible_to_non_admin(c, elevated)], elevated
 
     def can_read_contract(
         self,
@@ -7781,6 +7823,36 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
             caller_email=caller_email,
             caller_team_ids=caller_team_ids,
         ))
+
+    def latest_readable_version(
+        self,
+        db,
+        family_id: str,
+        *,
+        is_admin: bool,
+        caller_email: Optional[str],
+        caller_team_ids: Optional[Set[str]],
+    ):
+        """The family's "latest" version among those the caller may read by id.
+
+        ``None`` when the family is empty or the caller can read none of it.
+        The candidates are :meth:`readable_contracts` (the by-id read rule, #1372);
+        the pick is the role-aware rank of :func:`collapse_by_family`, with the
+        in-flight versions first for an admin or a caller elevated for the family.
+        """
+        from src.common.version_visibility import collapse_by_family
+
+        family = data_contract_repo.get_family_versions(db, family_id=family_id, is_admin=True)
+        # The same elevation as the read rule: judged once, on the same rows. When
+        # every readable row is published it isn't computed, and isn't needed: both
+        # rank tables put active before deprecated.
+        rows, elevated = self._readable_and_elevated(
+            db, family, is_admin=is_admin, caller_email=caller_email, caller_team_ids=caller_team_ids
+        )
+        if not rows:
+            return None
+        reps = collapse_by_family(rows, elevated_family_ids=elevated, is_admin=is_admin)
+        return reps[0] if reps else None
 
     def _query_contracts(
         self,
@@ -8046,6 +8118,11 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
                 publication_scope=getattr(c, "publication_scope", None) or "none",
                 published_at=c.published_at.isoformat() if getattr(c, "published_at", None) else None,
                 published_by=c.published_by,
+                certification_level=c.certification_level,
+                inherited_certification_level=getattr(c, "inherited_certification_level", None),
+                certified_at=getattr(c, "certified_at", None),
+                certified_by=getattr(c, "certified_by", None),
+                certification_notes=getattr(c, "certification_notes", None),
             ))
         return results
     
@@ -8378,6 +8455,11 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
             status=db_contract.status,
             lifecycle_stage_group_id=db_contract.lifecycle_stage_group_id,
             status_category=lifecycle_service.category_of_row(db_contract, db=db),
+            certification_level=db_contract.certification_level,
+            inherited_certification_level=db_contract.inherited_certification_level,
+            certified_at=db_contract.certified_at,
+            certified_by=db_contract.certified_by,
+            certification_notes=db_contract.certification_notes,
             owner_team_id=db_contract.owner_team_id,
             owner_team_name=owner_team_name,
             project_id=db_contract.project_id,

@@ -104,7 +104,9 @@ def _caller_can_read_product(request, db, current_user, manager, product) -> boo
             return True
 
         # Whoever can decide an open review or approval of this product can read
-        # it (#1117). Read only: no write route consults this gate.
+        # it (#1117). Read only: no product write route consults this gate. The
+        # quality-items create route (#2017) uses it as its read gate, on top of
+        # its own data-domains write check, so it narrows that write, never widens it.
         from src.common.review_access import caller_is_pending_reviewer
 
         return caller_is_pending_reviewer(
@@ -1752,6 +1754,7 @@ async def create_data_product(
 @router.get("/data-products/{product_id}/versions", response_model=List[dict])
 async def get_data_product_versions(
     product_id: str,
+    request: Request,
     db: DBSessionDep,
     current_user: AuditCurrentUserDep,
     manager: DataProductsManager = Depends(get_data_products_manager),
@@ -1762,6 +1765,10 @@ async def get_data_product_versions(
     Grouped by ``version_family_id`` (PRD #442): one indexed equality
     lookup returns every member, regardless of which clone path produced
     them. Personal drafts owned by other users are hidden.
+
+    A version is listed only when a direct ``GET`` of it would answer (the
+    product read gate, #1372), and the id in the path must be one the caller
+    can read, else 404 as for a missing product.
     """
     try:
         from src.common.authorization import is_user_admin
@@ -1774,6 +1781,9 @@ async def get_data_product_versions(
             user_email=user_email,
             is_admin=is_admin,
         )
+        products = [p for p in products if _caller_can_read_product(request, db, current_user, manager, p)]
+        if not any(str(p.id) == str(product_id) for p in products):
+            raise HTTPException(status_code=404, detail="Data product not found")
         # Hand back a tight shape matching the unified VersionSelector's
         # type — avoids loading every product relationship just to render
         # a dropdown.
@@ -1794,6 +1804,8 @@ async def get_data_product_versions(
             }
             for p in products
         ]
+    except HTTPException:
+        raise
     except ValueError as ve:
         logger.error("Validation error fetching product versions for %s: %s", product_id, ve)
         raise HTTPException(status_code=404, detail="Product not found")

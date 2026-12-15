@@ -4694,6 +4694,27 @@ class SemanticModelsManager(SearchableAsset):
             local_names.setdefault(re.split(r'[#/:]', iri)[-1].casefold(), set()).add(iri)
         return ConceptNameIndex(concepts, labels, local_names)
 
+    def get_concept_kinds(self, concept_iris: List[str]) -> Dict[str, Optional[str]]:
+        """The kind (``concept_type``, as ``get_concept`` reports it) of each IRI.
+
+        ``None`` for an IRI that no loaded context types: a link to a concept that
+        isn't loaded is not an error here. Like ``get_concept``, the first context
+        that types the IRI decides. One pass over the contexts; no concept payload
+        is built, so a page of chips costs one cheap read.
+        """
+        kinds: Dict[str, Optional[str]] = {iri: None for iri in concept_iris}
+        pending = {iri: URIRef(iri) for iri in kinds}
+        for context in self._graph.contexts():
+            if not pending:
+                break
+            if str(context.identifier) == "urn:x-rdflib:default":
+                continue
+            for iri, uri in list(pending.items()):
+                if (uri, RDF.type, None) in context:
+                    kinds[iri], _ = self._detect_concept_type(context, uri)
+                    del pending[iri]
+        return kinds
+
     def get_concept(self, concept_iri: str) -> Optional[Dict[str, Any]]:
         """Get a concept by IRI with all its properties and governance info."""
         concept_uri = URIRef(concept_iri)

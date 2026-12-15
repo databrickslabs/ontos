@@ -1010,6 +1010,11 @@ async def handle_contract_certification(
         db.commit()
         db.refresh(contract_db)
 
+        # As the direct certify route: entities downstream inherit the level
+        from src.controller.certification_propagator import propagate_certification
+        propagate_certification(db, "DataContract", contract_id)
+        db.commit()
+
         from src.common.workflow_triggers import fire_trigger_safe
         from src.models.process_workflows import EntityType
         fire_trigger_safe(
@@ -1635,16 +1640,12 @@ async def update_contract(
             current_user.email if current_user else None,
         )
         if not pre_passed:
-            raise HTTPException(
-                status_code=400,
-                detail={
-                    'message': 'Pre-update validation failed',
-                    'workflows': [
-                        {'workflow_name': exe.workflow_name, 'status': exe.status.value}
-                        for exe in pre_executions
-                    ],
-                }
+            from src.common.workflow_triggers import UpdateBlockedError
+            blocked = UpdateBlockedError(
+                pre_executions,
+                workflows=[{'workflow_name': exe.workflow_name, 'status': exe.status.value} for exe in pre_executions],
             )
+            raise HTTPException(status_code=400, detail=str(blocked)) from blocked
 
         # Business logic now in manager (delivery handled via DeliveryMixin)
         updated = manager.update_contract_with_relations(
@@ -1866,6 +1867,7 @@ async def upload_contract(
             result.add(ImportItemResult(
                 index=result.total, source_file=safe_filename, status="failed",
                 message="File is not valid UTF-8 text (expected an ODCS .yaml, .yml or .json file).",
+                code="file_not_utf8",
             ))
 
         # Success = at least one entity created (partial success still 200 with detail).
@@ -4027,60 +4029,23 @@ async def get_contract_versions(
 async def get_contract_family_latest(
     family_id: str,
     db: DBSessionDep,
-    current_user: AuditCurrentUserDep,
     _: bool = Depends(PermissionChecker('data-contracts', FeatureAccessLevel.READ_ONLY)),
+    scope: dict = Depends(contract_read_scope),
+    manager: DataContractsManager = Depends(get_data_contracts_manager),
 ):
     """Resolve a family-follow-latest reference to a concrete contract row.
 
-    Returns the visible "latest" version of the family per the role-aware
-    rank in :mod:`src.common.version_visibility`. Used by the
-    EntityVersionPicker and any backend read path that stores a
+    Returns the "latest" version of the family per the role-aware rank in
+    :mod:`src.common.version_visibility`, among the versions the caller may
+    read by id (the same read rule as ``GET /data-contracts/{id}``, #1372).
+    Used by the EntityVersionPicker and any backend read path that stores a
     ``contract_family_id`` reference. See PRD #442.
     """
-    from src.common.authorization import is_user_admin
-    from src.common.config import get_settings
-    from src.common.version_visibility import (
-        collapse_by_family,
-        is_admin_only_status,
-        is_visible_consumer,
-    )
-
-    user_email = current_user.username if current_user else None
-    is_admin = is_user_admin(current_user.groups if current_user else [], get_settings())
-
-    # Pull every visible row in the family first; the elevation decision
-    # is per-family, so we can compute it from this slice alone.
-    rows = data_contract_repo.get_family_versions(
-        db, family_id=family_id, user_email=user_email, is_admin=is_admin
-    )
-    if not rows:
-        raise HTTPException(status_code=404, detail="Family not found or empty")
-
-    # Caller is elevated for this family if any row's owner or draft is
-    # theirs. We don't have a contract subscription table to consult.
-    elevated = is_admin or any(
-        r.draft_owner_id == user_email for r in rows if user_email
-    )
-
-    # Apply consumer status filter when caller isn't elevated, drop
-    # retired rows for non-admins, then pick a single rep.
-    if not is_admin:
-        rows = [
-            r
-            for r in rows
-            if elevated
-            or (not is_admin_only_status(r) and is_visible_consumer(r))
-        ]
-    reps = collapse_by_family(
-        rows,
-        elevated_family_ids={family_id} if elevated else set(),
-        is_admin=is_admin,
-    )
-    if not reps:
-        # Family exists but nothing is visible to this caller.
+    c = manager.latest_readable_version(db, family_id, **scope)
+    if c is None:
+        # Missing, empty, or nothing in it the caller may read: one answer
         raise HTTPException(status_code=404, detail="No visible version in family")
 
-    c = reps[0]
     return {
         "id": c.id,
         "name": c.name,
@@ -4328,6 +4293,9 @@ async def clone_contract_for_editing(
             "message": "Personal draft created. Edit and commit when ready."
         }
         
+    except HTTPException as e:
+        response_status_code = e.status_code
+        raise
     except ValueError as e:
         response_status_code = 400
         raise HTTPException(status_code=400, detail=str(e))
@@ -4397,10 +4365,17 @@ async def commit_personal_draft(
         new_version = body.get('new_version')
         change_summary = body.get('change_summary')
         
-        if not new_version:
-            raise HTTPException(status_code=400, detail="new_version is required")
-        if not change_summary:
-            raise HTTPException(status_code=400, detail="change_summary is required")
+        # Coded 400s the dialog translates (#1984)
+        if not isinstance(new_version, str) or not new_version.strip():
+            raise HTTPException(status_code=400, detail={
+                "code": "new_version_required",
+                "message": "new_version is required",
+            })
+        if not isinstance(change_summary, str) or not change_summary.strip():
+            raise HTTPException(status_code=400, detail={
+                "code": "change_summary_required",
+                "message": "change_summary is required",
+            })
         
         result = manager.commit_personal_draft(
             db=db,
@@ -4419,6 +4394,8 @@ async def commit_personal_draft(
             "message": "Draft committed successfully. Now visible to team."
         }
         
+    except HTTPException:
+        raise
     except PermissionError as e:
         raise HTTPException(status_code=403, detail=str(e))
     except ValueError as e:

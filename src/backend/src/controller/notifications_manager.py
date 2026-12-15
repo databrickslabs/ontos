@@ -729,7 +729,10 @@ class NotificationsManager:
         """
         try:
             db_obj = self._repo.get(db=db, id=notification_id)
-            if not db_obj:
+            if not db_obj or db_obj.action_type != 'delivery_manual':
+                # Only a manual delivery task is completed here: never an approval
+                # request or another kind of notification (which would then count
+                # as read and decided)
                 raise NotificationNotFoundError(f"Notification {notification_id} not found")
             
             # Update the notification

@@ -11,6 +11,7 @@ from src.common.odrl_shacl import shapes_turtle, validate_jsonld
 from src.common import policy_targets as pt
 from src.common.authorization import (
     PermissionChecker,
+    applied_role_for,
     enforce_feature_permission,
     is_user_admin,
     is_user_feature_admin,
@@ -81,17 +82,22 @@ def _http(e: AccessPolicyError) -> HTTPException:
 
 async def _is_sod_waiver(request: Request, user: Any) -> bool:
     """May the caller waive separation of duties (approve or activate their own version, on the record)?
-    A workspace admin, or a direct Ontos Admin. Never through a team or applied-role override (#1776)."""
+    A workspace admin, or a direct Ontos Admin, and not while acting as an applied role (the role
+    switcher: the applied role replaces the caller's own roles). Never through a team role override."""
     email = _email(user)
     if not email:
         return False
     try:
+        applied = applied_role_for(user, request.app.state.settings_manager)
+        if applied is not None and not applied.is_admin:
+            return False
         groups = list(getattr(user, "groups", None) or [])
         if is_user_admin(groups, get_settings()):
             return True
         manager_auth = getattr(request.app.state, "authorization_manager", None)
-        return bool(manager_auth is not None and manager_auth.is_direct_ontos_admin(email, groups))
-    except Exception:  # pragma: no cover - auth backends vary per env
+        return bool(manager_auth is not None and manager_auth.is_user_ontos_admin(groups, email))
+    except Exception as e:  # pragma: no cover - auth backends vary per env
+        logger.warning("Separation-of-duties waiver check failed, refusing the waiver: %s", e)
         return False
 
 
@@ -100,10 +106,15 @@ async def _is_admin(request: Request, user: Any) -> bool:
     if not email:
         return False
     try:
+        # Acting as a lower applied role (role switcher): not an Access Policies admin, even for a workspace admin.
+        applied = applied_role_for(user, request.app.state.settings_manager)
+        if applied is not None and not applied.is_admin:
+            return False
         # Development resolves the caller's groups once, on the identity (AuditCurrentUserDep).
         groups = list(getattr(user, "groups", None) or [])
         return await is_user_feature_admin(email, groups, FEATURE_ID, request)
-    except Exception:  # pragma: no cover - auth backends vary per env
+    except Exception as e:  # pragma: no cover - auth backends vary per env
+        logger.warning("Access Policies admin check failed, treating the caller as not admin: %s", e)
         return False
 
 
@@ -416,7 +427,7 @@ async def change_release_status(release_id: str, request: Request, db: DBSession
                                 delivery_service: Any = Depends(get_delivery_service), _: bool = _WRITE):
     try:
         row = releases.change_status(db, release_id, payload.status, _email(current_user), payload.comment,
-                                     is_admin=await _is_admin(request, current_user),
+                                     may_waive_sod=await _is_sod_waiver(request, current_user),
                                      resolve_object_kind=_kind_resolver(delivery_service, db))
     except AccessPolicyError as e:
         raise _http(e)
@@ -608,7 +619,7 @@ def _register_kind(segment: str, kind: str, create_model: Any, update_model: Any
         try:
             await _visible_row(request, db, current_user, entity_id)
             row = manager.change_status(db, kind, entity_id, payload.status, _email(current_user), payload.comment,
-                                        is_admin=await _is_sod_waiver(request, current_user))
+                                        may_waive_sod=await _is_sod_waiver(request, current_user))
         except AccessPolicyError as e:
             raise _http(e)
         return manager.to_read_dict(db, kind, row)

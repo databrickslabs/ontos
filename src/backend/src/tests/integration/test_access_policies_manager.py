@@ -436,3 +436,22 @@ def test_active_check_still_fails_closed_on_a_draft_parent(mgr, db_session: Sess
     decision = _check(mgr, db_session)
     assert decision["verdict"] == "deny"
     assert len(decision["unresolved_inheritance"]) == 1
+
+
+def test_mcp_what_if_ignores_another_users_personal_draft(mgr, db_session: Session):
+    p = mgr.create(db_session, KIND_POLICY, AccessPolicyCreate(
+        name="Mine draft", personal_draft=True,
+        rules={"permission": [{"assignee": "everyone", "target": "uc:main.sales", "action": "read"}]}), USER)
+
+    def what_if(caller):
+        ctx = ToolContext(db=db_session, settings=MagicMock(), caller=caller)
+        result = asyncio.run(CheckAccessTool().execute(ctx, principal="x@example.com", action="read",
+                                                       asset="uc:main.sales", policy_ids=[p.id]))
+        assert result.success is True
+        return result.data
+
+    owner = ToolCaller(email=USER, auth_path="test")
+    other = ToolCaller(email="other@example.com", auth_path="test")
+    assert what_if(owner)["verdict"] == "allow"
+    hidden = what_if(other)
+    assert hidden["verdict"] == "not_applicable" and hidden["evaluated_policies"] == []

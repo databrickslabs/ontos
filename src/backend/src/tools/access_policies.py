@@ -58,6 +58,9 @@ class CheckAccessTool(BaseTool):
         "context": {"type": "object", "description": "Request context keyed by leftOperand (purpose, spatial, dateTime)."},
         "fulfilled_duties": {"type": "array", "items": {"type": "string"},
                              "description": "Duty actions already fulfilled (e.g. ontos:acknowledgeTerms)."},
+        "policy_ids": {"type": "array", "items": {"type": "string"},
+                       "description": "What-if: evaluate these policies (drafts included) instead of the active ones. "
+                                      "Only policies the caller may see."},
     }
     required_params = ["principal", "action", "asset"]
     required_scope = "access-policies:read"
@@ -66,15 +69,17 @@ class CheckAccessTool(BaseTool):
     async def execute(self, ctx: ToolContext, principal: str = "", action: str = "", asset: str = "",
                       principal_groups: Optional[List[str]] = None, asset_attributes: Optional[Dict[str, Any]] = None,
                       context: Optional[Dict[str, Any]] = None, fulfilled_duties: Optional[List[str]] = None,
-                      **_: Any) -> ToolResult:
+                      policy_ids: Optional[List[str]] = None, **_: Any) -> ToolResult:
         from src.models.access_policies import CheckAccessRequest
         try:
             req = CheckAccessRequest(
                 principal=principal, action=action, asset=asset,
                 principal_groups=principal_groups or [], asset_attributes=asset_attributes or {},
-                context=context or {}, fulfilled_duties=fulfilled_duties or [],
+                context=context or {}, fulfilled_duties=fulfilled_duties or [], policy_ids=policy_ids or [],
             )
-            return ToolResult(success=True, data=_manager().check_access(ctx.db, req))
+            # The caller's visibility, as the REST route resolves it: what-if can't evaluate another user's draft.
+            viewer, is_admin = _viewer(ctx)
+            return ToolResult(success=True, data=_manager().check_access(ctx.db, req, viewer=viewer, is_admin=is_admin))
         except Exception as e:
             return ToolResult(success=False, **tool_failure("check_access", e))
 

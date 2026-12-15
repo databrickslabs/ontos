@@ -215,8 +215,9 @@ class LiveGrants(FakeGrants):
 
 
 def test_grants_that_existed_before_ontos_are_never_revoked(policies, rm, db_session: Session):
-    p = _active_policy(policies, db_session, {"permission": [{"target": "uc:main.sales.orders", "action": "read"}]})
-    grants = LiveGrants({("catalog", "main"): [{"principal": "account users", "privileges": ["USE_CATALOG"]}],
+    p = _active_policy(policies, db_session, {"permission": [{
+        "target": "uc:main.sales.orders", "action": "read", "assignee": "group:analysts"}]})
+    grants = LiveGrants({("catalog", "main"): [{"principal": "analysts", "privileges": ["USE_CATALOG"]}],
                          ("schema", "main.sales"): [], ("table", "main.sales.orders"): []})
     rm.deliver(db_session, _approved_release(rm, db_session).id, ADMIN, Delivery([DeliveryMode.DIRECT], grants))
     flags = {x["privilege"]: x["preexisting"] for x in rm.ledger(db_session, "uc")}
@@ -225,6 +226,24 @@ def test_grants_that_existed_before_ontos_are_never_revoked(policies, rm, db_ses
     grants.calls.clear()
     rm.deliver(db_session, _approved_release(rm, db_session).id, ADMIN, Delivery([DeliveryMode.DIRECT], grants))
     assert {c[3][0] for c in grants.calls} == {"USE_SCHEMA", "SELECT"}  # USE CATALOG left alone
+
+
+def test_redelivery_does_not_mark_grants_ci_applied_as_preexisting(policies, rm, db_session: Session):
+    # Indirect ships the YAML; CI applies it, so the platform already holds the grants when Direct re-delivers.
+    p = _active_policy(policies, db_session, SALES)
+    r = rm.deliver(db_session, _approved_release(rm, db_session).id, ADMIN,
+                   Delivery([DeliveryMode.INDIRECT], LiveGrants({}), git=FakeGit()))
+    grants = LiveGrants({("catalog", "main"): [{"principal": "analysts", "privileges": ["USE_CATALOG"]}],
+                         ("schema", "main.sales"): [{"principal": "analysts", "privileges": ["USE_SCHEMA"]}],
+                         ("table", "main.sales.orders"): [{"principal": "analysts", "privileges": ["SELECT"]}]})
+    r = rm.deliver(db_session, r.id, ADMIN, Delivery([DeliveryMode.DIRECT], grants))
+    assert r.status == "applied"
+    assert {x["privilege"]: x["preexisting"] for x in rm.ledger(db_session, "uc")} == {
+        "USE_CATALOG": False, "USE_SCHEMA": False, "SELECT": False}
+    policies.change_status(db_session, KIND_POLICY, p.id, "deprecated", AUTHOR)
+    grants.calls.clear()
+    rm.deliver(db_session, _approved_release(rm, db_session).id, ADMIN, Delivery([DeliveryMode.DIRECT], grants))
+    assert ("revoke", "analysts", "main.sales.orders", ("SELECT",)) in grants.calls
 
 
 def test_revoke_expired_writes_nothing_when_delivery_is_unavailable_and_never_stacks(policies, rm, db_session: Session):

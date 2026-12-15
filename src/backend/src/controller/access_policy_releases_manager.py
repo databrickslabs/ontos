@@ -408,7 +408,13 @@ class PolicyReleaseManager:
             get_grants = getattr(getattr(delivery_service, "grant_manager", None), "get_grants", None)
 
         adds, removes, untracks = self._remaining(db, row)
-        preexisting, live_checked = self._preexisting(adds, get_grants)
+        # The first attempt's read is the baseline. A later attempt sees grants that an earlier one shipped
+        # (e.g. CI applying Indirect YAML), which are Ontos-made, not pre-existing.
+        if row.delivery_results:
+            prior = row.delivery_results[0]
+            preexisting, live_checked = list(prior.get("preexisting") or []), bool(prior.get("live_checked"))
+        else:
+            preexisting, live_checked = self._preexisting(adds, get_grants)
         diff = uc.GrantDiff(add=adds, remove=removes, untrack=untracks)
         changes = diff.to_dict()
         changes["sql"] = uc.render_sql(diff)

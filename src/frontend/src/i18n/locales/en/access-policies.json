@@ -588,6 +588,7 @@
     "connection_user_names_padded": "user_names values must not start or end with a space: {{principals}}",
     "permission_no_assignee": "A permission needs an assignee (use '{{everyone}}' to grant every party)",
     "prohibition_empty_target": "{{rule}}: the target has no members — the prohibition denies nothing until it has some",
+    "prohibition_missing_operand": "{{rule}}: missing {{attributes}} for {{principals}} — denied, because a prohibition can't be decided without it",
     "prohibition_matches_nothing": "{{rule}}: {{targets}} names no Unity Catalog securable — the column mask would apply to nothing",
     "prohibition_wildcard_target": "Prohibition targets can't use wildcards — name the securable or an asset collection",
     "release_out_of_date": "Policy release is out of date — its desired grants changed since it was compiled. Recompile it",

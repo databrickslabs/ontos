@@ -588,6 +588,7 @@
     "connection_user_names_padded": "Os valores de user_names não podem começar ou terminar com espaço: {{principals}}",
     "permission_no_assignee": "Uma permissão precisa de um atribuído (use '{{everyone}}' para conceder a todas as partes)",
     "prohibition_empty_target": "{{rule}}: o destino não tem membros — a proibição não nega nada até que tenha alguns",
+    "prohibition_missing_operand": "{{rule}}: falta {{attributes}} para {{principals}} — negado, porque uma proibição não pode ser decidida sem isso",
     "prohibition_matches_nothing": "{{rule}}: {{targets}} não nomeia nenhum objeto do Unity Catalog — a máscara de coluna não se aplicaria a nada",
     "prohibition_wildcard_target": "Os destinos de uma proibição não podem usar curingas — nomeie o objeto ou uma coleção de ativos",
     "release_out_of_date": "A versão da política está desatualizada: as concessões desejadas mudaram desde que foi compilada. Recompile-a",

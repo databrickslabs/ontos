@@ -588,6 +588,7 @@
     "connection_user_names_padded": "I valori di user_names non devono iniziare o finire con uno spazio: {{principals}}",
     "permission_no_assignee": "Un permesso richiede un assegnatario (usa '{{everyone}}' per concederlo a tutte le parti)",
     "prohibition_empty_target": "{{rule}}: il target non ha membri — il divieto non nega nulla finché non ne ha",
+    "prohibition_missing_operand": "{{rule}}: manca {{attributes}} per {{principals}} — negato, perché un divieto non può essere deciso senza",
     "prohibition_matches_nothing": "{{rule}}: {{targets}} non indica alcun oggetto Unity Catalog — la maschera di colonna non si applicherebbe a nulla",
     "prohibition_wildcard_target": "I target di un divieto non possono usare caratteri jolly — indica l'oggetto o una raccolta di asset",
     "release_out_of_date": "Il rilascio della policy è obsoleto: le concessioni previste sono cambiate dopo la compilazione. Ricompilalo",

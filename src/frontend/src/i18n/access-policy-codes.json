@@ -227,6 +227,11 @@
     "rule",
     "targets"
   ],
+  "prohibition_missing_operand": [
+    "attributes",
+    "principals",
+    "rule"
+  ],
   "prohibition_no_assignee": [
     "everyone",
     "rule"

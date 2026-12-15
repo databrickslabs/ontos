@@ -918,7 +918,8 @@ def _compile_prohibition(rule: Dict[str, Any], src: RuleRef, conflict: str, part
         who = sorted(party.missing)
         plan.issue(SEVERITY_WARNING, "prohibition_missing_operand",
                    f"{src.label()}: missing {', '.join(attrs)} for {', '.join(who)} — "
-                   "denied, because a prohibition can't be decided without it", src)
+                   "denied, because a prohibition can't be decided without it", src,
+                   params={"rule": src.label(), "attributes": ", ".join(attrs), "principals": ", ".join(who)})
     return _Prohibition(party, action, set(asset.securables), src, conflict, scheduled)
 
 

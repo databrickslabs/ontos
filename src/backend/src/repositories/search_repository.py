@@ -310,19 +310,20 @@ def search(
         )
         with_score = True
 
-    try:
-        rows = list(db.execute(text(sql), {**params, **page}))
-        if rows:
-            total = int(rows[0]._mapping["total_count"])
-        elif offset > 0:  # page past the end: the window count has no row to ride on
-            total = int(db.execute(text(f"{prefix}SELECT count(*) FROM {rel} AS r"), params).scalar() or 0)
-        else:
-            total = 0
-        results = [_row_to_result(r, with_score=with_score, fields=fields) for r in rows]
-        facets = _facets(db, prefix, rel, params) if include_facets else {}
-    finally:
-        if with_score:
-            db.execute(text(f"DROP TABLE IF EXISTS {rel}"))
+    rows = list(db.execute(text(sql), {**params, **page}))
+    if rows:
+        total = int(rows[0]._mapping["total_count"])
+    elif offset > 0:  # page past the end: the window count has no row to ride on
+        total = int(db.execute(text(f"{prefix}SELECT count(*) FROM {rel} AS r"), params).scalar() or 0)
+    else:
+        total = 0
+    results = [_row_to_result(r, with_score=with_score, fields=fields) for r in rows]
+    facets = _facets(db, prefix, rel, params) if include_facets else {}
+    if with_score:
+        # Drop only on success: after a failed statement the transaction is
+        # aborted, so a DROP in a ``finally`` would raise InFailedSqlTransaction
+        # and hide the real error. ON COMMIT DROP (or the rollback) cleans up.
+        db.execute(text(f"DROP TABLE IF EXISTS {rel}"))
 
     return {
         "results": results,

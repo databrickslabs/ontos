@@ -128,7 +128,8 @@ class DatabricksEmbedder:
         """What rows are embedded with, as stored in ``embedding_model``: the endpoint
         name, plus ``@<SEARCH_EMBEDDING_MODEL_VERSION>`` when that is set. Bumping the
         version re-embeds every document; without it the key is the endpoint name, so
-        rows embedded before the setting existed stay current."""
+        rows embedded before the setting existed stay current. The '@' separator can't
+        be ambiguous: serving endpoint names allow only letters, digits, '-' and '_'."""
         return f"{self.endpoint}@{self.model_version}" if self.model_version else self.endpoint
 
     def _get_client(self) -> Any:

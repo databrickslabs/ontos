@@ -565,10 +565,9 @@ class PolicyReleaseManager:
         waived_sod = False
         if new_status == R_APPROVED:
             # The last recompiler produced the content, so they are treated like the author.
-            recompiler = (row.plan or {}).get("recompiled_by") or self._last_recompiler(db, row)
             waived_sod = separation_of_duties(
-                user, (row.created_by, row.submitted_by, recompiler), may_waive=may_waive_sod,
-                message="Separation of duties: the author, submitter or last editor can't approve this release",
+                user, self.release_authors(db, row), may_waive=may_waive_sod,
+                message="Separation of duties: the author, submitter or whoever last recompiled it can't approve this release",
                 no_user_message="Separation of duties: a release can't be approved without an identifiable user",
                 code="release_separation_of_duties")
             if row.release_kind == KIND_POLICY_RELEASE:
@@ -587,13 +586,16 @@ class PolicyReleaseManager:
         self._log_timeline(db, row, f"Status → {new_status}" + (f": {comment}" if comment else ""), user)
         if waived_sod:
             self._log_timeline(db, row, f"Separation of duties waived: approved by {user} "
-                                        "(break-glass: workspace or Ontos admin, as author, submitter or last editor).", user)
+                                        "(break-glass: workspace or Ontos admin, as author, submitter or whoever last recompiled it).", user)
         return row
 
     @staticmethod
-    def is_author_or_submitter(row: AccessPolicyReleaseDb, user: Optional[str]) -> bool:
-        """Separation of duties: the user who compiled or submitted a release may not deliver it by hand."""
-        return is_author(user, (row.created_by, row.submitted_by))
+    def release_authors(db: Session, row: AccessPolicyReleaseDb) -> Tuple[Optional[str], ...]:
+        """Separation of duties (#1775, rule 8): who produced a release, so who may not approve or deliver it by
+        hand. Its author, its submitter and its last recompiler (the plan records it; a draft recompiled before the
+        plan carried it falls back to the timeline). Approve and deliver share this list."""
+        recompiler = (row.plan or {}).get("recompiled_by") or PolicyReleaseManager._last_recompiler(db, row)
+        return (row.created_by, row.submitted_by, recompiler)
 
     @staticmethod
     def is_approver_or_submitter(row: AccessPolicyReleaseDb, user: Optional[str]) -> bool:

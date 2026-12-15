@@ -1244,3 +1244,106 @@ def test_workspace_admin_may_waive_release_sod_and_the_waiver_is_logged(policies
     waived = db_session.query(CommentDb).filter(CommentDb.entity_id == r.id, CommentDb.comment.like(
         "Separation of duties waived: approved by " + AUTHOR + "%")).count()
     assert waived == 1
+
+
+# ------------------------------------------------------------ rule 8: the last recompiler is an author for delivery
+
+def _recompiled_approved_release(rm, db, editor):
+    """Drafted by AUTHOR, recompiled by ``editor``, submitted by AUTHOR, approved by APPROVER."""
+    r = rm.create_release(db, "uc", AUTHOR)
+    rm.recompile(db, r.id, editor)
+    rm.change_status(db, r.id, "under_review", AUTHOR)
+    return rm.change_status(db, r.id, "approved", APPROVER)
+
+
+@pytest.mark.asyncio
+async def test_the_last_recompiler_cannot_deliver_the_release(policies, rm, db_session: Session, monkeypatch):
+    """Rule 8: approve's SoD author set (author, submitter, last recompiler) applies to delivery too."""
+    from fastapi import HTTPException
+
+    from src.models.access_policies import ReleaseDeliverRequest
+    from src.routes import access_policies_routes as routes
+
+    _active_policy(policies, db_session, SALES)
+    r = _recompiled_approved_release(rm, db_session, EDITOR)
+    plain = _sod_request(monkeypatch, groups=["data-stewards"], feature_admin=False)
+    editor = SimpleNamespace(email=EDITOR, groups=["data-stewards"])
+    with pytest.raises(HTTPException) as e:
+        await routes.deliver_release(r.id, plain, db_session, editor, ReleaseDeliverRequest(),
+                                     delivery_service=Delivery([DeliveryMode.DIRECT], FakeGrants()), _=True)
+    assert e.value.status_code == 403 and e.value.detail["code"] == "release_deliver_separation_of_duties"
+    assert rm.require(db_session, r.id).status == "approved"
+
+
+@pytest.mark.asyncio
+async def test_the_recompiler_is_flagged_as_blocked_from_delivery_and_another_writer_is_not(policies, rm, db_session: Session, monkeypatch):
+    from src.routes import access_policies_routes as routes
+
+    _active_policy(policies, db_session, SALES)
+    r = _recompiled_approved_release(rm, db_session, EDITOR)
+    plain = _sod_request(monkeypatch, groups=["data-stewards"], feature_admin=False)
+    editor = SimpleNamespace(email=EDITOR, groups=["data-stewards"])
+    assert (await routes.get_release(r.id, plain, db_session, editor, True))["delivery_blocked_by_sod"] is True
+    other = SimpleNamespace(email="writer@example.com", groups=["data-stewards"])
+    assert (await routes.get_release(r.id, plain, db_session, other, True))["delivery_blocked_by_sod"] is False
+
+
+@pytest.mark.asyncio
+async def test_a_workspace_admin_recompiler_may_deliver_and_the_waiver_is_logged(policies, rm, db_session: Session, monkeypatch):
+    from src.models.access_policies import ReleaseDeliverRequest
+    from src.routes import access_policies_routes as routes
+
+    _active_policy(policies, db_session, SALES)
+    r = _recompiled_approved_release(rm, db_session, EDITOR)
+    admin = _sod_request(monkeypatch, groups=["admins"], feature_admin=True)
+    out = await routes.deliver_release(r.id, admin, db_session, SimpleNamespace(email=EDITOR, groups=["admins"]),
+                                       ReleaseDeliverRequest(), delivery_service=Delivery([DeliveryMode.DIRECT], FakeGrants()),
+                                       _=True)
+    assert out["status"] == "applied"
+    entries = _timeline(db_session, r.id)
+    assert any(c.startswith("Separation of duties waived: delivered by a workspace admin") for c in entries), entries
+
+
+@pytest.mark.asyncio
+async def test_revocation_only_delivery_by_the_recompiler_is_still_exempt(policies, rm, db_session: Session, monkeypatch):
+    """Rule 8 keeps the #1775 exemption: a revocation-only release can't be recompiled, so the test plants a
+    recompiler on its plan to show the exemption wins over the author set."""
+    from src.models.access_policies import ReleaseDeliverRequest
+    from src.routes import access_policies_routes as routes
+
+    _timed(policies, db_session)
+    rm.deliver(db_session, _approved_release(rm, db_session).id, ADMIN, Delivery([DeliveryMode.DIRECT], FakeGrants()))
+    rev = rm.revoke_expired(db_session, "uc", SWEEPER, Delivery([DeliveryMode.DIRECT], FailingRevokes({"main.a.t"})),
+                            now=datetime(2098, 1, 2, tzinfo=timezone.utc))
+    assert rev.status == "failed" and rev.release_kind == "revocation"
+    rev.plan = {**(rev.plan or {}), "recompiled_by": EDITOR}
+    db_session.flush()
+    plain = _sod_request(monkeypatch, groups=["data-stewards"], feature_admin=False)
+    editor = SimpleNamespace(email=EDITOR, groups=["data-stewards"])
+    assert (await routes.get_release(rev.id, plain, db_session, editor, True))["delivery_blocked_by_sod"] is False
+    out = await routes.deliver_release(rev.id, plain, db_session, editor, ReleaseDeliverRequest(),
+                                       delivery_service=Delivery([DeliveryMode.DIRECT], FakeGrants()), _=True)
+    assert out["status"] == "applied"
+    assert "SoD not applied: revocation only" in _timeline(db_session, rev.id)
+
+
+def test_release_approval_sod_names_whoever_last_recompiled_it(policies, rm, db_session: Session):
+    _active_policy(policies, db_session, SALES)
+    r = _submitted_release(rm, db_session)
+    r.plan = {**(r.plan or {}), "recompiled_by": APPROVER}
+    db_session.flush()
+    with pytest.raises(AccessPolicyError) as e:
+        rm.change_status(db_session, r.id, "approved", APPROVER, may_waive_sod=False)
+    assert e.value.status_code == 403
+    assert "whoever last recompiled it" in str(e.value) and "last editor" not in str(e.value)
+
+
+def test_release_sod_waiver_note_names_whoever_last_recompiled_it(policies, rm, db_session: Session):
+    _active_policy(policies, db_session, SALES)
+    r = _submitted_release(rm, db_session)
+    r.plan = {**(r.plan or {}), "recompiled_by": APPROVER}
+    db_session.flush()
+    rm.change_status(db_session, r.id, "approved", APPROVER, may_waive_sod=True)
+    note = db_session.query(CommentDb).filter(CommentDb.entity_id == r.id, CommentDb.comment.like(
+        "Separation of duties waived: approved by " + APPROVER + "%")).one()
+    assert "whoever last recompiled it" in note.comment and "last editor" not in note.comment

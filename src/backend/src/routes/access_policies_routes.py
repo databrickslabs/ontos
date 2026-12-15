@@ -415,9 +415,10 @@ def create_release(db: DBSessionDep, current_user: AuditCurrentUserDep,
     return releases.to_read_dict(row)
 
 
-async def _release_for_caller(request: Request, current_user: Any, row: Any) -> Dict[str, Any]:
-    """A release as the caller sees it. The author or submitter can't deliver it by hand unless they are a
-    workspace admin (#1775), so every route that returns a release carries that flag, not just the detail view."""
+async def _release_for_caller(request: Request, db: Any, current_user: Any, row: Any) -> Dict[str, Any]:
+    """A release as the caller sees it. The author, submitter or last recompiler can't deliver it by hand unless
+    they are a workspace admin (#1775, rule 8), so every route that returns a release carries that flag, not just
+    the detail view."""
     me = _email(current_user)
     may_waive = await _is_sod_waiver(request, current_user)
 
@@ -426,7 +427,7 @@ async def _release_for_caller(request: Request, current_user: Any, row: Any) -> 
         # A revocation-only release (it only takes access away) is exempt: whoever ran the expiry sweep may
         # re-deliver or confirm it (#1775).
         exempt = releases.is_revocation_only(row)
-        out["delivery_blocked_by_sod"] = releases.is_author_or_submitter(row, me) and not may_waive and not exempt
+        out["delivery_blocked_by_sod"] = is_author(me, releases.release_authors(db, row)) and not may_waive and not exempt
         # Whoever approved or submitted it can't confirm it applied either, unless they may waive (#1775).
         out["confirm_blocked_by_sod"] = releases.is_approver_or_submitter(row, me) and not may_waive and not exempt
         return out
@@ -447,7 +448,7 @@ def _revocation_sod_exempt(db: Any, row: Any, user: Optional[str], authors: Any)
 async def get_release(release_id: str, request: Request, db: DBSessionDep, current_user: AuditCurrentUserDep,
                       _: bool = _READ):
     try:
-        return await _release_for_caller(request, current_user, releases.require(db, release_id))
+        return await _release_for_caller(request, db, current_user, releases.require(db, release_id))
     except AccessPolicyError as e:
         raise _http(e)
 
@@ -461,7 +462,7 @@ async def recompile_release(release_id: str, request: Request, db: DBSessionDep,
             db, release_id, _email(current_user), resolve_object_kind=_kind_resolver(delivery_service, db)))
     except AccessPolicyError as e:
         raise _http(e)
-    return await _release_for_caller(request, current_user, row)
+    return await _release_for_caller(request, db, current_user, row)
 
 
 @router.post("/releases/{release_id}/status")
@@ -475,31 +476,31 @@ async def change_release_status(release_id: str, request: Request, db: DBSession
             resolve_object_kind=_kind_resolver(delivery_service, db)))
     except AccessPolicyError as e:
         raise _http(e)
-    return await _release_for_caller(request, current_user, row)
+    return await _release_for_caller(request, db, current_user, row)
 
 
 @router.post("/releases/{release_id}/deliver")
 async def deliver_release(release_id: str, request: Request, db: DBSessionDep, current_user: AuditCurrentUserDep,
                           payload: ReleaseDeliverRequest = Body(default_factory=ReleaseDeliverRequest),
                           delivery_service: Any = Depends(get_delivery_service), _: bool = _WRITE):
-    """Ship an approved release through the chosen Delivery Modes. Any Read/Write user may deliver, except the
-    author or submitter (separation of duties, #1775); a workspace admin may break the glass, on the record.
-    Revocation-only releases are exempt (whoever ran the expiry sweep may re-deliver them)."""
+    """Ship an approved release through the chosen Delivery Modes. Any Read/Write user may deliver, except its
+    author, submitter or last recompiler (separation of duties, #1775, rule 8); a workspace admin may break the
+    glass, on the record. Revocation-only releases are exempt (whoever ran the expiry sweep may re-deliver them)."""
     user = _email(current_user)
     may_waive = await _is_sod_waiver(request, current_user)
 
     def run() -> Any:
         row = releases.require(db, release_id)
         # Only a deliverable release gets the SoD check: anything else gets deliver's own status error.
-        authors = (row.created_by, row.submitted_by)
+        authors = releases.release_authors(db, row)
         if row.status in DELIVERABLE_STATUSES and not _revocation_sod_exempt(db, row, user, authors) \
                 and separation_of_duties(
                     user, authors, may_waive=may_waive,
-                    message="Separation of duties: the author or submitter can't deliver this release",
+                    message="Separation of duties: the author, submitter or whoever last recompiled it can't deliver this release",
                     no_user_message="A release can't be delivered without a signed-in user.",
                     code="release_deliver_separation_of_duties"):
             releases._log_timeline(db, row, "Separation of duties waived: delivered by a workspace admin or Ontos Admin "
-                                            "(break-glass) as author or submitter", user)
+                                            "(break-glass) as author, submitter or whoever last recompiled it", user)
         return releases.deliver(db, release_id, user, delivery_service, payload.modes,
                                 resolve_object_kind=_kind_resolver(delivery_service, db))
     try:
@@ -508,7 +509,7 @@ async def deliver_release(release_id: str, request: Request, db: DBSessionDep, c
     except (AccessPolicyError, ValueError) as e:
         raise _http(e if isinstance(e, AccessPolicyError) else AccessPolicyError(
             str(e), code="delivery_failed", params={"reason": str(e)}))
-    return await _release_for_caller(request, current_user, row)
+    return await _release_for_caller(request, db, current_user, row)
 
 
 @router.post("/releases/{release_id}/confirm-applied")
@@ -540,7 +541,7 @@ async def confirm_release_applied(release_id: str, request: Request, db: DBSessi
         row = await run_in_threadpool(run)
     except AccessPolicyError as e:
         raise _http(e)
-    return await _release_for_caller(request, current_user, row)
+    return await _release_for_caller(request, db, current_user, row)
 
 
 @router.post("/releases/{release_id}/live-diff")

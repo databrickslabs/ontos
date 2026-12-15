@@ -334,7 +334,7 @@ class PostgresBackend(SearchBackend):
             return search_repository.indexed_types(db)
 
     def bm25_rank(self, query, *, type_filter=None, filters=None, allowed_features,
-                  limit=100) -> List[Tuple[str, float]]:
+                  allowed_ids_by_type=None, limit=100) -> List[Tuple[str, float]]:
         """BM25 ranked list (lakebase engine only, else ``[]``); input for hybrid fusion (#1061).
         Off unless ``SEARCH_BM25_ENABLED``: then nothing is queried and the result is ``[]``."""
         if not self._bm25_enabled:
@@ -344,7 +344,8 @@ class PostgresBackend(SearchBackend):
             with self._session_factory() as db:
                 return search_repository.bm25_rank(
                     db, query, config=self._config(), engine=self.engine, type_filter=type_filter,
-                    filters=filters, allowed_features=allowed_features, limit=limit,
+                    filters=filters, allowed_features=allowed_features,
+                    allowed_ids_by_type=allowed_ids_by_type, limit=limit,
                 )
         except Exception as e:
             # e.g. a BM25 index whose startup build failed: degrade to "no BM25
@@ -482,12 +483,17 @@ class PostgresBackend(SearchBackend):
         BM25 skips them (bm25_rank), so the next reconcile retries."""
         total = 0
         try:
-            while True:
+            for _ in range(repo.FIELD_TSV_BACKFILL_MAX_BATCHES):
                 with self._session_factory() as db:
                     n = repo.backfill_field_tsv(db, repo.FIELD_TSV_BACKFILL_BATCH)
                 total += n
                 if n < repo.FIELD_TSV_BACKFILL_BATCH:
                     break
+            else:
+                logger.info(
+                    f"Search reconcile: per-field tsvector backfill paused after {total} "
+                    "rows; the next reconcile continues"
+                )
         except Exception as e:
             logger.warning(
                 f"Search reconcile: per-field tsvector backfill stopped after {total} rows: {e}"

@@ -25,7 +25,7 @@ from src.models.access_policies import (
     PolicyImportRequest,
 )
 from src.repositories.tags_repository import tag_namespace_repo
-from src.tools.access_policies import GetAccessPolicyTool, ListAccessPoliciesTool
+from src.tools.access_policies import CheckAccessTool, GetAccessPolicyTool, ListAccessPoliciesTool
 from src.tools.base import ToolCaller, ToolContext
 
 USER = "steward@example.com"
@@ -418,3 +418,21 @@ def test_check_access_reports_the_missing_operand_of_a_prohibition(mgr, db_sessi
     assert decision["verdict"] == "deny"
     assert decision["missing_operands"] == ["purpose"]
     assert decision["matches"][0]["missing_operands"] == ["purpose"]
+
+
+def test_what_if_resolves_a_draft_parent_so_its_prohibition_applies(mgr, db_session: Session):
+    parent = _policy(mgr, db_session, DENY_READ, name="Draft parent")
+    child = _policy(mgr, db_session, PERMIT_READ, name="Draft child", inherit_from=[parent.uid])
+    decision = mgr.check_access(db_session, CheckAccessRequest(principal="x@example.com", action="read",
+                                                               asset="uc:main.sales", policy_ids=[child.id]))
+    assert decision["verdict"] == "deny"
+    assert decision["unresolved_inheritance"] == []
+
+
+def test_active_check_still_fails_closed_on_a_draft_parent(mgr, db_session: Session):
+    parent = _policy(mgr, db_session, DENY_READ, name="Draft parent")
+    _activate(mgr, db_session, KIND_POLICY, _policy(mgr, db_session, PERMIT_READ, name="Child allow",
+                                                    inherit_from=[parent.uid]))
+    decision = _check(mgr, db_session)
+    assert decision["verdict"] == "deny"
+    assert len(decision["unresolved_inheritance"]) == 1

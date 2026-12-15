@@ -18,7 +18,8 @@ from src.controller.assets_manager import (
 from src.controller.metric_views_manager import (
     MetricViewNotFoundError, MetricViewsManager, UserClientUnavailableError, UserTokenRequiredError,
 )
-from src.common.workspace_client import get_obo_workspace_client
+from src.common.config import get_settings
+from src.common.workspace_client import get_obo_workspace_client, sp_fallback_allowed
 from src.common.run_identity import RunIdentity
 from src.controller.semantic_links_manager import SemanticLinksManager
 from src.controller.uc_description_reset_manager import (
@@ -1052,6 +1053,25 @@ def _user_workspace_client(request: Request):
         )
 
 
+def _metric_view_read_client(request: Request):
+    """The client a metric view's definition is read with: the user's.
+
+    Unlike ``_user_workspace_client`` (which also serves writes to Unity Catalog),
+    a read without the user's token follows the Schema Importer's policy: the app's
+    own client with ENV=LOCAL or OBO_ALLOW_SP_FALLBACK (``sp_fallback_allowed``),
+    403 ``user_token_required`` otherwise. Only reads use it, never writes.
+    """
+    if request.headers.get('x-forwarded-access-token') or not sp_fallback_allowed(get_settings()):
+        return _user_workspace_client(request)
+    try:
+        return get_obo_workspace_client(request)
+    except Exception:
+        logger.warning("Could not build the app's workspace client", exc_info=True)
+        raise UserClientUnavailableError(
+            "The Databricks workspace client could not be created."
+        )
+
+
 @assets_router.get(
     "/{asset_id}/metric-view",
     response_model=MetricViewRead,
@@ -1079,7 +1099,7 @@ def get_asset_metric_view(
     """
     _ensure_asset_readable(request, db, current_user, manager, asset_id)
     try:
-        ws_client = _user_workspace_client(request)
+        ws_client = _metric_view_read_client(request)
     except UserTokenRequiredError as e:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(e)) from e
     except UserClientUnavailableError as e:
@@ -1142,9 +1162,9 @@ def _change_request_call(action: str, asset_id: UUID, call):
         )
 
 
-def _user_client_or_raise(request: Request):
+def _user_client_or_raise(request: Request, *, read_only: bool = False):
     try:
-        return _user_workspace_client(request)
+        return _metric_view_read_client(request) if read_only else _user_workspace_client(request)
     except UserTokenRequiredError as e:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(e)) from e
     except UserClientUnavailableError as e:
@@ -1168,7 +1188,7 @@ def list_metric_view_change_requests(
     (read as the user, as ``GET /{asset_id}/metric-view``).
     """
     _ensure_asset_readable(request, db, current_user, manager, asset_id)
-    ws_client = _user_client_or_raise(request)
+    ws_client = _user_client_or_raise(request, read_only=True)
     requests = _change_requests(request, db)
 
     def call():
@@ -1219,7 +1239,7 @@ def get_metric_view_change_request(
 ):
     """One change request with its base and proposed definitions, parsed, for the review."""
     _ensure_asset_readable(request, db, current_user, manager, asset_id)
-    ws_client = _user_client_or_raise(request)
+    ws_client = _user_client_or_raise(request, read_only=True)
     requests = _change_requests(request, db)
 
     def call():

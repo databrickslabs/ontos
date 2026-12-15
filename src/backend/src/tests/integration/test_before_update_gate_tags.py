@@ -53,7 +53,7 @@ def test_the_gate_sees_the_stored_tags_and_an_empty_list_clears_them(client, pii
     # No tags in the request: the stored pii tag stays, so the gate passes
     assert untouched.status_code == 200, untouched.text
     assert cleared.status_code == 400
-    assert cleared.json()['detail']['message'] == 'Pre-update validation failed'
+    assert cleared.json()['detail']['code'] == 'update_blocked'
 
 
 def _tag_then_check_gate(db_session, rule, step_type='assign_tag'):
@@ -134,7 +134,7 @@ def test_a_blocked_update_leaves_no_tag_from_an_assign_tag_step(client, db_sessi
     blocked = client.put(f'/api/data-contracts/{contract_id}', json={'name': 'Renamed'})
 
     assert blocked.status_code == 400
-    assert blocked.json()['detail']['message'] == 'Pre-update validation failed'
+    assert blocked.json()['detail']['code'] == 'update_blocked'
     # Before, the step wrote (and committed) the tag before the policy check blocked
     assert tag_writes == []
     assert _contract_tags(db_session, contract_id, tag_id) == []
@@ -471,7 +471,7 @@ def test_a_later_gate_sees_the_tag_an_earlier_gate_removes(client, db_session):
     # Before, the second gate saw the stored pii tag and passed, and the update
     # was saved without it
     assert refused.status_code == 400, refused.text
-    assert refused.json()['detail']['message'] == 'Pre-update validation failed'
+    assert refused.json()['detail']['code'] == 'update_blocked'
     # (the refused request rolls back the test's shared session, the tag with it)
 
 

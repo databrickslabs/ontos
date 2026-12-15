@@ -22,6 +22,8 @@ from .manifest_canonicalization import (
     validate_canonical,
 )
 from .manifest_hashing import encode_multihash, HashAlgorithm
+from src.controller.lifecycle_fields import _PROPERTY_COLUMNS as _DEPRECATION_PROPERTIES
+from src.controller.lifecycle_service import LIFECYCLE_PROPERTIES as _STAGE_PROPERTIES
 
 
 def _text_key(value: Any) -> bytes:
@@ -97,6 +99,91 @@ def _normalize_nested(node: Any, rules: Dict[str, Sequence[str]]) -> Any:
         if key in rules:
             value = _sorted_by(value, rules[key])
         out[key] = value
+    return out
+
+
+# Lifecycle and presentation state left out of the hashes (ADR, Decision 6,
+# "Excluded from content"): a status change or a publish must not change them.
+# Top-level members of an ODPS product or ODCS contract, in both spellings.
+_EXCLUDED_ROOT_KEYS = frozenset({
+    "status", "statusCategory", "status_category",
+    "publication_scope", "publicationScope",
+    "published_at", "publishedAt", "published_by", "publishedBy",
+    "certified_at", "certifiedAt", "certified_by", "certifiedBy",
+    "created_at", "createdAt", "updated_at", "updatedAt",
+    "draft_owner_id", "draftOwnerId",
+    "change_summary", "changeSummary",
+})
+_EXCLUDED_ROOT_PREFIXES = (
+    "certification_", "certificationLevel", "certificationNotes",
+    "certificationExpiresAt", "inherited_certification_", "inheritedCertification",
+    "maturity_", "maturity",
+)
+# The ODPS export carries the port status as this port custom property
+# (models.data_products.ONTOS_PORT_STATUS_PROPERTY)
+_PORT_STATUS_PROPERTY = "ontosPortStatus"
+
+
+# Root customProperties the exporters write for lifecycle state: the stage, its
+# group and the deprecation fields
+_LIFECYCLE_PROPERTIES = frozenset(_STAGE_PROPERTIES) | frozenset(_DEPRECATION_PROPERTIES)
+
+
+def _drop_lifecycle_root(doc: Dict[str, Any]) -> Dict[str, Any]:
+    """Copy of an ODPS/ODCS root without the lifecycle members (ADR, Decision 6)."""
+    out = {
+        k: v
+        for k, v in doc.items()
+        if k not in _EXCLUDED_ROOT_KEYS and not k.startswith(_EXCLUDED_ROOT_PREFIXES)
+    }
+    props = out.get(_CUSTOM_PROPERTIES)
+    if isinstance(props, list):
+        kept = [
+            p
+            for p in props
+            if not (isinstance(p, dict) and p.get("property") in _LIFECYCLE_PROPERTIES)
+        ]
+    elif isinstance(props, dict):
+        kept = {k: v for k, v in props.items() if k not in _LIFECYCLE_PROPERTIES}
+    else:
+        return out
+    # Only lifecycle entries: the key goes too, so setting a stage for the first
+    # time doesn't change the hashes. An empty list the source sent stays as is.
+    if len(kept) == len(props):
+        pass
+    elif kept:
+        out[_CUSTOM_PROPERTIES] = kept
+    else:
+        del out[_CUSTOM_PROPERTIES]
+    return out
+
+
+def _drop_status(items: Any, drop_port_property: bool = False) -> Any:
+    """
+    Copy of a list of ports, datasets, tables or views without their ``status``.
+
+    For ports, also the ``ontosPortStatus`` entry of the port's own
+    ``customProperties`` (where the ODPS export carries the port status). Other
+    custom properties, and the values inside them, are left as given.
+    """
+    if not isinstance(items, list):
+        return items
+    out = []
+    for item in items:
+        if isinstance(item, dict):
+            item = {k: v for k, v in item.items() if k != "status"}
+            props = item.get("customProperties")
+            if drop_port_property and isinstance(props, list):
+                kept = [
+                    p
+                    for p in props
+                    if not (isinstance(p, dict) and p.get("property") == _PORT_STATUS_PROPERTY)
+                ]
+                if kept:
+                    item["customProperties"] = kept
+                elif len(kept) != len(props):
+                    del item["customProperties"]
+        out.append(item)
     return out
 
 
@@ -324,7 +411,11 @@ class ManifestBuilder:
         """
         if not isinstance(odps, dict):
             return copy.deepcopy(odps)
-        doc = _normalize_nested(odps, _SORTED_EVERYWHERE)
+        # Lifecycle state is not content (ADR, Decision 6)
+        doc = _drop_lifecycle_root(_normalize_nested(odps, _SORTED_EVERYWHERE))
+        for ports in ("inputPorts", "outputPorts", "managementPorts"):
+            if ports in doc:
+                doc[ports] = _drop_status(doc[ports], drop_port_property=True)
         for ports in ("inputPorts", "outputPorts"):
             if ports in doc:
                 doc[ports] = cls.sort_ports(doc[ports])
@@ -334,10 +425,12 @@ class ManifestBuilder:
             doc["team"] = _sort_members(doc["team"])
         if isinstance(doc.get("datasets"), list):
             datasets = []
-            for dataset in doc["datasets"]:
+            for dataset in _drop_status(doc["datasets"]):
                 if isinstance(dataset, dict):
                     dataset = {
-                        k: cls.sort_datasets(v) if k in ("tables", "views") else v
+                        k: cls.sort_datasets(_drop_status(v))
+                        if k in ("tables", "views")
+                        else v
                         for k, v in dataset.items()
                     }
                 datasets.append(dataset)
@@ -356,7 +449,8 @@ class ManifestBuilder:
         """
         if not isinstance(odcs, dict):
             return copy.deepcopy(odcs)
-        doc = _normalize_nested(odcs, _ODCS_SORTED_EVERYWHERE)
+        # Lifecycle state is not content (ADR, Decision 6)
+        doc = _drop_lifecycle_root(_normalize_nested(odcs, _ODCS_SORTED_EVERYWHERE))
         if "schema" in doc:
             doc["schema"] = cls.sort_schema(doc["schema"])
         if "servers" in doc:

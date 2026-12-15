@@ -736,3 +736,173 @@ class TestCollectionOrderIndependence:
         """customProperties ({property, value} list) sort by property."""
         props = [{"property": "z", "value": 1}, {"property": "a", "value": 2}]
         assert [p["property"] for p in ManifestBuilder.sort_properties(props)] == ["a", "z"]
+
+
+def _lifecycle_hashes(odps, odcs):
+    """(content hash, section digests) of a definition with the given ODPS and ODCS."""
+    definition = ManifestDefinition(
+        product_id="p1",
+        version_family_id="vf1",
+        version="1.0.0",
+        name="Product",
+        odps=odps,
+        odcs={"c1": odcs},
+    )
+    content, digests = ManifestBuilder.build_manifest_content(
+        definition, ManifestEvidence()
+    )
+    return ManifestBuilder.compute_content_hash(content), digests
+
+
+def _lifecycle_odps(**root):
+    return {
+        "id": "p1",
+        "name": "Product",
+        "status": "draft",
+        "inputPorts": [
+            {"name": "in", "version": "1", "status": "draft"},
+        ],
+        "outputPorts": [
+            {
+                "name": "out",
+                "version": "1",
+                "status": "draft",
+                "customProperties": [
+                    {"property": "ontosPortStatus", "value": "draft"},
+                    {"property": "owner", "value": "team-a"},
+                ],
+            },
+        ],
+        "datasets": [
+            {
+                "name": "ds",
+                "status": "draft",
+                "tables": [{"name": "t", "status": "draft"}],
+                "views": [{"name": "v", "status": "draft"}],
+            },
+        ],
+        **root,
+    }
+
+
+class TestLifecycleFieldsExcluded:
+    """Lifecycle and publication state stays out of the hashes (ADR, Decision 6)."""
+
+    def test_product_and_nested_status_do_not_change_the_hashes(self):
+        base = _lifecycle_hashes(_lifecycle_odps(), {"id": "c1"})
+        odps = _lifecycle_odps(status="active")
+        odps["inputPorts"][0]["status"] = "active"
+        odps["outputPorts"][0]["status"] = "active"
+        odps["outputPorts"][0]["customProperties"][0]["value"] = "active"
+        odps["datasets"][0]["status"] = "active"
+        odps["datasets"][0]["tables"][0]["status"] = "active"
+        odps["datasets"][0]["views"][0]["status"] = "active"
+        assert _lifecycle_hashes(odps, {"id": "c1"}) == base
+
+    @pytest.mark.parametrize(
+        "key,old,new",
+        [
+            ("statusCategory", "draft", "active"),
+            ("publication_scope", "none", "organization"),
+            ("published_at", None, "2026-01-01T00:00:00Z"),
+            ("published_by", None, "alice"),
+            ("certification_level", None, 2),
+            ("certification_notes", None, "ok"),
+            ("inherited_certification_level", None, 1),
+            ("certified_at", None, "2026-01-01T00:00:00Z"),
+            ("maturity_level", None, "gold"),
+            ("created_at", "2025-01-01", "2026-01-01"),
+            ("updated_at", "2025-01-01", "2026-01-01"),
+            ("draft_owner_id", "a@x.com", None),
+            ("change_summary", "v1", "v2"),
+        ],
+    )
+    def test_product_lifecycle_member_does_not_change_the_hashes(self, key, old, new):
+        base = _lifecycle_hashes(_lifecycle_odps(**{key: old}), {"id": "c1"})
+        assert _lifecycle_hashes(_lifecycle_odps(**{key: new}), {"id": "c1"}) == base
+
+    def test_contract_status_and_publication_do_not_change_the_hashes(self):
+        base = _lifecycle_hashes(_lifecycle_odps(), {"id": "c1", "status": "draft"})
+        odcs = {"id": "c1", "status": "active", "published_at": "2026-01-01"}
+        assert _lifecycle_hashes(_lifecycle_odps(), odcs) == base
+
+    def test_status_inside_custom_data_is_content(self):
+        def odps(value):
+            return _lifecycle_odps(
+                customProperties=[{"property": "meta", "value": {"status": value}}]
+            )
+
+        def odcs(value):
+            return {"id": "c1", "customProperties": [
+                {"property": "meta", "value": {"status": value, "published_at": value}}
+            ]}
+
+        assert _lifecycle_hashes(odps("a"), odcs("a")) != _lifecycle_hashes(
+            odps("b"), odcs("a")
+        )
+        assert _lifecycle_hashes(odps("a"), odcs("a")) != _lifecycle_hashes(
+            odps("a"), odcs("b")
+        )
+
+    def test_other_port_custom_properties_are_content(self):
+        base = _lifecycle_hashes(_lifecycle_odps(), {"id": "c1"})
+        odps = _lifecycle_odps()
+        odps["outputPorts"][0]["customProperties"][1]["value"] = "team-b"
+        assert _lifecycle_hashes(odps, {"id": "c1"}) != base
+
+    def test_non_lifecycle_change_changes_the_hashes(self):
+        base = _lifecycle_hashes(_lifecycle_odps(), {"id": "c1"})
+        assert _lifecycle_hashes(_lifecycle_odps(name="Other"), {"id": "c1"}) != base
+        assert _lifecycle_hashes(_lifecycle_odps(), {"id": "c1", "name": "x"}) != base
+
+    @pytest.mark.parametrize(
+        "prop,old,new",
+        [
+            ("ontosLifecycleStage", "draft", "active"),
+            ("ontosLifecycleStageGroup", "Default", "Fast track"),
+            ("ontosLifecycleStageGroupId", "g1", "g2"),
+            ("ontosDeprecationReason", "old", "older"),
+            ("ontosSunsetDate", "2026-01-01", "2027-01-01"),
+            ("ontosReplacedBy", "p2", "p3"),
+            ("ontosDeprecatedAt", "2026-01-01", "2026-02-01"),
+        ],
+    )
+    def test_root_lifecycle_custom_properties_do_not_change_the_hashes(self, prop, old, new):
+        def props(value):
+            return [{"property": prop, "value": value}, {"property": "team", "value": "a"}]
+
+        base = _lifecycle_hashes(
+            _lifecycle_odps(customProperties=props(old)),
+            {"id": "c1", "customProperties": props(old)},
+        )
+        changed = _lifecycle_hashes(
+            _lifecycle_odps(customProperties=props(new)),
+            {"id": "c1", "customProperties": props(new)},
+        )
+        assert changed == base
+
+    def test_unrelated_root_custom_property_changes_the_hashes(self):
+        def hashes(value):
+            props = [
+                {"property": "ontosLifecycleStage", "value": "draft"},
+                {"property": "team", "value": value},
+            ]
+            return _lifecycle_hashes(
+                _lifecycle_odps(customProperties=props),
+                {"id": "c1", "customProperties": props},
+            )
+
+        assert hashes("a") != hashes("b")
+
+    def test_only_lifecycle_custom_properties_equal_none(self):
+        stage = [{"property": "ontosLifecycleStage", "value": "active"}]
+        port = {"name": "o", "customProperties": [
+            {"property": "ontosPortStatus", "value": "active"}]}
+        bare = _lifecycle_hashes(
+            {"id": "p1", "outputPorts": [{"name": "o"}]}, {"id": "c1"}
+        )
+        with_stage = _lifecycle_hashes(
+            {"id": "p1", "customProperties": stage, "outputPorts": [port]},
+            {"id": "c1", "customProperties": stage},
+        )
+        assert with_stage == bare

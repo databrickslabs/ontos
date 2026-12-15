@@ -1,4 +1,5 @@
 import React from 'react';
+import { useReportContentState, type OnContentState } from '@/hooks/use-report-content-state';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Separator } from '@/components/ui/separator';
 import { Button } from '@/components/ui/button';
@@ -42,9 +43,11 @@ const DOCUMENTS_SAMPLE: DocumentItem[] = [
 interface Props {
   entityId: string;
   entityType: EntityKind;
+  /** Reports whether the panel has data (see `SectionGate`). */
+  onContentState?: OnContentState;
 }
 
-const EntityMetadataPanel: React.FC<Props> = ({ entityId, entityType }) => {
+const EntityMetadataPanel: React.FC<Props> = ({ entityId, entityType, onContentState }) => {
   const { toast } = useToast();
   const { t } = useTranslation(['metadata', 'common']);
 
@@ -145,6 +148,11 @@ const EntityMetadataPanel: React.FC<Props> = ({ entityId, entityType }) => {
   }, [entityId, entityType, toast]);
 
   React.useEffect(() => { fetchMetadata(); }, [fetchMetadata]);
+
+  useReportContentState(
+    onContentState,
+    loading ? 'loading' : richTexts.length + links.length + documents.length > 0 ? 'content' : 'empty',
+  );
 
   const handleAttachSharedAsset = async (assetType: 'rich_text' | 'link' | 'document', assetId: string) => {
     try {

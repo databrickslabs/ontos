@@ -75,7 +75,7 @@ def _active_policy(policies, db, rules, name="Sales read"):
     p = policies.create(db, KIND_POLICY, AccessPolicyCreate(name=name, rules=rules), AUTHOR)
     policies.change_status(db, KIND_POLICY, p.id, "under_review", AUTHOR)
     policies.change_status(db, KIND_POLICY, p.id, "approved", APPROVER)
-    return policies.change_status(db, KIND_POLICY, p.id, "active", AUTHOR)
+    return policies.change_status(db, KIND_POLICY, p.id, "active", APPROVER)
 
 
 def _approved_release(rm, db):
@@ -372,7 +372,7 @@ def test_stale_source_policy_blocks_first_and_re_delivery(policies, rm, db_sessi
     assert e.value.status_code == 409 and approved.status == "approved"
 
     # Re-delivery: a release delivered while its source was still in force is refused once it isn't.
-    policies.change_status(db_session, KIND_POLICY, p.id, "active", AUTHOR)
+    policies.change_status(db_session, KIND_POLICY, p.id, "active", APPROVER)
     git = FakeGit()
     delivered = rm.deliver(db_session, approved.id, ADMIN, Delivery([DeliveryMode.INDIRECT], git=git))
     assert delivered.status == "delivered"
@@ -502,7 +502,7 @@ def _live(policies, db, data):
     p = policies.create(db, KIND_POLICY, data, AUTHOR)
     policies.change_status(db, KIND_POLICY, p.id, "under_review", AUTHOR)
     policies.change_status(db, KIND_POLICY, p.id, "approved", APPROVER)
-    return policies.change_status(db, KIND_POLICY, p.id, "active", AUTHOR)
+    return policies.change_status(db, KIND_POLICY, p.id, "active", APPROVER)
 
 
 def _entitlements(rm, db):
@@ -578,7 +578,7 @@ def test_check_access_fails_closed_when_an_inherited_parent_is_retired(policies,
     d = policies.check_access(db_session, CheckAccessRequest(
         principal="ana@example.com", action="read", asset="uc:main.sales.orders", principal_groups=["analysts"]))
     assert d["verdict"] == "deny" and not d["allowed"]
-    assert any("fail closed" in x for x in d["explanation"])
+    assert any("fails closed" in x for x in d["explanation"])
 
 
 def test_release_compiled_while_a_source_needs_review_can_still_ship(policies, rm, db_session: Session):

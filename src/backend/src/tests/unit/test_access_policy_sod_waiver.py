@@ -242,7 +242,7 @@ class _FakeReleases:
 
     # The real predicates: the route asks them for the SoD flags it returns with every release.
     is_revocation_only = staticmethod(lambda row: False)  # these tests are never revocation-only
-    is_author_or_submitter = staticmethod(PolicyReleaseManager.is_author_or_submitter)
+    release_authors = staticmethod(lambda db, row: (row.created_by, row.submitted_by, None))  # no recompiler here
     is_approver_or_submitter = staticmethod(PolicyReleaseManager.is_approver_or_submitter)
 
 

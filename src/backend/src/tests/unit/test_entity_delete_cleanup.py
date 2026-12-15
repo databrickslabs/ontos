@@ -431,6 +431,46 @@ class TestIssue1483:
 
         assert removed["semantic_links"] == 3
 
+    def test_no_ids_gives_every_count_key(self, db_session):
+        """Isaac review: the counts have the same keys whether or not there are ids."""
+        from src.controller.entity_data_cleanup import remove_entities_data
+        empty = remove_entities_data(db_session, entity_type="data_product", entity_ids=[])
+        one = remove_entities_data(db_session, entity_type="data_product", entity_ids=["nope"])
+        assert set(empty) == set(one) and all(v == 0 for v in empty.values())
+
+    def test_a_link_triple_without_its_link_row_goes_too(self, db_session, no_file_deletes):
+        """Isaac review: a stray link triple of the deleted entity must not be inherited by a new one."""
+        db_session.add(RdfTripleDb(subject_uri="urn:ontos:data_product:stray", predicate_uri=LINK_PREDICATE,
+                                   object_value=LINK_IRI, context_name="urn:semantic-links"))
+        db_session.commit()
+
+        remove_entity_data(db_session, entity_type="data_product", entity_id="stray")
+        db_session.commit()
+
+        assert _triples(db_session, "data_product", "stray") == 0
+
+    def test_a_child_id_matching_only_by_case_is_left_alone(self, db_session, no_file_deletes):
+        """Isaac review: SQLite's LIKE ignores the case; a schema link of ``a`` must not break deleting ``A``."""
+        db_session.add(EntitySemanticLinkDb(entity_type="data_contract_schema", entity_id="ab#orders", iri=LINK_IRI))
+        db_session.commit()
+
+        remove_entity_data(db_session, entity_type="data_contract", entity_id="AB")
+        db_session.commit()
+
+        assert [r.entity_id for r in db_session.query(EntitySemanticLinkDb).all()] == ["ab#orders"]
+
+    def test_the_link_move_count_leaves_out_dropped_duplicates(self, db_session):
+        """Isaac review: a link the target already has is dropped, not moved, as for the other kinds."""
+        from src.controller.entity_data_cleanup import move_entity_data
+        for entity_id in ("old", "new"):
+            db_session.add(EntitySemanticLinkDb(entity_type="concept", entity_id=entity_id, iri=LINK_IRI))
+        db_session.add(EntitySemanticLinkDb(entity_type="concept", entity_id="old", iri="http://example.com/o#Other"))
+        db_session.commit()
+
+        moved = move_entity_data(db_session, entity_type="concept", from_id="old", to_id="new")
+
+        assert moved["semantic_links"] == 1
+
 
 # ------------------------------------------------- #1483 decisions: wizard sessions, term mappings, relationships, access
 
@@ -539,6 +579,25 @@ class TestIssue1483Decisions:
         assert remove_entity_data(db_session, entity_type="asset", entity_id=gone)["relationships"] == 1
         db_session.commit()
         assert sorted(str(r.id) for r in db_session.query(EntityRelationshipDb).all()) == sorted(str(k.id) for k in kept)
+
+    def test_an_asset_whose_type_name_is_blank_still_takes_its_relationships(self, db_session, no_file_deletes):
+        """Isaac review: a type name with no letters left (blank) falls back to any non-dedicated type."""
+        from src.db_models.assets import AssetDb, AssetTypeDb
+        from src.db_models.entity_relationships import EntityRelationshipDb
+
+        asset_type = AssetTypeDb(name="   ", category="data")
+        db_session.add(asset_type)
+        db_session.flush()
+        asset = AssetDb(name="blank", asset_type_id=asset_type.id, platform="databricks")
+        db_session.add(asset)
+        db_session.flush()
+        aid = str(asset.id)
+        _relationship(db_session, ("Table", aid), ("DataDomain", "d1"))
+        db_session.commit()
+
+        assert remove_entity_data(db_session, entity_type="asset", entity_id=aid)["relationships"] == 1
+        db_session.commit()
+        assert db_session.query(EntityRelationshipDb).count() == 0
 
     def test_nested_contract_ids_deleted_together_take_all_their_children(self, db_session, no_file_deletes):
         from src.controller.entity_data_cleanup import remove_entities_data

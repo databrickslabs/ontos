@@ -137,6 +137,7 @@ def remove_entities_rows(
     ids = _unique_ids(entity_ids)
     removed = {key: 0 for key, _ in _TABLES}
     removed[SEMANTIC_LINKS] = 0
+    removed.update({WIZARD_SESSIONS: 0, TERM_MAPPINGS: 0, RELATIONSHIPS: 0})
     paths: List[str] = []
     links: List[Tuple[str, str, str]] = []
     imported: List[Tuple[str, str]] = []
@@ -158,11 +159,11 @@ def remove_entities_rows(
                 model.entity_type == entity_type, model.entity_id.in_(chunk),
             ).delete(synchronize_session=False)
         links += _remove_semantic_links(db, entity_type, chunk)
-        removed[WIZARD_SESSIONS] = removed.get(WIZARD_SESSIONS, 0) + db.query(AgreementWizardSessionDb).filter(
+        removed[WIZARD_SESSIONS] += db.query(AgreementWizardSessionDb).filter(
             AgreementWizardSessionDb.entity_type == entity_type, AgreementWizardSessionDb.entity_id.in_(chunk),
         ).delete(synchronize_session=False)
-        removed[TERM_MAPPINGS] = removed.get(TERM_MAPPINGS, 0) + _remove_term_mappings(db, entity_type, chunk)
-        removed[RELATIONSHIPS] = removed.get(RELATIONSHIPS, 0) + _remove_relationships(db, entity_type, chunk)
+        removed[TERM_MAPPINGS] += _remove_term_mappings(db, entity_type, chunk)
+        removed[RELATIONSHIPS] += _remove_relationships(db, entity_type, chunk)
     removed[SEMANTIC_LINKS] = len(links)
     removed.update(end_entity_access(db, entity_type=entity_type, entity_ids=ids, user=user))
     (metadata_manager or MetadataManager()).release_imported_documents(db, imported)
@@ -180,11 +181,14 @@ def _child_link_owners(db: Session, ids: List[str]) -> Dict[str, List[str]]:
     from src.db_models.data_contracts import DataContractDb
 
     out: Dict[str, List[str]] = {}
-    for entity_id in ids:
-        longer = [cid for (cid,) in db.query(DataContractDb.id).filter(
-            DataContractDb.id.like(_like_prefix(entity_id) + "%", escape="\\")).all()]
-        if longer:
-            out[entity_id] = longer
+    for start in range(0, len(ids), _CHILD_CHUNK):
+        chunk = ids[start:start + _CHILD_CHUNK]
+        found = [cid for (cid,) in db.query(DataContractDb.id).filter(
+            or_(*[DataContractDb.id.like(_like_prefix(i) + "%", escape="\\") for i in chunk])).all()]
+        for entity_id in chunk:
+            longer = [cid for cid in found if cid.startswith(entity_id + "#")]
+            if longer:
+                out[entity_id] = longer
     return out
 
 
@@ -210,18 +214,18 @@ def _remove_semantic_links(db: Session, entity_type: str, ids: List[str]) -> Lis
             ).all()
             for row in found:
                 # The longest deleted id it falls under (A and A#x deleted together: A#x#orders is A#x's).
-                owner = max((i for i in chunk if row.entity_id.startswith(i + "#")), key=len)
+                owner = max((i for i in chunk if row.entity_id.startswith(i + "#")), key=len, default=None)
+                # None: LIKE matched without the case (SQLite); not a child of a deleted id.
                 # Not the deleted contract's when a longer contract id owns it.
-                if not any(row.entity_id.startswith(o + "#") for o in owners.get(owner, [])):
+                if owner is not None and not any(row.entity_id.startswith(o + "#") for o in owners.get(owner, [])):
                     rows.append(row)
-    if not rows:
-        return []
     link_ids = list({r.id for r in rows})
     for start in range(0, len(link_ids), _CHUNK_SIZE):
         db.query(EntitySemanticLinkDb).filter(
             EntitySemanticLinkDb.id.in_(link_ids[start:start + _CHUNK_SIZE])).delete(synchronize_session=False)
     links = list(dict.fromkeys((r.entity_type, r.entity_id, r.iri) for r in rows))
-    subjects = list({f"urn:ontos:{t}:{i}" for t, i, _ in links})
+    # The entities' own subjects too: a link triple left without its link row goes as well.
+    subjects = list({f"urn:ontos:{t}:{i}" for t, i, _ in links} | {f"urn:ontos:{entity_type}:{i}" for i in ids})
     for start in range(0, len(subjects), _CHUNK_SIZE):
         db.query(RdfTripleDb).filter(
             RdfTripleDb.subject_uri.in_(subjects[start:start + _CHUNK_SIZE]),
@@ -244,8 +248,8 @@ def _child_ids(db: Session, model, type_column, id_column, child_types: Tuple[st
             type_column.in_(child_types),
             or_(*[id_column.like(_like_prefix(i) + "%", escape="\\") for i in chunk]),
         ).all():
-            owner = max((i for i in chunk if child_id.startswith(i + "#")), key=len)
-            if not any(child_id.startswith(o + "#") for o in owners.get(owner, [])):
+            owner = max((i for i in chunk if child_id.startswith(i + "#")), key=len, default=None)
+            if owner is not None and not any(child_id.startswith(o + "#") for o in owners.get(owner, [])):
                 out.append(pk)
     return out
 
@@ -306,7 +310,8 @@ def _asset_endpoints(db: Session, ids: List[str]) -> List[Tuple[Optional[Tuple[s
     for asset_id, type_name in (db.query(AssetDb.id, AssetTypeDb.name).join(
             AssetTypeDb, AssetDb.asset_type_id == AssetTypeDb.id).filter(AssetDb.id.in_(keys)).all() if keys else []):
         typed.setdefault(canonical_type_name(type_name) or "", []).append(str(asset_id))
-    known = {i for group in typed.values() for i in group}
+    # An asset whose type name is empty has no type to match: it falls back like a missing row.
+    known = {i for t, group in typed.items() if t for i in group}
     out: List[Tuple[Optional[Tuple[str, ...]], List[str]]] = [((t,), group) for t, group in typed.items() if t]
     rest = [i for i in ids if i not in known]
     if rest:
@@ -559,4 +564,4 @@ def _move_semantic_links(db: Session, entity_type: str, from_id: str, to_id: str
             manager.forget_entity_semantic_links(old)
             manager.learn_entity_semantic_links(new)
     run_after_commit(db, apply)
-    return len(iris)
+    return len(iris) - len(duplicate)

@@ -39,6 +39,7 @@ from src.controller.access_policies_manager import (
     STATUS_ACTIVE,
     STATUS_DEPRECATED,
     STATUS_NEEDS_REVIEW,
+    LIVE_POLICY_STATUSES,
     AccessPoliciesManager,
     AccessPolicyError,
     log_timeline,
@@ -296,9 +297,9 @@ class PolicyReleaseManager:
         sources: List[Dict[str, Any]] = []
         warnings: List[str] = []
         for p in repo_for(KIND_POLICY).list_all(db):
-            if p.status != STATUS_ACTIVE:
+            if p.status not in LIVE_POLICY_STATUSES:
                 continue
-            doc, errs = self.policies._policy_doc(db, p)
+            doc, errs = self.policies._own_doc(db, p)
             warnings.extend(f"{p.name}: {e}" for e in errs)
             # One source for fulfilled duties: the policy doc the evaluator reads too.
             inputs.append(PolicyInput(doc=doc, id=p.id, name=p.name, version=p.version,
@@ -426,7 +427,7 @@ class PolicyReleaseManager:
         sources = row.source_policies or []
         ids = [s.get("id") for s in sources if s.get("id")]
         status = {p.id: p.status for p in db.query(AccessPolicyDb).filter(AccessPolicyDb.id.in_(ids)).all()} if ids else {}
-        return [s.get("name") or s.get("id") for s in sources if status.get(s.get("id")) != STATUS_ACTIVE]
+        return [s.get("name") or s.get("id") for s in sources if status.get(s.get("id")) not in LIVE_POLICY_STATUSES]
 
     def _refuse_stale_sources(self, db: Session, row: AccessPolicyReleaseDb) -> None:
         """A reviewed policy release must not ship once one of its source policies is out of force."""
@@ -470,7 +471,7 @@ class PolicyReleaseManager:
     # ------------------------------------------------------------ lifecycle
 
     def change_status(self, db: Session, release_id: str, new_status: str, user: Optional[str],
-                      comment: Optional[str] = None, *, is_admin: bool = False,
+                      comment: Optional[str] = None, *, may_waive_sod: bool = False,
                       resolve_object_kind: Optional[uc.ObjectKindResolver] = None) -> AccessPolicyReleaseDb:
         row = self.require(db, release_id)
         if new_status not in RELEASE_TRANSITIONS.get(row.status, ()):
@@ -482,12 +483,17 @@ class PolicyReleaseManager:
             if self._is_empty(row):
                 raise AccessPolicyError("Release has no changes to deliver", 409)
             row.submitted_by = user
+        waived_sod = False
         if new_status == R_APPROVED:
             # The last recompiler produced the content, so they are treated like the author.
             recompiler = (row.plan or {}).get("recompiled_by") or self._last_recompiler(db, row)
             authors = {(row.created_by or "").lower(), (row.submitted_by or "").lower(), (recompiler or "").lower()}
-            if not is_admin and user and user.lower() in authors:
-                raise AccessPolicyError("Separation of duties: the author, submitter or last editor can't approve this release", 403)
+            me = (user or "").lower()
+            if me and me in authors:
+                # Only a workspace or direct Ontos admin may waive it (the route's _is_sod_waiver), on the record.
+                if not may_waive_sod:
+                    raise AccessPolicyError("Separation of duties: the author, submitter or last editor can't approve this release", 403)
+                waived_sod = True
             self._refuse_stale_sources(db, row)
             self._refuse_if_out_of_date(db, row, resolve_object_kind)
             self._rebase_if_stale(db, row, user)
@@ -498,6 +504,9 @@ class PolicyReleaseManager:
         row.status = new_status
         db.flush()
         self._log_timeline(db, row, f"Status → {new_status}" + (f": {comment}" if comment else ""), user)
+        if waived_sod:
+            self._log_timeline(db, row, f"Separation of duties waived: approved by {user} "
+                                        "(workspace or Ontos admin).", user)
         return row
 
     @staticmethod
@@ -604,7 +613,13 @@ class PolicyReleaseManager:
             get_grants = getattr(getattr(delivery_service, "grant_manager", None), "get_grants", None)
 
         adds, removes, untracks = self._remaining(db, row)
-        preexisting, live_checked = self._preexisting(adds, get_grants)
+        # The first attempt's read is the baseline. A later attempt sees grants that an earlier one shipped
+        # (e.g. CI applying Indirect YAML), which are Ontos-made, not pre-existing.
+        if row.delivery_results:
+            prior = row.delivery_results[0]
+            preexisting, live_checked = list(prior.get("preexisting") or []), bool(prior.get("live_checked"))
+        else:
+            preexisting, live_checked = self._preexisting(adds, get_grants)
         diff = uc.GrantDiff(add=adds, remove=removes, untrack=untracks)
         changes = diff.to_dict()
         changes["sql"] = resolved.adapter.render_sql(diff)

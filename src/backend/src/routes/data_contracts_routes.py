@@ -11,7 +11,9 @@ from fastapi.responses import JSONResponse
 from src.controller.data_contracts_manager import (
     DataContractsManager,
     DeployRequestAlreadyDecidedError,
+    DeployRequestOwnRequestError,
     InvalidVersionFormatError,
+    OVERRIDE_SELF_APPROVAL,
 )
 from src.common.dependencies import (
     DBSessionDep,
@@ -57,7 +59,7 @@ from src.models.data_contracts_api import (
 from src.common.api_errors import CodedValueError, InvalidStatusTransitionError
 from src.common.odcs_validation import validate_odcs_contract, ODCSValidationError
 from src.common.authorization import PermissionChecker, ApprovalChecker, user_has_feature_level, user_can_adopt_entity_ids_for
-from src.common.authorization import has_feature_permission
+from src.common.authorization import has_feature_permission, can_waive_separation_of_duties
 from src.common.manager_dependencies import get_auth_manager
 from src.controller.authorization_manager import AuthorizationManager
 from src.common.api_errors import CodedValueError
@@ -1264,6 +1266,17 @@ def _deploy_request_already_decided() -> HTTPException:
     )
 
 
+def _deploy_request_own_request() -> HTTPException:
+    return HTTPException(
+        status_code=403,
+        # code: translated by the UI (data-contracts:deployRequest.errors.*)
+        detail={
+            'code': DeployRequestOwnRequestError.code,
+            'message': "You can't decide your own deployment request.",
+        },
+    )
+
+
 @router.post('/data-contracts/{contract_id}/handle-deploy')
 async def handle_deploy_request_response(
     contract_id: str,
@@ -1279,9 +1292,12 @@ async def handle_deploy_request_response(
     """Record a deployment request decision (approve/deny).
 
     Only an approver of the contract's deployment request (a recipient of its
-    notification, e.g. the Admin role) other than its requester decides it,
-    once; others get 403, a second decision 409 (also when two decide at the
-    same time: the manager re-checks under a row lock). A request an
+    notification, e.g. the Admin role) decides it, once; others get 403, a
+    second decision 409. Its requester may not, unless they are a workspace
+    admin or a direct Ontos admin (``can_waive_separation_of_duties``): the
+    audit entry and the change log then record ``override: true``. The manager re-checks both
+    under a row lock (two decisions at the same time, or a request re-requested in between),
+    and the audit entry follows its result. A request an
     ``on_request_deploy`` workflow handles has no such notification: its
     approval step decides it (``POST /api/workflows/handle-approval``), so it
     is refused here for everyone. Nothing is deployed. ``execute_deployment`` is accepted and
@@ -1299,15 +1315,9 @@ async def handle_deploy_request_response(
                 'message': "Only the approvers of this deployment request can decide it.",
             },
         )
-    if manager.is_own_deploy_request(db, contract_id, current_user):
-        raise HTTPException(
-            status_code=403,
-            # code: translated by the UI (data-contracts:deployRequest.errors.*)
-            detail={
-                'code': 'deploy_request_own_request',
-                'message': "You can't decide your own deployment request.",
-            },
-        )
+    may_waive = can_waive_separation_of_duties(request, current_user)
+    if manager.is_own_deploy_request(db, contract_id, current_user) and not may_waive:
+        raise _deploy_request_own_request()
     try:
         result = manager.handle_deploy_response(
             db=db,
@@ -1317,10 +1327,21 @@ async def handle_deploy_request_response(
             decision=payload.decision,
             execute_deployment=payload.execute_deployment,
             message=payload.message,
-            current_user=current_user.username if current_user else None
+            current_user=current_user.username if current_user else None,
+            approver=current_user,
+            may_waive_self_approval=may_waive,
         )
+        # Own request or not, as read under the manager's row lock
+        self_approval = result.pop('self_approval_override', False)
         
         # Audit
+        details = {
+            'contract_id': contract_id, 'decision': payload.decision, 'deployed': False,
+            'execute_deployment_ignored': payload.execute_deployment,
+        }
+        if self_approval:
+            # An admin decided their own request: separation of duties waived
+            details.update({'override': True, 'overridden': [OVERRIDE_SELF_APPROVAL]})
         audit_manager.log_action(
             db=db,
             username=current_user.username if current_user else 'anonymous',
@@ -1328,10 +1349,7 @@ async def handle_deploy_request_response(
             feature='data-contracts',
             action=f'DEPLOY_{payload.decision.upper()}',
             success=True,
-            details={
-                'contract_id': contract_id, 'decision': payload.decision, 'deployed': False,
-                'execute_deployment_ignored': payload.execute_deployment,
-            }
+            details=details,
         )
         
         return result
@@ -1339,6 +1357,9 @@ async def handle_deploy_request_response(
     except DeployRequestAlreadyDecidedError:
         # Another decision took it between the check above and the row lock
         raise _deploy_request_already_decided()
+    except DeployRequestOwnRequestError:
+        # Re-requested by this user between the check above and the row lock
+        raise _deploy_request_own_request()
     except ValueError as e:
         logger.error("Handle deploy validation error for contract_id=%s: %s", contract_id, e)
         error_status = 404 if "not found" in str(e).lower() else (400 if "must be" in str(e).lower() else 409)

@@ -15,9 +15,14 @@ const row = (id: string) => document.querySelector(`[data-node-id="${id}"]`) as 
 
 describe('NewRunDialog selection highlight', () => {
   beforeEach(() => {
-    api.get.mockReset().mockImplementation(async (url: string) => ({
-      data: url === '/api/catalogs' ? [{ id: 'main', name: 'main', type: 'catalog' }] : [],
-    }));
+    api.get.mockReset().mockImplementation(async (url: string) => {
+      if (url === '/api/catalogs') return { data: [{ id: 'main', name: 'main', type: 'catalog' }] };
+      // The run settings, where the dialog loads them (Metadata Generation hardening)
+      if (url.endsWith('/settings')) {
+        return { data: { default_endpoint: 'my-endpoint', endpoints: ['my-endpoint'], allow_data_sampling: false } };
+      }
+      return { data: [] };
+    });
   });
 
   it('highlights a node only while it is selected', async () => {

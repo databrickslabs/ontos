@@ -24,7 +24,7 @@ from src.common.search_interfaces import TYPE_PREFIX_WILDCARD, SearchIndexItem
 from src.controller.search_scoring import is_list_query, tokenize
 from src.models.search_config import SearchConfig
 from src.repositories import search_scoring_sql
-from src.repositories.search_engine import SearchEngine
+from src.repositories.search_engine import SCHEMA_LOCK_KEY_SQL, SearchEngine
 
 logger = get_logger(__name__)
 
@@ -666,6 +666,7 @@ def search_index_items(
 
 
 # Transaction-scoped advisory lock: replicas serialize full rebuilds of search_documents.
+# Keyed on the schema too (search_engine.SCHEMA_LOCK_KEY_SQL), like every search lock.
 SEARCH_REBUILD_LOCK_KEY = 866001
 # Field tsvector -> the Settings field(s) whose boost weights it. aux_text carries
 # tags + domains + owner + concept labels, so it takes the highest of those
@@ -941,7 +942,8 @@ def replace_all(db: Session, items: Iterable[SearchIndexItem]) -> int:
     after the other (released at commit).
     """
     if db.get_bind().dialect.name == "postgresql":
-        db.execute(text("SELECT pg_advisory_xact_lock(:k)"), {"k": SEARCH_REBUILD_LOCK_KEY})
+        db.execute(text(f"SELECT pg_advisory_xact_lock(:k, {SCHEMA_LOCK_KEY_SQL})"),
+                   {"k": SEARCH_REBUILD_LOCK_KEY})
     rows = list(items)
     db.execute(
         text("DELETE FROM search_documents WHERE NOT (id = ANY(:ids))"),
@@ -951,9 +953,11 @@ def replace_all(db: Session, items: Iterable[SearchIndexItem]) -> int:
 
 # --- background reconcile primitives (SearchManager._reconcile_postgres) ------
 
-# Advisory-lock key so only one app replica reconciles at a time (arbitrary,
-# stable 64-bit value; "ontos-search-reconcile").
-RECONCILE_LOCK_KEY = 0x6F6E746F73535243
+# Advisory-lock key so only one app replica of an instance reconciles at a time. The
+# second key is the schema (search_engine.SCHEMA_LOCK_KEY_SQL), so instances sharing a
+# database reconcile independently. It was the single 64-bit key 0x6F6E746F73535243
+# ("ontos-search-reconcile") before; the two-key form needs a 32-bit first key.
+RECONCILE_LOCK_KEY = 866003
 
 
 def count_documents(db: Session) -> int:
@@ -980,12 +984,14 @@ def try_reconcile_lock(db: Session) -> bool:
     """Session-level advisory lock; held until ``release_reconcile_lock`` or the
     connection closes, so a crashed replica never leaves it stuck."""
     return bool(
-        db.execute(text("SELECT pg_try_advisory_lock(:k)"), {"k": RECONCILE_LOCK_KEY}).scalar()
+        db.execute(text(f"SELECT pg_try_advisory_lock(:k, {SCHEMA_LOCK_KEY_SQL})"),
+                   {"k": RECONCILE_LOCK_KEY}).scalar()
     )
 
 
 def release_reconcile_lock(db: Session) -> None:
-    db.execute(text("SELECT pg_advisory_unlock(:k)"), {"k": RECONCILE_LOCK_KEY})
+    db.execute(text(f"SELECT pg_advisory_unlock(:k, {SCHEMA_LOCK_KEY_SQL})"),
+               {"k": RECONCILE_LOCK_KEY})
 def indexed_types(db: Session) -> List[str]:
     """Distinct document types currently in the search index."""
     return [r[0] for r in db.execute(text("SELECT DISTINCT type FROM search_documents"))]

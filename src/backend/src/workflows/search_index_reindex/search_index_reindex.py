@@ -28,7 +28,11 @@ from sqlalchemy.engine import Engine
 
 TABLE = "search_documents"
 LAKEBASE_EXTENSIONS = ("lakebase_text", "lakebase_vector")
-# Same key as the app's index maintenance lock (src/repositories/search_engine.py _index_lock).
+# Same lock as the app's index maintenance (src/repositories/search_engine.py _index_lock):
+# the pair (866002, hashtext(<schema>)), so Ontos instances sharing a database, one schema
+# each, don't contend. The app hashes current_schema(), which is the job's --postgres_schema
+# (its search_path); the job hashes the schema it reindexes directly, so a search_path that
+# doesn't resolve can't make it lock another key than the app.
 SEARCH_INDEX_LOCK_KEY = 866002
 # Longest the job waits for a lock (the index lock's wait for older transactions in
 # REINDEX CONCURRENTLY, or DROP INDEX CONCURRENTLY). Past it the step fails and is
@@ -134,8 +138,9 @@ def run_reindex(engine: Engine, schema: str, *, reindex_all: bool = False) -> di
     # REINDEX CONCURRENTLY can't run inside a transaction block.
     with engine.connect() as raw:
         conn = raw.execution_options(isolation_level="AUTOCOMMIT")
+        lock = {"k": SEARCH_INDEX_LOCK_KEY, "s": schema}
         if not conn.execute(
-            text("SELECT pg_try_advisory_lock(:k)"), {"k": SEARCH_INDEX_LOCK_KEY},
+            text("SELECT pg_try_advisory_lock(:k, hashtext(:s))"), lock,
         ).scalar():
             return {
                 "schema": schema, "status": "skipped", "reindexed": {}, "failed": [],
@@ -148,7 +153,7 @@ def run_reindex(engine: Engine, schema: str, *, reindex_all: bool = False) -> di
             conn.execute(text(f"SET lock_timeout = '{DDL_LOCK_TIMEOUT}'"))
             return _reindex_locked(conn, schema, reindex_all=reindex_all, started=started)
         finally:
-            conn.execute(text("SELECT pg_advisory_unlock(:k)"), {"k": SEARCH_INDEX_LOCK_KEY})
+            conn.execute(text("SELECT pg_advisory_unlock(:k, hashtext(:s))"), lock)
 
 
 def _reindex_locked(conn, schema: str, *, reindex_all: bool, started: float) -> dict[str, Any]:

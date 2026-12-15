@@ -396,7 +396,8 @@
     },
     "panels": {
       "importedContacts": "インポートされた連絡先",
-      "relatedEntities": "関連エンティティ"
+      "relatedEntities": "関連エンティティ",
+      "ratings": "評価とレビュー"
     },
     "common": {
       "yes": "はい",

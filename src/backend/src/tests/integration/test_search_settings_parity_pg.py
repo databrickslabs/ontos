@@ -303,3 +303,22 @@ def test_title_desc_prefix_titles_match_memory(seeded):
     pg = [i.id for i in repo.search_index_items(seeded, "orders", config=config)]
     assert pg == mem
     assert pg.index("product::20") < pg.index("product::21") < pg.index("product::22")
+
+
+def test_tied_tag_facets_keep_the_same_top_tags_on_both_backends(seeded):
+    """Tags tied on count are cut at top_tags by code point on both backends, not by
+    the database collation (which puts 'alpha' before 'Beta')."""
+    tagged = [
+        _item(f"product::t{i}", "data-product", "data-products", f"Tagged {i}", "tie probe",
+              tags=["Zeta", "Beta", "alpha", "beta", "_x", "Alpha", "eta", "Gamma",
+                    "delta", "Delta", "omega", "Omega"])
+        for i in range(2)
+    ]
+    repo.upsert_documents(seeded, tagged)
+    seeded.flush()
+    config = VARIANTS["shipped"]
+    items = _memory_items(config) + tagged
+    for query in ("tagged", "*"):
+        mem = search_scoring.search_index(items, query, config, type_filter="data-product", limit=5)
+        pg = repo.search(seeded, query, config=config, type_filter="data-product", limit=5)
+        assert list(pg["facets"]["tags"].items()) == list(mem["facets"]["tags"].items()), query

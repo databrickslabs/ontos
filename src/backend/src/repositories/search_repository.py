@@ -250,7 +250,8 @@ def _facets(
         text(
             f"{prefix}SELECT t AS k, count(*) AS n FROM {rel} AS r "
             "CROSS JOIN LATERAL jsonb_array_elements_text(r.tags) t "
-            "GROUP BY t ORDER BY n DESC, t ASC LIMIT :top_tags"
+            # Ties by code point (COLLATE "C"), as the in-memory backend sorts them.
+            'GROUP BY t ORDER BY n DESC, t COLLATE "C" ASC LIMIT :top_tags'
         ),
         {**params, "top_tags": top_tags},
     )

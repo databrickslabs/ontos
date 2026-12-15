@@ -1,11 +1,13 @@
 """DB-backed tests for AccessPoliciesManager: lifecycle, versioning, references, evaluation."""
 import asyncio
+import uuid
 from unittest.mock import MagicMock
 
 import pytest
 from sqlalchemy.orm import Session
 
 from src.common.features import FeatureAccessLevel
+from src.db_models.tags import TagDb
 from src.controller.access_policies_manager import (
     KIND_ASSET_COLLECTION,
     KIND_AUDIENCE,
@@ -19,9 +21,11 @@ from src.models.access_policies import (
     AccessPolicyUpdate,
     CheckAccessRequest,
     CollectionCreate,
+    CollectionUpdate,
     PolicyImportRequest,
 )
-from src.tools.access_policies import GetAccessPolicyTool, ListAccessPoliciesTool
+from src.repositories.tags_repository import tag_namespace_repo
+from src.tools.access_policies import CheckAccessTool, GetAccessPolicyTool, ListAccessPoliciesTool
 from src.tools.base import ToolCaller, ToolContext
 
 USER = "steward@example.com"
@@ -52,6 +56,12 @@ def _activate(mgr, db, kind, row):
 def _approve(mgr, db, kind, row):
     mgr.change_status(db, kind, row.id, "under_review", USER)
     return mgr.change_status(db, kind, row.id, "approved", APPROVER)
+
+
+def _timeline(mgr, db, entity_id):
+    from src.controller.comments_manager import CommentsManager
+    entity_type = mgr.spec(KIND_POLICY).entity_type
+    return CommentsManager().list_comments(db, entity_type=entity_type, entity_id=entity_id).comments
 
 
 def _audience(mgr, db, **kw):
@@ -179,8 +189,28 @@ def test_author_cannot_approve_own_version_but_admin_can(mgr, db_session: Sessio
     with pytest.raises(AccessPolicyError) as e:
         mgr.change_status(db_session, KIND_POLICY, p.id, "approved", USER)
     assert e.value.status_code == 403
-    row = mgr.change_status(db_session, KIND_POLICY, p.id, "approved", USER, is_admin=True)
+    row = mgr.change_status(db_session, KIND_POLICY, p.id, "approved", USER, may_waive_sod=True)
     assert row.status == "approved"
+
+
+def test_author_cannot_activate_own_version_but_a_waiver_is_logged(mgr, db_session: Session):
+    p = _approve(mgr, db_session, KIND_POLICY, _policy(mgr, db_session,
+        {"permission": [{"assignee": "everyone", "target": "uc:main", "action": "read"}]}))
+    with pytest.raises(AccessPolicyError) as e:
+        mgr.change_status(db_session, KIND_POLICY, p.id, "active", USER)
+    assert e.value.status_code == 403
+    row = mgr.change_status(db_session, KIND_POLICY, p.id, "active", USER, may_waive_sod=True)
+    assert row.status == "active"
+    texts = [c.comment for c in _timeline(mgr, db_session, p.id)]
+    assert any(t.startswith("Separation of duties waived: active by") for t in texts)
+
+
+def test_approver_not_the_author_activates_without_a_waiver(mgr, db_session: Session):
+    p = _approve(mgr, db_session, KIND_POLICY, _policy(mgr, db_session,
+        {"permission": [{"assignee": "everyone", "target": "uc:main", "action": "read"}]}))
+    row = mgr.change_status(db_session, KIND_POLICY, p.id, "active", APPROVER)
+    assert row.status == "active"
+    assert not any("waived" in c.comment for c in _timeline(mgr, db_session, p.id))
 
 
 def test_content_only_editable_in_draft(mgr, db_session: Session):
@@ -243,9 +273,9 @@ def test_the_author_cannot_activate_or_approve_their_own_version_unless_waived(m
     with pytest.raises(AccessPolicyError) as e:
         mgr.change_status(db_session, KIND_POLICY, p.id, "active", USER)
     assert e.value.status_code == 403 and e.value.code == "separation_of_duties"
-    assert mgr.change_status(db_session, KIND_POLICY, p.id, "active", USER, is_admin=True).status == "active"
+    assert mgr.change_status(db_session, KIND_POLICY, p.id, "active", USER, may_waive_sod=True).status == "active"
     timeline = [c.comment for c in db_session.query(CommentDb).filter(CommentDb.entity_id == p.id).all()]
-    assert any("break-glass" in (c or "") and "active" in (c or "") for c in timeline), timeline
+    assert any("Separation of duties waived" in (c or "") and "active" in (c or "") for c in timeline), timeline
 
 
 def test_activation_refuses_an_inherited_parent_that_is_not_active(mgr, db_session: Session):
@@ -344,3 +374,166 @@ def test_mcp_policy_tools_hide_other_users_drafts(mgr, db_session: Session):
     assert run(GetAccessPolicyTool(), admin, policy_id=p.id).success is True
     assert p.id in listed(owner) and p.id in listed(admin)
     assert p.id not in listed(other) and p.id not in listed(None)
+
+
+# ------------------------------------------------------------------ tags
+
+@pytest.fixture
+def sensitivity_tag(db_session: Session):
+    namespace = tag_namespace_repo.get_or_create_default_namespace(db_session, user_email="admin@example.com")
+    tag = TagDb(name=f"sensitivity_{uuid.uuid4().hex[:8]}", namespace_id=namespace.id, status="active")
+    db_session.add(tag)
+    db_session.flush()
+    return tag
+
+
+@pytest.mark.parametrize("kind", [KIND_POLICY, KIND_AUDIENCE, KIND_ASSET_COLLECTION])
+def test_tags_are_saved_on_create_and_update(mgr, db_session: Session, sensitivity_tag, kind):
+    fqn = f"{sensitivity_tag.namespace.name}/{sensitivity_tag.name}"
+    if kind == KIND_POLICY:
+        row = mgr.create(db_session, kind, AccessPolicyCreate(name="Tagged", rules={"permission": [
+            {"assignee": "everyone", "target": "uc:main", "action": "read"}]},
+            tags=[{"tag_fqn": fqn, "assigned_value": "confidential"}]), USER)
+        update = AccessPolicyUpdate(tags=[fqn])
+    else:
+        members = [] if kind == KIND_AUDIENCE else ["uc:main.sales"]
+        row = mgr.create(db_session, kind, CollectionCreate(name="Tagged", members=members,
+            tags=[{"tag_fqn": fqn, "assigned_value": "confidential"}]), USER)
+        update = CollectionUpdate(tags=[fqn])
+
+    created = mgr.to_read_dict(db_session, kind, row)["tags"]
+    assert [(t["tag_id"], t["assigned_value"]) for t in created] == [(str(sensitivity_tag.id), "confidential")]
+
+    row = mgr.update(db_session, kind, row.id, update, USER)
+    updated = mgr.to_read_dict(db_session, kind, row)["tags"]
+    assert [(t["tag_id"], t["assigned_value"]) for t in updated] == [(str(sensitivity_tag.id), "confidential")]
+
+
+# ------------------------------------------------- deny lifecycle (rule 3)
+
+PERMIT_READ = {"permission": [{"assignee": "everyone", "target": "uc:main.sales", "action": "read"}]}
+DENY_READ = {"prohibition": [{"assignee": "everyone", "target": "uc:main.sales", "action": "read"}]}
+
+
+def _check(mgr, db, **kw):
+    return mgr.check_access(db, CheckAccessRequest(principal="x@example.com", action="read",
+                                                   asset="uc:main.sales", **kw))
+
+
+def _set_status(mgr, db, row, status):
+    return mgr.change_status(db, KIND_POLICY, row.id, status, USER)
+
+
+def test_active_deny_beats_active_permission(mgr, db_session: Session):
+    _activate(mgr, db_session, KIND_POLICY, _policy(mgr, db_session, PERMIT_READ, name="Allow"))
+    _activate(mgr, db_session, KIND_POLICY, _policy(mgr, db_session, DENY_READ, name="Deny"))
+    assert _check(mgr, db_session)["verdict"] == "deny"
+
+
+def test_deny_in_needs_review_still_denies(mgr, db_session: Session):
+    _activate(mgr, db_session, KIND_POLICY, _policy(mgr, db_session, PERMIT_READ, name="Allow"))
+    deny = _activate(mgr, db_session, KIND_POLICY, _policy(mgr, db_session, DENY_READ, name="Deny"))
+    _set_status(mgr, db_session, deny, "needs_review")
+    assert _check(mgr, db_session)["verdict"] == "deny"
+
+
+def test_deny_in_deprecated_no_longer_applies(mgr, db_session: Session):
+    _activate(mgr, db_session, KIND_POLICY, _policy(mgr, db_session, PERMIT_READ, name="Allow"))
+    deny = _activate(mgr, db_session, KIND_POLICY, _policy(mgr, db_session, DENY_READ, name="Deny"))
+    _set_status(mgr, db_session, deny, "deprecated")
+    assert _check(mgr, db_session)["verdict"] == "allow"
+
+
+def test_needs_review_policy_grants_nothing(mgr, db_session: Session):
+    permit = _activate(mgr, db_session, KIND_POLICY, _policy(mgr, db_session, PERMIT_READ, name="Allow"))
+    _set_status(mgr, db_session, permit, "needs_review")
+    assert _check(mgr, db_session)["verdict"] == "not_applicable"
+
+
+def test_child_keeps_parent_deny_while_parent_is_active_review_or_deprecated(mgr, db_session: Session):
+    parent = _activate(mgr, db_session, KIND_POLICY, _policy(mgr, db_session, DENY_READ, name="Parent deny"))
+    child = _policy(mgr, db_session, PERMIT_READ, name="Child allow", inherit_from=[parent.uid])
+    _activate(mgr, db_session, KIND_POLICY, child)
+    assert _check(mgr, db_session)["verdict"] == "deny"
+    _set_status(mgr, db_session, parent, "needs_review")
+    assert _check(mgr, db_session)["verdict"] == "deny"
+    _set_status(mgr, db_session, parent, "deprecated")
+    decision = _check(mgr, db_session)
+    assert decision["verdict"] == "deny"
+    assert decision["unresolved_inheritance"] == []
+
+
+def test_child_loses_inherited_permission_when_parent_is_deprecated(mgr, db_session: Session):
+    parent = _activate(mgr, db_session, KIND_POLICY, _policy(mgr, db_session, PERMIT_READ, name="Parent allow"))
+    child = _policy(mgr, db_session, {"prohibition": [{"assignee": "everyone", "target": "uc:hr", "action": "read"}]},
+                    name="Child", inherit_from=[parent.uid])
+    _activate(mgr, db_session, KIND_POLICY, child)
+    assert _check(mgr, db_session)["verdict"] == "allow"
+    _set_status(mgr, db_session, parent, "deprecated")
+    assert _check(mgr, db_session)["verdict"] == "not_applicable"
+
+
+def test_child_fails_closed_when_parent_is_retired(mgr, db_session: Session):
+    parent = _activate(mgr, db_session, KIND_POLICY, _policy(mgr, db_session, DENY_READ, name="Parent deny"))
+    child = _activate(mgr, db_session, KIND_POLICY, _policy(mgr, db_session, PERMIT_READ, name="Child allow",
+                                                            inherit_from=[parent.uid]))
+    _set_status(mgr, db_session, parent, "deprecated")
+    _set_status(mgr, db_session, parent, "retired")
+    decision = _check(mgr, db_session)
+    assert decision["verdict"] == "deny" and decision["allowed"] is False
+    assert len(decision["unresolved_inheritance"]) == 1
+    assert parent.uid in decision["unresolved_inheritance"][0]
+    assert any("fails closed" in line for line in decision["explanation"])
+    what_if = mgr.check_access(db_session, CheckAccessRequest(principal="x@example.com", action="read",
+                                                              asset="uc:main.sales", policy_ids=[child.id]))
+    assert what_if["verdict"] == "deny"
+
+
+def test_check_access_reports_the_missing_operand_of_a_prohibition(mgr, db_session: Session):
+    _activate(mgr, db_session, KIND_POLICY, _policy(mgr, db_session, {"prohibition": [{
+        "assignee": "everyone", "target": "uc:main.sales", "action": "read",
+        "constraint": [{"leftOperand": "purpose", "operator": "eq", "rightOperand": "analytics"}]}]}))
+    decision = _check(mgr, db_session)
+    assert decision["verdict"] == "deny"
+    assert decision["missing_operands"] == ["purpose"]
+    assert decision["matches"][0]["missing_operands"] == ["purpose"]
+
+
+def test_what_if_resolves_a_draft_parent_so_its_prohibition_applies(mgr, db_session: Session):
+    parent = _policy(mgr, db_session, DENY_READ, name="Draft parent")
+    child = _policy(mgr, db_session, PERMIT_READ, name="Draft child", inherit_from=[parent.uid])
+    decision = mgr.check_access(db_session, CheckAccessRequest(principal="x@example.com", action="read",
+                                                               asset="uc:main.sales", policy_ids=[child.id]))
+    assert decision["verdict"] == "deny"
+    assert decision["unresolved_inheritance"] == []
+
+
+def test_active_check_still_fails_closed_on_a_retired_parent(mgr, db_session: Session):
+    """Rule 3: a child keeps its parent's prohibitions while the parent is live. Activation refuses a draft
+    parent (above), so the fail-closed case is a parent that is retired after the child went live."""
+    parent = _activate(mgr, db_session, KIND_POLICY, _policy(mgr, db_session, DENY_READ, name="Parent"))
+    _activate(mgr, db_session, KIND_POLICY, _policy(mgr, db_session, PERMIT_READ, name="Child allow",
+                                                    inherit_from=[parent.uid]))
+    mgr.change_status(db_session, KIND_POLICY, parent.id, "deprecated", USER)
+    mgr.change_status(db_session, KIND_POLICY, parent.id, "retired", USER)
+    decision = _check(mgr, db_session)
+    assert decision["verdict"] == "deny"
+    assert len(decision["unresolved_inheritance"]) == 1
+
+def test_mcp_what_if_ignores_another_users_personal_draft(mgr, db_session: Session):
+    p = mgr.create(db_session, KIND_POLICY, AccessPolicyCreate(
+        name="Mine draft", personal_draft=True,
+        rules={"permission": [{"assignee": "everyone", "target": "uc:main.sales", "action": "read"}]}), USER)
+
+    def what_if(caller):
+        ctx = ToolContext(db=db_session, settings=MagicMock(), caller=caller)
+        result = asyncio.run(CheckAccessTool().execute(ctx, principal="x@example.com", action="read",
+                                                       asset="uc:main.sales", policy_ids=[p.id]))
+        assert result.success is True
+        return result.data
+
+    owner = ToolCaller(email=USER, auth_path="test")
+    other = ToolCaller(email="other@example.com", auth_path="test")
+    assert what_if(owner)["verdict"] == "allow"
+    hidden = what_if(other)
+    assert hidden["verdict"] == "not_applicable" and hidden["evaluated_policies"] == []

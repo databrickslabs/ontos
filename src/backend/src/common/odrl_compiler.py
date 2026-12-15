@@ -44,6 +44,10 @@ EVERYONE = "everyone"
 _GROUP_OPERAND = "ontos:group"
 _GROUP_OPERATORS = ("eq", "isAnyOf")
 
+# Why a rule with no assignee resolves to nobody. The compiler reports it under its own codes
+# (assignee_missing, prohibition_no_assignee), not as an inexact party.
+NO_ASSIGNEE = "no assignee"
+
 
 @dataclass(frozen=True)
 class RuleRef:
@@ -262,11 +266,11 @@ class _Parties:
         return self._dir_cache
 
     def resolve(self, ref: Any, depth: int = 0) -> PartySet:
+        if isinstance(ref, str) and ref.strip().lower() == odrl.EVERYONE_REF:
+            return PartySet(everyone=True)
         if ref is None:
             # No assignee is not "everyone": name the party, or say everyone explicitly (#1085 review).
             return PartySet(inexact=NO_ASSIGNEE)
-        if isinstance(ref, str) and ref.strip().lower() == odrl.EVERYONE_REF:
-            return PartySet(everyone=True)
         if depth > 8:
             return PartySet(inexact="collection nesting too deep")
         if isinstance(ref, dict):
@@ -846,6 +850,9 @@ def _compile_prohibition(rule: Dict[str, Any], src: RuleRef, conflict: str, part
         plan.issue(SEVERITY_WARNING, "prohibition_unconditional",
                    f"{src.label()}: its constraints can't be enforced statically — applied unconditionally", src, params={"rule": src.label()})
     party = parties.resolve(rule.get("assignee"))
+    if party.inexact == NO_ASSIGNEE:
+        _no_prohibition_assignee(plan, src)
+        return None
     asset = assets.resolve(rule.get("target"))
     # A target the platform can't match exactly (a wildcard left in the name, a non-UC reference) would deny
     # nothing: refuse it, never let it lapse silently (#1085 review).

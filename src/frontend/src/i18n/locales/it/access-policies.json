@@ -531,6 +531,7 @@
     "prohibition_unconditional": "{{rule}}: i suoi vincoli non possono essere applicati staticamente — applicata senza condizioni",
     "prohibition_unenforceable": "{{rule}} si sovrappone solo in parte all'autorizzazione {{principal}} {{action}} {{securable}} ({{overlap}}); la piattaforma non ha DENY — restringi il permesso o il divieto",
     "recompile_draft_only": "Solo i rilasci di policy in bozza possono essere ricompilati",
+    "shacl_validation_failed": "La policy non ha potuto essere validata con le forme SHACL",
     "ref_not_active": "{{ref}} non ha una versione attiva",
     "refined_collection_uid": "Una collezione raffinata deve usare 'source', non 'uid' (ODRL §2.5.5/§2.5.6)",
     "release_empty": "Il rilascio non ha modifiche da consegnare",

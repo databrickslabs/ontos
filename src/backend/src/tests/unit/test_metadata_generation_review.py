@@ -160,8 +160,9 @@ def test_resubmitting_only_takes_suggestions_not_yet_in_review(db_session, manag
 def test_reviewer_defaults_to_a_data_steward(db_session, manager, monkeypatch):
     calls = []
 
-    def resolve(db, role, requester):
+    def resolve(db, role, requester, **entity):
         calls.append((role, requester))
+        assert entity == {"entity_type": "metadata_generation_run", "entity_id": str(run.id)}
         return REVIEWER
 
     monkeypatch.setattr("src.common.workflow_executor.resolve_reviewer_email", resolve)
@@ -170,15 +171,18 @@ def test_reviewer_defaults_to_a_data_steward(db_session, manager, monkeypatch):
 
     result = manager.create_review_for_run(db_session, run, requester_email=REQUESTER)
     assert result.reviewer_email == REVIEWER
-    assert calls == [("DataSteward", REQUESTER)]
+    assert calls == [("DomainOwner", REQUESTER)]
 
 
 def test_submit_fails_when_no_reviewer_can_be_found(db_session, manager, monkeypatch):
-    monkeypatch.setattr("src.common.workflow_executor.resolve_reviewer_email", lambda *a: None)
+    from src.controller.metadata_generation_manager import NoReviewerFoundError
+
+    monkeypatch.setattr("src.common.workflow_executor.resolve_reviewer_email", lambda *a, **k: None)
     run = _run(db_session)
     _suggestion(db_session, run, "id")
-    with pytest.raises(ValueError, match="pick a reviewer"):
+    with pytest.raises(NoReviewerFoundError, match="pick a reviewer") as raised:
         manager.create_review_for_run(db_session, run, requester_email=REQUESTER)
+    assert raised.value.code == "metadata_generation_no_reviewer"
 
 
 def test_requester_cannot_review_their_own_run(db_session, manager):
@@ -338,7 +342,7 @@ def test_auto_submit_puts_a_fresh_run_up_for_review(db_session, manager):
 
 
 def test_failed_auto_submit_leaves_the_run_completed(db_session, manager, monkeypatch):
-    monkeypatch.setattr("src.common.workflow_executor.resolve_reviewer_email", lambda *a: None)
+    monkeypatch.setattr("src.common.workflow_executor.resolve_reviewer_email", lambda *a, **k: None)
     run = _run(db_session, status="running", options={"auto_submit": True})
 
     _ingest(manager, db_session, run, [_row("id")])
@@ -469,3 +473,148 @@ def test_resolve_reviewer_email_is_none_when_only_the_requester_could_review(db_
     ws = _steward_role(db_session, {"u1": REQUESTER})
     with patch("src.common.workspace_client.get_workspace_client", return_value=ws):
         assert resolve_reviewer_email(db_session, "DataSteward", REQUESTER) is None
+
+
+
+# --- A run submitted without a reviewer: #1895's order, always (Lars, 2026-12-15) --------
+
+
+def _directory(groups):
+    """A workspace client whose groups (display name -> member emails) the role lookup reads."""
+    users, listed = {}, {}
+    for name, emails in groups.items():
+        members = []
+        for email in emails:
+            users[f"u-{email}"] = email
+            members.append(SimpleNamespace(value=f"u-{email}"))
+        listed[name] = SimpleNamespace(members=members)
+
+    def list_groups(filter=""):
+        name = filter.split('"')[1] if '"' in filter else ""
+        return [listed[name]] if name in listed else []
+
+    return SimpleNamespace(
+        groups=SimpleNamespace(list=list_groups),
+        users=SimpleNamespace(get=lambda uid: SimpleNamespace(user_name=users[uid])),
+    )
+
+
+@pytest.fixture
+def default_roles(db_session):
+    """The Data Steward and Admin roles, each with a group of its own."""
+    import uuid
+    from src.db_models.settings import AppRoleDb
+
+    for name, group in (("Data Steward", "data-stewards"), ("Admin", "admins")):
+        if not db_session.query(AppRoleDb).filter(AppRoleDb.name == name).first():
+            db_session.add(AppRoleDb(id=str(uuid.uuid4()), name=name, assigned_groups=f'["{group}"]'))
+    db_session.flush()
+
+
+def _domain_owner(db_session, run, *emails):
+    import uuid
+    from src.db_models.business_owners import BusinessOwnerDb
+    from src.db_models.business_roles import BusinessRoleDb
+    from src.db_models.domain_associations import EntityDomainAssociationDb
+
+    domain_id = str(uuid.uuid4())
+    role = BusinessRoleDb(id=uuid.uuid4(), name=f"Domain Owner {uuid.uuid4().hex[:6]}")
+    db_session.add(role)
+    db_session.flush()
+    for email in emails:
+        db_session.add(BusinessOwnerDb(
+            id=uuid.uuid4(), object_type="data_domain", object_id=domain_id, user_email=email,
+            role_id=role.id, is_active=True,
+        ))
+    db_session.add(EntityDomainAssociationDb(
+        entity_type="metadata_generation_run", entity_id=str(run.id), domain_id=domain_id, is_primary=True,
+    ))
+    db_session.flush()
+
+
+def _submit_without_reviewer(db_session, manager, run, groups):
+    from unittest.mock import patch
+
+    _suggestion(db_session, run, "id")
+    with patch("src.common.workspace_client.get_workspace_client", return_value=_directory(groups)):
+        return manager.create_review_for_run(db_session, run, requester_email=REQUESTER)
+
+
+EVERYONE = {"data-stewards": [REQUESTER, "sam.steward@example.com"], "admins": [REQUESTER, "ada.admin@example.com"]}
+
+
+def test_without_a_reviewer_a_domain_owner_is_picked_first(db_session, manager, default_roles):
+    run = _run(db_session)
+    _domain_owner(db_session, run, REQUESTER, "dora.owner@example.com")
+
+    result = _submit_without_reviewer(db_session, manager, run, EVERYONE)
+
+    assert result.reviewer_email == "dora.owner@example.com"
+
+
+def test_without_a_domain_owner_a_data_steward_is_picked(db_session, manager, default_roles):
+    run = _run(db_session)
+
+    result = _submit_without_reviewer(db_session, manager, run, EVERYONE)
+
+    assert result.reviewer_email == "sam.steward@example.com"
+
+
+def test_without_a_data_steward_an_admin_is_picked(db_session, manager, default_roles):
+    run = _run(db_session)
+
+    result = _submit_without_reviewer(
+        db_session, manager, run, {"data-stewards": [REQUESTER], "admins": ["ada.admin@example.com"]},
+    )
+
+    assert result.reviewer_email == "ada.admin@example.com"
+
+
+def test_the_requester_is_never_picked(db_session, manager, default_roles):
+    """The requester owns the domain, stewards and admins: someone else in each step."""
+    run = _run(db_session)
+    _domain_owner(db_session, run, REQUESTER)
+
+    result = _submit_without_reviewer(
+        db_session, manager, run, {"data-stewards": [REQUESTER], "admins": [REQUESTER, "ada.admin@example.com"]},
+    )
+
+    assert result.reviewer_email == "ada.admin@example.com"
+
+
+def test_without_anyone_but_the_requester_the_submit_is_refused_with_a_code(db_session, manager, default_roles):
+    from src.controller.metadata_generation_manager import NoReviewerFoundError
+
+    run = _run(db_session)
+    _domain_owner(db_session, run, REQUESTER)
+
+    with pytest.raises(NoReviewerFoundError) as raised:
+        _submit_without_reviewer(db_session, manager, run, {"data-stewards": [REQUESTER], "admins": [REQUESTER]})
+
+    assert raised.value.code == "metadata_generation_no_reviewer"
+
+
+def test_a_user_assigned_to_the_steward_role_directly_is_a_member(db_session, manager, default_roles):
+    """The role's own users count, not only its groups' members (and not the requester)."""
+    from src.db_models.settings import AppRoleDb
+
+    steward = db_session.query(AppRoleDb).filter(AppRoleDb.name == "Data Steward").one()
+    steward.assigned_users = f'["{REQUESTER}", "ursula.direct@example.com"]'
+    db_session.flush()
+    run = _run(db_session)
+
+    result = _submit_without_reviewer(db_session, manager, run, {"admins": ["ada.admin@example.com"]})
+
+    assert result.reviewer_email == "ursula.direct@example.com"
+
+
+def test_the_default_reviewer_lookup_logs_no_requester_fallback(db_session, manager, default_roles, caplog):
+    """The lookup names the requester in its trigger context: no "falling back to the
+    acting user" warning on every submit."""
+    import logging
+
+    run = _run(db_session)
+    with caplog.at_level(logging.WARNING):
+        _submit_without_reviewer(db_session, manager, run, EVERYONE)
+
+    assert not [r for r in caplog.records if "No requester in the trigger context" in r.getMessage()]

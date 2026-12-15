@@ -539,7 +539,7 @@
     "release_has_errors": "リリースにコンパイルエラーがあります — ポリシーを修正して再コンパイルしてください",
     "release_not_found": "リリースが見つかりません",
     "release_number": "リリース番号を割り当てられませんでした — もう一度お試しください",
-    "release_separation_of_duties": "職務分掌: 作成者または提出者はこのリリースを承認できません",
+    "release_separation_of_duties": "職務分掌: 作成者、提出者、または最後に再コンパイルしたユーザーはこのリリースを承認できません",
     "release_transition": "リリースを {{from}} から {{to}} に移行できません",
     "remedy_not_on_prohibition": "是正措置を持てるのは禁止のみです",
     "rule_no_action": "ルールにアクションがありません",

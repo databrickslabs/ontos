@@ -539,7 +539,7 @@
     "release_has_errors": "Release has compile errors — fix the policies and recompile",
     "release_not_found": "Release not found",
     "release_number": "Could not allocate a release number — please retry",
-    "release_separation_of_duties": "Separation of duties: the author or submitter can't approve this release",
+    "release_separation_of_duties": "Separation of duties: the author, submitter or whoever last recompiled it can't approve this release",
     "release_transition": "Cannot move a release from {{from}} to {{to}}",
     "remedy_not_on_prohibition": "Only prohibitions may carry remedies",
     "rule_no_action": "Rule is missing an action",

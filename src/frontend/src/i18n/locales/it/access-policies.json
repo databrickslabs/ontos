@@ -539,7 +539,7 @@
     "release_has_errors": "Il rilascio ha errori di compilazione — correggi le policy e ricompila",
     "release_not_found": "Rilascio non trovato",
     "release_number": "Impossibile assegnare un numero di rilascio — riprova",
-    "release_separation_of_duties": "Separazione dei compiti: l'autore o chi lo ha inviato non può approvare questo rilascio",
+    "release_separation_of_duties": "Separazione dei compiti: l'autore, chi l'ha inviato o chi l'ha ricompilato per ultimo non può approvare questo rilascio",
     "release_transition": "Impossibile spostare un rilascio da {{from}} a {{to}}",
     "remedy_not_on_prohibition": "Solo i divieti possono prevedere rimedi",
     "rule_no_action": "Alla regola manca un'azione",

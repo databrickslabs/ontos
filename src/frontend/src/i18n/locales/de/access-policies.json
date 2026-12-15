@@ -539,7 +539,7 @@
     "release_has_errors": "Das Release hat Kompilierungsfehler — korrigieren Sie die Richtlinien und kompilieren Sie neu",
     "release_not_found": "Release nicht gefunden",
     "release_number": "Release-Nummer konnte nicht vergeben werden — bitte erneut versuchen",
-    "release_separation_of_duties": "Funktionstrennung: Autor oder Einreicher können dieses Release nicht genehmigen",
+    "release_separation_of_duties": "Funktionstrennung: Autor, Einreicher oder wer dieses Release zuletzt neu kompiliert hat, kann es nicht genehmigen",
     "release_transition": "Ein Release kann nicht von {{from}} nach {{to}} verschoben werden",
     "remedy_not_on_prohibition": "Nur Verbote dürfen Abhilfemaßnahmen enthalten",
     "rule_no_action": "Der Regel fehlt eine Aktion",

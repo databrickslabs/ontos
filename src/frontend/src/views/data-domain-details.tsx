@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useCallback } from 'react';
+import React, { useEffect, useState, useCallback, useRef } from 'react';
 import { useParams, useNavigate, Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
@@ -25,11 +25,8 @@ import { RelativeDate } from '@/components/common/relative-date';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { AlertCircle } from 'lucide-react';
 // import { Loader2 } from 'lucide-react'; // Unused
-import {
-  DetailViewSkeleton,
-  TableSkeleton,
-  SkeletonLine,
-} from '@/components/common/list-view-skeleton';
+import { ContentSkeleton } from '@/components/common/content-skeleton';
+import { EntityLoadProvider } from '@/components/common/entity-load-context';
 import { DataDomainMiniGraph } from '@/components/data-domains/data-domain-mini-graph';
 import { DataDomainFormDialog } from '@/components/data-domains/data-domain-form-dialog';
 import { CommentSidebar } from '@/components/comments';
@@ -144,6 +141,21 @@ const createTeamsColumns = (_navigate: (path: string) => void, onEdit: (teamId: 
   },
 ];
 
+// Stand in for the domain and its assigned entities while they load: the page
+// renders its sections from these in skeleton mode (ContentSkeleton), so the
+// panels can mount and fetch at once (#1661)
+const SAMPLE_DOMAIN: DataDomain = {
+  id: '00000000-0000-0000-0000-000000000000',
+  name: 'Sample domain name',
+  description: 'A short sample description of this domain.',
+  children_count: 0,
+  tags: [],
+  created_by: 'sample.user@example.com',
+  created_at: '2026-01-01T00:00:00Z',
+  updated_at: '2026-01-01T00:00:00Z',
+} as DataDomain;
+const SAMPLE_ASSIGNED = [{ id: 'sample-1', name: 'Sample entity' }, { id: 'sample-2', name: 'Second sample' }];
+
 export default function DataDomainDetailsView() {
   const { t } = useTranslation(['data-domains', 'common']);
   const { domainId } = useParams<{ domainId: string }>();
@@ -158,6 +170,10 @@ export default function DataDomainDetailsView() {
   const [domain, setDomain] = useState<DataDomain | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  // Domain id of the latest details request; responses for another id are dropped
+  const requestedIdRef = useRef<string | undefined>(undefined);
+  const [teamsLoading, setTeamsLoading] = useState(true);
+  const [entitiesLoading, setEntitiesLoading] = useState(true);
   const [isCommentSidebarOpen, setIsCommentSidebarOpen] = useState(false);
   const [iriDialogOpen, setIriDialogOpen] = useState(false);
   const [semanticLinks, setSemanticLinks] = useState<EntitySemanticLink[]>([]);
@@ -173,13 +189,6 @@ export default function DataDomainDetailsView() {
   const [isEditDialogOpen, setIsEditDialogOpen] = useState(false);
 
   // Metadata: Rich Texts, Links, Documents
-  interface RichTextItem { id: string; entity_id: string; entity_type: string; title: string; short_description?: string | null; content_markdown: string; created_at?: string; }
-  interface LinkItem { id: string; entity_id: string; entity_type: string; title: string; short_description?: string | null; url: string; created_at?: string; }
-  interface DocumentItem { id: string; entity_id: string; entity_type: string; title: string; short_description?: string | null; original_filename: string; content_type?: string | null; size_bytes?: number | null; storage_path: string; created_at?: string; }
-
-  const [_richTexts, setRichTexts] = useState<RichTextItem[]>([]);
-  const [_links, setLinks] = useState<LinkItem[]>([]);
-  const [_documents, setDocuments] = useState<DocumentItem[]>([]);
 
   const [_addingNote, _setAddingNote] = useState(false);
   const [_noteTitle, _setNoteTitle] = useState('');
@@ -234,15 +243,27 @@ export default function DataDomainDetailsView() {
   }, [get]);
 
   const fetchDomainDetails = useCallback(async (id: string) => {
+    requestedIdRef.current = id;
     setIsLoading(true);
     setError(null);
+    // Another domain (e.g. a child's link) shows the sample until it loads
+    setDomain((prev) => (prev?.id === id ? prev : null));
     setDynamicTitle(t('common:states.loading'));
     try {
       const [domainRes, linksRes] = await Promise.all([
         get<DataDomain>(`/api/data-domains/${id}`),
         get<EntitySemanticLink[]>(`/api/semantic-links/entity/data_domain/${id}`)
       ]);
-      
+      // A response for a domain the page has since left
+      if (requestedIdRef.current !== id) return;
+      if (domainRes.status === 404) {
+        // The not-found state replaces the page (and its panels)
+        setDomain(null);
+        setDynamicTitle(t('details.notFound'));
+        setIsLoading(false);
+        return;
+      }
+
       const data = checkApiResponse(domainRes, 'Data Domain Details');
       setDomain(data);
       setDynamicTitle(data.name);
@@ -253,11 +274,13 @@ export default function DataDomainDetailsView() {
       if (data.parent_id) {
         try {
           const conceptIris = await fetchDomainHierarchyConceptIris(data.parent_id);
+          if (requestedIdRef.current !== id) return;
           setHierarchyConceptIris(conceptIris);
           
           // Also set parent semantic links for backward compatibility
           if (conceptIris.length > 0) {
             const parentLinksRes = await get<EntitySemanticLink[]>(`/api/semantic-links/entity/data_domain/${data.parent_id}`);
+            if (requestedIdRef.current !== id) return;
             if (parentLinksRes.data && !parentLinksRes.error) {
               setParentSemanticLinks(Array.isArray(parentLinksRes.data) ? parentLinksRes.data : []);
             } else {
@@ -275,6 +298,7 @@ export default function DataDomainDetailsView() {
         setParentSemanticLinks([]);
       }
     } catch (err: any) {
+      if (requestedIdRef.current !== id) return;
       setError(err.message || t('toasts.failedFetchDomain'));
       toast({
         title: t('toasts.errorFetchingDomain'),
@@ -284,7 +308,7 @@ export default function DataDomainDetailsView() {
       setDomain(null);
       setDynamicTitle(t('common:states.error'));
     }
-    setIsLoading(false);
+    if (requestedIdRef.current === id) setIsLoading(false);
   }, [get, toast, setDynamicTitle, fetchDomainHierarchyConceptIris]);
 
   const entityType = 'data_domain';
@@ -332,27 +356,15 @@ export default function DataDomainDetailsView() {
   // const [previewDoc, setPreviewDoc] = useState<DocumentItem | null>(null);
   // const [docPreviewUrl, setDocPreviewUrl] = useState<string | undefined>(undefined);
 
-  const fetchMetadata = useCallback(async (id: string) => {
-    try {
-      // Metadata endpoints take the entity id as a query param (?entity_id=),
-      // not a path segment.
-      const eid = encodeURIComponent(id);
-      const [rtResp, liResp, docResp] = await Promise.all([
-        get<RichTextItem[]>(`/api/entities/${entityType}/rich-texts?entity_id=${eid}`),
-        get<LinkItem[]>(`/api/entities/${entityType}/links?entity_id=${eid}`),
-        get<DocumentItem[]>(`/api/entities/${entityType}/documents?entity_id=${eid}`),
-      ]);
-      setRichTexts(checkApiResponse(rtResp, 'Rich Texts'));
-      setLinks(checkApiResponse(liResp, 'Links'));
-      setDocuments(checkApiResponse(docResp, 'Documents'));
-    } catch (err: any) {
-      toast({ title: t('toasts.metadataLoadFailed'), description: err.message || t('toasts.couldNotLoadMetadata'), variant: 'destructive' });
-    }
-  }, [get, toast]);
+  // Teams and assigned entities of a domain the page has since left are dropped
+  // (the domain id of the latest details request, see fetchDomainDetails)
+  const isCurrentDomain = (id: string) => requestedIdRef.current === undefined || requestedIdRef.current === id;
 
   const fetchDomainTeams = useCallback(async (domainId: string) => {
+    setTeamsLoading(true);
     try {
       const response = await get<TeamSummary[]>(`/api/teams?domain_id=${domainId}`);
+      if (!isCurrentDomain(domainId)) return;
       if (response.data && !response.error) {
         const teams = Array.isArray(response.data) ? response.data : [];
         setDomainTeams(teams);
@@ -360,8 +372,11 @@ export default function DataDomainDetailsView() {
         setDomainTeams([]);
       }
     } catch (error) {
+      if (!isCurrentDomain(domainId)) return;
       console.error('Error fetching domain teams:', error);
       setDomainTeams([]);
+    } finally {
+      if (isCurrentDomain(domainId)) setTeamsLoading(false);
     }
   }, [get]);
 
@@ -370,18 +385,21 @@ export default function DataDomainDetailsView() {
     const load = async (url: string, set: (v: any[]) => void) => {
       try {
         const resp = await get<any>(url);
+        if (!isCurrentDomain(domainId)) return;
         const data = resp.data;
         const items = Array.isArray(data) ? data : (data?.items ?? []);
         set(!resp.error && Array.isArray(items) ? items : []);
       } catch {
-        set([]);
+        if (isCurrentDomain(domainId)) set([]);
       }
     };
+    setEntitiesLoading(true);
     await Promise.all([
       load(`/api/data-products?domain_id=${domainId}`, setDomainProducts),
       load(`/api/data-contracts?domain_id=${domainId}`, setDomainContracts),
       load(`/api/assets?domain_id=${domainId}&limit=1000`, setDomainAssets),
     ]);
+    if (isCurrentDomain(domainId)) setEntitiesLoading(false);
   }, [get]);
 
   const handleTeamDialogSuccess = (_team: Team) => {
@@ -426,7 +444,6 @@ export default function DataDomainDetailsView() {
     setStaticSegments([{ label: t('title'), path: listPath }]);
     if (domainId) {
       fetchDomainDetails(domainId);
-      fetchMetadata(domainId);
       fetchDomainTeams(domainId);
       fetchDomainEntities(domainId);
     } else {
@@ -438,35 +455,13 @@ export default function DataDomainDetailsView() {
         setStaticSegments([]);
         setDynamicTitle(null);
     };
-  }, [domainId, fetchDomainDetails, fetchMetadata, fetchDomainTeams, setStaticSegments, setDynamicTitle]);
+  }, [domainId, fetchDomainDetails, fetchDomainTeams, setStaticSegments, setDynamicTitle]);
 
   useEffect(() => {
     if (domain) {
       setDynamicTitle(domain.name);
     }
   }, [domain, setDynamicTitle]);
-
-  if (isLoading) {
-    // Mirrors rendered shape: header (back + comment + edit), one big metadata
-    // card, hierarchy mini-graph, child domains table, teams table.
-    return (
-      <div className="py-6 space-y-6">
-        <DetailViewSkeleton cards={2} actionButtons={2} />
-        <div className="border rounded-lg">
-          <div className="p-6 border-b">
-            <SkeletonLine height="h-5" width="w-40" />
-          </div>
-          <TableSkeleton columns={4} rows={3} bordered={false} />
-        </div>
-        <div className="border rounded-lg">
-          <div className="p-6 border-b">
-            <SkeletonLine height="h-5" width="w-32" />
-          </div>
-          <TableSkeleton columns={3} rows={3} bordered={false} />
-        </div>
-      </div>
-    );
-  }
 
   if (error) {
     return (
@@ -483,7 +478,8 @@ export default function DataDomainDetailsView() {
     );
   }
 
-  if (!domain) {
+  // Settled without a domain: not found (404)
+  if (!domain && !isLoading) {
     return (
         <div className="container mx-auto py-10 text-center">
             <Alert className="mb-4">
@@ -496,14 +492,20 @@ export default function DataDomainDetailsView() {
     );
   }
 
+  // Until the domain has loaded, the page renders a sample in skeleton mode and
+  // its panels already load (#1661)
+  const pending = !domain;
+  const shown = domain ?? SAMPLE_DOMAIN;
+
   return (
+    <EntityLoadProvider status={pending ? 'loading' : 'loaded'} entityId={domainId}>
     <div className="py-6 space-y-6">
       <div className="flex items-center justify-between">
         <Button variant="outline" onClick={() => navigate(listPath)} size="sm">
           <ArrowLeft className="mr-2 h-4 w-4" />
           {t('details.backToList')}
         </Button>
-        <div className="flex items-center gap-2">
+        <ContentSkeleton loading={pending} announce={false} contentClassName="flex items-center gap-2">
           <CommentSidebar
             entityType="data_domain"
             entityId={domainId!}
@@ -514,42 +516,43 @@ export default function DataDomainDetailsView() {
           <Button variant="outline" size="sm" onClick={() => setIsEditDialogOpen(true)}>
               <Edit3 className="mr-2 h-4 w-4" /> {t('details.edit')}
           </Button>
-        </div>
+        </ContentSkeleton>
       </div>
 
       <Card>
+        <ContentSkeleton loading={pending}>
         <CardHeader>
             <CardTitle className="text-2xl font-bold flex items-center">
-                <ListTree className="mr-3 h-7 w-7 text-primary" />{domain.name}
+                <ListTree className="mr-3 h-7 w-7 text-primary" />{shown.name}
             </CardTitle>
-            {domain.description && <CardDescription className="pt-1">{domain.description}</CardDescription>}
+            {shown.description && <CardDescription className="pt-1">{shown.description}</CardDescription>}
         </CardHeader>
         <CardContent className="pt-4 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-x-6 gap-y-2">
-            <InfoItem label={t('details.info.id')} value={domain.id} icon={<Hash />} className="lg:col-span-1 md:col-span-2" />
+            <InfoItem label={t('details.info.id')} value={shown.id} icon={<Hash />} className="lg:col-span-1 md:col-span-2" />
 
-            {domain.parent_info && (
+            {shown.parent_info && (
               <InfoItem label={t('details.info.parentDomain')} icon={<ListTree />}>
-                <Link to={`/settings/data-domains/${domain.parent_info.id}`} className="text-primary hover:underline">
-                  {domain.parent_info.name}
+                <Link to={`/settings/data-domains/${shown.parent_info.id}`} className="text-primary hover:underline">
+                  {shown.parent_info.name}
                 </Link>
               </InfoItem>
             )}
-             <InfoItem label={t('details.info.childrenCount')} value={domain.children_count?.toString() ?? '0'} icon={<ListTree />} />
+             <InfoItem label={t('details.info.childrenCount')} value={shown.children_count?.toString() ?? '0'} icon={<ListTree />} />
 
             <InfoItem label={t('details.info.tags')} icon={<Tag />}>
-              {domain.tags && domain.tags.length > 0 ? (
+              {shown.tags && shown.tags.length > 0 ? (
                 <div className="flex flex-wrap gap-1 mt-1">
-                  {domain.tags.map((tag, i) => <TagChip key={i} tag={tag} size="sm" />)}
+                  {shown.tags.map((tag, i) => <TagChip key={i} tag={tag} size="sm" />)}
                 </div>
               ) : t('common:states.none')}
             </InfoItem>
            
-            <InfoItem label={t('details.info.createdBy')} value={domain.created_by || t('common:states.notAvailable')} icon={<UserCircle />} />
+            <InfoItem label={t('details.info.createdBy')} value={shown.created_by || t('common:states.notAvailable')} icon={<UserCircle />} />
             <InfoItem label={t('details.info.createdAt')} icon={<CalendarDays />}>
-                {domain.created_at ? <RelativeDate date={domain.created_at} /> : t('common:states.notAvailable')}
+                {shown.created_at ? <RelativeDate date={shown.created_at} /> : t('common:states.notAvailable')}
             </InfoItem>
             <InfoItem label={t('details.info.lastUpdatedAt')} icon={<CalendarDays />}>
-                {domain.updated_at ? <RelativeDate date={domain.updated_at} /> : t('common:states.notAvailable')}
+                {shown.updated_at ? <RelativeDate date={shown.updated_at} /> : t('common:states.notAvailable')}
             </InfoItem>
 
             <InfoItem label={t('details.info.linkedBusinessConcepts')} className="col-span-full">
@@ -560,12 +563,13 @@ export default function DataDomainDetailsView() {
               />
             </InfoItem>
         </CardContent>
+        </ContentSkeleton>
       </Card>
 
       <Separator />
 
       {/* Domain Hierarchy Context */}
-      {(domain.parent_info || (domain.children_info && domain.children_info.length > 0)) && (
+      {(shown.parent_info || (shown.children_info && shown.children_info.length > 0)) && (
         <Card className="mb-6">
           <CardHeader className='pb-2'>
             <CardTitle className="text-lg font-semibold flex items-center">
@@ -574,26 +578,26 @@ export default function DataDomainDetailsView() {
             </CardTitle>
           </CardHeader>
           <CardContent>
-            <DataDomainMiniGraph currentDomain={domain} />
+            <DataDomainMiniGraph currentDomain={shown} />
           </CardContent>
         </Card>
       )}
 
       {/* Child Data Domains */}
-      {domain.children_count !== undefined && domain.children_count > 0 && (
+      {shown.children_count !== undefined && shown.children_count > 0 && (
         <Card className="mb-6">
           <CardHeader>
             <CardTitle className="text-xl flex items-center">
               <ListTree className="mr-2 h-5 w-5 text-primary"/>
-              {t('details.childDomains.title', { count: domain.children_count })}
+              {t('details.childDomains.title', { count: shown.children_count })}
             </CardTitle>
             <CardDescription>{t('details.childDomains.description')}</CardDescription>
           </CardHeader>
           <CardContent>
-            {domain.children_info && domain.children_info.length > 0 ? (
+            {shown.children_info && shown.children_info.length > 0 ? (
               <DataTable
                 columns={createChildDomainsColumns(navigate, t)}
-                data={domain.children_info}
+                data={shown.children_info}
                 searchColumn="name"
               />
             ) : (
@@ -612,9 +616,11 @@ export default function DataDomainDetailsView() {
             <div className="flex items-center">
               <Users className="mr-2 h-5 w-5 text-primary"/>
               {t('details.teams.title')}
-              <Badge variant="secondary" className="ml-3 text-xs">
-                {t('details.teams.countBadge', { count: domainTeams.length })}
-              </Badge>
+              <ContentSkeleton loading={teamsLoading} announce={false} className="ml-3">
+                <Badge variant="secondary" className="text-xs">
+                  {t('details.teams.countBadge', { count: domainTeams.length })}
+                </Badge>
+              </ContentSkeleton>
             </div>
             <Button
               variant="outline"
@@ -631,11 +637,12 @@ export default function DataDomainDetailsView() {
           </CardDescription>
         </CardHeader>
         <CardContent>
-          {domainTeams.length > 0 ? (
+          {teamsLoading || domainTeams.length > 0 ? (
             <DataTable
               columns={createTeamsColumns(navigate, handleEditTeam, t)}
               data={domainTeams}
               searchColumn="name"
+              isLoading={teamsLoading}
             />
           ) : (
             <div className="text-center py-8 text-muted-foreground">
@@ -668,12 +675,15 @@ export default function DataDomainDetailsView() {
             {t('details.assignedEntities.description')}
           </CardDescription>
         </CardHeader>
-        <CardContent className="space-y-6">
+        <CardContent>
+          <ContentSkeleton loading={entitiesLoading} contentClassName="space-y-6">
           {([
             { labelKey: 'details.assignedEntities.dataProducts', items: domainProducts, path: '/data-products', primaryKey: 'primary_domain_id', icon: Package },
             { labelKey: 'details.assignedEntities.dataContracts', items: domainContracts, path: '/data-contracts', primaryKey: 'primaryDomainId', icon: FileText },
             { labelKey: 'details.assignedEntities.assets', items: domainAssets, path: '/assets', primaryKey: 'primary_domain_id', icon: Box },
-          ] as const).map(({ labelKey, items, path, primaryKey, icon: TypeIcon }) => (
+          ] as const).map(({ labelKey, items: loadedItems, path, primaryKey, icon: TypeIcon }) => {
+            const items: any[] = entitiesLoading ? SAMPLE_ASSIGNED : loadedItems;
+            return (
             <div key={labelKey}>
               <h4 className="text-sm font-semibold text-muted-foreground mb-2">{t(labelKey)} ({items.length})</h4>
               {items.length > 0 ? (
@@ -699,7 +709,9 @@ export default function DataDomainDetailsView() {
                 <p className="text-sm text-muted-foreground">{t('details.assignedEntities.noneAssigned')}</p>
               )}
             </div>
-          ))}
+            );
+          })}
+          </ContentSkeleton>
         </CardContent>
       </Card>
 
@@ -741,5 +753,6 @@ export default function DataDomainDetailsView() {
         allDomains={domains}
       />
     </div>
+    </EntityLoadProvider>
   );
 }

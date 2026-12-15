@@ -12,6 +12,7 @@ import { Separator } from '@/components/ui/separator';
 import { Plus, RefreshCcw, Trash2, Pencil } from 'lucide-react';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import { useToast } from '@/hooks/use-toast';
+import { useLoadErrorToast } from '@/components/common/entity-load-context';
 import { ContentSkeleton } from '@/components/common/content-skeleton';
 import type {
   EntityKind,
@@ -66,6 +67,7 @@ const EntityQualityPanel: React.FC<Props> = ({ entityId, entityType, productAggr
   });
   const [errors, setErrors] = React.useState<Record<string, string>>({});
   const { toast } = useToast();
+  const loadErrorToast = useLoadErrorToast();
 
   const fetchData = React.useCallback(async () => {
     setLoading(true);
@@ -79,9 +81,9 @@ const EntityQualityPanel: React.FC<Props> = ({ entityId, entityType, productAggr
       setItems(Array.isArray(list) ? list : []);
       setSummary(sum || null);
     } catch (e: any) {
-      toast({ title: t('metadata:quality.messages.loadFailed'), description: errorText(e), variant: 'destructive' });
+      loadErrorToast({ title: t('metadata:quality.messages.loadFailed'), description: errorText(e), variant: 'destructive' });
     } finally { setLoading(false); }
-  }, [entityId, entityType, productAggregation, toast]);
+  }, [entityId, entityType, productAggregation, loadErrorToast, t]);
 
   React.useEffect(() => { fetchData(); }, [fetchData]);
 

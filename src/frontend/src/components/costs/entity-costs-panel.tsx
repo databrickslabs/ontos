@@ -14,6 +14,7 @@ import type { EntityKind, CostItem, CostItemCreate, CostItemUpdate, CostCenter, 
 import { formatCents } from '@/types/costs';
 import { ContentSkeleton } from '@/components/common/content-skeleton';
 import { useToast } from '@/hooks/use-toast';
+import { useLoadErrorToast } from '@/components/common/entity-load-context';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import { readJsonResponse, responseErrorMessage } from '@/lib/http-response';
 import { errorText } from '@/lib/error-text';
@@ -66,6 +67,7 @@ const EntityCostsPanel: React.FC<Props> = ({ entityId, entityType, onContentStat
   });
   const [errors, setErrors] = React.useState<Record<string,string>>({});
   const { toast } = useToast();
+  const loadErrorToast = useLoadErrorToast();
   const responseMessages = React.useMemo(() => ({
     requestFailed: t('metadata:costs.messages.requestFailed'),
     validationFailed: t('metadata:costs.messages.validationFailed'),
@@ -84,9 +86,9 @@ const EntityCostsPanel: React.FC<Props> = ({ entityId, entityType, onContentStat
       setItems(Array.isArray(list) ? list : []);
       setSummary(sum || null);
     } catch (e: any) {
-      toast({ title: t('metadata:costs.messages.loadFailed'), description: errorText(e), variant: 'destructive' });
+      loadErrorToast({ title: t('metadata:costs.messages.loadFailed'), description: errorText(e), variant: 'destructive' });
     } finally { setLoading(false); }
-  }, [entityId, entityType, month, responseMessages, t, toast]);
+  }, [entityId, entityType, month, responseMessages, t, loadErrorToast]);
 
   React.useEffect(() => { fetchData(); }, [fetchData]);
 

@@ -32,7 +32,7 @@ from src.controller.access_policies_manager import (
     KIND_ASSET_COLLECTION,
     KIND_AUDIENCE,
     KIND_POLICY,
-    STATUS_ACTIVE,
+    LIVE_POLICY_STATUSES,
     AccessPoliciesManager,
     AccessPolicyError,
     log_timeline,
@@ -144,9 +144,9 @@ class PolicyReleaseManager:
         sources: List[Dict[str, Any]] = []
         warnings: List[str] = []
         for p in repo_for(KIND_POLICY).list_all(db):
-            if p.status != STATUS_ACTIVE:
+            if p.status not in LIVE_POLICY_STATUSES:
                 continue
-            doc, errs = self.policies._policy_doc(db, p)
+            doc, errs = self.policies._own_doc(db, p)
             warnings.extend(f"{p.name}: {e}" for e in errs)
             inputs.append(PolicyInput(doc=doc, id=p.id, name=p.name, version=p.version))
             sources.append({"id": p.id, "uid": p.uid, "name": p.name, "version": p.version})
@@ -241,7 +241,7 @@ class PolicyReleaseManager:
         sources = row.source_policies or []
         ids = [s.get("id") for s in sources if s.get("id")]
         status = {p.id: p.status for p in db.query(AccessPolicyDb).filter(AccessPolicyDb.id.in_(ids)).all()} if ids else {}
-        return [s.get("name") or s.get("id") for s in sources if status.get(s.get("id")) != STATUS_ACTIVE]
+        return [s.get("name") or s.get("id") for s in sources if status.get(s.get("id")) not in LIVE_POLICY_STATUSES]
 
     def _refuse_stale_sources(self, db: Session, row: AccessPolicyReleaseDb) -> None:
         """A reviewed policy release must not ship once one of its source policies is out of force."""

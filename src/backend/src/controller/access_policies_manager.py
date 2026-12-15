@@ -63,6 +63,8 @@ TRANSITIONS: Dict[str, Tuple[str, ...]] = {
 # activated. Under review → send back to draft to change it; approved and later → new version.
 EDITABLE_STATUSES = (STATUS_DRAFT,)
 DELETABLE_STATUSES = (STATUS_DRAFT, STATUS_RETIRED)
+# A policy that is live: its prohibitions apply. Only ``active`` ones also grant (see ``_own_doc``).
+LIVE_POLICY_STATUSES = (STATUS_ACTIVE, STATUS_NEEDS_REVIEW)
 
 
 @dataclass(frozen=True)
@@ -598,12 +600,22 @@ class AccessPoliciesManager:
             return doc, []
 
         def lookup(uid: str) -> Optional[Dict[str, Any]]:
-            parent = repo_for(KIND_POLICY).get_active_by_uid(db, uid)
+            parent = repo_for(KIND_POLICY).get_inheritable_by_uid(db, uid)
             if not parent:
                 return None
-            return {"uid": parent.uid, "type": parent.policy_type, "conflict": parent.conflict,
-                    "profile": [odrl.ONTOS_PROFILE], "inheritFrom": parent.inherit_from or [], **(parent.body or {})}
+            out = {"uid": parent.uid, "type": parent.policy_type, "conflict": parent.conflict,
+                   "profile": [odrl.ONTOS_PROFILE], "inheritFrom": parent.inherit_from or [], **(parent.body or {})}
+            if parent.status != STATUS_ACTIVE:
+                out.pop("permission", None)  # Only active policies grant; a parent that is no longer active keeps its denies.
+            return out
         return odrl.resolve_inheritance(doc, lookup)
+
+    def _own_doc(self, db: Session, policy: AccessPolicyDb, *, what_if: bool = False) -> Tuple[Dict[str, Any], List[str]]:
+        """A live policy as evaluated: a needs_review one keeps its prohibitions but grants nothing."""
+        doc, errs = self._policy_doc(db, policy)
+        if not what_if and policy.status != STATUS_ACTIVE:
+            doc.pop("permission", None)
+        return doc, errs
 
     def principal_attributes(self, db: Session, principal: str) -> Dict[str, List[str]]:
         attrs: Dict[str, List[str]] = {}
@@ -636,12 +648,15 @@ class AccessPoliciesManager:
             policies = [p for p in (repo_for(KIND_POLICY).get(db, pid) for pid in request.policy_ids)
                         if p and self._visible(p, viewer, is_admin)]
         else:
-            policies = [p for p in repo_for(KIND_POLICY).list_all(db) if p.status == STATUS_ACTIVE]
+            policies = [p for p in repo_for(KIND_POLICY).list_all(db) if p.status in LIVE_POLICY_STATUSES]
         docs: List[Dict[str, Any]] = []
         warnings: List[str] = []
+        unresolved: List[str] = []
         for p in policies:
-            doc, errs = self._policy_doc(db, p)
+            doc, errs = self._own_doc(db, p, what_if=what_if)
             warnings.extend(f"{p.name}: {e}" for e in errs)
+            if errs:
+                unresolved.append(p.name)
             docs.append(doc)
         attrs = {k: list(v) if isinstance(v, list) else [v] for k, v in (request.principal_attributes or {}).items()}
         resolved: Dict[str, List[str]] = {}
@@ -662,6 +677,11 @@ class AccessPoliciesManager:
             fulfilled_duties=[odrl.term_key(d) or d for d in request.fulfilled_duties or []],
         )
         decision = odrl.evaluate(docs, req, resolver).to_dict()
+        if unresolved:
+            # Fail closed: a deny inherited from a parent that is missing or retired may have been lost.
+            decision["verdict"], decision["allowed"] = odrl.VERDICT_DENY, False
+            decision["explanation"].append("Inherited policy can't be resolved for " + ", ".join(unresolved)
+                                           + " — denied (fail closed).")
         decision.update({
             "evaluated_policies": [{"id": p.id, "uid": p.uid, "name": p.name, "version": p.version,
                                     "status": p.status} for p in policies],

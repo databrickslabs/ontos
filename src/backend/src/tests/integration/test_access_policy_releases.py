@@ -18,7 +18,7 @@ from src.controller.access_policy_releases_manager import (
 from src.controller.delivery_service import DeliveryMode, DeliveryService
 from src.db_models.access_policies import AccessPolicyReleaseDb
 from src.db_models.comments import CommentDb
-from src.models.access_policies import AccessPolicyCreate
+from src.models.access_policies import AccessPolicyCreate, CheckAccessRequest
 
 AUTHOR = "author@example.com"
 APPROVER = "approver@example.com"
@@ -489,3 +489,102 @@ def test_fresh_recompile_that_differs_from_the_reviewed_plan_blocks_approval(pol
     with pytest.raises(AccessPolicyError) as e:
         rm.change_status(db_session, r.id, "approved", APPROVER)
     assert e.value.status_code == 409 and "out of date" in str(e.value)
+
+
+# ------------------------------------------------------------ lifecycle: a deny never drops out silently
+
+# A child needs a rule of its own to be activatable; this one touches no grant under test.
+CHILD_RULES = {"prohibition": [{"target": "uc:main.hr", "action": "read", "assignee": "group:hr"}]}
+DENY_ANALYSTS = {"prohibition": [{"target": "uc:main.sales.orders", "action": "read", "assignee": "group:analysts"}]}
+
+
+def _live(policies, db, data):
+    p = policies.create(db, KIND_POLICY, data, AUTHOR)
+    policies.change_status(db, KIND_POLICY, p.id, "under_review", AUTHOR)
+    policies.change_status(db, KIND_POLICY, p.id, "approved", APPROVER)
+    return policies.change_status(db, KIND_POLICY, p.id, "active", AUTHOR)
+
+
+def _entitlements(rm, db):
+    return [(e["principal"], e["action"]) for e in rm.compile(db, "uc")["plan"]["entitlements"]]
+
+
+def test_needs_review_keeps_its_prohibition_denying(policies, rm, db_session: Session):
+    _active_policy(policies, db_session, SALES)
+    block = _active_policy(policies, db_session, DENY_ANALYSTS, name="Block")
+    assert _entitlements(rm, db_session) == []
+    policies.change_status(db_session, KIND_POLICY, block.id, "needs_review", AUTHOR)
+    assert _entitlements(rm, db_session) == []
+
+
+def test_needs_review_policy_grants_nothing(policies, rm, db_session: Session):
+    p = _active_policy(policies, db_session, SALES)
+    policies.change_status(db_session, KIND_POLICY, p.id, "needs_review", AUTHOR)
+    assert _entitlements(rm, db_session) == []
+
+
+def test_deprecated_prohibition_stops_denying(policies, rm, db_session: Session):
+    _active_policy(policies, db_session, SALES)
+    block = _active_policy(policies, db_session, DENY_ANALYSTS, name="Block")
+    policies.change_status(db_session, KIND_POLICY, block.id, "deprecated", AUTHOR)
+    assert _entitlements(rm, db_session) == [("group:analysts", "read")]
+
+
+def test_child_keeps_parent_prohibition_while_parent_needs_review_or_deprecated(policies, rm, db_session: Session):
+    _active_policy(policies, db_session, SALES)
+    block = _active_policy(policies, db_session, DENY_ANALYSTS, name="Block")
+    _live(policies, db_session, AccessPolicyCreate(name="Child", inherit_from=[block.uid], rules=CHILD_RULES))
+    policies.change_status(db_session, KIND_POLICY, block.id, "needs_review", AUTHOR)
+    assert _entitlements(rm, db_session) == [] and not rm.compile(db_session, "uc")["has_errors"]
+    policies.change_status(db_session, KIND_POLICY, block.id, "deprecated", AUTHOR)
+    plan = rm.compile(db_session, "uc")
+    assert plan["plan"]["entitlements"] == [] and not plan["has_errors"]
+
+
+def test_inherited_permission_from_needs_review_parent_is_not_granted(policies, rm, db_session: Session):
+    parent = _active_policy(policies, db_session, SALES)
+    _live(policies, db_session, AccessPolicyCreate(name="Child", inherit_from=[parent.uid], rules=CHILD_RULES))
+    policies.change_status(db_session, KIND_POLICY, parent.id, "needs_review", AUTHOR)
+    plan = rm.compile(db_session, "uc")
+    assert plan["plan"]["entitlements"] == [] and not plan["has_errors"]
+
+
+def test_child_of_a_retired_parent_is_a_compile_error(policies, rm, db_session: Session):
+    _active_policy(policies, db_session, SALES)
+    block = _active_policy(policies, db_session, DENY_ANALYSTS, name="Block")
+    _live(policies, db_session, AccessPolicyCreate(name="Child", inherit_from=[block.uid], rules=CHILD_RULES))
+    policies.change_status(db_session, KIND_POLICY, block.id, "deprecated", AUTHOR)
+    policies.change_status(db_session, KIND_POLICY, block.id, "retired", AUTHOR)
+    plan = rm.compile(db_session, "uc")
+    assert plan["has_errors"]
+    assert any(i["severity"] == "error" and i["code"] == "inheritance" for i in plan["issues"])
+
+
+def test_check_access_denies_for_a_needs_review_prohibition(policies, db_session: Session):
+    _active_policy(policies, db_session, SALES)
+    block = _active_policy(policies, db_session, DENY_ANALYSTS, name="Block")
+    policies.change_status(db_session, KIND_POLICY, block.id, "needs_review", AUTHOR)
+    d = policies.check_access(db_session, CheckAccessRequest(
+        principal="ana@example.com", action="read", asset="uc:main.sales.orders", principal_groups=["analysts"]))
+    assert d["verdict"] == "deny" and not d["allowed"]
+
+
+def test_check_access_fails_closed_when_an_inherited_parent_is_retired(policies, db_session: Session):
+    _active_policy(policies, db_session, SALES)
+    block = _active_policy(policies, db_session, DENY_ANALYSTS, name="Block")
+    _live(policies, db_session, AccessPolicyCreate(name="Child", inherit_from=[block.uid], rules=CHILD_RULES))
+    policies.change_status(db_session, KIND_POLICY, block.id, "deprecated", AUTHOR)
+    policies.change_status(db_session, KIND_POLICY, block.id, "retired", AUTHOR)
+    d = policies.check_access(db_session, CheckAccessRequest(
+        principal="ana@example.com", action="read", asset="uc:main.sales.orders", principal_groups=["analysts"]))
+    assert d["verdict"] == "deny" and not d["allowed"]
+    assert any("fail closed" in x for x in d["explanation"])
+
+
+def test_release_compiled_while_a_source_needs_review_can_still_ship(policies, rm, db_session: Session):
+    block = _active_policy(policies, db_session, DENY_ANALYSTS, name="Block")
+    policies.change_status(db_session, KIND_POLICY, block.id, "needs_review", AUTHOR)
+    _active_policy(policies, db_session, {"permission": [{"target": "uc:main.hr", "action": "read", "assignee": "group:hr"}]},
+                   name="HR read")
+    r = rm.deliver(db_session, _approved_release(rm, db_session).id, ADMIN, Delivery([DeliveryMode.DIRECT], FakeGrants()))
+    assert r.status == "applied"

@@ -60,6 +60,8 @@ export default function WorkflowConfigurationDialog({
   const loadConfiguration = async () => {
     setLoading(true);
     setLoadFailed(false);
+    // Never carry another workflow's (or an earlier load's) version into a save.
+    setConfigVersion(0);
     try {
       // Load parameter definitions
       const defsResponse = await get<WorkflowParameterDefinition[]>(

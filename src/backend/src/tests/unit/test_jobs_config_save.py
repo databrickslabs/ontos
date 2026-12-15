@@ -296,3 +296,67 @@ def test_route_maps_a_missing_service_principal_to_503_with_the_error_shape():
         ))
     assert exc.value.status_code == 503
     assert exc.value.detail == {"code": "jobs_run_as_unavailable", "message": "no sp", "params": {}}
+
+
+def test_an_unversioned_first_save_that_loses_the_insert_race_is_retried(db_session, monkeypatch):
+    """Without a version the last write wins: a concurrent first save (unique
+    workflow_id) is retried as an update instead of answering 409 (#1095 Isaac)."""
+    from sqlalchemy.exc import IntegrityError
+
+    mgr = _manager(db_session)
+    real = workflow_configuration_repo.compare_and_set
+    calls = []
+
+    def racing(db, **kwargs):
+        calls.append(kwargs["expected_version"])
+        if len(calls) == 1:
+            # Another first save lands between our read and our insert.
+            real(db, workflow_id=WF, expected_version=0, configuration={"reindex_all": "other"})
+            db.commit()
+            raise IntegrityError("INSERT", {}, Exception("duplicate key"))
+        return real(db, **kwargs)
+
+    monkeypatch.setattr(workflow_configuration_repo, "compare_and_set", racing)
+    mgr.update_workflow_configuration(WF, {"reindex_all": True})
+    assert calls == [None, None]
+    assert _row(db_session) == ({"reindex_all": True}, 2)
+
+
+def test_a_versioned_save_that_loses_the_race_is_not_retried(db_session, monkeypatch):
+    from sqlalchemy.exc import IntegrityError
+
+    mgr = _manager(db_session)
+    calls = []
+
+    def racing(db, **kwargs):
+        calls.append(kwargs["expected_version"])
+        raise IntegrityError("INSERT", {}, Exception("duplicate key"))
+
+    monkeypatch.setattr(workflow_configuration_repo, "compare_and_set", racing)
+    with pytest.raises(WorkflowConfigStaleError):
+        mgr.update_workflow_configuration(WF, {"reindex_all": True}, expected_version=0)
+    assert calls == [0]
+
+
+def test_a_failed_restore_still_answers_the_push_error(db_session, monkeypatch):
+    _installed(monkeypatch)
+    client = MagicMock()
+    mgr = _manager(db_session, client)
+    mgr.update_workflow_configuration(WF, {"reindex_all": True}, expected_version=0)
+    client.jobs.update.side_effect = RuntimeError("jobs API down")
+    monkeypatch.setattr(workflow_configuration_repo, "restore",
+                        MagicMock(side_effect=RuntimeError("db gone")))
+    with pytest.raises(jm.WorkflowConfigPushError):
+        mgr.update_workflow_configuration(WF, {"reindex_all": False}, expected_version=1)
+
+
+def test_the_change_check_makes_no_workspace_lookup(db_session, monkeypatch):
+    """The parameter comparison uses the configuration only: no Lakebase lookup runs
+    before the version check (#1095 Isaac review)."""
+    _installed(monkeypatch)
+    mgr = _manager(db_session)
+    lookups = MagicMock(side_effect=AssertionError("no lookup expected"))
+    monkeypatch.setattr(mgr, "get_merged_job_parameters", lookups)
+    assert mgr._job_parameters_changed(WF, {"reindex_all": True}, {"reindex_all": True}) is False
+    assert mgr._job_parameters_changed(WF, {"reindex_all": True}, {"reindex_all": False}) is True
+    assert mgr._job_parameters_changed(WF, {}, {"schedule_cron": "0 0 1 * * ?"}) is False

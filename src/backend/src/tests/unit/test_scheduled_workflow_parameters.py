@@ -58,15 +58,15 @@ def test_install_uses_effective_parameters_as_job_defaults(monkeypatch):
     )
 
 
-def _save_installed(monkeypatch, job_parameters):
-    """Save uc_tag_sync on an installed job; ``job_parameters`` are what
-    _job_parameters returns for the stored config, the new one and the push."""
+def _save_installed(monkeypatch, new_configuration):
+    """Save ``new_configuration`` for uc_tag_sync on an installed job whose stored
+    configuration is ``{'tag_sync_configs': []}``."""
     db = MagicMock()
     client = MagicMock()
     manager = JobsManager(db=db, ws_client=client, settings=_SETTINGS)
     workflow = {'parameters': {'tag_sync_configs': '[]'}}
     manager._get_workflow_definition = MagicMock(return_value=workflow)
-    manager._job_parameters = MagicMock(side_effect=job_parameters)
+    manager._job_parameters = MagicMock(return_value=['effective'])
     monkeypatch.setattr(workflow_configuration_repo, 'upsert', MagicMock())
     monkeypatch.setattr(
         workflow_configuration_repo,
@@ -81,14 +81,12 @@ def _save_installed(monkeypatch, job_parameters):
 
     monkeypatch.setattr(workflow_configuration_repo, 'get_version', MagicMock(return_value=0))
     monkeypatch.setattr(workflow_configuration_repo, 'compare_and_set', MagicMock(return_value=1))
-    manager.update_workflow_configuration(
-        'uc_tag_sync', {'tag_sync_configs': []}, expected_version=0,
-    )
+    manager.update_workflow_configuration('uc_tag_sync', new_configuration, expected_version=0)
     return client
 
 
 def test_saving_configuration_refreshes_installed_job_defaults(monkeypatch):
-    client = _save_installed(monkeypatch, [['old'], ['effective'], ['effective']])
+    client = _save_installed(monkeypatch, {'tag_sync_configs': [{'entity_type': 'data_product'}]})
 
     update = client.jobs.update.call_args.kwargs
     assert update['job_id'] == 456
@@ -97,7 +95,7 @@ def test_saving_configuration_refreshes_installed_job_defaults(monkeypatch):
 
 def test_a_save_that_leaves_the_job_defaults_as_they_are_makes_no_job_call(monkeypatch):
     """#1095 review: pushing on every save needs the service principal for no change."""
-    client = _save_installed(monkeypatch, [['effective'], ['effective']])
+    client = _save_installed(monkeypatch, {'tag_sync_configs': []})
     client.jobs.update.assert_not_called()
 
 

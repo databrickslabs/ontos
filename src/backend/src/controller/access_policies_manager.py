@@ -56,6 +56,10 @@ STATUS_ACTIVE = "active"
 STATUS_NEEDS_REVIEW = "needs_review"
 STATUS_DEPRECATED = "deprecated"
 STATUS_RETIRED = "retired"
+# Which version of a parent family a child inherits from, first match wins. What-if tries drafts out, so it
+# prefers them; a live check uses only what is live (retired is never inherited).
+INHERIT_ORDER_LIVE = (STATUS_ACTIVE, STATUS_NEEDS_REVIEW, STATUS_DEPRECATED)
+INHERIT_ORDER_WHAT_IF = (STATUS_DRAFT, STATUS_UNDER_REVIEW, STATUS_APPROVED) + INHERIT_ORDER_LIVE
 
 # Allowed lifecycle transitions (same for every kind).
 TRANSITIONS: Dict[str, Tuple[str, ...]] = {
@@ -71,6 +75,8 @@ TRANSITIONS: Dict[str, Tuple[str, ...]] = {
 # activated. Under review → send back to draft to change it; approved and later → new version.
 EDITABLE_STATUSES = (STATUS_DRAFT,)
 DELETABLE_STATUSES = (STATUS_DRAFT, STATUS_RETIRED)
+# A policy that is live: its prohibitions apply. Only ``active`` ones also grant (see ``_own_doc``).
+LIVE_POLICY_STATUSES = (STATUS_ACTIVE, STATUS_NEEDS_REVIEW)
 
 
 @dataclass(frozen=True)
@@ -264,8 +270,11 @@ class AccessPoliciesManager:
             return
         try:
             from src.controller.tags_manager import TagsManager
+            from src.models.tags import AssignedTagCreate
+            # The payload is dumped to dicts (create/update) and TagsManager expects AssignedTagCreate.
             TagsManager().set_tags_for_entity(
-                db, entity_id=entity_id, entity_type=self.spec(kind).entity_type, tags=list(tags), user_email=user,
+                db, entity_id=entity_id, entity_type=self.spec(kind).entity_type,
+                tags=[AssignedTagCreate.model_validate(t) for t in tags], user_email=user,
             )
         except Exception as e:  # pragma: no cover - tag write is best-effort
             logger.warning("Could not set tags for %s %s: %s", kind, entity_id, e)
@@ -625,7 +634,7 @@ class AccessPoliciesManager:
     # --------------------------------------------------------------- lifecycle
 
     def change_status(self, db: Session, kind: str, entity_id: str, new_status: str,
-                      current_user: Optional[str], comment: Optional[str] = None, *, is_admin: bool = False) -> Any:
+                      current_user: Optional[str], comment: Optional[str] = None, *, may_waive_sod: bool = False) -> Any:
         row = self.require(db, kind, entity_id)
         allowed = TRANSITIONS.get(row.status, ())
         if new_status not in allowed:
@@ -633,16 +642,16 @@ class AccessPoliciesManager:
                 f"Can't move from {row.status} to {new_status} (allowed: {', '.join(allowed) or 'none'}).", 409,
                 code="transition_not_allowed",
                 params={"from": row.status, "to": new_status, "allowed": ", ".join(allowed) or "none"})
+        waived_sod = False
         if new_status in (STATUS_APPROVED, STATUS_ACTIVE):
-            # Separation of duties: whoever authored, submitted or last edited the version can't approve or
-            # activate it (an edit by the approver makes them an author too).
-            if separation_of_duties(
-                    current_user, (row.submitted_by, row.created_by, row.content_updated_by), may_waive=is_admin,
-                    message="A version can't be approved or activated by its author or submitter — ask another steward.",
-                    no_user_message="A version can't be approved or activated without a signed-in user.",
-                    code="separation_of_duties"):
-                self._log_timeline(db, kind, row.id, f"Separation of duties waived: {new_status} by a workspace "
-                                                     "admin or Ontos Admin (break-glass) as author, submitter or last editor", current_user)
+            # Separation of duties (#1776 rule): whoever authored, submitted or last edited the version can't approve
+            # or activate it (an edit by the approver makes them an author too). Only a workspace admin or a direct
+            # Ontos Admin may waive it (the route's _is_sod_waiver), and the waiver goes on the record below.
+            waived_sod = separation_of_duties(
+                current_user, (row.submitted_by, row.created_by, row.content_updated_by), may_waive=may_waive_sod,
+                message="A version can't be approved or activated by its author or submitter — ask another steward.",
+                no_user_message="A version can't be approved or activated without a signed-in user.",
+                code="separation_of_duties")
         if new_status == STATUS_ACTIVE:
             problems = self.activation_problems(db, kind, row)
             if problems:
@@ -685,6 +694,9 @@ class AccessPoliciesManager:
         if comment:
             msg += f" {comment}"
         self._log_timeline(db, kind, row.id, msg, current_user)
+        if waived_sod:
+            self._log_timeline(db, kind, row.id, f"Separation of duties waived: {new_status} by {current_user} "
+                               "(break-glass: workspace or Ontos admin, as author, submitter or last editor).", current_user)
         if new_status == STATUS_UNDER_REVIEW:
             self._fire_review_requested(db, kind, row, current_user, comment)
         if new_status == STATUS_ACTIVE and kind == KIND_POLICY and row.policy_type == "Agreement":
@@ -863,7 +875,8 @@ class AccessPoliciesManager:
                                     code="party_duty_needs_user",
                                     params={"action": first.params["action"], "assignee": first.params["assignee"]})
 
-    def _terms_doc(self, db: Session, policy: AccessPolicyDb) -> Tuple[Dict[str, Any], List[str]]:
+    def _terms_doc(self, db: Session, policy: AccessPolicyDb, *, what_if: bool = False,
+                   viewer: Optional[str] = None, is_admin: bool = True) -> Tuple[Dict[str, Any], List[str]]:
         """The policy as ODRL with inheritance resolved, without its recorded fulfilments."""
         doc = {"uid": policy.uid, "name": f"{policy.name} v{policy.version}", "type": policy.policy_type,
                "conflict": policy.conflict, "profile": [odrl.ONTOS_PROFILE],
@@ -873,20 +886,44 @@ class AccessPoliciesManager:
         if not doc["inheritFrom"]:
             return doc, []
 
+        order = INHERIT_ORDER_WHAT_IF if what_if else INHERIT_ORDER_LIVE
+        rank = {status: i for i, status in enumerate(order)}
+
         def lookup(uid: str) -> Optional[Dict[str, Any]]:
-            parent = repo_for(KIND_POLICY).get_active_by_uid(db, uid)
+            # The newest-ranked version of the parent family that the caller may see. A live parent (active,
+            # under review, deprecated) passes its prohibitions on; only an active one passes permissions (rule 3).
+            # What-if also resolves drafts, so a draft parent can be tried out.
+            visible = [v for v in repo_for(KIND_POLICY).get_family_by_uid(db, uid)
+                       if v.status in rank and self._visible(v, viewer, is_admin)]
+            parent = min(visible, key=lambda v: rank[v.status], default=None)
             if not parent:
                 return None
+            body = dict(parent.body or {})
+            if parent.status != STATUS_ACTIVE and not what_if:
+                body.pop("permission", None)
             return {"uid": parent.uid, "type": parent.policy_type, "conflict": parent.conflict,
-                    "profile": [odrl.ONTOS_PROFILE], "inheritFrom": parent.inherit_from or [], **(parent.body or {})}
-        return odrl.resolve_inheritance(doc, lookup, self._collection_defs(db, KIND_ASSET_COLLECTION))
+                    "profile": [odrl.ONTOS_PROFILE], "inheritFrom": parent.inherit_from or [], **body}
+        return odrl.resolve_inheritance(doc, lookup, self._collection_defs(db, KIND_ASSET_COLLECTION,
+                                                                           prefer_active=not what_if))
 
-    def _policy_doc(self, db: Session, policy: AccessPolicyDb) -> Tuple[Dict[str, Any], List[str]]:
+    def _policy_doc(self, db: Session, policy: AccessPolicyDb, *, what_if: bool = False,
+                    viewer: Optional[str] = None, is_admin: bool = True) -> Tuple[Dict[str, Any], List[str]]:
         """The policy as compiled and evaluated: the resolved terms plus the fulfilments that still count —
         only those recorded against these exact terms (an edit, here or in an inherited policy, voids them)."""
-        doc, errors = self._terms_doc(db, policy)
+        doc, errors = self._terms_doc(db, policy, what_if=what_if, viewer=viewer, is_admin=is_admin)
         doc.update(_fulfilment_doc(policy.fulfilled_duties or [], odrl.terms_hash(doc)))
         return doc, errors
+
+    def _own_doc(self, db: Session, policy: AccessPolicyDb, *, what_if: bool = False,
+                 viewer: Optional[str] = None, is_admin: bool = True) -> Tuple[Dict[str, Any], List[str]]:
+        """A live policy as evaluated: a needs_review one keeps its prohibitions but grants nothing.
+
+        Live evaluation (compile and check_access) is system-wide, so visibility defaults to admin; it only
+        gates personal drafts, which live parents never are."""
+        doc, errs = self._policy_doc(db, policy, what_if=what_if, viewer=viewer, is_admin=is_admin)
+        if not what_if and policy.status != STATUS_ACTIVE:
+            doc.pop("permission", None)
+        return doc, errs
 
     def principal_attributes(self, db: Session, principal: str) -> Dict[str, List[str]]:
         attrs: Dict[str, List[str]] = {}
@@ -919,12 +956,15 @@ class AccessPoliciesManager:
             policies = [p for p in (repo_for(KIND_POLICY).get(db, pid) for pid in request.policy_ids)
                         if p and self._visible(p, viewer, is_admin)]
         else:
-            policies = [p for p in repo_for(KIND_POLICY).list_all(db) if p.status == STATUS_ACTIVE]
+            policies = [p for p in repo_for(KIND_POLICY).list_all(db) if p.status in LIVE_POLICY_STATUSES]
         docs: List[Dict[str, Any]] = []
         warnings: List[str] = []
+        unresolved: List[str] = []
         for p in policies:
-            doc, errs = self._policy_doc(db, p)
+            doc, errs = self._own_doc(db, p, what_if=what_if, viewer=viewer, is_admin=is_admin)
             warnings.extend(f"{p.name}: {e}" for e in errs)
+            # An inherited parent that can't be resolved at all fails closed: the child denies.
+            unresolved.extend(f"{p.name}: {e}" for e in errs)
             docs.append(doc)
         attrs = {k: list(v) if isinstance(v, list) else [v] for k, v in (request.principal_attributes or {}).items()}
         resolved: Dict[str, List[str]] = {}
@@ -945,11 +985,16 @@ class AccessPoliciesManager:
             fulfilled_duties=[odrl.term_key(d) or d for d in request.fulfilled_duties or []],
         )
         decision = odrl.evaluate(docs, req, resolver).to_dict()
+        if unresolved:
+            decision["verdict"], decision["allowed"] = odrl.VERDICT_DENY, False
+            decision["explanation"].insert(0, "Inherited policy could not be resolved, so access is denied "
+                                              f"(fails closed): {'; '.join(unresolved)}.")
         decision.update({
             "evaluated_policies": [{"id": p.id, "uid": p.uid, "name": p.name, "version": p.version,
                                     "status": p.status} for p in policies],
             "resolved_principal_attributes": resolved,
             "warnings": warnings,
+            "unresolved_inheritance": unresolved,
             "mode": "what_if" if what_if else "active",
         })
         return decision

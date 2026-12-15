@@ -227,7 +227,8 @@ async def validate_policy_shacl(entity_id: str, request: Request, db: DBSessionD
         return await run_in_threadpool(validate_jsonld, doc)
     except Exception as e:  # pragma: no cover - malformed stored body
         logger.warning("SHACL validation failed for policy %s: %s", row.id, type(e).__name__)
-        raise HTTPException(status_code=422, detail="The policy could not be validated against the SHACL shapes")
+        raise _http(AccessPolicyError("The policy could not be validated against the SHACL shapes", 422,
+                                      code="shacl_validation_failed", params={}))
 
 
 @router.get("/policies/{entity_id}/validation")
@@ -463,7 +464,7 @@ async def change_release_status(release_id: str, request: Request, db: DBSession
     may_waive = await _is_sod_waiver(request, current_user)
     try:
         row = await run_in_threadpool(lambda: releases.change_status(
-            db, release_id, payload.status, _email(current_user), payload.comment, is_admin=may_waive,
+            db, release_id, payload.status, _email(current_user), payload.comment, may_waive_sod=may_waive,
             resolve_object_kind=_kind_resolver(delivery_service, db)))
     except AccessPolicyError as e:
         raise _http(e)
@@ -694,7 +695,7 @@ def _register_kind(segment: str, kind: str, create_model: Any, update_model: Any
         try:
             await _visible_row(request, db, current_user, entity_id)
             row = manager.change_status(db, kind, entity_id, payload.status, _email(current_user), payload.comment,
-                                        is_admin=await _is_sod_waiver(request, current_user))
+                                        may_waive_sod=await _is_sod_waiver(request, current_user))
         except AccessPolicyError as e:
             raise _http(e)
         return manager.to_read_dict(db, kind, row)

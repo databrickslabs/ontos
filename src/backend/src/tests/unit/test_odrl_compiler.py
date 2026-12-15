@@ -51,6 +51,15 @@ def test_group_refinement_compiles_to_groups_without_directory():
     assert {e.principal for e in plan.entitlements} == {"group:g1", "group:g2"}
 
 
+def test_no_assignee_and_empty_audience_grant_nothing():
+    audiences = {AUD: odrl.CollectionDef(AUD, "Empty")}
+    plan = _compile(_policy({"permission": [
+        {"target": "uc:main", "action": "ontos:browse"},
+        {"target": "uc:hr", "action": "read", "assignee": AUD}]}), audiences=audiences)
+    assert uc.build_grants(plan) == []
+    assert [(i.severity, i.code) for i in plan.issues] == [("warning", "assignee_missing"), ("info", "no_principals")]
+
+
 def test_everyone_maps_to_account_users_and_empty_audience_grants_nothing():
     audiences = {AUD: odrl.CollectionDef(AUD, "Empty")}
     plan = _compile(_policy({"permission": [
@@ -58,6 +67,32 @@ def test_everyone_maps_to_account_users_and_empty_audience_grants_nothing():
         {"target": "uc:hr", "action": "read", "assignee": AUD}]}), audiences=audiences)
     grants = uc.build_grants(plan)
     assert _keys(grants) == {("account users", "catalog", "main", "BROWSE")}
+
+
+def test_permission_without_assignee_grants_nobody():
+    plan = _compile(_policy({"permission": [{"target": "uc:main.sales.orders", "action": "read"}]}))
+    assert plan.entitlements == []
+    assert [(i.severity, i.code) for i in plan.issues] == [("warning", "assignee_missing")]
+
+
+def test_prohibition_without_assignee_is_an_error_and_denies_nothing():
+    plan = _compile(_policy({
+        "permission": [{"target": "uc:main.sales.orders", "action": "read", "assignee": "group:analysts"}],
+        "prohibition": [{"target": "uc:main.sales.orders", "action": "read"}]}))
+    assert [e.principal for e in plan.entitlements] == ["group:analysts"]
+    assert [(i.severity, i.code) for i in plan.issues] == [("error", "prohibition_no_assignee")]
+    assert plan.has_errors
+
+
+def test_unbound_offer_prohibition_without_subject_binds_everyone_at_compile():
+    # #1194 review: an Offer without a subject binds everyone, so its unbound term denies the grant it covers.
+    offer = PolicyInput(doc={"uid": "urn:ontos:policy:o", "type": "Offer", "conflict": "prohibit",
+                             "prohibition": [{"target": "uc:main.sales.pii", "action": "use", "assigner": "user:o@x.com"}]},
+                        id="o", name="Offer", version="1.0.0")
+    other = _policy({"permission": [{"target": "uc:main.sales.pii", "action": "read", "assignee": "group:g"}]})
+    plan = _compile(offer, other)
+    assert plan.entitlements == [] and not plan.has_errors
+    assert "denied_by_prohibition" in [i.code for i in plan.issues]
 
 
 def test_a_permission_with_no_assignee_grants_nothing_not_everyone():

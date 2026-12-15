@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useReportContentState, type OnContentState } from '@/hooks/use-report-content-state';
 import { useNavigate } from 'react-router-dom';
 import {
   Link2,
@@ -79,6 +80,8 @@ interface EntityTreePanelProps {
   title?: string;
   className?: string;
   canEdit?: boolean;
+  /** Reports whether the panel has data (see `SectionGate`). */
+  onContentState?: OnContentState;
 }
 
 /** Normalized node used at the root level (from flat relationship data). */
@@ -441,6 +444,7 @@ export function EntityTreePanel({
   title,
   className,
   canEdit = false,
+  onContentState,
 }: EntityTreePanelProps) {
   const { t } = useTranslation('common');
   const resolvedTitle = title ?? t('common:entityTree.title');
@@ -480,6 +484,8 @@ export function EntityTreePanel({
   }, [apiGet, entityType, entityId, t]);
 
   useEffect(() => { fetchRelationships(); }, [fetchRelationships]);
+
+  useReportContentState(onContentState, loading ? 'loading' : (data?.total ?? 0) > 0 ? 'content' : 'empty');
 
   const handleDeleteRelationship = async () => {
     if (!deleteId) return;

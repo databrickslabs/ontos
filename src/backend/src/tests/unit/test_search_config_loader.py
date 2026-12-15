@@ -36,6 +36,40 @@ def test_unknown_match_type_warns_and_defaults(tmp_path):
     assert any("Unknown match_type" in c[0][0] for c in warn.call_args_list)
 
 
+@pytest.mark.parametrize("broken", ["key: [unclosed\n", "- a\n- b\n", "asset_types: [1, 2]\n"])
+def test_a_broken_hot_reload_keeps_the_last_good_config(tmp_path, broken):
+    """A file broken after a good load (e.g. a hand edit) doesn't fail every search:
+    the hot reload keeps the last good config and logs it; a fixed file is picked up
+    again, and an explicit reload still reports the error."""
+    import os
+
+    path = tmp_path / "search_config.yaml"
+    path.write_text("asset_types:\n  data-product:\n    enabled: false\n", encoding="utf-8")
+    loader = SearchConfigLoader(config_path=path)
+    good = loader.load()
+    assert good.asset_types["data-product"].enabled is False
+
+    path.write_text(broken, encoding="utf-8")
+    os.utime(path, (1, (loader._last_modified or 0) + 10))
+    with mock.patch.object(loader_mod.logger, "error") as err:
+        assert loader.load() is good
+        assert loader.load() is good  # noted once, not re-read on every call
+    assert sum("last good config" in c[0][0] for c in err.call_args_list) == 1
+    with pytest.raises(ValueError):
+        loader.load(force_reload=True)
+
+    path.write_text("asset_types:\n  data-product:\n    enabled: true\n", encoding="utf-8")
+    os.utime(path, (1, (loader._last_modified or 0) + 10))
+    assert loader.load().asset_types["data-product"].enabled is True
+
+
+def test_a_broken_file_on_first_load_still_raises(tmp_path):
+    path = tmp_path / "search_config.yaml"
+    path.write_text("key: [unclosed\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="Invalid YAML"):
+        SearchConfigLoader(config_path=path).load()
+
+
 def test_save_keeps_comments_and_key_order(tmp_path):
     """Saving Settings must not drop the file's comments or reorder its keys."""
     text = (

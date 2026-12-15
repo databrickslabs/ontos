@@ -58,7 +58,9 @@ def test_install_uses_effective_parameters_as_job_defaults(monkeypatch):
     )
 
 
-def test_saving_configuration_refreshes_installed_job_defaults(monkeypatch):
+def _save_installed(monkeypatch, new_configuration):
+    """Save ``new_configuration`` for uc_tag_sync on an installed job whose stored
+    configuration is ``{'tag_sync_configs': []}``."""
     db = MagicMock()
     client = MagicMock()
     manager = JobsManager(db=db, ws_client=client, settings=_SETTINGS)
@@ -79,13 +81,22 @@ def test_saving_configuration_refreshes_installed_job_defaults(monkeypatch):
 
     monkeypatch.setattr(workflow_configuration_repo, 'get_version', MagicMock(return_value=0))
     monkeypatch.setattr(workflow_configuration_repo, 'compare_and_set', MagicMock(return_value=1))
-    manager.update_workflow_configuration(
-        'uc_tag_sync', {'tag_sync_configs': []}, expected_version=0,
-    )
+    manager.update_workflow_configuration('uc_tag_sync', new_configuration, expected_version=0)
+    return client
+
+
+def test_saving_configuration_refreshes_installed_job_defaults(monkeypatch):
+    client = _save_installed(monkeypatch, {'tag_sync_configs': [{'entity_type': 'data_product'}]})
 
     update = client.jobs.update.call_args.kwargs
     assert update['job_id'] == 456
     assert update['new_settings'].parameters == ['effective']
+
+
+def test_a_save_that_leaves_the_job_defaults_as_they_are_makes_no_job_call(monkeypatch):
+    """#1095 review: pushing on every save needs the service principal for no change."""
+    client = _save_installed(monkeypatch, {'tag_sync_configs': []})
+    client.jobs.update.assert_not_called()
 
 
 def test_manual_ad_hoc_parameters_still_win():

@@ -74,6 +74,11 @@ if ALEMBIC_DB_PASSWORD:
 _RUNTIME_COLUMNS = {("search_documents", c) for c in (
     "embedding", "embedding_hash", "embedded_at", "embedding_claimed_at",
 )}
+# search_documents tsvector columns managed by DDL, not the ORM model: search_tsv
+# (generated, n1) and the per-field title_tsv/description_tsv/aux_tsv (n2).
+_DDL_MANAGED_SEARCH_COLUMNS = frozenset(
+    {"search_tsv", "title_tsv", "description_tsv", "aux_tsv"}
+)
 
 
 def include_object(object, name, type_, reflected, compare_to):
@@ -81,9 +86,9 @@ def include_object(object, name, type_, reflected, compare_to):
     if type_ == "index":
         # print(f"Ignoring index: {name}") # Optional: for debugging
         return False
-    if type_ == "column" and reflected and name == "search_tsv":
-        # search_documents.search_tsv is a Postgres-only GENERATED tsvector column added
-        # by DDL (n1_add_search_documents), absent from the ORM model on purpose.
+    if type_ == "column" and reflected and name in _DDL_MANAGED_SEARCH_COLUMNS:
+        # search_documents' tsvector columns are added by DDL (n1, n2), absent from
+        # the ORM model on purpose.
         return False
     if type_ == "column" and reflected and compare_to is None \
             and (getattr(object.table, "name", None), name) in _RUNTIME_COLUMNS:

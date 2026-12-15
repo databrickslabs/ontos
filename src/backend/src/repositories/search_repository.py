@@ -112,12 +112,13 @@ def upsert_documents(
             updated_at = clock_timestamp()
         WHERE ({", ".join(f"search_documents.{c}" for c in _CONTENT_COLS)})
               IS DISTINCT FROM ({", ".join(f"EXCLUDED.{c}" for c in _CONTENT_COLS)})
-        RETURNING (xmax = 0) AS inserted
+        {"RETURNING (xmax = 0) AS inserted" if count_inserted else ""}
         """
     )
-    # RETURNING only the rows this statement wrote (the WHERE skips unchanged rows);
-    # xmax = 0 marks a freshly inserted row.
-    written = db.execute(stmt, {
+    # With count_inserted, RETURNING the rows this statement wrote (the WHERE skips
+    # unchanged rows); xmax = 0 marks a freshly inserted row. Otherwise nothing is
+    # fetched back.
+    result = db.execute(stmt, {
         "id": [it.id for it in rows],
         "entity_id": [_entity_id(it.id) for it in rows],
         "type": [it.type for it in rows],
@@ -128,14 +129,18 @@ def upsert_documents(
         "tags": [json.dumps([str(t) for t in (it.tags or [])]) for it in rows],
         "extra_data": [json.dumps(it.extra_data or {}) for it in rows],
         "link": [it.link for it in rows],
-    }).all()
+    })
     if count_inserted:
-        return sum(1 for r in written if r[0])
+        return sum(1 for r in result.all() if r[0])
     return len(rows)
 
 
 # Rows per backfill transaction: short locks, search keeps answering meanwhile.
 FIELD_TSV_BACKFILL_BATCH = 5000
+# Batches per reconcile (1M rows). Bounds the run, and the time it holds the
+# reconcile lock, if other writers keep adding NULL rows (e.g. replicas still on the
+# previous version during a rolling deploy); the next reconcile goes on from there.
+FIELD_TSV_BACKFILL_MAX_BATCHES = 200
 
 
 def backfill_field_tsv(db: Session, batch_size: int = FIELD_TSV_BACKFILL_BATCH) -> int:
@@ -333,7 +338,8 @@ def _facets(
         text(
             f"{prefix}SELECT t AS k, count(*) AS n FROM {rel} AS r "
             "CROSS JOIN LATERAL jsonb_array_elements_text(r.tags) t "
-            "GROUP BY t ORDER BY n DESC, t ASC LIMIT :top_tags"
+            # Ties by code point (COLLATE "C"), as the in-memory backend sorts them.
+            'GROUP BY t ORDER BY n DESC, t COLLATE "C" ASC LIMIT :top_tags'
         ),
         {**params, "top_tags": top_tags},
     )
@@ -399,26 +405,27 @@ def search(
         )
         with_score = True
 
-    try:
-        rows = list(db.execute(text(sql), {**params, **page}))
-        if rows:
-            total = int(rows[0]._mapping["total_count"])
-        elif offset > 0:  # page past the end: the window count has no row to ride on
-            total = int(db.execute(text(f"{prefix}SELECT count(*) FROM {rel} AS r"), params).scalar() or 0)
-        else:
-            total = 0
+    rows = list(db.execute(text(sql), {**params, **page}))
+    if rows:
+        total = int(rows[0]._mapping["total_count"])
+    elif offset > 0:  # page past the end: the window count has no row to ride on
+        total = int(db.execute(text(f"{prefix}SELECT count(*) FROM {rel} AS r"), params).scalar() or 0)
+    else:
+        total = 0
 
-        if with_score and total == 0 and engine is not None and engine.has_trgm:
-            fb = _trgm_fallback(db, query, where, params, trgm_threshold, limit=limit, offset=offset, engine=engine)
-            if fb is not None:
-                rows, total, rel, params = fb
-                prefix = ""
+    if with_score and total == 0 and engine is not None and engine.has_trgm:
+        fb = _trgm_fallback(db, query, where, params, trgm_threshold, limit=limit, offset=offset, engine=engine)
+        if fb is not None:
+            rows, total, rel, params = fb
+            prefix = ""
 
-        results = [_row_to_result(r, with_score=with_score, fields=fields) for r in rows]
-        facets = _facets(db, prefix, rel, params) if include_facets else {}
-    finally:
-        if with_score:
-            db.execute(text(f"DROP TABLE IF EXISTS {matched_tbl}"))
+    results = [_row_to_result(r, with_score=with_score, fields=fields) for r in rows]
+    facets = _facets(db, prefix, rel, params) if include_facets else {}
+    if with_score:
+        # Drop only on success: after a failed statement the transaction is
+        # aborted, so a DROP in a ``finally`` would raise InFailedSqlTransaction
+        # and hide the real error. ON COMMIT DROP (or the rollback) cleans up.
+        db.execute(text(f"DROP TABLE IF EXISTS {matched_tbl}"))
 
     return {
         "results": results,
@@ -664,6 +671,7 @@ def bm25_rank(
     type_filter: Optional[str] = None,
     filters: Optional[Dict[str, Optional[str]]] = None,
     allowed_features: Iterable[str],
+    allowed_ids_by_type: Optional[Dict[str, Iterable[str]]] = None,
     limit: int = 100,
 ) -> List[tuple[str, float]]:
     """BM25 ranked list ``[(search_documents.id, score)]``, best first (lakebase engine).
@@ -671,7 +679,9 @@ def bm25_rank(
     One top-K query per field, so each uses its ``lakebase_bm25`` index order
     (Block-Max WAND pushdown), then the per-field BM25 scores are combined as
     sum(Settings field boost for the row's type x BM25). It applies the same
-    filters, permissions and disabled types as ``search``. This is a ranking
+    filters, permissions (``allowed_features`` and the by-id read rules in
+    ``allowed_ids_by_type``, both applied inside each per-field top-K) and
+    disabled types as ``search``. This is a ranking
     *signal* for hybrid fusion (#1061); keyword results are unaffected.
     Returns ``[]`` off the lakebase engine or for a query without terms.
     """
@@ -691,7 +701,7 @@ def bm25_rank(
     per_field_k = min(max(limit * 3, 100), 1000)
 
     disabled, dparams = search_scoring_sql.disabled_where_only(config)
-    where, params = _where(type_filter, filters, allowed_features, disabled)
+    where, params = _where(type_filter, filters, allowed_features, disabled, allowed_ids_by_type)
     params = {**params, **dparams, "bm25_q": q, "bm25_k": per_field_k, "bm25_limit": limit}
     to_query = engine.bm25("to_bm25query")
     op = engine.bm25_op()

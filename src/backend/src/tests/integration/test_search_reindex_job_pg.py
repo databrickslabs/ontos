@@ -44,6 +44,13 @@ def _env(url):
     return factory, schema, engine, teardown
 
 
+@pytest.fixture(autouse=True)
+def _job_uses_the_test_lock_key(monkeypatch, search_lock_keys):
+    """The job loads its own copy of the key; it shares the app's per-test key
+    (conftest), as it shares 866002 in production."""
+    monkeypatch.setattr(job, "SEARCH_INDEX_LOCK_KEY", search_lock_keys["index"])
+
+
 @pytest.fixture()
 def pg():
     if not _PG_URL:
@@ -169,3 +176,32 @@ def test_lakebase_job_rebuilds_bm25_and_fixes_stale_scores():
     finally:
         engine.dispose()
         teardown()
+
+
+def test_leftover_reindex_copies_are_not_targets(pg):
+    """<name>_ccnew / <name>_ccold copies of an interrupted REINDEX are cleaned up, not
+    rebuilt: with reindex_all, rebuilding one after its base index dropped it failed
+    the run (#1095 Isaac review)."""
+    schema, engine = pg
+    with engine.connect() as conn:
+        conn = conn.execution_options(isolation_level="AUTOCOMMIT")
+        conn.execute(text("CREATE INDEX ix_probe ON search_documents (title)"))
+        conn.execute(text("CREATE INDEX ix_probe_ccnew ON search_documents (title)"))
+        conn.execute(text("CREATE INDEX ix_probe_ccold ON search_documents (title)"))
+        info = job.detect_engine(conn, schema)
+    assert "ix_probe" in info["other_indexes"]
+    assert not {"ix_probe_ccnew", "ix_probe_ccold"} & set(info["other_indexes"])
+    summary = job.run_reindex(engine, schema, reindex_all=True)
+    assert summary["failed"] == [] and "ix_probe" in summary["reindexed"]
+
+
+def test_a_failing_lock_timeout_setting_still_releases_the_lock(pg, monkeypatch):
+    schema, engine = pg
+    monkeypatch.setattr(job, "DDL_LOCK_TIMEOUT", "not-an-interval")
+    with pytest.raises(Exception):
+        job.run_reindex(engine, schema)
+    with engine.connect() as probe:
+        assert probe.execute(text("SELECT pg_try_advisory_lock(:k)"),
+                             {"k": job.SEARCH_INDEX_LOCK_KEY}).scalar()
+        probe.execute(text("SELECT pg_advisory_unlock(:k)"), {"k": job.SEARCH_INDEX_LOCK_KEY})
+        probe.commit()

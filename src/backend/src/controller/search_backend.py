@@ -483,12 +483,17 @@ class PostgresBackend(SearchBackend):
         BM25 skips them (bm25_rank), so the next reconcile retries."""
         total = 0
         try:
-            while True:
+            for _ in range(repo.FIELD_TSV_BACKFILL_MAX_BATCHES):
                 with self._session_factory() as db:
                     n = repo.backfill_field_tsv(db, repo.FIELD_TSV_BACKFILL_BATCH)
                 total += n
                 if n < repo.FIELD_TSV_BACKFILL_BATCH:
                     break
+            else:
+                logger.info(
+                    f"Search reconcile: per-field tsvector backfill paused after {total} "
+                    "rows; the next reconcile continues"
+                )
         except Exception as e:
             logger.warning(
                 f"Search reconcile: per-field tsvector backfill stopped after {total} rows: {e}"

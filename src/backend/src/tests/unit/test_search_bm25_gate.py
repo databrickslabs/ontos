@@ -83,14 +83,8 @@ def test_the_manager_passes_the_setting_to_the_postgres_backend(monkeypatch):
     assert search_backend.create_backend(manager, "postgres")._bm25_enabled is True
 
 
-def test_the_reconcile_does_not_refresh_bm25_statistics_when_off(monkeypatch):
-    backend = search_backend.PostgresBackend(MagicMock(), bm25_enabled=False)
-    refresh = MagicMock()
-    monkeypatch.setattr(backend, "refresh_bm25_statistics", refresh)
-    backend._bm25_enabled = False
-    # The gate sits in front of the refresh call in reconcile().
-    assert backend._bm25_enabled is False
-    refresh.assert_not_called()
+# The reconcile's BM25 refresh gate runs reconcile() on Postgres:
+# test_search_bm25_pg.py::test_the_reconcile_refreshes_bm25_statistics_only_when_on.
 
 
 class _Ctx:

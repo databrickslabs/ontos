@@ -109,12 +109,13 @@ def upsert_documents(
             updated_at = now()
         WHERE ({", ".join(f"search_documents.{c}" for c in _CONTENT_COLS)})
               IS DISTINCT FROM ({", ".join(f"EXCLUDED.{c}" for c in _CONTENT_COLS)})
-        RETURNING (xmax = 0) AS inserted
+        {"RETURNING (xmax = 0) AS inserted" if count_inserted else ""}
         """
     )
-    # RETURNING only the rows this statement wrote (the WHERE skips unchanged rows);
-    # xmax = 0 marks a freshly inserted row.
-    written = db.execute(stmt, {
+    # With count_inserted, RETURNING the rows this statement wrote (the WHERE skips
+    # unchanged rows); xmax = 0 marks a freshly inserted row. Otherwise nothing is
+    # fetched back.
+    result = db.execute(stmt, {
         "id": [it.id for it in rows],
         "entity_id": [_entity_id(it.id) for it in rows],
         "type": [it.type for it in rows],
@@ -125,14 +126,18 @@ def upsert_documents(
         "tags": [json.dumps([str(t) for t in (it.tags or [])]) for it in rows],
         "extra_data": [json.dumps(it.extra_data or {}) for it in rows],
         "link": [it.link for it in rows],
-    }).all()
+    })
     if count_inserted:
-        return sum(1 for r in written if r[0])
+        return sum(1 for r in result.all() if r[0])
     return len(rows)
 
 
 # Rows per backfill transaction: short locks, search keeps answering meanwhile.
 FIELD_TSV_BACKFILL_BATCH = 5000
+# Batches per reconcile (1M rows). Bounds the run, and the time it holds the
+# reconcile lock, if other writers keep adding NULL rows (e.g. replicas still on the
+# previous version during a rolling deploy); the next reconcile goes on from there.
+FIELD_TSV_BACKFILL_MAX_BATCHES = 200
 
 
 def backfill_field_tsv(db: Session, batch_size: int = FIELD_TSV_BACKFILL_BATCH) -> int:

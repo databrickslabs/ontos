@@ -69,12 +69,19 @@ if ALEMBIC_DB_PASSWORD:
 # --------------------------------
 
 # --- Include Object Hook (To ignore indexes for Databricks SQL) ---
+# search_documents tsvector columns managed by DDL, not the ORM model: search_tsv
+# (generated, n1) and the per-field title_tsv/description_tsv/aux_tsv (n2).
+_DDL_MANAGED_SEARCH_COLUMNS = frozenset(
+    {"search_tsv", "title_tsv", "description_tsv", "aux_tsv"}
+)
+
+
 def include_object(object, name, type_, reflected, compare_to):
     """Exclude indexes and the DDL-managed search_tsv column from Alembic's consideration."""
     if type_ == "index":
         # print(f"Ignoring index: {name}") # Optional: for debugging
         return False
-    if type_ == "column" and reflected and name == "search_tsv":
+    if type_ == "column" and reflected and name in _DDL_MANAGED_SEARCH_COLUMNS:
         # search_documents.search_tsv is a Postgres-only GENERATED tsvector column added
         # by DDL (after_create hook in db_models/search_documents.py and migration
         # n1_add_search_documents), deliberately absent from the ORM model so SQLite

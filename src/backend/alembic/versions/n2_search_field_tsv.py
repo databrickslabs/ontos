@@ -16,7 +16,10 @@ yet. Postgres only; no-op elsewhere.
 The ALTER TABLE runs with a ``lock_timeout``: it needs an ACCESS EXCLUSIVE lock,
 and while it waits behind a long transaction on ``search_documents`` every new
 reader would queue behind it. With the timeout the upgrade fails fast instead;
-the next start retries it (the columns are ``IF NOT EXISTS``).
+the next start retries it (the columns are ``IF NOT EXISTS``). This bounds the
+wait for the lock only: once taken, the lock is held until the upgrade commits,
+which in a one-transaction upgrade (``alembic upgrade`` from the CLI, as the app
+runs it) is after the later revisions, so keep the revisions after this one quick.
 """
 from typing import Sequence, Union
 

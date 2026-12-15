@@ -606,3 +606,100 @@ def test_n2_add_column_gives_up_on_a_held_lock(pg, monkeypatch, autocommit):
     finally:
         engine.dispose()
         reader.dispose()
+
+
+def test_startup_leaves_the_indexes_to_a_replica_that_holds_the_lock(pg, monkeypatch):
+    """ensure_search_indexes waits a bounded time for another replica's index work,
+    then skips it without raising, so prepare() doesn't stall or mark the backend
+    unusable for optional indexes (#1094 Isaac review)."""
+    import time
+
+    from sqlalchemy import create_engine
+    from sqlalchemy.pool import NullPool
+
+    from src.repositories import search_engine as se
+
+    ran = []
+    monkeypatch.setattr(se, "ENSURE_INDEX_LOCK_WAIT", "300ms")
+    monkeypatch.setattr(se, "_ensure_search_indexes", lambda factory, engine: ran.append(engine))
+    holder_engine = create_engine(_PG_URL, poolclass=NullPool)
+    try:
+        with holder_engine.connect() as conn:
+            conn.execute(text("SELECT pg_advisory_lock(:k)"), {"k": se.SEARCH_INDEX_LOCK_KEY})
+            conn.commit()
+            started = time.monotonic()
+            se.ensure_search_indexes(pg, "engine")  # returns, doesn't raise
+            assert time.monotonic() - started < 5
+            assert ran == []
+            conn.execute(text("SELECT pg_advisory_unlock(:k)"), {"k": se.SEARCH_INDEX_LOCK_KEY})
+            conn.commit()
+        se.ensure_search_indexes(pg, "engine")
+        assert ran == ["engine"]
+        # The pooled connection's lock_timeout is back to its default.
+        with pg() as db:
+            assert db.execute(text("SHOW lock_timeout")).scalar() == "0"
+    finally:
+        holder_engine.dispose()
+
+
+def test_startup_survives_an_index_lock_error(pg, monkeypatch):
+    from contextlib import contextmanager
+
+    from src.repositories import search_engine as se
+
+    @contextmanager
+    def broken(factory, wait=None):
+        raise RuntimeError("connection refused")
+        yield  # pragma: no cover
+
+    monkeypatch.setattr(se, "_index_lock", broken)
+    se.ensure_search_indexes(pg, "engine")  # logged, not raised
+
+
+def test_bm25_refresh_drops_both_leftover_copies(pg, monkeypatch):
+    """An interrupted REINDEX CONCURRENTLY can leave <name>_ccnew (before the swap) or
+    <name>_ccold (after it); both are dropped (#1094 Isaac review)."""
+    from unittest.mock import MagicMock
+
+    from src.repositories import search_engine as se
+
+    prefixes = []
+    monkeypatch.setattr(se, "_drop_invalid_indexes", lambda factory, p: prefixes.append(p) or [])
+    se.refresh_bm25_statistics(pg, MagicMock(has_bm25=True))  # REINDEX fails here: no index
+    for name in se.BM25_INDEXES.values():
+        assert f"{name}_ccnew" in prefixes and f"{name}_ccold" in prefixes
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+def test_the_reconcile_refreshes_bm25_statistics_only_when_on(pg, monkeypatch, enabled):
+    """A reconcile that inserts documents refreshes the BM25 statistics only with
+    SEARCH_BM25_ENABLED (replaces a unit test that never ran reconcile())."""
+    from unittest.mock import MagicMock
+
+    backend = PostgresBackend(pg, config_provider=_config, bm25_enabled=enabled)
+    refresh = MagicMock(return_value={})
+    monkeypatch.setattr(backend, "refresh_bm25_statistics", refresh)
+    stats = backend.reconcile([("All", lambda: ITEMS)], is_indexable=lambda it: True)
+    assert stats["inserted"] == len(ITEMS)
+    assert refresh.call_count == (1 if enabled else 0)
+
+
+def test_the_backfill_stops_after_its_batch_budget(pg, monkeypatch):
+    """The backfill loop is bounded per reconcile (#1094 Isaac review): with writers
+    that keep adding NULL rows every batch comes back full."""
+    from src.repositories import search_repository as srepo
+
+    calls = []
+    monkeypatch.setattr(srepo, "FIELD_TSV_BACKFILL_MAX_BATCHES", 3)
+    monkeypatch.setattr(srepo, "backfill_field_tsv",
+                        lambda db, batch_size: calls.append(batch_size) or batch_size)
+    backend = PostgresBackend(pg, config_provider=_config)
+    assert backend._backfill_field_tsv(srepo) == 3 * srepo.FIELD_TSV_BACKFILL_BATCH
+    assert len(calls) == 3
+
+
+def test_upsert_counts_inserts_only_when_asked(pg):
+    with pg() as db:
+        assert repo.upsert_documents(db, ITEMS[:3]) == 3
+        assert repo.upsert_documents(db, ITEMS, count_inserted=True) == len(ITEMS) - 3
+        assert repo.upsert_documents(db, ITEMS, count_inserted=True) == 0

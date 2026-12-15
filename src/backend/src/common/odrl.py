@@ -699,25 +699,44 @@ class ConstraintResult:
     detail: List[str] = field(default_factory=list)
 
 
-def evaluate_constraints(constraints: Sequence[Dict[str, Any]], env: Dict[str, Any]) -> ConstraintResult:
-    """All constraints must be satisfied (conjunction, §2.5). Missing operand values → not satisfied."""
+def evaluate_constraints(constraints: Sequence[Dict[str, Any]], env: Dict[str, Any], *,
+                        missing_matches: bool = False) -> ConstraintResult:
+    """All constraints must hold (conjunction, §2.5).
+
+    A constraint whose left operand has no value is unknown (rule 2). A permission
+    (``missing_matches`` False) is satisfied only when every constraint is known to hold. A
+    prohibition (``missing_matches`` True) is satisfied unless some constraint is known not to hold,
+    so missing metadata can't unlock access. ``res.unknown`` names the operands without a value.
+    """
     res = ConstraintResult(True)
-    for c in constraints or []:
-        ok = _eval_one(c, env, res)
-        if not ok:
-            res.satisfied = False
+    outcome = _and_all([_eval_one(c, env, res) for c in constraints or []])
+    res.satisfied = outcome is True or (missing_matches and outcome is None)
     return res
 
 
-def _eval_one(c: Dict[str, Any], env: Dict[str, Any], res: ConstraintResult) -> bool:
+def _and_all(outcomes: List[Optional[bool]]) -> Optional[bool]:
+    """Three-valued conjunction: False if any is False, unknown if any is unknown, else True."""
+    if any(o is False for o in outcomes):
+        return False
+    if any(o is None for o in outcomes):
+        return None
+    return True
+
+
+def _eval_one(c: Dict[str, Any], env: Dict[str, Any], res: ConstraintResult) -> Optional[bool]:
+    """True, False, or None (unknown: a leaf's operand has no value)."""
     if c.get("logical"):
         outcomes = [_eval_one(m, env, res) for m in c.get("constraints") or []]
         op = c["logical"]
         if op in ("and", "andSequence"):
-            return all(outcomes)
+            return _and_all(outcomes)
         if op == "or":
-            return any(outcomes)
+            if any(o is True for o in outcomes):
+                return True
+            return None if any(o is None for o in outcomes) else False
         if op == "xone":
+            if any(o is None for o in outcomes):
+                return None
             return sum(1 for o in outcomes if o) == 1
         return False
     lo, op = c.get("leftOperand"), c.get("operator")
@@ -725,7 +744,7 @@ def _eval_one(c: Dict[str, Any], env: Dict[str, Any], res: ConstraintResult) -> 
     if lo not in env or env.get(lo) in (None, [], ""):
         res.unknown.append(lo or "?")
         res.detail.append(f"{lo} {op} {right!r}: no value supplied")
-        return False
+        return None
     ok = compare(env[lo], op or "", right)
     res.detail.append(f"{lo} {op} {right!r}: {'satisfied' if ok else 'not satisfied'} (value {env[lo]!r})")
     return ok
@@ -898,13 +917,14 @@ class RuleMatch:
     reasons: List[str] = field(default_factory=list)
     pending_duties: List[str] = field(default_factory=list)
     unenforceable: List[str] = field(default_factory=list)
+    missing_operands: List[str] = field(default_factory=list)
 
     def to_dict(self) -> Dict[str, Any]:
         return {
             "policy_uid": self.policy_uid, "policy_name": self.policy_name, "kind": self.kind,
             "index": self.index, "action": self.action, "target": self.target, "assignee": self.assignee,
             "effect": self.effect, "reasons": self.reasons, "pending_duties": self.pending_duties,
-            "unenforceable": self.unenforceable,
+            "unenforceable": self.unenforceable, "missing_operands": self.missing_operands,
         }
 
 
@@ -917,12 +937,14 @@ class Decision:
     void_policies: List[str]
     pending_duties: List[str]
     unresolved_refs: List[str] = field(default_factory=list)
+    missing_operands: List[str] = field(default_factory=list)
 
     def to_dict(self) -> Dict[str, Any]:
         return {
             "verdict": self.verdict, "allowed": self.allowed, "explanation": self.explanation,
             "matches": [m.to_dict() for m in self.matches], "void_policies": self.void_policies,
             "pending_duties": self.pending_duties, "unresolved_refs": self.unresolved_refs,
+            "missing_operands": self.missing_operands,
         }
 
 
@@ -962,6 +984,7 @@ def evaluate(
     void: List[str] = []
     outcomes: List[str] = []
     pending: List[str] = []
+    missing_all: List[str] = []
 
     for pol in policies:
         uid = pol.get("uid") or "?"
@@ -988,10 +1011,13 @@ def evaluate(
                 if not resolver.party_matches(rule.get("assignee"), request, trail, fail_closed=fail_closed):
                     continue
                 cons = list(rule.get("constraint") or []) + list(rule.get("action_refinement") or [])
-                cres = evaluate_constraints(cons, env)
+                # A prohibition with a missing operand matches (fails closed); a permission then isn't granted.
+                cres = evaluate_constraints(cons, env, missing_matches=kind == "prohibition")
                 trail.extend(cres.detail)
                 m = RuleMatch(uid, name, kind, idx, act, rule.get("target"), rule.get("assignee"), "",
-                              reasons=trail, unenforceable=_non_platform_operands(cons))
+                              reasons=trail, unenforceable=_non_platform_operands(cons),
+                              missing_operands=sorted(set(cres.unknown)))
+                missing_all.extend(o for o in m.missing_operands if o not in missing_all)
                 if not cres.satisfied:
                     m.effect = "constraint_unmet"
                     all_matches.append(m)
@@ -1028,6 +1054,10 @@ def evaluate(
         if prohibits:
             outcomes.append(VERDICT_DENY)
             explanation.append(f"Policy '{name}' prohibits '{request.action}'.")
+            missing = sorted({o for m in prohibits for o in m.missing_operands})
+            if missing:
+                explanation.append(f"Policy '{name}': no value for {', '.join(missing)}, so the prohibition "
+                                   "applies (treated as matching).")
         elif permits:
             outcomes.append(VERDICT_ALLOW)
             explanation.append(f"Policy '{name}' permits '{request.action}'.")
@@ -1049,7 +1079,8 @@ def evaluate(
         explanation.append("No applicable permission — denied by default.")
     if resolver.unresolved:
         explanation.append("Unresolved references (no active definition): " + ", ".join(resolver.unresolved))
-    return Decision(verdict, verdict == VERDICT_ALLOW, explanation, all_matches, void, pending, list(resolver.unresolved))
+    return Decision(verdict, verdict == VERDICT_ALLOW, explanation, all_matches, void, pending, list(resolver.unresolved),
+                    missing_all)
 
 
 # ---------------------------------------------------------------- index / IO

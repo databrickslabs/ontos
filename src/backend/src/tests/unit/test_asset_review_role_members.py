@@ -139,3 +139,14 @@ def test_the_requester_is_left_out_whatever_the_spacing(db_session, steward_role
     found, _ = _member(db_session, steward_role, {}, exclude=f" {REQUESTER} ")
 
     assert found == "ursula.direct@example.com"
+
+
+def test_no_direct_users_is_not_a_warning(db_session, steward_role, caplog):
+    import logging
+
+    steward_role.assigned_users = None
+    with caplog.at_level(logging.WARNING):
+        found, _ = _member(db_session, steward_role, {"data-stewards": ["sam.steward@example.com"]})
+
+    assert found == "sam.steward@example.com"
+    assert not [r for r in caplog.records if "assigned_users" in r.getMessage()]

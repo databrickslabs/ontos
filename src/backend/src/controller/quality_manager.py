@@ -40,6 +40,10 @@ class QualityManager:
         self._log_change(db, entity_type=data.entity_type, entity_id=data.entity_id, action="CREATE", username=user_email)
         return QualityItem.model_validate(obj, from_attributes=True)
 
+    def get(self, db: Session, *, id: str) -> Optional[QualityItem]:
+        db_obj = self._repo.get(db, id=id)
+        return QualityItem.model_validate(db_obj, from_attributes=True) if db_obj else None
+
     def list(self, db: Session, *, entity_type: str, entity_id: str, limit: Optional[int] = None) -> List[QualityItem]:
         rows = self._repo.list_for_entity(db, entity_type=entity_type, entity_id=entity_id, limit=limit)
         return [QualityItem.model_validate(r, from_attributes=True) for r in rows]

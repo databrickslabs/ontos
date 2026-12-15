@@ -567,7 +567,7 @@ class PolicyReleaseManager:
             recompiler = (row.plan or {}).get("recompiled_by") or self._last_recompiler(db, row)
             waived_sod = separation_of_duties(
                 user, (row.created_by, row.submitted_by, recompiler), may_waive=may_waive_sod,
-                message="Separation of duties: the author, submitter or last editor can't approve this release",
+                message="Separation of duties: the author, submitter or whoever last recompiled it can't approve this release",
                 no_user_message="Separation of duties: a release can't be approved without an identifiable user",
                 code="release_separation_of_duties")
             if row.release_kind == KIND_POLICY_RELEASE:
@@ -586,7 +586,7 @@ class PolicyReleaseManager:
         self._log_timeline(db, row, f"Status → {new_status}" + (f": {comment}" if comment else ""), user)
         if waived_sod:
             self._log_timeline(db, row, f"Separation of duties waived: approved by {user} "
-                                        "(break-glass: workspace or Ontos admin, as author, submitter or last editor).", user)
+                                        "(break-glass: workspace or Ontos admin, as author, submitter or whoever last recompiled it).", user)
         return row
 
     @staticmethod

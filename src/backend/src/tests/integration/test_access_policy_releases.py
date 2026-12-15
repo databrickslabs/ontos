@@ -948,3 +948,25 @@ def test_workspace_admin_may_waive_release_sod_and_the_waiver_is_logged(policies
     waived = db_session.query(CommentDb).filter(CommentDb.entity_id == r.id, CommentDb.comment.like(
         "Separation of duties waived: approved by " + AUTHOR + "%")).count()
     assert waived == 1
+
+
+def test_release_approval_sod_names_whoever_last_recompiled_it(policies, rm, db_session: Session):
+    _active_policy(policies, db_session, SALES)
+    r = _submitted_release(rm, db_session)
+    r.plan = {**(r.plan or {}), "recompiled_by": APPROVER}
+    db_session.flush()
+    with pytest.raises(AccessPolicyError) as e:
+        rm.change_status(db_session, r.id, "approved", APPROVER, may_waive_sod=False)
+    assert e.value.status_code == 403
+    assert "whoever last recompiled it" in str(e.value) and "last editor" not in str(e.value)
+
+
+def test_release_sod_waiver_note_names_whoever_last_recompiled_it(policies, rm, db_session: Session):
+    _active_policy(policies, db_session, SALES)
+    r = _submitted_release(rm, db_session)
+    r.plan = {**(r.plan or {}), "recompiled_by": APPROVER}
+    db_session.flush()
+    rm.change_status(db_session, r.id, "approved", APPROVER, may_waive_sod=True)
+    note = db_session.query(CommentDb).filter(CommentDb.entity_id == r.id, CommentDb.comment.like(
+        "Separation of duties waived: approved by " + APPROVER + "%")).one()
+    assert "whoever last recompiled it" in note.comment and "last editor" not in note.comment

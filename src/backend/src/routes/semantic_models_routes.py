@@ -2403,6 +2403,25 @@ async def update_concept(
     return await _update_concept_payload(manager, concept_iri, request, current_user.email)
 
 
+# Declared before DELETE ``/{concept_iri:path}``, which also matches
+# ``<iri>/owners/<email>``: the first matching route wins.
+@router.delete('/knowledge/concepts/{concept_iri:path}/owners/{user_email}', deprecated=True)
+async def remove_concept_owner(
+    concept_iri: str,
+    user_email: str,
+    current_user: CurrentUserDep,
+    manager: SemanticModelsManager = Depends(get_semantic_models_manager),
+    _: bool = Depends(PermissionChecker('semantic-models', FeatureAccessLevel.READ_WRITE))
+) -> dict:
+    """DEPRECATED: use ``DELETE /knowledge/concepts/by-iri/owners/{user_email}?iri=<urlencoded-iri>``."""
+    # A concept whose own IRI ends in ``/owners/<x>`` is still deleted, as
+    # DELETE ``/{concept_iri:path}`` did before this route took the URL
+    whole_iri = f"{concept_iri}/owners/{user_email}"
+    if not manager.get_concept(concept_iri) and manager.get_concept(whole_iri):
+        return _delete_concept_payload(manager, whole_iri, current_user.email)
+    return _remove_concept_owner_payload(manager, concept_iri, user_email, current_user.email)
+
+
 @router.delete('/knowledge/concepts/{concept_iri:path}', deprecated=True)
 async def delete_concept(
     concept_iri: str,
@@ -2424,18 +2443,6 @@ async def add_concept_owner(
 ) -> dict:
     """DEPRECATED: use ``POST /knowledge/concepts/by-iri/owners?iri=<urlencoded-iri>``."""
     return await _add_concept_owner_payload(manager, concept_iri, request, current_user.email)
-
-
-@router.delete('/knowledge/concepts/{concept_iri:path}/owners/{user_email}', deprecated=True)
-async def remove_concept_owner(
-    concept_iri: str,
-    user_email: str,
-    current_user: CurrentUserDep,
-    manager: SemanticModelsManager = Depends(get_semantic_models_manager),
-    _: bool = Depends(PermissionChecker('semantic-models', FeatureAccessLevel.READ_WRITE))
-) -> dict:
-    """DEPRECATED: use ``DELETE /knowledge/concepts/by-iri/owners/{user_email}?iri=<urlencoded-iri>``."""
-    return _remove_concept_owner_payload(manager, concept_iri, user_email, current_user.email)
 
 
 @router.post('/knowledge/concepts/{concept_iri:path}/submit-review', deprecated=True)

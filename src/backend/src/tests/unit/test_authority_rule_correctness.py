@@ -215,6 +215,37 @@ def test_dna_skips_a_row_without_a_checked_operand(db_session):
     assert (run.sampled_count, run.divergent_count) == (2, 1)
 
 
+def test_a_row_an_undecided_criterion_precedes_still_diverges_on_a_definite_failure():
+    """The first criterion can't be read on the row, the second definitely fails: the row
+    diverges, as the gate denies (#1491 follow-up). Before, the row was skipped."""
+    from src.common import authority_resolution_dna as dna
+    crit = [dna.Criterion(code="needs-grantee", rule="ASSERT obj.grantee != obj.actor_identity",
+                          message=None, direction="neutral", weight=1.0, dimension="people"),
+            dna.Criterion(code="limit", rule="ASSERT obj.value <= 5", message=None,
+                          direction="actual-exceeds-documented", weight=0.5, dimension="policy")]
+    out = dna.evaluate_row(crit, {"actor_identity": "a", "value": 9})
+    assert (out.diverged, out.skipped, out.reasons) == (True, False, ["limit"])
+    # With no definite failure the row is still skipped.
+    assert dna.evaluate_row(crit, {"actor_identity": "a", "value": 1}).skipped is True
+
+
+def test_the_gate_denies_on_a_definite_failure_after_an_undecided_check(db_session):
+    mgr = AuthorityResolutionManager()
+    _ar(mgr, db_session, slug="gate-order", criteria=[
+        dict(name="needs grantee", rule="ASSERT obj.grantee != obj.actor_identity"),
+        dict(name="limit", rule="ASSERT obj.value <= 5")])
+    # The limit decides, not the undecided check listed before it.
+    out = mgr.resolve(db_session, "gate-order", {"actor_identity": "a", "value": 9},
+                      record=False, require_active=False)
+    assert out["verdict"] == VERDICT_DENIED
+    assert "grantee" not in out["reason"]
+    # Nothing fails definitely: the undecided check decides and names the field to send.
+    out = mgr.resolve(db_session, "gate-order", {"actor_identity": "a", "value": 1},
+                      record=False, require_active=False)
+    assert out["verdict"] != VERDICT_APPROVED
+    assert "grantee" in out["reason"]
+
+
 def test_dna_fails_the_run_when_a_checked_parameter_is_absent(db_session):
     mgr = AuthorityResolutionManager()
     rel = _ar(mgr, db_session, slug="dna-cfg", params={"cap": 10}, rule={"permission": {"constraint": [

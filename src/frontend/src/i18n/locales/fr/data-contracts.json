@@ -1028,7 +1028,8 @@
     },
     "toast": {
       "validationError": "Erreur de validation",
-      "columnNameRequired": "Le nom de la colonne est obligatoire"
+      "columnNameRequired": "Le nom de la colonne est obligatoire",
+      "vectorDimensionsRequired": "Une colonne vecteur a besoin de ses dimensions : un nombre entier supérieur à 0"
     },
     "empty": "Aucune colonne ajoutée pour le moment. Ajoutez au moins une colonne ci-dessus.",
     "emptyReadOnly": "Aucune colonne définie."
@@ -1637,5 +1638,57 @@
     "currentDeliverables": "Livrables actuels : {{total}} ({{available}} disponibles pour la liaison)",
     "linking": "Liaison...",
     "linkButton": "Lier au produit"
+  },
+  "context": {
+    "title": "Contexte — Consignes pour l'IA / sémantiques",
+    "hint": "Contexte ODCS v3.2.0 : instructions, questions-réponses vérifiées et contraintes pour les LLM et les outils de BI.",
+    "instructions": "Instructions",
+    "instructionsPlaceholder": "Consignes pour les consommateurs / agents d'IA qui utilisent ce contrat...",
+    "verifiedStatements": "Énoncés vérifiés (questions-réponses)",
+    "addVerifiedStatement": "Ajouter un énoncé vérifié",
+    "question": "Question",
+    "answer": "Réponse",
+    "constraints": "Contraintes",
+    "constraint": "Contrainte",
+    "addConstraint": "Ajouter une contrainte",
+    "constraintPlaceholder": "p. ex. Ne pas joindre à marketing_events",
+    "add": "Ajouter",
+    "remove": "Retirer"
+  },
+  "upgradeDialog": {
+    "title": "Mettre à niveau la version ODCS",
+    "description": "Crée une nouvelle version brouillon de <name>{{name}}</name> sur une norme ODCS plus récente. Le brouillon suit le processus de revue habituel ; le contrat existant ne change pas.",
+    "current": "Actuelle",
+    "target": "Cible",
+    "unknown": "inconnue",
+    "upToDateTitle": "Déjà à jour",
+    "upToDate": "Ce contrat utilise déjà la dernière version ODCS prise en charge.",
+    "targetLabel": "Version ODCS cible",
+    "selectVersion": "Sélectionner une version",
+    "latest": "{{version}} (la plus récente)",
+    "bumpLabel": "Incrément de version",
+    "bump": {
+      "major": "Majeure",
+      "minor": "Mineure",
+      "patch": "Correctif"
+    },
+    "summaryLabel": "Résumé des modifications (facultatif)",
+    "summaryPlaceholder": "Mise à niveau vers ODCS {{version}}...",
+    "errorTitle": "Erreur",
+    "cancel": "Annuler",
+    "submit": "Créer le brouillon mis à niveau",
+    "submitting": "Mise à niveau...",
+    "successTitle": "Contrat mis à niveau",
+    "successDescription": "Nouveau brouillon ({{version}}) créé sur ODCS {{apiVersion}}.",
+    "errors": {
+      "failed": "Impossible de mettre à niveau le contrat.",
+      "contract_not_found": "Le contrat n'existe plus.",
+      "odcs_version_unsupported": "Ontos ne prend pas en charge ODCS {{targetVersion}} (prises en charge : {{supported}}).",
+      "odcs_upgrade_not_newer": "{{targetVersion}} n'est pas plus récente que la version {{currentVersion}} du contrat (cibles possibles : {{validTargets}}).",
+      "odcs_upgrade_target_required": "Sélectionnez une version ODCS cible.",
+      "odcs_upgrade_invalid": "Rien n'a été créé : le contrat mis à niveau ne serait pas un document ODCS {{targetVersion}} valide ({{count}} erreurs). Première : {{firstError}}",
+      "invalid_version_format": "La nouvelle version {{version}} doit avoir la forme X.Y.Z.",
+      "odcs_upgrade_version_taken": "La version {{version}} existe déjà pour ce contrat."
+    }
   }
 }

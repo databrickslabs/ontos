@@ -789,11 +789,6 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
                 is_admin_only_status,
                 is_visible_consumer,
             )
-            # Import here to avoid widening the module-level import graph;
-            # this branch only fires during list_products which is also
-            # the only place we need the subscription join.
-            from src.db_models.data_products import DataProductSubscriptionDb
-
             elevated_families: Set[str] = set()
             if not is_admin:
                 team_set = set(caller_team_ids or [])
@@ -815,19 +810,16 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
                 # subscribed product ids, then map back to families. The
                 # query is bounded by the set we already loaded so this
                 # stays O(rows_loaded) regardless of total subscriptions.
-                if caller_email:
+                # The caller is the username or the email (#2084).
+                if identities:
                     try:
                         product_ids = [p.id for p in products_db]
                         if product_ids:
-                            subs = (
-                                self._db.query(DataProductSubscriptionDb.product_id)
-                                .filter(
-                                    DataProductSubscriptionDb.subscriber_email == caller_email,
-                                    DataProductSubscriptionDb.product_id.in_(product_ids),
-                                )
-                                .all()
+                            subbed_pids = subscription_repo.subscribed_product_ids(
+                                self._db,
+                                product_ids=product_ids,
+                                subscriber_identities=identities,
                             )
-                            subbed_pids = {row.product_id for row in subs}
                             for p in products_db:
                                 if p.id in subbed_pids:
                                     fid = getattr(p, "version_family_id", None) or p.id
@@ -5088,14 +5080,16 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
         subscriber_email: str,
         reason: Optional[str] = None,
         on_behalf_of: Optional[OnBehalfOf] = None,
-        db: Optional[Session] = None
+        db: Optional[Session] = None,
+        subscriber_identities: Optional[Iterable[str]] = None,
     ) -> SubscriptionResponse:
         """
         Subscribe a user to a data product.
 
         Args:
             product_id: ID of the product to subscribe to
-            subscriber_email: Email of the subscriber
+            subscriber_email: The identity stamped on a new subscription (the
+                routes pass the username, the agreement wizard the email)
             reason: Optional reason for subscribing
             on_behalf_of: Optional principal that the subscription is for
                 (). When set, ``type`` ∈ {user, group,
@@ -5103,6 +5097,9 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
                 workspace SCIM directory for non-user types. ``user`` accepts
                 arbitrary strings to cover new hires not yet indexed.
             db: Optional database session
+            subscriber_identities: The caller's other identities (the email);
+                an existing subscription stamped with any of them, trimmed and
+                case-insensitive, is the caller's (#2084)
 
         Returns:
             SubscriptionResponse with subscription details
@@ -5162,7 +5159,8 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
             existing = subscription_repo.get_by_product_and_user(
                 db_session,
                 product_id=product_id,
-                subscriber_email=subscriber_email
+                subscriber_email=subscriber_email,
+                subscriber_identities=subscriber_identities,
             )
 
             if existing:
@@ -5392,15 +5390,18 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
         self,
         product_id: str,
         subscriber_email: str,
-        db: Optional[Session] = None
+        db: Optional[Session] = None,
+        subscriber_identities: Optional[Iterable[str]] = None,
     ) -> SubscriptionResponse:
         """
         Unsubscribe a user from a data product.
         
         Args:
             product_id: ID of the product to unsubscribe from
-            subscriber_email: Email of the subscriber
+            subscriber_email: The caller's identity (the routes pass the username)
             db: Optional database session
+            subscriber_identities: The caller's other identities (the email);
+                every subscription row stamped with any of them is removed
             
         Returns:
             SubscriptionResponse indicating unsubscribed
@@ -5412,16 +5413,19 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
             deleted = subscription_repo.delete_by_product_and_user(
                 db_session,
                 product_id=product_id,
-                subscriber_email=subscriber_email
+                subscriber_email=subscriber_email,
+                subscriber_identities=subscriber_identities,
             )
             
             if deleted:
                 # Log to change log for audit
+                # The stamps removed: the caller's username and/or email rows
                 self._log_subscription_change(
                     db_session,
                     product_id=product_id,
                     subscriber_email=subscriber_email,
-                    action="UNSUBSCRIBE"
+                    action="UNSUBSCRIBE",
+                    removed_subscriptions=list(deleted) if isinstance(deleted, list) else None,
                 )
                 db_session.commit()
                 logger.info(f"User {subscriber_email} unsubscribed from product {product_id}")
@@ -5450,15 +5454,17 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
         self,
         product_id: str,
         subscriber_email: str,
-        db: Optional[Session] = None
+        db: Optional[Session] = None,
+        subscriber_identities: Optional[Iterable[str]] = None,
     ) -> SubscriptionResponse:
         """
         Check if a user is subscribed to a product.
         
         Args:
             product_id: ID of the product
-            subscriber_email: Email of the user
+            subscriber_email: The caller's identity (the routes pass the username)
             db: Optional database session
+            subscriber_identities: The caller's other identities (the email)
             
         Returns:
             SubscriptionResponse with subscription status
@@ -5468,7 +5474,8 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
         subscription = subscription_repo.get_by_product_and_user(
             db_session,
             product_id=product_id,
-            subscriber_email=subscriber_email
+            subscriber_email=subscriber_email,
+            subscriber_identities=subscriber_identities,
         )
         
         if subscription:
@@ -5532,16 +5539,18 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
         subscriber_email: str,
         skip: int = 0,
         limit: Optional[int] = None,
-        db: Optional[Session] = None
+        db: Optional[Session] = None,
+        subscriber_identities: Optional[Iterable[str]] = None,
     ) -> List[DataProductApi]:
         """
         Get all products a user is subscribed to.
         
         Args:
-            subscriber_email: Email of the subscriber
+            subscriber_email: The caller's identity (the routes pass the username)
             skip: Number of records to skip
             limit: Maximum number of records to return
             db: Optional database session
+            subscriber_identities: The caller's other identities (the email)
             
         Returns:
             List of DataProduct API models the user is subscribed to
@@ -5552,7 +5561,8 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
         # Get product IDs the user is subscribed to
         product_ids = subscription_repo.get_product_ids_for_user(
             db_session,
-            subscriber_email=subscriber_email
+            subscriber_email=subscriber_email,
+            subscriber_identities=subscriber_identities,
         )
         
         if not product_ids:
@@ -5791,7 +5801,8 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
         product_id: str,
         subscriber_email: str,
         action: str,
-        reason: Optional[str] = None
+        reason: Optional[str] = None,
+        removed_subscriptions: Optional[List[str]] = None,
     ) -> None:
         """
         Log subscription changes to the change log for audit purposes.
@@ -5802,6 +5813,7 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
             subscriber_email: Email of the subscriber
             action: Action type (SUBSCRIBE or UNSUBSCRIBE)
             reason: Optional reason for the action
+            removed_subscriptions: On unsubscribe, the stamps of the rows removed
         """
         try:
             from src.controller.change_log_manager import change_log_manager
@@ -5814,6 +5826,8 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
             }
             if reason:
                 details["reason"] = reason
+            if removed_subscriptions:
+                details["removed_subscriptions"] = removed_subscriptions
             
             change_log_manager.log_change(
                 db,

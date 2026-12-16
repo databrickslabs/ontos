@@ -449,6 +449,7 @@ class PolicyReleaseManager:
         row = self.require(db, release_id)
         if row.status not in DELIVERABLE_STATUSES:
             raise AccessPolicyError(f"Only approved, delivered or failed releases can be delivered; this one is '{row.status}'", 409)
+        self._require_live_agreements(db, row)
         # Revocation / agreement releases are computed against the ledger at delivery time
         # (``_remaining``), so a moved ledger never makes them stale; policy releases are re-based.
         self._refuse_stale_sources(db, row)
@@ -545,6 +546,7 @@ class PolicyReleaseManager:
         row = self.require(db, release_id)
         if row.status != R_DELIVERED:
             raise AccessPolicyError("Only delivered releases can be confirmed as applied", 409)
+        self._require_live_agreements(db, row)
         # An overtaken release still applies its adds/removes (its artifact may be live in UC), but its stale
         # plan snapshot must not refresh expiry/sources/implied: that refresh is the rollback vector.
         overtaken = self._newer_applied(db, row) is not None
@@ -555,6 +557,18 @@ class PolicyReleaseManager:
         self._mark_applied(db, row, user, "confirmed applied" + (f": {comment}" if comment else ""))
         db.flush()
         return row
+
+    def _require_live_agreements(self, db: Session, row: AccessPolicyReleaseDb) -> None:
+        """An agreement release that grants access ships only while every Agreement it provisions is active
+        (#1193 review): a retired or deprecated deal never gets (re-)delivered."""
+        from src.controller import access_agreements
+        from src.controller.access_policies_manager import STATUS_ACTIVE
+
+        if not access_agreements.is_provisioning(row):
+            return
+        ended = [a.name for a in access_agreements.release_agreements(db, row) if a.status != STATUS_ACTIVE]
+        if ended or not row.source_policies:
+            raise AccessPolicyError("This release provisions an Agreement that is no longer active — discard it", 409)
 
     def _rebase_if_stale(self, db: Session, row: AccessPolicyReleaseDb, user: Optional[str],
                          resolve_object_kind: Optional[uc.ObjectKindResolver] = None) -> None:

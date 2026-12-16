@@ -78,3 +78,93 @@ def test_a_marked_test_gets_managers_of_its_own(client, integration_database):
     roots = integration_database.managers.bind()
     assert app.state.tags_manager is not roots['app_state']['tags_manager']
     assert isinstance(app.state.directory_manager._lock, type(threading.Lock()))
+
+
+# --- One session for the request and the managers (#2014) -------------------
+
+_ROUTE = '/api/__test__/manager-commits-first'
+
+
+@pytest.fixture
+def manager_first_route():
+    """A route whose manager session begins and commits before the request's own
+    session (``DBSessionDep``) is done, as the new-version route of #2014 does.
+    With ``?fail=1`` it answers 404 after writing through the request session."""
+    from fastapi import HTTPException
+
+    from src.common.dependencies import DBSessionDep
+    from src.db_models.teams import TeamDb
+
+    def _manager_commits_first(db: DBSessionDep, fail: int = 0):
+        manager_db = app.state.manager_db_session
+        manager_db.add(TeamDb(id='team-by-manager', name='team-by-manager',
+                              created_by='t', updated_by='t'))
+        manager_db.flush()  # the manager's session begins first
+        db.add(TeamDb(id='team-by-request', name='team-by-request',
+                      created_by='t', updated_by='t'))
+        db.flush()  # then the request's
+        manager_db.commit()  # and the manager commits first
+        db.add(TeamDb(id='team-after-commit', name='team-after-commit',
+                      created_by='t', updated_by='t'))
+        if fail:
+            raise HTTPException(status_code=404, detail='nope')
+        return {'ok': True}
+
+    app.add_api_route(_ROUTE, _manager_commits_first, methods=['POST'])
+    route = app.router.routes[-1]
+    yield
+    app.router.routes.remove(route)
+
+
+def _team_ids(db_session):
+    from src.db_models.teams import TeamDb
+
+    db_session.expire_all()
+    return {t.id for t in db_session.query(TeamDb).filter(TeamDb.id.like('team-%')).all()}
+
+
+@pytest.mark.parametrize('in_savepoint', [True, False])
+def test_a_manager_commit_inside_a_savepoint_keeps_the_request_session(
+        client, db_session, manager_first_route, in_savepoint):
+    """Inside a fixture's connection SAVEPOINT, two sessions on the test's
+    connection each took a SAVEPOINT of their own, and the manager's commit
+    released the request's: its end answered "no such savepoint" (#2014). The
+    request and the managers now use the one session of the test."""
+    from src.db_models.teams import TeamDb
+
+    if in_savepoint:
+        db_session.connection().begin_nested()  # as the tests' ``team`` fixtures do
+    db_session.add(TeamDb(id='team-of-test', name='team-of-test',
+                          created_by='t', updated_by='t'))
+    db_session.commit()
+
+    resp = client.post(_ROUTE)
+    assert resp.status_code == 200, resp.text
+    assert _team_ids(db_session) == {
+        'team-of-test', 'team-by-manager', 'team-by-request', 'team-after-commit'}
+
+
+def test_both_get_db_dependencies_give_the_tests_session(client, db_session):
+    """``DBSessionDep`` (``dependencies.get_db``) and ``database.get_db`` alike."""
+    from src.common import dependencies
+    from src.common.database import get_db
+
+    for dependency in (get_db, dependencies.get_db):
+        sessions = app.dependency_overrides[dependency]()
+        assert next(sessions) is db_session
+        sessions.close()
+
+
+def test_a_failed_request_undoes_only_its_uncommitted_work(
+        client, db_session, manager_first_route):
+    """A 404 rolls the request's SAVEPOINT back, as the real dependency rolls its
+    session back: what the manager committed and the test's rows stay."""
+    from src.db_models.teams import TeamDb
+
+    db_session.add(TeamDb(id='team-of-test', name='team-of-test',
+                          created_by='t', updated_by='t'))
+    db_session.flush()  # flushed, not committed: still the test's
+
+    resp = client.post(_ROUTE, params={'fail': 1})
+    assert resp.status_code == 404, resp.text
+    assert _team_ids(db_session) == {'team-of-test', 'team-by-manager', 'team-by-request'}

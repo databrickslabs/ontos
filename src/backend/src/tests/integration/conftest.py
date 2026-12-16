@@ -30,7 +30,10 @@ root fixtures.
 
 Everything the app writes during the test goes through sessions bound to the
 test's connection, so it is rolled back with the test's transaction and never
-reaches other tests. A session's ``rollback()`` ends that transaction, though,
+reaches other tests. A request's ``get_db`` session (both ``database.get_db``
+and ``dependencies.get_db``) is the test's session too, the one the managers
+use, in a SAVEPOINT per request: two sessions on the one connection released
+each other's savepoints (#2014). A session's ``rollback()`` ends that transaction, though,
 and what is committed after it is written for real: after such a test the
 integration database and its managers are built again.
 """
@@ -52,6 +55,7 @@ from sqlalchemy.orm import sessionmaker
 from src.app import app
 from src.common import app_state as app_state_module
 from src.common import database
+from src.common import dependencies
 from src.common import workspace_client as workspace_client_module
 from src.common.authorization import get_user_details_from_sdk
 from src.common.database import Base, get_db
@@ -561,14 +565,44 @@ def db_session(request, db_session):
     previous_override = database._MANAGER_FACTORY_OVERRIDE
     database.override_manager_session_factory(lambda: db)
 
+    # The request's session is this session too, for both ``get_db`` dependencies
+    # (``database.get_db`` and ``dependencies.get_db``, behind ``DBSessionDep``).
+    # Two sessions on the one connection each take a SAVEPOINT of their own when it
+    # is in one (a fixture's ``connection().begin_nested()``), and the one that
+    # began first releases the other's with its own: the manager's commit then
+    # left the request's ``RELEASE`` failing with "no such savepoint" (#2014).
+    # One session nests its savepoints in order. The request runs in a SAVEPOINT
+    # of it, ended as the real dependency ends its session: released on success,
+    # rolled back on an error (a 404 undoes the request only, not the test's rows).
+    # A commit inside the request (a manager's) commits the session and releases
+    # the SAVEPOINT; what the request does after it is then committed or rolled
+    # back with the session, as the real dependency does. That rollback is the
+    # session's own: inside a fixture's SAVEPOINT it undoes only what followed
+    # the commit; outside one it ends the test's transaction, as any session
+    # rollback does (see the module docstring).
     def override_get_db():
-        yield db
+        savepoint = db.begin_nested()
+        try:
+            yield db
+        except Exception:
+            if savepoint.is_active:
+                savepoint.rollback()
+            else:
+                db.rollback()
+            raise
+        else:
+            if savepoint.is_active:
+                savepoint.commit()
+            else:
+                db.commit()
 
     app.dependency_overrides[get_db] = override_get_db
+    app.dependency_overrides[dependencies.get_db] = override_get_db
     try:
         yield db
     finally:
         app.dependency_overrides.pop(get_db, None)
+        app.dependency_overrides.pop(dependencies.get_db, None)
         database.override_manager_session_factory(previous_override)
         database.set_session_factory(previous_factory)
         db.close()

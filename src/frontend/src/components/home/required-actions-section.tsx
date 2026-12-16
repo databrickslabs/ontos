@@ -246,7 +246,7 @@ export default function RequiredActionsSection({ fetchQueue = true }: RequiredAc
                       <th className="text-left p-2.5 font-medium">{t('requiredActionsSection.table.requesterName')}</th>
                       <th className="text-left p-2.5 font-medium">{t('requiredActionsSection.table.roleStatusReason')}</th>
                       <th className="text-left p-2.5 font-medium">{t('requiredActionsSection.table.date')}</th>
-                      <th className="text-right p-2.5 font-medium">{t('requiredActionsSection.table.actions')}</th>
+                      <th className="text-right p-2.5 font-medium whitespace-nowrap sticky right-0 bg-background shadow-[-6px_0_6px_-6px_rgba(0,0,0,0.15)]">{t('requiredActionsSection.table.actions')}</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y">
@@ -291,29 +291,32 @@ export default function RequiredActionsSection({ fetchQueue = true }: RequiredAc
                         <td className="p-2.5 text-muted-foreground whitespace-nowrap text-xs">
                           {new Date(item.date).toLocaleDateString(i18n.language)}
                         </td>
-                        <td className="p-2.5">
+                        {/* Sticky: stays in view when the table is narrower than its content */}
+                        <td className="p-2.5 whitespace-nowrap sticky right-0 bg-background shadow-[-6px_0_6px_-6px_rgba(0,0,0,0.15)]">
                           <div className="flex items-center justify-end gap-1">
                             {item.type === 'role_request' ? (
                               <>
                                 <Button
                                   size="sm"
-                                  variant="ghost"
-                                  className="h-7 px-2"
+                                  variant="outline"
+                                  className="h-7 px-2.5 whitespace-nowrap"
                                   onClick={() => handleOpenConfirmDialog(item.payload!)}
                                   title={t('requiredActionsSection.approveDenyRequest')}
                                 >
-                                  <CheckSquare className="h-3.5 w-3.5" />
+                                  <CheckSquare className="h-3.5 w-3.5 mr-1" />
+                                  {t('requiredActionsSection.reviewButton')}
                                 </Button>
                               </>
                             ) : item.type === 'workflow_approval' ? (
                               <Button
                                 size="sm"
-                                variant="ghost"
-                                className="h-7 px-2"
+                                variant="outline"
+                                className="h-7 px-2.5 whitespace-nowrap"
                                 onClick={() => handleOpenWfApproval(item.payload!)}
                                 title={t('requiredActionsSection.approveDenyWorkflow')}
                               >
-                                <CheckSquare className="h-3.5 w-3.5" />
+                                <CheckSquare className="h-3.5 w-3.5 mr-1" />
+                                {t('requiredActionsSection.reviewButton')}
                               </Button>
                             ) : (
                               <Button asChild size="sm" variant="ghost" className="h-7 px-2">

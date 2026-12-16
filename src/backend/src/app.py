@@ -87,7 +87,10 @@ from src.routes import (
     term_mapping_routes,
 )
 
-from src.common.database import init_db, get_session_factory, SQLAlchemySession
+from src.common.database import (
+    ManagerSessionScopeMiddleware, SQLAlchemySession, get_session_factory, init_db,
+    ManagerSession, manager_session_scope,
+)
 from src.controller.data_products_manager import DataProductsManager
 from src.controller.data_asset_reviews_manager import DataAssetReviewManager
 from src.controller.data_contracts_manager import DataContractsManager
@@ -235,6 +238,15 @@ def _warn_team_role_overrides_to_review() -> None:
 
 # Application Startup Event
 async def startup_event():
+    """Startup, in one session scope for the manager singletons (#1152): the
+    session they use while the app starts is ended (rolled back and closed) at the
+    end; the managers commit their own writes, and work left uncommitted is
+    logged and dropped."""
+    with manager_session_scope():
+        await _startup_event()
+
+
+async def _startup_event():
     import os
     
     # Initialize health state (must happen before anything else)
@@ -337,7 +349,10 @@ async def startup_event():
                     searchable_managers_instances.append(manager_instance)
             except Exception:
                 continue
+        previous_search_manager = getattr(app.state, "search_manager", None)
         app.state.search_manager = SearchManager(searchable_managers=searchable_managers_instances)
+        if previous_search_manager is not None:
+            previous_search_manager.stop()  # a replaced manager must not keep recovering
         from src.common.app_state import set_app_state_manager
         set_app_state_manager('search_manager', app.state.search_manager)
         app.state.search_manager.build_index()
@@ -351,6 +366,8 @@ async def startup_event():
             )
             if isinstance(mgr, DataContractsManager):
                 register_live_contracts_manager(mgr)
+        from src.common.search_live_index import register_live_search_managers
+        register_live_search_managers(searchable_managers_instances)
         logger.info("Search index initialized and built from DB-backed managers (app.py).")
     except Exception as e:
         logger.error(f"Failed initializing or building search index in app.py: {e}", exc_info=True)
@@ -362,6 +379,14 @@ async def shutdown_event():
     logger.info("Running application shutdown event...")
     # stop() joins the scheduler thread and drains the runs: not on the event loop.
     await asyncio.to_thread(_stop_workflow_scheduler)
+    search_manager = getattr(app.state, "search_manager", None)
+    if search_manager is not None:
+        search_manager.stop()  # the supervisor is a daemon thread; stop() ends its loop
+    # Releases the claims of the batch in flight, so its rows aren't held until the
+    # lease runs out after a restart. Every worker, not only the active backend's:
+    # after a fallback to memory search the Postgres worker may still be running.
+    from src.controller.search_backend import PostgresBackend
+    await asyncio.to_thread(PostgresBackend.stop_embedding_workers, 10)
     logger.info("Application shutdown complete.")
 
 # --- FastAPI App Instantiation (AFTER defining lifecycle functions) ---
@@ -474,6 +499,8 @@ app.add_middleware(
 app.add_middleware(ErrorHandlingMiddleware)
 app.add_middleware(LoggingMiddleware)
 app.add_middleware(MaintenanceMiddleware)
+# Outermost: the manager singletons get one DB session per request (#1152)
+app.add_middleware(ManagerSessionScopeMiddleware)
 
 def _mount_frontend_static(target: FastAPI, static_dir: Path, env: str) -> bool:
     """Mount the built frontend at ``/static`` if it exists.
@@ -607,8 +634,16 @@ async def get_app_version():
 # --- Health & retry endpoints ---
 @app.get("/api/health", tags=["System"])
 async def health_check():
-    """Return application health state."""
-    return app.state.health
+    """Return application health state, including the search backend and engine
+    (requested vs active, with the reason for any fallback)."""
+    health = dict(app.state.health)
+    manager = getattr(app.state, "search_manager", None)
+    try:
+        health["search"] = manager.search_status() if manager is not None else {"status": "not_initialized"}
+    except Exception:
+        logger.error("Search status unavailable for /api/health", exc_info=True)
+        health["search"] = {"status": "unavailable"}
+    return health
 
 # Serializes retries: a second click waits for the running one instead of
 # initializing the managers a second time in parallel.
@@ -679,6 +714,11 @@ def _close_replaced_manager_session(old_session) -> None:
     open (``idle in transaction``, holding its locks) until the process exits.
     """
     if old_session is None or old_session is getattr(app.state, "manager_db_session", None):
+        return
+    if isinstance(old_session, ManagerSession):
+        # Per-request sessions end with their requests (#1152); close those the old
+        # managers opened outside a scope
+        old_session.dispose()
         return
     try:
         old_session.rollback()

@@ -193,55 +193,11 @@ async def get_table_list(
         raise HTTPException(status_code=500, detail=f"Failed to get table list: {str(e)}")
 
 
-@router.get(
-    "/tables/{table_fqn:path}",
-    response_model=TableInfo,
-    dependencies=[Depends(PermissionChecker(DATA_CATALOG_FEATURE_ID, FeatureAccessLevel.READ_ONLY))]
-)
-async def get_table_details(
-    request: Request,
-    db: DBSessionDep,
-    table_fqn: str,
-    obo_client: WorkspaceClient = Depends(get_obo_workspace_client),
-) -> TableInfo:
-    """Get full table details including all columns."""
-    try:
-        manager = _get_manager(request, db, obo_client)
-        result = manager.get_table_details(table_fqn)
-        if not result:
-            raise HTTPException(status_code=404, detail=f"Table not found: {table_fqn}")
-        return result
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.error(f"Error getting table details: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail=f"Failed to get table details: {str(e)}")
-
-
 # =============================================================================
 # Lineage Endpoints
 # =============================================================================
-
-@router.get(
-    "/tables/{table_fqn:path}/lineage",
-    response_model=LineageGraph,
-    dependencies=[Depends(PermissionChecker(DATA_CATALOG_FEATURE_ID, FeatureAccessLevel.READ_ONLY))]
-)
-async def get_table_lineage(
-    request: Request,
-    db: DBSessionDep,
-    table_fqn: str,
-    direction: str = Query("both", regex="^(upstream|downstream|both)$"),
-    obo_client: WorkspaceClient = Depends(get_obo_workspace_client),
-) -> LineageGraph:
-    """Get lineage graph for a table."""
-    try:
-        manager = _get_manager(request, db, obo_client)
-        return manager.get_table_lineage(table_fqn, direction)
-    except Exception as e:
-        logger.error(f"Error getting lineage: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail=f"Failed to get lineage: {str(e)}")
-
+# Column lineage comes first: ``{table_fqn:path}/lineage`` also matches
+# ``<fqn>/columns/<column>/lineage``.
 
 @router.get(
     "/tables/{table_fqn:path}/columns/{column_name}/lineage",
@@ -263,6 +219,27 @@ async def get_column_lineage(
     except Exception as e:
         logger.error(f"Error getting column lineage: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail=f"Failed to get column lineage: {str(e)}")
+
+
+@router.get(
+    "/tables/{table_fqn:path}/lineage",
+    response_model=LineageGraph,
+    dependencies=[Depends(PermissionChecker(DATA_CATALOG_FEATURE_ID, FeatureAccessLevel.READ_ONLY))]
+)
+async def get_table_lineage(
+    request: Request,
+    db: DBSessionDep,
+    table_fqn: str,
+    direction: str = Query("both", regex="^(upstream|downstream|both)$"),
+    obo_client: WorkspaceClient = Depends(get_obo_workspace_client),
+) -> LineageGraph:
+    """Get lineage graph for a table."""
+    try:
+        manager = _get_manager(request, db, obo_client)
+        return manager.get_table_lineage(table_fqn, direction)
+    except Exception as e:
+        logger.error(f"Error getting lineage: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=f"Failed to get lineage: {str(e)}")
 
 
 # =============================================================================
@@ -288,6 +265,38 @@ async def get_table_impact(
     except Exception as e:
         logger.error(f"Error getting impact analysis: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail=f"Failed to get impact analysis: {str(e)}")
+
+
+# =============================================================================
+# Table Details
+# =============================================================================
+# Declared after the /lineage, /columns/{column}/lineage and /impact routes:
+# ``{table_fqn:path}`` also matches those sub-paths, and the first matching
+# route wins.
+
+@router.get(
+    "/tables/{table_fqn:path}",
+    response_model=TableInfo,
+    dependencies=[Depends(PermissionChecker(DATA_CATALOG_FEATURE_ID, FeatureAccessLevel.READ_ONLY))]
+)
+async def get_table_details(
+    request: Request,
+    db: DBSessionDep,
+    table_fqn: str,
+    obo_client: WorkspaceClient = Depends(get_obo_workspace_client),
+) -> TableInfo:
+    """Get full table details including all columns."""
+    try:
+        manager = _get_manager(request, db, obo_client)
+        result = manager.get_table_details(table_fqn)
+        if not result:
+            raise HTTPException(status_code=404, detail=f"Table not found: {table_fqn}")
+        return result
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error getting table details: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=f"Failed to get table details: {str(e)}")
 
 
 # =============================================================================

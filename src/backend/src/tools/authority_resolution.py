@@ -21,6 +21,7 @@ from src.common.features import FeatureAccessLevel
 from src.tools.base import BaseTool, ToolContext, ToolResult, tool_failure
 from src.controller.authority_resolution_manager import (
     AuthorityResolutionManager,
+    canonical_identity_fields,
     may_see_fact_gaps,
     resolve_actor,
 )
@@ -130,6 +131,7 @@ class ResolveAuthorityTool(BaseTool):
             for k, v in context.items():
                 if req.get(k) is None:
                     req[k] = v
+        canonical_identity_fields(req, caller)
         # Resolves may make blocking MCP/HTTP calls; keep them off the event loop.
         try:
             # A chain that resolves as the app SP runs only for an Admin (#859 review).
@@ -185,6 +187,7 @@ class FindAuthorityForConceptTool(BaseTool):
             request = dict(kwargs.get("request") or {})
             request["actor_identity"] = resolve_actor(
                 caller, request.get("actor_identity"), may_use=_use_granted(ctx))
+            canonical_identity_fields(request, caller)
             result = await run_in_threadpool(
                 _manager.find_authority_for_concept,
                 ctx.db, concept_iri,

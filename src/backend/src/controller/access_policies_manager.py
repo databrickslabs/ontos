@@ -202,7 +202,10 @@ class AccessPoliciesManager:
     @staticmethod
     def _visible(row: Any, viewer: Optional[str], is_admin: bool) -> bool:
         owner = getattr(row, "draft_owner_id", None)
-        return not owner or is_admin or (viewer is not None and owner.lower() == viewer.lower())
+        # A personal draft is private while it is a draft. Once submitted, its reviewers must be able to act on it.
+        if not owner or is_admin or getattr(row, "status", None) != STATUS_DRAFT:
+            return True
+        return viewer is not None and owner.lower() == viewer.lower()
 
     # ------------------------------------------------------------- policy body
 

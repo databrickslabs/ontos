@@ -633,3 +633,24 @@ def test_check_access_without_a_caller_does_not_see_personal_drafts(mgr, db_sess
         rules={"permission": [{"assignee": "everyone", "target": "uc:main.sales", "action": "read"}]}), USER)
     req = CheckAccessRequest(principal="x@example.com", action="read", asset="uc:main.sales", policy_ids=[p.id])
     assert mgr.check_access(db_session, req)["evaluated_policies"] == []
+
+
+def test_a_submitted_personal_draft_is_visible_to_its_reviewers(mgr, db_session: Session):
+    # Private while it is a draft; once submitted, the reviewers who have to act on it can see it.
+    other = "other@example.com"
+    p = mgr.create(db_session, KIND_POLICY, AccessPolicyCreate(
+        name="Submit me", personal_draft=True,
+        rules={"permission": [{"assignee": "everyone", "target": "uc:main.sales", "action": "read"}]}), USER)
+    with pytest.raises(AccessPolicyError) as e:
+        mgr.require_visible(db_session, KIND_POLICY, p.id, other, False)
+    assert e.value.status_code == 404
+    mgr.change_status(db_session, KIND_POLICY, p.id, "under_review", USER)
+    assert mgr.require_visible(db_session, KIND_POLICY, p.id, APPROVER, False).id == p.id
+    assert p.id in [r.id for r in mgr.list(db_session, KIND_POLICY, viewer=APPROVER, is_admin=False)]
+    mgr.change_status(db_session, KIND_POLICY, p.id, "approved", APPROVER)
+    assert mgr.require_visible(db_session, KIND_POLICY, p.id, APPROVER, False).id == p.id
+    # Sent back to draft, it is private to its owner again.
+    mgr.change_status(db_session, KIND_POLICY, p.id, "draft", APPROVER)
+    with pytest.raises(AccessPolicyError):
+        mgr.require_visible(db_session, KIND_POLICY, p.id, other, False)
+    assert mgr.require_visible(db_session, KIND_POLICY, p.id, USER, False).id == p.id

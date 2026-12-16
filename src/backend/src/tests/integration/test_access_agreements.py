@@ -968,13 +968,16 @@ def test_a_cleanup_failure_never_undoes_the_agreements_retirement(product, db_se
     agreement = _agreement(db_session, grant)
 
     def boom(*a, **k):
-        raise RuntimeError("cleanup down")
+        raise RuntimeError("cleanup down: SENSITIVE-DETAIL")
     monkeypatch.setattr(access_agreements, "discard_provisioning", boom)
     access_agreements.on_grant_ended(db_session, grant.id, ADMIN, "revoked")
 
     db_session.expire_all()
     assert agreement.status == "retired"
-    assert any("cleanup" in c.lower() and "failed" in c.lower() for c in _timeline(db_session, agreement.id))
+    timeline = _timeline(db_session, agreement.id)
+    assert any("cleanup" in c.lower() and "failed" in c.lower() for c in timeline)
+    # The timeline is shown to users: the exception detail stays in the server log.
+    assert not any("SENSITIVE-DETAIL" in c for c in timeline)
 
 
 def _group_grant_with_role_deny(policies):

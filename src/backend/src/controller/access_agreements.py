@@ -323,8 +323,8 @@ class AgreementService:
             logger.error("Could not discard the provisioning of the ended Agreements: %s", e, exc_info=True)
             for row in retired:
                 self.policies._log_timeline(
-                    db, KIND_POLICY, row.id, f"Cleanup failed when the Agreement ended ({e}): its unsent releases "
-                    "can't be delivered while it is retired — check its releases", user)
+                    db, KIND_POLICY, row.id, "Cleanup failed when the Agreement ended (details in the server log): its "
+                    "unsent releases can't be delivered while it is retired — check its releases", user)
             db.flush()
         return retired
 

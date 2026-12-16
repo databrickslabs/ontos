@@ -471,9 +471,9 @@ class AgreementService:
         return rows
 
     def prepare_release(self, db: Session, agreements: List[AccessPolicyDb], user: Optional[str], *,
-                        revoke: bool = False) -> Optional[AccessPolicyReleaseDb]:
+                        revoke: bool = False, delivery_service: Any = None) -> Optional[AccessPolicyReleaseDb]:
         """The first of :meth:`prepare_releases` (single-target callers / tests)."""
-        rows = self.prepare_releases(db, agreements, user, revoke=revoke)
+        rows = self.prepare_releases(db, agreements, user, revoke=revoke, delivery_service=delivery_service)
         return rows[0] if rows else None
 
     def _prepare_for(self, db: Session, rm: Any, target: Any, agreements: List[AccessPolicyDb], uids: set,

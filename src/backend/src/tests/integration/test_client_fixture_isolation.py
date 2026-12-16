@@ -7,6 +7,7 @@ import pytest
 from sqlalchemy import func, select
 
 from src.app import app
+from src.common import database
 from src.common.database import ManagerSession, manager_session_scope
 from src.db_models.settings import AppRoleDb
 
@@ -152,7 +153,8 @@ def test_both_get_db_dependencies_give_the_tests_session(client, db_session):
     for dependency in (get_db, dependencies.get_db):
         sessions = app.dependency_overrides[dependency]()
         assert next(sessions) is db_session
-        sessions.close()
+        sessions.close()  # GeneratorExit: the request's SAVEPOINT is ended too
+        assert db_session.get_nested_transaction() is None
 
 
 def test_a_failed_request_undoes_only_its_uncommitted_work(
@@ -167,4 +169,25 @@ def test_a_failed_request_undoes_only_its_uncommitted_work(
 
     resp = client.post(_ROUTE, params={'fail': 1})
     assert resp.status_code == 404, resp.text
+    # What it added after the commit is dropped, not left for the test's next flush
+    assert not db_session.new
+    db_session.flush()
     assert _team_ids(db_session) == {'team-of-test', 'team-by-manager', 'team-by-request'}
+
+
+def test_a_failed_flush_undoes_only_the_request(client, db_session):
+    """A flush error ends the request's SAVEPOINT without a commit: the error
+    rolls back that SAVEPOINT only, the test's flushed rows stay."""
+    from src.db_models.teams import TeamDb
+
+    db_session.add(TeamDb(id='team-of-test', name='team-of-test',
+                          created_by='t', updated_by='t'))
+    db_session.flush()
+    sessions = app.dependency_overrides[database.get_db]()
+    db = next(sessions)
+    db.add(TeamDb(id='team-of-test', name='duplicate-id', created_by='t', updated_by='t'))
+    with pytest.raises(Exception) as failed:
+        db.flush()
+    with pytest.raises(type(failed.value)):
+        sessions.throw(failed.value)
+    assert _team_ids(db_session) == {'team-of-test'}

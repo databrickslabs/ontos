@@ -582,16 +582,33 @@ def db_session(request, db_session):
     # rollback does (see the module docstring).
     def override_get_db():
         savepoint = db.begin_nested()
+
+        def savepoint_open() -> bool:
+            # Still in the session's transactions (active, or ended by a failed
+            # flush): no commit released it
+            nested = db.get_nested_transaction()
+            while nested is not None:
+                if nested is savepoint:
+                    return True
+                nested = nested.parent
+            return False
+
         try:
             yield db
-        except Exception:
-            if savepoint.is_active:
+        except BaseException:  # also a closed generator or a cancelled request
+            if savepoint_open():
                 savepoint.rollback()
             else:
                 db.rollback()
+            # What the request added and never flushed, as the real dependency's
+            # close() drops it (the test's own was flushed by begin_nested())
+            for obj in list(db.new):
+                db.expunge(obj)
             raise
         else:
-            if savepoint.is_active:
+            if savepoint_open():
+                # As the real dependency's commit(), this raises if a failed flush
+                # ended the savepoint
                 savepoint.commit()
             else:
                 db.commit()

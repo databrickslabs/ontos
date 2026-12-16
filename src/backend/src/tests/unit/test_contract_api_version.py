@@ -13,6 +13,7 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
+from src.common import odcs_api_version
 from src.common.odcs_api_version import UnsupportedOdcsApiVersionError
 from src.controller.data_contracts_manager import DataContractsManager
 from src.db_models.data_contracts import DataContractDb
@@ -121,7 +122,7 @@ def test_an_unreadable_schema_refuses_every_version(monkeypatch, tmp_path, conte
 
 
 def test_v3_2_0_is_accepted_and_v3_9_0_is_not_on_create():
-    """v3.2.0 has no vendored schema yet (it validates against the v3.1.0 one) but is ODCS."""
+    """v3.2.0 is in the vendored v3.2.0 schema's enum; v3.9.0 is not an ODCS version."""
     parsed = DataContractCreate.model_validate({"name": "Orders", "apiVersion": "3.2.0"})
     assert parsed.apiVersion == "v3.2.0"
     with pytest.raises(ValidationError) as err:
@@ -130,7 +131,7 @@ def test_v3_2_0_is_accepted_and_v3_9_0_is_not_on_create():
 
 
 def test_api_version_defaults():
-    assert DataContractCreate.model_validate({"name": "Orders"}).apiVersion == "v3.1.0"
+    assert DataContractCreate.model_validate({"name": "Orders"}).apiVersion == "v3.2.0"
     assert DataContractUpdate.model_validate({"name": "Orders"}).apiVersion is None
 
 
@@ -255,7 +256,7 @@ def test_a_dict_create_outside_odcs_is_refused(manager, db_session, sent):
     assert db_session.query(DataContractDb).filter_by(name=name).count() == 0
 
 
-@pytest.mark.parametrize("sent, stored", [("3.0.2", "v3.0.2"), (None, "v3.1.0")])
+@pytest.mark.parametrize("sent, stored", [("3.0.2", "v3.0.2"), (None, "v3.2.0")])
 def test_a_dict_create_stores_the_odcs_spelling(manager, db_session, sent, stored):
     data = {"name": f"dict-{uuid.uuid4().hex[:8]}", "version": "1.0.0"}
     if sent is not None:
@@ -268,7 +269,7 @@ def test_a_dict_create_stores_the_odcs_spelling(manager, db_session, sent, store
 
 
 @pytest.mark.parametrize("sent, stored", [
-    ("3.0.2", "v3.0.2"), ("v3.1.0", "v3.1.0"), (None, "v3.1.0"),
+    ("3.0.2", "v3.0.2"), ("v3.1.0", "v3.1.0"), (None, "v3.2.0"),
 ])
 def test_a_file_import_stores_the_odcs_spelling(manager, db_session, sent, stored):
     """The ODCS file / text import (create_from_upload) normalizes like the REST models."""
@@ -360,7 +361,8 @@ def _export(manager, db, api_version, with_team=False):
 
 
 @pytest.mark.parametrize("stored, exported", [
-    ("3.0.2", "v3.0.2"), ("v3.0.2", "v3.0.2"), (None, "v3.1.0"), ("", "v3.1.0"),
+    # None: the column default (v3.2.0) fills it; an empty value exports as v3.1.0
+    ("3.0.2", "v3.0.2"), ("v3.0.2", "v3.0.2"), (None, "v3.2.0"), ("", "v3.1.0"),
 ])
 def test_the_export_writes_the_odcs_spelling_of_a_stored_value(
     manager, db_session, stored, exported,
@@ -377,3 +379,10 @@ def test_the_export_reads_a_stored_version_without_v_as_v3_1_0_for_the_team_obje
 
     assert exported["apiVersion"] == "v3.1.0"
     assert exported["team"]["name"] == "Orders team"
+
+
+def test_the_accepted_versions_are_the_registry_versions():
+    """The vendored schema's enum and the version registry list the same versions."""
+    from src.common import odcs_versions
+    odcs_api_version._schema_api_versions.cache_clear()
+    assert odcs_api_version.odcs_api_versions() == frozenset(odcs_versions.SUPPORTED_ODCS_VERSIONS)

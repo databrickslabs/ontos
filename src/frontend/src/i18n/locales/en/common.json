@@ -879,6 +879,7 @@
     "entity_not_mapping": "Not imported: the entry is not an object.",
     "file_unparseable": "Could not parse the file. The server logs have the details.",
     "file_not_utf8": "The file is not valid UTF-8 text (expected an ODCS .yaml, .yml or .json file).",
+    "odcs_fields_not_exported": "Imported. Ontos keeps its {{fields}}, but they aren't part of ODCS {{apiVersion}}, so its export leaves them out. Upgrade the contract to {{latestVersion}} to export them.",
     "status": {
       "created": "Created",
       "skipped": "Skipped",

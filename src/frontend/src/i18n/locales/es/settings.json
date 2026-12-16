@@ -290,7 +290,8 @@
       "git_volume_invalid": "La configuración de volumen \"{{value}}\" no indica un volumen de Unity Catalog. Usa /Volumes/<catalog>/<schema>/<volume>, <catalog>.<schema>.<volume> o el nombre de un volumen con el catálogo y el esquema definidos en la configuración general.",
       "git_volume_sync_failed": "No se pudo escribir {{path}} en el volumen. El cambio está en el repositorio y se envía como siempre; comprueba que la app pueda escribir en el volumen (WRITE VOLUME).",
       "git_push_conflict": "La rama remota {{branch}} tiene cambios que entran en conflicto con los cambios locales de {{files}}. No se ha enviado nada y los cambios siguen pendientes. Resuelva el conflicto en el repositorio remoto y vuelva a enviar.",
-      "git_push_rejected": "El remoto rechazó el envío a {{branch}}. Los cambios siguen pendientes; compruebe que la rama acepta envíos de la aplicación."
+      "git_push_rejected": "El remoto rechazó el envío a {{branch}}. Los cambios siguen pendientes; compruebe que la rama acepta envíos de la aplicación.",
+      "git_leftover_rebase_conflict": "Los cambios escritos en la copia de trabajo durante un rebase interrumpido entran en conflicto con {{branch}} en {{files}}. No se envió nada; los cambios se conservan en la copia de trabajo y en el commit de stash {{snapshot}}. Resuelva el conflicto en la copia de trabajo y vuelva a enviar."
     },
     "removeTokenButton": "Eliminar token guardado"
   },
@@ -1726,7 +1727,9 @@
       "notification_recipient_name_taken": "Ya existe un destinatario con este nombre",
       "notification_recipient_name_invalid": "El nombre no puede estar vacío ni contener comas, comillas o caracteres de control",
       "notification_recipient_target_invalid": "'{{target}}' no puede ser un destino: los destinos son correos, grupos, roles o los propietarios de la entidad",
-      "notification_recipient_role_unknown": "El rol de la app '{{role}}' no existe"
+      "notification_recipient_role_unknown": "El rol de la app '{{role}}' no existe",
+      "notification_recipient_in_use": "'{{recipient}}' lo nombran políticas de cumplimiento ({{policyNames}}), por lo que no se puede eliminar. Cambie primero esas políticas.",
+      "notification_recipient_rename_failed": "La política '{{policy}}' nombra a este destinatario, pero no se puede cambiar al nuevo nombre. Corrija o cambie primero esa política."
     }
   }
 }

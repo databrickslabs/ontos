@@ -22,7 +22,7 @@ import threading
 import time
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
 from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
@@ -313,29 +313,41 @@ class PolicyReleaseManager:
 
     def compile(self, db: Session, target: str, *,
                 resolve_object_kind: Optional[uc.ObjectKindResolver] = None,
-                now: Optional[datetime] = None, include_deprecated: bool = False) -> Dict[str, Any]:
+                now: Optional[datetime] = None, include_deprecated: bool = False,
+                only_policies: Optional[Set[str]] = None) -> Dict[str, Any]:
         """Compile active policies for ``target`` and diff against the ledger (no writes).
 
         Only the target's scope is compiled; tracked grants that fell out of scope (the scope
         was narrowed) are released from tracking, never revoked — another target or nobody owns
         them now. Time-bound ones stay tracked until they expire, so the expiry sweep still revokes them.
         ``include_deprecated``: re-base / revoke on a deprecated target (no new policy releases).
+        ``only_policies`` (policy uids) keeps the entitlements of those policies only, after every prohibition
+        has been applied. The grants are then that subset's own, each with its own expiry; the diff is partial
+        and only meaningful to a caller that reads the grants (an Agreement's provisioning).
         """
         resolved = self.resolve(db, target, include_deprecated=include_deprecated)
         adapter = resolved.adapter
         abac = abac_config()
         inputs, sources, warnings = self._active_policy_inputs(db)
+        failed_sources: List[str] = []
         plan = compile_policies(
             inputs,
             audiences=self.policies._collection_defs(db, KIND_AUDIENCE),
             asset_collections=self.policies._collection_defs(db, KIND_ASSET_COLLECTION),
-            directory=lambda: self.policies.known_principals(db),
+            directory=lambda: self.policies.known_principals(db, failed_sources),
             now=now,
             abac=abac,
             owns=adapter.owns,
         )
+        if only_policies is not None:
+            plan.entitlements = [e for e in plan.entitlements if e.source and e.source.policy_uid in only_policies]
         for w in warnings:
             plan.issue("error", "inheritance", w)
+        if failed_sources:
+            # The directory is partial, so refinement-only prohibitions can't be decided for every principal.
+            plan.issue("error", "attribute_source_failed",
+                       f"principal attribute source failed: {'; '.join(failed_sources)} — "
+                       "the release is blocked until the principals it knows can be read")
         self._note_untargeted(db, plan)
         pt.restrict(plan, resolved)
         # The object-kind resolver reads Unity Catalog: only meaningful for UC names.
@@ -774,8 +786,10 @@ class PolicyReleaseManager:
 
         if not access_agreements.is_provisioning(row):
             return
-        ended = [a.name for a in access_agreements.release_agreements(db, row) if a.status != STATUS_ACTIVE]
-        if ended or not row.source_policies:
+        if not row.source_policies:
+            raise AccessPolicyError("This release provisions an Agreement, but records no source Agreement — discard it", 409)
+        found = access_agreements.release_agreements(db, row)
+        if len(found) < len(row.source_policies) or any(a.status != STATUS_ACTIVE for a in found):
             raise AccessPolicyError("This release provisions an Agreement that is no longer active — discard it", 409)
 
     def _rebase_if_stale(self, db: Session, row: AccessPolicyReleaseDb, user: Optional[str],

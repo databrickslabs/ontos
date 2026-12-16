@@ -9,6 +9,7 @@ from starlette.concurrency import run_in_threadpool
 
 from ..common.workspace_client import get_workspace_client
 from ..controller.settings_manager import SettingsManager
+from ..controller.search_backend import PostgresBackend
 from ..models.settings import AppRole, AppRoleCreate, JobCluster
 from ..models.search_config import SearchConfig, SearchConfigResponse, SearchConfigUpdate
 from ..common.database import get_db
@@ -30,8 +31,10 @@ from ..models.settings import HandleRoleRequest
 from ..models.notifications import Notification, NotificationType
 from ..controller.notifications_manager import NotificationsManager
 from ..common.config import get_settings
+from ..common.git import GIT_PUSH_CONFLICT
 from ..common.sanitization import coerce_hex_color, sanitize_markdown_input
 from ..common.search_config_loader import get_search_config_loader
+from ..common.app_state import get_app_state_manager
 from ..common.authorization import (
     PermissionChecker,
     enforce_feature_permission,
@@ -1068,7 +1071,11 @@ async def get_search_config(
     try:
         loader = get_search_config_loader()
         config = loader.load()
-        return SearchConfigResponse.from_config(config)
+        response = SearchConfigResponse.from_config(config)
+        manager = get_app_state_manager('search_manager')
+        if manager is not None:
+            response.search_status = manager.search_status()
+        return response
     except Exception as e:
         logger.error("Error getting search config", exc_info=True)
         raise HTTPException(status_code=500, detail="Failed to get search configuration")
@@ -1198,6 +1205,15 @@ async def rebuild_search_index(
         search_manager.build_index()
         
         success = True
+        if isinstance(search_manager.backend, PostgresBackend):
+            # Postgres reconciles in a background thread; the row count is only
+            # known when it ends, and the in-memory list is always empty here.
+            details["background"] = True
+            return {
+                "status": "started",
+                "message": "Search index rebuild started in the background",
+                "index_size": None
+            }
         details["index_size"] = len(search_manager.index)
         
         return {
@@ -1428,10 +1444,21 @@ async def push_git_repository(
     try:
         from ..common.git import get_git_service
         git_service = get_git_service()
-        result = git_service.commit_and_push(commit_message)
+        from starlette.concurrency import run_in_threadpool
+        # Network round trips (ls-remote, pull, push): off the event loop
+        result = await run_in_threadpool(git_service.commit_and_push, commit_message)
         
         if result.error_message and "No changes to commit" not in result.error_message:
             details["error"] = result.error_message
+            if result.error_code:
+                # A conflict with the remote branch is 409; the UI shows the coded text
+                details["error_code"] = result.error_code
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT if result.error_code == GIT_PUSH_CONFLICT
+                    else status.HTTP_400_BAD_REQUEST,
+                    detail={"code": result.error_code, "message": result.error_message,
+                            "params": result.error_params or {}},
+                )
             raise HTTPException(status_code=400, detail=result.error_message)
         
         success = True

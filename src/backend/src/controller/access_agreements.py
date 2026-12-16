@@ -384,7 +384,18 @@ class AgreementService:
             self.policies._log_timeline(db, KIND_POLICY, row.id, f"Agreement retired: {reason}", user)
             retired.append(row)
         db.flush()
-        discard_provisioning(db, retired, user)
+        # The retirement stands even if the cleanup fails (the grant is gone, so the deal ends): the cleanup runs in
+        # its own savepoint, and a failure is logged and noted on the timeline (#1193 review).
+        try:
+            with db.begin_nested():
+                discard_provisioning(db, retired, user)
+        except Exception as e:
+            logger.error("Could not discard the provisioning of the ended Agreements: %s", e, exc_info=True)
+            for row in retired:
+                self.policies._log_timeline(
+                    db, KIND_POLICY, row.id, "Cleanup failed when the Agreement ended (details in the server log): its "
+                    "unsent releases can't be delivered while it is retired — check its releases", user)
+            db.flush()
         return retired
 
     def resource_product_agreements(self, db: Session, product_id: str, user: Optional[str]) -> List[AccessPolicyDb]:
@@ -490,6 +501,16 @@ class AgreementService:
         compiled = rm.compile(db, target.key, include_deprecated=revoke, resolve_object_kind=kinds,
                               only_policies=None if revoke else uids)
         changes = compiled["changes"]
+        if compiled["has_errors"] and not revoke:
+            # A prohibition the compile can't enforce exactly is dropped from it, so a provision could ship a grant the
+            # policies deny: nothing ships, and the reason is on record (#1193 review). A revocation always ships.
+            codes = sorted({i["code"] for i in compiled["issues"] if i.get("severity") == "error"})
+            for a in agreements:
+                self.policies._log_timeline(
+                    db, KIND_POLICY, a.id, f"Provisioning not shipped: the policies have compile errors "
+                    f"({', '.join(codes)}) — the grant waits for a reviewed policy release", user)
+            db.flush()
+            return None
 
         def mine(cat: str) -> List[uc.UCGrant]:
             return [g for g in (uc.UCGrant.from_dict(d) for d in changes.get(cat) or [])
@@ -546,7 +567,7 @@ class AgreementService:
             notes=f"{'Revocation of' if revoke else 'Provisioning'} {names}",
             # The direction is explicit: a renewal (update-only) is a provision, not a revocation.
             plan={"compiled_at": compiled["plan"]["compiled_at"], "purpose": PURPOSE_REVOKE if revoke else PURPOSE_PROVISION},
-            changes=out, issues=[], ledger_fingerprint=compiled["ledger_fingerprint"],
+            changes=out, issues=compiled["issues"], ledger_fingerprint=compiled["ledger_fingerprint"],
             source_policies=[{"id": a.id, "uid": a.uid, "name": a.name, "version": a.version} for a in agreements],
             created_by=user, submitted_by=agreements[0].submitted_by, approved_by=agreements[0].approved_by,
         ))
@@ -987,6 +1008,15 @@ def auto_deliver(db: Session, agreements: List[AccessPolicyDb], user: Optional[s
             db.rollback()
 
 
+def _attempt_in_memory(db: Session, release_id: str) -> Optional[List[Dict[str, Any]]]:
+    """The release's delivery record as this session holds it, unflushed changes included (None if unreadable)."""
+    with contextlib.suppress(Exception):
+        row = db.get(AccessPolicyReleaseDb, release_id)
+        if row is not None and row.delivery_results:
+            return list(row.delivery_results)
+    return None
+
+
 def _ship_agreement_release(db: Session, agreements: List[AccessPolicyDb], user: Optional[str], *, revoke: bool) -> None:
     service = _delivery_service()
     if service is None or not service.get_active_modes():
@@ -1025,11 +1055,17 @@ def _deliver_one(db: Session, release_id: str, user: Optional[str], service: Any
         PolicyReleaseManager().deliver(db, release_id, user, service)
         db.commit()
     except Exception as e:
+        # The attempt's record (its pre-existing set, what the platform answered) is only in memory until the
+        # rollback drops it. Kept on the failed row, so a retry reads the original pre-existing set and never
+        # counts our own grants as pre-existing, which would leave them untracked, not revoked (#1193 review).
+        attempt = _attempt_in_memory(db, release_id)
         db.rollback()
         logger.error("Agreement release %s failed during delivery: %s", release_id, e, exc_info=True)
         try:
             failed = db.get(AccessPolicyReleaseDb, release_id)
             if failed is not None:
+                if attempt is not None:
+                    failed.delivery_results = attempt
                 failed.status = R_FAILED
                 PolicyReleaseManager()._log_timeline(
                     db, failed, "Delivery failed partway — re-deliver it, then check the live state", user)

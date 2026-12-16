@@ -277,6 +277,9 @@
     "kind"
   ],
   "release_changed": [],
+  "release_compile_errors": [
+    "codes"
+  ],
   "release_confirm_separation_of_duties": [],
   "release_deliver_separation_of_duties": [],
   "release_empty": [],

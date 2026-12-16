@@ -246,7 +246,14 @@ class SearchDataProductsTool(BaseTool):
             return vis.invalid_visibility(visibility, **{"products": []})
 
         try:
-            # Off the event loop: the query may be embedded by a remote endpoint (#1061).
+            # The read rule and the visibility, before pagination and facets.
+            # Both searches run off the event loop: the query may be embedded
+            # by a remote endpoint (#1061, #1097 review).
+            allowed = await vis.allowed_ids_by_type(
+                ctx, "data-product", visibility=applied,
+                min_certification_level=min_certification_level,
+                include_history=include_history, query=query, filters=search_filters,
+            )
             data = await asyncio.to_thread(
                 ctx.search_manager.query_index,
                 query,
@@ -258,12 +265,7 @@ class SearchDataProductsTool(BaseTool):
                 offset=offset,
                 include_facets=include_facets,
                 fields=fields,
-                # The read rule and the visibility, before pagination and facets.
-                allowed_ids_by_type=vis.allowed_ids_by_type(
-                    ctx, "data-product", visibility=applied,
-                    min_certification_level=min_certification_level,
-                    include_history=include_history, query=query, filters=search_filters,
-                ),
+                allowed_ids_by_type=allowed,
             )
             vis.annotate(ctx, data["results"], default_type="data-product")
             # Tool name already carries the type; `link` is a UI-only route path.

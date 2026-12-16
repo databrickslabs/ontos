@@ -130,7 +130,9 @@ class TestRoleMatches:
 class TestIncompleteCacheIsolation:
     """Only one holder of the shared email is resolved; the other exists in the
     (mocked) directory. Nothing expands to the shared email or through it, in either
-    resolution order, and resolving a user makes no directory listing."""
+    resolution order, and resolving a user makes no directory listing. The order
+    matters for any process-wide state a resolution leaves behind (the removed
+    alias registry was module-level, so a fresh ``UsersManager`` still shared it)."""
 
     @pytest.mark.parametrize("first", [None, LIVIA_SCIM])
     def test_resolved_holder_is_matched_by_its_own_identifiers_only(self, first):
@@ -217,7 +219,14 @@ class TestAuthorizationPaths:
         request = _request(auth, settings)
         with_name = effective_permissions_for_request(
             request, MAIL, [], auth, user_username=UPN)
+        assert settings.list_app_roles.call_count == 1
+        # Same email and username: served from the request cache
+        assert effective_permissions_for_request(
+            request, MAIL, [], auth, user_username=UPN.upper()) is with_name
+        assert settings.list_app_roles.call_count == 1
+        # Same email without the username: its own entry, not the cached grant
         without = effective_permissions_for_request(request, MAIL, [], auth)
+        assert settings.list_app_roles.call_count == 2
         assert with_name["data-products"] == FeatureAccessLevel.ADMIN
         assert without["data-products"] == FeatureAccessLevel.NONE
 

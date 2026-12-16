@@ -16,7 +16,7 @@ class GovernedEntityInput(BaseModel):
     domain_ids: List[str] = Field(default_factory=list)
     primary_domain_id: Optional[str] = None
     tags: Optional[List[AssignedTagCreate]] = None
-    # Create as a personal draft (visible to the author / project team only).
+    # Create as a personal draft (visible to the author and admins only, until it is submitted).
     personal_draft: bool = False
 
 

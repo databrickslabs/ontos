@@ -1353,3 +1353,20 @@ def test_a_retired_agreement_among_the_sources_still_stops_the_policy_release(pr
     with pytest.raises(AccessPolicyError) as e:
         rm.deliver(db_session, release.id, ADMIN, _delivery(FakeGrants()))
     assert e.value.status_code == 409 and "no longer active" in str(e.value)
+
+
+def test_the_agreement_only_filter_never_drops_a_revoke(db_session: Session):
+    """The re-base leaves out only the access an Agreement alone adds. A revoke or untrack of an Agreement-only grant
+    stays in the policy release's changes, so the re-base can't silently drop it (it fails as unapproved instead)."""
+    body = AccessPoliciesManager(attribute_sources=[])._normalize_rules("Agreement", "prohibit", [], {"permission": [
+        {"target": "uc:main.sales.orders", "action": "read", "assignee": "user:ana@example.com"}]})
+    deal = AccessPolicyDb(name="Agreement: ana", status="retired", policy_type="Agreement", conflict="prohibit",
+                          inherit_from=[], body=body, uid=f"urn:ontos:agreement:{uuid.uuid4()}")
+    db_session.add(deal)
+    db_session.flush()
+    only_deal = {"principal": "ana@example.com", "securable_type": "TABLE", "securable_name": "main.sales.orders",
+                 "privilege": "SELECT", "sources": [{"policy_uid": deal.uid}]}
+    out = PolicyReleaseManager._without_agreement_only(
+        db_session, {"add": [only_deal], "update": [only_deal], "remove": [only_deal], "untrack": [only_deal]})
+    assert out["add"] == [] and out["update"] == []
+    assert out["remove"] == [only_deal] and out["untrack"] == [only_deal]

@@ -38,6 +38,7 @@ from src.controller.authority_resolution_manager import (
     AR_REVIEW_APPROVE,
     AuthorityPermissionError,
     AuthorityResolutionManager,
+    canonical_identity_fields,
     resolve_actor,
 )
 from src.controller.authorization_manager import AuthorizationManager
@@ -380,6 +381,7 @@ def resolve_by_concept(
     dry_run = dict(payload.request or {})
     dry_run["actor_identity"] = _actor_for(
         user, dry_run.get("actor_identity"), _may(request, user, auth_manager, FEATURE_ID, USE), "resolve_by_concept")
+    canonical_identity_fields(dry_run, user)
     return manager.find_authority_for_concept(
         db, payload.concept_iri, payload.context, payload.domains, dry_run,
         semantic_models_manager=_semantic_models_manager(request),
@@ -415,6 +417,7 @@ def resolve(
     can_use = _may(request, user, auth_manager, FEATURE_ID, USE)
     req = _resolve_req_dict(payload)
     req["actor_identity"] = _actor_for(user, req.get("actor_identity"), can_use, "resolve")
+    canonical_identity_fields(req, user)
     if record is None:
         record = can_use
     elif record and not can_use:
@@ -451,7 +454,7 @@ def test_resolve(
     obo, app_sp = _ws_factories(request)
     try:
         return manager.test_relation(
-            db, relation_id, _resolve_req_dict(payload),
+            db, relation_id, canonical_identity_fields(_resolve_req_dict(payload), user),
             caller_can_write=_may(request, user, auth_manager, FEATURE_ID, READ_WRITE),
             caller_is_admin=_may(request, user, auth_manager, FEATURE_ID, ADMIN),
             semantic_models_manager=_semantic_models_manager(request),

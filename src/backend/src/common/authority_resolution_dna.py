@@ -145,6 +145,8 @@ def _truthy(v: Any) -> bool:
 # (evidence columns arrive as strings; the DSL compares strictly).
 _NUMERIC_FIELDS = ("value",)
 _BOOL_FIELDS = ("escalated", "cosign_present")
+# Fields that name a person: trimmed, so " alice@x.com" and "alice@x.com" compare equal.
+_IDENTITY_FIELDS = ("actor_identity", "grantee")
 
 
 def normalize_row(row: Dict[str, Any]) -> Dict[str, Any]:
@@ -160,6 +162,9 @@ def normalize_row(row: Dict[str, Any]) -> Dict[str, Any]:
     for f in _BOOL_FIELDS:
         if f in out and out[f] is not None:
             out[f] = _truthy(out[f])
+    for f in _IDENTITY_FIELDS:
+        if isinstance(out.get(f), str):
+            out[f] = out[f].strip()
     return out
 
 
@@ -210,21 +215,18 @@ def evaluate_row(criteria: List[Criterion], row: Dict[str, Any]) -> RowDivergenc
     weights: List[float] = []
     signed = 0
     dim_weights: Dict[str, float] = {}
+    undecided = False
     for c in criteria:
         if rule_parse_error(c.rule):
             # A malformed rule must not fabricate divergence.
             continue
         outcome = evaluate_rule_strict(c.rule, norm)
         if outcome.passed is None:
-            # The row lacks an operand the criterion reads: it can't be measured, so it
-            # is skipped (and counted in the run's notes), never a divergence.
-            return RowDivergence(
-                diverged=False, signed=0, skipped=True,
-                actor_identity=str(norm["actor_identity"]) if norm.get("actor_identity") is not None else None,
-                action=str(norm["action"]) if norm.get("action") is not None else None,
-                object_id=str(norm["object_id"]) if norm.get("object_id") is not None else None,
-                value=_to_float(norm.get("value")),
-            )
+            # The row lacks an operand this criterion reads. Every criterion is still read:
+            # one that definitely fails makes the row diverge, as it denies at the gate
+            # (#1491 follow-up). Only a row with no definite failure is skipped.
+            undecided = True
+            continue
         if not outcome.passed:
             reasons.append(c.code)
             w = c.weight if c.weight is not None else 1.0
@@ -233,6 +235,15 @@ def evaluate_row(criteria: List[Criterion], row: Dict[str, Any]) -> RowDivergenc
             dim = c.dimension or "people"
             dim_weights[dim] = max(dim_weights.get(dim, 0.0), w)
 
+    if undecided and not reasons:
+        # It can't be measured: skipped (and counted in the run's notes), never a divergence.
+        return RowDivergence(
+            diverged=False, signed=0, skipped=True,
+            actor_identity=str(norm["actor_identity"]) if norm.get("actor_identity") is not None else None,
+            action=str(norm["action"]) if norm.get("action") is not None else None,
+            object_id=str(norm["object_id"]) if norm.get("object_id") is not None else None,
+            value=_to_float(norm.get("value")),
+        )
     diverged = len(reasons) > 0
     signed = (signed > 0) - (signed < 0)   # clamp to {-1, 0, +1}
     value = _to_float(norm.get("value"))

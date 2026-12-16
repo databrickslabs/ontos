@@ -147,3 +147,18 @@ def test_the_cited_policy_and_its_clauses_are_part_of_the_hash():
     assert d.definition_hash(view(refs=("§7.2",))) != base
     assert d.definition_hash(view(clause="§9.9")) != base
     assert d.definition_hash(view()) == base
+
+
+def test_a_rule_alone_is_a_gate_for_activation_too(db_session):
+    """``_decide`` accepts an ODRL rule with no checks as the gate, so activation does (#1491 follow-up)."""
+    from src.controller.authority_resolution_manager import AuthorityStatusError
+    mgr = AuthorityResolutionManager()
+    rule_only = _complete(mgr, db_session, "m-activate-rule-only", criteria=[])
+    with pytest.raises(AuthorityStatusError) as exc:
+        mgr._check_activation(db_session, rule_only)
+    assert exc.value.params["reason"] == "not_measured"  # past the gate check
+
+    neither = _complete(mgr, db_session, "m-activate-nothing", rule=None, criteria=[])
+    with pytest.raises(AuthorityStatusError) as exc:
+        mgr._check_activation(db_session, neither)
+    assert exc.value.params["reason"] == "no_enabled_checks"

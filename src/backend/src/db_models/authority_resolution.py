@@ -42,7 +42,7 @@ class AuthorityRelationDb(Base):
     name = Column(String, nullable=False)
     description = Column(Text, nullable=True)
 
-    # Lifecycle status is operational; maturity_level (L0-L5) is derived in the manager.
+    # Lifecycle status is operational; maturity_level (L1-L4) is derived in the manager.
     status = Column(String, default='draft', nullable=False, index=True)  # draft|active|needs_review|retired
 
     # Versioning (full DP/DC snapshot parity): each version is an immutable row;
@@ -284,8 +284,18 @@ class AuthorityDecisionDb(Base):
     id = Column(String, primary_key=True)
     relation_id = Column(String, ForeignKey('authority_relations.id'), nullable=False, index=True)
     relation_version = Column(String, nullable=True)  # semantic version of the AR that decided it
-    source = Column(String, default='mcp', nullable=False, index=True)  # mcp|evidence|test
+    # mcp|rest|evidence|test|prerequisite (a prerequisite walked under a recorded decision, see parent_decision_id)
+    source = Column(String, default='mcp', nullable=False, index=True)
     dna_run_id = Column(String, ForeignKey('authority_dna_runs.id'), nullable=True, index=True)
+
+    # Decision correlation: the agent's case, the decision it follows, and its trace and span.
+    # A prerequisite row points at the decision that walked it; the case and trace are copied from it.
+    case_id = Column(String(128), nullable=True, index=True)
+    parent_decision_id = Column(
+        String, ForeignKey('authority_decisions.id', ondelete='SET NULL'), nullable=True, index=True,
+    )
+    trace_id = Column(String(128), nullable=True)
+    span_id = Column(String(128), nullable=True)
 
     actor_identity = Column(String, nullable=True)    # who signed off in this decision
     action = Column(String, nullable=True)

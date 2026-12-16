@@ -53,7 +53,7 @@ draft  ->  needs_review  ->  active  ->  retired
 
 - **Draft.** Editable. Only a draft can change.
 - **Needs review.** The version is in review. Affirmations are collected here.
-- **Active.** Admin activation. The version resolves decisions. Active versions are **immutable**: an edit needs **New Version**, which copies the version into a new draft.
+- **Active.** Activated by a Read-write user other than its author (see Separation of duties). The version resolves decisions. Active versions are **immutable**: an edit needs **New Version**, which copies the version into a new draft.
 - **Retired.** Taken out of service. A retired version comes back only after fresh affirmations.
 
 Rules that apply across the lifecycle:
@@ -61,7 +61,7 @@ Rules that apply across the lifecycle:
 - **Any change to a draft's definition resets the DNA measurement and all affirmations.** Each DNA run and each affirmation stores a hash of the definition. Activation compares the hash with the current definition, so a measurement or affirmation made against an older definition never counts.
 - **Activating a version retires the previous active version** of the same family.
 - **New Version copies the version's checks, domains, tags, owners and metadata.** Each version is a self-contained snapshot. Changing a check on version 2 never changes version 1.
-- **Delete is refused once a version has history.** A version with recorded MCP decisions, or one that was ever activated, cannot be deleted: the API answers 409 and the message says to retire it instead. Delete does not retire automatically. Retire the version with a status change, which keeps its history. A draft that was never activated can be deleted, and its DNA runs and evidence rows go with it.
+- **Delete is refused once a version has history.** A version with recorded decisions (through MCP or REST), or one that was ever activated, cannot be deleted: the API answers 409 and the message says to retire it instead. Delete does not retire automatically. Retire the version with a status change, which keeps its history. A draft that was never activated can be deleted, and its DNA runs and evidence rows go with it.
 - **Activation needs at least one enabled check.** With no enabled check, a resolve returns `no_authority`.
 
 ## Review and affirmations
@@ -80,7 +80,7 @@ The review workflow notifies the named reviewer directly. It adds no further Dat
 These rules apply on top of the permission levels:
 
 - **The AR's creator or last definition editor cannot affirm it.**
-- **Activation is Admin only.** Admins can activate and retire, set the DNA ceiling, set `app_sp` references, set the shared ADM schema and per-AR overrides, and recompute all.
+- **Activation needs Read-write, and the author can't activate.** A Read-write user can activate a version, unless they authored it (the author can't, unless a workspace admin or an Ontos Admin waives it on the record). Retiring, taking an active version out of service and bringing a retired one back are Admin only. Admins also set the DNA ceiling, set `app_sp` references, set the shared ADM schema and per-AR overrides, and recompute all.
 - **Business roles** on affirmations are validated against the configured roles.
 
 ## Decision checks
@@ -105,8 +105,8 @@ A check must be one complete rule. Text after a complete expression is refused o
 |----------|------|-------|
 | MFA required | `obj.mfa_verified = True` | Request param `mfa_verified`. |
 | No segregation-of-duties conflict | `obj.sod_conflict = False` | Request param `sod_conflict`. |
-| Amount within threshold | `obj.value <= ctx.threshold` | Needs a `threshold` parameter in the AR's domain context. Without it the check fails closed. |
-| No self-grant | `obj.grantee != obj.actor_identity` | A missing grantee or actor fails the check. |
+| Amount within threshold | `obj.value <= ctx.threshold` | Needs a `threshold` parameter in the AR's domain context. Without it the verdict is `conflict`. |
+| No self-grant | `obj.grantee != obj.actor_identity` | A missing grantee or actor makes the verdict `indeterminate`. |
 | Justification reference within its validity window | `policy_ref.cited = True AND policy_ref.expired = False` | Enforced at every resolve when added as a decision check. To report instead of block, use it as a **Maturity gate** (see below). |
 
 A **co-sign** is not a check. It is a **duty** (the decision is *conditional* until the co-signer acts), so it is written in the ODRL rule editor. Its unmet duties come back as `pending_duties`.
@@ -194,8 +194,8 @@ The feature is `authority-resolution` in Settings › Roles. Five levels:
 | **None** | No access. |
 | **Read-only** | View ARs, policy references, decisions and DNA runs. Resolve and test only as yourself: the actor must be you (a blank actor means you). A resolve is not recorded. Naming anyone else is refused, and the refusal names the level Use. |
 | **Use** | Everything in Read-only, but resolve for anyone and record the resolve, and see the fact details of the people a resolve reads. No authoring, DNA runs, reviews or affirmations, and no test of someone else's draft. Use is not granted by default. |
-| **Read-write** | Everything in Use, plus: author drafts, run DNA, re-evaluate maturity, start and submit reviews and affirmations, test any AR, use the MCP write tools. |
-| **Admin** | Everything in Read-write, plus: activate and retire, set the DNA ceiling, set `app_sp` references, set the shared ADM schema and per-AR overrides, set the policy-basis enforcement (app-wide and per AR), record or withdraw a basis exception, delete ARs, recompute all. |
+| **Read-write** | Everything in Use, plus: author drafts, run DNA, re-evaluate maturity, start and submit reviews and affirmations, test any AR, activate a version (not one you authored), use the MCP write tools. |
+| **Admin** | Everything in Read-write, plus: retire, take an active version out of service, bring a retired version back, set the DNA ceiling, set `app_sp` references, set the shared ADM schema and per-AR overrides, set the policy-basis enforcement (app-wide and per AR), record or withdraw a basis exception, delete ARs, recompute all. |
 
 Separation of duties applies on top of these levels (see above).
 

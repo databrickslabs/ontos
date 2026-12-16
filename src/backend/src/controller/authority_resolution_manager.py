@@ -11,7 +11,7 @@ Design notes:
   it is unit-testable without a DB or a warehouse. Evidence is read from the
   shared ADM schema (ARF 1.2.0 slice 4) in ``_collect_evidence``; no other table is read.
 * Runtime resolution is deterministic — it evaluates request parameters against
-  the AR's compiled ``decision_logic`` and never (re)computes the DNAco. The
+  the AR's ODRL ``rule`` and its checks and never (re)computes the DNAco. The
   DNAco is an *activation-time* gate only.
 """
 import hashlib
@@ -31,6 +31,7 @@ from src.common.review_access import AUTHORITY_RELATION_FQN_PREFIX, authority_re
 from src.common.timestamps import utc_now
 from src.common.logging import get_logger
 from src.models.tags import AssignedTagCreate
+from src.models.authority_resolution import CORRELATION_FIELDS
 from src.common.search_interfaces import SearchableAsset, SearchIndexItem
 from src.common import authority_definition as definition
 from src.common import authority_resolution_dna as authority_dna
@@ -195,6 +196,12 @@ ENTITY_TYPE = "authority_relation"
 # A version string is MAJOR.MINOR.PATCH (N6).
 _SEMVER_RE = re.compile(r"\d+\.\d+\.\d+")
 FEATURE_ID = "authority-resolution"  # search feature filter (common/features.py)
+
+# The channel a recorded decision came through (AuthorityDecisionDb.source). The MCP tool and
+# the REST route both resolve through ``resolve``, which takes the channel as ``source``.
+DECISION_SOURCE_MCP = "mcp"
+DECISION_SOURCE_REST = "rest"
+DECISION_SOURCE_PREREQUISITE = "prerequisite"   # a prerequisite walked under a recorded decision
 
 # Verdicts returned by the runtime gate.
 VERDICT_APPROVED = "approved"
@@ -511,6 +518,8 @@ class _ResolveCtx:
     deadline: Optional[Deadline] = None
     # Only recorded (production) resolves refresh cached_label.
     write_cache: bool = False
+    # The channel the decision is recorded under (DECISION_SOURCE_*).
+    decision_source: str = DECISION_SOURCE_REST
     # Read once per resolve: the clock, the app settings and each cited reference's state.
     now: Optional[datetime] = None
     settings: Optional[Dict[str, Any]] = None
@@ -524,6 +533,10 @@ class _ResolveCtx:
     facts_deadline: Optional[Deadline] = None
     facts_now: Optional[datetime] = None
     adm_cache: Dict[str, List[Dict[str, Any]]] = field(default_factory=dict)
+    # The caller's correlation ids (case, parent, trace, span), written on a recorded decision.
+    correlation: Dict[str, Optional[str]] = field(default_factory=dict)
+    # Where the prerequisites walked now go: the children of the resolve in progress (None at the top).
+    walk_nodes: Optional[List[Dict[str, Any]]] = None
 
 
 class _ListPrefetch:
@@ -1366,11 +1379,14 @@ class AuthorityResolutionManager(SearchableAsset):
         relation = authority_relation_repo.get(db, relation_id)
         if not relation:
             return False
-        # Recorded decisions (resolves made with record=true) and any activation are history.
-        # A DNA measurement is not: an abandoned draft can be deleted, and its runs and
-        # evidence rows go with it (review #8).
+        # Recorded decisions (resolves made with record=true, through MCP or REST) and any activation
+        # are history. A DNA measurement's evidence rows are not: an abandoned draft can be deleted,
+        # and its runs and evidence rows go with it (review #8).
+        # A prerequisite row is this version's verdict in another decision, so it is history too.
         recorded = db.query(AuthorityDecisionDb).filter(
-            AuthorityDecisionDb.relation_id == relation_id, AuthorityDecisionDb.source == "mcp",
+            AuthorityDecisionDb.relation_id == relation_id,
+            AuthorityDecisionDb.source.in_(
+                (DECISION_SOURCE_MCP, DECISION_SOURCE_REST, DECISION_SOURCE_PREREQUISITE)),
         ).count()
         # activated_at is set on the first activation; a version retired straight from draft
         # was never activated and stays deletable.
@@ -3551,7 +3567,10 @@ class AuthorityResolutionManager(SearchableAsset):
         Activating a version is open to a Read-write user who didn't author it (#1776 rule):
         the author can't activate it, unless a workspace admin or a direct Ontos Admin waives it
         on the record (``sod_waiver``). Retiring, taking an active version out of service and
-        bringing a retired one back stay Admin-only. Refusals raise ``AuthorityStatusError`` with the failed gate as ``reason``.
+        bringing a retired one back stay Admin-only (``caller_is_admin``). Refusals raise
+        ``AuthorityPermissionError`` (an Admin-only move), ``AuthorityActivationAuthorError``
+        (separation of duties) or ``AuthorityStatusError`` (an illegal transition, or an
+        activation gate that failed, with the gate as ``reason``).
         """
         relation = authority_relation_repo.get(db, relation_id)
         if not relation:
@@ -3729,9 +3748,10 @@ class AuthorityResolutionManager(SearchableAsset):
         names it (``[POL v3 §7.2]``).
 
         Rules evaluate with three-valued strict semantics (#1491-1, see
-        ``compliance_dsl.evaluate_rule_strict``). An UNKNOWN criterion fails closed:
-        a constraint, check or prohibition denies with a reason naming the absent
-        fields, a missing parameter is a conflict. An UNKNOWN duty stays unfulfilled.
+        ``compliance_dsl.evaluate_rule_strict``). An UNKNOWN gating criterion (a constraint,
+        check or prohibition) is not approved and not refused: it is ``indeterminate``, with a
+        reason naming the absent request fields. A missing ``ctx`` parameter is a conflict, since
+        it is the AR's own configuration. An UNKNOWN duty stays unfulfilled.
         Returns ``(verdict, reason, pending_duties, reason_code, missing_fields)``.
         """
         obj = self._evaluation_object(relation, req, resolved_refs, policy_ref, facts=facts)
@@ -4018,8 +4038,14 @@ class AuthorityResolutionManager(SearchableAsset):
         app_ws_factory: Optional[Callable[[], Any]] = None,
         mcp_client_factory: Optional[Callable[..., Any]] = None,
         disclose_fact_gaps: bool = False,
+        source: str = DECISION_SOURCE_REST,
+        correlation: Optional[Dict[str, Optional[str]]] = None,
     ) -> Dict[str, Any]:
         """Deterministically resolve a decision against an AR (by id or slug).
+
+        ``source`` is the channel a recorded decision names (``DECISION_SOURCE_MCP`` from the
+        MCP tool, ``DECISION_SOURCE_REST`` from the resolve route). It is stored on the row only
+        when ``record`` is true.
 
         Production/MCP use requires the AR to be ``active`` and records the
         decision (``require_active=True``, ``record=True``). The detail-view
@@ -4049,7 +4075,18 @@ class AuthorityResolutionManager(SearchableAsset):
         ``disclose_fact_gaps``: the result names why the facts couldn't be read only when
         the caller may see that (:func:`may_see_fact_gaps`); otherwise ``fact_gaps`` is empty.
         The recorded decision keeps them either way.
+
+        ``correlation`` holds the caller's ``case_id``, ``parent_decision_id``, ``trace_id`` and
+        ``span_id`` (each optional, checked at the boundary). A recorded decision keeps them, and
+        each prerequisite it walked is recorded as a child row (see :meth:`_record_walked_decisions`).
+        The response's ``decision_id`` is the recorded row, or ``None`` when nothing was recorded.
         """
+        correlation = {name: (correlation or {}).get(name) or None for name in CORRELATION_FIELDS}
+        parent_id = correlation["parent_decision_id"]
+        if parent_id and authority_decision_repo.get(db, parent_id) is None:
+            raise AuthorityInvalidError(
+                "The parent decision was not found.", field="parent_decision_id",
+            )
         rctx = _ResolveCtx(
             semantic_models_manager=semantic_models_manager,
             obo_ws_factory=obo_ws_factory,
@@ -4058,6 +4095,8 @@ class AuthorityResolutionManager(SearchableAsset):
             deadline=Deadline(RESOLVE_BUDGET_S),
             facts_deadline=Deadline(RESOLVE_FACTS_BUDGET_S),
             write_cache=record,
+            decision_source=source,
+            correlation=correlation,
         )
         rctx.now = self._now()
         rctx.settings = asettings.effective(db)
@@ -4175,6 +4214,84 @@ class AuthorityResolutionManager(SearchableAsset):
         require_active: bool,
         rctx: _ResolveCtx,
     ) -> Dict[str, Any]:
+        """One resolve, top-level or a prerequisite walked by its parent.
+
+        A prerequisite (the walker passes ``record=False``) is kept as a node under the resolve
+        that walked it; the top-level resolve writes its node rows once it has recorded its own
+        decision. ``_decision`` is the internal payload of a resolve that reached a verdict, and
+        it is popped here so it never reaches a caller.
+        """
+        parent_nodes = rctx.walk_nodes
+        nodes: List[Dict[str, Any]] = []
+        rctx.walk_nodes = nodes
+        try:
+            out = self._resolve_decision(
+                db, ar_ref, req, visited=visited, record=record, require_active=require_active, rctx=rctx,
+            )
+        finally:
+            rctx.walk_nodes = parent_nodes
+        decision = out.pop("_decision", None)
+        if parent_nodes is not None:
+            if decision is not None:
+                parent_nodes.append({"decision": decision, "children": nodes})
+            return out
+        out["decision_id"] = decision["id"] if decision is not None and record else None
+        if out["decision_id"] is not None:
+            self._record_walked_decisions(
+                db, parent_id=out["decision_id"], nodes=nodes, req=req, correlation=rctx.correlation,
+            )
+        return out
+
+    def _record_walked_decisions(
+        self,
+        db: Session,
+        *,
+        parent_id: str,
+        nodes: List[Dict[str, Any]],
+        req: Dict[str, Any],
+        correlation: Dict[str, Optional[str]],
+    ) -> None:
+        """Write each walked prerequisite under its parent as a ``prerequisite`` decision row.
+
+        A child carries the parent's case and trace, and the request. Its ``parent_decision_id`` is
+        the resolve that walked it (not the caller's own parent id). A child row does not count in
+        the usage counters: a prerequisite walk is not an agent's resolve, as before (``record=False``).
+        Parents are written before their children, so the foreign key holds.
+        """
+        for node in nodes:
+            decision = node["decision"]
+            authority_decision_repo.create(db, obj_in={
+                "id": decision["id"],
+                "relation_id": decision["relation_id"],
+                "relation_version": decision["relation_version"],
+                "source": DECISION_SOURCE_PREREQUISITE,
+                "parent_decision_id": parent_id,
+                "case_id": correlation.get("case_id"),
+                "trace_id": correlation.get("trace_id"),
+                "span_id": correlation.get("span_id"),
+                "actor_identity": req.get("actor_identity"),
+                "action": req.get("action"),
+                "object_id": req.get("object_id"),
+                "request_params": req,
+                "verdict": decision["verdict"],
+                "reason": decision["reason"],
+                "provenance": decision["provenance"],
+            })
+            self._record_walked_decisions(
+                db, parent_id=decision["id"], nodes=node["children"], req=req, correlation=correlation,
+            )
+
+    def _resolve_decision(
+        self,
+        db: Session,
+        ar_ref: str,
+        req: Dict[str, Any],
+        *,
+        visited: set,
+        record: bool,
+        require_active: bool,
+        rctx: _ResolveCtx,
+    ) -> Dict[str, Any]:
         # By slug this resolves to the family's active version (the stable @id
         # agents call); by UUID it pins the exact version.
         relation = self.resolve_relation_ref(db, ar_ref)
@@ -4206,7 +4323,7 @@ class AuthorityResolutionManager(SearchableAsset):
             return self._finalize_resolve(
                 db, relation, req, VERDICT_NO_AUTHORITY, scope_reason, [], [], record,
                 scope_check=scope_results,
-                policy=citation,
+                policy=citation, correlation=rctx.correlation, source=rctx.decision_source,
             )
 
         head_slug = self._family_slug_of(db, relation)
@@ -4219,7 +4336,7 @@ class AuthorityResolutionManager(SearchableAsset):
                 db, relation, req,
                 VERDICT_CONFLICT,
                 f"cycle detected at {head_key}",
-                chain, [], record=False, policy=citation,
+                chain, [], record=False, policy=citation, correlation=rctx.correlation, source=rctx.decision_source,
             )
         visited.add(head_key)
         try:
@@ -4237,6 +4354,7 @@ class AuthorityResolutionManager(SearchableAsset):
             out = self._finalize_resolve(
                 db, relation, req, outer_verdict, blocker_reason,
                 chain, resolved_refs, record, scope_check=scope_results, policy=citation,
+                correlation=rctx.correlation, source=rctx.decision_source,
             )
             if blocker is not None:
                 # Attributed to the prerequisite that blocked: the caller supplies the same request
@@ -4264,7 +4382,7 @@ class AuthorityResolutionManager(SearchableAsset):
             out = self._finalize_resolve(
                 db, relation, req, VERDICT_NO_AUTHORITY, reason, chain, resolved_refs, record,
                 scope_check=scope_results,
-                policy=citation,
+                policy=citation, correlation=rctx.correlation, source=rctx.decision_source,
             )
             out["resolver_failure"] = True
             return out
@@ -4296,7 +4414,7 @@ class AuthorityResolutionManager(SearchableAsset):
             db, relation, req, verdict, reason, chain, resolved_refs, record,
             scope_check=scope_results, pending_duties=pending, own_pending_duties=own_pending,
             policy=citation, facts=facts_read, missing_fields=missing_fields, basis=basis,
-            dna_freshness=freshness,
+            dna_freshness=freshness, correlation=rctx.correlation, source=rctx.decision_source,
         )
         out["basis"] = basis
         out["dna_freshness"] = freshness
@@ -4436,6 +4554,8 @@ class AuthorityResolutionManager(SearchableAsset):
         missing_fields: Optional[List[str]] = None,
         basis: Optional[Dict[str, Any]] = None,
         dna_freshness: Optional[Dict[str, Any]] = None,
+        source: str = DECISION_SOURCE_REST,
+        correlation: Optional[Dict[str, Optional[str]]] = None,
     ) -> Dict[str, Any]:
         pending_duties = pending_duties or []
         # The cited reference and its clause labels: what the decision was grounded in,
@@ -4478,12 +4598,14 @@ class AuthorityResolutionManager(SearchableAsset):
                     "at": self._now().isoformat(), "keys": sorted(facts.values), "gaps": facts.gaps,
                     "values_digest": values_digest,
                 }
+        # The id is made whether or not the row is written: a prerequisite's node keeps it either way.
+        decision_id = str(uuid.uuid4())
         if record:
             authority_decision_repo.create(db, obj_in={
-                "id": str(uuid.uuid4()),
+                "id": decision_id,
                 "relation_id": relation.id,
                 "relation_version": relation.version,
-                "source": "mcp",
+                "source": source,
                 "actor_identity": req.get("actor_identity"),
                 "action": req.get("action"),
                 "object_id": req.get("object_id"),
@@ -4491,6 +4613,7 @@ class AuthorityResolutionManager(SearchableAsset):
                 "verdict": verdict,
                 "reason": reason,
                 "provenance": provenance,
+                **{name: (correlation or {}).get(name) for name in CORRELATION_FIELDS},
             })
             self._bump_usage_counters(db, relation, verdict)
 
@@ -4514,6 +4637,11 @@ class AuthorityResolutionManager(SearchableAsset):
             # Internal (popped by ``resolve``): this AR's own duties, without the
             # ones inherited from prerequisites (the walker records those per hop).
             "own_pending_duties": own_pending_duties or [],
+            # Internal (popped by ``_resolve_internal``): the decision, for its walked prerequisites.
+            "_decision": {
+                "id": decision_id, "relation_id": relation.id, "relation_version": relation.version,
+                "verdict": verdict, "reason": reason, "provenance": provenance,
+            },
         }
 
     # ------------------------------------------------------- concept lookup

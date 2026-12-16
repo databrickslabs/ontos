@@ -31,12 +31,12 @@ evaluate it exactly like the AR's checks. Rules read the request as
 
 Rules evaluate strictly (ARF, #1491-1): an absent operand is UNKNOWN and combines
 with Kleene logic (``or: [a, b]`` holds when ``b`` does, even if ``a`` is absent).
-An UNKNOWN top level fails closed. A constraint or check is not satisfied. A
-prohibition is not known to be inapplicable, so it denies: this is a deliberate
-deviation from ODRL, where a prohibition that cannot be shown to apply does not
-block. An authority gate must not approve on an undecidable prohibition, and the
-denial names the field to send. A duty stays unfulfilled. A ``ctx.<param>`` that is
-absent is an AR configuration fault (a conflict), not a request fault.
+An UNKNOWN gating constraint, check or prohibition is neither approved nor refused:
+the verdict is ``indeterminate`` and names the request fields to supply. A
+prohibition is not known to be inapplicable, so it is not approved: this is a
+deliberate deviation from ODRL, where a prohibition that cannot be shown to apply
+does not block. A duty stays unfulfilled. A ``ctx.<param>`` that is absent is an AR
+configuration fault (a conflict), not a request fault.
 """
 from __future__ import annotations
 

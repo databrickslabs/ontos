@@ -3,7 +3,7 @@
 ``ResolveAuthorityTool`` is the differentiated agentic gate: an agent passes an
 explicit Authority Relation id (or slug) plus the decision parameters and gets a
 deterministic ``approved`` / ``denied`` / ``indeterminate`` / ``no_authority`` verdict with a
-machine-readable reason — evaluated against the AR's compiled decision logic. It
+machine-readable reason — evaluated against the AR's ODRL rule and its checks. It
 never (re)computes the DNA-Coefficient; the DNAco gates *activation*, not the
 per-decision verdict.
 
@@ -13,7 +13,7 @@ evidence landed, the authored criteria changed, or a drift signal fired) — the
 same code path the ``POST /api/authority/relations/{id}/compute-dnaco`` endpoint
 and the scheduled ``authority_dna_recompute`` job run through.
 """
-from typing import Any
+from typing import Any, Optional
 
 from starlette.concurrency import run_in_threadpool
 
@@ -21,10 +21,13 @@ from src.common.features import FeatureAccessLevel
 from src.common import authority_resolution_dna as authority_dna
 from src.tools.base import BaseTool, ToolContext, ToolResult, tool_failure
 from src.controller.authority_resolution_manager import (
+    DECISION_SOURCE_MCP,
     AuthorityResolutionManager,
     may_see_fact_gaps,
     resolve_actor,
 )
+from src.common.api_errors import CodedValueError
+from src.models.authority_resolution import correlation_from_args
 
 _manager = AuthorityResolutionManager()
 
@@ -54,6 +57,11 @@ def _use_granted(ctx: Any) -> bool:
 def _may_record(ctx: Any) -> bool:
     """Whether this caller's resolve may write a decision row (S14, Use): the same as Use (#1294)."""
     return _use_granted(ctx)
+
+
+def _caller_username(ctx: Any) -> Optional[str]:
+    caller = getattr(ctx, "caller", None)
+    return caller.username if caller is not None else None
 
 
 def _app_sp_workspace_client():
@@ -94,7 +102,10 @@ class ResolveAuthorityTool(BaseTool):
         "authority:write). A Read-only caller resolves only as itself: actor_identity "
         "must be the caller (blank means the caller), and the verdict comes back without "
         "a record. Resolving for anyone else needs Use; otherwise the call is refused "
-        "naming the required level Use."
+        "naming the required level Use. Optional case_id, parent_decision_id, trace_id and "
+        "span_id (letters, digits and . _ : / -, at most 128 characters) are recorded with a "
+        "recorded decision and let the case's decisions be listed together; decision_id is "
+        "the recorded decision's id, or null when nothing was recorded."
     )
     parameters = {
         "ar_id": {"type": "string", "description": "Authority Relation id or slug to resolve against."},
@@ -105,6 +116,10 @@ class ResolveAuthorityTool(BaseTool):
         "cosign_present": {"type": "boolean", "description": "Whether a required co-sign is present."},
         "escalated": {"type": "boolean", "description": "Whether an over-threshold value was escalated."},
         "context": {"type": "object", "description": "Decision context checked against the AR's scope, e.g. {\"market\": \"DE\", \"legal_entity\": \"NBG-CH\"}."},
+        "case_id": {"type": "string", "description": "The agent's case this decision belongs to (recorded with the decision)."},
+        "parent_decision_id": {"type": "string", "description": "The id of the decision this one follows (must exist)."},
+        "trace_id": {"type": "string", "description": "The caller's trace id, recorded with the decision."},
+        "span_id": {"type": "string", "description": "The caller's span id, recorded with the decision."},
     }
     required_params = ["ar_id"]
     required_scope = "authority:read"
@@ -117,6 +132,10 @@ class ResolveAuthorityTool(BaseTool):
         ar_id = kwargs.get("ar_id")
         if not ar_id:
             return ToolResult(success=False, error="ar_id is required")
+        try:
+            correlation = correlation_from_args(kwargs)
+        except CodedValueError as e:
+            return ToolResult(success=False, **tool_failure("resolve_authority", e))
         caller = getattr(ctx, "caller", None)
         try:
             # Without Use the actor is the caller (a blank one becomes the caller's identity).
@@ -148,9 +167,11 @@ class ResolveAuthorityTool(BaseTool):
                 ctx.db, ar_id, req,
                 disclose_fact_gaps=may_see_fact_gaps(req.get("actor_identity"), caller, _use_granted(ctx)),
                 record=_may_record(ctx),
+                source=DECISION_SOURCE_MCP,
                 semantic_models_manager=ctx.semantic_models_manager,
                 obo_ws_factory=ctx.obo_workspace_client_factory,
                 app_ws_factory=_app_sp_workspace_client,
+                correlation=correlation,
             )
         except Exception as e:
             return ToolResult(success=False, **tool_failure("resolve_authority", e))
@@ -262,7 +283,8 @@ class ComputeDnaCoefficientTool(BaseTool):
         if not relation:
             return ToolResult(success=False, error=f"Authority Relation not found: {ar_id}")
         try:
-            run = _manager.compute_dnaco(ctx.db, relation.id)
+            # The requester is recorded on the run, as the REST route records it.
+            run = _manager.compute_dnaco(ctx.db, relation.id, requested_by=_caller_username(ctx))
         except Exception as e:
             return ToolResult(success=False, **tool_failure("compute_dna_coefficient", e))
         if not run:

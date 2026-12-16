@@ -1325,7 +1325,8 @@ async def clone_git_repository(
         git_service = get_git_service()
         result = git_service.clone()
         
-        if result.clone_status.value == "cloned":
+        # A refused clone leaves the working copy (still cloned) as it was
+        if result.clone_status.value == "cloned" and not result.error_code:
             success = True
             details["volume_path"] = result.volume_path
             return _with_legacy_migration(git_service, db, result.to_dict())

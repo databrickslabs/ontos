@@ -300,7 +300,8 @@
       "git_volume_sync_failed": "{{path}} couldn't be written to the volume. The change is in the repository and is pushed as usual; check that the app can write to the volume (WRITE VOLUME).",
       "git_push_conflict": "The remote branch {{branch}} has changes that conflict with the local changes to {{files}}. Nothing was pushed and the changes are still pending. Resolve the conflict in the remote repository, then push again.",
       "git_push_rejected": "The remote refused the push to {{branch}}. The changes are still pending; check that the branch accepts pushes from the app.",
-      "git_leftover_rebase_conflict": "Changes written to the working copy during an interrupted rebase conflict with {{branch}} in {{files}}. Nothing was pushed; the changes are kept in the working copy and in the stash commit {{snapshot}}. Resolve the conflict in the working copy, then push again."
+      "git_leftover_rebase_conflict": "Changes written to the working copy during an interrupted rebase conflict with {{branch}} in {{files}}. Nothing was pushed; the changes are kept in the working copy and in the stash commit {{snapshot}}. Resolve the conflict in the working copy, then push again.",
+      "git_clone_leftover_rebase_kept": "A change of an interrupted rebase is kept in the Git working copy under {{ref}}. Resolve it (then push) or discard it in the repository first: a new clone would delete it."
     },
     "removeTokenButton": "Remove saved token"
   },

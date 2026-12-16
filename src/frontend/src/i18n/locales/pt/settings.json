@@ -300,7 +300,8 @@
       "git_volume_sync_failed": "Não foi possível gravar {{path}} no volume. A mudança está no repositório e é enviada normalmente; verifique se o app pode gravar no volume (WRITE VOLUME).",
       "git_push_conflict": "O branch remoto {{branch}} tem alterações que entram em conflito com as alterações locais em {{files}}. Nada foi enviado e as alterações continuam pendentes. Resolva o conflito no repositório remoto e envie novamente.",
       "git_push_rejected": "O remoto recusou o envio para {{branch}}. As alterações continuam pendentes; verifique se o branch aceita envios do aplicativo.",
-      "git_leftover_rebase_conflict": "As alterações gravadas na cópia de trabalho durante um rebase interrompido entram em conflito com {{branch}} em {{files}}. Nada foi enviado; as alterações ficam guardadas na cópia de trabalho e no commit de stash {{snapshot}}. Resolva o conflito na cópia de trabalho e depois envie novamente."
+      "git_leftover_rebase_conflict": "As alterações gravadas na cópia de trabalho durante um rebase interrompido entram em conflito com {{branch}} em {{files}}. Nada foi enviado; as alterações ficam guardadas na cópia de trabalho e no commit de stash {{snapshot}}. Resolva o conflito na cópia de trabalho e depois envie novamente.",
+      "git_clone_leftover_rebase_kept": "Uma alteração de um rebase interrompido está guardada na cópia de trabalho do Git em {{ref}}. Resolva-a (e depois envie) ou descarte-a no repositório primeiro: um novo clone a excluiria."
     },
     "removeTokenButton": "Remover token salvo"
   },

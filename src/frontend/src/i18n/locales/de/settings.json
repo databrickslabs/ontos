@@ -293,7 +293,8 @@
       "git_volume_sync_failed": "{{path}} konnte nicht in das Volume geschrieben werden. Die Änderung ist im Repository und wird wie gewohnt gepusht; prüfen Sie, ob die App in das Volume schreiben darf (WRITE VOLUME).",
       "git_push_conflict": "Der Remote-Branch {{branch}} enthält Änderungen, die mit den lokalen Änderungen an {{files}} in Konflikt stehen. Es wurde nichts gepusht, die Änderungen sind weiterhin ausstehend. Lösen Sie den Konflikt im Remote-Repository und pushen Sie erneut.",
       "git_push_rejected": "Das Remote-Repository hat den Push nach {{branch}} abgelehnt. Die Änderungen sind weiterhin ausstehend; prüfen Sie, ob der Branch Pushes der App annimmt.",
-      "git_leftover_rebase_conflict": "Änderungen, die während eines unterbrochenen Rebase in die Arbeitskopie geschrieben wurden, stehen in {{files}} im Konflikt mit {{branch}}. Es wurde nichts gepusht; die Änderungen bleiben in der Arbeitskopie und im Stash-Commit {{snapshot}} erhalten. Lösen Sie den Konflikt in der Arbeitskopie und pushen Sie dann erneut."
+      "git_leftover_rebase_conflict": "Änderungen, die während eines unterbrochenen Rebase in die Arbeitskopie geschrieben wurden, stehen in {{files}} im Konflikt mit {{branch}}. Es wurde nichts gepusht; die Änderungen bleiben in der Arbeitskopie und im Stash-Commit {{snapshot}} erhalten. Lösen Sie den Konflikt in der Arbeitskopie und pushen Sie dann erneut.",
+      "git_clone_leftover_rebase_kept": "Eine Änderung aus einem unterbrochenen Rebase ist in der Git-Arbeitskopie unter {{ref}} aufbewahrt. Lösen Sie sie zuerst im Repository auf (und pushen Sie dann) oder verwerfen Sie sie: Ein neuer Klon würde sie löschen."
     },
     "removeTokenButton": "Gespeichertes Token entfernen"
   },

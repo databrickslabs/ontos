@@ -58,6 +58,35 @@ describe('GitSettings', () => {
       .toBeInTheDocument();
   });
 
+  it('translates a clone refused while a leftover-rebase change is kept', async () => {
+    respond({
+      '/api/settings': settings,
+      '/api/settings/git/status': {
+        body: { clone_status: 'not_cloned', pending_changes_count: 0, changed_files: [] },
+      },
+      '/api/settings/git/clone': {
+        ok: false,
+        body: {
+          detail: {
+            code: 'git_clone_leftover_rebase_kept',
+            message: 'A change of an interrupted rebase is kept ...',
+            params: { ref: 'stash@{0}' },
+          },
+        },
+      },
+    });
+
+    render(<GitSettings />);
+    fireEvent.click(await screen.findByRole('button', { name: /Clonar|Clone/ }));
+
+    await waitFor(() => expect(toast).toHaveBeenCalledWith(expect.objectContaining({
+      variant: 'destructive',
+      description: expect.stringContaining(
+        'Uma alteração de um rebase interrompido está guardada na cópia de trabalho do Git em stash@{0}',
+      ),
+    })));
+  });
+
   it('translates a coded clone error in the toast', async () => {
     respond({
       '/api/settings': settings,

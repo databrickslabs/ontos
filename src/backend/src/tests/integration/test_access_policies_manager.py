@@ -574,3 +574,29 @@ def test_business_role_lookup_matches_the_principal_exactly(db_session: Session)
     assert source.attributes(db_session, "%") == {"ontos:businessRole": []}
     assert source.attributes(db_session, "johnxdoe@x.com") == {"ontos:businessRole": [role.name]}
     assert source.attributes(db_session, "john.doe@x.com") == {"ontos:businessRole": [role.name]}
+
+
+def test_collection_refinements_are_validated_before_activation(mgr, db_session: Session):
+    bad_operand = _audience(mgr, db_session, name="Bad operand", refinement=[
+        {"leftOperand": "ontos:nope", "operator": "eq", "rightOperand": "Analyst"}])
+    _approve(mgr, db_session, KIND_AUDIENCE, bad_operand)
+    with pytest.raises(AccessPolicyError) as e:
+        mgr.change_status(db_session, KIND_AUDIENCE, bad_operand.id, "active", APPROVER)
+    assert e.value.status_code == 409 and "Unknown leftOperand 'ontos:nope'" in str(e.value)
+
+    bad_operator = _audience(mgr, db_session, name="Bad operator", refinement=[
+        {"leftOperand": "ontos:businessRole", "operator": "bogusop", "rightOperand": "Analyst"}])
+    _approve(mgr, db_session, KIND_AUDIENCE, bad_operator)
+    with pytest.raises(AccessPolicyError) as e:
+        mgr.change_status(db_session, KIND_AUDIENCE, bad_operator.id, "active", APPROVER)
+    assert "Unknown operator 'bogusop'" in str(e.value)
+
+    bad_asset = mgr.create(db_session, KIND_ASSET_COLLECTION, CollectionCreate(
+        name="Bad asset refinement", members=["uc:main"],
+        refinement=[{"leftOperand": "ontos:nope", "operator": "eq", "rightOperand": "x"}]), USER)
+    _approve(mgr, db_session, KIND_ASSET_COLLECTION, bad_asset)
+    with pytest.raises(AccessPolicyError):
+        mgr.change_status(db_session, KIND_ASSET_COLLECTION, bad_asset.id, "active", APPROVER)
+
+    good = _activate(mgr, db_session, KIND_AUDIENCE, _audience(mgr, db_session, name="Good"))
+    assert good.status == "active"

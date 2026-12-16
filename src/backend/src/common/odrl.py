@@ -524,6 +524,14 @@ def validate_policy(
     return issues
 
 
+def validate_refinement(refinement: Sequence[Dict[str, Any]], subject: str) -> List[Issue]:
+    """Validate an Audience (``party``) or Asset Collection (``asset``) refinement's constraints."""
+    issues: List[Issue] = []
+    for i, c in enumerate(refinement or []):
+        _validate_constraint(c, f"refinement[{i}]", issues, subject)
+    return issues
+
+
 # ------------------------------------------------------------------ evaluation
 
 @dataclass

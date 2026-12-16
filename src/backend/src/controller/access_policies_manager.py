@@ -490,7 +490,8 @@ class AccessPoliciesManager:
                 return ["An audience needs members or a refinement (an empty audience means everyone)"]
             if kind == KIND_ASSET_COLLECTION and not row.members and not row.refinement:
                 return ["An asset collection needs members or a refinement"]
-            return []
+            subject = "party" if kind == KIND_AUDIENCE else "asset"
+            return [i.message for i in odrl.validate_refinement(row.refinement or [], subject) if i.severity == "error"]
         problems = [i["message"] for i in self.validate_body(
             db, row.policy_type, row.conflict, row.inherit_from or [], row.body or {}) if i["severity"] == "error"]
         for ref_kind, prefix in ((KIND_AUDIENCE, odrl.AUDIENCE_IRI_PREFIX),

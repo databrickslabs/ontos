@@ -9,6 +9,7 @@
 import { screen, fireEvent, waitFor } from '@testing-library/react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { renderWithProviders } from '@/test/utils';
+import { pickLifecycleGroup } from '@/test/lifecycle-picker';
 import DataProductCreateDialog from './data-product-create-dialog';
 
 const mockGet = vi.fn();
@@ -78,9 +79,7 @@ describe('DataProductCreateDialog lifecycle', () => {
       <DataProductCreateDialog open onOpenChange={vi.fn()} onSuccess={vi.fn()} />,
     );
 
-    await waitFor(() => expect(selectWith('g-loop')).toBeDefined());
-    fireEvent.change(selectWith('g-loop')!, { target: { value: 'g-loop' } });
-    await waitFor(() => expect(selectWith('ideation')?.value).toBe('ideation'));
+    await pickLifecycleGroup(selectWith, 'g-loop', 'ideation');
     expect(Array.from(selectWith('ideation')!.options).map((o) => o.value).filter(Boolean))
       .toEqual(['ideation', 'needs_review']);
     fireEvent.change(screen.getByLabelText(/Product Name/), { target: { value: 'Orders' } });

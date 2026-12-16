@@ -51,6 +51,15 @@ _ALLOWED_V310 = {
     'timestamp': _DATE | {'timezone', 'defaultTimezone'},
     'time': _DATE | {'timezone', 'defaultTimezone'},
 }
+# ODCS v3.2.0 vector options (RFC-0042). A map (RFC-0030) has no logicalTypeOptions of its
+# own: its key/value definition is the property's `map` (stored as the option `map`).
+VECTOR_OPTIONS = frozenset(('dimensions', 'elementType', 'distanceMetric', 'embeddingModel',
+                            'embeddingModelVersion', 'normalized'))
+_ALLOWED_V320 = {
+    **_ALLOWED_V310,
+    'vector': VECTOR_OPTIONS,
+    'map': frozenset(),
+}
 
 
 def _int(v: Any) -> bool:
@@ -81,6 +90,11 @@ _OPTION_CHECKS = {
     'uniqueItems': lambda v: isinstance(v, bool),
     'minProperties': _int, 'maxProperties': _int,
     OBJECT_REQUIRED_KEY: lambda v: isinstance(v, list) and all(isinstance(i, str) for i in v),
+    # ODCS v3.2.0 vector (RFC-0042) and map (RFC-0030)
+    'dimensions': _int, 'elementType': _text, 'distanceMetric': _text,
+    'embeddingModel': _text, 'embeddingModelVersion': _text,
+    'normalized': lambda v: isinstance(v, bool),
+    'map': lambda v: isinstance(v, dict),
 }
 
 
@@ -107,7 +121,9 @@ def nests_type_options(api_version: Optional[str]) -> bool:
 
 
 def _allowed(logical_type: Optional[str], api_version: Optional[str]):
-    table = _ALLOWED_V302 if _spelled(api_version) < 'v3.1.0' else _ALLOWED_V310
+    version = _spelled(api_version)
+    table = (_ALLOWED_V302 if version < 'v3.1.0'
+             else _ALLOWED_V310 if version < 'v3.2.0' else _ALLOWED_V320)
     return table.get(logical_type or 'string')
 
 
@@ -115,6 +131,12 @@ _DATE_TYPES = frozenset(('date', 'timestamp', 'time'))
 _INTEGER_OPTIONS = frozenset(('minLength', 'maxLength', 'minItems', 'maxItems',
                               'minProperties', 'maxProperties'))
 _TEXT_OPTIONS = frozenset(('pattern', 'format', 'defaultTimezone'))
+# The enums of the ODCS v3.2.0 vector options
+_VECTOR_ENUMS = {
+    'elementType': frozenset((
+        'bfloat16', 'binary', 'float16', 'float32', 'float64', 'int8', 'uint8')),
+    'distanceMetric': frozenset(('cosine', 'dotProduct', 'euclidean', 'hamming', 'manhattan')),
+}
 # A number / integer `format` is an enum (bit width, Rust float / integer types)
 _NUMBER_FORMATS = {
     'number': frozenset(('f32', 'f64')),
@@ -132,8 +154,14 @@ def _fits(key: str, value: Any, logical_type: Optional[str], api_version: Option
         return value in _NUMBER_FORMATS[logical_type]
     if key in _TEXT_OPTIONS:
         return _text(value)
-    if key in ('uniqueItems', 'timezone'):  # timezone: a boolean on timestamp / time
+    if key in ('uniqueItems', 'timezone', 'normalized'):  # timezone: a boolean on timestamp / time
         return isinstance(value, bool)
+    if key == 'dimensions':  # a vector's length: a positive integer
+        return _int(value) and value >= 1
+    if key in _VECTOR_ENUMS:
+        return value in _VECTOR_ENUMS[key]
+    if key in ('embeddingModel', 'embeddingModelVersion'):
+        return _text(value)
     if key == 'required':
         return isinstance(value, list) and all(isinstance(i, str) for i in value)
     date_like = logical_type in _DATE_TYPES
@@ -181,6 +209,8 @@ def read_type_options(prop: Dict[str, Any]) -> Dict[str, Any]:
         if 'required' in options:
             # an object's required property names; `required` is the column's flag
             options[OBJECT_REQUIRED_KEY] = options.pop('required')
+    if isinstance(prop.get('map'), dict):  # ODCS v3.2.0: a map's key/value definition
+        options['map'] = prop['map']
     items = prop.get('items')
     if isinstance(items, dict) and isinstance(items.get('logicalType'), str):
         options['itemType'] = items['logicalType']

@@ -692,11 +692,6 @@ def test_a_draft_port_is_picked_up_when_it_is_published(db_session: Session):
     assert access_agreements.on_product_ports_changed(db_session, dp.id, ADMIN) == []  # idempotent
 
 
-def _timeline(db, entity_id):
-    from src.db_models.comments import CommentDb
-    return [c.comment for c in db.query(CommentDb).filter(CommentDb.entity_id == entity_id).all()]
-
-
 def _admin_notes(db):
     from src.db_models.notifications import NotificationDb
     return db.query(NotificationDb).filter(NotificationDb.recipient == "Admin").all()

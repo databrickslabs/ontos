@@ -421,13 +421,11 @@ class DataContractRepository(CRUDBase[DataContractDb, Dict[str, Any], Union[Dict
         logger.debug(f"Fetching personal drafts for user {current_user}")
         if not current_user and not caller_email:
             return []  # no caller: not ``draft_owner_id IS NULL``
-        if caller_email is None:
-            owner = self.model.draft_owner_id == current_user
-        else:
-            identities = caller_identities(current_user, caller_email)
-            if not identities:
-                return []
-            owner = draft_owner_clause(self.model.draft_owner_id, identities)
+        # Trimmed and case-insensitive, with or without the email
+        identities = caller_identities(current_user, caller_email)
+        if not identities:
+            return []
+        owner = draft_owner_clause(self.model.draft_owner_id, identities)
         try:
             return (
                 db.query(self.model)

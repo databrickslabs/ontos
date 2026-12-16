@@ -363,3 +363,31 @@ def test_contracts_and_products_share_one_draft_owner_helper():
     assert data_products_repository.draft_owner_clause is version_visibility.draft_owner_clause
     assert not hasattr(data_contracts_manager.DataContractsManager, "_owns_draft")
     assert not hasattr(data_contracts_manager.DataContractsManager, "_caller_identities")
+
+
+# --- Isaac review of the development merge -------------------------------------
+
+def test_the_system_stamp_is_no_creator(manager, db_session):
+    """``created_by='system'`` (a contract created without a user) opens it to nobody."""
+    row = _contract(db_session, status="proposed", created_by="system")
+    assert not _can_read(manager, db_session, row, email="system", username="System")
+    assert not DataContractsManager._creator_reads(row, {"system"})
+
+
+def test_my_drafts_without_an_email_matches_trimmed_and_case_insensitive(db_session):
+    from src.repositories.data_contracts_repository import data_contract_repo
+
+    row = _contract(db_session, status="draft", draft_owner="  Me@Example.COM ")
+    mine = data_contract_repo.get_user_personal_drafts(db_session, current_user=ME)
+    assert row.id in {c.id for c in mine}
+
+
+def test_a_row_without_a_draft_stamp_needs_no_lifecycle_lookup(manager, db_session, monkeypatch):
+    from src.controller import data_contracts_manager as dcm
+
+    def _boom(*args, **kwargs):
+        raise AssertionError("lifecycle lookup for an unstamped row")
+
+    monkeypatch.setattr(dcm.lifecycle_service, "first_stage_of_row", _boom)
+    row = _contract(db_session, status="draft")
+    assert not DataContractsManager._is_others_personal_draft(row, {ME})

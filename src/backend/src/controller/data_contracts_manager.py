@@ -71,6 +71,7 @@ from src.common.entity_kind import classify_import_entity, describe_import_entit
 from src.common.api_errors import CodedValueError
 from src.common.lifecycle_status import check_status_unchanged
 from src.common.version_visibility import caller_identities, owns_draft
+
 from src.controller.lifecycle_service import lifecycle_service
 from src.models.data_contracts import (
     ColumnDefinition,
@@ -180,6 +181,9 @@ from src.common.odcs_api_version import (
 from src.controller.access_grants_manager import OVERRIDE_SELF_APPROVAL
 
 logger = get_logger(__name__)
+
+# ``created_by`` stamps that name no user (a contract created without a caller)
+_SENTINEL_CREATORS = frozenset({"system"})
 
 # Warning code for a deploy decision sent with execute_deployment (see
 # handle_deploy_response)
@@ -5948,7 +5952,7 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
         if not draft:
             raise ValueError("Draft not found")
         
-        # Verify user is the draft owner, by username or email (_owns_draft)
+        # Verify user is the draft owner, by username or email (owns_draft)
         if not owns_draft(draft, caller_identities(caller_email, current_user)):
             raise PermissionError("Only the draft owner can commit this draft")
         
@@ -6089,7 +6093,7 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
         if not draft:
             raise ValueError("Draft not found")
         
-        # Verify user is the draft owner, by username or email (_owns_draft)
+        # Verify user is the draft owner, by username or email (owns_draft)
         if not owns_draft(draft, caller_identities(caller_email, current_user)):
             raise PermissionError("Only the draft owner can discard this draft")
         
@@ -6197,7 +6201,7 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
             user_email: Caller email (for personal-draft visibility).
             is_admin: If True, bypasses the personal-draft filter.
             user_username: Caller username; a draft owned by it or by
-                ``user_email`` is the caller's (:meth:`_owns_draft`).
+                ``user_email`` is the caller's (:func:`owns_draft`).
 
         Returns:
             List of DataContractDb objects ordered by created_at DESC.
@@ -7719,7 +7723,7 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
         scope), so elevation comes from ownership and authorship:
 
           * caller is the ``draft_owner_id`` of any row in the family
-            (by username or email, see :meth:`_owns_draft`)
+            (by username or email, see :func:`owns_draft`)
           * caller is a member of the ``owner_team_id`` of any row
 
         Admins skip this check at the call site; we never need to compute
@@ -7762,12 +7766,14 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
         in every stage, also after the draft stamp is cleared on leaving draft
         (#1941). A contract with an owning team follows the team rule only.
         """
-        created_by = getattr(contract, "created_by", None)
+        created_by = str(getattr(contract, "created_by", None) or "").strip().lower()
         return bool(
             identities
             and not getattr(contract, "owner_team_id", None)
             and created_by
-            and str(created_by).strip().lower() in identities
+            # ``system`` is the stamp of a contract created without a user
+            and created_by not in _SENTINEL_CREATORS
+            and created_by in identities
         )
 
     @classmethod
@@ -7801,17 +7807,18 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
         """Whether ``contract`` is another user's personal draft (tier 1, PRD #442).
 
         A personal draft is a row in ``draft`` status with a ``draft_owner_id``;
-        only its owner reads it (by username or email, :meth:`_owns_draft`),
+        only its owner reads it (by username or email, :func:`owns_draft`),
         even inside an elevated family. The owner stamp
         doesn't hide a row in any other status: an active or deprecated contract
         that still carries it is published, and readable by everyone.
         """
         # The first stage of its lifecycle (``draft`` by default), as the SQL
         # filter ``not_others_personal_draft`` judges it
-        return (
-            lifecycle_service.first_stage_of_row(contract, 'data_contract')
-            and bool(contract.draft_owner_id)
+        # The stamp first: most rows have none, and need no lifecycle lookup
+        return bool(
+            contract.draft_owner_id
             and not owns_draft(contract, identities)
+            and lifecycle_service.first_stage_of_row(contract, 'data_contract')
         )
 
     def readable_contracts(

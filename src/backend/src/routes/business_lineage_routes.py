@@ -59,19 +59,20 @@ def build_lineage_access(request: Request, db, current_user, contracts_admin: bo
     for its version family (draft owner or owning-team member of any version),
     or when the caller created it and no team owns it. Both fail closed.
     """
-    from src.common.version_visibility import is_admin_only_status, is_visible_consumer
+    from src.common.version_visibility import (
+        caller_identities,
+        is_admin_only_status,
+        is_visible_consumer,
+        owns_draft,
+    )
+    from src.controller.data_contracts_manager import DataContractsManager
     from src.controller.lifecycle_service import lifecycle_service
     from src.db_models.data_contracts import DataContractDb
     from src.routes.data_product_routes import _caller_can_read_product
 
     groups = list(getattr(current_user, "groups", None) or [])
     email = getattr(current_user, "email", None)
-    # Trimmed and lower-cased, as ``DataContractsManager._caller_identities``
-    identities = {
-        str(v).strip().lower()
-        for v in (getattr(current_user, "username", None), email)
-        if v and str(v).strip()
-    }
+    identities = caller_identities(getattr(current_user, "username", None), email)
     team_ids: list = []  # resolved lazily, once per request
 
     def caller_team_ids() -> set:
@@ -91,10 +92,9 @@ def build_lineage_access(request: Request, db, current_user, contracts_admin: bo
     def can_read_contract(row) -> bool:
         if contracts_admin:
             return True
-        owner = getattr(row, "draft_owner_id", None)
         if (
-            owner
-            and str(owner).strip().lower() not in identities
+            getattr(row, "draft_owner_id", None)
+            and not owns_draft(row, identities)
             and lifecycle_service.first_stage_of_row(row, "data_contract", db)
         ):
             # Someone else's personal draft (#1372): the stamp hides a row in
@@ -104,13 +104,8 @@ def build_lineage_access(request: Request, db, current_user, contracts_admin: bo
             return False
         if not is_admin_only_status(row) and is_visible_consumer(row):
             return True
-        created_by = getattr(row, "created_by", None)
-        if (
-            not getattr(row, "owner_team_id", None)
-            and created_by
-            and str(created_by).strip().lower() in identities
-        ):
-            # Its creator, when no team owns it (``DataContractsManager._creator_reads``)
+        if DataContractsManager._creator_reads(row, identities):
+            # Its creator, when no team owns it
             return True
         family_id = row.version_family_id or row.id
         family = db.query(DataContractDb).filter(

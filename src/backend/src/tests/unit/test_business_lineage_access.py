@@ -182,3 +182,25 @@ def test_a_padded_draft_stamp_is_the_callers_as_in_the_manager(db_session, no_te
     """Trimmed as ``DataContractsManager._owns_draft`` does (Isaac review)."""
     row = _contract(db_session, status="draft", draft_owner=f"  {ME.upper()} ")
     assert _access(db_session).can_read_contract(row)
+
+
+def test_lineage_and_the_manager_share_the_creator_rule(db_session, no_teams, monkeypatch):
+    """Lineage asks ``DataContractsManager._creator_reads``: no second copy of the rule."""
+    from src.controller.data_contracts_manager import DataContractsManager
+
+    calls = []
+    real = DataContractsManager._creator_reads
+
+    def _spy(row, identities):
+        calls.append(identities)
+        return real(row, identities)
+
+    monkeypatch.setattr(DataContractsManager, "_creator_reads", staticmethod(_spy))
+    row = _contract(db_session, status="proposed", created_by="me@example.com")
+    assert _access(db_session).can_read_contract(row)
+    assert calls == [{"me@example.com"}]
+
+
+def test_the_system_stamp_opens_no_lineage_contract(db_session, no_teams):
+    row = _contract(db_session, status="proposed", created_by="system")
+    assert not _access(db_session, user=_user(email="system")).can_read_contract(row)

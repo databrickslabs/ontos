@@ -299,7 +299,8 @@
       "git_volume_invalid": "A configuração de volume \"{{value}}\" não indica um volume do Unity Catalog. Use /Volumes/<catalog>/<schema>/<volume>, <catalog>.<schema>.<volume> ou o nome de um volume com o catálogo e o schema definidos nas configurações gerais.",
       "git_volume_sync_failed": "Não foi possível gravar {{path}} no volume. A mudança está no repositório e é enviada normalmente; verifique se o app pode gravar no volume (WRITE VOLUME).",
       "git_push_conflict": "O branch remoto {{branch}} tem alterações que entram em conflito com as alterações locais em {{files}}. Nada foi enviado e as alterações continuam pendentes. Resolva o conflito no repositório remoto e envie novamente.",
-      "git_push_rejected": "O remoto recusou o envio para {{branch}}. As alterações continuam pendentes; verifique se o branch aceita envios do aplicativo."
+      "git_push_rejected": "O remoto recusou o envio para {{branch}}. As alterações continuam pendentes; verifique se o branch aceita envios do aplicativo.",
+      "git_leftover_rebase_conflict": "As alterações gravadas na cópia de trabalho durante um rebase interrompido entram em conflito com {{branch}} em {{files}}. Nada foi enviado; as alterações ficam guardadas na cópia de trabalho e no commit de stash {{snapshot}}. Resolva o conflito na cópia de trabalho e depois envie novamente."
     },
     "removeTokenButton": "Remover token salvo"
   },
@@ -1746,7 +1747,9 @@
       "notification_recipient_name_taken": "Já existe um destinatário com este nome",
       "notification_recipient_name_invalid": "O nome não pode estar vazio nem conter vírgulas, aspas ou caracteres de controlo",
       "notification_recipient_target_invalid": "'{{target}}' não pode ser um destino: os destinos são e-mails, grupos, funções ou os proprietários da entidade",
-      "notification_recipient_role_unknown": "A função da aplicação '{{role}}' não existe"
+      "notification_recipient_role_unknown": "A função da aplicação '{{role}}' não existe",
+      "notification_recipient_in_use": "'{{recipient}}' é referenciado por políticas de conformidade ({{policyNames}}), por isso não pode ser excluído. Altere primeiro essas políticas.",
+      "notification_recipient_rename_failed": "A política '{{policy}}' referencia este destinatário, mas não pode ser atualizada para o novo nome. Corrija ou altere primeiro essa política."
     }
   }
 }

@@ -292,7 +292,8 @@
       "git_volume_invalid": "Die Volume-Einstellung „{{value}}“ bezeichnet kein Unity-Catalog-Volume. Verwenden Sie /Volumes/<catalog>/<schema>/<volume>, <catalog>.<schema>.<volume> oder einen Volume-Namen mit Katalog und Schema aus den allgemeinen Einstellungen.",
       "git_volume_sync_failed": "{{path}} konnte nicht in das Volume geschrieben werden. Die Änderung ist im Repository und wird wie gewohnt gepusht; prüfen Sie, ob die App in das Volume schreiben darf (WRITE VOLUME).",
       "git_push_conflict": "Der Remote-Branch {{branch}} enthält Änderungen, die mit den lokalen Änderungen an {{files}} in Konflikt stehen. Es wurde nichts gepusht, die Änderungen sind weiterhin ausstehend. Lösen Sie den Konflikt im Remote-Repository und pushen Sie erneut.",
-      "git_push_rejected": "Das Remote-Repository hat den Push nach {{branch}} abgelehnt. Die Änderungen sind weiterhin ausstehend; prüfen Sie, ob der Branch Pushes der App annimmt."
+      "git_push_rejected": "Das Remote-Repository hat den Push nach {{branch}} abgelehnt. Die Änderungen sind weiterhin ausstehend; prüfen Sie, ob der Branch Pushes der App annimmt.",
+      "git_leftover_rebase_conflict": "Änderungen, die während eines unterbrochenen Rebase in die Arbeitskopie geschrieben wurden, stehen in {{files}} im Konflikt mit {{branch}}. Es wurde nichts gepusht; die Änderungen bleiben in der Arbeitskopie und im Stash-Commit {{snapshot}} erhalten. Lösen Sie den Konflikt in der Arbeitskopie und pushen Sie dann erneut."
     },
     "removeTokenButton": "Gespeichertes Token entfernen"
   },
@@ -1728,7 +1729,9 @@
       "notification_recipient_name_taken": "Ein Empfänger mit diesem Namen existiert bereits",
       "notification_recipient_name_invalid": "Der Name darf nicht leer sein und keine Kommas, Anführungszeichen oder Steuerzeichen enthalten",
       "notification_recipient_target_invalid": "'{{target}}' kann kein Ziel sein: Ziele sind E-Mails, Gruppen, Rollen oder die Besitzer der Entität",
-      "notification_recipient_role_unknown": "App-Rolle '{{role}}' existiert nicht"
+      "notification_recipient_role_unknown": "App-Rolle '{{role}}' existiert nicht",
+      "notification_recipient_in_use": "'{{recipient}}' wird von Compliance-Richtlinien genannt ({{policyNames}}), daher kann er nicht gelöscht werden. Ändern Sie zuerst diese Richtlinien.",
+      "notification_recipient_rename_failed": "Die Richtlinie '{{policy}}' nennt diesen Empfänger, kann aber nicht auf den neuen Namen umgestellt werden. Korrigieren oder ändern Sie zuerst diese Richtlinie."
     }
   }
 }

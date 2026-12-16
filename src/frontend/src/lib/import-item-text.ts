@@ -35,6 +35,7 @@ const ITEM_CODES = new Set([
   'entity_not_mapping',
   'file_unparseable',
   'file_not_utf8',
+  'odcs_fields_not_exported',
 ]);
 
 /**
@@ -111,7 +112,7 @@ export function importItemLine(item: ImportItemResult, t: TFunction): string {
 function noteLine(item: ImportItemResult, t: TFunction): string {
   const name = itemName(item);
   const notes = item.notes ?? [];
-  if (notes.length && item.code && IMPORT_CODES.has(item.code)) {
+  if (notes.length && item.code && (IMPORT_CODES.has(item.code) || ITEM_CODES.has(item.code))) {
     // Several notes: each one translated on its own (the message joins their English texts)
     const texts = [{ code: item.code, params: item.params, message: null }, ...notes]
       .map((note) => noteText(note, t))
@@ -131,7 +132,9 @@ function noteLine(item: ImportItemResult, t: TFunction): string {
     return `• ${name}: ${t(statusKey, { ...(item.params ?? {}), defaultValue: fallback })}`;
   }
   const itemKey = itemCodeKey(item);
-  if (itemKey) return `• ${name}: ${t(itemKey, { defaultValue: fallback })}`;
+  if (itemKey) {
+    return `• ${name}: ${t(itemKey, { ...(item.params ?? {}), defaultValue: fallback })}`;
+  }
   const text = item.code && IMPORT_CODES.has(item.code)
     ? t(`common:deprecation.import.${item.code}`, {
       ...(item.params ?? {}), defaultValue: fallback,
@@ -143,6 +146,11 @@ function noteLine(item: ImportItemResult, t: TFunction): string {
 type ImportNote = NonNullable<ImportItemResult['notes']>[number];
 
 function noteText(note: ImportNote, t: TFunction): string | null {
+  if (note.code && ITEM_CODES.has(note.code)) {
+    return t(`common:importItem.${note.code}`, {
+      ...(note.params ?? {}), defaultValue: note.message ?? '',
+    });
+  }
   if (note.code && IMPORT_CODES.has(note.code)) {
     return t(`common:deprecation.import.${note.code}`, {
       ...(note.params ?? {}), defaultValue: note.message ?? '',

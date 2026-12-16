@@ -18,6 +18,7 @@ from src.controller.entity_data_cleanup import remove_entity_data
 from src.common.timestamps import utc_now
 from src.common.api_errors import CodedValueError, VersioningRequiredError
 from src.common.notification_i18n import notification_i18n_data
+from src.common.product_read_rule import caller_identities, owns_draft
 
 SOURCE_ID_PROPERTY = "sourceId"
 # Reserved id round-trip keys (#853). ontosOriginalId folds in the legacy sourceId
@@ -737,6 +738,7 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
         caller_team_ids: Optional[List[str]] = None,
         caller_project_ids: Optional[List[str]] = None,
         include_history: bool = False,
+        caller_username: Optional[str] = None,
     ) -> List[DataProductApi]:
         """List ODPS v1.0.0 data products.
 
@@ -758,6 +760,8 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
             project_id: Optional project ID to filter by (ignored if is_admin=True)
             is_admin: If True, return all products regardless of scope
             caller_email: Caller email — matched against ``draft_owner_id``
+            caller_username: Caller username — matched with the email against
+                ``draft_owner_id``, trimmed and case-insensitive
             caller_team_ids: Caller team memberships — matched against ``owner_team_id``
             caller_project_ids: Caller's accessible projects — matched against ``project_id``
 
@@ -772,6 +776,7 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
                 caller_email=caller_email,
                 caller_team_ids=caller_team_ids,
                 caller_project_ids=caller_project_ids,
+                caller_username=caller_username,
             )
 
             # Role-aware visibility collapse (PRD #442). Elevation for
@@ -793,11 +798,12 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
             if not is_admin:
                 team_set = set(caller_team_ids or [])
                 project_set = set(caller_project_ids or [])
+                identities = caller_identities(caller_email, caller_username)
                 for p in products_db:
                     fid = getattr(p, "version_family_id", None) or p.id
                     if fid in elevated_families:
                         continue
-                    if caller_email and p.draft_owner_id == caller_email:
+                    if owns_draft(p, identities):
                         elevated_families.add(fid)
                         continue
                     if p.owner_team_id and p.owner_team_id in team_set:
@@ -1116,6 +1122,7 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
         db: Optional[Session] = None,
         caller_team_ids: Optional[List[str]] = None,
         is_feature_admin: bool = False,
+        user_username: Optional[str] = None,
     ) -> None:
         """Raise ``PermissionError`` unless the caller may edit ``product_db``.
 
@@ -1161,11 +1168,11 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
             if product_db.owner_team_id in caller_team_ids:
                 authorized = True
 
-        # 3. Creator / single-user ownership (drafts AND non-drafts).
-        #    Case-insensitive email match — emails are not case-sensitive.
-        if not authorized and product_db.draft_owner_id and user_email:
-            if product_db.draft_owner_id.lower() == user_email.lower():
-                authorized = True
+        # 3. Creator / single-user ownership (drafts AND non-drafts): the
+        #    email or the username, trimmed and case-insensitive (the routes
+        #    stamp the username, the assistant tools the email).
+        if not authorized and owns_draft(product_db, caller_identities(user_email, user_username)):
+            authorized = True
 
         if not authorized:
             logger.warning(
@@ -1191,6 +1198,7 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
         is_feature_admin: bool = False,
         force_update: bool = False,
         user_is_admin: bool = False,
+        user_username: Optional[str] = None,
     ) -> Optional[DataProductApi]:
         """
         Update a data product with ownership-scope authorization.
@@ -1204,7 +1212,7 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
           2. Team ownership — ``existing_product_db.owner_team_id`` is in the
              caller's ``caller_team_ids``.
           3. Creator / single-user ownership — ``existing_product_db.draft_owner_id``
-             matches ``user_email``. This serves drafts AND non-drafts: a user
+             matches ``user_email`` or ``user_username``. This serves drafts AND non-drafts: a user
              who created a product and never assigned it to a team still owns
              it.
 
@@ -1252,6 +1260,7 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
                 db=db_session,
                 caller_team_ids=caller_team_ids,
                 is_feature_admin=is_feature_admin,
+                user_username=user_username,
             )
 
             # Perform update (validation happens inside update_product)
@@ -2881,6 +2890,7 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
         *,
         user_email: Optional[str] = None,
         is_admin: bool = False,
+        user_username: Optional[str] = None,
     ) -> List["DataProductDb"]:
         """Get every visible version of a product's family, newest first.
 
@@ -2892,6 +2902,8 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
             product_id: Any product ID in the family.
             user_email: Caller email (personal-draft owner check).
             is_admin: If True, bypasses the personal-draft filter.
+            user_username: Caller username; with the email, a draft owned by
+                either (trimmed, case-insensitive) is the caller's.
 
         Returns:
             List of DataProductDb rows ordered by created_at DESC.
@@ -2908,6 +2920,7 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
             family_id=family_id,
             user_email=user_email,
             is_admin=is_admin,
+            user_identities=caller_identities(user_email, user_username),
         )
 
     # ==================== Versioned Editing Methods ====================
@@ -3277,7 +3290,8 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
         draft_id: str,
         new_version: str,
         change_summary: str,
-        current_user: str
+        current_user: str,
+        caller_email: Optional[str] = None,
     ) -> DataProductApi:
         """Commit a personal draft to team/project visibility (tier 2).
         
@@ -3291,6 +3305,8 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
             new_version: Final version string (e.g., "1.1.0")
             change_summary: Summary of changes made
             current_user: Username committing the draft
+            caller_email: The same user's email; a draft stamped with either
+                (trimmed, case-insensitive) is theirs
             
         Returns:
             The committed product
@@ -3308,7 +3324,7 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
         draft = data_product_repo.get(db, id=draft_id)
         if not draft:
             raise ValueError("Draft product not found")
-        if draft.draft_owner_id != current_user:
+        if not owns_draft(draft, caller_identities(current_user, caller_email)):
             raise PermissionError("Not owner of this draft")
         
         try:
@@ -3335,7 +3351,8 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
         self,
         db: Session,
         draft_id: str,
-        current_user: str
+        current_user: str,
+        caller_email: Optional[str] = None,
     ) -> bool:
         """Discard (delete) a personal draft.
         
@@ -3343,6 +3360,8 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
             db: Database session
             draft_id: ID of the personal draft to discard
             current_user: Username discarding the draft
+            caller_email: The same user's email; a draft stamped with either
+                (trimmed, case-insensitive) is theirs
             
         Returns:
             True if successfully discarded
@@ -3354,7 +3373,7 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
         draft = data_product_repo.get(db, id=draft_id)
         if not draft:
             raise ValueError("Draft product not found")
-        if draft.draft_owner_id != current_user:
+        if not owns_draft(draft, caller_identities(current_user, caller_email)):
             raise PermissionError("Not owner of this draft")
         
         try:

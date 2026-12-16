@@ -82,6 +82,7 @@ async def resolve_tool_caller(
                          auth_path, exc_info=True)
     return ToolCaller(
         email=user.email,
+        username=getattr(user, "username", None),
         auth_path=auth_path,
         groups=groups,
         permissions=permissions,

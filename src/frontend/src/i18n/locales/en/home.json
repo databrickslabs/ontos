@@ -251,7 +251,8 @@
       "actions": "Actions"
     },
     "approveDenyRequest": "Approve/Deny request",
-    "approveDenyWorkflow": "Approve/Deny workflow request"
+    "approveDenyWorkflow": "Approve/Deny workflow request",
+    "reviewButton": "Review"
   },
   "marketplace": {
     "welcome": "Hello",

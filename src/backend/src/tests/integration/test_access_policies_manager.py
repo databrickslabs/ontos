@@ -177,6 +177,16 @@ def test_referenced_audience_cannot_be_deleted_or_retired(mgr, db_session: Sessi
     assert len(used) == 1
 
 
+def test_draft_policy_and_unreferenced_audience_delete(mgr, db_session: Session):
+    # The shared delete cleanup (#1988) runs for the other kinds; access policies still delete cleanly.
+    p = _policy(mgr, db_session, {"permission": [{"assignee": "everyone", "target": "uc:main", "action": "read"}]})
+    aud = _audience(mgr, db_session)
+    mgr.delete(db_session, KIND_POLICY, p.id, USER)
+    mgr.delete(db_session, KIND_AUDIENCE, aud.id, USER)
+    assert mgr.get(db_session, KIND_POLICY, p.id) is None
+    assert mgr.get(db_session, KIND_AUDIENCE, aud.id) is None
+
+
 def test_jsonld_export_import_round_trip(mgr, db_session: Session):
     p = _policy(mgr, db_session, {"permission": [{"assignee": "everyone",
         "target": "uc:main.sales", "action": "read",

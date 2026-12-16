@@ -1285,7 +1285,8 @@
     "contractSuffix": " , contrato {{id}}",
     "working": "Processando…",
     "errors": {
-      "createFailed": "Falha ao criar"
+      "createFailed": "Falha ao criar",
+      "bootstrapFailed": "Falha ao carregar o catálogo e o esquema padrão"
     }
   },
   "versioning": {
@@ -1409,7 +1410,11 @@
     "summaryPlaceholder": "Descreva o que mudou nesta versão...",
     "summaryHint": "Este resumo ajudará sua equipe a entender o que mudou.",
     "committing": "Confirmando...",
-    "commitVersionButton": "Confirmar Versão {{version}}"
+    "commitVersionButton": "Confirmar Versão {{version}}",
+    "errors": {
+      "newVersionRequired": "É necessária uma versão para confirmar o rascunho.",
+      "changeSummaryRequired": "É necessário um resumo das alterações para confirmar o rascunho."
+    }
   },
   "diff": {
     "analyzeError": "Falha ao analisar alterações do contrato",

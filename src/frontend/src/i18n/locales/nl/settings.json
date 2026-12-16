@@ -288,6 +288,16 @@
     "pullButton": "Pullen",
     "syncAllButton": "Alles synchroniseren",
     "syncAllHint": "Alle governance-records naar de werkkopie schrijven en verweesde bestanden verwijderen",
+    "syncItems": {
+      "git_sync_read_failed": "De {{entity_type}}-records konden niet worden gelezen; hun bestanden in {{file}}/ blijven ongewijzigd.",
+      "git_sync_serialize_failed": "{{entity_type}} {{entity_id}} kon niet naar YAML worden omgezet; het bestand in {{file}}/ blijft ongewijzigd.",
+      "delivery_git_filename_taken": "{{file}} is al in gebruik door een ander record of door een bestand dat de app niet heeft geschreven; {{entity_type}} {{entity_id}} is niet geschreven.",
+      "delivery_git_write_failed": "{{file}} kon niet worden geschreven ({{entity_type}} {{entity_id}}).",
+      "delivery_git_delete_failed": "Het verweesde bestand {{file}} kon niet worden verwijderd.",
+      "git_sync_unknown_files_left": "{{count}} bestand(en) zonder record zijn niet door de app geschreven en blijven ongewijzigd: {{files}}",
+      "git_sync_no_records_files_kept": "Er zijn geen {{entity_type}}-records gevonden; hun bestanden blijven ongewijzigd.",
+      "more": "…en nog {{count}}"
+    },
     "pushButton": "Pushen",
     "repoStatus": "Repositorystatus",
     "saveButton": "Instellingen Opslaan",
@@ -310,7 +320,8 @@
       "git_sync_unavailable": "Kloon de Git-repository voordat u synchroniseert.",
       "git_push_conflict": "De externe branch {{branch}} bevat wijzigingen die conflicteren met de lokale wijzigingen in {{files}}. Er is niets gepusht en de wijzigingen staan nog open. Los het conflict op in de externe repository en push daarna opnieuw.",
       "git_push_rejected": "De externe repository heeft de push naar {{branch}} geweigerd. De wijzigingen staan nog open; controleer of de branch pushes van de app accepteert.",
-      "git_leftover_rebase_conflict": "Wijzigingen die tijdens een onderbroken rebase in de werkkopie zijn geschreven, conflicteren met {{branch}} in {{files}}. Er is niets gepusht; de wijzigingen blijven bewaard in de werkkopie en in de stash-commit {{snapshot}}. Los het conflict op in de werkkopie en push daarna opnieuw."
+      "git_leftover_rebase_conflict": "Wijzigingen die tijdens een onderbroken rebase in de werkkopie zijn geschreven, conflicteren met {{branch}} in {{files}}. Er is niets gepusht; de wijzigingen blijven bewaard in de werkkopie en in de stash-commit {{snapshot}}. Los het conflict op in de werkkopie en push daarna opnieuw.",
+      "git_sync_failed": "Alles synchroniseren is mislukt. Er is niets gecommit; controleer de app-logs en probeer het opnieuw."
     },
     "removeTokenButton": "Opgeslagen token verwijderen"
   },

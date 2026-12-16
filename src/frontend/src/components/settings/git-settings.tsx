@@ -48,6 +48,31 @@ interface GitStatus {
   volume_sync_error_params?: Record<string, unknown> | null;
 }
 
+/** A coded line of a Sync All: a failed record, or what it left alone. */
+interface SyncItem {
+  code: string;
+  params?: Record<string, unknown>;
+}
+
+/** The answer of `POST /api/settings/git/sync`. */
+interface SyncAllResult {
+  written: number;
+  unchanged: number;
+  deleted: number;
+  errors: number;
+  unknown?: number;
+  error_details?: Array<{
+    code: string;
+    entity_type?: string | null;
+    entity_id?: string | null;
+    file?: string | null;
+  }>;
+  notices?: SyncItem[];
+}
+
+// The failed records and notices listed in the Sync All toast; the rest are counted
+const SYNC_ITEMS_SHOWN = 5;
+
 /** A clone error as the backend sends it: a string, or `{code, message, params}`. */
 type GitErrorDetail = string | { code?: string; message?: string; params?: Record<string, unknown> };
 
@@ -95,6 +120,34 @@ export default function GitSettings() {
     if (!detail) return fallback;
     if (typeof detail === 'string') return detail;
     return gitErrorText(detail.code, detail.params, detail.message || fallback);
+  };
+
+  // The failed records and the coded notices of a Sync All, translated, at most
+  // SYNC_ITEMS_SHOWN of them
+  const syncItemLines = (data: SyncAllResult): string[] => {
+    const coded: SyncItem[] = [
+      ...(data.error_details ?? []).map((item) => ({
+        code: item.code,
+        params: {
+          entity_type: item.entity_type ?? '',
+          entity_id: item.entity_id ?? '',
+          file: item.file ?? '',
+        },
+      })),
+      ...(data.notices ?? []),
+    ];
+    const lines = coded.slice(0, SYNC_ITEMS_SHOWN).map(({ code, params }) =>
+      t(`settings:git.syncItems.${code}`, {
+        ...(params || {}),
+        defaultValue: code,
+      }),
+    );
+    if (coded.length > SYNC_ITEMS_SHOWN) {
+      lines.push(t('settings:git.syncItems.more', '…and {{count}} more', {
+        count: coded.length - SYNC_ITEMS_SHOWN,
+      }));
+    }
+    return lines;
   };
 
   // Fetch Git status
@@ -263,20 +316,29 @@ export default function GitSettings() {
       if (!response.ok) {
         throw new Error(detailText(data.detail, 'Failed to sync'));
       }
+      const summary = t(
+        'settings:git.messages.syncSummary',
+        '{{written}} written, {{unchanged}} unchanged, {{deleted}} orphaned deleted, {{errors}} failed',
+        {
+          written: data.written,
+          unchanged: data.unchanged,
+          deleted: data.deleted,
+          errors: data.errors,
+        },
+      );
+      const items = syncItemLines(data);
       toast({
         title: data.errors > 0
           ? t('settings:git.messages.syncPartial', 'Sync finished with errors')
           : t('settings:git.messages.syncSuccess', 'Sync complete'),
-        description: t(
-          'settings:git.messages.syncSummary',
-          '{{written}} written, {{unchanged}} unchanged, {{deleted}} orphaned deleted, {{errors}} failed',
-          {
-            written: data.written,
-            unchanged: data.unchanged,
-            deleted: data.deleted,
-            errors: data.errors,
-          },
-        ),
+        description: items.length ? (
+          <div className="space-y-1">
+            <p>{summary}</p>
+            <ul className="list-disc pl-4 space-y-0.5" data-testid="git-sync-items">
+              {items.map((line, index) => <li key={index}>{line}</li>)}
+            </ul>
+          </div>
+        ) : summary,
         variant: data.errors > 0 ? 'destructive' : undefined,
       });
       await fetchStatus();

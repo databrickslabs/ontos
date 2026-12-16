@@ -16,7 +16,8 @@ from src.controller.delivery_service import DeliveryService
 def _odps(name: str) -> dict:
     return {
         "apiVersion": "v1.0.0", "kind": "DataProduct", "name": name, "version": "1.0.0",
-        "status": "draft", "productType": "sourceAligned",
+        # Published: an imported draft is its importer's personal draft, never delivered
+        "status": "active", "productType": "sourceAligned",
         "outputPorts": [{"name": "out", "version": "1.0.0", "containsPii": True}],
     }
 
@@ -28,7 +29,7 @@ class _Git:
         self.is_cloned = cloned
         self.files = {}
 
-    def save_yaml(self, filename, data, subdir=None):
+    def save_yaml(self, filename, data, subdir=None, record_id=None):
         self.files[f"{subdir}/{filename}"] = data
         return True
 

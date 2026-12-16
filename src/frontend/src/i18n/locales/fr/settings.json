@@ -281,6 +281,16 @@
     "pullButton": "Récupérer",
     "syncAllButton": "Tout synchroniser",
     "syncAllHint": "Écrire tous les enregistrements de gouvernance dans la copie de travail et supprimer les fichiers orphelins",
+    "syncItems": {
+      "git_sync_read_failed": "Les enregistrements {{entity_type}} n'ont pas pu être lus ; leurs fichiers dans {{file}}/ restent tels quels.",
+      "git_sync_serialize_failed": "{{entity_type}} {{entity_id}} n'a pas pu être converti en YAML ; son fichier dans {{file}}/ reste tel quel.",
+      "delivery_git_filename_taken": "{{file}} est déjà pris par un autre enregistrement ou par un fichier que l'application n'a pas écrit ; {{entity_type}} {{entity_id}} n'a pas été écrit.",
+      "delivery_git_write_failed": "{{file}} n'a pas pu être écrit ({{entity_type}} {{entity_id}}).",
+      "delivery_git_delete_failed": "Le fichier orphelin {{file}} n'a pas pu être supprimé.",
+      "git_sync_unknown_files_left": "{{count}} fichier(s) sans enregistrement n'ont pas été écrits par l'application et restent tels quels : {{files}}",
+      "git_sync_no_records_files_kept": "Aucun enregistrement {{entity_type}} trouvé ; leurs fichiers restent tels quels.",
+      "more": "…et {{count}} de plus"
+    },
     "pushButton": "Pousser",
     "repoStatus": "État du dépôt",
     "saveButton": "Enregistrer les paramètres",
@@ -303,7 +313,8 @@
       "git_sync_unavailable": "Clonez le dépôt Git avant de synchroniser.",
       "git_push_conflict": "La branche distante {{branch}} contient des modifications en conflit avec les modifications locales de {{files}}. Rien n'a été poussé et les modifications sont toujours en attente. Résolvez le conflit dans le dépôt distant, puis poussez à nouveau.",
       "git_push_rejected": "Le dépôt distant a refusé le push vers {{branch}}. Les modifications sont toujours en attente ; vérifiez que la branche accepte les pushs de l'application.",
-      "git_leftover_rebase_conflict": "Des modifications écrites dans la copie de travail pendant un rebase interrompu sont en conflit avec {{branch}} dans {{files}}. Rien n'a été poussé ; les modifications sont conservées dans la copie de travail et dans le commit de stash {{snapshot}}. Résolvez le conflit dans la copie de travail, puis poussez à nouveau."
+      "git_leftover_rebase_conflict": "Des modifications écrites dans la copie de travail pendant un rebase interrompu sont en conflit avec {{branch}} dans {{files}}. Rien n'a été poussé ; les modifications sont conservées dans la copie de travail et dans le commit de stash {{snapshot}}. Résolvez le conflit dans la copie de travail, puis poussez à nouveau.",
+      "git_sync_failed": "La synchronisation complète a échoué. Rien n'a été validé ; consultez les journaux de l'application, puis réessayez."
     },
     "removeTokenButton": "Supprimer le jeton enregistré"
   },

@@ -752,6 +752,50 @@ class GitService:
         except OSError:
             logger.warning("Could not clear the orphaned files", exc_info=True)
 
+    # The record files this app wrote: repository path -> the id of the record it
+    # wrote there. Kept in ``.git`` (not exported, kept across restarts, gone with a
+    # new clone). Sync All deletes an orphan only when it is listed here with the id
+    # the file still holds: a file someone else wrote is never deleted (#258).
+    OWNED_FILE = 'ontos-owned.json'
+
+    def owned_files(self) -> Dict[str, str]:
+        """The record files this app wrote (path -> record id)."""
+        if not self.is_cloned:
+            return {}
+        try:
+            owned = json.loads((Path(self._repo.git_dir) / self.OWNED_FILE).read_text())
+        except (OSError, ValueError):
+            return {}
+        return {str(k): str(v) for k, v in owned.items()} if isinstance(owned, dict) else {}
+
+    def is_owned(self, path: str, record_id: Optional[str]) -> bool:
+        """Did this app write ``path`` with the record ``record_id``?"""
+        return bool(record_id) and self.owned_files().get(path) == record_id
+
+    @_one_at_a_time
+    def record_owned(self, path: str, record_id: Optional[str]) -> None:
+        """Note that this app wrote the record ``record_id`` to ``path``."""
+        self._update_owned(path, record_id)
+
+    def _update_owned(self, path: str, record_id: Optional[str]) -> None:
+        if not self.is_cloned:
+            return
+        owned = self.owned_files()
+        if record_id:
+            if owned.get(path) == record_id:
+                return
+            owned[path] = record_id
+        elif owned.pop(path, None) is None:
+            return
+        try:
+            (Path(self._repo.git_dir) / self.OWNED_FILE).write_text(json.dumps(owned, sort_keys=True))
+        except OSError:
+            logger.warning("Could not record the files the app wrote", exc_info=True)
+
+    @staticmethod
+    def _repo_path(filename: str, subdir: Optional[str]) -> str:
+        return f"{subdir}/{filename}" if subdir else filename
+
     def _has_staged_changes(self) -> bool:
         try:
             return bool(self._repo.index.diff("HEAD"))
@@ -913,15 +957,18 @@ class GitService:
         self,
         filename: str,
         data: Dict[str, Any],
-        subdir: Optional[str] = None
+        subdir: Optional[str] = None,
+        record_id: Optional[str] = None,
     ) -> bool:
         """Save data to a YAML file in the repository (without committing).
-        
+
         Args:
             filename: Name of the YAML file
             data: Dictionary to save as YAML
             subdir: Optional subdirectory within the repo
-            
+            record_id: The record the file holds, for a record file: noted as one
+                this app wrote (``owned_files``)
+
         Returns:
             True if successful, False otherwise
         """
@@ -942,6 +989,8 @@ class GitService:
             with open(file_path, 'w') as f:
                 yaml.dump(data, f, default_flow_style=False, sort_keys=False, allow_unicode=True)
 
+            if record_id:
+                self._update_owned(self._repo_path(filename, subdir), record_id)
             logger.info(f"Saved YAML file: {file_path}")
             self._copy_to_volume(file_path)
             return True
@@ -1051,6 +1100,7 @@ class GitService:
             
             if file_path.exists():
                 file_path.unlink()
+                self._update_owned(self._repo_path(filename, subdir), None)
                 logger.info(f"Deleted file: {file_path}")
                 self._delete_from_volume(file_path)
                 return True

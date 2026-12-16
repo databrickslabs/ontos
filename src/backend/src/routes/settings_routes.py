@@ -1547,7 +1547,16 @@ async def sync_all_to_git(
     _: bool = Depends(PermissionChecker('settings-git', FeatureAccessLevel.READ_WRITE)),
 ):
     """Sync All (#258): write every governance record to the Git working copy and
-    delete the orphaned files; nothing is committed. Returns the counts and files."""
+    delete the orphaned files this app wrote; nothing is committed. Returns the
+    counts and files, the unknown files left on disk and coded notices.
+
+    It runs in this request, in a worker thread, with the request's session. It
+    only reads, so the session holds one pooled connection for the run; a
+    background run would need a run status and polling in the UI. A delivery in
+    another worker thread waits for the working-copy lock meanwhile rather than
+    being deferred: a deferred delivery reports success before it is written, and
+    the outbox would then take an undelivered change for delivered. (A delivery
+    on the event loop is deferred, so no request is held up.)"""
     from starlette.concurrency import run_in_threadpool
     from ..controller.delivery_service import (
         SyncInProgressError, SyncUnavailableError, get_delivery_service,
@@ -1580,7 +1589,8 @@ async def sync_all_to_git(
     except Exception:
         logger.error("Sync All failed", exc_info=True)
         details["exception"] = {"status_code": 500}
-        raise HTTPException(status_code=500, detail="Sync All failed")
+        raise HTTPException(status_code=500, detail={
+            "code": "git_sync_failed", "message": "Sync All failed", "params": {}})
     finally:
         background_tasks.add_task(
             audit_manager.log_action_background,

@@ -288,6 +288,16 @@
     "pullButton": "Pull",
     "syncAllButton": "Sync All",
     "syncAllHint": "Write every governance record to the working copy and delete orphaned files",
+    "syncItems": {
+      "git_sync_read_failed": "The {{entity_type}} records couldn't be read; their files in {{file}}/ are left as they are.",
+      "git_sync_serialize_failed": "{{entity_type}} {{entity_id}} couldn't be converted to YAML; its file in {{file}}/ is left as it is.",
+      "delivery_git_filename_taken": "{{file}} is taken by another record or by a file the app didn't write; {{entity_type}} {{entity_id}} wasn't written.",
+      "delivery_git_write_failed": "{{file}} couldn't be written ({{entity_type}} {{entity_id}}).",
+      "delivery_git_delete_failed": "The orphaned file {{file}} couldn't be deleted.",
+      "git_sync_unknown_files_left": "{{count}} file(s) without a record weren't written by the app and are left as they are: {{files}}",
+      "git_sync_no_records_files_kept": "No {{entity_type}} records were found; their files are left as they are.",
+      "more": "…and {{count}} more"
+    },
     "pushButton": "Push",
     "repoStatus": "Repository Status",
     "saveButton": "Save Settings",
@@ -310,7 +320,8 @@
       "git_sync_unavailable": "Clone the Git repository before syncing.",
       "git_push_conflict": "The remote branch {{branch}} has changes that conflict with the local changes to {{files}}. Nothing was pushed and the changes are still pending. Resolve the conflict in the remote repository, then push again.",
       "git_push_rejected": "The remote refused the push to {{branch}}. The changes are still pending; check that the branch accepts pushes from the app.",
-      "git_leftover_rebase_conflict": "Changes written to the working copy during an interrupted rebase conflict with {{branch}} in {{files}}. Nothing was pushed; the changes are kept in the working copy and in the stash commit {{snapshot}}. Resolve the conflict in the working copy, then push again."
+      "git_leftover_rebase_conflict": "Changes written to the working copy during an interrupted rebase conflict with {{branch}} in {{files}}. Nothing was pushed; the changes are kept in the working copy and in the stash commit {{snapshot}}. Resolve the conflict in the working copy, then push again.",
+      "git_sync_failed": "Sync All failed. Nothing was committed; check the app logs, then try again."
     },
     "removeTokenButton": "Remove saved token"
   },

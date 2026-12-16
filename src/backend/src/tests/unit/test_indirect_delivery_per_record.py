@@ -137,7 +137,7 @@ class FakeGit:
         self.files = {}
         self.fail_delete = False
 
-    def save_yaml(self, filename, data, subdir=None):
+    def save_yaml(self, filename, data, subdir=None, record_id=None):
         self.files[(subdir, filename)] = data
         return True
 
@@ -628,8 +628,8 @@ def test_a_shared_file_stays_when_a_record_file_cant_be_written(cloned, db_sessi
     db_session.add(DataDomain(id='d1', name='HR', created_by='t'))
     db_session.flush()
     real_save = cloned.save_yaml
-    monkeypatch.setattr(cloned, 'save_yaml', lambda name, data, subdir=None: (
-        False if name == 'hr-domain.yaml' else real_save(name, data, subdir=subdir)))
+    monkeypatch.setattr(cloned, 'save_yaml', lambda name, data, subdir=None, record_id=None: (
+        False if name == 'hr-domain.yaml' else real_save(name, data, subdir=subdir, record_id=record_id)))
 
     result = migrate_legacy_shared_files(cloned, db_session)
 
@@ -869,3 +869,75 @@ def test_an_id_less_document_is_no_record_id():
     assert _document_id({'metadata': {'id': ''}, 'id': None}) is None
     assert _document_id({'metadata': {'id': 'r1'}}) == 'r1'
 
+
+
+# --- wagnercsantos (2026-12-16): personal drafts never go to the shared repository ----
+
+def test_the_delivery_of_a_personal_draft_contract_writes_no_file(service, git):
+    draft = DataContractDb(id='c9', name='Secret', version='0.1.0', status='draft',
+                           version_family_id='c9', draft_owner_id='alice@x.com')
+
+    result = _deliver(service, DeliveryChangeType.CONTRACT_CREATE, 'DataContract', 'c9', entity=draft)
+
+    assert result.success and result.details == {'skipped': True, 'code': 'delivery_personal_draft'}
+    assert git.files == {}
+
+
+def test_the_delivery_of_a_personal_draft_product_writes_no_file(service, git):
+    draft = DataProductDb(id='p9', name='Secret', version='0.1.0', status='draft',
+                          version_family_id='p9', draft_owner_id='alice@x.com')
+
+    result = _deliver(service, DeliveryChangeType.PRODUCT_CREATE, 'DataProduct', 'p9', entity=draft)
+
+    assert result.success and result.details['skipped'] is True
+    assert git.files == {}
+
+
+@pytest.mark.parametrize('manager_type,entity', [
+    ('DataContract', DataContractDb(id='c9', name='Secret', version='0.1.0', status='draft', draft_owner_id='alice@x.com')),
+    ('DataProduct', DataProductDb(id='p9', name='Secret', version='0.1.0', status='draft', draft_owner_id='alice@x.com')),
+])
+def test_a_personal_draft_is_not_queued_for_delivery(delivered, manager_type, entity):
+    mixin = DeliveryMixin()
+    mixin.DELIVERY_ENTITY_TYPE = manager_type
+    change = DeliveryChangeType.CONTRACT_UPDATE if manager_type == 'DataContract' else DeliveryChangeType.PRODUCT_UPDATE
+
+    assert mixin._queue_delivery(entity, change, user='alice@x.com') is False
+    assert delivered == []
+
+    entity.status = 'active'  # published, still stamped with its creator: delivered
+    assert mixin._queue_delivery(entity, change, user='alice@x.com') is True
+    entity.status, entity.draft_owner_id = 'draft', None  # a team draft: delivered
+    assert mixin._queue_delivery(entity, change, user='alice@x.com') is True
+    assert [p.entity_id for p in delivered] == [entity.id, entity.id]
+
+
+def test_the_contract_and_product_managers_do_not_deliver_a_new_personal_draft(delivered, db_session):
+    from src.controller.data_products_manager import DataProductsManager
+
+    products = DataProductsManager(db=db_session, tags_manager=MagicMock())
+    products._queue_delivery(
+        DataProductDb(id='p8', name='Mine', version='0.1.0', status='draft', draft_owner_id='bob@x.com'),
+        DeliveryChangeType.PRODUCT_CREATE, user='bob@x.com')
+    from src.controller.data_contracts_manager import DataContractsManager
+
+    DataContractsManager(data_dir=Path('/tmp'))._queue_delivery(
+        DataContractDb(id='c8', name='Mine', version='0.1.0', status='draft', draft_owner_id='bob@x.com'),
+        DeliveryChangeType.CONTRACT_CREATE, user='bob@x.com')
+
+    assert delivered == []
+
+
+def test_a_personal_draft_import_is_not_put_in_the_outbox(db_session, monkeypatch):
+    from src.controller import delivery_outbox_manager as outbox
+
+    queued = []
+    monkeypatch.setattr(outbox, 'queue', lambda *a, **k: queued.append(k) or [])
+    mixin = DeliveryMixin()
+    mixin.DELIVERY_ENTITY_TYPE = 'DataContract'
+
+    mixin._queue_delivery_after_commit(
+        db_session, DataContractDb(id='c7', name='Mine', version='0.1.0', status='draft', draft_owner_id='bob@x.com'),
+        DeliveryChangeType.CONTRACT_CREATE, user='bob@x.com')
+
+    assert queued == []

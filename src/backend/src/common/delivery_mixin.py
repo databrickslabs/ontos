@@ -93,6 +93,12 @@ class DeliveryMixin:
             # Extract entity ID
             entity_id = self._get_entity_id(entity)
 
+            if not is_delete_change(change_type) and self._is_personal_draft(entity):
+                # For its owner only: not to Git, Unity Catalog or an admin's
+                # notification. Delivered once committed (the draft owner cleared).
+                logger.info("Not delivering %s %s: a personal draft", self.DELIVERY_ENTITY_TYPE, entity_id)
+                return False
+
             if is_delete_change(change_type):
                 # The entity is gone (or detached) by the time the delivery runs
                 data = {
@@ -139,6 +145,18 @@ class DeliveryMixin:
             logger.warning("Failed to queue delivery for %s: %s", self.DELIVERY_ENTITY_TYPE, e)
             return False
 
+    def _is_personal_draft(self, entity: Any) -> bool:
+        """Is ``entity`` a personal draft (``FileModel.is_shared``)? For its owner only."""
+        from types import SimpleNamespace
+
+        from src.file_models import FileModelRegistry
+
+        record = SimpleNamespace(**entity) if isinstance(entity, dict) else entity
+        if not getattr(record, 'draft_owner_id', None):
+            return False
+        file_model = FileModelRegistry.get(self.DELIVERY_ENTITY_TYPE)
+        return file_model is not None and not file_model.is_shared(record)
+
     def _delivery_snapshot(self, entity: Any) -> Dict[str, Any]:
         """What the delivery of ``entity``'s delete needs, read while it still can be:
         its id, name and file name."""
@@ -183,8 +201,13 @@ class DeliveryMixin:
         doesn't deliver, the outbox retries.
         """
         from src.controller import delivery_outbox_manager as outbox
+        from src.controller.delivery_service import is_delete_change
 
         entity_id = self._get_entity_id(entity)
+        if not is_delete_change(change_type) and self._is_personal_draft(entity):
+            # For its owner only (see _queue_delivery)
+            logger.info("Not delivering %s %s: a personal draft", self.DELIVERY_ENTITY_TYPE, entity_id)
+            return
         row_ids = outbox.queue(
             db, entity_type=self.DELIVERY_ENTITY_TYPE, entity_id=entity_id,
             change_type=change_type, user=user,

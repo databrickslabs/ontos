@@ -123,6 +123,94 @@ describe('GitSettings', () => {
     })));
   });
 
+  it('lists the failed records and the files left alone, translated', async () => {
+    respond({
+      '/api/settings': settings,
+      '/api/settings/git/status': {
+        body: { clone_status: 'cloned', pending_changes_count: 0, changed_files: [] },
+      },
+      '/api/settings/git/sync': {
+        body: {
+          written: 3, unchanged: 0, deleted: 0, errors: 3, unknown: 1,
+          error_details: [
+            { code: 'git_sync_read_failed', entity_type: 'DataDomain', file: 'config', entity_id: null },
+            { code: 'git_sync_serialize_failed', entity_type: 'DataContract', file: 'contracts', entity_id: 'c2' },
+            { code: 'delivery_git_filename_taken', entity_type: 'DataContract',
+              file: 'contracts/orders-v1-0-0.yaml', entity_id: 'c1' },
+          ],
+          notices: [
+            { code: 'git_sync_unknown_files_left',
+              params: { count: 1, files: 'contracts/human-authored.yaml' } },
+          ],
+        },
+      },
+    });
+
+    render(<GitSettings />);
+    fireEvent.click(await screen.findByRole('button', { name: /Sincronizar tudo/ }));
+
+    await waitFor(() => expect(toast).toHaveBeenCalledWith(expect.objectContaining({
+      title: 'Sincronização concluída com erros', variant: 'destructive',
+    })));
+    const { description } = toast.mock.calls[0][0];
+    render(<>{description}</>);
+    const items = screen.getAllByRole('listitem').map((li) => li.textContent);
+    expect(items).toEqual([
+      'Não foi possível ler os registros de DataDomain; os arquivos em config/ ficam como estão.',
+      'Não foi possível converter DataContract c2 em YAML; o arquivo em contracts/ fica como está.',
+      'contracts/orders-v1-0-0.yaml já é usado por outro registro ou por um arquivo que o aplicativo não gravou; DataContract c1 não foi gravado.',
+      '1 arquivo(s) sem registro não foram gravados pelo aplicativo e ficam como estão: contracts/human-authored.yaml',
+    ]);
+  });
+
+  it('counts the items past the first five', async () => {
+    respond({
+      '/api/settings': settings,
+      '/api/settings/git/status': {
+        body: { clone_status: 'cloned', pending_changes_count: 0, changed_files: [] },
+      },
+      '/api/settings/git/sync': {
+        body: {
+          written: 0, unchanged: 0, deleted: 0, errors: 7,
+          error_details: Array.from({ length: 7 }, (_, i) => ({
+            code: 'delivery_git_write_failed', entity_type: 'DataDomain',
+            file: `config/d${i}-domain.yaml`, entity_id: `d${i}`,
+          })),
+        },
+      },
+    });
+
+    render(<GitSettings />);
+    fireEvent.click(await screen.findByRole('button', { name: /Sincronizar tudo/ }));
+
+    await waitFor(() => expect(toast).toHaveBeenCalled());
+    render(<>{toast.mock.calls[0][0].description}</>);
+    const items = screen.getAllByRole('listitem').map((li) => li.textContent);
+    expect(items).toHaveLength(6);
+    expect(items[5]).toBe('…e mais 2');
+  });
+
+  it('translates an unexpected Sync All failure', async () => {
+    respond({
+      '/api/settings': settings,
+      '/api/settings/git/status': {
+        body: { clone_status: 'cloned', pending_changes_count: 0, changed_files: [] },
+      },
+      '/api/settings/git/sync': {
+        ok: false,
+        body: { detail: { code: 'git_sync_failed', message: 'Sync All failed', params: {} } },
+      },
+    });
+
+    render(<GitSettings />);
+    fireEvent.click(await screen.findByRole('button', { name: /Sincronizar tudo/ }));
+
+    await waitFor(() => expect(toast).toHaveBeenCalledWith(expect.objectContaining({
+      variant: 'destructive',
+      description: expect.stringContaining('Sincronizar tudo falhou'),
+    })));
+  });
+
   it('disables Sync All until the repository is cloned', async () => {
     respond({
       '/api/settings': settings,

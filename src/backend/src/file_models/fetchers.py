@@ -2,6 +2,9 @@
 
 Registered at start-up (``register_default_fetchers``); a manager can register
 its own for a new type with ``FileModelRegistry.register_fetcher``.
+
+They return personal drafts too (``draft_owner_id`` set): Sync All needs their
+ids to keep their files, and skips writing them (``FileModel.is_shared``).
 """
 from typing import Any, List
 

@@ -39,7 +39,7 @@ class GovernedEntityMixin:
     version = Column(String, nullable=False, default="1.0.0")
     version_family_id = Column(String, nullable=False, index=True)
     change_summary = Column(Text, nullable=True)
-    # Personal draft owner — if set, visible only to the owner / project team.
+    # Personal draft owner — while the entity is a draft, visible only to the owner and admins.
     draft_owner_id = Column(String, nullable=True, index=True)
 
     # Maturity (shared compliance-gated Maturity Level subsystem cache).

@@ -1,7 +1,7 @@
 """API models for Access Policies (W3C ODRL 2.2): policies, audiences, asset collections."""
 from typing import Any, Dict, List, Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from src.models.tags import AssignedTagCreate
 
@@ -16,7 +16,7 @@ class GovernedEntityInput(BaseModel):
     domain_ids: List[str] = Field(default_factory=list)
     primary_domain_id: Optional[str] = None
     tags: Optional[List[AssignedTagCreate]] = None
-    # Create as a personal draft (visible to the author / project team only).
+    # Create as a personal draft (visible to the author and admins only, until it is submitted).
     personal_draft: bool = False
 
 
@@ -29,6 +29,14 @@ class GovernedEntityUpdate(BaseModel):
     primary_domain_id: Optional[str] = None
     tags: Optional[List[AssignedTagCreate]] = None
     change_summary: Optional[str] = None
+
+    @field_validator("name")
+    @classmethod
+    def _name_is_not_null(cls, value: Optional[str]) -> Optional[str]:
+        # Omitting name leaves it unchanged; an explicit null would violate the column's NOT NULL.
+        if value is None:
+            raise ValueError("name can't be null")
+        return value
 
 
 class AccessPolicyCreate(GovernedEntityInput):

@@ -106,6 +106,33 @@ export function withReplacementName(fullPayload: Record<string, unknown>): Recor
   return rest;
 }
 
+/**
+ * Request fields that only identify what the summary already names (an entity's
+ * id, a repeat of the resource's name): behind "Details". A replacement is
+ * decision-relevant, also when only its id came along.
+ */
+const LOW_VALUE_PAYLOAD_KEYS = new Set([
+  'product_name', 'contract_name', 'name', 'requester',
+  // The workflow step's own settings
+  'timeout_days',
+]);
+
+/**
+ * The request's fields: a workflow approval's notification payload nests the
+ * trigger's payload (the output ports, catalogs and principals of an access
+ * request) under `full_payload`; its fields are read too, the outer ones first.
+ */
+export function requestFields(fullPayload: Record<string, unknown>): Record<string, unknown> {
+  const nested = fullPayload.full_payload;
+  if (!nested || typeof nested !== 'object' || Array.isArray(nested)) return fullPayload;
+  return { ...(nested as Record<string, unknown>), ...fullPayload };
+}
+
+export function isLowValuePayloadKey(key: string): boolean {
+  if (key === 'replacement_id') return false;
+  return LOW_VALUE_PAYLOAD_KEYS.has(key) || key.endsWith('_id') || key.endsWith('_ids');
+}
+
 interface DetailRow {
   label: string;
   value: React.ReactNode;
@@ -126,9 +153,11 @@ function buildDetailRows(
   }
 
   if (payload.on_behalf_of) {
+    // The principal that receives the access: what the approver grants it to
     rows.push({
       label: t('workflows:approvalResponse.rows.onBehalfOf'),
       value: `${payload.on_behalf_of.type} ${payload.on_behalf_of.value}`,
+      summary: true,
     });
   }
 
@@ -222,12 +251,18 @@ function buildDetailRows(
       // #1687 sent the level as requested_permission_level too
       'wizard_data', 'consumer_principals_value', 'requested_permission_level',
     ]);
-    for (const [key, val] of Object.entries(withReplacementName(payload.full_payload))) {
+    for (const [key, val] of Object.entries(withReplacementName(requestFields(payload.full_payload)))) {
       if (key.startsWith('_')) continue;
       if (SKIP_KEYS.has(key)) continue;
       if (alreadySurfaced.has(key)) continue;
       if (isEmptyApprovalValue(val)) continue;
-      rows.push({ label: approvalFieldLabel(key, t), value: approvalFieldValue(key, val, resourceType, t) });
+      rows.push({
+        label: approvalFieldLabel(key, t),
+        value: approvalFieldValue(key, val, resourceType, t),
+        // What the request asks for (a status, a sunset date, a replacement,
+        // output ports, catalogs, principals) is what the approver decides on
+        summary: !isLowValuePayloadKey(key),
+      });
     }
   }
 

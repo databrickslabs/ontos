@@ -128,6 +128,24 @@ def test_resolve_withholds_the_person_details_by_default_and_records_them(db_ses
     assert shown["reason"] != FACTS_WITHHELD_REASON
 
 
+def test_a_missing_fact_is_never_a_field_to_supply(db_session, unverified):
+    """``fact.entitlement_current`` used to reach ``missing_fields`` as ``entitlement_current``:
+    past the withholding (which drops only ``fact.`` names), and a field no request can carry
+    (#1827 follow-up). It is in ``fact_gaps`` instead."""
+    mgr = AuthorityResolutionManager()
+    rel = _fact_ar(mgr, db_session, "gap-not-a-field")
+    for disclose in (False, True):
+        result = mgr.resolve(db_session, rel.id, {"actor_identity": "a@x"}, record=not disclose,
+                             disclose_fact_gaps=disclose)
+        assert result["verdict"] == "indeterminate"
+        assert not result.get("missing_fields")
+        assert "entitlement_current" not in result["reason"]
+    db_session.commit()
+    decision = db_session.query(AuthorityDecisionDb).filter_by(relation_id=rel.id).one()
+    assert "entitlement_current" not in str(decision.provenance.get("missing_fields") or [])
+    assert "entitlement_current" not in (decision.reason or "")
+
+
 def test_the_setup_codes_stay_visible_when_the_rest_is_withheld(db_session):
     mgr = AuthorityResolutionManager()
     rel = _fact_ar(mgr, db_session, "gap-no-schema")

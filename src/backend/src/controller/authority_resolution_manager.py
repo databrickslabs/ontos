@@ -3623,16 +3623,34 @@ class AuthorityResolutionManager(SearchableAsset):
         reason_code, missing_fields)``.
         """
         params = list(dict.fromkeys(k for ns, k in missing if ns == arule.NS_CTX))
-        fields = list(dict.fromkeys(k for ns, k in missing if ns != arule.NS_CTX))
+        # Only what a request can carry is a missing field. A ``fact.*`` operand is a gap in the
+        # person's facts (reported in ``fact_gaps``, withheld from callers who may not see it),
+        # and ``policy_ref.*`` comes from the cited reference: neither is named here (#1827 follow-up).
+        server_side = (arule.NS_CTX, arule.NS_FACT, arule.NS_POLICY_REF)
+        fields = list(dict.fromkeys(k for ns, k in missing if ns not in server_side))
+        fact_missing = any(ns == arule.NS_FACT for ns, _ in missing)
+        policy_missing = list(dict.fromkeys(k for ns, k in missing if ns == arule.NS_POLICY_REF))
         if params:
             names = ", ".join(f"'{k}'" for k in params)
             return (VERDICT_CONFLICT,
                     f"The Authority Relation's parameter {names} is missing, so '{c.code}' cannot be decided.",
                     [], REASON_MISSING_PARAMETER, [])
-        names = ", ".join(f"'{k}'" for k in fields)
+        if fields and not fact_missing and not policy_missing:
+            names = ", ".join(f"'{k}'" for k in fields)
+            return (VERDICT_INDETERMINATE,
+                    f"The request has no value for {names}, so '{c.code}' cannot be decided. "
+                    "Supply the missing fields and ask again, or escalate.",
+                    [], REASON_MISSING_OPERAND, fields)
+        causes = []
+        if fields:
+            causes.append("the request has no value for " + ", ".join(f"'{k}'" for k in fields))
+        if fact_missing:
+            causes.append("a fact it reads about the person could not be read (see fact_gaps)")
+        if policy_missing:
+            causes.append("the cited policy reference has no " + ", ".join(f"'{k}'" for k in policy_missing))
+        advice = "Supply the missing fields and ask again, or escalate." if fields else "Escalate."
         return (VERDICT_INDETERMINATE,
-                f"The request has no value for {names}, so '{c.code}' cannot be decided. "
-                "Supply the missing fields and ask again, or escalate.",
+                f"'{c.code}' cannot be decided: {'; '.join(causes)}. {advice}",
                 [], REASON_MISSING_OPERAND, fields)
 
     def _decide(

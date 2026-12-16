@@ -290,7 +290,7 @@ function SchemaPropertyEditorInner(
     // ODCS v3.2.0 semanticType + vector/map options
     setSemanticType((prop as any).semanticType || 'column')
     const lto = (prop.logicalTypeOptions || {}) as Record<string, any>
-    setVectorDimensions(lto.dimensions !== undefined ? String(lto.dimensions) : '')
+    setVectorDimensions(lto.dimensions != null ? String(lto.dimensions) : '')
     setVectorElementType(lto.elementType || 'float32')
     setVectorDistanceMetric(lto.distanceMetric || '')
     setVectorEmbeddingModel(lto.embeddingModel || '')

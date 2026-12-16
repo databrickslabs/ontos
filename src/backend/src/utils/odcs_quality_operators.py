@@ -199,7 +199,7 @@ def odcs_quality_check(check: Any, api_version: Optional[str]) -> Dict[str, Any]
         out['name'] = check.name
     if check.rule:
         if uses_metric(api_version):
-            out['metric'] = library_metric(check.rule)
+            out['metric'] = library_metric(check.rule) if check.type == 'library' else check.rule
         else:
             out['rule'] = check.rule
     for column, key in _CHECK_FIELDS:

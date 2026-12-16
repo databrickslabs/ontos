@@ -1687,7 +1687,8 @@
       "odcs_upgrade_not_newer": "{{targetVersion}} はコントラクトの {{currentVersion}} より新しくありません (アップグレード先: {{validTargets}})。",
       "odcs_upgrade_target_required": "対象の ODCS バージョンを選択してください。",
       "odcs_upgrade_invalid": "何も作成されませんでした: アップグレードしたコントラクトは有効な ODCS {{targetVersion}} ドキュメントになりません ({{count}} 件のエラー)。最初のエラー: {{firstError}}",
-      "invalid_version_format": "新しいバージョン {{version}} は X.Y.Z の形式である必要があります。"
+      "invalid_version_format": "新しいバージョン {{version}} は X.Y.Z の形式である必要があります。",
+      "odcs_upgrade_version_taken": "このコントラクトにはバージョン {{version}} がすでに存在します。"
     }
   }
 }

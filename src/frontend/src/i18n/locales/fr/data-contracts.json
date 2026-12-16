@@ -1687,7 +1687,8 @@
       "odcs_upgrade_not_newer": "{{targetVersion}} n'est pas plus récente que la version {{currentVersion}} du contrat (cibles possibles : {{validTargets}}).",
       "odcs_upgrade_target_required": "Sélectionnez une version ODCS cible.",
       "odcs_upgrade_invalid": "Rien n'a été créé : le contrat mis à niveau ne serait pas un document ODCS {{targetVersion}} valide ({{count}} erreurs). Première : {{firstError}}",
-      "invalid_version_format": "La nouvelle version {{version}} doit avoir la forme X.Y.Z."
+      "invalid_version_format": "La nouvelle version {{version}} doit avoir la forme X.Y.Z.",
+      "odcs_upgrade_version_taken": "La version {{version}} existe déjà pour ce contrat."
     }
   }
 }

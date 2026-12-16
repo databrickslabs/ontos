@@ -265,6 +265,15 @@ class OdcsUpgradeNotNewerError(CodedValueError):
         )
 
 
+class OdcsUpgradeVersionTakenError(CodedValueError):
+    """An upgrade's explicit new version that its version family already has."""
+
+    code = 'odcs_upgrade_version_taken'
+
+    def __init__(self, version: str):
+        super().__init__(f"Version {version} already exists for this contract", version=version)
+
+
 class OdcsUpgradeInvalidError(CodedValueError):
     """An upgrade whose new draft wouldn't validate against the target's schema."""
 
@@ -1483,6 +1492,13 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
                             export_logical_type = (
                                 'string' if export_logical_type == 'vector' else 'object')
                             prop_dict['logicalType'] = export_logical_type
+                        # An array of vectors or maps: its items get the older type too
+                        export_items_type = prop.items_logical_type
+                        if export_items_type in ('vector', 'map') and not odcs_versions.supports(
+                                export_items_type, api_version):
+                            export_items_type = (
+                                'string' if export_items_type == 'vector' else 'object')
+                        degraded = export_logical_type != prop.logical_type
                         option_props: List[Dict[str, Any]] = []
                         logical_type_options = None
                         if prop.logical_type_options_json:
@@ -1501,8 +1517,8 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
                         if nests_type_options(api_version):
                             # ODCS v3.x: logicalTypeOptions, items.logicalType and
                             # ontos.* custom properties (utils/odcs_type_options)
-                            if prop.items_logical_type:
-                                logical_type_options['itemType'] = prop.items_logical_type
+                            if export_items_type:
+                                logical_type_options['itemType'] = export_items_type
                             if export_logical_type == 'map' and isinstance(
                                     logical_type_options.get('map'), dict):
                                 # A map's key/value definition is the property's `map` (RFC-0030)
@@ -1514,9 +1530,11 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
                             if item_type:
                                 prop_dict['items'] = {'logicalType': item_type}
                         else:  # older contracts: the options on the property, as before
-                            prop_dict.update(logical_type_options)
-                            if prop.items_logical_type:
-                                prop_dict['itemType'] = prop.items_logical_type
+                            # (not a vector's or map's: no such keys before v3.2.0)
+                            if not degraded:
+                                prop_dict.update(logical_type_options)
+                            if export_items_type:
+                                prop_dict['itemType'] = export_items_type
 
                         # Add missing ODCS property-level fields
 
@@ -6333,11 +6351,19 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
             OdcsVersionUnsupportedError / OdcsUpgradeNotNewerError: a target
                 Ontos doesn't support, or one that isn't newer.
             OdcsUpgradeInvalidError: the new draft fails the target's schema.
+            OdcsUpgradeVersionTakenError: ``new_version`` exists in the family.
             InvalidVersionFormatError: ``new_version`` isn't X.Y.Z.
         """
         source = data_contract_repo.get(db, id=contract_id)
         if not source:
             raise ContractNotFoundError(contract_id)
+
+        # The ODCS spelling ('3.2.0' and 'V3.2.0' are v3.2.0)
+        spelled = (target_api_version or '').strip().lower()
+        if spelled[:1].isdigit():
+            spelled = f"v{spelled}"
+        if spelled in odcs_versions.SUPPORTED_ODCS_VERSIONS:
+            target_api_version = spelled
 
         if not odcs_versions.is_supported(target_api_version):
             raise OdcsVersionUnsupportedError(
@@ -6357,6 +6383,9 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
                 DataContractDb.version_family_id == family_id
             ).all()
         }
+        if new_version and new_version in existing_versions:
+            # A version the user asked for is never changed behind their back
+            raise OdcsUpgradeVersionTakenError(new_version)
         while resolved_version in existing_versions:
             resolved_version = self._bump_semver(resolved_version, 'patch')
 
@@ -6408,6 +6437,7 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
             db.query(DataQualityCheckDb)
             .join(SchemaObjectDb, DataQualityCheckDb.object_id == SchemaObjectDb.id)
             .filter(SchemaObjectDb.contract_id == contract_id)
+            .filter(DataQualityCheckDb.type == 'library')
             .filter(DataQualityCheckDb.rule.isnot(None))
             .all()
         )

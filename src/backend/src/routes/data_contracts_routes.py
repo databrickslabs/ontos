@@ -4233,9 +4233,13 @@ async def upgrade_contract_version(
     current_user: AuditCurrentUserDep,
     body: dict = Body(...),
     manager: DataContractsManager = Depends(get_data_contracts_manager),
-    _: bool = Depends(PermissionChecker('data-contracts', FeatureAccessLevel.READ_WRITE))
+    _: bool = Depends(PermissionChecker('data-contracts', FeatureAccessLevel.READ_WRITE)),
+    scope: dict = Depends(contract_read_scope),
 ):
     """Upgrade a contract to a newer ODCS apiVersion as a new draft version.
+
+    The source passes the read gate of ``GET /data-contracts/{id}``: one the
+    caller can't read is answered as a missing one (``contract_not_found``, 404).
 
     Body: {targetApiVersion (required), changeSummary?, versionBump? (major|minor|patch),
     newVersion?}. The new draft enters the normal review lifecycle.
@@ -4251,6 +4255,9 @@ async def upgrade_contract_version(
     new_version = body.get('newVersion') or body.get('new_version')
 
     try:
+        source = data_contract_repo.get(db, id=contract_id)
+        if source is None or not manager.can_read_contract(db, source, **scope):
+            raise ContractNotFoundError(contract_id)
         new_contract = manager.upgrade_contract_version(
             db=db,
             contract_id=contract_id,

@@ -8,6 +8,7 @@ const UPGRADE_CODES = new Set([
   'odcs_upgrade_target_required',
   'odcs_upgrade_invalid',
   'invalid_version_format',
+  'odcs_upgrade_version_taken',
 ]);
 
 type CodedDetail = { code?: unknown; params?: unknown };

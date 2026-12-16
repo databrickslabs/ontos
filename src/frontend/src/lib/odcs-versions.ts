@@ -11,8 +11,11 @@ export const SUPPORTED_ODCS_VERSIONS = [
 export const LATEST_ODCS_VERSION = 'v3.2.0';
 
 /** Parse "v3.2.0" -> [3,2,0] for numeric comparison. */
+/** What the backend reads a contract stored without an apiVersion as (its export). */
+export const UNVERSIONED_ODCS_VERSION = 'v3.1.0';
+
 function parseOdcsVersion(v: string): number[] {
-  const cleaned = (v || '').replace(/^v/i, '');
+  const cleaned = (v || UNVERSIONED_ODCS_VERSION).replace(/^v/i, '');
   return cleaned.split('.').map((n) => parseInt(n, 10) || 0);
 }
 
@@ -38,5 +41,5 @@ export function odcsUpgradeTargets(
 
 /** True if the contract's apiVersion is older than the latest supported version. */
 export function canUpgradeOdcsVersion(current: string): boolean {
-  return isNewerOdcsVersion(LATEST_ODCS_VERSION, current || '');
+  return isNewerOdcsVersion(LATEST_ODCS_VERSION, current || UNVERSIONED_ODCS_VERSION);
 }

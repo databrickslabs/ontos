@@ -606,3 +606,62 @@ def test_unexported_features_finds_nested_vector_and_map_types():
     assert odcs_versions.unexported_features({**doc, "apiVersion": "v3.2.0"}) == []
     assert odcs_versions.unexported_features(
         {k: v for k, v in doc.items() if k != "apiVersion"}) == []
+
+
+# --- Isaac review of this round ---
+
+from src.controller.data_contracts_manager import OdcsUpgradeVersionTakenError  # noqa: E402
+
+
+def test_an_upgrade_reads_the_target_in_any_odcs_spelling(manager, db_session):
+    source = _contract_with_rules(db_session, ["nullCheck"])
+
+    upgraded = manager.upgrade_contract_version(
+        db_session, contract_id=source.id, target_api_version="3.2.0")
+
+    assert upgraded.api_version == "v3.2.0"
+
+
+def test_an_upgrade_keeps_a_non_library_check_rule(manager, db_session):
+    source = _contract_with_rules(db_session, ["nullCheck"])
+    so = source.schema_objects[0]
+    db_session.add(DataQualityCheckDb(
+        object_id=so.id, type="sql", rule="nullCheck", query="SELECT 1", must_be="0"))
+    db_session.commit()
+
+    manager._rename_legacy_library_rules(db_session, source.id, "v3.2.0")
+
+    rules = {q.type: q.rule for q in db_session.query(DataQualityCheckDb).filter(
+        DataQualityCheckDb.object_id == so.id)}
+    assert rules == {"library": "nullValues", "sql": "nullCheck"}
+
+
+def test_an_upgrade_refuses_an_explicit_version_the_family_has(manager, db_session):
+    source = _contract_with_rules(db_session, ["nullCheck"])
+
+    with pytest.raises(OdcsUpgradeVersionTakenError) as taken:
+        manager.upgrade_contract_version(
+            db_session, contract_id=source.id, target_api_version="v3.2.0",
+            new_version="1.0.0")
+
+    assert (taken.value.code, taken.value.params) == (
+        "odcs_upgrade_version_taken", {"version": "1.0.0"})
+
+
+def test_an_older_version_exports_an_array_of_vectors_as_strings(manager, db_session):
+    c = DataContractDb(name="arr", version="1.0.0", status="draft", api_version="v3.1.0",
+                       kind="DataContract")
+    db_session.add(c)
+    db_session.flush()
+    so = SchemaObjectDb(contract_id=c.id, name="t", logical_type="object")
+    db_session.add(so)
+    db_session.flush()
+    db_session.add(SchemaPropertyDb(object_id=so.id, name="embs", logical_type="array",
+                                    items_logical_type="vector"))
+    db_session.commit()
+    db_session.refresh(c)
+
+    odcs = manager.build_odcs_from_db(c, db_session, for_export=True)
+
+    assert odcs["schema"][0]["properties"][0]["items"] == {"logicalType": "string"}
+    assert get_odcs_validation_errors(odcs) == []

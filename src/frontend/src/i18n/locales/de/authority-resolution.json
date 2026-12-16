@@ -773,7 +773,7 @@
     "permissionDenied": "Sie haben keine Berechtigung für diese Aktion.",
     "dnaMaxRange": "Geben Sie einen Wert zwischen 0 und 1 ein.",
     "statusConflict": {
-      "no_enabled_checks": "Füge vor einer Statusänderung mindestens ein aktives Kriterium hinzu.",
+      "no_enabled_checks": "Füge vor einer Statusänderung eine Regel oder mindestens ein aktives Kriterium hinzu.",
       "not_measured": "Messen Sie den DNA-Coefficient, bevor Sie den Status ändern.",
       "dna_stale": "Der DNA-Coefficient wurde für einen älteren Entwurf gemessen. Berechnen Sie ihn zuerst neu.",
       "ceiling_exceeded": "Der DNA-Coefficient liegt über der Obergrenze. Erhöhen Sie die Obergrenze oder verringern Sie die Abweichung.",

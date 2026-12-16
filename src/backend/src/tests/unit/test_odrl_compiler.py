@@ -92,6 +92,31 @@ def test_refined_permission_does_not_grant_directory_user_missing_the_attribute(
     assert {e.principal for e in plan.entitlements} == {"user:ana@example.com"}  # carl (missing) is not granted
 
 
+def test_refinement_only_prohibition_denies_direct_grants_outside_the_directory():
+    # dan (user) and sp:svc-1 hold no business role, so the directory never lists them. The missing
+    # operand counts as matching for a prohibition, as in check_access: both are denied. bob's role is present.
+    plan = _compile(_policy({
+        "permission": [{"target": "uc:main.sales", "action": "read",
+                        "assignee": {"members": ["bob@example.com", "dan@example.com", "sp:svc-1"]}}],
+        "prohibition": [{"target": "uc:main.sales", "action": "read",
+                         "assignee": {"refinement": ANALYST_REFINEMENT}}]}),
+        directory=lambda: [("bob@example.com", {"ontos:businessRole": ["Steward"]})])
+    assert {e.principal for e in plan.entitlements} == {"user:bob@example.com"}
+    assert not plan.has_errors
+    assert any(i.code == "prohibition_missing_operand" and "ontos:businessRole" in i.message
+               and "user:dan@example.com" in i.message and "sp:svc-1" in i.message for i in plan.issues)
+
+
+def test_refinement_only_prohibition_over_group_grant_is_inexact():
+    # Group membership can't be decided per member, so the prohibition can't be enforced exactly.
+    plan = _compile(_policy({
+        "permission": [{"target": "uc:main.sales", "action": "read", "assignee": "group:analysts"}],
+        "prohibition": [{"target": "uc:main.sales", "action": "read", "assignee": {"refinement": ANALYST_REFINEMENT}}]}),
+        directory=_gap_directory)
+    assert plan.has_errors
+    assert any(i.code == "prohibition_inexact" and "group:analysts" in i.message for i in plan.issues)
+
+
 def test_no_assignee_and_empty_audience_grant_nothing():
     audiences = {AUD: odrl.CollectionDef(AUD, "Empty")}
     plan = _compile(_policy({"permission": [

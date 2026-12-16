@@ -288,7 +288,9 @@
     "volumeSyncWarningTitle": "Export nicht in das Volume geschrieben",
     "errors": {
       "git_volume_invalid": "Die Volume-Einstellung „{{value}}“ bezeichnet kein Unity-Catalog-Volume. Verwenden Sie /Volumes/<catalog>/<schema>/<volume>, <catalog>.<schema>.<volume> oder einen Volume-Namen mit Katalog und Schema aus den allgemeinen Einstellungen.",
-      "git_volume_sync_failed": "{{path}} konnte nicht in das Volume geschrieben werden. Die Änderung ist im Repository und wird wie gewohnt gepusht; prüfen Sie, ob die App in das Volume schreiben darf (WRITE VOLUME)."
+      "git_volume_sync_failed": "{{path}} konnte nicht in das Volume geschrieben werden. Die Änderung ist im Repository und wird wie gewohnt gepusht; prüfen Sie, ob die App in das Volume schreiben darf (WRITE VOLUME).",
+      "git_push_conflict": "Der Remote-Branch {{branch}} enthält Änderungen, die mit den lokalen Änderungen an {{files}} in Konflikt stehen. Es wurde nichts gepusht, die Änderungen sind weiterhin ausstehend. Lösen Sie den Konflikt im Remote-Repository und pushen Sie erneut.",
+      "git_push_rejected": "Das Remote-Repository hat den Push nach {{branch}} abgelehnt. Die Änderungen sind weiterhin ausstehend; prüfen Sie, ob der Branch Pushes der App annimmt."
     },
     "removeTokenButton": "Gespeichertes Token entfernen"
   },
@@ -957,7 +959,14 @@
     "saveSuccess": "Workflow-Konfiguration erfolgreich gespeichert",
     "selectOption": "Option auswählen",
     "noParameters": "Keine konfigurierbaren Parameter für diesen Workflow.",
-    "saveButton": "Konfiguration speichern"
+    "saveButton": "Konfiguration speichern",
+    "errorCodes": {
+      "jobs_config_stale": "Jemand anderes hat diese Konfiguration gespeichert, nachdem Sie sie geöffnet haben. Ihre Änderungen wurden daher nicht gespeichert. Schließen Sie den Dialog und öffnen Sie ihn erneut, um die aktuelle Version zu laden, und nehmen Sie Ihre Änderungen dann erneut vor.",
+      "jobs_config_push_failed": "Der installierte Job konnte nicht mit dieser Konfiguration aktualisiert werden, daher wurde das Speichern rückgängig gemacht. Versuchen Sie es erneut.",
+      "jobs_schedule_cron_invalid": "Der Zeitplan ist kein gültiger Quartz-Cron-Ausdruck. Verwenden Sie 6 oder 7 Felder, zum Beispiel \"0 30 2 * * ?\". Es wurde nichts gespeichert.",
+      "jobs_schedule_cron_too_frequent": "Der Zeitplan läuft häufiger als einmal pro Stunde. Das Mindestintervall beträgt 1 Stunde. Es wurde nichts gespeichert.",
+      "jobs_run_as_unavailable": "Der installierte Job konnte nicht aktualisiert werden, weil der Service Principal der App nicht konfiguriert ist (DATABRICKS_CLIENT_ID). Das Speichern wurde rückgängig gemacht."
+    }
   },
   "tags": {
     "enable": "Aktivieren",
@@ -1229,6 +1238,13 @@
       "dataAssetReview": "Asset-Überprüfungen",
       "tag": "Tags",
       "dataDomain": "Datendomänen"
+    },
+    "engine": {
+      "title": "Suchmaschine",
+      "backend": "Backend (angefordert / aktiv)",
+      "engine": "Engine (angefordert / aktiv)",
+      "reason": "Grund für den Fallback",
+      "lastProbe": "Letzte Prüfung"
     }
   },
   "ontologyLibrary": {

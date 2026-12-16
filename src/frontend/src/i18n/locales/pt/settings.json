@@ -295,7 +295,9 @@
     "volumeSyncWarningTitle": "Exportação não gravada no volume",
     "errors": {
       "git_volume_invalid": "A configuração de volume \"{{value}}\" não indica um volume do Unity Catalog. Use /Volumes/<catalog>/<schema>/<volume>, <catalog>.<schema>.<volume> ou o nome de um volume com o catálogo e o schema definidos nas configurações gerais.",
-      "git_volume_sync_failed": "Não foi possível gravar {{path}} no volume. A mudança está no repositório e é enviada normalmente; verifique se o app pode gravar no volume (WRITE VOLUME)."
+      "git_volume_sync_failed": "Não foi possível gravar {{path}} no volume. A mudança está no repositório e é enviada normalmente; verifique se o app pode gravar no volume (WRITE VOLUME).",
+      "git_push_conflict": "O branch remoto {{branch}} tem alterações que entram em conflito com as alterações locais em {{files}}. Nada foi enviado e as alterações continuam pendentes. Resolva o conflito no repositório remoto e envie novamente.",
+      "git_push_rejected": "O remoto recusou o envio para {{branch}}. As alterações continuam pendentes; verifique se o branch aceita envios do aplicativo."
     },
     "removeTokenButton": "Remover token salvo"
   },
@@ -975,7 +977,14 @@
     "saveSuccess": "Configuração do fluxo de trabalho salva com sucesso",
     "selectOption": "Selecione uma opção",
     "noParameters": "Nenhum parâmetro configurável para este fluxo de trabalho.",
-    "saveButton": "Salvar configuração"
+    "saveButton": "Salvar configuração",
+    "errorCodes": {
+      "jobs_config_stale": "Outra pessoa salvou esta configuração depois que você a abriu, então suas alterações não foram salvas. Feche e reabra a caixa de diálogo para carregar a versão mais recente e faça suas alterações novamente.",
+      "jobs_config_push_failed": "Não foi possível atualizar o job instalado com esta configuração, então o salvamento foi desfeito. Tente novamente.",
+      "jobs_schedule_cron_invalid": "O agendamento não é uma expressão cron do Quartz válida. Use 6 ou 7 campos, por exemplo \"0 30 2 * * ?\". Nada foi salvo.",
+      "jobs_schedule_cron_too_frequent": "O agendamento é executado mais de uma vez por hora. O intervalo mínimo é de 1 hora. Nada foi salvo.",
+      "jobs_run_as_unavailable": "Não foi possível atualizar o job instalado porque a entidade de serviço do app não está configurada (DATABRICKS_CLIENT_ID). O salvamento foi desfeito."
+    }
   },
   "tags": {
     "enable": "Ativar",
@@ -1247,6 +1256,13 @@
       "dataAssetReview": "Revisões de ativos",
       "tag": "Tags",
       "dataDomain": "Domínios de dados"
+    },
+    "engine": {
+      "title": "Motor de pesquisa",
+      "backend": "Backend (solicitado / ativo)",
+      "engine": "Motor (solicitado / ativo)",
+      "reason": "Motivo do fallback",
+      "lastProbe": "Última verificação"
     }
   },
   "ontologyLibrary": {

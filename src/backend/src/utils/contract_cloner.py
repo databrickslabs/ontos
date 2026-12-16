@@ -182,6 +182,11 @@ class ContractCloner:
             if checks:
                 cloned_schema['quality_checks'] = checks
 
+            # Schema-object-level context (ODCS v3.2.0)
+            cloned_schema['context'] = self._clone_context(
+                getattr(schema, 'context', None), owner_kind='schema_object', owner_id=new_schema_id
+            )
+
             relationships = [
                 _stored_fields(rel, exclude={'id', 'schema_object_id'})
                 for rel in getattr(schema, 'relationships', None) or []
@@ -310,6 +315,56 @@ class ContractCloner:
     def clone_team_members(self, source_team: List, new_contract_id: str) -> List[Dict]:
         """Clone team members"""
         return self._child_rows(source_team, new_contract_id)
+
+    def _clone_context(self, source_context, owner_kind: str, owner_id: str) -> Optional[Dict]:
+        """Clone an ODCS v3.2.0 context block (contract- or schema-object-level).
+
+        owner_kind is 'contract' or 'schema_object'; returns a dict with the
+        matching owner FK plus nested verified_statements/constraints, or None.
+        """
+        if not source_context:
+            return None
+        new_ctx_id = str(uuid4())
+        ctx: Dict = {
+            'id': new_ctx_id,
+            'instructions': getattr(source_context, 'instructions', None),
+            'contract_id': owner_id if owner_kind == 'contract' else None,
+            'schema_object_id': owner_id if owner_kind == 'schema_object' else None,
+        }
+        ctx['verified_statements'] = [
+            {
+                'id': str(uuid4()),
+                'context_id': new_ctx_id,
+                'stable_id': getattr(vs, 'stable_id', None),
+                'question': vs.question,
+                'answer': getattr(vs, 'answer', None),
+                'position': getattr(vs, 'position', 0),
+                'tags_json': getattr(vs, 'tags_json', None),
+                'authoritative_definitions_json': getattr(
+                    vs, 'authoritative_definitions_json', None),
+                'custom_properties_json': getattr(vs, 'custom_properties_json', None),
+            }
+            for vs in (getattr(source_context, 'verified_statements', None) or [])
+        ]
+        ctx['constraints'] = [
+            {
+                'id': str(uuid4()),
+                'context_id': new_ctx_id,
+                'stable_id': getattr(c, 'stable_id', None),
+                'constraint': c.constraint,
+                'position': getattr(c, 'position', 0),
+                'tags_json': getattr(c, 'tags_json', None),
+                'authoritative_definitions_json': getattr(
+                    c, 'authoritative_definitions_json', None),
+                'custom_properties_json': getattr(c, 'custom_properties_json', None),
+            }
+            for c in (getattr(source_context, 'constraints', None) or [])
+        ]
+        return ctx
+
+    def clone_contract_context(self, source_context, new_contract_id: str) -> Optional[Dict]:
+        """Clone the contract-level context block for a new contract version."""
+        return self._clone_context(source_context, owner_kind='contract', owner_id=new_contract_id)
 
     def clone_team_metadata(self, source_metadata, new_contract_id: str) -> Optional[Dict]:
         """Clone the ODCS team object (name, description, tags ...)"""

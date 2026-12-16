@@ -4160,6 +4160,7 @@ class WorkflowExecutor:
         current_step_id = workflow.steps[0].step_id if workflow.steps else None
         final_status = ExecutionStatus.RUNNING
         error_message = None
+        first_step = True
         
         while current_step_id:
             step = steps_by_id.get(current_step_id)
@@ -4167,6 +4168,14 @@ class WorkflowExecutor:
                 error_message = f"Step not found: {current_step_id}"
                 final_status = ExecutionStatus.FAILED
                 break
+            
+            # An admin's cancel stops the run before its next step (#2088)
+            if not first_step and self._cancelled_mid_run(
+                db_execution.id, success_count, failure_count,
+            ):
+                final_status = ExecutionStatus.CANCELLED
+                break
+            first_step = False
             
             # Execute step
             start_time = time.time()
@@ -4201,14 +4210,14 @@ class WorkflowExecutor:
             # Check for blocking step (e.g., approval)
             if result.blocking:
                 final_status = ExecutionStatus.PAUSED
-                workflow_execution_repo.update_status(
-                    self._db,
+                if not self._write_while_running(
                     db_execution.id,
                     status=final_status.value,
                     current_step_id=current_step_id,
                     success_count=success_count,
                     failure_count=failure_count,
-                )
+                ):
+                    final_status = ExecutionStatus.CANCELLED
                 break
             
             # Determine next step
@@ -4224,10 +4233,9 @@ class WorkflowExecutor:
         
         _carry_to_later_gates(context)
 
-        # Finalize execution
-        if final_status != ExecutionStatus.PAUSED:
-            workflow_execution_repo.update_status(
-                self._db,
+        # Finalize execution (a cancelled one keeps what the cancel wrote)
+        if final_status not in (ExecutionStatus.PAUSED, ExecutionStatus.CANCELLED):
+            self._write_while_running(
                 db_execution.id,
                 status=final_status.value,
                 success_count=success_count,
@@ -4239,6 +4247,54 @@ class WorkflowExecutor:
         # Return execution with results
         db_execution = workflow_execution_repo.get(self._db, db_execution.id)
         return self._db_to_model(db_execution, workflow.name)
+
+    def _cancelled_mid_run(
+        self, execution_id: str, success_count: int, failure_count: int,
+    ) -> bool:
+        """Whether an admin cancelled the execution since its last step (#2088).
+
+        Read afresh (a column query, not the session's copy of the row). A
+        cancelled run stops before its next step; the cancel wrote the status,
+        message and ``finished_at``, the counters of the steps that ran are added.
+        """
+        if (
+            workflow_execution_repo.status_of(self._db, execution_id)
+            != ExecutionStatus.CANCELLED.value
+        ):
+            return False
+        self._keep_cancelled(execution_id, success_count, failure_count)
+        return True
+
+    def _keep_cancelled(self, execution_id: str, success_count: int, failure_count: int) -> None:
+        workflow_execution_repo.update_status_if(
+            self._db,
+            execution_id,
+            expected=ExecutionStatus.CANCELLED.value,
+            success_count=success_count,
+            failure_count=failure_count,
+        )
+        logger.info("Execution %s was cancelled while running: stopped", execution_id)
+
+    def _write_while_running(self, execution_id: str, **fields: Any) -> bool:
+        """Write the pause or final state only while the execution is ``running``.
+
+        One atomic ``UPDATE ... WHERE status = 'running'``, so a cancel that
+        lands between the last check and this write is kept (#2088). When it
+        lost, the counters are added to the cancelled record. Returns whether
+        the write applied.
+        """
+        if workflow_execution_repo.update_status_if(
+            self._db, execution_id, expected=ExecutionStatus.RUNNING.value, **fields,
+        ):
+            return True
+        if (
+            workflow_execution_repo.status_of(self._db, execution_id)
+            == ExecutionStatus.CANCELLED.value
+        ):
+            self._keep_cancelled(
+                execution_id, fields.get('success_count', 0), fields.get('failure_count', 0),
+            )
+        return False
 
     def _approval_pause_record(
         self, execution_id: str, step: Any, *, refresh: bool = False,
@@ -4942,6 +4998,11 @@ class WorkflowExecutor:
                 final_status = ExecutionStatus.FAILED
                 break
             
+            # An admin's cancel stops the run before its next step (#2088)
+            if self._cancelled_mid_run(execution_id, success_count, failure_count):
+                final_status = ExecutionStatus.CANCELLED
+                break
+            
             # Execute step
             start_time = time.time()
             result = self._execute_step(step, context)
@@ -4975,14 +5036,14 @@ class WorkflowExecutor:
             # Check for another blocking step
             if result.blocking:
                 final_status = ExecutionStatus.PAUSED
-                workflow_execution_repo.update_status(
-                    self._db,
+                if not self._write_while_running(
                     execution_id,
                     status=final_status.value,
                     current_step_id=next_step_id,
                     success_count=success_count,
                     failure_count=failure_count,
-                )
+                ):
+                    final_status = ExecutionStatus.CANCELLED
                 break
             
             # Determine next step
@@ -4996,10 +5057,10 @@ class WorkflowExecutor:
                     final_status = ExecutionStatus.FAILED
                     error_message = result.message or result.error
         
-        # Finalize execution if not paused again
-        if final_status != ExecutionStatus.PAUSED:
-            workflow_execution_repo.update_status(
-                self._db,
+        # Finalize execution if not paused again; a cancelled run keeps what the
+        # cancel wrote and its outcome is not applied to the entity
+        if final_status not in (ExecutionStatus.PAUSED, ExecutionStatus.CANCELLED):
+            if not self._write_while_running(
                 execution_id,
                 status=final_status.value,
                 current_step_id=None,
@@ -5007,7 +5068,10 @@ class WorkflowExecutor:
                 failure_count=failure_count,
                 error_message=error_message,
                 finished_at=utc_now(),
-            )
+            ):
+                return self._db_to_model(
+                    workflow_execution_repo.get(self._db, execution_id), workflow.name,
+                )
             
             # Handle entity status updates based on workflow outcome
             self._handle_workflow_completion(

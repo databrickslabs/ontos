@@ -88,12 +88,31 @@ describe('AssetFormDialog edit', () => {
     await waitFor(() => expect(mockPut).toHaveBeenCalledTimes(1));
     const [url, payload] = mockPut.mock.calls[0];
     expect(url).toBe('/api/assets/col-1');
-    expect(payload.properties).toEqual({
-      data_type: 'DATE', nullable: true, comment: 'Order day', isPrimaryKey: true,
-    });
+    // Only the edited field, for the server to merge: data_type & co. are kept there
+    expect(payload.properties).toEqual({ isPrimaryKey: true });
+    expect(payload.properties_mode).toBe('merge');
   });
 
-  it('sends an empty object when the last property is cleared', async () => {
+  it('sends nothing for the properties when none was edited', async () => {
+    render(
+      <AssetFormDialog
+        isOpen onOpenChange={vi.fn()} onSuccess={vi.fn()}
+        assetTypeId="type-column" assetTypeName="Column"
+        assetTypeIri="http://ontos.app/ontology#Column"
+        asset={column}
+      />,
+    );
+
+    await screen.findByRole('checkbox', { name: /primary key/i });
+    await userEvent.click(screen.getByRole('button', { name: 'common:actions.saveChanges' }));
+
+    await waitFor(() => expect(mockPut).toHaveBeenCalledTimes(1));
+    const payload = mockPut.mock.calls[0][1];
+    expect(payload).not.toHaveProperty('properties');
+    expect(payload).not.toHaveProperty('properties_mode');
+  });
+
+  it('sends a cleared property as null when the last property is cleared', async () => {
     const note = {
       ...column, id: 'col-2', properties: { classification: 'internal' },
     } as unknown as AssetRead;
@@ -123,11 +142,12 @@ describe('AssetFormDialog edit', () => {
     await userEvent.click(screen.getByRole('button', { name: 'common:actions.saveChanges' }));
 
     await waitFor(() => expect(mockPut).toHaveBeenCalledTimes(1));
-    // null would drop the keys Ontos keeps for itself; {} clears only the public ones
-    expect(mockPut.mock.calls[0][1].properties).toEqual({});
+    // Merged on the server: null removes the key, the others (internal ones too) stay
+    expect(mockPut.mock.calls[0][1].properties).toEqual({ classification: null });
+    expect(mockPut.mock.calls[0][1].properties_mode).toBe('merge');
   });
 
-  it('reads the stored properties of a list row (Asset Explorer) before merging', async () => {
+  it('reads the stored properties of a list row (Asset Explorer) to show them', async () => {
     // A list row (AssetSummary) has no properties: the dialog reads the asset
     const { properties: _omit, ...row } = column as unknown as Record<string, unknown>;
     mockGet.mockImplementation(async (url: string) => (
@@ -148,9 +168,7 @@ describe('AssetFormDialog edit', () => {
     await userEvent.click(screen.getByRole('button', { name: 'common:actions.saveChanges' }));
 
     await waitFor(() => expect(mockPut).toHaveBeenCalledTimes(1));
-    expect(mockPut.mock.calls[0][1].properties).toEqual({
-      data_type: 'DATE', nullable: true, comment: 'Order day', isPrimaryKey: true,
-    });
+    expect(mockPut.mock.calls[0][1].properties).toEqual({ isPrimaryKey: true });
   });
 
   it('keeps the form closed until the stored properties are read', async () => {
@@ -235,7 +253,9 @@ describe('AssetFormDialog edit', () => {
     mockGet.mockImplementation((url: string) => {
       if (url === '/api/assets/col-1') return new Promise((resolve) => { resolveFirst = resolve; });
       if (url === '/api/assets/col-2') {
-        return Promise.resolve({ data: { ...row2, properties: { data_type: 'BIGINT' } } });
+        return Promise.resolve({
+          data: { ...row2, properties: { data_type: 'BIGINT', isPrimaryKey: true } },
+        });
       }
       return Promise.resolve({ data: COLUMN_SCHEMA });
     });
@@ -258,6 +278,7 @@ describe('AssetFormDialog edit', () => {
     await waitFor(() => expect(mockPut).toHaveBeenCalledTimes(1));
     const [url, payload] = mockPut.mock.calls[0];
     expect(url).toBe('/api/assets/col-2');
-    expect(payload.properties).toEqual({ data_type: 'BIGINT', isPrimaryKey: true });
+    // The form opened with col-2's stored true (col-1 has none): the click unticks it
+    expect(payload.properties).toEqual({ isPrimaryKey: false });
   });
 });

@@ -595,6 +595,7 @@
     "prohibition_matches_nothing": "{{rule}}: {{targets}} non indica alcun oggetto Unity Catalog — la maschera di colonna non si applicherebbe a nulla",
     "prohibition_wildcard_target": "I target di un divieto non possono usare caratteri jolly — indica l'oggetto o una raccolta di asset",
     "release_out_of_date": "Il rilascio della policy è obsoleto: le concessioni previste sono cambiate dopo la compilazione. Ricompilalo",
+    "release_compile_errors": "Il rilascio della policy non può essere inviato: le policy ora compilano con errori ({{codes}}). Correggile e ricompilale",
     "release_stale_sources": "Le policy di origine non sono più attive ({{sources}}) — crea un nuovo rilascio invece di usare questo",
     "release_superseded": "Il rilascio #{{sequence}} è stato applicato dopo questo — questo rilascio è obsoleto e riporterebbe indietro il Grant Ledger. Scartalo e creane uno nuovo",
     "securable_missing": "{{kind}} {{name}} non esiste in Unity Catalog",

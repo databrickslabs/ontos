@@ -595,6 +595,7 @@
     "prohibition_matches_nothing": "{{rule}}: {{targets}} nennt kein Unity-Catalog-Objekt — die Spaltenmaske würde auf nichts angewendet",
     "prohibition_wildcard_target": "Verbots-Ziele dürfen keine Platzhalter verwenden — nenne das Objekt oder eine Asset-Sammlung",
     "release_out_of_date": "Die Policy-Freigabe ist veraltet — ihre gewünschten Berechtigungen haben sich seit der Kompilierung geändert. Bitte neu kompilieren",
+    "release_compile_errors": "Die Policy-Freigabe kann nicht ausgeliefert werden: Die Policies kompilieren jetzt mit Fehlern ({{codes}}). Behebe sie und kompiliere neu",
     "release_stale_sources": "Quell-Policies sind nicht mehr aktiv ({{sources}}) — erstelle stattdessen eine neue Freigabe",
     "release_superseded": "Freigabe #{{sequence}} wurde nach dieser angewendet — diese Freigabe ist veraltet und würde das Grant Ledger zurückrollen. Verwirf sie und erstelle eine neue Freigabe",
     "securable_missing": "{{kind}} {{name}} existiert nicht in Unity Catalog",

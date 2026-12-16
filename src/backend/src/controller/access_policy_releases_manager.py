@@ -323,8 +323,14 @@ class PolicyReleaseManager:
                                     "and would roll the Grant Ledger back. Discard it and create a new release", 409)
 
     @staticmethod
-    def _desired(plan: Optional[Dict[str, Any]]) -> List[Tuple[Tuple[str, ...], str]]:
-        return sorted((g.key, g.expires_at or "") for g in (uc.UCGrant.from_dict(d) for d in (plan or {}).get("grants") or []))
+    def _desired(db: Session, plan: Optional[Dict[str, Any]]) -> List[Tuple[Tuple[str, ...], str]]:
+        """The desired grants, except those only an Agreement justifies: an Agreement is approved on its own (and
+        retired with its grant), so its grant appearing or going must not make a reviewed policy release out of date
+        (#1193). A grant a policy also wants still counts."""
+        agreements = {uid for (uid,) in db.query(AccessPolicyDb.uid).filter(AccessPolicyDb.policy_type == "Agreement")}
+        grants = (uc.UCGrant.from_dict(d) for d in (plan or {}).get("grants") or [])
+        return sorted((g.key, g.expires_at or "") for g in grants
+                      if not (g.sources and all(s.get("policy_uid") in agreements for s in g.sources)))
 
     @staticmethod
     def _is_revocation_only(row: AccessPolicyReleaseDb) -> bool:
@@ -341,7 +347,7 @@ class PolicyReleaseManager:
         if row.release_kind != KIND_POLICY_RELEASE:
             return
         fresh = self.compile(db, row.target, resolve_object_kind=resolve_object_kind)
-        if self._desired(fresh["plan"]) != self._desired(row.plan):
+        if self._desired(db, fresh["plan"]) != self._desired(db, row.plan):
             raise AccessPolicyError("Policy release is out of date — its desired grants changed since it was "
                                     "compiled. Recompile it", 409)
         errors = [i for i in fresh["issues"] if i.get("severity") == "error"]

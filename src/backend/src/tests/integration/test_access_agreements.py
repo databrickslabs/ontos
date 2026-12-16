@@ -1100,3 +1100,83 @@ def test_a_retry_after_a_raise_mid_delivery_keeps_the_original_preexisting_set(p
     revoking = FakeGrants()
     AgreementService(policies).deliver(db_session, [agreement], ADMIN, _delivery(revoking), revoke=True)
     assert ("revoke", "ana@example.com", "main.sales.orders", ("SELECT",)) in revoking.calls
+
+
+# ------------------------------------------------------------ round 6 (#1193 #4): an Agreement's grants don't make a policy release out of date
+
+def _analysts_read(policies):
+    return AccessPolicyDb(name="Analysts read", status="active", policy_type="Set", conflict="prohibit",
+                          body=policies._normalize_rules("Set", "prohibit", [], {"permission": [
+                              {"target": "uc:main.sales.orders", "action": "read", "assignee": "group:analysts"}]}))
+
+
+def _reviewed_policy_release(rm, db):
+    release = rm.create_release(db, "uc", "steward@example.com")
+    rm.change_status(db, release.id, "under_review", "steward@example.com")
+    rm.change_status(db, release.id, "approved", "approver@example.com")
+    return release
+
+
+def test_an_agreement_approved_after_the_policy_release_was_reviewed_does_not_make_it_out_of_date(product, db_session: Session):
+    """#1193 review (finding 4): the Agreement's grant is new to the compile, and only the Agreement justifies it. The
+    reviewed policy release is not out of date, and it ships only the grants the policies reviewed."""
+    policies = AccessPoliciesManager(attribute_sources=[])
+    rm = PolicyReleaseManager(policies)
+    db_session.add(_analysts_read(policies))
+    db_session.flush()
+    release = _reviewed_policy_release(rm, db_session)
+    _approve(db_session, product)
+    grants = FakeGrants()
+
+    rm.deliver(db_session, release.id, ADMIN, _delivery(grants))
+    assert rm.require(db_session, release.id).status == "applied"
+    assert ("grant", "analysts", "main.sales.orders", ("SELECT",)) in grants.calls
+    assert not [c for c in grants.calls if c[1] == "ana@example.com"]
+
+
+def test_a_policy_side_change_still_makes_the_policy_release_out_of_date(product, db_session: Session):
+    policies = AccessPoliciesManager(attribute_sources=[])
+    rm = PolicyReleaseManager(policies)
+    db_session.add(_analysts_read(policies))
+    db_session.flush()
+    release = _reviewed_policy_release(rm, db_session)
+    db_session.add(AccessPolicyDb(name="HR read", status="active", policy_type="Set", conflict="prohibit",
+                                  body=policies._normalize_rules("Set", "prohibit", [], {"permission": [
+                                      {"target": "uc:main.hr.payroll", "action": "read", "assignee": "group:hr"}]})))
+    db_session.flush()
+    with pytest.raises(AccessPolicyError) as e:
+        rm.deliver(db_session, release.id, ADMIN, _delivery(FakeGrants()))
+    assert e.value.status_code == 409 and "out of date" in str(e.value)
+
+
+def test_a_grant_a_policy_also_wants_still_counts_when_the_policy_side_stops_wanting_it(product, db_session: Session):
+    """The policy and an Agreement both want the same grant. A prohibition from the policies then removes it: the grant
+    is no longer Agreement-only, so the change counts and the release is out of date."""
+    policies = AccessPoliciesManager(attribute_sources=[])
+    rm = PolicyReleaseManager(policies)
+    db_session.add(_ana_policy(policies, "Reviewed read", "active"))
+    db_session.flush()
+    _approve(db_session, product)  # the Agreement wants the grant too, before the policy release is reviewed
+    release = _reviewed_policy_release(rm, db_session)
+    db_session.add(AccessPolicyDb(name="Ana denied", status="active", policy_type="Set", conflict="prohibit",
+                                  body=policies._normalize_rules("Set", "prohibit", [], {"prohibition": [
+                                      {"target": "uc:main.sales.orders", "action": "read", "assignee": f"user:{REQUESTER}"}]})))
+    db_session.flush()
+    with pytest.raises(AccessPolicyError) as e:
+        rm.deliver(db_session, release.id, ADMIN, _delivery(FakeGrants()))
+    assert e.value.status_code == 409 and "out of date" in str(e.value)
+
+
+def test_a_retired_agreement_among_the_sources_still_stops_the_policy_release(product, db_session: Session):
+    """Characterization, not a change: a source Agreement that is retired fails the stale-sources check (a source
+    policy out of force), before the desired-grants comparison. That keeps a revoked deal from being re-granted."""
+    policies = AccessPoliciesManager(attribute_sources=[])
+    rm = PolicyReleaseManager(policies)
+    db_session.add(_analysts_read(policies))
+    db_session.flush()
+    _, grant = _approve(db_session, product)
+    release = _reviewed_policy_release(rm, db_session)
+    AgreementService(policies).retire_for_grant(db_session, grant.id, ADMIN, "revoked")
+    with pytest.raises(AccessPolicyError) as e:
+        rm.deliver(db_session, release.id, ADMIN, _delivery(FakeGrants()))
+    assert e.value.status_code == 409 and "no longer active" in str(e.value)

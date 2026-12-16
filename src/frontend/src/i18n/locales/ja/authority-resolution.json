@@ -808,7 +808,7 @@
     "permissionDenied": "この操作を行う権限がありません。",
     "dnaMaxRange": "0 から 1 の間の値を入力してください。",
     "statusConflict": {
-      "no_enabled_checks": "ステータスを変更する前に、有効な基準を 1 つ以上追加してください。",
+      "no_enabled_checks": "ステータスを変更する前に、ルールまたは有効な基準を 1 つ以上追加してください。",
       "not_measured": "ステータスを変更する前に、DNA-Coefficient（決定ログのみ）を測定してください。",
       "dna_stale": "DNA-Coefficient（決定ログのみ）は以前のドラフトで測定されています。先に再計算してください。",
       "ceiling_exceeded": "DNA-Coefficient（決定ログのみ）が上限を超えています。上限を引き上げるか、乖離を減らしてください。",

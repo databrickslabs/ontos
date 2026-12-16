@@ -474,6 +474,31 @@ def caller_identity(caller: Any) -> Optional[str]:
     return None
 
 
+# Request fields that name a person. They are trimmed, and one that names the caller (email or
+# username, any case) becomes the caller's identity, so a rule comparing two of them (the
+# no_self_grant template) sees the same person as the same value (#859 follow-up).
+IDENTITY_FIELDS = ("actor_identity", "grantee")
+
+
+def canonical_identity_fields(req: Dict[str, Any], caller: Any) -> Dict[str, Any]:
+    """``req`` with its identity fields trimmed, and the caller's own names made canonical.
+
+    Another person's username can't be mapped to their email without a directory, so only
+    the caller's names are mapped; a rule compares the rest as given (case-insensitively in
+    the shipped template).
+    """
+    me = caller_identity(caller) if caller is not None else None
+    for field_name in IDENTITY_FIELDS:
+        value = req.get(field_name)
+        if not isinstance(value, str):
+            continue
+        value = value.strip()
+        if me and value and principal_matches(value, "user", caller):
+            value = me
+        req[field_name] = value
+    return req
+
+
 def resolve_actor(caller: Any, actor: Any, *, may_use: bool) -> Optional[str]:
     """The actor a resolve, test or concept lookup acts for (#1294 round 2).
 
@@ -3442,11 +3467,16 @@ class AuthorityResolutionManager(SearchableAsset):
             )
 
     def _check_activation(self, db: Session, relation: AuthorityRelationDb) -> None:
-        """The gates for activation: an enabled check (B5); a measurement and the
-        approvals of the current definition (B6); the ceiling. Raises AuthorityStatusError."""
-        if not self._load_criteria(relation):
+        """The gates for activation: a gate to decide with, an ODRL rule or an enabled check (B5),
+        as ``_decide`` accepts; a measurement and the approvals of the current definition (B6);
+        the ceiling. Raises AuthorityStatusError."""
+        try:
+            has_rule = bool(self._rule_criteria(relation))
+        except ValueError:
+            has_rule = False  # a malformed rule is no gate; it was refused on save
+        if not has_rule and not self._load_criteria(relation):
             raise AuthorityStatusError(
-                "Add at least one enabled decision check before activating this version.",
+                "Add a rule or at least one enabled decision check before activating this version.",
                 reason="no_enabled_checks",
             )
         if relation.dna_magnitude is None:
@@ -3660,7 +3690,14 @@ class AuthorityResolutionManager(SearchableAsset):
         reason_code, missing_fields)``.
         """
         params = list(dict.fromkeys(k for ns, k in missing if ns == arule.NS_CTX))
-        fields = list(dict.fromkeys(k for ns, k in missing if ns != arule.NS_CTX))
+        # Only what a request can carry is a missing field. A ``fact.*`` operand is a gap in the
+        # person's facts (reported in ``fact_gaps``, withheld from callers who may not see it),
+        # and ``policy_ref.*`` comes from the cited reference: neither goes to ``missing_fields``
+        # (#1827 follow-up).
+        server_side = (arule.NS_CTX, arule.NS_FACT, arule.NS_POLICY_REF)
+        fields = list(dict.fromkeys(k for ns, k in missing if ns not in server_side))
+        facts_missing = list(dict.fromkeys(f"{arule.NS_FACT}.{k}" for ns, k in missing if ns == arule.NS_FACT))
+        policy_missing = list(dict.fromkeys(k for ns, k in missing if ns == arule.NS_POLICY_REF))
         if params:
             names = ", ".join(f"'{k}'" for k in params)
             message = f"The Authority Relation's parameter {names} is missing, so '{c.code}' cannot be decided."
@@ -3672,10 +3709,25 @@ class AuthorityResolutionManager(SearchableAsset):
                     f"the rule should read it as {arule.NS_REQ}.<name>."
                 )
             return (VERDICT_CONFLICT, message, [], REASON_MISSING_PARAMETER, [])
-        names = ", ".join(f"'{k}'" for k in fields)
+        if fields and not facts_missing and not policy_missing:
+            names = ", ".join(f"'{k}'" for k in fields)
+            return (VERDICT_INDETERMINATE,
+                    f"The request has no value for {names}, so '{c.code}' cannot be decided. "
+                    "Supply the missing fields and ask again, or escalate.",
+                    [], REASON_MISSING_OPERAND, fields)
+        causes = []
+        if fields:
+            causes.append("the request has no value for " + ", ".join(f"'{k}'" for k in fields))
+        if facts_missing:
+            # Named in the reason, which is withheld with the rest of the person's fact details
+            # (withhold_fact_gaps) whenever a person's facts were read.
+            causes.append("the fact " + ", ".join(f"'{k}'" for k in facts_missing)
+                          + " could not be read (see fact_gaps)")
+        if policy_missing:
+            causes.append("the cited policy reference has no " + ", ".join(f"'{k}'" for k in policy_missing))
+        advice = "Supply the missing fields and ask again, or escalate." if fields else "Escalate."
         return (VERDICT_INDETERMINATE,
-                f"The request has no value for {names}, so '{c.code}' cannot be decided. "
-                "Supply the missing fields and ask again, or escalate.",
+                f"'{c.code}' cannot be decided: {'; '.join(causes)}. {advice}",
                 [], REASON_MISSING_OPERAND, fields)
 
     def _decide(
@@ -3712,6 +3764,10 @@ class AuthorityResolutionManager(SearchableAsset):
             return VERDICT_NO_AUTHORITY, NO_ENABLED_CHECKS_MESSAGE, [], None, []
         duties = [c for c in rule_criteria if c.kind == arule.KIND_DUTY]
         gating = [c for c in rule_criteria if c.kind != arule.KIND_DUTY] + self._load_criteria(relation)
+        # A definite failure anywhere denies, whatever the order: an undecided criterion before
+        # it must not turn a "no" into "send more fields" (#1491 follow-up). Only when nothing
+        # fails does the first undecided criterion decide (indeterminate, or conflict for ctx).
+        undecided = None
         for c in gating:
             parse_error = authority_dna.rule_parse_error(c.rule)
             if parse_error:
@@ -3719,12 +3775,17 @@ class AuthorityResolutionManager(SearchableAsset):
                 return VERDICT_CONFLICT, f"Criterion '{c.code}' has a malformed rule: {parse_error}", [], None, []
             outcome = evaluate_rule_strict(c.rule, obj)
             if outcome.passed is None:
-                verdict, reason, pending, code, missing = self._unknown_outcome(
-                    c, outcome.missing, obj.get(arule.NS_REQ))
-                return verdict, _cite(reason, c.clause, policy_label), pending, code, missing
+                if undecided is None:
+                    undecided = (c, outcome.missing)
+                continue
             if not outcome.passed:
                 return VERDICT_DENIED, _cite(c.message or outcome.message or f"Criterion '{c.code}' failed",
                                              c.clause, policy_label), [], None, []
+        if undecided is not None:
+            c, missing = undecided
+            verdict, reason, pending, code, missing_fields = self._unknown_outcome(
+                c, missing, obj.get(arule.NS_REQ))
+            return verdict, _cite(reason, c.clause, policy_label), pending, code, missing_fields
         pending: List[Dict[str, Any]] = []
         for c in duties:
             outcome = evaluate_rule_strict(c.rule, obj)

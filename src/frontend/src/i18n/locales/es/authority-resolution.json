@@ -808,7 +808,7 @@
     "permissionDenied": "No tienes permiso para esta acción.",
     "dnaMaxRange": "Introduce un valor entre 0 y 1.",
     "statusConflict": {
-      "no_enabled_checks": "Añade al menos un criterio habilitado antes de cambiar el estado.",
+      "no_enabled_checks": "Añade una regla o al menos un criterio habilitado antes de cambiar el estado.",
       "not_measured": "Mida el DNA-Coefficient (solo registro de decisiones) antes de cambiar el estado.",
       "dna_stale": "El DNA-Coefficient (solo registro de decisiones) se midió sobre un borrador anterior. Recalcúlelo primero.",
       "ceiling_exceeded": "El DNA-Coefficient (solo registro de decisiones) supera el límite. Aumente el límite o reduzca la divergencia.",

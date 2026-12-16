@@ -31,7 +31,7 @@ from ..models.settings import HandleRoleRequest
 from ..models.notifications import Notification, NotificationType
 from ..controller.notifications_manager import NotificationsManager
 from ..common.config import get_settings
-from ..common.git import GIT_PUSH_CONFLICT
+from ..common.git import GIT_LEFTOVER_REBASE_CONFLICT, GIT_PUSH_CONFLICT
 from ..common.sanitization import coerce_hex_color, sanitize_markdown_input
 from ..common.search_config_loader import get_search_config_loader
 from ..common.app_state import get_app_state_manager
@@ -1467,7 +1467,8 @@ async def push_git_repository(
                 # A conflict with the remote branch is 409; the UI shows the coded text
                 details["error_code"] = result.error_code
                 raise HTTPException(
-                    status_code=status.HTTP_409_CONFLICT if result.error_code == GIT_PUSH_CONFLICT
+                    status_code=status.HTTP_409_CONFLICT
+                    if result.error_code in (GIT_PUSH_CONFLICT, GIT_LEFTOVER_REBASE_CONFLICT)
                     else status.HTTP_400_BAD_REQUEST,
                     detail={"code": result.error_code, "message": result.error_message,
                             "params": result.error_params or {}},

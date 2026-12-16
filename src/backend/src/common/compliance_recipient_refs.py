@@ -23,7 +23,7 @@ _ESCAPES = {'n': '\n', 't': '\t', '\\': '\\'}
 
 @dataclass(frozen=True)
 class _Token:
-    kind: str  # 'word', 'string' or 'punct'
+    kind: str  # 'word', 'number', 'string' or 'punct'
     value: str  # a string's decoded value
     start: int
     end: int
@@ -61,7 +61,14 @@ def _tokens(rule: str) -> List[_Token]:
                     value.append(c)
                     i += 1
             tokens.append(_Token('string', ''.join(value), start, i, char))
-        elif char.isalnum() or char == '_':
+        elif char.isdigit():
+            # A number, as ``Lexer.read_number`` reads it (digits and one '.')
+            start, dot = i, False
+            while i < n and (rule[i].isdigit() or (rule[i] == '.' and not dot)):
+                dot = dot or rule[i] == '.'
+                i += 1
+            tokens.append(_Token('number', rule[start:i], start, i))
+        elif char.isalpha() or char == '_':
             start = i
             while i < n and (rule[i].isalnum() or rule[i] == '_'):
                 i += 1
@@ -114,11 +121,18 @@ def referenced_names(rule: str) -> List[str]:
     """The recipient names the rule's NOTIFY actions reference, in order."""
     names: List[str] = []
     for target in _notify_targets(rule):
-        if target.is_reference:
-            names.append(target.token.value.strip())
-        else:
-            names.extend(_list_names(target.token.value))
+        names.extend(_list_names(_list_of(target)))
     return names
+
+
+def _list_of(target: _Notify) -> str:
+    """The target's recipients as the runtime reads them: a comma-separated list.
+
+    ``recipient:'a, recipient:b'`` parses as ``recipient:a, recipient:b``, which
+    the runtime splits on commas like a quoted list.
+    """
+    value = target.token.value
+    return f'{_RECIPIENT_PREFIX}{value}' if target.is_reference else value
 
 
 def references(rule: str, name: str) -> bool:
@@ -152,15 +166,15 @@ def rename_references(rule: str, old: str, new: str) -> Tuple[str, int]:
     count = 0
     for target in _notify_targets(rule):
         token = target.token
+        body, changed = _renamed_list(_list_of(target), wanted, new)
+        if not changed:
+            continue
         if target.is_reference:
-            if token.value.strip().lower() == wanted:
-                edits.append((token.start, token.end, _quoted(new)))
-                count += 1
+            # Every part of the list starts with the prefix the reference adds
+            edits.append((token.start, token.end, _quoted(body[len(_RECIPIENT_PREFIX):])))
         else:
-            body, changed = _renamed_list(token.value, wanted, new)
-            if changed:
-                edits.append((token.start, token.end, _quoted(body, token.quote)))
-                count += changed
+            edits.append((token.start, token.end, _quoted(body, token.quote)))
+        count += changed
     rewritten = rule
     for start, end, text in sorted(edits, reverse=True):
         rewritten = rewritten[:start] + text + rewritten[end:]

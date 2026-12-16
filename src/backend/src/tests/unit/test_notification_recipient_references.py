@@ -159,6 +159,8 @@ class TestRename:
                 db_session, recipient.id, _update('Stewards EU'), username='admin@example.com',
             )
 
+        # Nothing applied, not even in memory (before expire_all drops unflushed changes)
+        assert (first.rule, second.rule, recipient.name) == (RULE, RULE, 'Data Stewards')
         db_session.expire_all()
         assert db_session.get(NotificationRecipientDb, recipient.id).name == 'Data Stewards'
         assert db_session.get(CompliancePolicyDb, first.id).rule == RULE
@@ -285,3 +287,73 @@ class TestRenameErrors:
 
         details = audit.log_action.call_args.kwargs['details']
         assert 'rewritten_policies' not in details
+
+
+class TestReferenceValueWithCommas:
+    """The runtime splits a NOTIFY's recipients on commas, a reference's value too (Isaac)."""
+
+    RULE = "MATCH (p:data_product)\nASSERT p.name != ''\nON_FAIL NOTIFY recipient:'a, recipient:Priv'"
+
+    def test_each_part_of_a_reference_value_is_a_reference(self):
+        assert parse_rule(self.RULE)['on_fail_actions'][0]['recipients'] == 'recipient:a, recipient:Priv'
+        assert referenced_names(self.RULE) == ['a', 'Priv']
+        assert references(self.RULE, 'priv')
+
+    def test_a_rename_rewrites_a_later_part(self):
+        rewritten, count = rename_references(self.RULE, 'Priv', 'Privacy EU')
+
+        assert count == 1
+        assert parse_rule(rewritten)['on_fail_actions'][0]['recipients'] == 'recipient:a, recipient:Privacy EU'
+
+    def test_a_rename_rewrites_the_first_part(self):
+        rewritten, count = rename_references(self.RULE, 'a', 'b')
+
+        assert count == 1
+        assert parse_rule(rewritten)['on_fail_actions'][0]['recipients'] == 'recipient:b, recipient:Priv'
+
+
+class TestLexerParity:
+    def test_a_number_before_notify_is_its_own_token(self):
+        # The lexer reads '1' as a NUMBER and NOTIFY as the keyword after it
+        rule = "MATCH (p:data_product)\nASSERT p.name != ''\nON_FAIL FAIL 'x' NOTIFY recipient:privacy"
+        assert references(rule, 'privacy')
+        assert references("x 1NOTIFY recipient:privacy", 'privacy')
+
+
+class TestRouteAnswers:
+    def test_the_refused_delete_reaches_the_client_coded(self, db_session):
+        from src.common.api_errors import coded_http_exception_handler
+        from src.routes.notification_recipients_routes import delete_notification_recipient
+
+        recipient = _recipient(db_session, 'Data Stewards')
+        policy = _policy(db_session, RULE, name='Stewardship')
+
+        with pytest.raises(HTTPException) as answered:
+            asyncio.run(delete_notification_recipient(
+                recipient.id, request=MagicMock(), db=db_session, audit_manager=MagicMock(),
+                current_user=SimpleNamespace(email='admin@example.com'), _=True,
+            ))
+        response = asyncio.run(coded_http_exception_handler(MagicMock(), answered.value))
+
+        body = json.loads(response.body)['detail']
+        assert body['code'] == 'notification_recipient_in_use'
+        assert body['params']['policies'] == [{'id': str(policy.id), 'name': 'Stewardship'}]
+
+
+def test_referencing_policies_skips_rules_without_notify(db_session):
+    from src.controller.notification_recipients_manager import NotificationRecipientsManager as M
+
+    _policy(db_session, "MATCH (p:data_product)\nASSERT p.name != 'recipient:Priv'", name='No notify')
+    named = _policy(db_session, "MATCH (p:data_product)\nASSERT p.name != ''\nON_FAIL notify recipient:Priv")
+    calls = []
+    real = references
+
+    def _spy(rule, name):
+        calls.append(rule)
+        return real(rule, name)
+
+    with patch('src.controller.notification_recipients_manager.references', side_effect=_spy):
+        found = M.referencing_policies(db_session, 'Priv')
+
+    assert [p.id for p in found] == [named.id]
+    assert all('notify' in rule.lower() for rule in calls)

@@ -158,7 +158,10 @@ class NotificationRecipientsManager:
     @staticmethod
     def referencing_policies(db: Session, name: str) -> List[CompliancePolicyDb]:
         """The compliance policies whose NOTIFY actions name the recipient ``name``."""
-        return [p for p in db.query(CompliancePolicyDb).all() if references(p.rule or '', name)]
+        # A reference sits in a NOTIFY action, and the keyword can't be escaped, so a
+        # rule without the word names no recipient: only the others are scanned
+        candidates = db.query(CompliancePolicyDb).filter(CompliancePolicyDb.rule.ilike('%notify%')).all()
+        return [p for p in candidates if references(p.rule or '', name)]
 
     def update(
         self, db: Session, recipient_id: str, data: NotificationRecipientUpdate, *, username: Optional[str],

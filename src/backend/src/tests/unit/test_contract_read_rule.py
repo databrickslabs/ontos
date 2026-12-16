@@ -195,3 +195,14 @@ def test_latest_is_the_creators_in_flight_version(manager, db_session):
         db_session, active.version_family_id, caller_email=OTHER, **scope)
     assert mine.id == proposed.id
     assert theirs.id == active.id
+
+
+def test_the_list_hides_another_users_personal_draft_from_its_creator(manager, db_session):
+    """The list agrees with the read by id (Isaac review)."""
+    row = _contract(db_session, status="draft", created_by=ME, draft_owner=OTHER)
+    for latest_only in (True, False):
+        listed, _ = manager._query_contracts(
+            db_session, is_admin=False, latest_only=latest_only, caller_email=ME,
+            caller_team_ids=set(),
+        )
+        assert row.id not in {c.id for c in listed}

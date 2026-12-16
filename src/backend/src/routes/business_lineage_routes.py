@@ -67,9 +67,9 @@ def build_lineage_access(request: Request, db, current_user, contracts_admin: bo
     groups = list(getattr(current_user, "groups", None) or [])
     email = getattr(current_user, "email", None)
     identities = {
-        str(v).strip().lower()
+        str(v).lower()
         for v in (getattr(current_user, "username", None), email)
-        if v and str(v).strip()
+        if v
     }
     team_ids: list = []  # resolved lazily, once per request
 

@@ -7768,21 +7768,26 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
 
     @classmethod
     def _visible_rows(
-        cls, contracts, elevated_families: Set[str], identities: Set[str],
+        cls, contracts, elevated_families: Set[str], caller_email: Optional[str],
+        identities: Set[str],
     ) -> Tuple[list, Set[str]]:
         """The rows a non-admin may see, and the families whose in-flight rows are among them.
 
         A row is visible by :meth:`_visible_to_non_admin` or, failing that, by
-        :meth:`_creator_reads`. The returned families are ``elevated_families``
-        plus those of the rows the creator rule kept, so that
-        :func:`collapse_by_family` ranks those rows like an owner's. The creator
-        rule keeps only the row itself, never its siblings.
+        :meth:`_creator_reads` unless it is another user's personal draft
+        (:meth:`_is_others_personal_draft`). The returned families are
+        ``elevated_families`` plus those of the rows the creator rule kept, so
+        that :func:`collapse_by_family` ranks those rows like an owner's. The
+        creator rule keeps only the row itself, never its siblings.
         """
         kept, creator_families = [], set()
         for c in contracts:
             if cls._visible_to_non_admin(c, elevated_families):
                 kept.append(c)
-            elif cls._creator_reads(c, identities):
+            elif (
+                cls._creator_reads(c, identities)
+                and not cls._is_others_personal_draft(c, caller_email)
+            ):
                 kept.append(c)
                 creator_families.add(c.version_family_id or c.id)
         return kept, elevated_families | creator_families
@@ -7863,7 +7868,8 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
             db, family_rows, caller_email=caller_email, caller_team_ids=caller_team_ids
         )
         return self._visible_rows(
-            candidates, elevated, self._caller_identities(caller_email, caller_username)
+            candidates, elevated, caller_email,
+            self._caller_identities(caller_email, caller_username),
         )
 
     def can_read_contract(
@@ -7989,7 +7995,7 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
             # (the read rule, :meth:`_creator_reads`); its family ranks as an
             # elevated one in the collapse below, among the rows kept here.
             contracts, elevated_families = self._visible_rows(
-                contracts, elevated_families,
+                contracts, elevated_families, caller_email,
                 self._caller_identities(caller_email, caller_username),
             )
 

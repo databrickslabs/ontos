@@ -700,3 +700,42 @@ def test_the_migration_runs_only_while_the_indirect_delivery_is_on(cloned, db_se
 
     assert (result is not None) is indirect
     assert (cloned.repo_dir / 'config' / 'domains.yaml').exists() is not indirect
+
+
+def test_the_tag_routes_queue_the_namespace_delivery_in_the_background(committing_session, delivered):
+    """wagnercsantos (2026-12-16): the tag routes are ``async def``; delivering inline
+    ran the Git write (and its wait for the working-copy lock) on the event loop.
+    Each route queues it as a background task, which runs after the response."""
+    import asyncio
+
+    from fastapi import BackgroundTasks
+
+    from src.controller.tags_manager import TagsManager
+    from src.models.tags import TagCreate, TagUpdate
+    from src.routes import tags_routes
+
+    db = committing_session
+    namespace = TagNamespaceDb(id=uuid.uuid4(), name='Classification')
+    db.add(namespace)
+    db.commit()
+    manager = TagsManager()
+    user = SimpleNamespace(email='a@x.io', username='a')
+
+    def call(route, **kwargs):
+        tasks = BackgroundTasks()
+        result = asyncio.run(route(
+            request=MagicMock(), db=db, current_user=user, audit_manager=MagicMock(),
+            audit_user=user, manager=manager, background_tasks=tasks, _=None, **kwargs,
+        ))
+        assert delivered == [], f"{route.__name__} delivered inline"
+        assert len(tasks.tasks) == 1, f"{route.__name__} queued {len(tasks.tasks)} tasks"
+        asyncio.run(tasks())  # what Starlette runs after the response
+        assert [(p.change_type, p.entity_id) for p in delivered] == [
+            (DeliveryChangeType.TAG_UPDATE, str(namespace.id)),
+        ]
+        delivered.clear()
+        return result
+
+    tag = call(tags_routes.create_tag, tag_in=TagCreate(name='pii', namespace_id=namespace.id))
+    call(tags_routes.update_tag, tag_id=tag.id, tag_in=TagUpdate(description='personal data'))
+    call(tags_routes.delete_tag, tag_id=tag.id)

@@ -201,6 +201,7 @@ async def create_tag(
     current_user: CurrentUserDep,
     audit_manager: AuditManagerDep,
     audit_user: AuditCurrentUserDep,
+    background_tasks: BackgroundTasks,
     manager: TagsManager = Depends(get_tags_manager),
     _: None = Depends(PermissionChecker('tags', FeatureAccessLevel.READ_WRITE))
 ):
@@ -215,7 +216,9 @@ async def create_tag(
 
     try:
         logger.info(f"User '{current_user.email}' creating tag: {tag_in.name} in namespace {tag_in.namespace_name or tag_in.namespace_id or 'default'}")
-        result = manager.create_tag(db, tag_in=tag_in, user_email=current_user.email)
+        result = manager.create_tag(
+            db, tag_in=tag_in, user_email=current_user.email, background_tasks=background_tasks,
+        )
         success = True
         details["tag_id"] = str(result.id)
         return result
@@ -304,6 +307,7 @@ async def update_tag(
     current_user: CurrentUserDep,
     audit_manager: AuditManagerDep,
     audit_user: AuditCurrentUserDep,
+    background_tasks: BackgroundTasks,
     manager: TagsManager = Depends(get_tags_manager),
     _: None = Depends(PermissionChecker('tags', FeatureAccessLevel.READ_WRITE)),
 ):
@@ -317,7 +321,10 @@ async def update_tag(
 
     try:
         logger.info(f"User '{current_user.email}' updating tag ID: {tag_id}")
-        updated_tag = manager.update_tag(db, tag_id=tag_id, tag_in=tag_in, user_email=current_user.email)
+        updated_tag = manager.update_tag(
+            db, tag_id=tag_id, tag_in=tag_in, user_email=current_user.email,
+            background_tasks=background_tasks,
+        )
         if not updated_tag:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Tag not found")
         success = True
@@ -347,6 +354,7 @@ async def delete_tag(
     current_user: CurrentUserDep,
     audit_manager: AuditManagerDep,
     audit_user: AuditCurrentUserDep,
+    background_tasks: BackgroundTasks,
     manager: TagsManager = Depends(get_tags_manager),
     _: None = Depends(PermissionChecker('tags', FeatureAccessLevel.ADMIN)),
 ):
@@ -359,7 +367,9 @@ async def delete_tag(
 
     try:
         logger.info(f"User '{current_user.email}' deleting tag ID: {tag_id}")
-        if not manager.delete_tag(db, tag_id=tag_id, user_email=current_user.email):
+        if not manager.delete_tag(
+            db, tag_id=tag_id, user_email=current_user.email, background_tasks=background_tasks,
+        ):
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Tag not found or could not be deleted")
         success = True
         return

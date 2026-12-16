@@ -10,11 +10,19 @@ import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 const mockGet = vi.fn();
+// The status picker's lifecycle reads answer nothing here (tested on their own)
+const mockApiGet = (url: string, ...rest: unknown[]) => (
+  url.startsWith('/api/lifecycle')
+    ? Promise.resolve({ data: null, error: 'not found' })
+    : mockGet(url, ...rest)
+);
 const mockPost = vi.fn();
 const mockPut = vi.fn();
 
 vi.mock('@/hooks/use-api', () => ({
-  useApi: () => ({ get: mockGet, post: mockPost, put: mockPut, delete: vi.fn(), loading: false }),
+  useApi: () => ({
+    get: mockApiGet, post: mockPost, put: mockPut, delete: vi.fn(), loading: false,
+  }),
 }));
 
 vi.mock('@/hooks/use-toast', () => ({ useToast: () => ({ toast: vi.fn() }) }));

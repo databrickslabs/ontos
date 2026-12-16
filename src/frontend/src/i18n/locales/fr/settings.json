@@ -288,7 +288,9 @@
     "volumeSyncWarningTitle": "Export non écrit dans le volume",
     "errors": {
       "git_volume_invalid": "Le paramètre de volume « {{value}} » ne désigne pas un volume Unity Catalog. Utilisez /Volumes/<catalog>/<schema>/<volume>, <catalog>.<schema>.<volume> ou un nom de volume avec le catalogue et le schéma définis dans les paramètres généraux.",
-      "git_volume_sync_failed": "Impossible d'écrire {{path}} dans le volume. La modification est dans le dépôt et est poussée comme d'habitude ; vérifiez que l'app peut écrire dans le volume (WRITE VOLUME)."
+      "git_volume_sync_failed": "Impossible d'écrire {{path}} dans le volume. La modification est dans le dépôt et est poussée comme d'habitude ; vérifiez que l'app peut écrire dans le volume (WRITE VOLUME).",
+      "git_push_conflict": "La branche distante {{branch}} contient des modifications en conflit avec les modifications locales de {{files}}. Rien n'a été poussé et les modifications sont toujours en attente. Résolvez le conflit dans le dépôt distant, puis poussez à nouveau.",
+      "git_push_rejected": "Le dépôt distant a refusé le push vers {{branch}}. Les modifications sont toujours en attente ; vérifiez que la branche accepte les pushs de l'application."
     },
     "removeTokenButton": "Supprimer le jeton enregistré"
   },
@@ -957,7 +959,14 @@
     "saveSuccess": "Configuration du workflow enregistrée avec succès",
     "selectOption": "Sélectionner une option",
     "noParameters": "Aucun paramètre configurable pour ce workflow.",
-    "saveButton": "Enregistrer la configuration"
+    "saveButton": "Enregistrer la configuration",
+    "errorCodes": {
+      "jobs_config_stale": "Quelqu'un d'autre a enregistré cette configuration après que vous l'avez ouverte, vos modifications n'ont donc pas été enregistrées. Fermez puis rouvrez la boîte de dialogue pour charger la dernière version, puis refaites vos modifications.",
+      "jobs_config_push_failed": "Le job installé n'a pas pu être mis à jour avec cette configuration, l'enregistrement a donc été annulé. Réessayez.",
+      "jobs_schedule_cron_invalid": "La planification n'est pas une expression cron Quartz valide. Utilisez 6 ou 7 champs, par exemple \"0 30 2 * * ?\". Rien n'a été enregistré.",
+      "jobs_schedule_cron_too_frequent": "La planification s'exécute plus d'une fois par heure. L'intervalle minimal est de 1 heure. Rien n'a été enregistré.",
+      "jobs_run_as_unavailable": "Le job installé n'a pas pu être mis à jour, car le principal de service de l'application n'est pas configuré (DATABRICKS_CLIENT_ID). L'enregistrement a été annulé."
+    }
   },
   "tags": {
     "enable": "Activer",
@@ -1229,6 +1238,13 @@
       "dataAssetReview": "Révisions d'actifs",
       "tag": "Étiquettes",
       "dataDomain": "Domaines de données"
+    },
+    "engine": {
+      "title": "Moteur de recherche",
+      "backend": "Backend (demandé / actif)",
+      "engine": "Moteur (demandé / actif)",
+      "reason": "Raison du repli",
+      "lastProbe": "Dernière vérification"
     }
   },
   "ontologyLibrary": {

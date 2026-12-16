@@ -4,7 +4,7 @@
  * and don't repeat fields already shown.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 
 import i18n from '@/i18n/config';
 import WorkflowApprovalResponseDialog from './workflow-approval-response-dialog';
@@ -42,9 +42,15 @@ afterEach(async () => {
   await i18n.changeLanguage('en');
 });
 
+/** The request details beyond the summary sit behind the "Details" toggle. */
+async function openDetails() {
+  fireEvent.click(await screen.findByRole('button', { name: /^(Details|Detalhes)$/ }));
+}
+
 describe('WorkflowApprovalResponseDialog access request details', () => {
   it('shows output ports by table name, not as [object Object]', async () => {
     renderDialog({ output_ports: [PORT], catalogs: ['ontos_demo_dev2_catalog'] });
+    await openDetails();
     expect(await screen.findByText('ontos_demo_dev2_catalog.eazle.orders')).toBeInTheDocument();
     expect(screen.queryByText(/\[object Object\]/)).toBeNull();
   });
@@ -55,6 +61,7 @@ describe('WorkflowApprovalResponseDialog access request details', () => {
       consumer_principals_value: 'nl-commercial',
       output_ports: [],
     });
+    await openDetails();
     expect(await screen.findByText('nl-commercial (group)')).toBeInTheDocument();
     expect(screen.queryByText(/Output Ports/)).toBeNull();
     // consumer_principals_value repeats the first principal

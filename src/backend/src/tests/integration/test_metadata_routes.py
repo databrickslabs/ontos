@@ -508,3 +508,16 @@ class TestDocumentUploadInvalidVolume:
             files={"file": ("shared.png", b"\x89PNG", "image/png")},
         )
         self._assert_coded(response)
+
+
+@pytest.mark.parametrize("entity_type", ["access_policy", "access_audience", "access_asset_collection"])
+def test_note_can_be_added_to_access_policy_entities(client: TestClient, entity_type):
+    """The Access Policies detail panel renders the metadata panel for all three kinds (feature access-policies)."""
+    entity_id = "access-entity-1"
+    response = client.post(
+        f"/api/entities/{entity_type}/rich-texts",
+        params={"entity_id": entity_id},
+        json={"entity_id": entity_id, "entity_type": entity_type, "title": "Steward note",
+              "content_markdown": "Context for stewards."},
+    )
+    assert response.status_code == 201, response.text

@@ -11,7 +11,11 @@ from typing import Any, Dict
 
 from fastapi import Request
 
-from src.common.authorization import is_user_feature_admin, resolve_effective_permissions
+from src.common.authorization import (
+    applied_role_for,
+    is_user_feature_admin,
+    resolve_effective_permissions,
+)
 from src.common.features import FeatureAccessLevel
 from src.common.logging import get_logger
 from src.common.product_read_rule import (
@@ -80,6 +84,15 @@ async def resolve_tool_caller(
         except Exception:
             logger.error("Could not resolve the projects of %s (auth path %s)", user.email,
                          auth_path, exc_info=True)
+    try:
+        applied = applied_role_for(user, request.app.state.settings_manager)
+        acts_as_lower_role = applied is not None and not applied.is_admin
+    except Exception:
+        # Fail closed, as the REST ``_is_admin``: an unknown applied role is not an admin role.
+        logger.error("Could not resolve the applied role of %s (auth path %s); treating it as a lower role",
+                     user.email, auth_path, exc_info=True)
+        acts_as_lower_role = True
+
     return ToolCaller(
         email=user.email,
         username=getattr(user, "username", None),
@@ -90,6 +103,7 @@ async def resolve_tool_caller(
         contracts_admin=contracts_admin,
         team_ids=team_ids,
         project_ids=project_ids,
+        acts_as_lower_role=acts_as_lower_role,
     )
 
 

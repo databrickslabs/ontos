@@ -85,6 +85,12 @@ interface DataProductCreateDialogProps {
   onSuccess: (product: DataProduct) => void;
   product?: DataProduct;
   mode?: 'create' | 'edit';
+  /**
+   * An edit the backend refused as a breaking change to a non-draft product (409
+   * `requires_versioning`). The caller owns the choice between updating in place
+   * and creating a new version, and gets the exact update that was refused.
+   */
+  onVersioningConflict?: (update: Record<string, unknown>, detail: any) => void;
 }
 
 export default function DataProductCreateDialog({
@@ -93,6 +99,7 @@ export default function DataProductCreateDialog({
   onSuccess,
   product,
   mode = 'create',
+  onVersioningConflict,
 }: DataProductCreateDialogProps) {
   const { t } = useTranslation(['data-products', 'common']);
   const { toast } = useToast();
@@ -259,6 +266,10 @@ export default function DataProductCreateDialog({
 
         if (!response.ok) {
           const body = await response.json().catch(() => null);
+          if (response.status === 409 && onVersioningConflict && body?.detail?.requires_versioning) {
+            onVersioningConflict(updateData as Record<string, unknown>, body.detail);
+            return;
+          }
           throw new Error(statusChangeErrorText(
             apiErrorOf(body, t('data-products:form.updateError')), t, 'data-products',
           ));

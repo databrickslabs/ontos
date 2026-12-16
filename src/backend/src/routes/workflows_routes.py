@@ -17,6 +17,7 @@ from src.common.authorization import (
     PermissionChecker,
     enforce_feature_permission,
     get_user_details_from_sdk,
+    can_waive_separation_of_duties,
     is_ontos_admin,
     user_has_feature_level,
 )
@@ -1917,7 +1918,8 @@ def _assert_caller_authorized_for_execution(
     nor a shared role or group row whose ``decided_by_users`` names the caller
     (they decided the step through another target, #1552).
 
-    ``own_access_request_allowed``: an admin may decide their own access request (the
+    ``own_access_request_allowed``: a workspace admin or a direct Ontos admin
+    (``can_waive_separation_of_duties``) may decide their own access request (the
     override is audited by the caller); anyone else gets ``own_access_request_approval``.
 
     NOTE: name kept generic (``_assert_caller_authorized_for_execution``)
@@ -2303,10 +2305,14 @@ async def handle_workflow_approval(
             db, notifications_manager, execution_id, step_id, current_user,
         )
 
-        # An access request: an Ontos admin may decide their own and grant more than
-        # was requested (the rule of the Access Grants page too); audited as an override
+        # An access request: a workspace admin or a direct Ontos admin may decide their
+        # own (can_waive_separation_of_duties), an Ontos admin may grant more than was
+        # requested (the rules of the Access Grants page too); audited as overrides
         access_request_id = _access_request_of_execution(db, execution_id)
         access_admin = bool(access_request_id) and is_ontos_admin(request, current_user)
+        access_waiver = bool(access_request_id) and can_waive_separation_of_duties(
+            request, current_user,
+        )
 
         # Per-execution authorization (PR K). Raises 403 if the caller
         # isn't a recipient/role-member of any approval notification for
@@ -2316,7 +2322,7 @@ async def handle_workflow_approval(
             notifications_manager=notifications_manager,
             execution_id=execution_id,
             user_info=current_user,
-            own_access_request_allowed=access_admin,
+            own_access_request_allowed=access_waiver,
         )
 
         # An access request: still pending (locked until the commit) and, to approve it,
@@ -2333,7 +2339,7 @@ async def handle_workflow_approval(
 
             access_manager = _access_grants_manager(request, notifications_manager)
             access_row = _lock_pending_access_request(db, access_manager, access_request_id)
-            if access_admin and _is_own_access_request(db, execution_id, current_user):
+            if access_waiver and _is_own_access_request(db, execution_id, current_user):
                 overridden.append(OVERRIDE_SELF_APPROVAL)
             if approved:
                 access_terms = _checked_access_terms(
@@ -2555,11 +2561,14 @@ def _cancel_paused_approval(
     """
     cancelled_by = (current_user.email or current_user.username) if current_user else None
     step_id = _pending_step_id(db, execution_id)
+    # An on_fail back into the same step opens a new round, which stays open
+    open_before = open_approval_ids(db, execution_id)
     result = executor.cancel_paused_approval(execution_id, cancelled_by=cancelled_by)
     if result is None:
         return None
     _mark_step_notifications_handled(
         db, execution_id, step_id, False, cancelled_by, decision='cancelled',
+        only_ids=open_before,
     )
     db.commit()
     audit_manager.log_action(

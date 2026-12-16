@@ -1,7 +1,7 @@
 """search_documents: per-field tsvector columns for BM25
 
 Revision ID: n2_search_field_tsv
-Revises: v111_merge_t2_outbox
+Revises: s3_notification_recipients
 Create Date: 2026-10-18
 
 Adds ``title_tsv`` / ``description_tsv`` / ``aux_tsv`` as plain nullable
@@ -33,7 +33,7 @@ FIELD_TSV_COLUMNS = {"title": "title_tsv", "description": "description_tsv", "au
 LOCK_TIMEOUT = "5s"
 
 revision: str = "n2_search_field_tsv"
-down_revision: Union[str, Sequence[str], None] = "v111_merge_t2_outbox"
+down_revision: Union[str, Sequence[str], None] = "s3_notification_recipients"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 

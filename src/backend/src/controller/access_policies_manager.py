@@ -497,6 +497,9 @@ class AccessPoliciesManager:
                     f"Still referenced by {len(live)} policy version(s): " + ", ".join(p.name for p in live[:5]), 409)
         entity_domain_repo.set_domains_for_entity(
             db, entity_type=self.spec(kind).entity_type, entity_id=row.id, domain_ids=[], assigned_by=current_user)
+        # The shared entity cleanup (#1988): comments, subscriptions, semantic links and the rest of the entity's rows.
+        from src.controller.entity_data_cleanup import remove_entity_data
+        remove_entity_data(db, entity_type=self.spec(kind).entity_type, entity_id=row.id, user=current_user)
         repo_for(kind).remove(db, id=row.id)
 
     def policies_referencing(self, db: Session, uid: str) -> List[AccessPolicyDb]:

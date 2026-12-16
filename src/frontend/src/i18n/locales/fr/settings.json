@@ -959,7 +959,14 @@
     "saveSuccess": "Configuration du workflow enregistrée avec succès",
     "selectOption": "Sélectionner une option",
     "noParameters": "Aucun paramètre configurable pour ce workflow.",
-    "saveButton": "Enregistrer la configuration"
+    "saveButton": "Enregistrer la configuration",
+    "errorCodes": {
+      "jobs_config_stale": "Quelqu'un d'autre a enregistré cette configuration après que vous l'avez ouverte, vos modifications n'ont donc pas été enregistrées. Fermez puis rouvrez la boîte de dialogue pour charger la dernière version, puis refaites vos modifications.",
+      "jobs_config_push_failed": "Le job installé n'a pas pu être mis à jour avec cette configuration, l'enregistrement a donc été annulé. Réessayez.",
+      "jobs_schedule_cron_invalid": "La planification n'est pas une expression cron Quartz valide. Utilisez 6 ou 7 champs, par exemple \"0 30 2 * * ?\". Rien n'a été enregistré.",
+      "jobs_schedule_cron_too_frequent": "La planification s'exécute plus d'une fois par heure. L'intervalle minimal est de 1 heure. Rien n'a été enregistré.",
+      "jobs_run_as_unavailable": "Le job installé n'a pas pu être mis à jour, car le principal de service de l'application n'est pas configuré (DATABRICKS_CLIENT_ID). L'enregistrement a été annulé."
+    }
   },
   "tags": {
     "enable": "Activer",
@@ -1231,6 +1238,13 @@
       "dataAssetReview": "Révisions d'actifs",
       "tag": "Étiquettes",
       "dataDomain": "Domaines de données"
+    },
+    "engine": {
+      "title": "Moteur de recherche",
+      "backend": "Backend (demandé / actif)",
+      "engine": "Moteur (demandé / actif)",
+      "reason": "Raison du repli",
+      "lastProbe": "Dernière vérification"
     }
   },
   "ontologyLibrary": {

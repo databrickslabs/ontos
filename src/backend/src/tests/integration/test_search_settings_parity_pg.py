@@ -15,6 +15,7 @@ import pytest
 from sqlalchemy import create_engine, text
 from sqlalchemy.orm import sessionmaker
 
+from src.tests.integration.search_pg_support import preinstall_search_extensions
 from src.common.search_config_loader import SearchConfigLoader
 from src.common.search_interfaces import SearchIndexItem
 from src.controller import search_scoring
@@ -35,6 +36,7 @@ def pg_session():
     admin = create_engine(_PG_URL, future=True)
     try:
         with admin.begin() as conn:
+            preinstall_search_extensions(conn)
             conn.execute(text(f'CREATE SCHEMA "{schema}"'))
     except Exception as e:  # pragma: no cover - environment dependent
         pytest.skip(f"Postgres not reachable at SEARCH_TEST_PG_URL: {e}")
@@ -179,6 +181,8 @@ def test_mcp_search_parity(seeded, variant, query):
     mem = search_scoring.search_index(_memory_items(config), query, config, limit=100)
     pg = repo.search(seeded, query, config=config, limit=100)
     assert _shape(pg) == _shape(mem), f"{variant} / {query!r}"
+    # Facets count the matched results on both backends.
+    assert pg["facets"] == mem["facets"], f"{variant} / {query!r}"
 
 
 @pytest.mark.parametrize("variant", list(VARIANTS))
@@ -249,6 +253,7 @@ def test_list_mode_parity(seeded, variant):
     pg = repo.search(seeded, "*", config=config, limit=100)
     assert [r["id"] for r in pg["results"]] == [r["id"] for r in mem["results"]]
     assert pg["total_count"] == mem["total_count"]
+    assert pg["facets"] == mem["facets"]
 
 
 def test_filters_apply_with_settings(seeded):

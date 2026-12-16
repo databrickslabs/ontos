@@ -18,6 +18,7 @@ import pytest
 from sqlalchemy import create_engine, text
 from sqlalchemy.orm import sessionmaker
 
+from src.tests.integration.search_pg_support import preinstall_search_extensions
 from src.common.search_interfaces import SearchIndexItem
 from src.db_models.search_documents import SearchDocumentDb
 from src.repositories import search_repository as repo
@@ -50,6 +51,7 @@ def pg_session():
     schema = f"search_it_{uuid.uuid4().hex[:8]}"
     admin = create_engine(_PG_URL, future=True)
     with admin.begin() as conn:
+        preinstall_search_extensions(conn)
         conn.execute(text(f'CREATE SCHEMA "{schema}"'))
     # Every connection from this engine uses the temp schema as its search_path.
     engine = create_engine(_PG_URL, future=True, connect_args={"options": f"-csearch_path={schema}"})
@@ -124,6 +126,20 @@ def test_permission_filter_by_feature(seeded):
     out = repo.search(seeded, "*", allowed_features=["data-contracts"])
     assert out["total_count"] == 1
     assert all(r["type"] == "data-contract" for r in out["results"])
+
+
+def test_search_never_uses_the_bm25_path(seeded, monkeypatch):
+    """BM25 is a hybrid-fusion input only (#1061): keyword search doesn't call it, so
+    with SEARCH_BM25_ENABLED off the results are the same with or without it."""
+    from unittest.mock import MagicMock
+
+    before = repo.search(seeded, "customer churn")
+    blocked = MagicMock(side_effect=AssertionError("BM25 path must not run"))
+    monkeypatch.setattr(repo, "bm25_rank", blocked)
+    after = repo.search(seeded, "customer churn")
+    assert blocked.call_count == 0
+    assert after["results"] == before["results"]
+    assert after["total_count"] == before["total_count"]
 
 
 def test_facets(seeded):

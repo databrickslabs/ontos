@@ -433,7 +433,8 @@ class TestSearchTypesFilter:
             def __init__(self):
                 pass
 
-            def search_items(self, query, *, limit=200, types=None):
+            def search_items(self, query, *, limit=200, types=None, allowed_features=None,
+                             allowed_ids_by_type=None):
                 seen.update(limit=limit, types=types)
                 return [i for i in items if types is None or i.type in types]
 

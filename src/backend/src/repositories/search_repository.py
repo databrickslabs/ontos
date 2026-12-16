@@ -23,6 +23,7 @@ from src.common.search_interfaces import TYPE_PREFIX_WILDCARD, SearchIndexItem
 from src.controller.search_scoring import is_list_query, tokenize
 from src.models.search_config import SearchConfig
 from src.repositories import search_scoring_sql
+from src.repositories.search_engine import SearchEngine
 
 logger = get_logger(__name__)
 
@@ -57,45 +58,118 @@ def _aux_text(item: SearchIndexItem) -> str:
     return " ".join(p for p in parts if p)
 
 
-def upsert_documents(db: Session, items: Iterable[SearchIndexItem]) -> int:
-    """Insert or update search_documents rows for the given items. Returns the count."""
-    rows = list(items)
-    if not rows:
+_UPSERT_COLS = (
+    "id", "entity_id", "type", "feature_id", "title", "description", "aux_text",
+    "tags", "extra_data", "link",
+)
+_CONTENT_COLS = _UPSERT_COLS[1:]
+# The per-field tsvectors (BM25, #1059), computed from the row's content. Written with
+# the row; the same expressions as backfill_field_tsv.
+_TSV_COLS = ("title_tsv", "description_tsv", "aux_tsv")
+_TSV_EXPRS = (
+    "to_tsvector('english', coalesce(u.title, ''))",
+    "to_tsvector('english', coalesce(u.description, ''))",
+    "to_tsvector('english', coalesce(u.aux_text, ''))",
+)
+
+
+def upsert_documents(
+    db: Session, items: Iterable[SearchIndexItem], *, count_inserted: bool = False,
+) -> int:
+    """Insert or update search_documents rows for the given items, in one
+    statement. Rows whose content is unchanged are left alone (no write, and
+    ``updated_at`` keeps meaning "content last changed"), so a reconcile that
+    re-sends the whole catalog only writes what actually differs. Returns the
+    number of distinct items sent, or with ``count_inserted`` only the rows that
+    were newly inserted (updates of existing rows don't count)."""
+    by_id: Dict[str, SearchIndexItem] = {}
+    for item in items:
+        by_id[item.id] = item  # last one wins; ON CONFLICT can't touch a row twice
+    if not by_id:
         return 0
+    rows = list(by_id.values())
+    cols = ", ".join(_UPSERT_COLS)
+    tsv_cols = ", ".join(_TSV_COLS)
+    tsv_exprs = ", ".join(_TSV_EXPRS)
+    set_cols = ", ".join(f"{c} = EXCLUDED.{c}" for c in _CONTENT_COLS + _TSV_COLS)
     stmt = text(
-        """
-        INSERT INTO search_documents
-            (id, entity_id, type, feature_id, title, description, aux_text, tags, extra_data, link, updated_at)
-        VALUES
-            (:id, :entity_id, :type, :feature_id, :title, :description, :aux_text,
-             CAST(:tags AS jsonb), CAST(:extra_data AS jsonb), :link, now())
+        f"""
+        INSERT INTO search_documents ({cols}, {tsv_cols}, updated_at)
+        SELECT u.id, u.entity_id, u.type, u.feature_id, u.title, u.description, u.aux_text,
+               CAST(u.tags AS jsonb), CAST(u.extra_data AS jsonb), u.link,
+               {tsv_exprs}, clock_timestamp()
+        FROM unnest(
+            CAST(:id AS text[]), CAST(:entity_id AS text[]), CAST(:type AS text[]),
+            CAST(:feature_id AS text[]), CAST(:title AS text[]), CAST(:description AS text[]),
+            CAST(:aux_text AS text[]), CAST(:tags AS text[]), CAST(:extra_data AS text[]),
+            CAST(:link AS text[])
+        ) AS u({cols})
         ON CONFLICT (id) DO UPDATE SET
-            entity_id = EXCLUDED.entity_id,
-            type = EXCLUDED.type,
-            feature_id = EXCLUDED.feature_id,
-            title = EXCLUDED.title,
-            description = EXCLUDED.description,
-            aux_text = EXCLUDED.aux_text,
-            tags = EXCLUDED.tags,
-            extra_data = EXCLUDED.extra_data,
-            link = EXCLUDED.link,
-            updated_at = now()
+            {set_cols},
+            -- clock_timestamp (not the transaction start): an update that waited
+            -- on the embedding worker's row lock must still read as newer than
+            -- the embedding stored meanwhile, or it would never be re-embedded.
+            updated_at = clock_timestamp()
+        WHERE ({", ".join(f"search_documents.{c}" for c in _CONTENT_COLS)})
+              IS DISTINCT FROM ({", ".join(f"EXCLUDED.{c}" for c in _CONTENT_COLS)})
+        {"RETURNING (xmax = 0) AS inserted" if count_inserted else ""}
         """
     )
-    for item in rows:
-        db.execute(stmt, {
-            "id": item.id,
-            "entity_id": _entity_id(item.id),
-            "type": item.type,
-            "feature_id": item.feature_id,
-            "title": item.title,
-            "description": item.description,
-            "aux_text": _aux_text(item),
-            "tags": json.dumps([str(t) for t in (item.tags or [])]),
-            "extra_data": json.dumps(item.extra_data or {}),
-            "link": item.link,
-        })
+    # With count_inserted, RETURNING the rows this statement wrote (the WHERE skips
+    # unchanged rows); xmax = 0 marks a freshly inserted row. Otherwise nothing is
+    # fetched back.
+    result = db.execute(stmt, {
+        "id": [it.id for it in rows],
+        "entity_id": [_entity_id(it.id) for it in rows],
+        "type": [it.type for it in rows],
+        "feature_id": [it.feature_id for it in rows],
+        "title": [it.title for it in rows],
+        "description": [it.description for it in rows],
+        "aux_text": [_aux_text(it) for it in rows],
+        "tags": [json.dumps([str(t) for t in (it.tags or [])]) for it in rows],
+        "extra_data": [json.dumps(it.extra_data or {}) for it in rows],
+        "link": [it.link for it in rows],
+    })
+    if count_inserted:
+        return sum(1 for r in result.all() if r[0])
     return len(rows)
+
+
+# Rows per backfill transaction: short locks, search keeps answering meanwhile.
+FIELD_TSV_BACKFILL_BATCH = 5000
+# Batches per reconcile (1M rows). Bounds the run, and the time it holds the
+# reconcile lock, if other writers keep adding NULL rows (e.g. replicas still on the
+# previous version during a rolling deploy); the next reconcile goes on from there.
+FIELD_TSV_BACKFILL_MAX_BATCHES = 200
+
+
+def backfill_field_tsv(db: Session, batch_size: int = FIELD_TSV_BACKFILL_BATCH) -> int:
+    """Fill the per-field tsvectors of up to ``batch_size`` rows that still have
+    them NULL (rows written before the columns existed, see n2_search_field_tsv).
+    Returns the rows updated; the caller runs batches in their own transactions
+    until one returns fewer than ``batch_size``. Doesn't touch ``updated_at``
+    (the content didn't change)."""
+    res = db.execute(text(
+        "WITH todo AS ("
+        "  SELECT id FROM search_documents"
+        "  WHERE title_tsv IS NULL OR description_tsv IS NULL OR aux_tsv IS NULL"
+        "  LIMIT :n"
+        ") "
+        "UPDATE search_documents d SET "
+        "  title_tsv = to_tsvector('english', coalesce(d.title, '')), "
+        "  description_tsv = to_tsvector('english', coalesce(d.description, '')), "
+        "  aux_tsv = to_tsvector('english', coalesce(d.aux_text, '')) "
+        "FROM todo WHERE d.id = todo.id"
+    ), {"n": max(1, batch_size)})
+    return int(res.rowcount or 0)
+
+
+def delete_documents(db: Session, item_ids: Iterable[str]) -> int:
+    ids = list(item_ids)
+    if not ids:
+        return 0
+    res = db.execute(text("DELETE FROM search_documents WHERE id = ANY(:ids)"), {"ids": ids})
+    return int(res.rowcount or 0)
 
 
 def delete_document(db: Session, item_id: str) -> None:
@@ -104,6 +178,29 @@ def delete_document(db: Session, item_id: str) -> None:
 
 def delete_by_type(db: Session, type_: str) -> None:
     db.execute(text("DELETE FROM search_documents WHERE type = :t"), {"t": type_})
+
+
+def allowed_ids_clauses(
+    allowed_ids_by_type: Optional[Dict[str, Iterable[str]]],
+) -> tuple[List[str], Dict[str, Any]]:
+    """The per-type allow-list as SQL clauses (see ``_where``): a document of a
+    listed type is kept only when its id is listed. Shared by every read path, so
+    the rule is applied before LIMIT, pagination and facets alike."""
+    clauses: List[str] = []
+    params: Dict[str, Any] = {}
+    for n, (doc_type, ids) in enumerate(sorted((allowed_ids_by_type or {}).items())):
+        if doc_type.endswith(TYPE_PREFIX_WILDCARD):
+            # ``asset-*``: every type with the prefix (compared as text, no LIKE pattern).
+            doc_type = doc_type[:-1]
+            clauses.append(
+                f"(left(type, :allowed_len_{n}) <> :allowed_type_{n} OR id = ANY(:allowed_{n}))"
+            )
+            params[f"allowed_len_{n}"] = len(doc_type)
+        else:
+            clauses.append(f"(type <> :allowed_type_{n} OR id = ANY(:allowed_{n}))")
+        params[f"allowed_type_{n}"] = doc_type
+        params[f"allowed_{n}"] = list(ids)
+    return clauses, params
 
 
 def _where(
@@ -130,18 +227,9 @@ def _where(
 
     if disabled_where:
         clauses.append(disabled_where)
-    for n, (doc_type, ids) in enumerate(sorted((allowed_ids_by_type or {}).items())):
-        if doc_type.endswith(TYPE_PREFIX_WILDCARD):
-            # ``asset-*``: every type with the prefix (compared as text, no LIKE pattern).
-            doc_type = doc_type[:-1]
-            clauses.append(
-                f"(left(type, :allowed_len_{n}) <> :allowed_type_{n} OR id = ANY(:allowed_{n}))"
-            )
-            params[f"allowed_len_{n}"] = len(doc_type)
-        else:
-            clauses.append(f"(type <> :allowed_type_{n} OR id = ANY(:allowed_{n}))")
-        params[f"allowed_type_{n}"] = doc_type
-        params[f"allowed_{n}"] = list(ids)
+    allowed_clauses, allowed_params = allowed_ids_clauses(allowed_ids_by_type)
+    clauses.extend(allowed_clauses)
+    params.update(allowed_params)
     if type_filter:
         clauses.append("type = :type_filter")
         params["type_filter"] = type_filter
@@ -275,9 +363,14 @@ def search(
     fields: Optional[List[str]] = None,
     config: Optional[SearchConfig] = None,
     allowed_ids_by_type: Optional[Dict[str, Iterable[str]]] = None,
+    engine: Optional[SearchEngine] = None,
+    trgm_threshold: float = 0.45,
 ) -> Dict[str, Any]:
     """Settings-driven search over search_documents; result shape matches
-    search_scoring.search_index (list mode for an empty / ``*`` query)."""
+    search_scoring.search_index (list mode for an empty / ``*`` query).
+
+    When ``engine`` has pg_trgm and the query matches nothing, falls back to
+    trigram word similarity on titles (typo tolerance)."""
     config = config or _default_config()
     limit = max(1, min(limit, 100))
     offset = max(0, offset)
@@ -302,11 +395,12 @@ def search(
         # Score once: the matched rows go into a transaction-scoped temp table that
         # the page query, the count and every facet query read. Without it each of
         # those statements re-runs the scoring CTE (one search = 6-7 scorings).
-        rel = f"search_matches_{uuid.uuid4().hex[:12]}"
-        db.execute(text(f"CREATE TEMP TABLE {rel} ON COMMIT DROP AS {prefix}SELECT * FROM matches"), params)
+        matched_tbl = f"search_matches_{uuid.uuid4().hex[:12]}"
+        rel = matched_tbl
+        db.execute(text(f"CREATE TEMP TABLE {matched_tbl} ON COMMIT DROP AS {prefix}SELECT * FROM matches"), params)
         prefix = ""
         sql = (
-            f"SELECT *, count(*) OVER() AS total_count FROM {rel} "
+            f"SELECT *, count(*) OVER() AS total_count FROM {matched_tbl} "
             f"ORDER BY {order_by} LIMIT :limit OFFSET :offset"
         )
         with_score = True
@@ -318,13 +412,20 @@ def search(
         total = int(db.execute(text(f"{prefix}SELECT count(*) FROM {rel} AS r"), params).scalar() or 0)
     else:
         total = 0
+
+    if with_score and total == 0 and engine is not None and engine.has_trgm:
+        fb = _trgm_fallback(db, query, where, params, trgm_threshold, limit=limit, offset=offset, engine=engine)
+        if fb is not None:
+            rows, total, rel, params = fb
+            prefix = ""
+
     results = [_row_to_result(r, with_score=with_score, fields=fields) for r in rows]
     facets = _facets(db, prefix, rel, params) if include_facets else {}
     if with_score:
         # Drop only on success: after a failed statement the transaction is
         # aborted, so a DROP in a ``finally`` would raise InFailedSqlTransaction
         # and hide the real error. ON COMMIT DROP (or the rollback) cleans up.
-        db.execute(text(f"DROP TABLE IF EXISTS {rel}"))
+        db.execute(text(f"DROP TABLE IF EXISTS {matched_tbl}"))
 
     return {
         "results": results,
@@ -346,26 +447,96 @@ def match_ids(
     filters: Optional[Dict[str, Optional[str]]] = None,
     allowed_ids_by_type: Optional[Dict[str, Iterable[str]]] = None,
     config: Optional[SearchConfig] = None,
+    engine: Optional[SearchEngine] = None,
+    trgm_threshold: float = 0.45,
 ) -> List[str]:
     """Document ids that ``search`` would match (same scorer, same WHERE), unpaginated.
 
     Used by the visibility resolver to pick the newest matching version without
-    building result rows.
+    building result rows. Applies the same typo fallback as ``search`` when the
+    engine has pg_trgm and the query matches nothing, so a typo'd product name
+    still resolves for ``search_data_products`` / ``search_data_contracts``.
     """
     config = config or _default_config()
     disabled, dparams = search_scoring_sql.disabled_where_only(config)
     where, params = _where(type_filter, filters, None, disabled, allowed_ids_by_type)
     params.update(dparams)
     if is_list_query(query):
-        sql = f"SELECT id FROM search_documents{where}"
-    else:
-        tokens = tokenize(query)
-        if not tokens:
-            return []
-        prefix, sparams, _order_by = _matches_cte(config, tokens, where)
-        params.update(sparams)
-        sql = f"{prefix}SELECT id FROM matches"
-    return [r[0] for r in db.execute(text(sql), params)]
+        return [r[0] for r in db.execute(text(f"SELECT id FROM search_documents{where}"), params)]
+    tokens = tokenize(query)
+    if not tokens:
+        return []
+    prefix, sparams, _order_by = _matches_cte(config, tokens, where)
+    params.update(sparams)
+    ids = [r[0] for r in db.execute(text(f"{prefix}SELECT id FROM matches"), params)]
+    if not ids and engine is not None and engine.has_trgm:
+        ids = _trgm_ids(db, query, where, params, trgm_threshold, engine=engine)
+    return ids
+
+
+def _trgm_rel(where: str, engine: SearchEngine) -> str:
+    """Rows whose title is word-similar to the query (pg_trgm ``<%``), over the
+    same filtered candidates. Uses the GIN trigram index on ``lower(title)``."""
+    cond = f"(:trgm_q {engine.trgm_op('<%')} lower(title))"
+    return (
+        f"(SELECT {_COLS}, CAST({engine.trgm('word_similarity')}(:trgm_q, lower(title)) AS float8) AS score "
+        f"FROM search_documents{where}{' AND ' if where else ' WHERE '}{cond})"
+    )
+
+
+def _trgm_ids(
+    db: Session, query: str, where: str, params: Dict[str, Any], threshold: float,
+    *, engine: SearchEngine,
+) -> List[str]:
+    """Unpaginated ids for the typo fallback (``match_ids``). Empty when pg_trgm
+    can't be used here (logged by class only; the caller sees no matches)."""
+    tq = " ".join(tokenize(query))
+    if not tq:
+        return []
+    fparams = {**params, "trgm_q": tq, "trgm_thr": str(float(threshold))}
+    try:
+        db.execute(text("SELECT set_config('pg_trgm.word_similarity_threshold', :trgm_thr, true)"), fparams)
+        return [r[0] for r in db.execute(text(f"SELECT r.id FROM {_trgm_rel(where, engine)} AS r"), fparams)]
+    except Exception as e:  # pg_trgm missing/not on search_path, etc.
+        logger.warning("Trigram fallback unavailable (%s), skipping", type(e).__name__)
+        db.rollback()
+        return []
+
+
+def _trgm_fallback(
+    db: Session, query: str, where: str, params: Dict[str, Any], threshold: float,
+    *, limit: int, offset: int, engine: SearchEngine,
+) -> Optional[tuple[List[Any], int, str, Dict[str, Any]]]:
+    """Typo tolerance: when the Settings-driven match finds nothing, rank titles
+    by trigram word similarity. Returns (rows, total, rel, params) or None if
+    pg_trgm can't be used here (logged; search then returns no results, as the
+    in-memory backend would)."""
+    tq = " ".join(tokenize(query))
+    if not tq:
+        return None
+    fparams = {**params, "trgm_q": tq, "trgm_thr": str(float(threshold))}
+    rel = _trgm_rel(where, engine)
+    try:
+        # A savepoint, not a rollback: a failure here must not drop the matched-rows
+        # temp table that the caller's facets still read.
+        with db.begin_nested():
+            # Transaction-local threshold for the <% operator.
+            db.execute(text("SELECT set_config('pg_trgm.word_similarity_threshold', :trgm_thr, true)"), fparams)
+            rows = list(db.execute(
+                text(
+                    f"SELECT r.*, count(*) OVER() AS total_count FROM {rel} AS r "
+                    f"ORDER BY r.score DESC, {search_scoring_sql.list_order_sql()} LIMIT :limit OFFSET :offset"
+                ),
+                {**fparams, "limit": limit, "offset": offset},
+            ))
+            if rows:
+                total = int(rows[0]._mapping["total_count"])
+            else:
+                total = int(db.execute(text(f"SELECT count(*) FROM {rel} AS r"), fparams).scalar() or 0)
+        return rows, total, rel, fparams
+    except Exception as e:  # pg_trgm missing/not on search_path, etc.
+        logger.warning("Trigram fallback unavailable (%s), skipping", type(e).__name__)
+        return None
 
 
 def _empty(query: str, limit: int, offset: int) -> Dict[str, Any]:
@@ -400,6 +571,7 @@ def _search_by_tag(
     db: Session, pattern: str, allowed_features: Optional[Iterable[str]], limit: int,
     config: SearchConfig,
     types: Optional[Iterable[str]] = None,
+    allowed_ids_by_type: Optional[Dict[str, Iterable[str]]] = None,
 ) -> List[SearchIndexItem]:
     """Mirror SearchManager._filter_by_tag: exact match when the pattern has a '/',
     otherwise namespace-prefix match (tag == pattern or starts with 'pattern/')."""
@@ -421,6 +593,9 @@ def _search_by_tag(
     if types is not None:
         where.append("type = ANY(:types)")
         params["types"] = list(types)
+    allowed_clauses, allowed_params = allowed_ids_clauses(allowed_ids_by_type)
+    where.extend(allowed_clauses)
+    params.update(allowed_params)
     sql = (
         f"SELECT {_COLS} FROM search_documents WHERE {' AND '.join(where)} "
         f"ORDER BY {search_scoring_sql.list_order_sql()} LIMIT :limit"
@@ -435,39 +610,365 @@ def search_index_items(
     allowed_features: Optional[Iterable[str]] = None,
     limit: int = 200,
     types: Optional[Iterable[str]] = None,
+    allowed_ids_by_type: Optional[Dict[str, Iterable[str]]] = None,
     config: Optional[SearchConfig] = None,
+    engine: Optional[SearchEngine] = None,
+    trgm_threshold: float = 0.45,
 ) -> List[SearchIndexItem]:
-    """Ranked SearchIndexItems for the REST path (caller applies permission filtering).
+    """Ranked SearchIndexItems for the REST path (the permission rules come in as
+    ``allowed_features`` / ``allowed_ids_by_type``, applied before ``limit``).
 
-    Same Settings-driven ranking as ``search``; supports the ``tag:`` prefix like
-    the in-memory SearchManager. A query with no searchable terms returns nothing
-    (as ``score_and_rank`` does). ``types`` keeps only documents of those index types,
-    in the query itself (so before ``limit``).
+    Same Settings-driven ranking (and trigram typo fallback) as ``search``;
+    supports the ``tag:`` prefix like the in-memory SearchManager. A query with
+    no searchable terms returns nothing (as ``score_and_rank`` does). ``types``
+    keeps only documents of those index types, in the query itself (so before
+    ``limit``).
     """
     config = config or _default_config()
     limit = max(1, min(limit, 500))
     q = (query or "").strip()
     if q.lower().startswith("tag:"):
-        return _search_by_tag(db, q[4:].strip(), allowed_features, limit, config, types=types)
+        return _search_by_tag(db, q[4:].strip(), allowed_features, limit, config, types=types,
+                              allowed_ids_by_type=allowed_ids_by_type)
 
     tokens = tokenize(q)
     if not tokens:
         return []
     disabled, dparams = search_scoring_sql.disabled_where_only(config)
-    where, params = _where(None, None, allowed_features, disabled, types=types)
+    where, params = _where(None, None, allowed_features, disabled, allowed_ids_by_type,
+                           types=types)
     params.update(dparams)
     prefix, sparams, order_by = _matches_cte(config, tokens, where)
     params.update(sparams)
     sql = f"{prefix}SELECT {_COLS} FROM matches ORDER BY {order_by} LIMIT :limit"
-    return [_row_to_item(r) for r in db.execute(text(sql), {**params, "limit": limit})]
+    items = [_row_to_item(r) for r in db.execute(text(sql), {**params, "limit": limit})]
+    if not items and engine is not None and engine.has_trgm:
+        fb = _trgm_fallback(db, q, where, params, trgm_threshold, limit=limit, offset=0, engine=engine)
+        if fb is not None:
+            items = [_row_to_item(r) for r in fb[0]]
+    return items
+
+
+# Transaction-scoped advisory lock: replicas serialize full rebuilds of search_documents.
+SEARCH_REBUILD_LOCK_KEY = 866001
+# Field tsvector -> the Settings field(s) whose boost weights it. aux_text carries
+# tags + domains + owner + concept labels, so it takes the highest of those
+# fields' boosts for the row's type (a domain/owner match counts even where tags
+# aren't indexed).
+_BM25_FIELDS = (
+    ("title_tsv", ("title",)),
+    ("description_tsv", ("description",)),
+    ("aux_tsv", ("tags", "domain", "domains", "owner", "owner_team")),
+)
+
+
+def bm25_rank(
+    db: Session,
+    query: str,
+    *,
+    config: Optional[SearchConfig] = None,
+    engine: Optional[SearchEngine] = None,
+    type_filter: Optional[str] = None,
+    filters: Optional[Dict[str, Optional[str]]] = None,
+    allowed_features: Iterable[str],
+    allowed_ids_by_type: Optional[Dict[str, Iterable[str]]] = None,
+    limit: int = 100,
+) -> List[tuple[str, float]]:
+    """BM25 ranked list ``[(search_documents.id, score)]``, best first (lakebase engine).
+
+    One top-K query per field, so each uses its ``lakebase_bm25`` index order
+    (Block-Max WAND pushdown), then the per-field BM25 scores are combined as
+    sum(Settings field boost for the row's type x BM25). It applies the same
+    filters, permissions (``allowed_features`` and the by-id read rules in
+    ``allowed_ids_by_type``, both applied inside each per-field top-K) and
+    disabled types as ``search``. This is a ranking
+    *signal* for hybrid fusion (#1061); keyword results are unaffected.
+    Returns ``[]`` off the lakebase engine or for a query without terms.
+    """
+    from src.repositories.search_engine import BM25_INDEXES
+
+    if allowed_features is None:
+        # None means "no feature filter" in _where: refuse it, so a caller can't skip
+        # the permission check by leaving the argument out. Pass [] to match nothing.
+        raise ValueError("bm25_rank needs allowed_features (pass [] to match nothing)")
+    if engine is None or not engine.has_bm25:
+        return []
+    q = (query or "").strip()
+    if is_list_query(q) or not tokenize(q):
+        return []
+    config = config or _default_config()
+    limit = max(1, min(limit, 1000))
+    per_field_k = min(max(limit * 3, 100), 1000)
+
+    disabled, dparams = search_scoring_sql.disabled_where_only(config)
+    where, params = _where(type_filter, filters, allowed_features, disabled, allowed_ids_by_type)
+    params = {**params, **dparams, "bm25_q": q, "bm25_k": per_field_k, "bm25_limit": limit}
+    to_query = engine.bm25("to_bm25query")
+    op = engine.bm25_op()
+
+    # A stopword-only query ("the") has terms for the app tokenizer but an empty
+    # english tsvector; return nothing instead of handing BM25 an empty query.
+    nonempty = "to_tsvector('english', :bm25_q) <> ''::tsvector"
+    ctes, terms = [], []
+    for i, (col, field_names) in enumerate(_BM25_FIELDS):
+        boost_sql, bparams = search_scoring_sql.field_boost_sql(config, field_names, ns=f"bmb{i}")
+        params.update(bparams)
+        dist = (
+            f"{col} {op} {to_query}(to_tsvector('english', :bm25_q), "
+            f"'{BM25_INDEXES[col]}'::regclass)"
+        )
+        # Rows whose type doesn't weight this field (boost 0) are excluded inside
+        # the top-K, so they can't take slots from rows that would score.
+        # A row without its tsvector yet (not backfilled) can't be ranked: it's NULL.
+        cond = f"({boost_sql}) > 0 AND {nonempty} AND {col} IS NOT NULL"
+        field_where = f"{where} AND {cond}" if where else f" WHERE {cond}"
+        ctes.append(
+            f"f{i} AS (SELECT id, ({boost_sql}) * -({dist}) AS s "
+            f"FROM search_documents{field_where} "
+            f"ORDER BY {dist} LIMIT :bm25_k)"
+        )
+        terms.append(f"SELECT id, s FROM f{i}")
+    sql = (
+        "WITH " + ", ".join(ctes) + " "
+        f"SELECT id, sum(s) AS score FROM ({' UNION ALL '.join(terms)}) u "
+        "GROUP BY id HAVING sum(s) > 0 ORDER BY score DESC, id ASC LIMIT :bm25_limit"
+    )
+    ext_schema = engine.ext_schemas.get("lakebase_text")
+    if ext_schema:
+        # lakebase_text's own SQL functions name their types unqualified, so the
+        # extension schema must be on search_path, which the app pins to its own
+        # schema. Append it for this transaction only (is_local=true).
+        # Idempotent, so repeated calls in one transaction don't keep growing it;
+        # appended last, so the app schema still wins any name lookup.
+        db.execute(
+            text(
+                "SELECT set_config('search_path', CASE WHEN :s = ANY(current_schemas(false)) "
+                "THEN current_setting('search_path') "
+                "ELSE current_setting('search_path') || ', ' || quote_ident(:s) END, true)"
+            ),
+            {"s": ext_schema},
+        )
+    return [(r._mapping["id"], float(r._mapping["score"])) for r in db.execute(text(sql), params)]
+
+
+# --- embeddings (#1060) ------------------------------------------------------
+
+# A row needs (re-)embedding when its content is newer than its embedding, when
+# it was embedded (or set aside) under another model than the current one
+# (``embedding_model``, #1096: a model of the same size would otherwise keep the
+# old vectors), or when the embedding is missing (e.g. the column was re-created)
+# unless the endpoint rejected that exact text before ("rejected:<hash>") or the
+# worker skipped it after its attempts failed (embedding_error set, #1096). A
+# skipped row gets a fresh updated_at only when its content changes. Bind
+# ``:emb_model`` to the current model (the embedding endpoint name).
+_PENDING_EMBEDDING = (
+    "(embedded_at IS NULL OR embedded_at < updated_at "
+    "OR embedding_model IS DISTINCT FROM :emb_model "
+    "OR (embedding IS NULL AND embedding_error IS NULL "
+    "    AND COALESCE(embedding_hash, '') NOT LIKE 'rejected:%'))"
+)
+REJECTED_HASH_PREFIX = "rejected:"
+
+
+def claim_pending_embeddings(
+    db: Session, limit: int, lease_seconds: float = 300.0, *, model: str,
+) -> List[Dict[str, Any]]:
+    """Lease up to ``limit`` rows pending for ``model``, oldest first, and return them.
+
+    The lease is a timestamp, not a row lock: the caller commits right away and
+    calls the endpoint with no transaction open, so writes to those rows never
+    wait on the endpoint. Replicas skip leased rows; a lease that outlives a
+    crashed worker expires after ``lease_seconds``."""
+    rows = db.execute(text(
+        "UPDATE search_documents d SET embedding_claimed_at = clock_timestamp() "
+        "FROM (SELECT id FROM search_documents "
+        f"      WHERE {_PENDING_EMBEDDING} AND (embedding_claimed_at IS NULL "
+        "        OR embedding_claimed_at < clock_timestamp() - make_interval(secs => :lease)) "
+        "      ORDER BY updated_at, id LIMIT :lim FOR UPDATE SKIP LOCKED) c "
+        "WHERE d.id = c.id "
+        "RETURNING d.id, d.title, d.description, d.aux_text, d.embedding_hash, d.updated_at, "
+        "(d.embedding IS NOT NULL) AS has_embedding, d.embedding_error, d.embedding_attempts"
+    ), {"lim": max(1, int(limit)), "lease": float(lease_seconds), "emb_model": model})
+    return sorted((dict(r._mapping) for r in rows), key=lambda r: (r["updated_at"], r["id"]))
+
+
+def store_embeddings(
+    db: Session, results: Iterable[Dict[str, Any]], engine: SearchEngine, *, model: str,
+) -> int:
+    """Write embedding results ``{id, updated_at, hash, vector?, rejected?, skipped?}``
+    made with ``model``, which every write records in ``embedding_model``.
+
+    - ``vector``: store it.
+    - no ``vector``: content unchanged (hash matched), only mark it current.
+    - ``rejected``: the endpoint refused this text; keep it from being retried
+      until the text changes.
+    - ``skipped`` (#1096): the endpoint failed this text ``attempts`` times; keep
+      it out of the queue until the text changes, record the error class name.
+
+    Each write only applies if the row's ``updated_at`` is still the claimed
+    one; a row edited meanwhile stays pending and is embedded again. Returns
+    the number of rows written."""
+    n = 0
+    vec_type = engine.vec("vector")
+    guard = ", embedding_model = :m WHERE id = :id AND updated_at = :u"
+    for r in results:
+        params = {"id": r["id"], "u": r["updated_at"], "h": r["hash"], "m": model}
+        if r.get("skipped"):
+            sql = ("UPDATE search_documents SET embedding = NULL, embedding_hash = :h, "
+                   "embedding_attempts = :a, embedding_error = :e, "
+                   f"embedded_at = clock_timestamp() {guard}")
+            params["a"] = int(r["attempts"])
+            params["e"] = str(r.get("reason") or "Error")
+        elif r.get("rejected"):
+            sql = ("UPDATE search_documents SET embedding = NULL, embedding_hash = :h, "
+                   "embedding_attempts = 0, embedding_error = NULL, "
+                   f"embedded_at = clock_timestamp() {guard}")
+            params["h"] = REJECTED_HASH_PREFIX + r["hash"]
+        elif r.get("vector") is None:
+            sql = (
+                f"UPDATE search_documents SET embedded_at = clock_timestamp(), "
+                f"embedding_hash = :h, embedding_attempts = 0, embedding_error = NULL {guard}"
+            )
+        else:
+            sql = (f"UPDATE search_documents SET embedding = CAST(:v AS {vec_type}), "
+                f"embedding_hash = :h, embedding_attempts = 0, embedding_error = NULL, "
+                   f"embedded_at = clock_timestamp() {guard}")
+            params["v"] = "[" + ",".join(repr(float(x)) for x in r["vector"]) + "]"
+        n += int(db.execute(text(sql), params).rowcount or 0)
+    return n
+
+
+def release_embedding_claims(db: Session, ids: Iterable[str]) -> None:
+    ids = list(ids)
+    if ids:
+        db.execute(
+            text("UPDATE search_documents "
+                 "SET embedding_claimed_at = NULL WHERE id = ANY(:ids)"),
+                   {"ids": ids})
+
+
+def count_pending_embeddings(db: Session, *, model: str) -> int:
+    """Rows the worker would still embed (or re-check) for ``model``."""
+    return int(db.execute(text(
+        f"SELECT count(*) FROM search_documents "
+        f"WHERE {_PENDING_EMBEDDING}"), {"emb_model": model}).scalar() or 0)
+
+
+def vector_rank(
+    db: Session,
+    query_vector: List[float],
+    *,
+    config: Optional[SearchConfig] = None,
+    engine: Optional[SearchEngine] = None,
+    type_filter: Optional[str] = None,
+    filters: Optional[Dict[str, Optional[str]]] = None,
+    allowed_features: Iterable[str],
+    allowed_ids_by_type: Optional[Dict[str, Iterable[str]]] = None,
+    types: Optional[Iterable[str]] = None,
+    limit: int = 100,
+) -> List[tuple[str, float]]:
+    """Semantic ranked list ``[(id, cosine similarity)]``, best first, over rows
+    that have an embedding. Uses the engine's ANN index (HNSW / lakebase_ann)
+    via ``ORDER BY embedding <=> :q LIMIT``; same filters, permissions and
+    disabled types as keyword search, including the by-id read rules in
+    ``allowed_ids_by_type``, applied before ``LIMIT`` so documents the caller
+    can't read never take a top-N slot. A signal for hybrid fusion (#1061)."""
+    if allowed_features is None:
+        # None means "no feature filter" in _where: refuse it, so a caller can't skip
+        # the permission check by leaving the argument out. Pass [] to match nothing.
+        raise ValueError("vector_rank needs allowed_features (pass [] to match nothing)")
+    if engine is None or not engine.embedding_dim or not query_vector:
+        return []
+    config = config or _default_config()
+    limit = max(1, min(limit, 1000))
+    disabled, dparams = search_scoring_sql.disabled_where_only(config)
+    where, params = _where(
+        type_filter, filters, allowed_features, disabled, allowed_ids_by_type, types,
+    )
+    cond = "embedding IS NOT NULL"
+    where = f"{where} AND {cond}" if where else f" WHERE {cond}"
+    dist = f"embedding {engine.vec_op('<=>')} CAST(:qvec AS {engine.vec('vector')})"
+    params = {
+        **params, **dparams, "vr_limit": limit,
+        "qvec": "[" + ",".join(repr(float(x)) for x in query_vector) + "]",
+    }
+    if engine.vector_index_method == "hnsw":
+        _hnsw_filtered_scan(db, limit)
+    sql = (f"SELECT id, 1 - ({dist}) AS sim "
+        f"FROM search_documents{where} ORDER BY {dist} LIMIT :vr_limit")
+    ranked = [(r._mapping["id"], float(r._mapping["sim"])) for r in db.execute(text(sql), params)]
+    return sorted(ranked, key=lambda r: -r[1])  # relaxed_order may return near-ties out of order
+
+
+def _hnsw_filtered_scan(db: Session, limit: int) -> None:
+    """HNSW returns at most ``hnsw.ef_search`` (default 40) candidates and the
+    WHERE filters apply after that, so a filtered query (type, permissions,
+    disabled types) could come back nearly empty. pgvector >= 0.8 keeps
+    scanning until ``limit`` rows pass the filters (``iterative_scan``); the
+    larger ``ef_search`` also helps older versions. Transaction-local."""
+    try:
+        with db.begin_nested():
+            db.execute(
+                text("SELECT set_config('hnsw.ef_search', :ef, true)"),
+                {"ef": str(min(1000, max(40, limit)))})
+        with db.begin_nested():
+            db.execute(text("SELECT set_config('hnsw.iterative_scan', 'relaxed_order', true)"))
+    except Exception as e:  # pgvector < 0.8: no iterative scan
+        logger.debug(f"hnsw.iterative_scan unavailable: {e}")
 
 
 def replace_all(db: Session, items: Iterable[SearchIndexItem]) -> int:
-    """Full rebuild: clear the table and re-insert all items (one transaction)."""
-    db.execute(text("DELETE FROM search_documents"))
-    return upsert_documents(db, items)
+    """Full rebuild: make the table exactly ``items`` (one transaction). Rows that stay
+    keep their embeddings; unchanged ones aren't rewritten. On Postgres the transaction
+    first takes SEARCH_REBUILD_LOCK_KEY, so two replicas re-syncing at once run one
+    after the other (released at commit).
+    """
+    if db.get_bind().dialect.name == "postgresql":
+        db.execute(text("SELECT pg_advisory_xact_lock(:k)"), {"k": SEARCH_REBUILD_LOCK_KEY})
+    rows = list(items)
+    db.execute(
+        text("DELETE FROM search_documents WHERE NOT (id = ANY(:ids))"),
+        {"ids": [it.id for it in rows]})
+    return upsert_documents(db, rows)
 
 
+# --- background reconcile primitives (SearchManager._reconcile_postgres) ------
+
+# Advisory-lock key so only one app replica reconciles at a time (arbitrary,
+# stable 64-bit value; "ontos-search-reconcile").
+RECONCILE_LOCK_KEY = 0x6F6E746F73535243
+
+
+def count_documents(db: Session) -> int:
+    return int(db.execute(text("SELECT count(*) FROM search_documents")).scalar() or 0)
+
+
+def delete_missing(db: Session, types: Iterable[str], keep_ids: Iterable[str]) -> int:
+    """Drop rows of ``types`` whose id isn't in ``keep_ids`` (entities deleted
+    while their incremental removal was missed). Types absent from ``types``
+    are never touched, so a manager that returned nothing (for instance because
+    it swallowed an error) can't empty its part of the index. Returns the
+    number of rows removed."""
+    types = sorted(set(types))
+    if not types:
+        return 0
+    res = db.execute(
+        text("DELETE FROM search_documents WHERE type = ANY(:types) AND NOT (id = ANY(:ids))"),
+        {"types": types, "ids": list(set(keep_ids))},
+    )
+    return int(res.rowcount or 0)
+
+
+def try_reconcile_lock(db: Session) -> bool:
+    """Session-level advisory lock; held until ``release_reconcile_lock`` or the
+    connection closes, so a crashed replica never leaves it stuck."""
+    return bool(
+        db.execute(text("SELECT pg_try_advisory_lock(:k)"), {"k": RECONCILE_LOCK_KEY}).scalar()
+    )
+
+
+def release_reconcile_lock(db: Session) -> None:
+    db.execute(text("SELECT pg_advisory_unlock(:k)"), {"k": RECONCILE_LOCK_KEY})
 def indexed_types(db: Session) -> List[str]:
     """Distinct document types currently in the search index."""
     return [r[0] for r in db.execute(text("SELECT DISTINCT type FROM search_documents"))]

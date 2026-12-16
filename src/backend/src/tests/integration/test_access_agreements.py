@@ -895,3 +895,49 @@ def test_auto_delivery_ships_or_notes_that_no_delivery_mode_is_enabled(product, 
     from src.db_models.access_policies import AccessPolicyReleaseDb
     rows = db_session.query(AccessPolicyReleaseDb).filter(AccessPolicyReleaseDb.release_kind == "agreement").all()
     assert [r.status for r in rows] == ["applied"] and any(c[0] == "grant" for c in grants.calls)
+
+
+# ------------------------------------------------------------ provisioning ships only what the Agreement grants (#1193 review)
+
+def _ana_policy(policies, name, status, constraint=None):
+    perm = {"target": "uc:main.sales.orders", "action": "read", "assignee": f"user:{REQUESTER}"}
+    if constraint:
+        perm["constraint"] = [constraint]
+    return AccessPolicyDb(name=name, status=status, policy_type="Set", conflict="prohibit", body=policies._normalize_rules(
+        "Set", "prohibit", [], {"permission": [perm]}))
+
+
+def test_provision_ships_only_the_agreements_own_expiry_not_an_unreleased_policys_no_expiry(product, db_session: Session):
+    policies = AccessPoliciesManager(attribute_sources=[])
+    rm = PolicyReleaseManager(policies)
+    db_session.add(_ana_policy(policies, "Unreleased read", "active"))  # active, never released: no expiry
+    db_session.flush()
+    _, grant = _approve(db_session, product, duration=30)
+    agreement = _agreement(db_session, grant)
+    grants = FakeGrants()
+    AgreementService(policies).deliver(db_session, [agreement], ADMIN, _delivery(grants))
+    ledger = {x["privilege"]: x for x in rm.ledger(db_session, "uc", principal="ana@example.com")}
+    assert set(ledger) == {"SELECT", "USE_CATALOG", "USE_SCHEMA"}
+    for row in ledger.values():
+        assert row["expires_at"] and row["expires_at"].startswith(grant.expires_at.date().isoformat())
+        assert [s["policy_uid"] for s in row["sources"]] == [agreement.uid]
+    assert ("grant", "ana@example.com", "main.sales.orders", ("SELECT",)) in grants.calls
+
+
+def test_provision_never_shortens_a_reviewed_grant_that_has_no_expiry(product, db_session: Session):
+    policies = AccessPoliciesManager(attribute_sources=[])
+    rm = PolicyReleaseManager(policies)
+    reviewed = _ana_policy(policies, "Reviewed read", "active")
+    db_session.add(reviewed)
+    db_session.flush()
+    release = rm.create_release(db_session, "uc", "steward@example.com")
+    rm.change_status(db_session, release.id, "under_review", "steward@example.com")
+    rm.change_status(db_session, release.id, "approved", "approver@example.com")
+    rm.deliver(db_session, release.id, ADMIN, _delivery(FakeGrants()))
+    _, grant = _approve(db_session, product, duration=30)
+    grants = FakeGrants()
+    out = AgreementService(policies).deliver(db_session, [_agreement(db_session, grant)], ADMIN, _delivery(grants))
+    assert out is None and grants.calls == []  # nothing to ship: the Agreement's 30 days would shorten the grant
+    select = [x for x in rm.ledger(db_session, "uc", principal="ana@example.com") if x["privilege"] == "SELECT"][0]
+    assert select["expires_at"] is None
+    assert [s["policy_uid"] for s in select["sources"]] == [reviewed.uid]

@@ -20,7 +20,7 @@ import hashlib
 import threading
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
 from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
@@ -196,8 +196,13 @@ class PolicyReleaseManager:
 
     def compile(self, db: Session, target: str, *,
                 resolve_object_kind: Optional[uc.ObjectKindResolver] = None,
-                now: Optional[datetime] = None) -> Dict[str, Any]:
-        """Compile active policies for ``target`` and diff against the ledger (no writes)."""
+                now: Optional[datetime] = None, only_policies: Optional[Set[str]] = None) -> Dict[str, Any]:
+        """Compile active policies for ``target`` and diff against the ledger (no writes).
+
+        ``only_policies`` (policy uids) keeps the entitlements of those policies only, after every prohibition
+        has been applied. The grants are then that subset's own, each with its own expiry; the diff is partial
+        and only meaningful to a caller that reads the grants (an Agreement's provisioning).
+        """
         self._target(target)
         inputs, sources, warnings = self._active_policy_inputs(db)
         plan = compile_policies(
@@ -207,6 +212,8 @@ class PolicyReleaseManager:
             directory=lambda: self.policies.known_principals(db),
             now=now,
         )
+        if only_policies is not None:
+            plan.entitlements = [e for e in plan.entitlements if e.source and e.source.policy_uid in only_policies]
         for w in warnings:
             plan.issue("error", "inheritance", w)
         grants = uc.build_grants(plan, resolve_object_kind)

@@ -9,7 +9,7 @@ Vector (RFC-0042) and map (RFC-0030) logicalTypeOptions need no schema change â€
 they ride on the existing ``logical_type_options_json`` column.
 
 Revision ID: t3_odcs_v320_context
-Revises: n4_merge_embedding_workflow
+Revises: v1_access_policies
 Create Date: 2026-09-20
 """
 from typing import Sequence, Union
@@ -19,7 +19,7 @@ import sqlalchemy as sa
 
 
 revision: str = "t3_odcs_v320_context"
-down_revision: Union[str, Sequence[str], None] = "n4_merge_embedding_workflow"
+down_revision: Union[str, Sequence[str], None] = "v1_access_policies"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 

@@ -25,7 +25,7 @@ import {
   SUPPORTED_ODCS_VERSIONS,
   LATEST_ODCS_VERSION,
   odcsUpgradeTargets,
-} from '@/lib/odcs-lifecycle'
+} from '@/lib/odcs-versions'
 
 type UpgradeVersionDialogProps = {
   isOpen: boolean

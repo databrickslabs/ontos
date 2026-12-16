@@ -137,6 +137,8 @@ async def contract_read_scope(
         "is_admin": is_admin,
         "caller_email": caller_email,
         "caller_team_ids": caller_team_ids,
+        # With the email, matched against ``created_by`` (the creator rule)
+        "caller_username": getattr(current_user, "username", None) if current_user else None,
     }
 
 
@@ -242,7 +244,8 @@ async def get_my_personal_drafts(
             db=db,
             current_user=current_user.username if current_user else None,
             skip=skip,
-            limit=limit
+            limit=limit,
+            caller_email=current_user.email if current_user else None,
         )
         
         return [DataContractRead.model_validate(d, from_attributes=True).model_dump() for d in drafts]
@@ -1738,6 +1741,7 @@ async def delete_contract(
     db: DBSessionDep,
     audit_manager: AuditManagerDep,
     current_user: AuditCurrentUserDep,
+    background_tasks: BackgroundTasks,
     manager: DataContractsManager = Depends(get_data_contracts_manager),
     _: bool = Depends(PermissionChecker('data-contracts', FeatureAccessLevel.READ_WRITE))
 ):
@@ -1753,6 +1757,7 @@ async def delete_contract(
             db=db,
             contract_id=contract_id,
             current_user=current_user.username if current_user else None,
+            background_tasks=background_tasks,
         )
         
         db.commit()
@@ -4044,6 +4049,7 @@ async def get_contract_versions(
             contract_id=contract_id,
             user_email=scope["caller_email"],
             is_admin=scope["is_admin"],
+            user_username=scope["caller_username"],
         )
         contracts = manager.readable_contracts(db, contracts, **scope)
 
@@ -4549,9 +4555,10 @@ async def commit_personal_draft(
             draft_id=contract_id,
             new_version=new_version,
             change_summary=change_summary,
-            current_user=current_user.username if current_user else None
+            current_user=current_user.username if current_user else None,
+            caller_email=current_user.email if current_user else None,
         )
-        
+
         success = True
         return {
             "id": result.id,
@@ -4602,9 +4609,10 @@ async def discard_personal_draft(
         manager.discard_personal_draft(
             db=db,
             draft_id=contract_id,
-            current_user=current_user.username if current_user else None
+            current_user=current_user.username if current_user else None,
+            caller_email=current_user.email if current_user else None,
         )
-        
+
         success = True
         return {"message": "Personal draft discarded successfully"}
         

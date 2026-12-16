@@ -37,6 +37,8 @@ import EstateDetailsView from './views/estate-details';
 import MasterDataManagement from './views/master-data-management';
 import SecurityFeatures from './views/security-features';
 import Entitlements from './views/entitlements';
+import AccessPolicies from './views/access-policies';
+import AccessPolicyDetails from './views/access-policy-details';
 import EntitlementsSync from './views/entitlements-sync';
 import DataAssetReviews from './views/data-asset-reviews';
 import DataAssetReviewDetails from './views/data-asset-review-details';
@@ -107,6 +109,7 @@ import SettingsSemanticModelsView from './views/settings-semantic-models';
 import SettingsDataProductTypesView from './views/settings-data-product-types';
 import SettingsCertificationLevelsView from './views/settings-certification-levels';
 import SettingsMaturityLevelsView from './views/settings-maturity-levels';
+import SettingsLifecycleStageGroupsView from './views/settings-lifecycle-stage-groups';
 
 export default function App() {
   const fetchUserInfo = useUserStore((state: any) => state.fetchUserInfo);
@@ -253,6 +256,8 @@ export default function App() {
 
               {/* Security */}
               <Route path="/security-features" element={<SecurityFeatures />} />
+              <Route path="/access-policies" element={<AccessPolicies />} />
+              <Route path="/access-policies/:segment/:entityId" element={<AccessPolicyDetails />} />
               <Route path="/entitlements" element={<Entitlements />} />
               <Route path="/entitlements-sync" element={<EntitlementsSync />} />
 
@@ -275,6 +280,10 @@ export default function App() {
                 <Route path="data-product-types" element={<SettingsDataProductTypesView />} />
                 <Route path="certification-levels" element={<SettingsCertificationLevelsView />} />
                 <Route path="maturity-levels" element={<SettingsMaturityLevelsView />} />
+                <Route
+                  path="lifecycle-stage-groups"
+                  element={<SettingsLifecycleStageGroupsView />}
+                />
                 <Route path="workflows" element={<Workflows />} />
                 <Route path="workflows/new" element={<WorkflowDesignerView />} />
                 <Route path="workflows/:workflowId" element={<WorkflowDesignerView />} />

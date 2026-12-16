@@ -35,6 +35,7 @@ from src.routes import (
     data_domains_routes,
     data_product_routes,
     entitlements_routes,
+    access_policies_routes,
     entitlements_sync_routes,
     estate_manager_routes,
     industry_ontology_routes,
@@ -332,6 +333,10 @@ async def _startup_event():
     except Exception as e:
         logger.warning(f"Failed initializing Delivery Service: {e}", exc_info=True)
         app.state.delivery_service = None
+
+    # A working copy of before #255 has one shared file of domains, roles and tags
+    from src.file_models.legacy_migration import run_legacy_migration
+    run_legacy_migration(getattr(app.state, 'git_service', None))
     
     # Demo data is loaded on-demand via POST /api/settings/demo-data/load?preset=<retail|hls|fsi|mfg|auto>
     # Each preset is a fully self-contained vertical demo (no implicit content from other packs).
@@ -583,6 +588,7 @@ catalog_commander_routes.register_routes(app)
 # Security - Access control and security features
 security_features_routes.register_routes(app)
 entitlements_routes.register_routes(app)
+access_policies_routes.register_routes(app)
 entitlements_sync_routes.register_routes(app)
 access_grants_routes.register_routes(app)
 

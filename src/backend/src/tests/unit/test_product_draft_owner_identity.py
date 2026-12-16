@@ -40,8 +40,8 @@ def _family(db_session, owner):
                               status="active", publication_scope="organization")
     published.version_family_id = published.id
     draft = DataProductDb(id=str(uuid.uuid4()), name="sales", version="1.1.0", status="draft",
-                          draft_owner_id=owner, version_family_id=published.id,
-                          parent_product_id=published.id)
+                          publication_scope="none", draft_owner_id=owner,
+                          version_family_id=published.id, parent_product_id=published.id)
     db_session.add_all([published, draft])
     db_session.flush()
     return published, draft

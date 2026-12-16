@@ -12,7 +12,12 @@ import json
 
 from src.common.repository import CRUDBase, coerce_uuid
 from src.common.version_visibility import not_others_personal_draft
-from src.common.product_read_rule import caller_identities, draft_owner_clause, owns_draft
+from src.common.product_read_rule import (
+    caller_identities,
+    draft_owner_clause,
+    identity_clause,
+    owns_draft,
+)
 from src.db_models.domain_associations import EntityDomainAssociationDb
 from src.repositories.entity_domain_association_repository import entity_domain_repo
 from src.models.data_products import (
@@ -1239,18 +1244,48 @@ class DataProductSubscriptionRepository:
         """Get a subscription by ID."""
         return db.query(self.model).filter(self.model.id == id).first()
 
+    def _subscriber_clause(
+        self, subscriber_email: Optional[str], subscriber_identities: Optional[Iterable[str]]
+    ) -> Any:
+        """``subscriber_email`` is the caller: the subscribe route stamps the
+        username, the agreement wizard the email, so the column matches either
+        identity (``subscriber_email`` plus ``subscriber_identities``), trimmed
+        and case-insensitive (#2084)."""
+        return identity_clause(
+            self.model.subscriber_email,
+            caller_identities(subscriber_email, *(subscriber_identities or ())),
+        )
+
     def get_by_product_and_user(
         self,
         db: Session,
         *,
         product_id: str,
-        subscriber_email: str
+        subscriber_email: Optional[str],
+        subscriber_identities: Optional[Iterable[str]] = None,
     ) -> Optional[DataProductSubscriptionDb]:
-        """Get a subscription by product ID and subscriber email."""
+        """The caller's subscription to a product (either identity, see ``_subscriber_clause``)."""
         return db.query(self.model).filter(
             self.model.product_id == product_id,
-            self.model.subscriber_email == subscriber_email
-        ).first()
+            self._subscriber_clause(subscriber_email, subscriber_identities),
+        ).order_by(self.model.subscribed_at, self.model.id).first()
+
+    def subscribed_product_ids(
+        self,
+        db: Session,
+        *,
+        product_ids: Iterable[str],
+        subscriber_identities: Iterable[str],
+    ) -> Set[str]:
+        """Which of ``product_ids`` the caller (either identity) is subscribed to."""
+        product_ids = list(product_ids)
+        if not product_ids:
+            return set()
+        rows = db.query(self.model.product_id).filter(
+            self.model.product_id.in_(product_ids),
+            self._subscriber_clause(None, subscriber_identities),
+        ).all()
+        return {row[0] for row in rows}
 
     def get_subscribers_for_product(
         self,
@@ -1276,22 +1311,30 @@ class DataProductSubscriptionRepository:
         self,
         db: Session,
         *,
-        subscriber_email: str,
+        subscriber_email: Optional[str],
         skip: int = 0,
-        limit: Optional[int] = None
+        limit: Optional[int] = None,
+        subscriber_identities: Optional[Iterable[str]] = None,
     ) -> List[DataProductSubscriptionDb]:
-        """Get all subscriptions for a user."""
+        """Get all subscriptions for a user (either identity)."""
         logger.debug(f"Fetching subscriptions for user {subscriber_email}")
         return db.query(self.model).filter(
-            self.model.subscriber_email == subscriber_email
-        ).offset(skip).limit(limit).all()
+            self._subscriber_clause(subscriber_email, subscriber_identities)
+        ).order_by(self.model.subscribed_at, self.model.id).offset(skip).limit(limit).all()
 
-    def get_product_ids_for_user(self, db: Session, *, subscriber_email: str) -> List[str]:
-        """Get all product IDs a user is subscribed to."""
+    def get_product_ids_for_user(
+        self,
+        db: Session,
+        *,
+        subscriber_email: Optional[str],
+        subscriber_identities: Optional[Iterable[str]] = None,
+    ) -> List[str]:
+        """The product IDs a user (either identity) is subscribed to, each once,
+        oldest subscription first."""
         subscriptions = db.query(self.model.product_id).filter(
-            self.model.subscriber_email == subscriber_email
-        ).all()
-        return [s[0] for s in subscriptions]
+            self._subscriber_clause(subscriber_email, subscriber_identities)
+        ).order_by(self.model.subscribed_at, self.model.id).all()
+        return list(dict.fromkeys(s[0] for s in subscriptions))
 
     def delete(self, db: Session, *, id: str) -> bool:
         """Delete a subscription by ID."""
@@ -1314,20 +1357,28 @@ class DataProductSubscriptionRepository:
         db: Session,
         *,
         product_id: str,
-        subscriber_email: str
-    ) -> bool:
-        """Delete a subscription by product ID and subscriber email."""
+        subscriber_email: Optional[str],
+        subscriber_identities: Optional[Iterable[str]] = None,
+    ) -> List[str]:
+        """Delete the caller's subscription to a product: every row stamped with
+        either identity (a username row and a wizard's email row can both exist).
+        Returns the removed rows' stamps (empty when there was none)."""
         logger.debug(f"Deleting subscription for {subscriber_email} from product {product_id}")
         try:
-            obj = self.get_by_product_and_user(
-                db, product_id=product_id, subscriber_email=subscriber_email
-            )
-            if obj:
+            objs = db.query(self.model).filter(
+                self.model.product_id == product_id,
+                self._subscriber_clause(subscriber_email, subscriber_identities),
+            ).all()
+            removed = sorted(obj.subscriber_email for obj in objs)
+            for obj in objs:
                 db.delete(obj)
+            if objs:
                 db.flush()
-                logger.info(f"Deleted subscription for {subscriber_email} from product {product_id}")
-                return True
-            return False
+                logger.info(
+                    f"Deleted {len(objs)} subscription(s) for {subscriber_email} "
+                    f"from product {product_id}"
+                )
+            return removed
         except Exception as e:
             logger.error(f"Error deleting subscription: {e}", exc_info=True)
             db.rollback()

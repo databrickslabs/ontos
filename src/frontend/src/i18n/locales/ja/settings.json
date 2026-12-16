@@ -292,7 +292,8 @@
       "git_volume_invalid": "ボリューム設定「{{value}}」は Unity Catalog のボリュームを指していません。/Volumes/<catalog>/<schema>/<volume>、<catalog>.<schema>.<volume>、または一般設定でカタログとスキーマを指定したうえでボリューム名を使用してください。",
       "git_volume_sync_failed": "{{path}} をボリュームに書き込めませんでした。変更はリポジトリにあり、通常どおりプッシュされます。アプリがボリュームに書き込めること（WRITE VOLUME）を確認してください。",
       "git_push_conflict": "リモートブランチ {{branch}} に、{{files}} へのローカルの変更と競合する変更があります。何もプッシュされておらず、変更は保留中のままです。リモートリポジトリで競合を解決してから、もう一度プッシュしてください。",
-      "git_push_rejected": "リモートが {{branch}} へのプッシュを拒否しました。変更は保留中のままです。ブランチがアプリからのプッシュを受け付けるか確認してください。"
+      "git_push_rejected": "リモートが {{branch}} へのプッシュを拒否しました。変更は保留中のままです。ブランチがアプリからのプッシュを受け付けるか確認してください。",
+      "git_leftover_rebase_conflict": "中断されたリベースの間に作業コピーへ書き込まれた変更が、{{files}} で {{branch}} と競合しています。何もプッシュされていません。変更は作業コピーとスタッシュコミット {{snapshot}} に保持されています。作業コピーで競合を解決してから、もう一度プッシュしてください。"
     },
     "removeTokenButton": "保存済みのトークンを削除"
   },
@@ -1726,7 +1727,9 @@
       "notification_recipient_name_taken": "同じ名前の通知先が既にあります",
       "notification_recipient_name_invalid": "名前は空にできず、カンマ、引用符、制御文字を含めることはできません",
       "notification_recipient_target_invalid": "'{{target}}' は指定できません。対象はメール、グループ、ロール、またはエンティティのオーナーです",
-      "notification_recipient_role_unknown": "アプリロール '{{role}}' は存在しません"
+      "notification_recipient_role_unknown": "アプリロール '{{role}}' は存在しません",
+      "notification_recipient_in_use": "'{{recipient}}' はコンプライアンスポリシー（{{policyNames}}）で指定されているため、削除できません。先にこれらのポリシーを変更してください。",
+      "notification_recipient_rename_failed": "ポリシー '{{policy}}' はこの通知先を指定していますが、新しい名前に更新できません。先にこのポリシーを修正または変更してください。"
     }
   }
 }

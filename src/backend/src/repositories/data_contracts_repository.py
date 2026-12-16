@@ -1,4 +1,4 @@
-from typing import Any, Dict, Iterable, Optional, List, Union
+from typing import Any, Dict, Iterable, Optional, List, Set, Union
 
 from sqlalchemy import or_, and_
 from sqlalchemy.orm import Session, selectinload
@@ -117,6 +117,7 @@ class DataContractRepository(CRUDBase[DataContractDb, Dict[str, Any], Union[Dict
         family_id: str,
         user_email: Optional[str] = None,
         is_admin: bool = False,
+        user_identities: Optional[Set[str]] = None,
     ) -> List[DataContractDb]:
         """Return every version in a family that's visible to the caller, newest first.
 
@@ -135,6 +136,9 @@ class DataContractRepository(CRUDBase[DataContractDb, Dict[str, Any], Union[Dict
             user_email: Caller's email/username (used for personal-draft
                         ownership check).
             is_admin: If True, bypasses the personal-draft filter entirely.
+            user_identities: The caller's lower-cased username and email; when
+                        given, a draft owned by either is the caller's (instead
+                        of matching ``user_email`` only).
 
         Returns:
             List of DataContractDb rows ordered by created_at DESC.
@@ -143,7 +147,9 @@ class DataContractRepository(CRUDBase[DataContractDb, Dict[str, Any], Union[Dict
             query = db.query(self.model).filter(self.model.version_family_id == family_id)
             if not is_admin:
                 # Hide other users' personal drafts.
-                query = query.filter(not_others_personal_draft(self.model, user_email, db))
+                query = query.filter(not_others_personal_draft(
+                    self.model, user_email, db, identities=user_identities,
+                ))
             return query.order_by(self.model.created_at.desc()).all()
         except Exception as e:
             logger.error(f"Error fetching family versions for {family_id}: {e}", exc_info=True)
@@ -394,7 +400,8 @@ class DataContractRepository(CRUDBase[DataContractDb, Dict[str, Any], Union[Dict
         db: Session,
         current_user: str,
         skip: int = 0,
-        limit: int = 100
+        limit: int = 100,
+        caller_email: Optional[str] = None,
     ) -> List[DataContractDb]:
         """Get all personal drafts owned by a specific user.
         
@@ -403,15 +410,26 @@ class DataContractRepository(CRUDBase[DataContractDb, Dict[str, Any], Union[Dict
             current_user: Current user's username/ID
             skip: Number of records to skip
             limit: Maximum number of records to return
+            caller_email: The same user's email. With it, a draft owned by
+                either one (case-insensitive) is the user's.
             
         Returns:
             List of DataContractDb objects that are personal drafts for this user
         """
+        from src.common.version_visibility import caller_identities, draft_owner_clause
+
         logger.debug(f"Fetching personal drafts for user {current_user}")
+        if not current_user and not caller_email:
+            return []  # no caller: not ``draft_owner_id IS NULL``
+        # Trimmed and case-insensitive, with or without the email
+        identities = caller_identities(current_user, caller_email)
+        if not identities:
+            return []
+        owner = draft_owner_clause(self.model.draft_owner_id, identities)
         try:
             return (
                 db.query(self.model)
-                .filter(self.model.draft_owner_id == current_user)
+                .filter(owner)
                 .offset(skip)
                 .limit(limit)
                 .all()

@@ -836,6 +836,7 @@
       "replacement_is_self": "Eine Entität kann nicht ihr eigener Ersatz sein.",
       "replacement_not_found": "Der Ersatz {{replacementId}} wurde nicht gefunden.",
       "replacement_retired": "Der Ersatz {{replacementId}} ist stillgelegt.",
+      "replacement_not_active": "Der Ersatz {{replacementId}} ist weder genehmigt noch aktiv.",
       "replacement_deprecated": "Der Ersatz {{replacementId}} ist veraltet.",
       "replacement_deprecated_replaced": "Der Ersatz {{replacementId}} ist veraltet; er wird durch {{replacedBy}} ersetzt.",
       "replacement_leads_back": "Der Ersatz {{replacementId}} führt zu dieser Entität zurück: {{chain}}."
@@ -848,7 +849,8 @@
       "imported_replacement_leads_back": "Der Ersatz {{replacementId}} führt zu dieser Entität zurück ({{chain}}) und wurde daher nicht verknüpft.",
       "imported_status_mapped": "'{{status}}' ist kein Lebenszyklus-Status und wurde daher als '{{mappedTo}}' importiert.",
       "imported_legacy_status": "'{{status}}' ist ein älterer Statusname und wurde daher als '{{mappedTo}}' importiert.",
-      "imported_certified_as_active": "'{{status}}' ist kein Status mehr und wurde daher als '{{mappedTo}}' importiert. Die Zertifizierung wird nicht importiert: Zertifizieren Sie die Entität in Ontos."
+      "imported_certified_as_active": "'{{status}}' ist kein Status mehr und wurde daher als '{{mappedTo}}' importiert. Die Zertifizierung wird nicht importiert: Zertifizieren Sie die Entität in Ontos.",
+      "imported_lifecycle_group_unknown": "Der Lebenszyklus „{{group}}“ existiert hier nicht und wurde daher in „{{mappedTo}}“ importiert."
     },
     "notice": {
       "deprecated": "Veraltet",

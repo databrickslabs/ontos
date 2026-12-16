@@ -2241,6 +2241,7 @@ async def delete_data_product(
     db: DBSessionDep,
     audit_manager: AuditManagerDep,
     current_user: AuditCurrentUserDep,
+    background_tasks: BackgroundTasks,
     manager: DataProductsManager = Depends(get_data_products_manager),
     _: bool = Depends(PermissionChecker(DATA_PRODUCTS_FEATURE_ID, FeatureAccessLevel.ADMIN))
 ):
@@ -2257,6 +2258,7 @@ async def delete_data_product(
         deleted = manager.delete_product(
             product_id, user=current_user.username if current_user else None, db=db,
             workflow_user=current_user.email if current_user else None,
+            background_tasks=background_tasks,
         )
         if not deleted:
             response_status_code = 404

@@ -600,3 +600,16 @@ def test_collection_refinements_are_validated_before_activation(mgr, db_session:
 
     good = _activate(mgr, db_session, KIND_AUDIENCE, _audience(mgr, db_session, name="Good"))
     assert good.status == "active"
+
+
+def test_what_if_ignores_another_users_personal_draft_audience(mgr, db_session: Session):
+    # A's personal draft audience must not feed B's what-if decision (the viewer may not see it).
+    private = mgr.create(db_session, KIND_AUDIENCE, CollectionCreate(
+        name="Private", members=["ana@example.com"], personal_draft=True), USER)
+    policy = _policy(mgr, db_session, {"permission": [
+        {"target": "uc:main.sales", "action": "read", "assignee": private.uid}]}, name="Uses private")
+    req = CheckAccessRequest(principal="ana@example.com", action="read", asset="uc:main.sales", policy_ids=[policy.id])
+    other = "other@example.com"
+    assert mgr.check_access(db_session, req, viewer=other, is_admin=False)["verdict"] == "not_applicable"
+    assert mgr.check_access(db_session, req, viewer=USER, is_admin=False)["verdict"] == "allow"
+    assert mgr.check_access(db_session, req, viewer=other, is_admin=True)["verdict"] == "allow"

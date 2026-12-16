@@ -559,9 +559,11 @@ class AccessPoliciesManager:
 
     # ------------------------------------------------------------- evaluation
 
-    def _collection_defs(self, db: Session, kind: str, *, prefer_active: bool = True) -> Dict[str, odrl.CollectionDef]:
+    def _collection_defs(self, db: Session, kind: str, *, prefer_active: bool = True, viewer: Optional[str] = None,
+                         is_admin: bool = False) -> Dict[str, odrl.CollectionDef]:
         out: Dict[str, odrl.CollectionDef] = {}
-        rows = repo_for(kind).list_all(db)
+        # Other users' personal drafts are invisible here too: a what-if must not evaluate against them.
+        rows = [r for r in repo_for(kind).list_all(db) if self._visible(r, viewer, is_admin)]
         by_uid: Dict[str, Any] = {}
         for r in rows:
             cur = by_uid.get(r.uid)
@@ -641,8 +643,9 @@ class AccessPoliciesManager:
                 attrs.setdefault(k, [])
                 attrs[k].extend(x for x in v if x not in attrs[k])
         resolver = odrl.Resolver(
-            audiences=self._collection_defs(db, KIND_AUDIENCE, prefer_active=not what_if),
-            asset_collections=self._collection_defs(db, KIND_ASSET_COLLECTION, prefer_active=not what_if),
+            audiences=self._collection_defs(db, KIND_AUDIENCE, prefer_active=not what_if, viewer=viewer, is_admin=is_admin),
+            asset_collections=self._collection_defs(db, KIND_ASSET_COLLECTION, prefer_active=not what_if,
+                                                    viewer=viewer, is_admin=is_admin),
         )
         req = odrl.AccessRequest(
             principal=request.principal, action=odrl.term_key(request.action) or request.action, asset=request.asset,

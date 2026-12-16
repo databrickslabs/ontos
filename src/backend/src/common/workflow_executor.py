@@ -19,6 +19,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
 
+from sqlalchemy import update as sa_update
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
@@ -59,6 +60,9 @@ from src.common.workflow_notification_texts import (
 )
 
 logger = get_logger(__name__)
+
+# Statuses from which a recorded run may start its steps; any other is final or paused
+_STARTABLE_STATUSES = ('pending', 'running')
 
 
 def _render_template_value(value: Any) -> str:
@@ -4109,13 +4113,33 @@ class WorkflowExecutor:
             db_execution = workflow_execution_repo.get(self._db, execution_id)
             if not db_execution:
                 raise ValueError(f"Execution {execution_id} not found")
-            # Reset execution state for retry
-            db_execution.status = ExecutionStatus.RUNNING.value
-            db_execution.started_at = utc_now()
-            db_execution.finished_at = None
-            db_execution.error_message = None
-            db_execution.current_step_id = None
+            # Take the record for this run only while it is still waiting to start
+            # (a retry resets a failed run to running before it gets here). One
+            # conditional UPDATE, so a cancel that landed after the run was queued
+            # is never turned back into running, nor lost to a racing worker.
+            claimed = self._db.execute(
+                sa_update(WorkflowExecutionDb)
+                .where(
+                    WorkflowExecutionDb.id == execution_id,
+                    WorkflowExecutionDb.status.in_(_STARTABLE_STATUSES),
+                )
+                .values(
+                    status=ExecutionStatus.RUNNING.value,
+                    started_at=utc_now(),
+                    finished_at=None,
+                    error_message=None,
+                    current_step_id=None,
+                ),
+                execution_options={'synchronize_session': False},
+            )
             self._db.commit()
+            self._db.refresh(db_execution)
+            if claimed.rowcount == 0:
+                logger.info(
+                    "Execution %s is %s, not waiting to start: no step runs",
+                    execution_id, db_execution.status,
+                )
+                return self._db_to_model(db_execution, workflow.name)
         else:
             # Create new execution record
             execution_create = WorkflowExecutionCreate(

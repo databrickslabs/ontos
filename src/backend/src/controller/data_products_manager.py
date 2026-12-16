@@ -1292,6 +1292,7 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
         user: Optional[str] = None,
         db: Optional[Session] = None,
         workflow_user: Optional[str] = None,
+        background_tasks: Optional[Any] = None,
     ) -> bool:
         """Delete an ODPS v1.0.0 data product.
 
@@ -1318,12 +1319,22 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
                 product_id=product_id, product_name=product_name, deleted_by=user
             )
 
+            # Its Git file name, read while the product is there
+            delivery_snapshot = self._delivery_snapshot(product_db)
+
             entity_domain_repo.remove_all_for_entity(self._db, entity_type="data_product", entity_id=product_id)
             removed = remove_entity_data(self._db, entity_type="data_product", entity_id=product_id, ws=self._ws_client,
                                          user=user)
             deleted_obj = self._repo.remove(db=self._db, id=product_id)
 
             if deleted_obj:
+                # The file goes once the delete is committed
+                from src.controller.delivery_service import DeliveryChangeType
+                self._queue_delivery(
+                    entity=delivery_snapshot, change_type=DeliveryChangeType.PRODUCT_DELETE,
+                    user=user, db=self._db, background_tasks=background_tasks,
+                )
+
                 # Log to change log for timeline
                 try:
                     from src.controller.change_log_manager import change_log_manager

@@ -739,3 +739,134 @@ def test_the_tag_routes_queue_the_namespace_delivery_in_the_background(committin
     tag = call(tags_routes.create_tag, tag_in=TagCreate(name='pii', namespace_id=namespace.id))
     call(tags_routes.update_tag, tag_id=tag.id, tag_in=TagUpdate(description='personal data'))
     call(tags_routes.delete_tag, tag_id=tag.id)
+
+
+# --- Isaac review: the delete deliveries of the async delete routes -------------------
+
+def _ran(tasks, delivered):
+    """Run the queued tasks as Starlette does after the response; what they delivered."""
+    import asyncio
+
+    assert delivered == [], "delivered inline"
+    assert len(tasks.tasks) == 1, f"{len(tasks.tasks)} tasks queued"
+    asyncio.run(tasks())
+    return _deletes(delivered)
+
+
+def test_an_after_commit_delivery_goes_to_the_background_tasks(committing_session, delivered):
+    from fastapi import BackgroundTasks
+
+    db = committing_session
+    tasks = BackgroundTasks()
+    mixin = DeliveryMixin()
+    mixin.DELIVERY_ENTITY_TYPE = 'DataDomain'
+    snapshot = {'id': 'd1', 'name': 'HR', 'filename': 'hr-domain.yaml'}
+
+    assert mixin._queue_delivery(snapshot, DeliveryChangeType.DOMAIN_DELETE, db=db, background_tasks=tasks)
+    assert tasks.tasks == []  # nothing before the commit
+    db.commit()
+
+    assert _ran(tasks, delivered) == [(DeliveryChangeType.DOMAIN_DELETE, 'd1', 'hr-domain.yaml')]
+
+
+def test_the_namespace_delete_route_delivers_in_the_background_with_the_user(committing_session, delivered):
+    import asyncio
+
+    from fastapi import BackgroundTasks
+
+    from src.controller.tags_manager import TagsManager
+    from src.routes import tags_routes
+
+    db = committing_session
+    namespace = TagNamespaceDb(id=uuid.uuid4(), name='Classification')
+    db.add(namespace)
+    db.commit()
+    user = SimpleNamespace(email='a@x.io', username='a')
+    tasks = BackgroundTasks()
+
+    asyncio.run(tags_routes.delete_tag_namespace(
+        namespace_id=namespace.id, request=MagicMock(), db=db, current_user=user,
+        audit_manager=MagicMock(), audit_user=user, manager=TagsManager(),
+        background_tasks=tasks, _=None,
+    ))
+
+    assert _ran(tasks, delivered) == [
+        (DeliveryChangeType.TAG_DELETE, str(namespace.id), 'classification-namespace.yaml')]
+    assert delivered[0].user == 'a@x.io'
+
+
+def test_a_role_delete_delivers_in_the_background(committing_session, delivered):
+    from fastapi import BackgroundTasks
+
+    from src.controller.settings_manager import SettingsManager
+
+    db = committing_session
+    db.add(AppRoleDb(id='r1', name='Data Steward', assigned_groups='[]', feature_permissions='{}'))
+    db.commit()
+    tasks = BackgroundTasks()
+    manager = SettingsManager(db=db, settings=MagicMock(), workspace_client=MagicMock())
+
+    assert manager.delete_app_role('r1', user='a@x.io', background_tasks=tasks)
+
+    assert _ran(tasks, delivered) == [(DeliveryChangeType.ROLE_DELETE, 'r1', 'data-steward-role.yaml')]
+
+
+def test_a_contract_delete_delivers_in_the_background(committing_session, delivered):
+    from fastapi import BackgroundTasks
+
+    from src.controller.data_contracts_manager import DataContractsManager
+
+    db = committing_session
+    db.add(DataContractDb(id='c1', name='Orders', version='1.0.0', status='draft',
+                          version_family_id='c1'))
+    db.commit()
+    tasks = BackgroundTasks()
+
+    DataContractsManager(data_dir=Path('/tmp')).delete_contract_from_db(
+        db, 'c1', current_user='a@x.io', background_tasks=tasks)
+    db.commit()
+
+    assert _ran(tasks, delivered) == [(DeliveryChangeType.CONTRACT_DELETE, 'c1', 'orders-v1-0-0.yaml')]
+
+
+def test_a_product_delete_delivers_in_the_background(committing_session, delivered):
+    from fastapi import BackgroundTasks
+
+    from src.controller.data_products_manager import DataProductsManager
+
+    db = committing_session
+    db.add(DataProductDb(id='p1', name='Sales Orders', version='1.0.0', status='draft',
+                         version_family_id='p1'))
+    db.commit()
+    tasks = BackgroundTasks()
+
+    assert DataProductsManager(db=db, tags_manager=MagicMock()).delete_product(
+        'p1', user='a@x.io', background_tasks=tasks)
+
+    assert _ran(tasks, delivered) == [(DeliveryChangeType.PRODUCT_DELETE, 'p1', 'sales-orders-v1-0-0.yaml')]
+
+
+@pytest.mark.parametrize("module,route,call", [
+    ('src.routes.tags_routes', 'delete_tag_namespace', 'delete_namespace'),
+    ('src.routes.settings_routes', 'delete_role', 'delete_app_role'),
+    ('src.routes.data_contracts_routes', 'delete_contract', 'delete_contract_from_db'),
+    ('src.routes.data_product_routes', 'delete_data_product', 'delete_product'),
+])
+def test_the_async_delete_routes_hand_their_background_tasks_on(module, route, call):
+    import importlib
+    import inspect
+    import re
+
+    source = inspect.getsource(getattr(importlib.import_module(module), route))
+    assert 'background_tasks: BackgroundTasks' in source
+    invocation = re.search(rf'{call}\((.*?)\n\s*\)', source, re.S)
+    assert invocation and 'background_tasks=background_tasks' in invocation.group(1), route
+
+
+def test_an_id_less_document_is_no_record_id():
+    from src.controller.delivery_service import _document_id
+
+    assert _document_id({'metadata': {'id': 'None'}}) is None
+    assert _document_id({'metadata': {'id': ''}, 'id': None}) is None
+    assert _document_id({'metadata': {'id': 'r1'}}) == 'r1'
+

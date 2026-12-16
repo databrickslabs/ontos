@@ -1738,6 +1738,7 @@ async def delete_contract(
     db: DBSessionDep,
     audit_manager: AuditManagerDep,
     current_user: AuditCurrentUserDep,
+    background_tasks: BackgroundTasks,
     manager: DataContractsManager = Depends(get_data_contracts_manager),
     _: bool = Depends(PermissionChecker('data-contracts', FeatureAccessLevel.READ_WRITE))
 ):
@@ -1753,6 +1754,7 @@ async def delete_contract(
             db=db,
             contract_id=contract_id,
             current_user=current_user.username if current_user else None,
+            background_tasks=background_tasks,
         )
         
         db.commit()

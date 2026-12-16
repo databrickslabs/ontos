@@ -3502,6 +3502,7 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
         db,
         contract_id: str,
         current_user: Optional[str] = None,
+        background_tasks: Optional[Any] = None,
     ) -> bool:
         """
         Delete a contract from the database with change logging.
@@ -3538,7 +3539,7 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
         from src.controller.delivery_service import DeliveryChangeType
         self._queue_delivery(
             entity=delivery_snapshot, change_type=DeliveryChangeType.CONTRACT_DELETE,
-            user=current_user, db=db,
+            user=current_user, db=db, background_tasks=background_tasks,
         )
         
         # Log to change log for timeline

@@ -2672,9 +2672,12 @@ class SettingsManager(DeliveryMixin, ThreadBoundDb):
             self._db.rollback()
             raise
 
-    def delete_app_role(self, role_id: str, user: Optional[str] = None) -> bool:
+    def delete_app_role(
+        self, role_id: str, user: Optional[str] = None, background_tasks: Optional[Any] = None,
+    ) -> bool:
         """Deletes an application role by ID; its Git file goes once the delete is
-        committed (``user``: who deletes it, for the delivery)."""
+        committed (``user``: who deletes it, for the delivery), in ``background_tasks``
+        when given."""
         try:
             role_db = self.app_role_repo.get(db=self._db, id=role_id)
             if not role_db:
@@ -2693,7 +2696,7 @@ class SettingsManager(DeliveryMixin, ThreadBoundDb):
             from src.controller.delivery_service import DeliveryChangeType
             self._queue_delivery(
                 entity=delivery_snapshot, change_type=DeliveryChangeType.ROLE_DELETE,
-                user=user, db=self._db,
+                user=user, db=self._db, background_tasks=background_tasks,
             )
             self._db.commit()
             logger.info(f"Successfully deleted role with ID: {role_id}")

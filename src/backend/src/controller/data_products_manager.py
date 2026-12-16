@@ -1288,6 +1288,7 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
         user: Optional[str] = None,
         db: Optional[Session] = None,
         workflow_user: Optional[str] = None,
+        background_tasks: Optional[Any] = None,
     ) -> bool:
         """Delete an ODPS v1.0.0 data product.
 
@@ -1327,7 +1328,7 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
                 from src.controller.delivery_service import DeliveryChangeType
                 self._queue_delivery(
                     entity=delivery_snapshot, change_type=DeliveryChangeType.PRODUCT_DELETE,
-                    user=user, db=self._db,
+                    user=user, db=self._db, background_tasks=background_tasks,
                 )
 
                 # Log to change log for timeline

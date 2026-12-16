@@ -147,7 +147,10 @@ class TagsManager(DeliveryMixin, SearchableAsset):
         
         return result
 
-    def delete_namespace(self, db: Session, *, namespace_id: UUID) -> bool:
+    def delete_namespace(
+        self, db: Session, *, namespace_id: UUID, user_email: Optional[str] = None,
+        background_tasks: Optional[Any] = None,
+    ) -> bool:
         # Ensure it's not the default namespace
         db_namespace = self._namespace_repo.get(db, id=namespace_id)
         if db_namespace and db_namespace.name == DEFAULT_NAMESPACE_NAME:
@@ -167,6 +170,7 @@ class TagsManager(DeliveryMixin, SearchableAsset):
                 from src.controller.delivery_service import DeliveryChangeType
                 self._queue_delivery(
                     entity=delivery_snapshot, change_type=DeliveryChangeType.TAG_DELETE, db=db,
+                    user=user_email, background_tasks=background_tasks,
                 )
             db.commit()
             return True

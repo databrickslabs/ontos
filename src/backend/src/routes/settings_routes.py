@@ -502,6 +502,7 @@ async def delete_role(
     try:
         deleted = manager.delete_app_role(
             role_id, user=current_user.email if current_user else None,
+            background_tasks=background_tasks,
         )
         if not deleted:
             details["exception"] = ROLE_NOT_FOUND

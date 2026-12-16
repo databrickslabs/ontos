@@ -351,9 +351,9 @@ export const useApi = () => {
     setLoading(true);
     let responseData: T = {} as T;
     let errorMsg: string | null = null;
-    let errorCodeVal: string | null = null;
-    let errorParamsVal: Record<string, unknown> | null = null;
     let errorStatus: number | undefined;
+    let errorCode: string | null = null;
+    let errorParams: Record<string, unknown> | null = null;
     try {
       const response = await fetch(url, { method: 'DELETE' });
 
@@ -392,9 +392,9 @@ export const useApi = () => {
           }
           console.error("[useApi] DELETE error response from", url, "(", response.status, "):", errorBody);
           errorMsg = errorTextOf(errorBody, errorMsg ?? '');
-          errorCodeVal = errorCodeOf(errorBody);
-          errorParamsVal = errorParamsOf(errorBody);
           errorStatus = response.status;
+          errorCode = errorCodeOf(errorBody);
+          errorParams = errorParamsOf(errorBody);
       } else {
           // Success - check if there's response data (some DELETE endpoints return data)
           const contentType = response.headers.get('Content-Type');
@@ -417,10 +417,10 @@ export const useApi = () => {
       setLoading(false);
     }
     return {
-      data: responseData, error: errorMsg,
-      ...(errorCodeVal ? { errorCode: errorCodeVal } : {}),
-      ...(errorParamsVal ? { errorParams: errorParamsVal } : {}),
+      data: responseData,
+      error: errorMsg,
       ...(errorStatus !== undefined ? { status: errorStatus } : {}),
+      ...(errorCode ? { errorCode, errorParams } : {}),
     };
   }, []);
 

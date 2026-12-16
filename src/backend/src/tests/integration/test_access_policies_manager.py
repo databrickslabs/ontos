@@ -177,6 +177,33 @@ def test_referenced_audience_cannot_be_deleted_or_retired(mgr, db_session: Sessi
     assert len(used) == 1
 
 
+@pytest.mark.parametrize("kind", [KIND_POLICY, KIND_AUDIENCE, KIND_ASSET_COLLECTION])
+def test_delete_cleans_the_entitys_comments_and_subscriptions(mgr, db_session: Session, kind):
+    """#1988: a delete runs the shared entity cleanup, so the entity's comments (timeline too) and subscriptions
+    go with it, as for the other kinds. The shared note library is untouched (no rows of ours in it)."""
+    from src.controller.access_policies_manager import AccessPoliciesManager as M
+    from src.db_models.comments import CommentDb
+    from src.db_models.entity_subscriptions import EntitySubscriptionDb
+    if kind == KIND_POLICY:
+        row = _policy(mgr, db_session, {"permission": [{"assignee": "everyone", "target": "uc:main", "action": "read"}]})
+    elif kind == KIND_AUDIENCE:
+        row = _audience(mgr, db_session)
+    else:
+        row = mgr.create(db_session, KIND_ASSET_COLLECTION,
+                         CollectionCreate(name="Orders", members=["uc:main.sales.orders"]), USER)
+    entity_type = M.spec(kind).entity_type
+    db_session.add(CommentDb(entity_type=entity_type, entity_id=row.id, comment="hello", created_by=USER))
+    db_session.add(EntitySubscriptionDb(entity_type=entity_type, entity_id=row.id, subscriber_email=APPROVER))
+    db_session.flush()
+
+    mgr.delete(db_session, kind, row.id, USER)
+
+    assert db_session.query(CommentDb).filter(CommentDb.entity_type == entity_type,
+                                              CommentDb.entity_id == row.id).count() == 0
+    assert db_session.query(EntitySubscriptionDb).filter(EntitySubscriptionDb.entity_type == entity_type,
+                                                         EntitySubscriptionDb.entity_id == row.id).count() == 0
+
+
 def test_draft_policy_and_unreferenced_audience_delete(mgr, db_session: Session):
     # The shared delete cleanup (#1988) runs for the other kinds; access policies still delete cleanly.
     p = _policy(mgr, db_session, {"permission": [{"assignee": "everyone", "target": "uc:main", "action": "read"}]})

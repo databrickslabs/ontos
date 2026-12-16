@@ -922,7 +922,7 @@ class PolicyReleaseManager:
         # The same object-kind resolution as the reviewed compile, so a volume stays a volume.
         compiled = self.compile(db, row.target, include_deprecated=True, resolve_object_kind=resolve_object_kind)
         errors = [i for i in compiled["issues"] if i.get("severity") == "error"]
-        if errors:
+        if errors and not self._is_revocation_only(row):
             raise AccessPolicyError("The policies now compile with errors — send this release back to draft and "
                                     "recompile", 409,
                                     [odrl.Problem(i["message"], i.get("code") or "message", i.get("params")) for i in errors],

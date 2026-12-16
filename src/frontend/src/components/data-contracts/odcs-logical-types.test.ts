@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import {
-  hasDateConstraints, hasV31LogicalTypes, inferSchemaQuery,
+  hasDateConstraints, hasV31LogicalTypes, hasV32LogicalTypes, inferSchemaQuery,
   logicalTypesForVersion, takesTimezoneFlag, takesTimezoneName, timezoneForType,
 } from './odcs-logical-types'
 
@@ -17,6 +17,15 @@ describe('ODCS logical types by apiVersion', () => {
     expect(logicalTypesForVersion('v3.0.2')).toEqual(
       ['string', 'date', 'number', 'integer', 'object', 'array', 'boolean'],
     )
+  })
+
+  it('lists map and vector from v3.2.0 only', () => {
+    expect(hasV32LogicalTypes('v3.2.0')).toBe(true)
+    expect(hasV32LogicalTypes(undefined)).toBe(true)
+    expect(hasV32LogicalTypes('v3.1.0')).toBe(false)
+    expect(logicalTypesForVersion('v3.2.0')).toEqual(expect.arrayContaining(['map', 'vector']))
+    expect(logicalTypesForVersion('v3.1.0')).not.toContain('vector')
+    expect(logicalTypesForVersion('v3.1.0', 'vector')).toContain('vector')
   })
 
   it('keeps a stored v3.1 type visible on an older contract', () => {

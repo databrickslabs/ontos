@@ -880,6 +880,7 @@
     "entity_not_mapping": "No importado: la entrada no es un objeto.",
     "file_unparseable": "No se pudo analizar el archivo. Los registros del servidor tienen los detalles.",
     "file_not_utf8": "El archivo no es texto UTF-8 válido (se espera un archivo ODCS .yaml, .yml o .json).",
+    "odcs_fields_not_exported": "Importado. Ontos conserva {{fields}}, pero no forman parte de ODCS {{apiVersion}}, por lo que la exportación los omite. Actualice el contrato a {{latestVersion}} para exportarlos.",
     "status": {
       "created": "Creado",
       "skipped": "Omitido",

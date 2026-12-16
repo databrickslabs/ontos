@@ -1028,7 +1028,8 @@
     },
     "toast": {
       "validationError": "Error de validación",
-      "columnNameRequired": "El nombre de la columna es obligatorio"
+      "columnNameRequired": "El nombre de la columna es obligatorio",
+      "vectorDimensionsRequired": "Una columna vectorial necesita sus dimensiones: un número entero mayor que 0"
     },
     "empty": "Aún no se han añadido columnas. Añade al menos una columna arriba.",
     "emptyReadOnly": "No hay columnas definidas."
@@ -1637,5 +1638,57 @@
     "currentDeliverables": "Entregables actuales: {{total}} ({{available}} disponibles para vincular)",
     "linking": "Vinculando...",
     "linkButton": "Vincular al producto"
+  },
+  "context": {
+    "title": "Contexto — Orientación para IA / semántica",
+    "hint": "Contexto de ODCS v3.2.0: instrucciones, preguntas y respuestas verificadas y restricciones para LLM y herramientas de BI.",
+    "instructions": "Instrucciones",
+    "instructionsPlaceholder": "Orientación para consumidores / agentes de IA que usan este contrato...",
+    "verifiedStatements": "Afirmaciones verificadas (preguntas y respuestas)",
+    "addVerifiedStatement": "Añadir una afirmación verificada",
+    "question": "Pregunta",
+    "answer": "Respuesta",
+    "constraints": "Restricciones",
+    "constraint": "Restricción",
+    "addConstraint": "Añadir una restricción",
+    "constraintPlaceholder": "p. ej. No combinar con marketing_events",
+    "add": "Añadir",
+    "remove": "Quitar"
+  },
+  "upgradeDialog": {
+    "title": "Actualizar la versión de ODCS",
+    "description": "Crea una nueva versión en borrador de <name>{{name}}</name> con un estándar ODCS más reciente. El borrador pasa por el proceso de revisión habitual; el contrato actual no cambia.",
+    "current": "Actual",
+    "target": "Destino",
+    "unknown": "desconocida",
+    "upToDateTitle": "Ya está actualizado",
+    "upToDate": "Este contrato ya usa la última versión de ODCS admitida.",
+    "targetLabel": "Versión de ODCS de destino",
+    "selectVersion": "Seleccionar versión",
+    "latest": "{{version}} (la más reciente)",
+    "bumpLabel": "Incremento de versión",
+    "bump": {
+      "major": "Mayor",
+      "minor": "Menor",
+      "patch": "Parche"
+    },
+    "summaryLabel": "Resumen de cambios (opcional)",
+    "summaryPlaceholder": "Actualización a ODCS {{version}}...",
+    "errorTitle": "Error",
+    "cancel": "Cancelar",
+    "submit": "Crear borrador actualizado",
+    "submitting": "Actualizando...",
+    "successTitle": "Contrato actualizado",
+    "successDescription": "Se creó un nuevo borrador ({{version}}) con ODCS {{apiVersion}}.",
+    "errors": {
+      "failed": "No se pudo actualizar el contrato.",
+      "contract_not_found": "El contrato ya no existe.",
+      "odcs_version_unsupported": "Ontos no admite ODCS {{targetVersion}} (admitidas: {{supported}}).",
+      "odcs_upgrade_not_newer": "{{targetVersion}} no es más reciente que la versión {{currentVersion}} del contrato (destinos posibles: {{validTargets}}).",
+      "odcs_upgrade_target_required": "Seleccione una versión de ODCS de destino.",
+      "odcs_upgrade_invalid": "No se creó nada: el contrato actualizado no sería un documento ODCS {{targetVersion}} válido ({{count}} errores). Primero: {{firstError}}",
+      "invalid_version_format": "La nueva versión {{version}} debe tener la forma X.Y.Z.",
+      "odcs_upgrade_version_taken": "La versión {{version}} ya existe para este contrato."
+    }
   }
 }

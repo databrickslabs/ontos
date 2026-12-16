@@ -559,14 +559,16 @@ class PolicyReleaseManager:
 
     @staticmethod
     def _without_agreement_only(db: Session, changes: Dict[str, Any]) -> Dict[str, Any]:
-        """The changes minus the grants only an Agreement justifies (#1193): an Agreement ships its own grants, so
-        a grant appearing or going because of one neither makes a reviewed policy release out of date nor ships
-        with it. A grant a policy also wants still counts."""
+        """The changes minus the access only an Agreement adds (#1193): an Agreement ships its own grants, so such an
+        add or update neither makes a reviewed policy release out of date nor ships with it. A grant a policy also
+        wants still counts, and revokes are never left out."""
         agreements = {uid for (uid,) in db.query(AccessPolicyDb.uid).filter(AccessPolicyDb.policy_type == "Agreement")}
 
         def own(g: Dict[str, Any]) -> bool:
             return not (g.get("sources") and all(s.get("policy_uid") in agreements for s in g["sources"]))
-        return {k: [g for g in v if own(g)] if k in _CHANGE_CATS else v for k, v in changes.items()}
+        # Only access an Agreement alone adds is left out. A revoke or untrack always stays: dropping one would keep
+        # access live, so an unreviewed one makes the re-base fail instead (fail closed).
+        return {k: [g for g in v if own(g)] if k in ("add", "update") else v for k, v in changes.items()}
 
     def _refuse_if_out_of_date(self, db: Session, row: AccessPolicyReleaseDb,
                                resolve_object_kind: Optional[uc.ObjectKindResolver] = None) -> None:

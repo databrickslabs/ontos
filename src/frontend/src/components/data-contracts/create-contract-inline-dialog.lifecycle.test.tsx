@@ -8,6 +8,7 @@
 import { screen, fireEvent, waitFor } from '@testing-library/react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { renderWithProviders } from '@/test/utils';
+import { pickLifecycleGroup } from '@/test/lifecycle-picker';
 import CreateContractInlineDialog from './create-contract-inline-dialog';
 
 const mockGet = vi.fn();
@@ -68,8 +69,7 @@ describe('CreateContractInlineDialog lifecycle', () => {
     );
 
     await waitFor(() => expect(selectWith('draft')?.value).toBe('draft'));
-    fireEvent.change(selectWith('g-live')!, { target: { value: 'g-live' } });
-    await waitFor(() => expect(selectWith('intake')?.value).toBe('intake'));
+    await pickLifecycleGroup(selectWith, 'g-live', 'intake');
     expect(Array.from(selectWith('intake')!.options).map((o) => o.value).filter(Boolean))
       .toEqual(['intake', 'live']);
     fireEvent.change(screen.getByLabelText(/Name/), { target: { value: 'Feed' } });

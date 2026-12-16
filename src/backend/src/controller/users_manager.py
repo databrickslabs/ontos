@@ -4,11 +4,6 @@ from databricks.sdk import WorkspaceClient
 from databricks.sdk.service.iam import User as DatabricksUser
 from databricks.sdk.errors import DatabricksError, NotFound
 
-from src.common.user_identity import (
-    forget_user,
-    register_user_identifiers,
-    stale_conflicting_users,
-)
 from src.models.users import UserInfo
 
 from src.common.logging import get_logger
@@ -32,46 +27,6 @@ class UsersManager:
         if not databricks_user or not databricks_user.groups:
             return []
         return [g.display for g in databricks_user.groups if getattr(g, "display", None)]
-
-    @staticmethod
-    def _identifiers_of(databricks_user: DatabricksUser) -> List[Optional[str]]:
-        return [databricks_user.user_name] + [
-            getattr(e, "value", None) for e in (databricks_user.emails or [])
-        ]
-
-    def _register_identifiers(
-        self, databricks_user: DatabricksUser, client: Optional[WorkspaceClient] = None,
-    ) -> None:
-        """Record the SCIM userName and every SCIM email of this user (#1842).
-
-        ``UserInfo.email`` stays the first SCIM email; a role assigned by the
-        UPN (userName) or another email still matches through these.
-
-        When one of them is shared with a user not resolved within the
-        identity TTL, that user is re-read from SCIM (``users.get``), so a
-        conflict ends once SCIM no longer lists the identifier for them (#1890).
-        A failed re-read keeps the conflict: it fails closed.
-        """
-        # The SCIM id only: a user_name fallback could record one person under
-        # two keys, and they would conflict with themselves.
-        key = getattr(databricks_user, "id", None)
-        if not key:
-            return
-        register_user_identifiers(key, self._identifiers_of(databricks_user))
-        lookup = self._ws_client or client
-        if lookup is None:
-            return
-        for other in stale_conflicting_users(key):
-            try:
-                scim_user = lookup.users.get(other)
-            except NotFound:
-                logger.info("Identity: user %s no longer in SCIM; dropping their identifiers.", other)
-                forget_user(other)
-                continue
-            except Exception as e:  # noqa: BLE001 — any SDK/permission error keeps the conflict
-                logger.warning("Identity: could not re-read user %s from SCIM: %s", other, e)
-                continue
-            register_user_identifiers(other, self._identifiers_of(scim_user))
 
     @staticmethod
     def _resolve_scim_groups(
@@ -169,12 +124,13 @@ class UsersManager:
             )
             
             databricks_user: DatabricksUser | None = None
-            other_matches: List[DatabricksUser] = []
             try:
                 databricks_user = next(user_iterator)
-                other_matches = list(user_iterator)
-                if other_matches:
+                try:
+                    next(user_iterator)
                     logger.warning(f"UsersManager: Multiple users found via SDK for email {user_email}. Using the first one.")
+                except StopIteration:
+                    pass # Expected: only one user
             except StopIteration:
                 logger.warning(f"UsersManager: User with email {user_email} not found in Databricks workspace via SDK.")
                 raise NotFound(f"User with email {user_email} not found via SDK.") 
@@ -196,12 +152,6 @@ class UsersManager:
                     user_email,
                 )
                 group_names = [user_email]
-
-            self._register_identifiers(databricks_user)
-            # The other matches carry the same identifier: recording them keeps
-            # it ambiguous instead of the first user's alone (#1842)
-            for other in other_matches:
-                self._register_identifiers(other)
 
             # Map DatabricksUser fields to UserInfo model
             user_info_response = UserInfo(
@@ -273,8 +223,6 @@ class UsersManager:
                     user_label,
                 )
                 group_names = [user_email_resolved]
-
-            self._register_identifiers(databricks_user, obo_client)
 
             # Map DatabricksUser fields to UserInfo model
             user_info_response = UserInfo(

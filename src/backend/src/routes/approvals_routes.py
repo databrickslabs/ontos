@@ -106,7 +106,7 @@ async def _has_feature_level(
     if not auth_manager or (not user_details.groups and not user_details.email):
         return False
     effective_permissions = await resolve_effective_permissions(
-        user_details.email, user_details.groups, request
+        user_details.email, user_details.groups, request, user_username=user_details.username,
     )
     return auth_manager.has_permission(effective_permissions, feature_id, required_level)
 

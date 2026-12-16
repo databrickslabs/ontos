@@ -337,7 +337,9 @@ async def list_roles(
     """
     try:
         roles = manager.list_app_roles()
-        if auth_manager.is_user_ontos_admin(user_details.groups, user_details.email):
+        if auth_manager.is_user_ontos_admin(
+            user_details.groups, user_details.email, user_details.username,
+        ):
             return roles
 
         user_group_set = {(g or '').lower() for g in (user_details.groups or [])}
@@ -345,7 +347,10 @@ async def list_roles(
         if not user_group_set and not user_email_norm:
             return []
         # Roles the user holds by group or by assigned user (#1713)
-        return [r for r in roles if role_matches(r, user_group_set, user_email_norm)]
+        return [
+            r for r in roles
+            if role_matches(r, user_group_set, user_email_norm, user_details.username)
+        ]
     except Exception as e:
         logger.error("Error listing roles", exc_info=True)
         raise HTTPException(status_code=500, detail="Failed to list roles")
@@ -1541,6 +1546,7 @@ def _is_ontos_admin(auth_manager: AuthorizationManager, current_user: Optional[U
     return auth_manager.is_user_ontos_admin(
         current_user.groups if current_user else None,
         current_user.email if current_user else None,
+        current_user.username if current_user else None,
     )
 
 

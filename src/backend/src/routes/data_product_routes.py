@@ -1609,6 +1609,7 @@ async def get_data_products(
             user_groups=user_groups,
             feature_id=DATA_PRODUCTS_FEATURE_ID,
             request=request,
+            user_username=current_user.username if current_user else None,
         )
 
         logger.info(f"User {current_user.email if current_user else 'unknown'} is_admin: {is_admin}")
@@ -2133,6 +2134,7 @@ async def update_data_product(
             if auth_manager and current_user:
                 eff = effective_permissions_for_request(
                     request, current_user.email, user_groups or [], auth_manager,
+                    user_username=current_user.username,
                 )
                 is_feature_admin = auth_manager.has_permission(
                     eff, DATA_PRODUCTS_FEATURE_ID, FeatureAccessLevel.ADMIN

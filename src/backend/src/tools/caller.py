@@ -41,7 +41,9 @@ async def resolve_tool_caller(
     """
     groups = list(user.groups or [])
     try:
-        permissions = dict(await resolve_effective_permissions(user.email, groups, request))
+        permissions = dict(await resolve_effective_permissions(
+            user.email, groups, request, user_username=user.username,
+        ))
     except Exception:
         logger.error(
             "Could not resolve the feature levels of %s (auth path %s); "
@@ -59,7 +61,8 @@ async def resolve_tool_caller(
                      exc_info=True)
         products_admin = False
     contracts_admin = await is_user_feature_admin(
-        user_email=user.email, user_groups=groups, feature_id="data-contracts", request=request
+        user_email=user.email, user_groups=groups, feature_id="data-contracts", request=request,
+        user_username=user.username,
     )
 
     team_ids: set = set()

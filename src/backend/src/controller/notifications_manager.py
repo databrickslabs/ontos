@@ -7,7 +7,6 @@ from pydantic import ValidationError # Import for error handling
 
 from src.common.api_errors import CodedValueError
 from src.common.timestamps import utc_now
-from src.common.user_identity import known_identifiers
 from src.common.workflow_approvals import decided_for, is_handled
 from src.models.notifications import Notification, NotificationType # Import the enum too
 # Import SettingsManager for role lookups
@@ -71,8 +70,9 @@ class _RecipientMembership:
         self.roles_loaded = roles_loaded
         self._groups = set(user_info.groups or [])
         self._group_names = {str(g).strip().lower() for g in self._groups}
-        # Email, username and every other identifier of the same user (#1842)
-        self._identities = known_identifiers(user_info.email, user_info.username)
+        self._identities = {
+            str(v).strip().lower() for v in (user_info.email, user_info.username) if v
+        }
         # Role ids are UUIDs, notifications store the text form
         self.role_by_id: Dict[str, Any] = {str(role.id): role for role in roles}
         self._role_by_name: Dict[str, Any] = {}

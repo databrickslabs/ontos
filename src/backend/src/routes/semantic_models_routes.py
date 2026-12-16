@@ -1856,7 +1856,8 @@ def _guard_review_bypass(
 
     # Admins may always override the workflow.
     if auth_manager.is_user_ontos_admin(
-        getattr(current_user, "groups", None), getattr(current_user, "email", None)
+        getattr(current_user, "groups", None), getattr(current_user, "email", None),
+        getattr(current_user, "username", None),
     ):
         return
 

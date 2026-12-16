@@ -8,7 +8,6 @@ from src.common.features import (
     FeatureAccessLevel, ACCESS_LEVEL_ORDER, NAV_ENTRY_FEATURES, get_feature_config,
 )
 from src.common.logging import get_logger
-from src.common.user_identity import known_identifiers
 
 logger = get_logger(__name__)
 
@@ -17,25 +16,43 @@ def normalize_email(user_email: Optional[str]) -> Optional[str]:
     return (user_email or "").strip().lower() or None
 
 
-def role_matches(role, user_group_set: Set[str], user_email_norm: Optional[str]) -> bool:
+def user_identifiers(
+    user_email: Optional[str], user_username: Optional[str] = None,
+) -> Set[str]:
+    """The identifiers a user is matched by in ``assigned_users`` (#1842).
+
+    Only identifiers SCIM guarantees unique per workspace: the user's primary email
+    (``UserInfo.email``) and their SCIM ``userName`` (``UserInfo.username``, the
+    Entra UPN on Entra-provisioned workspaces, which the principal picker stores).
+    Secondary SCIM emails are never matched: two users can share one, so it fails
+    closed. Normalized like :func:`normalize_email`; empty values are left out.
+    """
+    return {n for n in (normalize_email(user_email), normalize_email(user_username)) if n}
+
+
+def role_matches(
+    role, user_group_set: Set[str], user_email_norm: Optional[str],
+    user_username: Optional[str] = None,
+) -> bool:
     """Whether the user holds ``role`` by group OR by direct user assignment (#196/#760).
 
     ``user_group_set`` is the user's groups lowercased and ``user_email_norm`` the email
     from ``normalize_email``. Both sides are stripped and compared case-insensitively;
     ``(x or '')`` guards against None entries in dirty data (a None element would raise
-    on .lower()). The email also matches through the user's other identifiers
-    (SCIM userName/UPN and the other SCIM emails, see ``common.user_identity``), so a
-    user stored by UPN is found by their first SCIM email and the other way round (#1842).
+    on .lower()). ``user_username`` is the caller's SCIM userName: a role assigned by
+    the UPN matches a user whose primary email differs from it (#1842). See
+    :func:`user_identifiers`.
     """
     role_groups = {(g or '').lower() for g in (role.assigned_groups or [])}
     if user_group_set.intersection(role_groups):
         return True
-    if not user_email_norm:
+    identities = user_identifiers(user_email_norm, user_username)
+    if not identities:
         return False
     role_users = {
         (u or '').strip().lower() for u in (getattr(role, 'assigned_users', None) or [])
     }
-    return bool(role_users and known_identifiers(user_email_norm).intersection(role_users))
+    return bool(identities.intersection(role_users))
 
 
 class AuthorizationManager:
@@ -48,6 +65,7 @@ class AuthorizationManager:
         user_groups: Optional[List[str]],
         team_role_override: Optional[Union[str, Sequence[str]]] = None,
         user_email: Optional[str] = None,
+        user_username: Optional[str] = None,
     ) -> Dict[str, FeatureAccessLevel]:
         """
         Calculates the effective permission level for each feature based on the user's groups,
@@ -60,7 +78,7 @@ class AuthorizationManager:
 
         Role matching (#196/#760): a role matches the user if EITHER
           - the user's groups intersect with `role.assigned_groups` (case-insensitive), OR
-          - the user's email is in `role.assigned_users` (case-insensitive).
+          - the user's email or SCIM userName is in `role.assigned_users` (case-insensitive).
 
         Args:
             user_groups: A list of group names the user belongs to.
@@ -68,6 +86,7 @@ class AuthorizationManager:
                         team membership. Unknown names are ignored.
             user_email: Optional user email for direct-assignment matching against
                         `role.assigned_users`. When provided, OR-combined with group matching.
+            user_username: Optional SCIM userName of the user, matched like the email (#1842).
 
         Returns:
             A dictionary mapping feature IDs to the highest granted FeatureAccessLevel.
@@ -80,7 +99,7 @@ class AuthorizationManager:
         # Normalize the email for case-insensitive direct-assignment matching
         user_email_norm = normalize_email(user_email)
 
-        if not user_group_set and not user_email_norm:
+        if not user_group_set and not user_identifiers(user_email_norm, user_username):
             logger.warning("Received empty user_groups and no user_email for permission calculation.")
         else:
             logger.debug(f"Calculating effective permissions for groups={user_groups}, email={user_email_norm}")
@@ -103,7 +122,7 @@ class AuthorizationManager:
         logger.debug("Identifying matching roles based on group intersection OR email assignment...")
         for role in all_roles:
             group_match = role_matches(role, user_group_set, None)
-            email_match = role_matches(role, set(), user_email_norm)
+            email_match = role_matches(role, set(), user_email_norm, user_username)
 
             if group_match or email_match:
                 matching_roles.append(role)
@@ -168,7 +187,8 @@ class AuthorizationManager:
         return has_perm
 
     def is_user_ontos_admin(
-        self, user_groups: Optional[List[str]], user_email: Optional[str] = None
+        self, user_groups: Optional[List[str]], user_email: Optional[str] = None,
+        user_username: Optional[str] = None,
     ) -> bool:
         """Return True iff the user holds any AppRole flagged ``is_admin=True``.
 
@@ -186,6 +206,7 @@ class AuthorizationManager:
             user_groups: Caller's workspace groups (from SDK or identity headers).
             user_email: Caller's email, matched against ``assigned_users``. Pass it at
                 every call site: without it, a role assigned by user is not seen.
+            user_username: Caller's SCIM userName, matched like the email (#1842).
 
         Returns:
             True if any role with ``is_admin=True`` matches by group or by email;
@@ -193,7 +214,7 @@ class AuthorizationManager:
         """
         user_group_set = {(g or '').lower() for g in (user_groups or [])}
         user_email_norm = normalize_email(user_email)
-        if not user_group_set and not user_email_norm:
+        if not user_group_set and not user_identifiers(user_email_norm, user_username):
             return False
 
         try:
@@ -204,12 +225,13 @@ class AuthorizationManager:
 
         return any(
             getattr(role, 'is_admin', False)
-            and role_matches(role, user_group_set, user_email_norm)
+            and role_matches(role, user_group_set, user_email_norm, user_username)
             for role in all_roles
         )
 
     def user_can_adopt_entity_ids(
-        self, user_groups: Optional[List[str]], user_email: Optional[str] = None
+        self, user_groups: Optional[List[str]], user_email: Optional[str] = None,
+        user_username: Optional[str] = None,
     ) -> bool:
         """Return True iff the user holds any role flagged ``can_adopt_entity_ids=True``.
 
@@ -220,7 +242,7 @@ class AuthorizationManager:
         """
         user_group_set = {(g or '').lower() for g in (user_groups or [])}
         user_email_norm = normalize_email(user_email)
-        if not user_group_set and not user_email_norm:
+        if not user_group_set and not user_identifiers(user_email_norm, user_username):
             return False
         try:
             all_roles = self._settings_manager.list_app_roles()
@@ -229,7 +251,7 @@ class AuthorizationManager:
             return False
         return any(
             getattr(role, 'can_adopt_entity_ids', False)
-            and role_matches(role, user_group_set, user_email_norm)
+            and role_matches(role, user_group_set, user_email_norm, user_username)
             for role in all_roles
         )
 
@@ -251,6 +273,7 @@ class AuthorizationManager:
         applied_role_override_id: Optional[str] = None,
         user_email: Optional[str] = None,
         team_role_names: Optional[Sequence[str]] = None,
+        user_username: Optional[str] = None,
     ) -> Set[str]:
         """Return the set of AppRole UUIDs the viewer currently holds.
 
@@ -286,12 +309,12 @@ class AuthorizationManager:
         user_group_set = set(g.lower() for g in (user_groups or []))
         user_email_norm = normalize_email(user_email)
         team_names = {n for n in (team_role_names or []) if n}
-        if not user_group_set and not user_email_norm and not team_names:
+        if not user_group_set and not user_identifiers(user_email_norm, user_username) and not team_names:
             return set()
 
         role_ids: Set[str] = {str(r.id) for r in all_roles if r.name in team_names}
         for role in all_roles:
-            if role_matches(role, user_group_set, user_email_norm):
+            if role_matches(role, user_group_set, user_email_norm, user_username):
                 role_ids.add(str(role.id))
         return role_ids
 
@@ -301,6 +324,7 @@ class AuthorizationManager:
         applied_role_override_id: Optional[str] = None,
         user_email: Optional[str] = None,
         team_role_names: Optional[Sequence[str]] = None,
+        user_username: Optional[str] = None,
     ) -> List[str]:
         """Feature and menu entry ids the viewer's menus hide (#1325).
 
@@ -316,6 +340,7 @@ class AuthorizationManager:
             applied_role_override_id=applied_role_override_id,
             user_email=user_email,
             team_role_names=team_role_names,
+            user_username=user_username,
         )
         if not role_ids:
             return []

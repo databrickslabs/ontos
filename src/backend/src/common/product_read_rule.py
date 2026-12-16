@@ -52,7 +52,10 @@ def is_product_read_admin(request: Any, user: Any) -> bool:
         return False
     from src.common.authorization import effective_permissions_for_request
 
-    eff = effective_permissions_for_request(request, user.email, user.groups or [], auth_manager)
+    eff = effective_permissions_for_request(
+        request, user.email, user.groups or [], auth_manager,
+        user_username=getattr(user, "username", None),
+    )
     return auth_manager.has_permission(eff, DATA_PRODUCTS_FEATURE_ID, FeatureAccessLevel.ADMIN)
 
 

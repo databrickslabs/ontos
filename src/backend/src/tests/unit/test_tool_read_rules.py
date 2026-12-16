@@ -341,7 +341,7 @@ class TestCallerResolution:
             calls.append(email)
             return {TEAM}
 
-        async def _levels(email, groups, request):
+        async def _levels(email, groups, request, user_username=None):
             return {}
 
         async def _not_admin(**kwargs):
@@ -358,7 +358,7 @@ class TestCallerResolution:
         assert not caller.products_admin and not caller.contracts_admin
 
     def test_a_feature_admin_skips_the_team_lookup(self, monkeypatch, db_session):
-        async def _levels(email, groups, request):
+        async def _levels(email, groups, request, user_username=None):
             return {}
 
         async def _admin(**kwargs):
@@ -384,7 +384,7 @@ class TestCallerResolution:
 
         from src.tests.unit.test_review_access import postgres_aborts
 
-        async def _levels(email, groups, request):
+        async def _levels(email, groups, request, user_username=None):
             return {}
 
         async def _not_admin(**kwargs):
@@ -588,7 +588,7 @@ class TestOneQueryPerRequest:
 
         monkeypatch.setattr(projects_manager, 'is_user_project_member', _no_per_product_query)
 
-        async def _levels(email, groups, request):
+        async def _levels(email, groups, request, user_username=None):
             return dict(READ)
 
         async def _not_admin(**kwargs):
@@ -793,7 +793,7 @@ class TestReadLevelThroughMcp:
         import src.routes.mcp_routes as mcp_routes
         from src.routes.mcp_routes import MCPHandler
 
-        async def _levels(email, groups, request):
+        async def _levels(email, groups, request, user_username=None):
             return dict(levels)
 
         async def _not_admin(**kwargs):

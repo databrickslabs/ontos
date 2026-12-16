@@ -137,17 +137,6 @@ def _fresh_lifecycle_cache():
 
 
 @pytest.fixture(autouse=True)
-def _fresh_user_identifiers():
-    """User identifiers are recorded per process (#1842): one test's user must not
-    match a role in the next test."""
-    from src.common.user_identity import clear_user_identifiers
-
-    clear_user_identifiers()
-    yield
-    clear_user_identifiers()
-
-
-@pytest.fixture(autouse=True)
 def _fresh_group_lookup_backoff():
     """After a failed owner-group lookup the workspace isn't asked for a minute
     (#1784, per process): one test's failure must not skip the next test's lookup."""

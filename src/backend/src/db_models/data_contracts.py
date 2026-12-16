@@ -345,12 +345,14 @@ class SchemaPropertyDb(Base):
     transform_description = Column(Text, nullable=True)  # ODCS transformDescription
     examples = Column(Text, nullable=True)  # comma-separated or JSON-like string
     critical_data_element = Column(Boolean, nullable=False, default=False)
-    logical_type_options_json = Column(Text, nullable=True)  # JSON string of ODCS type-specific options (incl. v3.2.0 vector/map)
+    # JSON string of ODCS type-specific options (incl. v3.2.0 vector/map)
+    logical_type_options_json = Column(Text, nullable=True)
     items_logical_type = Column(String, nullable=True)  # for arrays
     business_name = Column(String, nullable=True)  # ODCS businessName field at property level
     tags = Column(Text, nullable=True)  # ODCS tags (JSON array)
     position = Column(Integer, nullable=True)  # order within the schema object
-    semantic_type = Column(String, nullable=True)  # ODCS v3.2.0 semanticType: column|measure|dimension
+    # ODCS v3.2.0 semanticType: column|measure|dimension
+    semantic_type = Column(String, nullable=True)
     schema_object = relationship("SchemaObjectDb", back_populates="properties")
     parent_property = relationship("SchemaPropertyDb", remote_side=[id])
     authoritative_definitions = relationship("SchemaPropertyAuthoritativeDefinitionDb", back_populates="property", cascade="all, delete-orphan")
@@ -582,11 +584,16 @@ class DataContractContextDb(Base):
     """
     __tablename__ = "data_contract_contexts"
     id = Column(String, primary_key=True, default=lambda: str(uuid4()))
-    contract_id = Column(String, ForeignKey("data_contracts.id", ondelete="CASCADE"), nullable=True, unique=True, index=True)
-    schema_object_id = Column(String, ForeignKey("data_contract_schema_objects.id", ondelete="CASCADE"), nullable=True, unique=True, index=True)
+    contract_id = Column(
+        String, ForeignKey("data_contracts.id", ondelete="CASCADE"),
+        nullable=True, unique=True, index=True)
+    schema_object_id = Column(
+        String, ForeignKey("data_contract_schema_objects.id", ondelete="CASCADE"),
+        nullable=True, unique=True, index=True)
     instructions = Column(Text, nullable=True)  # RFC-0038 instructions / shorthand string form
     contract = relationship("DataContractDb", back_populates="context", foreign_keys=[contract_id])
-    schema_object = relationship("SchemaObjectDb", back_populates="context", foreign_keys=[schema_object_id])
+    schema_object = relationship(
+        "SchemaObjectDb", back_populates="context", foreign_keys=[schema_object_id])
     verified_statements = relationship(
         "DataContractContextVerifiedStatementDb",
         back_populates="context",
@@ -607,7 +614,9 @@ class DataContractContextVerifiedStatementDb(Base):
     as JSON since they are never queried relationally."""
     __tablename__ = "data_contract_context_verified_statements"
     id = Column(String, primary_key=True, default=lambda: str(uuid4()))
-    context_id = Column(String, ForeignKey("data_contract_contexts.id", ondelete="CASCADE"), nullable=False, index=True)
+    context_id = Column(
+        String, ForeignKey("data_contract_contexts.id", ondelete="CASCADE"),
+        nullable=False, index=True)
     stable_id = Column(String, nullable=True)
     question = Column(Text, nullable=False)
     answer = Column(Text, nullable=True)
@@ -622,7 +631,9 @@ class DataContractContextConstraintDb(Base):
     """ODCS v3.2.0 context constraint (negative guidance; constraint required)."""
     __tablename__ = "data_contract_context_constraints"
     id = Column(String, primary_key=True, default=lambda: str(uuid4()))
-    context_id = Column(String, ForeignKey("data_contract_contexts.id", ondelete="CASCADE"), nullable=False, index=True)
+    context_id = Column(
+        String, ForeignKey("data_contract_contexts.id", ondelete="CASCADE"),
+        nullable=False, index=True)
     stable_id = Column(String, nullable=True)
     constraint = Column(Text, nullable=False)
     position = Column(Integer, nullable=False, default=0)

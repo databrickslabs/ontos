@@ -47,7 +47,8 @@ def _make_contract(db, api_version="v3.2.0"):
 
     prop = SchemaPropertyDb(
         object_id=so.id, name="embedding", logical_type="vector",
-        logical_type_options_json='{"dimensions": 768, "elementType": "float32", "distanceMetric": "cosine"}',
+        logical_type_options_json=(
+            '{"dimensions": 768, "elementType": "float32", "distanceMetric": "cosine"}'),
         semantic_type="dimension",
     )
     db.add(prop)
@@ -237,7 +238,8 @@ def test_an_import_keeps_vector_options_map_and_semantic_type(manager, db_sessio
     assert embedding["logicalTypeOptions"] == {
         "dimensions": 768, "elementType": "float32", "distanceMetric": "cosine", "normalized": True}
     assert embedding["semanticType"] == "dimension"
-    assert attributes["map"] == {"key": {"logicalType": "string"}, "value": {"logicalType": "integer"}}
+    assert attributes["map"] == {
+        "key": {"logicalType": "string"}, "value": {"logicalType": "integer"}}
     assert "logicalTypeOptions" not in attributes
     validate_odcs_contract(odcs, strict=True)
 
@@ -264,13 +266,15 @@ def _contract_with_context(db):
     ctx = DataContractContextDb(contract_id=c.id, instructions="Use for churn only.")
     db.add(ctx)
     db.flush()
-    db.add(DataContractContextConstraintDb(context_id=ctx.id, constraint="No PII export.", position=0))
+    db.add(DataContractContextConstraintDb(
+        context_id=ctx.id, constraint="No PII export.", position=0))
     db.commit()
     return c
 
 
 def _contract_contexts(db, contract_id):
-    return db.query(DataContractContextDb).filter(DataContractContextDb.contract_id == contract_id).all()
+    return (db.query(DataContractContextDb)
+            .filter(DataContractContextDb.contract_id == contract_id).all())
 
 
 def test_an_empty_context_clears_the_stored_one(manager, db_session):
@@ -347,7 +351,8 @@ def test_a_schema_object_context_sent_without_properties_is_saved(manager, db_se
     c = _contract_with_schema_context(db_session)
 
     manager.update_contract_with_relations(
-        db_session, c.id, {"schema": [{"name": "customers", "context": {"instructions": "Mask emails."}}]})
+        db_session, c.id,
+        {"schema": [{"name": "customers", "context": {"instructions": "Mask emails."}}]})
 
     db_session.expire_all()
     assert [x.instructions for x in _schema_contexts(db_session, c.id)] == ["Mask emails."]
@@ -599,4 +604,5 @@ def test_unexported_features_finds_nested_vector_and_map_types():
     ]}]}
     assert odcs_versions.unexported_features(doc) == ["logicalType: vector", "logicalType: map"]
     assert odcs_versions.unexported_features({**doc, "apiVersion": "v3.2.0"}) == []
-    assert odcs_versions.unexported_features({k: v for k, v in doc.items() if k != "apiVersion"}) == []
+    assert odcs_versions.unexported_features(
+        {k: v for k, v in doc.items() if k != "apiVersion"}) == []

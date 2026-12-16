@@ -122,7 +122,8 @@ def nests_type_options(api_version: Optional[str]) -> bool:
 
 def _allowed(logical_type: Optional[str], api_version: Optional[str]):
     version = _spelled(api_version)
-    table = _ALLOWED_V302 if version < 'v3.1.0' else _ALLOWED_V310 if version < 'v3.2.0' else _ALLOWED_V320
+    table = (_ALLOWED_V302 if version < 'v3.1.0'
+             else _ALLOWED_V310 if version < 'v3.2.0' else _ALLOWED_V320)
     return table.get(logical_type or 'string')
 
 
@@ -132,7 +133,8 @@ _INTEGER_OPTIONS = frozenset(('minLength', 'maxLength', 'minItems', 'maxItems',
 _TEXT_OPTIONS = frozenset(('pattern', 'format', 'defaultTimezone'))
 # The enums of the ODCS v3.2.0 vector options
 _VECTOR_ENUMS = {
-    'elementType': frozenset(('bfloat16', 'binary', 'float16', 'float32', 'float64', 'int8', 'uint8')),
+    'elementType': frozenset((
+        'bfloat16', 'binary', 'float16', 'float32', 'float64', 'int8', 'uint8')),
     'distanceMetric': frozenset(('cosine', 'dotProduct', 'euclidean', 'hamming', 'manhattan')),
 }
 # A number / integer `format` is an enum (bit width, Rust float / integer types)

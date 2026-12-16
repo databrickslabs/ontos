@@ -4,7 +4,9 @@
  * context as a whole.
  */
 import { describe, expect, it } from 'vitest'
-import { contextPayloadForSave, contextPayloadFrom, contextStateFrom, EMPTY_CONTRACT_CONTEXT } from './contract-context'
+import {
+  contextPayloadForSave, contextPayloadFrom, contextStateFrom, EMPTY_CONTRACT_CONTEXT,
+} from './contract-context'
 
 const stored = {
   instructions: 'Use for churn only.',
@@ -24,39 +26,50 @@ describe('contract context', () => {
   it('keeps an item\'s metadata when its text is edited', () => {
     const state = contextStateFrom(stored)
     state.verifiedStatements[0] = { ...state.verifiedStatements[0], answer: ' Yes, by order id ' }
-    state.constraints[0] = { ...state.constraints[0], constraint: 'Never join to marketing_events.' }
+    state.constraints[0] = {
+      ...state.constraints[0], constraint: 'Never join to marketing_events.' }
 
     const payload = contextPayloadFrom(state) as typeof stored
 
-    expect(payload.verifiedStatements[0]).toEqual({ ...stored.verifiedStatements[0], answer: 'Yes, by order id' })
-    expect(payload.constraints[0]).toEqual({ ...stored.constraints[0], constraint: 'Never join to marketing_events.' })
+    expect(payload.verifiedStatements[0]).toEqual({
+      ...stored.verifiedStatements[0], answer: 'Yes, by order id' })
+    expect(payload.constraints[0]).toEqual({
+      ...stored.constraints[0], constraint: 'Never join to marketing_events.' })
   })
 
   it('reads the string shorthand and string constraints', () => {
-    expect(contextStateFrom('Use for churn only.')).toEqual({ ...EMPTY_CONTRACT_CONTEXT, instructions: 'Use for churn only.' })
-    expect(contextStateFrom({ constraints: ['No PII export.'] }).constraints).toEqual([{ constraint: 'No PII export.' }])
+    expect(contextStateFrom('Use for churn only.')).toEqual({
+      ...EMPTY_CONTRACT_CONTEXT, instructions: 'Use for churn only.' })
+    expect(contextStateFrom({ constraints: ['No PII export.'] }).constraints)
+      .toEqual([{ constraint: 'No PII export.' }])
   })
 
   it('sends nothing for an empty form, and leaves out blank items', () => {
     expect(contextPayloadFrom(EMPTY_CONTRACT_CONTEXT)).toBeUndefined()
     expect(contextPayloadFrom({
-      instructions: ' ', verifiedStatements: [{ question: ' ', answer: 'x' }], constraints: [{ constraint: '' }],
+      instructions: ' ',
+      verifiedStatements: [{ question: ' ', answer: 'x' }],
+      constraints: [{ constraint: '' }],
     })).toBeUndefined()
-    expect(contextPayloadFrom({ ...EMPTY_CONTRACT_CONTEXT, constraints: [{ constraint: ' a ' }, { constraint: '' }] }))
-      .toEqual({ instructions: undefined, verifiedStatements: [], constraints: [{ constraint: 'a' }] })
+    expect(contextPayloadFrom({
+      ...EMPTY_CONTRACT_CONTEXT, constraints: [{ constraint: ' a ' }, { constraint: '' }] }))
+      .toEqual({
+        instructions: undefined, verifiedStatements: [], constraints: [{ constraint: 'a' }] })
   })
 
   it('sends {} when the user cleared a stored context, so the save removes it', () => {
     // The backend keeps the stored context when the update has no `context`
     expect(contextPayloadForSave(EMPTY_CONTRACT_CONTEXT, stored)).toEqual({})
-    expect(contextPayloadForSave({ instructions: ' ', verifiedStatements: [], constraints: [] }, 'Use for churn only.'))
+    expect(contextPayloadForSave(
+      { instructions: ' ', verifiedStatements: [], constraints: [] }, 'Use for churn only.'))
       .toEqual({})
   })
 
   it('sends nothing for an empty form when nothing was stored', () => {
     expect(contextPayloadForSave(EMPTY_CONTRACT_CONTEXT, undefined)).toBeUndefined()
     expect(contextPayloadForSave(EMPTY_CONTRACT_CONTEXT, {})).toBeUndefined()
-    expect(contextPayloadForSave(EMPTY_CONTRACT_CONTEXT, { instructions: ' ', constraints: [] })).toBeUndefined()
+    expect(contextPayloadForSave(
+      EMPTY_CONTRACT_CONTEXT, { instructions: ' ', constraints: [] })).toBeUndefined()
   })
 
   it('sends the edited context as before', () => {

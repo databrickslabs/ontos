@@ -1471,14 +1471,17 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
                         if prop.critical_data_element is not None:
                             prop_dict['criticalDataElement'] = prop.critical_data_element
                         # ODCS v3.2.0 semanticType (column|measure|dimension), version-gated
-                        if getattr(prop, 'semantic_type', None) and odcs_versions.supports('semantic_type', api_version):
+                        if getattr(prop, 'semantic_type', None) and odcs_versions.supports(
+                                'semantic_type', api_version):
                             prop_dict['semanticType'] = prop.semantic_type
                         # vector (RFC-0042) / map (RFC-0030) are v3.2.0 logicalTypes: an older
                         # version gets the nearest older type, so the document still validates
                         # (the vector/map options then travel as ontos.* custom properties)
                         export_logical_type = prop.logical_type
-                        if export_logical_type in ('vector', 'map') and not odcs_versions.supports(export_logical_type, api_version):
-                            export_logical_type = 'string' if export_logical_type == 'vector' else 'object'
+                        if export_logical_type in ('vector', 'map') and not odcs_versions.supports(
+                                export_logical_type, api_version):
+                            export_logical_type = (
+                                'string' if export_logical_type == 'vector' else 'object')
                             prop_dict['logicalType'] = export_logical_type
                         option_props: List[Dict[str, Any]] = []
                         logical_type_options = None
@@ -1500,7 +1503,8 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
                             # ontos.* custom properties (utils/odcs_type_options)
                             if prop.items_logical_type:
                                 logical_type_options['itemType'] = prop.items_logical_type
-                            if export_logical_type == 'map' and isinstance(logical_type_options.get('map'), dict):
+                            if export_logical_type == 'map' and isinstance(
+                                    logical_type_options.get('map'), dict):
                                 # A map's key/value definition is the property's `map` (RFC-0030)
                                 prop_dict['map'] = logical_type_options.pop('map')
                             nested, item_type, option_props = split_type_options(
@@ -2446,7 +2450,11 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
             instructions = context_payload
         elif isinstance(context_payload, dict):
             instructions = context_payload.get('instructions')
-            verified_statements = context_payload.get('verifiedStatements') or context_payload.get('verified_statements') or []
+            verified_statements = (
+                context_payload.get('verifiedStatements')
+                or context_payload.get('verified_statements')
+                or []
+            )
             constraints = context_payload.get('constraints') or []
         else:
             return []
@@ -2478,8 +2486,10 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
                 answer=vs.get('answer'),
                 position=idx,
                 tags_json=_json_or_none(vs.get('tags')),
-                authoritative_definitions_json=_json_or_none(vs.get('authoritativeDefinitions') or vs.get('authoritative_definitions')),
-                custom_properties_json=_json_or_none(vs.get('customProperties') or vs.get('custom_properties')),
+                authoritative_definitions_json=_json_or_none(
+                    vs.get('authoritativeDefinitions') or vs.get('authoritative_definitions')),
+                custom_properties_json=_json_or_none(
+                    vs.get('customProperties') or vs.get('custom_properties')),
             ))
         for idx, c in enumerate(constraints or []):
             if not isinstance(c, dict) or not c.get('constraint'):
@@ -2491,8 +2501,10 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
                 constraint=c.get('constraint'),
                 position=idx,
                 tags_json=_json_or_none(c.get('tags')),
-                authoritative_definitions_json=_json_or_none(c.get('authoritativeDefinitions') or c.get('authoritative_definitions')),
-                custom_properties_json=_json_or_none(c.get('customProperties') or c.get('custom_properties')),
+                authoritative_definitions_json=_json_or_none(
+                    c.get('authoritativeDefinitions') or c.get('authoritative_definitions')),
+                custom_properties_json=_json_or_none(
+                    c.get('customProperties') or c.get('custom_properties')),
             ))
         return rows
 
@@ -3252,7 +3264,8 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
                 project_id=project_id,  # Add project_id
                 kind=data_dict.get('kind', 'DataContract'),
                 # A dict caller (assistant tools) skips the create model: same check
-                api_version=checked_api_version(data_dict.get('apiVersion', odcs_versions.DEFAULT_ODCS_VERSION)),
+                api_version=checked_api_version(
+                    data_dict.get('apiVersion', odcs_versions.DEFAULT_ODCS_VERSION)),
                 tenant=data_dict.get('tenant'),
                 data_product=data_dict.get('dataProduct'),
                 description_usage=description.get('usage'),
@@ -3536,7 +3549,8 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
                         if s_dict.get('context') is not None:
                             # A sent context replaces the stored one; {} clears it
                             self._drop_schema_object_context(db, existing)
-                            rows = self._build_context_rows(s_dict['context'], 'schema_object', existing.id)
+                            rows = self._build_context_rows(
+                                s_dict['context'], 'schema_object', existing.id)
                             if rows:
                                 db.add_all(rows)
                                 db.flush()
@@ -4020,7 +4034,8 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
             # The ODCS spelling ('3.0.2' -> 'v3.0.2'). A value outside the ODCS versions is
             # refused (a failed import item with its code), as on every create path
             api_version_val = checked_api_version(
-                parsed_odcs.get('apiVersion') or parsed_odcs.get('api_version') or odcs_versions.DEFAULT_ODCS_VERSION
+                parsed_odcs.get('apiVersion') or parsed_odcs.get('api_version')
+                or odcs_versions.DEFAULT_ODCS_VERSION
             )
             
             # Extract description fields
@@ -6278,7 +6293,8 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
         """Bump an X.Y.Z semver by 'major' | 'minor' | 'patch' (default minor)."""
         import re
         m = re.match(r'^(\d+)\.(\d+)\.(\d+)', version or '')
-        major, minor, patch = (int(m.group(1)), int(m.group(2)), int(m.group(3))) if m else (1, 0, 0)
+        major, minor, patch = (
+            (int(m.group(1)), int(m.group(2)), int(m.group(3))) if m else (1, 0, 0))
         if bump == 'major':
             return f"{major + 1}.0.0"
         if bump == 'patch':

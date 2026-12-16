@@ -147,11 +147,14 @@ export default function DataContractWizardDialog({ isOpen, onOpenChange, onSubmi
   // Read from the contract's `context` block (string shorthand or object), which
   // is what the API returns — so editing an existing contract prefills it.
   const initialContext = contextStateFrom((initial as { context?: unknown } | undefined)?.context)
-  const [contextInstructions, setContextInstructions] = useState<string>(initialContext.instructions)
-  const [contextVerifiedStatements, setContextVerifiedStatements] = useState<ContextVerifiedStatementState[]>(
-    initialContext.verifiedStatements,
-  )
-  const [contextConstraints, setContextConstraints] = useState<ContextConstraintState[]>(initialContext.constraints)
+  const [contextInstructions, setContextInstructions] =
+    useState<string>(initialContext.instructions)
+  const [contextVerifiedStatements, setContextVerifiedStatements] =
+    useState<ContextVerifiedStatementState[]>(
+      initialContext.verifiedStatements,
+    )
+  const [contextConstraints, setContextConstraints] =
+    useState<ContextConstraintState[]>(initialContext.constraints)
   // Every open reads the context afresh: of the new contract (none) or of `initial`
   const resetContext = (context: unknown) => {
     const next = contextStateFrom(context)

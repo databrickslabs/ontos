@@ -30,15 +30,35 @@ def upgrade() -> None:
     op.create_table(
         "data_contract_contexts",
         sa.Column("id", sa.String(), primary_key=True),
-        sa.Column("contract_id", sa.String(), sa.ForeignKey("data_contracts.id", ondelete="CASCADE"), nullable=True, unique=True, index=True),
-        sa.Column("schema_object_id", sa.String(), sa.ForeignKey("data_contract_schema_objects.id", ondelete="CASCADE"), nullable=True, unique=True, index=True),
+        sa.Column(
+            "contract_id",
+            sa.String(),
+            sa.ForeignKey("data_contracts.id", ondelete="CASCADE"),
+            nullable=True,
+            unique=True,
+            index=True,
+        ),
+        sa.Column(
+            "schema_object_id",
+            sa.String(),
+            sa.ForeignKey("data_contract_schema_objects.id", ondelete="CASCADE"),
+            nullable=True,
+            unique=True,
+            index=True,
+        ),
         sa.Column("instructions", sa.Text(), nullable=True),
     )
 
     op.create_table(
         "data_contract_context_verified_statements",
         sa.Column("id", sa.String(), primary_key=True),
-        sa.Column("context_id", sa.String(), sa.ForeignKey("data_contract_contexts.id", ondelete="CASCADE"), nullable=False, index=True),
+        sa.Column(
+            "context_id",
+            sa.String(),
+            sa.ForeignKey("data_contract_contexts.id", ondelete="CASCADE"),
+            nullable=False,
+            index=True,
+        ),
         sa.Column("stable_id", sa.String(), nullable=True),
         sa.Column("question", sa.Text(), nullable=False),
         sa.Column("answer", sa.Text(), nullable=True),
@@ -51,7 +71,13 @@ def upgrade() -> None:
     op.create_table(
         "data_contract_context_constraints",
         sa.Column("id", sa.String(), primary_key=True),
-        sa.Column("context_id", sa.String(), sa.ForeignKey("data_contract_contexts.id", ondelete="CASCADE"), nullable=False, index=True),
+        sa.Column(
+            "context_id",
+            sa.String(),
+            sa.ForeignKey("data_contract_contexts.id", ondelete="CASCADE"),
+            nullable=False,
+            index=True,
+        ),
         sa.Column("stable_id", sa.String(), nullable=True),
         sa.Column("constraint", sa.Text(), nullable=False),
         sa.Column("position", sa.Integer(), nullable=False, server_default="0"),

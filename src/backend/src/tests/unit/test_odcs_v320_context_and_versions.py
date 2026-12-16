@@ -75,7 +75,8 @@ def test_update_replaces_the_context_and_an_update_without_it_keeps_it(manager, 
 
 
 def test_the_string_shorthand_is_read_as_instructions():
-    assert DataContractUpdate.model_validate({'context': 'Use for churn only.'}).context == 'Use for churn only.'
+    assert DataContractUpdate.model_validate(
+        {'context': 'Use for churn only.'}).context == 'Use for churn only.'
 
 
 @pytest.mark.parametrize('stored, expected', [

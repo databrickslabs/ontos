@@ -340,7 +340,8 @@ class ContractCloner:
                 'answer': getattr(vs, 'answer', None),
                 'position': getattr(vs, 'position', 0),
                 'tags_json': getattr(vs, 'tags_json', None),
-                'authoritative_definitions_json': getattr(vs, 'authoritative_definitions_json', None),
+                'authoritative_definitions_json': getattr(
+                    vs, 'authoritative_definitions_json', None),
                 'custom_properties_json': getattr(vs, 'custom_properties_json', None),
             }
             for vs in (getattr(source_context, 'verified_statements', None) or [])
@@ -353,7 +354,8 @@ class ContractCloner:
                 'constraint': c.constraint,
                 'position': getattr(c, 'position', 0),
                 'tags_json': getattr(c, 'tags_json', None),
-                'authoritative_definitions_json': getattr(c, 'authoritative_definitions_json', None),
+                'authoritative_definitions_json': getattr(
+                    c, 'authoritative_definitions_json', None),
                 'custom_properties_json': getattr(c, 'custom_properties_json', None),
             }
             for c in (getattr(source_context, 'constraints', None) or [])

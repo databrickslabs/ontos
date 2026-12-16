@@ -29,24 +29,35 @@ describe('DataContractWizardDialog context', () => {
   it('shows the context of the contract it is opened for', () => {
     const props = { onOpenChange: vi.fn(), onSubmit: vi.fn() }
     const { rerender } = renderWithProviders(
-      <DataContractWizardDialog isOpen={true} initial={contract('a', 'Use for churn only.', 'No join A.')} {...props} />,
+      <DataContractWizardDialog
+        isOpen={true} initial={contract('a', 'Use for churn only.', 'No join A.')} {...props} />,
     )
     expect(screen.getByDisplayValue('Use for churn only.')).toBeInTheDocument()
     expect(screen.getByDisplayValue('No join A.')).toBeInTheDocument()
 
-    rerender(<DataContractWizardDialog isOpen={false} initial={contract('a', 'Use for churn only.', 'No join A.')} {...props} />)
-    rerender(<DataContractWizardDialog isOpen={true} initial={contract('b', 'Use for LTV.', 'No join B.')} {...props} />)
+    rerender(
+      <DataContractWizardDialog
+        isOpen={false} initial={contract('a', 'Use for churn only.', 'No join A.')} {...props} />,
+    )
+    rerender(
+      <DataContractWizardDialog
+        isOpen={true} initial={contract('b', 'Use for LTV.', 'No join B.')} {...props} />,
+    )
     expect(screen.getByDisplayValue('Use for LTV.')).toBeInTheDocument()
     expect(screen.getByDisplayValue('No join B.')).toBeInTheDocument()
     expect(screen.queryByDisplayValue('Use for churn only.')).not.toBeInTheDocument()
 
-    rerender(<DataContractWizardDialog isOpen={false} initial={contract('b', 'Use for LTV.', 'No join B.')} {...props} />)
+    rerender(
+      <DataContractWizardDialog
+        isOpen={false} initial={contract('b', 'Use for LTV.', 'No join B.')} {...props} />,
+    )
     rerender(<DataContractWizardDialog isOpen={true} {...props} />)
     expect(screen.queryByDisplayValue('Use for LTV.')).not.toBeInTheDocument()
     expect(screen.queryByDisplayValue('No join B.')).not.toBeInTheDocument()
   })
 
-  it('saves {} when every field of a stored context is cleared, so the save removes it', async () => {
+  it('saves {} when every field of a stored context is cleared, '
+    + 'so the save removes it', async () => {
     const onSubmit = vi.fn().mockResolvedValue(undefined)
     renderWithProviders(
       <DataContractWizardDialog

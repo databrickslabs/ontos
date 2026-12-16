@@ -8,7 +8,10 @@ import type { TFunction } from 'i18next'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card'
 import { Alert, AlertDescription } from '@/components/ui/alert'
-import { AlertCircle, Download, Pencil, Trash2, Loader2, ArrowLeft, FileText, KeyRound, CopyPlus, Plus, Shapes, Columns2, Database, Sparkles, Package, ShieldCheck, Globe, Link2, ArrowUpCircle } from 'lucide-react'
+import {
+  AlertCircle, Download, Pencil, Trash2, Loader2, ArrowLeft, FileText, KeyRound, CopyPlus, Plus,
+  Shapes, Columns2, Database, Sparkles, Package, ShieldCheck, Globe, Link2, ArrowUpCircle,
+} from 'lucide-react'
 import {
   DetailHeaderSkeleton,
   PanelSkeleton,
@@ -1853,7 +1856,8 @@ export default function DataContractDetails() {
               and an empty apiVersion would otherwise read as upgradable. */}
           {contract && !isPersonalDraft && canUpgradeOdcsVersion(contract.apiVersion) && (
             <Button variant="outline" onClick={() => setIsUpgradeDialogOpen(true)} size="sm">
-              <ArrowUpCircle className="mr-2 h-4 w-4" /> Upgrade ODCS Version
+              <ArrowUpCircle className="mr-2 h-4 w-4" />
+              {t('data-contracts:upgradeDialog.title')}
             </Button>
           )}
           {/* Edit metadata only if editable */}

@@ -35,7 +35,9 @@ describe('SchemaPropertyEditor vector and map options', () => {
   it('keeps a vector option the form does not show', () => {
     const onChange = open({
       name: 'embedding', logicalType: 'vector',
-      logicalTypeOptions: { dimensions: 768, elementType: 'float32', embeddingModel: 'm', embeddingModelVersion: '2' },
+      logicalTypeOptions: {
+        dimensions: 768, elementType: 'float32', embeddingModel: 'm', embeddingModelVersion: '2',
+      },
     } as ColumnProperty)
 
     update()
@@ -50,7 +52,8 @@ describe('SchemaPropertyEditor vector and map options', () => {
       key: { logicalType: 'string', description: 'country code' },
       value: { logicalType: 'object', properties: [{ name: 'total', logicalType: 'number' }] },
     }
-    const onChange = open({ name: 'totals', logicalType: 'map', logicalTypeOptions: { map } } as ColumnProperty)
+    const onChange = open(
+      { name: 'totals', logicalType: 'map', logicalTypeOptions: { map } } as ColumnProperty)
 
     update()
 

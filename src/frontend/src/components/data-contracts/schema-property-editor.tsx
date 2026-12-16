@@ -20,7 +20,8 @@ import {
 import { normalizePropertyForCompare } from './property-compare'
 
 const SEMANTIC_TYPES = ['column', 'measure', 'dimension']
-const VECTOR_ELEMENT_TYPES = ['float32', 'float64', 'float16', 'bfloat16', 'int8', 'uint8', 'binary']
+const VECTOR_ELEMENT_TYPES = [
+  'float32', 'float64', 'float16', 'bfloat16', 'int8', 'uint8', 'binary']
 const VECTOR_DISTANCE_METRICS = ['cosine', 'dotProduct', 'euclidean', 'hamming', 'manhattan']
 const MAP_ITEM_TYPES = ['string', 'number', 'integer', 'boolean', 'date', 'object']
 const CLASSIFICATION_LEVELS = ['public', 'internal', 'confidential', 'restricted', 'pii', '1', '2', '3', '4', '5']
@@ -99,7 +100,8 @@ export interface SchemaPropertyEditorHandle {
 }
 
 // The vector options the form edits; a save keeps any other stored option
-const VECTOR_FORM_OPTIONS = ['dimensions', 'elementType', 'distanceMetric', 'embeddingModel', 'normalized']
+const VECTOR_FORM_OPTIONS = [
+  'dimensions', 'elementType', 'distanceMetric', 'embeddingModel', 'normalized']
 
 /** A vector's dimensions from the form: a whole number above 0, else undefined (never NaN). */
 function vectorDimensionsValue(raw: string): number | undefined {
@@ -177,7 +179,8 @@ function SchemaPropertyEditorInner(
   const [mapValueType, setMapValueType] = useState('string')
   // The loaded column's logicalTypeOptions: a save keeps the options the form
   // doesn't show (a vector's embeddingModelVersion, a map's nested definitions)
-  const [storedTypeOptions, setStoredTypeOptions] = useState<{ logicalType: string; options: Record<string, any> } | null>(null)
+  const [storedTypeOptions, setStoredTypeOptions] = useState<
+    { logicalType: string; options: Record<string, any> } | null>(null)
 
   // Semantics (business properties)
   const SEMANTIC_ASSIGNMENT_TYPE = 'http://databricks.com/ontology/uc/semanticAssignment'
@@ -340,7 +343,11 @@ function SchemaPropertyEditorInner(
       const storedMap = (stored.map && typeof stored.map === 'object') ? stored.map : {}
       return {
         ...stored,
-        map: { ...storedMap, key: side(storedMap.key, mapKeyType), value: side(storedMap.value, mapValueType) },
+        map: {
+          ...storedMap,
+          key: side(storedMap.key, mapKeyType),
+          value: side(storedMap.value, mapValueType),
+        },
       }
     }
     return undefined
@@ -409,7 +416,15 @@ function SchemaPropertyEditorInner(
       const existing = properties[editingIndex]
       return normalizePropertyForCompare(current) !== normalizePropertyForCompare(existing)
     },
-  }), [editingIndex, properties, name, logicalType, description, physicalType, physicalName, required, unique, primaryKey, primaryKeyPosition, partitioned, partitionKeyPosition, minLength, maxLength, pattern, minimum, maximum, multipleOf, precision, dateFormat, timezone, customFormat, itemType, minItems, maxItems, classification, examples, businessName, encryptedName, criticalDataElement, transformLogic, transformSourceObjects, transformDescription, semanticType, vectorDimensions, vectorElementType, vectorDistanceMetric, vectorEmbeddingModel, vectorNormalized, mapKeyType, mapValueType, storedTypeOptions, authoritativeDefinitions, semanticConcepts, qualityChecks, tags, customProps, propRelationships])
+  }), [
+    editingIndex, properties, name, logicalType, description, physicalType, physicalName, required,
+    unique, primaryKey, primaryKeyPosition, partitioned, partitionKeyPosition, minLength, maxLength,
+    pattern, minimum, maximum, multipleOf, precision, dateFormat, timezone, customFormat, itemType,
+    minItems, maxItems, classification, examples, businessName, encryptedName, criticalDataElement,
+    transformLogic, transformSourceObjects, transformDescription, semanticType, vectorDimensions,
+    vectorElementType, vectorDistanceMetric, vectorEmbeddingModel, vectorNormalized, mapKeyType,
+    mapValueType, storedTypeOptions, authoritativeDefinitions, semanticConcepts, qualityChecks,
+    tags, customProps, propRelationships])
 
   const isDirty = editingIndex !== null && (() => {
     const current = buildPropertyFromFormState()
@@ -427,7 +442,8 @@ function SchemaPropertyEditorInner(
       // ODCS v3.2.0 requires a vector's dimensions
       toast({
         title: t('data-contracts:property.toast.validationError', 'Validation Error'),
-        description: t('data-contracts:property.toast.vectorDimensionsRequired', 'A vector column needs its dimensions: a whole number above 0'),
+        description: t('data-contracts:property.toast.vectorDimensionsRequired',
+          'A vector column needs its dimensions: ' + 'a whole number above 0'),
         variant: 'destructive',
       })
       return
@@ -815,35 +831,62 @@ function SchemaPropertyEditorInner(
                   {logicalType === 'vector' && (
                     <div className="grid grid-cols-2 gap-3">
                       <div className="space-y-1.5">
-                        <Label htmlFor="prop-vec-dims" className="text-xs">Dimensions <span className="text-destructive">*</span></Label>
-                        <Input id="prop-vec-dims" type="number" min="1" value={vectorDimensions} onChange={(e) => setVectorDimensions(e.target.value)} placeholder="e.g. 768" className="h-9" />
+                        <Label htmlFor="prop-vec-dims" className="text-xs">
+                          Dimensions <span className="text-destructive">*</span>
+                        </Label>
+                        <Input
+                          id="prop-vec-dims" type="number" min="1" value={vectorDimensions}
+                          onChange={(e) => setVectorDimensions(e.target.value)}
+                          placeholder="e.g. 768" className="h-9"
+                        />
                       </div>
                       <div className="space-y-1.5">
                         <Label htmlFor="prop-vec-elem" className="text-xs">Element Type</Label>
                         <Select value={vectorElementType} onValueChange={setVectorElementType}>
-                          <SelectTrigger id="prop-vec-elem" className="h-9"><SelectValue /></SelectTrigger>
+                          <SelectTrigger id="prop-vec-elem" className="h-9">
+                            <SelectValue />
+                          </SelectTrigger>
                           <SelectContent>
-                            {VECTOR_ELEMENT_TYPES.map((t) => (<SelectItem key={t} value={t}>{t}</SelectItem>))}
+                            {VECTOR_ELEMENT_TYPES.map((t) => (
+                              <SelectItem key={t} value={t}>{t}</SelectItem>
+                            ))}
                           </SelectContent>
                         </Select>
                       </div>
                       <div className="space-y-1.5">
                         <Label htmlFor="prop-vec-dist" className="text-xs">Distance Metric</Label>
-                        <Select value={vectorDistanceMetric || 'none'} onValueChange={(v) => setVectorDistanceMetric(v === 'none' ? '' : v)}>
-                          <SelectTrigger id="prop-vec-dist" className="h-9"><SelectValue placeholder="—" /></SelectTrigger>
+                        <Select
+                          value={vectorDistanceMetric || 'none'}
+                          onValueChange={(v) => setVectorDistanceMetric(v === 'none' ? '' : v)}
+                        >
+                          <SelectTrigger id="prop-vec-dist" className="h-9">
+                            <SelectValue placeholder="—" />
+                          </SelectTrigger>
                           <SelectContent>
                             <SelectItem value="none">—</SelectItem>
-                            {VECTOR_DISTANCE_METRICS.map((t) => (<SelectItem key={t} value={t}>{t}</SelectItem>))}
+                            {VECTOR_DISTANCE_METRICS.map((t) => (
+                              <SelectItem key={t} value={t}>{t}</SelectItem>
+                            ))}
                           </SelectContent>
                         </Select>
                       </div>
                       <div className="space-y-1.5">
                         <Label htmlFor="prop-vec-model" className="text-xs">Embedding Model</Label>
-                        <Input id="prop-vec-model" value={vectorEmbeddingModel} onChange={(e) => setVectorEmbeddingModel(e.target.value)} placeholder="e.g. openai/text-embedding-3-small" className="h-9" />
+                        <Input
+                          id="prop-vec-model" value={vectorEmbeddingModel}
+                          onChange={(e) => setVectorEmbeddingModel(e.target.value)}
+                          placeholder="e.g. openai/text-embedding-3-small" className="h-9"
+                        />
                       </div>
                       <div className="flex items-center gap-2 pt-5">
-                        <input id="prop-vec-norm" type="checkbox" checked={vectorNormalized} onChange={(e) => setVectorNormalized(e.target.checked)} className="h-4 w-4" />
-                        <Label htmlFor="prop-vec-norm" className="text-xs cursor-pointer">Normalized</Label>
+                        <input
+                          id="prop-vec-norm" type="checkbox" checked={vectorNormalized}
+                          onChange={(e) => setVectorNormalized(e.target.checked)}
+                          className="h-4 w-4"
+                        />
+                        <Label htmlFor="prop-vec-norm" className="text-xs cursor-pointer">
+                          Normalized
+                        </Label>
                       </div>
                     </div>
                   )}
@@ -854,18 +897,26 @@ function SchemaPropertyEditorInner(
                       <div className="space-y-1.5">
                         <Label htmlFor="prop-map-key" className="text-xs">Key Type</Label>
                         <Select value={mapKeyType} onValueChange={setMapKeyType}>
-                          <SelectTrigger id="prop-map-key" className="h-9"><SelectValue /></SelectTrigger>
+                          <SelectTrigger id="prop-map-key" className="h-9">
+                            <SelectValue />
+                          </SelectTrigger>
                           <SelectContent>
-                            {MAP_ITEM_TYPES.map((t) => (<SelectItem key={t} value={t}>{t}</SelectItem>))}
+                            {MAP_ITEM_TYPES.map((t) => (
+                              <SelectItem key={t} value={t}>{t}</SelectItem>
+                            ))}
                           </SelectContent>
                         </Select>
                       </div>
                       <div className="space-y-1.5">
                         <Label htmlFor="prop-map-val" className="text-xs">Value Type</Label>
                         <Select value={mapValueType} onValueChange={setMapValueType}>
-                          <SelectTrigger id="prop-map-val" className="h-9"><SelectValue /></SelectTrigger>
+                          <SelectTrigger id="prop-map-val" className="h-9">
+                            <SelectValue />
+                          </SelectTrigger>
                           <SelectContent>
-                            {MAP_ITEM_TYPES.map((t) => (<SelectItem key={t} value={t}>{t}</SelectItem>))}
+                            {MAP_ITEM_TYPES.map((t) => (
+                              <SelectItem key={t} value={t}>{t}</SelectItem>
+                            ))}
                           </SelectContent>
                         </Select>
                       </div>

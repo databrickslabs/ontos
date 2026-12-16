@@ -8,11 +8,13 @@ import { timezoneForType } from './odcs-logical-types'
 // ODCS v3.2.0 vector / map logicalTypeOptions as the form reads and writes them,
 // with the form's defaults, so a stored property compares equal to its unedited
 // form state (other logical types keep their options in other fields).
-function logicalTypeOptionsForCompare(logicalType: string, prop: ColumnProperty): Record<string, unknown> | undefined {
+function logicalTypeOptionsForCompare(
+  logicalType: string, prop: ColumnProperty): Record<string, unknown> | undefined {
   const lto = (prop.logicalTypeOptions || {}) as Record<string, any>
   if (logicalType === 'vector') {
     return {
-      dimensions: lto.dimensions !== undefined && lto.dimensions !== null && lto.dimensions !== '' ? Number(lto.dimensions) : undefined,
+      dimensions: lto.dimensions !== undefined && lto.dimensions !== null
+        && lto.dimensions !== '' ? Number(lto.dimensions) : undefined,
       elementType: lto.elementType || 'float32',
       distanceMetric: lto.distanceMetric || undefined,
       embeddingModel: String(lto.embeddingModel || '').trim() || undefined,
@@ -20,7 +22,10 @@ function logicalTypeOptionsForCompare(logicalType: string, prop: ColumnProperty)
     }
   }
   if (logicalType === 'map') {
-    return { key: lto.map?.key?.logicalType || 'string', value: lto.map?.value?.logicalType || 'string' }
+    return {
+      key: lto.map?.key?.logicalType || 'string',
+      value: lto.map?.value?.logicalType || 'string',
+    }
   }
   return undefined
 }
@@ -47,9 +52,11 @@ export function normalizePropertyForCompare(prop: ColumnProperty): string {
     required: !!prop.required,
     unique: !!prop.unique,
     primaryKey: !!prop.primaryKey,
-    primaryKeyPosition: prop.primaryKeyPosition !== undefined && prop.primaryKeyPosition !== -1 ? prop.primaryKeyPosition : undefined,
+    primaryKeyPosition: prop.primaryKeyPosition !== undefined
+      && prop.primaryKeyPosition !== -1 ? prop.primaryKeyPosition : undefined,
     partitioned: !!prop.partitioned,
-    partitionKeyPosition: prop.partitionKeyPosition !== undefined && prop.partitionKeyPosition !== -1 ? prop.partitionKeyPosition : undefined,
+    partitionKeyPosition: prop.partitionKeyPosition !== undefined
+      && prop.partitionKeyPosition !== -1 ? prop.partitionKeyPosition : undefined,
     minLength: prop.minLength,
     maxLength: prop.maxLength,
     pattern: (prop.pattern || '').trim() || undefined,

@@ -6,7 +6,8 @@
  * customProperties), since a save replaces the stored context as a whole.
  */
 
-export type ContextVerifiedStatementState = { question: string; answer: string } & Record<string, unknown>
+export type ContextVerifiedStatementState =
+  { question: string; answer: string } & Record<string, unknown>
 export type ContextConstraintState = { constraint: string } & Record<string, unknown>
 
 export interface ContractContextState {
@@ -39,13 +40,15 @@ export function contextStateFrom(context: unknown): ContractContextState {
       answer: typeof s.answer === 'string' ? s.answer : '',
     })),
     constraints: constraints
-      .map((c) => (typeof c === 'string' ? { constraint: c } : isObject(c) ? { ...c, constraint: typeof c.constraint === 'string' ? c.constraint : '' } : null))
+      .map((c) => (typeof c === 'string' ? { constraint: c } : isObject(c)
+        ? { ...c, constraint: typeof c.constraint === 'string' ? c.constraint : '' } : null))
       .filter((c): c is ContextConstraintState => !!c && !!c.constraint),
   }
 }
 
 /** The `context` to send, or undefined when nothing is filled in. */
-export function contextPayloadFrom(state: ContractContextState): Record<string, unknown> | undefined {
+export function contextPayloadFrom(
+  state: ContractContextState): Record<string, unknown> | undefined {
   const instructions = state.instructions.trim()
   const verifiedStatements = state.verifiedStatements
     .filter((s) => s.question.trim())
@@ -62,7 +65,8 @@ export function contextPayloadFrom(state: ContractContextState): Record<string, 
  * cleared every field of the context `stored` on the contract. The backend keeps
  * the stored context when an update has no `context`, and stores none for `{}`.
  */
-export function contextPayloadForSave(state: ContractContextState, stored: unknown): Record<string, unknown> | undefined {
+export function contextPayloadForSave(
+  state: ContractContextState, stored: unknown): Record<string, unknown> | undefined {
   const payload = contextPayloadFrom(state)
   if (payload !== undefined) return payload
   return contextPayloadFrom(contextStateFrom(stored)) !== undefined ? {} : undefined

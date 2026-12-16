@@ -49,7 +49,8 @@ describe('normalizePropertyForCompare', () => {
     }) as ColumnProperty
     expect(norm(map('string', 'integer'))).not.toBe(norm(map('string', 'string')))
     expect(norm(map('integer', 'string'))).not.toBe(norm(map('string', 'string')))
-    expect(norm({ name: 'attrs', logicalType: 'map' } as ColumnProperty)).toBe(norm(map('string', 'string')))
+    expect(norm({ name: 'attrs', logicalType: 'map' } as ColumnProperty))
+      .toBe(norm(map('string', 'string')))
   })
 
   it('ignores the options of other logical types, which the form keeps in other fields', () => {

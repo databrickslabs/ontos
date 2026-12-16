@@ -84,7 +84,8 @@ export default function ContractContextEditor({
         </div>
         {constraints.map((c, i) => (
           <div key={i} className="grid grid-cols-[1fr_auto] gap-2 items-start">
-            <Input value={c.constraint} placeholder={t('data-contracts:context.constraintPlaceholder')}
+            <Input value={c.constraint}
+              placeholder={t('data-contracts:context.constraintPlaceholder')}
               aria-label={t('data-contracts:context.constraint')}
               onChange={(e) => onConstraintsChange((p) => p.map(
                 (x, j) => j === i ? { ...x, constraint: e.target.value } : x))} />

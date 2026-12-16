@@ -209,7 +209,10 @@ def context_orm_to_odcs(ctx) -> Optional[Dict[str, Any]]:
             item['id'] = s.stable_id
         if s.answer is not None:
             item['answer'] = s.answer
-        for key, raw in (('tags', s.tags_json), ('authoritativeDefinitions', s.authoritative_definitions_json), ('customProperties', s.custom_properties_json)):
+        for key, raw in (
+                ('tags', s.tags_json),
+                ('authoritativeDefinitions', s.authoritative_definitions_json),
+                ('customProperties', s.custom_properties_json)):
             loaded = _load(raw)
             if loaded:
                 item[key] = loaded
@@ -221,7 +224,10 @@ def context_orm_to_odcs(ctx) -> Optional[Dict[str, Any]]:
         item = {'constraint': c.constraint}
         if getattr(c, 'stable_id', None):
             item['id'] = c.stable_id
-        for key, raw in (('tags', c.tags_json), ('authoritativeDefinitions', c.authoritative_definitions_json), ('customProperties', c.custom_properties_json)):
+        for key, raw in (
+                ('tags', c.tags_json),
+                ('authoritativeDefinitions', c.authoritative_definitions_json),
+                ('customProperties', c.custom_properties_json)):
             loaded = _load(raw)
             if loaded:
                 item[key] = loaded

@@ -117,7 +117,8 @@ def supports(feature: str, version: Optional[str]) -> bool:
 
 def schema_path_for(version: Optional[str]) -> Path:
     """Vendored JSON schema file that validates the given apiVersion."""
-    return SCHEMA_FILE_BY_VERSION.get(normalize(version), SCHEMA_FILE_BY_VERSION[LATEST_ODCS_VERSION])
+    return SCHEMA_FILE_BY_VERSION.get(
+        normalize(version), SCHEMA_FILE_BY_VERSION[LATEST_ODCS_VERSION])
 
 
 def upgrade_targets(current: Optional[str]) -> list[str]:

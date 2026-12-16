@@ -21,7 +21,10 @@ describe('UpgradeVersionDialog', () => {
       if (String(url).includes('/meta/odcs-versions')) {
         return {
           ok: true,
-          json: async () => ({ supported: ['v3.2.0', 'v3.1.0', 'v3.0.2', 'v3.0.1'], latest: 'v3.2.0', default: 'v3.2.0' }),
+          json: async () => ({
+            supported: ['v3.2.0', 'v3.1.0', 'v3.0.2', 'v3.0.1'],
+            latest: 'v3.2.0', default: 'v3.2.0',
+          }),
         } as any
       }
       return { ok: true, json: async () => ({ id: 'new-id', version: '1.1.0' }) } as any

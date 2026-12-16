@@ -60,6 +60,40 @@ describe('rule editor serialization', () => {
   });
 });
 
+describe('rule editor keeps a stored rule as it was (#1491 follow-up)', () => {
+  const bare: ArfRule = {
+    permission: {
+      constraint: [],
+      duty: [{ action: 'arf:obtainCoApproval', constraint: [{ leftOperand: 'arf:cosignPresent', operator: 'eq', rightOperand: true }] }],
+    },
+  };
+
+  it('saves an unchanged rule without facets it did not have', () => {
+    expect(ruleFromItems(itemsFromRule(bare))).toEqual(bare);
+  });
+
+  it('writes a facet once the author changes it', () => {
+    const items = itemsFromRule(bare);
+    items[0] = { ...items[0], dimension: 'people' };
+    const duty = ruleFromItems(items)!.permission!.duty![0];
+    expect(duty.dimension).toBe('people');
+    expect(duty).not.toHaveProperty('direction');
+    expect(duty).not.toHaveProperty('weight');
+  });
+
+  it('a new item still writes every facet', () => {
+    const duty = ruleFromItems([emptyItem('duty')])!.permission!.duty![0];
+    expect(duty).toMatchObject({ direction: 'documented-exceeds-actual', dimension: 'policy', weight: 1 });
+  });
+
+  it('saves true for a boolean field left at the select default', () => {
+    const item = emptyItem('duty');
+    item.parts = [{ ...item.parts[0], operand: 'arf:cosignPresent', operator: 'eq', value: '' }];
+    const c = ruleFromItems([item])!.permission!.duty![0].constraint![0] as { rightOperand: unknown };
+    expect(c.rightOperand).toBe(true);
+  });
+});
+
 describe('domain context editor', () => {
   it('builds eq / isAnyOf scope constraints and typed params', () => {
     const out = toDomainContext(

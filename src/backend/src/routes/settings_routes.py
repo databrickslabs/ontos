@@ -1516,19 +1516,37 @@ async def get_delivery_status(
         }
 
 
+def _is_ontos_admin(auth_manager: AuthorizationManager, current_user: Optional[UserInfo]) -> bool:
+    return auth_manager.is_user_ontos_admin(
+        current_user.groups if current_user else None,
+        current_user.email if current_user else None,
+    )
+
+
 @router.get('/settings/delivery/pending')
 async def get_pending_delivery_tasks(
     db: DBSessionDep,
+    current_user: AuditCurrentUserDep,
     change_type: Optional[str] = None,
     notifications_manager = Depends(get_notifications_manager),
+    auth_manager: AuthorizationManager = Depends(get_auth_manager),
     _: bool = Depends(PermissionChecker('settings-delivery', FeatureAccessLevel.READ_ONLY)),
 ):
-    """Get pending manual delivery tasks (notifications)."""
+    """Get pending manual delivery tasks (notifications).
+
+    The caller's own tasks: those addressed to them, their group or their role
+    (strictly: no broadcast, no Admin-role fallback). An Ontos admin sees all.
+    """
     try:
         pending = notifications_manager.get_pending_delivery_notifications(
             db=db,
             change_type=change_type
         )
+        if not _is_ontos_admin(auth_manager, current_user):
+            pending = notifications_manager.accessible_notifications(
+                db=db, notifications=pending, user_info=current_user,
+                strict=True, admin_fallback=False,
+            )
         return {
             "count": len(pending),
             "tasks": [n.model_dump() for n in pending]
@@ -1548,20 +1566,45 @@ async def complete_delivery_task(
     current_user: AuditCurrentUserDep,
     notes: Optional[str] = Body(None, embed=True),
     notifications_manager = Depends(get_notifications_manager),
+    auth_manager: AuthorizationManager = Depends(get_auth_manager),
     _: bool = Depends(PermissionChecker('settings-delivery', FeatureAccessLevel.READ_WRITE)),
 ):
     """Mark a manual delivery task as completed.
-    
+
+    The permission says the caller may complete delivery tasks, not someone else's:
+    only a manual delivery task (``delivery_manual``) addressed to the caller (the
+    user, their group or their role; strictly, with no Admin-role fallback) can be
+    completed, or any by an Ontos admin. Another kind of notification answers 404,
+    someone else's task 403 (``notification_access_denied``).
+
     Args:
         notification_id: ID of the delivery notification to complete
         notes: Optional notes about the completion
     """
     success = False
     details = {"notification_id": notification_id}
-    
+
     try:
-        from ..controller.notifications_manager import NotificationNotFoundError
-        
+        from ..controller.notifications_manager import (
+            NotificationAccessDeniedError, NotificationNotFoundError,
+        )
+
+        # A failed read raises (500): it is not a missing notification
+        notification = notifications_manager.find_notification(db=db, notification_id=notification_id)
+        if not notification or notification.action_type != 'delivery_manual':
+            raise HTTPException(status_code=404, detail="Notification not found")
+        if not _is_ontos_admin(auth_manager, current_user) and not notifications_manager.can_user_access_notification(
+            db=db, notification=notification, user_info=current_user,
+            strict=True, admin_fallback=False,
+        ):
+            denied = NotificationAccessDeniedError(
+                "You can only complete delivery tasks addressed to you.",
+                notification_id=notification_id,
+            )
+            # Coded, as the notification DELETE route: the UI shows its code's message
+            details["exception"] = {"type": type(denied).__name__, "code": denied.code, "status_code": 403}
+            raise HTTPException(status_code=403, detail=str(denied)) from denied
+
         result = notifications_manager.complete_delivery_notification(
             db=db,
             notification_id=notification_id,

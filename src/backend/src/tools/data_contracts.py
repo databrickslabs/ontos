@@ -8,7 +8,9 @@ import asyncio
 import json
 from typing import Any, Dict, List, Optional, Tuple
 from src.common.features import FeatureAccessLevel
-from src.tools.write_audit import audit_change, audited, caller_email
+from src.tools.write_audit import (
+    agent_status_refusal, audit_change, audited, caller_email, next_step_hint,
+)
 from src.tools import read_access
 from src.tools import visibility as vis
 
@@ -19,7 +21,7 @@ from src.controller.lifecycle_fields import (
 )
 from src.tools.base import (
     ANY_CALLER,
-    BaseTool, ToolContext, ToolResult, invalid_transition, tool_failure,
+    INVALID_TRANSITION_CODE, BaseTool, ToolContext, ToolResult, invalid_transition, tool_failure,
 )
 
 logger = get_logger(__name__)
@@ -323,7 +325,12 @@ class UpdateDataContractTool(BaseTool):
     
     name = "update_data_contract"
     category = "data_contracts"
-    description = "Update an existing data contract's properties like domain, description, or status."
+    description = (
+        "Update an existing data contract's properties like domain, description, or status. "
+        "It can move the contract into and through review, deprecate and retire it, but "
+        "not into a released (active-category) stage: that is done in the Ontos UI, "
+        "for every caller."
+    )
     parameters = {
         "contract_id": {
             "type": "string",
@@ -343,7 +350,10 @@ class UpdateDataContractTool(BaseTool):
                 "New status: a stage key of the contract's lifecycle stage group (draft, "
                 "active, deprecated, retired, ... by default; a custom group has its own "
                 "stages). Applied as a lifecycle transition: only an allowed transition, "
-                "and status change workflows can block it."
+                "and status change workflows can block it. A stage of the active "
+                "(released) category, e.g. active, is refused for every caller of this "
+                "tool (code agent_status_change_requires_ui): publishing and "
+                "reactivating are done in the Ontos UI and its review workflow."
             ),
         },
         "deprecation_reason": {
@@ -421,6 +431,8 @@ class UpdateDataContractTool(BaseTool):
             transition = None
             updated = None
             if status is not None:
+                # As the refusal reads it: a padded stage key is the same stage
+                status = status.strip()
                 from src.repositories.data_contracts_repository import data_contract_repo
                 current = data_contract_repo.get(ctx.db, id=contract_id)
                 if not current:
@@ -430,15 +442,36 @@ class UpdateDataContractTool(BaseTool):
                     )
                 current_status = (current.status or 'draft').lower()
                 if current_status != status.lower():
+                    agent_refusal = agent_status_refusal(
+                        ctx, self.name, DATA_CONTRACTS_FEATURE_ID, 'data_contract', current,
+                        status, {"contract_id": contract_id, "from": current_status},
+                    )
+                    if agent_refusal:
+                        return agent_refusal
                     # The contract's lifecycle stage group, as transition_status checks it
                     from src.controller.lifecycle_service import lifecycle_service
                     allowed = lifecycle_service.allowed_target_keys(
                         ctx.db, 'data_contract', current
                     )
                     if status.lower() not in allowed:
+                        # A refused attempt is audited to the caller, as for a product
+                        audit_change(
+                            ctx, DATA_CONTRACTS_FEATURE_ID, self.name,
+                            # By the target's Stage Category, as transition_status
+                            LIFECYCLE_AUDIT_ACTIONS.get(
+                                lifecycle_service.group_for(
+                                    ctx.db, 'data_contract', current
+                                ).category(status.lower()) or status.lower(),
+                                "CHANGE_STATUS",
+                            ), False,
+                            {"contract_id": contract_id, "from": current_status},
+                        )
+                        hint = lifecycle_service.next_step_hint(
+                            ctx.db, 'data_contract', current, status.lower()
+                        )
                         return ToolResult(
                             success=False,
-                            **invalid_transition(current_status, status.lower(), allowed),
+                            **invalid_transition(current_status, status.lower(), allowed, hint),
                         )
                     try:
                         deprecation = deprecation_details_from_strings(
@@ -535,7 +568,11 @@ class UpdateDataContractTool(BaseTool):
             # a status change a workflow blocks): no SQL or internal text, so its
             # message and code go to the client, like the API's coded 400.
             # Anything else stays generic (tool_failure).
-            return ToolResult(success=False, error=str(err), error_code=err.code or None)
+            error = str(err)
+            if err.code == INVALID_TRANSITION_CODE and status is not None:
+                hint = next_step_hint(ctx, 'data_contract', contract_id, status)
+                error = f"{error} {hint}" if hint else error
+            return ToolResult(success=False, error=error, error_code=err.code or None)
         except Exception as e:
             return ToolResult(success=False, **tool_failure("update_data_contract", e))
 

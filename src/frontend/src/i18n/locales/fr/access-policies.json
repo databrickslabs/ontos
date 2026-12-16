@@ -598,6 +598,7 @@
     "prohibition_matches_nothing": "{{rule}} : {{targets}} ne désigne aucun objet Unity Catalog — le masque de colonne ne s'appliquerait à rien",
     "prohibition_wildcard_target": "Les cibles d'une interdiction ne peuvent pas utiliser de caractères génériques — nommez l'objet ou une collection d'actifs",
     "release_out_of_date": "La version de la politique est périmée : ses octrois attendus ont changé depuis sa compilation. Recompilez-la",
+    "release_compile_errors": "La version de la politique ne peut pas être livrée : les politiques compilent désormais avec des erreurs ({{codes}}). Corrigez-les et recompilez",
     "release_stale_sources": "Les politiques sources ne sont plus actives ({{sources}}) — créez une nouvelle version au lieu d'utiliser celle-ci",
     "release_superseded": "La version n°{{sequence}} a été appliquée après celle-ci — cette version est périmée et ferait reculer le Grant Ledger. Abandonnez-la et créez-en une nouvelle",
     "securable_missing": "{{kind}} {{name}} n'existe pas dans Unity Catalog",

@@ -598,6 +598,7 @@
     "prohibition_matches_nothing": "{{rule}}: {{targets}} names no Unity Catalog securable — the column mask would apply to nothing",
     "prohibition_wildcard_target": "Prohibition targets can't use wildcards — name the securable or an asset collection",
     "release_out_of_date": "Policy release is out of date — its desired grants changed since it was compiled. Recompile it",
+    "release_compile_errors": "Policy release can't ship: the policies now compile with errors ({{codes}}). Fix them and recompile",
     "release_stale_sources": "Source policies are no longer active ({{sources}}) — create a new release instead of using this one",
     "release_superseded": "Release #{{sequence}} was applied after this one — this release is stale and would roll the Grant Ledger back. Discard it and create a new release",
     "securable_missing": "{{kind}} {{name}} does not exist in Unity Catalog",

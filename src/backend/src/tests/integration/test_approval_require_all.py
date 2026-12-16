@@ -510,8 +510,13 @@ class TestWithoutRequireAll:
 REQUESTER = 'requester@example.com'
 
 
-def _paused_with_notice(client, as_user, db_session, approvers, require_all=True):
-    """Paused at an approval whose ``on_fail`` tells the requester, then fails."""
+def _paused_with_notice(
+    client, as_user, db_session, approvers, require_all=True, on_fail='tell',
+):
+    """Paused at an approval whose ``on_fail`` tells the requester, then fails.
+
+    ``on_fail='approve'``: a failure asks the same step again (a new round).
+    """
     from src.db_models.process_workflows import WorkflowExecutionDb
 
     as_user(ADMIN)
@@ -523,7 +528,7 @@ def _paused_with_notice(client, as_user, db_session, approvers, require_all=True
             {
                 'step_id': 'approve', 'name': 'Approve', 'step_type': 'approval',
                 'config': {'approvers': approvers, 'require_all': require_all},
-                'on_pass': 'ok', 'on_fail': 'tell',
+                'on_pass': 'ok', 'on_fail': on_fail,
             },
             {
                 'step_id': 'tell', 'name': 'Tell the requester', 'step_type': 'notification',
@@ -683,6 +688,41 @@ class TestAdminCancel:
         assert len(_requester_notices(db_session)) == 1
         assert _unread_recipients(db_session, execution_id) == set()
         assert 'decisions' not in _approval_records(db_session, execution_id)[-1]
+
+    def test_a_loop_back_round_opened_by_the_cancel_stays_open(
+        self, client, as_user, db_session,
+    ):
+        """Mikhail's review of #1861: ``on_fail`` asks the same step again, so the
+        cancel opens a new round. Only the cancelled round's notification is handled."""
+        from src.db_models.notifications import NotificationDb
+
+        execution_id = _paused_with_notice(
+            client, as_user, db_session, 'ana@example.com', on_fail='approve',
+        )
+        first_round = {
+            n.id for n in db_session.query(NotificationDb).filter_by(
+                action_type='workflow_approval', recipient='ana@example.com',
+            ).all()
+            if json.loads(n.action_payload or '{}').get('execution_id') == execution_id
+        }
+
+        response = _cancel(client, as_user, ADMIN, execution_id)
+
+        assert response.status_code == 200, response.text
+        assert response.json()['status'] == 'paused'
+        db_session.expire_all()
+        rounds = {
+            n.id: json.loads(n.action_payload or '{}') for n in db_session.query(
+                NotificationDb,
+            ).filter_by(action_type='workflow_approval', recipient='ana@example.com').all()
+            if json.loads(n.action_payload or '{}').get('execution_id') == execution_id
+        }
+        assert len(first_round) == 1 and len(rounds) == 2
+        assert all(rounds[i]['decision'] == 'cancelled' for i in first_round)
+        new_round = [p for i, p in rounds.items() if i not in first_round]
+        assert not new_round[0].get('handled')
+        # Ana can still decide the new round
+        assert _decide(client, as_user, ANA, execution_id).json()['status'] == 'succeeded'
 
     def test_someone_who_is_not_an_admin_cannot_cancel(self, client, as_user, db_session):
         execution_id = _paused_with_notice(
@@ -911,8 +951,10 @@ class TestSharedTargetDecidedInReverseOrder:
         first = _decide(client, as_user, CARL, execution_id)
         assert first.json()['status'] == 'paused', first.text
 
-        assert _bell(client, as_user, CARL, execution_id) == {first_role.id: 1}
-        assert _bell(client, as_user, DORA, execution_id) == {second_role.id: 1}
+        # Both decided their rows; Eve's step still waits, so the rows of the decided
+        # approvers leave their bells (#1733) and nothing else is listed for them
+        assert _bell(client, as_user, CARL, execution_id) == {}
+        assert _bell(client, as_user, DORA, execution_id) == {}
 
     def test_also_when_the_deciders_decision_ends_the_step(self, client, as_user, db_session):
         first_role = _role_with_users(db_session, ['carl@example.com'])
@@ -925,8 +967,9 @@ class TestSharedTargetDecidedInReverseOrder:
         last = _decide(client, as_user, CARL, execution_id)
         assert last.json()['status'] == 'succeeded', last.text
 
-        assert _bell(client, as_user, CARL, execution_id) == {first_role.id: 1}
-        assert _bell(client, as_user, DORA, execution_id) == {second_role.id: 1}
+        # The step is decided: its approvals leave every bell (#1733)
+        assert _bell(client, as_user, CARL, execution_id) == {}
+        assert _bell(client, as_user, DORA, execution_id) == {}
 
     def test_a_decision_in_a_loop_back_round_leaves_the_earlier_round_alone(
         self, client, as_user, db_session,
@@ -962,8 +1005,9 @@ class TestSharedTargetDecidedInReverseOrder:
         # Round 2: Carl fills the role, Eve still has to decide
         assert _decide(client, as_user, CARL, execution_id).json()['status'] == 'paused'
 
-        # Round 1's role row (Dora's) and round 2's (Carl's own decision)
-        assert _bell(client, as_user, CARL, execution_id) == {role.id: 2}
+        # Round 2 is decided by Carl, so his round-2 rows leave his bell; round 1's
+        # role row (Dora's round) is still open for him, as the step still waits for Eve
+        assert _bell(client, as_user, CARL, execution_id) == {role.id: 1}
 
     @staticmethod
     def _looping_execution(client, as_user, approvers):
@@ -1014,7 +1058,8 @@ class TestSharedTargetDecidedInReverseOrder:
 
     def test_a_member_who_decided_nothing_is_not_recorded(self, client, as_user, db_session):
         """Carl's call ends the step on a stored rejection, his role already filled by Dora:
-        he decided nothing, so the role row stays in his bell."""
+        he decided nothing (not recorded in ``decided_by_users``), and the step is decided,
+        so the role row leaves his bell like every decided approval (#1733)."""
         from src.db_models.process_workflows import WorkflowStepExecutionDb
 
         role = _role_with_users(db_session, ['carl@example.com', 'dora@example.com'])
@@ -1036,4 +1081,4 @@ class TestSharedTargetDecidedInReverseOrder:
         response = _decide(client, as_user, CARL, execution_id)
         assert response.json()['status'] == 'failed', response.text
 
-        assert _bell(client, as_user, CARL, execution_id) == {role.id: 1}
+        assert _bell(client, as_user, CARL, execution_id) == {}

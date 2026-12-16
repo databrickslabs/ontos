@@ -396,7 +396,8 @@
     },
     "panels": {
       "importedContacts": "Contatti Importati",
-      "relatedEntities": "Entità Correlate"
+      "relatedEntities": "Entità Correlate",
+      "ratings": "Valutazioni e recensioni"
     },
     "common": {
       "yes": "Sì",
@@ -1284,7 +1285,8 @@
     "contractSuffix": " , contratto {{id}}",
     "working": "Elaborazione…",
     "errors": {
-      "createFailed": "Impossibile creare"
+      "createFailed": "Impossibile creare",
+      "bootstrapFailed": "Impossibile caricare il catalogo e lo schema predefiniti"
     }
   },
   "versioning": {
@@ -1408,7 +1410,11 @@
     "summaryPlaceholder": "Descrivi cosa è cambiato in questa versione...",
     "summaryHint": "Questo riepilogo aiuterà il tuo team a capire cosa è cambiato.",
     "committing": "Applicazione...",
-    "commitVersionButton": "Applica Versione {{version}}"
+    "commitVersionButton": "Applica Versione {{version}}",
+    "errors": {
+      "newVersionRequired": "È necessaria una versione per confermare la bozza.",
+      "changeSummaryRequired": "È necessario un riepilogo delle modifiche per confermare la bozza."
+    }
   },
   "diff": {
     "analyzeError": "Impossibile analizzare le modifiche del contratto",

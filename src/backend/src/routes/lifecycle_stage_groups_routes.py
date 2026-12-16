@@ -250,6 +250,7 @@ async def _owns(db, entity_type: str, entity: Any, user, request: Request) -> bo
             return rule.caller_owns_product(
                 db, entity, caller_email=user.email if user else None,
                 caller_groups=(user.groups if user else None) or [],
+                caller_username=getattr(user, "username", None),
             )
     except Exception:
         logger.exception("Ownership check failed for %s %s; denying", entity_type, entity.id)

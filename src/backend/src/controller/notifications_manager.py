@@ -8,7 +8,7 @@ from pydantic import ValidationError # Import for error handling
 from src.common.api_errors import CodedValueError
 from src.common.timestamps import utc_now
 from src.common.user_identity import known_identifiers
-from src.common.workflow_approvals import has_decided
+from src.common.workflow_approvals import decided_for, is_handled
 from src.models.notifications import Notification, NotificationType # Import the enum too
 # Import SettingsManager for role lookups
 from typing import TYPE_CHECKING
@@ -181,6 +181,15 @@ class NotificationsManager:
         self._repo = notification_repo # Use the repository instance
         self._settings_manager = settings_manager # Store the manager
 
+    def find_notification(self, db: Session, notification_id: str) -> Optional[Notification]:
+        """A single notification by ID, or None when there is none.
+
+        Unlike ``get_notification_by_id``, a database error raises: a caller that
+        decides access on the result must not take a failed read for a missing row.
+        """
+        db_obj = self._repo.get(db=db, id=notification_id)
+        return Notification.model_validate(db_obj) if db_obj else None
+
     def get_notification_by_id(self, db: Session, notification_id: str) -> Optional[Notification]:
         """Get a single notification by ID."""
         try:
@@ -210,6 +219,8 @@ class NotificationsManager:
             keys=membership.recipient_keys() if membership else None,
             history_limit=BELL_HISTORY_LIMIT,
         )
+        # The paused steps, read only when a handled approval needs them (see decided_for)
+        waiting: Optional[Dict[str, str]] = None
         
         # Convert DB models to Pydantic models (handling potential errors)
         all_notifications_api: List[Notification] = []
@@ -232,15 +243,21 @@ class NotificationsManager:
                 n.recipient_role_name = target_role.name
             # Broadcast: no recipient and no known role
             broadcast = not n.recipient and membership.role_of(None, n.recipient_role_id) is None
-            # A role or group approval shared with others: not this user's once they
-            # decided its step through another target (one decision per person, #1552)
-            if n.action_type == 'workflow_approval' and has_decided(n, user_info):
+            if not (broadcast or membership.is_recipient(n.recipient, n.recipient_role_id)):
                 continue
-            if broadcast or membership.is_recipient(n.recipient, n.recipient_role_id):
-                # Ontos admins can delete any notification they can see
-                if ontos_admin:
-                    n.can_delete = True
-                filtered_notifications.append(n)
+            # A role or group approval shared with others: not this user's once they
+            # decided its step through another target (one decision per person, #1552).
+            # A decided approval leaves the bell once its step is decided (#1733, #1784);
+            # a shared row of a step still waiting for other approvers stays open for them
+            if n.action_type == 'workflow_approval':
+                if waiting is None and is_handled(n):
+                    waiting = self._repo.paused_steps(db)
+                if decided_for(n, user_info, waiting):
+                    continue
+            # Ontos admins can delete any notification they can see
+            if ontos_admin:
+                n.can_delete = True
+            filtered_notifications.append(n)
 
         # Newest first, id breaking a tie, as the repository orders each part
         filtered_notifications.sort(key=lambda x: (x.created_at, x.id), reverse=True)
@@ -276,6 +293,27 @@ class NotificationsManager:
         if not user_info:
             return False
         membership = self._membership(user_info, "notification access check")
+        return self._membership_allows(membership, notification, strict, admin_fallback)
+
+    def accessible_notifications(
+        self, db: Session, notifications: List[Notification], user_info: Optional[UserInfo],
+        *, strict: bool = False, admin_fallback: bool = True,
+    ) -> List[Notification]:
+        """The ``notifications`` the user can access (``can_user_access_notification``),
+        with the user's roles loaded once for the whole list."""
+        if not user_info:
+            return []
+        membership = self._membership(user_info, "notification access check")
+        return [
+            n for n in notifications
+            if self._membership_allows(membership, n, strict, admin_fallback)
+        ]
+
+    @staticmethod
+    def _membership_allows(
+        membership: _RecipientMembership, notification: Notification, strict: bool, admin_fallback: bool,
+    ) -> bool:
+        """``can_user_access_notification`` for a membership already loaded."""
         if strict and not membership.roles_loaded:
             return False
         recipient = notification.recipient
@@ -729,7 +767,10 @@ class NotificationsManager:
         """
         try:
             db_obj = self._repo.get(db=db, id=notification_id)
-            if not db_obj:
+            if not db_obj or db_obj.action_type != 'delivery_manual':
+                # Only a manual delivery task is completed here: never an approval
+                # request or another kind of notification (which would then count
+                # as read and decided)
                 raise NotificationNotFoundError(f"Notification {notification_id} not found")
             
             # Update the notification

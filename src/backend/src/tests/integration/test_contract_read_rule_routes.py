@@ -244,6 +244,7 @@ PRODUCT_ROUTES = [
     ("get", "/api/data-products/{pid}/maturity"),
     ("get", "/api/data-products/{pid}/maturity/history"),
     ("post", "/api/data-products/{pid}/maturity/evaluate"),
+    ("get", "/api/data-products/{pid}/quality-summary"),  # #2004
 ]
 PRODUCT_NOT_FOUND = {"detail": "Data product not found"}
 
@@ -290,7 +291,50 @@ def test_product_maturity_routes_follow_the_product_read_rule(
         assert all(x.json() == PRODUCT_NOT_FOUND for x in responses.values())
 
 
-def test_missing_product_answers_the_same_404_on_the_maturity_routes(as_persona):
+def test_missing_product_answers_the_same_404_on_the_product_routes(as_persona):
     responses = _product_responses(as_persona("consumer"), str(uuid.uuid4()))
     assert {r: x.status_code for r, x in responses.items() if x.status_code != 404} == {}
     assert all(x.json() == PRODUCT_NOT_FOUND for x in responses.values())
+
+
+def test_product_quality_summary_rolls_up_the_product_and_its_contracts(as_persona, db_session, team):
+    """The read gate doesn't change the summary a reader gets (#2004)."""
+    from src.db_models.data_products import OutputPortDb
+    from src.db_models.quality import QualityItemDb
+
+    pid = _product(db_session, team, "active", "team")
+    cid = _contract(db_session, status="active", team_id=team.id)["cid"]
+    db_session.add(OutputPortDb(id=str(uuid.uuid4()), product_id=pid, name="out",
+                                version="1.0.0", contract_id=cid))
+    db_session.add_all([
+        QualityItemDb(entity_type="data_product", entity_id=pid, dimension="accuracy",
+                      source="manual", score_percent=80.0),
+        QualityItemDb(entity_type="data_contract", entity_id=cid, dimension="completeness",
+                      source="dqx", score_percent=60.0),
+    ])
+    db_session.commit()
+
+    response = as_persona("consumer").get(f"/api/data-products/{pid}/quality-summary")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["items_count"] == 2
+    assert body["by_dimension"] == {"accuracy": 80.0, "completeness": 60.0}
+    assert body["overall_score_percent"] == 70.0
+
+
+def test_product_quality_summary_reads_the_product_once(as_persona, db_session, team, monkeypatch):
+    """The roll-up runs on the product the read check loaded, not a second fetch (#2004)."""
+    from src.controller.data_products_manager import DataProductsManager
+
+    pid = _product(db_session, team, "active", "team")
+    real_get_product = DataProductsManager.get_product
+    fetched = []
+
+    def _counting_get_product(self, product_id):
+        fetched.append(product_id)
+        return real_get_product(self, product_id)
+
+    monkeypatch.setattr(DataProductsManager, "get_product", _counting_get_product)
+    response = as_persona("consumer").get(f"/api/data-products/{pid}/quality-summary")
+    assert response.status_code == 200
+    assert fetched == [pid]

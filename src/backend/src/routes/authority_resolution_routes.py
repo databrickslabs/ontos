@@ -670,6 +670,24 @@ async def list_prerequisites(
     return manager.list_prerequisites(db, relation)
 
 
+@router.get("/authority/relations/{relation_id}/agent-contract")
+async def get_agent_contract(
+    relation_id: str,
+    db: DBSessionDep,
+    _: bool = Depends(PermissionChecker(FEATURE_ID, READ_ONLY)),
+):
+    """What an agent needs to call this AR: the tool stanzas and example call, the request fields its
+    rules read, the duties a conditional verdict can carry, the cited policy's effect, and a prompt
+    fragment. Read-only; records nothing."""
+    relation = manager.resolve_relation_ref(db, relation_id)
+    if not relation:
+        raise HTTPException(status_code=404, detail="Authority Relation not found")
+    try:
+        return manager.agent_contract(db, relation)
+    except Exception as e:
+        raise _failure("agent_contract", e)
+
+
 @router.get("/authority/relations/{relation_id}/resource-refs")
 async def list_resource_refs(
     relation_id: str,

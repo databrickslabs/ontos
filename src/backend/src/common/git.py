@@ -13,6 +13,7 @@ app exports is also written to ``{volume}/git-export/`` with the Files API.
 
 import functools
 import os
+import re
 import tempfile
 import threading
 from dataclasses import dataclass, field
@@ -70,6 +71,10 @@ GIT_PUSH_REJECTED = 'git_push_rejected'
 GIT_LEFTOVER_REBASE_CONFLICT = 'git_leftover_rebase_conflict'
 # The message of the stash entry those changes are kept in
 _KEPT_SNAPSHOT_MESSAGE = 'ontos: changes made during a leftover rebase'
+# In the .git directory: the stash commit of the conflict that is kept now
+_KEPT_SNAPSHOT_FILE = 'ontos-kept-snapshot'
+# A line git writes into a file with a merge conflict
+_CONFLICT_MARKER = re.compile(r'^(<{7}|>{7})( |$)', re.MULTILINE)
 
 
 class GitPushRejectedError(Exception):
@@ -660,6 +665,7 @@ class GitService:
                 if not self._push(origin, branch):
                     raise GitPushRejectedError("the remote branch moved on again")
             self._last_sync = datetime.utcnow()
+            self._release_kept_snapshot()
             
             logger.info(f"Successfully committed and pushed changes: {commit_message}")
             return self.get_status()
@@ -810,7 +816,12 @@ class GitService:
             self._repo.git.stash('apply', snapshot)
         except git.GitCommandError:
             # Reachable under refs/stash, not only as a dangling commit
-            self._repo.git.stash('store', '-m', _KEPT_SNAPSHOT_MESSAGE, snapshot)
+            try:
+                self._repo.git.stash('store', '-m', _KEPT_SNAPSHOT_MESSAGE, snapshot)
+            except git.GitCommandError:
+                logger.error("Could not store the stash commit %s under refs/stash", snapshot,
+                             exc_info=True)
+            self._kept_snapshot_path().write_text(snapshot + '\n')
             files = self._unmerged_files()
             logger.error("The changes made during a leftover rebase don't apply to the branch "
                          "(%s); they are kept in the stash commit %s", ', '.join(files), snapshot)
@@ -820,24 +831,46 @@ class GitService:
         return [line for line in self._repo.git.diff('--name-only', '--diff-filter=U').splitlines()
                 if line.strip()]
 
+    def _kept_snapshot_path(self) -> Path:
+        return Path(self._repo.git_dir) / _KEPT_SNAPSHOT_FILE
+
     def _kept_snapshot(self) -> Optional[str]:
-        """The newest stash commit kept from a leftover rebase, if any."""
-        try:
-            entries = self._repo.git.stash('list', '--format=%H %gs').splitlines()
-        except git.GitCommandError:
-            return None
-        for entry in entries:
-            sha, _, subject = entry.partition(' ')
-            if _KEPT_SNAPSHOT_MESSAGE in subject:
-                return sha
-        return None
+        """The stash commit of the leftover-rebase conflict kept now, if any."""
+        path = self._kept_snapshot_path()
+        return (path.read_text().strip() or None) if path.exists() else None
 
     def _refuse_unresolved_leftover(self) -> None:
-        """Fail the push while the working copy has unmerged files: ``add -A`` would
-        commit their conflict markers."""
-        files = self._unmerged_files()
-        if files:
-            raise GitLeftoverRebaseConflictError(files, self._kept_snapshot())
+        """Fail the push while a file is still in conflict: ``add -A`` would commit
+        its conflict markers.
+
+        An unmerged file without markers was resolved (a later delivery rewrites
+        the whole file, or someone edited it): it is staged, which ends the
+        conflict in the index, and the push goes on.
+        """
+        remaining = []
+        for name in self._unmerged_files():
+            path = Path(self._repo.working_tree_dir) / name
+            if path.is_file() and _CONFLICT_MARKER.search(path.read_text(errors='replace')):
+                remaining.append(name)
+            else:
+                self._repo.git.add('-A', '--', name)
+        if remaining:
+            raise GitLeftoverRebaseConflictError(remaining, self._kept_snapshot())
+
+    def _release_kept_snapshot(self) -> None:
+        """After a push that went through: the kept conflict is resolved and pushed,
+        so its stash entry and record go."""
+        snapshot = self._kept_snapshot()
+        if snapshot is None:
+            return
+        try:
+            for index, sha in enumerate(self._repo.git.stash('list', '--format=%H').splitlines()):
+                if sha.strip() == snapshot:
+                    self._repo.git.stash('drop', f'stash@{{{index}}}')
+                    break
+        except git.GitCommandError:
+            logger.warning("Could not drop the kept stash commit %s", snapshot, exc_info=True)
+        self._kept_snapshot_path().unlink(missing_ok=True)
 
     def _rebase_in_progress(self) -> bool:
         git_dir = Path(self._repo.git_dir)

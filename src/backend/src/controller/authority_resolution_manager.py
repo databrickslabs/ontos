@@ -318,6 +318,31 @@ def caller_identity(caller: Any) -> Optional[str]:
     return None
 
 
+# Request fields that name a person. They are trimmed, and one that names the caller (email or
+# username, any case) becomes the caller's identity, so a rule comparing two of them (the
+# no_self_grant template) sees the same person as the same value (#859 follow-up).
+IDENTITY_FIELDS = ("actor_identity", "grantee")
+
+
+def canonical_identity_fields(req: Dict[str, Any], caller: Any) -> Dict[str, Any]:
+    """``req`` with its identity fields trimmed, and the caller's own names made canonical.
+
+    Another person's username can't be mapped to their email without a directory, so only
+    the caller's names are mapped; a rule compares the rest as given (case-insensitively in
+    the shipped template).
+    """
+    me = caller_identity(caller) if caller is not None else None
+    for field_name in IDENTITY_FIELDS:
+        value = req.get(field_name)
+        if not isinstance(value, str):
+            continue
+        value = value.strip()
+        if me and value and principal_matches(value, "user", caller):
+            value = me
+        req[field_name] = value
+    return req
+
+
 def resolve_actor(caller: Any, actor: Any, *, may_use: bool) -> Optional[str]:
     """The actor a resolve, test or concept lookup acts for (#1294 round 2).
 

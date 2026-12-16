@@ -134,6 +134,8 @@ def _truthy(v: Any) -> bool:
 # (evidence columns arrive as strings; the DSL compares strictly).
 _NUMERIC_FIELDS = ("value",)
 _BOOL_FIELDS = ("escalated", "cosign_present")
+# Fields that name a person: trimmed, so " alice@x.com" and "alice@x.com" compare equal.
+_IDENTITY_FIELDS = ("actor_identity", "grantee")
 
 
 def normalize_row(row: Dict[str, Any]) -> Dict[str, Any]:
@@ -149,6 +151,9 @@ def normalize_row(row: Dict[str, Any]) -> Dict[str, Any]:
     for f in _BOOL_FIELDS:
         if f in out and out[f] is not None:
             out[f] = _truthy(out[f])
+    for f in _IDENTITY_FIELDS:
+        if isinstance(out.get(f), str):
+            out[f] = out[f].strip()
     return out
 
 

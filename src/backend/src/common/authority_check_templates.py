@@ -42,12 +42,14 @@ TEMPLATES: Tuple[CheckTemplate, ...] = (
         dimension="policy",
     ),
     CheckTemplate(
-        # The LENGTH test is needed: a missing grantee would otherwise pass the !=
-        # (the DSL treats a missing operand as unequal). The DSL has no IS NOT NULL.
+        # The LENGTH tests are needed: a missing grantee or actor would otherwise pass the !=
+        # (the DSL treats a missing operand as unequal). The DSL has no IS NOT NULL. LOWER makes
+        # the comparison case-insensitive; the request's identity fields arrive trimmed, and a
+        # name of the caller as their email (canonical_identity_fields, #859 follow-up).
         key="no_self_grant",
         name="No self-grant",
         description="The grantee must not be the requesting actor (request params grantee, actor_identity).",
-        rule="ASSERT LENGTH(obj.grantee) > 0 AND obj.grantee != obj.actor_identity",
+        rule="ASSERT LENGTH(obj.grantee) > 0 AND LENGTH(obj.actor_identity) > 0 AND LOWER(obj.grantee) != LOWER(obj.actor_identity)",
         failure_message="The grantee must not be the requesting actor.",
         dimension="people",
     ),

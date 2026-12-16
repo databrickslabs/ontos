@@ -321,3 +321,155 @@ def test_a_file_written_during_a_push_waits_for_it(tmp_path, run, monkeypatch):
     assert events == ['rebased', None, 'written']
     # Not in the push: still pending for the next one
     assert [f.path for f in service.get_status().changed_files] == ['products/late.yaml']
+
+
+# --- #1956 follow-up: changes made during a leftover rebase that don't apply -------
+
+def _leftover_rebase_with_a_clashing_delivery(tmp_path, run):
+    """A rebase left stopped half way on top of a remote commit that rewrote
+    contracts/orders.yaml, and a delivery since that rewrote the same line."""
+    bare = _remote(tmp_path, run)
+    service = _service(tmp_path, bare, run)
+    service.save_text('sales.yaml', 'name: sales\n', subdir='products')
+    run('add', '.', cwd=service.repo_dir)
+    run('commit', '-m', 'Ontos change, not pushed', cwd=service.repo_dir)
+    _push_from_elsewhere(tmp_path, bare, run, 'contracts/orders.yaml', 'version: remote\n')
+    run('fetch', 'origin', cwd=service.repo_dir)
+    run('-c', 'sequence.editor=sed -i s/^pick/edit/', 'rebase', '-i', 'origin/main', cwd=service.repo_dir)
+    assert (service.repo_dir / '.git' / 'rebase-merge').exists()
+    # On the detached HEAD the file is the remote's; the delivery rewrites that line
+    service.save_text('orders.yaml', 'version: 3\n', subdir='contracts')
+    return bare, service
+
+
+def test_changes_that_do_not_apply_after_the_abort_fail_the_push_coded(tmp_path, run):
+    from src.common.git import GIT_LEFTOVER_REBASE_CONFLICT
+
+    bare, service = _leftover_rebase_with_a_clashing_delivery(tmp_path, run)
+    remote_before = _remote_log(bare, run)
+
+    status = service.commit_and_push('Ontos change')
+
+    assert status.error_code == GIT_LEFTOVER_REBASE_CONFLICT, status.error_message
+    assert status.error_params['files'] == 'contracts/orders.yaml'
+    assert status.error_params['count'] == 1
+    # Nothing was pushed
+    assert _remote_log(bare, run) == remote_before
+    # The changes are kept: the snapshot under refs/stash, the working copy not reset
+    snapshot = status.error_params['snapshot']
+    assert run('rev-parse', 'refs/stash', cwd=service.repo_dir).strip() == snapshot
+    assert 'version: 3' in run('show', f'{snapshot}:contracts/orders.yaml', cwd=service.repo_dir)
+    assert 'version: 3' in (service.repo_dir / 'contracts' / 'orders.yaml').read_text()
+    git_dir = service.repo_dir / '.git'
+    assert not (git_dir / 'rebase-merge').exists() and not (git_dir / 'rebase-apply').exists()
+
+
+def test_a_push_refuses_while_those_changes_are_unresolved(tmp_path, run):
+    """The next push doesn't commit the conflict markers: it fails the same way."""
+    from src.common.git import GIT_LEFTOVER_REBASE_CONFLICT
+
+    bare, service = _leftover_rebase_with_a_clashing_delivery(tmp_path, run)
+    first = service.commit_and_push('Ontos change')
+    remote_before = _remote_log(bare, run)
+
+    again = service.commit_and_push('Ontos change')
+
+    assert again.error_code == GIT_LEFTOVER_REBASE_CONFLICT
+    assert again.error_params['files'] == 'contracts/orders.yaml'
+    assert again.error_params['snapshot'] == first.error_params['snapshot']
+    assert _remote_log(bare, run) == remote_before
+    assert '<<<<<<<' not in run('show', 'main:contracts/orders.yaml', cwd=bare)
+
+
+def test_the_push_route_answers_409_with_the_coded_error(tmp_path, run):
+    import asyncio
+
+    from fastapi import HTTPException
+
+    from src.common.git import GIT_LEFTOVER_REBASE_CONFLICT
+    from src.routes import settings_routes
+
+    _bare, service = _leftover_rebase_with_a_clashing_delivery(tmp_path, run)
+    with patch('src.common.git.get_git_service', return_value=service), \
+            pytest.raises(HTTPException) as answered:
+        from fastapi import BackgroundTasks
+        asyncio.run(settings_routes.push_git_repository(
+            request=MagicMock(), background_tasks=BackgroundTasks(), db=MagicMock(),
+            audit_manager=MagicMock(),
+            current_user=SimpleNamespace(username='admin', email='admin@example.com'),
+            commit_message=None, manager=MagicMock(), _=True,
+        ))
+
+    assert answered.value.status_code == 409
+    assert answered.value.detail['code'] == GIT_LEFTOVER_REBASE_CONFLICT
+    assert answered.value.detail['params']['files'] == 'contracts/orders.yaml'
+
+
+def test_the_leftover_rebase_conflict_is_translated_in_every_locale():
+    import json
+
+    from src.common.git import GIT_LEFTOVER_REBASE_CONFLICT
+
+    locales = Path(__file__).resolve().parents[4] / 'frontend' / 'src' / 'i18n' / 'locales'
+    files = sorted(locales.glob('*/settings.json'))
+    assert len(files) == 8
+    for path in files:
+        text = json.loads(path.read_text())['git']['errors'].get(GIT_LEFTOVER_REBASE_CONFLICT, '')
+        assert all(f'{{{{{p}}}}}' in text for p in ('branch', 'files', 'snapshot')), path
+        assert not text.startswith('__TODO__'), path
+
+
+# --- Isaac review of the follow-up ------------------------------------------------
+
+def test_a_later_delivery_of_the_file_resolves_the_kept_conflict(tmp_path, run):
+    """The conflict isn't stuck in the index: once the file has no conflict markers
+    (a delivery rewrites the whole file), the next push takes it."""
+    from src.common.git import GIT_LEFTOVER_REBASE_CONFLICT
+
+    bare, service = _leftover_rebase_with_a_clashing_delivery(tmp_path, run)
+    assert service.commit_and_push('Ontos change').error_code == GIT_LEFTOVER_REBASE_CONFLICT
+    # The status still reads with unmerged files
+    assert service.get_status().pending_changes_count >= 1
+
+    service.save_text('orders.yaml', 'version: remote\n', subdir='contracts')
+    status = service.commit_and_push('Ontos change')
+
+    assert status.error_message is None, status.error_message
+    assert run('show', 'main:products/sales.yaml', cwd=bare) == 'name: sales\n'
+    assert '<<<<<<<' not in run('show', 'main:contracts/orders.yaml', cwd=bare)
+    # The kept snapshot is let go once its conflict is resolved and pushed
+    assert 'leftover rebase' not in run('stash', 'list', cwd=service.repo_dir)
+    assert not (service.repo_dir / '.git' / 'ontos-kept-snapshot').exists()
+
+
+def test_a_file_that_still_has_conflict_markers_keeps_the_push_refused(tmp_path, run):
+    from src.common.git import GIT_LEFTOVER_REBASE_CONFLICT
+
+    _bare, service = _leftover_rebase_with_a_clashing_delivery(tmp_path, run)
+    first = service.commit_and_push('Ontos change')
+    assert '<<<<<<<' in (service.repo_dir / 'contracts' / 'orders.yaml').read_text()
+
+    again = service.commit_and_push('Ontos change')
+
+    assert again.error_code == GIT_LEFTOVER_REBASE_CONFLICT
+    assert again.error_params['snapshot'] == first.error_params['snapshot']
+
+
+def test_a_failed_stash_store_still_fails_the_push_coded(tmp_path, run, monkeypatch):
+    from src.common.git import GIT_LEFTOVER_REBASE_CONFLICT
+
+    _bare, service = _leftover_rebase_with_a_clashing_delivery(tmp_path, run)
+    git_class = type(service._repo.git)
+    real = git_class._call_process
+
+    def call(self, method, *args, **kwargs):
+        if method == 'stash' and args and args[0] == 'store':
+            raise gitpython.GitCommandError('git stash store', 1)
+        return real(self, method, *args, **kwargs)
+
+    monkeypatch.setattr(git_class, '_call_process', call)
+
+    status = service.commit_and_push('Ontos change')
+
+    assert status.error_code == GIT_LEFTOVER_REBASE_CONFLICT
+    assert status.error_params['snapshot']  # still named, as a commit

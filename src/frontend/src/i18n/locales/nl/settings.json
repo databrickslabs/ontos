@@ -297,7 +297,8 @@
       "git_volume_invalid": "De volume-instelling \"{{value}}\" verwijst niet naar een Unity Catalog-volume. Gebruik /Volumes/<catalog>/<schema>/<volume>, <catalog>.<schema>.<volume> of een volumenaam met de catalogus en het schema uit de algemene instellingen.",
       "git_volume_sync_failed": "{{path}} kon niet naar het volume worden geschreven. De wijziging staat in de repository en wordt zoals gewoonlijk gepusht; controleer of de app naar het volume mag schrijven (WRITE VOLUME).",
       "git_push_conflict": "De externe branch {{branch}} bevat wijzigingen die conflicteren met de lokale wijzigingen in {{files}}. Er is niets gepusht en de wijzigingen staan nog open. Los het conflict op in de externe repository en push daarna opnieuw.",
-      "git_push_rejected": "De externe repository heeft de push naar {{branch}} geweigerd. De wijzigingen staan nog open; controleer of de branch pushes van de app accepteert."
+      "git_push_rejected": "De externe repository heeft de push naar {{branch}} geweigerd. De wijzigingen staan nog open; controleer of de branch pushes van de app accepteert.",
+      "git_leftover_rebase_conflict": "Wijzigingen die tijdens een onderbroken rebase in de werkkopie zijn geschreven, conflicteren met {{branch}} in {{files}}. Er is niets gepusht; de wijzigingen blijven bewaard in de werkkopie en in de stash-commit {{snapshot}}. Los het conflict op in de werkkopie en push daarna opnieuw."
     },
     "removeTokenButton": "Opgeslagen token verwijderen"
   },
@@ -1744,7 +1745,9 @@
       "notification_recipient_name_taken": "Er bestaat al een ontvanger met deze naam",
       "notification_recipient_name_invalid": "De naam mag niet leeg zijn en geen komma's, aanhalingstekens of besturingstekens bevatten",
       "notification_recipient_target_invalid": "'{{target}}' kan geen doel zijn: doelen zijn e-mailadressen, groepen, rollen of de eigenaren van de entiteit",
-      "notification_recipient_role_unknown": "App-rol '{{role}}' bestaat niet"
+      "notification_recipient_role_unknown": "App-rol '{{role}}' bestaat niet",
+      "notification_recipient_in_use": "'{{recipient}}' wordt genoemd door compliancebeleidsregels ({{policyNames}}), dus hij kan niet worden verwijderd. Wijzig eerst die beleidsregels.",
+      "notification_recipient_rename_failed": "Het beleid '{{policy}}' noemt deze ontvanger, maar kan niet naar de nieuwe naam worden omgezet. Herstel of wijzig eerst dat beleid."
     }
   }
 }

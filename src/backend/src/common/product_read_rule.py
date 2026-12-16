@@ -10,10 +10,11 @@ from typing import Any, Iterable, List, Optional, Set
 
 from src.common.features import FeatureAccessLevel
 from src.common.logging import get_logger
-# The draft-owner identity helpers are shared with contracts; re-exported here
+# The caller-identity helpers are shared with contracts; re-exported here
 from src.common.version_visibility import (  # noqa: F401
     caller_identities,
     draft_owner_clause,
+    identity_clause,
     owns_draft,
 )
 

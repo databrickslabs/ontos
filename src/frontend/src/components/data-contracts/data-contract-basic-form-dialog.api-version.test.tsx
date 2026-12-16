@@ -50,7 +50,7 @@ describe('DataContractBasicFormDialog — apiVersion', () => {
     expect(onSubmit.mock.calls[0][0]).not.toHaveProperty('apiVersion');
   });
 
-  it('sets v3.1.0 on a new contract', async () => {
+  it('sets v3.2.0 on a new contract', async () => {
     const onSubmit = vi.fn((_payload: unknown) => Promise.resolve());
     renderWithProviders(
       <DataContractBasicFormDialog isOpen={true} onOpenChange={vi.fn()} onSubmit={onSubmit} />,
@@ -62,6 +62,6 @@ describe('DataContractBasicFormDialog — apiVersion', () => {
     fireEvent.click(screen.getByText('Create Contract'));
 
     await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
-    expect(onSubmit.mock.calls[0][0]).toMatchObject({ apiVersion: 'v3.1.0' });
+    expect(onSubmit.mock.calls[0][0]).toMatchObject({ apiVersion: 'v3.2.0' });
   });
 });

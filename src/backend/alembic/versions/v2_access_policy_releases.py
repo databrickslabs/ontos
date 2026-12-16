@@ -1,14 +1,14 @@
 """Add Access Policy releases (compiled deployments) and the Grant Ledger
 
 Revision ID: v2_access_policy_releases
-Revises: v1_access_policies
+Revises: t3_odcs_v320_context
 Create Date: 2026-10-17
 """
 import sqlalchemy as sa
 from alembic import op
 
 revision = 'v2_access_policy_releases'
-down_revision = 'v1_access_policies'
+down_revision = 't3_odcs_v320_context'
 branch_labels = None
 depends_on = None
 

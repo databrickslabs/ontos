@@ -1,7 +1,10 @@
 """DB-backed tests for policy releases: compile → review → deliver (Delivery Modes) → Grant Ledger."""
+import asyncio
+import json
 import logging
 from datetime import datetime, timezone
 from types import SimpleNamespace
+from unittest.mock import MagicMock
 
 import pytest
 from sqlalchemy import event
@@ -27,6 +30,8 @@ from src.db_models.access_policies import AccessGrantLedgerDb, AccessPolicyDb, A
 from src.db_models.comments import CommentDb
 from src.db_models.notifications import NotificationDb
 from src.models.access_policies import AccessPolicyCreate, CheckAccessRequest, CollectionCreate
+from src.tools.access_policies import ListAccessGrantsTool
+from src.tools.base import ToolContext
 
 AUTHOR = "author@example.com"
 APPROVER = "approver@example.com"
@@ -868,3 +873,122 @@ def test_rebase_after_a_moved_ledger_with_an_unchanged_plan_still_succeeds(polic
     assert not any(g["principal"] == "ana@example.com" for g in approved.changes["add"])
     out = rm.deliver(db_session, r.id, ADMIN, Delivery([DeliveryMode.DIRECT], FakeGrants()))
     assert out.status == "applied"
+
+
+# ------------------------------------------------------------ a release ships only if its fresh compile is clean
+
+def _analysts_audience(policies, db):
+    aud = policies.create(db, KIND_AUDIENCE, CollectionCreate(name="Analysts", members=[], refinement=[
+        {"leftOperand": "ontos:businessRole", "operator": "eq", "rightOperand": "Analyst"}]), AUTHOR)
+    policies.change_status(db, KIND_AUDIENCE, aud.id, "under_review", AUTHOR)
+    policies.change_status(db, KIND_AUDIENCE, aud.id, "approved", APPROVER)
+    policies.change_status(db, KIND_AUDIENCE, aud.id, "active", APPROVER)
+    return aud
+
+
+def _deny_analysts_by_role(policies, db, aud):
+    # Overlaps the analysts group grant, and the role refinement can't be decided for it: prohibition_inexact.
+    return _active_policy(policies, db, {"prohibition": [
+        {"target": "uc:main.sales.orders", "action": "read", "assignee": aud.uid}]}, name="Analysts denied")
+
+
+def test_approval_refuses_a_release_whose_fresh_compile_has_errors(db_session: Session):
+    policies = AccessPoliciesManager(attribute_sources=[RolesSource()])
+    rm = PolicyReleaseManager(policies)
+    aud = _analysts_audience(policies, db_session)
+    _active_policy(policies, db_session, SALES)
+    r = _submitted_release(rm, db_session)
+    _deny_analysts_by_role(policies, db_session, aud)
+    with pytest.raises(AccessPolicyError) as e:
+        rm.change_status(db_session, r.id, "approved", APPROVER)
+    assert e.value.status_code == 409 and "prohibition_inexact" in str(e.value)
+    assert r.status == "under_review"
+
+
+def test_delivery_refuses_an_approved_release_whose_fresh_compile_has_errors(db_session: Session):
+    policies = AccessPoliciesManager(attribute_sources=[RolesSource()])
+    rm = PolicyReleaseManager(policies)
+    aud = _analysts_audience(policies, db_session)
+    _active_policy(policies, db_session, SALES)
+    r = _approved_release(rm, db_session)
+    _deny_analysts_by_role(policies, db_session, aud)
+    grants = FakeGrants()
+    with pytest.raises(AccessPolicyError) as e:
+        rm.deliver(db_session, r.id, ADMIN, Delivery([DeliveryMode.DIRECT], grants))
+    assert e.value.status_code == 409 and "prohibition_inexact" in str(e.value)
+    assert grants.calls == [] and rm.ledger(db_session, "uc") == []
+
+
+def test_revocation_only_release_still_ships_when_the_fresh_compile_has_errors(db_session: Session):
+    policies = AccessPoliciesManager(attribute_sources=[])
+    rm = PolicyReleaseManager(policies)
+    sales = _active_policy(policies, db_session, SALES)
+    rm.deliver(db_session, _approved_release(rm, db_session).id, ADMIN, Delivery([DeliveryMode.DIRECT], FakeGrants()))
+    policies.change_status(db_session, KIND_POLICY, sales.id, "deprecated", AUTHOR)
+    r = rm.create_release(db_session, "uc", AUTHOR)
+    rm.change_status(db_session, r.id, "under_review", AUTHOR)
+    assert r.changes["add"] == [] and r.changes["remove"]
+    _active_policy(policies, db_session, {
+        "permission": [{"target": "uc:hr", "action": "read", "assignee": "group:all"}],
+        "prohibition": [{"target": "uc:hr.salaries", "action": "read", "assignee": "group:all"}]}, name="Bad")
+    assert rm.change_status(db_session, r.id, "approved", APPROVER).status == "approved"
+    grants = FakeGrants()
+    r = rm.deliver(db_session, r.id, ADMIN, Delivery([DeliveryMode.DIRECT], grants))
+    assert r.status == "applied" and grants.calls and {c[0] for c in grants.calls} == {"revoke"}
+    assert rm.ledger(db_session, "uc") == []
+
+
+# ------------------------------------------------------------ a Direct dry run applies nothing
+
+class DryRunDelivery(Delivery):
+    def __init__(self, grants):
+        super().__init__([DeliveryMode.DIRECT], grants)
+        self._settings = SimpleNamespace(DELIVERY_DIRECT_DRY_RUN=True)
+
+
+def test_direct_dry_run_keeps_the_release_approved_and_the_ledger_untouched(policies, rm, db_session: Session):
+    _active_policy(policies, db_session, SALES)
+    grants = FakeGrants()
+    r = rm.deliver(db_session, _approved_release(rm, db_session).id, ADMIN, DryRunDelivery(grants))
+    assert grants.calls and r.status == "approved" and r.applied_at is None
+    assert rm.ledger(db_session, "uc") == []
+    assert r.delivery_results[-1]["results"][0]["details"]["dry_run"] is True
+    notes = [c.comment for c in db_session.query(CommentDb).filter(CommentDb.entity_id == r.id)]
+    assert any("dry run" in n.lower() for n in notes)
+    with pytest.raises(AccessPolicyError) as e:
+        rm.confirm_applied(db_session, r.id, ADMIN)
+    assert e.value.status_code == 409 and rm.ledger(db_session, "uc") == []
+
+
+def test_dry_run_revoke_expired_neither_revokes_nor_stacks_and_a_real_run_still_revokes(policies, rm, db_session: Session):
+    _active_policy(policies, db_session, {"permission": [{
+        "target": "uc:main.sales", "action": "read", "assignee": "user:temp@example.com",
+        "constraint": [{"leftOperand": "dateTime", "operator": "lteq", "rightOperand": "2099-01-01T00:00:00Z"}]}]})
+    rm.deliver(db_session, _approved_release(rm, db_session).id, ADMIN, Delivery([DeliveryMode.DIRECT], FakeGrants()))
+    later = datetime(2099, 1, 2, tzinfo=timezone.utc)
+    before = rm.ledger(db_session, "uc")
+    rev = rm.revoke_expired(db_session, "uc", "system", DryRunDelivery(FakeGrants()), now=later)
+    assert rev.status == "approved" and rm.ledger(db_session, "uc") == before
+    again = rm.revoke_expired(db_session, "uc", "system", DryRunDelivery(FakeGrants()), now=later)
+    assert again.id == rev.id and rm.ledger(db_session, "uc") == before
+    grants = FakeGrants()
+    rev = rm.revoke_expired(db_session, "uc", "system", Delivery([DeliveryMode.DIRECT], grants), now=later)
+    assert rev.id == again.id and rev.status == "applied" and rm.ledger(db_session, "uc") == []
+
+
+# ------------------------------------------------------------ the agent tools return JSON-safe payloads
+
+def test_list_access_grants_tool_output_survives_json_dumps(policies, rm, db_session: Session):
+    sales = _active_policy(policies, db_session, SALES)
+    rm.deliver(db_session, _approved_release(rm, db_session).id, ADMIN, Delivery([DeliveryMode.DIRECT], FakeGrants()))
+    ctx = ToolContext(db=db_session, settings=MagicMock())
+    out = asyncio.run(ListAccessGrantsTool().execute(ctx, target="uc"))
+    assert out.success and out.data["count"] == 3
+    body = json.loads(json.dumps(out.data))
+    assert all(isinstance(g["granted_at"], str) and g["revoked_at"] is None for g in body["grants"])
+    policies.change_status(db_session, KIND_POLICY, sales.id, "deprecated", AUTHOR)
+    rm.deliver(db_session, _approved_release(rm, db_session).id, ADMIN, Delivery([DeliveryMode.DIRECT], FakeGrants()))
+    revoked = asyncio.run(ListAccessGrantsTool().execute(ctx, target="uc", status="revoked"))
+    assert revoked.success and revoked.data["count"] >= 1
+    body = json.loads(json.dumps(revoked.data))
+    assert all(isinstance(g["revoked_at"], str) for g in body["grants"])

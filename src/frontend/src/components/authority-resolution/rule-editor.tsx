@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -13,7 +13,7 @@ import { authorityErrorMessage } from '@/components/authority-resolution/authori
 import {
   ARF_DIRECTIONS, ODRL_OPERATORS, RULE_REQUEST_OPERANDS, operandForKey, operandKey,
   type ArfRule, type DivergenceFacets, type DomainContext, type OdrlConstraint,
-  type OdrlOperator, type RuleConstraint,
+  type OdrlOperator, type PolicyClause, type RuleConstraint,
 } from '@/types/authority-resolution';
 
 /**
@@ -37,7 +37,7 @@ export interface PartDraft {
   value: string;        // literal; comma list for isAnyOf / isNoneOf
 }
 
-export interface ItemDraft extends Required<Pick<DivergenceFacets, 'name' | 'message' | 'direction' | 'dimension'>> {
+export interface ItemDraft extends Required<Pick<DivergenceFacets, 'name' | 'message' | 'direction' | 'dimension' | 'clause'>> {
   kind: ItemKind;
   action: string;       // duty action
   join: 'or' | 'and';
@@ -57,7 +57,7 @@ export const emptyItem = (kind: ItemKind): ItemDraft => ({
   action: kind === 'duty' ? 'arf:obtainCoApproval' : '',
   join: 'or',
   parts: [kind === 'constraint' ? emptyPart() : { ...emptyPart(), operand: 'arf:cosignPresent', operator: 'eq', value: 'true' }],
-  name: '', message: '',
+  name: '', message: '', clause: '',
   direction: kind === 'duty' ? 'documented-exceeds-actual' : 'actual-exceeds-documented',
   weight: '1.0', dimension: 'policy',
 });
@@ -82,7 +82,7 @@ function partFrom(c: OdrlConstraint): PartDraft {
 function facetsFrom(f: DivergenceFacets, kind: ItemKind) {
   const base = emptyItem(kind);
   return {
-    name: f.name || '', message: f.message || '',
+    name: f.name || '', message: f.message || '', clause: f.clause || '',
     direction: f.direction || base.direction,
     weight: f.weight != null ? String(f.weight) : '1.0',
     dimension: f.dimension || 'policy',
@@ -156,6 +156,7 @@ function facetsOut(it: ItemDraft): DivergenceFacets {
   }
   if (it.name.trim()) f.name = it.name.trim();
   if (it.message.trim()) f.message = it.message.trim();
+  if (it.clause.trim()) f.clause = it.clause.trim();
   return f;
 }
 
@@ -192,6 +193,33 @@ export function ruleFromItems(items: ItemDraft[]): ArfRule | null {
 
 // ------------------------------------------------------------ component
 
+/**
+ * "Implements clause" label (ARF 1.2.0: free text). The reference's suggested clauses
+ * are offered in a datalist; any label can still be typed.
+ */
+export function ClauseSelect({ value, clauses, onChange }: { value: string; clauses: PolicyClause[]; onChange: (ref: string) => void }) {
+  const { t } = useTranslation(['authority-resolution']);
+  const listId = useId();
+  return (
+    <div className="flex items-center gap-1">
+      <Label className="text-xs whitespace-nowrap">{t('policy.citation.clause')}</Label>
+      <Input
+        className="w-40 h-8 text-xs font-mono"
+        value={value}
+        list={clauses.length ? listId : undefined}
+        placeholder={t('policy.citation.clausePlaceholder')}
+        title={t('policy.citation.clauseTitle')}
+        onChange={(e) => onChange(e.target.value)}
+      />
+      {clauses.length > 0 && (
+        <datalist id={listId}>
+          {clauses.map((c) => <option key={c.ref} value={c.ref}>{c.title || ''}</option>)}
+        </datalist>
+      )}
+    </div>
+  );
+}
+
 interface Props {
   items: ItemDraft[];
   onChange: (items: ItemDraft[]) => void;
@@ -200,9 +228,13 @@ interface Props {
   scopeKeys: string[];
   /** Current domain context, for server-side validation. */
   domainContext?: DomainContext;
+  /** Clauses of the cited Authority Policy; each item may cite the one it implements. */
+  clauses?: PolicyClause[];
+  /** Clause labels are offered only when the AR cites a policy reference (ARF 1.2.0). */
+  citable?: boolean;
 }
 
-export default function RuleEditor({ items, onChange, paramKeys, scopeKeys, domainContext }: Props) {
+export default function RuleEditor({ items, onChange, paramKeys, scopeKeys, domainContext, clauses = [], citable = false }: Props) {
   const { t } = useTranslation(['authority-resolution']);
   const { post } = useApi();
   const [validating, setValidating] = useState(false);
@@ -348,6 +380,7 @@ export default function RuleEditor({ items, onChange, paramKeys, scopeKeys, doma
               <Input value={it.dimension} onChange={(e) => patch(i, { dimension: e.target.value })}
                      className="h-8 w-24 text-xs" placeholder="policy" />
             </div>
+            {citable && <ClauseSelect value={it.clause} clauses={clauses} onChange={(clause) => patch(i, { clause })} />}
           </div>
         </div>
       ))}

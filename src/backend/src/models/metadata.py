@@ -24,6 +24,8 @@ METADATA_ENTITY_FEATURES = {
     "concept": "semantic-models",
     "collection": "semantic-models",
     "compliance_policy": "compliance",
+    # The Authority Resolution metadata panels (#1892); policy references have no documents.
+    "authority_relation": "authority-resolution",
 }
 METADATA_ENTITY_TYPES = tuple(METADATA_ENTITY_FEATURES)
 ENTITY_TYPE_PATTERN = rf"^({'|'.join(METADATA_ENTITY_TYPES)})$"

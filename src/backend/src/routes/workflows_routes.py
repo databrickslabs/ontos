@@ -2555,11 +2555,14 @@ def _cancel_paused_approval(
     """
     cancelled_by = (current_user.email or current_user.username) if current_user else None
     step_id = _pending_step_id(db, execution_id)
+    # An on_fail back into the same step opens a new round, which stays open
+    open_before = open_approval_ids(db, execution_id)
     result = executor.cancel_paused_approval(execution_id, cancelled_by=cancelled_by)
     if result is None:
         return None
     _mark_step_notifications_handled(
         db, execution_id, step_id, False, cancelled_by, decision='cancelled',
+        only_ids=open_before,
     )
     db.commit()
     audit_manager.log_action(

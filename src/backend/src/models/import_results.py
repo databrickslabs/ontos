@@ -60,7 +60,8 @@ class ImportItemResult(BaseModel):
             "Code of the message, for the UI to translate: import_failed {expectedKind}, "
             "wrong_entity_kind {kind}, not_recognized {expectedKind}, duplicate_id, "
             "id_not_adoptable, file_empty {expectedKind}, entity_not_mapping, file_unparseable, "
-            "file_not_utf8, or a lifecycle or status code"
+            "file_not_utf8, odcs_fields_not_exported {apiVersion, fields, latestVersion}, "
+            "or a lifecycle or status code"
         ),
     )
     params: Optional[Dict[str, Any]] = Field(None, description="Parameters of the coded message")

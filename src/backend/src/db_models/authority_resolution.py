@@ -42,7 +42,7 @@ class AuthorityRelationDb(Base):
     name = Column(String, nullable=False)
     description = Column(Text, nullable=True)
 
-    # Lifecycle status is operational; maturity_level (L0-L5) is derived in the manager.
+    # Lifecycle status is operational; maturity_level (L1-L4) is derived in the manager.
     status = Column(String, default='draft', nullable=False, index=True)  # draft|active|needs_review|retired
 
     # Versioning (full DP/DC snapshot parity): each version is an immutable row;
@@ -284,7 +284,7 @@ class AuthorityDecisionDb(Base):
     id = Column(String, primary_key=True)
     relation_id = Column(String, ForeignKey('authority_relations.id'), nullable=False, index=True)
     relation_version = Column(String, nullable=True)  # semantic version of the AR that decided it
-    source = Column(String, default='mcp', nullable=False, index=True)  # mcp|evidence|test
+    source = Column(String, default='mcp', nullable=False, index=True)  # mcp|rest|evidence
     dna_run_id = Column(String, ForeignKey('authority_dna_runs.id'), nullable=True, index=True)
 
     actor_identity = Column(String, nullable=True)    # who signed off in this decision

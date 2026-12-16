@@ -719,6 +719,7 @@ def _resolve_as(monkeypatch, held, *, user_email="ro@x", actor=None, record=None
     def spy(db, ar_ref, req, record=True, **kwargs):
         seen["record"] = record
         seen["actor"] = req.get("actor_identity")
+        seen["source"] = kwargs.get("source")
         return {"verdict": "approved"}
 
     monkeypatch.setattr(routes.manager, "resolve", spy)
@@ -1197,3 +1198,58 @@ def test_a_non_writer_test_is_self_only_and_refused_for_others_as_read_write(mon
                             payload=ResolveRequest(actor_identity="someone@x"))
     assert exc.value.status_code == 403
     assert exc.value.detail["params"]["required_level"] == "Read/Write"
+
+
+# ----------------------------------------------------------- decision channel (#1294 review)
+
+def test_each_recorded_decision_names_the_channel_it_came_through(db_session):
+    from src.controller.authority_resolution_manager import DECISION_SOURCE_MCP
+    mgr = AuthorityResolutionManager()
+    rel = _active_ar(mgr, db_session, "channel-manager")
+    req = {"actor_identity": "a@x"}
+    mgr.resolve(db_session, "channel-manager", dict(req))  # the REST default
+    mgr.resolve(db_session, "channel-manager", dict(req), source=DECISION_SOURCE_MCP)
+    mgr.resolve(db_session, "channel-manager", dict(req), record=False, source=DECISION_SOURCE_MCP)
+    db_session.commit()
+    rows = db_session.query(AuthorityDecisionDb).filter_by(relation_id=rel.id).all()
+    assert sorted(r.source for r in rows) == ["mcp", "rest"]
+
+
+def test_rest_resolve_route_passes_the_rest_channel(monkeypatch):
+    from src.controller.authority_resolution_manager import DECISION_SOURCE_REST
+    seen = _resolve_as(monkeypatch, {USE}, actor="someone.else@x")
+    assert seen["source"] == DECISION_SOURCE_REST
+
+
+def test_mcp_resolve_records_under_the_mcp_channel(db_session, inline_threadpool):
+    from src.tools.authority_resolution import ResolveAuthorityTool
+    mgr = AuthorityResolutionManager()
+    rel = _active_ar(mgr, db_session, "channel-mcp")
+    out = asyncio.run(ResolveAuthorityTool().execute(
+        _ctx(db_session, _caller(USE, "u@x")), ar_id=rel.id, actor_identity="a@x"))
+    assert out.success
+    db_session.commit()
+    rows = db_session.query(AuthorityDecisionDb).filter_by(relation_id=rel.id).all()
+    assert [r.source for r in rows] == ["mcp"]
+
+
+def test_compute_tool_passes_the_calling_user_as_requested_by(db_session, monkeypatch):
+    import src.tools.authority_resolution as artools
+    from src.tools.authority_resolution import ComputeDnaCoefficientTool
+    from src.tools.base import ToolCaller, ToolContext
+    mgr = AuthorityResolutionManager()
+    rel = _active_ar(mgr, db_session, "compute-requester")
+    seen = {}
+
+    def spy(db, relation_id, rows=None, *, requested_by=None):
+        seen["requested_by"] = requested_by
+        return None
+
+    monkeypatch.setattr(artools._manager, "compute_dnaco", spy)
+    caller = ToolCaller(email=None, auth_path="test", username="rw.user",
+                        permissions={FEATURE: RW})
+    out = asyncio.run(ComputeDnaCoefficientTool().execute(
+        ToolContext(db=db_session, settings=MagicMock(), caller=caller), ar_id=rel.id))
+    # The spy returns no run, so the tool reports not found; the requester is what this test pins.
+    assert seen["requested_by"] == "rw.user"
+    assert out.success is False

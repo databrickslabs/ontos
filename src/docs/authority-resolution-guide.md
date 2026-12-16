@@ -62,7 +62,7 @@ Rules that apply across the lifecycle:
 - **Activating a version retires the previous active version** of the same family.
 - **New Version copies the version's checks, domains, tags, owners and metadata.** Each version is a self-contained snapshot. Changing a check on version 2 never changes version 1.
 - **Delete is refused once a version has history.** A version with recorded MCP decisions, or one that was ever activated, cannot be deleted: the API answers 409 and the message says to retire it instead. Delete does not retire automatically. Retire the version with a status change, which keeps its history. A draft that was never activated can be deleted, and its DNA runs and evidence rows go with it.
-- **Activation needs at least one enabled check.** With no enabled check, a resolve returns `no_authority`.
+- **Activation needs a gate: an ODRL rule or at least one enabled check.** With neither, a resolve returns `no_authority`. When a check fails definitely, the decision is refused, even if a check listed before it can't be decided.
 
 ## Review and affirmations
 
@@ -106,7 +106,7 @@ A check must be one complete rule. Text after a complete expression is refused o
 | MFA required | `obj.mfa_verified = True` | Request param `mfa_verified`. |
 | No segregation-of-duties conflict | `obj.sod_conflict = False` | Request param `sod_conflict`. |
 | Amount within threshold | `obj.value <= ctx.threshold` | Needs a `threshold` parameter in the AR's domain context. Without it the check fails closed. |
-| No self-grant | `obj.grantee != obj.actor_identity` | A missing grantee or actor fails the check. |
+| No self-grant | `LOWER(obj.grantee) != LOWER(obj.actor_identity)` | A missing grantee or actor fails the check. The comparison ignores case and surrounding spaces, and a grantee that names the caller by username counts as the caller. Another person's username isn't mapped to their email, so send both in the same form. |
 | Justification reference within its validity window | `policy_ref.cited = True AND policy_ref.expired = False` | Enforced at every resolve when added as a decision check. To report instead of block, use it as a **Maturity gate** (see below). |
 
 A **co-sign** is not a check. It is a **duty** (the decision is *conditional* until the co-signer acts), so it is written in the ODRL rule editor. Its unmet duties come back as `pending_duties`.

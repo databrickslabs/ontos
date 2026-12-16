@@ -154,3 +154,18 @@ def _basis_gate_off(db_session):
     from src.db_models.app_settings import AppSettingDb as _AppSettingDb
     db_session.add(_AppSettingDb(key="authority_basis_enforcement", value="off"))
     db_session.commit()
+
+
+def test_a_rule_alone_is_a_gate_for_activation_too(db_session):
+    """``_decide`` accepts an ODRL rule with no checks as the gate, so activation does (#1491 follow-up)."""
+    from src.controller.authority_resolution_manager import AuthorityStatusError
+    mgr = AuthorityResolutionManager()
+    rule_only = _complete(mgr, db_session, "m-activate-rule-only", criteria=[])
+    with pytest.raises(AuthorityStatusError) as exc:
+        mgr._check_activation(db_session, rule_only)
+    assert exc.value.params["reason"] == "not_measured"  # past the gate check
+
+    neither = _complete(mgr, db_session, "m-activate-nothing", rule=None, criteria=[])
+    with pytest.raises(AuthorityStatusError) as exc:
+        mgr._check_activation(db_session, neither)
+    assert exc.value.params["reason"] == "no_enabled_checks"

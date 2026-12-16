@@ -807,7 +807,7 @@
     "permissionDenied": "Je hebt geen toestemming voor deze actie.",
     "dnaMaxRange": "Voer een waarde tussen 0 en 1 in.",
     "statusConflict": {
-      "no_enabled_checks": "Voeg minstens één ingeschakelde controle toe voordat je de status wijzigt.",
+      "no_enabled_checks": "Voeg een regel of minstens één ingeschakelde controle toe voordat je de status wijzigt.",
       "not_measured": "Meet de DNA-Coefficient (alleen beslissingslogboek) voordat je de status wijzigt.",
       "dna_stale": "De DNA-Coefficient (alleen beslissingslogboek) is gemeten op een eerder concept. Bereken hem eerst opnieuw.",
       "ceiling_exceeded": "De DNA-Coefficient (alleen beslissingslogboek) ligt boven het plafond. Verhoog het plafond of verklein de afwijking.",

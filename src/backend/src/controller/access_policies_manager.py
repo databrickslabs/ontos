@@ -19,6 +19,7 @@ Design notes:
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, List, Optional, Tuple, Type
 
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from src.common import odrl
@@ -133,7 +134,7 @@ class BusinessRoleAttributeSource(PrincipalAttributeSource):
         rows = (
             db.query(BusinessRoleDb.name)
             .join(BusinessOwnerDb, BusinessOwnerDb.role_id == BusinessRoleDb.id)
-            .filter(BusinessOwnerDb.user_email.ilike(principal), BusinessOwnerDb.is_active.is_(True))
+            .filter(func.lower(BusinessOwnerDb.user_email) == principal.lower(), BusinessOwnerDb.is_active.is_(True))
             .distinct()
             .all()
         )
@@ -180,17 +181,20 @@ DEFAULT_ATTRIBUTE_SOURCES: List[PrincipalAttributeSource] = [BusinessRoleAttribu
 def log_timeline(db: Session, entity_type: str, entity_id: str, message: str, user: Optional[str] = None) -> None:
     """Best-effort timeline (Comments) entry that never commits the caller's transaction.
 
-    ``CommentsManager.create_comment`` commits; the repository only flushes, and the savepoint
-    keeps a failing insert from poisoning the request's session.
+    ``CommentsManager.create_comment`` commits, and ``comments_repo.create_with_audience`` calls
+    ``db.rollback()`` on a DB error, which would discard the caller's work too. So the row is added and
+    flushed here inside the savepoint: a failing insert rolls back only the timeline entry.
     """
     try:
+        from src.db_models.comments import CommentDb
+        from src.db_models.comments import CommentType as DbCommentType
         from src.models.comments import CommentCreate
-        from src.repositories.comments_repository import comments_repo
+        data = CommentCreate(entity_type=entity_type, entity_id=entity_id, comment=message).model_dump(
+            exclude={"audience", "comment_type"})
+        data.update(created_by=user or "system@ontos", audience=None, comment_type=DbCommentType.COMMENT)
         with db.begin_nested():
-            comments_repo.create_with_audience(
-                db, obj_in=CommentCreate(entity_type=entity_type, entity_id=entity_id, comment=message),
-                created_by=user or "system@ontos",
-            )
+            db.add(CommentDb(**data))
+            db.flush()
     except Exception as e:  # pragma: no cover - timeline logging is best-effort
         logger.warning(f"Could not write timeline comment for {entity_type} {entity_id}: {e}")
 
@@ -225,7 +229,7 @@ class AccessPoliciesManager:
                 tags=[AssignedTagCreate.model_validate(t) for t in tags], user_email=user,
             )
         except Exception as e:  # pragma: no cover - tag write is best-effort
-            logger.warning(f"Could not set tags for {kind} {entity_id}: {e}")
+            logger.warning("Could not set tags for %s %s: %s", kind, entity_id, e)
 
     def _set_domains(self, db: Session, kind: str, entity_id: str, domain_ids: Optional[List[str]],
                      primary_domain_id: Optional[str], user: Optional[str]) -> None:
@@ -239,7 +243,10 @@ class AccessPoliciesManager:
     @staticmethod
     def _visible(row: Any, viewer: Optional[str], is_admin: bool) -> bool:
         owner = getattr(row, "draft_owner_id", None)
-        return not owner or is_admin or (viewer is not None and owner.lower() == viewer.lower())
+        # A personal draft is private while it is a draft. Once submitted, its reviewers must be able to act on it.
+        if not owner or is_admin or getattr(row, "status", None) != STATUS_DRAFT:
+            return True
+        return viewer is not None and owner.lower() == viewer.lower()
 
     # ------------------------------------------------------------- policy body
 
@@ -430,6 +437,7 @@ class AccessPoliciesManager:
         fields.update({
             "status": STATUS_DRAFT, "version": new_version, "change_summary": change_summary,
             "version_family_id": src.version_family_id or src.id, "parent_id": src.id,
+            "draft_owner_id": src.draft_owner_id,
             "created_by": current_user, "updated_by": current_user,
         })
         row = repo_for(kind).create(db, obj_in=fields)
@@ -450,7 +458,7 @@ class AccessPoliciesManager:
                     db, entity_id=row.id, entity_type=self.spec(kind).entity_type, user_email=current_user,
                     tags=[AssignedTagCreate(tag_id=t.tag_id, assigned_value=t.assigned_value) for t in tags])
         except Exception as e:  # pragma: no cover - best-effort
-            logger.warning(f"Could not copy tags to new version {row.id}: {e}")
+            logger.warning("Could not copy tags to new version %s: %s", row.id, e)
         self._log_timeline(db, kind, row.id, f"Version {new_version} created from {src.version}."
                            + (f" {change_summary}" if change_summary else ""), current_user)
         self._log_timeline(db, kind, src.id, f"New version {new_version} drafted.", current_user)
@@ -527,7 +535,8 @@ class AccessPoliciesManager:
                 return ["An audience needs members or a refinement (an empty audience means everyone)"]
             if kind == KIND_ASSET_COLLECTION and not row.members and not row.refinement:
                 return ["An asset collection needs members or a refinement"]
-            return []
+            subject = "party" if kind == KIND_AUDIENCE else "asset"
+            return [i.message for i in odrl.validate_refinement(row.refinement or [], subject) if i.severity == "error"]
         problems = [i["message"] for i in self.validate_body(
             db, row.policy_type, row.conflict, row.inherit_from or [], row.body or {}) if i["severity"] == "error"]
         for ref_kind, prefix in ((KIND_AUDIENCE, odrl.AUDIENCE_IRI_PREFIX),
@@ -551,7 +560,7 @@ class AccessPoliciesManager:
                 blocking=False,
             )
         except Exception as e:  # pragma: no cover - env dependent
-            logger.warning(f"Could not fire review trigger for {kind} {row.id}: {e}")
+            logger.warning("Could not fire review trigger for %s %s: %s", kind, row.id, e)
 
     # ---------------------------------------------------------------- JSON-LD
 
@@ -595,9 +604,11 @@ class AccessPoliciesManager:
 
     # ------------------------------------------------------------- evaluation
 
-    def _collection_defs(self, db: Session, kind: str, *, prefer_active: bool = True) -> Dict[str, odrl.CollectionDef]:
+    def _collection_defs(self, db: Session, kind: str, *, prefer_active: bool = True, viewer: Optional[str] = None,
+                         is_admin: bool = False) -> Dict[str, odrl.CollectionDef]:
         out: Dict[str, odrl.CollectionDef] = {}
-        rows = repo_for(kind).list_all(db)
+        # Other users' personal drafts are invisible here too: a what-if must not evaluate against them.
+        rows = [r for r in repo_for(kind).list_all(db) if self._visible(r, viewer, is_admin)]
         by_uid: Dict[str, Any] = {}
         for r in rows:
             cur = by_uid.get(r.uid)
@@ -656,11 +667,14 @@ class AccessPoliciesManager:
                     attrs.setdefault(k, [])
                     attrs[k].extend(x for x in v if x not in attrs[k])
             except Exception as e:  # pragma: no cover - a failing source never breaks evaluation
-                logger.warning(f"Principal attribute source {source.name} failed: {e}")
+                logger.warning("Principal attribute source %s failed: %s", source.name, e)
         return attrs
 
-    def known_principals(self, db: Session) -> List[Tuple[str, Dict[str, List[str]]]]:
-        """Every principal any attribute source knows, with its resolved attributes."""
+    def known_principals(self, db: Session, failed: Optional[List[str]] = None) -> List[Tuple[str, Dict[str, List[str]]]]:
+        """Every principal any attribute source knows, with its resolved attributes.
+
+        A source that fails is named in ``failed`` (when given): its principals are unknown, so a compile must
+        block on it rather than decide prohibitions without them."""
         merged: Dict[str, Dict[str, List[str]]] = {}
         for source in self.attribute_sources:
             try:
@@ -669,11 +683,13 @@ class AccessPoliciesManager:
                     for k, v in attrs.items():
                         target.setdefault(k, [])
                         target[k].extend(x for x in v if x not in target[k])
-            except Exception as e:  # pragma: no cover - a failing source never breaks compilation
+            except Exception as e:
                 logger.warning(f"Principal attribute source {source.name} failed to enumerate: {e}")
+                if failed is not None:
+                    failed.append(f"{source.name} ({e})")
         return sorted(merged.items())
 
-    def check_access(self, db: Session, request: Any, *, viewer: Optional[str] = None, is_admin: bool = True) -> Dict[str, Any]:
+    def check_access(self, db: Session, request: Any, *, viewer: Optional[str] = None, is_admin: bool = False) -> Dict[str, Any]:
         what_if = bool(request.policy_ids)
         if what_if:
             policies = [p for p in (repo_for(KIND_POLICY).get(db, pid) for pid in request.policy_ids)
@@ -698,8 +714,9 @@ class AccessPoliciesManager:
                 attrs.setdefault(k, [])
                 attrs[k].extend(x for x in v if x not in attrs[k])
         resolver = odrl.Resolver(
-            audiences=self._collection_defs(db, KIND_AUDIENCE, prefer_active=not what_if),
-            asset_collections=self._collection_defs(db, KIND_ASSET_COLLECTION, prefer_active=not what_if),
+            audiences=self._collection_defs(db, KIND_AUDIENCE, prefer_active=not what_if, viewer=viewer, is_admin=is_admin),
+            asset_collections=self._collection_defs(db, KIND_ASSET_COLLECTION, prefer_active=not what_if,
+                                                    viewer=viewer, is_admin=is_admin),
         )
         req = odrl.AccessRequest(
             principal=request.principal, action=odrl.term_key(request.action) or request.action, asset=request.asset,
@@ -733,7 +750,7 @@ class AccessPoliciesManager:
             for t in TagsManager().list_assigned_tags(db, entity_id=row.id, entity_type=spec.entity_type):
                 tags.append(t.model_dump(mode="json") if hasattr(t, "model_dump") else dict(t))
         except Exception as e:  # pragma: no cover - best-effort
-            logger.warning(f"Could not read tags for {kind} {row.id}: {e}")
+            logger.warning("Could not read tags for %s %s: %s", kind, row.id, e)
         out: Dict[str, Any] = {
             "id": row.id, "kind": kind, "entity_type": spec.entity_type, "uid": row.uid,
             "name": row.name, "description": row.description, "status": row.status,

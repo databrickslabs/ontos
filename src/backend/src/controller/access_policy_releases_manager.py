@@ -205,17 +205,23 @@ class PolicyReleaseManager:
         """
         self._target(target)
         inputs, sources, warnings = self._active_policy_inputs(db)
+        failed_sources: List[str] = []
         plan = compile_policies(
             inputs,
             audiences=self.policies._collection_defs(db, KIND_AUDIENCE),
             asset_collections=self.policies._collection_defs(db, KIND_ASSET_COLLECTION),
-            directory=lambda: self.policies.known_principals(db),
+            directory=lambda: self.policies.known_principals(db, failed_sources),
             now=now,
         )
         if only_policies is not None:
             plan.entitlements = [e for e in plan.entitlements if e.source and e.source.policy_uid in only_policies]
         for w in warnings:
             plan.issue("error", "inheritance", w)
+        if failed_sources:
+            # The directory is partial, so refinement-only prohibitions can't be decided for every principal.
+            plan.issue("error", "attribute_source_failed",
+                       f"principal attribute source failed: {'; '.join(failed_sources)} — "
+                       "the release is blocked until the principals it knows can be read")
         grants = uc.build_grants(plan, resolve_object_kind)
         diff = uc.diff_grants(grants, [_ledger_grant(r) for r in self.active_ledger(db, target)])
         changes = diff.to_dict()

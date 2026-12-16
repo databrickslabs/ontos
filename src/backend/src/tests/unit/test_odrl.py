@@ -607,3 +607,14 @@ def test_refinement_missing_operand_deny_says_what_is_required():
     d = odrl.evaluate([pol], _req(), resolver)
     assert d.verdict == "deny"
     assert any("ontos:employment_type required" in line for line in d.explanation)
+
+
+def test_group_refinement_matches_group_sent_with_or_without_prefix():
+    # ontos:group is compared as a bare name; a caller's "group:eng" must match "eng" like "eng" does.
+    eng = CollectionDef(uid="urn:ontos:audience:eng", name="Eng",
+                        refinement=[{"leftOperand": "ontos:group", "operator": "eq", "rightOperand": "eng"}])
+    resolver = Resolver(audiences={eng.uid: eng})
+    pol = _pol({"uid": "p", "conflict": "prohibit",
+                "permission": [{"target": "uc:main.sales", "action": "read", "assignee": eng.uid}]})
+    for groups in (["eng"], ["group:eng"], ["group:Eng"]):
+        assert odrl.evaluate([pol], _req(principal_groups=groups), resolver).verdict == "allow", groups

@@ -108,6 +108,7 @@ def readable_contract_ids(db, ids: List[str], user, contracts_manager) -> Set[st
     kept = contracts_manager.readable_contracts(
         db, rows, is_admin=False, caller_email=user.email,
         caller_team_ids=_team_ids(db, user),
+        caller_username=getattr(user, "username", None),
     )
     return {str(c.id) for c in kept}
 

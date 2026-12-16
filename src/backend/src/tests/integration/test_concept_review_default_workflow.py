@@ -426,3 +426,82 @@ def test_a_read_only_author_submits_only_in_an_editable_collection(
     )
     assert r.status_code == status, r.text
     assert (smm.get_concept(iri)["status"] == "draft") is (not editable)
+
+
+def _read_only(monkeypatch):
+    from src.routes import semantic_models_routes
+
+    async def _no_write(*_a, **_k):
+        return False
+
+    monkeypatch.setattr(semantic_models_routes, "has_feature_permission", _no_write)
+
+
+@pytest.mark.parametrize("reviewer", [
+    "test@example.com",        # the author's email
+    "test_user",               # the author's username
+    "  Test@Example.COM ",     # padded, other case
+    "user:test_user",          # a picker principal
+])
+def test_a_read_only_author_cannot_pick_themselves_as_the_reviewer(
+    client, smm, db_session, monkeypatch, reviewer,
+):
+    """#1895 review (P1): with the read-only-author submit path, an author who
+    picked themselves would receive the approval and approve their own concept.
+    The submit is refused and the concept stays a draft with no approval."""
+    _seeded_workflow(db_session)
+    iri = _make_draft_concept(client, f"Self Review {uuid.uuid4().hex[:6]}")
+    _read_only(monkeypatch)
+
+    r = client.post(
+        "/api/knowledge/concepts/by-iri/submit-review", params={"iri": iri},
+        json={"reviewer_email": reviewer},
+    )
+    assert r.status_code == 400, r.text
+    assert "yourself" in r.json()["detail"]
+    assert smm.get_concept(iri)["status"] == "draft"
+    assert _approval_notifications(db_session, iri) == []
+
+    # Nothing to decide either: the author can't move the concept on.
+    r = client.post(
+        "/api/knowledge/concepts/by-iri/submit-review", params={"iri": iri},
+        json={"reviewer_email": "reviewer@example.com"},
+    )
+    assert r.status_code == 200, r.text
+    assert smm.get_concept(iri)["status"] == "under_review"
+
+
+def test_the_requester_cannot_decide_a_review_they_picked_themselves_for(
+    client, smm, db_session, monkeypatch,
+):
+    """#1895 review (P1): a review already addressed to its own requester (made
+    before the submit refused it) can't be approved by them: 403, and the
+    concept stays under review."""
+    _seeded_workflow(db_session)
+    iri = _make_draft_concept(client, f"Legacy Self {uuid.uuid4().hex[:6]}")
+    smm.submit_concept_for_review(
+        concept_iri=iri, reviewer_email="Test@Example.com", submitted_by="test@example.com",
+    )
+    notes = _approval_notifications(db_session, iri)
+    assert [n.recipient for n in notes] == ["Test@Example.com"]
+    _read_only(monkeypatch)
+
+    r = client.post("/api/workflows/handle-approval", json={
+        "execution_id": _payload(notes[0])["execution_id"], "approved": True, "message": "OK",
+    })
+    assert r.status_code == 403, r.text
+    assert r.json()["detail"]["code"] == "own_review_approval"
+    assert smm.get_concept(iri)["status"] == "under_review"
+
+
+def test_a_writer_cannot_pick_themselves_as_the_reviewer_either(client, smm, db_session):
+    """Independence holds for every submitter, not only read-only authors."""
+    _seeded_workflow(db_session)
+    iri = _make_draft_concept(client, f"Writer Self {uuid.uuid4().hex[:6]}")
+
+    r = client.post(
+        "/api/knowledge/concepts/by-iri/submit-review", params={"iri": iri},
+        json={"reviewer_email": "test_user"},
+    )
+    assert r.status_code == 400, r.text
+    assert smm.get_concept(iri)["status"] == "draft"

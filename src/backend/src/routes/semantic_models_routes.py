@@ -20,6 +20,7 @@ from src.utils.semantic_model_title_candidates import (
 from src.utils.rdf_serialization_display import serialization_label_for_graph_taxonomy
 from src.common.dependencies import CurrentUserDep, AuditManagerDep, DBSessionDep, AuditCurrentUserDep, AuthorizationManagerDep
 from src.common.authorization import PermissionChecker, get_user_details_from_sdk, has_feature_permission
+from src.common.principal_match import identity_keys, names_one_of
 from src.models.users import UserInfo
 # Module-level so the review-bypass guard can reference them (and tests can
 # monkeypatch them). WorkflowsManager gives a NON-firing existence check for a
@@ -1792,12 +1793,24 @@ async def _submit_concept_for_review_payload(
     concept_iri: str,
     request: Request,
     submitted_by: str,
+    submitter_username: Optional[str] = None,
 ) -> dict:
     try:
         try:
             data = await request.json()
         except Exception:
             data = {}
+        if not isinstance(data, dict):
+            data = {}
+        # The reviewer decides the review, so it can't be the author asking for
+        # it (#1895 review): the username or email, trimmed, any case.
+        if names_one_of(
+            data.get('reviewer_email'), identity_keys(submitted_by, submitter_username)
+        ):
+            raise HTTPException(
+                status_code=400,
+                detail="You can't pick yourself as the reviewer; pick someone else or leave it empty.",
+            )
         # Real submission: computes the diff, fires the governance trigger,
         # opens a backing DataAssetReview (when a reviewer is supplied and the
         # review manager is reachable) and transitions draft -> under_review.
@@ -2260,7 +2273,7 @@ async def submit_concept_for_review_by_iri(
                 detail="This concept's collection is not editable",
             )
     return await _submit_concept_for_review_payload(
-        manager, concept_iri, request, current_user.email
+        manager, concept_iri, request, current_user.email, current_user.username
     )
 
 
@@ -2511,7 +2524,7 @@ async def submit_concept_for_review(
 ) -> dict:
     """DEPRECATED: use ``POST /knowledge/concepts/by-iri/submit-review?iri=<urlencoded-iri>``."""
     return await _submit_concept_for_review_payload(
-        manager, concept_iri, request, current_user.email
+        manager, concept_iri, request, current_user.email, current_user.username
     )
 
 

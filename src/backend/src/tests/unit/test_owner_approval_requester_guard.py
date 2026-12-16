@@ -176,3 +176,25 @@ def test_the_requester_can_decide_a_reviewer_step_with_a_picked_reviewer(db_sess
     except HTTPException as e:
         # other refusals may apply to a non-approver; this one must not
         assert not (isinstance(e.detail, dict) and e.detail.get('code') == 'own_owner_approval')
+
+
+@pytest.mark.parametrize("picked", [
+    "rita@example.com", " RITA@example.com ", "rita", "user:Rita", "urn:user:rita@example.com",
+])
+def test_the_requester_cannot_decide_a_reviewer_step_they_picked_themselves_for(db_session, picked):
+    """#1895 review (P1): a picked reviewer who is the requester (by email or
+    username, trimmed, any case) is not an independent reviewer."""
+    execution = _reviewed_execution(db_session, reviewer_email=picked)
+
+    notifications = MagicMock()
+    notifications.can_user_access_notification.return_value = True
+    with pytest.raises(HTTPException) as e:
+        workflows_routes._assert_caller_authorized_for_execution(
+            db=db_session, notifications_manager=notifications, execution_id=execution.id,
+            user_info=UserInfo(
+                email='Rita@example.com', username='rita', user='rita', ip='127.0.0.1', groups=[],
+            ),
+        )
+
+    assert e.value.status_code == 403
+    assert e.value.detail['code'] == 'own_review_approval'

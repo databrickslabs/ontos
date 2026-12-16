@@ -587,7 +587,7 @@ class GitService:
             
         except Exception as e:
             self._set_error(str(e))
-            logger.error(f"Error committing/pushing changes: {e}")
+            logger.error("Error committing/pushing changes: %s", e)
             return GitStatus(
                 clone_status=self._clone_status,
                 error_message=str(e)

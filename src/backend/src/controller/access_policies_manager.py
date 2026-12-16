@@ -174,7 +174,7 @@ class AccessPoliciesManager:
                 is_admin=True,
             )
         except Exception as e:  # pragma: no cover - timeline logging is best-effort
-            logger.warning(f"Could not write timeline comment for {kind} {entity_id}: {e}")
+            logger.warning("Could not write timeline comment for %s %s: %s", kind, entity_id, e)
 
     def _set_tags(self, db: Session, kind: str, entity_id: str, tags: Optional[List[Any]], user: Optional[str]) -> None:
         if tags is None:
@@ -188,7 +188,7 @@ class AccessPoliciesManager:
                 tags=[AssignedTagCreate.model_validate(t) for t in tags], user_email=user,
             )
         except Exception as e:  # pragma: no cover - tag write is best-effort
-            logger.warning(f"Could not set tags for {kind} {entity_id}: {e}")
+            logger.warning("Could not set tags for %s %s: %s", kind, entity_id, e)
 
     def _set_domains(self, db: Session, kind: str, entity_id: str, domain_ids: Optional[List[str]],
                      primary_domain_id: Optional[str], user: Optional[str]) -> None:
@@ -414,7 +414,7 @@ class AccessPoliciesManager:
                     db, entity_id=row.id, entity_type=self.spec(kind).entity_type, user_email=current_user,
                     tags=[AssignedTagCreate(tag_id=t.tag_id, assigned_value=t.assigned_value) for t in tags])
         except Exception as e:  # pragma: no cover - best-effort
-            logger.warning(f"Could not copy tags to new version {row.id}: {e}")
+            logger.warning("Could not copy tags to new version %s: %s", row.id, e)
         self._log_timeline(db, kind, row.id, f"Version {new_version} created from {src.version}."
                            + (f" {change_summary}" if change_summary else ""), current_user)
         self._log_timeline(db, kind, src.id, f"New version {new_version} drafted.", current_user)
@@ -516,7 +516,7 @@ class AccessPoliciesManager:
                 blocking=False,
             )
         except Exception as e:  # pragma: no cover - env dependent
-            logger.warning(f"Could not fire review trigger for {kind} {row.id}: {e}")
+            logger.warning("Could not fire review trigger for %s %s: %s", kind, row.id, e)
 
     # ---------------------------------------------------------------- JSON-LD
 
@@ -612,7 +612,7 @@ class AccessPoliciesManager:
                     attrs.setdefault(k, [])
                     attrs[k].extend(x for x in v if x not in attrs[k])
             except Exception as e:  # pragma: no cover - a failing source never breaks evaluation
-                logger.warning(f"Principal attribute source {source.name} failed: {e}")
+                logger.warning("Principal attribute source %s failed: %s", source.name, e)
         return attrs
 
     def check_access(self, db: Session, request: Any, *, viewer: Optional[str] = None, is_admin: bool = True) -> Dict[str, Any]:
@@ -680,7 +680,7 @@ class AccessPoliciesManager:
             for t in TagsManager().list_assigned_tags(db, entity_id=row.id, entity_type=spec.entity_type):
                 tags.append(t.model_dump(mode="json") if hasattr(t, "model_dump") else dict(t))
         except Exception as e:  # pragma: no cover - best-effort
-            logger.warning(f"Could not read tags for {kind} {row.id}: {e}")
+            logger.warning("Could not read tags for %s %s: %s", kind, row.id, e)
         out: Dict[str, Any] = {
             "id": row.id, "kind": kind, "entity_type": spec.entity_type, "uid": row.uid,
             "name": row.name, "description": row.description, "status": row.status,

@@ -214,7 +214,7 @@ async def get_table_details(
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(f"Error getting table details: {e}", exc_info=True)
+        logger.error("Error getting table details: %s", e, exc_info=True)
         raise HTTPException(status_code=500, detail=f"Failed to get table details: {str(e)}")
 
 
@@ -261,7 +261,7 @@ async def get_column_lineage(
         manager = _get_manager(request, db, obo_client)
         return manager.get_column_lineage(table_fqn, column_name, direction)
     except Exception as e:
-        logger.error(f"Error getting column lineage: {e}", exc_info=True)
+        logger.error("Error getting column lineage: %s", e, exc_info=True)
         raise HTTPException(status_code=500, detail=f"Failed to get column lineage: {str(e)}")
 
 
@@ -286,7 +286,7 @@ async def get_table_impact(
         manager = _get_manager(request, db, obo_client)
         return manager.get_impact_analysis(table_fqn, column)
     except Exception as e:
-        logger.error(f"Error getting impact analysis: {e}", exc_info=True)
+        logger.error("Error getting impact analysis: %s", e, exc_info=True)
         raise HTTPException(status_code=500, detail=f"Failed to get impact analysis: {str(e)}")
 
 

@@ -2825,7 +2825,7 @@ async def delete_executions_bulk(
         details={'count': count, 'older_than_days': older_than_days, 'status': status, 'workflow_id': workflow_id}
     )
     
-    logger.info(f"Bulk delete: {count} executions deleted (older_than_days={older_than_days}, status={status}, workflow_id={workflow_id})")
+    logger.info("Bulk delete: %s executions deleted (older_than_days=%s, status=%s, workflow_id=%s)", count, older_than_days, status, workflow_id)
     
     return {
         'message': f'{count} executions deleted',

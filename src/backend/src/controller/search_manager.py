@@ -134,13 +134,13 @@ class SearchManager:
             try:
                 self._backend.rebuild(self.index)
             except Exception as e:
-                logger.error(f"Failed to backfill search_documents: {e}", exc_info=True)
+                logger.error("Failed to backfill search_documents: %s", e, exc_info=True)
             self.index = []
 
     def upsert_item(self, item: SearchIndexItem) -> None:
         """Insert or update a single item in the active backend's index."""
         if not self._is_item_enabled(item):
-            logger.debug(f"upsert_item: skipping {item.id} (disabled or missing feature_id)")
+            logger.debug("upsert_item: skipping %s (disabled or missing feature_id)", item.id)
             # A now-disabled item should also be removed if present.
             self._backend.remove(item.id)
             return

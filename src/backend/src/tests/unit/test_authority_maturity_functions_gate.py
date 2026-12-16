@@ -56,9 +56,9 @@ def test_the_approval_state_reads_the_affirmations_once(db_session, monkeypatch)
     reads = []
     original = AuthorityResolutionManager._approvers
 
-    def counting(db, relation_id):
+    def counting(db, relation_id, prefetch=None):
         reads.append(relation_id)
-        return original(db, relation_id)
+        return original(db, relation_id, prefetch=prefetch)
 
     monkeypatch.setattr(AuthorityResolutionManager, "_approvers", staticmethod(counting))
     entity_dict_builder.build_authority_relation_dict(db_session, rel.id)

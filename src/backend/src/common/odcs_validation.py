@@ -10,7 +10,7 @@ v3.2.0 document as v3.2.0.
 import json
 import os
 from pathlib import Path
-from typing import Dict, List, Any, Optional
+from typing import Dict, List, Any, Optional, Tuple
 
 import jsonschema
 from jsonschema import ValidationError, Draft201909Validator
@@ -150,6 +150,41 @@ class ODCSValidator:
         except Exception as e:
             return [f"Validation error: {e}"]
 
+    def get_validation_issues(self, contract_data: Dict[str, Any],
+                              api_version: Optional[str] = None) -> List[Tuple[tuple, str]]:
+        """The schema errors of a contract as ``(key, message)`` pairs.
+
+        The message is the one :meth:`get_validation_errors` gives. The key
+        names the error independently of the schema version that found it, so
+        the errors of two versions of a document can be compared: its path and
+        keyword, plus the offending value for ``enum``/``const`` (whose
+        message lists the allowed values of that version) or the message for
+        the other keywords. ``oneOf``/``anyOf``/``allOf`` messages repeat the
+        whole value, so their key is the path and keyword only.
+        """
+        version = api_version or contract_data.get('apiVersion')
+        try:
+            validator = self._get_validator(version)
+            errors = list(validator.iter_errors(contract_data))
+        except ODCSValidationError as e:
+            return [(('schema', e.message), e.message)]
+        except Exception as e:
+            return [(('error', str(e)), f"Validation error: {e}")]
+
+        issues: List[Tuple[tuple, str]] = []
+        for error in errors:
+            path = tuple(error.absolute_path)
+            shown = " → ".join(str(p) for p in path) if path else "root"
+            message = f"At '{shown}': {error.message}"
+            if error.validator in ('enum', 'const'):
+                detail = json.dumps(error.instance, sort_keys=True, default=str)
+            elif error.validator in ('oneOf', 'anyOf', 'allOf'):
+                detail = ''
+            else:
+                detail = error.message
+            issues.append(((path, error.validator, detail), message))
+        return issues
+
 
 # Global validator instance
 _odcs_validator = None
@@ -194,3 +229,9 @@ def get_odcs_validation_errors(contract_data: Dict[str, Any],
     """
     validator = get_odcs_validator()
     return validator.get_validation_errors(contract_data, api_version=api_version)
+
+def get_odcs_validation_issues(contract_data: Dict[str, Any],
+                               api_version: Optional[str] = None) -> List[Tuple[tuple, str]]:
+    """The schema errors of a contract as ``(key, message)`` pairs, whose keys
+    compare across schema versions (see ``ODCSValidator.get_validation_issues``)."""
+    return get_odcs_validator().get_validation_issues(contract_data, api_version=api_version)

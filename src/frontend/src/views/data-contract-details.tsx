@@ -57,6 +57,8 @@ import QualityRuleFormDialog from '@/components/data-contracts/quality-rule-form
 import TeamMemberFormDialog from '@/components/data-contracts/team-member-form-dialog'
 import ServerConfigFormDialog from '@/components/data-contracts/server-config-form-dialog'
 import SLAFormDialog from '@/components/data-contracts/sla-form-dialog'
+import ContractContextSection from '@/components/data-contracts/contract-context-section'
+import { hasContractContext } from '@/components/data-contracts/contract-context'
 import InferFromCatalogDialog from '@/components/data-contracts/infer-from-catalog-dialog'
 import type { CatalogSchemaResult } from '@/components/data-contracts/infer-from-catalog-dialog'
 import InferFromAssetDialog from '@/components/data-contracts/infer-from-asset-dialog'
@@ -1171,6 +1173,11 @@ export default function DataContractDetails() {
     const currentServers = Array.isArray(contract.servers) ? contract.servers : (contract.servers ? [contract.servers] : [])
     const updatedServers = currentServers.filter((_, i) => i !== index)
     await updateContract({ servers: updatedServers })
+  }
+
+  // Context handler: a save replaces the stored context, `{}` removes it
+  const handleUpdateContext = async (context: Record<string, unknown>) => {
+    await updateContract({ context })
   }
 
   // SLA handler
@@ -3021,6 +3028,18 @@ export default function DataContractDetails() {
             </CardContent>
           </Card>
           )
+        )}
+      </SectionGate>
+
+      {/* Context Section (ODCS v3.2.0, RFC-0038) */}
+      <SectionGate section="context" resetKey={contract.id} render={sectionRender('context', hasContractContext(contract.context))}>
+        {() => (
+          <ContractContextSection
+            context={contract.context}
+            apiVersion={contract.apiVersion}
+            canEdit={canEditInPlace && canWriteContracts}
+            onSave={handleUpdateContext}
+          />
         )}
       </SectionGate>
 

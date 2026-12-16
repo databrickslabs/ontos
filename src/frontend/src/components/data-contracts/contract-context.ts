@@ -1,5 +1,5 @@
 /**
- * The data contract wizard's ODCS v3.2.0 contract-level context (RFC-0038):
+ * A data contract's ODCS v3.2.0 contract-level context (RFC-0038):
  * read from the contract's `context` (string shorthand or object) into form
  * state, and back into the payload. Each verified statement and constraint
  * keeps the fields the form doesn't edit (id, tags, authoritativeDefinitions,
@@ -70,4 +70,9 @@ export function contextPayloadForSave(
   const payload = contextPayloadFrom(state)
   if (payload !== undefined) return payload
   return contextPayloadFrom(contextStateFrom(stored)) !== undefined ? {} : undefined
+}
+
+/** Whether a contract's stored `context` has anything in it. */
+export function hasContractContext(context: unknown): boolean {
+  return contextPayloadFrom(contextStateFrom(context)) !== undefined
 }

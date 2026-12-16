@@ -25,8 +25,13 @@ def test_the_managers_get_the_test_objects(client, test_settings, mock_workspace
     manager_session = app.state.manager_db_session
     assert isinstance(manager_session, ManagerSession)
     assert manager_session.current() is db_session
+    # In a scope (a request), the scope's session on the test's connection, the
+    # one ``get_db`` gives the request too (#2014)
     with manager_session_scope():
-        assert manager_session.current() is db_session
+        in_scope = manager_session.current()
+        assert in_scope is not db_session
+        assert in_scope.get_bind() is db_session.get_bind()
+        assert manager_session.current() is in_scope
     resp = client.get('/api/settings/roles')
     assert resp.status_code == 200, resp.text
     assert resp.json()
@@ -90,13 +95,20 @@ _ROUTE = '/api/__test__/manager-commits-first'
 def manager_first_route():
     """A route whose manager session begins and commits before the request's own
     session (``DBSessionDep``) is done, as the new-version route of #2014 does.
-    With ``?fail=1`` it answers 404 after writing through the request session."""
+    With ``?fail=1`` it answers 404 after writing through the request session;
+    with ``?rollback=1`` it rolls its session back itself."""
     from fastapi import HTTPException
 
     from src.common.dependencies import DBSessionDep
     from src.db_models.teams import TeamDb
 
-    def _manager_commits_first(db: DBSessionDep, fail: int = 0):
+    def _manager_commits_first(db: DBSessionDep, fail: int = 0, rollback: int = 0):
+        if rollback:  # a route's own rollback (as on its 404 paths)
+            db.add(TeamDb(id='team-rolled-back', name='team-rolled-back',
+                          created_by='t', updated_by='t'))
+            db.flush()
+            db.rollback()
+            return {'ok': True}
         manager_db = app.state.manager_db_session
         manager_db.add(TeamDb(id='team-by-manager', name='team-by-manager',
                               created_by='t', updated_by='t'))
@@ -145,22 +157,34 @@ def test_a_manager_commit_inside_a_savepoint_keeps_the_request_session(
         'team-of-test', 'team-by-manager', 'team-by-request', 'team-after-commit'}
 
 
-def test_both_get_db_dependencies_give_the_tests_session(client, db_session):
-    """``DBSessionDep`` (``dependencies.get_db``) and ``database.get_db`` alike."""
-    from src.common import dependencies
-    from src.common.database import get_db
+def test_the_request_and_the_managers_share_one_session(client):
+    """``DBSessionDep``, ``database.get_db`` and the managers get the same
+    session in a request."""
+    from fastapi import Depends
 
-    for dependency in (get_db, dependencies.get_db):
-        sessions = app.dependency_overrides[dependency]()
-        assert next(sessions) is db_session
-        sessions.close()  # GeneratorExit: the request's SAVEPOINT is ended too
-        assert db_session.get_nested_transaction() is None
+    from src.common import dependencies
+
+    seen = {}
+
+    def _probe(db=Depends(dependencies.get_db), other=Depends(database.get_db)):
+        seen['request'] = db
+        seen['database'] = other
+        seen['manager'] = app.state.manager_db_session.current()
+        return {}
+
+    app.add_api_route('/api/__test__/probe', _probe, methods=['GET'])
+    route = app.router.routes[-1]
+    try:
+        assert client.get('/api/__test__/probe').status_code == 200
+    finally:
+        app.router.routes.remove(route)
+    assert seen['request'] is seen['manager'] is seen['database']
 
 
 def test_a_failed_request_undoes_only_its_uncommitted_work(
         client, db_session, manager_first_route):
-    """A 404 rolls the request's SAVEPOINT back, as the real dependency rolls its
-    session back: what the manager committed and the test's rows stay."""
+    """A 404 rolls the request's session back, as the real dependency does: what
+    the manager committed and the test's rows stay."""
     from src.db_models.teams import TeamDb
 
     db_session.add(TeamDb(id='team-of-test', name='team-of-test',
@@ -169,25 +193,18 @@ def test_a_failed_request_undoes_only_its_uncommitted_work(
 
     resp = client.post(_ROUTE, params={'fail': 1})
     assert resp.status_code == 404, resp.text
-    # What it added after the commit is dropped, not left for the test's next flush
-    assert not db_session.new
-    db_session.flush()
     assert _team_ids(db_session) == {'team-of-test', 'team-by-manager', 'team-by-request'}
 
 
-def test_a_failed_flush_undoes_only_the_request(client, db_session):
-    """A flush error ends the request's SAVEPOINT without a commit: the error
-    rolls back that SAVEPOINT only, the test's flushed rows stay."""
+def test_a_routes_own_rollback_keeps_the_tests_rows(client, db_session, manager_first_route):
+    """The request's session takes a SAVEPOINT of its own, so a route's
+    ``rollback()`` undoes the request's work, not the test's transaction."""
     from src.db_models.teams import TeamDb
 
     db_session.add(TeamDb(id='team-of-test', name='team-of-test',
                           created_by='t', updated_by='t'))
     db_session.flush()
-    sessions = app.dependency_overrides[database.get_db]()
-    db = next(sessions)
-    db.add(TeamDb(id='team-of-test', name='duplicate-id', created_by='t', updated_by='t'))
-    with pytest.raises(Exception) as failed:
-        db.flush()
-    with pytest.raises(type(failed.value)):
-        sessions.throw(failed.value)
+
+    resp = client.post(_ROUTE, params={'rollback': 1})
+    assert resp.status_code == 200, resp.text
     assert _team_ids(db_session) == {'team-of-test'}

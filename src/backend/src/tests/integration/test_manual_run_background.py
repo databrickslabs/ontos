@@ -320,3 +320,51 @@ def test_the_run_starts_only_after_its_audit_record(
     finally:
         app.dependency_overrides.pop(get_audit_manager, None)
     assert started == []
+
+
+def test_a_run_cancelled_before_it_starts_never_runs(
+    client, db_session, monkeypatch, queued_runs,
+):
+    """#2085: the cancel answered 200 while the run waited; the worker must not revive it."""
+    wf_id = _workflow(db_session)
+    ran = _slow_step(monkeypatch, delay=0)
+
+    resp = _execute(client, wf_id, wait=False)
+    assert resp.status_code == 202, resp.text
+    execution_id = resp.json()['id']
+
+    cancelled = client.post(f'/api/workflows/executions/{execution_id}/cancel')
+    assert cancelled.status_code == 200, cancelled.text
+    queued_runs()
+
+    assert ran == []
+    final = client.get(f'/api/workflows/executions/{execution_id}')
+    assert final.json()['status'] == 'cancelled'
+    assert client.get(f'/api/workflows/executions/{execution_id}').json()['step_executions'] == []
+
+
+def test_a_retry_cancelled_before_it_starts_never_runs(
+    client, db_session, monkeypatch, queued_runs,
+):
+    from src.db_models.process_workflows import WorkflowExecutionDb
+
+    wf_id = _workflow(db_session)
+    ran = _slow_step(monkeypatch, delay=0)
+    failed = WorkflowExecutionDb(
+        id=str(uuid.uuid4()), workflow_id=wf_id, status='failed', error_message='earlier failure',
+        trigger_context=json.dumps({
+            'entity_type': 'data_contract', 'entity_id': 'c-1', 'entity_name': 'Slow',
+            'trigger_type': 'manual', 'user_email': 'retry@example.com',
+        }),
+        triggered_by='retry@example.com',
+    )
+    db_session.add(failed)
+    db_session.commit()
+
+    resp = client.post(f'/api/workflows/executions/{failed.id}/retry', params={'wait': 'false'})
+    assert resp.status_code == 202, resp.text
+    assert client.post(f'/api/workflows/executions/{failed.id}/cancel').status_code == 200
+    queued_runs()
+
+    assert ran == []
+    assert client.get(f'/api/workflows/executions/{failed.id}').json()['status'] == 'cancelled'

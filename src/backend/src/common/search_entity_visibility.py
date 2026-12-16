@@ -88,6 +88,7 @@ def readable_product_ids(db, ids: List[str], user, notifications_manager=None) -
         if rule.caller_owns_product(
             db, row, caller_email=user.email, caller_groups=user.groups or [],
             caller_team_ids=team_ids, caller_project_ids=project_ids,
+            caller_username=getattr(user, "username", None),
         ):
             readable.add(str(row.id))
         else:

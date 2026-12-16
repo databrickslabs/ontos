@@ -390,6 +390,7 @@
     "titleFallback": "Goedkeuren of afwijzen",
     "descriptionFallback": "Geef een reden voor je goedkeurings- of afwijzingsbeslissing.",
     "requestDetails": "Verzoekdetails",
+    "details": "Details",
     "adjustTerms": "Goedkeuringsvoorwaarden aanpassen",
     "durationDays": "Duur (dagen)",
     "permissionLevel": "Machtigingsniveau",
@@ -702,6 +703,7 @@
     "entityIdHelp": "De ID of volledige naam van de entiteit waarvoor de workflow moet worden uitgevoerd.",
     "run": "Uitvoeren",
     "failed": "De workflow kon niet worden gestart.",
+    "followFailed": "De uitvoering is gestart, maar de voortgang kon niet worden geladen. Bekijk het resultaat bij 'Recente Uitvoeringen'.",
     "resultStatus": "Resultaat",
     "viewExecution": "Uitvoering bekijken",
     "resultEntity": "{{type}}: {{name}}"

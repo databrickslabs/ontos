@@ -193,13 +193,23 @@ def create_embedder(settings: Any) -> DatabricksEmbedder | None:
 
 
 class QueryEmbeddingCache:
-    """Tiny thread-safe TTL + LRU cache for query embeddings."""
+    """Tiny thread-safe TTL + LRU cache for query embeddings.
 
-    def __init__(self, embedder: Embedder, ttl_seconds: float = 300.0, max_entries: int = 256):
+    A failed embedding is remembered for ``failure_ttl_seconds`` too: one
+    search embeds the same query several times (the tools' visibility match
+    per type, then the search), so an endpoint that is down costs one timeout
+    per query, not one per call (#1097 Isaac review). Callers already answer
+    from the keyword lists when this raises.
+    """
+
+    def __init__(self, embedder: Embedder, ttl_seconds: float = 300.0, max_entries: int = 256,
+                 failure_ttl_seconds: float = 30.0):
         self._embedder = embedder
         self._ttl = ttl_seconds
+        self._failure_ttl = failure_ttl_seconds
         self._max = max_entries
         self._data: OrderedDict[str, tuple[float, list[float]]] = OrderedDict()
+        self._failures: OrderedDict[str, tuple[float, Exception]] = OrderedDict()
         self._lock = threading.Lock()
 
     def get(self, query: str) -> list[float]:
@@ -210,8 +220,20 @@ class QueryEmbeddingCache:
             if hit and now - hit[0] < self._ttl:
                 self._data.move_to_end(key)
                 return hit[1]
-        vec = self._embedder.embed([key])[0]
+            failed = self._failures.get(key)
+            if failed and now - failed[0] < self._failure_ttl:
+                raise failed[1]
+        try:
+            vec = self._embedder.embed([key])[0]
+        except Exception as e:
+            with self._lock:
+                self._failures[key] = (now, e)
+                self._failures.move_to_end(key)
+                while len(self._failures) > self._max:
+                    self._failures.popitem(last=False)
+            raise
         with self._lock:
+            self._failures.pop(key, None)
             self._data[key] = (now, vec)
             self._data.move_to_end(key)
             while len(self._data) > self._max:

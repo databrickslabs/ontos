@@ -320,3 +320,55 @@ def test_visibility_matches_include_semantic_hits(pg_eval):
     hybrid = set(backend.match_ids(query, mode="hybrid"))
     assert lexical <= hybrid
     assert hybrid - lexical, "expected at least one semantic-only match"
+
+
+def test_the_tools_visibility_match_embeds_off_the_event_loop(pg_eval, monkeypatch):
+    """#1097 review: the visibility stage of the search tools embeds the query
+    through the real PostgresBackend on a worker thread, and opens the backend's
+    own sessions there, not on the event loop."""
+    import asyncio
+    import threading
+    from types import SimpleNamespace
+
+    from src.tools import visibility as vis
+
+    backend, _ = pg_eval
+    query = "anticipating how much shoppers will buy"
+    embed_threads, session_threads = [], []
+
+    class _Recording:
+        def __init__(self, inner):
+            self._inner = inner
+
+        def embed(self, texts):
+            embed_threads.append(threading.get_ident())
+            return self._inner.embed(texts)
+
+    factory = backend._session_factory
+
+    def _session():
+        session_threads.append(threading.get_ident())
+        return factory()
+
+    # A cold cache, so the query is really embedded
+    monkeypatch.setattr(backend, "_query_vectors", QueryEmbeddingCache(_Recording(backend._embedder)))
+    monkeypatch.setattr(backend, "_session_factory", _session)
+    candidates = [SimpleNamespace(id=d.id.split("::", 1)[1]) for d in ev.load_items()
+                  if d.type == "data-product"]
+    plan = {"data-product": ("product::", candidates,
+                             {f"product::{r.id}" for r in candidates})}
+    monkeypatch.setattr(vis, "_visibility_plan", lambda *a, **k: plan)
+    monkeypatch.setattr(vis, "_newest_per_family", lambda rows: rows)
+    config = backend._config()
+    monkeypatch.setattr(config.hybrid, "mode", SearchMode.HYBRID)
+    ctx = SimpleNamespace(search_manager=SimpleNamespace(match_ids=backend.match_ids))
+
+    async def _run():
+        return threading.get_ident(), await vis.allowed_ids_by_type(
+            ctx, "data-product", visibility="readable", query=query)
+
+    loop_thread, allowed = asyncio.run(_run())
+
+    assert allowed["data-product"], "the hybrid match found nothing"
+    assert embed_threads and loop_thread not in embed_threads
+    assert session_threads and loop_thread not in session_threads

@@ -459,8 +459,10 @@ def match_ids(
 ) -> List[str]:
     """Document ids that ``search`` would match (same scorer, same WHERE), unpaginated.
 
-    With ``mode`` hybrid/semantic and a query vector, the ids are the fused
-    matches (keyword, semantic and typo fallback), as ``hybrid_search`` returns them.
+    When ``hybrid_search`` fuses (hybrid, with or without a query vector, or
+    semantic with one; not a list query) the ids are its fused matches
+    (keyword, BM25, semantic and typo fallback), so the allow-list keeps every
+    id the final search can return.
 
     Used by the visibility resolver to pick the newest matching version without
     building result rows. Applies the same typo fallback as ``search`` when the
@@ -468,7 +470,9 @@ def match_ids(
     still resolves for ``search_data_products`` / ``search_data_contracts``.
     """
     config = config or _default_config()
-    if mode != "lexical" and query_vector:
+    # The same condition as hybrid_search's own fusion (#1097 Isaac review)
+    if (mode != "lexical" and not is_list_query(query)
+            and not (mode == "semantic" and not query_vector)):
         # Every keyword match (not just a page), so the allow-list is exact.
         fused = _fuse(db, query, query_vector, mode, need=_ALL_MATCHES, type_filter=type_filter,
                       filters=filters, allowed_features=None, config=config, engine=engine,

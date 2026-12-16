@@ -63,7 +63,12 @@ def _routes(router):
 
 @pytest.mark.parametrize("module", ["data_contracts_routes", "data_product_routes"])
 def test_no_route_is_shadowed_by_an_earlier_one(module):
-    """A route whose path an earlier route of the same method matches never runs."""
+    """A route whose path an earlier route of the same method matches never runs.
+
+    That includes a second registration of the same method and path. Only the
+    module's own router is checked: shadowing across routers depends on the
+    include order in ``app.py``.
+    """
     import importlib
 
     routes = _routes(importlib.import_module(f"src.routes.{module}").router)
@@ -71,8 +76,9 @@ def test_no_route_is_shadowed_by_an_earlier_one(module):
     for i, route in enumerate(routes):
         sample = re.sub(r"\{[^}]+\}", "x1", route.path)
         for method in route.methods:
-            earlier = next((e for e in routes[:i] if method in e.methods
-                            and e.path != route.path and e.path_regex.match(sample)), None)
+            # An identical path matches too: a second registration never runs
+            earlier = next((e for e in routes[:i]
+                            if method in e.methods and e.path_regex.match(sample)), None)
             if earlier is not None:
                 shadowed.append(f"{method} {route.path} (by {earlier.path})")
     assert shadowed == []

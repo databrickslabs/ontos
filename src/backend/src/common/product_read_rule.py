@@ -32,13 +32,19 @@ def owns_draft(product: Any, identities: Set[str]) -> bool:
     return bool(owner and identities and str(owner).strip().lower() in identities)
 
 
-def draft_owner_clause(column: Any, identities: Set[str]) -> Any:
-    """SQL form of :func:`owns_draft` for a ``draft_owner_id`` column (false with no identity)."""
+def identity_clause(column: Any, identities: Set[str]) -> Any:
+    """SQL: ``column`` holds one of the caller's ``identities`` (:func:`caller_identities`),
+    trimmed and case-insensitive; false with no identity."""
     from sqlalchemy import false, func
 
     if not identities:
         return false()
     return func.lower(func.trim(column)).in_(sorted(identities))
+
+
+def draft_owner_clause(column: Any, identities: Set[str]) -> Any:
+    """SQL form of :func:`owns_draft` for a ``draft_owner_id`` column (false with no identity)."""
+    return identity_clause(column, identities)
 
 
 def _status_of(product: Any) -> str:

@@ -1449,6 +1449,17 @@ async def get_published_products(
         raise HTTPException(status_code=500, detail=error_msg)
 
 
+def _subscriber_identities(current_user) -> set:
+    """The caller's username and email: a subscription stamped with either,
+    trimmed and case-insensitive, is the caller's (#2084). The routes stamp
+    the username; the agreement wizard stamps the email."""
+    from src.common.product_read_rule import caller_identities
+
+    return caller_identities(
+        getattr(current_user, "username", None), getattr(current_user, "email", None)
+    )
+
+
 # NOTE: Static routes must be defined BEFORE dynamic {product_id} routes
 @router.get('/data-products/my-subscriptions', response_model=List[DataProduct])
 async def get_my_subscriptions(
@@ -1466,7 +1477,8 @@ async def get_my_subscriptions(
         subscriber_email=current_user.username,
         skip=skip,
         limit=limit,
-        db=db
+        db=db,
+        subscriber_identities=_subscriber_identities(current_user),
     )
 
 
@@ -1856,17 +1868,16 @@ async def get_product_family_latest(
         is_admin_only_status,
         is_visible_consumer,
     )
-    from src.repositories.data_products_repository import data_product_repo
-    from src.db_models.data_products import DataProductSubscriptionDb
-
-    from src.common.product_read_rule import caller_identities, owns_draft
-
-    # Subscriptions are stamped with the username (``subscriber_email``)
-    user_email = current_user.username if current_user else None
-    identities = caller_identities(
-        current_user.username if current_user else None,
-        current_user.email if current_user else None,
+    from src.repositories.data_products_repository import (
+        data_product_repo,
+        subscription_repo,
     )
+
+    from src.common.product_read_rule import owns_draft
+
+    user_email = current_user.username if current_user else None
+    # The draft owner and the subscriber are the username or the email (#2082, #2084)
+    identities = _subscriber_identities(current_user)
     is_admin = is_user_admin(current_user.groups if current_user else [], get_settings())
 
     rows = data_product_repo.get_family_versions(
@@ -1880,18 +1891,11 @@ async def get_product_family_latest(
     # match short-circuits the more expensive subscription query. The draft
     # owner is the username or the email (``owns_draft``).
     elevated = is_admin or any(owns_draft(r, identities) for r in rows)
-    if not elevated and user_email:
+    if not elevated and identities:
         try:
-            product_ids = [r.id for r in rows]
-            sub = (
-                db.query(DataProductSubscriptionDb.id)
-                .filter(
-                    DataProductSubscriptionDb.subscriber_email == user_email,
-                    DataProductSubscriptionDb.product_id.in_(product_ids),
-                )
-                .first()
-            )
-            elevated = sub is not None
+            elevated = bool(subscription_repo.subscribed_product_ids(
+                db, product_ids=[r.id for r in rows], subscriber_identities=identities,
+            ))
         except Exception:
             logger.exception(
                 f"Subscription lookup failed for {user_email} on family {family_id}; "
@@ -2475,7 +2479,8 @@ async def subscribe_to_product(
             subscriber_email=current_user.username,
             reason=reason,
             on_behalf_of=on_behalf_of,
-            db=db
+            db=db,
+            subscriber_identities=_subscriber_identities(current_user),
         )
 
         success = True
@@ -2517,7 +2522,8 @@ async def unsubscribe_from_product(
         result = manager.unsubscribe(
             product_id=product_id,
             subscriber_email=current_user.username,
-            db=db
+            db=db,
+            subscriber_identities=_subscriber_identities(current_user),
         )
 
         # (unsubscribe fires the on_unsubscribe workflows)
@@ -2554,7 +2560,8 @@ async def get_subscription_status(
     return manager.get_subscription_status(
         product_id=product_id,
         subscriber_email=current_user.username,
-        db=db
+        db=db,
+        subscriber_identities=_subscriber_identities(current_user),
     )
 
 

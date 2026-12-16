@@ -556,6 +556,17 @@ class PolicyReleaseManager:
         ch = row.changes or {}
         return not (ch.get("add") or ch.get("update"))
 
+    @staticmethod
+    def _without_agreement_only(db: Session, changes: Dict[str, Any]) -> Dict[str, Any]:
+        """The changes minus the grants only an Agreement justifies (#1193): an Agreement ships its own grants, so
+        a grant appearing or going because of one neither makes a reviewed policy release out of date nor ships
+        with it. A grant a policy also wants still counts."""
+        agreements = {uid for (uid,) in db.query(AccessPolicyDb.uid).filter(AccessPolicyDb.policy_type == "Agreement")}
+
+        def own(g: Dict[str, Any]) -> bool:
+            return not (g.get("sources") and all(s.get("policy_uid") in agreements for s in g["sources"]))
+        return {k: [g for g in v if own(g)] if k in _CHANGE_CATS else v for k, v in changes.items()}
+
     def _refuse_if_out_of_date(self, db: Session, row: AccessPolicyReleaseDb,
                                resolve_object_kind: Optional[uc.ObjectKindResolver] = None) -> None:
         """A new version of a referenced Audience or Asset Collection changes the desired grants without
@@ -927,7 +938,7 @@ class PolicyReleaseManager:
                                     "recompile", 409,
                                     [odrl.Problem(i["message"], i.get("code") or "message", i.get("params")) for i in errors],
                                     code="release_has_errors")
-        new = compiled["changes"]
+        new = self._without_agreement_only(db, compiled["changes"])
         if not _within(new, approved):
             raise AccessPolicyError("The policies or the Grant Ledger changed since this release was approved and it "
                                     "would now ship unapproved changes — send it back to draft and recompile", 409,

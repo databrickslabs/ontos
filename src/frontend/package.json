@@ -55,7 +55,7 @@
     "react-cytoscapejs": "^2.0.0",
     "react-dom": "^19.3.1",
     "react-dropzone": "^15.0.0",
-    "react-hook-form": "^7.56.1",
+    "react-hook-form": "^7.93.0",
     "react-i18next": "^17.1.13",
     "react-markdown": "^10.1.0",
     "react-router-dom": "^7.18.5",

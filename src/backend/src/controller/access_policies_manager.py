@@ -19,6 +19,7 @@ Design notes:
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, List, Optional, Tuple, Type
 
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from src.common import odrl
@@ -123,7 +124,7 @@ class BusinessRoleAttributeSource(PrincipalAttributeSource):
         rows = (
             db.query(BusinessRoleDb.name)
             .join(BusinessOwnerDb, BusinessOwnerDb.role_id == BusinessRoleDb.id)
-            .filter(BusinessOwnerDb.user_email.ilike(principal), BusinessOwnerDb.is_active.is_(True))
+            .filter(func.lower(BusinessOwnerDb.user_email) == principal.lower(), BusinessOwnerDb.is_active.is_(True))
             .distinct()
             .all()
         )

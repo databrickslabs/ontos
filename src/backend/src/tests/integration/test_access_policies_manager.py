@@ -553,3 +553,24 @@ def test_mcp_what_if_ignores_another_users_personal_draft(mgr, db_session: Sessi
     assert what_if(owner)["verdict"] == "allow"
     hidden = what_if(other)
     assert hidden["verdict"] == "not_applicable" and hidden["evaluated_policies"] == []
+
+
+def test_business_role_lookup_matches_the_principal_exactly(db_session: Session):
+    # ilike() read "_" and "%" as wildcards: john_doe@ matched johnxdoe@ and got their roles.
+    from src.controller.access_policies_manager import BusinessRoleAttributeSource
+    from src.db_models.business_owners import BusinessOwnerDb
+    from src.db_models.business_roles import BusinessRoleDb
+
+    role = BusinessRoleDb(name=f"Role {uuid.uuid4()}", status="active", is_system=False, is_approver=False)
+    db_session.add(role)
+    db_session.flush()
+    db_session.add(BusinessOwnerDb(object_type="data_product", object_id=str(uuid.uuid4()),
+                                   user_email="johnxdoe@x.com", role_id=role.id, is_active=True))
+    db_session.add(BusinessOwnerDb(object_type="data_product", object_id=str(uuid.uuid4()),
+                                   user_email="John.Doe@X.com", role_id=role.id, is_active=True))
+    db_session.flush()
+    source = BusinessRoleAttributeSource()
+    assert source.attributes(db_session, "john_doe@x.com") == {"ontos:businessRole": []}
+    assert source.attributes(db_session, "%") == {"ontos:businessRole": []}
+    assert source.attributes(db_session, "johnxdoe@x.com") == {"ontos:businessRole": [role.name]}
+    assert source.attributes(db_session, "john.doe@x.com") == {"ontos:businessRole": [role.name]}

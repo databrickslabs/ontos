@@ -941,3 +941,19 @@ def test_provision_never_shortens_a_reviewed_grant_that_has_no_expiry(product, d
     select = [x for x in rm.ledger(db_session, "uc", principal="ana@example.com") if x["privilege"] == "SELECT"][0]
     assert select["expires_at"] is None
     assert [s["policy_uid"] for s in select["sources"]] == [reviewed.uid]
+
+
+def test_a_provision_that_records_no_agreement_is_refused_with_that_reason(product, db_session: Session):
+    from src.controller.access_policy_releases_manager import R_DELIVERED
+    policies = AccessPoliciesManager(attribute_sources=[])
+    rm = PolicyReleaseManager(policies)
+    _, grant = _approve(db_session, product)
+    rel = AgreementService(policies).prepare_release(db_session, [_agreement(db_session, grant)], ADMIN,
+                                                     delivery_service=_delivery(FakeGrants()))
+    rel.source_policies = []
+    rel.status = R_DELIVERED
+    db_session.flush()
+    with pytest.raises(AccessPolicyError) as e:
+        rm.confirm_applied(db_session, rel.id, ADMIN)
+    assert e.value.status_code == 409
+    assert "records no source Agreement" in str(e.value) and "no longer active" not in str(e.value)

@@ -571,8 +571,10 @@ class PolicyReleaseManager:
 
         if not access_agreements.is_provisioning(row):
             return
-        ended = [a.name for a in access_agreements.release_agreements(db, row) if a.status != STATUS_ACTIVE]
-        if ended or not row.source_policies:
+        if not row.source_policies:
+            raise AccessPolicyError("This release provisions an Agreement, but records no source Agreement — discard it", 409)
+        found = access_agreements.release_agreements(db, row)
+        if len(found) < len(row.source_policies) or any(a.status != STATUS_ACTIVE for a in found):
             raise AccessPolicyError("This release provisions an Agreement that is no longer active — discard it", 409)
 
     def _rebase_if_stale(self, db: Session, row: AccessPolicyReleaseDb, user: Optional[str],

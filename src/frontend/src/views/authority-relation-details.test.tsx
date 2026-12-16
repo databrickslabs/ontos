@@ -18,8 +18,18 @@ vi.mock('@/hooks/use-api', () => ({
   useApi: () => ({ get: mockGet, post: mockPost, delete: mockDelete }),
 }));
 vi.mock('@/hooks/use-toast', () => ({ useToast: () => ({ toast: mockToast }) }));
-vi.mock('@/stores/permissions-store', () => ({
-  usePermissions: () => ({ hasPermission: () => true, isLoading: false }),
+let mockWritable = true;
+vi.mock('@/stores/permissions-store', async () => {
+  const { FeatureAccessLevel } = await import('@/types/settings');
+  return {
+    usePermissions: () => ({
+      hasPermission: (_feature: string, level: unknown) => mockWritable || level !== FeatureAccessLevel.READ_WRITE,
+      isLoading: false,
+    }),
+  };
+});
+vi.mock('@/stores/user-store', () => ({
+  useUserStore: () => ({ userInfo: { email: 'reader@example.com', groups: [] }, fetchUserInfo: vi.fn() }),
 }));
 vi.mock('@/components/comments', () => ({ CommentSidebar: () => null }));
 vi.mock('@/components/common/ownership-panel', () => ({ OwnershipPanel: () => null }));
@@ -79,6 +89,7 @@ describe('AuthorityRelationDetails', () => {
   };
 
   beforeEach(() => {
+    mockWritable = true;
     serveRelation(relation);
     mockPost.mockResolvedValue({ data: {} });
   });
@@ -210,5 +221,23 @@ describe('AuthorityRelationDetails', () => {
       description: tr('errors.statusConflict.affirmations_stale'),
       variant: 'destructive',
     }));
+  });
+
+  it('lets a read-only user open Test, with the signer locked to themselves (#1780)', async () => {
+    mockWritable = false;
+    renderDetails();
+    const test = await screen.findByRole('button', { name: tr('details.buttonTest') });
+    expect(screen.queryByRole('button', { name: tr('common:actions.edit') })).toBeNull();
+    fireEvent.click(test);
+    const signer = await screen.findByDisplayValue('reader@example.com');
+    expect((signer as HTMLInputElement).disabled).toBe(true);
+    expect(screen.getByText(tr('details.testSignerLockedNote'))).toBeTruthy();
+  });
+
+  it('keeps the signer editable for a Read-write user', async () => {
+    renderDetails();
+    fireEvent.click(await screen.findByRole('button', { name: tr('details.buttonTest') }));
+    const signer = await screen.findByPlaceholderText('rsm-east@example.com');
+    expect((signer as HTMLInputElement).disabled).toBe(false);
   });
 });

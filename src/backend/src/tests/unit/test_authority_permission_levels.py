@@ -161,12 +161,61 @@ class _Client:
         return {"approver": "someone@example.com"}
 
 
-def test_read_only_test_is_refused(db_session):
+def test_read_only_test_without_a_caller_is_refused(db_session):
     mgr = AuthorityResolutionManager()
     rel = _make_ar(mgr, db_session, slug="levels-test-ro")
     db_session.commit()
     with pytest.raises(AuthorityPermissionError):
         mgr.test_relation(db_session, rel.id, {}, caller_can_write=False, caller_is_admin=True)
+
+
+def test_read_only_test_runs_as_the_caller_as_signer(db_session):
+    """A Read-only caller dry-runs as themselves: the signer is forced to them (#1780)."""
+    mgr = AuthorityResolutionManager()
+    rel = _make_ar(mgr, db_session, slug="levels-test-ro-self")
+    db_session.commit()
+    out = mgr.test_relation(db_session, rel.id, {"actor_identity": "Me@Example.com"},
+                            caller_can_write=False, caller_is_admin=False,
+                            caller_identity="me@example.com")
+    assert "verdict" in out
+
+
+def test_read_only_test_without_a_signer_uses_the_caller(db_session):
+    mgr = AuthorityResolutionManager()
+    rel = _make_ar(mgr, db_session, slug="levels-test-ro-blank")
+    db_session.commit()
+    req = AuthorityResolutionManager._self_signed_dry_run({"value": 1}, "me@example.com")
+    assert req["actor_identity"] == "me@example.com"
+    out = mgr.test_relation(db_session, rel.id, {}, caller_can_write=False, caller_is_admin=False,
+                            caller_identity="me@example.com")
+    assert "verdict" in out
+
+
+def test_read_only_test_refuses_another_signer(db_session):
+    mgr = AuthorityResolutionManager()
+    rel = _make_ar(mgr, db_session, slug="levels-test-ro-other")
+    db_session.commit()
+    with pytest.raises(AuthorityPermissionError) as exc:
+        mgr.test_relation(db_session, rel.id, {"actor_identity": "boss@example.com"},
+                          caller_can_write=False, caller_is_admin=False,
+                          caller_identity="me@example.com")
+    assert "only as yourself" in str(exc.value)
+
+
+def test_read_only_signer_cannot_be_set_through_the_arf_actor_key():
+    req = AuthorityResolutionManager._self_signed_dry_run(
+        {"actor_identity": "me@example.com", "arf:actor": "boss@example.com"}, "me@example.com",
+    )
+    assert req == {"actor_identity": "me@example.com"}
+
+
+def test_read_only_test_of_an_app_sp_ar_stays_admin_only(db_session):
+    mgr = AuthorityResolutionManager()
+    rel = _sp_ar_with_pinned_market(mgr, db_session, "levels-test-ro-sp")
+    with pytest.raises(AuthorityPermissionError):
+        mgr.test_relation(db_session, rel.id, {}, caller_can_write=False, caller_is_admin=False,
+                          caller_identity="me@example.com", mcp_client_factory=_Client,
+                          app_ws_factory=lambda: object())
 
 
 def test_non_admin_cannot_test_an_app_sp_ar(db_session):
@@ -720,6 +769,27 @@ def test_resolve_route_lets_read_only_resolve_only_as_the_caller(monkeypatch):
     assert _resolve_as(monkeypatch, {RW}, actor=None)["actor"] is None
 
 
+def test_read_only_test_route_matches_the_signer_by_username_too(monkeypatch):
+    """A Read-only caller's dry run is keyed on the email, so a username signer is canonicalized to it."""
+    import src.routes.authority_resolution_routes as routes
+    from src.models.authority_resolution import ResolveRequest
+
+    seen = {}
+
+    def spy(db, relation_id, req, **kwargs):
+        seen["actor"] = req.get("actor_identity")
+        return {"verdict": "approved"}
+
+    monkeypatch.setattr(routes.manager, "test_relation", spy)
+    monkeypatch.setattr(routes, "_may", lambda *a, **k: False)
+    user = _route_user("ro@x")
+    user.username = "ro-user"
+    user.user = "ro-user"
+    routes.test_resolve("ar", db=None, request=MagicMock(), user=user, auth_manager=None,
+                        payload=ResolveRequest(actor_identity="RO-USER"))
+    assert seen["actor"] == "ro@x"
+
+
 def test_authority_levels_order_use_between_read_only_and_read_write():
     from src.common.features import ACCESS_LEVEL_ORDER, APP_FEATURES
     assert ACCESS_LEVEL_ORDER[RO] < ACCESS_LEVEL_ORDER[USE] < ACCESS_LEVEL_ORDER[RW]
@@ -1111,3 +1181,19 @@ def test_concept_lookup_route_dry_run_is_self_only_below_use(monkeypatch):
     payload = FindAuthorityForConceptRequest(concept_iri="urn:c", request={"actor_identity": "a@x"})
     routes.resolve_by_concept(db=None, request=MagicMock(), payload=payload, user=user, auth_manager=None)
     assert seen["actor"] == "a@x"
+
+
+def test_a_non_writer_test_is_self_only_and_refused_for_others_as_read_write(monkeypatch):
+    """Test of someone else stays Read-write: a Read-only or Use caller is refused naming Read/Write."""
+    import src.routes.authority_resolution_routes as routes
+    from fastapi import HTTPException
+    from src.models.authority_resolution import ResolveRequest
+
+    monkeypatch.setattr(routes.manager, "test_relation", lambda *a, **k: {"verdict": "approved"})
+    monkeypatch.setattr(routes, "_may", lambda *a, **k: False)
+    user = _route_user("u@x")
+    with pytest.raises(HTTPException) as exc:
+        routes.test_resolve("ar", db=None, request=MagicMock(), user=user, auth_manager=None,
+                            payload=ResolveRequest(actor_identity="someone@x"))
+    assert exc.value.status_code == 403
+    assert exc.value.detail["params"]["required_level"] == "Read/Write"

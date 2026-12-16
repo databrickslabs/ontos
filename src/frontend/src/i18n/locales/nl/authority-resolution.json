@@ -101,6 +101,7 @@
     "dialogTitleTest": "Autoriteitsresolutie testen",
     "testDialogDescription": "Proefrun op de beslissingslogica van deze Authority Relation — werkt in elke status en legt de beslissing niet vast en wijzigt de gebruikstellers niet. Live beslissingen komen van de MCP-tool resolve_authority tegen een actieve AR.",
     "labelSigner": "Ondertekenaar (actoridentiteit)",
+    "testSignerLockedNote": "Zonder schrijfrechten kunt u alleen als uzelf testen, als ondertekenaar.",
     "labelValue": "Waarde",
     "testCosignLabel": "medeondertekening aanwezig",
     "testEscalatedLabel": "geëscaleerd",

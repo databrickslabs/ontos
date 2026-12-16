@@ -101,6 +101,7 @@
     "dialogTitleTest": "Testa l'authority resolution",
     "testDialogDescription": "Prova a secco della logica decisionale di questa Authority Relation — funziona in qualsiasi stato e non registra la decisione né modifica i contatori di utilizzo. Le decisioni reali provengono dallo strumento MCP resolve_authority su un'AR attiva.",
     "labelSigner": "Firmatario (identità dell'attore)",
+    "testSignerLockedNote": "Senza permesso di scrittura può testare solo come se stesso, il firmatario.",
     "labelValue": "Valore",
     "testCosignLabel": "cofirma presente",
     "testEscalatedLabel": "escalation effettuata",

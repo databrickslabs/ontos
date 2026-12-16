@@ -403,7 +403,10 @@
     "rolePlaceholder": "Selecteer een rol...",
     "assignedSuccess": "Eigenaar succesvol toegewezen.",
     "errorAssigning": "Fout bij toewijzen eigenaar",
-    "ownerUserAria": "Eigenaargebruiker"
+    "ownerUserAria": "Eigenaargebruiker",
+    "errors": {
+      "business_role_inactive": "De bedrijfsrol '{{role}}' is verouderd. Kies een actieve rol."
+    }
   },
   "assignOwnerRole": {
     "noRoles": "Er zijn geen bedrijfsrollen geconfigureerd. Vraag een beheerder er een toe te voegen.",

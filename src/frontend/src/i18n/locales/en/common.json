@@ -403,7 +403,10 @@
     "rolePlaceholder": "Select a role...",
     "assignedSuccess": "Owner assigned successfully.",
     "errorAssigning": "Error assigning owner",
-    "ownerUserAria": "Owner user"
+    "ownerUserAria": "Owner user",
+    "errors": {
+      "business_role_inactive": "Business role '{{role}}' is deprecated. Pick an active role."
+    }
   },
   "assignOwnerRole": {
     "noRoles": "No business roles are configured. Ask an admin to add one.",
